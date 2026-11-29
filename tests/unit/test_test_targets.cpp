@@ -1,7 +1,13 @@
 
 import std;
 import mcpplibs.mtest;
+import mcpp.build.plan;
 import mcpp.build.test_targets;
+import mcpp.manifest;
+import mcpp.modgraph.graph;
+import mcpp.modgraph.scanner;
+import mcpp.project;
+import mcpp.toolchain.model;
 
 using namespace mcpplibs::mtest;
 
@@ -45,6 +51,107 @@ version = "0.1.0"
     expect(fatal(eq(result->targets.size(), 1u)));
     expect(eq(result->targets[0].name, "tagged/nested/smoke"));
     expect(eq(std::filesystem::path(result->targets[0].main), std::filesystem::path("tests") / "tagged" / "nested" / "smoke.cpp"));
+}};
+
+UTest a_test_directory_cannot_replace_the_packages_executable{"TestTargets/ATestDirectoryCannotReplaceThePackagesExecutable", [] {
+    Tmp tmp;
+    write_manifest(tmp.path, R"([package]
+name = "collide"
+version = "0.1.0"
+
+[targets.collide]
+kind = "bin"
+main = "src/main.cpp"
+
+[test]
+programs = "directory"
+)");
+    write_file(tmp.path / "src/main.cpp", "int main() { return 0; }\n");
+    write_file(tmp.path / "tests/collide/one_test.cpp", "int main() { return 0; }\n");
+
+    auto project = mcpp::project::load_effective_manifest(tmp.path);
+    if (auto&& failed = expect(fatal(project.has_value())); !failed) failed << project.error();
+    auto discovered = mcpp::build::discover_test_targets(tmp.path, {});
+    if (auto&& failed = expect(fatal(discovered.has_value())); !failed) failed << discovered.error();
+    auto& manifest = project->manifest;
+    manifest.targets.insert(manifest.targets.end(), discovered->targets.begin(), discovered->targets.end());
+    mcpp::modgraph::PackageRoot root;
+    root.root = tmp.path;
+    root.manifest = manifest;
+
+    mcpp::toolchain::Toolchain toolchain;
+    toolchain.compiler = mcpp::toolchain::CompilerId::Clang;
+    for (const auto& [triple, binary] : {
+            std::pair{"aarch64-apple-darwin", "bin/collide"},
+            std::pair{"x86_64-w64-mingw32", "bin/collide.exe"}}) {
+        toolchain.targetTriple = triple;
+        const auto plan = mcpp::build::make_plan(manifest, toolchain, {}, {}, {}, {root},
+                                                  tmp.path, tmp.path / "target", {}, {});
+        if (auto&& failed = expect(fatal(!plan.has_value())); !failed) failed << triple;
+        const auto& error = plan.error();
+        expect(error.contains("[test-output-collision]")) << error;
+        expect(error.contains("test program 'collide'") && error.contains("executable target 'collide'")) << error;
+        expect(error.contains(binary)) << error;
+    }
+}};
+
+UTest member_test_paths_keep_their_directories{"TestTargets/MemberTestPathsKeepTheirDirectories", [] {
+    Tmp tmp;
+    write_manifest(tmp.path, R"([workspace]
+members = ["member"]
+)");
+    const auto memberDir = tmp.path / "member";
+    write_manifest(memberDir, R"([package]
+name = "member"
+version = "0.1.0"
+
+[targets."nested/tool"]
+kind = "bin"
+main = "src/main.cpp"
+
+[test]
+programs = "directory"
+)");
+    write_file(memberDir / "src/main.cpp", "int main() { return 0; }\n");
+    write_file(memberDir / "tests/tool/main.cpp", "int main() { return 0; }\n");
+    write_file(memberDir / "tests/nested/tool/main.cpp", "int main() { return 0; }\n");
+
+    auto workspace = mcpp::project::load_effective_manifest(tmp.path);
+    if (auto&& failed = expect(fatal(workspace.has_value())); !failed) failed << workspace.error();
+    auto project = mcpp::project::load_effective_manifest(memberDir);
+    if (auto&& failed = expect(fatal(project.has_value())); !failed) failed << project.error();
+    auto discovered = mcpp::build::discover_test_targets(tmp.path, "member");
+    if (auto&& failed = expect(fatal(discovered.has_value())); !failed) failed << discovered.error();
+
+    mcpp::modgraph::PackageRoot root;
+    root.root = tmp.path;
+    root.manifest = mcpp::project::virtual_workspace_root(workspace->manifest, project->manifest, tmp.path);
+    mcpp::modgraph::PackageRoot member;
+    member.root = memberDir;
+    member.selectedMember = true;
+    member.memberProducts = "member";
+    mcpp::toolchain::Toolchain toolchain;
+    toolchain.compiler = mcpp::toolchain::CompilerId::Clang;
+    toolchain.targetTriple = "aarch64-apple-darwin";
+
+    for (const auto& [name, collides] : {std::pair{"nested/tool", false}, std::pair{"tool", true}}) {
+        const auto test = std::ranges::find(discovered->targets, name, &mcpp::manifest::Target::name);
+        if (auto&& failed = expect(fatal(test != discovered->targets.end())); !failed) failed << name;
+        member.manifest = project->manifest;
+        member.manifest.targets.push_back(*test);
+        const auto plan = mcpp::build::make_plan(root.manifest, toolchain, {}, {}, {}, {root, member},
+                                                  tmp.path, tmp.path / "target", {}, {});
+        if (!collides) {
+            if (auto&& failed = expect(fatal(plan.has_value())); !failed) failed << plan.error();
+            expect(fatal(eq(plan->linkUnits.size(), 1u)));
+            expect(eq(plan->linkUnits.front().output.generic_string(), "bin/member/nested/tool"));
+        } else {
+            if (auto&& failed = expect(fatal(!plan.has_value())); !failed) failed << name;
+            expect(plan.error().contains("[test-output-collision]")) << plan.error();
+            expect(plan.error().contains("executable target 'nested/tool'")) << plan.error();
+            expect(plan.error().contains("'bin/member/tool'")) << plan.error();
+        }
+    }
 }};
 
 UTest glob_flags_become_per_target_flags{"TestTargets/GlobFlagsBecomePerTargetFlags", [] {
