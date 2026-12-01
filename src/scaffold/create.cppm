@@ -529,7 +529,7 @@ UTest greeting{"hello greets by name", [] {
         // it and loses a warning the first time another machine's copy
         // disagrees with this one.
         if (auto written = mcpp::scaffold::write_text_file(
-                root / ".gitignore", "target/\n.mcpp/\ncompile_commands.json\n"); !written) {
+                root / ".gitignore", "target/\n.mcpp/\ncompile_commands.json\n.DS_Store\n"); !written) {
             mcpp::ui::error(written.error());
             return 1;
         }
