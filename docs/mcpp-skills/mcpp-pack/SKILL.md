@@ -1,0 +1,41 @@
+---
+name: mcpp-pack
+description: Use when packaging a program as a distributable bundle, or a library as an interface with prebuilt binaries.
+---
+
+# mcpp pack
+
+Builds, then packages: a program becomes a bundle, a library its interface
+and prebuilt binaries. Packages go under `target/dist/`.
+
+## Examples
+
+```
+mcpp pack
+mcpp pack --target x86_64-linux-musl --mode static
+mcpp pack --pkg-format tar,okb
+mcpp pack --target openkal
+mcpp pack --list-formats
+mcpp pack --message-format json
+```
+
+`--mode` states what the machine provides: `system`, `vendored` (default),
+`self-contained`, `static`. `--pkg-format` is `tar`, `zip`, `dir`,
+`single-file`, `polyglot`, or a format the resolved graph provides.
+`mcpp pack --help` lists the options in two groups.
+
+## Reads, writes, network
+
+What `mcpp build` reads and writes, then `target/dist/`.
+
+## Refusals
+
+- `[runtime-closure]`: a library the program loads is not in the package;
+  the message names it and the file the link read.
+- `[soname-collision]`, `[static-package-in-two-images]`: two images of one
+  package; the message names both.
+- Everything `mcpp build` refuses.
+
+## Waits
+
+As `mcpp build`; `--lock-wait` bounds it.

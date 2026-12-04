@@ -105,12 +105,10 @@ linkage   = "static"
 linkage = "static"
 
 # Eat our own dog food: mcpp uses mcpplibs.cmdline for argument parsing.
-# TOML-native namespaced form: `mcpplibs.cmdline` is the dotted subtable
-# `[dependencies.mcpplibs] cmdline = "0.0.6"` ⇒ identity (mcpplibs, cmdline).
-# The bootstrap mcpp used by the self-host build (xlings install mcpp, well
-# past 0.0.6) understands this, so the legacy quoted form is no longer needed.
+# `agent-skills` answers `--agent-skill-doc` from docs/mcpp-skills, which
+# build.mcpp renders into the module mcpp.skills (design 2026-11-27 §3.9).
 [dependencies]
-mcpplibs.cmdline = "0.0.6"
+mcpplibs.cmdline = { version = "0.2.0", features = ["agent-skills"] }
 # JSON for Modern C++, as the index's module package (no copied header).
 nlohmann.json = "3.12.0"
 # The C library's macros (`stdout`, `stderr`, `EOF`, `errno` …) as C++ names:

@@ -13,6 +13,14 @@ import mcpp.diag;
 
 namespace mcpp::project {
 
+// A COMMAND RUN OUTSIDE A PROJECT says it in one sentence, with the two next
+// steps (design 2026-11-27 §3.9.2): every command that needs a project uses
+// these words, so a reader, a test and an agent meet one message.
+export inline constexpr std::string_view kNoProject = "no mcpp.toml in the current directory or any parent";
+export std::string no_project_message() {
+    return std::format("{}\n  help: run it in a project's directory, or create a project: mcpp new <name>", kNoProject);
+}
+
 // Locate mcpp.toml by walking upward from cwd.
 export std::optional<std::filesystem::path> find_manifest_root(std::filesystem::path start) {
     auto p = std::filesystem::absolute(start);

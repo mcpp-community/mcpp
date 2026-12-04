@@ -44,7 +44,7 @@ std::string graph_text(const s::project& p) {
 
 E2E commands{"commands", s::home_fixture, [] {
     "01 help and version"_test = [] {
-        // --version is `mcpp <the manifest's version>`; --help names the commands; an unknown
+        // --version is `mcpp <the manifest's version>`; --help lists the commands; an unknown
         // command exits 127.
         const fs::path here = fs::current_path();
         auto r = s::mcpp({"--version"}, here);
@@ -61,9 +61,11 @@ E2E commands{"commands", s::home_fixture, [] {
         }
         expect(fatal(!expected.empty())) << "Failed to read mcpp.toml package version";
         expect(fatal(out.starts_with("mcpp " + expected))) << "Version mismatch: mcpp.toml=" << expected << ", --version='" << out << "'";
+        // The help itself is the command tree's (tests/e2e/cli/usage.cpp).
         r = s::mcpp({"--help"}, here);
-        for (std::string_view w : {"Usage:", "mcpp new", "mcpp build", "--configure-only"})
+        for (std::string_view w : {"PROJECT COMMANDS:", "    new ", "    build "})
             expect(fatal(e2e::contains(r.out, w))) << "--help missing '" << w << "'";
+        e2e::expect_diagnostic("unknown command 'doesnotexist'");
         r = s::mcpp({"doesnotexist"}, here);
         expect(fatal(e2e::exited(r, 127))) << "expected exit 127 for unknown command";
     };

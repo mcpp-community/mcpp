@@ -152,7 +152,7 @@ inline int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
 
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
-    if (!root) { mcpp::ui::error("no mcpp.toml in current dir or parents"); return 2; }
+    if (!root) { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
     auto manifestPath = *root / "mcpp.toml";
 
     // ── Existence gate (#305) ──────────────────────────────────────────
@@ -384,7 +384,7 @@ inline int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
 
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
-    if (!root) { mcpp::ui::error("no mcpp.toml in current dir or parents"); return 2; }
+    if (!root) { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
     auto manifestPath = *root / "mcpp.toml";
 
     std::ifstream in(manifestPath);
@@ -470,7 +470,7 @@ inline int cmd_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (parsed.positional_count() > 0) only = parsed.positional(0);
 
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
-    if (!root) { mcpp::ui::error("no mcpp.toml in current dir or parents"); return 2; }
+    if (!root) { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
 
     // Refresh the index FIRST (#315/D6).
     //

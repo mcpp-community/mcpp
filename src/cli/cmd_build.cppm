@@ -264,7 +264,7 @@ export int cmd_fetch(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
     std::error_code ec;
     const auto root = mcpp::project::find_manifest_root(std::filesystem::current_path(ec));
-    if (!root) { mcpp::ui::error("no mcpp.toml found in current directory or any parent"); return 2; }
+    if (!root) { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
     mcpp::build::BuildOverrides ov = overrides_from_selectors(parsed);
     auto legs = target_legs(parsed, ov);
     if (!legs) { mcpp::ui::error(legs.error()); return 2; }
@@ -420,7 +420,7 @@ int build_several_legs(const mcpplibs::cmdline::ParsedArgs& parsed,
     std::filesystem::path root;
     if (*selection) root = (*selection)->root;
     else if (auto r = mcpp::project::find_manifest_root(std::filesystem::current_path(ec))) root = *r;
-    else { mcpp::ui::error("no mcpp.toml found in current directory or any parent"); return 2; }
+    else { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
 
     // The specs: one per leg, or in a workspace one per configuration group
     // of each leg.
@@ -546,7 +546,7 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
         };
         auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
         if (!root) {
-            where("no mcpp.toml found in current directory or any parent");
+            where(mcpp::project::no_project_message());
             return 2;
         }
         auto discovered = mcpp::build::discover_test_targets(*root, memberOv.package_filter,
@@ -860,7 +860,7 @@ export int cmd_emit_build_database(const mcpplibs::cmdline::ParsedArgs& parsed) 
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root)
         return failed("MCPP_BUILD_DATABASE_NO_PROJECT",
-                      "no mcpp.toml found in current directory or any parent");
+                      std::string(mcpp::project::kNoProject));
 
     // One plan per configuration group, as `mcpp build` plans a workspace
     // (workspace design 2026-09-29 §15): a package the members share is one

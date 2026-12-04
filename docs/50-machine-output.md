@@ -75,9 +75,13 @@ its `diagnostics` state why; `mcpp.build-database` is such a kind (§8).
   "path": "mcpp.toml",                       // omitted when there is none
   "range": { "start": {"line": 3, "column": 1},
              "end":   {"line": 3, "column": 9} },  // omitted when there is none
-  "shown": false                             // omitted when the terminal showed it
+  "shown": false,                            // omitted when the terminal showed it
+  "suggestions": ["--jobs"]                  // omitted when there are none
 }
 ```
+
+`suggestions` lists the declared names closest to an unknown one, closest first
+(a usage error, `mcpp.usage`; 2026.12.4.1+).
 
 `shown` is `false` for a diagnostic the terminal did not show: a notice said
 once per project that this project was already told of, and a note under
@@ -134,7 +138,24 @@ $ echo $?
 
 A request that does not yet know what it will be given must not write into the
 channel the protocol owns. Combined with §1, a client's rule is complete: no
-JSON on stdout means "not supported", whatever the reason.
+envelope of the kind it asked for on stdout means "not supported", whatever the
+reason.
+
+A command line the parser refuses -- an unknown command or option, an option
+without its value, a value or an argument the command does not take -- is a
+usage error (2026.12.4.1+). On stderr it is one line and at most two `help:`
+lines: the declared names closest to the word that was not understood, and the
+`--help` that lists what is. When the words ask for JSON (`--format json` or
+`--message-format json`), stdout carries one `mcpp.usage` envelope as well
+(§8): its kind is never the kind that was asked for, so the rule above holds.
+An unknown top-level command exits 127, every other usage error 2.
+
+```
+$ mcpp build --jbos 3 --message-format json
+{ "kind": "mcpp.usage", "data": {"command": "mcpp build"},
+  "diagnostics": [{"code": "MCPP_USAGE_UNKNOWN_OPTION", "message": "unknown option: --jbos",
+                   "suggestions": ["--jobs"], ...}], ... }
+```
 
 Exit codes **of the enveloped commands** — the kinds `--protocol-version`
 advertises. This table is scoped to them on purpose; a code another command
@@ -673,7 +694,7 @@ a program classifying the outcome reads `reason`:
 | `static-tls-image` | a shared image whose exact `exports` say a host loads it by `dlopen` asks for the static TLS block (`DF_STATIC_TLS`) with more than the C library serves to such an image (2026.11.27.1+) |
 | `soname-collision` | two shared libraries of one build are loaded by one name, their file name or a stated `soname` (2026.11.27.1+) |
 | `build-program-unpublished-input` | `mcpp publish`: the package's build program reads a file its archive does not carry -- one outside the package's directory, or one HEAD does not track (2026.11.21.1+) |
-| `companion-too-old` | a companion stated beside the toolchain (`companions = { binutils = … }`) is older than the one the toolchain's payload declares (SPEC-006 §2.9) |
+| `companion-too-old` | a companion stated beside the toolchain (`companions = { binutils = ... }`) is older than the one the toolchain's payload declares (SPEC-006 section 2.9) |
 | `tool-version-conflict` | two declarations name one xlings package at versions that cannot both hold |
 | `shared-library-cxx-runtime` | a dependency's C++ shared library in a graph whose C++ runtime is a package, with no private copy stated |
 | `offline-download-required` | the run is offline and the plan needs a download: a toolchain, a package, a git revision or the package index; from 2026.11.21.1, with no archive directory named *(2026.9.16.1+)* |
@@ -698,6 +719,9 @@ a program classifying the outcome reads `reason`:
 | `platform-tool-absent` | a program the platform's link or seal runs (`okld` for an ok image) is neither built by the graph nor found on this machine *(2026.10.27.1+; `image-tool-absent` in 2026.10.26.2)* |
 | `platform-version-group` | a package of the platform's version group is in the graph at another version *(2026.10.27.1+)*, or no release of a platform series admits the build's requests *(2026.11.19.1+)* |
 | `platform-phase-directive` | a platform's plugin stated a directive its phase does not take *(2026.10.27.1+)* |
+| `lock-wait-exceeded` | another run held a lock past the wait limit (`--lock-wait`, `MCPP_LOCK_WAIT`, `[build] lock_wait`); the message names the holder *(2026.12.4.1+)* |
+| `lock-unavailable` | the system cannot lock a file mcpp needs: permissions, a read-only or lockless file system, no descriptor left; waiting would not end *(2026.12.4.1+)* |
+| `vcs-unavailable` | `mcpp new` was asked for a repository and git cannot run *(2026.12.4.1+)* |
 | `other` | a refusal whose branch has not been given a token yet |
 
 **One token is also printed by `mcpp build` itself.**
@@ -1054,7 +1078,7 @@ Standard output is NDJSON. Each line but the last is an event:
 | event | carries |
 |---|---|
 | `plan` | `configuration`: the configuration whose build directory the build has entered; `platform` and `hostPlatform` (2026.10.27.1+) are the platforms of the target and host graphs, or `null` |
-| `waiting` | `holder` (`pid`, `command`, `client`, `startedAt`) and `waitedMs`: another build holds this build directory, and this one waits for it (§11) |
+| `waiting` | `holder` (`pid`, `command`, `client`, `startedAt`) and `waitedMs`: another run holds a lock this one needs, and this one waits for it (§11). From 2026.12.4.1 every wait is reported, with `resource` (what is waited for: the build directory, the install state of the home, a standard library module), `path` (the lock file) and `holderVisible` (whether the holder is a process visible here) |
 | `progress` | `finished`, `total`: ninja's count of steps; a build may run more than one ninja pass, and each restarts the count |
 | `diagnostic` | `diagnostic`: one diagnostic of a compiler, from the output of a failed step, in the shape of `diagnostics[]` of the record below |
 | `artifact` | `artifact`: one product, as in `artifacts[]` of the record below |
@@ -1204,10 +1228,13 @@ did.
 ## 11. Concurrent runs
 
 One configuration's build directory is written by one run at a time. A second
-build of the same configuration waits for the first, reports the holder on
-standard error (`Waiting for the build directory, held by pid 1234 (mcpp
-build, from vscode, 8s)`) and as a `waiting` event, and then finds little left
-to do. Builds of different configurations, queries (`emit build-database`,
+build of the same configuration waits for the first, reports what it waits for
+and the last recorded holder on standard error (`Waiting for the build directory
+<fingerprint>`, then `last recorded holder: pid 1234 (mcpp build, from vscode,
+8s)`) and as a `waiting` event, and then finds little left to do. Every other
+lock a run waits for is reported the same way, and a stated limit
+(`--lock-wait`) ends a wait with `[lock-wait-exceeded]` (2026.12.4.1+;
+[25](25-home-indices-and-store.md)). Builds of different configurations, queries (`emit build-database`,
 `cache list`, reading the records) and the programs `mcpp run` and `mcpp test`
 start never wait. A linked product is replaced whole, so a program started
 while a build links never runs a partial file. `mcpp.lock` is written
@@ -1288,6 +1315,20 @@ nothing is written into the project. With `--target <triple>` (2026.10.29.1+;
 the last one when repeated) the graph is that target's, and the formats of its
 platform are listed: `mcpp pack --target x86_64-openkal --list-formats` names
 `okb`, provided by `mcpplibs.openkal-platform`.
+
+### `mcpp.usage` — a usage error *(mcpp 2026.12.4.1+)*
+
+```
+mcpp <command line the parser refuses> --format json | --message-format json
+```
+
+`data.command` is the command the words reached (`mcpp build`, `mcpp cache`),
+whose `--help` lists what it takes. `diagnostics` holds one `error`: its `code`
+is `MCPP_USAGE_UNKNOWN_COMMAND`, `MCPP_USAGE_UNKNOWN_OPTION`,
+`MCPP_USAGE_MISSING_VALUE`, `MCPP_USAGE_INVALID_VALUE`,
+`MCPP_USAGE_MISSING_ARGUMENT` or `MCPP_USAGE_INVALID_ARGUMENT`, and its
+`suggestions` the declared names closest to an unknown one. `effects` is empty:
+nothing ran. `mcpp explain <code>` describes each code.
 
 ## Current limitations
 

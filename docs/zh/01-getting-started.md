@@ -97,12 +97,20 @@ mcpp new hello && cd hello
 
 ```
 hello/
+├── .git/                ← 一个仓库，未加入、未提交任何文件
+├── .gitignore
 ├── mcpp.toml            ← project manifest
 ├── src/
 │   └── main.cpp
 └── tests/
     └── test_smoke.cpp   ← runs with `mcpp test`
 ```
+
+工程是一个 git 仓库，其中未加入、也未提交任何文件（2026.12.4.1+）。`--vcs none` 不建仓库，
+`--vcs git` 建仓库；本机的默认值是 `config.toml` 中的 `[new] vcs = "git" | "none"`。
+在另一个 git 工作树之中，或在一个含 `mcpp.toml` 的目录之中，除非上述两者之一要求，否则不建
+仓库，因此在工作空间里新建的成员仍属于工作空间的仓库。没有 git 时工程照常建立，并以一条警告
+说明它不是仓库；带 `--vcs git` 时命令以 `[vcs-unavailable]` 失败，已建立的工程保留。
 
 生成的 manifest 只含包元数据；mcpp 从 `src/main.cpp` 推断 binary
 target。默认情况下该文件是一个 C++23 模块化的 hello world：

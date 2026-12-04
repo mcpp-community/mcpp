@@ -510,7 +510,7 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
         ? mcpp::project::find_manifest_root(std::filesystem::current_path())
         : std::optional<std::filesystem::path>(state.overrides.project_root);
     if (!state.root) {
-        return std::unexpected("no mcpp.toml found in current directory or any parent");
+        return std::unexpected(mcpp::project::no_project_message());
     }
     // THE PROJECT'S PATH IS PART OF EVERY DOCUMENT A BUILD WRITES, and those
     // documents are UTF-8 text (build.ninja, compile_commands.json). A

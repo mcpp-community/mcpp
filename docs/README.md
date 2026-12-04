@@ -13,6 +13,7 @@ records, which are not user documentation.
 | tree | reader | contents |
 |---|---|---|
 | `docs/**` | someone with a task in hand | how to use what mcpp implements |
+| [`docs/mcpp-skills/**`](mcpp-skills/mcpp/SKILL.md) | an agent, or anyone with the binary alone | the usage sheets the binary prints with `--agent-skill-doc`: English, ASCII, at most one hundred lines each |
 | [`docs/specs/**`](specs/README.md) | someone implementing against a mechanism: index authors, downstream tools, contributors | semantics, constraints and matching rules, each tagged with its implementation status |
 | `.agents/docs/**` | whoever made a change, and whoever later asks why it is that way | the reasoning, the measurements, and what was refuted |
 | `.agents/skills/**` | a contributor or agent following a procedure | ordered steps with criteria |

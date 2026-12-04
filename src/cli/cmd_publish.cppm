@@ -403,7 +403,7 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
 int cmd_pack_list_formats(const mcpplibs::cmdline::ParsedArgs& parsed) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root) {
-        mcpp::ui::error("no mcpp.toml found in current directory or any parent");
+        mcpp::ui::error(mcpp::project::no_project_message());
         return 2;
     }
     mcpp::build::BuildOverrides ov;

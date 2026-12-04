@@ -104,3 +104,22 @@ MCPP_CLIENT=my-agent mcpp build
 `Finished`）；mcpp 的消息以 `error:`、`warning:` 或 `note:` 开头；关于某个文件的消息以
 `<path>:<line>:<col>:` 开头；下一步单独成行，以 `help:` 开头。管道中没有颜色，除非
 `CLICOLOR_FORCE` 或 `FORCE_COLOR` 要求。这些词本身没有兼容承诺；上文的记录有。
+
+## 8. 二进制携带的用法
+
+`mcpp --agent-skill-doc` 给出 mcpp 的用法：日常的一组命令、消息怎样读、面向程序的输出、
+退出状态，以及各命令说明的索引。`mcpp <command> --agent-skill-doc` 给出一个命令的说明：
+何时用它、可照抄的例子、它读什么、写什么、下载什么、常见的拒绝与补救、它可能等待什么。
+没有自己说明的子命令给出最近的上级的说明。说明是二进制的一部分（2026.12.4.1+）：应答不需要
+工程、home 与网络，描述的就是打印它的那个发布。面向某个具体 agent 的指令可以只有一句
+「运行 `mcpp --agent-skill-doc`」。
+
+`mcpp --help` 按分组列出命令树，末尾一行指向这些说明；`mcpp help <command>` 与
+`mcpp <command> --help` 同义。
+
+用法错误是一行原因加至多两行 `help:`：与未被理解的词最相近的已声明名字，以及列出可用名字的
+那一级 `--help`。要求 JSON 时（`--message-format json`、`--format json`），同一条错误同时是
+标准输出上的一个 `mcpp.usage` 信封，其诊断带 `MCPP_USAGE_*` 代码，相近的名字在
+`suggestions` 中（[50](50-machine-output.md)）。需要工程的命令在工程之外运行时说明这一点，
+并给出两个下一步。`mcpp explain <code>` 解释 `E` 开头的错误码、诊断的 `MCPP_*` 代码与拒绝
+末尾括号中的原因码，给出补救，并对查不到的代码给出最相近的代码。

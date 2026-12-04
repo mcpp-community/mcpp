@@ -10,6 +10,7 @@ import mcpp.provider.select;
 import mcpp.build.engine_package;
 import mcpplibs.cmdline;
 import mcpp.doctor;
+import mcpp.explain;
 import mcpp.toolchain.fingerprint;   // MCPP_VERSION
 import mcpp.home;
 import mcpplibs.os.platform;
@@ -151,8 +152,27 @@ export int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
 }
 
 // Also called directly by the dispatcher for the legacy `--explain CODE` form.
+// A code it does not hold is answered with the closest it holds: the three
+// kinds share one registry (mcpp.explain), so the closest may be of any kind.
 export int cmd_explain(std::string_view code) {
-    return mcpp::doctor::explain_code(code);
+    if (const auto* entry = mcpp::explain::find(code)) {
+        std::println("{}: {}", entry->code, entry->title);
+        std::println("");
+        std::println("{}", entry->body);
+        return 0;
+    }
+    std::vector<std::string_view> known;
+    for (const auto& entry : mcpp::explain::entries()) known.push_back(entry.code);
+    std::string text = std::format("unknown code '{}'", code);
+    if (const auto close = mcpplibs::cmdline::similar_names(code, known); !close.empty()) {
+        std::string names;
+        for (const auto& name : close) names += std::format("{}`{}`", names.empty() ? "" : ", ", name);
+        text += std::format("\n  help: the closest code{}: {}", close.size() == 1 ? "" : "s", names);
+    }
+    text += "\n  help: a code is an E code (E0001), the MCPP_* code of a JSON diagnostic, "
+            "or the reason token in brackets at the end of a refusal";
+    mcpp::ui::error(text);
+    return 2;
 }
 
 export int cmd_self_version(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
@@ -284,7 +304,7 @@ export int cmd_self_store(const mcpplibs::cmdline::ParsedArgs& parsed) {
 export int cmd_explain_action(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::string code = parsed.positional(0);
     if (code.empty()) {
-        std::println(libc::stderr(), "error: explain requires an error code (e.g. E0001)");
+        mcpp::ui::error("explain needs a code: an E code (E0001), an MCPP_* code, or a reason token (layer-cycle)");
         return 2;
     }
     return cmd_explain(code);

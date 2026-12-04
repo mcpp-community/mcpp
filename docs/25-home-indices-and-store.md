@@ -217,6 +217,35 @@ The locator is saved after local validation, before acquisition. An incomplete
 offline or failed-network init returns 1 while retaining the chosen directory.
 Rerunning `self init` continues there.
 
+### Waiting for a lock (2026.12.4.1+)
+
+Runs that share a home, or a project, take turns on what one of them writes: a
+build directory, an install into the home, a standard library module, an index
+refresh. A run that waits says so after 300 ms, naming what it waits for, the
+lock file, the last recorded holder and whether that process is visible on this
+machine; it repeats one line at 10 s, 30 s, 60 s and then each minute. A holder
+that is not visible is not known to be gone: it may run in another process
+namespace, a container, or on another machine that shares the home, and the
+report names the command that lists the file's holders on this system.
+
+A run waits as long as the holder holds, unless a limit is stated. The limit is
+a duration (`30s`, `2m`, `1h`; `0` does not wait), taken from the first of:
+
+| tier | where |
+|---|---|
+| override | `--lock-wait <duration>`, `MCPP_LOCK_WAIT` |
+| project | `[build] lock_wait` in `mcpp.toml` |
+| machine | `[build] lock_wait` in `config.toml` |
+
+Past the limit the run is refused with `[lock-wait-exceeded]`, naming the
+holder and where the limit was stated. The provider's own locks are bounded by
+the same limit (`XLINGS_LOCK_TIMEOUT`). A lock file the system cannot lock -- a
+directory without write permission, a read-only or lockless file system, no
+descriptor left -- is refused at once with `[lock-unavailable]`, the system's
+reason and a remedy: waiting would not end. A standard library module that is
+complete is read without its lock. The contract is
+[SPEC-011](specs/concurrency.md).
+
 ## 2. Refreshing an index
 
 An index mcpp owns is fetched into a staging directory beside it, checked there

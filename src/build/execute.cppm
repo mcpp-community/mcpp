@@ -7636,7 +7636,7 @@ export int run_tests(std::span<const std::string> passthrough,
 
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root) {
-        mcpp::ui::error("no mcpp.toml found in current directory or any parent");
+        mcpp::ui::error(mcpp::project::no_project_message());
         return 2;
     }
 
@@ -7901,7 +7901,7 @@ export int run_test_legs(std::span<const std::string> passthrough,
     const std::string memberName = base.package_filter;
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root) {
-        mcpp::ui::error("no mcpp.toml found in current directory or any parent");
+        mcpp::ui::error(mcpp::project::no_project_message());
         return 2;
     }
     auto discovered = mcpp::build::discover_test_targets(*root, base.package_filter, base.target_triple);

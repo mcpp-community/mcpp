@@ -66,9 +66,13 @@ CI 脚本，以及任何解析 mcpp 输出的程序，都可以依赖本章陈�
   "path": "mcpp.toml",                       // omitted when there is none
   "range": { "start": {"line": 3, "column": 1},
              "end":   {"line": 3, "column": 9} },  // omitted when there is none
-  "shown": false                             // omitted when the terminal showed it
+  "shown": false,                            // omitted when the terminal showed it
+  "suggestions": ["--jobs"]                  // omitted when there are none
 }
 ```
+
+`suggestions` 列出与一个未知名字最相近的已声明名字，最相近的在前（用法错误，`mcpp.usage`；
+2026.12.4.1+）。
 
 `shown` 为 `false` 表示终端没有显示这条诊断：工程已被告知过、一个工程只说一次的提示，以及
 `--quiet` 下的说明（2026.11.21.1+）。信封携带每一条诊断，终端是否显示都携带；读取者不受终端的
@@ -118,8 +122,21 @@ $ echo $?
 ```
 
 一个还不知道自己会得到什么格式的请求，不应该往协议独占的那个通道里写东西。
-结合 §1，客户端的规则就是完整的了：**stdout 上没有 JSON，就意味着不支持**，
+结合 §1，客户端的规则就是完整的了：**stdout 上没有它所要求的 kind 的信封，就意味着不支持**，
 无论原因是什么。
+
+解析器拒绝的命令行 —— 未知的命令或选项、缺少值的选项、命令不接受的值或参数 —— 是用法错误
+（2026.12.4.1+）。它在 stderr 上是一行原因加至多两行 `help:`：与未被理解的词最相近的已声明
+名字，以及列出可用名字的那一级 `--help`。命令行要求 JSON 时（`--format json` 或
+`--message-format json`），stdout 上另有一个 `mcpp.usage` 信封（§8）：它的 kind 从不是所要求
+的 kind，所以上面的规则仍然成立。未知的顶层命令退出码为 127，其余用法错误为 2。
+
+```
+$ mcpp build --jbos 3 --message-format json
+{ "kind": "mcpp.usage", "data": {"command": "mcpp build"},
+  "diagnostics": [{"code": "MCPP_USAGE_UNKNOWN_OPTION", "message": "unknown option: --jbos",
+                   "suggestions": ["--jobs"], ...}], ... }
+```
 
 **带信封命令**的退出码 —— 即 `--protocol-version` 所声明的那几个 kind。这张
 表刻意只覆盖它们：别的命令返回的退出码不在其中，把它写进来等于记录一件这些
@@ -624,6 +641,9 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `platform-tool-absent` | 平台的链接或封装要运行的程序（ok 映像的 `okld`）既不由图构建，也不在本机 *(2026.10.27.1+；2026.10.26.2 中为 `image-tool-absent`)* |
 | `platform-version-group` | 平台版本组中的一个包以另一个版本出现在图中 *(2026.10.27.1+)*,或平台系列中没有版本容许本次构建的请求 *(2026.11.19.1+)* |
 | `platform-phase-directive` | 平台插件陈述了其阶段不接受的指令 *(2026.10.27.1+)* |
+| `lock-wait-exceeded` | 另一次运行持有锁超过等待上限（`--lock-wait`、`MCPP_LOCK_WAIT`、`[build] lock_wait`）；消息写出持有者 *(2026.12.4.1+)* |
+| `lock-unavailable` | 系统无法为 mcpp 需要的文件加锁：权限、只读或不支持锁的文件系统、描述符耗尽；等待不会结束 *(2026.12.4.1+)* |
+| `vcs-unavailable` | `mcpp new` 被要求建立仓库而 git 无法运行 *(2026.12.4.1+)* |
 | `other` | 一个尚未被赋予记号的拒绝分支 |
 
 **其中一个记号也由 `mcpp build` 自己打印。** `interface-not-provided` 会
@@ -938,7 +958,7 @@ mcpp build [target] [-p <member>] [--release] --message-format json
 | 事件 | 携带 |
 |---|---|
 | `plan` | `configuration`：构建已进入其构建目录的那个配置；`platform` 与 `hostPlatform`（2026.10.27.1+）是目标图与宿主图的平台，或 `null` |
-| `waiting` | `holder`（`pid`、`command`、`client`、`startedAt`）与 `waitedMs`：另一次构建持有这个构建目录，本次在等待（§11） |
+| `waiting` | `holder`（`pid`、`command`、`client`、`startedAt`）与 `waitedMs`：另一次运行持有本次需要的锁，本次在等待（§11）；自 2026.12.4.1 起构建的每次等待都报告，另有 `resource`（等待的对象：构建目录、home 的安装状态、标准库模块）、`path`（锁文件）与 `holderVisible`（持有者是否为本机可见的进程） |
 | `progress` | `finished`、`total`：ninja 的步骤计数；一次构建可以运行不止一轮 ninja，每轮重新计数 |
 | `diagnostic` | `diagnostic`：失败步骤输出中的一条编译器诊断，形状同下文记录的 `diagnostics[]` |
 | `artifact` | `artifact`：一个产物，形状同下文记录的 `artifacts[]` |
@@ -1059,8 +1079,11 @@ exit status 5` 结束，退出 **5**。被拒绝的 `write-global-cache` 不会�
 ## 11. 并发运行
 
 一个配置的构建目录同一时刻只由一次运行写入。同一配置的第二次构建等待第一次，在
-标准错误上报告持有者（`Waiting for the build directory, held by pid 1234 (mcpp
-build, from vscode, 8s)`），并发出 `waiting` 事件，之后几乎无事可做。不同配置的
+标准错误上报告等待的对象与最后记录的持有者（`Waiting for the build directory
+<fingerprint>`，随后是 `last recorded holder: pid 1234 (mcpp build, from vscode, 8s)`），
+并发出 `waiting` 事件，之后几乎无事可做。运行等待的其余每一把锁都以同样方式报告，写明的上限
+（`--lock-wait`）以 `[lock-wait-exceeded]` 结束等待（2026.12.4.1+；
+[25](25-home-indices-and-store.md)）。不同配置的
 构建、查询（`emit build-database`、`cache list`、读取记录），以及 `mcpp run` 与
 `mcpp test` 启动的程序从不等待。链接产物整体替换，因此在链接期间启动的程序不会
 执行半个文件。`mcpp.lock` 以乐观方式写入：本次解析期间被另一次运行写入的锁文件
@@ -1131,6 +1154,18 @@ mcpp pack --list-formats
 一个目录中规划，因此不向工程写入任何东西。带 `--target <triple>` 时（2026.10.29.1+；多次给出时取最后一个），
 规划的是该目标的依赖图，并列出其平台的格式：`mcpp pack --target x86_64-openkal --list-formats` 列出
 `okb`，由 `mcpplibs.openkal-platform` 提供。
+
+### `mcpp.usage` —— 用法错误 *(mcpp 2026.12.4.1+)*
+
+```
+mcpp <解析器拒绝的命令行> --format json | --message-format json
+```
+
+`data.command` 是命令行到达的那一级命令（`mcpp build`、`mcpp cache`），它的 `--help` 列出它
+接受的名字。`diagnostics` 中只有一条 `error`：`code` 为 `MCPP_USAGE_UNKNOWN_COMMAND`、
+`MCPP_USAGE_UNKNOWN_OPTION`、`MCPP_USAGE_MISSING_VALUE`、`MCPP_USAGE_INVALID_VALUE`、
+`MCPP_USAGE_MISSING_ARGUMENT` 或 `MCPP_USAGE_INVALID_ARGUMENT`，`suggestions` 为与未知名字最
+相近的已声明名字。`effects` 为空：什么也没有运行。`mcpp explain <code>` 解释每个代码。
 
 ## 当前边界
 

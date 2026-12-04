@@ -8,11 +8,54 @@
 
 ### Added
 
+- `--agent-skill-doc` at every level of the command tree prints how to use mcpp: the root sheet
+  (the daily loop, reading a message, the output for programs, the statuses) with an index of the
+  commands' sheets, and each command's sheet (when to use it, examples, what it reads, writes and
+  downloads, its refusals with their remedies, what it may wait for). The sheets live in
+  `docs/mcpp-skills/` and are rendered into the binary when it is built; the answer needs no
+  project, no home and no network. A test parses every example of a sheet by the command tree.
+- `mcpp help <command>` is `mcpp <command> --help`.
+- A usage error asked for JSON (`--format json`, `--message-format json`) is also a `mcpp.usage`
+  envelope on standard output: one diagnostic with a `MCPP_USAGE_*` code and the closest declared
+  names in `suggestions` (docs/50 §3).
+- `mcpp explain` answers every reason token a refusal can carry, the `MCPP_*` codes of JSON
+  diagnostics and the `E` codes, each with its remedy, from one registry; an unknown code is
+  answered with the closest codes. Three reason tokens: `lock-wait-exceeded`,
+  `lock-unavailable`, `vcs-unavailable`.
+
+- `--lock-wait <duration>` (also `MCPP_LOCK_WAIT`, `[build] lock_wait` in `mcpp.toml` and in
+  `config.toml`) bounds every wait for a lock another run holds; past it the run is refused with
+  `[lock-wait-exceeded]`, naming the holder. A wait is reported after 300 ms and then at 10 s,
+  30 s, 60 s and each minute, with the resource, the lock file and the last recorded holder, as a
+  `waiting` event under `--message-format json`. A file the system cannot lock is refused at once
+  with `[lock-unavailable]`, the system's reason and a remedy (SPEC-011).
+- `mcpp new` makes the new project a git repository with nothing committed. `--vcs git|none`
+  and `config.toml` `[new] vcs` state it; inside another git work tree or project, no repository
+  is made unless one is stated. Without git the project is made and the missing repository
+  reported, or refused with `[vcs-unavailable]` when `--vcs git` asked for one.
 - A platform of a descriptor's `xpm` table that refers to another — `macosx = { ref = "linux" }`, or
   `inherits = "linux"` (xpackage V1) — holds the versions it does not state itself and that
   platform's `deps` when it states none, as the installer reads it; versions every platform shares
   are written once. `mcpp xpkg parse` refuses a reference to a platform the table has no block for
   and a chain of references that returns to itself (SPEC-001 §10.5).
+
+### Changed
+
+- `mcpp --help` is printed from the command tree, in its groups, and ends with the line that
+  points agents at `--agent-skill-doc`; the hand-written usage text is removed. Internal commands
+  are hidden from the help and the completion.
+- A usage error is one line and at most two `help:` lines -- the closest declared names and the
+  `--help` that lists what is -- instead of the whole help. An unknown command at a lower level is
+  reported as one (exit 2); an unknown top-level command still exits 127.
+- A command that needs a project, run outside one, says
+  `no mcpp.toml in the current directory or any parent` and names the two next steps.
+- mcpp depends on mcpplibs.cmdline 0.2.0 with its `agent-skills` feature.
+- Fetching the dependencies prints one line per dependency under its manifest name, with no
+  announcement before the provider downloads, and `Updating` when its revision changes; the
+  dependencies known at one step are fetched in one call to the provider. The provider's lines
+  reach standard error through mcpp's one writer.
+- A standard library module whose record is complete is read without taking its lock; the record
+  is written by a rename and lists the files of the entry.
 
 ### Fixed
 

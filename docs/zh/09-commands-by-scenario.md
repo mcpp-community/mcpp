@@ -8,7 +8,9 @@
 **不在这里：** 每条命令含义上的细节。一个场景点名命令，并链接到拥有它的
 那一章。在此之前：[08 —— 测试](08-testing.md)。
 
-命令清单是 `mcpp --help`，每个子命令还带自己的 `--help`。本章回答的是另一个
+命令清单是 `mcpp --help`，每个子命令还带自己的 `--help`（`mcpp help <command>` 与之
+同义）；`mcpp --agent-skill-doc` 与 `mcpp <command> --agent-skill-doc` 给出二进制携带的用法
+说明（[52](52-driving-mcpp-from-a-program.md)）。本章回答的是另一个
 问题：某个情形已经发生时该用哪条命令 —— 构建目录一直在变大、一次解析结果
 出乎意料、一个描述符即将发布、一份索引可能已经陈旧。这里收的都是名字本身
 没有说出它所属场景的命令。
@@ -234,15 +236,15 @@ dependency graph:
 `--target` 与 `--toolchain` 把报告变成对当前目录并不使用的那一对的查询，
 一个目标矩阵正是这样逐格提问的。
 
-诊断里的一个错误码，可以用 `mcpp self explain` 展开：
+一个代码可以用 `mcpp explain`（亦即 `mcpp self explain`）展开：`E` 开头的错误码、JSON
+诊断的 `MCPP_*` 代码，或拒绝末尾括号中的原因码。应答说明代码的含义与补救；查不到的代码
+给出最相近的已有代码（2026.12.4.1+）：
 
 ```
-$ mcpp self explain E0006
-E0006: index requires a newer mcpp
+$ mcpp explain layer-cycle
+layer-cycle: the packages that supply the layers require one another in a circle (...)
 
-The package index declares (index.toml [index].min_mcpp) that its
-descriptors need a newer mcpp than this binary — parsing them would
-silently misbehave, so resolution stops instead. Upgrade mcpp:
+Remove one of the requires edges the message names.
 ```
 
 ## 索引新鲜度与离线构建

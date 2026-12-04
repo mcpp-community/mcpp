@@ -11,6 +11,7 @@
 | 树 | 读者 | 内容 |
 |---|---|---|
 | `docs/**` | 手上有任务的人 | mcpp 已实现的东西怎么用 |
+| [`docs/mcpp-skills/**`](../mcpp-skills/mcpp/SKILL.md) | agent，以及手上只有二进制的人 | 二进制以 `--agent-skill-doc` 打印的用法说明：英文、ASCII，每份不超过一百行 |
 | [`docs/specs/**`](../specs/README.md) | 对着机制做实现的人：索引作者、下游工具、贡献者 | 语义、约束与匹配规则，每条标注实现状态 |
 | `.agents/docs/**` | 做过某次改动的人，以及以后问「为什么是这样」的人 | 推理、实测，以及什么被推翻了 |
 | `.agents/skills/**` | 照流程执行的贡献者或 agent | 带判据的步骤 |
