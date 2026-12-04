@@ -250,6 +250,9 @@ enum class Code {
     // A lock file the system cannot lock at all: permissions, a read-only or
     // lockless file system, no descriptor left. Waiting would not end.
     LockUnavailable,
+    // `mcpp new --vcs git` made the project, and `git init` could not be
+    // done: git is not on PATH, or it failed. The project is kept.
+    VcsUnavailable,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -325,6 +328,7 @@ constexpr std::string_view name(Code c) {
                                          return "index-location-named-twice";
         case Code::LockWaitExceeded:     return "lock-wait-exceeded";
         case Code::LockUnavailable:      return "lock-unavailable";
+        case Code::VcsUnavailable:       return "vcs-unavailable";
         case Code::Other:                return "other";
     }
     return "other";

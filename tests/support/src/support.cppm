@@ -74,6 +74,7 @@ const capability gcc{"gcc", {.os = {platform::linux}, .program = {"g++"}}};
 const capability patchelf{"patchelf", {.os = {platform::linux}, .program = {"patchelf"}}};
 const capability pack{"pack", {.all = {patchelf}}};
 const capability python3{"python3", {.program = {"python3"}}};
+const capability git{"git", {.program = {"git"}}};
 const capability jq{"jq", {.program = {"jq"}}};
 const capability wine{"wine", {.os = {platform::linux}, .program = {"wine"}}};
 const capability qemu_riscv{"qemu-riscv", {.os = {platform::linux}, .program = {"qemu-system-riscv64"}}};

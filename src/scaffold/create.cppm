@@ -17,6 +17,11 @@ import mcpp.pm.resolver;
 import mcpp.scaffold;
 import mcpp.scaffold.project_name;
 import mcpp.ui;
+import mcpp.diag;
+import mcpp.run;
+import mcpp.home;
+import mcpp.libs.toml;
+import mcpp.build.refusal;   // vcs-unavailable
 import mcpp.build.test_protocol;   // the release of mtest the skeleton's tests use
 import mcpp.toolchain.target_schema;
 import mcpp.toolchain.target_rows;   // the llvm a platform skeleton pins, as the built-in rows do
@@ -169,6 +174,112 @@ void print_template_listing(const FetchedTemplatePackage& pkg,
                  pkg.selector);
 }
 
+// ── The new project's version control (design 2026-11-27 §3.8, #1038) ──────
+//
+// One concept, `vcs`, two values: `git` (the engine's default) and `none`.
+// The command's `--vcs` is the highest tier and config.toml's `[new] vcs` the
+// machine's; a project has none, for it does not exist yet. A project made
+// inside another project or a version-controlled tree is that tree's: it gets
+// no repository of its own unless `--vcs git` asks for one. `git init` runs
+// after the scaffold is committed and is not part of it: it adds nothing and
+// commits nothing, and leaves the branch name to the user's git.
+export struct VcsRequest {
+    std::string value = "git";
+    enum class From { Engine, Machine, Command } from = From::Engine;
+};
+
+namespace {
+VcsRequest g_vcs;
+
+// The variables that point git at another repository. With them `git init`
+// makes the repository elsewhere -- `mcpp new` run from a git hook does.
+// git's own list (`git rev-parse --local-env-vars`).
+const std::vector<std::string>& foreign_repository_variables() {
+    static const std::vector<std::string> names{
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+        "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+        "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+        "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"};
+    return names;
+}
+
+mcpp::run::RunResult git(std::vector<std::string> args) {
+    args.insert(args.begin(), "git");
+    mcpp::run::Options o;
+    o.unset = foreign_repository_variables();
+    o.streams = mcpp::run::Streams::output_error_kept;
+    o.report_spawn_failure = false;
+    return mcpp::run::execute(args, o);
+}
+
+// The tree `dir` is made inside, when it is another's: a git work tree, or a
+// directory that holds an mcpp.toml (a workspace's root, or any project).
+std::string enclosing_tree(const std::filesystem::path& dir) {
+    const auto parent = dir.parent_path();
+    if (auto r = git({"-C", parent.string(), "rev-parse", "--show-toplevel"});
+        r.spawn_error == 0 && r.exit_code == 0) {
+        auto top = r.output;
+        while (!top.empty() && (top.back() == '\n' || top.back() == '\r')) top.pop_back();
+        return std::format("the git work tree at {}", top);
+    }
+    std::error_code ec;
+    for (auto p = parent; !p.empty(); p = p.parent_path()) {
+        if (std::filesystem::is_regular_file(p / "mcpp.toml", ec))
+            return std::format("the project at {}", p.string());
+        if (p == p.parent_path()) break;
+    }
+    return {};
+}
+}  // namespace
+
+export void set_vcs_request(VcsRequest request) { g_vcs = std::move(request); }
+
+// The machine's `[new] vcs` (config.toml of this home, then the system's),
+// read without making a home: `mcpp new` needs none.
+export std::optional<std::string> machine_vcs() {
+    for (auto const& file : {mcpp::home::root() / "config.toml", mcpp::home::system_config_file()}) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(file, ec)) continue;
+        auto doc = mcpp::libs::toml::parse_file(file);
+        if (!doc) continue;
+        if (auto v = doc->get_string("new.vcs")) return *v;
+    }
+    return std::nullopt;
+}
+
+// After the scaffold of `dir` is committed: 0, or 1 when a `--vcs git` the
+// command stated could not be done (the project stays).
+export int init_vcs(const std::filesystem::path& dir) {
+    if (g_vcs.value == "none") return 0;
+    const bool stated = g_vcs.from == VcsRequest::From::Command;
+    const auto inside = enclosing_tree(dir);
+    if (!inside.empty() && !stated) return 0;   // the enclosing tree's; nothing to say
+    const auto r = git({"init", "--quiet", dir.string()});
+    if (r.spawn_error != 0 || r.exit_code != 0) {
+        std::string why = r.spawn_error != 0
+            ? std::format("git could not be started ({})", r.spawn_detail.empty() ? "not found on PATH" : r.spawn_detail)
+            : std::format("`git init` exited {}: {}", r.exit_code, r.error_output.empty() ? r.output : r.error_output);
+        while (!why.empty() && (why.back() == '\n' || why.back() == ' ')) why.pop_back();
+        if (stated) {
+            mcpp::build::refusal::record(mcpp::build::refusal::Code::VcsUnavailable);
+            mcpp::ui::error(std::format("{} was created, but it is not a repository: {} [vcs-unavailable]",
+                                        dir.string(), why));
+            return 1;
+        }
+        mcpp::diag::degraded("new/vcs-unavailable",
+            std::format("{} was created without a repository: {}", dir.string(), why),
+            "the directory is not a repository, and its .gitignore takes effect only once it is one",
+            std::format("`git init {}`, or `mcpp new --vcs none` (config.toml [new] vcs = \"none\")",
+                        dir.string()));
+        return 0;
+    }
+    if (!inside.empty())
+        mcpp::diag::note("new/vcs-inside-another",
+            std::format("{} is inside {}; it has a repository of its own, as --vcs git asks", dir.string(), inside));
+    mcpp::ui::status("Initialized", std::format("a git repository in {}", dir.string()));
+    return 0;
+}
+
 export int list_package_templates(const mcpp::scaffold::TemplateSpec& spec) {
     auto pkg = fetch_template_package(spec);
     if (!pkg) { mcpp::ui::error(pkg.error()); return 1; }
@@ -268,6 +379,7 @@ export int new_from_package_template(
         "{} (template {}@{}:{})", project.qualifiedName,
         pkg->selector, pkg->version,
         chosen->name));
+    if (const int vcs = init_vcs(tx.final_path()); vcs != 0) return vcs;
     // What `new` says about what it made is narration, like the `Created`
     // line above it: standard error, so that the project's creation is not
     // part of what a pipe receives.
@@ -549,6 +661,7 @@ UTest greeting{"hello greets by name", [] {
 
     mcpp::ui::line(std::format("Created {} package '{}' at {}", lib ? "lib" : gui ? "gui" : "bin",
                                project.qualifiedName, tx.final_path().string()));
+    if (const int vcs = init_vcs(tx.final_path()); vcs != 0) return vcs;
     mcpp::ui::line(lib ? std::format("Next: cd {} && mcpp build && mcpp test", project.directoryName)
                        : std::format("Next: cd {} && mcpp build && mcpp run  (or `mcpp test`)",
                                      project.directoryName));
@@ -628,6 +741,7 @@ driver = "compiler"
     }
     mcpp::ui::line(std::format("Created platform package '{}' at {}, defining {}", project.qualifiedName,
                                tx.final_path().string(), triple));
+    if (const int vcs = init_vcs(tx.final_path()); vcs != 0) return vcs;
     mcpp::ui::line(std::format("Next: cd {} && mcpp why platform", project.directoryName));
     return 0;
 }

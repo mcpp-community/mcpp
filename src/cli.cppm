@@ -555,7 +555,8 @@ int run(int argc, char** argv) {
                                             fromFlag ? "--lock-wait" : "MCPP_LOCK_WAIT", *stated));
                 return 2;
             }
-            mcpp::home::state_wait_limit(mcpp::home::WaitSource::Override, limit);
+            mcpp::home::state_wait_limit(mcpp::home::WaitSource::Override, limit,
+                                         fromFlag ? "--lock-wait" : "MCPP_LOCK_WAIT");
             mcpp::invocation::set("MCPP_LOCK_WAIT", *stated);
         }
     }
@@ -800,6 +801,8 @@ int run(int argc, char** argv) {
                 .help("bin (default) | lib | platform | [ns.]pkg[@ver][:template] — exact package template"))
             .option(cl::Option("list-templates").takes_value().value_name("PKG")
                 .help("List templates from exact [ns.]pkg[@ver]"))
+            .option(cl::Option("vcs").takes_value().value_name("VCS")
+                .help("git (default) | none: a repository for the new project; inside another project or repository, only when stated (config.toml [new] vcs)"))
             .action(cmd_new))
         .subcommand(cl::App("build")
             .description("Build the current package")

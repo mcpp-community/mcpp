@@ -77,6 +77,7 @@ struct LockFailure {
     std::string reason;                  // the system's words (Unavailable)
     std::string remedy;                  // by the reason (Unavailable)
     std::string record;                  // the last holder's record (Exceeded)
+    std::string limitSource;             // where the limit was stated (Exceeded)
     std::chrono::milliseconds waited{};
     // The refusal's sentence, with its cause and its remedy.
     std::string message() const;
@@ -92,9 +93,14 @@ void set_wait_reporter(std::function<void(const WaitReport&)> reporter);
 // lock_wait`, the machine's (config.toml `[build] lock_wait`); none of them:
 // as long as the holder holds (SPEC-011 §2). Each tier is stated when it is
 // read; the first stated is the limit.
+// `stated` names where the value was written, for the refusal that ends a
+// wait: `--lock-wait`, `MCPP_LOCK_WAIT`, `[build] lock_wait in mcpp.toml`.
 enum class WaitSource { Override, Project, Machine };
-void state_wait_limit(WaitSource source, std::optional<std::chrono::milliseconds> limit);
+void state_wait_limit(WaitSource source, std::optional<std::chrono::milliseconds> limit,
+                      std::string stated);
 std::optional<std::chrono::milliseconds> wait_limit();
+// Where the limit in force was stated; empty when there is none.
+std::string wait_limit_source();
 // `30s`, `2m`, `1h`, `500ms`, or a number of seconds; `0` does not wait.
 std::optional<std::chrono::milliseconds> parse_wait(std::string_view text);
 // The time this process spent waiting for locks others held: part of

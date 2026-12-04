@@ -579,7 +579,7 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
                 "{}: [build] lock_wait = \"{}\" is not a duration; expected a number with s, m, h or ms "
                 "(\"30s\", \"2m\"), or \"0\" for no wait", (*state.root / "mcpp.toml").string(),
                 state.m->buildConfig.lockWait));
-        mcpp::home::state_wait_limit(mcpp::home::WaitSource::Project, limit);
+        mcpp::home::state_wait_limit(mcpp::home::WaitSource::Project, limit, "[build] lock_wait in mcpp.toml");
     }
 
     // A DISTRIBUTION package is not a source tree, and building "in" one is a

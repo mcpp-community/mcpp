@@ -66,3 +66,9 @@ if [[ -d "$USER_MCPP/bin" ]]; then
         || ln -sf "$USER_MCPP/bin" "$MCPP_HOME/bin" 2>/dev/null \
         || cp -r "$USER_MCPP/bin" "$MCPP_HOME/bin"
 fi
+# A case's project is a fixture, not a repository: `mcpp new` in this home makes
+# none (design 2026-11-27 §3.8); a case of that feature states `--vcs` itself.
+# A home with no config.toml is a fresh one, whose first run writes it: left so.
+if [[ -f "$MCPP_HOME/config.toml" ]] && ! grep -q '^\[new\]' "$MCPP_HOME/config.toml"; then
+    printf '\n[new]\nvcs = "none"\n' >> "$MCPP_HOME/config.toml"
+fi

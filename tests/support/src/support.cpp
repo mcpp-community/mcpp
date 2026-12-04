@@ -368,6 +368,13 @@ e2e::outcome mcpp(std::vector<std::string> args, const fs::path& cwd, const opti
 std::optional<home> own_home_of_case();  // below, with the case's directories
 
 e2e::command mcpp_command(std::vector<std::string> args, const fs::path& cwd, const options& o) {
+    // `mcpp new` makes a git repository by default (design 2026-11-27 §3.8). A case's project is a
+    // fixture, not a repository: `--vcs none` unless the case states `--vcs` itself, which the
+    // cases of that feature do.
+    if (!args.empty() && args.front() == "new" && std::ranges::none_of(args, [](const std::string& a) {
+            return a == "--vcs" || a.starts_with("--vcs=") || a == "--list-templates";
+        }))
+        args.insert(args.begin() + 1, {"--vcs", "none"});
     e2e::command c;
     c.argv = o.wrap;
     c.argv.push_back(mcpp_path());

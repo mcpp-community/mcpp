@@ -580,6 +580,12 @@ keep_days       = 3
 # (lock-wait-exceeded). Unset: the project's [build] lock_wait, else wait as
 # long as the holder holds. --lock-wait and MCPP_LOCK_WAIT override it.
 # lock_wait = "10m"
+
+[new]
+# Version control for a project `mcpp new` creates: "git" makes a repository
+# (no commit; the branch is git's), "none" makes none. A project created inside
+# another project or repository gets one only with `mcpp new --vcs git`.
+# vcs = "git"
 )";
 }
 
@@ -1135,7 +1141,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     // The machine's tier of the wait limit (design 2026-11-27 §3.7.2).
     if (auto v = doc->get_string("build.lock_wait")) {
         if (auto limit = mcpp::home::parse_wait(*v))
-            mcpp::home::state_wait_limit(mcpp::home::WaitSource::Machine, limit);
+            mcpp::home::state_wait_limit(mcpp::home::WaitSource::Machine, limit, "[build] lock_wait in config.toml");
         else
             mcpp::diag::warning("config", std::format("{}: ignoring [build] lock_wait = \"{}\", which is "
                                                       "not a duration (\"30s\", \"2m\", \"0\")",

@@ -53,6 +53,25 @@ export int cmd_new(const mcpplibs::cmdline::ParsedArgs& parsed) {
         return 2;
     }
 
+    // The version control of the new project: `--vcs`, else config.toml's
+    // `[new] vcs`, else git (design 2026-11-27 §3.8).
+    {
+        mcpp::scaffold::VcsRequest vcs;
+        auto valid = [](std::string_view v) { return v == "git" || v == "none"; };
+        if (auto v = parsed.value("vcs")) {
+            if (!valid(*v)) {
+                mcpp::ui::error(std::format("--vcs '{}': expected git or none", *v));
+                return 2;
+            }
+            vcs = {*v, mcpp::scaffold::VcsRequest::From::Command};
+        } else if (auto m = mcpp::scaffold::machine_vcs()) {
+            if (valid(*m)) vcs = {*m, mcpp::scaffold::VcsRequest::From::Machine};
+            else mcpp::diag::warning("config", std::format(
+                "ignoring [new] vcs = \"{}\" of config.toml: expected \"git\" or \"none\"", *m));
+        }
+        mcpp::scaffold::set_vcs_request(std::move(vcs));
+    }
+
     // `--template` exact package SPEC:
     //   builtin registry (bin, lib; gui = transitional alias), else a
     //   package template: [ns.]pkg | [ns.]pkg:tmpl | [ns.]pkg@ver:tmpl.

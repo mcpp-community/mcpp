@@ -136,9 +136,9 @@ UTest a_turn_is_held_once_and_nests{"PlatformFs/ATurnIsHeldOnceAndNests", [] {
     std::atomic<bool> inside{false};
     std::atomic<int> overlaps{0};
     auto hold = [&](bool* waited) {
-        mcpp::home::Turn outer(dir.path, ".turn", "test", std::chrono::seconds(60), {}, waited);
+        mcpp::home::Turn outer(dir.path, ".turn", {.resource = "the test's turn", .doing = "test"}, waited);
         {
-            mcpp::home::Turn inner(dir.path, ".turn", "test", std::chrono::seconds(60), {});
+            mcpp::home::Turn inner(dir.path, ".turn", {.resource = "the test's turn", .doing = "test"});
             if (inside.exchange(true)) ++overlaps;
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
             inside = false;
@@ -161,10 +161,10 @@ UTest a_turn_is_held_once_and_nests{"PlatformFs/ATurnIsHeldOnceAndNests", [] {
     bool linkedWaited = false;
     {
         std::optional<mcpp::home::Turn> held;
-        held.emplace(dir.path, ".turn", "test", std::chrono::seconds(60), std::function<void(std::string_view)>{});
+        held.emplace(dir.path, ".turn", mcpp::home::LockRequest{.resource = "the test's turn", .doing = "test"});
         std::jthread other([&] {
-            mcpp::home::Turn through(std::filesystem::canonical(link), ".turn", "test", std::chrono::seconds(60), {},
-                                     &linkedWaited);
+            mcpp::home::Turn through(std::filesystem::canonical(link), ".turn",
+                                     {.resource = "the test's turn", .doing = "test"}, &linkedWaited);
         });
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         held.reset();
@@ -172,4 +172,77 @@ UTest a_turn_is_held_once_and_nests{"PlatformFs/ATurnIsHeldOnceAndNests", [] {
     }
     std::filesystem::remove(link, ec);
     expect(linkedWaited) << "a turn reached through a link was not the same turn";
+}};
+
+// THE ONE WAIT (design 2026-11-27 §3.7): a wait for a lock another holder holds is reported, first
+// with everything and then one line at a time, and ends at the limit with the holder's record; a
+// file that cannot be locked at all is refused at once, never waited for.
+UTest a_wait_is_reported_and_ends_at_its_limit{"PlatformFs/AWaitIsReportedAndEndsAtItsLimit", [] {
+    TempDir dir;
+    std::vector<mcpp::home::WaitReport> reports;
+    std::mutex m;
+    mcpp::home::set_wait_reporter([&](const mcpp::home::WaitReport& r) {
+        std::lock_guard g(m);
+        reports.push_back(r);
+    });
+    auto held = mcpp::home::FileLock::acquire(dir.path, ".lock", {.resource = "the test's lock", .doing = "holding"});
+    expect(fatal(held.has_value()));
+    mcpp::home::state_wait_limit(mcpp::home::WaitSource::Override, std::chrono::milliseconds(700), "--lock-wait");
+    // Another open file description of the same file: flock and LockFileEx exclude it as they
+    // exclude another process.
+    std::expected<mcpp::home::FileLock, mcpp::home::LockFailure> second = std::unexpected(mcpp::home::LockFailure{});
+    std::jthread other([&] {
+        second = mcpp::home::FileLock::acquire(dir.path, ".lock", {.resource = "the test's lock", .doing = "waiting"});
+    });
+    other.join();
+    mcpp::home::state_wait_limit(mcpp::home::WaitSource::Override, std::nullopt, "");
+    mcpp::home::set_wait_reporter({});
+    expect(fatal(!second.has_value()));
+    expect(second.error().kind == mcpp::home::LockFailure::Kind::Exceeded);
+    expect(eq(second.error().token(), std::string_view("lock-wait-exceeded")));
+    expect(second.error().message().find("the limit --lock-wait states") != std::string::npos) << second.error().message();
+    expect(second.error().message().find("doing=") == std::string::npos);
+    expect(fatal(!reports.empty())) << "the wait was not reported";
+    expect(reports.front().first);
+    expect(eq(reports.front().resource, std::string("the test's lock")));
+    expect(mcpp::home::parse_holder(reports.front().record).doing == "holding") << reports.front().record;
+}};
+
+UTest a_wait_limit_is_read_by_tier{"PlatformFs/AWaitLimitIsReadByTier", [] {
+    using mcpp::home::WaitSource;
+    expect(eq(mcpp::home::parse_wait("30s")->count(), 30'000));
+    expect(eq(mcpp::home::parse_wait("2m")->count(), 120'000));
+    expect(eq(mcpp::home::parse_wait("500ms")->count(), 500));
+    expect(eq(mcpp::home::parse_wait("0")->count(), 0));
+    expect(!mcpp::home::parse_wait("soon").has_value());
+    expect(!mcpp::home::parse_wait("5 s").has_value());
+    mcpp::home::state_wait_limit(WaitSource::Machine, std::chrono::milliseconds(3000), "config");
+    mcpp::home::state_wait_limit(WaitSource::Project, std::chrono::milliseconds(2000), "project");
+    expect(eq(mcpp::home::wait_limit()->count(), 2000));
+    expect(eq(mcpp::home::wait_limit_source(), std::string("project")));
+    mcpp::home::state_wait_limit(WaitSource::Override, std::chrono::milliseconds(1000), "--lock-wait");
+    expect(eq(mcpp::home::wait_limit()->count(), 1000));
+    for (auto w : {WaitSource::Override, WaitSource::Project, WaitSource::Machine})
+        mcpp::home::state_wait_limit(w, std::nullopt, "");
+    expect(!mcpp::home::wait_limit().has_value());
+}};
+
+UTest a_file_that_cannot_be_locked_is_refused_at_once{"PlatformFs/AFileThatCannotBeLockedIsRefusedAtOnce", [] {
+    // Windows grants an administrator what the permissions here would deny; the refusal by the
+    // system's own words is the same code on every system.
+    if constexpr (mcpplibs::os::is_windows) return;
+    TempDir dir;
+    { std::ofstream(dir.path / ".lock") << ""; }
+    std::filesystem::permissions(dir.path / ".lock", std::filesystem::perms::none);
+    // A user that reads every file (root) opens it anyway: nothing to observe.
+    if (std::ifstream(dir.path / ".lock")) return;
+    const auto start = std::chrono::steady_clock::now();
+    auto r = mcpp::home::FileLock::acquire(dir.path, ".lock", {.resource = "the test's lock"});
+    expect(std::chrono::steady_clock::now() - start < std::chrono::seconds(1)) << "it waited";
+    expect(fatal(!r.has_value()));
+    expect(r.error().kind == mcpp::home::LockFailure::Kind::Unavailable);
+    expect(eq(r.error().token(), std::string_view("lock-unavailable")));
+    expect(!r.error().reason.empty());
+    expect(!r.error().remedy.empty());
+    std::filesystem::permissions(dir.path / ".lock", std::filesystem::perms::owner_all);
 }};

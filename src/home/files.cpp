@@ -118,6 +118,7 @@ std::function<void(const WaitReport&)>& reporter_slot() {
     return r;
 }
 std::array<std::optional<std::chrono::milliseconds>, 3> g_limits;
+std::array<std::string, 3> g_limitSources;
 std::atomic<long long> g_waitedMs{0};
 
 void report(const WaitReport& r) {
@@ -142,9 +143,17 @@ void set_wait_reporter(std::function<void(const WaitReport&)> reporter) {
     std::lock_guard g(g_waitMutex);
     reporter_slot() = std::move(reporter);
 }
-void state_wait_limit(WaitSource source, std::optional<std::chrono::milliseconds> limit) {
+void state_wait_limit(WaitSource source, std::optional<std::chrono::milliseconds> limit,
+                      std::string stated) {
     std::lock_guard g(g_waitMutex);
     g_limits[static_cast<std::size_t>(source)] = limit;
+    g_limitSources[static_cast<std::size_t>(source)] = std::move(stated);
+}
+std::string wait_limit_source() {
+    std::lock_guard g(g_waitMutex);
+    for (std::size_t i = 0; i < g_limits.size(); ++i)
+        if (g_limits[i]) return g_limitSources[i];
+    return {};
 }
 std::optional<std::chrono::milliseconds> wait_limit() {
     std::lock_guard g(g_waitMutex);
@@ -173,12 +182,12 @@ std::optional<std::chrono::milliseconds> parse_wait(std::string_view text) {
 std::string LockFailure::message() const {
     if (kind == Kind::Unavailable)
         return std::format("cannot lock {} for {}: {}; {}", file.string(), resource, reason, remedy);
-    return std::format("waited {}s for {} ({}), the limit the wait was given; last recorded holder: {}. "
+    return std::format("waited {}s for {} ({}), the limit {} states; last recorded holder: {}. "
                        "It ends when that process does; wait longer with --lock-wait <duration>, or stop "
                        "the holder (`{}` lists it)",
                        std::chrono::duration_cast<std::chrono::seconds>(waited).count(), resource,
-                       file.string(), describe(parse_holder(record), now_seconds()),
-                       native::holder_listing(file));
+                       file.string(), limitSource.empty() ? std::string("the wait limit") : limitSource,
+                       describe(parse_holder(record), now_seconds()), native::holder_listing(file));
 }
 
 std::string_view LockFailure::token() const {
@@ -244,7 +253,8 @@ std::expected<FileLock, LockFailure> FileLock::acquire(
             g_waitedMs += elapsed.count();
             return std::unexpected(LockFailure{.kind = LockFailure::Kind::Exceeded, .file = file,
                                                .resource = request.resource,
-                                               .record = holder(dir, name), .waited = elapsed});
+                                               .record = holder(dir, name),
+                                               .limitSource = wait_limit_source(), .waited = elapsed});
         }
         if (attempt.held && elapsed >= reportAt) {
             report({.resource = request.resource, .file = file, .record = holder(dir, name),
