@@ -748,6 +748,93 @@ package = {
     expect(eq(e[5].revision, 0));   // nor is a negative number
 }};
 
+// A version stated through a local table is read through it (design
+// 2026-11-27 §3.1): before, it read as revision 0 while the installer recorded
+// the table's revision, and every build reinstalled the package. A form the
+// reader does not follow is unread, its revision none rather than 0.
+UTest a_version_through_a_local_table_is_read{"ListXpkgVersions/AVersionThroughALocalTableIsRead", [] {
+    constexpr auto src = R"(
+local versions = {
+    ["1.0.0"] = { url = "u", sha256 = "a", revision = 1 },
+}
+local snapshot = { url = "u", sha256 = "b", revision = 2 }
+package = {
+    name = "refs",
+    xpm = {
+        linux = {
+            ["1.0.0"] = versions["1.0.0"],
+            ["2.0.0"] = snapshot,
+            ["3.0.0"] = make_entry("3.0.0"),
+        },
+    },
+}
+)";
+    auto e = mcpp::manifest::list_xpkg_version_entries(
+        src, mcpp::toolchain::platform::TargetPlatform::for_lint_of("linux"));
+    expect(fatal(eq(e.size(), 3u)));
+    expect(eq(e[0].sha256, "a"));  expect(eq(e[0].revision, 1));  expect(!e[0].unread);
+    expect(eq(e[1].sha256, "b"));  expect(eq(e[1].revision, 2));  expect(!e[1].unread);
+    expect(bool(e[2].unread));     expect(!e[2].revision.has_value());
+}};
+
+// THE PLATFORM REFERENCE (xpackage V1; libxpkg 0.0.64): one artifact for every
+// system is written once. A block that refers to another holds the versions
+// it lacks, after its own, and its deps when it states none; `inherits` is
+// the other spelling, and the chain is followed.
+UTest a_platform_reference_holds_what_it_lacks{"ListXpkgVersions/APlatformReferenceHoldsWhatItLacks", [] {
+    constexpr auto src = R"(
+package = {
+    name = "shared",
+    xpm = {
+        linux = {
+            deps = { "xim:zlib@1.3.1" },
+            ["1.0.0"] = { url = "u", sha256 = "a", revision = 1 },
+            ["2.0.0"] = { url = "u", sha256 = "b" },
+        },
+        macosx = {
+            ref = "linux",
+            ["2.0.0"] = { url = "m", sha256 = "own" },
+        },
+        windows = { inherits = "macosx", deps = {} },
+    },
+}
+)";
+    using mcpp::toolchain::platform::TargetPlatform;
+    auto mac = mcpp::manifest::list_xpkg_version_entries(src, TargetPlatform::for_lint_of("macosx"));
+    expect(fatal(eq(mac.size(), 2u)));
+    expect(eq(mac[0].version, "2.0.0"));  expect(eq(mac[0].sha256, "own"));
+    expect(eq(mac[1].version, "1.0.0"));  expect(eq(mac[1].revision, 1));
+    auto win = mcpp::manifest::list_xpkg_version_entries(src, TargetPlatform::for_lint_of("windows"));
+    expect(fatal(eq(win.size(), 2u)));
+    expect(eq(win[0].sha256, "own"));     expect(eq(win[1].sha256, "a"));
+    auto macDeps = mcpp::manifest::xpkg_runtime_deps(src, TargetPlatform::for_lint_of("macosx"));
+    expect(fatal(eq(macDeps.size(), 1u)));
+    expect(eq(macDeps[0], "xim:zlib@1.3.1"));
+    expect(mcpp::manifest::xpkg_runtime_deps(src, TargetPlatform::for_lint_of("windows")).empty());
+    expect(mcpp::manifest::xpkg_platform_reference_problems(src).empty());
+}};
+
+// A reference to a platform xpm has no table for, or back into its own chain,
+// ends the chain for every reader; the lint names it.
+UTest a_platform_reference_to_nothing_is_named{"ListXpkgVersions/APlatformReferenceToNothingIsNamed", [] {
+    constexpr auto src = R"(
+package = {
+    name = "broken",
+    xpm = {
+        linux   = { ref = "windows" },
+        windows = { ref = "linux" },
+        macosx  = { ref = "linx" },
+    },
+}
+)";
+    auto problems = mcpp::manifest::xpkg_platform_reference_problems(src);
+    expect(fatal(eq(problems.size(), 3u)));
+    expect(problems[0].find("refers back") != std::string::npos);
+    expect(problems[1].find("'linx', which xpm has no table for") != std::string::npos);
+    expect(mcpp::manifest::list_xpkg_version_entries(
+        src, mcpp::toolchain::platform::TargetPlatform::for_lint_of("macosx")).empty());
+}};
+
 // The scanner used to walk the platform table character by character, so a
 // bracket key nested inside a version's own body (mirror tables write
 // `["GLOBAL"] = "https://..."`) counted as a published version.

@@ -32,7 +32,9 @@ import mcpp.build.build_program;
 import mcpp.build.backend;      // BuildOptions for the tool sub-build
 import mcpp.build.ninja;        // make_ninja_backend — driving that sub-build
 import mcpp.config;
+import mcpp.buildopt.registry;   // batch-fetch: whether the walk fetches by waves
 import mcpp.home.files;   // the home's install turn
+import mcpp.toolchain.fingerprint;   // hash_string: a stable key for a payload's record
 import mcpp.fetcher;
 import mcpp.pm.package_fetcher;   // the offline refusals every install path says alike
 import mcpp.fetcher.progress;
@@ -733,6 +735,10 @@ struct LoadVersionDepCtx {
     bool useProjectEnv = false;
     std::optional<std::string> luaContent;
     std::optional<std::filesystem::path> installed;
+    // The revision this reader read of the entry (none: a form it does not
+    // read), and the one a payload about to be replaced recorded.
+    std::optional<int> recipeRevision;
+    std::optional<int> reinstallFrom;
 };
 
 // The body of the `readLuaContent` closure the single-function version of
@@ -774,6 +780,65 @@ step4a_find_raw_installed(PrepareState& state, LoadVersionDepCtx& ctx) {
     return fetcher.install_path(ctx.ns, ctx.shortName, ctx.version);
 }
 
+// THE READER AND THE INSTALLER DISAGREEING ABOUT A REVISION (design
+// 2026-11-27 §3.11.2, point 2). Right after an install the two read the same
+// entry, so a difference is the reader's misreading, not a change. It is
+// recorded in the home, keyed by the payload and the two numbers, so that the
+// next build that reads the same pair takes the payload as current instead of
+// reinstalling it again; a descriptor that later changes its revision reads a
+// different pair and is reinstalled once.
+static std::filesystem::path disagreement_record(const mcpp::config::GlobalConfig& cfg,
+                                                 const std::filesystem::path& payload) {
+    const auto spelled = payload.lexically_normal().u8string();
+    return cfg.metaCacheDir / "revision-reads"
+        / mcpp::toolchain::hash_string(std::string_view(reinterpret_cast<const char*>(spelled.data()), spelled.size()));
+}
+
+static bool known_disagreement(const mcpp::config::GlobalConfig& cfg, const std::filesystem::path& payload,
+                               int read, int installed) {
+    const auto text = mcpp::home::read_whole(disagreement_record(cfg, payload));
+    return text && *text == std::format("{} {}\n", read, installed);
+}
+
+static void check_read_revision(PrepareState& state, LoadVersionDepCtx& ctx) {
+    if (!ctx.installed || !ctx.recipeRevision) return;
+    const auto installed = mcpp::provider::revision_of(*ctx.installed);
+    auto cfg = state.get_cfg(true);
+    if (!installed || !cfg) return;
+    const auto record = disagreement_record(**cfg, *ctx.installed);
+    if (*installed == *ctx.recipeRevision) {
+        std::error_code ec;
+        std::filesystem::remove(record, ec);
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(record.parent_path(), ec);
+    if (!mcpp::home::write_replacing(record, std::format("{} {}\n", *ctx.recipeRevision, *installed))) return;
+    mcpp::diag::degraded("fetch/revision-misread",
+        std::format("{} v{}: this mcpp read revision {} of the index entry, and the installer recorded {} "
+                    "for the payload it just installed from the same entry",
+                    ctx.depName, ctx.version, *ctx.recipeRevision, *installed),
+        "the revision of this entry is not taken into account: the payload is judged by its files, "
+        "and a later change of the entry's revision may not reinstall it",
+        "write the entry's version as a table in place, or update mcpp");
+}
+
+// THE INSTALL HOOK'S ENVIRONMENT (#613) for the length of one call of the
+// provider, under the names and the rule a build program gets
+// (`install_hook_env`): one call of one dependency, or a wave.
+struct InstallHookScope {
+    std::vector<std::unique_ptr<mcpp::invocation::ScopedEnv>> vars;
+    explicit InstallHookScope(PrepareState& state) {
+        mcpp::build::BuildProgramEnv hookEnv;
+        fill_target_build_env(hookEnv, *state.m, state.tc ? &*state.tc : nullptr,
+                              state.cfg_opt ? &*state.cfg_opt : nullptr);
+        hookEnv.targetTriple = state.overrides.target_triple;
+        hookEnv.targetProvider = state.targetChoice.provider;
+        for (auto const& [name, value] : mcpp::build::install_hook_env(hookEnv))
+            vars.push_back(std::make_unique<mcpp::invocation::ScopedEnv>(name, value));
+    }
+};
+
 static std::expected<void, std::string>
 step4a_load_version_dep_locate(PrepareState& state, LoadVersionDepCtx& ctx) {
         // ─── Routing: check if this dep's namespace maps to a custom index ──
@@ -803,19 +868,28 @@ step4a_load_version_dep_locate(PrepareState& state, LoadVersionDepCtx& ctx) {
         // complete it is, and goes back through xlings, which reinstalls it
         // and records the new revision. A payload with no xlings record at
         // all is judged by the marker alone, as before.
-        const int recipeRevision = [&] {
+        // NONE WHEN THE ENTRY IS WRITTEN IN A FORM THE READER DOES NOT READ:
+        // an unknown revision does not take part in the judgement, which then
+        // rests on the payload's files as for a payload with no record. Taking it
+        // for 0 reinstalled such a package on every build.
+        const std::optional<int> recipeRevision = [&]() -> std::optional<int> {
             if (!ctx.luaContent) return 0;
             for (auto const& e : mcpp::manifest::list_xpkg_version_entries(
                      *ctx.luaContent, *state.targetPlatform))
                 if (e.version == ctx.version) return e.revision;
             return 0;
         }();
+        ctx.recipeRevision = recipeRevision;
         auto revisionIsCurrent = [&](const std::filesystem::path& p) {
             const auto installed = mcpp::provider::revision_of(p);
-            if (!installed || *installed == recipeRevision) return true;
+            if (!installed || !recipeRevision || *installed == *recipeRevision) return true;
+            if (auto cfg = state.get_cfg(true);
+                cfg && known_disagreement(**cfg, p, *recipeRevision, *installed))
+                return true;
             mcpp::log::verbose("fetcher", std::format(
                 "{}@{}: installed revision {}, descriptor revision {}; reinstalling",
-                ctx.depName, ctx.version, *installed, recipeRevision));
+                ctx.depName, ctx.version, *installed, *recipeRevision));
+            ctx.reinstallFrom = installed;
             return false;
         };
 
@@ -833,6 +907,9 @@ step4a_load_version_dep_locate(PrepareState& state, LoadVersionDepCtx& ctx) {
 
         // For custom indices, try project-level data roots first.
         ctx.installed = findCompleteInstalled();
+        if (ctx.installed)
+            mcpp::log::verbose("fetcher", std::format("{} v{}: installed at {}; used as it is",
+                                                      ctx.depName, ctx.version, ctx.installed->string()));
 
     return {};
 }
@@ -980,7 +1057,17 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
             if (mcpp::effects::install_sources() == mcpp::effects::InstallSources::None)
                 return std::unexpected(mcpp::pm::offline_without_sources(
                     std::format("dependency '{}' v{}", displayName, version)));
-            mcpp::ui::info("Downloading", std::format("{} v{}", displayName, version));
+            // NO LINE IS PRINTED BEFORE THE PROVIDER IS ASKED (design 2026-11-27
+            // §3.11.2, point 6): a line appears when the provider reports a
+            // download, named as the manifest names the dependency, and its
+            // completion replaces it. A payload replaced because the entry's
+            // revision changed says so with its verb.
+            const mcpp::fetcher::DownloadLabel label{
+                std::format("{} v{}{}", displayName, version,
+                            ctx.reinstallFrom && ctx.recipeRevision
+                                ? std::format(" (revision {} to {})", *ctx.reinstallFrom, *ctx.recipeRevision)
+                                : std::string{}),
+                ctx.reinstallFrom ? "Updating" : "" };
 
             // #238: retain whatever error/warn text the child DID emit so we
             // can fold it into a diagnostic if install_packages exits non-zero.
@@ -1008,14 +1095,16 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
                     auto argsJson = std::format(
                         R"({{"targets":["{}"],"yes":true}})", target);
                     mcpp::fetcher::InstallProgressHandler progress;
+                    progress.labels.emplace(target, label);
                     auto r = mcpp::provider::open(projEnv)->call("install_packages", argsJson, &progress);
                     capturedChildError = progress.captured_error();
                     if (!r) return std::unexpected(mcpp::pm::CallError{r.error()});
                     append_xlings_stderr(capturedChildError, *r);
                     return *r;
                 }
-                std::vector<std::string> targets{ std::move(target) };
                 mcpp::fetcher::InstallProgressHandler progress;
+                progress.labels.emplace(target, label);
+                std::vector<std::string> targets{ std::move(target) };
                 auto r = fetcher.install(targets, &progress);
                 capturedChildError = progress.captured_error();
                 if (r) append_xlings_stderr(capturedChildError, *r);
@@ -1056,18 +1145,7 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
             // not name the variant, because the store is keyed by package and
             // version. Scoped: restored when this dependency's install returns,
             // compat retries below included.
-            mcpp::build::BuildProgramEnv hookEnv;
-            fill_target_build_env(hookEnv, *state.m, state.tc ? &*state.tc : nullptr, state.cfg_opt ? &*state.cfg_opt : nullptr);
-            hookEnv.targetTriple = state.overrides.target_triple;
-            hookEnv.targetProvider = state.targetChoice.provider;
-            // Six names, fixed by install_hook_env; one guard each.
-            const auto hookVars = mcpp::build::install_hook_env(hookEnv);
-            mcpp::invocation::ScopedEnv hookVar0(hookVars.at(0).first, hookVars.at(0).second);
-            mcpp::invocation::ScopedEnv hookVar1(hookVars.at(1).first, hookVars.at(1).second);
-            mcpp::invocation::ScopedEnv hookVar2(hookVars.at(2).first, hookVars.at(2).second);
-            mcpp::invocation::ScopedEnv hookVar3(hookVars.at(3).first, hookVars.at(3).second);
-            mcpp::invocation::ScopedEnv hookVar4(hookVars.at(4).first, hookVars.at(4).second);
-            mcpp::invocation::ScopedEnv hookVar5(hookVars.at(5).first, hookVars.at(5).second);
+            const InstallHookScope hookScope(state);
             auto r = install_one(target);
             // A MISS AT INSTALL REFRESHES THE INDEX, THEN ASKS ONCE MORE. The
             // walk refreshes when a descriptor is missing, and deliberately not
@@ -1126,8 +1204,6 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
                          std::format("compat:{}@{}", shortName, version),
                          std::format("compat.{}@{}", shortName, version) }) {
                     if (compatTarget == target) continue;
-                    mcpp::ui::info("Downloading", std::format("{} v{}",
-                        compatTarget.substr(0, compatTarget.rfind('@')), version));
                     attempted.push_back(compatTarget);
                     r = install_one(compatTarget);
                     if (!r || r->exitCode == 0) break;
@@ -1201,6 +1277,7 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
             }
             // After install, check project data first for custom index packages.
             ctx.installed = step4a_find_raw_installed(state, ctx);
+            if (ctx.installed) check_read_revision(state, ctx);
             if (!ctx.installed) {
                 // Where the payload was expected, so that a provider that
                 // placed it elsewhere is seen at once.
@@ -1313,6 +1390,79 @@ std::expected<void, std::string> phase4a_graph_load(PrepareState& state) {
         if (auto r = step4a_load_version_dep_fetch(state, ctx); !r)
             return std::unexpected(r.error());
         return step4a_load_version_dep_read_manifest(state, ctx);
+    };
+    state.prefetchPending = [&]() {
+        if (mcpp::effects::install_sources() == mcpp::effects::InstallSources::None) return;
+        if (!mcpp::buildopt::registry::on(mcpp::buildopt::registry::kBatchFetch,
+                                          state.m->buildConfig.batchFetch,
+                                          [](std::string_view bad) {
+                                              mcpp::diag::warning("build", std::format(
+                                                  "ignoring invalid batch_fetch '{}' (expected \"waves\" or \"each\")", bad));
+                                          }))
+            return;
+        auto cfg = state.get_cfg(true);
+        if (!cfg) return;
+        struct Pending { LoadVersionDepCtx ctx; std::string target; };
+        std::vector<Pending> pending;
+        for (auto const& item : state.worklist) {
+            auto const& spec = item.spec;
+            // An exact version of a named namespace, with no patches: what the
+            // walk would ask of the provider as it is. A range is pinned by the
+            // walk first, and an unqualified name is routed by it.
+            if (!spec.isVersion() || !spec.patches.empty() || spec.namespace_.empty()
+                || mcpp::pm::is_version_constraint(spec.version))
+                continue;
+            LoadVersionDepCtx ctx;
+            ctx.depName = item.name;
+            ctx.ns = spec.namespace_;
+            ctx.shortName = spec.shortName.empty() ? item.name : spec.shortName;
+            ctx.version = spec.version;
+            if (!state.prefetchConsidered.insert(std::format("{}:{}@{}", ctx.ns, ctx.shortName, ctx.version)).second)
+                continue;
+            if (!step4a_load_version_dep_locate(state, ctx)) continue;
+            if (ctx.installed || ctx.useProjectEnv || !ctx.luaContent) continue;
+            if (mcpp::manifest::xpkg_name_form_violation_from_lua(*ctx.luaContent)) continue;
+            // An inline descriptor with mcpp dependencies has them installed
+            // before its own hook runs; the path of one dependency does that.
+            if (mcpp::pm::descriptor_is_inline(*ctx.luaContent)) {
+                auto own = mcpp::manifest::synthesize_from_xpkg_lua(*ctx.luaContent, ctx.shortName, ctx.version,
+                                                                    *state.targetPlatform);
+                if (!own || !own->dependencies.empty()) continue;
+            }
+            auto target = std::format("{}@{}",
+                mcpp::manifest::xpkg_wire_address(*ctx.luaContent, ctx.ns, ctx.shortName).target, ctx.version);
+            pending.push_back({std::move(ctx), std::move(target)});
+        }
+        // One dependency gains nothing from a wave; its own path says more.
+        if (pending.size() < 2) return;
+        std::vector<std::string> targets;
+        mcpp::fetcher::InstallProgressHandler progress;
+        for (auto const& p : pending) {
+            targets.push_back(p.target);
+            progress.labels.emplace(p.target, mcpp::fetcher::DownloadLabel{
+                std::format("{}.{} v{}", p.ctx.ns, p.ctx.shortName, p.ctx.version),
+                p.ctx.reinstallFrom ? "Updating" : ""});
+        }
+        const auto provider = mcpp::provider::open(mcpp::config::make_xlings_env(**cfg));
+        bool waited = false;
+        mcpp::home::Turn turn(provider->state_dir(), mcpp::provider::kStateTurn,
+                              std::format("installing {} dependencies", pending.size()),
+                              std::chrono::milliseconds(0),
+                              [](std::string_view holder) {
+                                  mcpp::ui::status("Waiting", holder.empty()
+                                      ? std::string("for another mcpp of this home to finish an install")
+                                      : std::format("for another mcpp of this home, {}", holder));
+                              }, &waited);
+        const InstallHookScope hookScope(state);
+        mcpp::fetcher::Fetcher fetcher(**cfg);
+        auto r = fetcher.install(targets, &progress);
+        mcpp::log::verbose("fetcher", std::format("a wave of {} dependencies: {}", targets.size(),
+            !r ? r.error().message : r->exitCode == 0 ? std::string("installed")
+                                   : std::format("the provider exited {}; each not installed is asked alone", r->exitCode)));
+        for (auto& p : pending) {
+            if (!step4a_load_version_dep_locate(state, p.ctx)) continue;
+            if (p.ctx.installed) check_read_revision(state, p.ctx);
+        }
     };
     state.loadVersionDepVariant = [&](const std::string& depName,
                                       const std::string& ns,

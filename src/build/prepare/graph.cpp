@@ -2217,6 +2217,7 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
                 state.laterWaves.erase(next);
                 continue;
             }
+            if (state.prefetchPending) state.prefetchPending();
             WorklistItemCtx ctx;
             ctx.item = std::move(state.worklist.front());
             state.worklist.pop_front();

@@ -53,6 +53,12 @@ inline constexpr KeyClass kKeyRegistry[] = {
     {"build", "allow_host_tools",        KeyScope::Configuration, KeyMerge::Scalar,  false, false},
     {"build", "offline",                 KeyScope::Configuration, KeyMerge::Scalar,  false, false},
     {"build", "bmi_schedule",            KeyScope::Configuration, KeyMerge::Scalar,  false, false},
+    // Two entries of the build optimizations (SPEC-019): dependencies fetched
+    // by waves, and a plan's lock that is its selection's.
+    {"build", "batch_fetch",             KeyScope::Configuration, KeyMerge::Scalar,  false, false},
+    {"build", "plan_locks",              KeyScope::Configuration, KeyMerge::Scalar,  false, false},
+    // The longest a command waits for a lock another process holds (SPEC-011 §2).
+    {"build", "lock_wait",               KeyScope::Configuration, KeyMerge::Scalar,  false, false},
     // The memory a compiler may start below (SPEC-004 §9, design 2026-11-20 §5.5, mcpp#802).
     {"build", "memory_threshold",        KeyScope::Configuration, KeyMerge::Scalar,  false, false},
     {"build", "build_program_timeout",   KeyScope::Package,       KeyMerge::Scalar,  false, false},

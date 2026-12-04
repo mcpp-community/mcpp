@@ -1168,6 +1168,11 @@ export std::string root_position_key(
     if (!abiLongjmp.empty()) field("abi_longjmp", abiLongjmp);
     field("accel", b.accel);
     field("bmi_schedule", b.bmiSchedule);
+    // Joined where stated, as `abi longjmp` is: a project that states none keeps
+    // the key an earlier engine wrote.
+    if (!b.batchFetch.empty()) field("batch_fetch", b.batchFetch);
+    if (!b.planLocks.empty()) field("plan_locks", b.planLocks);
+    if (!b.lockWait.empty()) field("lock_wait", b.lockWait);
     field("private_fragment", b.privateFragment);
     field("jobs", b.jobs);
     field("memory_threshold", b.memoryThreshold);
@@ -1247,6 +1252,9 @@ virtual_workspace_root(const mcpp::manifest::Manifest& workspace,
     b.runExclusive = f.runExclusive;
     b.jobs = f.jobs;
     b.bmiSchedule = f.bmiSchedule;
+    b.batchFetch = f.batchFetch;
+    b.planLocks = f.planLocks;
+    b.lockWait = f.lockWait;
     b.privateFragment = f.privateFragment;
     b.accel = f.accel;
     b.staticStdlib = f.staticStdlib;

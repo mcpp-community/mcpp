@@ -56,13 +56,21 @@ namespace {
 
 // Right-pad a verb to 12 columns for bootstrap status lines, on standard
 // error: the stream mcpp.ui narrates on.
+// THROUGH THE NARRATION STREAM'S ONE WRITER (design 2026-11-27 §3.11.2, point
+// 4). A line written to standard error beside mcpp.ui moved the cursor under a
+// live region the module had drawn, so its next frame rose one row too few and
+// left the first bar of a download on the screen.
 void print_status(std::string_view verb, std::string_view msg) {
-    constexpr std::size_t W = 12;
-    if (verb.size() >= W) {
-        std::println(libc::stderr(), "{} {}", verb, msg);
-    } else {
-        std::println(libc::stderr(), "{}{} {}", std::string(W - verb.size(), ' '), verb, msg);
-    }
+    mcpp::ui::status(verb, msg);
+}
+
+// Which source a download is taken from: said when it changes after the first
+// attempt (a retry on another host is news); the first attempt is in -v.
+void print_source(std::string_view name, std::string_view host, int attempt) {
+    if (attempt <= 1)
+        mcpp::log::verbose("xlings", std::format("{} from {} (attempt {})", name, host, attempt));
+    else
+        print_status("Source", std::format("{} {} (attempt {})", name, host, attempt));
 }
 
 std::filesystem::path default_index_dir(const Env& env) {
@@ -1348,8 +1356,7 @@ call(const Env& env, std::string_view capability,
                         for (const auto& file : progress->files)
                             if (!file.sourceHost.empty() && sourceAttempts[file.name] != file.sourceAttempt) {
                                 sourceAttempts[file.name] = file.sourceAttempt;
-                                print_status("Source", std::format("{} {} (attempt {})",
-                                    file.name, file.sourceHost, file.sourceAttempt));
+                                print_source(file.name, file.sourceHost, file.sourceAttempt);
                             }
             }
 
@@ -1716,7 +1723,7 @@ int install_with_progress(const Env& env, std::string_view target,
         for (const auto& file : prog->files) {
             if (!quiet && !file.sourceHost.empty() && sourceAttempts[file.name] != file.sourceAttempt) {
                 sourceAttempts[file.name] = file.sourceAttempt;
-                print_status("Source", std::format("{} {} (attempt {})", file.name, file.sourceHost, file.sourceAttempt));
+                print_source(file.name, file.sourceHost, file.sourceAttempt);
             }
         }
         if (cb) cb(*prog);
@@ -1763,7 +1770,7 @@ int install_direct(const Env& env, std::string_view target, bool quiet) {
     // terminal showed them before, unless the caller asked for quiet. They are
     // xlings' own progress text, narration: standard error.
     inv.options.streams = quiet ? mcpp::run::Streams::discard : mcpp::run::Streams::output_error_shown;
-    inv.options.on_line = [](std::string_view line) { std::println(libc::stderr(), "{}", line); };
+    inv.options.on_line = [](std::string_view line) { mcpp::ui::block(std::string(line) + "\n"); };
     inv.options.total = std::chrono::duration_cast<std::chrono::milliseconds>(kDirectInstallTimeout);
     const auto ran = mcpp::run::execute(inv.argv, inv.options);
     const bool timedOut = ran.timed_out;
@@ -1778,7 +1785,7 @@ int install_direct(const Env& env, std::string_view target, bool quiet) {
 namespace {
 int run_shown(Invocation inv) {
     inv.options.streams = mcpp::run::Streams::output_error_shown;
-    inv.options.on_line = [](std::string_view line) { std::println(libc::stderr(), "{}", line); };
+    inv.options.on_line = [](std::string_view line) { mcpp::ui::block(std::string(line) + "\n"); };
     inv.options.total = std::chrono::duration_cast<std::chrono::milliseconds>(kDirectInstallTimeout);
     const auto ran = mcpp::run::execute(inv.argv, inv.options);
     if (ran.timed_out)
@@ -1959,9 +1966,9 @@ void ensure_init(const Env& env, bool quiet) {
     inv.options.total = std::chrono::seconds{120};
     const int rc = mcpp::run::execute(inv.argv, inv.options).exit_code;
     if (rc != 0 && !quiet) {
-        std::println(libc::stderr(),
-            "warning: `xlings self init` failed for sandbox at '{}'",
-            env.home.string());
+        mcpp::diag::degraded("provider/sandbox-init",
+            std::format("`xlings self init` failed for the sandbox at '{}'", env.home.string()),
+            "packages that are installed into the sandbox may fail to install");
     }
 
     // The first real `xlings install` (the next bootstrap step) triggers
@@ -1994,9 +2001,9 @@ void ensure_patchelf(const Env& env, bool quiet,
     int rc = install_with_progress(env,
         std::format("xim:patchelf@{}", pinned::kPatchelfVersion), cb, quiet);
     if (rc != 0 && !quiet) {
-        std::println(libc::stderr(),
-            "warning: failed to bootstrap patchelf into mcpp sandbox; "
-            "subsequent xim installs may skip ELF rewriting");
+        mcpp::diag::degraded("provider/patchelf-bootstrap",
+            "patchelf could not be installed into mcpp's sandbox",
+            "later installs may skip rewriting the interpreter and search paths of ELF files");
     }
 }
 
@@ -2043,10 +2050,9 @@ void ensure_ninja(const Env& env, bool quiet,
     if (rc != 0 && !other.empty()) {
         std::ofstream(attempt) << pinned::kNinjaVersion << "\n";
         if (!quiet)
-            std::println(libc::stderr(),
-                "warning: ninja {} could not be installed (exit {}); builds run ninja {}, which "
-                "lacks the correction of ninja-build/ninja#2662",
-                pinned::kNinjaVersion, rc, other);
+            mcpp::diag::degraded("provider/ninja-pin",
+                std::format("ninja {} could not be installed (exit {})", pinned::kNinjaVersion, rc),
+                std::format("builds run ninja {}, which lacks the correction of ninja-build/ninja#2662", other));
         return;
     }
     if (rc != 0) {
@@ -2055,19 +2061,20 @@ void ensure_ninja(const Env& env, bool quiet,
         // home takes that one and says what it lacks, and the pin is asked
         // again after a day.
         if (!quiet)
-            std::println(libc::stderr(),
-                "warning: ninja {} could not be installed (exit {}); installing ninja {}, which "
-                "lacks the correction of ninja-build/ninja#2662",
-                pinned::kNinjaVersion, rc, pinned::kNinjaBaseVersion);
+            mcpp::diag::degraded("provider/ninja-pin",
+                std::format("ninja {} could not be installed (exit {}); installing ninja {}",
+                            pinned::kNinjaVersion, rc, pinned::kNinjaBaseVersion),
+                std::format("builds run ninja {}, which lacks the correction of ninja-build/ninja#2662",
+                            pinned::kNinjaBaseVersion));
         rc = install_with_progress(env,
             std::format("xim:ninja@{}", pinned::kNinjaBaseVersion), cb, quiet);
         std::error_code ec;
         if (rc == 0 && std::filesystem::exists(root, ec)) std::ofstream(attempt) << pinned::kNinjaVersion << "\n";
     }
     if (rc != 0 && !quiet) {
-        std::println(libc::stderr(),
-            "warning: failed to bootstrap ninja into mcpp sandbox (exit {})",
-            rc);
+        mcpp::diag::degraded("provider/ninja-bootstrap",
+            std::format("ninja could not be installed into mcpp's sandbox (exit {})", rc),
+            "builds use a ninja found on PATH, or cannot run");
     }
 }
 
@@ -2358,11 +2365,11 @@ int update_index_unguarded(const Env& env, bool quiet) {
         // would only be waited on three times. The caller treats the refresh as
         // failed and resolves from the local index, as it does for any failure.
         if (timedOut) {
-            std::println(libc::stderr(),
-                "warning: the package index refresh did not finish within {} seconds and was "
-                "stopped; continuing with the local index "
-                "(the bound is [index] refresh_timeout in mcpp's config.toml)",
-                refreshBound.count());
+            mcpp::diag::degraded("index/refresh-timeout",
+                std::format("the package index refresh did not finish within {} seconds and was stopped",
+                            refreshBound.count()),
+                "the build continues with the local index, which may not have the newest versions",
+                "the bound is [index] refresh_timeout in mcpp's config.toml");
             return rc != 0 ? rc : 124;
         }
         if (attempt < kMaxAttempts) {
@@ -2377,9 +2384,9 @@ int update_index_unguarded(const Env& env, bool quiet) {
     // the TTL refresh before a build), which continues with the local index;
     // `mcpp index update` reports the failure itself.
     if (quiet)
-        std::println(libc::stderr(),
-            "warning: the package index refresh failed after {} attempts (exit {}); "
-            "continuing with the local index", kMaxAttempts, rc);
+        mcpp::diag::degraded("index/refresh-failed",
+            std::format("the package index refresh failed after {} attempts (exit {})", kMaxAttempts, rc),
+            "the build continues with the local index, which may not have the newest versions");
     return rc;
 }
 } // namespace

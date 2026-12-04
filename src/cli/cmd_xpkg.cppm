@@ -190,6 +190,41 @@ export int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
         return 1;
     }
 
+    // A PLATFORM REFERENCE THAT NAMES NO PLATFORM, or a cycle of them: every
+    // reader, the installer included, ends the chain there, and the referring
+    // platform holds only what it declares itself.
+    for (auto const& problem : mcpp::manifest::xpkg_platform_reference_problems(lua)) {
+        const auto what = std::format("{}: {}; refer to a platform xpm has a table for", file, problem);
+        if (asJson)
+            emit_xpkg(std::format("{{\"namespace\":\"{}\",\"name\":\"{}\",\"error\":\"{}\"}}",
+                                  json_escape(id.ns), json_escape(id.name), json_escape(what)), enveloped);
+        else
+            mcpp::ui::error(what);
+        return 1;
+    }
+
+    // A VERSION WRITTEN IN A FORM THE RESOLVER DOES NOT READ. Its revision is
+    // then unknown to every mcpp that reads the entry, which judges the payload
+    // by its files alone and never sees a revision change; the installer runs
+    // the descriptor and does read it. Refused here so an index's lint stops
+    // it, naming the form every release reads.
+    for (auto plat : kPlatforms) {
+        for (auto const& e : mcpp::manifest::list_xpkg_version_entries(
+                 lua, mcpp::toolchain::platform::TargetPlatform::for_lint_of(plat))) {
+            if (!e.unread) continue;
+            const auto what = std::format(
+                "{}: version '{}' of '{}' is written in a form the resolver does not read; "
+                "write its value as a table in place (`[\"{}\"] = {{ url = ..., sha256 = ... }}`)",
+                file, e.version, plat, e.version);
+            if (asJson)
+                emit_xpkg(std::format("{{\"namespace\":\"{}\",\"name\":\"{}\",\"error\":\"{}\"}}",
+                                      json_escape(id.ns), json_escape(id.name), json_escape(what)), enveloped);
+            else
+                mcpp::ui::error(what);
+            return 1;
+        }
+    }
+
     // The pointer form (Form A; SPEC-001 §3.5) carries no table: build info
     // comes from the manifest in the payload. Nothing further to parse.
     // The xpm version tables are independent of that segment and are the

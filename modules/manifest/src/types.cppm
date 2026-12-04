@@ -1053,6 +1053,15 @@ struct BuildConfig : BuildInputs {
     // compiler doing the build, and resolving it at parse time would freeze one
     // machine's answer into a manifest that travels.
     std::string bmiSchedule;
+    // `[build] batch_fetch` ("waves" | "each") and `[build] plan_locks`
+    // ("selection" | "configuration"): two entries of the build optimizations
+    // (SPEC-019, mcpp.buildopt.registry), each with its environment variable.
+    std::string batchFetch;
+    std::string planLocks;
+    // `[build] lock_wait`: the longest a command waits for a lock another
+    // process holds ("30s", "10m", "0" for not at all); empty: no bound
+    // (SPEC-011 §2). `--lock-wait` and MCPP_LOCK_WAIT state it for one run.
+    std::string lockWait;
     // `[build] memory_threshold` -- the memory the system must have available
     // before a compiler starts ("2GiB", "512MiB", or bytes; design 2026-11-20
     // §5.5, mcpp#802). Below it the compiler waits for one already running to

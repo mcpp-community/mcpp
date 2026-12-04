@@ -6,7 +6,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- A platform of a descriptor's `xpm` table that refers to another — `macosx = { ref = "linux" }`, or
+  `inherits = "linux"` (xpackage V1) — holds the versions it does not state itself and that
+  platform's `deps` when it states none, as the installer reads it; versions every platform shares
+  are written once. `mcpp xpkg parse` refuses a reference to a platform the table has no block for
+  and a chain of references that returns to itself (SPEC-001 §10.5).
+
 ### Fixed
+
+- A version stated through a local table of its descriptor (`["1.2.1"] = versions["1.2.1"]`) is
+  read through the table. It was read as revision 0, so a package whose entry states revision 1
+  was reinstalled by every build and shown as `Downloading`. A version written in a form mcpp does
+  not read has no revision rather than revision 0, and `mcpp xpkg parse` refuses it; a revision
+  mcpp reads differently from the installer is reported once as `fetch/revision-misread`
+  (SPEC-001 §10.5).
 
 - Test planning refuses a test program whose executable would overwrite an executable target
   from the same package. The diagnostic names both programs and their shared path (mcpp#1028).

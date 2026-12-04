@@ -996,6 +996,14 @@ struct PrepareState {
                                               const std::vector<std::string>&, const std::string&,
                                               const std::string&)>
         loadVersionDepVariant;
+    // FETCHING BY WAVES (SPEC-019 `batch-fetch`, design 2026-11-27 §3.11.2,
+    // point 9): the version dependencies the worklist holds now, not yet
+    // installed, asked of the provider in one call before they are walked one
+    // by one. Each is then found installed; one the call did not install takes
+    // the path of one dependency, which says why. `prefetchConsidered` holds
+    // the `ns:name@version` already asked about.
+    std::function<void()> prefetchPending;
+    std::set<std::string> prefetchConsidered;
 
     std::map<ResolvedKey, ResolvedRecord> resolved;
     // The features asked of each resolved dependency so far (by dep_manifests
