@@ -231,7 +231,7 @@ report names the command that lists the file's holders on this system.
 A run waits as long as the holder holds, unless a limit is stated. The limit is
 a duration (`30s`, `2m`, `1h`; `0` does not wait), taken from the first of:
 
-| tier | where |
+| tier | statement |
 |---|---|
 | override | `--lock-wait <duration>`, `MCPP_LOCK_WAIT` |
 | project | `[build] lock_wait` in `mcpp.toml` |

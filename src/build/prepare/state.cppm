@@ -1605,6 +1605,11 @@ std::expected<void, std::string> step2_retarget_for_retargetable_driver(PrepareS
 // The std module source asked of a clang driver with the build's words, held to
 // the build's roots (design 2026-11-27 §3.1.3).
 void step2_ask_std_module_with_words(PrepareState& state);
+// local_toolchain.cpp: what a clang tree named by path links with and whether
+// it compiles modules; and a toolchain package [xlings.workspace] names at
+// another version (design 2026-11-27 §3.1.2, D8).
+void step2_tree_capabilities(PrepareState& state);
+void step2_toolchain_in_workspace(PrepareState& state);
 // The system a paired provider supplies to the declared compiler (SPEC-016 §6).
 std::expected<void, std::string> step2_paired_system(PrepareState& state);
 // The platform root a first pass asks the second to read in P1, once.

@@ -50,6 +50,23 @@
 - A command that needs a project, run outside one, says
   `no mcpp.toml in the current directory or any parent` and names the two next steps.
 - mcpp depends on mcpplibs.cmdline 0.2.0 with its `agent-skills` feature.
+- A toolchain named by path takes what it can do from its statement or a probe, as a managed
+  payload takes it from the index: the archiver from `tools.ar`, the tree, or the host's `PATH`
+  (reported as `build/archiver-from-host`, refused under `--strict`; none anywhere is refused with
+  `[toolchain-has-no-archiver]`); an archiver that reads `@file` as a member's name is given the
+  expanded words; a clang tree links with `-fuse-ld=lld` only when it has lld, and with a runtime
+  word only when its driver names the library, for the project's links and the build programs';
+  a driver that refuses a module unit builds the units that use none, and a module unit is
+  refused with `[compiler-without-modules]`. `mcpp why toolchain` lists each fact with its source
+  and the std module source with its origin; the layer report writes `custom` for the layers a
+  tree supplies.
+- A build program whose planning failed is named in the message, and a refusal about the
+  toolchain points at the main project's `[toolchain]` line.
+- `mcpp why flags` names, for each shared image on a link line, why it is there: a direct
+  dependency, or the package whose interface reaches a compile.
+- Two notes, each said once per project: a tree that holds both clang and gcc with no `family`
+  (`toolchain/tree-holds-two-families`), and a package `[toolchain]` and `[xlings.workspace]`
+  name at two versions (`xlings/package-at-two-versions`).
 - `mcpp test` refuses, while planning, a test program whose executable would be the same file as
   an executable target of its package, with `[test-output-collision]` (mcpp#1028). The message
   names the test's file or directory and an example name, or the target's table; names are

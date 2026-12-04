@@ -2897,7 +2897,9 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             if (desc != "AR") cmd = linkPrefix + publish_link(std::move(cmd));
             // An archive holds no permit; a lib.exe whose text is not UTF-8
             // still runs through `link-output`, which only decodes it.
-            else if (!textWord.empty()) cmd = "$mcpp link-output --output $out" + textWord + " -- " + cmd;
+            else if (!textWord.empty() || !flags.archiverTakesResponseFiles)
+                cmd = "$mcpp link-output --output $out" + textWord
+                    + (flags.archiverTakesResponseFiles ? "" : " --expand") + " -- " + cmd;
             append(std::format("rule {}\n", name));
             if (useRsp) {
                 if (auto pos = cmd.find("$in"); pos != std::string::npos)

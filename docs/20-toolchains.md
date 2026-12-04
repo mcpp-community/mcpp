@@ -604,6 +604,23 @@ the name `ld` inside a directory it is given with `-B`, so a program under any
 other name could not be selected, and a stated tool that took no part in the
 build is what this mechanism exists to prevent.
 
+**What the tree can do is stated or probed (2026.12.4.1+).** A managed payload's
+shape is the index's data; a tree's is read from the tree:
+
+| Fact | Taken from |
+|---|---|
+| archiver | `tools.ar`; else the tree (`<prefix>ar`, `llvm-ar`, `ar`); else the same names on `PATH`, reported as `build/archiver-from-host` (a degradation, refused under `--strict`); none anywhere is refused with `[toolchain-has-no-archiver]` |
+| response files | asked of the archiver once; one that reads `@file` as a member's name is given the expanded words, in batches when they exceed the host's command line |
+| linker (clang) | `tools.ld` through `--ld-path`; else `-fuse-ld=lld` when the tree has lld; else the driver's default |
+| compiler runtime, unwinder (clang) | `--rtlib=compiler-rt` and `--unwindlib=libunwind` only when the driver names the library |
+| C++ modules (clang) | a two-line module unit compiled once; a driver that refuses it builds the units that use no module, and a unit that declares or imports one is refused with `[compiler-without-modules]`, naming the file |
+
+The project's links and the build programs' links take the same words. Each
+answer is kept under the program's identity, and `mcpp why toolchain` lists each
+fact with its source; the layer report writes `custom` for the layers the tree
+supplies. A tree that holds both `clang++` and `g++` with no `family` stated is
+noted once (`toolchain/tree-holds-two-families`), naming the one used.
+
 **What mcpp does with it.** The same as with a payload it installed: its own
 link line, its own hermetic check, its own `import std` decision. It writes
 nothing into the tree — the generated `clang++.cfg` of a managed payload is

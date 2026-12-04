@@ -222,6 +222,11 @@ naming the payload's path.
 | a tool only one verb or one feature needs | `when = "run"`, `[feature-xlings.<f>]` |
 | which environment | `[xlings] subos` |
 
+`[toolchain]` and `[xlings.workspace]` may name one package at two versions
+(`llvm@23.1.6` and `llvm = "22"`): the first compiles the build, the second is on
+the `PATH` of the programs the build starts. Both are provided, and the pair is
+noted once per project (`xlings/package-at-two-versions`, 2026.12.4.1+).
+
 ## 7. `[xlings]` — the manifest keys
 
 ```toml

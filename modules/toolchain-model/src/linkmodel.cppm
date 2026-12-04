@@ -300,16 +300,24 @@ struct ClangDriverModel {
         return render_tokens(compile_tokens(esc));
     }
 
-    // Link-side driver selection, matching the cfg xlings generates.
-    static constexpr std::string_view kLinkDriverFlags =
-        " -stdlib=libc++ -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind";
+    // Link-side driver selection, matching the cfg xlings generates: the
+    // linker, the compiler runtime and the unwinder. A tree named by path
+    // states its own (`Toolchain::treeLinkWords`, design 2026-11-27 §3.1.2):
+    // `-fuse-ld=lld` only when it has lld, a runtime word only when its driver
+    // has that library.
+    std::vector<std::string> linkWords{"-fuse-ld=lld", "--rtlib=compiler-rt",
+                                       "--unwindlib=libunwind"};
 
-    // The same selection for a link that has no C++ in it (mcpp#426). Only
-    // `-stdlib=` comes off: the compiler runtime and the unwinder are just as
-    // much a C decision, and dropping them would make a C link resolve
-    // __udivti3 differently from every other link in the same build.
-    static constexpr std::string_view kLinkDriverFlagsC =
-        " -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind";
+    // The selection on a link line: with `-stdlib=libc++` for a link with C++
+    // in it. A link that has no C++ (mcpp#426) takes the rest: the compiler
+    // runtime and the unwinder are just as much a C decision, and dropping
+    // them would make a C link resolve __udivti3 differently from every other
+    // link in the same build.
+    std::string link_driver_flags(bool cxx) const {
+        std::string out = cxx ? " -stdlib=libc++" : "";
+        for (auto const& w : linkWords) out += " " + w;
+        return out;
+    }
 
     // Same, as argv tokens, WITHOUT `-stdlib=libc++`: a driver invocation that
     // both compiles and links (build.mcpp) already carries it on the compile
@@ -317,8 +325,7 @@ struct ClangDriverModel {
     // Plus the libc++/compiler-rt library dirs, which a self-contained host
     // helper needs to both link against and find at run time.
     std::vector<std::string> link_tokens(const PathEscape& esc) const {
-        std::vector<std::string> out{"-fuse-ld=lld", "--rtlib=compiler-rt",
-                                     "--unwindlib=libunwind"};
+        std::vector<std::string> out = linkWords;
         for (auto& d : libDirs) {
             out.push_back("-L" + esc(d));
             out.push_back("-Wl,-rpath," + esc(d));
@@ -405,6 +412,7 @@ ClangDriverModel resolve_clang_driver(const Toolchain& tc) {
         dm.hasCfg = std::filesystem::exists(root / "include" / "c++" / "v1", ec);
     }
     if (dm.hasCfg) dm.llvmRoot = tc.binaryPath.parent_path().parent_path();
+    if (tc.treeLinkWords) dm.linkWords = *tc.treeLinkWords;
     // A BASE PACKAGE'S C++ HEADERS STAND WHERE THE PAYLOAD'S WOULD (E5), so
     // every reader of this model -- a unit, the std module, a build program --
     // compiles against the library the base links.

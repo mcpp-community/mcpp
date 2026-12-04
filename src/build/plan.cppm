@@ -189,6 +189,14 @@ struct LinkUnit {
     // no known rule to make it". Do not normalise this vector.
     std::vector<std::filesystem::path> objects;
     std::vector<std::filesystem::path> implicitInputs; // relative to plan.outputDir
+    // Each shared image on the line and why it is there: a direct dependency,
+    // or the package whose interface reached a unit's compile (design
+    // 2026-11-27 §3.2.1); read by `mcpp why flags`.
+    struct SharedImage {
+        std::filesystem::path image;
+        std::string           reason;
+    };
+    std::vector<SharedImage>        sharedImages;
     std::vector<std::string>        linkFlags;          // per-link edge flags
     // The loader-tag flag for THIS unit's form (mcpp.build.loader_contract).
     // Separate from linkFlags because its correctness is positional: gcc specs
@@ -3358,7 +3366,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // package reached the unit by its interface rather than by an edge of the
     // package linked, so an image already on the line, or the unit's own, is
     // not added again.
-    auto append_shared_image = [&](LinkUnit& lu, std::size_t depIndex, bool followed) {
+    auto append_shared_image = [&](LinkUnit& lu, std::size_t depIndex, bool followed, std::size_t of) {
             auto targetsIt = sharedTargetsByPackage.find(depIndex);
             if (targetsIt == sharedTargetsByPackage.end()) return;
             for (auto targetIndex : targetsIt->second) {
@@ -3366,6 +3374,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 if (followed && (dep.output == lu.output || std::ranges::contains(lu.implicitInputs, dep.output)))
                     continue;
                 lu.implicitInputs.push_back(dep.output);
+                const auto ofName = of < packages.size() ? qualified_package_name(packages[of].manifest) : std::string{};
+                lu.sharedImages.push_back({dep.output, followed
+                    ? std::format("its interface reaches a compile of {}", ofName)
+                    : std::format("a direct dependency of {}", ofName)});
                 // On PE what the consumer actually LINKS is the import library,
                 // so that is the file the edge has to wait for — the `.dll`
                 // above is still a prerequisite because it must exist beside the
@@ -3464,8 +3476,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // the dependency slot after them.
     auto append_direct_shared_deps = [&](LinkUnit& lu, std::size_t packageIndex) {
         if (auto depsIt = directPackageDeps.find(packageIndex); depsIt != directPackageDeps.end())
-            for (auto depIndex : depsIt->second) append_shared_image(lu, depIndex, false);
-        for (auto depIndex : interface_packages_of(packageIndex)) append_shared_image(lu, depIndex, true);
+            for (auto depIndex : depsIt->second) append_shared_image(lu, depIndex, false, packageIndex);
+        for (auto depIndex : interface_packages_of(packageIndex)) append_shared_image(lu, depIndex, true, packageIndex);
     };
 
     auto append_shared_deps_for_linked_objects = [&](LinkUnit& lu) {

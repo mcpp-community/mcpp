@@ -521,6 +521,20 @@ MCPP_TOOLCHAIN=path:/opt/llvm-trunk mcpp build
 陈述 `ld` 会被拒绝：gcc 按 `-B` 给出的目录里的名字 `ld` 选链接器，叫别的名字的程序无法那样
 被选中，而一个进了声明却不参与构建的工具，正是这套机制要防的事。
 
+**树能做什么，取自陈述或探测（2026.12.4.1+）。** 托管载荷的形状是索引的数据；树的形状从树中读取：
+
+| 事实 | 取自 |
+|---|---|
+| 归档器 | `tools.ar`；否则树中的（`<prefix>ar`、`llvm-ar`、`ar`）；否则 `PATH` 上的同名程序，报告为 `build/archiver-from-host`（降级，`--strict` 下拒绝）；处处都没有时以 `[toolchain-has-no-archiver]` 拒绝 |
+| 响应文件 | 向归档器询问一次；把 `@file` 当作成员名的归档器得到展开后的词，超出宿主命令行上限时分批 |
+| 链接器（clang） | `tools.ld`，经 `--ld-path`；否则树中有 lld 时写 `-fuse-ld=lld`；否则用驱动的默认链接器 |
+| 编译器运行库、展开库（clang） | 只在驱动给出该库时写 `--rtlib=compiler-rt` 与 `--unwindlib=libunwind` |
+| C++ 模块（clang） | 编译一次两行的模块单元；拒绝它的驱动构建不用模块的单元，声明或导入模块的单元以 `[compiler-without-modules]` 拒绝，并指出文件 |
+
+工程的链接与构建程序的链接用同样的词。每个答案按程序的身份保存，`mcpp why toolchain` 列出每一项及其来源；
+层报告对树供给的层写 `custom`。一棵树同时有 `clang++` 与 `g++` 而未陈述 `family` 时，说明一次
+（`toolchain/tree-holds-two-families`），写出用的是哪一个。
+
 **mcpp 如何驱动它。** 与它自己安装的载荷相同：自己的链接行、自己的 hermetic 检查、自己
 对 `import std` 的判定。它不向该目录树写入任何东西 —— 托管载荷里生成的 `clang++.cfg` 是
 mcpp 自己的文件，而一棵不属于 mcpp 的树不会得到一份。

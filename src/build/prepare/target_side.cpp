@@ -340,6 +340,7 @@ step9_gather_target_side_candidates(PrepareState& state) {
             // checked against and so the report can show the whole stack.
             in.compilerFamily  = std::string(state.tc->compiler_family());
             in.compilerVersion = state.tc->version;
+            in.compilerFromTree = !state.tc->localRoot.empty();
             // WHETHER THE PAYLOAD HAS A COMPILER RUNTIME FOR AN APPLE CROSS
             // TARGET, read from the payload's own resource directory. Clang's
             // Darwin driver adds `libclang_rt.<platform>.a` from there when

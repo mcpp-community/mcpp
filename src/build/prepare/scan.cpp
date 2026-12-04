@@ -1435,11 +1435,25 @@ step11_cxx_compiler_gate(PrepareState& state) {
         else if (u.kind == mcpp::SourceKind::ModuleInterface)
             needs = "is a module interface by its extension";
         if (needs.empty()) continue;
+        refusal::record(refusal::Code::CompilerWithoutModules);
+        if (state.tc->compiler == mcpp::toolchain::CompilerId::GCC)
+            return std::unexpected(std::format(
+                "[compiler-without-modules] {} has no C++ modules, which GCC provides from 14: {} {}. C++ "
+                "sources that declare and import no module, and C sources, build with it.\n"
+                "       help: a program of modules on {} needs a toolchain of GCC 14 or later, or Clang",
+                state.tc->label(), u.relPath.generic_string(), needs, state.tc->targetTriple));
+        std::string probed;
+        for (auto const& f : state.tc->treeFacts)
+            if (f.name == "C++ modules") probed = f.value;
         return std::unexpected(std::format(
-            "{} has no C++ modules, which GCC provides from 14: {} {}. C++ sources that declare "
-            "and import no module, and C sources, build with it.\n"
-            "       help: a program of modules on {} needs a toolchain of GCC 14 or later, or Clang",
-            state.tc->label(), u.relPath.generic_string(), needs, state.tc->targetTriple));
+            "[compiler-without-modules] {} ({}) did not compile a module unit{}: {} {}. C++ sources "
+            "that declare and import no module, and C sources, build with it.\n"
+            "       help: name a toolchain with C++ modules (`mcpp toolchain list`), point "
+            "`tools.cxx` at a driver script that adds the word the driver needs, or build no "
+            "module units for {}",
+            state.tc->label(), state.tc->binaryPath.generic_string(),
+            probed.empty() ? std::string{} : std::format(" ({})", probed),
+            u.relPath.generic_string(), needs, state.tc->targetTriple));
     }
     return {};
 }

@@ -134,6 +134,12 @@ FlagOrigins flag_origins(const BuildPlan& plan, std::string_view unit) {
         if (ldOwnSet.contains(w)) { o.link.push_back({ w, "package", root }); continue; }
         o.link.push_back(attribute(layers, w));
     }
+    for (auto const& lu : plan.linkUnits) {
+        if (lu.package != root || lu.sharedImages.empty()) continue;
+        UnitFlagOrigins u{lu.output.generic_string(), lu.package, {}};
+        for (auto const& si : lu.sharedImages) u.words.push_back({si.image.generic_string(), "image", si.reason});
+        o.images.push_back(std::move(u));
+    }
     return o;
 }
 
@@ -147,7 +153,10 @@ nlohmann::json flag_origins_json(const FlagOrigins& o) {
     auto units = nlohmann::json::array();
     for (auto const& u : o.units)
         units.push_back({ { "file", u.file }, { "package", u.package }, { "words", words(u.words) } });
-    return { { "identity", o.identity }, { "units", units }, { "link", words(o.link) } };
+    auto images = nlohmann::json::array();
+    for (auto const& u : o.images)
+        images.push_back({ { "file", u.file }, { "package", u.package }, { "images", words(u.words) } });
+    return { { "identity", o.identity }, { "units", units }, { "link", words(o.link) }, { "images", images } };
 }
 
 } // namespace mcpp::build

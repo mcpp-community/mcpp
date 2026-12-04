@@ -645,6 +645,8 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `lock-unavailable` | 系统无法为 mcpp 需要的文件加锁：权限、只读或不支持锁的文件系统、描述符耗尽；等待不会结束 *(2026.12.4.1+)* |
 | `vcs-unavailable` | `mcpp new` 被要求建立仓库而 git 无法运行 *(2026.12.4.1+)* |
 | `test-output-collision` | 同一个包的测试程序与可执行目标写同一个文件；消息写出应改名的测试文件或目录 *(2026.12.4.1+)* |
+| `toolchain-has-no-archiver` | 以路径点名的工具链在树中与 PATH 上都没有归档器 *(2026.12.4.1+)* |
+| `compiler-without-modules` | 有单元声明或导入模块，而编译器没有 C++ 模块（GCC 14 之前，或拒绝模块单元的树的驱动） *(2026.12.4.1+)* |
 | `other` | 一个尚未被赋予记号的拒绝分支 |
 
 **其中一个记号也由 `mcpp build` 自己打印。** `interface-not-provided` 会

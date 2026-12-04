@@ -958,9 +958,27 @@ build_group(PrepareState& state, const fs::path& dir, const std::vector<Program>
         ~Quiet() { mcpp::ui::set_quiet(prev); }
     } quiet;
     auto ctx = prepare_build(/*print_fingerprint=*/false, /*includeDevDeps=*/false, {}, sub);
-    if (!ctx)
-        return std::unexpected(std::format("planning the build programs failed: {}{}",
-                                           ctx.error(), reproduce()));
+    if (!ctx) {
+        // THE MESSAGE NAMES THE USER'S OBJECTS (design 2026-11-27 §10, G5): the
+        // build programs it is for, and, for a refusal about the toolchain, the
+        // statement of the main project that chose it. The sub-build's code is
+        // kept for the outer refusal.
+        const auto code = refusal::take_refused();
+        refusal::record(code);
+        std::string names;
+        for (auto const& p : all)
+            names += std::format("{}'{}'", names.empty() ? "" : ", ", qualified(manifest_of(state, p.index)));
+        std::string toolchain;
+        using C = refusal::Code;
+        if (state.m && (code == C::LocalToolchain || code == C::TargetBase || code == C::ToolchainHasNoArchiver
+                        || code == C::CompilerWithoutModules || code == C::StdModulePrecompile))
+            if (const int line = state.m->toolchain.line_for(kCurrentPlatform); line > 0)
+                toolchain = std::format("\n  the toolchain is the one {}:{} names ([toolchain])",
+                                        path_text(state.m->sourcePath), line);
+        return std::unexpected(std::format("build program{} {}: planning failed: {}{}{}",
+                                           all.size() == 1 ? "" : "s", names, ctx.error(), toolchain,
+                                           reproduce()));
+    }
     timer.mark("planned");
     describe(*ctx);
     if (goals.empty()) return std::map<std::string, BuiltProgram>{};

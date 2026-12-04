@@ -220,6 +220,75 @@ E2E custom{"custom", s::home_fixture, [] {
         expect(s::lacks(out, "another library was taken")) << out;
     };
 
+    "a tree's linker, archiver and modules are taken from its statement or a probe"_test[s::llvm][s::unix_shell][s::symlink] = [] {
+        // Design 2026-11-27 §3.1.2: a tree without lld links with its driver's default linker; a
+        // stated archiver that reads `@file` as a member's name is given the expanded words; `mcpp
+        // why toolchain` names each with its source; the layer report says `custom`. A driver that
+        // refuses a module unit builds a program of no modules and refuses a module unit at
+        // planning with `[compiler-without-modules]`, naming the file.
+        const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
+        if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
+        const auto work = s::case_dir();
+        const auto T = work / "llvm";
+        llvm_tree(T);
+        for (std::string n : {"ld.lld", "ld64.lld", "lld-link", "lld", "wasm-ld"}) fs::remove(T / "bin" / n);
+        const auto log = work / "calls.log";
+        const auto archiver = work / "ar-direct";
+        s::write_executable(archiver, std::format(
+            "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in @*) echo \"ar-direct: '$a': no such member\" >&2; exit 1;; esac; done\n"
+            "echo \"ar-direct $*\" >> '{}'\nexec '{}/bin/llvm-ar' \"$@\"\n", log.string(), llvm_root.string()));
+        const auto table = std::format("[toolchain]\ndefault = {{ path = \"{}\", tools = {{ ar = \"{}\" }} }}\n",
+                                       T.string(), archiver.string());
+        // A library package's own build archives it (a path dependency's objects are linked as they are).
+        s::project tally(work / "tally", {
+            {"mcpp.toml", "[package]\nname    = \"tally\"\nversion = \"0.1.0\"\n\n[targets.tally]\nkind = \"lib\"\n\n" + table},
+            {"src/tally.cppm", "export module tally;\nexport int tally_value() { return 42; }\n"},
+        });
+        const s::options o{.env = {{"NO_COLOR", "1"}}};
+        auto r = tally.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto calls = s::read_file(log);
+        expect(s::has_line(calls, R"(^ar-direct \S+ \S+\.a .*\.o)")) << "the archiver was not given the members:\n" << calls;
+        s::project app(work / "app", {{"src/main.cpp", "#include <cstdio>\nimport tally;\nint main() { std::printf(\"%d\\n\", tally_value()); }\n"}});
+        app.write("mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n"
+                               "tally = { path = \"../tally\" }\n\n" + table);
+        r = app.mcpp({"build", "-v"}, o);
+        auto out = s::text(r);
+        expect(fatal(e2e::succeeded(r))) << out;
+        expect(s::has_line(out, R"(compiler +llvm .*\(.*custom\))")) << "the layer report does not say custom:\n" << out;
+        const auto bins = s::glob(app.at("target"), "*/*/bin/app");
+        expect(fatal(!bins.empty())) << "no app";
+        expect(e2e::contains(s::run(bins.front()).out, "42"));
+        std::string ninja;
+        for (const auto& n : s::glob(app.at("target"), "*/*/build.ninja")) ninja += s::read_file(n);
+        expect(s::lacks(ninja, "-fuse-ld=lld")) << "lld was named for a tree without it";
+        r = app.mcpp({"why", "toolchain"}, o);
+        out = s::text(r);
+        expect(e2e::contains(out, "linker: the driver's default")) << out;
+        expect(e2e::contains(out, "takes its arguments directly")) << out;
+        expect(e2e::contains(out, "C++ modules: a module unit compiles")) << out;
+
+        // A driver that refuses a module unit.
+        const auto driver = work / "driver" / "clang++";
+        s::write_executable(driver, std::format(
+            "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in c++-module|--precompile) "
+            "echo \"error: this driver takes no module unit\" >&2; exit 1;; esac; done\nexec '{}/bin/clang++' \"$@\"\n",
+            T.string()));
+        s::project plain(work / "plain", {{"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"no modules\"); }\n"}});
+        plain.write("mcpp.toml", std::format(
+            "[package]\nname    = \"plain\"\nversion = \"0.1.0\"\n\n[toolchain]\n"
+            "default = {{ path = \"{}\", tools = {{ cxx = \"{}\" }} }}\n", T.string(), driver.string()));
+        r = plain.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << "a program of no modules did not build: " << s::text(r);
+        plain.write("src/extra.cppm", "export module extra;\nexport int extra() { return 1; }\n");
+        e2e::expect_diagnostic("\\[compiler-without-modules\\]");
+        r = plain.mcpp({"build"}, o);
+        out = s::text(r);
+        expect(fatal(!e2e::succeeded(r))) << "a module unit was accepted: " << out;
+        expect(e2e::contains(out, "src/extra.cppm")) << out;
+        expect(e2e::contains(out, "this driver takes no module unit")) << out;
+    };
+
     "876 toolchain phase"_test[s::llvm][s::unix_shell][s::symlink] = [] {
         // `[toolchain] default = { configure = "build.mcpp" }` (mcpp#755): the build program's
         // toolchain phase states the toolchain (a path, reported with its origin; a managed spec,

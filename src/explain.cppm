@@ -362,6 +362,15 @@ constexpr Entry kEntries[] = {
              "tests/app_test.cpp, tests/app/ to tests/app_test/), or give the executable\n"
              "target another name. Where the file system does not distinguish case,\n"
              "names that differ only in case are one file."},
+    {"toolchain-has-no-archiver", Kind::Reason,
+             "a toolchain named by path has no archiver, in its tree or on PATH",
+             "Name the archiver in the [toolchain] table:\n"
+             "    default = { path = \"/opt/llvm\", tools = { ar = \"/usr/bin/ar\" } }"},
+    {"compiler-without-modules", Kind::Reason,
+             "a unit declares or imports a module, and the compiler has no C++ modules (GCC before 14, or a tree's driver that refused a module unit)",
+             "Name a toolchain with C++ modules (mcpp toolchain list), point tools.cxx at a\n"
+             "driver script that adds the word the driver needs, or build no module units\n"
+             "for this target."},
     {"other", Kind::Reason,
              "a refusal whose branch has not been given a token yet",
              "Read the message: it names the cause and the remedy. Report the case so\n"

@@ -19,6 +19,7 @@ import mcpp.build.command_line;
 import mcpp.run;
 import mcpp.log;
 import mcpp.home;                    // the probe cache lives under the home's cache
+import mcpp.libs.path_identity;      // inside_roots: a file and a root compared as the same object
 import mcpp.toolchain.fingerprint;   // hash_string
 import mcpp.fallback.sysroot_complete;
 import mcpp.fallback.probe_sysroot;
@@ -77,6 +78,22 @@ bool linker_reports_inputs(const std::vector<std::string>& argv, bool direct,
 // asked by one compile of an empty unit, and the answer is kept under the
 // driver's identity.
 bool driver_takes_dumpdir(const std::filesystem::path& compiler, const mcpp::run::Env& env = {});
+
+// WHAT A TREE NAMED BY PATH CAN DO, ASKED ONCE (design 2026-11-27 §3.1.2).
+// Each answer is kept under the program's identity and the words, as the
+// `-dumpdir` answer is; `why`, when given, receives the first line the
+// program wrote when the answer is no.
+//
+// Whether `archiver` reads `@file` as the words the file holds: a text file
+// is archived through a response file and the archive listed (an archiver
+// takes any file, so nothing is compiled). BSD archivers take the word as a
+// member's name.
+bool archiver_takes_response_files(const std::filesystem::path& archiver, const mcpp::run::Env& env = {},
+                                   std::string* why = nullptr);
+// Whether `compiler`, given `words`, compiles a two-line module unit (`export
+// module`, one exported function) to an object.
+bool driver_compiles_modules(const std::filesystem::path& compiler, const std::vector<std::string>& words,
+                             const mcpp::run::Env& env = {}, std::string* why = nullptr);
 
 std::string extract_version(std::string_view s);
 std::string first_line_of(std::string_view s);
@@ -324,45 +341,127 @@ bool linker_reports_inputs(const std::vector<std::string>& argv, bool direct,
     return answered[key] = yes;
 }
 
-bool driver_takes_dumpdir(const std::filesystem::path& compiler, const mcpp::run::Env& env) {
+namespace {
+
+// ONE PROBE, ASKED ONCE AND KEPT: `ask` runs in `work` (the kept directory, or
+// a temporary one for a run that writes no global cache) and answers yes or no
+// with the program's first line. The answer is kept under `key` in
+// `cache/probe/<kind>/` by a run that writes the global cache, and only when
+// the program answered (it started); a query (`self env`, `toolchain list`)
+// asks and keeps nothing, and a cold home is not created for it.
+struct ProbeAnswer {
+    bool yes = false;
+    std::string line;     // the program's first line, when the answer is no
+    bool answered = true; // false: the program did not start
+};
+bool kept_probe(std::string_view kind, const std::string& key, std::string* why,
+                const std::function<ProbeAnswer(const std::filesystem::path& work)>& ask) {
     static std::mutex mutex;
-    static std::map<std::string, bool> answered;
-    const auto key = probe_cache_key({compiler.string(), "-dumpdir"}, env, true);
+    static std::map<std::string, std::pair<bool, std::string>> answered;
+    const auto memo = std::string(kind) + "\x1d" + key;
     std::lock_guard lock(mutex);
-    if (auto it = answered.find(key); it != answered.end()) return it->second;
-    const auto kept = mcpp::home::root() / "cache" / "probe" / "dumpdir";
-    const auto answer = kept / (mcpp::toolchain::hash_string(key) + ".answer");
-    if (std::ifstream in(answer); in) {
-        std::string v;
+    auto give = [&](bool yes, std::string line) {
+        if (why) *why = line;
+        answered[memo] = {yes, std::move(line)};
+        return yes;
+    };
+    if (auto it = answered.find(memo); it != answered.end()) return give(it->second.first, it->second.second);
+    const auto kept = mcpp::home::root() / "cache" / "probe" / std::string(kind);
+    const auto file = kept / (mcpp::toolchain::hash_string(key) + ".answer");
+    if (std::ifstream in(file); in) {
+        std::string v, line;
         in >> v;
-        if (v == "yes" || v == "no") return answered[key] = (v == "yes");
+        std::getline(in >> std::ws, line);
+        if (v == "yes" || v == "no") return give(v == "yes", line);
     }
-    // Asked, by a query too (`self env`, `toolchain list`), in a directory of
-    // its own; only a run that writes the global cache keeps the answer, and a
-    // cold home is not created for a query.
     const bool keep = mcpp::effects::writes_global_cache();
     const auto work = keep ? kept
-        : std::filesystem::temp_directory_path() / std::format("mcpp-dumpdir-{:x}", std::random_device{}());
+        : std::filesystem::temp_directory_path() / std::format("mcpp-{}-{:x}", kind, std::random_device{}());
     std::error_code ec;
     std::filesystem::create_directories(work, ec);
-    const auto src = work / "empty.c";
-    if (!std::filesystem::exists(src, ec)) std::ofstream(src, std::ios::binary).flush();
-    const auto stem = work / std::format("probe-{:x}", std::random_device{}());
-    const auto object = stem.string() + ".o";
-    auto r = mcpp::run::execute({compiler.string(), "-dumpdir", stem.string() + ".", "-c", "-x", "c",
-                                 src.string(), "-o", object},
-                                {.env = env, .host_tool = true, .streams = mcpp::run::Streams::merged,
-                                 .report_spawn_failure = false});
-    // A word a driver knows and does not use is said in a warning, which
-    // names it: such a driver is not taken as naming its outputs from it.
-    const bool yes = r.exit_code == 0 && r.output.find("dumpdir") == std::string::npos;
-    std::filesystem::remove(object, ec);
+    const auto a = ask(work);
     if (!keep) std::filesystem::remove_all(work, ec);
-    mcpp::log::verbose("toolchain", std::format("'{}' takes -dumpdir: {}{}", compiler.string(),
-                       yes ? "yes" : "no", yes ? std::string{} : " (" + first_line_of(r.output) + ")"));
-    // An answer the driver did not give (it did not start) is not kept.
-    if (keep && (yes || !r.output.empty())) std::ofstream(answer) << (yes ? "yes\n" : "no\n");
-    return answered[key] = yes;
+    if (keep && a.answered) std::ofstream(file) << (a.yes ? "yes\n" : "no\n") << a.line << "\n";
+    return give(a.yes, a.yes ? std::string{} : a.line);
+}
+
+} // namespace
+
+bool driver_takes_dumpdir(const std::filesystem::path& compiler, const mcpp::run::Env& env) {
+    const auto key = probe_cache_key({compiler.string(), "-dumpdir"}, env, true);
+    return kept_probe("dumpdir", key, nullptr, [&](const std::filesystem::path& work) {
+        std::error_code ec;
+        const auto src = work / "empty.c";
+        if (!std::filesystem::exists(src, ec)) std::ofstream(src, std::ios::binary).flush();
+        const auto stem = work / std::format("probe-{:x}", std::random_device{}());
+        const auto object = stem.string() + ".o";
+        auto r = mcpp::run::execute({compiler.string(), "-dumpdir", stem.string() + ".", "-c", "-x", "c",
+                                     src.string(), "-o", object},
+                                    {.env = env, .host_tool = true, .streams = mcpp::run::Streams::merged,
+                                     .report_spawn_failure = false});
+        // A word a driver knows and does not use is said in a warning, which
+        // names it: such a driver is not taken as naming its outputs from it.
+        const bool yes = r.exit_code == 0 && r.output.find("dumpdir") == std::string::npos;
+        std::filesystem::remove(object, ec);
+        mcpp::log::verbose("toolchain", std::format("'{}' takes -dumpdir: {}{}", compiler.string(),
+                           yes ? "yes" : "no", yes ? std::string{} : " (" + first_line_of(r.output) + ")"));
+        // An answer the driver did not give (it did not start) is not kept.
+        return ProbeAnswer{yes, first_line_of(r.output), yes || !r.output.empty()};
+    });
+}
+
+bool archiver_takes_response_files(const std::filesystem::path& archiver, const mcpp::run::Env& env,
+                                   std::string* why) {
+    const auto key = probe_cache_key({archiver.string(), "@response-file"}, env, true);
+    return kept_probe("archiver-rsp", key, why, [&](const std::filesystem::path& work) {
+        std::error_code ec;
+        const auto tag = std::format("{:x}", std::random_device{}());
+        const auto member = work / ("member-" + tag + ".txt");
+        const auto list = work / ("list-" + tag + ".rsp");
+        const auto archive = work / ("probe-" + tag + ".a");
+        std::ofstream(member, std::ios::binary) << "mcpp\n";
+        std::ofstream(list, std::ios::binary) << member.string() << "\n";
+        const mcpp::run::Options opts{.env = env, .host_tool = true, .streams = mcpp::run::Streams::merged,
+                                          .report_spawn_failure = false};
+        auto made = mcpp::run::execute({archiver.string(), "rc", archive.string(), "@" + list.string()}, opts);
+        auto listed = made.exit_code == 0
+            ? mcpp::run::execute({archiver.string(), "t", archive.string()}, opts) : made;
+        const bool yes = made.exit_code == 0 && listed.exit_code == 0
+            && listed.output.find(member.filename().string()) != std::string::npos;
+        for (auto const& f : {member, list, archive}) std::filesystem::remove(f, ec);
+        const auto line = first_line_of(made.exit_code != 0 ? made.output : listed.output);
+        mcpp::log::verbose("toolchain", std::format("'{}' takes a response file: {}{}", archiver.string(),
+                           yes ? "yes" : "no", yes ? std::string{} : " (" + line + ")"));
+        return ProbeAnswer{yes, line, yes || !made.output.empty() || made.exit_code == 0};
+    });
+}
+
+bool driver_compiles_modules(const std::filesystem::path& compiler, const std::vector<std::string>& words,
+                             const mcpp::run::Env& env, std::string* why) {
+    std::vector<std::string> argv{compiler.string()};
+    argv.insert(argv.end(), words.begin(), words.end());
+    auto key = probe_cache_key(argv, env, true);
+    key += "\x1fexport-module";
+    return kept_probe("modules", key, why, [&](const std::filesystem::path& work) {
+        std::error_code ec;
+        const auto tag = std::format("{:x}", std::random_device{}());
+        const auto unit = work / ("probe-" + tag + ".cppm");
+        const auto object = work / ("probe-" + tag + ".o");
+        std::ofstream(unit, std::ios::binary) << "export module mcpp_probe;\nexport int mcpp_probe() { return 0; }\n";
+        auto cmd = argv;
+        for (auto const& a : {std::string("-std=c++20"), std::string("-x"), std::string("c++-module"),
+                              std::string("-c"), unit.string(), std::string("-o"), object.string()})
+            cmd.push_back(a);
+        auto r = mcpp::run::execute(cmd, {.env = env, .host_tool = true, .streams = mcpp::run::Streams::merged,
+                                          .report_spawn_failure = false});
+        const bool yes = r.exit_code == 0 && std::filesystem::is_regular_file(object, ec);
+        for (auto const& f : {unit, object}) std::filesystem::remove(f, ec);
+        // clang writes a module unit's BMI beside the object when asked for one
+        // only; nothing else is left.
+        mcpp::log::verbose("toolchain", std::format("'{}' compiles a module unit: {}{}", compiler.string(),
+                           yes ? "yes" : "no", yes ? std::string{} : " (" + first_line_of(r.output) + ")"));
+        return ProbeAnswer{yes, first_line_of(r.output), yes || !r.output.empty()};
+    });
 }
 
 std::string ask_driver(const std::filesystem::path& compiler, const std::vector<std::string>& words,
@@ -382,16 +481,11 @@ std::string ask_driver(const std::filesystem::path& compiler, const std::vector<
 
 bool inside_roots(const std::filesystem::path& file, const std::vector<std::filesystem::path>& roots) {
     if (roots.empty()) return true;
-    auto spelled = [](const std::filesystem::path& p) {
-        std::error_code ec;
-        auto a = std::filesystem::absolute(p, ec);
-        return (ec ? p : a).lexically_normal();
-    };
-    auto resolved = [&](const std::filesystem::path& p) {
-        std::error_code ec;
-        auto c = std::filesystem::weakly_canonical(p, ec);
-        return ec ? spelled(p) : c.lexically_normal();
-    };
+    namespace pi = mcpp::libs::path_identity;
+    auto spelled = [](const std::filesystem::path& p) { return pi::given(p); };
+    // An identity that cannot be read (an ancestor this process may not open)
+    // is compared as spelled.
+    auto resolved = [](const std::filesystem::path& p) { return pi::identity(p).value_or(pi::given(p)); };
     auto under = [](const std::filesystem::path& f, const std::filesystem::path& r) {
         const auto rel = f.lexically_relative(r);
         return !rel.empty() && *rel.begin() != "..";

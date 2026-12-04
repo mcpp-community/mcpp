@@ -93,6 +93,10 @@ struct CompileFlags {
     std::filesystem::path cxxBinary;  // g++ / clang++ / cl.exe
     std::filesystem::path ccBinary;   // gcc / clang (derived; cl.exe = same)
     std::filesystem::path arBinary;   // ar / llvm-ar / lib.exe (empty → PATH)
+    // False for an archiver that reads `@file` as a member's name (a tree named
+    // by path, probed; design 2026-11-27 §3.1.2): mcpp expands the response
+    // file and archives in batches (`link-output --expand`).
+    bool archiverTakesResponseFiles = true;
     std::filesystem::path ldBinary;   // link.exe (SeparateLinker dialects only)
     // THE LINK IS DRIVEN BY THIS BINARY INSTEAD OF BY THE COMPILER, AND
     // WHEN IT IS SET THE WHOLE FLAG VOCABULARY CHANGES WITH IT.
@@ -1144,14 +1148,15 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             //
             // `-fuse-ld=lld` stays because it names a FAMILY and the driver
             // picks the flavour from the target; that is the one part of the
-            // selection that is still ours to make.
-            link_toolchain_flags += " -fuse-ld=lld";
+            // selection that is still ours to make. A tree named by path
+            // without lld is linked by its driver's default (§3.1.2).
+            if (std::ranges::contains(dm.linkWords, std::string("-fuse-ld=lld")))
+                link_toolchain_flags += " -fuse-ld=lld";
             link_toolchain_flags_c = link_toolchain_flags;
         } else {
         if (lm.mode == mcpp::toolchain::CLibMode::Sysroot)
             link_toolchain_flags += lm.link_flags(ninjaEsc);
-        link_toolchain_flags_c = link_toolchain_flags
-            + std::string(mcpp::toolchain::ClangDriverModel::kLinkDriverFlagsC);
+        link_toolchain_flags_c = link_toolchain_flags + dm.link_driver_flags(/*cxx=*/false);
         // A graph-supplied libstdc++ under the payload's clang: the driver
         // links it (`-lstdc++` from the package's library directory) and
         // libgcc's unwinder, which libstdc++.so is built against -- one
@@ -1160,7 +1165,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         // consulted (measured: NEEDED = libstdc++, libm, libgcc_s, libc).
         link_toolchain_flags += graphLibstdcxx
             ? std::string(" -stdlib=libstdc++ -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libgcc")
-            : std::string(mcpp::toolchain::ClangDriverModel::kLinkDriverFlags);
+            : dm.link_driver_flags(/*cxx=*/true);
         }
         f.sysroot = link_toolchain_flags;
     } else if (lm.mode != mcpp::toolchain::CLibMode::None) {
@@ -1321,6 +1326,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
 
     // AR binary
     f.arBinary = mcpp::toolchain::archive_tool(plan.toolchain);
+    f.archiverTakesResponseFiles = plan.toolchain.archiverTakesResponseFiles;
 
     // Opt level + debug come from the resolved build profile
     // ([profile.<name>] → buildConfig). The level is the one the profile

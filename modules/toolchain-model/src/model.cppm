@@ -292,6 +292,27 @@ struct Toolchain {
     std::vector<ToolOverride> toolOverrides;
     // The driver-and-tool prefix of a cross toolchain (`aarch64-none-linux-gnu-`).
     std::string                         toolPrefix;
+    // WHAT A TREE NAMED BY PATH CAN DO, TAKEN FROM THE STATEMENT OR A PROBE
+    // (design 2026-11-27 §3.1.2); a managed payload's shape is the index's data
+    // and none of these is set for it.
+    //   treeLinkWords   the clang link words in place of the payload's fixed
+    //                   `-fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind`:
+    //                   `-fuse-ld=lld` when the tree has lld and no `tools.ld`
+    //                   is stated, a runtime word when the driver has the library
+    //   archiverTakesResponseFiles  false: mcpp expands the response file and
+    //                   archives in batches (`mcpp __archive`)
+    //   compilesModules false: the driver refused a module unit; the build
+    //                   takes the path of a compiler without C++ modules
+    //   treeFacts       each fact with its source, for `mcpp why toolchain`
+    std::optional<std::vector<std::string>> treeLinkWords;
+    bool                                archiverTakesResponseFiles = true;
+    bool                                compilesModules = true;
+    // A named struct for the reason `ToolOverride` is one (below).
+    struct TreeFact {
+        std::string name;
+        std::string value;
+    };
+    std::vector<TreeFact>               treeFacts;
     // The `bin` directory of the binutils the project states beside a managed
     // GCC (`companions = { binutils = … }`, SPEC-006 §2.9); empty: the
     // binutils its payload declares.

@@ -1149,6 +1149,7 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .option(cl::Option("aside").help("move the previous artifact aside first (a Windows host)"))
             .option(cl::Option("temporary").help("link under a temporary name in the artifact's directory, then rename it over the artifact (POSIX)"))
             .option(cl::Option("text").takes_value().value_name("ENCODING").help("`console`: the command writes its text in the console's code page, which is read as UTF-8 (link.exe, lib.exe)"))
+            .option(cl::Option("expand").help("replace each `@file` with the words it holds, and run an archiver's command once per batch the host's command line holds (an archiver that takes no response file)"))
             .action([&passthrough](const cl::ParsedArgs& p) {
                 return cmd_link_output(p, std::span<const std::string>(passthrough));
             }))

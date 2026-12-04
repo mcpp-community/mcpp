@@ -255,6 +255,11 @@ enum class Code {
     VcsUnavailable,
     // A test program and an executable target of one package write one file.
     TestOutputCollision,
+    // A toolchain named by path has no archiver, in its tree or on PATH.
+    ToolchainHasNoArchiver,
+    // A unit declares or imports a module, and the compiler has no C++
+    // modules: GCC before 14, or a tree's driver that refused a module unit.
+    CompilerWithoutModules,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -332,6 +337,8 @@ constexpr std::string_view name(Code c) {
         case Code::LockUnavailable:      return "lock-unavailable";
         case Code::VcsUnavailable:       return "vcs-unavailable";
         case Code::TestOutputCollision:  return "test-output-collision";
+        case Code::ToolchainHasNoArchiver: return "toolchain-has-no-archiver";
+        case Code::CompilerWithoutModules: return "compiler-without-modules";
         case Code::Other:                return "other";
     }
     return "other";

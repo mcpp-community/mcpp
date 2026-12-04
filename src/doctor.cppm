@@ -1771,6 +1771,10 @@ export int why_report(const std::string& topic, const std::string& features,
         for (auto const& w : o.link)
             std::println("  {:<9} {}{}", w.layer, w.word,
                          w.detail.empty() ? std::string{} : std::format("   [{}]", w.detail));
+        for (auto const& u : o.images) {
+            std::println("shared images on the link of {}:", u.file);
+            for (auto const& w : u.words) std::println("  {}   [{}]", w.word, w.detail);
+        }
         return 0;
     }
 
@@ -1790,6 +1794,23 @@ export int why_report(const std::string& topic, const std::string& features,
             std::println("  reason: {}{}", ctx->compilerChoice.origin,
                          ctx->compilerChoice.requiredBy.empty() ? std::string{}
                              : " (" + ctx->compilerChoice.requiredBy + ")");
+        // The std module source with where it came from, and the answers a
+        // driver gave that lay outside the build's roots (design 2026-11-27
+        // §3.1.3); a tree's facts with their sources (§3.1.2).
+        std::println("  std module: {}", !tc.hasImportStd ? std::string("none")
+            : std::format("{} ({})", tc.stdModuleSource.generic_string(),
+                          !tc.base.layers.stdModule.empty() ? "the target base's"
+                          : !tc.pairedSysroot.empty()       ? "the paired system's"
+                                                            : "the driver's answer"));
+        if (!tc.stdModuleRejected.empty()) {
+            std::println("  answers not taken (outside the toolchain's tree and the target base):");
+            for (auto line : std::views::split(std::string_view(tc.stdModuleRejected), '\n')) {
+                std::string_view l(line.begin(), line.end());
+                while (l.starts_with(' ')) l.remove_prefix(1);
+                std::println("    {}", l);
+            }
+        }
+        for (auto const& f : tc.treeFacts) std::println("  {}: {}", f.name, f.value);
         if (!ctx->manifest.package.platforms.empty()) {
             std::string ps;
             for (auto& p : ctx->manifest.package.platforms) {

@@ -92,6 +92,9 @@ ProviderCapabilities capabilities_for(const Toolchain& tc) {
             bool msvc_target = is_msvc_target(tc);
 
             caps.has_scan_deps  = true;     // clang-scan-deps lives beside clang++
+            // A tree named by path whose driver refused a module unit (probed,
+            // design 2026-11-27 §3.1.2) builds the units that use none.
+            caps.has_modules    = tc.compilesModules;
             caps.stdlib_id      = msvc_target ? "msvc-stl"
                                 : !tc.pairedSysroot.empty() && tc.base.layers.cxx != "libc++" ? "libstdc++"
                                 : "libc++";

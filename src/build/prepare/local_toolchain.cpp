@@ -23,6 +23,9 @@ import mcpp.invocation;
 import mcpp.toolchain.registry;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.post_install;
+import mcpp.toolchain.probe;     // the tree's probes, `ask_driver`
+import mcpp.toolchain.model;
+import mcpp.diag;
 import mcpp.ui;
 
 namespace mcpp::build {
@@ -132,6 +135,48 @@ std::string local_identity(const mcpp::toolchain::Toolchain& tc, const mcpp::man
     mix(lt.sysroot);
     if (!tc.launcher.empty()) stamp(tc.launcher);
     return std::format("{:016x}", h);
+}
+
+// THE ARCHIVER OF A TREE NAMED BY PATH (design 2026-11-27 §3.1.2): the stated
+// one, else the tree's (`<prefix>ar`, `llvm-ar`, `ar` beside the driver), else
+// the host's, by the same names on PATH -- an absolute path, stated as a tool
+// so the identity holds its stamp, and reported as a degradation (`--strict`
+// refuses). A bare name is never written into the build. Whether it reads a
+// response file is asked once; one that does not is given the words.
+std::expected<void, std::string> resolve_tree_archiver(mcpp::toolchain::Toolchain& tc) {
+    using Fact = mcpp::toolchain::Toolchain::TreeFact;
+    std::string source = tc.tool_override("ar") ? "stated" : "the tree";
+    auto archiver = mcpp::toolchain::archive_tool(tc);
+    if (archiver.empty()) {
+        std::vector<std::string> names;
+        for (auto n : {tc.toolPrefix + "ar", std::string("llvm-ar"), std::string("ar")})
+            if (std::ranges::find(names, n) == names.end()) names.push_back(std::move(n));
+        for (auto const& n : names)
+            if (auto found = mcpp::invocation::which(n)) { archiver = *found; break; }
+        if (archiver.empty()) {
+            std::string looked;
+            for (auto const& n : names) looked += (looked.empty() ? "" : ", ") + n;
+            refusal::record(refusal::Code::ToolchainHasNoArchiver);
+            return std::unexpected(std::format(
+                "[toolchain-has-no-archiver] the toolchain named by path '{}' has no archiver: {} were looked "
+                "for in '{}' and on PATH\n"
+                "       help: name one in the [toolchain] table: `tools = {{ ar = \"<path>\" }}`",
+                tc.localRoot.generic_string(), looked, tc.binaryPath.parent_path().generic_string()));
+        }
+        tc.toolOverrides.push_back({"ar", archiver});
+        source = "the host's PATH";
+        mcpp::diag::degraded("build/archiver-from-host",
+            std::format("the archiver for this build is the host's ('{}'): the toolchain at '{}' carries none",
+                        archiver.generic_string(), tc.localRoot.generic_string()),
+            "two machines may archive with different archivers",
+            std::format("state it in the [toolchain] table: `tools = {{ ar = \"{}\" }}`", archiver.generic_string()));
+    }
+    std::string why;
+    tc.archiverTakesResponseFiles = mcpp::toolchain::archiver_takes_response_files(archiver, {}, &why);
+    tc.treeFacts.push_back(Fact{"archiver", std::format("{} ({}){}", archiver.generic_string(), source,
+        tc.archiverTakesResponseFiles ? std::string{}
+            : std::format("; takes its arguments directly, the response file expanded by mcpp ({})", why))});
+    return {};
 }
 
 } // namespace
@@ -263,9 +308,27 @@ step2_use_local_toolchain(PrepareState& state, const mcpp::toolchain::ToolchainS
         family = spec.family == mcpp::toolchain::Family::Llvm ? "llvm" : "gcc";
     fs::path driver;
     for (auto const& [role, p] : lt.tools) if (role == "cxx") driver = p;
-    if (driver.empty())
+    if (driver.empty()) {
         driver = root / "bin" / (lt.prefix + (family == "llvm" ? "clang++" : "g++")
                                  + std::string(mcpplibs::os::exe_suffix));
+        // A TREE THAT HOLDS BOTH FAMILIES (`/usr`): the one taken is said once,
+        // with the key that takes the other (design 2026-11-27 §10.2).
+        const auto other = root / "bin" / (lt.prefix + (family == "llvm" ? "g++" : "clang++")
+                                           + std::string(mcpplibs::os::exe_suffix));
+        if (lt.family.empty() && fs::exists(driver, ec) && fs::exists(other, ec)) {
+            auto version = [](const fs::path& d) {
+                auto r = mcpp::toolchain::run_capture({d.string(), "-dumpversion"});
+                return r ? mcpp::toolchain::trim_line(mcpp::toolchain::first_line_of(*r)) : std::string("?");
+            };
+            const auto clang = family == "llvm" ? driver : other, gcc = family == "llvm" ? other : driver;
+            mcpp::diag::notice(mcpp::diag::Severity::Note, "toolchain/tree-holds-two-families",
+                root.generic_string(),
+                std::format("'{}' holds clang {} and gcc {}; {} is used", root.generic_string(),
+                            version(clang), version(gcc), family == "llvm" ? "clang" : "gcc"),
+                std::format("`family = \"{}\"` in the [toolchain] table uses the other",
+                            family == "llvm" ? "gcc" : "llvm"));
+        }
+    }
     if (!fs::exists(driver, ec))
         return refuse(std::format("no C++ driver at '{}'; a {} toolchain keeps it in "
                                   "`<path>/bin/{}{}`, or names it with `tools = {{ cxx = ... }}`",
@@ -344,6 +407,7 @@ std::expected<void, std::string> step2_apply_local_toolchain(PrepareState& state
         }
         tc.launcher = l.generic_string();
     }
+    if (auto r = resolve_tree_archiver(tc); !r) return std::unexpected(r.error());
     // A stated sysroot is the target's base, resolved with every other
     // statement of it (base.cpp), not here.
     tc.driverIdent += "\nmcpp-local-toolchain " + local_identity(tc, lt);
@@ -358,6 +422,82 @@ std::expected<void, std::string> step2_apply_local_toolchain(PrepareState& state
         d.considered.push_back(std::format("{} {}", role, p.generic_string()));
     record_source(state, std::move(d));
     return {};
+}
+
+// WHAT A CLANG TREE NAMED BY PATH LINKS WITH, AND WHETHER IT COMPILES MODULES
+// (design 2026-11-27 §3.1.2), asked once the build's target is known and with
+// its words. The linker: `tools.ld` (through `--ld-path`, flags.cppm and
+// hostflags.cppm), else lld in the tree, else the driver's default; a runtime
+// word only when the driver has that library. One rule for the project's
+// links and the build programs': both read `Toolchain::treeLinkWords`.
+void step2_tree_capabilities(PrepareState& state) {
+    if (!state.tc || state.tc->localRoot.empty()) return;
+    auto& tc = *state.tc;
+    using Fact = mcpp::toolchain::Toolchain::TreeFact;
+    if (tc.compiler != mcpp::toolchain::CompilerId::Clang) return;
+    std::vector<std::string> base;
+    if (!tc.crossTargetFlag.empty()) base.push_back(tc.crossTargetFlag);
+    const auto env = mcpp::toolchain::compiler_env(tc);
+    std::vector<std::string> words;
+    std::error_code ec;
+    if (auto* ld = tc.tool_override("ld")) {
+        tc.treeFacts.push_back(Fact{"linker", std::format("{} (stated, --ld-path)", ld->generic_string())});
+    } else {
+        fs::path lld;
+        for (auto const& dir : {tc.localRoot / "bin", tc.binaryPath.parent_path()})
+            for (std::string n : {"ld.lld", "ld64.lld", "lld-link", "lld"})
+                if (lld.empty() && fs::exists(dir / (n + std::string(mcpplibs::os::exe_suffix)), ec))
+                    lld = dir / (n + std::string(mcpplibs::os::exe_suffix));
+        if (!lld.empty()) words.push_back("-fuse-ld=lld");
+        tc.treeFacts.push_back(Fact{"linker", lld.empty() ? std::string("the driver's default (no lld in the tree)")
+                                                          : std::format("lld in the tree ({})", lld.generic_string())});
+    }
+    auto has = [&](std::vector<std::string> w, std::string_view question) {
+        w.insert(w.begin(), base.begin(), base.end());
+        const fs::path p(mcpp::toolchain::ask_driver(tc.binaryPath, w, question, env));
+        return p.is_absolute() && fs::is_regular_file(p, ec) ? p : fs::path{};
+    };
+    if (auto rt = has({"--rtlib=compiler-rt"}, "-print-libgcc-file-name"); !rt.empty()) {
+        words.push_back("--rtlib=compiler-rt");
+        tc.treeFacts.push_back(Fact{"compiler runtime", std::format("compiler-rt ({})", rt.generic_string())});
+    } else {
+        tc.treeFacts.push_back(Fact{"compiler runtime", "the driver's default (no compiler-rt answered)"});
+    }
+    fs::path unwind;
+    for (std::string_view lib : {"--print-file-name=libunwind.a", "--print-file-name=libunwind.so",
+                                 "--print-file-name=libunwind.dylib"})
+        if (unwind.empty()) unwind = has({}, lib);
+    if (!unwind.empty()) words.push_back("--unwindlib=libunwind");
+    tc.treeFacts.push_back(Fact{"unwinder", unwind.empty() ? std::string("the driver's default (no libunwind answered)")
+                                                           : std::format("libunwind ({})", unwind.generic_string())});
+    tc.treeLinkWords = std::move(words);
+    std::string why;
+    tc.compilesModules = mcpp::toolchain::driver_compiles_modules(tc.binaryPath, base, env, &why);
+    tc.treeFacts.push_back(Fact{"C++ modules", tc.compilesModules ? std::string("a module unit compiles (probed)")
+                                                                  : std::format("refused a module unit (probed: {})", why)});
+}
+
+// ONE PACKAGE AT TWO VERSIONS, ONE FOR EACH PURPOSE (design 2026-11-27 D8):
+// `[toolchain]` names the compiler of this build and `[xlings.workspace]` a
+// package on the PATH of the programs the build starts. Both are provided, as
+// before; the pair is said once, with what each governs.
+void step2_toolchain_in_workspace(PrepareState& state) {
+    if (!state.tcSpec || state.tcSpec->starts_with("path:") || !state.m) return;
+    auto spec = mcpp::toolchain::parse_toolchain_spec(*state.tcSpec);
+    if (!spec || spec->version.empty() || spec->version == "system") return;
+    const auto pkg = mcpp::toolchain::to_xim_package(*spec);
+    for (auto const& [key, value] : state.m->xlings.workspace) {
+        const auto name = key.contains(':') ? key.substr(key.find(':') + 1) : key;
+        if (name != pkg.ximName || value.empty()) continue;
+        // A version prefix names the versions it begins (`22` holds 22.1.8).
+        const bool same = pkg.ximVersion == value || pkg.ximVersion.starts_with(value + ".");
+        if (same) continue;
+        mcpp::diag::notice(mcpp::diag::Severity::Note, "xlings/package-at-two-versions", name,
+            std::format("{} is named twice: [toolchain] uses {}@{}, which compiles this build, and "
+                        "[xlings.workspace] names {} = \"{}\", which is on the PATH of the programs the "
+                        "build starts", name, name, pkg.ximVersion, key, value),
+            "drop one of the two, or keep both where both are wanted");
+    }
 }
 
 std::expected<void, std::string> step6_toolchain_phase(PrepareState& state) {

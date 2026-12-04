@@ -180,6 +180,10 @@ payload 的路径。
 | 只有某一个命令或某一个 feature 需要的工具 | `when = "run"`、`[feature-xlings.<f>]` |
 | 使用哪一个环境 | `[xlings] subos` |
 
+`[toolchain]` 与 `[xlings.workspace]` 可以以两个版本点名同一个包（`llvm@23.1.6` 与 `llvm = "22"`）：
+前者编译这次构建，后者在构建启动的程序的 `PATH` 上。两者都被供给，这一对每个工程说明一次
+（`xlings/package-at-two-versions`，2026.12.4.1+）。
+
 ## 7. `[xlings]` —— manifest 键
 
 ```toml

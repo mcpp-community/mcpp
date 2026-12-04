@@ -11,6 +11,7 @@ import mcpp.provider.select;
 import mcpplibs.os.platform;
 import mcpp.build.command_line;
 import mcpp.run;
+import mcpp.libs.path_identity;   // tree_roots: the tree a driver's link leads to
 
 namespace mcpp::toolchain::clang {
 
@@ -150,11 +151,9 @@ std::vector<std::filesystem::path> tree_roots(const Toolchain& tc) {
     const auto tree = tc.localRoot.empty() ? tc.binaryPath.parent_path().parent_path() : tc.localRoot;
     std::vector<std::filesystem::path> roots{tree};
     const auto rel = tc.binaryPath.lexically_normal().lexically_relative(tree.lexically_normal());
-    if (!rel.empty() && *rel.begin() != "..") {
-        std::error_code ec;
-        if (auto real = std::filesystem::weakly_canonical(tc.binaryPath, ec); !ec)
-            if (auto resolved = real.parent_path().parent_path(); resolved != tree) roots.push_back(resolved);
-    }
+    if (!rel.empty() && *rel.begin() != "..")
+        if (auto real = mcpp::libs::path_identity::identity(tc.binaryPath))
+            if (auto resolved = real->parent_path().parent_path(); resolved != tree) roots.push_back(resolved);
     return roots;
 }
 

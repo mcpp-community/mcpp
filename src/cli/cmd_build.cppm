@@ -21,6 +21,7 @@ import mcpp.build.coff_exports;
 import mcpp.build.pe_exports;
 import mcpp.modgraph.glob;          // escaped_spelling, for coff-def's warning
 import mcpp.build.stage;
+import mcpp.build.command_line;   // response_file_words, for --expand
 import mcpp.build.schedule.detach_codegen;
 import mcpp.build.test_targets;
 import mcpp.build.test_schedule;   // --shard, --failed
@@ -48,6 +49,7 @@ import mcpp.config;
 import mcpp.fetcher.progress;   // bootstrap progress for load_or_init
 import mcpp.pm.bundle;          // `mcpp fetch --to`, `--from`
 import mcpplibs.os.env;
+import mcpplibs.os.platform;   // link-output --expand: the host's command-line limit
 import mcpp.ui.terminal;
 import mcpp.project;
 import mcpp.manifest;
@@ -1958,19 +1960,76 @@ export int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
 // `--text console` (design 2026-11-19 §20 T2): link.exe and lib.exe write their
 // text in the console's code page, so the command's two streams are read
 // through one pipe and written on as UTF-8, the text of everything mcpp reads.
+//
+// `--expand` (design 2026-11-27 §3.1.2): an archiver that reads `@file` as a
+// member's name is given the words the file holds. When they do not fit on the
+// host's command line, the command runs once per batch, its words before the
+// response file and after it repeated: `ar rcs out.a <batch>` adds the batch's
+// members and indexes the archive, so the batches together leave the archive
+// the one command would have written.
 export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
-                           std::span<const std::string> command) {
+                           std::span<const std::string> given) {
     namespace fs = std::filesystem;
+    // Its one way to say a refusal: this command runs under ninja, whose
+    // output is the build's, so the line is the command's own.
+    auto fail = [](std::string_view why, int rc = 2) {
+        std::println(libc::stderr(), "error: link-output{}", why);
+        return rc;
+    };
     const fs::path out = parsed.option_or_empty("output").value();
-    if (out.empty() || command.empty()) {
-        std::println(libc::stderr(), "error: link-output needs --output <artifact> -- <linker command>");
-        return 2;
+    if (out.empty() || given.empty()) return fail(" needs --output <artifact> -- <linker command>");
+    std::vector<std::string> expanded(given.begin(), given.end());
+    if (parsed.is_flag_set("expand")) {
+        std::vector<std::string> head, members, tail;
+        bool seen = false;
+        for (auto const& word : given) {
+            if (!seen && word.size() > 1 && word.front() == '@') {
+                std::ifstream in(word.substr(1), std::ios::binary);
+                if (!in) return fail(std::format(" --expand: cannot read {}", word.substr(1)));
+                const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+                members = mcpp::build::command_line::response_file_words(text);
+                seen = true;
+                continue;
+            }
+            (seen ? tail : head).push_back(word);
+        }
+        // The host's limit, with room for the environment: cmd.exe and
+        // CreateProcess take 32 767 characters; a POSIX argument list takes
+        // far more, and one argument at most 128 KiB.
+        constexpr std::size_t kLine = mcpplibs::os::is_windows ? 30000 : 131072;
+        std::size_t fixed = 0;
+        for (auto const& w : head) fixed += w.size() + 1;
+        for (auto const& w : tail) fixed += w.size() + 1;
+        std::vector<std::vector<std::string>> batches(1);
+        std::size_t used = fixed;
+        for (auto& m : members) {
+            if (!batches.back().empty() && used + m.size() + 1 > kLine) {
+                batches.emplace_back();
+                used = fixed;
+            }
+            used += m.size() + 1;
+            batches.back().push_back(std::move(m));
+        }
+        auto argv_of = [&](const std::vector<std::string>& batch) {
+            std::vector<std::string> argv = head;
+            argv.insert(argv.end(), batch.begin(), batch.end());
+            argv.insert(argv.end(), tail.begin(), tail.end());
+            return argv;
+        };
+        if (batches.size() > 1) {
+            for (auto const& batch : batches)
+                if (const int rc = mcpp::run::execute(argv_of(batch), {.input = mcpp::run::Input::inherit,
+                                                                      .streams = mcpp::run::Streams::inherit})
+                                       .exit_code;
+                    rc != 0)
+                    return rc;
+            return 0;
+        }
+        expanded = argv_of(batches.front());
     }
+    const std::span<const std::string> command(expanded);
     const std::string text = parsed.option_or_empty("text").value();
-    if (!text.empty() && text != "console") {
-        std::println(libc::stderr(), "error: link-output: --text takes `console`, not `{}`", text);
-        return 2;
-    }
+    if (!text.empty() && text != "console") return fail(std::format(": --text takes `console`, not `{}`", text));
     // The linker, on this program's streams or through the decoding pipe.
     auto run_linker = [&](const std::vector<std::string>& argv) {
         if (text.empty())
@@ -2003,11 +2062,8 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
         auto named = std::ranges::adjacent_find(argv, [&](const std::string& a, const std::string& b) {
             return a == "-o" && fs::path(b) == out;
         });
-        if (named == argv.end()) {
-            std::println(libc::stderr(), "error: link-output --temporary: the linker command names no `-o {}`",
-                         out.string());
-            return 2;
-        }
+        if (named == argv.end())
+            return fail(std::format(" --temporary: the linker command names no `-o {}`", out.string()));
         *std::next(named) = temporary.string();
         if (const int linked = run_linker(argv); linked != 0) {
             fs::remove(temporary, ec);
@@ -2015,10 +2071,10 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
         }
         fs::rename(temporary, out, ec);
         if (ec) {
-            std::println(libc::stderr(), "error: link-output: cannot rename {} over {}: {}",
-                         temporary.string(), out.string(), ec.message());
+            const auto why = std::format(": cannot rename {} over {}: {}", temporary.string(), out.string(),
+                                         ec.message());
             fs::remove(temporary, ec);
-            return 1;
+            return fail(why, 1);
         }
         return 0;
     }
