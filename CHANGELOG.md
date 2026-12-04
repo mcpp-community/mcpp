@@ -50,6 +50,12 @@
 - A command that needs a project, run outside one, says
   `no mcpp.toml in the current directory or any parent` and names the two next steps.
 - mcpp depends on mcpplibs.cmdline 0.2.0 with its `agent-skills` feature.
+- `mcpp test` refuses, while planning, a test program whose executable would be the same file as
+  an executable target of its package, with `[test-output-collision]` (mcpp#1028). The message
+  names the test's file or directory and an example name, or the target's table; names are
+  compared as the output directory's file system compares them, so `App` and `app` collide where
+  it does not distinguish case, here and between test names. A project in this state has no
+  transition period: rename the test (`tests/app.cpp` to `tests/app_test.cpp`) or the target.
 - Fetching the dependencies prints one line per dependency under its manifest name, with no
   announcement before the provider downloads, and `Updating` when its revision changes; the
   dependencies known at one step are fetched in one call to the provider. The provider's lines
@@ -59,15 +65,26 @@
 
 ### Fixed
 
+- A build program of a project whose toolchain is named by a table (`{ path = ..., launcher = ...,
+  sysroot = ..., tools = ... }`) is compiled with that table: the build programs' workspace states it
+  as `[workspace.toolchain]`, and their identity holds every field and the stamp of each program,
+  the launcher's included. Before, only `path:<dir>` reached them, and the launcher, the sysroot
+  and the stated tools did not (mcpp#1034).
+- A shared library whose interface reaches a unit's compile -- a module of the import closure, or
+  include directories of the public closure -- is on the link line of that unit's image, after
+  its direct dependencies. A consumer of a shared library whose header calls another shared
+  library inline no longer fails to link (mcpp#1031).
+- The `[target.<selector>.abi]` members are resolved once and rendered by one function into the C
+  units of the root and of every dependency, the C++ units and the link; an unstated `longjmp`
+  follows `exceptions = "wasm"` whether the row or the project stated it. A dependency's C unit
+  that calls `setjmp` on `wasm32-emscripten` links under the row's default, under
+  `exceptions = "wasm"` alone and with both members stated (mcpp#1029).
 - A version stated through a local table of its descriptor (`["1.2.1"] = versions["1.2.1"]`) is
   read through the table. It was read as revision 0, so a package whose entry states revision 1
   was reinstalled by every build and shown as `Downloading`. A version written in a form mcpp does
   not read has no revision rather than revision 0, and `mcpp xpkg parse` refuses it; a revision
   mcpp reads differently from the installer is reported once as `fetch/revision-misread`
   (SPEC-001 §10.5).
-
-- Test planning refuses a test program whose executable would overwrite an executable target
-  from the same package. The diagnostic names both programs and their shared path (mcpp#1028).
 
 ## [2026.11.27.1] - 2026-11-27
 

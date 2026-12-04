@@ -1172,6 +1172,7 @@ export std::vector<std::string> parse_feature_request(std::string_view s);
 export std::vector<std::string> feature_forward_request_tokens(std::string_view s);
 export bool is_local_git_remote(std::string_view url);
 
+
 // PrepareState (the state every phase reads and writes) and the phase
 // declarations live in the implementation partition `:state` — see the
 // file-header comment above for why this file imports no partition at all,

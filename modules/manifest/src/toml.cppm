@@ -2159,6 +2159,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         }
         Target t;
         t.name = tname;
+        t.line = static_cast<int>(tval.position.line);
         auto& tt = tval.as_table();
 
         auto kit = tt.find("kind");

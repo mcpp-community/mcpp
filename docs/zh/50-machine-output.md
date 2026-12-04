@@ -644,6 +644,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `lock-wait-exceeded` | 另一次运行持有锁超过等待上限（`--lock-wait`、`MCPP_LOCK_WAIT`、`[build] lock_wait`）；消息写出持有者 *(2026.12.4.1+)* |
 | `lock-unavailable` | 系统无法为 mcpp 需要的文件加锁：权限、只读或不支持锁的文件系统、描述符耗尽；等待不会结束 *(2026.12.4.1+)* |
 | `vcs-unavailable` | `mcpp new` 被要求建立仓库而 git 无法运行 *(2026.12.4.1+)* |
+| `test-output-collision` | 同一个包的测试程序与可执行目标写同一个文件；消息写出应改名的测试文件或目录 *(2026.12.4.1+)* |
 | `other` | 一个尚未被赋予记号的拒绝分支 |
 
 **其中一个记号也由 `mcpp build` 自己打印。** `interface-not-provided` 会

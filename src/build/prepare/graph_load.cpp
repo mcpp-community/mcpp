@@ -1346,9 +1346,9 @@ step4a_load_version_dep_read_manifest(PrepareState& state, LoadVersionDepCtx& ct
         }
         report_flag_words_changes(*manifest);
         fold_build_defines_into_flags(manifest->buildConfig);
-        // The root's `abi.threads` reaches a dependency's C translation units
-        // here; its C++ units already receive it through the dialect flag set.
-        if (state.abiThreadsRendered) state.add_once(manifest->buildConfig.cflags, "-pthread");
+        // The root's ABI reaches a dependency's C translation units here; its
+        // C++ units already receive it through the dialect flag set.
+        render_abi(state.abi, manifest->buildConfig, AbiPlace::Dependency);
 
         return std::pair{effRoot, std::move(*manifest)};
 }

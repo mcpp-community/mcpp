@@ -1770,9 +1770,9 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
             }
             report_flag_words_changes(*dep_manifest);
             fold_build_defines_into_flags(dep_manifest->buildConfig);
-            // The root's `abi.threads` reaches this dependency's C translation
-            // units here, as it does for a version dependency.
-            if (state.abiThreadsRendered) state.add_once(dep_manifest->buildConfig.cflags, "-pthread");
+            // The root's ABI reaches this dependency's C translation units
+            // here, as it does for a version dependency.
+            render_abi(state.abi, dep_manifest->buildConfig, AbiPlace::Dependency);
         } else {
             auto loaded = spec.patches.empty()
                 ? state.loadVersionDep(name, key.ns, key.shortName, spec.version)

@@ -356,6 +356,12 @@ constexpr Entry kEntries[] = {
     {"vcs-unavailable", Kind::Reason,
              "`mcpp new` was asked for a repository and git cannot run",
              "Install git, or create the project without a repository: --vcs none."},
+    {"test-output-collision", Kind::Reason,
+             "a test program and an executable target of one package write one file; the message names the test's file or directory to rename",
+             "Rename the test's file or directory the message names (tests/app.cpp to\n"
+             "tests/app_test.cpp, tests/app/ to tests/app_test/), or give the executable\n"
+             "target another name. Where the file system does not distinguish case,\n"
+             "names that differ only in case are one file."},
     {"other", Kind::Reason,
              "a refusal whose branch has not been given a token yet",
              "Read the message: it names the cause and the remedy. Report the case so\n"

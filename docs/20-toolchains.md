@@ -609,10 +609,20 @@ link line, its own hermetic check, its own `import std` decision. It writes
 nothing into the tree — the generated `clang++.cfg` of a managed payload is
 mcpp's own file, and a tree mcpp does not own does not get one.
 
-**Identity.** The driver and each tool named by `tools` enter the build's
-fingerprint by path, size and modification time, so rebuilding the toolchain in
-place rebuilds what it produced, and a build records them beside its output so
-the fast paths decline once one of them changed. A machine that does not have
+**Identity.** The driver, each tool named by `tools` and the launcher enter the
+build's fingerprint by path, size and modification time, with every other field
+of the table, so rebuilding the toolchain in place rebuilds what it produced,
+and a build records them beside its output so the fast paths decline once one
+of them changed.
+
+**Build programs.** Without `bootstrap`, a native build compiles its build
+programs with the same table: the workspace mcpp writes for them states it as
+`[workspace.toolchain]`, every path absolute, and the programs' builds read it
+as any project reads its own (2026.12.4.1+). The launcher, the sysroot and the
+stated tools therefore apply to `build.mcpp` as they apply to the project's
+units, and the programs are compiled again when any of them changes. A driver
+that needs a fixed word is named by `tools.cxx` as a script that adds it, and
+the script serves both kinds of compile. A machine that does not have
 the tree is told so by name — the declaration is refused where it is read —
 rather than building with another toolchain.
 

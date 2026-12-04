@@ -677,7 +677,9 @@ struct PrepareState {
     std::function<std::string()> resolvedAccel;
     std::function<cfgpred::Ctx()> cfgCtx;
     std::optional<mcpp::toolchain::platform::TargetPlatform> targetPlatform;
-    bool abiThreadsRendered = false;
+    // The root's ABI (render_abi): resolved in the toolchain phase, rendered
+    // into the root there and into each dependency where it is loaded.
+    AbiRecord abi;
     std::function<void(std::vector<std::string>&, std::string_view)> add_once;
     std::optional<mcpp::toolchain::Toolchain> tc;
     bool firstRunNeedsTargetPass = false;

@@ -117,6 +117,11 @@ std::expected<mcpp::modgraph::PackageRoot, std::string> makePackageRoot(
             for (auto const& d : pkg.privateBuild.includeDirs)
                 if (std::ranges::find(privateExpanded, d) == privateExpanded.end())
                     pkg.publicUsage.includeDirs.push_back(d);
+            if (!pkg.publicUsage.includeDirs.empty() || !pkg.publicUsage.includeDirsAfter.empty())
+                pkg.publicUsage.interfacePackages.push_back(
+                    manifest.package.namespace_.empty() || manifest.package.name.starts_with(manifest.package.namespace_ + ".")
+                        ? manifest.package.name
+                        : manifest.package.namespace_ + "." + manifest.package.name);
 
             // AN ENTRY THAT WITHHOLDS NOTHING IS REPORTED, because the way
             // it fails is the very defect this key exists to prevent: a

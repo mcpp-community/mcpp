@@ -194,6 +194,8 @@ inline std::string windows_code_page_problem(std::string_view value) {
 
 struct Target {
     std::string                 name;
+    // Where `[targets.<name>]` was written; 0 when the target was inferred.
+    int                         line = 0;
     // `Application` (#622 A3, `kind = "app"`) is "the thing a user launches",
     // and its link form is a property of the ROW, not of this enum: on every
     // row but Android it links exactly as `Binary` does; on `*-linux-android`

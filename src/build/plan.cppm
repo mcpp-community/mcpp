@@ -1016,6 +1016,17 @@ bool link_unit_holds_cxx(const BuildPlan& plan, const LinkUnit& lu);
 // this (#646 F3a).
 bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind);
 
+// WHETHER TWO NAMES THAT DIFFER ONLY IN CASE NAME ONE FILE in `dir`: asked of
+// the file system that holds it (its nearest existing ancestor), once per
+// directory, by a probe rather than by the name of a system -- a volume of
+// either kind is mounted on every system. A directory that cannot be probed
+// is read as distinguishing case.
+bool folds_case(const std::filesystem::path& dir);
+// The text two output paths are compared by: folded to lower case where the
+// file system does not distinguish case. Every check that two products would
+// write one file compares through it.
+std::string output_key(const std::filesystem::path& p, bool foldCase);
+
 // The `trim_paths` map (`BuildPlan::trimMap`) of the packages `keep` marks,
 // `keep[i]` for `packages[i]`; every package when `keep` is empty. The fixed
 // roots are always in it.
@@ -1128,6 +1139,35 @@ bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind) 
     return false;
 }
 
+bool folds_case(const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    static std::mutex lock;
+    static std::map<fs::path, bool> asked;
+    std::error_code ec;
+    auto at = fs::absolute(dir, ec).lexically_normal();
+    while (!at.empty() && !fs::is_directory(at, ec) && at.has_parent_path() && at.parent_path() != at)
+        at = at.parent_path();
+    std::lock_guard guard(lock);
+    if (auto it = asked.find(at); it != asked.end()) return it->second;
+    const auto lower = std::format(".mcpp-case-probe-{:x}", std::random_device{}());
+    std::string upper = lower;
+    for (auto& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    bool folds = false;
+    if (std::ofstream(at / lower).good()) {
+        folds = fs::exists(at / upper, ec);
+        fs::remove(at / lower, ec);
+    }
+    asked.emplace(at, folds);
+    return folds;
+}
+
+std::string output_key(const std::filesystem::path& p, bool foldCase) {
+    auto text = p.lexically_normal().generic_string();
+    if (foldCase)
+        for (auto& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
 namespace {
 
 std::string sanitize_for_path(std::string_view module_name) {
@@ -1223,26 +1263,50 @@ std::filesystem::path target_output(const mcpp::manifest::Target& t,
 }
 
 // Build and test select different targets, but share the product directory.
+// Refused while planning (mcpp#1028): two products writing one file leave it
+// to whichever command ran last. The message names what the user can rename:
+// the test's file or directory, with an example, and the target's table.
 std::optional<std::string> test_output_collision(
     const mcpp::manifest::Manifest& manifest,
     const mcpp::toolchain::triple::ArtifactNaming& naming,
     const std::filesystem::path& productDir,
     bool applicationsAreExecutables,
+    bool foldCase,
     const auto& placeProgram) {
     using Target = mcpp::manifest::Target;
-    std::map<std::filesystem::path, std::string_view> programs;
+    std::map<std::string, const Target*> programs;
     for (const auto& t : manifest.targets) {
         if (t.kind == Target::Binary || (t.kind == Target::Application && applicationsAreExecutables))
-            programs.emplace(placeProgram(target_output(t, naming)).lexically_normal(), t.name);
+            programs.emplace(output_key(placeProgram(target_output(t, naming)), foldCase), &t);
     }
     for (const auto& t : manifest.targets) {
         if (t.kind != Target::TestBinary) continue;
         const auto path = productDir / target_output(t, naming).lexically_relative("bin");
-        if (const auto it = programs.find(path.lexically_normal()); it != programs.end())
-            return std::format(
-                "[test-output-collision] package '{}': test program '{}' ({}) and executable target '{}' "
-                "both write '{}'. Rename the test program or the executable target",
-                manifest.package.name, t.name, t.main, it->second, path.generic_string());
+        const auto it = programs.find(output_key(path, foldCase));
+        if (it == programs.end()) continue;
+        // A test is named by its file (`tests/app.cpp`) or by its directory
+        // (`tests/app/main.cpp`); the rename applies to that one.
+        const std::filesystem::path main(t.main);
+        auto stem = main;
+        stem.replace_extension("");
+        const bool byFile = stem.generic_string().ends_with(t.name);
+        const auto named = byFile ? main : main.parent_path();
+        auto renamed = named.parent_path() / (named.stem().string() + "_test" + named.extension().string());
+        const auto& target = *it->second;
+        const auto where = target.line > 0
+            ? std::format("[targets.{}] in mcpp.toml, line {}", target.name, target.line)
+            : std::format("the target inferred from {}, named after the package; [targets.<name>] in mcpp.toml names it", target.main);
+        mcpp::build::refusal::record(mcpp::build::refusal::Code::TestOutputCollision);
+        // Located at the target's table when the manifest states one: a reader
+        // of the JSON diagnostic gets its `path` and `range` (docs/50 §2).
+        const auto located = target.line > 0 && !manifest.sourcePath.empty()
+            ? std::format("{}:{}: ", manifest.sourcePath.generic_string(), target.line) : std::string();
+        return located + std::format(
+            "[test-output-collision] package '{}': the test program '{}' and the executable target '{}' "
+            "both write '{}'\n  help: rename the test's {} {}, e.g. to {}{}; or rename the target ({})",
+            manifest.package.name, t.name, target.name, path.generic_string(),
+            byFile ? "file" : "directory", named.generic_string() + (byFile ? "" : "/"),
+            renamed.generic_string(), byFile ? "" : "/", where);
     }
     return std::nullopt;
 }
@@ -3290,14 +3354,17 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         }
     }
 
-    auto append_direct_shared_deps = [&](LinkUnit& lu, std::size_t packageIndex) {
-        auto depsIt = directPackageDeps.find(packageIndex);
-        if (depsIt == directPackageDeps.end()) return;
-        for (auto depIndex : depsIt->second) {
+    // One dependency's shared images on a link unit's line. `followed`: the
+    // package reached the unit by its interface rather than by an edge of the
+    // package linked, so an image already on the line, or the unit's own, is
+    // not added again.
+    auto append_shared_image = [&](LinkUnit& lu, std::size_t depIndex, bool followed) {
             auto targetsIt = sharedTargetsByPackage.find(depIndex);
-            if (targetsIt == sharedTargetsByPackage.end()) continue;
+            if (targetsIt == sharedTargetsByPackage.end()) return;
             for (auto targetIndex : targetsIt->second) {
                 auto const& dep = sharedDepTargets[targetIndex];
+                if (followed && (dep.output == lu.output || std::ranges::contains(lu.implicitInputs, dep.output)))
+                    continue;
                 lu.implicitInputs.push_back(dep.output);
                 // On PE what the consumer actually LINKS is the import library,
                 // so that is the file the edge has to wait for — the `.dll`
@@ -3341,7 +3408,64 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                             : "-Wl,-rpath,'$$ORIGIN/" + rel + "'");
                 }
             }
+    };
+
+    // LINK FOLLOWS COMPILE (design 2026-11-27 §3.2.1, mcpp#1031). A package
+    // whose interface reaches the compile of a unit of `packageIndex` -- a
+    // module the unit imports, directly or through another module, or include
+    // directories its usage requirements hand it -- is referenced by that
+    // unit's object directly (a re-exported module, an inline function, a
+    // template), whether or not it is a direct dependency. Under shared
+    // linking only a direct dependency's library was on the line, and such a
+    // reference was left undefined. The usage requirements stop at a private
+    // edge, so these are the public closure and the import closure, not the
+    // whole graph.
+    // Asked when a link is formed, of the units planned by then: a program's
+    // own main unit is planned just before its link.
+    auto import_providers = [&](std::size_t packageIndex, std::set<std::size_t>& out) {
+        std::map<std::string, const CompileUnit*> provider;
+        for (auto const& cu : plan.compileUnits)
+            if (!cu.providesModule.empty()) provider.emplace(cu.providesModule, &cu);
+        const auto name = qualified_package_name(packages[packageIndex].manifest);
+        std::set<std::string> seen;
+        std::vector<std::string> work;
+        for (auto const& cu : plan.compileUnits)
+            if (cu.packageName == name) work.insert(work.end(), cu.imports.begin(), cu.imports.end());
+        while (!work.empty()) {
+            const auto module = std::move(work.back());
+            work.pop_back();
+            const auto it = provider.find(module);
+            if (!seen.insert(module).second || it == provider.end()) continue;
+            if (auto p = packageIndexByName.find(it->second->packageName); p != packageIndexByName.end())
+                out.insert(p->second);
+            work.insert(work.end(), it->second->imports.begin(), it->second->imports.end());
         }
+    };
+    // Kept while no unit is planned beside them: a workspace's test programs
+    // are hundreds of links over the same packages.
+    std::map<std::size_t, std::pair<std::size_t, std::vector<std::size_t>>> interfaceOf;
+    auto interface_packages_of = [&](std::size_t packageIndex) {
+        if (packageIndex >= packages.size()) return std::vector<std::size_t>{};
+        if (auto it = interfaceOf.find(packageIndex);
+            it != interfaceOf.end() && it->second.first == plan.compileUnits.size())
+            return it->second.second;
+        std::set<std::size_t> reached;
+        for (auto const& name : packages[packageIndex].privateBuild.interfacePackages)
+            if (auto p = packageIndexByName.find(name); p != packageIndexByName.end()) reached.insert(p->second);
+        import_providers(packageIndex, reached);
+        reached.erase(packageIndex);
+        std::vector<std::size_t> out(reached.begin(), reached.end());
+        interfaceOf[packageIndex] = {plan.compileUnits.size(), out};
+        return out;
+    };
+
+    // The shared images a unit that links the objects of `packageIndex`
+    // needs: its direct dependencies', then those its interface reached, in
+    // the dependency slot after them.
+    auto append_direct_shared_deps = [&](LinkUnit& lu, std::size_t packageIndex) {
+        if (auto depsIt = directPackageDeps.find(packageIndex); depsIt != directPackageDeps.end())
+            for (auto depIndex : depsIt->second) append_shared_image(lu, depIndex, false);
+        for (auto depIndex : interface_packages_of(packageIndex)) append_shared_image(lu, depIndex, true);
     };
 
     auto append_shared_deps_for_linked_objects = [&](LinkUnit& lu) {
@@ -3963,7 +4087,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     const bool applicationsAreExecutables = mcpp::toolchain::triple::application_form(targetTriple)
         == mcpp::toolchain::triple::ApplicationForm::Executable;
     if (inTestMode)
-        if (auto why = test_output_collision(manifest, naming, "bin", applicationsAreExecutables, std::identity{}))
+        if (auto why = test_output_collision(manifest, naming, "bin", applicationsAreExecutables,
+                                             folds_case(outputDir), std::identity{}))
             return std::unexpected(*why);
     for (auto& t : manifest.targets) {
         if (inTestMode && t.kind != mcpp::manifest::Target::TestBinary) continue;
@@ -4536,7 +4661,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             return t.kind == mcpp::manifest::Target::TestBinary;
         });
         if (memberTestMode)
-            if (auto why = test_output_collision(pkg.manifest, naming, productDir, applicationsAreExecutables, place))
+            if (auto why = test_output_collision(pkg.manifest, naming, productDir, applicationsAreExecutables,
+                                                 folds_case(outputDir), place))
                 return std::unexpected(*why);
         const auto memberExtTable = mcpp::extension_table_for(
             pkg.manifest.buildConfig.moduleExtensions,

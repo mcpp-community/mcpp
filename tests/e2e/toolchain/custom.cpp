@@ -125,6 +125,46 @@ E2E custom{"custom", s::home_fixture, [] {
         }
     };
 
+    "the table of a toolchain named by path reaches the build programs"_test[s::llvm][s::unix_shell][s::symlink] = [] {
+        // Design 2026-11-27 §3.1.1 (mcpp#1034): a build program is compiled by the toolchain the
+        // project names by path with every field of its table, so the launcher and the stated
+        // driver see the build program's compile as they see the project's; a changed launcher
+        // rebuilds both.
+        const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
+        if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
+        const auto work = s::case_dir();
+        const auto T = work / "llvm";
+        llvm_tree(T);
+        const auto log = work / "calls.log";
+        const auto launcher = work / "launcher";
+        s::write_executable(launcher, std::format("#!/bin/sh\necho \"launcher $*\" >> '{}'\nexec \"$@\"\n", log.string()));
+        const auto driver = work / "driver" / "clang++";
+        fs::create_directories(driver.parent_path());
+        s::write_executable(driver, std::format("#!/bin/sh\necho \"driver $*\" >> '{}'\nexec '{}/bin/clang++' \"$@\"\n",
+                                                log.string(), T.string()));
+        s::project app(work / "app", {{"src/main.cpp", "int main() { return 0; }\n"},
+                                      {"build.mcpp", "int main() { return 0; }\n"}});
+        app.write("mcpp.toml", std::format(
+            "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\n"
+            "default = {{ path = \"{}\", launcher = \"{}\", tools = {{ cxx = \"{}\" }} }}\n",
+            T.string(), launcher.string(), driver.string()));
+        const s::options o{.env = {{"NO_COLOR", "1"}}};
+        auto r = app.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        auto calls = s::read_file(log);
+        for (const std::string_view who : {"launcher", "driver"})
+            for (const std::string_view unit : {"build.mcpp", "main.cpp"})
+                expect(s::has_line(calls, std::format("^{} .*{}", who, literal(unit))))
+                    << "the compile of " << unit << " did not go through the " << who << ":\n" << calls;
+        // Another launcher is another toolchain: the build program is compiled again.
+        s::write_executable(launcher, std::format("#!/bin/sh\necho \"launcher2 $*\" >> '{}'\nexec \"$@\"\n", log.string()));
+        fs::last_write_time(launcher, fs::file_time_type::clock::now() + std::chrono::minutes{1});
+        r = app.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        calls = s::read_file(log);
+        expect(s::has_line(calls, "^launcher2 .*build\\.mcpp")) << "a changed launcher did not rebuild the build program:\n" << calls;
+    };
+
     "876 toolchain phase"_test[s::llvm][s::unix_shell][s::symlink] = [] {
         // `[toolchain] default = { configure = "build.mcpp" }` (mcpp#755): the build program's
         // toolchain phase states the toolchain (a path, reported with its origin; a managed spec,

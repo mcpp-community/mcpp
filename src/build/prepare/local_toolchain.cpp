@@ -107,10 +107,12 @@ read_statement(const std::vector<std::string>& lines, std::string& spec,
 }
 
 // What makes a toolchain named by path a different toolchain without the
-// version changing: a rebuilt trunk driver, a replaced linker. The path, size
-// and modification time of each program, not their bytes -- a driver is
-// hundreds of megabytes and this is read on every prepare.
-std::string local_identity(const mcpp::toolchain::Toolchain& tc) {
+// version changing: a rebuilt trunk driver, a replaced linker, another
+// launcher. Every field of the table and the path, size and modification time
+// of each program, not their bytes -- a driver is hundreds of megabytes and
+// this is read on every prepare. The build programs' graph is keyed by the
+// same text (host_graph.cpp), so the two kinds of compile change together.
+std::string local_identity(const mcpp::toolchain::Toolchain& tc, const mcpp::manifest::LocalToolchain& lt) {
     std::uint64_t h = 1469598103934665603ull;
     auto mix = [&](std::string_view s) {
         for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; }
@@ -126,6 +128,9 @@ std::string local_identity(const mcpp::toolchain::Toolchain& tc) {
     stamp(tc.binaryPath);
     for (auto const& [role, p] : tc.toolOverrides) { mix(role); stamp(p); }
     mix(tc.toolPrefix);
+    mix(lt.family);
+    mix(lt.sysroot);
+    if (!tc.launcher.empty()) stamp(tc.launcher);
     return std::format("{:016x}", h);
 }
 
@@ -341,7 +346,7 @@ std::expected<void, std::string> step2_apply_local_toolchain(PrepareState& state
     }
     // A stated sysroot is the target's base, resolved with every other
     // statement of it (base.cpp), not here.
-    tc.driverIdent += "\nmcpp-local-toolchain " + local_identity(tc);
+    tc.driverIdent += "\nmcpp-local-toolchain " + local_identity(tc, lt);
     // Announced beside the resolution, with what the probe found.
     auto d = state.localToolchainOrigin;
     d.subject = "toolchain.build";

@@ -32,6 +32,37 @@ import mcpp.ui;
 
 export namespace mcpp::build {
 
+// THE ROOT'S ABI, ONE RECORD (design 2026-11-27 §3.2.2, mcpp#1029): the three
+// `[target.<selector>.abi]` members as the graph is built with them, resolved
+// once -- the long-jump model follows the exception model when unstated,
+// whether that model came from the target row or from the project. Each field
+// is the flag the member renders, empty when it renders none.
+struct AbiRecord {
+    std::string threads;      // `-pthread`
+    std::string exceptions;   // `-fwasm-exceptions` | `-fexceptions`
+    std::string longjmp;      // `-sSUPPORT_LONGJMP=<model>`
+};
+// Where a record is rendered: the root package (the graph's dialect flag set,
+// its C flags, the link) or a dependency (its C flags: its C++ units read the
+// dialect set, and the link is the root's).
+enum class AbiPlace { Root, Dependency };
+// The one renderer. A member that changes the code a C compiler emits
+// (`threads`, `longjmp`) reaches every package's C units; `exceptions` has no
+// C meaning and reaches the C++ units and the link.
+inline void render_abi(const AbiRecord& abi, mcpp::manifest::BuildConfig& bc, AbiPlace place) {
+    auto add = [](std::vector<std::string>& v, const std::string& flag) {
+        if (!flag.empty() && std::ranges::find(v, flag) == v.end()) v.push_back(flag);
+    };
+    for (auto const* flag : {&abi.threads, &abi.longjmp}) add(bc.cflags, *flag);
+    if (place == AbiPlace::Dependency) return;
+    for (auto const* flag : {&abi.threads, &abi.exceptions, &abi.longjmp}) {
+        add(bc.dialectCxxflags, *flag);
+        add(bc.ldflags, *flag);
+        add(bc.graphLdflags, *flag);
+    }
+}
+
+
 // ── L1 platform-conditional config: cfg() predicate evaluation ──────────────
 // Context = the RESOLVED target's coordinates. A `[target.'cfg(...)'.build]`
 // predicate is evaluated against this (target triple for a cross build, host

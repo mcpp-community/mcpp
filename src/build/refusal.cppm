@@ -253,6 +253,8 @@ enum class Code {
     // `mcpp new --vcs git` made the project, and `git init` could not be
     // done: git is not on PATH, or it failed. The project is kept.
     VcsUnavailable,
+    // A test program and an executable target of one package write one file.
+    TestOutputCollision,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -329,6 +331,7 @@ constexpr std::string_view name(Code c) {
         case Code::LockWaitExceeded:     return "lock-wait-exceeded";
         case Code::LockUnavailable:      return "lock-unavailable";
         case Code::VcsUnavailable:       return "vcs-unavailable";
+        case Code::TestOutputCollision:  return "test-output-collision";
         case Code::Other:                return "other";
     }
     return "other";

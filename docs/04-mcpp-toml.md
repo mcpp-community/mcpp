@@ -883,6 +883,18 @@ alone, and `compat.sdl3` and `mcpplibs.mwrap.sdl3` both made `libsdl3.so`
 (mcpp#975). mcpp links and finds the library by the new name; a script outside
 mcpp that names a dependency's library by its file name follows the change.
 
+**A link takes the libraries its compiles used** *(2026.12.4.1+)*. A package
+whose interface reaches the compile of a unit -- a module the unit imports,
+directly or through another module, or include directories the usage
+requirements hand it -- has its shared library on the link line of the image
+that unit belongs to, after the image's direct dependencies. An inline function
+or a template of a dependency's header that calls another package is a direct
+reference from the consumer's object, and a link that held only the direct
+dependency's library left it undefined (mcpp#1031). A private dependency's
+include directories do not reach its consumers, so what is added is the public
+closure and the import closure; such a library becomes a load dependency of
+the image even where no symbol of it is referenced.
+
 **This is not `[target.<triple>].linkage`** (§2.7.1). That key answers the
 same-sounding question about the **C library** (a musl `-static` link, MSVC's
 `/MT`). The two are not independent, and the direction matters: a fully static

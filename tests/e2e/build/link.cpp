@@ -600,6 +600,31 @@ platform = { path = "../plat" }
         expect(fatal(fs::exists(d / "app.data"))) << "a file the row does not name as a companion was removed";
         expect(fatal(s::read_file(d / "app.js") == "new")) << "the linker did not run";
     };
+
+    "1031 the link follows the compile across shared libraries"_test[s::elf] = [] {
+        // Design 2026-11-27 §3.2.1 (mcpp#1031): `app` depends on the shared library `lowb`, whose
+        // public header calls the shared library `lowc` from an inline function; `app`'s object then
+        // references `lowc` directly. Every package whose interface reaches a unit's compile has its
+        // shared image on that unit's link line, so the program links and runs; the import
+        // closure of a module counts as the include directories do.
+        const auto dir = s::case_dir();
+        s::project c(dir / "lowc", {
+            {"mcpp.toml", "[package]\nname    = \"lowc\"\nversion = \"0.1.0\"\n\n[targets.lowc]\nkind = \"shared\"\n\n[build]\ninclude_dirs = [\"include\"]\n"},
+            {"include/c.h", "#pragma once\nint c_value();\n"},
+            {"src/c.cpp", "#include \"c.h\"\nint c_value() { return 41; }\n"},
+        });
+        s::project b(dir / "lowb", {
+            {"mcpp.toml", "[package]\nname    = \"lowb\"\nversion = \"0.1.0\"\n\n[targets.lowb]\nkind = \"shared\"\n\n[build]\ninclude_dirs = [\"include\"]\n\n[dependencies]\nlowc = { path = \"../lowc\" }\n"},
+            {"include/b.h", "#pragma once\n#include \"c.h\"\ninline int b_value() { return c_value() + 1; }\nint b_marker();\n"},
+            {"src/b.cpp", "#include \"b.h\"\nint b_marker() { return 1; }\n"},
+        });
+        s::project app(dir / "app", {
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlowb = { path = \"../lowb\" }\n"},
+            {"src/main.cpp", "#include \"b.h\"\nint main() { return b_value() == 42 && b_marker() == 1 ? 0 : 1; }\n"},
+        });
+        auto r = app.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "the program over lowb and lowc did not link or run: " << s::text(r);
+    };
 }};
 
 }  // namespace

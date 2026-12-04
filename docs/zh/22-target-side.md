@@ -1227,8 +1227,14 @@ WebAssembly 上，每个目标文件、预编译的标准库模块与链接必�
 所以引擎不渲染它。
 
 **`longjmp` 与 `exceptions` 所指的是同一机制。** WebAssembly 的异常处理同时承载抛出与长跳转，JavaScript 模型也同时承载
-二者。未写 `longjmp` 时它随 `exceptions`，与 SDK 自身的缺省一致。为 `exceptions` 写一种模型、为 `longjmp` 写另一种的构建，
-在任何编译之前被拒绝，并写出两处陈述。声明了的 `longjmp` 是配置键的一部分；未声明它的项目保持原有的键。
+二者。未写 `longjmp` 时它随 `exceptions`：WebAssembly 模型下渲染为 `-sSUPPORT_LONGJMP=wasm`，无论该模型是行的默认值
+还是工程的陈述；JavaScript 模型下为 SDK 的默认（2026.12.4.1+；此前显式写出 `exceptions = "wasm"` 时 C 的 `setjmp` 仍是
+JavaScript 模型，链接以 `undefined symbol: emscripten_longjmp` 失败，mcpp#1029）。为 `exceptions` 写一种模型、为 `longjmp`
+写另一种的构建，在任何编译之前被拒绝，并写出两处陈述。声明了的 `longjmp` 是配置键的一部分；未声明它的项目保持原有的键。
+
+**一个记录，渲染到每个包。** 三个成员解析为根包的一个记录，由同一个函数渲染：`threads` 与 `longjmp` 进入根包与每个
+依赖包的 C 单元，每个成员经依赖图的方言 flag 集合进入 C++ 单元，并进入链接（2026.12.4.1+）。此前 `longjmp` 只进入根包
+的 C 单元，在行的默认值下，调用 `setjmp` 的依赖包 C 单元使链接失败（mcpp#1029）。
 
 **新程序应选 `"wasm"`。** 它的代码比 JavaScript 模型更小、更快，要求宿主支持 WebAssembly 异常处理：Safari 15.2、
 Firefox 100、Chrome 95、Node 17 及以上。`true` 保持自 2026.9.12.3 起的含义，即 JavaScript 模型。依赖的

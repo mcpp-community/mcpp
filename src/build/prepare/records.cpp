@@ -883,6 +883,9 @@ void step13_resolution_json(PrepareState& state, BuildContext& ctx) {
                 };
                 put(ctx.tc.binaryPath);
                 for (auto const& [role, p] : ctx.tc.toolOverrides) put(p);
+                // The launcher prefixes every compile, the build programs' too
+                // (design 2026-11-27 §3.1.1): it is one of the programs.
+                if (!ctx.tc.launcher.empty()) put(ctx.tc.launcher);
             }
             ec.clear();
         }

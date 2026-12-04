@@ -279,6 +279,9 @@ void define_usage_requirements(PrepareState& state) {
                     changed = state.appendUniqueFlags(consumer.privateBuild.cxxflags,
                                                 dependency.publicUsage.cxxflags)
                               || changed;
+                    changed = state.appendUniqueFlags(consumer.privateBuild.interfacePackages,
+                                                dependency.publicUsage.interfacePackages)
+                              || changed;
                 }
                 if (edge.visibility == mcpp::modgraph::DependencyVisibility::Public
                     || edge.visibility == mcpp::modgraph::DependencyVisibility::Interface) {
@@ -293,6 +296,9 @@ void define_usage_requirements(PrepareState& state) {
                               || changed;
                     changed = state.appendUniqueFlags(consumer.publicUsage.cxxflags,
                                                 dependency.publicUsage.cxxflags)
+                              || changed;
+                    changed = state.appendUniqueFlags(consumer.publicUsage.interfacePackages,
+                                                dependency.publicUsage.interfacePackages)
                               || changed;
                 }
             }

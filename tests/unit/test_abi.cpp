@@ -324,3 +324,42 @@ mt = { exceptions = true }
     expect(eq(lin.targetFeatureRequiresAbiThreads.at("mt").front(), "cfg(linux)"));
     expect(!lin.targetFeatureRequiresAbiExceptions.contains("mt"));
 }};
+
+// Each ABI member, rendered into the six places of a graph (the root package and a dependency,
+// each in its C units, its C++ units and the link), by the one renderer (design 2026-11-27 §3.2.2,
+// mcpp#1029). A C++ unit of any package reads the graph's dialect set, which the root carries; the
+// link is the root's. A member added to the record and missed in one place fails here.
+UTest abi_members_reach_every_place{"Abi/MembersReachEveryPlace", [] {
+    using mcpp::build::AbiPlace;
+    struct Row {
+        std::string_view member;
+        mcpp::build::AbiRecord record;
+        std::string flag;
+        bool inC;   // `exceptions` has no C meaning
+    };
+    const std::vector<Row> rows{
+        {"threads", {.threads = "-pthread"}, "-pthread", true},
+        {"exceptions", {.exceptions = "-fwasm-exceptions"}, "-fwasm-exceptions", false},
+        {"longjmp", {.longjmp = "-sSUPPORT_LONGJMP=wasm"}, "-sSUPPORT_LONGJMP=wasm", true},
+    };
+    auto has = [](const std::vector<std::string>& v, const std::string& f) { return std::ranges::contains(v, f); };
+    for (const auto& row : rows) {
+        mcpp::manifest::BuildConfig root, dependency;
+        mcpp::build::render_abi(row.record, root, AbiPlace::Root);
+        mcpp::build::render_abi(row.record, dependency, AbiPlace::Dependency);
+        mcpp::build::render_abi(row.record, dependency, AbiPlace::Dependency);   // once, however often
+        const std::vector<std::tuple<std::string_view, bool, bool>> places{
+            {"root C units", has(root.cflags, row.flag), row.inC},
+            {"root C++ units", has(root.dialectCxxflags, row.flag), true},
+            {"root link", has(root.ldflags, row.flag) && has(root.graphLdflags, row.flag), true},
+            {"dependency C units", has(dependency.cflags, row.flag), row.inC},
+            {"dependency C++ units (the graph's dialect set)", has(root.dialectCxxflags, row.flag), true},
+            {"dependency link (the root's)", has(root.graphLdflags, row.flag), true},
+        };
+        for (const auto& [place, present, wanted] : places)
+            expect(present == wanted) << row.member << " in " << place << ": " << (present ? "present" : "absent");
+        expect(std::ranges::count(dependency.cflags, row.flag) <= 1) << row.member << " rendered twice";
+        expect(dependency.dialectCxxflags.empty() && dependency.ldflags.empty())
+            << row.member << ": a dependency carries no dialect set or link flags of its own";
+    }
+}};
