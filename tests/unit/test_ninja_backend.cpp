@@ -213,7 +213,7 @@ UTest ordinary_compilers_share_the_detached_schedule_bound{"NinjaBackend/Ordinar
         expect(ne(start, std::string::npos)) << name;
         return start == std::string::npos ? std::string{} : text.substr(start, text.find("\n\n", start) - start);
     };
-    const std::string executor = "__compiler-cap --sem .mcpp-sched --output $out --depfile $out.d";
+    const std::string executor = "__compiler-cap --sem $sched_dir --output $out --depfile $out.d";
     // GCC 16 writes its outputs below an attempt of the compile's own, which the
     // executor publishes (design 2026-11-19 §10.6): the driver's compiles, its
     // assembler and its scans, a scan with no auxiliary outputs to name. NASM,
@@ -254,7 +254,7 @@ UTest links_hold_a_permit_of_the_schedule_bound{"NinjaBackend/LinksHoldAPermitOf
         return start == std::string::npos ? std::string{} : text.substr(start, text.find("\n\n", start) - start);
     };
     const auto text = emit_ninja_string(plan);
-    const std::string permit = "$mcpp __compiler-cap --sem .mcpp-sched --output $out -- ";
+    const std::string permit = "$mcpp __compiler-cap --sem $sched_dir --output $out -- ";
     for (const auto name : {"cxx_link", "cxx_shared"}) {
         const auto r = rule(text, name);
         expect(ne(r.find(permit), std::string::npos)) << name << "\n" << r;
