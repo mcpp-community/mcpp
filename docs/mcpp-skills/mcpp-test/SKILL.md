@@ -46,3 +46,9 @@ member. Exit 0: every test passed; 1: a test failed; 2: a test could not run.
 ## Waits
 
 As `mcpp build`; `--lock-wait` bounds it.
+
+## Related
+
+- `mcpp build` builds the tests' code; `mcpp run` starts one program.
+- `mcpp add --dev` adds a test framework (`compat.gtest`, `mcpplibs.mtest`).
+- `mcpp why flags` states how a test was compiled.

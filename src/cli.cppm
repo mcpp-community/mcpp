@@ -691,6 +691,12 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .option(cl::Option("format").takes_value().value_name("FMT")
                 .help("json: the mcpp.search envelope (every version, licenses, repo)"))
             .action(cmd_search))
+        .subcommand(cl::App("info").group("PROJECT COMMANDS")
+            .description("Show one package of the indices: versions, systems, license, features, the add line")
+            .arg(cl::Arg("package").help("<namespace>.<name>[@<version>], as `mcpp add` takes it").required())
+            .option(cl::Option("format").takes_value().value_name("FMT")
+                .help("json: the mcpp.info envelope"))
+            .action(cmd_info))
         .subcommand(cl::App("publish").group("PROJECT COMMANDS")
             .description("Publish package to default registry")
             .option(cl::Option("dry-run").help("Print xpkg.lua without uploading"))
@@ -2102,6 +2108,7 @@ int run(int argc, char** argv) {
                                      Effect::WriteGlobalCache, Effect::ExecBuildScript}},
             // The index is refreshed when older than the search TTL.
             {"search",         {Effect::InitMcppHome, Effect::Network}},
+            {"info",           {Effect::InitMcppHome, Effect::ReadProject, Effect::Network}},
             {"index list",     {Effect::InitMcppHome, Effect::ReadProject}},
             // The same planning as `pack`, which runs the build programs that
             // declare formats; nothing is built.

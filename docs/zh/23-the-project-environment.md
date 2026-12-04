@@ -440,8 +440,8 @@ archives = ["vendor/archives"]     # 相对于 mcpp.toml
 它们要写的就是什么都不写：
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.3.0", features = ["rules-cuda"], host-module = true }
+[build-dependencies]
+mcpp.plugins = { version = "0.3.0", features = ["rules-cuda"] }
 ```
 
 这一条边就是全部的声明。规则包点名自己的规则需要哪些包、需要它们的哪个版本，

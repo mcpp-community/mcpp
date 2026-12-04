@@ -40,3 +40,9 @@ when the package has one.
 ## Waits
 
 None of its own; a package template waits as a fetch does (`--lock-wait`).
+
+## Related
+
+- `mcpp build`, `mcpp run`, `mcpp test`: the daily loop in the new project.
+- `mcpp add` adds a library; `mcpp info` shows one before adding it.
+- `mcpp new --list-templates` lists the templates the indices offer.

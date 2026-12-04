@@ -54,3 +54,40 @@ Runs that select the same members of a workspace, or build one package,
 take turns on its build directory; a second run waits, as it waits for an
 install in the home. Runs that select different members of a workspace build
 at once. `--lock-wait` bounds the wait.
+
+## Build programs and plugins
+
+A `build.mcpp` beside `mcpp.toml` is a C++ program the build runs first; it
+imports `mcpp` and prints what the build needs. A plugin is a library it
+imports: the official ones are `mcpp.plugins`, one member per feature
+(https://github.com/mcpp-community/mcpp-plugins).
+
+```toml
+[build-dependencies]
+mcpp.plugins = { version = "0.27.0", features = ["rules-spirv"] }
+```
+
+```cpp
+import mcpp;
+import mcpp.rules.spirv;
+int main() {
+    mcpp::cxxflag("-DUSE_SIMD");
+    mcpp::rerun_if_changed("config/simd.txt");
+    mcpp::rules::spirv::options opt;
+    opt.includes = { "shaders" };
+    return mcpp::rules::spirv::compile(opt) ? 0 : 1;
+}
+```
+
+Families: `rules-*` compile what the compiler does not (CUDA, SPIR-V, Qt),
+`deps-*` bring CMake, vcpkg and archive packages, `dist-*` package the
+outputs, `tools-*` embed files and run steps. A library another build system
+installed is declared with `mcpp::cps_package`. docs/30-build-mcpp.md states
+every directive.
+
+## Related
+
+- `mcpp run` and `mcpp test` build first; `mcpp fetch` downloads without building.
+- `mcpp why toolchain|deps|flags` states a decision; `mcpp explain <token>` a refusal.
+- `mcpp toolchain list` lists the targets this host serves; `mcpp clean` and `mcpp cache` manage the outputs.
+- `mcpp add --build` adds a plugin; `mcpp --agent-skill-doc`, when mcpp itself seems wrong.

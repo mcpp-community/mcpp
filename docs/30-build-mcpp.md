@@ -1669,8 +1669,8 @@ reached, with the entry that would make it importable:
 
     error: build.mcpp imports 'mcpp.rules.spirv', and no build dependency provides it.
            ...
-             [build-dependencies.<namespace>]
-             <name> = { version = "..." }      # or `host-module = true` beside `tools`
+             [build-dependencies]
+             <namespace>.<name> = { version = "..." }      # or `host-module = true` beside `tools`
            declared without its library: mcpp.plugins (in [build-dependencies])
 
 **The module name is declared by the rule's source, and `mcpp.*` is reserved.**
@@ -1988,9 +1988,9 @@ int main() {
 }
 ```
 
-The entry asks for the library unless it lists `tools` or `artifacts`;
-`host-module = true` asks for it beside them, and `host-module = false`
-declines it (05 — Dependencies and Resolution). A library a dependency hands on
+The entry asks for the library unless it lists `tools` or `artifacts`, so it
+does not write `host-module = true`; that key asks for the library beside
+them, and `host-module = false` declines it (05 — Dependencies and Resolution). A library a dependency hands on
 with `reexport = true` is used the same way.
 
 #### The build programs' graph
@@ -2105,8 +2105,8 @@ rules-spirv = { sources = ["rules/spirv.cppm"], rule_module = "mcpp.rules.spirv"
 
 ```toml
 # a consumer
-[build-dependencies.mcpp]
-plugins = { version = "0.3.0", features = ["rules-spirv"] }
+[build-dependencies]
+mcpp.plugins = { version = "0.3.0", features = ["rules-spirv"] }
 ```
 
 The module set is the feature set: a unit whose feature is not active is not

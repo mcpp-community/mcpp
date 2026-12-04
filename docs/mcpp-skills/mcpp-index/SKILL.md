@@ -36,3 +36,8 @@ or `{ path = "..." }`.
 ## Waits
 
 A refresh waits for another run's; `--lock-wait` bounds it.
+
+## Related
+
+- `mcpp search` and `mcpp info` read the indices; `mcpp update` re-resolves against them.
+- `mcpp xpkg parse` checks an entry; `mcpp publish` adds one to mcpp-index.

@@ -9,11 +9,18 @@
 ### Added
 
 - `--agent-skill-doc` at every level of the command tree prints how to use mcpp: the root sheet
-  (the daily loop, reading a message, the output for programs, the statuses) with an index of the
-  commands' sheets, and each command's sheet (when to use it, examples, what it reads, writes and
-  downloads, its refusals with their remedies, what it may wait for). The sheets live in
+  (the architecture, the command a task needs, the project conventions, reading a message, what to
+  do when mcpp itself is wrong -- analyse, reduce, work around, report with the user's consent,
+  fix -- and how to contribute) with an index of the commands' sheets, and each command's sheet
+  (when to use it, examples, what it reads, writes and downloads, its refusals with their
+  remedies, what it may wait for), which ends with the commands related to it. The sheets live in
   `docs/mcpp-skills/` and are rendered into the binary when it is built; the answer needs no
-  project, no home and no network. A test parses every example of a sheet by the command tree.
+  project, no home and no network. Tests parse every example of a sheet by the command tree and
+  check that every related command is a visible one.
+- `mcpp info <package>` shows one package of the indices: its identity, description, versions and
+  the systems each serves, its features, the version the project states and the one it locked,
+  and the `mcpp add` line that adds it; `--format json` prints the `mcpp.info` envelope
+  (docs/50).
 - `mcpp help <command>` is `mcpp <command> --help`.
 - A usage error asked for JSON (`--format json`, `--message-format json`) is also a `mcpp.usage`
   envelope on standard output: one diagnostic with a `MCPP_USAGE_*` code and the closest declared
@@ -65,6 +72,12 @@
 - A command that needs a project, run outside one, says
   `no mcpp.toml in the current directory or any parent` and names the two next steps.
 - mcpp depends on mcpplibs.cmdline 0.2.0 with its `agent-skills` feature.
+- `mcpp add` writes a dependency's full identity as a dotted key, the default namespace's
+  packages as well (`mcpplibs.cmdline = "0.2.0"`), in name order among the keys of its table,
+  and replaces a bare key of the same package; a table written as `[dependencies.<namespace>]`
+  keeps its form. The hints of the bare-name fallback, of an identity a path or git dependency
+  declares and of a build program's missing import write the dotted key (SPEC-004 §17,
+  SPEC-001 §4.1).
 - A library package carries `mcpp-package.json`, as a program's package does, and per leg a
   pkg-config description `lib/<triple>/pkgconfig/<identity>.pc` from its own link intent, with
   `mcpp_abi` stating its compatibility tag. `mcpp emit xpkg --package` writes a library package's

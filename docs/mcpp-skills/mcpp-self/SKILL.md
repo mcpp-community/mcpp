@@ -41,3 +41,9 @@ path. `self doctor` reports problems and their remedies; it refuses nothing.
 
 `init` waits for another run's install into the home; `--lock-wait` bounds
 it.
+
+## Related
+
+- `mcpp toolchain` manages toolchains; `mcpp cache` the build cache.
+- `mcpp version` prints the version; `mcpp explain` describes a code.
+- `mcpp --agent-skill-doc`: what to do when mcpp itself seems wrong.

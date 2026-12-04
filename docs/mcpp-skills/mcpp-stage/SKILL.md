@@ -32,3 +32,8 @@ A missing source: the message names it; exit 1.
 ## Waits
 
 None.
+
+## Related
+
+- `mcpp write` writes lines into a file from an action.
+- `mcpp build` runs the actions that call it.

@@ -200,8 +200,8 @@ Two things follow, and neither puts a package name inside mcpp:
 The feature is still requested **by name**:
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.3.0", features = ["rules-spirv"] }
+[build-dependencies]
+mcpp.plugins = { version = "0.3.0", features = ["rules-spirv"] }
 ```
 
 An earlier design derived the set from the extensions a project's sources

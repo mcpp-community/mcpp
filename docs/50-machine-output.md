@@ -1053,7 +1053,8 @@ reason unknown-target
 The commands and flags are those of the definition the command line is parsed with (a global
 flag is named without a command); the keys are the manifest's key registry (a whole table by
 its name); the reasons are the tokens of the refusals' table (`mcpp.why.toolchain`, above). `--help` and `--version`, which the parser
-adds, are not items.
+adds, are not items, nor are the commands the help hides, which the build graph runs
+(`link-output`, `dyndep`; 2026.12.4.1+).
 
 Two variables name a file an invocation appends to; each process of the invocation appends,
 so a build's own sub-builds and the compilers it starts through mcpp add to the same file:
@@ -1312,6 +1313,22 @@ carries none.
 is not known here. Each feature has `name`, `default` (in the default set, its
 `implies` closure included), `implies` (features of the package), `enables`
 (`<dependency>/<feature>`) and, when written, `description`.
+
+### `mcpp.info` — one package of the indexes (2026.12.4.1+)
+
+```
+mcpp info <namespace>.<name>[@<version>] --format json
+```
+
+`data` is `id` (`namespace.name`), `namespace`, `name`, `description`,
+`index`, `versions` (newest first), `version` (the one asked for, else the
+newest), `systems` (the descriptor platforms that publish `version`),
+`licenses`, `repo`, `mcppPackage` (whether mcpp reads a manifest of it),
+`features` (as in `mcpp.search`, for `version`; `null` for a package that is
+not an mcpp package), `stated` (`table` and `version` when the project's
+manifest names the package, else `null`), `locked` (the version `mcpp.lock`
+holds, else `null`) and `add` (the `mcpp add` line for `version`). Nothing is
+installed.
 
 ### `mcpp.index` — the registries and the project's indexes
 

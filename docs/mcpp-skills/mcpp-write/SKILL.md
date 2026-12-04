@@ -29,3 +29,8 @@ A file to append that cannot be read: the message names it; exit 1.
 ## Waits
 
 None.
+
+## Related
+
+- `mcpp stage` copies a file from an action.
+- `mcpp build` runs the actions that call it.

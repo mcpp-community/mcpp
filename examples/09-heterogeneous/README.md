@@ -103,8 +103,8 @@ selects it and the accelerator it serves, so a project writes one edge and no
 `[xlings.workspace]` block:
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.5.2", features = ["rules-cuda", "tools-island"] }
+[build-dependencies]
+mcpp.plugins = { version = "0.5.2", features = ["rules-cuda", "tools-island"] }
 ```
 
 `multi-backend/` is the one example here that also pins a version, and it does

@@ -39,3 +39,9 @@ What `mcpp build` reads and writes, then `target/dist/`.
 ## Waits
 
 As `mcpp build`; `--lock-wait` bounds it.
+
+## Related
+
+- `mcpp build` builds what it packs; `mcpp run` runs the program first.
+- `mcpp emit xpkg --package` writes an index entry for a package it wrote.
+- `mcpp publish` publishes the source package instead.

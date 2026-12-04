@@ -37,3 +37,9 @@ reason tokens; `mcpp explain <token>` describes each.
 ## Waits
 
 As a fetch: installs into the home; `--lock-wait` bounds it.
+
+## Related
+
+- `mcpp explain <token>` describes a refusal; `mcpp build -v` shows each step.
+- `mcpp toolchain` changes the toolchain; `mcpp self env` shows the home.
+- `mcpp --agent-skill-doc`: what to do when a decision contradicts the documentation.

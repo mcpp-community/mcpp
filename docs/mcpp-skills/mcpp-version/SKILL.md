@@ -29,3 +29,8 @@ None.
 ## Waits
 
 None.
+
+## Related
+
+- `mcpp self doctor` checks the home; `mcpp self env` shows it.
+- `mcpp toolchain list` shows the toolchains, which have versions of their own.

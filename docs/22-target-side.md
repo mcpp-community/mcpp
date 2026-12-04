@@ -1111,8 +1111,8 @@ A selector may carry platform-conditional **dependencies** and **build flags**:
 
 ```toml
 # Concise bare-alias form — pull OpenBLAS and link it only on Windows.
-[target.windows.dependencies.compat]
-openblas = "0.3.33"
+[target.windows.dependencies]
+compat.openblas = "0.3.33"
 [target.windows.build]
 ldflags = ["-Llib", "-llibopenblas"]
 

@@ -33,3 +33,8 @@ Outside a project there is nothing to clean: the message says so.
 
 A configuration another run is building is waited for, bounded by
 `--lock-wait`.
+
+## Related
+
+- `mcpp cache` manages the cache every project shares.
+- `mcpp build` writes the outputs again.

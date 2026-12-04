@@ -484,8 +484,8 @@ std::expected<void, std::string> check_program_imports(PrepareState& state, std:
             "       A build program imports the public modules of the libraries in its\n"
             "       package's [build-dependencies]; an entry that lists only `tools`, or\n"
             "       states `host-module = false`, asks for no library:\n"
-            "         [build-dependencies.<namespace>]\n"
-            "         <name> = {{ version = \"...\" }}      # or `host-module = true` beside `tools`\n"
+            "         [build-dependencies]\n"
+            "         <namespace>.<name> = {{ version = \"...\" }}      # or `host-module = true` beside `tools`\n"
             "       importable here: {}\n"
             "{}",
             want, importable.empty() ? "(none)" : importable,

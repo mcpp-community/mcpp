@@ -92,7 +92,7 @@ E2E names{"names", s::home_fixture, [] {
         write_manifest("[dependencies]\nwidget = \"1.0.0\"");
         auto bare = build();
         expect(bare.started && bare.status != 0) << "a bare name must not reach the acme namespace";
-        for (auto want : {"no package found for exact selector", "tried:", "acme.widget", "acme.widget (1.0.0)", "[dependencies.acme]"})
+        for (auto want : {"no package found for exact selector", "tried:", "acme.widget", "acme.widget (1.0.0)", "acme.widget = \"1.0.0\""})
             expect(e2e::contains(s::text(bare), want)) << want;
         write_manifest("[dependencies]\n\"acme.widget\" = \"1.0.0\"");
         expect(s::lacks(s::text(build()), "no package found for exact selector")) << "dotted selector must resolve to (acme, widget)";
@@ -103,7 +103,7 @@ E2E names{"names", s::home_fixture, [] {
         expect(s::lacks(compat, "no package found for exact selector")) << "bare gadget must still reach compat during the migration window";
         expect(e2e::contains(compat, "deprecated bare-name search")) << "the bare-name fallback must announce itself";
         expect(e2e::contains(compat, "compat.gadget")) << "the warning must name the exact replacement";
-        expect(e2e::contains(compat, "[dependencies.compat]")) << "the warning must show the manifest edit";
+        expect(e2e::contains(compat, "compat.gadget = \"2.0.0\"")) << "the warning must show the manifest edit";
         write_manifest("[dependencies.compat]\ngadget = \"2.0.0\"");
         const auto explicit_compat = s::text(build());
         expect(s::lacks(explicit_compat, "no package found for exact selector")) << "explicit compat.gadget must resolve";

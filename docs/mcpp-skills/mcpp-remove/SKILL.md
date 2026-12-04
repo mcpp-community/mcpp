@@ -27,3 +27,8 @@ tables were read.
 ## Waits
 
 None.
+
+## Related
+
+- `mcpp add` writes a dependency; `mcpp update` moves the lock.
+- `mcpp why deps` shows whether another package still requires it.

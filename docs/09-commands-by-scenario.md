@@ -165,6 +165,10 @@ $ mcpp search imgui
 
 The trailing `, ...` marks truncation: three versions are shown by default, and
 its absence means the list is complete. `--all-versions` prints the whole list.
+`mcpp info <namespace>.<name>[@<version>]` shows one package in depth: every
+version and the systems the newest (or the one named) is published for, its
+license and repository, whether it is an mcpp package and its features, what the
+project states and locks of it, and the `mcpp add` line (2026.12.4.1+).
 A package whose descriptor cannot be read prints as two columns — the version
 list is best-effort display and never fails the search.
 

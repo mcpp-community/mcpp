@@ -30,3 +30,9 @@ An unknown code exits 2 with the closest codes.
 ## Waits
 
 None.
+
+## Related
+
+- `mcpp why` states how a decision was reached.
+- `mcpp build --message-format json` carries the tokens and codes for a program.
+- `mcpp --agent-skill-doc`: what to do when the remedy does not remedy.

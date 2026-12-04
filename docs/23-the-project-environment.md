@@ -513,8 +513,8 @@ The table above is what a project writes when it has an opinion. Most projects
 have none, and nothing is what they write:
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.3.0", features = ["rules-cuda"], host-module = true }
+[build-dependencies]
+mcpp.plugins = { version = "0.3.0", features = ["rules-cuda"] }
 ```
 
 That one edge is the whole declaration. The rule package names the packages its

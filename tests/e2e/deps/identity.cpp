@@ -87,7 +87,7 @@ E2E identity{"identity", s::home_fixture, [] {
         expect(e2e::contains(warned[0], "mcpp.toml names 2 dependencies in namespace acme")) << "D: the warning does not name the manifest by its relative path and the count";
         expect(e2e::contains(warned[0], "declare huxdemo")) << "D: the warning does not name the declared namespace";
         expect(e2e::contains(warned[0], "acme.fw") && e2e::contains(warned[0], "acme.comp")) << "D: the warning does not list the keys";
-        expect(e2e::contains(s::text(d), "[dependencies.huxdemo] table, for example")) << "D: the hint is not written in TOML";
+        expect(e2e::contains(s::text(d), "in namespace huxdemo, for example `huxdemo.comp = { path = \"libs/comp\" }`")) << "D: the hint is not written in TOML";
         expect(s::lacks(s::text(d), "libs/comp/mcpp.toml names")) << "D: the bare key inside libs/comp was reported";
     };
 

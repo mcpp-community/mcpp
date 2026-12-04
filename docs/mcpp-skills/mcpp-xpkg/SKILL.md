@@ -31,3 +31,8 @@ and the line. Exit 1 with the document when `--format json` is asked for.
 ## Waits
 
 None.
+
+## Related
+
+- `mcpp emit xpkg` writes an entry; `mcpp publish` sends one to mcpp-index.
+- `mcpp index` manages the indices an entry lives in.

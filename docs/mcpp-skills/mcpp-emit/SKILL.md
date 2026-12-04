@@ -33,3 +33,8 @@ Writes standard output or `-o FILE`. `build-database` plans as a build does
 ## Waits
 
 `build-database` as a fetch; `--lock-wait` bounds it.
+
+## Related
+
+- `mcpp pack` writes the packages an entry describes; `mcpp xpkg parse` checks it.
+- `mcpp publish` sends a source package's entry to mcpp-index.

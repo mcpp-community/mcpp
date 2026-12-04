@@ -935,7 +935,8 @@ reason unknown-target
 ```
 
 命令与选项取自解析命令行所用的定义（全局选项不带命令）；键取自清单的键登记表（整张表以其名字）；原因取自拒绝的原因标记表（上文 `mcpp.why.toolchain`）中的
-标记。解析器自己加入的 `--help` 与 `--version` 不是项。
+标记。解析器自己加入的 `--help` 与 `--version` 不是项，帮助所隐藏、由构建图运行的命令（`link-output`、`dyndep`）
+也不是（2026.12.4.1 起）。
 
 两个变量各指明一个调用追加的文件；调用的每个进程都追加，因此构建自己的子构建与它经由 mcpp 启动的编译器写入同一文件：
 
@@ -1150,6 +1151,18 @@ mcpp 索引中的包带 `features`（2026.11.21.1+）：最新版本（`versions
 `[]` 表示包声明了零个 feature；`null` 表示此处不知道回答。每个 feature 带 `name`、`default`
 （在缺省集合中，含其 `implies` 闭包）、`implies`（本包的 feature）、`enables`
 （`<依赖>/<feature>`），写了时还有 `description`。
+
+### `mcpp.info` —— 索引中的一个包（2026.12.4.1+）
+
+```
+mcpp info <namespace>.<name>[@<version>] --format json
+```
+
+`data` 为 `id`（`namespace.name`）、`namespace`、`name`、`description`、`index`、`versions`（最新在前）、
+`version`（所问的版本，未给出时为最新）、`systems`（发布 `version` 的描述符平台）、`licenses`、`repo`、
+`mcppPackage`（mcpp 是否读取它的清单）、`features`（与 `mcpp.search` 相同，针对 `version`；不是 mcpp 包时为
+`null`）、`stated`（工程清单写有该包时为 `table` 与 `version`，否则为 `null`）、`locked`（`mcpp.lock` 持有的版本，
+否则为 `null`）与 `add`（对应 `version` 的 `mcpp add` 一行）。不安装任何东西。
 
 ### `mcpp.index` —— 注册表与工程的索引
 

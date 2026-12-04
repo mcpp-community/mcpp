@@ -931,8 +931,8 @@ schema 警告，并且该段不生效。它过去静默地求值为假，而那�
 
 ```toml
 # Concise bare-alias form — pull OpenBLAS and link it only on Windows.
-[target.windows.dependencies.compat]
-openblas = "0.3.33"
+[target.windows.dependencies]
+compat.openblas = "0.3.33"
 [target.windows.build]
 ldflags = ["-Llib", "-llibopenblas"]
 

@@ -26,3 +26,8 @@ As `mcpp why`.
 ## Waits
 
 As `mcpp why`; `--lock-wait` bounds it.
+
+## Related
+
+- `mcpp update` rewrites the lock; `mcpp fetch` downloads what it names.
+- `mcpp why deps` states who requires what.

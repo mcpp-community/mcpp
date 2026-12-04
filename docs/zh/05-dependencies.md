@@ -240,14 +240,14 @@ manifest 与被声明的命名空间分组，每组告警一次；告警以相�
 
 ```toml
 # mcpp.toml; libs/fw and libs/comp declare namespace = "huxdemo"
-[dependencies.acme]
-fw   = { path = "libs/fw" }
-comp = { path = "libs/comp" }
+[dependencies]
+acme.comp = { path = "libs/comp" }
+acme.fw   = { path = "libs/fw" }
 ```
 
 ```
-warning: mcpp.toml names 2 dependencies in namespace acme, and the manifests they reach declare huxdemo; the declared identity is used: acme.fw, acme.comp
-  help: write them in a [dependencies.huxdemo] table, for example `fw = { path = "libs/fw" }`
+warning: mcpp.toml names 2 dependencies in namespace acme, and the manifests they reach declare huxdemo; the declared identity is used: acme.comp, acme.fw
+  help: write them in namespace huxdemo, for example `huxdemo.comp = { path = "libs/comp" }`
 ```
 
 因此，同一目录上分别写作 `fw` 与 `huxdemo.fw` 的两条边是同一个包，只编译
@@ -296,7 +296,7 @@ spike.fw-installer = { git = "https://example.org/fw.git", rev = "cc3c74c5", too
 [dependencies]
 chriskohlhoff.asio = "1.38.1"
 
-# Correct — namespace sub-table (preferred for several packages from one org)
+# Correct — namespace sub-table (an equivalent spelling)
 [dependencies.chriskohlhoff]
 asio = "1.38.1"
 
@@ -308,8 +308,11 @@ asio = "1.38.1"
 第三种写法会明确报错，指出实际尝试过的 `(mcpplibs, asio)` 身份；该短名若存在
 于别处，错误信息会给出一个可直接复制的显式选择器。
 
-**`mcpp add` 写出的形式（2026.11.27.1+）。** 它按表中该命名空间已有的形式写入：已有 `[dependencies.<ns>]` 表头时，
-写为该节中的短键；否则写为 `[dependencies]` 中的点号键 `<ns>.<名>`；缺省命名空间的包写裸键。`--dev` 写入
+**`mcpp add` 写出的形式（2026.12.4.1+）。** 包的完整身份写为 `[dependencies]` 中的点号键 `<ns>.<名>`，按名字的次序
+放在已有的键之间；缺省命名空间的包同样如此（`mcpplibs.cmdline = "0.2.0"`），同一个包的裸键被它取代。清单以
+`[dependencies.<ns>]` 表头书写的表保持该形式：条目为该节中的短键，按名字的次序。会使另一个键的路径成为表的键
+（`mcpplibs.mtest` 与 `mcpplibs.mtest.gtest` 并存）写为带引号的键。2026.12.4.1 之前，缺省命名空间的包写裸键，
+条目写在表的最前。`--dev` 写入
 `[dev-dependencies]`，`--build` 写入 `[build-dependencies]`；`mcpp remove` 接受同样的旗标，不带时从
 `[dependencies]` 移除。点号键已经定义了一个表之后又用表头重新打开它——`[dependencies]` 下有 `compat.libpng`，
 其后又写 `[dependencies.compat]`——是同一个表定义了两次，TOML 1.0 与每个严格的读者（toml++、Python 的
@@ -458,8 +461,8 @@ mcpp build --offline             # 之后：不使用网络
 ## `[dev-dependencies]` —— 测试依赖
 
 ```toml
-[dev-dependencies.compat]
-gtest = "1.15.2"
+[dev-dependencies]
+compat.gtest = "1.15.2"
 ```
 
 `mcpp build` 忽略这些依赖；`mcpp test` 解析并使用它们，且只用于测试单元：包自己的源文件
@@ -501,7 +504,8 @@ protobuf     = { version = "35.1", tools = ["protoc"] }   # 构建期间运行�
   继承，因此构建依赖自己的依赖同样服务构建程序。
 - **边上的请求**决定需要哪些产物。`[build-dependencies]` 的条目在没有列出 `tools`
   或 `artifacts` 时请求包的库；`host-module = true` 在它们之外再请求库，
-  `host-module = false` 不要库。`tools = [...]` 请求为执行构建的机器构建的程序，
+  `host-module = false` 不要库。两者都未列出的条目省略该键：
+  `mcpp.plugins = { version = "0.27.0", features = ["rules-spirv"] }`。`tools = [...]` 请求为执行构建的机器构建的程序，
   两个段都可以写。
 
 | 条目 | 效果 |

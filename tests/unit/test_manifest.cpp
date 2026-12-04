@@ -491,10 +491,48 @@ compat.libpng = "1.6.43"
         .namespace_ = "compat", .shortName = "zlib", .version = "1.3.2",
     });
     if (auto&& failed = expect(fatal(edited.has_value())); !failed) failed << edited.error();
-    expect(ne(edited->find("[dependencies]\ncompat.zlib = \"1.3.2\"\ncompat.libpng = \"1.6.43\"\n"),
+    expect(ne(edited->find("[dependencies]\ncompat.libpng = \"1.6.43\"\ncompat.zlib = \"1.3.2\"\n"),
               std::string::npos)) << *edited;
     expect(edited->find("[dependencies.compat]") == std::string::npos);
     expect(mcpp::manifest::reopened_dotted_tables(*edited).empty());
+}};
+
+// 2026.12.4.1: every entry is its full identity as a dotted key, in name order; a
+// bare key of the default namespace's package is replaced by it, and a key that
+// would make another one's path a table is quoted (docs/05).
+UTest writes_full_identities_in_name_order{"ManifestEditor/WritesFullIdentitiesInNameOrder", [] {
+    constexpr std::string_view source = R"([package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+# the parser
+cmdline = "0.1.0"
+mcpplibs.tinyhttps = "0.2.2"
+zeta.last = "1.0.0"
+)";
+    auto edited = mcpp::manifest::upsert_dependency_text(source, {
+        .namespace_ = "mcpplibs", .shortName = "cmdline", .version = "0.2.0",
+    });
+    if (auto&& failed = expect(fatal(edited.has_value())); !failed) failed << edited.error();
+    expect(ne(edited->find("# the parser\nmcpplibs.cmdline = \"0.2.0\"\nmcpplibs.tinyhttps = \"0.2.2\"\nzeta.last"),
+              std::string::npos)) << *edited;
+    expect(edited->find("\ncmdline = ") == std::string::npos) << *edited;
+    auto more = mcpp::manifest::upsert_dependency_text(*edited, {
+        .namespace_ = "compat", .shortName = "gtest", .version = "1.15.2",
+    });
+    if (auto&& failed = expect(fatal(more.has_value())); !failed) failed << more.error();
+    expect(ne(more->find("[dependencies]\n# the parser\ncompat.gtest = \"1.15.2\"\nmcpplibs.cmdline"), std::string::npos)
+        || ne(more->find("[dependencies]\ncompat.gtest = \"1.15.2\"\n# the parser"), std::string::npos)) << *more;
+    auto nested = mcpp::manifest::upsert_dependency_text(*more, {
+        .namespace_ = "mcpplibs.cmdline", .shortName = "extra", .version = "0.1.0",
+    });
+    if (auto&& failed = expect(fatal(nested.has_value())); !failed) failed << nested.error();
+    expect(ne(nested->find("\"mcpplibs.cmdline.extra\" = \"0.1.0\""), std::string::npos)) << *nested;
+    auto parsed = mcpp::manifest::parse_string(*nested);
+    if (auto&& failed = expect(fatal(parsed.has_value())); !failed) failed << parsed.error().format();
+    expect(eq(parsed->dependencies.size(), 5u));
+    expect(eq(parsed->dependencies.at("mcpplibs.cmdline").version, "0.2.0"));
 }};
 
 // A manifest an older `mcpp add` wrote: the reader takes it and names the

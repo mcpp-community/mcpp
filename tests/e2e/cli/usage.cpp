@@ -16,7 +16,7 @@ namespace {
 
 // The visible top-level commands, in the order the help lists them, and some hidden ones.
 constexpr std::array kVisible{"new", "build", "fetch", "run", "test", "clean", "why", "resolve", "add", "remove",
-                              "update", "search", "publish", "pack", "emit", "xpkg", "toolchain", "cache", "index",
+                              "update", "search", "info", "publish", "pack", "emit", "xpkg", "toolchain", "cache", "index",
                               "self", "explain", "version", "stage", "write"};
 constexpr std::array kHidden{"dyndep", "link-output", "platform-step", "place-dlls", "coff-def", "bmi-compile"};
 

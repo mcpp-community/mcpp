@@ -85,11 +85,12 @@ E2E path{"path", s::home_fixture, [] {
 
         app.mcpp({"add", "widget@0.1.0"});
         expect(s::has_line(manifest(), R"(^\[dependencies\])")) << "no [dependencies] section";
-        expect(s::has_line(manifest(), R"(^widget = "0\.1\.0"$)")) << "widget entry missing or quoted";
-        expect(s::no_line(manifest(), R"(^"widget")")) << "default-ns key should not be quoted";
+        expect(s::has_line(manifest(), R"(^mcpplibs\.widget = "0\.1\.0"$)")) << "widget entry missing, bare or quoted";
+        expect(s::no_line(manifest(), R"(^"mcpplibs\.widget")")) << "the full identity should not be quoted";
         app.mcpp({"add", "mcpplibs.gadget@0.2.0"});
         expect(eq(s::count_matching(manifest(), R"(^\[dependencies\]$)"), std::size_t{1})) << "[dependencies] header duplicated";
-        expect(s::has_line(manifest(), R"(^gadget = "0\.2\.0"$)")) << "gadget not set";
+        expect(s::has_line(manifest(), R"(^mcpplibs\.gadget = "0\.2\.0"$)")) << "gadget not set";
+        expect(manifest().find("mcpplibs.gadget") < manifest().find("mcpplibs.widget")) << "entries are not in name order\n" << manifest();
         app.mcpp({"add", "acme.util@2.0.0"});
         expect(s::has_line(manifest(), R"(^acme\.util = "2\.0\.0"$)")) << "util entry missing";
         expect(s::no_line(manifest(), R"(^\[dependencies\.acme\]$)")) << "a section was opened where no section existed";
@@ -118,10 +119,10 @@ E2E path{"path", s::home_fixture, [] {
         expect(e2e::succeeded(app.mcpp({"add", "--dev", "gadget@0.2.0"}))) << "add --dev failed";
         expect(s::has_line(manifest(), R"(^\[dev-dependencies\]$)")) << "add --dev wrote no [dev-dependencies]\n" << manifest();
         expect(failed(app.mcpp({"add", "--dev", "--build", "gadget@0.2.0"}))) << "--dev and --build together were accepted";
-        expect(eq(s::count_matching(manifest(), R"(^gadget = "0\.2\.0"$)"), std::size_t{3})) << "the three tables do not each hold gadget\n" << manifest();
+        expect(eq(s::count_matching(manifest(), R"(^mcpplibs\.gadget = "0\.2\.0"$)"), std::size_t{3})) << "the three tables do not each hold gadget\n" << manifest();
         expect(e2e::succeeded(app.mcpp({"remove", "--build", "gadget"}))) << "remove --build failed";
         expect(e2e::succeeded(app.mcpp({"remove", "--dev", "gadget"}))) << "remove --dev failed";
-        expect(eq(s::count_matching(manifest(), R"(^gadget = "0\.2\.0"$)"), std::size_t{1})) << "remove --build/--dev did not take the entries out of their tables, or took [dependencies]'\n" << manifest();
+        expect(eq(s::count_matching(manifest(), R"(^mcpplibs\.gadget = "0\.2\.0"$)"), std::size_t{1})) << "remove --build/--dev did not take the entries out of their tables, or took [dependencies]'\n" << manifest();
         auto bare = app.mcpp({"add", "bareword"});
         expect(failed(bare)) << "expected error for missing version";
         expect(e2e::contains(s::text(bare), "version required")) << "wrong error";
@@ -148,7 +149,7 @@ E2E path{"path", s::home_fixture, [] {
         expect(s::has_line(manifest(), R"(^unknownidx\.thing = "1\.0\.0"$)")) << "unverifiable namespace should still be added";
         auto avail = app.mcpp({"add", "widget@9.9.9"});
         expect(e2e::contains(s::text(avail), "available: 0.1.0")) << "expected available-versions warning";
-        expect(s::has_line(manifest(), R"(^widget = "9\.9\.9"$)")) << "widget@9.9.9 should still be written";
+        expect(s::has_line(manifest(), R"(^mcpplibs\.widget = "9\.9\.9"$)")) << "widget@9.9.9 should still be written";
 
         // A workspace member reads its root's [workspace.indices].
         const auto ws_dir = s::case_dir() / "ws";

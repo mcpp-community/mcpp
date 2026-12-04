@@ -38,3 +38,8 @@ machine's system home.
 
 An install waits for another run's install into the home; `--lock-wait`
 bounds it.
+
+## Related
+
+- `mcpp build --target <triple>` builds for a row it lists.
+- `mcpp why toolchain` states which one a build took; `mcpp self doctor` checks them.

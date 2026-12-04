@@ -32,3 +32,8 @@ uploads (network). A tree with uncommitted changes is refused unless
 ## Waits
 
 None of its own.
+
+## Related
+
+- `mcpp pack` and `mcpp emit xpkg --package` publish binaries instead.
+- `mcpp xpkg parse` checks the entry; `mcpp index` names the indices.

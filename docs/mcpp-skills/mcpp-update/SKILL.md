@@ -30,3 +30,8 @@ changing the lock.
 ## Waits
 
 An index refresh waits for another run's; `--lock-wait` bounds it.
+
+## Related
+
+- `mcpp add` changes a stated version; `mcpp resolve` resolves without building.
+- `mcpp index update` refreshes the indices; `mcpp info` shows what is published.

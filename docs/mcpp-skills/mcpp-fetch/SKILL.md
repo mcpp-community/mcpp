@@ -37,3 +37,8 @@ such a directory into the home, on a machine without network.
 ## Waits
 
 Installs into the home wait for one another; `--lock-wait` bounds the wait.
+
+## Related
+
+- `mcpp build --offline` builds from what it fetched.
+- `mcpp cache` and `mcpp clean` manage what it keeps; `mcpp update` moves the lock.

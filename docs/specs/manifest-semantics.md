@@ -5,8 +5,8 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.30 |
-| **最后修改** | 2026-11-27 |
+| **版本** | 1.31 |
+| **最后修改** | 2026-12-05 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24) |
@@ -842,7 +842,7 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
    公开 include 目录、接口宏定义与链接 flag **禁止**进入目标的编译与链接。
 5. **产物。** `[build-dependencies]` 的条目在没有列出 `tools` 或 `artifacts` 时请求包的库;
    `host-module = true` 在它们之外再请求库,`host-module = false` 不要库;请求声明了 `rule_module`
-   的特性即请求库。`host-module` 的名字来自它只表示接口根模块的时期,按 §5.2 不改名;它的含义
+   的特性即请求库。两者都未列出的条目**应当**省略 `host-module`,写出 `true` 只是重述默认值。`host-module` 的名字来自它只表示接口根模块的时期,按 §5.2 不改名;它的含义
    是"构建程序使用这个依赖的库":公开模块可导入、公开头文件可见、对象参与链接。在
    `[dependencies]` 中,库就是这条边的含义。
 6. **构建程序图。** 一次构建中宿主工具链与 C++ 标准相同、且在共有的包上版本相同的构建程序,是同一张
@@ -956,8 +956,10 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
    `[feature-deps.<特性>]`,以及每种在 `[target.<选择器>]` 下的条件形式。加载、`mcpp add` 与 `mcpp remove` 的编辑、
    `mcpp publish` 的归一化读同一份枚举(`mcpp.manifest.dependency_tables`),三者**禁止**各自列出表。
 2. `mcpp add` 写入 `[dependencies]`;`--dev` 写入 `[dev-dependencies]`,`--build` 写入 `[build-dependencies]`。
-   `mcpp remove` 以同样的旗标选择表,缺省为 `[dependencies]`。非缺省命名空间的条目:表中已有 `[<表>.<命名空间>]`
-   表头时写为该节中的短键;否则写为 `[<表>]` 中的点号键 `<命名空间>.<名>`。缺省命名空间写裸键。
+   `mcpp remove` 以同样的旗标选择表,缺省为 `[dependencies]`。条目:表中已有 `[<表>.<命名空间>]` 表头时写为该节中的
+   短键;否则写为 `[<表>]` 中的点号键 `<命名空间>.<名>`,缺省命名空间亦然,同一个包的裸键被它取代(2026.12.4.1 起;
+   此前缺省命名空间写裸键)。条目**必须**按键的名字次序放在该节已有的键之间;会使另一个键的路径成为表的键写为带
+   引号的键。
 3. 一个由点号键定义的表又被表头重新打开(或反之)是 TOML 1.0 的错误。mcpp 合并两者读取,并以弃用项
    `reopened-dotted-table` 报告(docs/51);编辑该表时,表头下的条目改写为点号键,表头移除。编辑**禁止**写出这种
    重复定义。
@@ -967,7 +969,7 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
    插件按 §12 的兼容读法(`host-module-in-dependencies`)读作构建依赖,报告给出 `mcpp remove` 与 `mcpp add --build`
    两条命令。
 
-**状态:已实现**(mcpp 2026.11.27.1,mcpp#962、#964、#993)。
+**状态:已实现**(mcpp 2026.11.27.1,mcpp#962、#964、#993;第 2 条的完整身份与名字次序 mcpp 2026.12.4.1)。
 
 ## 变更记录
 
@@ -1004,3 +1006,4 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.28 | 2026-11-22 | mcpp 2026.11.22.1(设计 2026-11-22 §6.2):§9 第 12 条,生效的 `[indices]` 中一个位置只有一个名字,两项指向同一位置时拒绝(`index-location-named-twice`)。 |
 | 1.30 | 2026-11-27 | mcpp 2026.11.27.1(设计 2026-11-27):§9 第 24 条 profile 的 `cflags`、`cxxflags` 的作用域与 `[profile.<name>] dialect_cxxflags`,未知的 profile 键被报告(mcpp#1025);§11 第 7 条精确的导出名(mcpp#982)与第 8 条依赖包的共享库以限定名命名(mcpp#975);新增 §17 依赖表的单一枚举、`mcpp add --build` 与写法、重新打开的点号键表、发布对成员的改写(mcpp#962、#964、#993)。 |
 | 1.29 | 2026-11-23 | mcpp 2026.11.23.1(设计 2026-11-22 内核接口与派生状态 §3.1、§3.2):`layers.<层>` 的四种值,载荷与目录两种预制形式;平台键在没有平台的行上生效。 |
+| 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |

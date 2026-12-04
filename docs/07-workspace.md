@@ -96,10 +96,8 @@ name      = "http"
 version   = "0.1.0"
 
 [dependencies]
+compat.mbedtls.workspace = true
 myproject.core = { path = "../core" }
-
-[dependencies.compat]
-mbedtls.workspace = true
 ```
 
 ## 3. Inheriting Dependency Versions
@@ -109,21 +107,19 @@ Declare dependency versions centrally under `[workspace.dependencies]`; members 
 ```toml
 # root mcpp.toml
 [workspace.dependencies]
-cmdline = "0.0.2"
+cmdline           = "0.0.2"
+compat.gtest      = "1.15.2"
+compat.mbedtls    = "3.6.1"
 mcpplibs.capi.lua = "0.0.3"  # exact selector: (mcpplibs.capi, lua)
-
-[workspace.dependencies.compat]
-mbedtls = "3.6.1"
-gtest   = "1.15.2"
 ```
 
 ```toml
 # member mcpp.toml
-[dependencies.compat]
-mbedtls.workspace = true    # inherits version → "3.6.1"
+[dependencies]
+compat.mbedtls.workspace = true  # inherits version → "3.6.1"
 
-[dev-dependencies.compat]
-gtest.workspace = true      # inherits version → "1.15.2"
+[dev-dependencies]
+compat.gtest.workspace = true    # inherits version → "1.15.2"
 ```
 
 The features an entry of `[workspace.dependencies]` requests are inherited
@@ -153,8 +149,8 @@ no source and was resolved from the index.
 A member can override an inherited version:
 
 ```toml
-[dependencies.compat]
-mbedtls = "4.0.0"          # override; does not use the workspace version
+[dependencies]
+compat.mbedtls = "4.0.0"  # override; does not use the workspace version
 ```
 
 An entry that says `.workspace = true` and that no workspace resolves is

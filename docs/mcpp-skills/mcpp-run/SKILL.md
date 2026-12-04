@@ -41,3 +41,8 @@ status is the program's.
 
 As `mcpp build`; `--lock-wait` bounds it. The program itself is not waited
 on by mcpp's locks.
+
+## Related
+
+- `mcpp build` builds what it runs; `mcpp test` runs the tests.
+- `mcpp pack` ships the program; `mcpp toolchain list` names the runners of a target.

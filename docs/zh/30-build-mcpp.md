@@ -1400,8 +1400,8 @@ shim，而可用的那份就在项目自己的环境里，根本不在 `PATH` �
 
     error: build.mcpp imports 'mcpp.rules.spirv', and no build dependency provides it.
            ...
-             [build-dependencies.<namespace>]
-             <name> = { version = "..." }      # or `host-module = true` beside `tools`
+             [build-dependencies]
+             <namespace>.<name> = { version = "..." }      # or `host-module = true` beside `tools`
            declared without its library: mcpp.plugins (in [build-dependencies])
 
 **模块名由规则的源码声明，`mcpp.*` 是保留前缀。** 模块以其接口单元声明的名字导入，
@@ -1640,7 +1640,7 @@ int main() {
 }
 ```
 
-条目在没有列出 `tools` 或 `artifacts` 时请求库；`host-module = true` 在它们之外再请求库，
+条目在没有列出 `tools` 或 `artifacts` 时请求库，因此不写 `host-module = true`；该键在它们之外再请求库，
 `host-module = false` 不要库（05 —— 依赖与解析）。依赖以 `reexport = true` 转交的库，
 以同样的方式使用。
 
@@ -1725,8 +1725,8 @@ rules-spirv = { sources = ["rules/spirv.cppm"], rule_module = "mcpp.rules.spirv"
 
 ```toml
 # 消费方
-[build-dependencies.mcpp]
-plugins = { version = "0.3.0", features = ["rules-spirv"] }
+[build-dependencies]
+mcpp.plugins = { version = "0.3.0", features = ["rules-spirv"] }
 ```
 
 模块集合即特性集合：特性未启用的单元不编译，导入它时按特性名拒绝。`mcpp:plugins` 是

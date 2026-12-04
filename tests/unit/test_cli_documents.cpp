@@ -33,6 +33,34 @@ UTest sheets_agree_with_the_tree{"CliDocuments/SheetsAgreeWithTheCommandTree", [
     for (const auto& problem : problems) expect(false) << problem;
 }};
 
+UTest sheets_end_with_related_commands{"CliDocuments/SheetsEndWithRelatedCommands", [] {
+    // A command's sheet ends with `## Related`, which names the commands an agent reads on with,
+    // each a visible command: the sheets are a network, the root sheet its entry.
+    const std::vector<std::string> passthrough;
+    const mcpplibs::cmdline::App* self = nullptr;
+    const auto app = mcpp::cli::command_tree(passthrough, self);
+    std::set<std::string, std::less<>> commands;
+    for (const auto& command : mcpplibs::cmdline::snapshot(app).subcommands) commands.insert(command.name);
+    static const std::regex named{R"(`mcpp ([a-z][a-z-]*))"};
+    for (const auto& sheet : mcpp::skills::sheets) {
+        const std::string key(sheet.key);
+        if (key == "root") continue;
+        const std::string text(reinterpret_cast<const char*>(sheet.data), sheet.size);
+        const auto at = text.find("\n## Related\n");
+        expect(at != std::string::npos) << "sheet '" << key << "' has no `## Related` section";
+        if (at == std::string::npos) continue;
+        const std::string related = text.substr(at + 1);
+        expect(related.find("\n## ") == std::string::npos) << "sheet '" << key << "' has a section after `## Related`";
+        std::size_t links = 0;
+        for (auto it = std::sregex_iterator(related.begin(), related.end(), named); it != std::sregex_iterator(); ++it) {
+            ++links;
+            expect(commands.contains((*it)[1].str()))
+                << "sheet '" << key << "' relates `mcpp " << (*it)[1].str() << "`, which is no visible command";
+        }
+        expect(links > 0) << "sheet '" << key << "' relates no command";
+    }
+}};
+
 UTest every_reason_token_is_explained{"CliDocuments/EveryReasonTokenIsExplained", [] {
     namespace refusal = mcpp::build::refusal;
     std::set<std::string_view> tokens;

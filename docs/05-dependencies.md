@@ -300,14 +300,14 @@ manifest by its path relative to the project root and lists the keys:
 
 ```toml
 # mcpp.toml; libs/fw and libs/comp declare namespace = "huxdemo"
-[dependencies.acme]
-fw   = { path = "libs/fw" }
-comp = { path = "libs/comp" }
+[dependencies]
+acme.comp = { path = "libs/comp" }
+acme.fw   = { path = "libs/fw" }
 ```
 
 ```
-warning: mcpp.toml names 2 dependencies in namespace acme, and the manifests they reach declare huxdemo; the declared identity is used: acme.fw, acme.comp
-  help: write them in a [dependencies.huxdemo] table, for example `fw = { path = "libs/fw" }`
+warning: mcpp.toml names 2 dependencies in namespace acme, and the manifests they reach declare huxdemo; the declared identity is used: acme.comp, acme.fw
+  help: write them in namespace huxdemo, for example `huxdemo.comp = { path = "libs/comp" }`
 ```
 
 Two edges written `fw` and `huxdemo.fw` over one directory are therefore one
@@ -363,7 +363,7 @@ There is no ordered fallback or fuzzy, index-wide search by short name:
 [dependencies]
 chriskohlhoff.asio = "1.38.1"
 
-# Correct — namespace sub-table (preferred for several packages from one org)
+# Correct — namespace sub-table (an equivalent spelling)
 [dependencies.chriskohlhoff]
 asio = "1.38.1"
 
@@ -376,10 +376,15 @@ The third form fails with an error that names the exact `(mcpplibs, asio)`
 identity that was tried and, when the short name exists elsewhere, gives a
 copyable explicit selector.
 
-**What `mcpp add` writes (2026.11.27.1+).** It writes into the form the table
-already uses for the namespace: the short key under a `[dependencies.<ns>]`
-header when there is one, and otherwise the dotted key `<ns>.<name>` in
-`[dependencies]`; a package of the default namespace is a bare key. `--dev`
+**What `mcpp add` writes (2026.12.4.1+).** The package's full identity as a
+dotted key, `<ns>.<name>`, in `[dependencies]`, placed in name order among the
+keys there; a package of the default namespace is written so as well
+(`mcpplibs.cmdline = "0.2.0"`), and a bare key of the same package is replaced
+by it. A table the manifest writes as a `[dependencies.<ns>]` header keeps that
+form: the entry is the short key there, in name order. A key that would make
+another key's path a table (`mcpplibs.mtest` beside `mcpplibs.mtest.gtest`) is
+written quoted. Before 2026.12.4.1 a package of the default namespace was a bare
+key and an entry went first in its table. `--dev`
 writes `[dev-dependencies]` and `--build` writes `[build-dependencies]`;
 `mcpp remove` takes the same flags and removes from `[dependencies]` without
 them. A header that reopens a table dotted keys already defined — `compat.libpng`
@@ -553,8 +558,8 @@ nothing, whatever archive directories are named.
 ## `[dev-dependencies]` — Test Dependencies
 
 ```toml
-[dev-dependencies.compat]
-gtest = "1.15.2"
+[dev-dependencies]
+compat.gtest = "1.15.2"
 ```
 
 `mcpp build` ignores these; `mcpp test` resolves and uses them, for the test units only: the package's own sources compile under `mcpp test` as under `mcpp build` (2026.11.8.1+, [08](08-testing.md#tests-that-reach-packages-the-artifact-does-not)). `mcpp test` automatically discovers `tests/**/*.cpp` and compiles them into test binaries. The runner is framework-agnostic: each file is an independent binary judged by exit code — a bare `main`, gtest (via `[dev-dependencies]` + `gtest_main`), or any other framework all work identically, and `-- args` are forwarded to every test binary (e.g. `-- --gtest_filter=...`). Note: synthesized test target names may contain `/` (`tests/00-a/0.cpp` → `00-a/0`), unlike `[targets.*]` names — the two namespaces are intentionally separate (test targets never enter the manifest or publishing). Tests are named by their `tests/`-relative path (`tests/00-a/0.cpp` → `00-a/0`), each test compiles in isolation (a broken test fails alone; package/dep breakage is reported as a build error instead), and `mcpp test <pattern>` / `--message-format json` filter and machine-format the run.
@@ -598,7 +603,8 @@ each axis has its own place in the manifest.
 - The **request on the edge** decides which products are wanted. A
   `[build-dependencies]` entry asks for the package's library unless it lists
   `tools` or `artifacts`; `host-module = true` asks for the library beside them,
-  and `host-module = false` declines it. `tools = [...]` asks for programs built
+  and `host-module = false` declines it. An entry that lists neither omits the
+  key: `mcpp.plugins = { version = "0.27.0", features = ["rules-spirv"] }`. `tools = [...]` asks for programs built
   for the machine that runs the build, from either section.
 
 | Entry | Effect |

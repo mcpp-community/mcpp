@@ -98,10 +98,8 @@ name      = "http"
 version   = "0.1.0"
 
 [dependencies]
+compat.mbedtls.workspace = true
 myproject.core = { path = "../core" }
-
-[dependencies.compat]
-mbedtls.workspace = true
 ```
 
 ## 3. 依赖版本的继承
@@ -112,21 +110,19 @@ mbedtls.workspace = true
 ```toml
 # 根 mcpp.toml
 [workspace.dependencies]
-cmdline = "0.0.2"
+cmdline           = "0.0.2"
+compat.gtest      = "1.15.2"
+compat.mbedtls    = "3.6.1"
 mcpplibs.capi.lua = "0.0.3"  # 精确 selector:(mcpplibs.capi, lua)
-
-[workspace.dependencies.compat]
-mbedtls = "3.6.1"
-gtest   = "1.15.2"
 ```
 
 ```toml
 # 成员 mcpp.toml
-[dependencies.compat]
-mbedtls.workspace = true    # 继承版本 → "3.6.1"
+[dependencies]
+compat.mbedtls.workspace = true  # 继承版本 → "3.6.1"
 
-[dev-dependencies.compat]
-gtest.workspace = true      # 继承版本 → "1.15.2"
+[dev-dependencies]
+compat.gtest.workspace = true    # 继承版本 → "1.15.2"
 ```
 
 `[workspace.dependencies]` 条目请求的特性随其来源一起继承，排在成员自己的特性之前；
@@ -151,8 +147,8 @@ hl = { workspace = true, features = ["y"] }    # 请求 x 与 y
 成员可以覆盖继承来的版本：
 
 ```toml
-[dependencies.compat]
-mbedtls = "4.0.0"          # override; does not use the workspace version
+[dependencies]
+compat.mbedtls = "4.0.0"  # override; does not use the workspace version
 ```
 
 写了 `.workspace = true` 而没有工作空间解析它的条目，在该包进入构建的每个位置（根包、

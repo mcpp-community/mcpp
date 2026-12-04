@@ -13,6 +13,7 @@ import mcpp.manifest;
 import mcpp.effects;
 import mcpp.project;
 import mcpp.pm.index_route;
+import mcpp.pm.dependency_selector;   // `mcpp info`: the package named, as `mcpp add` reads it
 import mcpp.pm.package_manifest;    // a package's features (mcpp#992)
 import mcpp.toolchain.platform;
 import mcpp.ui;
@@ -120,6 +121,128 @@ export int search_packages(const std::string& keyword, bool allVersions, bool js
                                                    : mcpp::manifest::kVersionsShown));
         }
     }
+    return 0;
+}
+
+// `mcpp info <package>[@<version>]` (2026.12.4.1): one package of the indices,
+// in the depth `search` does not give a list -- its description, licenses and
+// repository, every version and the systems the newest serves, whether it is an
+// mcpp package and its features, what this project states and locks of it, and
+// the `mcpp add` line. Read from the index descriptor and the project's files;
+// nothing is installed.
+//
+// `--format json`: the `mcpp.info` envelope.
+export int package_info(const std::string& spelling, bool json = false) {
+    const auto at = spelling.find('@');
+    const auto name = spelling.substr(0, at);
+    const auto wanted = at == std::string::npos ? std::string{} : spelling.substr(at + 1);
+    auto selector = mcpp::pm::parse_package_selector(name);
+    if (!selector) { mcpp::ui::error(selector.error().message); return 2; }
+    const auto coordinate = mcpp::pm::normalize_package_selector(*selector);
+    // The full identity, the default namespace's packages included: the spelling `mcpp add` writes.
+    const auto identity = coordinate.namespace_.empty()
+        ? coordinate.shortName : std::format("{}.{}", coordinate.namespace_, coordinate.shortName);
+
+    auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
+    if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
+    auto xlEnv = mcpp::config::make_xlings_env(*cfg);
+    if (!mcpp::provider::open(xlEnv)->index_fresh(cfg->searchTtlSeconds)) {
+        mcpp::ui::status("Updating", "package index (auto-refresh)");
+        mcpp::provider::open(xlEnv)->ensure_index_fresh(cfg->searchTtlSeconds, /*quiet=*/true);
+    }
+    mcpp::fetcher::Fetcher f(*cfg);
+    auto hits = f.search(coordinate.shortName);
+    if (!hits) { mcpp::ui::error(hits.error().message); return 1; }
+    const auto key = coordinate.namespace_ + ":" + coordinate.shortName;
+    const auto hit = std::ranges::find_if(*hits, [&](auto const& h) { return h.name == key; });
+    if (hit == hits->end()) {
+        mcpp::ui::error(std::format("no index holds {}", identity));
+        mcpp::ui::line(std::format("help: `mcpp search {}` lists the packages whose name holds it",
+                                   coordinate.shortName));
+        return 1;
+    }
+    const auto d = f.describe_hits(std::span(&*hit, 1)).front();
+    if (!wanted.empty() && std::ranges::find(d.versions, wanted) == d.versions.end()) {
+        mcpp::ui::error(std::format("{} publishes no version {}; it has {}", identity, wanted,
+                                    mcpp::manifest::join_versions_desc(d.versions, d.versions.size())));
+        return 1;
+    }
+    const auto version = !wanted.empty() ? wanted : d.versions.empty() ? std::string{} : d.versions.front();
+    // The systems `version` is published for, by the descriptor's own platform tables.
+    std::vector<std::string> systems;
+    for (auto const& platform : mcpp::toolchain::platform::xpkg_platforms) {
+        const auto platformKey = mcpp::toolchain::platform::TargetPlatform::for_lint_of(platform);
+        if (std::ranges::contains(mcpp::manifest::list_xpkg_versions(d.descriptor, platformKey), version))
+            systems.emplace_back(platform);
+    }
+    nlohmann::json features = nullptr;
+    if (d.mcppPackage && !version.empty()) {
+        const auto host = mcpp::toolchain::platform::HostPlatform::current();
+        const auto dir = f.install_path(coordinate.namespace_, coordinate.shortName, version)
+                             .value_or(std::filesystem::path{});
+        features = mcpp::pm::feature_answer_json(mcpp::pm::package_features(
+            d.descriptor, dir, coordinate.shortName, version, host));
+    }
+    // What this project states and locks of it.
+    std::string stated, table, locked;
+    if (auto root = mcpp::project::find_manifest_root(std::filesystem::current_path())) {
+        if (auto m = mcpp::manifest::load(*root / "mcpp.toml")) {
+            for (auto [t, deps] : {std::pair{"dependencies", &m->dependencies},
+                                   std::pair{"dev-dependencies", &m->devDependencies},
+                                   std::pair{"build-dependencies", &m->buildDependencies}}) {
+                auto dep = std::ranges::find_if(*deps, [&](auto const& kv) {
+                    return kv.second.namespace_ == coordinate.namespace_ && kv.second.shortName == coordinate.shortName;
+                });
+                if (dep == deps->end()) continue;
+                stated = dep->second.version;
+                table = t;
+                break;
+            }
+        }
+        if (auto lock = mcpp::lockfile::load(*root / "mcpp.lock"))
+            for (auto const& p : lock->packages)
+                if (p.namespace_ == coordinate.namespace_ && p.name == coordinate.shortName) locked = p.version;
+    }
+    const auto add = version.empty() ? std::string{} : std::format("mcpp add {}@{}", identity, version);
+    if (json) {
+        mcpp::wire::Envelope env{.kind = "mcpp.info", .effects = {mcpp::wire::Effect::InitMcppHome}};
+        env.data = {{"id", identity}, {"namespace", coordinate.namespace_}, {"name", coordinate.shortName},
+                    {"description", hit->description}, {"index", hit->source}, {"versions", d.versions},
+                    {"version", version}, {"systems", systems}, {"licenses", d.catalog.licenses},
+                    {"repo", d.catalog.repo}, {"mcppPackage", d.mcppPackage}, {"features", features},
+                    {"stated", stated.empty() ? nlohmann::json(nullptr) : nlohmann::json{{"table", table}, {"version", stated}}},
+                    {"locked", locked.empty() ? nlohmann::json(nullptr) : nlohmann::json(locked)},
+                    {"add", add}};
+        mcpp::wire::emit(env);
+        return 0;
+    }
+    auto join = [](const std::vector<std::string>& v) {
+        std::string out;
+        for (auto const& s : v) out += (out.empty() ? "" : ", ") + s;
+        return out;
+    };
+    std::println("");
+    std::println("  {}  {}", identity, hit->description);
+    std::println("    {:<11} {}", "versions", d.versions.empty() ? std::string("none published")
+                                   : mcpp::manifest::join_versions_desc(d.versions, mcpp::manifest::kVersionsShown));
+    if (!version.empty())
+        std::println("    {:<11} {} ({})", "version", version, systems.empty() ? std::string("no system") : join(systems));
+    if (!d.catalog.licenses.empty()) std::println("    {:<11} {}", "license", join(d.catalog.licenses));
+    if (!d.catalog.repo.empty()) std::println("    {:<11} {}", "repository", d.catalog.repo);
+    std::println("    {:<11} {} ({})", "index", hit->source,
+                 d.mcppPackage ? "an mcpp package: its mcpp.toml states its modules and features"
+                               : "a package the index installs; mcpp reads no manifest of it");
+    if (features.is_object() && features.contains("features") && features["features"].is_array()
+        && !features["features"].empty()) {
+        std::vector<std::string> names;
+        for (auto const& ft : features["features"])
+            if (ft.is_object() && ft.contains("name")) names.push_back(ft["name"].get<std::string>());
+        if (!names.empty()) std::println("    {:<11} {}", "features", join(names));
+    }
+    if (!stated.empty())
+        std::println("    {:<11} [{}] {}{}", "this project", table, stated,
+                     locked.empty() ? std::string{} : std::format(", locked {}", locked));
+    if (!add.empty() && stated.empty()) std::println("    {:<11} {}", "add", add);
     return 0;
 }
 

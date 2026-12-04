@@ -52,8 +52,8 @@ tells the two apart, which is why it is printed.
 ## What the build system contributes
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.5.2", features = ["rules-spirv"] }
+[build-dependencies]
+mcpp.plugins = { version = "0.5.2", features = ["rules-spirv"] }
 
 [build]
 accel = "vulkan1.2"

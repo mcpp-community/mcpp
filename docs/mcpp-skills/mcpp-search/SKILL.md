@@ -31,3 +31,8 @@ copy is read.
 ## Waits
 
 An index refresh waits for another run's; `--lock-wait` bounds it.
+
+## Related
+
+- `mcpp info` shows one package in depth; `mcpp add` writes it.
+- `mcpp index list` names the indices searched.

@@ -97,8 +97,8 @@ is compiled, with `accel-mismatch` on the machine-readable channel.
 The rule names it. This project writes one edge and no payload list at all:
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.5.2", features = ["rules-cuda", "tools-island"] }
+[build-dependencies]
+mcpp.plugins = { version = "0.5.2", features = ["rules-cuda", "tools-island"] }
 ```
 
 `mcpp.rules.cuda` declares nvcc, cudart, cuRAND's headers, CCCL and the driver
@@ -254,8 +254,8 @@ the package declares a directory on the artifact's runtime search path and links
 through the sentinel. It is declared here as an ordinary dependency:
 
 ```toml
-[dependencies.compat]
-cuda-driver = "2026.09.05"
+[dependencies]
+compat.cuda-driver = "2026.09.05"
 ```
 
 Without it the program builds and links, then reports

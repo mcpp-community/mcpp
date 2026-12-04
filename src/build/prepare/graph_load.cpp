@@ -264,11 +264,11 @@ static void step4a_define_split_and_identity_closures(PrepareState& state) {
             g.consumer   = inside ? rel.generic_string() : consumerFile.generic_string();
             g.declaredNs = declared.ns;
             g.example    = item.spec.isGit()
-                ? std::format("{} = {{ git = \"{}\", {} = \"{}\" }}",
-                              declared.shortName, item.spec.git,
+                ? std::format("{}.{} = {{ git = \"{}\", {} = \"{}\" }}",
+                              declared.ns, declared.shortName, item.spec.git,
                               item.spec.gitRefKind, item.spec.gitRev)
-                : std::format("{} = {{ path = \"{}\" }}",
-                              declared.shortName,
+                : std::format("{}.{} = {{ path = \"{}\" }}",
+                              declared.ns, declared.shortName,
                               std::filesystem::path(item.spec.path).generic_string());
         }
         g.writtenNs.insert(normalised.ns);
@@ -288,7 +288,7 @@ static void step4a_define_split_and_identity_closures(PrepareState& state) {
                 g.keys.size() == 1 ? "manifest" : "manifests",
                 g.keys.size() == 1 ? "it reaches" : "they reach",
                 g.keys.size() == 1 ? "declares" : "declare", g.declaredNs, keys),
-                std::format("write {} in a [dependencies.{}] table, for example `{}`",
+                std::format("write {} in namespace {}, for example `{}`",
                             g.keys.size() == 1 ? "it" : "them", g.declaredNs, g.example));
         }
         state.adoptionGroups.clear();
@@ -605,8 +605,8 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
                             "dependency '{}' resolved to '{}' through the "
                             "deprecated bare-name search; namespace omission "
                             "means `{}` only. Write the exact package:"
-                            "\n    [dependencies.{}]"
-                            "\n    {} = \"{}\""
+                            "\n    [dependencies]"
+                            "\n    {}.{} = \"{}\""
                             "\n  (or run `mcpp add {}@{}`). This fallback is "
                             "removed in {}.",
                             depName,
@@ -668,8 +668,8 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
                             hint += std::format(
                                 "\n  namespace omission means `{}`. write the "
                                 "exact package:"
-                                "\n    [dependencies.{}]"
-                                "\n    {} = \"{}\"",
+                                "\n    [dependencies]"
+                                "\n    {}.{} = \"{}\"",
                                 mcpp::pm::kDefaultNamespace,
                                 *suggested->namespace_, suggested->name,
                                 spec.version.empty() ? "<version>"

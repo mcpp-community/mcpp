@@ -33,3 +33,8 @@ None of their own; `verify` lists entries whose files are missing (`E0005`).
 ## Waits
 
 An entry a running build uses is waited for; `--lock-wait` bounds it.
+
+## Related
+
+- `mcpp clean` removes a project's outputs; `mcpp fetch` fills the home.
+- `mcpp self doctor` checks the home.
