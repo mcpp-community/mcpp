@@ -50,6 +50,31 @@ long process_id();
 // copied, and the last copy to go releases it; `release` drops it early.
 // Refused -- the wait limit passed, or the directory cannot be locked -- with
 // the failure, whose sentence names the lock and the remedy.
+// The configuration directory's lock: exclusive, or shared (`shared`) by the
+// commands whose plans each hold a lock of their own (design 2026-11-27
+// §3.7.1). An exclusive holder -- the directory created, taken over, renewed,
+// cleaned, or a build whose units cannot protect themselves -- excludes every
+// other; an earlier mcpp, which holds it exclusively, does too.
+std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
+acquire(const std::filesystem::path& outputDir, bool shared);
+
+// A selection's plan, beside the configuration's directory's other plans:
+// `plans/<16 hex digits of its group>`. The group -- the members the plan
+// builds, joined by U+001E -- is taken as a set, so two selections that name
+// the same members in another order share one plan, its graph and its ninja
+// state, as they shared the configuration's before.
+std::filesystem::path plan_state_dir(std::string_view group);
+
+// The plan a wait names: "the plan of members 'a', 'b'" for a workspace's
+// group, "the plan of this package" else.
+std::string plan_named(std::string_view group);
+
+// The lock of the plan in `outputDir / stateDir`, exclusive: two commands of
+// one selection queue there, as they queued on the directory before. `what`
+// names the plan in a wait's report ("the plan of member 'a'").
+std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
+acquire_plan(const std::filesystem::path& outputDir, const std::filesystem::path& stateDir, std::string_view what);
+
 std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
 acquire(const std::filesystem::path& outputDir);
 
@@ -88,17 +113,67 @@ std::map<std::string, std::weak_ptr<mcpp::home::FileLock>>& held() {
 
 std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
 acquire(const std::filesystem::path& outputDir) {
+    return acquire(outputDir, false);
+}
+
+std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
+acquire(const std::filesystem::path& outputDir, bool shared) {
+    // A process that holds the directory exclusively holds it for a shared
+    // use too; a shared hold is not an exclusive one.
     const auto key = outputDir.lexically_normal().generic_string();
     std::lock_guard heldLock(g_heldMutex);
     if (auto existing = held()[key].lock()) return existing;
+    if (shared)
+        if (auto existing = held()[key + "\x1fshared"].lock()) return existing;
     auto lock = mcpp::home::FileLock::acquire(
         outputDir, kLockName,
         {.resource = std::format("the build directory {}", outputDir.filename().string()),
-         .doing = "building"});
+         .doing = shared ? "building a selection" : "building",
+         .shared = shared});
     if (!lock) return std::unexpected(lock.error());
-    auto shared = std::make_shared<mcpp::home::FileLock>(std::move(*lock));
-    held()[key] = shared;
-    return shared;
+    auto held_ = std::make_shared<mcpp::home::FileLock>(std::move(*lock));
+    held()[shared ? key + "\x1fshared" : key] = held_;
+    return held_;
+}
+
+std::filesystem::path plan_state_dir(std::string_view group) {
+    std::vector<std::string_view> members;
+    for (auto part : std::views::split(group, '\x1e')) members.emplace_back(part.begin(), part.end());
+    std::ranges::sort(members);
+    // FNV-1a, 64 bits: a name, not a secret.
+    std::uint64_t h = 1469598103934665603ull;
+    for (auto m : members) {
+        for (unsigned char c : m) { h ^= c; h *= 1099511628211ull; }
+        h ^= 0x1e; h *= 1099511628211ull;
+    }
+    return std::filesystem::path("plans") / std::format("{:016x}", h);
+}
+
+std::string plan_named(std::string_view group) {
+    if (group.empty()) return "the plan of this package";
+    std::string names;
+    std::size_t count = 0;
+    for (auto part : std::views::split(group, '\x1e')) {
+        names += std::format("{}'{}'", names.empty() ? "" : ", ", std::string_view(part.begin(), part.end()));
+        ++count;
+    }
+    return std::format("the plan of {} {}", count == 1 ? "member" : "members", names);
+}
+
+std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
+acquire_plan(const std::filesystem::path& outputDir, const std::filesystem::path& stateDir, std::string_view what) {
+    const auto dir = outputDir / stateDir;
+    const auto key = dir.lexically_normal().generic_string();
+    std::lock_guard heldLock(g_heldMutex);
+    if (auto existing = held()[key].lock()) return existing;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    auto lock = mcpp::home::FileLock::acquire(dir, ".mcpp-plan.lock",
+                                              {.resource = std::string(what), .doing = "building"});
+    if (!lock) return std::unexpected(lock.error());
+    auto held_ = std::make_shared<mcpp::home::FileLock>(std::move(*lock));
+    held()[key] = held_;
+    return held_;
 }
 
 }  // namespace mcpp::build::dirlock

@@ -1148,6 +1148,16 @@ A run ended by SIGINT, SIGTERM or SIGHUP leaves `cancelled` in both files
 ([exit codes](specs/exit-codes.md) §3.7). A record still `running` whose
 `pid` no longer exists belongs to a run that was killed.
 
+**Two commands of one configuration** *(2026.12.4.1+)*. Commands that select
+different members of a workspace build one configuration at once
+([07 §5.5](07-workspace.md)). Each writes `<outputDir>/result.json`, which
+therefore holds the record of the command that wrote it last; its `pid` and
+`command` say which, and an `ok` one command writes may replace the `running`
+of another that has not ended. Each command's own record is also in its plan's
+directory, `<outputDir>/plans/<16 hex digits>/result.json`, which no other
+command writes; `.last-result.json` names that copy, and the `mcpp.build`
+envelope is the command's own record. The fields are the same.
+
 `.last-result.json`:
 
 ```json

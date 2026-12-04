@@ -20,6 +20,11 @@ export namespace mcpp::build::command_line {
 // Platform-aware shell argument quoting.
 std::string quote(std::string_view s);
 
+// The length of a command line this host starts a program with, leaving room
+// for the environment: what one batch of an archiver's members may take when
+// the archiver reads no response file (src/native/<system>/command_line.cpp).
+std::size_t host_line_limit();
+
 // The two halves of `quote`, callable regardless of host. Exposed so the
 // Windows command-line shape can be built and unit-tested from any platform
 // — the cmd.exe quoting rules are the easiest thing in mcpp to get wrong and

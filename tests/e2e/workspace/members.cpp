@@ -43,21 +43,14 @@ std::string output_of(const std::optional<fs::path>& program) {
     return out;
 }
 
-// The directory of the first build.ninja under target, outside the build programs' tree.
+// The first configuration's directory under target, outside the build programs' tree.
 std::optional<fs::path> build_dir(const fs::path& root) {
-    auto all = s::find_files(root / "target", R"(build\.ninja)");
-    std::ranges::sort(all);
-    for (const auto& f : all)
-        if (!f.generic_string().contains("/.build-mcpp/")) return f.parent_path();
-    return std::nullopt;
+    const auto all = s::configuration_dirs(root / "target");
+    if (all.empty()) return std::nullopt;
+    return all.front();
 }
 
-std::size_t graphs(const fs::path& root) {
-    std::size_t n = 0;
-    for (const auto& f : s::find_files(root / "target", R"(build\.ninja)"))
-        if (!f.generic_string().contains("/.build-mcpp/")) ++n;
-    return n;
-}
+std::size_t graphs(const fs::path& root) { return s::configuration_dirs(root / "target").size(); }
 
 E2E members{"members", s::home_fixture, [] {
     "35 workspace"_test = [] {

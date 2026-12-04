@@ -49,14 +49,8 @@ std::string output_of(const std::optional<fs::path>& program) {
 
 bool runs(const std::optional<fs::path>& program) { return program && s::run(*program).status == 0; }
 
-// The directories of the graphs under target, outside the build programs' tree, sorted.
-std::vector<fs::path> graph_dirs(const fs::path& root) {
-    std::vector<fs::path> out;
-    for (const auto& f : s::find_files(root / "target", R"(build\.ninja)"))
-        if (!f.generic_string().contains("/.build-mcpp/")) out.push_back(f.parent_path());
-    std::ranges::sort(out);
-    return out;
-}
+// The configurations' directories under target, outside the build programs' tree, sorted.
+std::vector<fs::path> graph_dirs(const fs::path& root) { return s::configuration_dirs(root / "target"); }
 
 std::size_t matching(const std::vector<std::string>& outputs, const std::regex& re, std::size_t from = 0) {
     std::size_t n = 0;
@@ -206,21 +200,20 @@ E2E graph{"graph", s::home_fixture, [] {
 
         auto outputs = s::ninja_log_outputs(main_dir);
         expect(fatal(matching(outputs, std::regex{R"(core\.m\.o)"}) == 1u)) << "G1: core's object was built " << matching(outputs, std::regex{R"(core\.m\.o)"}) << " times";
-        const std::regex compiled{R"(\.(o|obj|gcm|pcm|ifc)$|^bin/cli/app)"};
-        const auto before = matching(outputs, compiled);
-        r = ws.mcpp({"build", "-p", "cli"});
-        expect(fatal(e2e::succeeded(r))) << "G2: -p cli failed: " << s::text(r);
-        expect(fatal(matching(s::ninja_log_outputs(main_dir), compiled) == before)) << "G2: -p cli recompiled after --workspace";
+        // A selection is a plan of its own (SPEC-011 §2 item 7): its first build runs its edges
+        // once, and the compiler executor places each unit --workspace compiled.
+        auto [g2, g2built] = s::recorded(ws, {"build", "-p", "cli"}, "g2");
+        expect(fatal(e2e::succeeded(g2))) << "G2: -p cli failed: " << s::text(g2);
+        std::string g2compiled;
+        for (const auto& c : g2built.compiled) g2compiled += "\n  " + c;
+        expect(fatal(g2built.compiled.empty())) << "G2: -p cli compiled after --workspace:" << g2compiled;
 
         std::this_thread::sleep_for(1100ms);
         ws.write("gui/mcpp.toml", ws.read("gui/mcpp.toml") + "\n[build]\ncxxflags = [\"-DGUI_EXTRA=1\"]\n");
-        const auto lines = s::ninja_log_outputs(main_dir).size();
-        r = ws.mcpp({"build", "--workspace"});
-        expect(fatal(e2e::succeeded(r))) << "G3: the build after the edit failed: " << s::text(r);
-        outputs = s::ninja_log_outputs(main_dir);
+        auto [g3run, g3built] = s::recorded(ws, {"build", "--workspace"}, "g3");
+        expect(fatal(e2e::succeeded(g3run))) << "G3: the build after the edit failed: " << s::text(g3run);
         std::string g3;
-        for (std::size_t i = lines; i < outputs.size(); ++i)
-            if (std::regex_search(outputs[i], std::regex{R"(\.(o|obj|gcm|pcm|ifc)$|/app(\.exe)?$)"})) g3 += outputs[i] + "\n";
+        for (const auto& c : g3built.compiled) g3 += c + "\n";
         expect(fatal(e2e::contains(g3, "gui"))) << "G3: gui was not rebuilt after its flags changed: " << g3;
         expect(fatal(s::no_line(g3, "core|/cli/|_cli|ns1|ns2"))) << "G3: an edit to gui's flags rebuilt another member";
         expect(fatal(fs::is_directory(main_dir))) << "G3: the flag edit moved the build directory";
@@ -363,12 +356,12 @@ export int consumer_flag_v() {
         expect(fatal(v23 > 0 && v26 > v23)) << "A: app26 does not link the lib compiled for its own standard (" << v23 << " against " << v26 << ")";
 
         ws.write("mcpp.toml", "[workspace]\nmembers = [\"lib\", \"app23\", \"app23b\", \"app26\"]\n");
-        r = ws.mcpp({"build", "--workspace"});
-        expect(fatal(e2e::succeeded(r))) << "B: the workspace did not build: " << s::text(r);
+        auto [rb, builtB] = s::recorded(ws, {"build", "--workspace"}, "b");
+        expect(fatal(e2e::succeeded(rb))) << "B: the workspace did not build: " << s::text(rb);
         const auto d23 = ending(ws.at("target"), "/bin/app23/" + s::exe("app23"));
         expect(fatal(d23.has_value())) << "B: no app23";
-        const auto dir23 = d23->parent_path().parent_path().parent_path();
-        expect(fatal(matching(s::ninja_log_outputs(dir23), lib_object) == 1u)) << "B: lib's object was compiled more than once for its two consumers";
+        expect(fatal(std::ranges::count_if(builtB.compiled, [&](const std::string& c) { return std::regex_search(c, lib_object); }) <= 1))
+            << "B: lib's object was compiled more than once for its two consumers";
         const auto [vb, xb, fb] = values("app23b");
         expect(fatal(fb == 0)) << "B: a consumer's own cxxflags reached lib's compile";
         expect(fatal(xb == 1)) << "B: lib was not compiled with the union of its consumers' features";
@@ -507,16 +500,19 @@ export int consumer_flag_v() {
         expect(fatal(e2e::succeeded(r))) << "A: the workspace did not build: " << s::text(r);
         for (const auto& [name, value] : std::vector<std::pair<std::string, std::string>>{{"app", "42"}, {"tool", "43"}, {"tool2", "7"}})
             expect(fatal(output_of(bin_of(ws.at("target"), name)) == value)) << "A: " << name << " does not print " << value;
-        const std::regex object{R"(\.(o|obj)$)"};
         auto dirs = graph_dirs(ws.dir());
         expect(fatal(dirs.size() == 1u)) << "B: expected one build directory, got " << dirs.size();
         const auto dev = dirs[0];
-        auto none_after = [&](const fs::path& dir, std::vector<std::string> args, std::string_view label) {
-            const auto before = s::ninja_log_outputs(dir).size();
-            auto b = ws.mcpp(args);
+        // A selection's first build runs its plan's edges once and places what another selection
+        // compiled (SPEC-011 §2 item 7); what it compiles is what its record says ran a compiler.
+        std::size_t asked = 0;
+        auto none_after = [&](const fs::path&, std::vector<std::string> args, std::string_view label) {
+            auto [b, built] = s::recorded(ws, args, std::format("none-{}", ++asked));
             expect(fatal(e2e::succeeded(b))) << label << ": " << b.line << " failed: " << s::text(b);
-            const auto n = matching(s::ninja_log_outputs(dir), object, before);
-            expect(fatal(n == 0u)) << label << ": " << b.line << " compiled " << n << " units after --workspace";
+            std::string compiled;
+            for (const auto& c : built.compiled) compiled += "\n  " + c;
+            expect(fatal(built.compiled.empty())) << label << ": " << b.line << " compiled " << built.compiled.size()
+                                                  << " units after --workspace:" << compiled;
         };
         for (std::string sel : {"core", "app", "tool", "tool2", "dso", "app", "tool2", "app"}) none_after(dev, {"build", "-p", sel}, "B");
         none_after(dev, {"build", "--workspace"}, "B");
@@ -741,6 +737,77 @@ int main() {
         for (const auto& log : s::find_files(ws.at("target/.build-mcpp/host"), R"(\.ninja_log)"))
             compiles += matching(s::ninja_log_outputs(log.parent_path()), std::regex{R"(shared\.m\.o$)"});
         expect(fatal(compiles == 1u)) << "B: the library was compiled " << compiles << " times";
+    };
+
+    "1179 commands that select different members build at once"_test[s::unix_shell][s::python3] = [] {
+        // Design 2026-11-27 §3.7.1, SPEC-011 §2 items 7 to 10. A: while member a's plan is held,
+        // a build of member b proceeds without waiting, and places the unit of the library both
+        // reach instead of compiling it. B: a build of a waits for a's plan, and one that may not
+        // wait is refused naming the plan. C: a plan build holds the configuration shared, so a
+        // shared holder does not stop it; D: `--cache off` holds the configuration alone, and
+        // waits for a shared holder. E: `mcpp why toolchain` states the holding and its reason,
+        // and the entry's parameter turns it off.
+        const auto tmp = s::case_dir();
+        s::project ws(tmp / "ws", {
+            {"mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n"},
+            {"c/mcpp.toml", "[package]\nname = \"c\"\nversion = \"0.1.0\"\n\n[targets.c]\nkind = \"lib\"\n"},
+            {"c/src/c.cppm", "export module plan1179.c;\nexport int c_value() { return 40; }\n"},
+        });
+        for (std::string m : {"a", "b"}) {
+            ws.write(m + "/mcpp.toml", std::format("[package]\nname = \"{0}\"\nversion = \"0.1.0\"\n\n[dependencies]\nc = {{ path = \"../c\" }}\n\n"
+                                                   "[targets.{0}]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", m));
+            ws.write(m + "/src/main.cpp", "import plan1179.c;\nint main() { return c_value() == 40 ? 0 : 1; }\n");
+        }
+        // Holds `file` with flock(2), the primitive mcpp takes (`shared` or alone), until the case ends.
+        ws.write("hold.py", "import fcntl, sys, time\nf = open(sys.argv[1], 'a')\n"
+                            "fcntl.flock(f, fcntl.LOCK_SH if sys.argv[2] == 'shared' else fcntl.LOCK_EX)\n"
+                            "print('held', flush=True)\ntime.sleep(600)\n");
+        auto hold = [&](const fs::path& file, std::string_view how) {
+            auto h = s::process::start({.argv = {"python3", ws.at("hold.py").string(), file.string(), std::string(how)}, .cwd = ws.dir()});
+            expect(fatal(h.wait_for("held", std::chrono::seconds{30}))) << "the lock " << file << " could not be held";
+            return h;
+        };
+        const s::options noWait{.env = {{"MCPP_LOCK_WAIT", "0"}}};
+        auto r = ws.mcpp({"build", "-p", "a"});
+        expect(fatal(e2e::succeeded(r))) << "a did not build: " << s::text(r);
+        const auto dirs = graph_dirs(ws.dir());
+        expect(fatal(dirs.size() == 1u)) << "expected one build directory, got " << dirs.size();
+        const auto dir = dirs.front();
+        std::vector<fs::path> plans;
+        for (const auto& e : fs::directory_iterator(dir / "plans")) plans.push_back(e.path());
+        expect(fatal(plans.size() == 1u)) << "a's build did not plan in a directory of its own";
+        expect(fatal(fs::is_regular_file(plans.front() / "build.ninja") && fs::is_regular_file(plans.front() / ".ninja_log")))
+            << "a's plan holds no graph or ninja state";
+
+        {
+            auto held = hold(plans.front() / ".mcpp-plan.lock", "alone");
+            auto [b, built] = s::recorded(ws, {"build", "-p", "b"}, "b", noWait);
+            expect(fatal(e2e::succeeded(b))) << "A: b waited for a's plan or failed: " << s::text(b);
+            expect(s::no_line(s::text(b), "Waiting")) << "A: b waited: " << s::text(b);
+            std::string compiled;
+            for (const auto& c : built.compiled) compiled += c + "\n";
+            expect(s::no_line(compiled, "^c ")) << "A: b compiled the library a's build compiled:\n" << compiled;
+            ws.write("a/src/main.cpp", ws.read("a/src/main.cpp") + "// edit\n");
+            r = ws.mcpp({"build", "-p", "a"}, noWait);
+            expect(fatal(failed(r))) << "B: a was built while its plan was held";
+            expect(e2e::contains(s::text(r), "lock-wait-exceeded")) << "B: the refusal carries no reason token: " << s::text(r);
+            expect(e2e::contains(s::text(r), "the plan of member 'a'")) << "B: the refusal does not name the plan: " << s::text(r);
+        }
+        {
+            auto held = hold(dir / ".mcpp-build.lock", "shared");
+            r = ws.mcpp({"build", "-p", "a"}, noWait);
+            expect(fatal(e2e::succeeded(r))) << "C: a shared holder of the configuration stopped a plan build: " << s::text(r);
+            ws.write("a/src/main.cpp", ws.read("a/src/main.cpp") + "// edit\n");
+            r = ws.mcpp({"build", "-p", "a", "--cache", "off"}, noWait);
+            expect(fatal(failed(r))) << "D: --cache off did not hold the configuration alone";
+            expect(e2e::contains(s::text(r), "lock-wait-exceeded")) << "D: " << s::text(r);
+        }
+        r = ws.mcpp_in("a", {"why", "toolchain"});
+        expect(fatal(e2e::succeeded(r))) << "E: " << s::text(r);
+        expect(s::has_line(r.out, "plan locks: selection \\(")) << "E: the holding is not stated: " << r.out;
+        r = ws.mcpp_in("a", {"why", "toolchain"}, {.env = {{"MCPP_PLAN_LOCKS", "configuration"}}});
+        expect(fatal(e2e::succeeded(r))) << "E: " << s::text(r);
+        expect(s::has_line(r.out, "plan locks: configuration \\(plan-locks is off")) << "E: the entry's parameter did not turn it off: " << r.out;
     };
 }};
 

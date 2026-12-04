@@ -593,12 +593,20 @@ main = "src/main.cpp"
         });
         auto r = ws.mcpp({"build", "-p", "one"});
         expect(fatal(e2e::succeeded(r))) << "the first member did not build: " << s::text(r);
-        r = ws.mcpp({"build", "-p", "two", "--verbose"});
-        expect(fatal(e2e::succeeded(r))) << "the second member did not build: " << s::text(r);
-        expect(s::lacks(s::text(r), "shared.cppm")) << "A: the package was compiled again for the second member: " << s::text(r);
-        r = ws.mcpp({"build", "-p", "one", "--verbose"});
-        expect(fatal(e2e::succeeded(r))) << s::text(r);
-        expect(s::lacks(s::text(r), "shared.cppm") && s::lacks(s::text(r), "mid.cppm")) << "B: back at the first member a package was compiled again: " << s::text(r);
+        // What ran a compiler, from the build's record: a member's first build places the units
+        // another selection compiled (SPEC-011 §2 item 7), and a unit with another command line
+        // would be compiled.
+        auto compiled = [](const s::BuildRecord& b) {
+            std::string out;
+            for (const auto& c : b.compiled) out += c + "\n";
+            return out;
+        };
+        auto [two, twoBuilt] = s::recorded(ws, {"build", "-p", "two"}, "two");
+        expect(fatal(e2e::succeeded(two))) << "the second member did not build: " << s::text(two);
+        expect(s::lacks(compiled(twoBuilt), "shared")) << "A: the package was compiled again for the second member:\n" << compiled(twoBuilt);
+        auto [one, oneBuilt] = s::recorded(ws, {"build", "-p", "one"}, "one");
+        expect(fatal(e2e::succeeded(one))) << s::text(one);
+        expect(s::lacks(compiled(oneBuilt), "shared") && s::lacks(compiled(oneBuilt), "mid")) << "B: back at the first member a package was compiled again:\n" << compiled(oneBuilt);
     };
     "953 a package compiled under two feature sets keeps both instances"_test[s::gcc][s::elf] = [] {
         // mcpp#953 D5, design 2026-11-19 §11.1. `mcpp test` enables a feature of a shared package

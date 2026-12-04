@@ -79,6 +79,9 @@ struct Applied {
     std::vector<Fragment> fragments;
     std::vector<Importer> importers;
     std::string           fragmentCheck;   // the `private_fragment` value that checks, for this compiler
+    // The plan had a directory of its own and shared the configuration's
+    // (plan-locks, design 2026-11-27 §3.7.1).
+    bool                  sharedPlan = false;
 };
 inline constexpr std::string_view kAppliedFile = "buildopt-applied.tsv";
 // Written when it differs from what is there.
@@ -90,6 +93,9 @@ Applied read_applied(const std::filesystem::path& dir);
 struct Failed {
     std::vector<std::string> sources;
     bool                     linked = false;
+    // Another plan of the configuration held its lock when the step failed:
+    // two plans were building at once.
+    bool                     concurrentPlans = false;
 };
 // The outputs each `FAILED:` line of ninja's output names.
 std::vector<std::vector<std::string>> failed_outputs(std::string_view ninjaOutput);
@@ -197,6 +203,7 @@ bool first_time(const std::filesystem::path& dir, std::string_view module) {
 
 void write_applied(const std::filesystem::path& dir, const Applied& applied) {
     std::string text;
+    if (applied.sharedPlan) text += "plan\tshared\n";
     if (!applied.fragments.empty()) text += std::format("check\t{}\n", applied.fragmentCheck);
     for (auto const& f : applied.fragments) {
         text += std::format("fragment\t{}", f.written);
@@ -231,6 +238,7 @@ Applied read_applied(const std::filesystem::path& dir) {
         }
         if (cells.size() < 2) continue;
         if (cells[0] == "check") a.fragmentCheck = cells[1];
+        else if (cells[0] == "plan") a.sharedPlan = cells[1] == "shared";
         else if (cells[0] == "fragment") a.fragments.push_back({cells[1], {cells.begin() + 2, cells.end()}});
         else if (cells[0] == "imports") a.importers.push_back({cells[1], {cells.begin() + 2, cells.end()}});
     }
@@ -311,6 +319,17 @@ std::vector<Tip> suspects(const Applied& applied, const std::vector<std::string>
             "     If it builds, report the module; {}=off turns every optimization off for one run.",
             list, how_to_check(*cutoff, cutoff->check), off)});
     }
+
+    // R4: two plans of the configuration were building at once, and the step
+    // failed: a unit both reach is the first suspect of plan-locks.
+    if (tips.empty() && applied.sharedPlan && failed.concurrentPlans)
+        if (const auto* plans = registry::find(registry::kPlanLocks))
+            tips.push_back({"buildopt/plan-locks", std::format(
+                "another command was building a plan of this configuration at the same time (plan-locks), "
+                "and a step failed.\n"
+                "     To check whether that is the cause: {}\n"
+                "     If it builds, report the step; {}=off turns every optimization off for one run.",
+                how_to_check(*plans, plans->check), off)});
 
     // R3: a link failed, and the graph holds something either entry acted on.
     if (tips.empty() && failed.linked) {

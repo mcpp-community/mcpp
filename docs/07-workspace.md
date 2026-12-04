@@ -685,22 +685,40 @@ member that several members use is compiled once.
 
 ### 5.5 Two commands at once, and a configuration's directory over time
 
-A configuration's build directory has one lock, held while the directory is
-written and not otherwise. Reading the manifests, resolving, fetching, finding
-the toolchain and scanning hold nothing; `mcpp test` releases the lock before
-its first test runs, and `mcpp run` before the program starts. So:
+A configuration's build directory is written under two kinds of lock, held
+while the directory is written and not otherwise. Reading the manifests,
+resolving, fetching, finding the toolchain and scanning hold nothing; `mcpp test`
+releases its locks before its first test runs, and `mcpp run` before the program
+starts.
 
-- **One member is tested while another is edited and built.** The two commands
-  queue only while each compiles and links, and the one that waits says which
-  command holds the directory (`Waiting for the build directory, held by …`).
-  A test that runs while a source changes runs the program linked before the
-  change; the next build compiles the change.
+- **Each selection has a plan of its own (2026.12.4.1+).** The members a command
+  selects name a plan: its graph, its ninja state, its records and its runs
+  live in `plans/<16 hex digits>/` of the configuration's directory, under the
+  plan's lock. The directory itself is held shared by every plan and alone by
+  what changes it as a whole: its creation, its takeover, its renewal for
+  another compiler build, and `mcpp clean`.
+- **Commands that select different members build at once.** A unit both reach
+  is compiled by the first; the other's compiler executor finds it in the unit
+  cache and places it, without starting the compiler. An artifact both link is
+  written under a temporary name and renamed over the artifact.
+- **Commands of one selection queue.** The one that waits says which command
+  holds the plan (`Waiting … for the plan of member 'a', held by …`), and finds
+  little to do when it proceeds. A test that runs while a source changes runs
+  the program linked before the change; the next build compiles the change.
+- **The holding is a condition, not a promise.** A plan has a directory of its
+  own when the compiler's outputs are relocatable and the unit cache is on;
+  otherwise, outside a workspace, under `--cache off`, under
+  `bmi_schedule = "on"`, in a graph that runs actions (which write their
+  outputs in place) and when the `plan-locks` entry is off
+  ([26](26-build-optimizations.md)), the configuration's directory is held
+  alone, as before 2026.12.4.1. `mcpp why toolchain` states which holding a
+  build takes and why (`plan locks: selection (…)`).
 - **Commands of different configurations do not wait for each other.** A
-  profile, a target or a selection that plans a different configuration is a
-  different directory.
-- **The lock is the configuration's, not the member's.** A configuration has
-  one `build.ninja` and one ninja state, which two ninja processes cannot write
-  at once (mcpp#839).
+  profile or a target that plans a different configuration is a different
+  directory.
+- The first build of a selection runs each of its edges once: a unit another
+  selection built is a lookup, not a compile. Its later builds are those of
+  any plan.
 - `Finished` says how long a command waited for a directory when it waited a
   second or more (2026.11.13.1+).
 

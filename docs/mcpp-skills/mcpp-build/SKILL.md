@@ -50,6 +50,7 @@ envelope.
 
 ## Waits
 
-The build directory of one configuration is built by one run at a time; a
-second run waits for it, as it waits for an install in the home. `--lock-wait`
-bounds the wait.
+Runs that select the same members of a workspace, or build one package,
+take turns on its build directory; a second run waits, as it waits for an
+install in the home. Runs that select different members of a workspace build
+at once. `--lock-wait` bounds the wait.

@@ -613,6 +613,11 @@ export struct BuildCacheEntry {
     // fast path matches every entry of its selection.
     std::string              selection;
     std::string              group;
+    // The directory of the entry's own plan, relative to `outputDir`
+    // (`plans/<key>`, design 2026-11-27 §3.7.1); empty when the build
+    // held the configuration's directory alone. A fast path replays the graph
+    // there, holding the directory shared and the plan alone, as the build did.
+    std::string              planState;
     // The engine that wrote the graph this entry records, absent for an entry
     // written before the field (see EngineIdentity). Optional rather than an
     // empty identity, because an engine whose version is the empty string does
@@ -858,6 +863,10 @@ export std::vector<BuildCacheEntry> read_build_cache(const std::filesystem::path
             e.group = line.substr(6);
             haveNextLine = static_cast<bool>(std::getline(f, line));
         }
+        if (haveNextLine && line.starts_with("plan=")) {
+            e.planState = line.substr(5);
+            haveNextLine = static_cast<bool>(std::getline(f, line));
+        }
         if (haveNextLine && line.starts_with("compileDb=")) {
             e.rootCompileDb = line.substr(10);
             e.rootCompileDbRecorded = true;
@@ -946,7 +955,8 @@ void write_build_cache(const std::filesystem::path& projectRoot,
                        const std::string& selection = {},
                        const std::string& group = {},
                        const std::string& rootCompileDb = {},
-                       std::vector<std::string> runPathDirs = {}) {
+                       std::vector<std::string> runPathDirs = {},
+                       const std::filesystem::path& planState = {}) {
     // The configuration groups of one workspace command build at the same
     // time (workspace design 2026-09-29 §6) and record into one file; the
     // read, the edit and the write are one step -- within this process under
@@ -996,6 +1006,7 @@ void write_build_cache(const std::filesystem::path& projectRoot,
     newEntry.xlingsPayloadsRecorded = true;
     newEntry.selection = selection;
     newEntry.group = group;
+    newEntry.planState = planState.generic_string();
     newEntry.rootCompileDb = rootCompileDb;
     newEntry.rootCompileDbRecorded = true;
     newEntry.runPathDirs = std::move(runPathDirs);
@@ -1085,6 +1096,7 @@ void write_build_cache_entries(const std::filesystem::path& path,
             f << "selection=" << e.selection << '\n';
             f << "group=" << e.group << '\n';
         }
+        if (!e.planState.empty()) f << "plan=" << e.planState << '\n';
         if (e.rootCompileDbRecorded) f << "compileDb=" << e.rootCompileDb << '\n';
         if (!e.lockDigest.empty()) f << "lock=" << e.lockDigest << '\n';
         if (e.engine)
@@ -2103,6 +2115,7 @@ std::vector<mcpp::build::result::Artifact> result_artifacts(const BuildContext& 
 
 mcpp::build::result::Record start_record(const BuildContext& ctx) {
     auto r = mcpp::build::result::begin(ctx.projectRoot, ctx.outputDir);
+    if (!ctx.planStateDir.empty()) r.planDir = ctx.plan.state_dir();
     r.command = mcpp::build::dirlock::command();
     r.pid = mcpp::build::dirlock::process_id();
     r.triple = ctx.tc.targetTriple;
@@ -2154,12 +2167,16 @@ struct FastRecord {
     mcpp::build::result::Record record;
     std::vector<mcpp::build::result::Artifact> artifacts;
 };
+// `stateDir`: the plan's directory, `outputDir` for a plan without one; the
+// previous record read is the plan's, which another plan's build leaves alone.
 FastRecord fast_path_begin(const std::filesystem::path& projectRoot,
-                           const std::filesystem::path& outputDir) {
+                           const std::filesystem::path& outputDir,
+                           const std::filesystem::path& stateDir) {
     namespace res = mcpp::build::result;
     FastRecord f;
-    auto previous = res::read(outputDir);
+    auto previous = res::read(stateDir);
     f.record = res::begin(projectRoot, outputDir);
+    if (stateDir != outputDir) f.record.planDir = stateDir;
     f.record.command = mcpp::build::dirlock::command();
     f.record.pid = mcpp::build::dirlock::process_id();
     if (previous) {
@@ -2230,7 +2247,21 @@ export int run_build_plan(BuildContext& ctx, bool verbose, bool no_cache,
     // `--cache=off` means a cold build: no global cache, and target/ cleared —
     // which is exactly what `--no-cache` has always done, hence the alias.
     const bool coldBuild = no_cache || ctx.cacheMode == CacheMode::Off;
-    if (coldBuild) {
+    // `--cache off` holds the directory alone (§3.7.1); `--no-cache` beside an
+    // explicit `--cache` does not, and the plans that share the directory
+    // keep what they build in it.
+    if (coldBuild && !ctx.planStateDir.empty()) {
+        mcpp::diag::degraded("build/cold",
+                             "--no-cache was given with --cache, and this build shares its directory with other plans",
+                             "only this plan's own state is cleared; `--cache off` clears the whole directory");
+        std::error_code ec;
+        for (auto const& e : std::filesystem::directory_iterator(ctx.plan.state_dir(), ec)) {
+            const auto name = e.path().filename();
+            if (name == ".mcpp-plan.lock" || name == ".mcpp-plan.lock.owner" || name == "uses.list") continue;
+            std::error_code rec;
+            std::filesystem::remove_all(e.path(), rec);
+        }
+    } else if (coldBuild) {
         // Everything but the directory's records and its lock: the records
         // (written by the plan, for this configuration) are what the next build
         // reads to tell that the compiler or the base changed, and without them
@@ -2432,7 +2463,8 @@ export int run_build_plan(BuildContext& ctx, bool verbose, bool no_cache,
                               for (auto const& d : child_path_dirs(ctx, Child::Run))
                                   v.push_back(d.generic_string());
                               return v;
-                          }());
+                          }(),
+                          ctx.planStateDir);
     }
 
     // The one place the --strict policy is settled. Degradations reported by
@@ -2452,7 +2484,7 @@ export int run_build_plan(BuildContext& ctx, bool verbose, bool no_cache,
     // manifest, which `compute_flags` reads. It once read the declared level
     // while the compile used another, and said `[optimized]` over `-Og`. The
     // step record's header carries the same value for the fast path.
-    mcpp::build::progress::note_sources(ctx.plan.outputDir);
+    mcpp::build::progress::note_sources(ctx.plan.state_dir());
     mcpp::build::progress::finished(
         ctx.profile, mcpp::build::profile_descriptor(ctx.plan.manifest.buildConfig));
     report_freestanding_size(ctx);
@@ -2667,9 +2699,12 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
                                   const std::string& runtimeEnvKey,
                                   const std::string& runtimeEnvValue,
                                   std::chrono::milliseconds* elapsedOut = nullptr) {
+    // THE PLAN'S DIRECTORY: the graph's (design 2026-11-27 §3.7.1), which is the
+    // output directory itself when the plan has none of its own.
+    const auto stateDir = ninjaPath.parent_path();
     // A build that reuses its graph renews the roots the graph's plan
     // recorded: their time is the payloads' last use (design 2026-11-22 §3.11).
-    mcpp::provider::roots::hold(outputDir);
+    mcpp::provider::roots::hold(stateDir);
     // Read as it runs, into this directory's report, unless nothing is to be
     // shown (build progress design 2026-09-29, §6.1).
     const bool reporting = !mcpp::ui::is_quiet();
@@ -2677,6 +2712,10 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
     if (!verbose && !reporting) argv.push_back("--quiet");
     argv.push_back("-C");
     argv.push_back(outputDir.string());
+    if (const auto graph = ninjaPath.lexically_relative(outputDir).generic_string(); graph != "build.ninja") {
+        argv.push_back("-f");
+        argv.push_back(graph);
+    }
     if (verbose) argv.push_back("-v");
     // MCPP_NINJA_DEBUG: append ninja's own `-d` topics. The one instrument that
     // works on a process nobody can attach to.
@@ -2725,20 +2764,20 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
     if (capped) {
         // The graph names no cap; its first drive left it beside build.ninja.
         // Without it the graph is replanned rather than run unbounded.
-        const int cap = mcpp::build::read_compiler_cap_sidecar(outputDir);
+        const int cap = mcpp::build::read_compiler_cap_sidecar(stateDir);
         if (cap <= 0) return std::nullopt;
-        auto opened = mcpp::build::schedule::detach::RunScope::begin(outputDir, cap);
+        auto opened = mcpp::build::schedule::detach::RunScope::begin(outputDir, stateDir, cap);
         if (!opened) { mcpp::ui::error(opened.error()); return 1; }
         compilerRun.emplace(std::move(*opened));
         compilerRun->environment(childEnv);
         childEnv.emplace_back("MCPP_MEMORY_THRESHOLD",
-                              std::to_string(mcpp::build::read_memory_threshold_sidecar(outputDir)));
-        for (auto& kv : mcpp::build::read_unit_cache_sidecar(outputDir)) childEnv.push_back(std::move(kv));
+                              std::to_string(mcpp::build::read_memory_threshold_sidecar(stateDir)));
+        for (auto& kv : mcpp::build::read_unit_cache_sidecar(stateDir)) childEnv.push_back(std::move(kv));
     }
 
     // The build's record, as the full path keeps it (design 2026-11-20 §5.6).
-    const auto logMark = mcpp::build::progress::mark_log(outputDir);
-    const auto usageFile = outputDir / mcpp::build::record::kUsageFile;
+    const auto logMark = mcpp::build::progress::mark_log(stateDir);
+    const auto usageFile = stateDir / mcpp::build::record::kUsageFile;
     std::ofstream(usageFile, std::ios::binary | std::ios::trunc);
     childEnv.emplace_back(std::string(mcpp::build::record::kUsageEnv), mcpplibs::os::fs::utf8(usageFile));
     const auto compilerStopped=[&] {return compilerRun&&compilerRun->failed();};
@@ -2770,7 +2809,7 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
         }
     }
     if (reporting) {
-        mcpp::build::progress::Build report(outputDir);
+        mcpp::build::progress::Build report(stateDir);
         mcpp::build::NinjaRun run;
         if (scanArgv)
             run = mcpp::build::run_ninja_reporting(*scanArgv, childEnv, std::chrono::milliseconds{0},
@@ -2787,7 +2826,7 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
         // A stale graph is not this build's outcome: the full path plans
         // again and builds, and reports the packages then.
         if (status == 0 || reported || !is_stale_ninja_failure(out)) {
-            mcpp::build::progress::keep_ran(outputDir, logMark, usageFile, &report);
+            mcpp::build::progress::keep_ran(stateDir, logMark, usageFile, &report);
             report.finish(status == 0);
         }
     } else {
@@ -2799,7 +2838,7 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
         if (r.exit_code == 0) r = mcpp::run::execute(argv,{.env=childEnv,.should_stop=compilerStopped});
         out = std::move(r.output);
         status = r.exit_code;
-        if (status == 0 || !is_stale_ninja_failure(out)) mcpp::build::progress::keep_ran(outputDir, logMark, usageFile, nullptr);
+        if (status == 0 || !is_stale_ninja_failure(out)) mcpp::build::progress::keep_ran(stateDir, logMark, usageFile, nullptr);
     }
     const auto bmiRun = mcpp::buildopt::keep::run_end(outputDir);
     for (auto const& line : mcpp::buildopt::keep::summary(bmiRun))
@@ -2865,7 +2904,7 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
                 mcpp::ui::block(advice);
         }
         // SPEC-019 §9: whether an entry of the register acted on the step that failed.
-        mcpp::build::report_buildopt_failure(ninjaPath.parent_path(), out);
+        mcpp::build::report_buildopt_failure(outputDir, stateDir, out);
         return 1;
     }
     // Verbose ninja output is narration, so it goes to the narration stream,
@@ -3169,10 +3208,32 @@ export struct ReplayAsk {
 // what tells afterwards whether an artifact was relinked.
 export struct ReplayableBuild {
     std::filesystem::path outputDir;
+    // The plan's own directory, `outputDir` for a plan that has none.
+    std::filesystem::path stateDir;
     std::filesystem::path ninjaPath;
     std::string           ninjaProgram;
     mcpp::build::runtime_validation::ArtifactSnapshot validated;
 };
+
+// THE LOCKS A RECORDED BUILD IS REPLAYED UNDER are the ones its full path held
+// (design 2026-11-27 §3.7.1): the configuration's directory alone, or the
+// directory shared and the plan's own lock alone. Taken before admission: a
+// build of the plan that held them may have rewritten the graph while this
+// one waited, and the record is judged against what is there now.
+using ReplayLocks = std::vector<std::shared_ptr<mcpp::home::FileLock>>;
+std::expected<ReplayLocks, mcpp::home::LockFailure> replay_locks(const BuildCacheEntry& e) {
+    const std::filesystem::path outputDir(e.outputDir);
+    ReplayLocks held;
+    auto dir = mcpp::build::dirlock::acquire(outputDir, /*shared=*/!e.planState.empty());
+    if (!dir) return std::unexpected(dir.error());
+    held.push_back(std::move(*dir));
+    if (e.planState.empty()) return held;
+    auto plan = mcpp::build::dirlock::acquire_plan(outputDir, e.planState,
+                                                   mcpp::build::dirlock::plan_named(e.group));
+    if (!plan) return std::unexpected(plan.error());
+    held.push_back(std::move(*plan));
+    return held;
+}
 
 export std::expected<ReplayableBuild, std::string>
 admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
@@ -3196,7 +3257,10 @@ admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
 
     std::error_code ec;
     const bool testGraph = ask.graphFile != "build.ninja";
-    const auto ninjaPath = outputDir / ask.graphFile;
+    // A plan of its own replays the graph in its directory (§3.7.1); a test
+    // graph's record names the graph with that directory already.
+    const auto stateDir = e.planState.empty() ? outputDir : outputDir / e.planState;
+    const auto ninjaPath = testGraph ? outputDir / ask.graphFile : stateDir / ask.graphFile;
     if (!std::filesystem::exists(ninjaPath, ec)) return std::unexpected(std::format("{} does not exist", ask.graphFile));
 
     // The graph names the engine it runs, and that is asked of the graph, not
@@ -3270,7 +3334,7 @@ admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
     auto validated = testGraph ? std::optional<mcpp::build::runtime_validation::ArtifactSnapshot>(
                                      mcpp::build::runtime_validation::ArtifactSnapshot{})
                                : mcpp::build::runtime_validation::validated_artifact_snapshot(
-                                     outputDir, *e.runtimeBinding);
+                                     outputDir, e.planState, *e.runtimeBinding);
     if (!validated) return std::unexpected("no validated artifact snapshot is recorded for this build");
 
     auto ninjaProgram = e.ninjaProgram;
@@ -3278,7 +3342,7 @@ admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
     if (ninjaProgram.size() >= 2 && ninjaProgram.front() == '\''
                                  && ninjaProgram.back() == '\'')
         ninjaProgram = ninjaProgram.substr(1, ninjaProgram.size() - 2);
-    return ReplayableBuild{outputDir, ninjaPath, std::move(ninjaProgram), std::move(*validated)};
+    return ReplayableBuild{outputDir, stateDir, ninjaPath, std::move(ninjaProgram), std::move(*validated)};
 }
 
 // `programs`, when given, receives the recorded build's programs (name, path)
@@ -3348,13 +3412,11 @@ export std::optional<int> try_fast_build(const std::filesystem::path& projectRoo
     if (match->runtimeBinding && !match->runtimeBinding->baseIdentity.empty())
         return fast_path_declined("build", "a stated target base is measured on the full path");
 
-    // The directory is written by ninja below, under its lock (mcpp#839).
-    // Taken BEFORE admission: a build of this configuration that held it may
-    // have rewritten build.ninja (a test graph, another request) while this
-    // one waited, and the record is judged against what is there now.
-    // Not taken (the wait limit, or a directory that cannot be locked): the
-    // command refuses here rather than waiting again on the full path.
-    auto buildLock = mcpp::build::dirlock::acquire(std::filesystem::path(match->outputDir));
+    // The directory is written by ninja below, under its locks (mcpp#839,
+    // replay_locks). Not taken (the wait limit, or a directory that cannot be
+    // locked): the command refuses here rather than waiting again on the full
+    // path.
+    auto buildLock = replay_locks(*match);
     if (!buildLock) {
         mcpp::ui::error(mcpp::build::dirlock::refused(buildLock.error()));
         return 1;
@@ -3384,7 +3446,7 @@ export std::optional<int> try_fast_build(const std::filesystem::path& projectRoo
     // see it back.
     restore_root_compile_commands(projectRoot, outputDir, match->rootCompileDb);
     std::chrono::milliseconds elapsed{};
-    auto record = fast_path_begin(projectRoot, outputDir);
+    auto record = fast_path_begin(projectRoot, outputDir, admitted->stateDir);
     auto rc = run_ninja_fast(admitted->ninjaProgram, outputDir, ninjaPath, verbose,
                              runtimeEnvKey, runtimeEnvValue, &elapsed);
     if (!rc) return fast_path_declined("build", "ninja reported a stale graph");
@@ -3402,7 +3464,7 @@ export std::optional<int> try_fast_build(const std::filesystem::path& projectRoo
 
     // The descriptor the plan recorded (revision 3, §7.3); empty for a record
     // written before it was carried.
-    mcpp::build::progress::note_sources(outputDir);
+    mcpp::build::progress::note_sources(admitted->stateDir);
     mcpp::build::progress::finished(want->profile,
                                     mcpp::build::progress::read_descriptor(outputDir));
     return 0;
@@ -3439,7 +3501,7 @@ export std::optional<int> try_fast_workspace_build(
     const auto entries = read_build_cache(wsRoot);
 
     struct Ready {
-        std::filesystem::path outputDir;
+        std::filesystem::path outputDir, stateDir, ninjaPath;
         std::string ninjaProgram, runtimeEnvKey, runtimeEnvValue, rootCompileDb;
         mcpp::build::runtime_validation::ArtifactSnapshot validated;
     };
@@ -3466,15 +3528,15 @@ export std::optional<int> try_fast_workspace_build(
                 && e.toolchainRecorded && e.toolchainRequest == want->toolchainRequest
                 && e.selection == selection && e.group == group) { match = &e; break; }
         if (!match) return fast_path_declined("workspace", "no recorded build matches this selection");
-        // Each group's directory under its own lock, taken before admission
-        // for the reason try_fast_build gives. Groups are visited in one
-        // order by every command, so two never wait on each other.
-        auto groupLock = mcpp::build::dirlock::acquire(std::filesystem::path(match->outputDir));
+        // Each group's directory under its own locks (replay_locks). Groups
+        // are visited in one order by every command, so two never wait on
+        // each other.
+        auto groupLock = replay_locks(*match);
         if (!groupLock) {
             mcpp::ui::error(mcpp::build::dirlock::refused(groupLock.error()));
             return 1;
         }
-        locks.push_back(std::move(*groupLock));
+        locks.insert(locks.end(), groupLock->begin(), groupLock->end());
         // The gates every fast path shares (see admit_recorded_build). A
         // workspace has no project tree of its own to sweep: its members are
         // recorded roots, each classified by its own package.
@@ -3485,7 +3547,8 @@ export std::optional<int> try_fast_workspace_build(
             .treesName = "a member's or a path dependency's",
         });
         if (!admitted) return fast_path_declined("workspace", admitted.error());
-        ready.push_back({admitted->outputDir, admitted->ninjaProgram, match->runtimeEnvKey,
+        ready.push_back({admitted->outputDir, admitted->stateDir, admitted->ninjaPath,
+                         admitted->ninjaProgram, match->runtimeEnvKey,
                          match->runtimeEnvValue, match->rootCompileDb, std::move(admitted->validated)});
         profile = want->profile;
     }
@@ -3503,8 +3566,8 @@ export std::optional<int> try_fast_workspace_build(
         // The group's record, restated as the single project's fast path
         // restates it: `--message-format json` reports the artifacts of a
         // workspace replayed as it reports those of a package (docs/50 §9).
-        auto record = fast_path_begin(wsRoot, r.outputDir);
-        auto rc = run_ninja_fast(r.ninjaProgram, r.outputDir, r.outputDir / "build.ninja",
+        auto record = fast_path_begin(wsRoot, r.outputDir, r.stateDir);
+        auto rc = run_ninja_fast(r.ninjaProgram, r.outputDir, r.ninjaPath,
                                  verbose, r.runtimeEnvKey, r.runtimeEnvValue, &elapsed);
         if (!rc) return fast_path_declined("workspace", "ninja reported a stale graph");
         if (*rc != 0) {
@@ -3514,7 +3577,7 @@ export std::optional<int> try_fast_workspace_build(
         if (!mcpp::build::runtime_validation::artifact_snapshot_unchanged(r.validated))
             return fast_path_declined("workspace", "ninja relinked an artifact, whose closure the full path validates");
         fast_path_end(record, true);
-        mcpp::build::progress::note_sources(r.outputDir);
+        mcpp::build::progress::note_sources(r.stateDir);
     }
     // The groups share the profile, and so its descriptor.
     mcpp::build::progress::finished(
@@ -3729,7 +3792,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
     // Under the directory's lock while ninja writes it, released before the
     // program starts: a program that runs for an hour holds nothing, and a
     // build of the same configuration meanwhile proceeds (mcpp#839).
-    auto buildLock = mcpp::build::dirlock::acquire(std::filesystem::path(match->outputDir));
+    auto buildLock = replay_locks(*match);
     if (!buildLock) {
         mcpp::ui::error(mcpp::build::dirlock::refused(buildLock.error()));
         return kRunBuildFailed;
@@ -3758,7 +3821,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
     // Fresh → run ninja (picks up any incremental object/link work) then
     // exec the cached exe path directly. C1, same reason as try_fast_build's.
     restore_root_compile_commands(projectRoot, outputDir, match->rootCompileDb);
-    auto record = fast_path_begin(projectRoot, outputDir);
+    auto record = fast_path_begin(projectRoot, outputDir, admitted->stateDir);
     auto rc = run_ninja_fast(admitted->ninjaProgram, outputDir, ninjaPath, /*verbose=*/false,
                              match->runtimeEnvKey, match->runtimeEnvValue);
     if (!rc) return fast_path_declined("run", "ninja reported a stale graph");
@@ -3770,7 +3833,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
             validatedBefore))
         return fast_path_declined("run", "ninja relinked an artifact, whose closure the full path validates"); // never execute an artifact not validated for this binding
     fast_path_end(record, true);
-    buildLock->reset();
+    buildLock->clear();
 
     // The cache records the program's path with `/`; the full path spells it
     // natively (`bin\app.exe` on Windows), and so does this one, so that the
@@ -7447,7 +7510,7 @@ void write_test_plan(const TestBuild& tb, std::string_view targetOverride) {
                           for (auto const& p : ctx.xlingsPayloads) v.push_back(p.generic_string());
                           return v;
                       }(),
-                      std::string(kTestPlanSelection), {}, ctx.plan.rootCompileDb);
+                      std::string(kTestPlanSelection), {}, ctx.plan.rootCompileDb, {}, ctx.planStateDir);
 }
 
 // The tests of an unchanged project, from the record; nullopt: the full path.
@@ -7495,9 +7558,10 @@ fast_test_plan(const std::filesystem::path& projectRoot, const TestOptions& test
     if (recordedNames != discoveredNames) return declined("the package's tests are not the recorded ones");
 
     // A lock not taken declines: the full path refuses with it.
-    auto testLock = mcpp::build::dirlock::acquire(outputDir);
+    auto testLock = replay_locks(*match);
     if (!testLock) return declined(testLock.error().message());
-    ctx.buildLock = std::move(*testLock);
+    ctx.buildLock = testLock->front();
+    if (testLock->size() > 1) ctx.planLock = testLock->back();
     if (test_graph_stamp(outputDir / graphFile) != record.value("graph_stamp", ""))
         return declined("the test graph is not the one the record was written with");
     auto admitted = admit_recorded_build(*match, {
@@ -7797,13 +7861,13 @@ export int run_tests(std::span<const std::string> passthrough,
                                   std::move(testTargets),
                                   std::move(overrides));
     if (!prepared) { mcpp::ui::error(prepared.error()); return 2; }
-    prepared->plan.graphFile = "test.ninja";
+    prepared->plan.graphFile = (prepared->plan.stateDir / "test.ninja").generic_string();
     TestBuild tb;
     tb.programEnv = std::move(programEnv);
     tb.ctx.emplace(std::move(*prepared));
     if (int rc = select_by_change(tb, testOpts, json)) return rc;
     tb.backend = mcpp::build::make_ninja_backend();
-    tb.ninjaLog = tb.ctx->outputDir / ".ninja_log";
+    tb.ninjaLog = tb.ctx->plan.state_dir() / ".ninja_log";
     {
         std::error_code ec;
         tb.logFrom = std::filesystem::file_size(tb.ninjaLog, ec);
@@ -7970,11 +8034,11 @@ export int run_test_legs(std::span<const std::string> passthrough,
         auto prepared = prepare_build(/*print_fp=*/false, /*includeDevDeps=*/true,
                                       discovered->targets, std::move(o));
         if (!prepared) { if (int rc = refused(prepared.error())) return rc; continue; }
-        prepared->plan.graphFile = "test.ninja";
+        prepared->plan.graphFile = (prepared->plan.stateDir / "test.ninja").generic_string();
         leg->tb.ctx.emplace(std::move(*prepared));
         if (int rc = select_by_change(leg->tb, testOpts, json)) return rc;
         leg->tb.backend = mcpp::build::make_ninja_backend();
-        leg->tb.ninjaLog = leg->tb.ctx->outputDir / ".ninja_log";
+        leg->tb.ninjaLog = leg->tb.ctx->plan.state_dir() / ".ninja_log";
         std::error_code ec;
         leg->tb.logFrom = std::filesystem::file_size(leg->tb.ninjaLog, ec);
         if (ec) leg->tb.logFrom = 0;
@@ -8212,7 +8276,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         auto prepared = prepare_build(/*print_fp=*/false, /*includeDevDeps=*/true,
                                       /*extraTargets=*/{}, std::move(mo));
         if (!prepared) return std::unexpected(prepared.error());
-        prepared->plan.graphFile = "test.ninja";
+        prepared->plan.graphFile = (prepared->plan.stateDir / "test.ninja").generic_string();
         auto tb = std::make_unique<TestBuild>();
         tb->prepareMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - t0).count();
@@ -8220,7 +8284,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         if (select_by_change(*tb, testOpts, json) != 0)
             return std::unexpected(std::format("--since {}: the change could not be read", testOpts.since));
         tb->backend = mcpp::build::make_ninja_backend();
-        tb->ninjaLog = tb->ctx->outputDir / ".ninja_log";
+        tb->ninjaLog = tb->ctx->plan.state_dir() / ".ninja_log";
         std::error_code ec;
         tb->logFrom = std::filesystem::file_size(tb->ninjaLog, ec);
         if (ec) tb->logFrom = 0;
@@ -8704,6 +8768,16 @@ std::optional<std::uintmax_t> target_budget(const std::filesystem::path& root) {
     return std::nullopt;
 }
 
+// The lists of what a configuration's directory uses (`uses.list`): its own
+// and each plan's, `plans/<key>/uses.list` (design 2026-11-27 §3.7.1).
+std::vector<std::filesystem::path> uses_lists(const std::filesystem::path& fpDir) {
+    std::vector<std::filesystem::path> out{fpDir / "uses.list"};
+    std::error_code ec;
+    for (std::filesystem::directory_iterator p(fpDir / "plans", ec), end; p != end; p.increment(ec))
+        out.push_back(p->path() / "uses.list");
+    return out;
+}
+
 std::uintmax_t tree_bytes(const std::filesystem::path& dir) {
     std::uintmax_t total = 0;
     std::error_code ec;
@@ -8764,12 +8838,15 @@ export void sweep_after_build() {
     clean_stale(false, days * 86400, true);
     // The build-cache entries the remaining configurations use are used today,
     // whether this build planned or replayed its graph (design 2026-10-31 §4.6).
-    for (fs::recursive_directory_iterator it(*root / "target", ec), end; it != end; it.increment(ec)) {
-        if (it.depth() >= 2) it.disable_recursion_pending();
-        if (it->path().filename() != "uses.list") continue;
-        std::ifstream in(it->path());
+    auto mark = [](const fs::path& list) {
+        std::ifstream in(list);
         for (std::string l; std::getline(in, l);)
             if (l.starts_with("cache ")) mcpp::home::mark_used(l.substr(6));
+    };
+    for (fs::recursive_directory_iterator it(*root / "target", ec), end; it != end; it.increment(ec)) {
+        if (it.depth() >= 1) it.disable_recursion_pending();
+        if (it.depth() != 1 || !it->is_directory(ec)) continue;
+        for (auto const& list : uses_lists(it->path())) mark(list);
     }
 }
 
@@ -9002,9 +9079,8 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
     // be unused and nothing here is removed.
     std::set<std::string> usedOut, usedHost;
     bool usesKnown = false;
-    auto readUses = [&](const fs::path& fpDir) {
-        if (swept.contains(fpDir)) return;
-        std::ifstream in(fpDir / "uses.list");
+    auto readList = [&](const fs::path& list) {
+        std::ifstream in(list);
         if (!in) return;
         usesKnown = true;
         for (std::string l; std::getline(in, l);) {
@@ -9013,6 +9089,10 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
             if (l.starts_with("out ")) usedOut.insert(l.substr(sp + 1));
             else if (l.starts_with("host ")) usedHost.insert(l.substr(sp + 1));
         }
+    };
+    auto readUses = [&](const fs::path& fpDir) {
+        if (swept.contains(fpDir)) return;
+        for (auto const& list : uses_lists(fpDir)) readList(list);
     };
     {
         std::error_code uec;

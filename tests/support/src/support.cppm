@@ -426,8 +426,36 @@ std::size_t count_lines(std::string_view text, std::string_view needle);
 // The number of lines of `text` that match `pattern` (`grep -cE`).
 std::size_t count_matching(std::string_view text, std::string_view pattern);
 
-// The outputs `.ninja_log` records, one per edge run (its fourth column), in order.
+// The outputs `.ninja_log` records, one per edge run (its fourth column): the build directory's
+// log and, after it, the log of each plan of its own (`plans/<key>/.ninja_log`, a workspace's
+// selections, SPEC-011 §2 item 7), each in order.
 std::vector<std::string> ninja_log_outputs(const fs::path& build_dir);
+
+// The code points of UTF-8 `bytes`, a byte that begins no sequence read as U+FFFD; and back.
+std::u32string decode_utf8(std::string_view bytes);
+std::string encode_utf8(std::u32string_view text);
+// The screen a terminal shows after `bytes`: carriage return, line feed, cursor up (`CSI n A`),
+// erase to the end of the screen (`CSI J`) and of the line (`CSI K`); colour is ignored. Rows
+// without their trailing blanks.
+std::vector<std::string> screen_of(std::string_view bytes);
+
+// The configuration directories below `target`: those that hold a `build.ninja` of their own,
+// outside the build programs' tree (`.build-mcpp`) and the plans' directories, sorted.
+std::vector<fs::path> configuration_dirs(const fs::path& target);
+
+// What builds did, from the file MCPP_BUILD_RECORD names (SPEC-017 B4): each compile edge that
+// ran a compiler, as `<package> <output>`, and the units the cache served each package. An edge
+// the unit cache placed (`served`) or copied for a package the cache served (`staged`) ran none.
+struct BuildRecord {
+    std::vector<std::string>           compiled;
+    std::set<std::string>              compiledPackages;
+    std::map<std::string, std::size_t> cached;
+};
+BuildRecord read_build_record(const fs::path& file);
+// mcpp in `p` with MCPP_BUILD_RECORD naming a file of the case, `record-<name>.ndjson`, emptied
+// first: the outcome and what the build did.
+std::pair<e2e::outcome, BuildRecord> recorded(const project& p, std::vector<std::string> args, std::string_view name,
+                                              options o = {});
 
 // The words of the compile database `cdb`'s first entry whose `file` (with `\` read as `/`) ends
 // with `file_suffix`: its `arguments`, else its `command` split at spaces; nothing when no entry

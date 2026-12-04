@@ -1017,6 +1017,12 @@ CI 按 `launch` 启动程序，与 `mcpp run` 的启动一致。
 （[退出码](../specs/exit-codes.md) §3.7）。`status` 仍为 `running`、而 `pid` 已不存在
 的记录属于一次被强制结束的运行。
 
+**同一配置的两个命令** *(2026.12.4.1+)*。选择工作区不同成员的命令同时构建一个配置（[07 §5.5](07-workspace.md)）。
+每个命令都写 `<outputDir>/result.json`，所以它保存的是最后写它的那个命令的记录；其中的 `pid` 与 `command` 说明是哪一个，
+一个命令写下的 `ok` 可以替换另一个尚未结束的命令的 `running`。每个命令自己的记录另在它的计划目录
+`<outputDir>/plans/<16 位十六进制>/result.json` 中，别的命令不写它；`.last-result.json` 指向这一份，`mcpp.build` 信封
+是该命令自己的记录。字段相同。
+
 `.last-result.json`：
 
 ```json

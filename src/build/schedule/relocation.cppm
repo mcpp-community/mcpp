@@ -69,8 +69,13 @@ struct Plan {
     bool relocated() const { return !outputs.empty(); }
 };
 
-// The attempt's directory for an attempt name.
+// The attempt's directory for an attempt name: `.mcpp-attempts/<attempt>`, below
+// the plan's directory when the plan has one (`set_attempts_base`, design
+// 2026-11-27 §3.7.1), so a run sweeps the attempts of its own plan alone.
 std::filesystem::path attempt_directory(std::string_view attempt);
+// The directory, relative to the build directory, whose `.mcpp-attempts` this
+// process's attempts are in: the directory of the plan's semaphore.
+void set_attempts_base(const std::filesystem::path& base);
 
 // Rewrites `argv` (or one shell command line, whose words are separated by
 // spaces) for the attempt `attempt`, with the auxiliary-name words of
@@ -337,8 +342,17 @@ std::expected<void, std::string> publish_one(const Plan& plan, const Output& o) 
 
 }  // namespace
 
+namespace {
+fs::path& attempts_base() {
+    static fs::path base;
+    return base;
+}
+}  // namespace
+
+void set_attempts_base(const fs::path& base) { attempts_base() = base; }
+
 fs::path attempt_directory(std::string_view attempt) {
-    return fs::path{std::string(kAttempts)} / std::string(attempt);
+    return attempts_base() / std::string(kAttempts) / std::string(attempt);
 }
 
 std::vector<std::string> aux_words(std::string_view auxNaming, std::string_view object) {

@@ -113,7 +113,11 @@ std::expected<void, std::string> retire_compiler_runs(const std::filesystem::pat
 
 class RunScope {
 public:
-    static std::expected<RunScope, std::string> begin(const std::filesystem::path& outputDir, int compilerCap);
+    // `stateDir`: the plan's directory, the output directory when the plan has
+    // none of its own (design 2026-11-27 §3.7.1). A plan's runs, their gate and
+    // their attempts are its own; the outputs they admit are the directory's.
+    static std::expected<RunScope, std::string> begin(const std::filesystem::path& outputDir,
+                                                      const std::filesystem::path& stateDir, int compilerCap);
     RunScope(RunScope&&) noexcept;
     RunScope& operator=(RunScope&&) noexcept;
     ~RunScope();
@@ -813,6 +817,12 @@ RunScope::~RunScope() = default;
 namespace {
 // Where a configuration's compiler-run state lies:
 // `<work>/.mcpp/compiler-runs/<hash of the canonical output directory>/`.
+// The runs of an output directory, beside the project's target/, named after
+// the directory's canonical spelling.
+std::filesystem::path runs_root(const std::filesystem::path& work, const std::filesystem::path& canonical) {
+    return work / ".mcpp" / "compiler-runs" / mcpp::toolchain::hash_string(mcpp::home::spelling(canonical));
+}
+
 struct RunsLocation { std::filesystem::path canonical, work, root; };
 std::expected<RunsLocation, std::string> locate_runs(const std::filesystem::path& outputDir) {
     std::error_code ec;
@@ -828,22 +838,46 @@ std::expected<RunsLocation, std::string> locate_runs(const std::filesystem::path
     at.work = std::filesystem::weakly_canonical(
         target.filename() == "target" ? target.parent_path() : spelled.parent_path(), ec);
     if (ec) return std::unexpected("cannot identify the compiler-run work directory");
-    at.root = at.work / ".mcpp" / "compiler-runs" / mcpp::toolchain::hash_string(mcpp::home::spelling(at.canonical));
+    at.root = runs_root(at.work, at.canonical);
     return at;
 }
+
+// The runs of a plan with a directory of its own (design 2026-11-27 §3.7.1),
+// apart from the configuration's: named after the plan's directory as the
+// configuration's are after its own.
+std::filesystem::path plan_runs_root(const RunsLocation& at, const std::filesystem::path& relative) {
+    return runs_root(at.work, (at.canonical / relative).lexically_normal());
+}
+
+std::expected<void, std::string> retire_runs_at(const std::filesystem::path& root,
+                                                const std::filesystem::path& outputDir);
 }  // namespace
 
+// The configuration's runs and every plan's.
 std::expected<void, std::string> retire_compiler_runs(const std::filesystem::path& outputDir) {
     auto located = locate_runs(outputDir);
     if (!located) return std::unexpected(located.error());
+    if (auto retired = retire_runs_at(located->root, outputDir); !retired) return retired;
     std::error_code ec;
-    if (!std::filesystem::is_directory(located->root, ec)) return {};
-    auto gate = mcpp::home::FileLock::acquire(located->root, "gate.lock",
+    for (std::filesystem::directory_iterator plan(outputDir / "plans", ec), end; !ec && plan != end; plan.increment(ec))
+        if (auto retired = retire_runs_at(plan_runs_root(*located, std::filesystem::path("plans") / plan->path().filename()),
+                                          outputDir);
+            !retired)
+            return retired;
+    return {};
+}
+
+namespace {
+std::expected<void, std::string> retire_runs_at(const std::filesystem::path& root,
+                                                const std::filesystem::path& outputDir) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec)) return {};
+    auto gate = mcpp::home::FileLock::acquire(root, "gate.lock",
         {.resource = std::format("the compiler runs of {}", mcpp::home::spelling(outputDir)),
          .doing = "cleaning the compiler runs"});
     if (!gate) return std::unexpected(std::format("{}; {} was not cleaned [{}]", gate.error().message(),
                                                   mcpp::home::spelling(outputDir), gate.error().token()));
-    std::filesystem::directory_iterator runs(located->root, ec);
+    std::filesystem::directory_iterator runs(root, ec);
     if (ec) return std::unexpected("cannot inspect the compiler runs of " + mcpp::home::spelling(outputDir));
     for (const auto& entry : runs) {
         if (!entry.path().filename().native().starts_with(std::filesystem::path("run-").native())) continue;
@@ -858,11 +892,13 @@ std::expected<void, std::string> retire_compiler_runs(const std::filesystem::pat
         }
         if (auto retired = retire_generation(entry.path()); !retired) return std::unexpected(retired.error());
     }
-    sweep_retired(located->root);
+    sweep_retired(root);
     return {};
 }
+}  // namespace
 
-std::expected<RunScope, std::string> RunScope::begin(const std::filesystem::path& outputDir, int compilerCap) {
+std::expected<RunScope, std::string> RunScope::begin(const std::filesystem::path& outputDir,
+                                                     const std::filesystem::path& stateDir, int compilerCap) {
     if (compilerCap <= 0) return std::unexpected("a compiler-run generation needs a compiler cap");
     const auto self = mcpplibs::os::process::self();
     if (!self || self->id == 0 || self->started_ns == 0)
@@ -871,6 +907,12 @@ std::expected<RunScope, std::string> RunScope::begin(const std::filesystem::path
     auto located = locate_runs(outputDir);
     if (!located) return std::unexpected(located.error());
     const auto canonical = located->canonical;
+    // A PLAN OF ITS OWN (design 2026-11-27 §3.7.1): its runs are kept, gated
+    // and recovered apart from another plan's, and its attempts swept alone.
+    const auto rel = stateDir.lexically_normal().lexically_relative(outputDir.lexically_normal());
+    const bool ownPlan = !stateDir.empty() && !rel.empty() && rel != "." && *rel.begin() != "..";
+    const auto stateCanonical = ownPlan ? (canonical / rel).lexically_normal() : canonical;
+    if (ownPlan) located->root = plan_runs_root(*located, rel);
     auto state = std::make_unique<State>();
     mcpp::home::mark_project_state(located->work / ".mcpp");
     state->root = located->root;
@@ -915,7 +957,7 @@ std::expected<RunScope, std::string> RunScope::begin(const std::filesystem::path
     // no Ninja reader from this generation has started yet.
     // What the recovered attempts wrote below themselves goes with them
     // (§10.6); a file an orphan still holds stays until a later build.
-    relocation::sweep(canonical);
+    relocation::sweep(stateCanonical);
     if(auto admitted=transactions::admit_cached_outputs(canonical);!admitted)
         return std::unexpected(admitted.error());
     // WHETHER A UNIT CAN BE DECLARED HERE IS A PROPERTY OF THE ENVIRONMENT
@@ -1664,6 +1706,23 @@ int run_capped(const std::vector<std::string>& argv,
     auto ended=[&](int status,std::string_view step,std::string_view why) {
         std::println(std::cerr,"mcpp: {} for {}: {}",step,out_name,why);return status;
     };
+    // A PLAN OF ITS OWN (its semaphore below `plans/<key>/`, design 2026-11-27
+    // §3.7.1): the attempts are the plan's, and the unit is held while it is
+    // compiled and published, since another plan may reach it at the same time;
+    // the second finds it in the unit cache and places it.
+    std::optional<mcpp::home::FileLock> unitHeld;
+    if (!semaphore.parent_path().empty()) {
+        relocation::set_attempts_base(semaphore.parent_path());
+        if (!output.empty()) {
+            std::error_code uec;
+            std::filesystem::create_directories(output.parent_path(), uec);
+            auto lock = mcpp::home::FileLock::acquire(output.parent_path(), output.filename().string() + ".mcpp-unit.lock",
+                {.resource = std::format("the unit {}", out_name), .doing = "compiling it"});
+            if (!lock)
+                return ended(1, "holding the unit", std::format("{} [{}]", lock.error().message(), lock.error().token()));
+            unitHeld.emplace(std::move(*lock));
+        }
+    }
     // THE ATTEMPT'S OWN PATHS (§10.6), decided before anything of the
     // compile is held or recorded.
     std::vector<std::string> command = argv;

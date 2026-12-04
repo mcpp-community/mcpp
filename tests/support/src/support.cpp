@@ -906,9 +906,9 @@ std::optional<std::vector<std::string>> cdb_arguments(const fs::path& cdb, std::
     return std::nullopt;
 }
 
-std::vector<std::string> ninja_log_outputs(const fs::path& build_dir) {
-    std::vector<std::string> out;
-    for (auto l : split_lines(read_file(build_dir / ".ninja_log"))) {
+namespace {
+void append_log_outputs(const fs::path& log, std::vector<std::string>& out) {
+    for (auto l : split_lines(read_file(log))) {
         if (l.starts_with('#'))
             continue;
         std::vector<std::string_view> cols;
@@ -916,7 +916,149 @@ std::vector<std::string> ninja_log_outputs(const fs::path& build_dir) {
         if (cols.size() >= 4)
             out.emplace_back(cols[3]);
     }
+}
+}  // namespace
+
+std::vector<std::string> ninja_log_outputs(const fs::path& build_dir) {
+    std::vector<std::string> out;
+    append_log_outputs(build_dir / ".ninja_log", out);
+    std::vector<fs::path> plans;
+    std::error_code ec;
+    for (fs::directory_iterator it(build_dir / "plans", ec), end; !ec && it != end; it.increment(ec))
+        plans.push_back(it->path());
+    std::ranges::sort(plans);
+    for (const auto& plan : plans) append_log_outputs(plan / ".ninja_log", out);
     return out;
+}
+
+std::u32string decode_utf8(std::string_view b) {
+    std::u32string out;
+    for (std::size_t i = 0; i < b.size();) {
+        const auto c = static_cast<unsigned char>(b[i]);
+        const int n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
+        if (n == 0 || i + n > b.size()) {
+            out.push_back(0xfffd);
+            ++i;
+            continue;
+        }
+        char32_t cp = n == 1 ? c : c & (0x7f >> n);
+        for (int k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(b[i + k]) & 0x3f);
+        out.push_back(cp);
+        i += n;
+    }
+    return out;
+}
+
+std::string encode_utf8(std::u32string_view s) {
+    std::string out;
+    for (char32_t c : s) {
+        if (c < 0x80) {
+            out.push_back(static_cast<char>(c));
+        } else if (c < 0x800) {
+            out.push_back(static_cast<char>(0xc0 | (c >> 6)));
+            out.push_back(static_cast<char>(0x80 | (c & 0x3f)));
+        } else if (c < 0x10000) {
+            out.push_back(static_cast<char>(0xe0 | (c >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3f)));
+            out.push_back(static_cast<char>(0x80 | (c & 0x3f)));
+        } else {
+            out.push_back(static_cast<char>(0xf0 | (c >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((c >> 12) & 0x3f)));
+            out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3f)));
+            out.push_back(static_cast<char>(0x80 | (c & 0x3f)));
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> screen_of(std::string_view bytes) {
+    const auto s = decode_utf8(bytes);
+    std::vector<std::u32string> rows{U""};
+    std::size_t r = 0, c = 0, i = 0;
+    while (i < s.size()) {
+        const char32_t ch = s[i];
+        if (ch == 0x1b && i + 1 < s.size() && s[i + 1] == U'[') {
+            std::size_t j = i + 2;
+            while (j < s.size() && !(s[j] >= U'@' && s[j] <= U'~')) ++j;
+            const std::u32string params = s.substr(i + 2, j - (i + 2));
+            const char32_t final = j < s.size() ? s[j] : 0;
+            const bool digits = !params.empty() && std::ranges::all_of(params, [](char32_t d) { return d >= U'0' && d <= U'9'; });
+            std::size_t n = 1;
+            if (digits) {
+                n = 0;
+                for (char32_t d : params) n = n * 10 + (d - U'0');
+            }
+            if (final == U'A') {
+                r = r >= n ? r - n : 0;
+            } else if (final == U'J') {
+                rows[r] = rows[r].substr(0, c);
+                rows.erase(rows.begin() + static_cast<std::ptrdiff_t>(r) + 1, rows.end());
+            } else if (final == U'K') {
+                rows[r] = params == U"2" ? U"" : rows[r].substr(0, c);
+            }
+            i = j + 1;
+            continue;
+        }
+        if (ch == U'\r') {
+            c = 0;
+        } else if (ch == U'\n') {
+            ++r;
+            while (rows.size() <= r) rows.emplace_back();
+        } else {
+            auto& line = rows[r];
+            if (line.size() < c) line.resize(c, U' ');
+            if (line.size() == c) line.push_back(ch);
+            else line[c] = ch;
+            ++c;
+        }
+        ++i;
+    }
+    std::vector<std::string> out;
+    for (auto& row : rows) {
+        while (!row.empty() && (row.back() == U' ' || row.back() == U'\t')) row.pop_back();
+        out.push_back(encode_utf8(row));
+    }
+    return out;
+}
+
+std::vector<fs::path> configuration_dirs(const fs::path& target) {
+    std::vector<fs::path> out;
+    for (const auto& f : find_files(target, R"(build\.ninja)")) {
+        const auto spelled = f.generic_string();
+        if (!spelled.contains("/.build-mcpp/") && !spelled.contains("/plans/")) out.push_back(f.parent_path());
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
+std::pair<e2e::outcome, BuildRecord> recorded(const project& p, std::vector<std::string> args, std::string_view name,
+                                              options o) {
+    const auto file = case_dir() / std::format("record-{}.ndjson", name);
+    std::error_code ec;
+    fs::remove(file, ec);
+    o.env.emplace_back("MCPP_BUILD_RECORD", file.string());
+    auto r = p.mcpp(std::move(args), o);
+    return {r, read_build_record(file)};
+}
+
+BuildRecord read_build_record(const fs::path& file) {
+    BuildRecord b;
+    auto compiles = [](std::string_view output) {
+        for (auto ext : {".o", ".obj", ".gcm", ".pcm", ".ifc"})
+            if (output.ends_with(ext)) return true;
+        return false;
+    };
+    for (const auto& line : json_lines(read_file(file))) {
+        if (line.value("cached", false)) {
+            b.cached[line.value("package", "")] += line.value("units", std::size_t{0});
+            continue;
+        }
+        if (compiles(line.value("output", "")) && !line.value("served", false) && !line.value("staged", false)) {
+            b.compiledPackages.insert(line.value("package", ""));
+            b.compiled.push_back(line.value("package", "") + " " + line.value("output", ""));
+        }
+    }
+    return b;
 }
 
 // ---- executables -------------------------------------------------------------------------------------

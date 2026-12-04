@@ -32,6 +32,8 @@ import mcpp.runtime.binding;
 import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.home;
+import mcpp.home.files;
+import mcpp.diag;
 import mcpp.platform;
 
 export namespace mcpp::build {
@@ -564,6 +566,19 @@ struct BuildPlan {
     // directory's objects, `.ninja_log` and `.ninja_deps`, so an output both
     // graphs name is rebuilt when one names another command for it.
     std::string                     graphFile = "build.ninja";
+    // WHERE THIS PLAN'S OWN STATE LIVES, relative to the output directory
+    // (design 2026-11-27 §3.7.1, SPEC-019 `plan-locks`): empty when the plan
+    // holds the configuration's directory alone, `plans/<key>` when
+    // commands that select different members share it. The graph, ninja's log
+    // and dependencies, the schedule's semaphore, the step record, the
+    // placement lists and the sidecars the fast path reads are the plan's;
+    // objects, BMIs and the members' programs stay in the output directory,
+    // protected by their publication.
+    std::filesystem::path           stateDir;
+    std::filesystem::path state_dir() const { return stateDir.empty() ? outputDir : outputDir / stateDir; }
+    // The plan's record of what it resolved (`resolution.json`, docs/05),
+    // kept with the plan; write_resolution publishes it as the configuration's.
+    std::filesystem::path resolution_record() const { return state_dir() / "resolution.json"; }
     // The module-edge schedule this plan will emit, resolved ONCE (see
     // mcpp.build.schedule.policy). The backend writes the graph in this shape,
     // the graph records the tag, and the fast path compares against it — three
@@ -968,8 +983,18 @@ struct InstanceUse {
 std::map<std::string, InstanceUse> read_instances(const std::filesystem::path& outputDir);
 void write_instances(const std::filesystem::path& outputDir,
                      const std::map<std::string, InstanceUse>& instances);
-void record_instances(const std::filesystem::path& outputDir, const std::vector<std::string>& used);
+// `sharedPlans`: the configuration's directory is shared by plans of their own
+// (design 2026-11-27 §3.7.1), and the record is read and written under its own
+// lock. The last plan to record is the last plan, as when plans follow each
+// other: another plan's instances keep the time of their use.
+void record_instances(const std::filesystem::path& outputDir, const std::vector<std::string>& used,
+                      bool sharedPlans = false);
 void touch_last_instances(const std::filesystem::path& outputDir);
+
+// Writes the plan's `resolution.json` and, for a plan with a directory of its
+// own, the configuration's copy: each replaced whole, so plans that finish at
+// once leave one plan's record in the output directory, never a mix of two.
+void write_resolution(const BuildPlan& plan, std::string_view text);
 
 // Replaces `${mcpp.objects:<name>}` and `${mcpp.objects_rsp:<name>}` in `s`
 // with `objects_list_path` of the unit `resolve_target_file` names, records the
@@ -5331,7 +5356,26 @@ std::int64_t now_seconds() {
 }
 }  // namespace
 
-void record_instances(const std::filesystem::path& outputDir, const std::vector<std::string>& used) {
+void write_resolution(const BuildPlan& plan, std::string_view text) {
+    mcpp::home::write_replacing(plan.resolution_record(), text);
+    if (!plan.stateDir.empty()) mcpp::home::write_replacing(plan.outputDir / "resolution.json", text);
+}
+
+void record_instances(const std::filesystem::path& outputDir, const std::vector<std::string>& used,
+                      bool sharedPlans) {
+    std::optional<mcpp::home::FileLock> held;
+    if (sharedPlans) {
+        auto lock = mcpp::home::FileLock::acquire(outputDir, ".mcpp-instances.lock",
+            {.resource = "the record of this configuration's package instances", .doing = "recording a plan's instances"});
+        if (!lock) {
+            mcpp::diag::degraded("build/instances-record",
+                                 std::format("{} [{}]", lock.error().message(), lock.error().token()),
+                                 "this plan's package instances keep the date of their last record, "
+                                 "and an age-based clean may take one this plan still uses");
+            return;
+        }
+        held.emplace(std::move(*lock));
+    }
     auto instances = read_instances(outputDir);
     for (auto& [dir, use] : instances) use.last = false;
     for (auto const& dir : used) instances[dir] = {now_seconds(), true};

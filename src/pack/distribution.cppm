@@ -18,6 +18,7 @@ import mcpp.pack.zip;
 import mcpp.pack.polyglot;      // a polyglot file is refused by name (§8)
 import mcpp.toolchain.triple;   // the system of a package's leg (§8)
 import mcpp.toolchain.target_rows;  // the system table: `uname -s` words (N20)
+import mcpp.toolchain.platform;     // a system's key in a descriptor (`macosx`)
 import mcpp.libs.toml;          // a generated manifest quotes its keys (mcpp#911 B1)
 import mcpp.diag;                 // emit: a note about a package of two legs for one system
 import mcpplibs.os;
@@ -1874,7 +1875,8 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
             "            [\"{}\"] = {{\n                url = \"{}/{}\",\n                sha256 = {{\n{}"
             "                }},\n{}            }},\n"
             "        }},\n",
-            system == "macos" ? "macosx" : system, lua_text(first.version), lua_text(first.version),
+            mcpp::toolchain::platform::xpkg_platform_key_for(system).value_or(system), lua_text(first.version),
+            lua_text(first.version),
             lua_text(prefix), lua_text(tmpl), shas,
             depText.empty() ? std::string{} : std::format("                deps = {{ {} }},\n", depText));
     }

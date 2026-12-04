@@ -398,12 +398,7 @@ int main() {
         for (std::string_view t : {"target", "core/target", "cli/target", "gui/target"}) ws.remove(t);
         r = ws.mcpp({"build", "--workspace", "--release"}, o);
         expect(fatal(e2e::succeeded(r))) << "C: the workspace did not build\n" << s::text(r);
-        auto build_dirs = [&] {
-            std::vector<fs::path> dirs;
-            for (const auto& f : s::find_files(ws.at("target"), R"(build\.ninja)"))
-                if (f.generic_string().find("/.build-mcpp/") == std::string::npos) dirs.push_back(f.parent_path());
-            return dirs;
-        };
+        auto build_dirs = [&] { return s::configuration_dirs(ws.at("target")); };
         const auto dirs = build_dirs();
         expect(fatal(dirs.size() == 1u)) << "C: expected one build directory, got " << dirs.size();
         const auto before = objects(dirs.front());
@@ -816,9 +811,7 @@ members = ["app23", "app26"]
         }
         r = cfg.mcpp({"pack", "--mode", "system", "--workspace", "--message-format", "json"}, o);
         expect(fatal(e2e::succeeded(r))) << "P: members of two configurations were not packed\n" << r.err;
-        std::size_t graphs = 0;
-        for (const auto& f : s::find_files(cfg.at("target"), R"(build\.ninja)"))
-            graphs += f.generic_string().find("/.build-mcpp/") == std::string::npos;
+        const std::size_t graphs = s::configuration_dirs(cfg.at("target")).size();
         expect(fatal(graphs == 2u)) << "P: expected one build directory for each configuration, found " << graphs;
         auto pdata = nlohmann::json::parse(r.out)["data"];
         expect(fatal(members_in(pdata, "artifacts") == "app23 app26")) << "P: data.artifacts does not name the two members in order\n" << r.out;

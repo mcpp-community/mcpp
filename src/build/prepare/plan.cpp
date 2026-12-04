@@ -11,6 +11,7 @@ import std;
 import mcpp.diag;
 import mcpp.build.stage;
 import mcpp.build.dirlock;
+import mcpp.buildopt.registry;   // plan-locks: whether a plan holds a lock of its own
 import mcpp.build.cxx_runtime;   // the C++ island (design 2026-10-26 §6.3)
 import mcpp.toolchain.provider;   // capabilities_for: the payload's C++ runtime
 import mcpp.runtime.elf;          // DT_NEEDED of a library the line names
@@ -501,6 +502,21 @@ static void step13_dependency_debug(PrepareState& state) {
     mcpp::log::verbose("profile", std::format("dependency_debug = {}: {} on {} package(s)", level, flag, named.size()));
 }
 
+// The request a graph is planned for (§3, §15): the members its plan builds
+// (`group`), and the members the command named (`request`), each joined by a
+// record separator. Empty outside a workspace. `.build_cache` keys a
+// selection's entry by them, and a plan of its own is named after them.
+static std::pair<std::string, std::string> selection_strings(const PrepareState& state) {
+    if (!state.workspacePlan()) return {};
+    auto join = [](const std::vector<std::string>& v) {
+        std::string out;
+        for (auto const& x : v) { if (!out.empty()) out += '\x1e'; out += x; }
+        return out;
+    };
+    const auto group = join(state.selectedMemberPaths);
+    return {state.overrides.workspace_request.empty() ? group : join(state.overrides.workspace_request), group};
+}
+
 static std::expected<void, std::string> step13_make_plan(PrepareState& state, BuildContext& ctx) {
     step13_dependency_debug(state);
     // An image that is not the root's links with its owner's closure's own
@@ -552,16 +568,11 @@ static std::expected<void, std::string> step13_make_plan(PrepareState& state, Bu
     if (auto r = scope_lto(state, ctx); !r) return std::unexpected(r.error());
     // The request the graph is planned for (§3, §15): the plan's members and
     // the requested features, which name no directory.
-    if (state.workspacePlan()) {
-        auto join = [](const std::vector<std::string>& v) {
-            std::string out;
-            for (auto const& x : v) { if (!out.empty()) out += '\x1e'; out += x; }
-            return out;
-        };
-        ctx.workspaceGroup = join(state.selectedMemberPaths);
-        ctx.workspaceRequest = state.overrides.workspace_request.empty()
-            ? ctx.workspaceGroup : join(state.overrides.workspace_request);
-    }
+    if (state.workspacePlan())
+        std::tie(ctx.workspaceRequest, ctx.workspaceGroup) = selection_strings(state);
+    // The plan's own directory, when it has one (§3.7.1).
+    ctx.plan.stateDir = ctx.planStateDir;
+    if (!ctx.planStateDir.empty()) ctx.plan.graphFile = (ctx.planStateDir / "build.ninja").generic_string();
     ctx.plan.requestTag = mcpp::build::request_tag(
         ctx.workspaceGroup,
         state.workspacePlan() ? state.requestedFeatures : state.overrides.features);
@@ -1897,14 +1908,81 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
             "effect denied: write-project -- the build writes {}, and the caller denied writing "
             "the project (--deny write-project)", ctx.outputDir.generic_string()));
     }
-    if (!state.overrides.describes()) adopt_predecessor_dir(state, ctx.outputDir);
-    if (!state.overrides.describes()) {
-        auto lock = mcpp::build::dirlock::acquire(ctx.outputDir);
-        if (!lock) return std::unexpected(mcpp::build::dirlock::refused(lock.error()));
-        ctx.buildLock = std::move(*lock);
-    }
+    // THE LOCKS A BUILD HOLDS (design 2026-11-27 §3.7.1, SPEC-019 `plan-locks`).
+    // A unit protects itself where the compiler's outputs are relocatable (it
+    // writes a private path and publishes it by a rename) and the unit cache
+    // is on (a unit two plans reach is compiled by one and placed for the
+    // other): the configuration's directory is then held shared and the plan,
+    // its selection's, exclusively, so commands that select different members
+    // build at once. Otherwise, or when the entry is off, the configuration is
+    // held alone, as it was. What the directory as a whole needs -- created,
+    // taken over, renewed, relinked to this engine -- is done holding it alone.
     std::filesystem::path graphEngine;
-    if (!state.overrides.describes()) graphEngine = renew_build_dir(state, ctx.outputDir);
+    {
+        namespace reg = mcpp::buildopt::registry;
+        if (!reg::on(reg::kPlanLocks, state.m->buildConfig.planLocks, [](std::string_view bad) {
+                mcpp::diag::warning("build", std::format(
+                    "ignoring invalid plan_locks '{}' (expected \"selection\" or \"configuration\")", bad));
+            }))
+            ctx.planLocksWhy = "plan-locks is off (MCPP_BUILDOPT, MCPP_PLAN_LOCKS or [build] plan_locks)";
+        else if (!state.workspacePlan())
+            ctx.planLocksWhy = "a package outside a workspace has one selection, whose plan is the configuration's";
+        else if (state.overrides.build_program_graph)
+            ctx.planLocksWhy = "the build programs' workspace is planned by one build at a time";
+        else if (!mcpp::toolchain::output_relocation(*state.tc).relocatable)
+            ctx.planLocksWhy = std::format("{} writes its outputs in place, so a unit cannot be published",
+                                           state.tc->label());
+        else if (state.cacheMode == CacheMode::Off)
+            ctx.planLocksWhy = "the unit cache is off (--cache off), so two plans would compile one unit twice";
+        else if (mcpp::build::schedule::requested_switch(*state.m) == "on")
+            ctx.planLocksWhy = "the split schedule is on (bmi_schedule), whose supervisors outlive their steps";
+        else if (!state.m->buildConfig.actions.empty()
+                 || std::ranges::any_of(state.packages, [](auto const& p) { return !p.manifest.buildConfig.actions.empty(); }))
+            ctx.planLocksWhy = "the graph runs actions, which write their outputs in place";
+        else {
+            ctx.planLocks = "selection";
+            ctx.planLocksWhy = "the compiler's outputs are relocatable and the unit cache is on";
+        }
+    }
+    // A pass that only describes takes no lock and states the holding a build
+    // of the request would take (`mcpp why toolchain`).
+    if (!state.overrides.describes()) {
+        if (ctx.planLocks == "selection") {
+            const auto group = selection_strings(state).second;
+            ctx.planStateDir = mcpp::build::dirlock::plan_state_dir(group);
+            // Renewed alone, then held shared; a build of another compiler that
+            // renewed it in between is seen again, and this build renews it back.
+            for (int turn = 0; turn < 3 && !ctx.buildLock; ++turn) {
+                if (build_dir_needs_whole(state, ctx.outputDir)) {
+                    adopt_predecessor_dir(state, ctx.outputDir);
+                    auto alone = mcpp::build::dirlock::acquire(ctx.outputDir, /*shared=*/false);
+                    if (!alone) return std::unexpected(mcpp::build::dirlock::refused(alone.error()));
+                    graphEngine = renew_build_dir(state, ctx.outputDir);
+                }
+                auto shared = mcpp::build::dirlock::acquire(ctx.outputDir, /*shared=*/true);
+                if (!shared) return std::unexpected(mcpp::build::dirlock::refused(shared.error()));
+                if (!build_dir_needs_whole(state, ctx.outputDir)) ctx.buildLock = std::move(*shared);
+            }
+            // Renewed back each time: this build holds the directory alone.
+            if (!ctx.buildLock) {
+                auto alone = mcpp::build::dirlock::acquire(ctx.outputDir, /*shared=*/false);
+                if (!alone) return std::unexpected(mcpp::build::dirlock::refused(alone.error()));
+                graphEngine = renew_build_dir(state, ctx.outputDir);
+                ctx.buildLock = std::move(*alone);
+            }
+            auto plan = mcpp::build::dirlock::acquire_plan(ctx.outputDir, ctx.planStateDir,
+                                                           mcpp::build::dirlock::plan_named(group));
+            if (!plan) return std::unexpected(mcpp::build::dirlock::refused(plan.error()));
+            ctx.planLock = std::move(*plan);
+            if (graphEngine.empty()) graphEngine = renew_build_dir(state, ctx.outputDir);
+        } else {
+            adopt_predecessor_dir(state, ctx.outputDir);
+            auto lock = mcpp::build::dirlock::acquire(ctx.outputDir);
+            if (!lock) return std::unexpected(mcpp::build::dirlock::refused(lock.error()));
+            ctx.buildLock = std::move(*lock);
+            graphEngine = renew_build_dir(state, ctx.outputDir);
+        }
+    }
 
     // Each step states its duration under `build/stage` in the log file, as
     // the phases do (build wall-time plan, W9; see prepare_build).
@@ -1959,7 +2037,7 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
         return std::unexpected(r.error());
     timed("report packages", [&] { step13_report_packages(state, ctx); return 0; });
     // Last: what the plan used is known only now (the dependency cache's hits).
-    if (!state.overrides.describes()) record_build_dir(state, ctx.outputDir);
+    if (!state.overrides.describes()) record_build_dir(state, ctx.outputDir, ctx.planStateDir);
 
     ctx.planNotes = std::move(state.planNotes);
     return ctx;

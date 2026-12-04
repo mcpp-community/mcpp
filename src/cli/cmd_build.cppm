@@ -360,8 +360,13 @@ export int cmd_build(const mcpplibs::cmdline::ParsedArgs& parsed) {
     env.data = nullptr;
     std::error_code ec;
     if (auto root = mcpp::project::find_manifest_root(std::filesystem::current_path(ec))) {
-        std::ifstream in(*root / "target" / ".last-result.json", std::ios::binary);
-        auto last = nlohmann::json::parse(in, nullptr, false);
+        // This process's own, when it wrote one: another command of the
+        // project may have replaced the file since.
+        auto last = [&] {
+            if (auto text = res::last_written(); !text.empty()) return nlohmann::json::parse(text, nullptr, false);
+            std::ifstream in(*root / "target" / ".last-result.json", std::ios::binary);
+            return nlohmann::json::parse(in, nullptr, false);
+        }();
         // The record this process wrote, at `path`; null otherwise.
         auto record_of = [](const std::filesystem::path& recordPath) -> nlohmann::json {
             if (auto record = res::read(recordPath.parent_path());
@@ -493,8 +498,9 @@ int build_several_legs(const mcpplibs::cmdline::ParsedArgs& parsed,
         });
         mcpp::build::result::set_legs(false);
         rc = L::first_failure(results);
+        // Each leg's own record: its plan's copy when the plan has a directory.
         std::vector<std::filesystem::path> dirs;
-        for (auto* c : contexts) dirs.push_back(c->outputDir);
+        for (auto* c : contexts) dirs.push_back(c->plan.state_dir());
         mcpp::build::result::write_last_of_legs(contexts.front()->projectRoot, dirs);
     }
     mcpp::build::publish_workspace_compile_commands(root, firstDirs, rootDb);
@@ -1919,9 +1925,9 @@ export int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
         std::ifstream in(outPath, std::ios::binary);
         if (in && std::string(std::istreambuf_iterator<char>(in), {}) == *body) return 0;
     }
-    std::ofstream os(outPath, std::ios::binary);
-    os << *body;
-    return os ? 0 : 1;
+    // Replaced whole: two plans that share the directory may bind one unit at
+    // once (design 2026-11-27 §3.7.1), and the other's ninja reads the file.
+    return mcpp::home::write_replacing(outPath, *body) ? 0 : 1;
 }
 
 // Invoked by ninja during build (stage_file rule):
@@ -1949,10 +1955,12 @@ export int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
 // nothing holds any more are deleted here. A process started while the linker
 // writes fails to start (file not found, sharing violation) -- Windows never
 // starts an image that is being written -- rather than running half of one.
-// On POSIX (`--temporary`) the linker writes `<dir>/.<artifact>` -- the
-// argument after its `-o`, renamed; the name keeps its extension, as a driver
-// that names a file after it writes a second one otherwise (design 2026-11-15
-// N9) -- and the file is renamed over the artifact once the linker succeeds: a
+// On POSIX (`--temporary`) the linker writes `<dir>/.<stem>.<pid><extension>`
+// -- the argument after its `-o`, or an archiver's word that is the artifact,
+// renamed; the name keeps its extension, as a driver that names a file after
+// it writes a second one otherwise (design 2026-11-15 N9), and the process's
+// own, as two plans may link one artifact at once (design 2026-11-27 §3.7.1)
+// -- and the file is renamed over the artifact once the linker succeeds: a
 // rename replaces a running program there, and a program started meanwhile
 // never meets a partial file. The publication is one command, so an edge that
 // holds a permit for the link holds it until the artifact is in place.
@@ -1978,7 +1986,9 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
     };
     const fs::path out = parsed.option_or_empty("output").value();
     if (out.empty() || given.empty()) return fail(" needs --output <artifact> -- <linker command>", 2);
-    std::vector<std::string> expanded(given.begin(), given.end());
+    // The commands to run: the one given, or, with `--expand`, one per batch
+    // of the response file's words the host's command line holds.
+    std::vector<std::vector<std::string>> commands{std::vector<std::string>(given.begin(), given.end())};
     if (parsed.is_flag_set("expand")) {
         std::vector<std::string> head, members, tail;
         bool seen = false;
@@ -1993,10 +2003,7 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
             }
             (seen ? tail : head).push_back(word);
         }
-        // The host's limit, with room for the environment: cmd.exe and
-        // CreateProcess take 32 767 characters; a POSIX argument list takes
-        // far more, and one argument at most 128 KiB.
-        constexpr std::size_t kLine = mcpplibs::os::is_windows ? 30000 : 131072;
+        const std::size_t kLine = mcpp::build::command_line::host_line_limit();
         std::size_t fixed = 0;
         for (auto const& w : head) fixed += w.size() + 1;
         for (auto const& w : tail) fixed += w.size() + 1;
@@ -2010,24 +2017,15 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
             used += m.size() + 1;
             batches.back().push_back(std::move(m));
         }
-        auto argv_of = [&](const std::vector<std::string>& batch) {
+        commands.clear();
+        for (auto const& batch : batches) {
             std::vector<std::string> argv = head;
             argv.insert(argv.end(), batch.begin(), batch.end());
             argv.insert(argv.end(), tail.begin(), tail.end());
-            return argv;
-        };
-        if (batches.size() > 1) {
-            for (auto const& batch : batches)
-                if (const int rc = mcpp::run::execute(argv_of(batch), {.input = mcpp::run::Input::inherit,
-                                                                      .streams = mcpp::run::Streams::inherit})
-                                       .exit_code;
-                    rc != 0)
-                    return rc;
-            return 0;
+            commands.push_back(std::move(argv));
         }
-        expanded = argv_of(batches.front());
     }
-    const std::span<const std::string> command(expanded);
+    const std::span<const std::string> command(commands.front());
     const std::string text = parsed.option_or_empty("text").value();
     if (!text.empty() && text != "console") return fail(std::format(": --text takes `console`, not `{}`", text), 2);
     // The linker, on this program's streams or through the decoding pipe.
@@ -2052,23 +2050,31 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
             companion.replace_extension(std::string(std::string_view(part.begin(), part.end())));
             fs::remove(companion, ec);
         }
-    // Moved aside when the edge asks (`--aside`, a Windows host, where a
-    // running program's file cannot be overwritten). An edge that reaches here
-    // for its companions alone does not: an aside file would be named like a
-    // companion (`app.js.old-1`).
+    // THROUGH A TEMPORARY NAME OF THIS PROCESS'S OWN (`<dir>/.<stem>.<pid><extension>`),
+    // renamed over the artifact: a program starting sees the old file or the
+    // new one, and two plans that link one artifact at once (design 2026-11-27
+    // §3.7.1) each write their own file. A linker's output follows `-o`; an
+    // archiver's is the word that is the artifact, and its archive is then
+    // written whole rather than updated in place.
     if (parsed.is_flag_set("temporary")) {
-        std::vector<std::string> argv(command.begin(), command.end());
-        const auto temporary = out.parent_path() / ("." + out.filename().string());
-        auto named = std::ranges::adjacent_find(argv, [&](const std::string& a, const std::string& b) {
-            return a == "-o" && fs::path(b) == out;
-        });
-        if (named == argv.end())
-            return fail(std::format(" --temporary: the linker command names no `-o {}`", out.string()), 2);
-        *std::next(named) = temporary.string();
-        if (const int linked = run_linker(argv); linked != 0) {
-            fs::remove(temporary, ec);
-            return linked;
+        const auto temporary = out.parent_path()
+            / std::format(".{}.{}{}", out.stem().string(), mcpp::invocation::process_id(), out.extension().string());
+        for (auto& argv : commands) {
+            auto named = std::ranges::adjacent_find(argv, [&](const std::string& a, const std::string& b) {
+                return a == "-o" && fs::path(b) == out;
+            });
+            auto word = named != argv.end() ? std::next(named)
+                : std::ranges::find_if(argv.begin() + 1, argv.end(), [&](const std::string& w) { return fs::path(w) == out; });
+            if (word == argv.end())
+                return fail(std::format(" --temporary: the command names no `-o {0}` and no `{0}`", out.string()), 2);
+            *word = temporary.string();
         }
+        fs::remove(temporary, ec);
+        for (auto const& argv : commands)
+            if (const int linked = run_linker(argv); linked != 0) {
+                fs::remove(temporary, ec);
+                return linked;
+            }
         fs::rename(temporary, out, ec);
         if (ec) {
             const auto why = std::format(": cannot rename {} over {}: {}", temporary.string(), out.string(),
@@ -2076,6 +2082,11 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
             fs::remove(temporary, ec);
             return fail(why, 1);
         }
+        return 0;
+    }
+    if (commands.size() > 1) {
+        for (auto const& argv : commands)
+            if (const int rc = run_linker(argv); rc != 0) return rc;
         return 0;
     }
     if (!parsed.is_flag_set("aside")) {

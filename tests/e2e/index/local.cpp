@@ -357,6 +357,92 @@ exit 0
         r = app.mcpp({"build"}, inherited());
         expect(fatal(r.started && r.status != 0)) << "mcpplibs.tensorvia-cpu must NOT resolve (the package is aimol-namespaced): " << s::text(r);
     };
+
+    "1180 dependencies fetched in one call leave one line each on a terminal"_test[s::gcc][s::fresh_sandbox][s::unix_shell] = [] {
+        // Design 2026-11-27 §3.11.2 items 5 and 9. The two dependencies the first step of the
+        // resolution knows are fetched by one call of the provider (`batch-fetch`). On a terminal
+        // the screen the bytes leave holds one `Downloading` line for each, under its manifest
+        // name, and no frame of the live region, although the provider writes a line of its own
+        // to its standard error while it downloads. A second build calls no provider.
+        const auto tmp = s::case_dir();
+        const auto home = s::case_home(s::home::inherited);
+        s::project index(tmp / "local-index", {
+            {"pkgs/c/compat.one.lua", lua_package("compat.one", "1.0.0", "first of a wave", c_lib_segment("src/one.c", "one"))},
+            {"pkgs/c/compat.two.lua", lua_package("compat.two", "1.0.0", "second of a wave", c_lib_segment("src/two.c", "two"))}});
+        s::write_executable(tmp / "fake-bin/xlings", std::string("#!/usr/bin/env bash\n") + std::string(handshake) + R"SH(
+set -e
+if [[ "${1:-}" == "self" && "${2:-}" == "init" ]]; then
+    mkdir -p "${XLINGS_HOME:?}/subos/default"
+    printf '{}\n' > "$XLINGS_HOME/subos/default/.xlings.json"
+    exit 0
+fi
+if [[ "${1:-}" == "update" || ( "${1:-}" == "interface" && "${2:-}" == "update_packages" ) ]]; then
+    exit 0
+fi
+if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
+    while [[ $# -gt 0 ]]; do
+        if [[ "$1" == "--args" ]]; then printf '%s\n' "$2" >> "${FAKE_INSTALL_LOG:?}"; break; fi
+        shift
+    done
+    for n in one two; do
+        root="${XLINGS_PROJECT_DIR:?}/.xlings/data/xpkgs/compat-x-compat.$n/1.0.0"
+        mkdir -p "$root/src"
+        printf 'int %s_value(void) { return 1; }\n' "$n" > "$root/src/$n.c"
+    done
+    frame() {
+        printf '{"kind":"data","dataKind":"download_progress","payload":{"elapsedSec":%s,"files":[{"name":"compat:compat.one@1.0.0","downloadedBytes":%s,"totalBytes":%s,"started":true,"finished":%s},{"name":"compat:compat.two@1.0.0","downloadedBytes":%s,"totalBytes":%s,"started":true,"finished":%s}]}}\n' "$@"
+    }
+    frame 0.1 0 0 false 0 0 false
+    sleep 0.3
+    echo "Source compat:compat.one@1.0.0 example.invalid (attempt 1)" >&2
+    frame 0.4 512 1024 false 0 0 false
+    sleep 0.3
+    frame 0.7 1024 1024 true 512 1024 false
+    sleep 0.3
+    frame 1.0 1024 1024 true 1024 1024 true
+    printf '{"kind":"result","exitCode":0}\n'
+    exit 0
+fi
+if [[ "${1:-}" == "install" ]]; then
+    echo "direct install should not be used for project path indices" >&2
+    exit 31
+fi
+exit 0
+)SH");
+        // The sandbox's tools before the fake xlings stands in (see 60).
+        auto primer = s::project::scaffold("primer");
+        expect(fatal(e2e::succeeded(primer.mcpp({"build"}, inherited())))) << "the case's home did not bootstrap";
+        fake_xlings_config(home, tmp / "fake-bin/xlings", home / "registry");
+        s::project app(tmp / "project/app", {
+            {"src/main.cpp", "extern \"C\" int one_value(void);\nextern \"C\" int two_value(void);\nint main() { return one_value() + two_value() == 2 ? 0 : 1; }\n"},
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n"
+                                      "[dependencies.compat]\none = \"1.0.0\"\ntwo = \"1.0.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n",
+                                      index.dir().generic_string())}});
+        const auto log = tmp / "fake-install.log";
+        auto c = s::mcpp_command({"build"}, app.dir(), inherited({{"FAKE_INSTALL_LOG", log.string()}}));
+        s::spawn sp{.argv = c.argv, .cwd = app.dir(), .env = c.env};
+        sp.out = sp.err = s::stream::terminal;
+        sp.session = true;
+        sp.cols = 100;
+        auto build = s::process::start(std::move(sp));
+        const int rc = build.wait();
+        expect(fatal(rc == 0)) << "the build on a terminal failed (" << rc << "):\n" << build.terminal();
+        const auto calls = s::read_file(log);
+        expect(fatal(e2e::contains(calls, "compat:compat.one@1.0.0") && e2e::contains(calls, "compat:compat.two@1.0.0")
+                     && s::count_lines(calls, "{") == 1))
+            << "the two dependencies were not fetched by one call:\n" << calls;
+        std::string shown;
+        for (const auto& row : s::screen_of(build.terminal())) shown += row + "\n";
+        for (std::string_view dep : {"compat.one v1.0.0", "compat.two v1.0.0"})
+            expect(s::count_matching(shown, std::format("Downloading +{}", dep)) == 1u) << "not one line for " << dep << ":\n" << shown;
+        expect(s::no_line(shown, "connecting|\\[[=> -]+\\]")) << "a frame of the live region was left on the screen:\n" << shown;
+        expect(s::count_lines(shown, "example.invalid (attempt 1)") <= 1u) << "the provider's line was written more than once:\n" << shown;
+
+        auto again = app.mcpp({"build"}, inherited({{"FAKE_INSTALL_LOG", log.string()}}));
+        expect(fatal(e2e::succeeded(again))) << s::text(again);
+        expect(s::count_lines(s::read_file(log), "{") == 1u) << "the second build called the provider:\n" << s::read_file(log);
+        expect(s::lacks(s::text(again), "Downloading")) << "the second build fetched: " << s::text(again);
+    };
 }};
 
 }  // namespace

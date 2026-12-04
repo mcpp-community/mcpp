@@ -24,6 +24,8 @@ profile 的各个键,见 [04 —— mcpp.toml](04-mcpp-toml.md);精确规则,见
 | `scan-pass` | 开 | — | 图的扫描先于编译,作为单独的一遍执行 |
 | `split-schedule` | 关 | `[build] bmi_schedule`,`MCPP_BMI_SCHEDULE` | BMI 存在时导入者即开始,不等编译器退出 |
 | `private-fragment` | 开 | `[build] private_fragment`(`unit`、`conservative`、`as-written`),`MCPP_PRIVATE_FRAGMENT` | 私有模块片段构建为独立单元 |
+| `batch-fetch` | 开 | `[build] batch_fetch`(`waves`、`each`),`MCPP_BATCH_FETCH` | 解析的一步已知的依赖由提供者的一次调用取得 |
+| `plan-locks` | 开 | `[build] plan_locks`(`selection`、`configuration`),`MCPP_PLAN_LOCKS` | 选择工作区不同成员的命令同时构建同一个配置([07 §5.5](07-workspace.md)) |
 
 `MCPP_BUILDOPT=off mcpp build` 对一次调用给出标准构建:全部条目关闭。没有参数的条目产出的字节与
 标准构建相同,因此没有可选之处,只由这一条语句关闭。
@@ -103,8 +105,10 @@ tip: src/c.cppm was built as two units (private-fragment), and one of them faile
 3. 两步之后失败依旧,原因不在条目之中。失败随其中一步消失时,请连同文件名报告;上文的清单键
    使该取值持久。
 
-提示有三种:拆为两个单元的源文件失败;导入了以较早行号保留的 BMI 的单元失败;链接失败而图中有
-其中之一(链接说不出是哪个单元)。测试程序运行时的失败不给出提示。
+提示有四种:拆为两个单元的源文件失败;导入了以较早行号保留的 BMI 的单元失败;链接失败而图中有
+其中之一(链接说不出是哪个单元);另一个命令同时构建同一配置的计划时一步失败
+(`MCPP_PLAN_LOCKS=configuration mcpp build`)。测试程序运行时的失败不给出提示。`batch-fetch` 也不给出:
+提供者没有完成的一批之后,每个依赖各自取得,即 `each` 的做法,所以仍然存在的失败不属于这一批。
 
 ## home 的缓存放置的内容（2026.11.21.1+）
 
@@ -136,13 +140,15 @@ tip: src/c.cppm was built as two units (private-fragment), and one of them faile
 [build]
 private_fragment = "as-written"   # "unit"(默认)| "conservative" | "as-written"
 bmi_schedule     = "on"           # "auto"(默认,即 off)| "on" | "off"
+batch_fetch      = "each"         # "waves"(默认)| "each"
+plan_locks       = "configuration" # "selection"(默认)| "configuration"
 
 [profile.dev]
 bmi_cutoff = "exact"              # "ignore-locations"(默认)| "exact"
 ```
 
 每一项有对一次调用生效的环境变量(`MCPP_PRIVATE_FRAGMENT`、`MCPP_BMI_SCHEDULE`、
-`MCPP_BMI_CUTOFF`),`MCPP_BUILDOPT=off` 覆盖全部。
+`MCPP_BMI_CUTOFF`、`MCPP_BATCH_FETCH`、`MCPP_PLAN_LOCKS`),`MCPP_BUILDOPT=off` 覆盖全部。
 
 ## 已记录、未实现
 

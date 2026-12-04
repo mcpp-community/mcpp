@@ -1642,7 +1642,7 @@ export int why_records_json(std::string_view topic, const std::string& features)
                          .message = ctx.error()});
     if (topic == "compat") data["uses"] = compat_uses_json();
     else if (topic == "features")
-        data["packages"] = ctx ? graph_features_json(ctx->plan.outputDir / "resolution.json")
+        data["packages"] = ctx ? graph_features_json(ctx->plan.resolution_record())
                                : nlohmann::json::array();
     else data["graphs"] = ctx ? build_programs_json(ctx->projectRoot) : nlohmann::json::array();
     mcpp::wire::emit({
@@ -1727,7 +1727,7 @@ export int why_report(const std::string& topic, const std::string& features,
     // which are its defaults, and which this build activates.
     if (topic == "features") {
         std::println("features:");
-        for (auto const& p : graph_features_json(ctx->plan.outputDir / "resolution.json")) {
+        for (auto const& p : graph_features_json(ctx->plan.resolution_record())) {
             std::println("  {}{}", p["package"].value("canonical", std::string("?")),
                          p.value("root", false) ? "  (root)" : "");
             auto const& f = p["features"];
@@ -1811,6 +1811,9 @@ export int why_report(const std::string& topic, const std::string& features,
             }
         }
         for (auto const& f : tc.treeFacts) std::println("  {}: {}", f.name, f.value);
+        // Which locks a build of this request holds, and why (design
+        // 2026-11-27 §3.7.1, SPEC-019 `plan-locks`).
+        std::println("  plan locks: {} ({})", ctx->planLocks, ctx->planLocksWhy);
         if (!ctx->manifest.package.platforms.empty()) {
             std::string ps;
             for (auto& p : ctx->manifest.package.platforms) {
@@ -1934,7 +1937,7 @@ export int why_report(const std::string& topic, const std::string& features,
         // dependency, which `mcpp.lock` does not record, is listed too.
         std::println("dependency graph:");
         {
-            const auto recordPath = ctx->plan.outputDir / "resolution.json";
+            const auto recordPath = ctx->plan.resolution_record();
             std::ifstream record(recordPath);
             auto doc = record ? nlohmann::json::parse(record, nullptr, false)
                               : nlohmann::json{};
