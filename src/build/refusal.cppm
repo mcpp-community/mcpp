@@ -260,6 +260,15 @@ enum class Code {
     // A unit declares or imports a module, and the compiler has no C++
     // modules: GCC before 14, or a tree's driver that refused a module unit.
     CompilerWithoutModules,
+    // `mcpp emit xpkg --package` and library packages (design 2026-11-27
+    // §3.3.2): an archive `mcpp pack` did not write; a library package an
+    // mcpp wrote before it carried its description; the directory of a
+    // library package taken for a source tree; a package built with a
+    // toolchain named by path, whose environment no index supplies.
+    NotAPackageOfMcppPack,
+    PackageWithoutDescription,
+    EmitInsideAPackage,
+    PackageBuiltOutsideTheEcosystem,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -339,6 +348,10 @@ constexpr std::string_view name(Code c) {
         case Code::TestOutputCollision:  return "test-output-collision";
         case Code::ToolchainHasNoArchiver: return "toolchain-has-no-archiver";
         case Code::CompilerWithoutModules: return "compiler-without-modules";
+        case Code::NotAPackageOfMcppPack: return "not-a-package-of-mcpp-pack";
+        case Code::PackageWithoutDescription: return "package-without-description";
+        case Code::EmitInsideAPackage:   return "emit-inside-a-package";
+        case Code::PackageBuiltOutsideTheEcosystem: return "package-built-outside-the-ecosystem";
         case Code::Other:                return "other";
     }
     return "other";

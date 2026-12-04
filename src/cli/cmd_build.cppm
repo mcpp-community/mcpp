@@ -1972,12 +1972,12 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
     namespace fs = std::filesystem;
     // Its one way to say a refusal: this command runs under ninja, whose
     // output is the build's, so the line is the command's own.
-    auto fail = [](std::string_view why, int rc = 2) {
+    auto fail = [](std::string_view why, int rc) {
         std::println(libc::stderr(), "error: link-output{}", why);
         return rc;
     };
     const fs::path out = parsed.option_or_empty("output").value();
-    if (out.empty() || given.empty()) return fail(" needs --output <artifact> -- <linker command>");
+    if (out.empty() || given.empty()) return fail(" needs --output <artifact> -- <linker command>", 2);
     std::vector<std::string> expanded(given.begin(), given.end());
     if (parsed.is_flag_set("expand")) {
         std::vector<std::string> head, members, tail;
@@ -1985,7 +1985,7 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
         for (auto const& word : given) {
             if (!seen && word.size() > 1 && word.front() == '@') {
                 std::ifstream in(word.substr(1), std::ios::binary);
-                if (!in) return fail(std::format(" --expand: cannot read {}", word.substr(1)));
+                if (!in) return fail(std::format(" --expand: cannot read {}", word.substr(1)), 2);
                 const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
                 members = mcpp::build::command_line::response_file_words(text);
                 seen = true;
@@ -2029,7 +2029,7 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
     }
     const std::span<const std::string> command(expanded);
     const std::string text = parsed.option_or_empty("text").value();
-    if (!text.empty() && text != "console") return fail(std::format(": --text takes `console`, not `{}`", text));
+    if (!text.empty() && text != "console") return fail(std::format(": --text takes `console`, not `{}`", text), 2);
     // The linker, on this program's streams or through the decoding pipe.
     auto run_linker = [&](const std::vector<std::string>& argv) {
         if (text.empty())
@@ -2063,7 +2063,7 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
             return a == "-o" && fs::path(b) == out;
         });
         if (named == argv.end())
-            return fail(std::format(" --temporary: the linker command names no `-o {}`", out.string()));
+            return fail(std::format(" --temporary: the linker command names no `-o {}`", out.string()), 2);
         *std::next(named) = temporary.string();
         if (const int linked = run_linker(argv); linked != 0) {
             fs::remove(temporary, ec);

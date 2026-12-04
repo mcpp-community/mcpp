@@ -50,6 +50,18 @@
 - A command that needs a project, run outside one, says
   `no mcpp.toml in the current directory or any parent` and names the two next steps.
 - mcpp depends on mcpplibs.cmdline 0.2.0 with its `agent-skills` feature.
+- A library package carries `mcpp-package.json`, as a program's package does, and per leg a
+  pkg-config description `lib/<triple>/pkgconfig/<identity>.pc` from its own link intent, with
+  `mcpp_abi` stating its compatibility tag. `mcpp emit xpkg --package` writes a library package's
+  index entry: address and digest from the archive, the systems and architectures its legs cover,
+  a shared leg's run-time lower bounds as `deps`, `mcpp = "mcpp.toml"`, and the `.pc` declared into
+  the environment's pkg-config view by the index's own functions. `emit xpkg` refuses an archive
+  `mcpp pack` did not write (`[not-a-package-of-mcpp-pack]`), a library package without the
+  description (`[package-without-description]`), a library package's directory
+  (`[emit-inside-a-package]`) and a package built with a toolchain named by path
+  (`[package-built-outside-the-ecosystem]`), naming the user's file. Notes:
+  `pack/no-header-interface`, `pack/closure-not-in-package`, `pack/built-with-a-tree`,
+  `emit/two-legs-for-one-system`.
 - A toolchain named by path takes what it can do from its statement or a probe, as a managed
   payload takes it from the index: the archiver from `tools.ar`, the tree, or the host's `PATH`
   (reported as `build/archiver-from-host`, refused under `--strict`; none anywhere is refused with

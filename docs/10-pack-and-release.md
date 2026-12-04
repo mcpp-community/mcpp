@@ -1055,7 +1055,11 @@ Symbolic links are not listed. `linkage` is `static`, `shared` or `declared`
 (each library as it declares itself); `launch` is `program` for one native leg
 and `runner` with an `entry` per architecture for a tree; `runs_on` is where the
 package runs (`{"self": [...], "with": {"okrun": [...]}}`), and `systems` the
-runners it carries.
+runners it carries. A library's package states `"kind": "library"`, the tree it
+was built with when its toolchain is named by path (`built_with_tree`), and per
+shared leg its run-time lower bounds (`deps`); its entry is described in
+[12](12-binary-distribution.md), "The index entry is written by a command"
+(2026.12.4.1+).
 
 `mcpp emit xpkg --package <archive> [--package …] --url <prefix> [-o <file>]`
 writes the xim-pkgindex entry (spec 2) of packages this command wrote, from

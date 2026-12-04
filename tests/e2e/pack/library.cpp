@@ -832,6 +832,62 @@ version = "0.1.0"
         expect(fatal(e2e::contains(s::text(r), "imports 'Beta' of 'probe.flatlib', which is not one of that package's public modules"))) << "I3: W3 is missing\n" << s::text(r);
         expect(e2e::contains(s::text(r), "import a public module of 'probe.flatlib': Alpha")) << "I3: W3 does not name the public modules\n" << s::text(r);
     };
+
+    "a library package describes itself to other build systems and to an index entry"_test[s::unix_shell] = [] {
+        // Design 2026-11-27 §3.3.2, §3.3.3: a library package carries mcpp-package.json and, per
+        // leg, a `.pc` from its own link intent (prefix relative to the file, `-l` of its ldflags
+        // as Libs.private, `mcpp_abi`); `mcpp emit xpkg --package` writes its entry (address and
+        // digest from the archive, `mcpp = "mcpp.toml"`, the .pc declared into the environment).
+        // An archive mcpp pack did not write, one an earlier mcpp wrote without the description,
+        // and a library package's directory taken for a source tree are refused by name.
+        const auto tmp = s::case_dir();
+        s::project lib{tmp / "mathkit", {
+            {"src/mathkit.cppm", "export module mathkit;\nexport namespace mk { int add(int a, int b); }\n"},
+            {"src/impl.cpp", "module mathkit;\nnamespace mk { int add(int a, int b) { return a + b; } }\n"},
+            {"src/capi.c", "int mathkit_add(int a, int b) { return a + b; }\n"},
+            {"include/mathkit_c.h", "int mathkit_add(int a, int b);\n"},
+            {"mcpp.toml", "[package]\nname    = \"mathkit\"\nversion = \"0.1.0\"\n[build]\n"
+                          "sources      = [\"src/*.cppm\", \"src/*.cpp\", \"src/*.c\"]\ninclude_dirs = [\"include\"]\n"
+                          "ldflags      = [\"-lm\"]\n[targets.mathkit]\nkind = \"lib\"\n"}}};
+        auto r = lib.mcpp({"pack", "mathkit", "--pkg-format", "tar"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto pkg = dist_dir(lib, "mathkit-0.1.0-");
+        const auto archive = dist_file(lib, "mathkit-0.1.0-", ".tar.gz");
+        expect(fatal(pkg.has_value() && archive.has_value())) << s::text(r);
+        const auto pcs = s::find_files(*pkg / "lib", R"(mathkit\.pc)");
+        expect(fatal(pcs.size() == 1)) << "one .pc per leg, under lib/<triple>/pkgconfig/";
+        const auto pc = s::read_file(pcs.front());
+        for (std::string_view line : {"prefix=${pcfiledir}/../../..", "Libs: -L${libdir} -lmathkit", "Libs.private: -lm",
+                                      "mcpp_abi="})
+            expect(e2e::contains(pc, line)) << "the .pc lacks '" << line << "':\n" << pc;
+        const auto description = s::read_file(*pkg / "mcpp-package.json");
+        expect(e2e::contains(description, R"("kind": "library")")) << description;
+        if (auto tool = s::on_path("pkg-config")) {
+            auto read = s::run(*tool, {"--cflags", "--libs", "--static", "mathkit"}, {},
+                               {{"PKG_CONFIG_PATH", pcs.front().parent_path().string()}});
+            expect(e2e::contains(read.out, "-lmathkit") && e2e::contains(read.out, "-lm")
+                   && e2e::contains(read.out, "include")) << "pkg-config read: " << read.out;
+        }
+        r = lib.mcpp({"emit", "xpkg", "--package", archive->string(), "--url", "https://example.org/v0.1.0"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto entry = r.out;
+        for (std::string_view word : {R"(mcpp = "mcpp.toml")", "linux = {", "https://example.org/v0.1.0/",
+                                      "declare_pkgconfig", "relocate_pkgconfig"})
+            expect(e2e::contains(entry, word)) << "the entry lacks '" << word << "':\n" << entry;
+
+        // Refused by name.
+        const auto foreign = tmp / "foreign-0.1.tar.gz";
+        s::write_executable(tmp / "make-foreign.sh", std::format(
+            "#!/bin/sh\nset -e\nmkdir -p '{0}/foreign-0.1'\necho hi > '{0}/foreign-0.1/README'\n"
+            "tar -C '{0}' -czf '{1}' foreign-0.1\n", tmp.string(), foreign.string()));
+        expect(fatal(s::run(tmp / "make-foreign.sh").status == 0));
+        e2e::expect_diagnostic("\\[not-a-package-of-mcpp-pack\\]");
+        r = lib.mcpp({"emit", "xpkg", "--package", foreign.string(), "--url", "https://example.org"});
+        expect(failed(r) && e2e::contains(s::text(r), "foreign-0.1.tar.gz")) << s::text(r);
+        e2e::expect_diagnostic("\\[emit-inside-a-package\\]");
+        r = s::mcpp({"emit", "xpkg"}, *pkg);
+        expect(failed(r)) << "emit xpkg in a library package's directory was not refused: " << s::text(r);
+    };
 }};
 
 }  // namespace

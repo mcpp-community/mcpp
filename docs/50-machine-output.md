@@ -725,6 +725,10 @@ a program classifying the outcome reads `reason`:
 | `test-output-collision` | a test program and an executable target of one package write one file; the message names the test's file or directory to rename *(2026.12.4.1+)* |
 | `toolchain-has-no-archiver` | a toolchain named by path has no archiver, in its tree or on PATH *(2026.12.4.1+)* |
 | `compiler-without-modules` | a unit declares or imports a module, and the compiler has no C++ modules (GCC before 14, or a tree's driver that refused a module unit) *(2026.12.4.1+)* |
+| `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` was given an archive that `mcpp pack` did not write *(2026.12.4.1+)* |
+| `package-without-description` | a library package an earlier mcpp wrote carries no mcpp-package.json, which an index entry is written from *(2026.12.4.1+)* |
+| `emit-inside-a-package` | `mcpp emit xpkg` ran in the directory of a library package, which is not a source tree *(2026.12.4.1+)* |
+| `package-built-outside-the-ecosystem` | the package was built with a toolchain named by path, whose environment no index entry can supply *(2026.12.4.1+)* |
 | `other` | a refusal whose branch has not been given a token yet |
 
 **One token is also printed by `mcpp build` itself.**

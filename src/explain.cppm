@@ -371,6 +371,22 @@ constexpr Entry kEntries[] = {
              "Name a toolchain with C++ modules (mcpp toolchain list), point tools.cxx at a\n"
              "driver script that adds the word the driver needs, or build no module units\n"
              "for this target."},
+    {"not-a-package-of-mcpp-pack", Kind::Reason,
+             "`mcpp emit xpkg --package` was given an archive that `mcpp pack` did not write",
+             "Pack the target and describe the archive it writes:\n"
+             "    mcpp pack <target> --pkg-format tar\n"
+             "    mcpp emit xpkg --package target/dist/<archive> --url <prefix>"},
+    {"package-without-description", Kind::Reason,
+             "a library package an earlier mcpp wrote carries no mcpp-package.json, which an index entry is written from",
+             "Pack it again with this mcpp: mcpp pack <target> --pkg-format tar."},
+    {"emit-inside-a-package", Kind::Reason,
+             "`mcpp emit xpkg` ran in the directory of a library package, which is not a source tree",
+             "Describe the package's archive instead:\n"
+             "    mcpp emit xpkg --package <archive> --url <prefix>"},
+    {"package-built-outside-the-ecosystem", Kind::Reason,
+             "the package was built with a toolchain named by path, whose environment no index entry can supply",
+             "Deliver it by `path` or `git`, or pack it with a managed toolchain\n"
+             "(`[toolchain] default = \"llvm@...\"`)."},
     {"other", Kind::Reason,
              "a refusal whose branch has not been given a token yet",
              "Read the message: it names the cause and the remedy. Report the case so\n"

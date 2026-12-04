@@ -416,6 +416,14 @@ export int build_and_pack_library(const std::string& targetName,
             plan.cxxRuntime   = ctx->manifest.buildConfig.cxxRuntime;
             declaredPlatforms = ctx->manifest.package.platforms;
             plan.dependencies = publishable_dependencies(ctx->manifest);
+            // The system libraries the package's own link states, for the
+            // `.pc` (design 2026-11-27 §3.3.3); nothing new is stated.
+            for (auto const& w : mcpp::manifest::flag_words(ctx->manifest.buildConfig.ldflags))
+                if (w.starts_with("-l") || w == "-pthread") plan.systemLibs.push_back(w);
+            // A tree named by path: what the description says, and what an
+            // index entry cannot supply.
+            if (!ctx->tc.localRoot.empty())
+                plan.builtWithTree = std::format("{} ({})", ctx->tc.localRoot.generic_string(), ctx->tc.label());
             plan.extras       = extras_of(ctx->manifest, ctx->projectRoot);
             // Read from the FIRST leg's manifest, like every other package-wide
             // fact here: one package, one answer. A `[pack] strip` that differed
@@ -485,6 +493,16 @@ export int build_and_pack_library(const std::string& targetName,
                 .inBandDebugInfo = mcpp::pack::debug_info_is_in_band(triple),
             },
         });
+        // A shared leg's run-time lower bounds, as an index entry's `deps`
+        // states them; the C++ run-time a NEEDED libstdc++ is takes the
+        // builder's GCC major as its floor.
+        if (shared) {
+            const auto cxxRuntime = ctx->tc.compiler == mcpp::toolchain::CompilerId::GCC && !ctx->tc.version.empty()
+                ? std::format("xim:gcc-runtime@>={}", ctx->tc.version.substr(0, ctx->tc.version.find('.')))
+                : std::string{};
+            if (auto deps = mcpp::pack::shared_library_floors(artifact, cxxRuntime); !deps.empty())
+                plan.legDeps[triple] = std::move(deps);
+        }
         mcpp::ui::status("Packed leg", std::format("{}  [{}]", triple, tag.str()));
     }
 
@@ -619,6 +637,11 @@ export int build_and_pack_library(const std::string& targetName,
     auto out = run_library_pack(plan);
     if (!out) { mcpp::ui::error(out.error().message); return 1; }
     mcpp::ui::status("Packed", out->string());
+    // What the binary holds for: a tree named by path is the consumer's too.
+    if (!plan.builtWithTree.empty())
+        mcpp::diag::note("pack/built-with-a-tree", std::format(
+            "{} was built with the toolchain at {}: it holds for consumers that build with the same "
+            "toolchain, and `mcpp emit xpkg` describes no such package", plan.packageName, plan.builtWithTree));
     if (report) {
         std::error_code ec;
         report->artifact = std::filesystem::absolute(*out, ec).lexically_normal();

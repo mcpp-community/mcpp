@@ -289,6 +289,27 @@ E2E custom{"custom", s::home_fixture, [] {
         expect(e2e::contains(out, "this driver takes no module unit")) << out;
     };
 
+    "a library packed with a tree named by path gets no index entry"_test[s::llvm] = [] {
+        // Design 2026-11-27 §3.3.3: the package records the tree it was built with, the pack notes
+        // for whom it holds, and `mcpp emit xpkg --package` refuses it with
+        // `[package-built-outside-the-ecosystem]`: an index cannot supply its environment.
+        const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
+        if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
+        s::project lib(s::case_dir() / "lib", {
+            {"mcpp.toml", std::format("[package]\nname    = \"treelib\"\nversion = \"0.1.0\"\n\n[targets.treelib]\n"
+                                      "kind = \"lib\"\n\n[toolchain]\ndefault = {{ path = \"{}\" }}\n", llvm_root.generic_string())},
+            {"src/treelib.cppm", "export module treelib;\nexport int treelib_value() { return 7; }\n"},
+        });
+        e2e::expect_diagnostic("built with the toolchain at");
+        auto r = lib.mcpp({"pack", "treelib", "--pkg-format", "tar"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto archives = s::glob(lib.at("target/dist"), "treelib-0.1.0-*.tar.gz");
+        expect(fatal(archives.size() == 1)) << s::text(r);
+        e2e::expect_diagnostic("\\[package-built-outside-the-ecosystem\\]");
+        r = lib.mcpp({"emit", "xpkg", "--package", archives.front().string(), "--url", "https://example.org"});
+        expect(!e2e::succeeded(r) && e2e::contains(s::text(r), llvm_root.generic_string())) << s::text(r);
+    };
+
     "876 toolchain phase"_test[s::llvm][s::unix_shell][s::symlink] = [] {
         // `[toolchain] default = { configure = "build.mcpp" }` (mcpp#755): the build program's
         // toolchain phase states the toolchain (a path, reported with its origin; a managed spec,

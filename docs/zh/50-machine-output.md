@@ -647,6 +647,10 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `test-output-collision` | 同一个包的测试程序与可执行目标写同一个文件；消息写出应改名的测试文件或目录 *(2026.12.4.1+)* |
 | `toolchain-has-no-archiver` | 以路径点名的工具链在树中与 PATH 上都没有归档器 *(2026.12.4.1+)* |
 | `compiler-without-modules` | 有单元声明或导入模块，而编译器没有 C++ 模块（GCC 14 之前，或拒绝模块单元的树的驱动） *(2026.12.4.1+)* |
+| `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` 收到的归档不是 `mcpp pack` 写出的 *(2026.12.4.1+)* |
+| `package-without-description` | 早先的 mcpp 写出的库包不带 mcpp-package.json，而条目由它写出 *(2026.12.4.1+)* |
+| `emit-inside-a-package` | `mcpp emit xpkg` 在库包的目录中运行，那不是源码树 *(2026.12.4.1+)* |
+| `package-built-outside-the-ecosystem` | 包由以路径点名的工具链构建，它的环境不是条目能供给的 *(2026.12.4.1+)* |
 | `other` | 一个尚未被赋予记号的拒绝分支 |
 
 **其中一个记号也由 `mcpp build` 自己打印。** `interface-not-provided` 会

@@ -226,6 +226,75 @@ mathkit = "0.1.0"
 
 Nothing about the consumer's manifest says "this one is prebuilt".
 
+### The index entry is written by a command (2026.12.4.1+)
+
+A library package carries `mcpp-package.json`, as a program's package does:
+each leg's triple, each file with its role (`library`, `interface`, `metadata`)
+and digest, and, for a shared leg, its run-time lower bounds (the highest
+`GLIBC_` version it names; the builder's GCC major when it names libstdc++).
+The entry is written from the archive:
+
+```bash
+mcpp pack mathkit --pkg-format tar
+mcpp emit xpkg --package target/dist/mathkit-0.1.0-<tag>.tar.gz --url https://example.org/v0.1.0
+```
+
+The entry takes the address and the sha256 from the archive, lists the systems
+and architectures its legs cover, states each shared leg's lower bounds as
+`deps`, and names the manifest with `mcpp = "mcpp.toml"`: a consumer's build
+reads the rest from the package. Several legs are several `--package`
+arguments, combined into one entry. A compiler is not written into `deps`; the
+consumer states its own.
+
+`emit xpkg` refuses, naming the file the user gave:
+
+| Case | Reason token |
+|---|---|
+| an archive `mcpp pack` did not write | `not-a-package-of-mcpp-pack` |
+| a library package an earlier mcpp wrote, without `mcpp-package.json` | `package-without-description` |
+| `emit xpkg` without `--package` in a library package's directory | `emit-inside-a-package` |
+| a package built with a toolchain named by path | `package-built-outside-the-ecosystem` |
+
+A package built with a toolchain named by path holds for consumers that build
+with the same toolchain; `mcpp pack` notes it, and it is delivered by `path` or
+`git`.
+
+### For build systems other than mcpp (2026.12.4.1+)
+
+Each leg of a package with a header interface carries a pkg-config
+description, `lib/<triple>/pkgconfig/<identity>.pc` (`<namespace>.<name>.pc`
+with a namespace). Everything in it comes from the package's own link intent:
+
+```
+prefix=${pcfiledir}/../../..
+includedir=${prefix}/include
+libdir=${prefix}/lib/x86_64-linux-gnu
+mcpp_abi=x86_64-linux-gnu-gcc16-libstdcxx16-c++23
+
+Name: mathkit
+Cflags: -I${includedir}
+Libs: -L${libdir} -lmathkit
+Libs.private: -lm
+Requires.private: <the package's dependencies, by identity>
+```
+
+`Libs.private` holds the `-l` words of the package's `ldflags`. The prefix is
+relative to the file, so a consumer that uses the package by path reads it as
+it is. The entry places the `.pc` into the environment's pkg-config view with
+the index's own two functions (`relocate_pkgconfig`, `declare_pkgconfig` of
+`xim.pkgindex.sysroot`); in an index without them, the install prints where the
+`.pc` is and succeeds. A package with two legs for one system and architecture
+(two C libraries) shows the environment no `.pc`, which `emit xpkg` notes
+(`emit/two-legs-for-one-system`).
+
+Three limits hold. The `.pc` describes the header interface: a package that
+publishes only module interfaces writes none, noted as `pack/no-header-interface`.
+pkg-config has no ABI check: `mcpp_abi` is readable, and the check is mcpp's
+alone. A static library's package does not carry its dependencies' binaries: a
+consumer outside mcpp needs them and their descriptions in its environment,
+noted as `pack/closure-not-in-package`; a shared library that links its
+dependencies into itself carries the closure.
+
 ### Building inside a package is refused
 
 ```

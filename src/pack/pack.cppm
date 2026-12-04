@@ -660,9 +660,34 @@ std::string_view mode_cli_name(Mode m);
 std::string_view mode_tarball_suffix(Mode m);
 std::optional<Mode> parse_mode(std::string_view s);
 
+// THE RUN-TIME LOWER BOUNDS OF A SHARED LIBRARY, as an index entry's `deps`
+// states them (design 2026-11-27 §3.3.3): the C library from the highest
+// `GLIBC_` version the library names (the reading a program's package makes),
+// and `cxxRuntimeDep` when it names libstdc++. Empty for a file that is no ELF
+// shared object (a static archive names no version).
+//
+// Here, not in mcpp.pack.library: importing mcpp.runtime.elf and
+// mcpp.toolchain.base into that module made GCC 16.1 crash at the first
+// import of mcpp.cli (a segmentation fault reading the BMIs, mcpp#1027).
+std::vector<std::string> shared_library_floors(const std::filesystem::path& artifact,
+                                               std::string_view cxxRuntimeDep);
+
 } // namespace mcpp::pack
 
 namespace mcpp::pack {
+
+std::vector<std::string> shared_library_floors(const std::filesystem::path& artifact,
+                                               std::string_view cxxRuntimeDep) {
+    std::vector<std::string> deps;
+    auto facts = mcpp::runtime::elf::inspect_elf_runtime(artifact);
+    if (!facts) return deps;
+    if (auto floor = mcpp::toolchain::base::highest_glibc(facts->requiredGlibcVersions); !floor.empty())
+        deps.push_back(std::format("xim:glibc@>={}", floor));
+    if (!cxxRuntimeDep.empty())
+        for (auto const& n : facts->needed)
+            if (n.starts_with("libstdc++.so")) { deps.emplace_back(cxxRuntimeDep); break; }
+    return deps;
+}
 
 std::string_view mode_cli_name(Mode m) {
     switch (m) {
