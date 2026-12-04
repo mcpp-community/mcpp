@@ -4,6 +4,13 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- Test planning refuses a test program whose executable would overwrite an executable target
+  from the same package. The diagnostic names both programs and their shared path (mcpp#1028).
+
 ## [2026.11.27.1] - 2026-11-27
 
 ### Changed

@@ -73,6 +73,10 @@ the fixed directory, `mcpp test` notes how many stay programs of their own; when
 it forms no group at all, the note is a degradation, which `--strict` refuses
 (2026.11.13.1+).
 
+Test planning refuses a test program whose executable would replace a program
+built by the same package (@NEXT@+). The diagnostic names both programs and
+the shared path. Rename the test program or the executable target.
+
 `[test] programs = "package"` (2026.11.13.1+) makes every file the package
 discovers one program, named by the first glob's fixed directory (`tests`). At
 most one of its files defines `main`; two are refused, naming both. The program

@@ -1222,6 +1222,31 @@ std::filesystem::path target_output(const mcpp::manifest::Target& t,
            std::format("{}{}", t.name, n.exeSuffix);
 }
 
+// Build and test select different targets, but share the product directory.
+std::optional<std::string> test_output_collision(
+    const mcpp::manifest::Manifest& manifest,
+    const mcpp::toolchain::triple::ArtifactNaming& naming,
+    const std::filesystem::path& productDir,
+    bool applicationsAreExecutables,
+    const auto& placeProgram) {
+    using Target = mcpp::manifest::Target;
+    std::map<std::filesystem::path, std::string_view> programs;
+    for (const auto& t : manifest.targets) {
+        if (t.kind == Target::Binary || (t.kind == Target::Application && applicationsAreExecutables))
+            programs.emplace(placeProgram(target_output(t, naming)).lexically_normal(), t.name);
+    }
+    for (const auto& t : manifest.targets) {
+        if (t.kind != Target::TestBinary) continue;
+        const auto path = productDir / target_output(t, naming).lexically_relative("bin");
+        if (const auto it = programs.find(path.lexically_normal()); it != programs.end())
+            return std::format(
+                "[test-output-collision] package '{}': test program '{}' ({}) and executable target '{}' "
+                "both write '{}'. Rename the test program or the executable target",
+                manifest.package.name, t.name, t.main, it->second, path.generic_string());
+    }
+    return std::nullopt;
+}
+
 std::vector<std::filesystem::path> runtime_aliases_for_target(
     const mcpp::manifest::Target& t,
     const mcpp::toolchain::triple::ArtifactNaming& n) {
@@ -3935,6 +3960,11 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     for (auto& t : manifest.targets) {
         if (t.kind == mcpp::manifest::Target::TestBinary) { inTestMode = true; break; }
     }
+    const bool applicationsAreExecutables = mcpp::toolchain::triple::application_form(targetTriple)
+        == mcpp::toolchain::triple::ApplicationForm::Executable;
+    if (inTestMode)
+        if (auto why = test_output_collision(manifest, naming, "bin", applicationsAreExecutables, std::identity{}))
+            return std::unexpected(*why);
     for (auto& t : manifest.targets) {
         if (inTestMode && t.kind != mcpp::manifest::Target::TestBinary) continue;
         // An entry target is the beginning of other programs, linked into
@@ -4505,6 +4535,9 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         bool memberTestMode = std::ranges::any_of(pkg.manifest.targets, [](auto const& t) {
             return t.kind == mcpp::manifest::Target::TestBinary;
         });
+        if (memberTestMode)
+            if (auto why = test_output_collision(pkg.manifest, naming, productDir, applicationsAreExecutables, place))
+                return std::unexpected(*why);
         const auto memberExtTable = mcpp::extension_table_for(
             pkg.manifest.buildConfig.moduleExtensions,
             pkg.manifest.buildConfig.deviceExtensions);
