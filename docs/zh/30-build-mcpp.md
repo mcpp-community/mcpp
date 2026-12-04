@@ -172,6 +172,7 @@ int main() {
 | `mcpp::run_host(h)` *(协议 17)* | `mcpp:run-host=` —— `"same-arch"` 或 `"any"`；即 `runner.host` |
 | `mcpp::runner(tok)` *(2026.8.19.2+)* | `mcpp:runner=` —— 见下 |
 | `mcpp::runner_spec` *(协议 19)* | `mcpp:runner-spec=` —— 一条陈述的 runner，与数据中的表逐字段对应；见下 |
+| `mcpp::cps_package` *(协议 22)* | `mcpp:cps-package=` —— 以 CPS 描述声明的、由其他构建系统安装的包，以 `include-dir`、`cflag`、`cxxflag`、`link-flag`、`runtime-search-dir`、`rerun-if-changed` 应用；见下 |
 | `mcpp::xpkg_dir(ns, name)` / `mcpp::xpkg_dir(name)` *(2026.8.19+)* | `[xlings.workspace]` 里声明的包的载荷目录 —— 本 manifest 声明的，或编进本构建程序的某个依赖声明的（2026.9.6.6+）；没声明或没安装时返回 `""`（见下） |
 | `mcpp::xpkg_source(ns, name)` / `mcpp::xpkg_program(ns, name)` *(协议 15)* | 该载荷从哪里来 —— `payload`、`override`、`pending` 或 `""` —— 以及一条覆盖点名的程序 |
 | `mcpp::xpkg_request(ns, name)` / `mcpp::xpkg_pending()` *(协议 15)* | 一个声明了 `provision = "on-request"` 的载荷的目录；尚未安装时请求它，此时 `xpkg_pending()` 为真，程序应当返回（见下） |
@@ -297,6 +298,22 @@ web.submit();
 `{}` 是产物，`{pkg:<name>}` 是 `require()` 中该包的根，由第一次使用该 runner 的 `mcpp run` 或 `mcpp test` 安装，构建
 不安装。一个 runner 只用一种方式陈述：同一名字既由 `runner_spec` 又由逐词调用陈述、同一名字提交两次、没有命令、或
 `host` 不是两个词之一时，在应用任何指令之前拒绝。逐词调用保持原义；覆盖、`enabled` 与每个名字一个提供者遵循数据的规则。
+
+### `cps_package` —— 以 CPS 描述声明一个包（2026.12.4.1+，协议 22）
+
+```cpp
+mcpp::cps_package imaging;
+imaging.name = "Imaging";                       // 包的 CPS 名
+imaging.prefix("third_party/prefix");           // 相对包的根目录，或绝对路径；可多次
+imaging.component("image");                     // 不写：包的默认组件
+imaging.submit();
+```
+
+`version` 要求一个版本，`configuration` 覆盖 profile 的偏好。引擎在各前缀中找到 `<name>.cps`，以构建的平台核对它的
+平台，按组件的要求闭合组件，并在应用与记录任何指令之前，把它们所陈述的作为上表中的指令应用：程序的记录持有这些
+指令，描述改变时程序重新运行。程序运行时前缀已经存在。查找、匹配、配置与拒绝（`cps-no-matching-package`、
+`cps-components-unstated`、`cps-component-not-found`、`cps-description-invalid`）见
+[14 —— Common Package Specification](14-cps.md)。
 ：`toolchain_dir` / `sysroot_dir`（2026.8.19.4+）
 
 ```cpp

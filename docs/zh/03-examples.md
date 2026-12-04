@@ -40,6 +40,7 @@ mcpp build && mcpp run
 |---|---|
 | [`03-pack-static`](../../examples/03-pack-static/) | `mcpp pack --mode static`、`[target.<triple>]`、`[pack]` |
 | [`05-lib-distribution`](../../examples/05-lib-distribution/) | 一个库的接口与它的预编译二进制；从同一份源产出 C 头文件与 C++ 模块 |
+| [`14-cps`](../../examples/14-cps/) | `mcpp::cps_package`：经 CPS 描述读取其他构建系统安装的包；另一个方向见 [`05-lib-distribution/cmake-consumer`](../../examples/05-lib-distribution/cmake-consumer/) |
 
 ### C —— 环境
 

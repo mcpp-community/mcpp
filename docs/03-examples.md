@@ -44,6 +44,7 @@ not repeated.
 |---|---|
 | [`03-pack-static`](../examples/03-pack-static/) | `mcpp pack --mode static`, `[target.<triple>]`, `[pack]` |
 | [`05-lib-distribution`](../examples/05-lib-distribution/) | a library's interface and its prebuilt binaries; a C header and a C++ module from one source |
+| [`14-cps`](../examples/14-cps/) | `mcpp::cps_package`: a package another build system installed, read through its CPS description; [`05-lib-distribution/cmake-consumer`](../examples/05-lib-distribution/cmake-consumer/) is the other direction |
 
 ### C — The environment
 

@@ -227,6 +227,12 @@ enum class Slot : std::size_t {
     // answered by the first (`ambiguous-contract-name`). The engine warns by
     // the registry's row, on a replay too.
     DeprecatedReadings,
+    // Protocol 22 (design 2026-11-27 §3.12.2 two): a package another build
+    // system installed, declared by its CPS description (`mcpp::cps_package`),
+    // one JSON payload. The engine reads it into the slots above before
+    // anything is applied (mcpp.build.cps_package), and the record holds what
+    // it was read into, never the declaration.
+    CpsPackages,
     Count
 };
 inline constexpr std::size_t kSlotCount = static_cast<std::size_t>(Slot::Count);
@@ -282,6 +288,11 @@ enum class Scope {
     // consumer, a test binary or a second executable of the same package, it is
     // the defect #618 reports against `[build] ldflags`.
     TargetLink,
+    // EXPANDED, NEVER APPLIED. A declaration the engine reads into the
+    // directives of the other scopes before anything is applied, so it reaches
+    // the build exactly as those directives do; its slot is empty by the time
+    // `apply` and the record see the program's output.
+    Declaration,
 };
 
 // How the raw wire value is normalized before it is stored. Applied ONCE, at
@@ -325,7 +336,7 @@ struct Def {
     int              sinceProtocol;
 };
 
-inline constexpr std::array<Def, 41> kTable{{
+inline constexpr std::array<Def, 42> kTable{{
     //  wire                    tag                  slot                    scope                  transform                must   missingPrefix                 missingSuffix                                    since
     {"cxxflag",             "cxxflag",           Slot::CxxFlags,         Scope::PackagePrivate, Transform::Verbatim,      false, "",                           "",                                              1},
     {"cflag",               "cflag",             Slot::CFlags,           Scope::PackagePrivate, Transform::Verbatim,      false, "",                           "",                                              1},
@@ -442,6 +453,12 @@ inline constexpr std::array<Def, 41> kTable{{
     {"diagnostic",          "diagnostic",        Slot::Diagnostics,      Scope::Advisory,       Transform::Verbatim,      false, "", "", 14},
     {"undeclared-tool",     "undeclared-tool",   Slot::UndeclaredTools,  Scope::Advisory,       Transform::Verbatim,      false, "", "", 20},
     {"deprecated",          "deprecated",        Slot::DeprecatedReadings, Scope::Advisory,     Transform::Verbatim,      false, "", "", 21},
+    // A package installed by another build system, by its CPS description
+    // (protocol 22, design 2026-11-27 §3.12.2 two). No tag: it is expanded
+    // into `include-dir`, `cflag`, `cxxflag`, `link-flag`,
+    // `runtime-search-dir` and `rerun-if-changed` lines before the record is
+    // written, and those are what a replay applies.
+    {"cps-package",         "",                  Slot::CpsPackages,      Scope::Declaration,    Transform::Verbatim,      false, "", "", 22},
     {"action",              "action",            Slot::Actions,          Scope::GraphNode,      Transform::Verbatim,      false, "",                           "",                                              1},
     // The probe channel: a rule package measures, the engine compares. See
     // Slot::Facts for the shape of each value.

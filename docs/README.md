@@ -76,6 +76,7 @@ Within a part the order is a reading order, not an alphabet.
 - [11 — Publishing a Library to mcpp-index](11-publishing-a-library.md)
 - [12 — Distributing a Prebuilt Library](12-binary-distribution.md)
 - [13 — Code and Project Style](13-code-and-project-style.md) — the shape of a module, headers, macros, and what mcpp's build adds
+- [14 — The Common Package Specification](14-cps.md) — the `.cps` a library package carries, and a build program's `cps_package`
 
 ### 2x — Toolchains and targets
 

@@ -38,6 +38,21 @@
   platform's `deps` when it states none, as the installer reads it; versions every platform shares
   are written once. `mcpp xpkg parse` refuses a reference to a platform the table has no block for
   and a chain of references that returns to itself (SPEC-001 §10.5).
+- CPS (Common Package Specification 0.15.0) at mcpp's boundary; mcpp's model is unchanged and a
+  package read through CPS is not a node of the dependency graph (docs/14). `mcpp pack` writes,
+  beside each leg's `.pc`, `lib/<triple>/cps/<identity>/<identity>.cps` from the same facts: one
+  component named after the package, the header interface, the `-l` words as `link_libraries`, the
+  dependencies as requirements, the leg's platform and `x_mcpp_abi`; CMake 4.3 and later finds it
+  with the leg's directory as a prefix. `[pack] descriptions` (default `["pkg-config", "cps"]`)
+  selects the descriptions written. The index entry of `mcpp emit xpkg --package` gives the `.cps`
+  its absolute prefix and declares it into the environment's `usr/lib/cps/` with the index's
+  `relocate_cps` and `declare_cps`. A build program's `mcpp::cps_package` (protocol 22) declares a
+  package another build system installed: the engine finds its `.cps` in the prefixes, matches its
+  platform and version, closes the components over their requirements under the configuration the
+  profile prefers, and applies them as `include-dir`, `cflag`, `cxxflag`, `link-flag`,
+  `runtime-search-dir` and `rerun-if-changed`. Reason tokens `cps-no-matching-package`,
+  `cps-components-unstated`, `cps-component-not-found`, `cps-description-invalid`; notes
+  `cps/modules-not-imported`, `cps/component-not-linked` (SPEC-007 R2.5, SPEC-014 §8.1).
 
 ### Changed
 

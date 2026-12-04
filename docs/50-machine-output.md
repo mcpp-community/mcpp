@@ -729,6 +729,10 @@ a program classifying the outcome reads `reason`:
 | `package-without-description` | a library package an earlier mcpp wrote carries no mcpp-package.json, which an index entry is written from *(2026.12.4.1+)* |
 | `emit-inside-a-package` | `mcpp emit xpkg` ran in the directory of a library package, which is not a source tree *(2026.12.4.1+)* |
 | `package-built-outside-the-ecosystem` | the package was built with a toolchain named by path, whose environment no index entry can supply *(2026.12.4.1+)* |
+| `cps-no-matching-package` | a build program's `mcpp::cps_package` names a package no description in its prefixes matches: none is there, or none is for this build's platform or the requested version *(2026.12.4.1+)* |
+| `cps-components-unstated` | a build program's `mcpp::cps_package` names no component, and the package states no default components *(2026.12.4.1+)* |
+| `cps-component-not-found` | a component a `mcpp::cps_package` names, or one of them requires, is not in its package *(2026.12.4.1+)* |
+| `cps-description-invalid` | a file a `mcpp::cps_package` reads is not a CPS description, or its prefix cannot be found from it *(2026.12.4.1+)* |
 | `other` | a refusal whose branch has not been given a token yet |
 
 **One token is also printed by `mcpp build` itself.**

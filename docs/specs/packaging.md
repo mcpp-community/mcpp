@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-014 |
 | 标题 | 打包与分发:链接、闭包、容器三个维度与构建腿,腿的合并,暂存树与包元数据,运行覆盖、单文件、容器列表、签名、压缩、合并与分发描述 |
-| 状态 | 评审中 v2.8 |
-| 版本 | 2.8 |
-| 最后修改 | 2026-11-24 |
-| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1 |
+| 状态 | 评审中 v2.9 |
+| 版本 | 2.9 |
+| 最后修改 | 2026-12-05 |
+| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`(§5)、`.agents/docs/2026-10-30-ecosystem-part2-ide-and-language-service-design.md`(§19.6)、`.agents/docs/2026-10-29-ecosystem-target-sets-packaging-and-editors-design.md`(§4、§13)、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`(§2–§7、§14)、`.agents/docs/2026-10-28-platforms-design.md`(§4.7)、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md`(§2.2、§2.6) |
 | 相关 issue | mcpp#847、mcpp#849、mcpp#860 |
 | 相关规范 | [SPEC-007](build-plugins.md)(包格式提供者、artifact action)、[SPEC-011](concurrency.md)(原子发布)、[SPEC-013](platforms.md)(平台、运行器、载体)、[SPEC-015](target-sets.md)(目标集合与腿) |
@@ -173,6 +173,7 @@ openkal 目标上 `static` 为一个 `.oke`、无 `.okso`,`shared` 为 `.oke` �
 | `universal` | 已弃用(docs/51 的 `pack-universal`):`true` 被拒绝,出路 `[pack] targets = ["openkal"]`;`false` 写出提示后忽略 |
 | `include`、`exclude` | 工程中按 glob 选出的文件（相对工程根），放在暂存树中同样的相对路径下，一个包只放一份（树亦然）；`exclude` 去掉其中匹配的文件；`mcpp-package.json` 中角色为 `resource` |
 | `strip`、`debug_symbols`、`[pack.bundle-project]` | 既有键 |
+| `descriptions` | 库包写给其他构建系统的描述(§8.1):`"pkg-config"`、`"cps"` 的列表;未写为两者,空表为都不写;其他词被拒绝 |
 
 ## 3. 管线
 
@@ -471,6 +472,23 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 
 不带 `--package` 时 `mcpp emit xpkg` 照旧生成源码包的描述。
 
+### 8.1 库包的描述
+
+- `mcpp pack` 为库目标写出的包**必须**带 `mcpp-package.json`(`kind = "library"`,§4.5),它是 mcpp 对该包的权威
+  描述。`.pc` 与 `.cps` 是由同一组事实生成的、写给其他构建系统的写法,mcpp 不读回它们。
+- 带头文件接口的包每条腿写出 `lib/<三元组>/pkgconfig/<身份>.pc` 与 `lib/<三元组>/cps/<身份>/<身份>.cps`
+  (`[pack] descriptions` 所选的那些),在 `mcpp-package.json` 中角色为 `metadata`。`.cps` 合乎 CPS 0.15.0:`cps_path`
+  为 `@prefix@/lib/<三元组>/cps/<身份>`,`compat_version` 按语义化版本,`platform` 取自该腿的三元组与 C++ 标准库,一个
+  以包名为名的组件(静态库为 `archive`,共享库为 `dylib`,PE 上导入库为 `link_location`),`includes` 为
+  `@prefix@/include`,`ldflags` 的 `-l` 词为 `link_libraries`,依赖为包一级的 `requires` 与组件一级的
+  `<依赖>:<名>`(静态库的 `private` 依赖为 `link_requires`,共享库不写),兼容标签为 `x_mcpp_abi`;不写
+  `definitions`。每条腿一个目录,因为读者(CMake 4.5)不比较 `platform`。
+- 只有模块接口的包两者都不写,说明为 `pack/no-header-interface`。
+- `mcpp emit xpkg --package` 为库包写出的条目以 `pcall` 调用索引的 `xim.pkgindex.sysroot`:安装时
+  `relocate_pkgconfig`、`relocate_cps`(写入绝对的前缀),配置时 `declare_pkgconfig`、`declare_cps`(放进环境的
+  `usr/lib/pkgconfig/` 与 `usr/lib/cps/<身份>/`);索引没有这些函数时写出描述所在的目录并成功。同一系统与架构有两条腿
+  时条目不向环境给出两种描述,说明为 `emit/two-legs-for-one-system`。
+
 ## 9. 机器输出
 
 `mcpp pack --message-format json` 打印一个 `mcpp.pack` 信封(docs/50)。`data` 增加:
@@ -530,3 +548,4 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 | 2.5 | 2026-11-16 | mcpp 2026.11.16.1(设计 2026-11-15 N11、N20):§4.3 携带运行器的包不回落到 `PATH`,本机没有时以 126 退出并写出所含各项;`<os>` 取系统表的 `uname`;`--all-programs` 的树中每个程序有自己的启动器;§6 `mcpp::pack_program` 与提供者不提交的原因(N30)。 |
 | 2.7 | 2026-11-23 | mcpp 2026.11.23.1(mcpp#1011):§1.2 部署的对象是闭包的根,其需求按程序的规则解析与携带。 |
 | 2.8 | 2026-11-24 | mcpp 2026.11.24.1:§6 `-o <目录>/` 写入提供者的产物及其在产物目录下消费的输出。 |
+| 2.9 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27 §3.3、§3.12):§2.2 增加 `descriptions`;新增 §8.1 库包的描述:`mcpp-package.json`、每条腿的 `.pc` 与 `.cps`、条目对环境的一面。 |

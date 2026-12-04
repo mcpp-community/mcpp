@@ -145,7 +145,14 @@ export namespace mcpp::build::program_protocol {
 // when it answers a name several dependencies answer by the first. An older
 // engine ignores the line with an unknown-directive warning; no directive of
 // v20 changes spelling.
-inline constexpr int kProtocolVersion = 21;
+// v22 (design 2026-11-27 §3.12.2 two): `mcpp::cps_package`, a package another
+// build system installed, declared by its CPS description, on the wire
+// `mcpp:cps-package={json}`. The engine reads the description and applies what
+// it states as the directives `include-dir`, `cflag`, `cxxflag`, `link-flag`,
+// `runtime-search-dir` and `rerun-if-changed`. Same cost as v5's: a package
+// using it fails on an older engine at the build.mcpp COMPILE. No directive of
+// v21 changes spelling.
+inline constexpr int kProtocolVersion = 22;
 
 // ── Cache-format epoch ─────────────────────────────────────────────────────
 //

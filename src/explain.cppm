@@ -387,6 +387,24 @@ constexpr Entry kEntries[] = {
              "the package was built with a toolchain named by path, whose environment no index entry can supply",
              "Deliver it by `path` or `git`, or pack it with a managed toolchain\n"
              "(`[toolchain] default = \"llvm@...\"`)."},
+    {"cps-no-matching-package", Kind::Reason,
+             "a build program's cps_package names a package no description in its prefixes matches: none is there, or none is for this build's platform or the requested version",
+             "Check that the installation wrote a CPS description (CMake 4.3 or later:\n"
+             "install(PACKAGE_INFO), or CMAKE_INSTALL_EXPORTS_AS_PACKAGE_INFO=ON) and that\n"
+             "the prefix is the installation's; the message lists every candidate and the\n"
+             "field it differs in."},
+    {"cps-components-unstated", Kind::Reason,
+             "a build program's cps_package names no component, and the package states no default components",
+             "Name the components the build uses: `.component(\"<name>\")`; the message\n"
+             "lists the package's components."},
+    {"cps-component-not-found", Kind::Reason,
+             "a component a cps_package names, or a component one of them requires, is not in its package",
+             "Correct the name; the message lists the package's components and the\n"
+             "component that requires the missing one."},
+    {"cps-description-invalid", Kind::Reason,
+             "a file a cps_package reads is not a CPS description, or its prefix cannot be found from it",
+             "The message names the file and what is wrong with it; reinstall the\n"
+             "package, or correct its `cps_path` or `prefix`."},
     {"other", Kind::Reason,
              "a refusal whose branch has not been given a token yet",
              "Read the message: it names the cause and the remedy. Report the case so\n"

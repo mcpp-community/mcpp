@@ -1114,6 +1114,7 @@ compress      = "zstd"              # the default of --compress
 sign          = ["signtool", "sign", "{}"]   # run on each program, image, library and loader before the container
 strip         = true                # default. false ships the artifacts as built
 debug_symbols = "dist/debug"        # separate the debug info here instead of discarding it
+descriptions  = ["pkg-config", "cps"]   # a library package's descriptions for other build systems (14)
 include       = ["share/**", "config/*.toml"]   # project files staged at the same path, once
 exclude       = ["debug/**"]
 

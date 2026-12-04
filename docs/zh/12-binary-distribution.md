@@ -255,10 +255,17 @@ Requires.private: <包的依赖，以其身份为名>
 `Libs.private` 为包的 `ldflags` 中的 `-l` 词。`prefix` 相对该文件给出，以路径使用库包的消费者原样读取它。条目经索引
 自带的两个函数（`xim.pkgindex.sysroot` 的 `relocate_pkgconfig`、`declare_pkgconfig`）把 `.pc` 放进环境的
 pkg-config 视图；索引中没有这两个函数时，安装写出 `.pc` 所在的目录并成功。同一系统与架构有两条腿（两个 C 库）
-的包不向环境给出 `.pc`，`emit xpkg` 说明这一点（`emit/two-legs-for-one-system`）。
+的包不向环境给出 `.pc` 与 `.cps`，`emit xpkg` 说明这一点（`emit/two-legs-for-one-system`）。
 
-边界有三条。`.pc` 描述头文件接口：只有模块接口的包不写它，说明为 `pack/no-header-interface`。pkg-config
-不核对 ABI：`mcpp_abi` 可读，核对只在 mcpp 一侧。静态库包不携带依赖的二进制：mcpp 以外的消费者须在环境中另有
+每条腿在其旁另有一份 CPS 描述 `lib/<triple>/cps/<identity>/<identity>.cps`，取自同一组事实：一个以包名为名的组件
+（`archive` 或 `dylib`，PE 上导入库为 `link_location`）、`@prefix@/include`、`-l` 词作 `link_libraries`、依赖作对其
+自身组件的要求、该腿的平台（`isa`、`kernel`、C 与 C++ 运行时的厂商）与以 `x_mcpp_abi` 写出的标签。CMake 4.3 及以后
+以 `CMAKE_PREFIX_PATH=<包>/lib/<triple>` 找到它并链接 `<identity>::<name>`；两个方向见
+[14 —— Common Package Specification](14-cps.md)。条目以 `relocate_cps`、`declare_cps` 给 `.cps` 写入绝对前缀并放进
+环境的 `usr/lib/cps/`，与 `.pc` 相同。`[pack] descriptions` 选择写出哪几种（默认两种）。
+
+边界有三条。`.pc` 与 `.cps` 描述头文件接口：只有模块接口的包两者都不写，说明为 `pack/no-header-interface`。
+pkg-config 与 CMake 不核对 ABI：`mcpp_abi` 与 `x_mcpp_abi` 可读，核对只在 mcpp 一侧。静态库包不携带依赖的二进制：mcpp 以外的消费者须在环境中另有
 这些依赖及其描述，说明为 `pack/closure-not-in-package`；把依赖链接进自身的共享库包携带闭包。
 
 ### 在包目录内直接构建被拒绝

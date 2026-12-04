@@ -1151,7 +1151,10 @@ CPS 是其中一种被读取的描述。`mcpp-package.json` 仍是 mcpp 的权�
 **六、代码的位置。** `modules/cps/` 是独立的模块包：`mcpp.cps`（模型、读取与补充文件的合并、写出、版本比较、词的互译）
 与 `mcpp.cps.usage`（查找、匹配、组件闭包、配置选择，得出与指令同形的结果），只依赖 JSON 库，单元测试在包内。使用处
 各一个适配文件：`src/pack/library/descriptions.cpp`（`mcpp.pack.library` 的实现单元，`.pc` 与 `.cps` 两种描述都在此）、
-`src/build/cps_package.cppm`（把声明展开为指令）。构建程序一侧只有内置模块中的声明类型与指令表的一行。
+`src/build/build_program/cps_package.cpp`（`mcpp.build.build_program` 的实现单元，把声明展开为指令）。两个适配都是
+实现单元而不是模块：把格式的模块导入 `mcpp.build.build_program` 的接口时，GCC 16.1 在 `src/main.cpp` 的 `import mcpp.cli`
+处崩溃（mcpp#1027 登记的同一类缺陷）；在实现单元中导入，它们不进入任何导入者读取的 BMI。构建程序一侧只有内置模块中的
+声明类型与指令表的一行。
 
 **七、文档与示例。** 新章 docs/14「Common Package Specification」两种语言：立场、两个方向、声明与展开、匹配与拒绝、
 与 pkg-config 的分工。SPEC-014 记写出，SPEC-007 记声明；docs/10、12 记文件，docs/30 记声明，docs/04 记

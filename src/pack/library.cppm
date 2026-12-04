@@ -81,6 +81,12 @@ struct LibraryLeg {
     // reason `archiveTool` is: a fat package's aarch64 leg must not be
     // stripped by the x86_64 host's tool.
     mcpp::pack::StripTools stripTools;
+    // What a description for other build systems states of the leg (design
+    // 2026-11-27 §3.12.2): the C++ standard library it was built against
+    // (`libstdc++`, `libc++`, `msvc-stl`), and whether it holds C++ objects,
+    // whose consumer links the C++ run-time.
+    std::string           cxxStdlib;
+    bool                  cxx = false;
 };
 
 struct LibraryPackPlan {
@@ -124,6 +130,14 @@ struct LibraryPackPlan {
     // Per leg, the run-time lower bounds of a shared leg (measured by
     // mcpp::pack::shared_library_floors), written into the description.
     std::map<std::string, std::vector<std::string>> legDeps;
+    // Which descriptions for other build systems are written (`[pack]
+    // descriptions`): "pkg-config" and "cps". Per dependency of
+    // `dependencies`, its name without the namespace (the component an
+    // mcpp-written `.cps` names), and the dependencies the package's own
+    // interface does not show (`visibility = "private"`).
+    std::vector<std::string>           descriptions{"pkg-config", "cps"};
+    std::map<std::string, std::string> dependencyNames;
+    std::set<std::string>              privateDependencies;
 };
 
 // The name a package's pkg-config description has: `<namespace>.<name>`, or
@@ -167,6 +181,12 @@ std::vector<std::string> archive_remove_command(const std::filesystem::path& too
 } // namespace mcpp::pack
 
 namespace mcpp::pack {
+
+// THE DESCRIPTIONS FOR OTHER BUILD SYSTEMS (design 2026-11-27 §3.3.3, §3.12):
+// each leg's `.pc` and `.cps` as `[pack] descriptions` selects, from the facts
+// the plan holds, and the notes about what they cannot carry. Defined in
+// library/descriptions.cpp, where the formats are; the stage calls it once.
+std::expected<void, LibraryPackError> write_descriptions(const LibraryPackPlan& plan);
 
 namespace {
 
@@ -228,37 +248,6 @@ std::vector<std::string> archive_remove_command(const std::filesystem::path& too
 std::string package_identity(std::string_view ns, std::string_view name) {
     return ns.empty() ? std::string(name) : std::format("{}.{}", ns, name);
 }
-
-namespace {
-
-// One leg's pkg-config description (design 2026-11-27 §3.3.3): everything from
-// the package's own link intent, the prefix relative to the file itself.
-std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
-    std::string requires_;
-    for (auto const& [dep, _] : plan.dependencies) requires_ += (requires_.empty() ? "" : ", ") + dep;
-    std::string libsPrivate;
-    for (auto const& l : plan.systemLibs) libsPrivate += (libsPrivate.empty() ? "" : " ") + l;
-    return std::format(
-        "# Written by mcpp pack. It describes the header interface of this leg;\n"
-        "# `mcpp_abi` is the compatibility tag mcpp checks, which pkg-config does not.\n"
-        "prefix=${{pcfiledir}}/../../..\n"
-        "includedir=${{prefix}}/include\n"
-        "libdir=${{prefix}}/lib/{}\n"
-        "mcpp_abi={}\n\n"
-        "Name: {}\n"
-        "Description: {} {}, a library package written by mcpp pack\n"
-        "Version: {}\n"
-        "{}"
-        "Cflags: -I${{includedir}}\n"
-        "Libs: -L${{libdir}} -l{}\n"
-        "{}",
-        leg.triple, leg.abiTag, package_identity(plan.namespace_, plan.packageName), plan.packageName,
-        plan.packageVersion, plan.packageVersion,
-        requires_.empty() ? std::string{} : std::format("Requires.private: {}\n", requires_),
-        leg.linkName, libsPrivate.empty() ? std::string{} : std::format("Libs.private: {}\n", libsPrivate));
-}
-
-} // namespace
 
 std::expected<std::filesystem::path, LibraryPackError>
 run_library_pack(const LibraryPackPlan& plan)
@@ -537,32 +526,9 @@ run_library_pack(const LibraryPackPlan& plan)
         os << emit_package_manifest(doc);
     }
 
-    // ── for other build systems (design 2026-11-27 §3.3.3) ────────────
+    // ── for other build systems (design 2026-11-27 §3.3.3, §3.12) ─────
     namespace d = mcpp::pack::distribution;
-    const auto identity = package_identity(plan.namespace_, plan.packageName);
-    const bool headers = std::filesystem::is_directory(plan.stagingRoot / "include", ec);
-    if (headers) {
-        for (auto const& leg : plan.legs) {
-            const auto pc = plan.stagingRoot / "lib" / leg.triple / "pkgconfig" / (identity + ".pc");
-            std::filesystem::create_directories(pc.parent_path(), ec);
-            std::ofstream os(pc, std::ios::binary);
-            os << pc_text(plan, leg);
-            if (!os) return std::unexpected(LibraryPackError{ std::format("cannot write '{}'", pc.string()) });
-        }
-    } else {
-        mcpp::diag::note("pack/no-header-interface", std::format(
-            "{} publishes a module interface and no header interface: no .pc is written, so a build "
-            "system other than mcpp has no description to read", identity));
-    }
-    if (!plan.targetShared && !plan.dependencies.empty()) {
-        std::string deps;
-        for (auto const& [dep, _] : plan.dependencies) deps += (deps.empty() ? "" : ", ") + dep;
-        mcpp::diag::note("pack/closure-not-in-package", std::format(
-            "{} is a static library with dependencies ({}), which the package does not carry: a "
-            "consumer outside mcpp needs their binaries and descriptions in its environment. A shared "
-            "library, or these dependencies published as library packages, carry the closure",
-            identity, deps));
-    }
+    if (auto r = write_descriptions(plan); !r) return std::unexpected(r.error());
     // The package's description, as a program's package writes it: each
     // file with its role, leg and digest, and what an index entry reads.
     {
@@ -584,7 +550,9 @@ run_library_pack(const LibraryPackPlan& plan)
             if (path.starts_with("lib/") && std::distance(rel.begin(), rel.end()) > 2) {
                 const auto triple = (++parts)->string();
                 stated.leg[path] = triple;
-                stated.role[path] = path.find("/pkgconfig/") != std::string::npos ? "metadata" : "library";
+                const bool description = path.find("/pkgconfig/") != std::string::npos
+                                      || path.find("/cps/") != std::string::npos;
+                stated.role[path] = description ? "metadata" : "library";
             } else if (path.starts_with("include/") || path.starts_with("interface/")) {
                 stated.role[path] = "interface";
             } else {

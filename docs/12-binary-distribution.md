@@ -284,13 +284,27 @@ it is. The entry places the `.pc` into the environment's pkg-config view with
 the index's own two functions (`relocate_pkgconfig`, `declare_pkgconfig` of
 `xim.pkgindex.sysroot`); in an index without them, the install prints where the
 `.pc` is and succeeds. A package with two legs for one system and architecture
-(two C libraries) shows the environment no `.pc`, which `emit xpkg` notes
+(two C libraries) shows the environment no `.pc` and no `.cps`, which `emit xpkg` notes
 (`emit/two-legs-for-one-system`).
 
-Three limits hold. The `.pc` describes the header interface: a package that
-publishes only module interfaces writes none, noted as `pack/no-header-interface`.
-pkg-config has no ABI check: `mcpp_abi` is readable, and the check is mcpp's
-alone. A static library's package does not carry its dependencies' binaries: a
+Beside it, each leg carries a CPS description,
+`lib/<triple>/cps/<identity>/<identity>.cps`, from the same facts: one
+component named after the package (`archive` or `dylib`, with the import
+library as `link_location` on PE), `@prefix@/include`, the `-l` words as
+`link_libraries`, the dependencies as requirements on their own components,
+the leg's platform (`isa`, `kernel`, the C and C++ run-time vendors) and the
+tag as `x_mcpp_abi`. CMake 4.3 and later finds it with
+`CMAKE_PREFIX_PATH=<package>/lib/<triple>` and links `<identity>::<name>`;
+[14 — The Common Package Specification](14-cps.md) states both directions. The
+entry gives the `.cps` its absolute prefix and places it into the
+environment's `usr/lib/cps/` with `relocate_cps` and `declare_cps`, as it does
+the `.pc`. `[pack] descriptions` selects which of the two are written
+(default both).
+
+Three limits hold. The `.pc` and the `.cps` describe the header interface: a
+package that publishes only module interfaces writes neither, noted as
+`pack/no-header-interface`. pkg-config and CMake have no ABI check: `mcpp_abi`
+and `x_mcpp_abi` are readable, and the check is mcpp's alone. A static library's package does not carry its dependencies' binaries: a
 consumer outside mcpp needs them and their descriptions in its environment,
 noted as `pack/closure-not-in-package`; a shared library that links its
 dependencies into itself carries the closure.

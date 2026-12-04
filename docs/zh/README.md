@@ -72,6 +72,7 @@
 - [11 —— 发布一个库到 mcpp-index](11-publishing-a-library.md)
 - [12 —— 分发预编译库](12-binary-distribution.md)
 - [13 —— 代码与工程风格](13-code-and-project-style.md)——模块的形态、头文件、宏,以及 mcpp 的构建所增加的
+- [14 —— Common Package Specification](14-cps.md)——库包带的 `.cps`，以及构建程序的 `cps_package`
 
 ### 2x —— 工具链与目标
 

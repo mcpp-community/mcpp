@@ -4338,6 +4338,19 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         m.packConfig.sign = *v;
     }
     if (auto v = doc->get_bool("pack.universal")) m.packConfig.universal = *v;
+    // `[pack] descriptions`: which descriptions for other build systems a
+    // library package carries (design 2026-11-27 §3.12.2 one).
+    if (auto v = doc->get_string_array("pack.descriptions")) {
+        for (auto const& d : *v)
+            if (d != "pkg-config" && d != "cps")
+                return std::unexpected(error(origin, std::format(
+                    "[pack].descriptions: '{}' is not a description mcpp writes; expected 'pkg-config' "
+                    "| 'cps'", d)));
+        m.packConfig.descriptions = *v;
+    } else if (doc->get_string("pack.descriptions")) {
+        return std::unexpected(error(origin, std::string(
+            "[pack].descriptions is a list: `descriptions = [\"pkg-config\", \"cps\"]`, or `[]` for none")));
+    }
     // `[pack] targets` (SPEC-015 §3.3): a string or a list; each a target or a
     // target set. A set's members are known only with the platform the
     // command selects, so a set is checked for its form here and expanded

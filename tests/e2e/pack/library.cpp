@@ -862,6 +862,44 @@ version = "0.1.0"
             expect(e2e::contains(pc, line)) << "the .pc lacks '" << line << "':\n" << pc;
         const auto description = s::read_file(*pkg / "mcpp-package.json");
         expect(e2e::contains(description, R"("kind": "library")")) << description;
+        // Design 2026-11-27 §3.12.2 one: beside each leg's `.pc`, its `.cps` under
+        // lib/<triple>/cps/<identity>/, the same facts in CPS's words.
+        const auto cpss = s::find_files(*pkg / "lib", R"(.*mathkit\.cps)");
+        expect(fatal(cpss.size() == 1)) << "one .cps per leg, under lib/<triple>/cps/<identity>/";
+        expect(cpss.front().parent_path().parent_path().filename() == "cps"
+               && cpss.front().parent_path().parent_path().parent_path() == pcs.front().parent_path().parent_path())
+            << "the .cps is not beside the .pc: " << cpss.front();
+        const auto cps = s::read_file(cpss.front());
+        for (std::string_view word : {R"("cps_version": "0.15.0")", R"("cps_path": "@prefix@/lib/)", R"("isa": )",
+                                      R"("type": "archive")", R"("includes": [)", R"("@prefix@/include")",
+                                      R"("link_libraries": [)", R"("link_languages": [)", R"("x_mcpp_abi": )",
+                                      R"("default_components": [)"})
+            expect(e2e::contains(cps, word)) << "the .cps lacks '" << word << "':\n" << cps;
+        expect(e2e::contains(description, "/cps/") && e2e::contains(description, R"("metadata")")) << description;
+        // CMake 4.3 and later reads it: the leg's directory is the prefix it searches.
+        if (auto cmake = s::on_path("cmake")) {
+            const auto version = s::run(*cmake, {"--version"}).out;
+            std::smatch m;
+            const std::string v = version;
+            if (std::regex_search(v, m, std::regex(R"(cmake version ([0-9]+)\.([0-9]+))"))
+                && std::pair{std::stoi(m[1]), std::stoi(m[2])} >= std::pair{4, 3}) {
+                s::project cons{tmp / "cmake-consumer", {
+                    {"CMakeLists.txt", "cmake_minimum_required(VERSION 4.3)\nproject(cons LANGUAGES C CXX)\n"
+                                       "find_package(mathkit REQUIRED)\nadd_executable(cons main.c)\n"
+                                       "target_link_libraries(cons mathkit::mathkit)\n"},
+                    {"main.c", "#include <stdio.h>\n#include <mathkit_c.h>\n"
+                               "int main(void) { printf(\"SUM=%d\\n\", mathkit_add(40, 2)); return 0; }\n"}}};
+                const auto legPrefix = pcs.front().parent_path().parent_path().string();
+                auto c = s::run(*cmake, {"-S", cons.at("").string(), "-B", cons.at("b").string(),
+                                         "-DCMAKE_PREFIX_PATH=" + legPrefix});
+                expect(fatal(c.status == 0)) << "CMake did not find the package's .cps:\n" << c.out << c.err;
+                c = s::run(*cmake, {"--build", cons.at("b").string()});
+                expect(fatal(c.status == 0)) << c.out << c.err;
+                const auto exe = s::find_file(cons.at("b"), "cons");
+                expect(fatal(exe.has_value()));
+                expect(s::has_line(s::run(*exe).out, "^SUM=42$"));
+            }
+        }
         if (auto tool = s::on_path("pkg-config")) {
             auto read = s::run(*tool, {"--cflags", "--libs", "--static", "mathkit"}, {},
                                {{"PKG_CONFIG_PATH", pcs.front().parent_path().string()}});
@@ -872,7 +910,7 @@ version = "0.1.0"
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         const auto entry = r.out;
         for (std::string_view word : {R"(mcpp = "mcpp.toml")", "linux = {", "https://example.org/v0.1.0/",
-                                      "declare_pkgconfig", "relocate_pkgconfig"})
+                                      "declare_pkgconfig", "relocate_pkgconfig", "relocate_cps", "declare_cps"})
             expect(e2e::contains(entry, word)) << "the entry lacks '" << word << "':\n" << entry;
 
         // Refused by name.

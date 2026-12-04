@@ -269,6 +269,14 @@ enum class Code {
     PackageWithoutDescription,
     EmitInsideAPackage,
     PackageBuiltOutsideTheEcosystem,
+    // A build program's `mcpp::cps_package` (design 2026-11-27 §3.12.2 two):
+    // no description of the package in the prefixes matches the build; the
+    // declaration names no component and the package states no default; a
+    // component named or required does not exist; a file is not CPS.
+    CpsNoMatchingPackage,
+    CpsComponentsUnstated,
+    CpsComponentNotFound,
+    CpsDescriptionInvalid,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -352,6 +360,10 @@ constexpr std::string_view name(Code c) {
         case Code::PackageWithoutDescription: return "package-without-description";
         case Code::EmitInsideAPackage:   return "emit-inside-a-package";
         case Code::PackageBuiltOutsideTheEcosystem: return "package-built-outside-the-ecosystem";
+        case Code::CpsNoMatchingPackage: return "cps-no-matching-package";
+        case Code::CpsComponentsUnstated: return "cps-components-unstated";
+        case Code::CpsComponentNotFound: return "cps-component-not-found";
+        case Code::CpsDescriptionInvalid: return "cps-description-invalid";
         case Code::Other:                return "other";
     }
     return "other";

@@ -3,8 +3,9 @@
 Both halves of one story, because they are only interesting together:
 
 ```
-producer/    a library with TWO interfaces — a C header and a C++ module
-consumer/    three programs using it: header only, module only, both
+producer/        a library with TWO interfaces — a C header and a C++ module
+consumer/        three programs using it: header only, module only, both
+cmake-consumer/  a C program CMake builds against the same package, through its CPS description
 ```
 
 ```bash
@@ -103,3 +104,18 @@ x86_64-linux-gnu                             # an extern "C" interface only
 A tag names the dimensions the artifact actually constrains, and unnamed ones
 are don't-care. So an `extern "C"` library needs one tag per triple instead of
 one per triple per compiler — no flag, no mode: the shape *is* the statement.
+
+## A consumer that is not mcpp
+
+Each leg of the package carries `lib/<triple>/pkgconfig/mathkit.pc` and
+`lib/<triple>/cps/mathkit/mathkit.cps`, written from the same facts. CMake 4.3
+and later reads the second with the leg's directory as the prefix:
+
+```bash
+cd cmake-consumer
+cmake -S . -B build -DCMAKE_PREFIX_PATH=../producer/target/dist/mathkit-0.1.0-<tag>/lib/<triple>
+cmake --build build && ./build/consume-c      # mathkit_add(40, 2) = 42
+```
+
+The C header is the interface such a consumer uses: CMake does not import C++
+modules through CPS. See [docs/14](../../docs/14-cps.md).

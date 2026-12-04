@@ -1830,9 +1830,9 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
     if (!exts) return std::unexpected(exts.error());
     // Two legs for one system and architecture (two C libraries, two ABIs):
     // the entry describes the package for mcpp and shows the environment no
-    // `.pc`, as it cannot tell which leg a machine takes.
+    // `.pc` and no `.cps`, as it cannot tell which leg a machine takes.
     bool twoLegs = false;
-    std::string blocks, pcDirs;
+    std::string blocks, pcDirs, cpsDirs;
     std::set<std::string> pcSeen;
     for (auto const& [system, byArch] : legs) {
         std::string tmpl, shas;
@@ -1843,15 +1843,17 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
                 if (std::ranges::find(files, leg.asset) == files.end()) files.push_back(leg.asset);
                 if (auto it = leg.asset->pkg.legDeps.find(leg.triple); it != leg.asset->pkg.legDeps.end())
                     deps.insert(it->second.begin(), it->second.end());
-                if (pcSeen.insert(leg.triple).second)
+                if (pcSeen.insert(leg.triple).second) {
                     pcDirs += std::format("{}\"lib/{}/pkgconfig\"", pcDirs.empty() ? "" : ", ", lua_text(leg.triple));
+                    cpsDirs += std::format("{}\"lib/{}/cps\"", cpsDirs.empty() ? "" : ", ", lua_text(leg.triple));
+                }
             }
             if (here.size() > 1) {
                 twoLegs = true;
                 std::string named;
                 for (auto const& leg : here) named += (named.empty() ? "" : " and ") + leg.triple;
                 mcpp::diag::note("emit/two-legs-for-one-system", std::format(
-                    "{} has two legs for {}-{} ({}): the entry shows the environment no .pc, as it cannot "
+                    "{} has two legs for {}-{} ({}): the entry shows the environment no .pc or .cps, as it cannot "
                     "tell which leg a machine takes; publish one package for each ABI",
                     first.name, system, arch, named));
             }
@@ -1880,22 +1882,39 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
             lua_text(prefix), lua_text(tmpl), shas,
             depText.empty() ? std::string{} : std::format("                deps = {{ {} }},\n", depText));
     }
-    const std::string pcFind = std::format(
-        "    local pcdir = nil\n"
-        "    for _, rel in ipairs({{ {} }}) do\n"
-        "        if os.isdir(path.join(pkginfo.install_dir(), rel)) then pcdir = rel break end\n"
-        "    end\n", pcDirs);
-    const std::string relocate = twoLegs || pcDirs.empty() ? std::string{} : pcFind +
-        "    local ok, sysroot = pcall(import, \"xim.pkgindex.sysroot\")\n"
+    // The leg's descriptions for other build systems, found by the directory
+    // the leg has: the `.pc` made absolute and declared into the environment's
+    // pkg-config view, the `.cps` given its absolute `prefix` and declared into
+    // the environment's `usr/lib/cps/` (design 2026-11-27 §3.12.2 five), each by
+    // the index's own functions when it has them.
+    auto find = [](std::string_view var, const std::string& dirs) {
+        return std::format(
+            "    local {0} = nil\n"
+            "    for _, rel in ipairs({{ {1} }}) do\n"
+            "        if os.isdir(path.join(pkginfo.install_dir(), rel)) then {0} = rel break end\n"
+            "    end\n", var, dirs);
+    };
+    const bool describes = !twoLegs && !pcDirs.empty();
+    const std::string sysrootImport = "    local ok, sysroot = pcall(import, \"xim.pkgindex.sysroot\")\n";
+    const std::string relocate = !describes ? std::string{} : find("pcdir", pcDirs) + find("cpsdir", cpsDirs)
+        + sysrootImport +
         "    if pcdir and ok and sysroot and sysroot.relocate_pkgconfig then\n"
         "        sysroot.relocate_pkgconfig(pkginfo.install_dir(), pcdir)\n"
+        "    end\n"
+        "    if cpsdir and ok and sysroot and sysroot.relocate_cps then\n"
+        "        sysroot.relocate_cps(pkginfo.install_dir(), cpsdir)\n"
         "    end\n";
-    const std::string declare = twoLegs || pcDirs.empty() ? std::string{} : pcFind +
-        "    local ok, sysroot = pcall(import, \"xim.pkgindex.sysroot\")\n"
+    const std::string declare = !describes ? std::string{} : find("pcdir", pcDirs) + find("cpsdir", cpsDirs)
+        + sysrootImport +
         "    if pcdir and ok and sysroot and sysroot.declare_pkgconfig then\n"
         "        sysroot.declare_pkgconfig(pkginfo.install_dir(), pcdir, package.name .. \"@\" .. pkginfo.version())\n"
         "    elseif pcdir then\n"
         "        print(package.name .. \": its pkg-config description is in \" .. path.join(pkginfo.install_dir(), pcdir))\n"
+        "    end\n"
+        "    if cpsdir and ok and sysroot and sysroot.declare_cps then\n"
+        "        sysroot.declare_cps(pkginfo.install_dir(), cpsdir, package.name .. \"@\" .. pkginfo.version())\n"
+        "    elseif cpsdir then\n"
+        "        print(package.name .. \": its CPS description is in \" .. path.join(pkginfo.install_dir(), cpsdir))\n"
         "    end\n";
     return std::format(
         "-- Generated by `mcpp emit xpkg --package` from the packages' mcpp-package.json\n"

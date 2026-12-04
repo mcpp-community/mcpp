@@ -907,6 +907,7 @@ compress      = "zstd"              # the default of --compress
 sign          = ["signtool", "sign", "{}"]   # run on each program, image, library and loader before the container
 strip         = true                # default. false ships the artifacts as built
 debug_symbols = "dist/debug"        # separate the debug info here instead of discarding it
+descriptions  = ["pkg-config", "cps"]   # 库包写给其他构建系统的描述（14）
 include       = ["share/**", "config/*.toml"]   # 工程文件，放在包中同样的相对路径下，只放一份
 exclude       = ["debug/**"]
 

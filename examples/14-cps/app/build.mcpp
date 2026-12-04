@@ -1,0 +1,14 @@
+// The package in ../third_party/prefix is described by CPS, as CMake 4.3 and
+// later install it. The declaration names it; the engine reads Greeting.cps and
+// applies what it states (an include directory and a macro here; a library by
+// its path and a run-time directory for a compiled one) as the directives this
+// program could have written by hand.
+import mcpp;
+
+int main() {
+    mcpp::cps_package greeting;
+    greeting.name = "Greeting";
+    greeting.prefix("../third_party/prefix");
+    greeting.submit();
+    return 0;
+}

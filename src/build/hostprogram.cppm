@@ -547,6 +547,40 @@ private:
     json_detail::list cmd_, hosts_, requires_;
     bool overflow_ = false;
 };
+// A PACKAGE ANOTHER BUILD SYSTEM INSTALLED, BY ITS CPS DESCRIPTION (protocol
+// 22; design 2026-11-27 §3.12.2 two). The engine finds `<name>.cps` in the
+// prefixes (relative to this package's root) as CMake does, checks its
+// platform against this build's, takes the components named (else the
+// package's default ones) with what they require, under the configuration
+// this build's profile prefers, and applies what they state as `include_dir`,
+// `cflag`, `cxxflag`, `link_flag`, `runtime_search_dir` and
+// `rerun_if_changed` -- exactly what a program writing those would get. The
+// prefix exists when this program runs: one a `prepare` action fills is named
+// by library, as `link_lib` does.
+//
+//     mcpp::cps_package imaging;
+//     imaging.name = "Imaging";
+//     imaging.prefix("third_party/prefix").component("image");
+//     imaging.submit();
+struct cps_package {
+    const char* name          = "";
+    const char* version       = "";   // the version requested; empty: any
+    const char* configuration = "";   // overrides the profile's preference
+    cps_package& prefix(const char* dir)     { put(prefixes_, dir); return *this; }
+    cps_package& component(const char* c)    { put(components_, c); return *this; }
+    void submit() const {
+        std::printf("mcpp:cps-package={\"name\":");  json_detail::esc(name);
+        std::printf(",\"version\":");                 json_detail::esc(version);
+        std::printf(",\"configuration\":");           json_detail::esc(configuration);
+        if (overflow_) std::printf(",\"overflow\":true");
+        std::printf(",\"prefixes\":[%s]", prefixes_.c_str());
+        std::printf(",\"components\":[%s]}\n", components_.c_str());
+    }
+private:
+    void put(json_detail::list& l, const char* s) { if (!json_detail::add(l, s)) overflow_ = true; }
+    json_detail::list prefixes_, components_;
+    bool overflow_ = false;
+};
 inline void rerun_if_changed(const char* path)    { std::printf("mcpp:rerun-if-changed=%s\n", path); }
 // mcpp#359: re-run when the SET of files matching `pattern` changes — a file
 // appearing or disappearing, not its contents (declare those with

@@ -155,6 +155,7 @@ mcpp.build-record    = { path = "modules/build-record" }
 mcpp.unit-cache      = { path = "modules/unit-cache" }
 mcpp.surface         = { path = "modules/surface" }
 mcpp.notice          = { path = "modules/notice" }
+mcpp.cps             = { path = "modules/cps" }
 
 [target.linux.build]
 sources = ["!src/native/windows/**"]
@@ -194,6 +195,7 @@ members = [
     "modules/unit-cache",
     "modules/surface",
     "modules/notice",
+    "modules/cps",
 ]
 
 # `mcpp build` ignores [dev-dependencies]; only `mcpp test` resolves them.

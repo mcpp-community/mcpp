@@ -262,11 +262,13 @@ export int build_and_pack_library(const std::string& targetName,
         target = &kept;
         std::filesystem::path artifact;
         std::filesystem::path importLib;
+        bool holdsCxx = false;
         for (auto const& lu : ctx->plan.linkUnits) {
             if (lu.targetName != targetName) continue;
             if (lu.kind != mcpp::build::LinkUnit::StaticLibrary
                 && lu.kind != mcpp::build::LinkUnit::SharedLibrary) continue;
             artifact = ctx->outputDir / lu.output;
+            holdsCxx = mcpp::build::link_unit_holds_cxx(ctx->plan, lu);
             // Also from the plan, for the same reason: the link unit knows
             // whether it produced an import library and where.
             if (!lu.importLibrary.empty()) importLib = ctx->outputDir / lu.importLibrary;
@@ -416,6 +418,16 @@ export int build_and_pack_library(const std::string& targetName,
             plan.cxxRuntime   = ctx->manifest.buildConfig.cxxRuntime;
             declaredPlatforms = ctx->manifest.package.platforms;
             plan.dependencies = publishable_dependencies(ctx->manifest);
+            // What a `.cps` names of each dependency: the component its own
+            // description has (its name), and whether the package's interface
+            // shows it (design 2026-11-27 §3.12.2 one).
+            for (auto const& [dep, _] : plan.dependencies) {
+                auto const& spec = ctx->manifest.dependencies.at(dep);
+                plan.dependencyNames[dep] = spec.shortName.empty() ? dep : spec.shortName;
+                if (spec.visibility == "private") plan.privateDependencies.insert(dep);
+            }
+            if (ctx->manifest.packConfig.descriptions)
+                plan.descriptions = *ctx->manifest.packConfig.descriptions;
             // The system libraries the package's own link states, for the
             // `.pc` (design 2026-11-27 §3.3.3); nothing new is stated.
             for (auto const& w : mcpp::manifest::flag_words(ctx->manifest.buildConfig.ldflags))
@@ -492,6 +504,8 @@ export int build_and_pack_library(const std::string& targetName,
                 .objcopy = mcpp::toolchain::binutils_tool(ctx->tc, "objcopy"),
                 .inBandDebugInfo = mcpp::pack::debug_info_is_in_band(triple),
             },
+            .cxxStdlib   = ctx->tc.stdlibId,
+            .cxx         = holdsCxx,
         });
         // A shared leg's run-time lower bounds, as an index entry's `deps`
         // states them; the C++ run-time a NEEDED libstdc++ is takes the

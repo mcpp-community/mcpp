@@ -2119,6 +2119,10 @@ struct PackConfig {
     // §3.3): targets and target sets, as `--target` takes them (`openkal`,
     // `x86_64-linux-musl`). Empty: unstated, the build's target.
     std::vector<std::string>            targets;
+    // The descriptions a library package carries for build systems other
+    // than mcpp (design 2026-11-27 §3.12.2 one): "pkg-config" and "cps".
+    // Unset: both; an empty list: none.
+    std::optional<std::vector<std::string>> descriptions;
 };
 
 // `[workspace]` — multi-package workspace support (0.0.11+).
