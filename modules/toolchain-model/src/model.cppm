@@ -243,6 +243,10 @@ struct Toolchain {
     // Why no std module was found, when the compiler did not answer the
     // question (its probe failed); empty when it answered that it has none.
     std::string                         stdModuleUnanswered;
+    // The answers a driver gave for the std module source that lay outside the
+    // build's roots and were not taken, one per line (design 2026-11-27
+    // §3.1.3); said by the refusal when no answer was taken.
+    std::string                         stdModuleRejected;
     // Whether the clang driver takes `-dumpdir` and names a compile's
     // auxiliary outputs from it, asked of the driver at detection
     // (`mcpp::toolchain::driver_takes_dumpdir`). A driver's own number does

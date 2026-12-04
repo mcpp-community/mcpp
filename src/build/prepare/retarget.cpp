@@ -34,6 +34,8 @@ import mcpp.toolchain.post_install;
 import mcpp.toolchain.abi;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.target_rows;
+import mcpp.toolchain.clang;         // the std module source, asked with the build's words
+import mcpp.toolchain.probe;         // inside_roots, compiler_env
 import mcpp.toolchain.base;
 import mcpp.toolchain.base_probe;
 import mcpp.home;
@@ -449,6 +451,69 @@ step2_retarget_for_retargetable_driver(PrepareState& state) {
           }
       }
       return {};
+}
+
+// THE STD MODULE SOURCE, ASKED WITH THE BUILD'S WORDS (design 2026-11-27
+// §3.1.3, mcpp#1039). Identification asks the driver without a target, for
+// the queries that have none (`mcpp toolchain list`), and holds the answer to
+// the toolchain's tree. A driver that serves several targets answers that
+// question for the host: measured, an NDK clang named the host GCC's
+// `libstdc++.modules.json` without `--target` and nothing with it, and the
+// host's module source reached a precompile for Bionic and libc++. A build
+// knows its words and its roots -- the toolchain's tree and the target base,
+// every file when host libraries are allowed -- so it asks again where the
+// first answer can be another machine's (a cross build of a retargetable
+// driver) or lies outside its roots, as the runtime archives are asked with
+// the link's words. An answer not taken is kept for the refusal that names it.
+// A base, a paired system or a freestanding row decides the module on purpose
+// (each sets or clears it), and nothing is asked.
+void step2_ask_std_module_with_words(PrepareState& state) {
+    if (!state.tc) return;
+    auto& tc = *state.tc;
+    if (tc.compiler != mcpp::toolchain::CompilerId::Clang || mcpp::toolchain::is_msvc_target(tc)) return;
+    if (!tc.base.layers.cxx.empty() || !tc.base.layers.stdModule.empty() || !tc.pairedSysroot.empty()) {
+        tc.stdModuleRejected.clear();   // the driver's answers are not this build's question
+        return;
+    }
+    if (!tc.hasImportStd) return;
+    // Spelled as the hermetic link check spells it: the manifest key or the variable.
+    const auto allowEnv = mcpp::invocation::get("MCPP_ALLOW_HOST_LIBS");
+    const bool hostAllowed = state.m->buildConfig.allowHostLibs || (allowEnv && allowEnv->front() != '0');
+    std::vector<std::filesystem::path> roots;
+    if (!hostAllowed) {
+        roots = mcpp::toolchain::clang::tree_roots(tc);
+        if (!roots.empty() && !tc.base.root.empty()) roots.push_back(tc.base.root);
+    }
+    const bool cross = !tc.crossTargetFlag.empty();
+    if (!cross && mcpp::toolchain::inside_roots(tc.stdModuleSource, roots)) return;
+    // The words the std module's precompile is given (mcpp.toolchain.stdmod):
+    // the target, the base, the library the cfg bypass selects.
+    std::vector<std::string> words;
+    if (cross) {
+        mcpp::toolchain::HostFlagOptions hopt;
+        hopt.cfgBypass         = mcpp::toolchain::HostFlagOptions::CfgBypass::Always;
+        hopt.clangStdlibSelect = true;
+        hopt.cAbiPrebuilt      = tc.cAbiPrebuilt;
+        words = mcpp::toolchain::host_compile_tokens(tc, hopt, mcpp::toolchain::no_escape);
+    }
+    std::vector<std::string> rejected;
+    const auto env = mcpp::toolchain::compiler_env(tc);
+    if (auto p = mcpp::toolchain::clang::find_libcxx_std_module_source(tc.binaryPath, env, words, roots, &rejected)) {
+        std::error_code ec;
+        const auto compat = p->parent_path() / "std.compat.cppm";
+        tc.set_std_modules(*p, std::filesystem::exists(compat, ec) ? compat : std::filesystem::path{});
+        tc.stdModuleRejected.clear();
+        return;
+    }
+    // The first answer stands when it lies inside the roots.
+    if (mcpp::toolchain::inside_roots(tc.stdModuleSource, roots)) return;
+    if (cross)
+        rejected.push_back(std::format("the question without the target answered '{}', outside the build's roots",
+                                       tc.stdModuleSource.generic_string()));
+    tc.clear_std_modules();
+    std::string text;
+    for (auto const& r : rejected) text += (text.empty() ? "" : "\n         ") + r;
+    tc.stdModuleRejected = std::move(text);
 }
 
 // THE SYSTEM A PAIRED PROVIDER SUPPLIES (SPEC-016 §6). The MinGW-w64 provider

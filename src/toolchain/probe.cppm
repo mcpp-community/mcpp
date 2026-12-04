@@ -32,6 +32,24 @@ std::expected<std::string, DetectError> run_capture(const std::vector<std::strin
                                                     const mcpp::run::Env& env = {},
                                                     bool withErrors = false);
 
+// A QUESTION TO A DRIVER (design 2026-11-27 §3.1.3, mcpp#1039): `question`
+// (`-print-library-module-manifest-path`, `--print-file-name=libc++.a`) asked
+// of `compiler` with the words this build calls it with -- its target, its
+// sysroot, `--no-default-config` -- because a driver that serves several
+// targets answers a question without them for the host. Every question mcpp
+// asks a driver about where a file is goes through here; the answer is kept
+// per driver and words (run_capture's cache). Empty: no answer, or the bare
+// name echoed back by a driver that cannot place it.
+std::string ask_driver(const std::filesystem::path& compiler, const std::vector<std::string>& words,
+                       std::string_view question, const mcpp::run::Env& env = {});
+
+// Whether `file` lies under one of `roots`, as spelled (absolute and normal)
+// or with both resolved: the roots a build declared -- the toolchain's tree,
+// the target base. A tree of links holds a file named through its links and
+// the file they lead to only when the tree's driver leads there too (see
+// `clang::tree_roots`). An empty list declares none and holds every file.
+bool inside_roots(const std::filesystem::path& file, const std::vector<std::filesystem::path>& roots);
+
 // Whether a build with this compiler can write compressed debug sections
 // (`-gz=zlib`): the linker its driver runs must read them. An `ld.lld` built
 // without zlib refuses `--compress-debug-sections` while clang says nothing
@@ -345,6 +363,44 @@ bool driver_takes_dumpdir(const std::filesystem::path& compiler, const mcpp::run
     // An answer the driver did not give (it did not start) is not kept.
     if (keep && (yes || !r.output.empty())) std::ofstream(answer) << (yes ? "yes\n" : "no\n");
     return answered[key] = yes;
+}
+
+std::string ask_driver(const std::filesystem::path& compiler, const std::vector<std::string>& words,
+                       std::string_view question, const mcpp::run::Env& env) {
+    std::vector<std::string> argv{compiler.string()};
+    for (auto const& w : words)
+        if (!w.empty()) argv.push_back(w);
+    argv.emplace_back(question);
+    auto r = run_capture(argv, env);
+    if (!r) return {};
+    auto answer = trim_line(*r);
+    if (auto nl = answer.rfind('\n'); nl != std::string::npos) answer = trim_line(answer.substr(nl + 1));
+    // A driver that cannot place a file echoes the bare name back.
+    if (!std::filesystem::path(answer).has_parent_path()) return {};
+    return answer;
+}
+
+bool inside_roots(const std::filesystem::path& file, const std::vector<std::filesystem::path>& roots) {
+    if (roots.empty()) return true;
+    auto spelled = [](const std::filesystem::path& p) {
+        std::error_code ec;
+        auto a = std::filesystem::absolute(p, ec);
+        return (ec ? p : a).lexically_normal();
+    };
+    auto resolved = [&](const std::filesystem::path& p) {
+        std::error_code ec;
+        auto c = std::filesystem::weakly_canonical(p, ec);
+        return ec ? spelled(p) : c.lexically_normal();
+    };
+    auto under = [](const std::filesystem::path& f, const std::filesystem::path& r) {
+        const auto rel = f.lexically_relative(r);
+        return !rel.empty() && *rel.begin() != "..";
+    };
+    const auto fileSpelled = spelled(file), fileResolved = resolved(file);
+    for (auto const& root : roots)
+        if (!root.empty() && (under(fileSpelled, spelled(root)) || under(fileResolved, resolved(root))))
+            return true;
+    return false;
 }
 
 std::expected<std::string, DetectError> run_capture(const std::vector<std::string>& argv,

@@ -52,14 +52,28 @@ bool matches_version_output(std::string_view firstLineLower,
 
 std::optional<std::filesystem::path> find_libcxx_std_module_source(
     const std::filesystem::path& cxx_binary,
-    const mcpp::run::Env& env)
+    const mcpp::run::Env& env,
+    const std::vector<std::string>& words,
+    const std::vector<std::filesystem::path>& roots,
+    std::vector<std::string>* rejected)
 {
-    auto manifest_r = mcpp::toolchain::run_capture(
-        { cxx_binary.string(), "-print-library-module-manifest-path" }, env);
-    if (manifest_r) {
-        auto manifestPath = std::filesystem::path(
-            mcpp::toolchain::trim_line(*manifest_r));
-        if (!manifestPath.empty() && std::filesystem::exists(manifestPath)) {
+    std::string asked;
+    for (auto const& w : words) asked += (asked.empty() ? "" : " ") + w;
+    // An answer outside the build's roots is the host's, or another target's:
+    // said, and the next probe asked.
+    auto take = [&](const std::filesystem::path& p, std::string_view question) {
+        if (mcpp::toolchain::inside_roots(p, roots)) return true;
+        if (rejected)
+            rejected->push_back(std::format("`{}{}{}` answered '{}', outside the build's roots",
+                                            question, asked.empty() ? "" : " ", asked, p.generic_string()));
+        return false;
+    };
+    const auto manifestAnswer = mcpp::toolchain::ask_driver(
+        cxx_binary, words, "-print-library-module-manifest-path", env);
+    {
+        auto manifestPath = std::filesystem::path(manifestAnswer);
+        if (!manifestPath.empty() && std::filesystem::exists(manifestPath)
+            && take(manifestPath, "-print-library-module-manifest-path")) {
             std::ifstream is(manifestPath);
             std::stringstream ss;
             ss << is.rdbuf();
@@ -79,7 +93,7 @@ std::optional<std::filesystem::path> find_libcxx_std_module_source(
                         std::error_code ec;
                         auto canon = std::filesystem::weakly_canonical(p, ec);
                         if (!ec) p = canon;
-                        if (std::filesystem::exists(p)) return p;
+                        if (std::filesystem::exists(p) && take(p, "-print-library-module-manifest-path")) return p;
                     }
                 }
                 cursor = logical + 1;
@@ -108,17 +122,16 @@ std::optional<std::filesystem::path> find_libcxx_std_module_source(
     // would have been written against llvm, passed, and then been a guessed
     // layout for the next payload -- which is the mistake the line this
     // replaces made with `bin/../share`.
-    if (auto lib_r = mcpp::toolchain::run_capture(
-            { cxx_binary.string(), "--print-file-name=libc++.a" }, env)) {
-        std::filesystem::path lib(mcpp::toolchain::trim_line(*lib_r));
-        // A driver that cannot place the library echoes the bare name back.
-        if (lib.has_parent_path()) {
+    if (auto answer = mcpp::toolchain::ask_driver(cxx_binary, words, "--print-file-name=libc++.a", env);
+        !answer.empty()) {
+        std::filesystem::path lib(answer);
+        if (take(lib, "--print-file-name=libc++.a")) {
             std::error_code ec;
             auto dir = std::filesystem::weakly_canonical(lib.parent_path(), ec);
             if (ec) dir = lib.parent_path();
             for (int up = 0; up < 4 && !dir.empty(); ++up) {
                 auto cand = dir / "share" / "libc++" / "v1" / "std.cppm";
-                if (std::filesystem::exists(cand)) return cand;
+                if (std::filesystem::exists(cand) && mcpp::toolchain::inside_roots(cand, roots)) return cand;
                 if (!dir.has_relative_path()) break;
                 dir = dir.parent_path();
             }
@@ -132,6 +145,19 @@ std::optional<std::filesystem::path> find_libcxx_std_module_source(
     return std::nullopt;
 }
 
+std::vector<std::filesystem::path> tree_roots(const Toolchain& tc) {
+    if (tc.localRoot.empty() && !mcpp::provider::store_of(tc.binaryPath)) return {};
+    const auto tree = tc.localRoot.empty() ? tc.binaryPath.parent_path().parent_path() : tc.localRoot;
+    std::vector<std::filesystem::path> roots{tree};
+    const auto rel = tc.binaryPath.lexically_normal().lexically_relative(tree.lexically_normal());
+    if (!rel.empty() && *rel.begin() != "..") {
+        std::error_code ec;
+        if (auto real = std::filesystem::weakly_canonical(tc.binaryPath, ec); !ec)
+            if (auto resolved = real.parent_path().parent_path(); resolved != tree) roots.push_back(resolved);
+    }
+    return roots;
+}
+
 void enrich_toolchain(Toolchain& tc, const mcpp::run::Env& env) {
     // Clang targeting MSVC uses MSVC STL, not libc++.
     bool msvTarget = is_msvc_target(tc);
@@ -143,7 +169,13 @@ void enrich_toolchain(Toolchain& tc, const mcpp::run::Env& env) {
     // and are written in place whatever it takes (`output_relocation`).
     tc.takesDumpdir = !msvTarget && mcpp::toolchain::driver_takes_dumpdir(tc.binaryPath, env);
 
-    if (auto p = find_libcxx_std_module_source(tc.binaryPath, env)) {
+    // Asked without a target, for the queries that have none, and held to the
+    // toolchain's tree: a driver that serves several targets answers for the
+    // host without one (mcpp#1039: an NDK clang named the host GCC's
+    // `libstdc++.modules.json`); the next probe finds its own. A build asks
+    // again with its words (prepare, `step2_ask_std_module_with_words`).
+    std::vector<std::string> rejected;
+    if (auto p = find_libcxx_std_module_source(tc.binaryPath, env, {}, tree_roots(tc), &rejected)) {
         tc.set_std_modules(*p, find_libcxx_std_compat_source(tc.binaryPath, env)
                                    .value_or(std::filesystem::path{}));
         // libc++ documents the std module for C++20 and later, and its
@@ -160,6 +192,8 @@ void enrich_toolchain(Toolchain& tc, const mcpp::run::Env& env) {
                 { tc.binaryPath.string(), "--print-file-name=libc++.a" }, env, /*withErrors=*/true); !r)
             tc.stdModuleUnanswered = r.error().message;
     }
+    for (auto const& r : rejected)
+        tc.stdModuleRejected += (tc.stdModuleRejected.empty() ? "" : "\n         ") + r;
 
     if constexpr (mcpplibs::os::is_windows) {
         // Fallback: if libc++ std.cppm not found, look for MSVC STL's std.ixx.
@@ -430,11 +464,12 @@ std::filesystem::path runtime_archive_path(const Toolchain& tc,
         if (auto it = answered.find(key); it != answered.end()) return it->second;
     }
     std::filesystem::path out;
-    if (auto r = mcpp::toolchain::run_capture(argv, mcpp::toolchain::compiler_env(tc))) {
-        std::filesystem::path lib(mcpp::toolchain::trim_line(*r));
+    {
+        std::filesystem::path lib(mcpp::toolchain::ask_driver(
+            tc.binaryPath, driverFlags, std::format("--print-file-name={}", archive),
+            mcpp::toolchain::compiler_env(tc)));
         std::error_code ec;
-        if (lib.has_parent_path() && lib.is_absolute()
-            && std::filesystem::is_regular_file(lib, ec))
+        if (lib.is_absolute() && std::filesystem::is_regular_file(lib, ec))
             out = lib.lexically_normal();
     }
     std::scoped_lock lock(mu);

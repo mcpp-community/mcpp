@@ -165,6 +165,61 @@ E2E custom{"custom", s::home_fixture, [] {
         expect(s::has_line(calls, "^launcher2 .*build\\.mcpp")) << "a changed launcher did not rebuild the build program:\n" << calls;
     };
 
+    "a driver's answer outside the toolchain's tree is not taken"_test[s::llvm][s::unix_shell] = [] {
+        // Design 2026-11-27 §3.1.3 (mcpp#1039): a driver that answers the module-manifest question
+        // with a file outside the tree its table names (here: a host-like `libstdc++.modules.json`
+        // whose `std.cc` does not compile) is not taken; the next probe finds the tree's own
+        // `std.cppm` and `import std` builds. When every answer lies outside, the build is refused
+        // naming each answer not taken.
+        const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
+        if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
+        const auto work = s::case_dir();
+        const auto host = work / "host";
+        auto write = [](const fs::path& file, std::string_view text) {
+            fs::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary) << text;
+        };
+        write(host / "libstdc++.modules.json",
+              R"({"version": 1, "revision": 1, "modules": [{"logical-name": "std", "source-path": "bits/std.cc"}]})");
+        write(host / "bits/std.cc", "#error the module source of another library was taken\n");
+        write(host / "libc++.a", "");
+        const auto driver = work / "driver" / "clang++";
+        auto write_driver = [&](bool archiveOutside) {
+            s::write_executable(driver, std::format(
+                "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in\n"
+                "  -print-library-module-manifest-path) echo '{}'; exit 0;;\n{}"
+                "esac; done\nexec '{}/bin/clang++' \"$@\"\n",
+                (host / "libstdc++.modules.json").string(),
+                archiveOutside ? std::format("  --print-file-name=libc++.a) echo '{}'; exit 0;;\n", (host / "libc++.a").string())
+                               : std::string{},
+                llvm_root.string()));
+        };
+        write_driver(false);
+        s::project app(work / "app", {{"src/main.cpp", "import std;\nint main() { std::println(\"the tree's std module\"); }\n"}});
+        app.write("mcpp.toml", std::format(
+            "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\n"
+            "default = {{ path = \"{}\", tools = {{ cxx = \"{}\" }} }}\n",
+            llvm_root.string(), driver.string()));
+        const s::options o{.env = {{"NO_COLOR", "1"}}};
+        auto r = app.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << "the build took the answer outside the tree: " << s::text(r);
+        const auto bins = s::glob(app.at("target"), "*/*/bin/app");
+        expect(fatal(!bins.empty())) << "no app";
+        expect(e2e::contains(s::run(bins.front()).out, "the tree's std module"));
+
+        // Every probe answers outside the tree: refused, each answer named.
+        write_driver(true);
+        app.remove("target");
+        e2e::expect_diagnostic("provides no std module source");
+        r = app.mcpp({"build"}, o);
+        const auto out = s::text(r);
+        expect(fatal(!e2e::succeeded(r))) << "built with no std module of the tree: " << out;
+        expect(e2e::contains(out, "answers not taken")) << out;
+        expect(e2e::contains(out, (host / "libstdc++.modules.json").generic_string())) << out;
+        expect(e2e::contains(out, (host / "libc++.a").generic_string())) << out;
+        expect(s::lacks(out, "another library was taken")) << out;
+    };
+
     "876 toolchain phase"_test[s::llvm][s::unix_shell][s::symlink] = [] {
         // `[toolchain] default = { configure = "build.mcpp" }` (mcpp#755): the build program's
         // toolchain phase states the toolchain (a path, reported with its origin; a managed spec,

@@ -11,9 +11,25 @@ export namespace mcpp::toolchain::clang {
 bool matches_version_output(std::string_view firstLineLower,
                             std::string_view fullOutputLower);
 
+// THE TOOLCHAIN'S TREE, the root its driver's answers are held to (design
+// 2026-11-27 §3.1.3): the directory a path-named toolchain names, else the
+// one above the driver's `bin/`; with the tree its driver resolves to when
+// the driver lies inside it (a tree of links). Empty for a toolchain of the
+// host (neither managed nor named by path): choosing it is the opt-in to the
+// host's files, as for the hermetic link check.
+std::vector<std::filesystem::path> tree_roots(const Toolchain& tc);
+
+// The std module source libc++ ships, asked of the driver with `words` (the
+// build's target and base; none at identification, where the question is
+// the host's) and taken only inside `roots` (design 2026-11-27 §3.1.3). An
+// answer outside them is not taken: the next probe is asked, and `rejected`
+// gains one line naming the answer and the question.
 std::optional<std::filesystem::path> find_libcxx_std_module_source(
     const std::filesystem::path& cxx_binary,
-    const mcpp::run::Env& env);
+    const mcpp::run::Env& env,
+    const std::vector<std::string>& words = {},
+    const std::vector<std::filesystem::path>& roots = {},
+    std::vector<std::string>* rejected = nullptr);
 
 void enrich_toolchain(Toolchain& tc, const mcpp::run::Env& env);
 

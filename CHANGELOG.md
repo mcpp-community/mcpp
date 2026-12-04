@@ -79,6 +79,12 @@
   follows `exceptions = "wasm"` whether the row or the project stated it. A dependency's C unit
   that calls `setjmp` on `wasm32-emscripten` links under the row's default, under
   `exceptions = "wasm"` alone and with both members stated (mcpp#1029).
+- The `std` module source a clang driver names is taken only inside the toolchain's tree or the
+  target base, and a cross build asks for it with the words its precompile is given. A driver that
+  names the host's `libstdc++.modules.json` (an NDK clang asked without `--target`, on a host whose
+  GCC ships one) no longer hands the host's `bits/std.cc` to the precompile; the next question finds
+  the tree's own `std.cppm`. When no answer is taken, `import std` is refused naming each answer not
+  taken (mcpp#1039).
 - A version stated through a local table of its descriptor (`["1.2.1"] = versions["1.2.1"]`) is
   read through the table. It was read as revision 0, so a package whose entry states revision 1
   was reinstalled by every build and shown as `Downloading`. A version written in a form mcpp does

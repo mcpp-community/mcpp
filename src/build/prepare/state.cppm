@@ -1602,6 +1602,9 @@ std::vector<std::string> platform_unit_cxxflags(const PrepareState& state);
 std::expected<void, std::string> step13_finish_platform(PrepareState& state, BuildContext& ctx);
 // retarget.cpp: a retargetable driver told its target, sysroot and multilib.
 std::expected<void, std::string> step2_retarget_for_retargetable_driver(PrepareState& state);
+// The std module source asked of a clang driver with the build's words, held to
+// the build's roots (design 2026-11-27 §3.1.3).
+void step2_ask_std_module_with_words(PrepareState& state);
 // The system a paired provider supplies to the declared compiler (SPEC-016 §6).
 std::expected<void, std::string> step2_paired_system(PrepareState& state);
 // The platform root a first pass asks the second to read in P1, once.

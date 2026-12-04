@@ -1080,7 +1080,12 @@ step11_std_module_availability_gate(PrepareState& state, bool needsStdModule) {
             state.tc->label(),
             state.tc->stdModuleUnanswered.empty()
                 ? std::string{}
-                : std::format("\n       the compiler did not answer: {}", state.tc->stdModuleUnanswered)));
+                : std::format("\n       the compiler did not answer: {}", state.tc->stdModuleUnanswered))
+            + (state.tc->stdModuleRejected.empty()
+                ? std::string{}
+                : std::format("\n       answers not taken, outside the toolchain's tree and the target base:\n         {}"
+                              "\n       help: use a toolchain that ships the std module for this target, or allow host libraries "
+                              "([build] allow_host_libs = true)", state.tc->stdModuleRejected)));
     }
     // `std.compat` is a second module of the same library, and not every
     // library has it: a package that supplies `std` alone, or a toolset without

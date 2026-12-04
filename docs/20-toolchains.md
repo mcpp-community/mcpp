@@ -1415,6 +1415,17 @@ Each module is compiled once per configuration into the global cache, and
 that imports `std.compat` from a library that does not provide it is refused
 before any compile, naming the library.
 
+A clang driver is asked where its `std` module source is: the module manifest
+(`-print-library-module-manifest-path`), then the directory of `libc++.a`, then
+`share/libc++/v1/` beside the driver. A build asks with the words the module's
+precompile is given (its `--target`, its base, `-stdlib=libc++`), and takes an
+answer only inside the toolchain's tree (the directory a path-named toolchain
+names, or the one above the driver's `bin/` and the one its driver resolves
+to) or the target base; `[build] allow_host_libs = true` takes any answer, and a
+compiler of the host, neither managed nor named by path, is not held. An answer
+outside is not taken and the next question is asked. When no answer is taken,
+`import std` is refused naming each answer not taken (2026.12.4.1+).
+
 ## Project-Level Version Pinning
 
 If a project needs to pin a specific version rather than rely on the global default, declare it in the project's `mcpp.toml`:
