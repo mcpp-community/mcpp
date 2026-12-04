@@ -39,7 +39,7 @@
 | `scan-pass` | 图 | 严格 | 开 | — | 图的扫描先于编译,作为单独的一遍执行 |
 | `split-schedule` | 图 | 形态 | 关 | `[build] bmi_schedule`,`MCPP_BMI_SCHEDULE` | BMI 存在时导入者即开始,不等编译器退出(SPEC-011) |
 | `private-fragment` | 源码 | 源码 | 开 | `[build] private_fragment`(`unit`、`conservative`、`as-written`),`MCPP_PRIVATE_FRAGMENT` | 私有模块片段构建为独立单元(§5) |
-| `batch-fetch` | 取得 | 有条件 | 开 | `[build] batch_fetch`(`waves`、`each`),`MCPP_BATCH_FETCH` | 解析的一步已知的依赖由提供者的一次调用取得;这一批没有完成时每个依赖各自取得 |
+| `batch-fetch` | 取得 | 有条件 | 开 | `[build] batch_fetch`(`waves`、`each`),`MCPP_BATCH_FETCH` | 解析的一步已知的依赖按环境(home 的环境;工程自己的索引的依赖所装入的工程环境)由提供者的一次调用取得;这一批没有完成时每个依赖各自取得 |
 | `plan-locks` | 运行 | 形态 | 开 | `[build] plan_locks`(`selection`、`configuration`),`MCPP_PLAN_LOCKS` | 选择工作区不同成员的命令同时构建一个配置,单元由其发布保护(SPEC-011 §2 第 7 至 10 条) |
 
 ## 2. 级别

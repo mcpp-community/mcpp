@@ -1403,7 +1403,10 @@ std::expected<void, std::string> phase4a_graph_load(PrepareState& state) {
         auto cfg = state.get_cfg(true);
         if (!cfg) return;
         struct Pending { LoadVersionDepCtx ctx; std::string target; };
-        std::vector<Pending> pending;
+        // A dependency of the project's own index installs into the project's
+        // environment, where its install hook finds its siblings of that index;
+        // the rest into the home's. Each environment gets its own wave.
+        std::vector<Pending> home, project;
         for (auto const& item : state.worklist) {
             auto const& spec = item.spec;
             // An exact version of a named namespace, with no patches: what the
@@ -1420,7 +1423,7 @@ std::expected<void, std::string> phase4a_graph_load(PrepareState& state) {
             if (!state.prefetchConsidered.insert(std::format("{}:{}@{}", ctx.ns, ctx.shortName, ctx.version)).second)
                 continue;
             if (!step4a_load_version_dep_locate(state, ctx)) continue;
-            if (ctx.installed || ctx.useProjectEnv || !ctx.luaContent) continue;
+            if (ctx.installed || !ctx.luaContent) continue;
             if (mcpp::manifest::xpkg_name_form_violation_from_lua(*ctx.luaContent)) continue;
             // An inline descriptor with mcpp dependencies has them installed
             // before its own hook runs; the path of one dependency does that.
@@ -1431,34 +1434,41 @@ std::expected<void, std::string> phase4a_graph_load(PrepareState& state) {
             }
             auto target = std::format("{}@{}",
                 mcpp::manifest::xpkg_wire_address(*ctx.luaContent, ctx.ns, ctx.shortName).target, ctx.version);
-            pending.push_back({std::move(ctx), std::move(target)});
+            (ctx.useProjectEnv ? project : home).push_back({std::move(ctx), std::move(target)});
         }
-        // One dependency gains nothing from a wave; its own path says more.
-        if (pending.size() < 2) return;
-        std::vector<std::string> targets;
-        mcpp::fetcher::InstallProgressHandler progress;
-        for (auto const& p : pending) {
-            targets.push_back(p.target);
-            progress.labels.emplace(p.target, mcpp::fetcher::DownloadLabel{
-                std::format("{}.{} v{}", p.ctx.ns, p.ctx.shortName, p.ctx.version),
-                p.ctx.reinstallFrom ? "Updating" : ""});
-        }
-        const auto provider = mcpp::provider::open(mcpp::config::make_xlings_env(**cfg));
-        mcpp::home::Turn turn(provider->state_dir(), mcpp::provider::kStateTurn,
-                              {.resource = "the install state of this home",
-                               .doing = std::format("installing {} dependencies", pending.size())});
-        // Not held: each dependency's own path refuses with why.
-        if (turn.failure()) return;
-        const InstallHookScope hookScope(state);
-        mcpp::fetcher::Fetcher fetcher(**cfg);
-        auto r = fetcher.install(targets, &progress);
-        mcpp::log::verbose("fetcher", std::format("a wave of {} dependencies: {}", targets.size(),
-            !r ? r.error().message : r->exitCode == 0 ? std::string("installed")
-                                   : std::format("the provider exited {}; each not installed is asked alone", r->exitCode)));
-        for (auto& p : pending) {
-            if (!step4a_load_version_dep_locate(state, p.ctx)) continue;
-            if (p.ctx.installed) check_read_revision(state, p.ctx);
-        }
+        auto wave = [&](std::vector<Pending>& pending, bool projectEnv) {
+            // One dependency gains nothing from a wave; its own path says more.
+            if (pending.size() < 2) return;
+            std::string args = R"({"targets":[)";
+            mcpp::fetcher::InstallProgressHandler progress;
+            for (auto const& p : pending) {
+                args += std::format("{}\"{}\"", &p == pending.data() ? "" : ",", p.target);
+                progress.labels.emplace(p.target, mcpp::fetcher::DownloadLabel{
+                    std::format("{}.{} v{}", p.ctx.ns, p.ctx.shortName, p.ctx.version),
+                    p.ctx.reinstallFrom ? "Updating" : ""});
+            }
+            args += R"(],"yes":true})";
+            const auto provider = mcpp::provider::open(projectEnv
+                ? mcpp::config::make_project_xlings_env(**cfg, state.projectIndexRoot())
+                : mcpp::config::make_xlings_env(**cfg));
+            mcpp::home::Turn turn(provider->state_dir(), mcpp::provider::kStateTurn,
+                                  {.resource = "the install state of this home",
+                                   .doing = std::format("installing {} dependencies", pending.size())});
+            // Not held: each dependency's own path refuses with why.
+            if (turn.failure()) return;
+            const InstallHookScope hookScope(state);
+            auto r = provider->call("install_packages", args, &progress);
+            mcpp::log::verbose("fetcher", std::format("a wave of {} dependencies{}: {}", pending.size(),
+                projectEnv ? " of the project's own index" : "",
+                !r ? std::format("{}", r.error()) : r->exitCode == 0 ? std::string("installed")
+                   : std::format("the provider exited {}; each not installed is asked alone", r->exitCode)));
+            for (auto& p : pending) {
+                if (!step4a_load_version_dep_locate(state, p.ctx)) continue;
+                if (p.ctx.installed) check_read_revision(state, p.ctx);
+            }
+        };
+        wave(home, false);
+        wave(project, true);
     };
     state.loadVersionDepVariant = [&](const std::string& depName,
                                       const std::string& ns,

@@ -24,7 +24,7 @@ profile 的各个键,见 [04 —— mcpp.toml](04-mcpp-toml.md);精确规则,见
 | `scan-pass` | 开 | — | 图的扫描先于编译,作为单独的一遍执行 |
 | `split-schedule` | 关 | `[build] bmi_schedule`,`MCPP_BMI_SCHEDULE` | BMI 存在时导入者即开始,不等编译器退出 |
 | `private-fragment` | 开 | `[build] private_fragment`(`unit`、`conservative`、`as-written`),`MCPP_PRIVATE_FRAGMENT` | 私有模块片段构建为独立单元 |
-| `batch-fetch` | 开 | `[build] batch_fetch`(`waves`、`each`),`MCPP_BATCH_FETCH` | 解析的一步已知的依赖由提供者的一次调用取得 |
+| `batch-fetch` | 开 | `[build] batch_fetch`(`waves`、`each`),`MCPP_BATCH_FETCH` | 解析的一步已知的依赖按环境由提供者的一次调用取得：home 的环境，以及工程自己的索引的依赖所装入的工程环境 |
 | `plan-locks` | 开 | `[build] plan_locks`(`selection`、`configuration`),`MCPP_PLAN_LOCKS` | 选择工作区不同成员的命令同时构建同一个配置([07 §5.5](07-workspace.md)) |
 
 `MCPP_BUILDOPT=off mcpp build` 对一次调用给出标准构建:全部条目关闭。没有参数的条目产出的字节与

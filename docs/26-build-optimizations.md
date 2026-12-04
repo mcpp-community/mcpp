@@ -28,7 +28,7 @@ by default; the others are stated by a parameter.
 | `scan-pass` | on | — | The scans of a graph run before its compiles, as a pass of their own |
 | `split-schedule` | off | `[build] bmi_schedule`, `MCPP_BMI_SCHEDULE` | Importers start when a BMI exists, not when its compiler exits |
 | `private-fragment` | on | `[build] private_fragment` (`unit`, `conservative`, `as-written`), `MCPP_PRIVATE_FRAGMENT` | A private module fragment is built as a unit of its own |
-| `batch-fetch` | on | `[build] batch_fetch` (`waves`, `each`), `MCPP_BATCH_FETCH` | The dependencies one step of the resolution knows are fetched by one call of the provider |
+| `batch-fetch` | on | `[build] batch_fetch` (`waves`, `each`), `MCPP_BATCH_FETCH` | The dependencies one step of the resolution knows are fetched by one call of the provider per environment: the home's, and the project's for the dependencies of its own index |
 | `plan-locks` | on | `[build] plan_locks` (`selection`, `configuration`), `MCPP_PLAN_LOCKS` | Commands that select different members of a workspace build one configuration at once ([07 §5.5](07-workspace.md)) |
 
 `MCPP_BUILDOPT=off mcpp build` is the standard build for one invocation: every entry
