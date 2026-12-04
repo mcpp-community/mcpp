@@ -9,10 +9,10 @@
 // applies them as it applies any other. What CPS means -- where a description is, which platform
 // it is for, which components and configuration it gives -- is mcpp.cps's.
 //
-// AN IMPLEMENTATION UNIT OF mcpp.build.build_program, NOT A MODULE OF ITS OWN: importing the
-// format's modules (and the system table) into the build program's interface made GCC 16.1
-// crash at `import mcpp.cli` in src/main.cpp, the shape mcpp#1027 records; imported here, they
-// are no part of any BMI an importer reads.
+// AN IMPLEMENTATION UNIT OF mcpp.build.build_program, NOT A MODULE OF ITS OWN: the format's
+// modules (and the system table) are imported here only, so they are no part of any BMI an
+// importer reads -- a change of the format recompiles no importer, and removing the format
+// removes this file and one call.
 module mcpp.build.build_program;
 
 import std;
