@@ -165,6 +165,11 @@
   not read has no revision rather than revision 0, and `mcpp xpkg parse` refuses it; a revision
   mcpp reads differently from the installer is reported once as `fetch/revision-misread`
   (SPEC-001 §10.5).
+- On Windows a program mcpp starts -- the compiler, a tool -- and its working directory are named
+  as mcpp's process was given their directories (a volume or the working directory) rather than by
+  the physical path the system reports for a handle. Under a substituted drive the compiler is
+  started as `Z:\...`, which a sandbox that admits the drive and not the physical path requires
+  (openkal-windows 0.23.2, which mcpplibs.os resolves to; mcpp#1032).
 
 ## [2026.11.27.1] - 2026-11-27
 
