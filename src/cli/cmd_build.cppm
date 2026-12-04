@@ -235,12 +235,7 @@ namespace {
 void stream_build_events() {
     namespace res = mcpp::build::result;
     res::enable_events(true);
-    mcpp::build::dirlock::set_waiting_observer(
-        [](const mcpp::build::dirlock::Holder& h, std::chrono::milliseconds waited) {
-            res::emit("waiting", {{"holder", {{"pid", h.pid}, {"command", h.command},
-                                              {"client", h.client}, {"startedAt", h.startedAt}}},
-                                  {"waitedMs", waited.count()}});
-        });
+    // `waiting` is emitted by the one wait reporter the CLI sets (cli.cppm).
     mcpp::build::progress::set_step_observer([](std::size_t finished, std::size_t total) {
         res::emit("progress", {{"finished", finished}, {"total", total}});
     });

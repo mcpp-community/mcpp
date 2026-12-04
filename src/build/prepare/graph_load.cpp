@@ -33,6 +33,7 @@ import mcpp.build.backend;      // BuildOptions for the tool sub-build
 import mcpp.build.ninja;        // make_ninja_backend — driving that sub-build
 import mcpp.config;
 import mcpp.buildopt.registry;   // batch-fetch: whether the walk fetches by waves
+import mcpp.build.dirlock;        // refused: a lock not taken, as a refusal
 import mcpp.home.files;   // the home's install turn
 import mcpp.toolchain.fingerprint;   // hash_string: a stable key for a payload's record
 import mcpp.fetcher;
@@ -958,12 +959,11 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
                 ? mcpp::config::make_project_xlings_env(**cfg, state.projectIndexRoot())
                 : mcpp::config::make_xlings_env(**cfg));
             turn.emplace(provider->state_dir(), mcpp::provider::kStateTurn,
-                         std::format("installing {}@{}", depName, version), std::chrono::milliseconds(0),
-                         [](std::string_view holder) {
-                             mcpp::ui::status("Waiting", holder.empty()
-                                 ? std::string("for another mcpp of this home to finish an install")
-                                 : std::format("for another mcpp of this home, {}", holder));
-                         }, &waited);
+                         mcpp::home::LockRequest{.resource = "the install state of this home",
+                                                 .doing = std::format("installing {}@{}", depName, version)},
+                         &waited);
+            if (turn->failure())
+                return std::unexpected(mcpp::build::dirlock::refused(*turn->failure()));
             if (waited)
                 if (auto again = step4a_load_version_dep_locate(state, ctx); !again) return again;
         }
@@ -1444,15 +1444,11 @@ std::expected<void, std::string> phase4a_graph_load(PrepareState& state) {
                 p.ctx.reinstallFrom ? "Updating" : ""});
         }
         const auto provider = mcpp::provider::open(mcpp::config::make_xlings_env(**cfg));
-        bool waited = false;
         mcpp::home::Turn turn(provider->state_dir(), mcpp::provider::kStateTurn,
-                              std::format("installing {} dependencies", pending.size()),
-                              std::chrono::milliseconds(0),
-                              [](std::string_view holder) {
-                                  mcpp::ui::status("Waiting", holder.empty()
-                                      ? std::string("for another mcpp of this home to finish an install")
-                                      : std::format("for another mcpp of this home, {}", holder));
-                              }, &waited);
+                              {.resource = "the install state of this home",
+                               .doing = std::format("installing {} dependencies", pending.size())});
+        // Not held: each dependency's own path refuses with why.
+        if (turn.failure()) return;
         const InstallHookScope hookScope(state);
         mcpp::fetcher::Fetcher fetcher(**cfg);
         auto r = fetcher.install(targets, &progress);

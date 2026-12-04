@@ -30,6 +30,7 @@ import :state;
 
 import std;
 import mcpp.diag;
+import mcpp.build.dirlock;   // refused: a lock not taken, as a refusal
 import mcpp.log;
 import mcpp.build.backend;
 import mcpp.build.build_program;
@@ -1277,12 +1278,9 @@ ensure_build_programs(PrepareState& state, const std::vector<std::size_t>& packa
         fs::create_directories(dir, ec);
         // Two configuration groups of one command may share a host toolchain
         // and a standard: one builds, the other waits and finds it built.
-        std::optional<mcpp::home::FileLock> lock;
-        for (int waited = 0; !(lock = mcpp::home::FileLock::try_acquire(dir)); ++waited) {
-            if (waited == 0)
-                mcpp::log::verbose("host-graph", std::format("waiting for {}", path_text(dir)));
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
+        auto lock = mcpp::home::FileLock::acquire(dir, ".lock",
+            {.resource = std::format("the build programs of {}", path_text(dir)), .doing = "building build programs"});
+        if (!lock) return std::unexpected(mcpp::build::dirlock::refused(lock.error()));
 
         auto record = read_record(dir / "programs.json");
         bool recordChanged = false;

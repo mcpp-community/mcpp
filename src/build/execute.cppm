@@ -958,7 +958,15 @@ void write_build_cache(const std::filesystem::path& projectRoot,
     std::lock_guard lock(cacheWrite);
     auto path = projectRoot / kBuildCacheFile;
     auto fileLock = mcpp::home::FileLock::acquire(
-        path.parent_path(), ".build_cache.lock", {}, std::chrono::hours(1), {});
+        path.parent_path(), ".build_cache.lock",
+        {.resource = "the project's record of its builds (target/.build_cache)", .doing = "recording a build"});
+    // Not held: the build stands, and the next one takes the full path once.
+    if (!fileLock) {
+        mcpp::diag::degraded("build/cache-record",
+                             std::format("{} [{}]", fileLock.error().message(), fileLock.error().token()),
+                             "the next build of this configuration plans in full instead of replaying this one");
+        return;
+    }
     auto entries = read_build_cache(projectRoot);
 
     // Remove the existing entry for this (target, profile) pair. Keying on the
@@ -3344,7 +3352,13 @@ export std::optional<int> try_fast_build(const std::filesystem::path& projectRoo
     // Taken BEFORE admission: a build of this configuration that held it may
     // have rewritten build.ninja (a test graph, another request) while this
     // one waited, and the record is judged against what is there now.
+    // Not taken (the wait limit, or a directory that cannot be locked): the
+    // command refuses here rather than waiting again on the full path.
     auto buildLock = mcpp::build::dirlock::acquire(std::filesystem::path(match->outputDir));
+    if (!buildLock) {
+        mcpp::ui::error(mcpp::build::dirlock::refused(buildLock.error()));
+        return 1;
+    }
 
     // The gates every fast path shares (see admit_recorded_build); what is left
     // here is the project's own tree.
@@ -3455,7 +3469,12 @@ export std::optional<int> try_fast_workspace_build(
         // Each group's directory under its own lock, taken before admission
         // for the reason try_fast_build gives. Groups are visited in one
         // order by every command, so two never wait on each other.
-        locks.push_back(mcpp::build::dirlock::acquire(std::filesystem::path(match->outputDir)));
+        auto groupLock = mcpp::build::dirlock::acquire(std::filesystem::path(match->outputDir));
+        if (!groupLock) {
+            mcpp::ui::error(mcpp::build::dirlock::refused(groupLock.error()));
+            return 1;
+        }
+        locks.push_back(std::move(*groupLock));
         // The gates every fast path shares (see admit_recorded_build). A
         // workspace has no project tree of its own to sweep: its members are
         // recorded roots, each classified by its own package.
@@ -3711,6 +3730,10 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
     // program starts: a program that runs for an hour holds nothing, and a
     // build of the same configuration meanwhile proceeds (mcpp#839).
     auto buildLock = mcpp::build::dirlock::acquire(std::filesystem::path(match->outputDir));
+    if (!buildLock) {
+        mcpp::ui::error(mcpp::build::dirlock::refused(buildLock.error()));
+        return kRunBuildFailed;
+    }
 
     // The gates every fast path shares (see admit_recorded_build), for the
     // reason `mcpp run` is among the paths that need them: it execs the
@@ -3747,7 +3770,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
             validatedBefore))
         return fast_path_declined("run", "ninja relinked an artifact, whose closure the full path validates"); // never execute an artifact not validated for this binding
     fast_path_end(record, true);
-    buildLock.reset();
+    buildLock->reset();
 
     // The cache records the program's path with `/`; the full path spells it
     // natively (`bin\app.exe` on Windows), and so does this one, so that the
@@ -7471,7 +7494,10 @@ fast_test_plan(const std::filesystem::path& projectRoot, const TestOptions& test
     for (auto const& t : record["tests"]) recordedNames.insert(t.value("name", ""));
     if (recordedNames != discoveredNames) return declined("the package's tests are not the recorded ones");
 
-    ctx.buildLock = mcpp::build::dirlock::acquire(outputDir);
+    // A lock not taken declines: the full path refuses with it.
+    auto testLock = mcpp::build::dirlock::acquire(outputDir);
+    if (!testLock) return declined(testLock.error().message());
+    ctx.buildLock = std::move(*testLock);
     if (test_graph_stamp(outputDir / graphFile) != record.value("graph_stamp", ""))
         return declined("the test graph is not the one the record was written with");
     auto admitted = admit_recorded_build(*match, {

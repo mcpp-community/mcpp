@@ -1086,6 +1086,14 @@ std::vector<InvocationVar> invocation_env(const Env& env) {
     }
     if (mcpp::effects::offline_mode())
         vars.push_back({"XLINGS_NET_UNREACHABLE", "mcpp runs offline", true});
+    // ONE LIMIT FOR EVERY WAIT OF THE COMMAND (design 2026-11-27 §3.11.2
+    // point 11): a stated wait limit reaches the provider's own state lock as
+    // XLINGS_LOCK_TIMEOUT, in whole seconds. There `0` waits without end, so
+    // mcpp's `0` (do not wait) is its shortest wait, one second.
+    if (const auto limit = mcpp::home::wait_limit()) {
+        const auto seconds = std::max<long long>(1, (limit->count() + 999) / 1000);
+        vars.push_back({"XLINGS_LOCK_TIMEOUT", std::to_string(seconds), true});
+    }
     return vars;
 }
 
@@ -1126,12 +1134,20 @@ namespace {
 // takes the turn; a caller already holding it (an install in prepare) nests.
 // When the provider writes atomically, the turn orders writers that no longer
 // collide, and costs a lock per install.
-void hold_state_turn(std::optional<mcpp::home::Turn>& t, const Env& env, std::string_view what) {
-    t.emplace(state_dir(env), mcpp::provider::kStateTurn, what, std::chrono::seconds(2),
-              [](std::string_view holder) {
-                  mcpp::log::verbose("xlings", std::format("waiting for the provider's state turn{}{}",
-                                                           holder.empty() ? "" : ", held by ", holder));
-              });
+// False when the turn is not held: the wait limit passed, or its lock cannot
+// be taken. The refusal is said here, once, and the writer does not write.
+[[nodiscard]] std::string refused_turn(const std::optional<mcpp::home::Turn>& t) {
+    if (!t || !t->failure()) return {};
+    return std::format("{} [{}]", t->failure()->message(), t->failure()->token());
+}
+[[nodiscard]] bool hold_state_turn(std::optional<mcpp::home::Turn>& t, const Env& env, std::string_view what) {
+    t.emplace(state_dir(env), mcpp::provider::kStateTurn,
+              mcpp::home::LockRequest{.resource = "the install state of this home", .doing = std::string(what)});
+    if (auto why = refused_turn(t); !why.empty()) {
+        mcpp::ui::error(why);
+        return false;
+    }
+    return true;
 }
 bool writes_state(std::string_view capability) {
     return capability == "install_packages" || capability == "add_repo" || capability == "remove_repo";
@@ -1140,7 +1156,7 @@ bool writes_state(std::string_view capability) {
 
 void select_runtime(const Env& env, std::string_view runtimeId) {
     std::optional<mcpp::home::Turn> turn;
-    hold_state_turn(turn, env, "choosing the runtime");
+    if (!hold_state_turn(turn, env, "choosing the runtime")) return;
     auto inv = invocation(env, { "config", "--runtime", std::string(runtimeId) });
     inv.options.streams = mcpp::run::Streams::discard;
     (void)mcpp::run::execute(inv.argv, inv.options);
@@ -1325,7 +1341,12 @@ call(const Env& env, std::string_view capability,
     // split an event; discarding it lost the one line that names a rejection.
     // It is read only when the call fails.
     std::optional<mcpp::home::Turn> turn;
-    if (writes_state(capability)) hold_state_turn(turn, env, std::format("xlings {}", capability));
+    if (writes_state(capability)) {
+        turn.emplace(state_dir(env), mcpp::provider::kStateTurn,
+                     mcpp::home::LockRequest{.resource = "the install state of this home",
+                                             .doing = std::format("xlings {}", capability)});
+        if (auto why = refused_turn(turn); !why.empty()) return std::unexpected(why);
+    }
     auto inv = invocation(env, { "interface", std::string(capability), "--args", std::string(argsJson) });
     const auto cmd = mcpp::build::command_line::display(inv.argv);
 
@@ -1678,7 +1699,7 @@ int install_with_progress(const Env& env, std::string_view target,
     if (!quiet) print_status("Installing", target);
     mcpp::effects::note_network_access();
     std::optional<mcpp::home::Turn> turn;
-    hold_state_turn(turn, env, std::format("installing {}", target));
+    if (!hold_state_turn(turn, env, std::format("installing {}", target))) return 1;
     auto inv = invocation(env, { "interface", "install_packages", "--args", argsJson });
 
     int resultExitCode = -1;
@@ -1763,7 +1784,7 @@ int install_with_progress(const Env& env, std::string_view target,
 
 int install_direct(const Env& env, std::string_view target, bool quiet) {
     std::optional<mcpp::home::Turn> turn;
-    hold_state_turn(turn, env, std::format("installing {}", target));
+    if (!hold_state_turn(turn, env, std::format("installing {}", target))) return 1;
     auto inv = invocation(env, { "install", std::string(target), "-y" });
     mcpp::effects::note_network_access();
     // An empty standard input. Lines are passed through as the inherited
@@ -1806,7 +1827,7 @@ int download_to(const Env& env, std::span<const std::string> refs, const std::fi
 
 int install_from(const Env& env, const std::filesystem::path& dir, std::span<const std::string> refs) {
     std::optional<mcpp::home::Turn> turn;
-    hold_state_turn(turn, env, std::format("installing from {}", dir.string()));
+    if (!hold_state_turn(turn, env, std::format("installing from {}", dir.string()))) return 1;
     std::vector<std::string> args{"install", "--from", dir.string()};
     args.insert(args.end(), refs.begin(), refs.end());
     args.push_back("-y");
@@ -1817,7 +1838,7 @@ int collect_store(const Env& env, bool dryRun) {
     // A collection removes payloads an install of another process may be
     // about to name: it holds the turn every writer of the home's state holds.
     std::optional<mcpp::home::Turn> turn;
-    if (!dryRun) hold_state_turn(turn, env, "collecting the store");
+    if (!dryRun && !hold_state_turn(turn, env, "collecting the store")) return 1;
     std::vector<std::string> args{"self", "clean"};
     if (dryRun) args.push_back("--dry-run");
     return run_shown(invocation(env, std::move(args)));
@@ -1960,7 +1981,7 @@ void ensure_init(const Env& env, bool quiet) {
     Env globalEnv = env;
     globalEnv.projectDir.clear();
     std::optional<mcpp::home::Turn> turn;
-    hold_state_turn(turn, globalEnv, "initialising the sandbox");
+    if (!hold_state_turn(turn, globalEnv, "initialising the sandbox")) return;
     auto inv = invocation(globalEnv, { "self", "init" });
     inv.options.streams = mcpp::run::Streams::discard;
     inv.options.total = std::chrono::seconds{120};
@@ -2301,10 +2322,12 @@ int update_index_unguarded(const Env& env, bool quiet) {
             return 0;
         }
         auto waited = mcpp::home::FileLock::acquire(
-            paths::index_data(env), ".lock", "a refresh of the package index",
-            std::chrono::milliseconds(500), [&](std::string_view) {
-                if (!quiet) print_status("Waiting", "for the package index another mcpp is refreshing");
-            });
+            paths::index_data(env), ".lock",
+            {.resource = "the package index another mcpp is refreshing", .doing = "refreshing the package index"});
+        if (!waited) {
+            mcpp::ui::error(waited.error().message() + std::format(" [{}]", waited.error().token()));
+            return 1;
+        }
         return 0;
     }
 

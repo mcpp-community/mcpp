@@ -15,9 +15,95 @@ export namespace mcpp::home {
 // concurrent runs meet (design 2026-11-20 §5.19).
 void contention_point();
 
+// ── Holder records ────────────────────────────────────────────────────────
+//
+// WHO LAST HELD A LOCK, as that process wrote it beside the lock
+// (<file>.owner, replaced atomically): a hint, never a fact. The system's lock
+// is the fact; the record is written once the lock is held and never removed,
+// so a record naming a process that no longer exists is every entry's normal
+// state, not a sign of a lock left behind (design 2026-11-27 §3.7).
+struct Holder {
+    std::string pid;
+    std::string command;
+    std::string client;          // MCPP_CLIENT of the holder
+    std::string doing;           // what the holder said it does ("installing compat.fmt v11")
+    std::int64_t startedAt = 0;  // seconds since the epoch, 0 when unknown
+};
+Holder parse_holder(std::string_view record);
+// "pid 1234 (mcpp build -p a, from mcpp-ide, started 8s ago)"; "another mcpp" for no record.
+std::string describe(const Holder& h, std::int64_t now);
+// Whether the process the record names is one this process can see. Not
+// seeing it does not mean it is gone: it may be in another process
+// namespace, a container, or on another machine sharing the home.
+bool holder_visible(const Holder& h);
+// The command that lists the processes holding `file` on this system.
+std::string holder_listing(const std::filesystem::path& file);
+// This process's record; `doing` says what it holds the lock for.
+std::string owner_record(std::string_view doing = {});
+// The command this process runs, as records name it: set once from argv.
+void set_command(std::string command);
+const std::string& command();
+
+// ── Waiting ───────────────────────────────────────────────────────────────
+
+// What a wait is for, and what a holder publishes.
+struct LockRequest {
+    std::string resource;   // what a waiter waits for: "the std module of gcc 15.1.0"
+    std::string doing;      // published in the record once held
+    bool shared = false;    // a shared hold; exclusive otherwise
+    bool bounded = true;    // the wait limit applies (a gate on compile slots is not a state)
+};
+
+// One report of a wait in progress: at 300 ms, 10 s, 30 s, 60 s, then each
+// minute (`first` on the first only). One shape for every wait in mcpp.
+struct WaitReport {
+    std::string resource;
+    std::filesystem::path file;          // the lock file, as given
+    std::string record;                  // the last holder's record
+    std::chrono::milliseconds waited{};
+    bool first = false;
+};
+
+// Why a lock was not taken.
+struct LockFailure {
+    enum class Kind {
+        Unavailable,   // the system cannot lock the file: permissions, a read-only or
+                       // lockless file system, no descriptor left; waiting would not end
+        Exceeded,      // held by another past the wait limit (--lock-wait)
+    };
+    Kind kind = Kind::Unavailable;
+    std::filesystem::path file;
+    std::string resource;
+    std::string reason;                  // the system's words (Unavailable)
+    std::string remedy;                  // by the reason (Unavailable)
+    std::string record;                  // the last holder's record (Exceeded)
+    std::chrono::milliseconds waited{};
+    // The refusal's sentence, with its cause and its remedy.
+    std::string message() const;
+    // The reason token (docs/50): `lock-unavailable`, `lock-wait-exceeded`.
+    std::string_view token() const;
+};
+
+// Renders the reports of every wait; set once by the CLI for every command,
+// so that no wait of mcpp is silent.
+void set_wait_reporter(std::function<void(const WaitReport&)> reporter);
+// The longest a bounded wait lasts, by the four tiers of a default (SPEC-004
+// §2): the override (`--lock-wait`, MCPP_LOCK_WAIT), the project's `[build]
+// lock_wait`, the machine's (config.toml `[build] lock_wait`); none of them:
+// as long as the holder holds (SPEC-011 §2). Each tier is stated when it is
+// read; the first stated is the limit.
+enum class WaitSource { Override, Project, Machine };
+void state_wait_limit(WaitSource source, std::optional<std::chrono::milliseconds> limit);
+std::optional<std::chrono::milliseconds> wait_limit();
+// `30s`, `2m`, `1h`, `500ms`, or a number of seconds; `0` does not wait.
+std::optional<std::chrono::milliseconds> parse_wait(std::string_view text);
+// The time this process spent waiting for locks others held: part of
+// `Finished`'s account.
+std::chrono::milliseconds time_waited();
+
 // ── FileLock ──────────────────────────────────────────────────────────────
 //
-// RAII exclusive non-blocking file lock.
+// RAII file lock, exclusive or shared.
 //   Windows: LockFileEx on a HANDLE
 //   POSIX:   flock(2) on a file descriptor
 // NOT mcpplibs::os::fs::lock, whose POSIX lock is an open file description's
@@ -28,33 +114,27 @@ void contention_point();
 // here (src/native/<system>/lock.cpp) and nowhere else in mcpp.
 class FileLock {
 public:
-    // Try to acquire an exclusive lock on <dir>/.lock (or <dir>/<name>).
-    // Returns nullopt if another process holds the lock.
+    // An exclusive lock on <dir>/.lock (or <dir>/<name>), without waiting:
+    // nothing when another process holds it or the system cannot lock it --
+    // for a caller that does something else then (skip a cache write).
     static std::optional<FileLock> try_acquire(const std::filesystem::path& dir,
                                                std::string_view name = ".lock");
 
-    // WAITS for the lock on <dir>/<name>, which `try_acquire` never does.
-    //
-    // Once held, `owner` is published beside the lock as <dir>/<name>.owner
-    // (replaced atomically): who holds it, for a waiter to name. A sidecar
-    // rather than the lock file's own bytes, because a Windows byte-range lock
-    // is mandatory and would refuse that read. While the lock is taken by
-    // another process, `waiting` is called once, after `notice` has passed,
-    // with what the holder published (empty when it published nothing).
-    //
-    // The wait polls with a backoff from 20 ms to 200 ms rather than blocking
-    // in the kernel: a blocking flock/LockFileEx cannot report the wait, and a
-    // waiter killed by a signal holds nothing either way. nullopt only when
-    // the lock file cannot be created at all (an unwritable directory, whose
-    // build fails on its own terms).
-    // `waited`, when given, is set when the lock was held by another at the
+    // THE ONE WAIT FOR A LOCK. Taken at once when free. Held by another
+    // process: waited for, reported through the wait reporter, until it is
+    // free or the wait limit passes (Exceeded). Not lockable at all
+    // (Unavailable): refused at once, naming the file, the system's reason
+    // and the remedy -- before, such a failure was taken for a holder and
+    // waited for without end. Once held, this process's record is published
+    // beside the lock. The wait polls with a backoff from 20 ms to 200 ms
+    // rather than blocking in the kernel, which could not report.
+    // `waited`, when given, is set when another process held the lock at the
     // first try, however short the wait.
-    static std::optional<FileLock> acquire(
-        const std::filesystem::path& dir, std::string_view name, std::string_view owner,
-        std::chrono::milliseconds notice,
-        const std::function<void(std::string_view holder)>& waiting, bool* waited = nullptr);
+    static std::expected<FileLock, LockFailure> acquire(
+        const std::filesystem::path& dir, std::string_view name, const LockRequest& request,
+        bool* waited = nullptr);
 
-    // What the current holder of <dir>/<name> published (see acquire).
+    // The record the last holder of <dir>/<name> published.
     static std::string holder(const std::filesystem::path& dir, std::string_view name);
 
     ~FileLock();
@@ -79,19 +159,23 @@ private:
 // directory, so every path that reaches the state through a link takes one
 // turn. `waited` is set when another holder was waited out: what that holder
 // wrote is then looked for again. `dir` is made when the directory above it
-// exists; a relative `dir`, or one whose lock cannot be created, gives no turn,
-// and the caller goes on as before the turn existed.
+// exists; a relative `dir` names no state and gives no turn. A turn that is
+// not held -- the wait limit passed, or the file cannot be locked -- says why
+// in `failure`, and the writer refuses with it.
+// A turn the wait limit ended is not held: `failure` says why, and the
+// writer refuses with it.
 class Turn {
 public:
-    Turn(const std::filesystem::path& dir, std::string_view name, std::string_view what,
-         std::chrono::milliseconds notice,
-         const std::function<void(std::string_view holder)>& waiting, bool* waited = nullptr);
+    Turn(const std::filesystem::path& dir, std::string_view name, const LockRequest& request,
+         bool* waited = nullptr);
     ~Turn();
     Turn(const Turn&) = delete;
     Turn& operator=(const Turn&) = delete;
+    const std::optional<LockFailure>& failure() const { return failure_; }
 
 private:
     std::string key_;
+    std::optional<LockFailure> failure_;
 };
 
 // `source` renamed over `destination`, which is not removed first: a failed
@@ -137,7 +221,19 @@ void mark_used(const std::filesystem::path& recordFile);
 
 // The one primitive per system (src/native/<system>/lock.cpp). Not exported.
 namespace mcpp::home::native {
-// An exclusive lock on the file, taken without waiting: the handle, or -1.
-std::intptr_t lock_file(const std::filesystem::path& file);
+// A lock on the file, taken without waiting: the handle; or -1 with `held`
+// when another holds it; or -1 with the system's reason when the file cannot
+// be locked at all, and whether the reason may pass in a moment (Windows
+// refuses an open while another program renames over the file).
+struct Attempt {
+    std::intptr_t handle = -1;
+    bool held = false;
+    bool transient = false;
+    std::string reason;
+    std::string remedy;
+};
+Attempt lock_file(const std::filesystem::path& file, bool shared);
 void unlock_file(std::intptr_t handle);
+// The command that lists the processes holding `file` on this system.
+std::string holder_listing(const std::filesystem::path& file);
 }  // namespace mcpp::home::native

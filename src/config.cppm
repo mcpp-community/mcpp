@@ -576,6 +576,10 @@ keep_days       = 3
 # project whose mcpp.toml does not say ([build] compile_commands). Unset: the
 # database stays in the build directory (target/<triple>/<fp>/).
 # compile_commands = "compile_commands.json"
+# Wait at most this long for a lock another mcpp holds, then refuse
+# (lock-wait-exceeded). Unset: the project's [build] lock_wait, else wait as
+# long as the holder holds. --lock-wait and MCPP_LOCK_WAIT override it.
+# lock_wait = "10m"
 )";
 }
 
@@ -1128,6 +1132,15 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     if (auto v = doc->get_string("build.memory_threshold")) cfg.memoryThreshold = *v;
     else if (auto n = doc->get_int("build.memory_threshold")) cfg.memoryThreshold = std::to_string(*n);
     cfg.compileCommands = doc->get_string("build.compile_commands").value_or("");
+    // The machine's tier of the wait limit (design 2026-11-27 §3.7.2).
+    if (auto v = doc->get_string("build.lock_wait")) {
+        if (auto limit = mcpp::home::parse_wait(*v))
+            mcpp::home::state_wait_limit(mcpp::home::WaitSource::Machine, limit);
+        else
+            mcpp::diag::warning("config", std::format("{}: ignoring [build] lock_wait = \"{}\", which is "
+                                                      "not a duration (\"30s\", \"2m\", \"0\")",
+                                                      cfg.configFile.string(), *v));
+    }
     cfg.defaultToolchain = doc->get_string("toolchain.default").value_or("");
     cfg.defaultTarget    = doc->get_string("toolchain.default_target").value_or("");
     // The system-level configuration (design 2026-10-16 §8.1, §9): what an

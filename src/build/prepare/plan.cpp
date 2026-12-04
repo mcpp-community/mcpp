@@ -1898,7 +1898,11 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
             "the project (--deny write-project)", ctx.outputDir.generic_string()));
     }
     if (!state.overrides.describes()) adopt_predecessor_dir(state, ctx.outputDir);
-    if (!state.overrides.describes()) ctx.buildLock = mcpp::build::dirlock::acquire(ctx.outputDir);
+    if (!state.overrides.describes()) {
+        auto lock = mcpp::build::dirlock::acquire(ctx.outputDir);
+        if (!lock) return std::unexpected(mcpp::build::dirlock::refused(lock.error()));
+        ctx.buildLock = std::move(*lock);
+    }
     std::filesystem::path graphEngine;
     if (!state.overrides.describes()) graphEngine = renew_build_dir(state, ctx.outputDir);
 

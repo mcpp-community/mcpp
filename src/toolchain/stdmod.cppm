@@ -240,19 +240,31 @@ bool metadata_matches(const std::filesystem::path& path, const nlohmann::json& e
         == expected["std_compat_build_commands"];
 }
 
+// THE RECORD IS THE ENTRY'S COMPLETION MARKER (design 2026-11-27 §3.7 point 1):
+// written by the process that built the entry once every file of the parts it
+// lists is in place, by a rename, so a reader sees the previous record or this
+// one and never a part. `parts` lists what is complete: `std`, `std.compat`.
 std::expected<void, StdModError> write_metadata(const std::filesystem::path& path,
-                                                const nlohmann::json& metadata) {
-    std::ofstream os(path, std::ios::binary);
-    if (!os) {
+                                                nlohmann::json metadata,
+                                                const std::vector<std::string>& parts) {
+    metadata["parts"] = parts;
+    if (!mcpp::home::write_replacing(path, metadata.dump(2) + "\n"))
         return std::unexpected(StdModError{
             std::format("cannot write std module metadata '{}'", path.string())});
-    }
-    os << metadata.dump(2) << "\n";
-    if (!os) {
-        return std::unexpected(StdModError{
-            std::format("failed while writing std module metadata '{}'", path.string())});
-    }
     return {};
+}
+
+// The parts a record states complete; none for a record before 2026.12.4.1,
+// which states none.
+std::vector<std::string> recorded_parts(const std::filesystem::path& path) {
+    const auto text = mcpp::home::read_whole(path);
+    if (!text) return {};
+    auto doc = nlohmann::json::parse(*text, nullptr, false);
+    std::vector<std::string> out;
+    if (doc.is_object() && doc.contains("parts") && doc["parts"].is_array())
+        for (auto const& p : doc["parts"])
+            if (p.is_string()) out.push_back(p.get<std::string>());
+    return out;
 }
 
 // Toolchain-declared env (MSVC's INCLUDE/LIB/PATH) applies to every std
@@ -481,33 +493,62 @@ std::expected<StdModule, StdModError> ensure_built(
     const auto& compatCommands = desc.compatCommands;
     const auto& metadata       = derivation->metadata;
     auto metaPath = metadata_path(sm.cacheDir);
-    // ONE BUILDER PER ENTRY. The entry is shared by every build of this home, and two
+    // ONE BUILDER PER ENTRY, AND NO LOCK FOR A READER (design 2026-11-27 §3.7,
+    // SPEC-011 §3). The entry is shared by every build of this home, and two
     // processes that found it missing compiled into the same files at once: the
     // second clang read a std.pcm the first was rewriting (SIGBUS), and a build
-    // went on with no std.o. The check and the build happen under the entry's
-    // lock, so a second process waits and then finds the entry built.
+    // went on with no std.o. A builder holds the entry's lock. A reader does
+    // not: the record is written last, by a rename, and lists the parts it
+    // completed, so a record that lists what this build needs, beside its
+    // files, is a finished entry. Before, every build took the lock, a hit
+    // included, and a holder that never let go stopped every build of the home
+    // that used this toolchain.
+    const bool wantCompat = want_compat && !compatCommands.empty();
+    auto files_of_std = [&] {
+        return std::filesystem::exists(sm.bmiPath) && std::filesystem::exists(sm.objectPath);
+    };
+    auto files_of_compat = [&] { return std::filesystem::exists(desc.compatBmiPath); };
+    auto complete = [&] {
+        if (!metadata_matches(metaPath, metadata)) return false;
+        const auto parts = recorded_parts(metaPath);
+        auto listed = [&](std::string_view p) { return std::ranges::contains(parts, p); };
+        return listed("std") && files_of_std() && (!wantCompat || (listed("std.compat") && files_of_compat()));
+    };
+    auto finished = [&]() -> StdModule {
+        // A hit is a use, stated on the record (mcpp::home::mark_used).
+        mcpp::home::mark_used(metaPath);
+        if (wantCompat) {
+            sm.compatBmiPath    = desc.compatBmiPath;
+            sm.compatObjectPath = desc.compatObjectPath;
+        }
+        return sm;
+    };
+    if (complete()) return finished();
+
     {
         std::error_code ec;
         std::filesystem::create_directories(sm.cacheDir, ec);
     }
-    namespace dirlock = mcpp::build::dirlock;
     auto entryLock = mcpp::home::FileLock::acquire(
-        sm.cacheDir, ".mcpp-build.lock", dirlock::owner_record(), std::chrono::milliseconds(300),
-        [&](std::string_view record) {
-            const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-                                 std::chrono::system_clock::now().time_since_epoch()).count();
-            mcpp::ui::status("Waiting", std::format("for the std module, compiled by {}",
-                                                    dirlock::describe(dirlock::parse_holder(record), now)));
-        });
-    bool std_cached = std::filesystem::exists(sm.bmiPath)
-                   && std::filesystem::exists(sm.objectPath)
-                   && metadata_matches(metaPath, metadata);
-    bool rebuiltStd = false;
-    // A hit is a use, stated on the record (mcpp::home::mark_used).
-    if (std_cached) mcpp::home::mark_used(metaPath);
+        sm.cacheDir, ".mcpp-build.lock",
+        {.resource = std::format("the std module entry of {} {}", tc.label(), cpp_standard),
+         .doing = "building the std module"});
+    if (!entryLock)
+        return std::unexpected(StdModError{mcpp::build::dirlock::refused(entryLock.error())});
+    // Another process may have finished it while this one waited.
+    if (complete()) return finished();
 
-    if (!std_cached) {
+    // What is already there, by a record that matches: a record written before
+    // 2026.12.4.1 lists no parts, and its files are the parts it built -- they
+    // are listed now, once, without compiling them again.
+    const bool matches = metadata_matches(metaPath, metadata);
+    bool stdDone = matches && files_of_std();
+    bool compatDone = matches && stdDone && files_of_compat();
+    if (!stdDone) {
+        // Rebuilt: the record goes first, so no reader takes the entry while
+        // its files are rewritten.
         std::error_code ec;
+        std::filesystem::remove(metaPath, ec);
         std::filesystem::create_directories(sm.bmiPath.parent_path(), ec);
         if (ec) return std::unexpected(StdModError{
             std::format("cannot create '{}': {}", sm.bmiPath.parent_path().string(), ec.message())});
@@ -520,28 +561,25 @@ std::expected<StdModule, StdModError> ensure_built(
                 std::format("expected BMI at '{}' but it wasn't produced; output:\n{}",
                             sm.bmiPath.string(), *out)});
         }
-        rebuiltStd = true;
+        stdDone = true;
+        compatDone = false;
     }
 
     // Build std.compat after std (std.compat imports std; Clang + MSVC), and
     // only for a build that imports it.
-    if (want_compat && !compatCommands.empty()) {
-        const auto& compatBmi = desc.compatBmiPath;
-        if (rebuiltStd || !std::filesystem::exists(compatBmi)
-            || !metadata_matches(metaPath, metadata)) {
-            if (auto out = run_commands(compatCommands, tc); !out) {
-                return std::unexpected(with_coroutine_note(out.error()));
-            }
+    if (wantCompat && !compatDone) {
+        if (auto out = run_commands(compatCommands, tc); !out) {
+            return std::unexpected(with_coroutine_note(out.error()));
         }
-        sm.compatBmiPath    = desc.compatBmiPath;
-        sm.compatObjectPath = desc.compatObjectPath;
+        compatDone = true;
     }
 
-    if (auto r = write_metadata(metaPath, metadata); !r) {
+    std::vector<std::string> parts{"std"};
+    if (compatDone) parts.push_back("std.compat");
+    if (auto r = write_metadata(metaPath, metadata, parts); !r) {
         return std::unexpected(r.error());
     }
-
-    return sm;
+    return finished();
 }
 
 } // namespace mcpp::toolchain

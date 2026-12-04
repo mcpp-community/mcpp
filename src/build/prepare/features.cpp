@@ -9,6 +9,7 @@ import mcpp.build.prepare_inputs;
 import std;
 import mcpp.platform;
 import mcpp.diag;
+import mcpp.build.dirlock;   // refused: a lock not taken, as a refusal
 import mcpp.log;
 import mcpp.build.refusal;
 import mcpp.build.version_floor;
@@ -2091,12 +2092,11 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
                 bpEnv.outDir = dir / "out";
                 bpEnv.genBase = bpEnv.outDir;
                 bpEnv.artifactsDir = dir / "run";
-                outLock = mcpp::home::FileLock::acquire(
-                    dir, "run.lock", std::format("{}'s build program", label), std::chrono::seconds{2},
-                    [&](std::string_view holder) {
-                        mcpp::ui::info("note", std::format("waiting for {} ({})", holder.empty() ? label : holder,
-                                                           mcpp::home::spelling(dir)));
-                    });
+                auto held = mcpp::home::FileLock::acquire(
+                    dir, "run.lock", {.resource = std::format("the output of {}'s build program", label),
+                                      .doing = std::format("running {}'s build program", label)});
+                if (!held) return std::unexpected(mcpp::build::dirlock::refused(held.error()));
+                outLock = std::move(*held);
                 // Its last use, which `mcpp cache gc` collects by.
                 std::ofstream(dir / ".mcpp-used", std::ios::binary | std::ios::trunc);
                 state.programOutDirs[i] = bpEnv.outDir;

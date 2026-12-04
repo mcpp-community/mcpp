@@ -838,11 +838,11 @@ std::expected<void, std::string> retire_compiler_runs(const std::filesystem::pat
     if (!located) return std::unexpected(located.error());
     std::error_code ec;
     if (!std::filesystem::is_directory(located->root, ec)) return {};
-    auto gate = mcpp::home::FileLock::acquire(located->root, "gate.lock", "",
-        std::chrono::milliseconds(300), {});
-    if (!gate) return std::unexpected(std::format(
-        "an mcpp is building {}: it holds the compiler-run gate of {}; it was not cleaned",
-        mcpp::home::spelling(outputDir), mcpp::home::spelling(located->root)));
+    auto gate = mcpp::home::FileLock::acquire(located->root, "gate.lock",
+        {.resource = std::format("the compiler runs of {}", mcpp::home::spelling(outputDir)),
+         .doing = "cleaning the compiler runs"});
+    if (!gate) return std::unexpected(std::format("{}; {} was not cleaned [{}]", gate.error().message(),
+                                                  mcpp::home::spelling(outputDir), gate.error().token()));
     std::filesystem::directory_iterator runs(located->root, ec);
     if (ec) return std::unexpected("cannot inspect the compiler runs of " + mcpp::home::spelling(outputDir));
     for (const auto& entry : runs) {
@@ -876,9 +876,11 @@ std::expected<RunScope, std::string> RunScope::begin(const std::filesystem::path
     state->root = located->root;
     std::filesystem::create_directories(state->root, ec);
     if (ec) return std::unexpected("cannot create compiler-run runtime state: " + ec.message());
-    state->gate = mcpp::home::FileLock::acquire(state->root, "gate.lock", "",
-        std::chrono::milliseconds(300), {});
-    if (!state->gate) return std::unexpected("cannot acquire the compiler-run generation gate");
+    auto gate = mcpp::home::FileLock::acquire(state->root, "gate.lock",
+        {.resource = std::format("the compiler runs of {}", mcpp::home::spelling(outputDir)),
+         .doing = "building"});
+    if (!gate) return std::unexpected(std::format("{} [{}]", gate.error().message(), gate.error().token()));
+    state->gate = std::move(*gate);
     std::filesystem::directory_iterator previous(state->root, ec);
     if (ec) return std::unexpected("cannot inspect previous compiler runs");
     for (const auto& entry : previous) {

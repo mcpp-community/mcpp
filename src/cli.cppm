@@ -46,6 +46,7 @@ import mcpp.home.files;
 import mcpp.build.action_progress;
 import mcpp.build.progress;          // __action reports its start
 import mcpp.build.dirlock;           // the build directory lock names this command
+import mcpp.build.result;            // the `waiting` event of the one wait reporter
 import mcpp.build.execute;           // the sweep after a build (design 2026-10-31 §8.3)
 import mcpp.ui;
 import mcpp.log;
@@ -253,8 +254,13 @@ int enter_system_home(int argc, char** argv) {
     if constexpr (mcpplibs::os::is_posix) mcpplibs::os::posix::set_creation_mask(022);
     mcpp::invocation::set("MCPP_HOME", home.string());
     static std::optional<mcpp::home::FileLock> held;
-    while (!(held = mcpp::home::FileLock::try_acquire(home)))
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    auto lock = mcpp::home::FileLock::acquire(home, ".lock",
+        {.resource = std::format("the machine's home {}", home.string()), .doing = "setting up the machine's home"});
+    if (!lock) {
+        mcpp::ui::error(std::format("{} [{}]", lock.error().message(), lock.error().token()));
+        return 4;
+    }
+    held = std::move(*lock);
     if (!mcpp::home::is_system_home(home))
         std::ofstream(home / std::string(mcpp::home::kHomeMarker)) << "# The machine's mcpp home: written by `mcpp --system`, read by every user.\nmode = \"system\"\n";
     return 0;
@@ -383,6 +389,42 @@ int run(int argc, char** argv) {
         mcpp::build::dirlock::set_command(std::move(command));
     }
 
+    // THE ONE SHAPE OF A WAIT (design 2026-11-27 §3.7 point 4). The first
+    // report names what is waited for, the lock file as given, the last
+    // recorded holder and whether that process is visible here, and how to
+    // bound the wait; each later report is one line. A holder that is not
+    // visible is not known to be gone: it may run in another process
+    // namespace, a container, or on a machine sharing the home. The machine
+    // stream gets the same facts as `waiting` events.
+    mcpp::home::set_wait_reporter([](const mcpp::home::WaitReport& r) {
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto holder = mcpp::home::parse_holder(r.record);
+        const bool visible = mcpp::home::holder_visible(holder);
+        const auto who = mcpp::home::describe(holder, now);
+        if (r.first) {
+            mcpp::ui::status("Waiting", std::format("for {}  ({})", r.resource, r.file.string()));
+            std::string more = std::format("             last recorded holder: {}{}\n", who,
+                holder.pid.empty() ? "" : visible ? ", a process visible here" : ", not a process visible here");
+            if (!holder.pid.empty() && !visible)
+                more += std::format(
+                    "             it may run where this process cannot see it (another process namespace, a "
+                    "container, or a machine sharing this home), or be a process that inherited the file; "
+                    "`{}` lists the holders on this system\n", mcpp::home::holder_listing(r.file));
+            more += "             help: it ends when that process lets go; to stop waiting after a limit, "
+                    "--lock-wait <duration>\n";
+            mcpp::ui::block(more);
+        } else {
+            mcpp::ui::status("Waiting", std::format("{}s for {}, held by {}",
+                std::chrono::duration_cast<std::chrono::seconds>(r.waited).count(), r.resource, who));
+        }
+        mcpp::build::result::emit("waiting", {
+            {"holder", {{"pid", holder.pid}, {"command", holder.command}, {"client", holder.client},
+                        {"startedAt", holder.startedAt}}},
+            {"waitedMs", r.waited.count()}, {"path", r.file.string()}, {"resource", r.resource},
+            {"holderVisible", visible}});
+    });
+
     // ─── --home <dir>: this run's home (design 2026-10-26 §9.1, SPEC-010) ──
     // Exactly MCPP_HOME for this process: the raw home of the two-step
     // selection, so its locator is still followed. Taken out of argv before
@@ -483,6 +525,39 @@ int run(int argc, char** argv) {
             return 2;
         }
         if (!denied.empty()) mcpp::invocation::set("MCPP_DENY_EFFECTS", denied);
+    }
+
+    // ─── --lock-wait <duration> (design 2026-11-27 §3.7.2, D10) ───────────
+    // The longest any wait of this command for a lock another process holds
+    // lasts; published as MCPP_LOCK_WAIT, which the provider's own lock reads
+    // as XLINGS_LOCK_TIMEOUT, so one limit governs every wait of the command.
+    // A value that is not a duration is a usage error before anything runs.
+    {
+        std::optional<std::string> stated = mcpp::invocation::get("MCPP_LOCK_WAIT");
+        bool fromFlag = false;
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view a = argv[i];
+            if (a == "--") break;
+            if (a == "--lock-wait") {
+                if (i + 1 >= argc) { mcpp::ui::error("--lock-wait needs a duration (30s, 2m, 1h, 0)"); return 2; }
+                stated = argv[i + 1];
+                fromFlag = true;
+            } else if (a.starts_with("--lock-wait=")) {
+                stated = std::string(a.substr(12));
+                fromFlag = true;
+            }
+        }
+        if (stated && !stated->empty()) {
+            const auto limit = mcpp::home::parse_wait(*stated);
+            if (!limit) {
+                mcpp::ui::error(std::format("{}: '{}' is not a duration; expected a number with s, m, h or "
+                                            "ms (30s, 2m, 1h, 500ms), or 0 for no wait",
+                                            fromFlag ? "--lock-wait" : "MCPP_LOCK_WAIT", *stated));
+                return 2;
+            }
+            mcpp::home::state_wait_limit(mcpp::home::WaitSource::Override, limit);
+            mcpp::invocation::set("MCPP_LOCK_WAIT", *stated);
+        }
     }
 
     // ─── --quiet / --no-color: pre-scan ─────────────────────────────────
@@ -703,6 +778,9 @@ int run(int argc, char** argv) {
             .global())
         .option(cl::Option("managed-only")
             .help("Fail if a toolchain, payload or plugin tool does not come from the ecosystem")
+            .global())
+        .option(cl::Option("lock-wait").takes_value().value_name("DURATION")
+            .help("Wait at most this long for a lock another mcpp holds, then refuse (30s, 2m, 0; also: MCPP_LOCK_WAIT)")
             .global())
 
         // Answers "what do you speak" without spawning a command that might
