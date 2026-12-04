@@ -393,12 +393,9 @@ if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
         printf '{"kind":"data","dataKind":"download_progress","payload":{"elapsedSec":%s,"files":[{"name":"compat:compat.one@1.0.0","downloadedBytes":%s,"totalBytes":%s,"started":true,"finished":%s},{"name":"compat:compat.two@1.0.0","downloadedBytes":%s,"totalBytes":%s,"started":true,"finished":%s}]}}\n' "$@"
     }
     frame 0.1 0 0 false 0 0 false
-    sleep 0.3
     echo "Source compat:compat.one@1.0.0 example.invalid (attempt 1)" >&2
     frame 0.4 512 1024 false 0 0 false
-    sleep 0.3
     frame 0.7 1024 1024 true 512 1024 false
-    sleep 0.3
     frame 1.0 1024 1024 true 1024 1024 true
     printf '{"kind":"result","exitCode":0}\n'
     exit 0
