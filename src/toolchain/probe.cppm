@@ -441,7 +441,7 @@ bool driver_compiles_modules(const std::filesystem::path& compiler, const std::v
     std::vector<std::string> argv{compiler.string()};
     argv.insert(argv.end(), words.begin(), words.end());
     auto key = probe_cache_key(argv, env, true);
-    key += "\x1fexport-module";
+    key += "\x1f" "export-module";
     return kept_probe("modules", key, why, [&](const std::filesystem::path& work) {
         std::error_code ec;
         const auto tag = std::format("{:x}", std::random_device{}());
