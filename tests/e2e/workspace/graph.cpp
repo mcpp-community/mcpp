@@ -743,10 +743,13 @@ int main() {
         // Design 2026-11-27 §3.7.1, SPEC-011 §2 items 7 to 10. A: while member a's plan is held,
         // a build of member b proceeds without waiting, and places the unit of the library both
         // reach instead of compiling it. B: a build of a waits for a's plan, and one that may not
-        // wait is refused naming the plan. C: a plan build holds the configuration shared, so a
-        // shared holder does not stop it; D: `--cache off` holds the configuration alone, and
-        // waits for a shared holder. E: `mcpp why toolchain` states the holding and its reason,
-        // and the entry's parameter turns it off.
+        // wait (`--lock-wait 0`) is refused naming the plan and the limit. C: a plan build holds the
+        // configuration shared, so a shared holder does not stop it; D: `--cache off` holds the
+        // configuration alone, and waits for a shared holder. E: `mcpp why toolchain` states the
+        // holding and its reason, and the entry's parameter turns it off. F: a plan's lock the
+        // system refuses to create is refused at once with `[lock-unavailable]`. G: a rooted
+        // workspace's `[build] plan_locks` turns the entry off, and its `[build] lock_wait` bounds
+        // the wait of a build that replays its record.
         const auto tmp = s::case_dir();
         s::project ws(tmp / "ws", {
             {"mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n"},
@@ -788,10 +791,11 @@ int main() {
             for (const auto& c : built.compiled) compiled += c + "\n";
             expect(s::no_line(compiled, "^c ")) << "A: b compiled the library a's build compiled:\n" << compiled;
             ws.write("a/src/main.cpp", ws.read("a/src/main.cpp") + "// edit\n");
-            r = ws.mcpp({"build", "-p", "a"}, noWait);
+            r = ws.mcpp({"build", "-p", "a", "--lock-wait", "0"});
             expect(fatal(failed(r))) << "B: a was built while its plan was held";
             expect(e2e::contains(s::text(r), "lock-wait-exceeded")) << "B: the refusal carries no reason token: " << s::text(r);
             expect(e2e::contains(s::text(r), "the plan of member 'a'")) << "B: the refusal does not name the plan: " << s::text(r);
+            expect(e2e::contains(s::text(r), "the limit --lock-wait states")) << "B: the refusal does not name the limit: " << s::text(r);
         }
         {
             auto held = hold(dir / ".mcpp-build.lock", "shared");
@@ -808,6 +812,48 @@ int main() {
         r = ws.mcpp_in("a", {"why", "toolchain"}, {.env = {{"MCPP_PLAN_LOCKS", "configuration"}}});
         expect(fatal(e2e::succeeded(r))) << "E: " << s::text(r);
         expect(s::has_line(r.out, "plan locks: configuration \\(plan-locks is off")) << "E: the entry's parameter did not turn it off: " << r.out;
+
+        // F: the plan's directory admits no new file (POSIX permissions; a user they do not bind is
+        // said and the criterion not held).
+        const auto planLock = plans.front() / ".mcpp-plan.lock";
+        fs::remove(planLock);
+        fs::permissions(plans.front(), fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
+                        fs::perm_options::remove);
+        if (std::ofstream(plans.front() / ".probe")) {
+            fs::remove(plans.front() / ".probe");
+            std::println("note: this user writes into a directory without write permission, so F is not held here");
+        } else {
+            ws.write("a/src/main.cpp", ws.read("a/src/main.cpp") + "// edit\n");
+            e2e::expect_diagnostic("\\[lock-unavailable\\]");
+            r = ws.mcpp({"build", "-p", "a"});
+            expect(failed(r)) << "F: a was built without its plan's lock";
+            expect(e2e::contains(s::text(r), "[lock-unavailable]") && e2e::contains(s::text(r), planLock.string()))
+                << "F: the refusal does not name the lock and its token: " << s::text(r);
+        }
+        fs::permissions(plans.front(), fs::perms::owner_write, fs::perm_options::add);
+
+        // G: the root's [build] states both.
+        s::project rooted(tmp / "rooted", {
+            {"mcpp.toml", "[package]\nname = \"r\"\nversion = \"0.1.0\"\n\n[workspace]\nmembers = [\"m\"]\n\n"
+                          "[build]\nplan_locks = \"configuration\"\nlock_wait  = \"0\"\n"},
+            {"src/main.cpp", "int main() { return 0; }\n"},
+            {"m/mcpp.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n"},
+            {"m/src/main.cpp", "int main() { return 0; }\n"},
+        });
+        r = rooted.mcpp({"why", "toolchain"});
+        expect(fatal(e2e::succeeded(r))) << "G: " << s::text(r);
+        expect(s::has_line(r.out, "plan locks: configuration \\(plan-locks is off")) << "G: [build] plan_locks did not turn it off: " << r.out;
+        r = rooted.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "G: the rooted workspace did not build: " << s::text(r);
+        const auto rootedDirs = graph_dirs(rooted.dir());
+        expect(fatal(rootedDirs.size() == 1u)) << "G: expected one build directory, got " << rootedDirs.size();
+        {
+            auto held = hold(rootedDirs.front() / ".mcpp-build.lock", "alone");
+            rooted.write("src/main.cpp", "int main() { return 0; }\n// edit\n");
+            r = rooted.mcpp({"build"});
+            expect(fatal(failed(r))) << "G: the replay waited past [build] lock_wait or built under the holder";
+            expect(e2e::contains(s::text(r), "the limit [build] lock_wait in mcpp.toml states")) << "G: " << s::text(r);
+        }
     };
 }};
 

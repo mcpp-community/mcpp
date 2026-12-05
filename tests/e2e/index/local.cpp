@@ -363,7 +363,8 @@ exit 0
         // resolution knows are fetched by one call of the provider (`batch-fetch`). On a terminal
         // the screen the bytes leave holds one `Downloading` line for each, under its manifest
         // name, and no frame of the live region, although the provider writes a line of its own
-        // to its standard error while it downloads. A second build calls no provider.
+        // to its standard error while it downloads. A second build calls no provider. Under
+        // `[build] batch_fetch = "each"` a call names one dependency.
         const auto tmp = s::case_dir();
         const auto home = s::case_home(s::home::inherited);
         s::project index(tmp / "local-index", {
@@ -439,6 +440,20 @@ exit 0
         expect(fatal(e2e::succeeded(again))) << s::text(again);
         expect(s::count_lines(s::read_file(log), "{") == 1u) << "the second build called the provider:\n" << s::read_file(log);
         expect(s::lacks(s::text(again), "Downloading")) << "the second build fetched: " << s::text(again);
+
+        // `[build] batch_fetch = "each"` turns the entry off: a call of the provider names one
+        // dependency.
+        s::project each(tmp / "project/each", {
+            {"src/main.cpp", app.read("src/main.cpp")},
+            {"mcpp.toml", app.read("mcpp.toml") + "\n[build]\nbatch_fetch = \"each\"\n"}});
+        const auto eachLog = tmp / "fake-install-each.log";
+        auto one = each.mcpp({"build"}, inherited({{"FAKE_INSTALL_LOG", eachLog.string()}}));
+        expect(fatal(e2e::succeeded(one))) << s::text(one);
+        const auto eachCalls = s::read_file(eachLog);
+        expect(fatal(s::count_lines(eachCalls, "{") >= 1u)) << "the dependencies were not fetched:\n" << eachCalls;
+        expect(s::count_lines(eachCalls, "compat.one@") + s::count_lines(eachCalls, "compat.two@")
+               == s::count_lines(eachCalls, "{"))
+            << "a call named both dependencies under batch_fetch = \"each\":\n" << eachCalls;
     };
 }};
 

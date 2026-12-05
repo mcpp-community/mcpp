@@ -1,6 +1,7 @@
 // A home's configuration: `self env` and `self init`, the mirror chosen without a bootstrap, the
 // index migrated and healed in config.toml and the registry's .xlings.json, and a project's
-// xlings environment materialised (formerly tests/e2e/10, 38, 39, 46, 88, 151).
+// xlings environment materialised, with a package it names at another version than the toolchain
+// said once (formerly tests/e2e/10, 38, 39, 46, 88, 151).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -136,6 +137,35 @@ E2E config{"config", s::home_fixture, [] {
         for (auto at = j.find("ninja@1.12.1"); at != std::string::npos; at = j.find("ninja@1.12.1", at + 1)) ++n;
         expect(fatal(n == 1u)) << "the same statement was materialized " << n << " times";
         expect(fatal(e2e::contains(s::text(r), "[xlings.workspace]"))) << "no advisory for [xlings] deps: " << s::text(r);
+    };
+
+    "a package the toolchain and the environment name at two versions is said once"_test[s::gcc] = [] {
+        // Design 2026-11-27 D8: `[toolchain]` names the compiler of the build and
+        // `[xlings.workspace]` a package on the PATH of the programs it starts. The same version, or
+        // a prefix of it, says nothing; another version is said once per project, with the key as
+        // written. The entry is provided on request, so the case installs no second compiler.
+        const auto gcc = s::gcc_version();
+        const std::string other = gcc.starts_with("15.") ? "16.1.0" : "15.1.0";
+        s::project app(s::case_dir() / "app", {{"src/main.cpp", "int main() { return 0; }\n"}});
+        auto manifest = [&](std::string_view version) {
+            app.write("mcpp.toml", std::format(
+                "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\ndefault = \"gcc@{}\"\n\n"
+                "[xlings.workspace]\n\"xim:gcc\" = {{ version = \"{}\", provision = \"on-request\" }}\n", gcc, version));
+        };
+        manifest(gcc.substr(0, gcc.find('.')));
+        auto r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::lacks(s::text(r), "is named twice")) << "a version the toolchain's begins with was said: " << s::text(r);
+        manifest(other);
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), std::format("gcc is named twice: [toolchain] uses gcc@{}", gcc))
+               && e2e::contains(s::text(r), std::format("names \"xim:gcc\" = \"{}\"", other)))
+            << "the two versions were not said as written: " << s::text(r);
+        app.write("src/main.cpp", "int main() { return 0; }\n// edit\n");
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::lacks(s::text(r), "is named twice")) << "the note was said again: " << s::text(r);
     };
 
     "151 index url artifact migration"_test[s::python3] = [] {

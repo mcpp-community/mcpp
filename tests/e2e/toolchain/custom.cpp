@@ -40,7 +40,7 @@ E2E custom{"custom", s::home_fixture, [] {
         // with its launcher and its stated linker, is reported as custom, writes nothing into the
         // tree, keeps the fast path until one of its programs changes, is named by MCPP_TOOLCHAIN
         // too, and is identified (a contradicting family, a tree with no driver, and a gcc tree
-        // that states ld are refused).
+        // that states ld are refused; a tree that holds both families is said once).
         const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
         if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
         const auto work = s::case_dir();
@@ -98,6 +98,17 @@ E2E custom{"custom", s::home_fixture, [] {
         write_manifest(work / "empty", "");
         out = s::text(app.mcpp({"build"}, o));
         expect(fatal(e2e::contains(out, "no C++ driver in bin/"))) << "FAIL: a tree without a driver was accepted: " << out;
+        // A tree that holds both families (`/usr`) builds with clang and says so, with the key
+        // that takes gcc (design 2026-11-27 §10.2).
+        s::write_executable(T / "bin/g++", "#!/bin/sh\necho 13.2.0\n");
+        write_manifest(T, "");
+        app.remove("target");
+        r = app.mcpp({"build"}, o);
+        out = s::text(r);
+        expect(fatal(e2e::succeeded(r))) << "FAIL: a tree that holds both families did not build: " << out;
+        expect(fatal(e2e::contains(out, "and gcc 13.2.0; clang is used"))) << "FAIL: the two families were not said: " << out;
+        expect(fatal(e2e::contains(out, "`family = \"gcc\"` in the [toolchain] table uses the other"))) << "FAIL: " << out;
+        fs::remove(T / "bin/g++");
         // The newest numeric gcc of ~/.mcpp, when it has a g++.
         const auto gcc_base = fs::path(s::env("HOME").value_or("")) / ".mcpp/registry/data/xpkgs/xim-x-gcc";
         std::string gcc_ver;
@@ -225,7 +236,9 @@ E2E custom{"custom", s::home_fixture, [] {
         // stated archiver that reads `@file` as a member's name is given the expanded words; `mcpp
         // why toolchain` names each with its source; the layer report says `custom`. A driver that
         // refuses a module unit builds a program of no modules and refuses a module unit at
-        // planning with `[compiler-without-modules]`, naming the file.
+        // planning with `[compiler-without-modules]`, naming the file. A tree without an archiver
+        // takes the host's, reported, and with none on PATH either is refused with
+        // `[toolchain-has-no-archiver]`.
         const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
         if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
         const auto work = s::case_dir();
@@ -287,6 +300,30 @@ E2E custom{"custom", s::home_fixture, [] {
         expect(fatal(!e2e::succeeded(r))) << "a module unit was accepted: " << out;
         expect(e2e::contains(out, "src/extra.cppm")) << out;
         expect(e2e::contains(out, "this driver takes no module unit")) << out;
+
+        // A tree without an archiver.
+        const auto bare = work / "no-archiver";
+        llvm_tree(bare);
+        for (std::string n : {"llvm-ar", "ar"}) fs::remove(bare / "bin" / n);
+        s::project lone(work / "lone", {{"src/main.cpp", "int main() { return 0; }\n"}});
+        lone.write("mcpp.toml", std::format("[package]\nname    = \"lone\"\nversion = \"0.1.0\"\n\n[toolchain]\n"
+                                            "default = {{ path = \"{}\" }}\n", bare.string()));
+        if (s::on_path("ar") || s::on_path("llvm-ar")) {
+            e2e::expect_diagnostic("the archiver for this build is the host's");
+            r = lone.mcpp({"build"}, o);
+            out = s::text(r);
+            expect(fatal(e2e::succeeded(r))) << "a tree without an archiver did not take the host's: " << out;
+            expect(e2e::contains(out, "the archiver for this build is the host's")) << out;
+            lone.remove("target");
+        } else {
+            std::println("note: no archiver on PATH, so the host's archiver is not exercised here");
+        }
+        fs::create_directories(work / "no-tools");
+        e2e::expect_diagnostic("\\[toolchain-has-no-archiver\\]");
+        r = lone.mcpp({"build"}, {.env = {{"NO_COLOR", "1"}, {"PATH", (work / "no-tools").string()}}});
+        out = s::text(r);
+        expect(fatal(!e2e::succeeded(r))) << "a tree with no archiver anywhere was accepted: " << out;
+        expect(e2e::contains(out, "[toolchain-has-no-archiver]") && e2e::contains(out, "llvm-ar")) << out;
     };
 
     "a library packed with a tree named by path gets no index entry"_test[s::llvm] = [] {
