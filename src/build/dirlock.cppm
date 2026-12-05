@@ -121,18 +121,32 @@ acquire(const std::filesystem::path& outputDir, bool shared) {
     // A process that holds the directory exclusively holds it for a shared
     // use too; a shared hold is not an exclusive one.
     const auto key = outputDir.lexically_normal().generic_string();
+    const auto sharedKey = key + "\x1f" "shared";
     std::lock_guard heldLock(g_heldMutex);
     if (auto existing = held()[key].lock()) return existing;
     if (shared)
-        if (auto existing = held()[key + "\x1fshared"].lock()) return existing;
+        if (auto existing = held()[sharedKey].lock()) return existing;
+    // ALONE AFTER SHARED, IN ONE PROCESS. `mcpp pack` holds the directory
+    // shared for the selection it built, then plans its dispatch pass, whose
+    // graph runs actions, alone; a second open of the lock file waited for the
+    // first without end (measured: `mcpp pack -p <member> --pkg-format <f>`).
+    // The shared hold is let go and the directory taken alone in its place, so
+    // every holder in this process holds it alone from then on.
+    auto sharedHold = shared ? nullptr : held()[sharedKey].lock();
+    if (sharedHold) { auto released = std::move(*sharedHold); }
     auto lock = mcpp::home::FileLock::acquire(
         outputDir, kLockName,
         {.resource = std::format("the build directory {}", outputDir.filename().string()),
          .doing = shared ? "building a selection" : "building",
          .shared = shared});
     if (!lock) return std::unexpected(lock.error());
+    if (sharedHold) {
+        *sharedHold = std::move(*lock);
+        held()[key] = sharedHold;
+        return sharedHold;
+    }
     auto held_ = std::make_shared<mcpp::home::FileLock>(std::move(*lock));
-    held()[shared ? key + "\x1fshared" : key] = held_;
+    held()[shared ? sharedKey : key] = held_;
     return held_;
 }
 
