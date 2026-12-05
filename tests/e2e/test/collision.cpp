@@ -15,10 +15,10 @@ namespace {
 constexpr std::string_view kProgram = "import std;\nint main() { std::println(\"the program\"); }\n";
 constexpr std::string_view kTest = "int main() { return 0; }\n";
 
-// The one program `name` below a `bin/` directory of the project's target directory (a member's
-// programs are in `bin/<member>/`), outside the build programs'.
+// The one program `name` (`name.exe` on Windows) below a `bin/` directory of the project's target
+// directory (a member's programs are in `bin/<member>/`), outside the build programs'.
 std::optional<fs::path> program(const s::project& p, std::string_view name) {
-    for (const auto& f : s::find_files(p.at("target"), std::format("^{}$", name)))
+    for (const auto& f : s::find_files(p.at("target"), std::format(R"(^{}(\.exe)?$)", name)))
         if (!f.generic_string().contains("/.build-mcpp/") && f.generic_string().contains("/bin/")
             && fs::is_regular_file(f))
             return f;

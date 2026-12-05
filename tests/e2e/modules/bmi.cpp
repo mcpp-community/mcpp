@@ -25,6 +25,20 @@ std::optional<fs::path> graph_of(const fs::path& root) {
     return std::nullopt;
 }
 
+// The std module entry the last build of the project at `root` used: its build directory's
+// `uses.list` names the entry's record (`cache <entry>/std-module.json`).
+std::optional<fs::path> std_entry_used(const fs::path& root) {
+    for (const auto& list : s::find_files(root / "target", R"(uses\.list)")) {
+        std::istringstream in(s::read_file(list));
+        for (std::string l; std::getline(in, l);) {
+            if (!l.empty() && l.back() == '\r') l.pop_back();
+            if (l.starts_with("cache ") && l.ends_with("std-module.json"))
+                return fs::path(l.substr(6)).parent_path();
+        }
+    }
+    return std::nullopt;
+}
+
 // The build cache's entries whose name begins with `prefix` (`<pkg>/<namespace>/<prefix>*`), sorted.
 std::vector<fs::path> entries_of(const fs::path& pkg, std::string_view prefix) {
     std::vector<fs::path> out;
@@ -556,24 +570,16 @@ bmi_schedule = "on"
     };
     "1039 two builds that find the std module missing compile it once"_test = [] {
         // With the std module entry two projects use removed, the two build at once and both
-        // succeed; the entry is whole afterwards (its record and its object).
+        // succeed; the entry is whole afterwards (its record and its object). The entry is the
+        // one the build names as used: the shared home holds one per toolchain, and a record's
+        // time is set at most once in 12 hours (mcpp::home::mark_used), so the newest record
+        // need not be this build's.
         auto one = s::project::scaffold("one");
         auto two = s::project::scaffold("two");
         auto r = one.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "the first build\n" << s::text(r);
-        const auto root = s::shared_home() / "build-cache/v1/std";
-        std::optional<fs::path> entry;
-        fs::file_time_type newest{};
-        std::error_code ec;
-        if (fs::is_directory(root, ec))
-            for (const auto& d : fs::directory_iterator(root)) {
-                const auto rec = d.path() / "std-module.json";
-                if (fs::is_regular_file(rec, ec) && (!entry || fs::last_write_time(rec) > newest)) {
-                    entry = d.path();
-                    newest = fs::last_write_time(rec);
-                }
-            }
-        expect(fatal(entry.has_value())) << "no std module entry under " << root.string();
+        const auto entry = std_entry_used(one.dir());
+        expect(fatal(entry.has_value())) << "the build names no std module entry it used";
         fs::remove_all(*entry);
         auto a = s::mcpp_command({"build"}, one.dir());
         auto b = s::mcpp_command({"build"}, two.dir());
@@ -584,6 +590,7 @@ bmi_schedule = "on"
         }
         expect(fatal(e2e::succeeded(*ra))) << "the first of two builds at once\n" << s::text(*ra) << s::text(*rb);
         expect(fatal(e2e::succeeded(*rb))) << "the second of two builds at once\n" << s::text(*ra) << s::text(*rb);
+        expect(fatal(std_entry_used(two.dir()) == entry)) << "the two projects use different std module entries";
         expect(fatal(fs::is_regular_file(*entry / "std-module.json"))) << "the entry has no record afterwards";
         bool object = false;
         for (const auto& f : fs::directory_iterator(*entry)) object = object || f.path().extension() == ".o";
