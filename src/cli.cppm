@@ -1638,9 +1638,9 @@ int run(int argc, char** argv) {
     //
     // Set here rather than per link command: the link line has a hard 128KiB
     // ceiling that real workspaces already spend 43% of, and children inherit
-    // the environment for free. Declared BEFORE the wrapper ships, because
-    // "the exit must be declared, not inferred" is the rule that whole
-    // negotiation established — today this is a no-op.
+    // the environment for free. "The exit must be declared, not inferred" is
+    // the rule that negotiation established; the wrapper the index's binutils
+    // carries (for xlings 2026.12.5.1 and later) honours it.
     mcpp::invocation::set(
         std::string(mcpp::runtime::search::kLinkerPathInjectionOptOut),
         std::string(mcpp::runtime::search::kLinkerPathInjectionOptOutValue));

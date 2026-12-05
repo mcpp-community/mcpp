@@ -47,7 +47,7 @@ default = "{}"
 )", binary.generic_string(), xlings_home.generic_string(), toolchain)}});
 }
 
-constexpr std::string_view handshake = R"HS([[ "${1:-}" == "interface" && "${2:-}" == "--version" ]] && { echo '{"protocol_version":"1.13","version":"9999.1.1.1","capabilities":["install_packages"],"home_layouts":[2],"features":["index_dir","index_store","upstreams","payload_status","sync_index","payload_currency","binding_state","network_diagnostics","download_socket_budgets","read_only_queries","store_roots"]}'; exit 0; })HS";
+constexpr std::string_view handshake = R"HS([[ "${1:-}" == "interface" && "${2:-}" == "--version" ]] && { echo '{"protocol_version":"1.13","version":"9999.1.1.1","capabilities":["install_packages"],"home_layouts":[2],"features":["index_dir","index_store","upstreams","payload_status","sync_index","payload_currency","binding_state","network_diagnostics","download_socket_budgets","read_only_queries","store_roots","step_outcomes","hook_notices"]}'; exit 0; })HS";
 
 std::string lua_package(std::string_view name, std::string_view version, std::string_view description, std::string_view mcpp_segment) {
     return std::format(R"(package = {{
@@ -364,8 +364,9 @@ exit 0
         // the screen the bytes leave holds one `Downloading` line for each, under its manifest
         // name, and no frame of the live region (a download's bar, or the `Planning` line drawn
         // before the first bar), although the provider writes lines of its own to its standard
-        // error before its first frame and while it downloads. A second build calls no provider. Under
-        // `[build] batch_fetch = "each"` a call names one dependency.
+        // error before its first frame and while it downloads. What a package's hook said to the
+        // user (`install_notices`, protocol 1.20) is one note. A second build calls no provider.
+        // Under `[build] batch_fetch = "each"` a call names one dependency.
         const auto tmp = s::case_dir();
         const auto home = s::case_home(s::home::inherited);
         s::project index(tmp / "local-index", {
@@ -400,6 +401,7 @@ if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
     frame 0.4 512 1024 false 0 0 false
     frame 0.7 1024 1024 true 512 1024 false
     frame 1.0 1024 1024 true 1024 1024 true
+    printf '{"kind":"data","dataKind":"install_notices","payload":{"packages":[{"package":"compat:compat.one@1.0.0","notices":[{"level":"warn","text":"a word for its user","hook":"install"}],"logs":[]}]}}\n'
     printf '{"kind":"result","exitCode":0}\n'
     exit 0
 fi
@@ -439,6 +441,8 @@ exit 0
         for (std::string_view dep : {"compat.one@1.0.0", "compat.two@1.0.0"})
             expect(s::count_lines(shown, std::format("{} example.invalid (attempt 1)", dep)) <= 1u)
                 << "the provider's line for " << dep << " was written more than once:\n" << shown;
+        expect(s::count_lines(shown, "note: compat:compat.one@1.0.0: a word for its user (its install hook)") == 1u)
+            << "what the package's hook said was not stated once:\n" << shown;
 
         auto again = app.mcpp({"build"}, inherited({{"FAKE_INSTALL_LOG", log.string()}}));
         expect(fatal(e2e::succeeded(again))) << s::text(again);

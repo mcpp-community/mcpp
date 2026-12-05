@@ -73,6 +73,36 @@ void print_source(std::string_view name, std::string_view host, int attempt) {
         print_status("Source", std::format("{} {} (attempt {})", name, host, attempt));
 }
 
+// WHAT A PACKAGE'S HOOKS SAID TO THE USER (protocol 1.20, `install_notices`):
+// a recipe's `log.warn` and `log.error`, by package, which an earlier provider
+// did not pass on (openxlings/xlings#721). Stated as notes once the install has
+// ended: they change nothing mcpp does, so `--strict` does not make a recipe's
+// words refuse a build. At most eight lines a package, as the provider's own
+// command line shows them; the rest is in the hook's log, which is named.
+void state_install_notices(std::string_view payloadJson) {
+    constexpr std::size_t kLines = 8;
+    const auto j = nlohmann::json::parse(payloadJson, nullptr, false);
+    if (!j.is_object() || !j.contains("packages") || !j["packages"].is_array()) return;
+    for (const auto& p : j["packages"]) {
+        if (!p.is_object() || !p.contains("notices") || !p["notices"].is_array()) continue;
+        const auto package = p.value("package", std::string{});
+        const auto& notices = p["notices"];
+        for (std::size_t i = 0; i < std::min(kLines, notices.size()); ++i) {
+            const auto& n = notices[i];
+            if (!n.is_object()) continue;
+            const auto hook = n.value("hook", std::string{});
+            mcpp::diag::note("xlings/hook", std::format("{}: {} (its {}hook{})", package, n.value("text", std::string{}),
+                                                        hook.empty() ? "" : hook + " ",
+                                                        n.value("level", std::string{}) == "error" ? ", as an error" : ""));
+        }
+        if (notices.size() > kLines) {
+            const auto log = p.contains("logs") && p["logs"].is_array() && !p["logs"].empty() && p["logs"][0].is_string()
+                ? p["logs"][0].get<std::string>() : std::string("the provider's log");
+            mcpp::diag::note("xlings/hook", std::format("{}: {} more lines in {}", package, notices.size() - kLines, log));
+        }
+    }
+}
+
 std::filesystem::path default_index_dir(const Env& env) {
     return paths::index_dir_of(env, "mcpplibs");
 }
@@ -406,7 +436,8 @@ std::string unmet(const mcpp::provider::ProviderInfo& info) {
         return std::format("is {}, older than {}", info.version, pinned::kXlingsVersion);
     for (auto feature : {"index_dir", "index_store", "upstreams", "payload_status", "sync_index",
                          "payload_currency", "binding_state", "network_diagnostics",
-                         "download_socket_budgets", "read_only_queries", "store_roots"})
+                         "download_socket_budgets", "read_only_queries", "store_roots",
+                         "step_outcomes", "hook_notices"})
         if (std::ranges::find(info.features, feature) == info.features.end())
             return std::format("does not offer `{}`", feature);
     if (std::ranges::find(info.capabilities, "install_packages") == info.capabilities.end())
@@ -1419,6 +1450,8 @@ call(const Env& env, std::string_view capability,
     const auto ran = mcpp::run::execute(inv.argv, inv.options);
     const int rc = ran.exit_code;
     const bool timedOut = ran.timed_out;
+    for (const auto& d : result.dataEvents)
+        if (d.dataKind == "install_notices") state_install_notices(d.payloadJson);
     if (timedOut) {
         result.exitCode = result.exitCode != 0 ? result.exitCode : 124;
         const auto message = progressDeadlineReason.empty()
@@ -1707,6 +1740,7 @@ int install_with_progress(const Env& env, std::string_view target,
     mcpp::ui::DownloadProgress download;
     InstallDeadline deadline;
     std::string progressDeadlineReason;
+    std::vector<std::string> notices;   // `install_notices` payloads, stated after the install
 
     auto handle_line = [&](std::string_view line) {
         deadline.observe(line);
@@ -1714,6 +1748,11 @@ int install_with_progress(const Env& env, std::string_view target,
         auto kind = ls.find_str("kind");
         if (kind == "result") {
             resultExitCode = static_cast<int>(ls.find_num("exitCode"));
+            return;
+        }
+        if (kind == "data" && ls.find_str("dataKind") == "install_notices") {
+            if (const auto j = nlohmann::json::parse(line, nullptr, false); j.is_object() && j.contains("payload"))
+                notices.push_back(j["payload"].dump());
             return;
         }
         if (kind == "error") {
@@ -1772,6 +1811,7 @@ int install_with_progress(const Env& env, std::string_view target,
         if (!idleTimedOut && resultExitCode == 0 && closeRc == 0) download.finish();
         else download.finish_failed();
     }
+    for (const auto& payload : notices) state_install_notices(payload);
     if (idleTimedOut) {
         const auto reason = progressDeadlineReason.empty() ? "provider process deadline exceeded"
                                                          : progressDeadlineReason;

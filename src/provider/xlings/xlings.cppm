@@ -211,7 +211,19 @@ namespace pinned {
     // builds have registered their payloads as roots, and an earlier xlings
     // reads none and removes them. Measured on one home before roots: `xlings
     // self clean --dry-run` listed 154 payloads (16 GB) projects use.
-    inline constexpr std::string_view kXlingsVersion   = "2026.11.23.1";
+    //
+    // Nineteenth, at 2026.12.5.2 (openxlings/xlings#742, #752, protocol 1.20).
+    // The index's snapshots from 3618c31f require 2026.12.5.1: an earlier
+    // client stays on the snapshot before them and receives no package or
+    // revision published since. A node a gate refuses fails its install with
+    // `E_UNSUPPORTED` (`step_outcomes`; before, a target with no artifact for
+    // this machine was `E_INVALID_INPUT`, which mcpp read as a damaged
+    // archive), and what a package's hooks say to the user arrives as
+    // `install_notices` (`hook_notices`; it was lost, xlings#721), which mcpp
+    // states as notes. The SubOS `ld` wrapper the index's binutils carries
+    // honours XLINGS_SUBOS_LD_PATHS=0, which mcpp states for its links
+    // (xlings#540, mcpp.runtime.search).
+    inline constexpr std::string_view kXlingsVersion   = "2026.12.5.2";
     inline constexpr std::string_view kNasmVersion     = "3.02";
 }
 

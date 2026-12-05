@@ -363,6 +363,14 @@ mcpp asks it what it is (`xlings interface --version`): its version, its
 protocol and the features mcpp relies on. One that cannot serve this mcpp gives
 way to the bundled one, with a note naming why.
 
+The bundled xlings is 2026.12.5.2 (protocol 1.20) from mcpp 2026.12.4.1, and a
+provider below it is not used: the index's snapshots require it. A package the
+provider refuses on this machine (no artifact for it, a recipe newer than the
+provider) fails its install with the provider's reason and is not retried.
+What a package's install hooks say to the user is stated after the install, as
+`note: <package>: <text> (its <hook> hook)`, at most eight lines a package; the
+rest is in the hook's log, which the last line names.
+
 `[xlings] home` moves the registry; it names a home mcpp made. A home mcpp did
 not make (an `~/.xlings`) is refused there: reusing its packages is what
 `upstream` is for (§3).

@@ -65,6 +65,15 @@
 
 ### Changed
 
+- xlings 2026.12.5.2 is the pinned provider, and the handshake requires its `step_outcomes` and
+  `hook_notices` features (protocol 1.20); the index's snapshots from 3618c31f require it, and an
+  earlier provider stays on the snapshot before them. A package the provider refuses on this
+  machine fails its install with the provider's reason and is not retried; before, a target with
+  no artifact for the machine was answered with the advice for a damaged archive and retried.
+  What a package's install hooks say to the user is stated after the install as
+  `note: <package>: <text> (its <hook> hook)`, at most eight lines a package; it was lost. The
+  SubOS linker wrapper the index's binutils carries honours the `XLINGS_SUBOS_LD_PATHS=0` mcpp
+  states (openxlings/xlings#742, #752, #721, #540).
 - `mcpp --help` is printed from the command tree, in its groups, and ends with the line that
   points agents at `--agent-skill-doc`; the hand-written usage text is removed. Internal commands
   are hidden from the help and the completion.

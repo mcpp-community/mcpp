@@ -186,19 +186,22 @@ std::vector<Dir> ordered(std::vector<Dir> dirs) {
 
 // The declarative exit from xlings' linker wrapper (openxlings/xlings#540).
 //
-// That wrapper appends `-rpath "$XLINGS_SUBOS_LIB" --disable-new-dtags` to
-// every link it sees. mcpp wants the tag half and must refuse the path half:
-// `$XLINGS_SUBOS_LIB` names the ACTIVE shell's SubOS, which is measurably not
-// the one mcpp resolved — mcpp keeps its own xlings home under
-// `<mcpp home>/registry`, so the variable points at a different farm backed by
-// a different physical glibc payload. Inheriting it would put a second libc on
-// the artifact's search path, which is the one thing rule B exists to prevent.
+// That wrapper appends `-rpath "$XLINGS_SUBOS_LIB" --disable-new-dtags` to the
+// link of an executable whose loader is the environment's (openxlings/xlings
+// #532), as mcpp's links through a SubOS gcc are. mcpp wants the tag half and
+// must refuse the path half: `$XLINGS_SUBOS_LIB` names the ACTIVE shell's
+// SubOS, which is measurably not the one mcpp resolved — mcpp keeps its own
+// xlings home under `<mcpp home>/registry`, so the variable points at a
+// different farm backed by a different physical glibc payload. Inheriting it
+// would put a second libc on the artifact's search path, which is the one thing
+// rule B exists to prevent.
 //
-// mcpp declares the exit BEFORE the wrapper ships. Today it is a no-op; the
-// day the wrapper lands it keeps mcpp's DT_RPATH exactly what mcpp decided.
-// Set in mcpp's own process environment rather than per link command: the link
-// line has a hard 128KiB ceiling that real workspaces already spend 43% of,
-// and children inherit the environment anyway.
+// The wrapper the index's binutils carries (for xlings 2026.12.5.1 and later)
+// honours the exit: it still adds `--disable-new-dtags` and adds no path, so
+// mcpp's DT_RPATH is exactly what mcpp decided. Set in mcpp's own process
+// environment rather than per link command: the link line has a hard 128KiB
+// ceiling that real workspaces already spend 43% of, and children inherit the
+// environment anyway.
 inline constexpr std::string_view kLinkerPathInjectionOptOut =
     "XLINGS_SUBOS_LD_PATHS";
 inline constexpr std::string_view kLinkerPathInjectionOptOutValue = "0";
