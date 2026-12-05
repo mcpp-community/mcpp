@@ -2919,7 +2919,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                 return "$mcpp link-output --output $out" + companionOption + textWord + " -- " + cmd;
             if (inPlaceTarget) return cmd;
             if (cmd.find("-o $out") == std::string::npos) return cmd;
-            // Through a temporary name, `<dir>/.<file>` (cmd_link_output): one
+            // Through a directory of its own, `<dir>/.mcpp-link-<pid>/<file>` (cmd_link_output): one
             // command, so a permit around it is held until the artifact is in
             // place (2026.11.16.1; before it a shell sequence that renamed the
             // file after the linker's command had ended).

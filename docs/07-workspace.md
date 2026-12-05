@@ -696,7 +696,7 @@ starts.
 - **Commands that select different members build at once.** A unit both reach
   is compiled by the first; the other's compiler executor finds it in the unit
   cache and places it, without starting the compiler. An artifact both link is
-  written under a temporary name and renamed over the artifact.
+  written in a directory of its own under the artifact's name and renamed over the artifact.
 - **Commands of one selection queue.** The one that waits says which command
   holds the plan (`Waiting … for the plan of member 'a', held by …`), and finds
   little to do when it proceeds. A test that runs while a source changes runs

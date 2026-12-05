@@ -124,16 +124,18 @@
   its graph, ninja's state, its records and its runs, under the plan's lock; the configuration's
   directory is held shared, and alone by what changes it as a whole. A unit both reach is
   compiled by the first and placed for the other by the unit cache; an artifact both link is
-  written under a temporary name of its own and renamed. The holding needs relocatable compiler
-  outputs and the unit cache; otherwise, under `--cache off`, under `bmi_schedule = "on"`, in a
-  graph that runs actions and with the new build optimization `plan-locks` off (`[build] plan_locks = "configuration"`,
+  written in a directory of its own under the artifact's name and renamed over it, so that a
+  Mach-O program, which carries its file name in its signature, is the same file whichever
+  command linked it. The holding needs relocatable compiler outputs and the unit cache;
+  otherwise, under `--cache off`, under `bmi_schedule = "on"`, in a graph that runs actions and
+  with the new build optimization `plan-locks` off (`[build] plan_locks = "configuration"`,
   `MCPP_PLAN_LOCKS`), the configuration is held alone as before. `mcpp why toolchain` states the
   holding and its reason. A selection's first build runs each of its edges once, a lookup for a
   unit another selection built. `batch-fetch` (`[build] batch_fetch`, `MCPP_BATCH_FETCH`) is
   listed as the build optimization it is. `<outputDir>/result.json` holds the record of the
   command that wrote it last; each command's own record is in its plan's directory, which
-  `.last-result.json` names (docs/07 §5.5, docs/50, SPEC-011 §2 items 7 to 10).
-- On a POSIX host an archive is written whole under a temporary name and renamed over the
+  `.last-result.json` names (docs/07 §5.5, docs/50, SPEC-011 §2 items 7 to 11).
+- On a POSIX host an archive is written whole in a directory of its own and renamed over the
   artifact, as a link is; it is no longer updated in place, so a member an earlier archive held
   and the sources no longer name does not remain.
 

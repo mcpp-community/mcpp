@@ -267,7 +267,10 @@ ldflags = ["-Wl,-rpath='$$ORIGIN/../x'"]
     };
     "938 a relink never exposes a partial file"_test = [] {
         // The link rule publishes through a temporary name, so a program started over and over
-        // while it is relinked twelve times never meets a partially written file (POSIX).
+        // while it is relinked twelve times never meets a partially written file (POSIX). C: the
+        // linker writes the artifact's own name in a directory of the process's own, which is gone
+        // afterwards, so a relink of unchanged objects writes the same bytes: a Mach-O linker
+        // writes the output's file name into the program's signature.
         if (!s::on_linux() && !s::on_macos()) skip("POSIX publication");
         auto p = s::project::scaffold("app");
         p.write("src/main.cpp", "int main() { return 0; }\n");
@@ -303,6 +306,15 @@ ldflags = ["-Wl,-rpath='$$ORIGIN/../x'"]
         stop = true;
         starter.join();
         expect(errors.empty()) << "B: a start met a partially written program\n" << errors;
+
+        const auto linked = s::read_file(*exe);
+        fs::remove(*exe);
+        r = p.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "C: the relink failed\n" << s::text(r);
+        expect(fatal(fs::exists(*exe))) << "C: the build did not link the removed program again";
+        expect(s::read_file(*exe) == linked) << "C: a relink of unchanged objects wrote other bytes";
+        for (const auto& e : entries(exe->parent_path()))
+            expect(!e.filename().string().starts_with(".mcpp-link-")) << "C: the link left " << e.filename().string();
     };
 
     "991 a prebuilt archive in ldflags is a link input"_test[s::gcc][s::unix_shell] = [] {

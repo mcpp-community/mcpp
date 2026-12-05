@@ -1955,12 +1955,12 @@ export int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
 // nothing holds any more are deleted here. A process started while the linker
 // writes fails to start (file not found, sharing violation) -- Windows never
 // starts an image that is being written -- rather than running half of one.
-// On POSIX (`--temporary`) the linker writes `<dir>/.<stem>.<pid><extension>`
+// On POSIX (`--temporary`) the linker writes `<dir>/.mcpp-link-<pid>/<file>`
 // -- the argument after its `-o`, or an archiver's word that is the artifact,
-// renamed; the name keeps its extension, as a driver that names a file after
-// it writes a second one otherwise (design 2026-11-15 N9), and the process's
-// own, as two plans may link one artifact at once (design 2026-11-27 §3.7.1)
-// -- and the file is renamed over the artifact once the linker succeeds: a
+// renamed; the file keeps the artifact's name, which a Mach-O linker writes
+// into the program, and the directory is the process's own, as two plans may
+// link one artifact at once (design 2026-11-27 §3.7.1) -- and the file is
+// renamed over the artifact once the linker succeeds: a
 // rename replaces a running program there, and a program started meanwhile
 // never meets a partial file. The publication is one command, so an edge that
 // holds a permit for the link holds it until the artifact is in place.
@@ -2050,15 +2050,21 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
             companion.replace_extension(std::string(std::string_view(part.begin(), part.end())));
             fs::remove(companion, ec);
         }
-    // THROUGH A TEMPORARY NAME OF THIS PROCESS'S OWN (`<dir>/.<stem>.<pid><extension>`),
-    // renamed over the artifact: a program starting sees the old file or the
-    // new one, and two plans that link one artifact at once (design 2026-11-27
-    // §3.7.1) each write their own file. A linker's output follows `-o`; an
+    // THROUGH A DIRECTORY OF THIS PROCESS'S OWN (`<dir>/.mcpp-link-<pid>/<file>`),
+    // the file renamed over the artifact: a program starting sees the old file
+    // or the new one, and two plans that link one artifact at once (design
+    // 2026-11-27 §3.7.1) each write their own file. The linker writes the
+    // artifact's own name: a Mach-O linker writes the output's file name into
+    // the program as its signature's identifier (ld64.lld: `.cli.123` and
+    // `.cli.456` differ, `a/cli` and `b/cli` are identical), so a temporary file
+    // name made every link of an unchanged program differ; and a driver that
+    // names a second file after its output (design 2026-11-15 N9) writes it in
+    // the directory, removed with it. A linker's output follows `-o`; an
     // archiver's is the word that is the artifact, and its archive is then
     // written whole rather than updated in place.
     if (parsed.is_flag_set("temporary")) {
-        const auto temporary = out.parent_path()
-            / std::format(".{}.{}{}", out.stem().string(), mcpp::invocation::process_id(), out.extension().string());
+        const auto scratch = out.parent_path() / std::format(".mcpp-link-{}", mcpp::invocation::process_id());
+        const auto temporary = scratch / out.filename();
         for (auto& argv : commands) {
             auto named = std::ranges::adjacent_find(argv, [&](const std::string& a, const std::string& b) {
                 return a == "-o" && fs::path(b) == out;
@@ -2069,20 +2075,21 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
                 return fail(std::format(" --temporary: the command names no `-o {0}` and no `{0}`", out.string()), 2);
             *word = temporary.string();
         }
-        fs::remove(temporary, ec);
+        fs::remove_all(scratch, ec);
+        fs::create_directories(scratch, ec);
+        if (ec)
+            return fail(std::format(" --temporary: cannot create {}: {}", scratch.string(), ec.message()), 1);
         for (auto const& argv : commands)
             if (const int linked = run_linker(argv); linked != 0) {
-                fs::remove(temporary, ec);
+                fs::remove_all(scratch, ec);
                 return linked;
             }
         fs::rename(temporary, out, ec);
-        if (ec) {
-            const auto why = std::format(": cannot rename {} over {}: {}", temporary.string(), out.string(),
-                                         ec.message());
-            fs::remove(temporary, ec);
-            return fail(why, 1);
-        }
-        return 0;
+        const auto why = ec ? std::format(": cannot rename {} over {}: {}", temporary.string(), out.string(),
+                                          ec.message())
+                            : std::string();
+        fs::remove_all(scratch, ec);
+        return why.empty() ? 0 : fail(why, 1);
     }
     if (commands.size() > 1) {
         for (auto const& argv : commands)
