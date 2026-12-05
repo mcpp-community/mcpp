@@ -116,7 +116,8 @@
 - Fetching the dependencies prints one line per dependency under its manifest name, with no
   announcement before the provider downloads, and `Updating` when its revision changes; the
   dependencies known at one step are fetched in one call to the provider. The provider's lines
-  reach standard error through mcpp's one writer.
+  reach standard error through mcpp's one writer, so a terminal keeps no frame of the live
+  region (the `Planning` line, a download's bar) beside them (mcpp#1042).
 - A standard library module whose record is complete is read without taking its lock; the record
   is written by a rename and lists the files of the entry.
 - Commands that select different members of a workspace build one configuration at once. Each

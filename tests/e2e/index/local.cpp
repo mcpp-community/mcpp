@@ -362,8 +362,9 @@ exit 0
         // Design 2026-11-27 §3.11.2 items 5 and 9. The two dependencies the first step of the
         // resolution knows are fetched by one call of the provider (`batch-fetch`). On a terminal
         // the screen the bytes leave holds one `Downloading` line for each, under its manifest
-        // name, and no frame of the live region, although the provider writes a line of its own
-        // to its standard error while it downloads. A second build calls no provider. Under
+        // name, and no frame of the live region (a download's bar, or the `Planning` line drawn
+        // before the first bar), although the provider writes lines of its own to its standard
+        // error before its first frame and while it downloads. A second build calls no provider. Under
         // `[build] batch_fetch = "each"` a call names one dependency.
         const auto tmp = s::case_dir();
         const auto home = s::case_home(s::home::inherited);
@@ -393,6 +394,7 @@ if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
     frame() {
         printf '{"kind":"data","dataKind":"download_progress","payload":{"elapsedSec":%s,"files":[{"name":"compat:compat.one@1.0.0","downloadedBytes":%s,"totalBytes":%s,"started":true,"finished":%s},{"name":"compat:compat.two@1.0.0","downloadedBytes":%s,"totalBytes":%s,"started":true,"finished":%s}]}}\n' "$@"
     }
+    echo "Source compat:compat.two@1.0.0 example.invalid (attempt 1)" >&2
     frame 0.1 0 0 false 0 0 false
     echo "Source compat:compat.one@1.0.0 example.invalid (attempt 1)" >&2
     frame 0.4 512 1024 false 0 0 false
@@ -433,8 +435,10 @@ exit 0
         for (const auto& row : s::screen_of(build.terminal())) shown += row + "\n";
         for (std::string_view dep : {"compat.one v1.0.0", "compat.two v1.0.0"})
             expect(s::count_matching(shown, std::format("Downloading +{}", dep)) == 1u) << "not one line for " << dep << ":\n" << shown;
-        expect(s::no_line(shown, "connecting|\\[[=> -]+\\]")) << "a frame of the live region was left on the screen:\n" << shown;
-        expect(s::count_lines(shown, "example.invalid (attempt 1)") <= 1u) << "the provider's line was written more than once:\n" << shown;
+        expect(s::no_line(shown, "connecting|\\[[=> -]+\\]|Planning")) << "a frame of the live region was left on the screen:\n" << shown;
+        for (std::string_view dep : {"compat.one@1.0.0", "compat.two@1.0.0"})
+            expect(s::count_lines(shown, std::format("{} example.invalid (attempt 1)", dep)) <= 1u)
+                << "the provider's line for " << dep << " was written more than once:\n" << shown;
 
         auto again = app.mcpp({"build"}, inherited({{"FAKE_INSTALL_LOG", log.string()}}));
         expect(fatal(e2e::succeeded(again))) << s::text(again);
