@@ -659,14 +659,11 @@ inline constexpr std::string_view kBundleSnapshotMarker = ".mcpp-bundle-snapshot
 
 // Write .xlings.json seed file.
 //
-// The `mirror` default is "auto": xlings' own adaptive mirror module
-// (xlings.core.mirror.adaptive — latency-probed with per-download failover and
-// failure penalisation) then picks the best reachable host per download. This
-// replaces the historic hardcoded "CN", which FORCED the CN mirror and disabled
-// that mechanism — stranding overseas users and GitHub-hosted CI on a
-// slow/unreachable gitcode. An explicit `mcpp self config --mirror CN|GLOBAL`
-// still writes that fixed value (config priority). Mirror selection is xlings'
-// responsibility; mcpp just declines to override it by default.
+// `mirror` is the region the home downloads from first, `CN` or `GLOBAL`,
+// which mcpp chose (mcpp.provider.network) or the user stated; empty writes no
+// key. A project's file states none, so the home's applies: xlings lets a
+// project's `mirror` override the home's, and the `auto` once written there
+// is no region to xlings -- it took GitHub first whatever the home chose.
 // The project's build-environment payload (L-1), materialized 1:1 into the
 // `.xlings.json` keys xlings already understands. Plain types (no manifest
 // dependency); the caller fills it from a manifest's [xlings] section.
@@ -680,12 +677,14 @@ using SeedRepo = mcpp::provider::SeedRepo;
 
 void seed_xlings_json(const Env& env,
                       std::span<const SeedRepo> repos,
-                      std::string_view mirror = "auto",
+                      std::string_view mirror = {},
                       const ProjectEnv& penv = {});
 
 // Persist the xlings mirror selection in .xlings.json via xlings itself.
 int config_show(const Env& env);
 int config_set_mirror(const Env& env, std::string_view mirror, bool quiet = false);
+// The `mirror` of the home's .xlings.json; empty when it states none.
+std::string configured_mirror(const Env& env);
 
 // Run xlings self init.
 void ensure_init(const Env& env, bool quiet);

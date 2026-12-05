@@ -76,6 +76,23 @@
   as the earlier `.xpkg.lua` is, so a toolchain it installed still declares its kernel headers and
   binutils. The SubOS linker wrapper the index's binutils carries honours the
   `XLINGS_SUBOS_LD_PATHS=0` mcpp states (openxlings/xlings#742, #752, #721, #540).
+- A new home's mirror is chosen where the home is made: `CN` (GitCode) where the time zone is
+  mainland China's, `GLOBAL` (GitHub) elsewhere; where the zone states no place (`UTC`), the
+  locale's region decides. The first network check of the home replaces the choice when its region
+  is not reached and the other is. The value is written as `CN` or `GLOBAL`, never `auto`, which
+  the provider reads as GitHub first; its basis is kept beside it (`registry/.mcpp-mirror`) and
+  shown by `mcpp self config` and `mcpp self doctor`. `mcpp self config --mirror auto` chooses
+  again; a value stated with `--mirror` is kept as stated. A home from before that states `auto`
+  is given the chosen value once. A project's provider environment states no mirror, so the
+  home's applies; before, it stated `auto` and replaced the home's. mcpp depends on mcpplibs.os
+  0.4.9 for the time zone and the region (`mcpplibs.os.locale`).
+- The network check is one line, `Network  4/4 reachable`; each source is listed under
+  `--verbose`. A source the check does not reach, a download that stops and downloads that gain
+  less than 100 KB/s over 30 s are each one warning (`MCPP_NETWORK_UNREACHABLE`,
+  `MCPP_NETWORK_SLOW`) with one advice,
+  `check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now GLOBAL)`,
+  and the run ends with one `tip:` line that repeats it; a slow download is not interrupted. A
+  run the network does not hinder says nothing of the mirror.
 - `mcpp --help` is printed from the command tree, in its groups, and ends with the line that
   points agents at `--agent-skill-doc`; the hand-written usage text is removed. Internal commands
   are hidden from the help and the completion.

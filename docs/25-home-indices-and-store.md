@@ -116,8 +116,26 @@ baseline that only shrinks.
 ### Initialization and network diagnosis (2026.10.19.1+)
 
 `self env`, `self config`, `self doctor` and `toolchain list` read local state
-without installing tools. `self config --mirror auto|CN|GLOBAL` updates only local
+without installing tools. `self config --mirror CN|GLOBAL|auto` updates only local
 configuration, so it remains usable while the network is broken.
+
+The mirror is the region downloads are taken from first: `CN` (GitCode) or
+`GLOBAL` (GitHub), each falling back to the other. It is chosen once, when the
+home is made *(2026.12.4.1+)*: `CN` where the time zone, or the locale's region
+when the zone is UTC or unknown, is mainland China's, and `GLOBAL` otherwise;
+the first network check keeps that choice unless its region was not reached
+and the other was. `self config --mirror CN|GLOBAL` states it; `--mirror auto`
+chooses again. A home that stated `auto` is given the chosen value once.
+`self config` and `self doctor` show the mirror and what it was chosen by; a
+run with no network problem says nothing about it.
+
+The network check of a new home is one line, `Network  4/4 reachable`; each
+source it asked is listed under `--verbose`. A network problem is said once,
+with `help: check the network or proxy, or choose a mirror: mcpp self config
+--mirror <CN|GLOBAL> (now GLOBAL)`, and the run ends with one `tip:` line; it
+never stops a download. The problems are a source the check did not reach and
+a download that stopped (`MCPP_NETWORK_UNREACHABLE`), downloads below 100 KB/s
+over 30 s (`MCPP_NETWORK_SLOW`), and an install that failed on the network.
 
 An install tracks byte progress and source changes separately for each active
 download. Time spent waiting for a download slot does not consume that budget.

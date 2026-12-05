@@ -30,7 +30,9 @@ prints the line that loads it.
 ## Reads, writes, network
 
 `init` and `config` write the home; `doctor` and `env` read it; `--system`
-maintains the machine's system home. Needs no project.
+maintains the machine's system home. Needs no project. `doctor` checks the
+network in one line; a network problem in any command is one warning that names
+`mcpp self config --mirror <CN|GLOBAL>` and the mirror in effect.
 
 ## Refusals
 

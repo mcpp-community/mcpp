@@ -1214,8 +1214,9 @@ mcpplibs.os 0.4.8 没有读取地区与时区的接口；mcpp 只在判断字符
    （`CN`）；`locale::time_zone()` 是系统时区的名字，按系统的写法：POSIX 上为 IANA 的名字，Windows 上为时区的键名
    （`China Standard Time`）。读不到时为空。
 2. 来源：地区取 `LC_ALL`、`LC_MESSAGES`、`LANG` 中第一个已设置且不是 `C`、`POSIX` 的值的地区部分（`zh_CN.UTF-8`
-   给出 `CN`），macOS 在三者都未设置时取用户的区域设置，Windows 取用户的地理位置；时区取 `TZ`，否则
-   `/etc/localtime` 指向的 zoneinfo 文件的相对名，Windows 取动态时区信息的键名。不联网，不启动进程。镜像与 wasm
+   给出 `CN`），Windows 先取用户的地理位置；时区取 `TZ`，否则 `/etc/localtime` 指向的 zoneinfo 文件的相对名
+   （macOS 相同），再否则 `/etc/timezone`，Windows 取动态时区信息的键名。Windows 的 `China Standard Time` 同时是
+   香港的时区，有地区时由地区决定。不联网，不启动进程。镜像与 wasm
    模块为空。按该仓库的规范：模块、两种系统的测试、CHANGELOG、发布与 mcpp-index 的条目。
 
 **二、镜像的初值：区域先验，实测核对，逐级回退（mcpp）。**
@@ -1235,8 +1236,9 @@ mcpplibs.os 0.4.8 没有读取地区与时区的接口；mcpp 只在判断字符
 
 **三、网络检查的输出（mcpp）。**
 
-8. 一行，计数为检查过的端点（索引 × 区域）：`Network  4/4 reachable`，经代理时加 `(proxy)`；有失败时为
-   `Network  2/4 reachable`，其后一行 `help:`（第 10 条）。初始化与 `mcpp self doctor` 相同。
+8. 一行，计数为检查过的端点（索引 × 区域）：`Network  4/4 reachable`，经代理时加 `(proxy)`；有失败时这一行由一条
+   警告代替：`the network check reached 2/4 sources; not reached: <主机>`，其后一行 `help:`（第 10 条）。初始化与
+   `mcpp self doctor` 相同。
 9. 每个端点一行（索引、区域、主机、状态、耗时、代理）只在 `--verbose` 下出现。输出经界面模块，`src/config.cppm`
    从写者清单中去掉。
 
@@ -1249,20 +1251,22 @@ mcpplibs.os 0.4.8 没有读取地区与时区的接口；mcpp 只在判断字符
 
     | 层 | 触发 | 位置与形式 | 中断 |
     |---|---|---|---|
-    | 检查 | 初始化或 doctor 的检查有失败 | 第 8 条那一行之后的 `help:` | 否 |
-    | 慢 | 有下载进行，最近 30 秒的总速度低于 100 KB/s | 终端：进度行的速度后标 `slow`，区域之上写一次警告；非终端：一行警告 | 否 |
-    | 停滞 | 安装器的停滞判定，或 mcpp 的进度期限 | 已有的消息之后的 `help:` | 已有的行为 |
+    | 检查 | 初始化或 doctor 的检查有失败 | 第 8 条的警告及其 `help:` | 否 |
+    | 慢 | 有下载进行，最近 30 秒的总速度低于 100 KB/s | 一条警告 `downloads are slow: <速度> KB/s over the last 30 s` 及其 `help:`，终端与非终端相同 | 否 |
+    | 停滞 | 安装器的停滞判定，或 mcpp 的进度期限 | 一条警告 `download stopped: <原因>` 及其 `help:` | 已有的行为 |
     | 失败 | `E_NETWORK`、超时、索引刷新失败 | 错误消息之后的 `help:` | 已有的行为 |
     | 收尾 | 本次运行出现过以上任一 | 命令的输出之后一行 `tip:`（`diag::closing`），是读者与 agent 最后读到的一行 | 否 |
 
-12. 机器输出：诊断带代码 `MCPP_NETWORK_SLOW`、`MCPP_NETWORK_UNREACHABLE`，字段 `mirror`（当前）、`mirrors`（可选的值）、
-    `command`；`mcpp explain` 各有一条。现有的三处提示改为调用第 10 条的函数。
-13. 速度的窗口只计下载进行的时间；一次下载不足 30 秒不判定；同一命令中慢的警告只说一次。
+12. 机器输出：诊断带代码 `MCPP_NETWORK_SLOW`、`MCPP_NETWORK_UNREACHABLE`，`mcpp explain` 各有一条，写出可选的值与
+    命令。JSON 诊断的字段集是 docs/50 的契约，不为这两个代码增加字段：代码与 `mcpp explain` 已给出命令。现有的三处
+    提示改为调用第 10 条的函数。进度行不另标 `slow`：下载区的一行只有名字、进度与速度，警告经同一个写者写在区域之上。
+13. 速度的窗口只计下载进行的时间，以安装器在每个进度帧中报告的时间（`elapsedSec`）计，不以 mcpp 读到帧的时刻计；一次下载
+    不足 30 秒不判定；同一命令中慢的警告只说一次。
 
 **验收。** mcpplibs.os：地区与时区的解析（各种 `LANG` 写法、`C`、`TZ`、`/etc/localtime` 的链接）。mcpp 单元：先验的
 判定表、核对的四种情形、速度窗口。e2e：以 `TZ`、`LANG` 与假的网络检查初始化新 home，断言写入的值与说明的一行；
-检查的一行与 `--verbose` 的明细；假的安装器以慢速发出进度，断言警告一次、`tip:` 一行、JSON 的代码与字段，且安装
-照常完成；`mcpp self config --mirror auto` 写入推断的值。
+检查的警告与 `--verbose` 的明细；假的安装器以慢速发出进度，断言警告一次、`tip:` 是最后一行、`mcpp explain` 回答其
+代码，且安装照常完成；`mcpp self config --mirror auto` 写入推断的值与依据，明确的值去掉依据；旧值 `auto` 改写一次。
 
 ## 4. 各仓库改动的性质、最佳方案与理由
 
@@ -1607,9 +1611,9 @@ mcpp#1027。
 | 条目的写法超出读者的语法 | 无消息；修订读作 0 | `mcpp xpkg parse` · 错误；构建时不报告、不重装 | 点名条目、版本与读不懂的那个值；补救：写成内联的表 |
 | 等待另一个进程的安装 | `Waiting for another mcpp of this home, installing <包>` | 与 §3.7.2 同一形状 | 等的是哪个包的锁或状态锁；持有者的记录与可见性；`--lock-wait` |
 | 首次初始化的网络检查 | 每个「索引 × 区域」一行，共四行 | 初始化 · 状态行 | `Network  4/4 reachable`，经代理时加 `(proxy)`；明细在 `--verbose`（§3.13.2 第 8、9 条） |
-| 网络检查有失败 | 每个失败的端点一行，加一行列出 `auto\|CN\|GLOBAL` 的 `Hint` | 初始化、doctor · 状态行与 `help:` · `MCPP_NETWORK_UNREACHABLE` | `Network  2/4 reachable`；`help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN\|GLOBAL> (now GLOBAL)` |
-| 写入镜像的初值 | 写 `auto`，不说 | 不报告；`--verbose` 与 `mcpp self doctor` 写出选择与依据 | — |
-| 下载慢 | 无消息 | 下载中 · 警告 · `MCPP_NETWORK_SLOW` | `downloads are slow: 38 KB/s over the last 30 s (<包>)`；终端的进度行标 `slow`；`help:` 同上；不中断 |
+| 网络检查有失败 | 每个失败的端点一行，加一行列出 `auto\|CN\|GLOBAL` 的 `Hint` | 初始化、doctor · 警告与 `help:` · `MCPP_NETWORK_UNREACHABLE` | `the network check reached 2/4 sources; not reached: <主机>`；`help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN\|GLOBAL> (now GLOBAL)` |
+| 写入镜像的初值 | 写 `auto`，不说 | 不报告；`--verbose`、`mcpp self config` 与 `mcpp self doctor` 写出选择与依据 | — |
+| 下载慢 | 无消息 | 下载中 · 警告 · `MCPP_NETWORK_SLOW` | `downloads are slow: 38 KB/s over the last 30 s`；`help:` 同上；不中断 |
 | 本次运行出现过网络问题 | 无 | 命令结束 · `tip:` | 一行：检查网络或代理，或 `mcpp self config --mirror <CN\|GLOBAL>`，并写出当前的值 |
 
 openkal 一侧没有诊断通道，它的「消息」是返回值与文档：`posix_spawn_file_actions_addclosefrom_np` 对 `lowfd > 3`

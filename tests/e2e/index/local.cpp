@@ -1,6 +1,7 @@
 // A project's local path index and a home's own index: namespace-aware file names, the name a
-// cached dependency is reported by, a payload directory without its marker reinstalled, and a
-// custom namespace filed under a non-canonical file name (formerly tests/e2e/52, 53, 60, 76).
+// cached dependency is reported by, a payload directory without its marker reinstalled, a
+// custom namespace filed under a non-canonical file name (formerly tests/e2e/52, 53, 60, 76), and
+// what a fetch says on a terminal and when its download is slow.
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -462,6 +463,59 @@ exit 0
         expect(s::count_lines(eachCalls, "compat.one@") + s::count_lines(eachCalls, "compat.two@")
                == s::count_lines(eachCalls, "{"))
             << "a call named both dependencies under batch_fetch = \"each\":\n" << eachCalls;
+    };
+
+    "a download below 100 KB/s for 30 s is advised once and goes on"_test[s::gcc][s::fresh_sandbox][s::unix_shell] = [] {
+        // Design 2026-11-27 §3.13.2 items 10 to 13. The provider's frames state a download that
+        // gains 20 KB a second for 32 s of its time (`elapsedSec`, the clock the window is judged
+        // on). The build is not interrupted; one warning states the rate, with the advice that
+        // names the command and the mirror in effect and chooses none; one closing `tip:` is the
+        // last line; `mcpp explain` answers the code a JSON reader is given.
+        const auto tmp = s::case_dir();
+        const auto home = s::case_home(s::home::inherited);
+        s::project index(tmp / "local-index", {
+            {"pkgs/c/compat.slow.lua", lua_package("compat.slow", "1.0.0", "a slow download", c_lib_segment("src/slow.c", "slow"))}});
+        s::write_executable(tmp / "fake-bin/xlings", std::string("#!/usr/bin/env bash\n") + std::string(handshake) + R"SH(
+set -e
+if [[ "${1:-}" == "self" && "${2:-}" == "init" ]]; then
+    mkdir -p "${XLINGS_HOME:?}/subos/default"
+    printf '{}\n' > "$XLINGS_HOME/subos/default/.xlings.json"
+    exit 0
+fi
+if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
+    root="${XLINGS_PROJECT_DIR:?}/.xlings/data/xpkgs/compat-x-compat.slow/1.0.0"
+    mkdir -p "$root/src"
+    printf 'int slow_value(void) { return 1; }\n' > "$root/src/slow.c"
+    for s in $(seq 0 32); do
+        printf '{"kind":"data","dataKind":"download_progress","payload":{"elapsedSec":%s,"files":[{"name":"compat:compat.slow@1.0.0","downloadedBytes":%s,"totalBytes":1048576,"started":true,"finished":false}]}}\n' "$s" "$((s * 20480))"
+    done
+    printf '{"kind":"data","dataKind":"download_progress","payload":{"elapsedSec":33,"files":[{"name":"compat:compat.slow@1.0.0","downloadedBytes":1048576,"totalBytes":1048576,"started":true,"finished":true}]}}\n'
+    printf '{"kind":"result","exitCode":0}\n'
+    exit 0
+fi
+exit 0
+)SH");
+        auto primer = s::project::scaffold("primer");
+        expect(fatal(e2e::succeeded(primer.mcpp({"build"}, inherited())))) << "the case's home did not bootstrap";
+        fake_xlings_config(home, tmp / "fake-bin/xlings", home / "registry");
+        s::project app(tmp / "project/app", {
+            {"src/main.cpp", "extern \"C\" int slow_value(void);\nint main() { return slow_value() == 1 ? 0 : 1; }\n"},
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n"
+                                      "[dependencies.compat]\nslow = \"1.0.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n",
+                                      index.dir().generic_string())}});
+        auto r = app.mcpp({"build"}, inherited());
+        expect(fatal(e2e::succeeded(r))) << "a slow download interrupted the build: " << s::text(r);
+        expect(s::count_lines(r.err, "warning: downloads are slow: ") == 1u) << "not one warning: " << r.err;
+        expect(s::count_lines(r.err, "help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now ") == 1u)
+            << "the advice does not name the command and the mirror in effect: " << r.err;
+        std::string last;
+        for (auto&& part : std::views::split(std::string_view(r.err), '\n'))
+            if (!part.empty()) last.assign(part.begin(), part.end());
+        expect(fatal(last.starts_with("tip: this run met a network problem: check the network or proxy")))
+            << "the closing tip is not the last line: " << r.err;
+        expect(s::count_lines(r.err, "tip: this run met a network problem") == 1u) << r.err;
+        auto explained = s::mcpp({"explain", "MCPP_NETWORK_SLOW"}, tmp);
+        expect(fatal(e2e::succeeded(explained) && e2e::contains(explained.out, "--mirror CN (GitCode)"))) << s::text(explained);
     };
 }};
 

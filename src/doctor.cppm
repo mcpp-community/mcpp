@@ -45,6 +45,7 @@ import mcpp.ui;
 import mcpp.diag;
 import mcpp.provider;
 import mcpp.provider.select;
+import mcpp.provider.network;
 import mcpplibs.os.fs;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
@@ -219,6 +220,8 @@ export int doctor_report() {
     if (cfg) {
         report_home(*cfg);
         if (mcpp::config::report_network(*cfg)) ++warns;
+        const auto provider = mcpp::provider::open(mcpp::config::make_xlings_env(*cfg));
+        mcpp::ui::status("Mirror", mcpp::config::describe_mirror(cfg->xlingsHome(), provider->mirror()));
     }
 
     // ONE PREPARE, READ-ONLY, AND THE SECTIONS BELOW REPORT ON IT (design
@@ -2158,11 +2161,15 @@ export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnus
         mirror = upper_ascii(std::move(mirror));
         if (mirror != "CN" && mirror != "GLOBAL" && mirror != "AUTO") {
             mcpp::ui::error(std::format(
-                "invalid mirror '{}'; expected auto, CN or GLOBAL", mirror));
+                "invalid mirror '{}'; expected CN, GLOBAL or auto", mirror));
             return 2;
         }
     }
-    if (mirror == "AUTO") mirror = "auto";
+    // `auto` is no region (design 2026-11-27 §3.13.2, item 7): it asks for the
+    // value a new home is given -- by where the user is, then checked against
+    // the network -- and that value is written.
+    const bool infer = mirror == "AUTO";
+    if (infer) mirror = std::string(mcpp::provider::network::prior(mcpp::provider::network::this_machine()));
 
     // Reading configuration is side-effect free; changing it creates only
     // local configuration. Neither operation bootstraps or invokes a download.
@@ -2177,6 +2184,8 @@ export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnus
     auto env = mcpp::config::make_xlings_env(*cfg);
     if (mirror.empty()) {
         report_home(*cfg);
+        mcpp::ui::status("Mirror", mcpp::config::describe_mirror(cfg->xlingsHome(),
+                                                                 mcpp::provider::open(env)->mirror()));
         mcpp::ui::status("Retention", std::format(
             "build cache: entries unused for {} days ([cache] unused_days); a project's build "
             "directories: unused for {} days ([build] keep_days)", cfg->cacheUnusedDays,
@@ -2190,7 +2199,18 @@ export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnus
         mcpp::ui::error(std::format("failed to set xlings mirror to {}", mirror));
         return 1;
     }
-    mcpp::ui::status("Configured", std::format("xlings mirror = {}", mirror));
+    if (infer) {
+        // The check is quiet: the value it settles is the one line below, and
+        // only a source not reached is a warning. A home whose provider is not
+        // installed yet is checked at its first initialization.
+        const auto at = mcpp::provider::network::this_machine();
+        mcpp::config::write_mirror_basis(cfg->xlingsHome(), mirror, mcpp::provider::network::basis(at));
+        (void)mcpp::config::report_network(*cfg, /*quiet=*/true, /*choose=*/true);
+    } else {
+        mcpp::config::forget_mirror_basis(cfg->xlingsHome());
+    }
+    mcpp::ui::status("Configured", std::format("xlings mirror = {}", mcpp::config::describe_mirror(
+                                                   cfg->xlingsHome(), mcpp::provider::open(env)->mirror())));
     return 0;
 }
 

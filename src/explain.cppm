@@ -114,6 +114,15 @@ constexpr Entry kEntries[] = {
     {"MCPP_SEARCH_FAILED", Kind::Diagnostic,
              "`mcpp search --format json` could not read the indexes",
              "`mcpp index status` shows each index; `mcpp index update` refreshes them."},
+    {"MCPP_NETWORK_UNREACHABLE", Kind::Diagnostic,
+             "a source the network check asked was not reached, or a download stopped",
+             "Check the network or proxy, or choose a mirror: mcpp self config\n"
+             "--mirror CN (GitCode) or --mirror GLOBAL (GitHub). `mcpp self doctor`\n"
+             "checks each source; --verbose lists them."},
+    {"MCPP_NETWORK_SLOW", Kind::Diagnostic,
+             "downloads gained less than 100 KB/s over 30 s",
+             "The download goes on. Check the network or proxy, or choose a mirror:\n"
+             "mcpp self config --mirror CN (GitCode) or --mirror GLOBAL (GitHub)."},
     {"prepare.failed", Kind::Diagnostic,
              "`mcpp why target|platform|flags --format json`: the build could not be prepared",
              "The message carries the refusal and its reason token; `mcpp explain\n"

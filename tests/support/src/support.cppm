@@ -57,6 +57,7 @@ using mcpplibs::mtest::platform;
 const only elf{platform::linux};                         // a host whose programs are ELF
 const only unix_shell{platform::linux, platform::macos};  // a POSIX shell and its tools
 const only fresh_sandbox{platform::linux, platform::macos};
+const only tz_environment{platform::linux, platform::macos};  // TZ and LANG state the user's place
 // The shared home, served once per run before its first user (SPEC-017 P11): each group of cases
 // states it, and the time that fills the home is the fixture's, not its first case's.
 const mcpplibs::mtest::uses home_fixture{"home"};

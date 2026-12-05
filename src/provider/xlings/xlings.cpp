@@ -17,6 +17,7 @@ import mcpp.home.files;
 import mcpp.log;
 import mcpp.ui;                 // closing notices of the refresh guard
 import mcpp.diag;
+import mcpp.provider.network;   // the mirror's advice, slow downloads
 import mcpp.home;
 import mcpp.xpkg_version;
 import mcpp.version_req;
@@ -1370,6 +1371,31 @@ std::optional<Event> parse_event_line(std::string_view line) {
 
 namespace {
 std::optional<BootstrapProgress> download_progress_of(std::string_view line);
+
+// SLOW DOWNLOADS OF ONE INSTALL (design 2026-11-27 §3.13.2, item 11): the bytes
+// its files gained over the last 30 s, below 100 KB/s, are said once with the
+// advice; the install goes on. The seconds are the provider's (`elapsedSec` of
+// each frame), the time its downloads took, not the time mcpp read the frames.
+class SlowDownloads {
+public:
+    explicit SlowDownloads(const Env& env) : env_(env) {}
+    void observe(const BootstrapProgress& p) {
+        std::uint64_t total = 0;
+        bool active = false;
+        for (const auto& f : p.files) {
+            total += static_cast<std::uint64_t>(std::max(0.0, f.downloadedBytes));
+            active |= f.started && !f.finished;
+        }
+        const auto at = std::chrono::steady_clock::time_point{} + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                                                    std::chrono::duration<double>(std::max(0.0, p.elapsedSec)));
+        if (watch_.observe(total, active, at))
+            mcpp::provider::network::trouble("network/slow", std::format(
+                "downloads are slow: {:.0f} KB/s over the last 30 s", watch_.rate() / 1024), configured_mirror(env_));
+    }
+private:
+    const Env& env_;
+    mcpp::provider::network::SlowWatch watch_;
+};
 }
 
 std::expected<CallResult, std::string>
@@ -1412,18 +1438,21 @@ call(const Env& env, std::string_view capability,
     InstallDeadline deadline;
     std::string progressDeadlineReason;
     std::map<std::string, int> sourceAttempts;
+    SlowDownloads slow{env};
     inv.options.streams = mcpp::run::Streams::output_error_kept;
     inv.options.on_line = [&](std::string_view line) {
             if (line.empty()) return;
             if (installing) {
                 deadline.observe(line);
-                if (!mcpp::ui::is_quiet())
-                    if (const auto progress = download_progress_of(line))
+                if (const auto progress = download_progress_of(line)) {
+                    slow.observe(*progress);
+                    if (!mcpp::ui::is_quiet())
                         for (const auto& file : progress->files)
                             if (!file.sourceHost.empty() && sourceAttempts[file.name] != file.sourceAttempt) {
                                 sourceAttempts[file.name] = file.sourceAttempt;
                                 print_source(file.name, file.sourceHost, file.sourceAttempt);
                             }
+                }
             }
 
             auto ev = parse_event_line(line);
@@ -1471,9 +1500,10 @@ call(const Env& env, std::string_view capability,
         const auto message = progressDeadlineReason.empty()
             ? std::format("provider {} exceeded its process deadline and was stopped", capability)
             : std::format("provider {} stopped: {}", capability, progressDeadlineReason);
+        if (installing || syncing) mcpp::provider::network::remember(configured_mirror(env));
         if (!result.error) result.error = ErrorEvent{
             installing || syncing ? "E_NETWORK" : "E_PROVIDER_TIMEOUT", message,
-            installing || syncing ? "check proxy settings or use mcpp self config --mirror auto|CN|GLOBAL"
+            installing || syncing ? mcpp::provider::network::advice(configured_mirror(env))
                                   : "retry the local provider operation", true};
         result.stderrTail.push_back(message);
     }
@@ -1755,6 +1785,7 @@ int install_with_progress(const Env& env, std::string_view target,
     InstallDeadline deadline;
     std::string progressDeadlineReason;
     std::vector<std::string> notices;   // `install_notices` payloads, stated after the install
+    SlowDownloads slow{env};
 
     auto handle_line = [&](std::string_view line) {
         deadline.observe(line);
@@ -1794,6 +1825,7 @@ int install_with_progress(const Env& env, std::string_view target,
         if (kind != "data" || ls.find_str("dataKind") != "download_progress") return;
         const auto prog = download_progress_of(line);
         if (!prog) return;
+        slow.observe(*prog);
         for (const auto& file : prog->files) {
             if (!quiet && !file.sourceHost.empty() && sourceAttempts[file.name] != file.sourceAttempt) {
                 sourceAttempts[file.name] = file.sourceAttempt;
@@ -1830,7 +1862,8 @@ int install_with_progress(const Env& env, std::string_view target,
         const auto reason = progressDeadlineReason.empty() ? "provider process deadline exceeded"
                                                          : progressDeadlineReason;
         mcpp::log::warn("xlings", std::format("package install stopped: {}", reason));
-        if (!quiet) print_status("Network", std::format("Download stopped: {}; check proxy/mirror settings", reason));
+        mcpp::provider::network::trouble("network/unreachable", std::format("download stopped: {}", reason),
+                                         configured_mirror(env));
         return resultExitCode > 0 ? resultExitCode : 124;
     }
     return (resultExitCode != -1) ? resultExitCode : closeRc;
@@ -1974,16 +2007,26 @@ void seed_xlings_json(const Env& env,
     if (!penv.workspace.empty()) emit_obj("workspace", penv.workspace);
     if (!penv.subos.empty())
         json += std::format("  \"subos\": \"{}\",\n", json_escape(penv.subos));
-    json += "  \"lang\": \"en\",\n";
-    json += std::format("  \"mirror\": \"{}\"\n", json_escape(mirror));
-    json += "}\n";
+    json += "  \"lang\": \"en\"";
+    if (!mirror.empty()) json += std::format(",\n  \"mirror\": \"{}\"", json_escape(mirror));
+    json += "\n}\n";
     write_file(path, json);
+}
+
+// The top-level `mirror` key of the home's configuration; none when the file
+// is missing or unreadable.
+std::string configured_mirror(const Env& env) {
+    std::ifstream file(env.home / ".xlings.json", std::ios::binary);
+    if (!file) return {};
+    const auto doc = nlohmann::json::parse(file, nullptr, false);
+    if (!doc.is_object() || !doc.contains("mirror") || !doc["mirror"].is_string()) return {};
+    return doc["mirror"].get<std::string>();
 }
 
 int config_show(const Env& env) {
     std::ifstream file(env.home / ".xlings.json", std::ios::binary);
     if (!file) {
-        std::println("mirror = auto (default; registry configuration is not initialized)");
+        std::println("mirror: chosen when the home is made (registry configuration is not initialized)");
         return 0;
     }
     std::cout << file.rdbuf();

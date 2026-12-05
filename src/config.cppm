@@ -37,6 +37,8 @@ import mcpp.effects;
 import mcpp.home.files;
 import mcpp.log;
 import mcpp.diag;
+import mcpp.ui;
+import mcpp.provider.network;
 import mcpp.toolchain.triple;   // pins: the host's first run, named in a hint
 import mcpp.fallback.xlings_binary;
 import mcpp.fallback.config_migration;
@@ -360,28 +362,105 @@ std::string check_base_init(const GlobalConfig& cfg) {
     return {};  // all ok
 }
 
-// Returns whether diagnosis found a warning. Network failure never prevents
-// reuse of installed tools, and never changes the command's local errors.
-bool report_network(const GlobalConfig& cfg, bool quiet = false) {
-    const auto report = mcpp::provider::open(make_xlings_env(cfg))->check_network();
-    auto line = [&](std::string_view key, std::string_view value) {
-        if (!quiet) std::println(libc::stderr(), "{:>12} {}", key, value);
-    };
-    if (report.status == "offline") { line("Network", "Skipped (offline mode)"); return false; }
+// THE MIRROR MCPP CHOSE (design 2026-11-27 §3.13.2, items 3 to 7): the value it
+// wrote and why, `CN: time zone Asia/Shanghai`, beside the provider's
+// configuration. The file marks the value as inferred, which the first check
+// of the network may correct; a value the user states removes it.
+std::filesystem::path mirror_basis_file(const std::filesystem::path& xlingsHome) {
+    return xlingsHome / ".mcpp-mirror";
+}
+
+std::optional<std::string> mirror_basis(const std::filesystem::path& xlingsHome) {
+    std::ifstream in(mirror_basis_file(xlingsHome), std::ios::binary);
+    std::string line;
+    if (!in || !std::getline(in, line) || line.empty()) return std::nullopt;
+    return line;
+}
+
+void write_mirror_basis(const std::filesystem::path& xlingsHome, std::string_view mirror, std::string_view why) {
+    std::ofstream(mirror_basis_file(xlingsHome), std::ios::binary | std::ios::trunc) << mirror << ": " << why << "\n";
+    mcpp::log::verbose("network", std::format("mirror {}: {}", mirror, why));
+}
+
+void forget_mirror_basis(const std::filesystem::path& xlingsHome) {
+    std::error_code ec;
+    std::filesystem::remove(mirror_basis_file(xlingsHome), ec);
+}
+
+// The mirror in effect and why, for `mcpp self doctor` and `mcpp self config`.
+std::string describe_mirror(const std::filesystem::path& xlingsHome, std::string_view mirror) {
+    if (mirror.empty()) return "none stated";
+    if (const auto basis = mirror_basis(xlingsHome); basis && basis->starts_with(std::string(mirror) + ": "))
+        return std::format("{} ({})", mirror, basis->substr(mirror.size() + 2));
+    return std::format("{} (stated with mcpp self config --mirror)", mirror);
+}
+
+// The first check of a home whose mirror mcpp inferred: the inference stands
+// unless its region was not reached and the other region was.
+void check_inferred_mirror(const std::filesystem::path& xlingsHome, const mcpp::provider::Provider& provider,
+                           const mcpp::provider::NetworkReport& report) {
+    namespace net = mcpp::provider::network;
+    const auto basis = mirror_basis(xlingsHome);
+    const auto current = provider.mirror();
+    if (!basis || current.empty() || !basis->starts_with(current + ": ")) return;
+    bool reached = false, otherReached = false;
+    for (const auto& e : report.endpoints) {
+        if (e.region == current) reached |= e.reachable;
+        else if (e.region == net::other(current)) otherReached |= e.reachable;
+    }
+    const auto chosen = net::checked(current, reached, otherReached);
+    if (chosen == current) return;
+    if (provider.set_mirror(chosen, /*quiet=*/true) != 0) return;
+    write_mirror_basis(xlingsHome, chosen, std::format("{}; {} was not reached and {} was",
+                       basis->substr(current.size() + 2), net::host(current), net::host(chosen)));
+}
+
+// THE NETWORK, IN ONE LINE (design 2026-11-27 §3.13.2, items 8 to 10): the
+// sources reached of those checked; each source is in --verbose. A source not
+// reached is one warning, with the advice that names the command and the
+// mirror in effect. Returns whether the check found a problem. A network
+// failure never prevents reuse of installed tools, and never changes the
+// command's local errors. `choose`: the first initialization of the home, where
+// an inferred mirror is checked against what was reached.
+bool report_network(const GlobalConfig& cfg, bool quiet = false, bool choose = false) {
+    const auto provider = mcpp::provider::open(make_xlings_env(cfg));
+    const auto report = provider->check_network();
+    if (report.status == "offline") {
+        if (!quiet) mcpp::ui::status("Network", "Skipped (offline mode)");
+        return false;
+    }
     if (report.status != "checked") {
-        line("Network", std::format("Check {} (local operations remain available)", report.status));
+        if (!quiet) mcpp::ui::status("Network", std::format("Check {} (local operations remain available)", report.status));
         return true;
     }
-    bool failed = false;
-    if (report.endpoints.empty()) line("Network", "No remote index sources configured");
-    for (const auto& e : report.endpoints) {
-        line("Network", std::format("{} {} {}: {}{}", e.resource,
-            e.region.empty() ? "custom" : e.region, e.host.empty() ? "endpoint" : e.host,
-            e.status, e.proxy ? " (proxy)" : ""));
-        failed |= !e.reachable;
+    if (report.endpoints.empty()) {
+        if (!quiet) mcpp::ui::status("Network", "No remote index sources configured");
+        return false;
     }
-    if (failed) line("Hint", "Check proxy settings or use mcpp self config --mirror auto|CN|GLOBAL");
-    return failed;
+    if (choose) check_inferred_mirror(cfg.xlingsHome(), *provider, report);
+    std::size_t reached = 0;
+    bool proxy = false;
+    std::string missed;
+    for (const auto& e : report.endpoints) {
+        mcpp::log::verbose("network", std::format("{} {} {}: {}{}{}", e.resource,
+            e.region.empty() ? "custom" : e.region, e.host.empty() ? "endpoint" : e.host, e.status,
+            e.elapsedSeconds > 0 ? std::format(", {:.0f} ms", e.elapsedSeconds * 1000) : std::string(),
+            e.proxy ? " (proxy)" : ""));
+        reached += e.reachable ? 1 : 0;
+        proxy |= e.proxy;
+        const auto name = e.host.empty() ? e.resource : e.host;
+        if (!e.reachable && missed.find(name) == std::string::npos)
+            missed += (missed.empty() ? "" : ", ") + name;
+    }
+    const auto total = report.endpoints.size();
+    if (reached == total) {
+        if (!quiet) mcpp::ui::status("Network", std::format("{}/{} reachable{}", reached, total, proxy ? " (proxy)" : ""));
+        return false;
+    }
+    mcpp::provider::network::trouble("network/unreachable",
+        std::format("the network check reached {}/{} sources; not reached: {}", reached, total, missed),
+        provider->mirror());
+    return true;
 }
 
 // Delete the registry directory (sandbox) for a clean re-init.
@@ -495,21 +574,10 @@ namespace t = mcpp::libs::toml;
 
 namespace {
 
-// Right-pad a verb to 12 columns, matching mcpp::ui::verb_padded so the
-// bootstrap status lines line up under the cyan "Downloading …" lines
-// produced via the BootstrapProgressCallback. We can't import mcpp.ui
-// from here (cyclic dep), so this is a tiny duplicate of that helper —
-// no color, no fanciness. It writes to standard error, which is the stream
-// mcpp.ui narrates on: a status line is never a command's result, and a
-// pipe that reads the result must not receive it.
-void print_status(std::string_view verb, std::string_view msg) {
-    constexpr std::size_t W = 12;
-    if (verb.size() >= W) {
-        std::println(libc::stderr(), "{} {}", verb, msg);
-    } else {
-        std::println(libc::stderr(), "{}{} {}", std::string(W - verb.size(), ' '), verb, msg);
-    }
-}
+// The bootstrap's status lines, through the narration stream's one writer
+// (design 2026-11-27 §3.11.2, point 4): standard error, never a command's
+// result.
+void print_status(std::string_view verb, std::string_view msg) { mcpp::ui::status(verb, msg); }
 
 // config.toml and .xlings.json are read by every mcpp of the home: programs that
 // start at once on a fresh home each write config.toml, and an in-place rewrite
@@ -606,15 +674,19 @@ bool write_default_xlings_json(const std::filesystem::path& path,
     // construct a temporary Env with home = path.parent_path().
     mcpp::provider::Location env;
     env.home = path.parent_path();
-    // No explicit --mirror: seed "auto" so xlings' own adaptive mirror module
-    // (latency-probed, with per-download failover) picks the best reachable
-    // host. The historic hardcoded "CN" FORCED the CN mirror and disabled that
-    // mechanism, stranding overseas users and GitHub-hosted CI on a
-    // slow/unreachable gitcode. An explicit --mirror always wins (else branch).
-    if (mirror_override.empty())
-        mcpp::provider::open(env)->seed(pairs);   // default = "auto"
-    else
+    // THE MIRROR, CHOSEN ONCE (design 2026-11-27 §3.13.2, items 3 to 6): by
+    // where the user is -- CN for mainland China, GLOBAL otherwise -- and
+    // recorded as inferred, which the first check of the network may correct.
+    // An explicit --mirror is written as given and is never corrected.
+    if (mirror_override.empty()) {
+        const auto at = mcpp::provider::network::this_machine();
+        const auto mirror = mcpp::provider::network::prior(at);
+        mcpp::provider::open(env)->seed(pairs, mirror);
+        write_mirror_basis(env.home, mirror, mcpp::provider::network::basis(at));
+    } else {
         mcpp::provider::open(env)->seed(pairs, mirror_override);
+        forget_mirror_basis(env.home);
+    }
     return std::filesystem::exists(path);
 }
 
@@ -1364,6 +1436,17 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     } else {
         mcpp::fallback::migrate_xlings_json_index_names(xjson);
         reconcile_index_repos(xjson, cfg.indexRepos, quiet, cfg.registryBorrowed);
+        // A home from before 2026.12.4.1 states `auto`, which xlings reads as
+        // no region (GitHub first): it is inferred as a new home's is, once.
+        if (!cfg.registryBorrowed) {
+            const auto provider = mcpp::provider::open(make_xlings_env(cfg));
+            if (provider->mirror() == "auto") {
+                const auto at = mcpp::provider::network::this_machine();
+                const auto mirror = mcpp::provider::network::prior(at);
+                if (provider->set_mirror(mirror, /*quiet=*/true) == 0)
+                    write_mirror_basis(cfg.xlingsHome(), mirror, mcpp::provider::network::basis(at) + "; was auto");
+            }
+        }
     }
     {
         // A home from before: its indices' places recorded, their data moved
@@ -1450,7 +1533,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     const bool bootstrapAllowed = mcpp::effects::install_sources() != mcpp::effects::InstallSources::None;
     ensure_sandbox_xlings_binary(cfg, quiet);
     if (bootstrapAllowed) {
-        if (!check_base_init(cfg).empty()) report_network(cfg, quiet);
+        if (!check_base_init(cfg).empty()) report_network(cfg, quiet, /*choose=*/true);
         ensure_sandbox_init(cfg, quiet);
     } else if (!quiet) {
         // Once per process: the doctor loads the configuration more than once,
@@ -1572,7 +1655,8 @@ bool ensure_project_index_dir(
     // Seed .xlings.json with the custom index entries.
     mcpp::provider::Location env;
     env.home = dotMcpp;
-    mcpp::provider::open(env)->seed(customRepos, "auto", penv);
+    // No mirror: the home's applies (mcpp.provider.network).
+    mcpp::provider::open(env)->seed(customRepos, {}, penv);
 
     auto exposeLocalIndex = [&](const std::string& name,
                                 const std::filesystem::path& source,

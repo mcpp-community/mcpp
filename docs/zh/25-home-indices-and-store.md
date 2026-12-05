@@ -87,7 +87,17 @@ Windows 首次显式 `self init` 时，若 D 是可写的本地固定磁盘，�
 ### 初始化与网络诊断（2026.10.19.1+）
 
 `self env`、`self config`、`self doctor` 和 `toolchain list` 读取本地状态，不安装工具。
-`self config --mirror auto|CN|GLOBAL` 仅更新本地配置，因此网络故障时仍可使用。
+`self config --mirror CN|GLOBAL|auto` 仅更新本地配置，因此网络故障时仍可使用。
+
+镜像是下载首先取自的区域：`CN`（GitCode）或 `GLOBAL`（GitHub），两者互为回退。它在建立 home 时选定一次
+*（2026.12.4.1+）*：时区（时区为 UTC 或未知时取语言环境的地区）属于中国大陆时为 `CN`，否则为 `GLOBAL`；首次网络检查
+保留这一选择，除非它的区域不可达而另一区域可达。`self config --mirror CN|GLOBAL` 写明它；`--mirror auto` 重新选择。
+写着 `auto` 的 home 被改写为选定的值一次。`self config` 与 `self doctor` 显示镜像及其依据；没有网络问题的运行不提及它。
+
+新 home 的网络检查为一行：`Network  4/4 reachable`；所检查的每个来源在 `--verbose` 下列出。网络问题只说一次，
+附 `help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now GLOBAL)`，
+运行以一行 `tip:` 结束；它从不中断下载。网络问题包括：检查未能到达的来源与中止的下载（`MCPP_NETWORK_UNREACHABLE`），
+30 秒内低于 100 KB/s 的下载（`MCPP_NETWORK_SLOW`），以及因网络而失败的安装。
 
 安装过程分别跟踪每个活动下载的字节进度与来源切换，等待下载槽位的时间不消耗该预算。
 其他文件取得进度不会延长停滞文件的预算。

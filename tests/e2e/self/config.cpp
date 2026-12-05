@@ -1,5 +1,5 @@
-// A home's configuration: `self env` and `self init`, the mirror chosen without a bootstrap, the
-// index migrated and healed in config.toml and the registry's .xlings.json, and a project's
+// A home's configuration: `self env` and `self init`, the mirror chosen by where the user is and
+// set without a bootstrap, the index migrated and healed in config.toml and the registry's .xlings.json, and a project's
 // xlings environment materialised, with a package it names at another version than the toolchain
 // said once (formerly tests/e2e/10, 38, 39, 46, 88, 151).
 import std;
@@ -49,20 +49,66 @@ E2E config{"config", s::home_fixture, [] {
     };
 
     "38 self config mirror"_test = [] {
-        // Reading the configuration initialises nothing; auto, GLOBAL and cn are written to the
-        // registry's .xlings.json; an invalid mirror is refused.
+        // Reading the configuration initialises nothing; auto writes the region mcpp infers, never
+        // `auto`, with its basis beside it; GLOBAL and cn are written as stated and remove the
+        // basis; an invalid mirror is refused.
         const cold_home h;
         auto r = h.mcpp({"self", "config"});
         expect(fatal(e2e::succeeded(r))) << "reading a fresh configuration failed: " << s::text(r);
         expect(fatal(!fs::exists(h.dir))) << "reading configuration initialized the home";
-        for (auto [arg, want] : {std::pair{"auto", "auto"}, {"GLOBAL", "GLOBAL"}, {"cn", "CN"}}) {
+        r = h.mcpp({"self", "config", "--mirror", "auto"});
+        expect(fatal(e2e::succeeded(r))) << "self config --mirror auto failed: " << s::text(r);
+        const auto inferred = s::json_file(h.dir / "registry/.xlings.json").value("mirror", "");
+        expect(fatal(inferred == "CN" || inferred == "GLOBAL")) << "auto wrote " << inferred << ": " << h.read("registry/.xlings.json");
+        expect(fatal(h.read("registry/.mcpp-mirror").starts_with(inferred + ": "))) << "no basis for the inferred value: " << h.read("registry/.mcpp-mirror");
+        expect(fatal(e2e::contains(s::text(r), std::format("xlings mirror = {} (", inferred)))) << s::text(r);
+        for (auto [arg, want] : {std::pair{"GLOBAL", "GLOBAL"}, {"cn", "CN"}}) {
             r = h.mcpp({"self", "config", "--mirror", arg});
             expect(fatal(e2e::succeeded(r))) << "self config --mirror " << arg << " failed: " << s::text(r);
             expect(fatal(e2e::contains(h.read("registry/.xlings.json"), std::format("\"mirror\": \"{}\"", want)))) << "mirror should be " << want << ": " << h.read("registry/.xlings.json");
+            expect(fatal(!fs::exists(h.dir / "registry/.mcpp-mirror"))) << "a stated mirror kept the inferred basis";
         }
+        r = h.mcpp({"self", "config"});
+        expect(fatal(e2e::contains(s::text(r), "Mirror CN (stated with mcpp self config --mirror)"))) << s::text(r);
         r = h.mcpp({"self", "config", "--mirror", "BAD"});
         expect(fatal(r.started && r.status != 0)) << "an invalid mirror unexpectedly succeeded: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "invalid mirror"))) << "invalid mirror diagnostic missing: " << s::text(r);
+    };
+
+    "a home's mirror follows where the user is"_test[s::tz_environment] = [] {
+        // Design 2026-11-27 §3.13.2: a home made without --mirror is given CN where the time zone
+        // is mainland China's and GLOBAL where another zone states the place; where the zone says
+        // nothing (UTC) the locale's region decides. The basis is written beside the value, shown
+        // by `self config` and never said while the network is not in the way; a home from before
+        // that states `auto` is given the inferred value once.
+        struct place { std::string_view tz, lang, mirror, basis; };
+        const auto at = [](std::string_view name, std::string_view tz, std::string_view lang) {
+            cold_home h;
+            h.dir = s::case_dir() / name;
+            h.o.env = {{"MCPP_HOME", h.dir.string()}, {"TZ", std::string(tz)}, {"LANG", std::string(lang)},
+                       {"LC_ALL", std::nullopt}, {"LC_MESSAGES", std::nullopt}};
+            return h;
+        };
+        for (const auto& [tz, lang, mirror, basis] : {place{"Asia/Shanghai", "en_US.UTF-8", "CN", "time zone Asia/Shanghai"},
+                                                      place{"America/New_York", "zh_CN.UTF-8", "GLOBAL", "time zone America/New_York"},
+                                                      place{"UTC", "zh_CN.UTF-8", "CN", "region CN (time zone UTC)"},
+                                                      place{"UTC", "en_US.UTF-8", "GLOBAL", "region US (time zone UTC)"}}) {
+            const auto h = at(std::format("home-{}-{}", tz.substr(tz.find('/') + 1), lang.substr(0, 5)), tz, lang);
+            auto r = h.mcpp({"--offline", "self", "init"});
+            expect(fatal(r.started && (r.status == 0 || r.status == 1))) << s::text(r);
+            expect(fatal(s::json_file(h.dir / "registry/.xlings.json").value("mirror", "") == mirror))
+                << tz << ", " << lang << ": " << h.read("registry/.xlings.json");
+            expect(fatal(h.read("registry/.mcpp-mirror") == std::format("{}: {}\n", mirror, basis))) << h.read("registry/.mcpp-mirror");
+            expect(fatal(s::lacks(s::text(r), "self config --mirror"))) << "the choice was advised without a problem: " << s::text(r);
+            r = h.mcpp({"self", "config"});
+            expect(fatal(e2e::contains(s::text(r), std::format("Mirror {} ({})", mirror, basis)))) << s::text(r);
+        }
+        const auto before = at("home-before", "Asia/Shanghai", "en_US.UTF-8");
+        s::project(before.dir, {{"registry/.xlings.json", R"({"index_repos": [], "lang": "en", "mirror": "auto"})"}});
+        auto r = before.mcpp({"--offline", "self", "init"});
+        expect(fatal(r.started && (r.status == 0 || r.status == 1))) << s::text(r);
+        expect(fatal(s::json_file(before.dir / "registry/.xlings.json").value("mirror", "") == "CN")) << before.read("registry/.xlings.json");
+        expect(fatal(before.read("registry/.mcpp-mirror") == "CN: time zone Asia/Shanghai; was auto\n")) << before.read("registry/.mcpp-mirror");
     };
 
     "39 xlings index migration"_test = [] {
@@ -121,7 +167,8 @@ E2E config{"config", s::home_fixture, [] {
 
     "88 xlings environment"_test = [] {
         // A project's [xlings] deps and subos and its [xlings.workspace] are materialised once in
-        // .mcpp/.xlings.json (no envs), with an advisory naming [xlings.workspace].
+        // .mcpp/.xlings.json (no envs, no mirror: the home's applies), with an advisory naming
+        // [xlings.workspace].
         s::project app(s::case_dir() / "app", {
             {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[xlings]\ndeps = [\"ninja@1.12.1\"]\nsubos = \"dev\"\n\n[xlings.workspace]\nninja = \"1.12.1\"\n"},
             {"src/main.cpp", "int main() { return 0; }\n"},
@@ -133,6 +180,7 @@ E2E config{"config", s::home_fixture, [] {
         for (std::string_view w : {"\"deps\"", "ninja@1.12.1", "\"subos\": \"dev\"", "\"workspace\"", "\"ninja\": \"1.12.1\""})
             expect(fatal(e2e::contains(j, w))) << "not materialized: " << w << "\n" << j;
         expect(fatal(s::lacks(j, "\"envs\""))) << "envs is materialized and nothing reads it: " << j;
+        expect(fatal(s::lacks(j, "\"mirror\""))) << "a project states a mirror, which replaces the home's: " << j;
         std::size_t n = 0;
         for (auto at = j.find("ninja@1.12.1"); at != std::string::npos; at = j.find("ninja@1.12.1", at + 1)) ++n;
         expect(fatal(n == 1u)) << "the same statement was materialized " << n << " times";

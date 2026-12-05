@@ -651,8 +651,10 @@ warning: pre-v1 cache at '/home/speak/.mcpp/bmi' occupies 167.5 MiB and is no lo
 
 `mcpp self env` prints the paths and the resolved toolchain, `--format json`
 included. `mcpp self config --mirror CN|GLOBAL` selects the download mirror;
-mcpp and xlings hold this setting separately, so selecting it for one does not
-select it for the other.
+a new home is given one by its time zone and its locale's region, and
+`--mirror auto` chooses it again ([25](25-home-indices-and-store.md)). mcpp and
+xlings hold this setting separately, so selecting it for one does not select it
+for the other.
 
 ## Reusing another home, and a machine's system home
 

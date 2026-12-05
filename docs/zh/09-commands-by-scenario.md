@@ -503,7 +503,8 @@ warning: pre-v1 cache at '/home/speak/.mcpp/bmi' occupies 167.5 MiB and is no lo
 ```
 
 `mcpp self env` 打印路径与已解析的工具链，包括 `--format json`。
-`mcpp self config --mirror CN|GLOBAL` 选择下载镜像；mcpp 与 xlings 各自
+`mcpp self config --mirror CN|GLOBAL` 选择下载镜像；新 home 按时区与语言环境的地区得到一个，
+`--mirror auto` 重新选择（[25](25-home-indices-and-store.md)）。mcpp 与 xlings 各自
 持有这个设置，为其中一个选定，不会为另一个选定。
 
 ## 复用另一个 home，以及机器的系统 home
