@@ -486,16 +486,22 @@ void step2_toolchain_in_workspace(PrepareState& state) {
     auto spec = mcpp::toolchain::parse_toolchain_spec(*state.tcSpec);
     if (!spec || spec->version.empty() || spec->version == "system") return;
     const auto pkg = mcpp::toolchain::to_xim_package(*spec);
-    for (auto const& [key, value] : state.m->xlings.workspace) {
-        const auto name = key.contains(':') ? key.substr(key.find(':') + 1) : key;
-        if (name != pkg.ximName || value.empty()) continue;
+    // An entry is held as the environment file carries it: the package, and
+    // `[<namespace>:]<version>`. A toolchain is a package of `xim`, so an entry
+    // of another namespace names another package.
+    for (auto const& [name, pin] : state.m->xlings.workspace) {
+        const auto colon = pin.find(':');
+        const auto ns = colon == std::string::npos ? std::string() : pin.substr(0, colon);
+        const auto version = colon == std::string::npos ? pin : pin.substr(colon + 1);
+        if (name != pkg.ximName || version.empty() || (!ns.empty() && ns != "xim")) continue;
         // A version prefix names the versions it begins (`22` holds 22.1.8).
-        const bool same = pkg.ximVersion == value || pkg.ximVersion.starts_with(value + ".");
+        const bool same = pkg.ximVersion == version || pkg.ximVersion.starts_with(version + ".");
         if (same) continue;
+        const auto key = ns.empty() ? name : std::format("\"{}:{}\"", ns, name);
         mcpp::diag::notice(mcpp::diag::Severity::Note, "xlings/package-at-two-versions", name,
             std::format("{} is named twice: [toolchain] uses {}@{}, which compiles this build, and "
                         "[xlings.workspace] names {} = \"{}\", which is on the PATH of the programs the "
-                        "build starts", name, name, pkg.ximVersion, key, value),
+                        "build starts", name, name, pkg.ximVersion, key, version),
             "drop one of the two, or keep both where both are wanted");
     }
 }
