@@ -63,12 +63,13 @@ std::string trimmed(std::string s) {
     return s;
 }
 
-// `diff -r a b` finds nothing: the same paths, and each file the same bytes.
-bool same_tree(const fs::path& a, const fs::path& b) {
-    if (s::listing(a) != s::listing(b)) return false;
+// What `diff -r a b` finds first: empty for the same paths with each file the same bytes, else
+// the listings or the first file that differs.
+std::string tree_difference(const fs::path& a, const fs::path& b) {
+    if (s::listing(a) != s::listing(b)) return "the listings";
     for (const auto& rel : s::listing(a))
-        if (fs::is_regular_file(a / rel) && s::read_file(a / rel) != s::read_file(b / rel)) return false;
-    return true;
+        if (fs::is_regular_file(a / rel) && s::read_file(a / rel) != s::read_file(b / rel)) return rel;
+    return {};
 }
 
 // `cp -R from to`.
@@ -357,11 +358,6 @@ int main() {
             }
             return fs::path{};
         };
-        auto objects = [](const fs::path& build_dir) {
-            std::size_t n = 0;
-            for (const auto& out : s::ninja_log_outputs(build_dir)) n += out.ends_with(".o");
-            return n;
-        };
         auto r = ws.mcpp({"pack", "--workspace", "--pkg-format", "zap"}, o);
         expect(fatal(e2e::succeeded(r))) << "A: the pack failed\n" << s::text(r);
         expect(fatal(count("core", "") == 1u)) << "A: core's program ran " << count("core", "") << " times, not once\n" << runs("core");
@@ -393,21 +389,24 @@ int main() {
             auto p = ws.mcpp({"pack", "-p", std::string(m), "--pkg-format", "zap"}, o);
             expect(fatal(e2e::succeeded(p))) << "B: mcpp pack -p " << m << " failed\n" << s::text(p);
             keep("single");
-            expect(fatal(same_tree(ws.at(std::format("multi/{}", m)), ws.at(std::format("single/{}", m))))) << "B: " << m << "'s packed tree differs from the one mcpp pack -p " << m << " makes";
+            const auto differs = tree_difference(ws.at(std::format("multi/{}", m)), ws.at(std::format("single/{}", m)));
+            expect(fatal(differs.empty())) << "B: " << m << "'s packed tree differs from the one mcpp pack -p " << m << " makes: " << differs;
         }
         for (std::string_view t : {"target", "core/target", "cli/target", "gui/target"}) ws.remove(t);
-        r = ws.mcpp({"build", "--workspace", "--release"}, o);
-        expect(fatal(e2e::succeeded(r))) << "C: the workspace did not build\n" << s::text(r);
+        auto [b, workspace] = s::recorded(ws, {"build", "--workspace", "--release"}, "c-build", o);
+        expect(fatal(e2e::succeeded(b))) << "C: the workspace did not build\n" << s::text(b);
+        expect(fatal(!workspace.compiled.empty())) << "C: the build compiled nothing, so this criterion measured nothing";
         auto build_dirs = [&] { return s::configuration_dirs(ws.at("target")); };
-        const auto dirs = build_dirs();
-        expect(fatal(dirs.size() == 1u)) << "C: expected one build directory, got " << dirs.size();
-        const auto before = objects(dirs.front());
-        expect(fatal(before > 0u)) << "C: the build compiled nothing";
-        r = ws.mcpp({"pack", "--workspace", "--pkg-format", "zap"}, o);
-        expect(fatal(e2e::succeeded(r))) << "C: the pack failed\n" << s::text(r);
+        expect(fatal(build_dirs().size() == 1u)) << "C: expected one build directory, got " << build_dirs().size();
+        // The pack's dispatch pass runs actions, so it builds in the configuration's own graph
+        // (SPEC-011 §2 item 7) and places what the build compiled; what it compiles is what its
+        // record says ran a compiler.
+        auto [packed, built] = s::recorded(ws, {"pack", "--workspace", "--pkg-format", "zap"}, "c", o);
+        expect(fatal(e2e::succeeded(packed))) << "C: the pack failed\n" << s::text(packed);
         expect(fatal(build_dirs().size() == 1u)) << "C: the pack used another build directory";
-        const auto after = objects(dirs.front());
-        expect(after == before) << "C: the pack compiled " << (after - before) << " object(s) after the build";
+        std::string compiled;
+        for (const auto& c : built.compiled) compiled += "\n  " + c;
+        expect(built.compiled.empty()) << "C: the pack compiled " << built.compiled.size() << " unit(s) after the build:" << compiled;
     };
     "870 a pack over several members resolves and fails per member"_test[s::unix_shell] = [] {
         // A pack of several members resolves a target name for the member an action is for
@@ -747,8 +746,8 @@ main = "src/main.cpp"
             fs::copy_file(*archive_of(m), ws.at(std::format("alone/{}.tar.gz", m)));
             s::tar_extract(ws.at(std::format("together/{}.tar.gz", m)), ws.at(std::format("together/x-{}", m)));
             s::tar_extract(ws.at(std::format("alone/{}.tar.gz", m)), ws.at(std::format("alone/x-{}", m)));
-            expect(fatal(same_tree(ws.at(std::format("together/x-{}", m)), ws.at(std::format("alone/x-{}", m)))))
-                << "L: " << m << "'s archive from the pack of several differs from the one packed alone";
+            const auto differs = tree_difference(ws.at(std::format("together/x-{}", m)), ws.at(std::format("alone/x-{}", m)));
+            expect(fatal(differs.empty())) << "L: " << m << "'s archive from the pack of several differs from the one packed alone: " << differs;
         }
         ws.remove("cli/target/dist");
         ws.remove("gui/target/dist");
