@@ -237,6 +237,10 @@ a duration (`30s`, `2m`, `1h`; `0` does not wait), taken from the first of:
 | project | `[build] lock_wait` in `mcpp.toml` |
 | machine | `[build] lock_wait` in `config.toml` |
 
+The project's limit is the build's root's, as every configuration key is: in a
+workspace, the selected member's. A workspace root without `[package]` states
+none; its `[build]` acts on no package and is reported.
+
 Past the limit the run is refused with `[lock-wait-exceeded]`, naming the
 holder and where the limit was stated. The provider's own locks are bounded by
 the same limit (`XLINGS_LOCK_TIMEOUT`). A lock file the system cannot lock -- a

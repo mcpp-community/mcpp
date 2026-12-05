@@ -749,7 +749,8 @@ int main() {
         // holding and its reason, and the entry's parameter turns it off. F: a plan's lock the
         // system refuses to create is refused at once with `[lock-unavailable]`. G: a rooted
         // workspace's `[build] plan_locks` turns the entry off, and its `[build] lock_wait` bounds
-        // the wait of a build that replays its record.
+        // the wait of a build that replays its record. H: under a root without `[package]` the
+        // limit is the selected member's.
         const auto tmp = s::case_dir();
         s::project ws(tmp / "ws", {
             {"mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n"},
@@ -853,6 +854,27 @@ int main() {
             r = rooted.mcpp({"build"});
             expect(fatal(failed(r))) << "G: the replay waited past [build] lock_wait or built under the holder";
             expect(e2e::contains(s::text(r), "the limit [build] lock_wait in mcpp.toml states")) << "G: " << s::text(r);
+        }
+
+        // H: under a root without [package] the limit is the selected member's, as every
+        // configuration key is. The root's [build] is reported and not read (its value is no
+        // duration); a's own bounds a build of a that replays its record.
+        e2e::expect_diagnostic("acts on no package");
+        ws.write("mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n\n[build]\nlock_wait = \"later\"\n");
+        r = ws.mcpp({"build", "-p", "a"});
+        expect(fatal(e2e::succeeded(r))) << "H: the root's [build] lock_wait was read: " << s::text(r);
+        expect(e2e::contains(s::text(r), "acts on no package")) << "H: the root's [build] was not reported: " << s::text(r);
+        ws.write("mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n");
+        ws.write("a/mcpp.toml", ws.read("a/mcpp.toml") + "\n[build]\nlock_wait = \"0\"\n");
+        r = ws.mcpp({"build", "-p", "a"});
+        expect(fatal(e2e::succeeded(r))) << "H: a did not build with its own [build] lock_wait: " << s::text(r);
+        {
+            std::vector<s::process> held;
+            for (const auto& d : graph_dirs(ws.dir())) held.push_back(hold(d / ".mcpp-build.lock", "alone"));
+            ws.write("a/src/main.cpp", ws.read("a/src/main.cpp") + "// edit\n");
+            r = ws.mcpp({"build", "-p", "a"});
+            expect(fatal(failed(r))) << "H: the replay waited past a's [build] lock_wait or built under the holder";
+            expect(e2e::contains(s::text(r), "the limit [build] lock_wait in mcpp.toml states")) << "H: " << s::text(r);
         }
     };
 }};

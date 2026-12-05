@@ -570,18 +570,6 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
     if (auto r = refuse_unknown_capability(*state.m, *state.root / "mcpp.toml"); !r)
         return r;
 
-    // The project's tier of the wait limit (`[build] lock_wait`), for every
-    // wait from here on; a host-tool sub-build plans under its root's.
-    if (!state.overrides.preloaded_manifest && !state.m->buildConfig.lockWait.empty()) {
-        const auto limit = mcpp::home::parse_wait(state.m->buildConfig.lockWait);
-        if (!limit)
-            return std::unexpected(std::format(
-                "{}: [build] lock_wait = \"{}\" is not a duration; expected a number with s, m, h or ms "
-                "(\"30s\", \"2m\"), or \"0\" for no wait", (*state.root / "mcpp.toml").string(),
-                state.m->buildConfig.lockWait));
-        mcpp::home::state_wait_limit(mcpp::home::WaitSource::Project, limit, "[build] lock_wait in mcpp.toml");
-    }
-
     // A DISTRIBUTION package is not a source tree, and building "in" one is a
     // failure that looks like a success: `interface/` holds declarations whose
     // definitions are in the prebuilt archive, so the build compiles the
@@ -604,6 +592,25 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
     }
 
     if (auto r = step0_workspace_handling(state); !r) return std::unexpected(r.error());
+
+    // The project's tier of the wait limit (`[build] lock_wait`), for every
+    // wait from here on. It is the build's root's, as every configuration key
+    // is (SPEC-004 §9 item 10): the selected member in a workspace, whose
+    // values the plan's root carries, so a workspace root without [package]
+    // states none. Stated after the selection and before the first lock; a
+    // host-tool sub-build plans under its root's.
+    if (!state.overrides.preloaded_manifest && !state.m->buildConfig.lockWait.empty()) {
+        const auto limit = mcpp::home::parse_wait(state.m->buildConfig.lockWait);
+        if (!limit) {
+            const auto written = (state.workspacePlan()
+                ? (*state.root / state.selectedMemberPaths.front() / "mcpp.toml").lexically_normal()
+                : *state.root / "mcpp.toml");
+            return std::unexpected(std::format(
+                "{}: [build] lock_wait = \"{}\" is not a duration; expected a number with s, m, h or ms "
+                "(\"30s\", \"2m\"), or \"0\" for no wait", written.string(), state.m->buildConfig.lockWait));
+        }
+        mcpp::home::state_wait_limit(mcpp::home::WaitSource::Project, limit, "[build] lock_wait in mcpp.toml");
+    }
 
     // A TEST PLAN OF ONE PACKAGE (mcpp#941): the package's `[test] features`
     // join the request of the package under test, as `--features` would state

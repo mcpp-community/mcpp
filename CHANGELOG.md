@@ -31,11 +31,13 @@
   `lock-unavailable`, `vcs-unavailable`.
 
 - `--lock-wait <duration>` (also `MCPP_LOCK_WAIT`, `[build] lock_wait` in `mcpp.toml` and in
-  `config.toml`) bounds every wait for a lock another run holds; past it the run is refused with
-  `[lock-wait-exceeded]`, naming the holder. A wait is reported after 300 ms and then at 10 s,
-  30 s, 60 s and each minute, with the resource, the lock file and the last recorded holder, as a
-  `waiting` event under `--message-format json`. A file the system cannot lock is refused at once
-  with `[lock-unavailable]`, the system's reason and a remedy (SPEC-011).
+  `config.toml`; the project's is the build's root's, the selected member's in a workspace, as
+  every configuration key's) bounds every wait for a lock another run holds; past it the run is
+  refused with `[lock-wait-exceeded]`, naming the holder. A wait is reported after 300 ms and
+  then at 10 s, 30 s, 60 s and each minute, with the resource, the lock file and the last
+  recorded holder, as a `waiting` event under `--message-format json`. A file the system cannot
+  lock is refused at once with `[lock-unavailable]`, the system's reason and a remedy
+  (SPEC-011).
 - `mcpp new` makes the new project a git repository with nothing committed. `--vcs git|none`
   and `config.toml` `[new] vcs` state it; inside another git work tree or project, no repository
   is made unless one is stated. Without git the project is made and the missing repository

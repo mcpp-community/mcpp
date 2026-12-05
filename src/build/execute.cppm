@@ -2965,9 +2965,10 @@ struct FastPathIdentity {
     // `[test] files`, unconditional or conditional (design 2026-11-16 §5.3):
     // the tests' working directories are prepared on the full path.
     bool testFiles = false;
-    // `[build] lock_wait` of the build's root, the workspace's in a workspace,
-    // as written: the project's tier of the wait limit (SPEC-011 §2), which a
-    // replay states before its locks as the full path states it before its own.
+    // `[build] lock_wait` of the build's root (the member in a workspace, as
+    // every configuration key, SPEC-004 §9 item 10), as written: the project's
+    // tier of the wait limit (SPEC-011 §2), which a replay states before its
+    // locks as the full path states it before its own.
     std::string lockWait;
 };
 
@@ -2998,7 +2999,7 @@ fast_path_identity(const std::filesystem::path& projectRoot,
         }()),
         !m->testFiles.empty() || std::ranges::any_of(m->conditionalConfigs,
                                                      [](auto const& cc) { return !cc.testFiles.empty(); }),
-        effective->workspace ? effective->workspace->buildConfig.lockWait : m->buildConfig.lockWait,
+        m->buildConfig.lockWait,
     };
 }
 
