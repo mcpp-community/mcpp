@@ -5,9 +5,9 @@
 | 规范编号 | SPEC-010 |
 | 标题 | home 的入口、实际目录、初始化阶段与网络边界 |
 | 状态 | 草案 v0.3 |
-| 最后修改 | 2026-11-21 |
-| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1 |
-| 相关设计文档 | `.agents/docs/2026-10-19-first-run-home-and-network-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §9.1、§10.3（D18） |
+| 最后修改 | 2026-12-05 |
+| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值与网络问题的提示 mcpp >= 2026.12.4.1 |
+| 相关设计文档 | `.agents/docs/2026-10-19-first-run-home-and-network-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §9.1、§10.3（D18）、`.agents/docs/2026-11-27-ecosystem-boundary-design.md` §3.13（D28 至 D31） |
 | 相关 issue | mcpp#822；openxlings/xlings#683、openxlings/xlings#707 |
 | 使用文档 | [25 — home、索引与存储](../zh/25-home-indices-and-store.md) |
 
@@ -76,6 +76,17 @@ Choose 与 Select **必须**左对齐，标题与选项隔一空行。只接受 
 
 只读查询（env/config/doctor/toolchain list）**禁止**隐式安装或 bootstrap；
 mirror 更改只写本地配置。配置读取、本地初始化、能力获取为独立阶段。
+
+**镜像的初值（mcpp >= 2026.12.4.1）。** 新 home 的 mirror **必须**写为明确的 `CN` 或 `GLOBAL`，**禁止**写 `auto`（提供者把它
+读作 GitHub 优先）：时区属于中国大陆时为 `CN`，时区不表明位置（UTC 或未知）时由语言环境的地区决定，其余为 `GLOBAL`。首次网络
+检查在该区域不可达而另一区域可达时改用另一区域。选择的依据**必须**可由 `self config` 与 `self doctor` 读到。
+`self config --mirror CN|GLOBAL` 写明的值**禁止**被改动；`--mirror auto` 重新选择；写着 `auto` 的 home 被改写一次。项目的提供者
+配置**禁止**写 mirror，home 的值因此生效。
+
+**网络问题的提示（mcpp >= 2026.12.4.1）。** 网络检查**必须**为一行（可达的来源数与检查的来源数），每个来源只在 `--verbose`
+下列出。检查未到达的来源、中止的下载、以提供者的时间计 30 秒内低于 100 KB/s 的下载各为一条警告（`MCPP_NETWORK_UNREACHABLE`、
+`MCPP_NETWORK_SLOW`），附同一条建议：检查网络或代理，或 `mcpp self config --mirror <CN|GLOBAL>`，并写出当前的值；建议**禁止**
+替使用者选定镜像。出现过网络问题的运行以一行 `tip:` 结束。慢**禁止**中断下载；没有网络问题的运行**禁止**提及镜像。
 
 首次缺少 bootstrap 能力时，在第一个可能联网的提供者初始化前**必须**报告网络检查。
 所有端点发现和资源探测共用 5 秒 wall-clock 预算，由父进程终止超时子进程。
