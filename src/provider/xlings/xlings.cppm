@@ -681,7 +681,6 @@ void seed_xlings_json(const Env& env,
                       const ProjectEnv& penv = {});
 
 // Persist the xlings mirror selection in .xlings.json via xlings itself.
-int config_show(const Env& env);
 int config_set_mirror(const Env& env, std::string_view mirror, bool quiet = false);
 // The `mirror` of the home's .xlings.json; empty when it states none.
 std::string configured_mirror(const Env& env);

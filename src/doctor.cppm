@@ -2132,7 +2132,7 @@ export int store_dedupe(bool apply) {
 // retention of the shared build cache and of a project's build directories,
 // in config.toml. Negative values are refused; 0 keeps everything.
 export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays = {},
-                       std::optional<std::int64_t> keepDays = {}) {
+                       std::optional<std::int64_t> keepDays = {}, bool json = false) {
     if (cacheUnusedDays || keepDays) {
         auto cfg = mcpp::config::load_or_init(/*quiet=*/false, {}, {},
                                               mcpp::config::Initialization::Local);
@@ -2174,24 +2174,25 @@ export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnus
     // Reading configuration is side-effect free; changing it creates only
     // local configuration. Neither operation bootstraps or invokes a download.
     auto cfg = mcpp::config::load_or_init(
-        /*quiet=*/false, {}, mirror, mirror.empty() ? mcpp::config::Initialization::ReadOnly
-                                                 : mcpp::config::Initialization::Local);
+        /*quiet=*/json, {}, mirror, mirror.empty() ? mcpp::config::Initialization::ReadOnly
+                                                : mcpp::config::Initialization::Local);
     if (!cfg) {
         mcpp::ui::error(cfg.error().message);
         return 4;
     }
 
     auto env = mcpp::config::make_xlings_env(*cfg);
+    // Showing it is the command's result, on standard output: mcpp's keys and
+    // the provider they choose, never the provider's own record.
     if (mirror.empty()) {
+        const auto data = mcpp::config::configuration(*cfg);
+        if (json) {
+            mcpp::wire::emit({.kind = "mcpp.config", .effects = {}, .data = data});
+            return 0;
+        }
         report_home(*cfg);
-        mcpp::ui::status("Mirror", mcpp::config::describe_mirror(cfg->xlingsHome(),
-                                                                 mcpp::provider::open(env)->mirror()));
-        mcpp::ui::status("Retention", std::format(
-            "build cache: entries unused for {} days ([cache] unused_days); a project's build "
-            "directories: unused for {} days ([build] keep_days)", cfg->cacheUnusedDays,
-            cfg->buildKeepDays));
-        auto rc = mcpp::provider::open(env)->show_config();
-        return rc == 0 ? 0 : 1;
+        mcpp::config::print_configuration(data);
+        return 0;
     }
 
     auto rc = mcpp::provider::open(env)->set_mirror(mirror, /*quiet=*/true);

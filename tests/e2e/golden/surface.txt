@@ -215,6 +215,7 @@ flag search --all-versions
 flag search --format
 flag self completion --print
 flag self config --cache-unused-days
+flag self config --format
 flag self config --keep-days
 flag self config --mirror
 flag self env --format

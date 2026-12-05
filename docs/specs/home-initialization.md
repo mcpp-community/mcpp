@@ -6,7 +6,7 @@
 | 标题 | home 的入口、实际目录、初始化阶段与网络边界 |
 | 状态 | 草案 v0.3 |
 | 最后修改 | 2026-12-05 |
-| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值与网络问题的提示 mcpp >= 2026.12.4.1 |
+| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1 |
 | 相关设计文档 | `.agents/docs/2026-10-19-first-run-home-and-network-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §9.1、§10.3（D18）、`.agents/docs/2026-11-27-ecosystem-boundary-design.md` §3.13（D28 至 D31） |
 | 相关 issue | mcpp#822；openxlings/xlings#683、openxlings/xlings#707 |
 | 使用文档 | [25 — home、索引与存储](../zh/25-home-indices-and-store.md) |
@@ -87,6 +87,11 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
 下列出。检查未到达的来源、中止的下载、以提供者的时间计 30 秒内低于 100 KB/s 的下载各为一条警告（`MCPP_NETWORK_UNREACHABLE`、
 `MCPP_NETWORK_SLOW`），附同一条建议：检查网络或代理，或 `mcpp self config --mirror <CN|GLOBAL>`，并写出当前的值；建议**禁止**
 替使用者选定镜像。出现过网络问题的运行以一行 `tip:` 结束。慢**禁止**中断下载；没有网络问题的运行**禁止**提及镜像。
+
+**`self config` 的内容（mcpp >= 2026.12.4.1）。** 不带改变配置的选项时，`self config` 的结果**必须**写到标准输出：mcpp 的键
+（`config.toml`、镜像及其依据、索引、保留期）与它们选定的提供者（版本、协议、`[xlings] binary` 的取值、不能服务这个 mcpp
+时的原因、home、上游与归档目录、它自己记录的路径）。提供者的事实**必须**经端口取得；提供者自己的记录**禁止**被输出。
+`--format json` 写出同样的事实，类型 `mcpp.config`（docs/50 §8）。
 
 首次缺少 bootstrap 能力时，在第一个可能联网的提供者初始化前**必须**报告网络检查。
 所有端点发现和资源探测共用 5 秒 wall-clock 预算，由父进程终止超时子进程。

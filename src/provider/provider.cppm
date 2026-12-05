@@ -501,7 +501,6 @@ public:
     // done, else why not).
     virtual std::vector<Duplicate> duplicates() const = 0;
     virtual std::string link_to_upstream(const Duplicate& d) const = 0;
-    virtual int show_config() const = 0;
     virtual int set_mirror(std::string_view mirror, bool quiet = false) const = 0;
     // The region the provider downloads from first (`CN`, `GLOBAL`), as its
     // configuration states it; empty when it states none.

@@ -70,6 +70,9 @@
         "network"
       ]
     },
+    "self config": {
+      "effects": []
+    },
     "self env": {
       "effects": []
     },
@@ -136,6 +139,7 @@
     "mcpp.build": 1,
     "mcpp.build-database": 1,
     "mcpp.cache": 1,
+    "mcpp.config": 1,
     "mcpp.env": 1,
     "mcpp.index": 1,
     "mcpp.launch": 1,

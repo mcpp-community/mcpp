@@ -1055,13 +1055,15 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Machine-readable output (enveloped; see docs/50-machine-output.md)"))
                 .action(cmd_env_any))
             .subcommand(cl::App("config")
-                .description("Show or modify mcpp's configuration: the xlings mirror and the retention of build outputs")
+                .description("Show or modify mcpp's configuration: the mirror, the indices, the retention of build outputs and the provider")
                 .option(cl::Option("mirror").takes_value().value_name("CN|GLOBAL|auto")
                     .help("Where downloads are taken from first: CN (GitCode) or GLOBAL (GitHub); auto chooses again"))
                 .option(cl::Option("cache-unused-days").takes_value().value_name("DAYS")
                     .help("Collect build-cache entries no build used for DAYS days (default 30; 0 keeps all)"))
                 .option(cl::Option("keep-days").takes_value().value_name("DAYS")
                     .help("Sweep a project's build directories no configuration used for DAYS days (default 3; 0 keeps all)"))
+                .option(cl::Option("format").takes_value().value_name("json")
+                    .help("Machine-readable output (enveloped; see docs/50-machine-output.md)"))
                 .action(cmd_self_config))
             .subcommand(cl::App("version")
                 .description("Show mcpp version")
@@ -2059,6 +2061,7 @@ int run(int argc, char** argv) {
         using mcpp::wire::Effect;
         return std::vector<mcpp::wire::CommandEffects>{
             {"self env",       {}},
+            {"self config",    {}},
             {"xpkg parse",     {}},
             {"cache list",     {}},
             {"toolchain list", {}},

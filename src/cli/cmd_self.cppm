@@ -10,6 +10,7 @@ import mcpp.provider.select;
 import mcpp.build.engine_package;
 import mcpplibs.cmdline;
 import mcpp.doctor;
+import mcpp.config;                    // load_or_init: the configured toolchain
 import mcpp.explain;
 import mcpp.toolchain.fingerprint;   // MCPP_VERSION
 import mcpp.home;
@@ -76,6 +77,13 @@ nlohmann::json env_data_readonly() {
         // read-only, as the rest of this path is.
         {"defaultToolchain", std::string(mcpp::toolchain::triple::pins::host_default_toolchain(
             mcpp::toolchain::msvc::msvc_available_here(mcpp::provider::layout().store_of_home(registry))))},
+        // The toolchain the configuration names (`[toolchain] default` of
+        // config.toml or the system home's), which a build without one of its
+        // own uses; empty: none, and the first build resolves `defaultToolchain`.
+        {"configuredToolchain", [] {
+            auto cfg = mcpp::config::load_or_init(/*quiet=*/true, {}, {}, mcpp::config::Initialization::ReadOnly);
+            return cfg ? cfg->defaultToolchain : std::string();
+        }()},
         // An Android host (Termux): the same default toolchain as GNU/Linux on
         // this architecture; reported because the shell and the loader rules
         // differ (D21, D28).
@@ -285,8 +293,22 @@ export int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {
         if (!v) return std::nullopt;
         try { return std::stoll(*v); } catch (...) { return -1; }   // refused as not a count
     };
+    bool json = false;
+    if (auto f = parsed.value("format")) {
+        if (!mcpp::wire::parse_format(*f)) {
+            mcpp::ui::error(mcpp::wire::unsupported_format(*f));
+            return 2;
+        }
+        // The document is the configuration shown; a change reports one line.
+        if (parsed.value("mirror") || parsed.value("cache-unused-days") || parsed.value("keep-days")) {
+            mcpp::ui::error("--format shows the configuration; it does not apply to "
+                            "--mirror, --cache-unused-days or --keep-days");
+            return 2;
+        }
+        json = true;
+    }
     return mcpp::doctor::self_config(parsed.option_or_empty("mirror").value(),
-                                     days("cache-unused-days"), days("keep-days"));
+                                     days("cache-unused-days"), days("keep-days"), json);
 }
 
 // `mcpp self store dedupe [--apply]`.

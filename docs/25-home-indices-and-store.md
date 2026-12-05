@@ -137,6 +137,15 @@ never stops a download. The problems are a source the check did not reach and
 a download that stopped (`MCPP_NETWORK_UNREACHABLE`), downloads below 100 KB/s
 over 30 s (`MCPP_NETWORK_SLOW`), and an install that failed on the network.
 
+`mcpp self config` shows the configuration a run of the home is given
+*(2026.12.4.1+)*: `config.toml`, the mirror and what it was chosen by, each
+index, the retention keys, and the provider those keys choose -- its version
+and protocol, whether it is the one mcpp ships, its home, its upstreams and
+archive directories, and the path of its own record. The record's contents, the
+provider's install state, are not shown. The lines are the command's result on
+standard output; `--format json` writes them as `mcpp.config`
+([50](50-machine-output.md) §8).
+
 An install tracks byte progress and source changes separately for each active
 download. Time spent waiting for a download slot does not consume that budget.
 Progress on another file does not renew a stalled file's budget.

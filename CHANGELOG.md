@@ -172,6 +172,16 @@
 
 ### Fixed
 
+- `mcpp self config` shows the configuration a run of the home is given, as its result on
+  standard output: `config.toml`, the mirror and what it was chosen by, each index, the retention
+  keys, and the provider those keys choose (its version and protocol, whether it is the one mcpp
+  ships, and why it cannot serve this mcpp when it cannot, its home, upstreams and archive directories, and the
+  path of its own record). It printed the provider's record itself, its install state and the
+  paths of the user's projects: 2.4 MB on a used home. `--format json` writes the same as
+  `mcpp.config` (docs/50 §8). `mcpp self env` names where its `default toolchain` comes from, and
+  `mcpp.env` gains `configuredToolchain`, the toolchain the configuration names, beside
+  `defaultToolchain`, the one a build with nothing configured resolves.
+
 - A build program of a project whose toolchain is named by a table (`{ path = ..., launcher = ...,
   sysroot = ..., tools = ... }`) is compiled with that table: the build programs' workspace states it
   as `[workspace.toolchain]`, and their identity holds every field and the stamp of each program,

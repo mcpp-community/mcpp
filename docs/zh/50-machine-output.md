@@ -345,6 +345,7 @@ mcpp self env --format json
   "mcppVersion": "2026.8.8.3",
   "program":     "/home/u/.mcpp/registry/data/xpkgs/xim-x-mcpp/2026.10.31.1/bin/mcpp",   // 2026.10.31.1+
   "defaultToolchain": "gcc@16.1.0",  // 2026.9.28.2+
+  "configuredToolchain": "gcc@16.1.0",  // 2026.12.4.1+
   "engineModules": "/home/u/.mcpp/engine/2026.10.11.1/modules"   // 2026.10.11.1+
 }
 ```
@@ -392,6 +393,39 @@ mcpp self env --format json
 `defaultToolchain` 是在这台宿主上、什么都没有配置时一次构建所解析的工具链：首次运行
 安装的正是它，各 CI 宿主也以它核对 docs/01 与 docs/20 的表格。在 Windows 上，它取决于
 是否存在可用的 MSVC（来自 Visual Studio 或受管的工具集）。
+`configuredToolchain` 是配置指名的工具链（config.toml 的 `[toolchain] default`，否则系统 home 的），没有自己工具链的构建
+使用它；没有指名时为空 *（2026.12.4.1+）*。
+
+### `mcpp.config` —— home 给一次运行的配置 *（2026.12.4.1+）*
+
+```
+mcpp self config --format json
+```
+
+```jsonc
+{
+  "home":   "/home/u/.mcpp",
+  "config": "/home/u/.mcpp/config.toml",
+  "mirror": {"value": "CN", "reason": "time zone Asia/Shanghai"},
+  "indices": [{"name": "mcpplibs", "url": "https://github.com/mcpplibs/mcpp-index.git",
+               "artifact": true, "default": true}],
+  "retention": {"cacheUnusedDays": 30, "buildKeepDays": 3},
+  "provider": {
+    "name": "xlings", "pinned": "2026.12.5.2", "installed": true,
+    "version": "2026.12.5.2", "protocol": "1.20",
+    "binary": "/home/u/.mcpp/registry/bin/xlings", "binaryMode": "bundled",
+    "home": "/home/u/.mcpp/registry", "borrowed": false,
+    "upstreams": [], "archives": [], "archivesFrom": "",
+    "state": "/home/u/.mcpp/registry/.xlings.json"
+  }
+}
+```
+
+`mirror.reason` 是 mcpp 推断该值所依据的事实，或 `stated with mcpp self config --mirror`；`value` 为空时理由为
+`none stated; a new home is given one`。`provider.binaryMode` 是 `[xlings] binary`（`bundled`、`system` 或路径）；
+提供者不能服务这个 mcpp 时出现 `unmet`，写明原因：mcpp 自带的那一个由下一次构建替换，配置指名的那一个让位于 mcpp 自带的。`installed` 为
+真时才有 `version` 与 `protocol`。`archivesFrom` 指明归档目录来自哪一层。`state` 是提供者自己记录的路径，其内容不属于
+这份文档。命令不写入任何内容；`--format` 不与 `--mirror`、`--cache-unused-days`、`--keep-days` 同用。
 
 ### `mcpp.xpkg` —— 一份被解析的描述符
 

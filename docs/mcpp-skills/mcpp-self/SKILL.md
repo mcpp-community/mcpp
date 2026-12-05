@@ -16,6 +16,8 @@ mcpp self env
 mcpp self env --format json
 mcpp self env --target x86_64-linux-musl
 mcpp self init --home /data/mcpp
+mcpp self config
+mcpp self config --format json
 mcpp self config --mirror CN
 mcpp self config --keep-days 7
 mcpp self completion bash
@@ -23,7 +25,8 @@ mcpp self store dedupe
 ```
 
 `self env` prints the home, the toolchains and the configuration; with
-`--target`, one configuration as a build would prepare it.
+`--target`, one configuration as a build would prepare it. `self config`
+prints mcpp's keys and the provider they choose (`mcpp.config` as JSON).
 `self completion` writes the shell's completion script into the home and
 prints the line that loads it.
 

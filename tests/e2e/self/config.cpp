@@ -1,5 +1,5 @@
-// A home's configuration: `self env` and `self init`, the mirror chosen by where the user is and
-// set without a bootstrap, the index migrated and healed in config.toml and the registry's .xlings.json, and a project's
+// A home's configuration: `self env` and `self init`, what `self config` shows, the mirror chosen
+// by where the user is and set without a bootstrap, the index migrated and healed in config.toml and the registry's .xlings.json, and a project's
 // xlings environment materialised, with a package it names at another version than the toolchain
 // said once (formerly tests/e2e/10, 38, 39, 46, 88, 151).
 import std;
@@ -69,10 +69,53 @@ E2E config{"config", s::home_fixture, [] {
             expect(fatal(!fs::exists(h.dir / "registry/.mcpp-mirror"))) << "a stated mirror kept the inferred basis";
         }
         r = h.mcpp({"self", "config"});
-        expect(fatal(e2e::contains(s::text(r), "Mirror CN (stated with mcpp self config --mirror)"))) << s::text(r);
+        expect(fatal(e2e::contains(r.out, "mirror              = CN (stated with mcpp self config --mirror)"))) << s::text(r);
         r = h.mcpp({"self", "config", "--mirror", "BAD"});
         expect(fatal(r.started && r.status != 0)) << "an invalid mirror unexpectedly succeeded: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "invalid mirror"))) << "invalid mirror diagnostic missing: " << s::text(r);
+    };
+
+    "self config shows mcpp's configuration and the provider it chooses, not the provider's record"_test = [] {
+        // `mcpp self config` is the configuration a run of the home is given: mcpp's keys and the
+        // provider they choose, as mcpp resolved them, on standard output; `--format json` is the
+        // same as `mcpp.config`. The provider's own record (its install state, the paths of the
+        // user's projects) is named by its path and never shown, however much it holds.
+        const cold_home h;
+        auto r = h.mcpp({"--offline", "self", "init"});
+        expect(fatal(r.started && (r.status == 0 || r.status == 1))) << s::text(r);
+        const auto record = h.dir / "registry/.xlings.json";
+        auto doc = s::json_file(record);
+        doc["knownProjects"] = {{"/a/private/project", {{"lastSeen", "2026-12-05T00:00:00Z"}}}};
+        doc["versions"] = {{"xim:a-payload", {{"versions", {"1.0.0"}}}}};
+        s::project(h.dir, {{"registry/.xlings.json", doc.dump(2)}});
+
+        r = h.mcpp({"self", "config"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        for (std::string_view key : {"config ", "mirror ", "index ", "cache.unused_days ", "build.keep_days ", "provider ",
+                                     "provider binary ", "provider home ", "upstreams ", "archives ", "provider state "})
+            expect(e2e::contains(r.out, std::string(key))) << "no " << key << "line: " << r.out;
+        expect(fatal(s::lacks(r.out, "/a/private/project") && s::lacks(r.out, "xim:a-payload") && s::lacks(r.out, "knownProjects")))
+            << "the provider's record was shown: " << r.out;
+        expect(fatal(r.out.size() < 4096u)) << "the configuration is " << r.out.size() << " bytes: " << r.out;
+        expect(fatal(e2e::contains(r.out, record.filename().string() + " (the provider's own record; not shown)"))) << r.out;
+
+        r = h.mcpp({"self", "config", "--format", "json"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto env = s::json(r.out);
+        expect(fatal(env.value("kind", "") == "mcpp.config")) << r.out;
+        const auto& d = env["data"];
+        const auto mirror = d["mirror"].value("value", "");
+        expect(fatal(mirror == "CN" || mirror == "GLOBAL")) << r.out;
+        expect(fatal(!d["mirror"].value("reason", "").empty())) << r.out;
+        expect(fatal(d["indices"].is_array() && !d["indices"].empty() && d["indices"][0].value("name", "") == "mcpplibs")) << r.out;
+        expect(fatal(d["retention"].value("cacheUnusedDays", -1) == 30 && d["retention"].value("buildKeepDays", -1) == 3)) << r.out;
+        const auto& p = d["provider"];
+        expect(fatal(p.value("binaryMode", "") == "bundled" && p.value("borrowed", true) == false)) << r.out;
+        expect(fatal(p.value("installed", false) && !p.value("version", "").empty())) << r.out;
+        expect(fatal(s::lacks(r.out, "/a/private/project"))) << "the provider's record reached the document: " << r.out;
+
+        r = h.mcpp({"self", "config", "--format", "json", "--mirror", "CN"});
+        expect(fatal(r.started && r.status == 2)) << "--format with a change was accepted: " << s::text(r);
     };
 
     "a home's mirror follows where the user is"_test[s::tz_environment] = [] {
@@ -101,7 +144,7 @@ E2E config{"config", s::home_fixture, [] {
             expect(fatal(h.read("registry/.mcpp-mirror") == std::format("{}: {}\n", mirror, basis))) << h.read("registry/.mcpp-mirror");
             expect(fatal(s::lacks(s::text(r), "self config --mirror"))) << "the choice was advised without a problem: " << s::text(r);
             r = h.mcpp({"self", "config"});
-            expect(fatal(e2e::contains(s::text(r), std::format("Mirror {} ({})", mirror, basis)))) << s::text(r);
+            expect(fatal(e2e::contains(r.out, std::format("mirror              = {} ({})", mirror, basis)))) << s::text(r);
         }
         const auto before = at("home-before", "Asia/Shanghai", "en_US.UTF-8");
         s::project(before.dir, {{"registry/.xlings.json", R"({"index_repos": [], "lang": "en", "mirror": "auto"})"}});
@@ -146,8 +189,8 @@ E2E config{"config", s::home_fixture, [] {
         expect(fatal(e2e::contains(xj, "\"name\": \"mcpplibs\""))) << ".xlings.json repo name was not migrated: " << xj;
         expect(fatal(s::lacks(xj, "\"name\": \"mcpp-index\""))) << ".xlings.json still contains the legacy index name: " << xj;
         r = s::mcpp({"self", "config"}, s::case_dir(), o);
-        expect(fatal(e2e::succeeded(r) && e2e::contains(r.out, "mcpplibs"))) << "self config did not show mcpplibs: " << s::text(r);
-        expect(fatal(s::no_line(r.out, R"(index-repo.*mcpp-index[[:space:]]*:)"))) << "self config still shows the legacy index key: " << r.out;
+        expect(fatal(e2e::succeeded(r) && e2e::contains(r.out, "index               = mcpplibs "))) << "self config did not show mcpplibs: " << s::text(r);
+        expect(fatal(s::lacks(r.out, "mcpp-index "))) << "self config still shows the legacy index: " << r.out;
     };
 
     "46 self config mirror no bootstrap"_test = [] {

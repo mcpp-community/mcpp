@@ -398,6 +398,7 @@ mcpp self env --format json
   "mcppVersion": "2026.8.8.3",
   "program":     "/home/u/.mcpp/registry/data/xpkgs/xim-x-mcpp/2026.10.31.1/bin/mcpp",   // 2026.10.31.1+
   "defaultToolchain": "gcc@16.1.0",  // 2026.9.28.2+
+  "configuredToolchain": "gcc@16.1.0",  // 2026.12.4.1+
   "engineModules": "/home/u/.mcpp/engine/2026.10.11.1/modules"   // 2026.10.11.1+
 }
 ```
@@ -457,6 +458,46 @@ no `data`.
 this host: the one answer the first run installs, and the value the tables of
 docs/01 and docs/20 are checked against on each CI host. On Windows it depends
 on whether a usable MSVC is present, from Visual Studio or a managed toolset.
+`configuredToolchain` is the toolchain the configuration names (`[toolchain]
+default` of config.toml, else the system home's), which a build without one of
+its own uses; it is empty when none is named *(2026.12.4.1+)*.
+
+### `mcpp.config` — the configuration a run of the home is given *(2026.12.4.1+)*
+
+```
+mcpp self config --format json
+```
+
+```jsonc
+{
+  "home":   "/home/u/.mcpp",
+  "config": "/home/u/.mcpp/config.toml",
+  "mirror": {"value": "CN", "reason": "time zone Asia/Shanghai"},
+  "indices": [{"name": "mcpplibs", "url": "https://github.com/mcpplibs/mcpp-index.git",
+               "artifact": true, "default": true}],
+  "retention": {"cacheUnusedDays": 30, "buildKeepDays": 3},
+  "provider": {
+    "name": "xlings", "pinned": "2026.12.5.2", "installed": true,
+    "version": "2026.12.5.2", "protocol": "1.20",
+    "binary": "/home/u/.mcpp/registry/bin/xlings", "binaryMode": "bundled",
+    "home": "/home/u/.mcpp/registry", "borrowed": false,
+    "upstreams": [], "archives": [], "archivesFrom": "",
+    "state": "/home/u/.mcpp/registry/.xlings.json"
+  }
+}
+```
+
+`mirror.reason` is what mcpp inferred the value from, or `stated with mcpp self
+config --mirror`; an empty `value` has the reason `none stated; a new home is
+given one`. `provider.binaryMode` is `[xlings] binary` (`bundled`, `system` or a
+path); `unmet`, present when the provider cannot serve this mcpp, says why: the
+one mcpp ships is then replaced by the next build, and one the configuration
+names gives way to the one mcpp ships.
+`version` and `protocol` are present when `installed` is true. `archivesFrom`
+names the tier the archive directories come from. `state` is the path of the
+provider's own record, whose contents are not part of the document. The command
+writes nothing; `--format` does not combine with `--mirror`,
+`--cache-unused-days` or `--keep-days`.
 
 ### `mcpp.xpkg` — a parsed descriptor
 

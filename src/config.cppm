@@ -387,12 +387,19 @@ void forget_mirror_basis(const std::filesystem::path& xlingsHome) {
     std::filesystem::remove(mirror_basis_file(xlingsHome), ec);
 }
 
+// Why the mirror in effect is the one: what mcpp inferred it from, or the
+// user's statement.
+std::string mirror_reason(const std::filesystem::path& xlingsHome, std::string_view mirror) {
+    if (mirror.empty()) return "none stated; a new home is given one";
+    if (const auto basis = mirror_basis(xlingsHome); basis && basis->starts_with(std::string(mirror) + ": "))
+        return basis->substr(mirror.size() + 2);
+    return "stated with mcpp self config --mirror";
+}
+
 // The mirror in effect and why, for `mcpp self doctor` and `mcpp self config`.
 std::string describe_mirror(const std::filesystem::path& xlingsHome, std::string_view mirror) {
-    if (mirror.empty()) return "none stated";
-    if (const auto basis = mirror_basis(xlingsHome); basis && basis->starts_with(std::string(mirror) + ": "))
-        return std::format("{} ({})", mirror, basis->substr(mirror.size() + 2));
-    return std::format("{} (stated with mcpp self config --mirror)", mirror);
+    if (mirror.empty()) return mirror_reason(xlingsHome, mirror);
+    return std::format("{} ({})", mirror, mirror_reason(xlingsHome, mirror));
 }
 
 // The first check of a home whose mirror mcpp inferred: the inference stands
@@ -523,6 +530,17 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
 
 // Pretty-print resolved config for `mcpp env` command.
 void print_env(const GlobalConfig& cfg);
+
+// THE CONFIGURATION THIS HOME GIVES A RUN (`mcpp self config`, `mcpp.config`):
+// mcpp's own keys and the provider they choose, each as mcpp resolved it,
+// asked of the provider through the port (its handshake, its mirror). The
+// provider's own record is named by its path and never shown: it holds the
+// provider's install state, megabytes of it on a used home, and the paths of
+// the user's projects, none of which is mcpp's configuration.
+nlohmann::json configuration(const GlobalConfig& cfg);
+// The same facts as `key = value` lines, the command's result on standard
+// output.
+void print_configuration(const nlohmann::json& data);
 
 // The provider's collection of the registry's store (`mcpp cache gc`): what
 // nothing references is removed, or with `dryRun` listed. Its exit status.
@@ -1582,7 +1600,7 @@ void print_env(const GlobalConfig& cfg) {
     std::println("build cache         = {}", cfg.bmiCacheDir.string());
     std::println("meta cache          = {}", cfg.metaCacheDir.string());
     if (!cfg.defaultToolchain.empty())
-        std::println("default toolchain   = {}", cfg.defaultToolchain);
+        std::println("default toolchain   = {} (config.toml [toolchain] default)", cfg.defaultToolchain);
     else
         std::println("default toolchain   = (none — run `mcpp toolchain install {}`)",
                      mcpp::toolchain::triple::pins::install_words(mcpp::toolchain::triple::pins::kFirstRunNoMsvc));
@@ -1595,6 +1613,94 @@ void print_env(const GlobalConfig& cfg) {
                      r.artifact.empty() ? "" : "  [artifact]",
                      isDefault ? "  (default)" : "");
     }
+}
+
+nlohmann::json configuration(const GlobalConfig& cfg) {
+    using mcpp::home::spelling;
+    const auto provider = mcpp::provider::open(make_xlings_env(cfg));
+    const auto mirror = provider->mirror();
+    nlohmann::json indices = nlohmann::json::array();
+    for (const auto& r : cfg.indexRepos)
+        indices.push_back({{"name", r.name}, {"url", r.url}, {"artifact", !r.artifact.empty()},
+                           {"default", r.name == cfg.defaultIndex}});
+
+    nlohmann::json p{{"name", std::string(mcpp::provider::kName)},
+                     {"pinned", std::string(mcpp::provider::kPinnedVersion)},
+                     {"binary", spelling(cfg.xlingsBinary)},
+                     {"binaryMode", cfg.xlingsBinaryMode},
+                     {"home", spelling(cfg.xlingsHome())},
+                     {"borrowed", cfg.registryBorrowed},
+                     {"upstreams", nlohmann::json::array()},
+                     {"archives", nlohmann::json::array()},
+                     {"state", spelling(provider->config_file())}};
+    std::error_code ec;
+    p["installed"] = std::filesystem::is_regular_file(cfg.xlingsBinary, ec);
+    if (p["installed"].get<bool>()) {
+        // The handshake every run passes, read from its cache when a run
+        // wrote one; a query writes none.
+        const auto info = mcpp::provider::describe(cfg.xlingsBinary);
+        p["version"] = info.version;
+        p["protocol"] = info.protocol;
+        // Why it cannot serve this mcpp: the one mcpp ships is replaced by the
+        // next build, a configured one gives way to it.
+        if (const auto why = mcpp::provider::unmet(info); !why.empty()) p["unmet"] = why;
+    }
+    for (const auto& u : cfg.upstreams) p["upstreams"].push_back(spelling(u));
+    for (const auto& a : mcpp::effects::archive_dirs()) p["archives"].push_back(spelling(a));
+    p["archivesFrom"] = mcpp::effects::key_origin("MCPP_ARCHIVES").where;
+
+    return nlohmann::json{
+        {"home", spelling(cfg.mcppHome)},
+        {"config", spelling(cfg.configFile)},
+        {"mirror", {{"value", mirror}, {"reason", mirror_reason(cfg.xlingsHome(), mirror)}}},
+        {"indices", std::move(indices)},
+        {"retention", {{"cacheUnusedDays", cfg.cacheUnusedDays}, {"buildKeepDays", cfg.buildKeepDays}}},
+        {"provider", std::move(p)},
+    };
+}
+
+void print_configuration(const nlohmann::json& d) {
+    const auto line = [](std::string_view key, std::string_view value) { std::println("{:<20}= {}", key, value); };
+    const auto text = [](const nlohmann::json& v) { return v.is_string() ? v.get<std::string>() : v.dump(); };
+    const auto joined = [&](const nlohmann::json& list) {
+        std::string out;
+        for (const auto& v : list) out += (out.empty() ? "" : ", ") + text(v);
+        return out;
+    };
+    line("config", text(d["config"]));
+    const auto& m = d["mirror"];
+    line("mirror", text(m["value"]).empty() ? text(m["reason"])
+                                            : std::format("{} ({})", text(m["value"]), text(m["reason"])));
+    for (const auto& r : d["indices"])
+        line("index", std::format("{} {}{}{}", text(r["name"]), text(r["url"]),
+                                  r["artifact"].get<bool>() ? "  [artifact]" : "",
+                                  r["default"].get<bool>() ? "  (default)" : ""));
+    line("cache.unused_days", text(d["retention"]["cacheUnusedDays"]));
+    line("build.keep_days", text(d["retention"]["buildKeepDays"]));
+
+    const auto& p = d["provider"];
+    const auto mode = text(p["binaryMode"]);
+    const auto chosen = mode == "bundled" ? std::string("the one mcpp ships")
+                      : mode == "system"  ? std::string("[xlings] binary = \"system\": the one on PATH")
+                                          : std::string("[xlings] binary");
+    std::string what = !p["installed"].get<bool>()
+        ? std::format("{}, not installed yet; the first build installs {}", text(p["name"]), text(p["pinned"]))
+        : text(p["version"]).empty()
+        ? std::format("{}, which did not answer the handshake", text(p["name"]))
+        : std::format("{} {}, protocol {}", text(p["name"]), text(p["version"]), text(p["protocol"]));
+    std::println("");
+    line("provider", std::format("{} ({})", what, chosen));
+    if (p.contains("unmet"))
+        std::println("{:22}{}", "", mode == "bundled"
+            ? std::format("it {}; the next build replaces it with {}", text(p["unmet"]), text(p["pinned"]))
+            : std::format("it {}; builds use the one mcpp ships", text(p["unmet"])));
+    line("provider binary", text(p["binary"]));
+    line("provider home", std::format("{} ({})", text(p["home"]),
+                                      p["borrowed"].get<bool>() ? "another home's, linked" : "this home's own"));
+    line("upstreams", p["upstreams"].empty() ? "none ([xlings] upstream)" : joined(p["upstreams"]));
+    line("archives", p["archives"].empty() ? "none ([xlings] archives, MCPP_ARCHIVES)"
+                                           : std::format("{} ({})", joined(p["archives"]), text(p["archivesFrom"])));
+    line("provider state", std::format("{} (the provider's own record; not shown)", text(p["state"])));
 }
 
 bool ensure_project_index_dir(

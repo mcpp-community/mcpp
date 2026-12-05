@@ -2023,16 +2023,6 @@ std::string configured_mirror(const Env& env) {
     return doc["mirror"].get<std::string>();
 }
 
-int config_show(const Env& env) {
-    std::ifstream file(env.home / ".xlings.json", std::ios::binary);
-    if (!file) {
-        std::println("mirror: chosen when the home is made (registry configuration is not initialized)");
-        return 0;
-    }
-    std::cout << file.rdbuf();
-    return 0;
-}
-
 int config_set_mirror(const Env& env, std::string_view mirror, bool quiet) {
     if (mirror.empty()) return 0;
     // Configuration recovery must work before the first provider invocation.
