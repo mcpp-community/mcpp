@@ -3058,10 +3058,22 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // is to run first. Its own rule rather than the C rule above because it
     // has no includes (so no depfile machinery) and must not be perturbed by
     // whatever that rule grows next.
+    //
+    // THE CONFIGURATION'S, NOT A PLAN'S (design 2026-11-27 §3.7.1). The object
+    // is below the configuration's directory and each plan keeps a ninja log
+    // of its own, so a plan that had not built it built it again (measured on
+    // macOS: `-p cli` after `--workspace` compiled it). `generator` takes an
+    // object newer than its source as built without the plan's log: the
+    // source is rewritten only when its bytes change, and the command is the
+    // configuration's, which names the directory. Two plans that build it at
+    // once each write a name of their own process and rename it, so a link
+    // reads a whole object. The shim exists on macOS only, where ninja runs
+    // the command through /bin/sh (`$$$$` is the shell's `$$`).
     if (need_ios_init_shim) {
         append("rule ios_init_object\n");
-        append("  command = $cc $cflags -c $in -o $out\n");
-        append("  description = CC $out\n\n");
+        append("  command = $cc $cflags -c $in -o $out.$$$$.tmp && mv -f $out.$$$$.tmp $out\n");
+        append("  description = CC $out\n");
+        append("  generator = 1\n\n");
     }
 
     // The auto-export edge. `mcpp coff-def` reads the same objects the link
