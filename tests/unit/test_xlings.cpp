@@ -457,6 +457,23 @@ package = {
     std::filesystem::remove_all(xpkgs / "xim-x-binutils" / "2.48");
     expect(!xp::find_sibling_binary(gccBin, "binutils", "bin/as").has_value())
         << "declarations the store holds none of were replaced by another version";
+    // The recipe as xlings 2026.12.5.1 keeps it, an index of that one recipe (its derived-state
+    // §4.1), is read as `.xpkg.lua` is: a gcc it installed declares its companions.
+    std::filesystem::remove(xpkgs / "xim-x-gcc" / "16.1.0" / ".xpkg.lua");
+    touch(xpkgs / "xim-x-gcc" / "16.1.0" / ".xpkg" / "pkgs" / "g" / "gcc.lua", R"(
+package = {
+    name = "gcc",
+    xpm = {
+        linux = { deps = { runtime = { "xim:binutils@2.40" } }, ["16.1.0"] = {} },
+        macosx = { deps = { "xim:binutils@2.40" }, ["16.1.0"] = {} },
+        windows = { deps = { "xim:binutils@2.40" }, ["16.1.0"] = {} },
+    },
+}
+)");
+    expect(eq(xp::declared_dependency(gccBin, "binutils").value_or(""), std::string("2.40")))
+        << "the recipe kept under .xpkg/ was not read";
+    expect(eq(xp::find_sibling_binary(gccBin, "binutils", "bin/as").value_or(""),
+              xpkgs / "xim-x-binutils" / "2.40" / "bin" / "as"));
     std::filesystem::remove_all(tmp);
 }};
 

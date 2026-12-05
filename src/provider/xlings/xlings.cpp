@@ -699,7 +699,7 @@ std::optional<std::filesystem::path> active_home_xpkgs() {
 namespace {
 
 // A version dir qualifies as a payload only if it has real content —
-// dot-prefixed entries (.xim-installed, .xpkg.lua) are install metadata,
+// dot-prefixed entries (.xim-installed, .xpkg/, .xpkg.lua) are install metadata,
 // and a dir holding nothing else is the husk a delegating index package
 // leaves behind (the payload lives under another prefix; issue #120).
 // When requiredRelPath is given, the dir must also contain that path.
@@ -739,11 +739,24 @@ payload_versions(const std::filesystem::path& xpkgs, std::string_view packageNam
     return out;
 }
 
+// The recipe a payload was installed with (xlings derived-state §4.1): from
+// 2026.12.5.1 an index of that one recipe, `.xpkg/pkgs/<dir>/<name>.lua`, beside
+// the libs it imports; an earlier client kept `.xpkg.lua` alone, and the payload
+// keeps it until a removal rewrites it.
+std::optional<std::filesystem::path> kept_recipe(const std::filesystem::path& payload, std::string_view name) {
+    std::error_code ec;
+    for (std::filesystem::directory_iterator dir(payload / ".xpkg" / "pkgs", ec), end; !ec && dir != end; dir.increment(ec))
+        if (const auto file = dir->path() / (std::string(name) + ".lua"); std::filesystem::is_regular_file(file, ec))
+            return file;
+    if (const auto file = payload / ".xpkg.lua"; std::filesystem::is_regular_file(file, ec)) return file;
+    return std::nullopt;
+}
+
 // What the payload `compilerBin` belongs to declares for `packageName` on this
 // host, one entry per descriptor that names the package: the requirement of its
 // runtime dependency (`xim:binutils@2.42.1` gives `2.42.1`, an unversioned one
-// gives ""). First the descriptor the payload was installed with
-// (`<version>/.xpkg.lua`), then the index's.
+// gives ""). First the recipe the payload was installed with (`kept_recipe`),
+// then the index's.
 //
 // TWO RECORDS, AND EITHER CAN BE THE ONE THIS STORE FOLLOWED. A home that
 // installed the payload installed the companions its own descriptor named; the
@@ -786,7 +799,8 @@ declared_requirements(const std::filesystem::path& xpkgs, const std::filesystem:
         if (r && std::ranges::find(out, *r) == out.end()) out.push_back(std::move(*r));
     };
     if (auto version = std::next(rel.begin()); version != rel.end())
-        if (auto body = read(xpkgs / *rel.begin() / *version / ".xpkg.lua")) add(requirement(*body));
+        if (auto kept = kept_recipe(xpkgs / *rel.begin() / *version, owner))
+            if (auto body = read(*kept)) add(requirement(*body));
     for (const auto& file : descriptor_candidates(xpkgs.parent_path(), owner))
         if (auto body = read(file)) { add(requirement(*body)); break; }
     return out;

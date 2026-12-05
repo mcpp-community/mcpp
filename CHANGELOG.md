@@ -72,8 +72,10 @@
   no artifact for the machine was answered with the advice for a damaged archive and retried.
   What a package's install hooks say to the user is stated after the install as
   `note: <package>: <text> (its <hook> hook)`, at most eight lines a package; it was lost. The
-  SubOS linker wrapper the index's binutils carries honours the `XLINGS_SUBOS_LD_PATHS=0` mcpp
-  states (openxlings/xlings#742, #752, #721, #540).
+  recipe a payload keeps is read in the layout this provider writes, `.xpkg/pkgs/<dir>/<name>.lua`,
+  as the earlier `.xpkg.lua` is, so a toolchain it installed still declares its kernel headers and
+  binutils. The SubOS linker wrapper the index's binutils carries honours the
+  `XLINGS_SUBOS_LD_PATHS=0` mcpp states (openxlings/xlings#742, #752, #721, #540).
 - `mcpp --help` is printed from the command tree, in its groups, and ends with the line that
   points agents at `--agent-skill-doc`; the hand-written usage text is removed. Internal commands
   are hidden from the help and the completion.
