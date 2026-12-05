@@ -1,0 +1,14 @@
+// The build program of mcpp: the usage documents under docs/mcpp-skills become
+// the module `mcpp.skills`, whose table `--agent-skill-doc` answers from. No
+// file is read at run time: a reader of the binary alone has the documents
+// (design 2026-11-27 §3.9.2 point 2). mcpplibs.mplugin.cmdline is re-exported
+// by mcpplibs.cmdline, so the dependency above is the only one.
+import mcpplibs.mplugin.cmdline;
+
+int main() {
+    mcpplibs::mplugin::cmdline::options o;
+    o.app         = "mcpp";
+    o.module_name = "mcpp.skills";
+    o.name_space  = "mcpp::skills";
+    return mcpplibs::mplugin::cmdline::embed(o) ? 0 : 1;
+}

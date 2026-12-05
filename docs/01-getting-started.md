@@ -111,12 +111,23 @@ This generates the following directory structure:
 
 ```
 hello/
+├── .git/                ← a repository, nothing added or committed
+├── .gitignore
 ├── mcpp.toml            ← project manifest
 ├── src/
 │   └── main.cpp
 └── tests/
     └── test_smoke.cpp   ← runs with `mcpp test`
 ```
+
+The project is a git repository in which nothing is added or committed
+(2026.12.4.1+). `--vcs none` makes none, and `--vcs git` makes one; the
+machine's default is `[new] vcs = "git" | "none"` in `config.toml`. Inside
+another git work tree, or inside a directory holding an `mcpp.toml`, no
+repository is made unless one of the two states it, so a member created in a
+workspace stays part of the workspace's repository. Without git the project is
+made and a warning says it is not a repository; with `--vcs git` the command
+fails with `[vcs-unavailable]` and the project is kept.
 
 The generated manifest contains only package metadata; mcpp infers a binary target from `src/main.cpp`. By default, that file is a C++23 modular hello world:
 

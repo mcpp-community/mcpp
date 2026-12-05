@@ -400,6 +400,45 @@ int main(void) {
         expect(fatal(!r)) << "longjmp = \"wasm\" on a Linux row was accepted: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "not an Emscripten row"))) << "the refusal does not name the row's own os: " << s::text(r);
     };
+
+    "1029 the long jump follows the exception model in every package"_test[s::elf] = [] {
+        // Design 2026-11-27 §3.2.2 (mcpp#1029), the seven variants of M3: a C unit that calls
+        // `setjmp` in the root package or in a path dependency, under the row's default, under
+        // `exceptions = "wasm"` alone, under both members stated, and under `exceptions = "js"`.
+        // Every one links and runs: the root's ABI is rendered into every package's C units, and
+        // an unstated long-jump model follows the exception model whoever stated it.
+        if (!have_emsdk() || !s::on_path("node")) skip("1029 -- no emsdk payload or node on this machine");
+        const std::string jumper = "#include <setjmp.h>\nstatic jmp_buf env;\n"
+                                   "static void away(void) { longjmp(env, 1); }\n"
+                                   "int jumps(void) { if (setjmp(env) == 0) { away(); return 0; } return 1; }\n";
+        const std::string program = "extern \"C\" int jumps();\nint main() { return jumps() == 1 ? 0 : 1; }\n";
+        struct Variant { std::string_view name; bool inDependency; std::string_view abi; };
+        const std::vector<Variant> variants{
+            {"root, row default", false, ""},
+            {"root, both stated", false, "exceptions = \"wasm\"\nlongjmp = \"wasm\"\n"},
+            {"root, exceptions alone", false, "exceptions = \"wasm\"\n"},
+            {"dependency, row default", true, ""},
+            {"dependency, exceptions alone", true, "exceptions = \"wasm\"\n"},
+            {"dependency, both stated", true, "exceptions = \"wasm\"\nlongjmp = \"wasm\"\n"},
+            {"dependency, js", true, "exceptions = \"js\"\n"},
+        };
+        for (const auto& v : variants) {
+            const auto dir = s::case_dir() / std::format("v{}", &v - variants.data());
+            std::string manifest = "[package]\nname    = \"lj\"\nversion = \"0.1.0\"\n\n[target.wasm32-emscripten]\nrunner = [\"node\"]\n";
+            if (!v.abi.empty()) manifest += std::format("\n[target.'cfg(os = \"emscripten\")'.abi]\n{}", v.abi);
+            s::project app(dir / "app", {{"src/main.cpp", program}});
+            if (v.inDependency) {
+                s::project dep(dir / "jumper", {{"mcpp.toml", "[package]\nname    = \"jumper\"\nversion = \"0.1.0\"\n\n[targets.jumper]\nkind = \"lib\"\n"},
+                                                {"src/jumper.c", jumper}});
+                manifest += "\n[dependencies]\njumper = { path = \"../jumper\" }\n";
+            } else {
+                app.write("src/jumper.c", jumper);
+            }
+            app.write("mcpp.toml", manifest);
+            const auto r = app.mcpp({"run", "--target", "wasm32-emscripten"});
+            expect(e2e::succeeded(r)) << v.name << ": " << s::text(r);
+        }
+    };
 }};
 
 }  // namespace

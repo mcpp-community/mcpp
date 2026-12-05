@@ -1111,8 +1111,8 @@ A selector may carry platform-conditional **dependencies** and **build flags**:
 
 ```toml
 # Concise bare-alias form — pull OpenBLAS and link it only on Windows.
-[target.windows.dependencies.compat]
-openblas = "0.3.33"
+[target.windows.dependencies]
+compat.openblas = "0.3.33"
 [target.windows.build]
 ldflags = ["-Llib", "-llibopenblas"]
 
@@ -1506,11 +1506,23 @@ render it.
 
 **`longjmp` and `exceptions` name one mechanism.** WebAssembly's exception
 handling carries both the throw and the long jump, and the JavaScript model
-carries both. An unstated `longjmp` follows `exceptions`, as the SDK's own
-default does. A build that states one model for `exceptions` and the other for
-`longjmp` is refused with both statements, before any compile. A declared
-`longjmp` is part of the configuration's key; a project that does not state it
-keeps the key it had.
+carries both. An unstated `longjmp` follows `exceptions`: under the
+WebAssembly model it is rendered as `-sSUPPORT_LONGJMP=wasm`, whether the
+model is the row's default or the project's statement, and under the
+JavaScript model it is the SDK's default (2026.12.4.1+; before, an explicit
+`exceptions = "wasm"` left C's `setjmp` on the JavaScript model and the link
+failed with `undefined symbol: emscripten_longjmp`, mcpp#1029). A build that
+states one model for `exceptions` and the other for `longjmp` is refused with
+both statements, before any compile. A declared `longjmp` is part of the
+configuration's key; a project that does not state it keeps the key it had.
+
+**One record, rendered in every package.** The three members are resolved once
+into the root's record and rendered by one function: `threads` and `longjmp`
+reach the C units of the root and of every dependency, every member reaches the
+C++ units through the graph's dialect set, and every member reaches the link
+(2026.12.4.1+). Before, `longjmp` reached the root's C units only, and a
+dependency's C unit that calls `setjmp` failed the link under the row's default
+(mcpp#1029).
 
 **Only the root manifest decides.** The switch belongs to the artefact, and the
 root is the only package that builds one. A dependency that writes

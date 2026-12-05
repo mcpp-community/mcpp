@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-019 |
 | 标题 | mcpp 在标准构建之外所做的事:登记表、级别、接缝、总开关,私有模块片段作为独立单元,构建后的建议,失败时的提示 |
-| 状态 | 评审中 v1.2 |
-| 版本 | 1.2 |
-| 最后修改 | 2026-11-26 |
-| 对应实现 | mcpp >= 2026.11.17.2;§5 第 4、7、8 条与 §9 自 2026.11.26.1;§9 第 5 条的后半自 2026.11.27.1 |
+| 状态 | 评审中 v1.3 |
+| 版本 | 1.3 |
+| 最后修改 | 2026-12-05 |
+| 对应实现 | mcpp >= 2026.11.17.2;§5 第 4、7、8 条与 §9 自 2026.11.26.1;§9 第 5 条的后半自 2026.11.27.1;§1 的 `batch-fetch` 与 `plan-locks`、§3 的取得与运行两处接缝、§9 的 R4 自 2026.12.4.1 |
 | 相关设计文档 | `.agents/docs/2026-11-17-ninja-cascade-publish-supplement-design.md` §11、`.agents/docs/2026-11-26-clang-bmi-cutoff-and-private-fragment-refinement-design.md` |
 | 相关 issue | #946 |
 | 使用文档 | [26 — 构建优化](../zh/26-build-optimizations.md)、[13 — 代码与工程风格](../zh/13-code-and-project-style.md) |
@@ -39,6 +39,8 @@
 | `scan-pass` | 图 | 严格 | 开 | — | 图的扫描先于编译,作为单独的一遍执行 |
 | `split-schedule` | 图 | 形态 | 关 | `[build] bmi_schedule`,`MCPP_BMI_SCHEDULE` | BMI 存在时导入者即开始,不等编译器退出(SPEC-011) |
 | `private-fragment` | 源码 | 源码 | 开 | `[build] private_fragment`(`unit`、`conservative`、`as-written`),`MCPP_PRIVATE_FRAGMENT` | 私有模块片段构建为独立单元(§5) |
+| `batch-fetch` | 取得 | 有条件 | 开 | `[build] batch_fetch`(`waves`、`each`),`MCPP_BATCH_FETCH` | 解析的一步已知的依赖按环境(home 的环境;工程自己的索引的依赖所装入的工程环境)由提供者的一次调用取得;这一批没有完成时每个依赖各自取得 |
+| `plan-locks` | 运行 | 形态 | 开 | `[build] plan_locks`(`selection`、`configuration`),`MCPP_PLAN_LOCKS` | 选择工作区不同成员的命令同时构建一个配置,单元由其发布保护(SPEC-011 §2 第 7 至 10 条) |
 
 ## 2. 级别
 
@@ -54,13 +56,15 @@
 
 ## 3. 接缝
 
-通用管线在三处询问 `mcpp.buildopt`,不认识任何条目:
+通用管线在五处询问 `mcpp.buildopt`,不认识任何条目:
 
 | 接缝 | 位置 | 询问 |
 |---|---|---|
 | 源码 | 扫描之后、校验之前 | 一个源文件构建为哪些单元 |
 | 图 | 计划写成图时 | 模块边取何种形态 |
 | 边 | 每条编译边的执行器 | 此前的 BMI 或对象是否保留 |
+| 取得 | 解析依赖的每一步 | 这一步已知的依赖是否由提供者的一次调用取得 |
+| 运行 | 准备的收尾,取得构建目录的锁时 | 构建持有配置的锁,还是共享它并持有计划的锁 |
 
 1. 保留、比较与放回文件的执行器,以及写图的生成器,属于管线;判定属于 `mcpp.buildopt`。
 2. 一种编译器的专门知识**必须**是所属部分之下的独立模块(`mcpp.buildopt.keep.gcm`);
@@ -165,12 +169,15 @@ int f() { return 1; }        →       module m;                 // 实现单元
    | R1 | 源文件是私有片段拆出的单元 | 点名原文件 |
    | R2 | 编译一个单元,它导入了当前以此前的行号保留着的 BMI | 点名模块 |
    | R3 | 链接,而图中有拆出的片段或保留着的 BMI | 说明无法归属到单元 |
-   | R4 | 其他任何步骤 | 不给出 |
+   | R4 | 任何步骤,而计划共享配置的目录且失败时另一个计划持有它的锁(`plan-locks`) | 说明两个命令同时构建 |
+   | R5 | 其他任何步骤 | 不给出 |
 
-3. 失败的步骤取自 ninja 的 `FAILED:` 行与步骤记录;取不到时按 R4。测试程序的运行失败不给出提示。
+3. 失败的步骤取自 ninja 的 `FAILED:` 行与步骤记录;取不到时按 R5。测试程序的运行失败不给出提示。
+   `batch-fetch` 没有提示:提供者没有完成的一批之后每个依赖各自取得,即取值 `each` 的做法,仍然存在的
+   失败不属于这一批。
 4. 文本由登记表行的清单键、环境变量与 `check` 组成:`MCPP_PRIVATE_FRAGMENT=as-written mcpp build`
-   (GCC 上为 `conservative`)、`MCPP_BMI_CUTOFF=exact mcpp build`;并写出 `MCPP_BUILDOPT=off`
-   是下一级。两步之后失败依旧,原因不在这些条目之中。
+   (GCC 上为 `conservative`)、`MCPP_BMI_CUTOFF=exact mcpp build`、`MCPP_PLAN_LOCKS=configuration mcpp build`;
+   并写出 `MCPP_BUILDOPT=off` 是下一级。两步之后失败依旧,原因不在这些条目之中。
 5. 构建图与此前的取值不同时,第一次构建**必须**按新的取值重新生成图:`MCPP_BUILDOPT`、
    `MCPP_PRIVATE_FRAGMENT`、`MCPP_BMI_SCHEDULE` 的陈述是图自身所记的请求(`build.ninja` 首行的
    `request=`)的一部分,快速路径在重放之前比较它。这一陈述**禁止**只记在构建的记录里:记录由成功的
@@ -185,3 +192,4 @@ int f() { return 1; }        →       module m;                 // 实现单元
 | 1.0 | 2026-11-17 | 首版(mcpp 2026.11.17.2):登记表、级别、接缝、总开关;私有模块片段作为独立单元;构建后的建议;语义提供者的边界;四项已记录、未实现 |
 | 1.1 | 2026-11-26 | 私有片段的判定:条件指令与 `#error`、`#warning` 放行,条件须在声明与片段处闭合;词法修正(数字分隔符、原始字符串、`extern "C"`、行连接);取值 `conservative`;登记表的 `check`;新增 §9 失败时的提示;§8 记录 clang 读者的实测结论 |
 | 1.2 | 2026-11-26 | §9 第 5 条:决定图的形态的陈述记在图自身的请求里,不记在构建的记录里;核对失败之后的构建与核对之前相同(mcpp 2026.11.27.1) |
+| 1.3 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27 §3.7.1、§3.11.2):条目 `batch-fetch` 与 `plan-locks`;接缝增加取得与运行;§9 增加 R4,`batch-fetch` 没有提示的理由 |

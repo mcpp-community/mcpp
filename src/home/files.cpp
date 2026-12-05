@@ -5,6 +5,7 @@ module mcpp.home.files;
 import std;
 import mcpplibs.os.fs;
 import mcpplibs.os.env;
+import mcpplibs.os.process;
 
 namespace mcpp::home {
 
@@ -32,12 +33,175 @@ void contention_point() {
     std::this_thread::sleep_for(std::chrono::milliseconds{wait});
 }
 
+// ── Holder records ────────────────────────────────────────────────────────
+
+namespace {
+std::string& command_slot() {
+    static std::string command = "mcpp";
+    return command;
+}
+std::int64_t now_seconds() {
+    return std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+}  // namespace
+
+void set_command(std::string command) { command_slot() = std::move(command); }
+const std::string& command() { return command_slot(); }
+
+Holder parse_holder(std::string_view record) {
+    Holder h;
+    std::size_t pos = 0;
+    while (pos < record.size()) {
+        auto end = record.find('\n', pos);
+        if (end == std::string_view::npos) end = record.size();
+        const auto line = record.substr(pos, end - pos);
+        pos = end + 1;
+        const auto eq = line.find('=');
+        // A record before 2026.12.4.1 may be one line of prose (a turn's
+        // `what`): it is what the holder was doing.
+        if (eq == std::string_view::npos) {
+            if (h.doing.empty()) h.doing = std::string(line);
+            continue;
+        }
+        const auto key = line.substr(0, eq);
+        auto value = std::string(line.substr(eq + 1));
+        if (key == "pid") h.pid = std::move(value);
+        else if (key == "command") h.command = std::move(value);
+        else if (key == "client") h.client = std::move(value);
+        else if (key == "doing") h.doing = std::move(value);
+        else if (key == "started") {
+            std::int64_t v = 0;
+            if (std::from_chars(value.data(), value.data() + value.size(), v).ec == std::errc{}) h.startedAt = v;
+        }
+    }
+    return h;
+}
+
+std::string describe(const Holder& h, std::int64_t now) {
+    if (h.pid.empty()) return h.doing.empty() ? "another mcpp" : std::format("another mcpp, {}", h.doing);
+    std::vector<std::string> parts;
+    if (!h.command.empty()) parts.push_back(h.command);
+    if (!h.doing.empty()) parts.push_back(h.doing);
+    if (!h.client.empty()) parts.push_back("from " + h.client);
+    if (h.startedAt > 0 && now >= h.startedAt) parts.push_back(std::format("started {}s ago", now - h.startedAt));
+    std::string out = "pid " + h.pid;
+    if (!parts.empty()) {
+        out += " (";
+        for (std::size_t i = 0; i < parts.size(); ++i) out += (i ? ", " : "") + parts[i];
+        out += ")";
+    }
+    return out;
+}
+
+bool holder_visible(const Holder& h) {
+    std::uint64_t id = 0;
+    if (std::from_chars(h.pid.data(), h.pid.data() + h.pid.size(), id).ec != std::errc{} || id == 0) return false;
+    return mcpplibs::os::process::describe(id).has_value();
+}
+
+std::string holder_listing(const std::filesystem::path& file) { return native::holder_listing(file); }
+
+std::string owner_record(std::string_view doing) {
+    const auto client = mcpplibs::os::env::get("MCPP_CLIENT").value_or("");
+    auto self = mcpplibs::os::process::self();
+    return std::format("pid={}\nstarted={}\ncommand={}\nclient={}\ndoing={}\n",
+                       self ? self->id : 0, now_seconds(), command_slot(), client, doing);
+}
+
+// ── Waiting ───────────────────────────────────────────────────────────────
+
+namespace {
+std::mutex g_waitMutex;
+std::function<void(const WaitReport&)>& reporter_slot() {
+    static std::function<void(const WaitReport&)> r;
+    return r;
+}
+std::array<std::optional<std::chrono::milliseconds>, 3> g_limits;
+std::array<std::string, 3> g_limitSources;
+std::atomic<long long> g_waitedMs{0};
+
+void report(const WaitReport& r) {
+    std::function<void(const WaitReport&)> reporter;
+    {
+        std::lock_guard g(g_waitMutex);
+        reporter = reporter_slot();
+    }
+    if (reporter) reporter(r);
+}
+
+// The waits at which a wait is reported: 300 ms, 10 s, 30 s, 60 s, then each minute.
+std::chrono::milliseconds next_report(std::chrono::milliseconds after) {
+    using namespace std::chrono_literals;
+    for (auto at : {300ms, 10'000ms, 30'000ms, 60'000ms})
+        if (after < at) return at;
+    return (after / 60'000ms + 1) * 60'000ms;
+}
+}  // namespace
+
+void set_wait_reporter(std::function<void(const WaitReport&)> reporter) {
+    std::lock_guard g(g_waitMutex);
+    reporter_slot() = std::move(reporter);
+}
+void state_wait_limit(WaitSource source, std::optional<std::chrono::milliseconds> limit,
+                      std::string stated) {
+    std::lock_guard g(g_waitMutex);
+    g_limits[static_cast<std::size_t>(source)] = limit;
+    g_limitSources[static_cast<std::size_t>(source)] = std::move(stated);
+}
+std::string wait_limit_source() {
+    std::lock_guard g(g_waitMutex);
+    for (std::size_t i = 0; i < g_limits.size(); ++i)
+        if (g_limits[i]) return g_limitSources[i];
+    return {};
+}
+std::optional<std::chrono::milliseconds> wait_limit() {
+    std::lock_guard g(g_waitMutex);
+    for (auto const& l : g_limits)
+        if (l) return l;
+    return std::nullopt;
+}
+std::chrono::milliseconds time_waited() { return std::chrono::milliseconds(g_waitedMs.load()); }
+
+std::optional<std::chrono::milliseconds> parse_wait(std::string_view text) {
+    std::uint64_t n = 0;
+    const auto* first = text.data();
+    const auto* last = text.data() + text.size();
+    const auto [end, ec] = std::from_chars(first, last, n);
+    if (ec != std::errc{} || end == first) return std::nullopt;
+    const std::string_view unit(end, static_cast<std::size_t>(last - end));
+    std::uint64_t ms = 0;
+    if (unit.empty() || unit == "s") ms = n * 1000;
+    else if (unit == "ms") ms = n;
+    else if (unit == "m") ms = n * 60'000;
+    else if (unit == "h") ms = n * 3'600'000;
+    else return std::nullopt;
+    return std::chrono::milliseconds(static_cast<long long>(ms));
+}
+
+std::string LockFailure::message() const {
+    if (kind == Kind::Unavailable)
+        return std::format("cannot lock {} for {}: {}; {}", file.string(), resource, reason, remedy);
+    return std::format("waited {}s for {} ({}), the limit {} states; last recorded holder: {}. "
+                       "It ends when that process does; wait longer with --lock-wait <duration>, or stop "
+                       "the holder (`{}` lists it)",
+                       std::chrono::duration_cast<std::chrono::seconds>(waited).count(), resource,
+                       file.string(), limitSource.empty() ? std::string("the wait limit") : limitSource,
+                       describe(parse_holder(record), now_seconds()), native::holder_listing(file));
+}
+
+std::string_view LockFailure::token() const {
+    return kind == Kind::Unavailable ? "lock-unavailable" : "lock-wait-exceeded";
+}
+
+// ── FileLock ──────────────────────────────────────────────────────────────
+
 std::optional<FileLock> FileLock::try_acquire(const std::filesystem::path& dir, std::string_view name) {
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    const auto handle = native::lock_file(dir / std::string(name));
-    if (handle == -1) return std::nullopt;
-    return FileLock{handle};
+    const auto attempt = native::lock_file(dir / std::string(name), false);
+    if (attempt.handle == -1) return std::nullopt;
+    return FileLock{attempt.handle};
 }
 
 FileLock::~FileLock() { if (native_ != -1) native::unlock_file(native_); }
@@ -53,39 +217,50 @@ FileLock& FileLock::operator=(FileLock&& o) noexcept {
     return *this;
 }
 
-std::optional<FileLock> FileLock::acquire(
-    const std::filesystem::path& dir, std::string_view name, std::string_view owner,
-    std::chrono::milliseconds notice,
-    const std::function<void(std::string_view holder)>& waiting, bool* waited) {
+std::expected<FileLock, LockFailure> FileLock::acquire(
+    const std::filesystem::path& dir, std::string_view name, const LockRequest& request, bool* waited) {
     namespace fs = std::filesystem;
     if (waited) *waited = false;
     contention_point();
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const auto file = dir / std::string(name);
     const auto start = std::chrono::steady_clock::now();
+    const auto limit = request.bounded ? wait_limit() : std::nullopt;
     auto pause = std::chrono::milliseconds(20);
-    bool told = false;
+    auto reportAt = next_report(std::chrono::milliseconds(0));
+    bool reported = false;
+    bool heldOnce = false;
     for (;;) {
-        if (auto lock = try_acquire(dir, name)) {
-            if (!owner.empty()) {
-                const auto record = dir / (std::string(name) + ".owner");
-                auto tmp = record;
-                tmp += std::format(".{:x}", std::random_device{}());
-                {
-                    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-                    out << owner;
-                }
-                std::error_code ec;
-                fs::rename(tmp, record, ec);
-                if (ec) fs::remove(tmp, ec);
-            }
-            return lock;
+        const auto attempt = native::lock_file(file, request.shared);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start);
+        if (attempt.handle != -1) {
+            if (heldOnce) g_waitedMs += elapsed.count();
+            const auto record = dir / (std::string(name) + ".owner");
+            (void)write_replacing(record, owner_record(request.doing));
+            return FileLock{attempt.handle};
         }
-        // try_acquire could not even create the file: nothing to wait for.
-        std::error_code ec;
-        if (!fs::exists(dir / std::string(name), ec)) return std::nullopt;
-        if (waited) *waited = true;
-        if (!told && std::chrono::steady_clock::now() - start >= notice) {
-            told = true;
-            if (waiting) waiting(holder(dir, name));
+        if (!attempt.held && !(attempt.transient && elapsed < std::chrono::seconds(2)))
+            return std::unexpected(LockFailure{.kind = LockFailure::Kind::Unavailable, .file = file,
+                                               .resource = request.resource, .reason = attempt.reason,
+                                               .remedy = attempt.remedy, .waited = elapsed});
+        if (attempt.held) {
+            heldOnce = true;
+            if (waited) *waited = true;
+        }
+        if (attempt.held && limit && elapsed >= *limit) {
+            g_waitedMs += elapsed.count();
+            return std::unexpected(LockFailure{.kind = LockFailure::Kind::Exceeded, .file = file,
+                                               .resource = request.resource,
+                                               .record = holder(dir, name),
+                                               .limitSource = wait_limit_source(), .waited = elapsed});
+        }
+        if (attempt.held && elapsed >= reportAt) {
+            report({.resource = request.resource, .file = file, .record = holder(dir, name),
+                    .waited = elapsed, .first = !reported});
+            reported = true;
+            reportAt = next_report(elapsed);
         }
         std::this_thread::sleep_for(pause);
         pause = (std::min)(pause * 2, std::chrono::milliseconds(200));   // parenthesised: <windows.h> defines min
@@ -93,8 +268,7 @@ std::optional<FileLock> FileLock::acquire(
 }
 
 std::string FileLock::holder(const std::filesystem::path& dir, std::string_view name) {
-    std::ifstream in(dir / (std::string(name) + ".owner"), std::ios::binary);
-    return in ? std::string(std::istreambuf_iterator<char>(in), {}) : std::string{};
+    return read_whole(dir / (std::string(name) + ".owner")).value_or("");
 }
 
 
@@ -107,9 +281,7 @@ std::map<std::string, HeldTurn>& held_turns() {
 }
 }  // namespace
 
-Turn::Turn(const std::filesystem::path& dir, std::string_view name, std::string_view what,
-           std::chrono::milliseconds notice,
-           const std::function<void(std::string_view holder)>& waiting, bool* waited) {
+Turn::Turn(const std::filesystem::path& dir, std::string_view name, const LockRequest& request, bool* waited) {
     if (waited) *waited = false;
     // A state not yet made has its directory made here when the directory
     // above it exists (a home's first install, before the provider wrote its
@@ -120,7 +292,15 @@ Turn::Turn(const std::filesystem::path& dir, std::string_view name, std::string_
     key_ = (dir / std::string(name)).lexically_normal().generic_string();
     auto& t = held_turns()[key_];
     if (t.depth++ > 0) return;
-    t.lock = FileLock::acquire(dir, name, what, notice, waiting, waited);
+    auto lock = FileLock::acquire(dir, name, request, waited);
+    if (lock) {
+        t.lock = std::move(*lock);
+        return;
+    }
+    // Not held: the writer refuses with why, rather than writing alone.
+    failure_ = lock.error();
+    held_turns().erase(key_);
+    key_.clear();
 }
 
 Turn::~Turn() {

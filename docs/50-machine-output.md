@@ -75,9 +75,13 @@ its `diagnostics` state why; `mcpp.build-database` is such a kind (§8).
   "path": "mcpp.toml",                       // omitted when there is none
   "range": { "start": {"line": 3, "column": 1},
              "end":   {"line": 3, "column": 9} },  // omitted when there is none
-  "shown": false                             // omitted when the terminal showed it
+  "shown": false,                            // omitted when the terminal showed it
+  "suggestions": ["--jobs"]                  // omitted when there are none
 }
 ```
+
+`suggestions` lists the declared names closest to an unknown one, closest first
+(a usage error, `mcpp.usage`; 2026.12.4.1+).
 
 `shown` is `false` for a diagnostic the terminal did not show: a notice said
 once per project that this project was already told of, and a note under
@@ -134,7 +138,24 @@ $ echo $?
 
 A request that does not yet know what it will be given must not write into the
 channel the protocol owns. Combined with §1, a client's rule is complete: no
-JSON on stdout means "not supported", whatever the reason.
+envelope of the kind it asked for on stdout means "not supported", whatever the
+reason.
+
+A command line the parser refuses -- an unknown command or option, an option
+without its value, a value or an argument the command does not take -- is a
+usage error (2026.12.4.1+). On stderr it is one line and at most two `help:`
+lines: the declared names closest to the word that was not understood, and the
+`--help` that lists what is. When the words ask for JSON (`--format json` or
+`--message-format json`), stdout carries one `mcpp.usage` envelope as well
+(§8): its kind is never the kind that was asked for, so the rule above holds.
+An unknown top-level command exits 127, every other usage error 2.
+
+```
+$ mcpp build --jbos 3 --message-format json
+{ "kind": "mcpp.usage", "data": {"command": "mcpp build"},
+  "diagnostics": [{"code": "MCPP_USAGE_UNKNOWN_OPTION", "message": "unknown option: --jbos",
+                   "suggestions": ["--jobs"], ...}], ... }
+```
 
 Exit codes **of the enveloped commands** — the kinds `--protocol-version`
 advertises. This table is scoped to them on purpose; a code another command
@@ -377,6 +398,7 @@ mcpp self env --format json
   "mcppVersion": "2026.8.8.3",
   "program":     "/home/u/.mcpp/registry/data/xpkgs/xim-x-mcpp/2026.10.31.1/bin/mcpp",   // 2026.10.31.1+
   "defaultToolchain": "gcc@16.1.0",  // 2026.9.28.2+
+  "configuredToolchain": "gcc@16.1.0",  // 2026.12.4.1+
   "engineModules": "/home/u/.mcpp/engine/2026.10.11.1/modules"   // 2026.10.11.1+
 }
 ```
@@ -436,6 +458,46 @@ no `data`.
 this host: the one answer the first run installs, and the value the tables of
 docs/01 and docs/20 are checked against on each CI host. On Windows it depends
 on whether a usable MSVC is present, from Visual Studio or a managed toolset.
+`configuredToolchain` is the toolchain the configuration names (`[toolchain]
+default` of config.toml, else the system home's), which a build without one of
+its own uses; it is empty when none is named *(2026.12.4.1+)*.
+
+### `mcpp.config` — the configuration a run of the home is given *(2026.12.4.1+)*
+
+```
+mcpp self config --format json
+```
+
+```jsonc
+{
+  "home":   "/home/u/.mcpp",
+  "config": "/home/u/.mcpp/config.toml",
+  "mirror": {"value": "CN", "reason": "time zone Asia/Shanghai"},
+  "indices": [{"name": "mcpplibs", "url": "https://github.com/mcpplibs/mcpp-index.git",
+               "artifact": true, "default": true}],
+  "retention": {"cacheUnusedDays": 30, "buildKeepDays": 3},
+  "provider": {
+    "name": "xlings", "pinned": "2026.12.5.2", "installed": true,
+    "version": "2026.12.5.2", "protocol": "1.20",
+    "binary": "/home/u/.mcpp/registry/bin/xlings", "binaryMode": "bundled",
+    "home": "/home/u/.mcpp/registry", "borrowed": false,
+    "upstreams": [], "archives": [], "archivesFrom": "",
+    "state": "/home/u/.mcpp/registry/.xlings.json"
+  }
+}
+```
+
+`mirror.reason` is what mcpp inferred the value from, or `stated with mcpp self
+config --mirror`; an empty `value` has the reason `none stated; a new home is
+given one`. `provider.binaryMode` is `[xlings] binary` (`bundled`, `system` or a
+path); `unmet`, present when the provider cannot serve this mcpp, says why: the
+one mcpp ships is then replaced by the next build, and one the configuration
+names gives way to the one mcpp ships.
+`version` and `protocol` are present when `installed` is true. `archivesFrom`
+names the tier the archive directories come from. `state` is the path of the
+provider's own record, whose contents are not part of the document. The command
+writes nothing; `--format` does not combine with `--mirror`,
+`--cache-unused-days` or `--keep-days`.
 
 ### `mcpp.xpkg` — a parsed descriptor
 
@@ -673,7 +735,7 @@ a program classifying the outcome reads `reason`:
 | `static-tls-image` | a shared image whose exact `exports` say a host loads it by `dlopen` asks for the static TLS block (`DF_STATIC_TLS`) with more than the C library serves to such an image (2026.11.27.1+) |
 | `soname-collision` | two shared libraries of one build are loaded by one name, their file name or a stated `soname` (2026.11.27.1+) |
 | `build-program-unpublished-input` | `mcpp publish`: the package's build program reads a file its archive does not carry -- one outside the package's directory, or one HEAD does not track (2026.11.21.1+) |
-| `companion-too-old` | a companion stated beside the toolchain (`companions = { binutils = … }`) is older than the one the toolchain's payload declares (SPEC-006 §2.9) |
+| `companion-too-old` | a companion stated beside the toolchain (`companions = { binutils = ... }`) is older than the one the toolchain's payload declares (SPEC-006 section 2.9) |
 | `tool-version-conflict` | two declarations name one xlings package at versions that cannot both hold |
 | `shared-library-cxx-runtime` | a dependency's C++ shared library in a graph whose C++ runtime is a package, with no private copy stated |
 | `offline-download-required` | the run is offline and the plan needs a download: a toolchain, a package, a git revision or the package index; from 2026.11.21.1, with no archive directory named *(2026.9.16.1+)* |
@@ -698,6 +760,20 @@ a program classifying the outcome reads `reason`:
 | `platform-tool-absent` | a program the platform's link or seal runs (`okld` for an ok image) is neither built by the graph nor found on this machine *(2026.10.27.1+; `image-tool-absent` in 2026.10.26.2)* |
 | `platform-version-group` | a package of the platform's version group is in the graph at another version *(2026.10.27.1+)*, or no release of a platform series admits the build's requests *(2026.11.19.1+)* |
 | `platform-phase-directive` | a platform's plugin stated a directive its phase does not take *(2026.10.27.1+)* |
+| `lock-wait-exceeded` | another run held a lock past the wait limit (`--lock-wait`, `MCPP_LOCK_WAIT`, `[build] lock_wait`); the message names the holder *(2026.12.4.1+)* |
+| `lock-unavailable` | the system cannot lock a file mcpp needs: permissions, a read-only or lockless file system, no descriptor left; waiting would not end *(2026.12.4.1+)* |
+| `vcs-unavailable` | `mcpp new` was asked for a repository and git cannot run *(2026.12.4.1+)* |
+| `test-output-collision` | a test program and an executable target of one package write one file; the message names the test's file or directory to rename *(2026.12.4.1+)* |
+| `toolchain-has-no-archiver` | a toolchain named by path has no archiver, in its tree or on PATH *(2026.12.4.1+)* |
+| `compiler-without-modules` | a unit declares or imports a module, and the compiler has no C++ modules (GCC before 14, or a tree's driver that refused a module unit) *(2026.12.4.1+)* |
+| `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` was given an archive that `mcpp pack` did not write *(2026.12.4.1+)* |
+| `package-without-description` | a library package an earlier mcpp wrote carries no mcpp-package.json, which an index entry is written from *(2026.12.4.1+)* |
+| `emit-inside-a-package` | `mcpp emit xpkg` ran in the directory of a library package, which is not a source tree *(2026.12.4.1+)* |
+| `package-built-outside-the-ecosystem` | the package was built with a toolchain named by path, whose environment no index entry can supply *(2026.12.4.1+)* |
+| `cps-no-matching-package` | a build program's `mcpp::cps_package` names a package no description in its prefixes matches: none is there, or none is for this build's platform or the requested version *(2026.12.4.1+)* |
+| `cps-components-unstated` | a build program's `mcpp::cps_package` names no component, and the package states no default components *(2026.12.4.1+)* |
+| `cps-component-not-found` | a component a `mcpp::cps_package` names, or one of them requires, is not in its package *(2026.12.4.1+)* |
+| `cps-description-invalid` | a file a `mcpp::cps_package` reads is not a CPS description, or its prefix cannot be found from it *(2026.12.4.1+)* |
 | `other` | a refusal whose branch has not been given a token yet |
 
 **One token is also printed by `mcpp build` itself.**
@@ -1018,7 +1094,8 @@ reason unknown-target
 The commands and flags are those of the definition the command line is parsed with (a global
 flag is named without a command); the keys are the manifest's key registry (a whole table by
 its name); the reasons are the tokens of the refusals' table (`mcpp.why.toolchain`, above). `--help` and `--version`, which the parser
-adds, are not items.
+adds, are not items, nor are the commands the help hides, which the build graph runs
+(`link-output`, `dyndep`; 2026.12.4.1+).
 
 Two variables name a file an invocation appends to; each process of the invocation appends,
 so a build's own sub-builds and the compilers it starts through mcpp add to the same file:
@@ -1054,7 +1131,7 @@ Standard output is NDJSON. Each line but the last is an event:
 | event | carries |
 |---|---|
 | `plan` | `configuration`: the configuration whose build directory the build has entered; `platform` and `hostPlatform` (2026.10.27.1+) are the platforms of the target and host graphs, or `null` |
-| `waiting` | `holder` (`pid`, `command`, `client`, `startedAt`) and `waitedMs`: another build holds this build directory, and this one waits for it (§11) |
+| `waiting` | `holder` (`pid`, `command`, `client`, `startedAt`) and `waitedMs`: another run holds a lock this one needs, and this one waits for it (§11). From 2026.12.4.1 every wait is reported, with `resource` (what is waited for: the build directory, the install state of the home, a standard library module), `path` (the lock file) and `holderVisible` (whether the holder is a process visible here) |
 | `progress` | `finished`, `total`: ninja's count of steps; a build may run more than one ninja pass, and each restarts the count |
 | `diagnostic` | `diagnostic`: one diagnostic of a compiler, from the output of a failed step, in the shape of `diagnostics[]` of the record below |
 | `artifact` | `artifact`: one product, as in `artifacts[]` of the record below |
@@ -1116,6 +1193,16 @@ has no program start: its host enters it through the names it exports, and
 A run ended by SIGINT, SIGTERM or SIGHUP leaves `cancelled` in both files
 ([exit codes](specs/exit-codes.md) §3.7). A record still `running` whose
 `pid` no longer exists belongs to a run that was killed.
+
+**Two commands of one configuration** *(2026.12.4.1+)*. Commands that select
+different members of a workspace build one configuration at once
+([07 §5.5](07-workspace.md)). Each writes `<outputDir>/result.json`, which
+therefore holds the record of the command that wrote it last; its `pid` and
+`command` say which, and an `ok` one command writes may replace the `running`
+of another that has not ended. Each command's own record is also in its plan's
+directory, `<outputDir>/plans/<16 hex digits>/result.json`, which no other
+command writes; `.last-result.json` names that copy, and the `mcpp.build`
+envelope is the command's own record. The fields are the same.
 
 `.last-result.json`:
 
@@ -1204,10 +1291,13 @@ did.
 ## 11. Concurrent runs
 
 One configuration's build directory is written by one run at a time. A second
-build of the same configuration waits for the first, reports the holder on
-standard error (`Waiting for the build directory, held by pid 1234 (mcpp
-build, from vscode, 8s)`) and as a `waiting` event, and then finds little left
-to do. Builds of different configurations, queries (`emit build-database`,
+build of the same configuration waits for the first, reports what it waits for
+and the last recorded holder on standard error (`Waiting for the build directory
+<fingerprint>`, then `last recorded holder: pid 1234 (mcpp build, from vscode,
+8s)`) and as a `waiting` event, and then finds little left to do. Every other
+lock a run waits for is reported the same way, and a stated limit
+(`--lock-wait`) ends a wait with `[lock-wait-exceeded]` (2026.12.4.1+;
+[25](25-home-indices-and-store.md)). Builds of different configurations, queries (`emit build-database`,
 `cache list`, reading the records) and the programs `mcpp run` and `mcpp test`
 start never wait. A linked product is replaced whole, so a program started
 while a build links never runs a partial file. `mcpp.lock` is written
@@ -1265,6 +1355,22 @@ is not known here. Each feature has `name`, `default` (in the default set, its
 `implies` closure included), `implies` (features of the package), `enables`
 (`<dependency>/<feature>`) and, when written, `description`.
 
+### `mcpp.info` — one package of the indexes (2026.12.4.1+)
+
+```
+mcpp info <namespace>.<name>[@<version>] --format json
+```
+
+`data` is `id` (`namespace.name`), `namespace`, `name`, `description`,
+`index`, `versions` (newest first), `version` (the one asked for, else the
+newest), `systems` (the descriptor platforms that publish `version`),
+`licenses`, `repo`, `mcppPackage` (whether mcpp reads a manifest of it),
+`features` (as in `mcpp.search`, for `version`; `null` for a package that is
+not an mcpp package), `stated` (`table` and `version` when the project's
+manifest names the package, else `null`), `locked` (the version `mcpp.lock`
+holds, else `null`) and `add` (the `mcpp add` line for `version`). Nothing is
+installed.
+
 ### `mcpp.index` — the registries and the project's indexes
 
 ```
@@ -1288,6 +1394,20 @@ nothing is written into the project. With `--target <triple>` (2026.10.29.1+;
 the last one when repeated) the graph is that target's, and the formats of its
 platform are listed: `mcpp pack --target x86_64-openkal --list-formats` names
 `okb`, provided by `mcpplibs.openkal-platform`.
+
+### `mcpp.usage` — a usage error *(mcpp 2026.12.4.1+)*
+
+```
+mcpp <command line the parser refuses> --format json | --message-format json
+```
+
+`data.command` is the command the words reached (`mcpp build`, `mcpp cache`),
+whose `--help` lists what it takes. `diagnostics` holds one `error`: its `code`
+is `MCPP_USAGE_UNKNOWN_COMMAND`, `MCPP_USAGE_UNKNOWN_OPTION`,
+`MCPP_USAGE_MISSING_VALUE`, `MCPP_USAGE_INVALID_VALUE`,
+`MCPP_USAGE_MISSING_ARGUMENT` or `MCPP_USAGE_INVALID_ARGUMENT`, and its
+`suggestions` the declared names closest to an unknown one. `effects` is empty:
+nothing ran. `mcpp explain <code>` describes each code.
 
 ## Current limitations
 

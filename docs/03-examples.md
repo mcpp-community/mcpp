@@ -44,6 +44,7 @@ not repeated.
 |---|---|
 | [`03-pack-static`](../examples/03-pack-static/) | `mcpp pack --mode static`, `[target.<triple>]`, `[pack]` |
 | [`05-lib-distribution`](../examples/05-lib-distribution/) | a library's interface and its prebuilt binaries; a C header and a C++ module from one source |
+| [`14-cps`](../examples/14-cps/) | `mcpp::cps_package`: a package another build system installed, read through its CPS description; [`05-lib-distribution/cmake-consumer`](../examples/05-lib-distribution/cmake-consumer/) is the other direction |
 
 ### C — The environment
 
@@ -80,7 +81,7 @@ the map; the table below is what each sub-example adds.
 
 | example | first to introduce |
 |---|---|
-| [`08-build-rules`](../examples/08-build-rules/) | two rule packages and a project using both; `host-module = true`, `mcpp::action` with `role = "check"` |
+| [`08-build-rules`](../examples/08-build-rules/) | two rule packages and a project using both as `[build-dependencies]` entries; `mcpp::action` with `role = "check"` |
 | [`12-a-new-device-language`](../examples/12-a-new-device-language/) | `device_extensions` and `rule_module`: a rule package teaching mcpp a language the engine has never heard of, whose compiler is a package built through `tools = [...]` for the build machine |
 | [`13-platform-targets`](../examples/13-platform-targets/) | one source and no `cfg`, built for Linux, WebAssembly and both Android ABIs by changing only `--target`; `min_api_level` as the project's own decision, and a capability pin that cannot be overridden |
 

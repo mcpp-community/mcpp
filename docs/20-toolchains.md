@@ -604,15 +604,42 @@ the name `ld` inside a directory it is given with `-B`, so a program under any
 other name could not be selected, and a stated tool that took no part in the
 build is what this mechanism exists to prevent.
 
+**What the tree can do is stated or probed (2026.12.4.1+).** A managed payload's
+shape is the index's data; a tree's is read from the tree:
+
+| Fact | Taken from |
+|---|---|
+| archiver | `tools.ar`; else the tree (`<prefix>ar`, `llvm-ar`, `ar`); else the same names on `PATH`, reported as `build/archiver-from-host` (a degradation, refused under `--strict`); none anywhere is refused with `[toolchain-has-no-archiver]` |
+| response files | asked of the archiver once; one that reads `@file` as a member's name is given the expanded words, in batches when they exceed the host's command line |
+| linker (clang) | `tools.ld` through `--ld-path`; else `-fuse-ld=lld` when the tree has lld; else the driver's default |
+| compiler runtime, unwinder (clang) | `--rtlib=compiler-rt` and `--unwindlib=libunwind` only when the driver names the library |
+| C++ modules (clang) | a two-line module unit compiled once; a driver that refuses it builds the units that use no module, and a unit that declares or imports one is refused with `[compiler-without-modules]`, naming the file |
+
+The project's links and the build programs' links take the same words. Each
+answer is kept under the program's identity, and `mcpp why toolchain` lists each
+fact with its source; the layer report writes `custom` for the layers the tree
+supplies. A tree that holds both `clang++` and `g++` with no `family` stated is
+noted once (`toolchain/tree-holds-two-families`), naming the one used.
+
 **What mcpp does with it.** The same as with a payload it installed: its own
 link line, its own hermetic check, its own `import std` decision. It writes
 nothing into the tree — the generated `clang++.cfg` of a managed payload is
 mcpp's own file, and a tree mcpp does not own does not get one.
 
-**Identity.** The driver and each tool named by `tools` enter the build's
-fingerprint by path, size and modification time, so rebuilding the toolchain in
-place rebuilds what it produced, and a build records them beside its output so
-the fast paths decline once one of them changed. A machine that does not have
+**Identity.** The driver, each tool named by `tools` and the launcher enter the
+build's fingerprint by path, size and modification time, with every other field
+of the table, so rebuilding the toolchain in place rebuilds what it produced,
+and a build records them beside its output so the fast paths decline once one
+of them changed.
+
+**Build programs.** Without `bootstrap`, a native build compiles its build
+programs with the same table: the workspace mcpp writes for them states it as
+`[workspace.toolchain]`, every path absolute, and the programs' builds read it
+as any project reads its own (2026.12.4.1+). The launcher, the sysroot and the
+stated tools therefore apply to `build.mcpp` as they apply to the project's
+units, and the programs are compiled again when any of them changes. A driver
+that needs a fixed word is named by `tools.cxx` as a script that adds it, and
+the script serves both kinds of compile. A machine that does not have
 the tree is told so by name — the declaration is refused where it is read —
 rather than building with another toolchain.
 
@@ -1404,6 +1431,17 @@ Each module is compiled once per configuration into the global cache, and
 `std.compat` only when a unit of the build imports it (2026.10.5.2+). A build
 that imports `std.compat` from a library that does not provide it is refused
 before any compile, naming the library.
+
+A clang driver is asked where its `std` module source is: the module manifest
+(`-print-library-module-manifest-path`), then the directory of `libc++.a`, then
+`share/libc++/v1/` beside the driver. A build asks with the words the module's
+precompile is given (its `--target`, its base, `-stdlib=libc++`), and takes an
+answer only inside the toolchain's tree (the directory a path-named toolchain
+names, or the one above the driver's `bin/` and the one its driver resolves
+to) or the target base; `[build] allow_host_libs = true` takes any answer, and a
+compiler of the host, neither managed nor named by path, is not held. An answer
+outside is not taken and the next question is asked. When no answer is taken,
+`import std` is refused naming each answer not taken (2026.12.4.1+).
 
 ## Project-Level Version Pinning
 

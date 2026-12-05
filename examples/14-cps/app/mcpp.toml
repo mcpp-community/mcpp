@@ -1,0 +1,9 @@
+[package]
+name        = "cps-app"
+version     = "0.1.0"
+description = "Demo: a package another build system installed, used through its CPS description"
+license     = "Apache-2.0"
+
+[targets.cps-app]
+kind = "bin"
+main = "src/main.cpp"

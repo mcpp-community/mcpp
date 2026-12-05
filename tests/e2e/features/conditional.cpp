@@ -564,13 +564,15 @@ main = "src/main.cpp"
         member(r2, "a", "[target.'cfg(os = \"none\")'.build]\ndialect_cxxflags = [\"-DNEVER=1\"]");
         member(r2, "b", "");
         expect(fatal(e2e::succeeded(r2.mcpp({"build", "--workspace"}, inherited)))) << "--workspace";
-        expect(fatal(ninjas(r2).size() == 1u)) << "a row for another target split the members into " << ninjas(r2).size() << " configurations";
+        const auto configurations = s::configuration_dirs(r2.at("target"));
+        expect(fatal(configurations.size() == 1u)) << "a row for another target split the members into " << configurations.size() << " configurations";
 
         s::project r3{tmp / "r3", {{"mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"}}};
         member(r3, "a", std::format("[target.'{}'.build]\ndialect_cxxflags = [\"-DDIAL=3\"]", host));
         member(r3, "b", "");
         expect(fatal(e2e::succeeded(r3.mcpp({"build", "--workspace"}, inherited)))) << "--workspace";
-        expect(fatal(ninjas(r3).size() == 2u)) << "members whose rows evaluate differently share " << ninjas(r3).size() << " configuration(s)";
+        const auto split = s::configuration_dirs(r3.at("target"));
+        expect(fatal(split.size() == 2u)) << "members whose rows evaluate differently share " << split.size() << " configuration(s)";
         const auto a = run_of(r3, "a");
         expect(fatal(a == "DIAL=3")) << "member a lost its dialect: " << a;
         const auto b = run_of(r3, "b");

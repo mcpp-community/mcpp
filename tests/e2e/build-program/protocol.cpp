@@ -13,6 +13,14 @@ namespace {
 
 constexpr std::string_view ran_again = R"(^ *build\.mcpp .* ran [0-9])";
 
+bool failed(const e2e::outcome& r) { return r.started && r.status != 0; }
+
+// `text` written to `file`, its directories made: a prefix another build system installed.
+void write_file(const fs::path& file, std::string_view text) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << text;
+}
+
 E2E protocol{"protocol", s::home_fixture, [] {
     "89 build mcpp"_test[s::gcc] = [] {
         // mcpp compiles build.mcpp with the host toolchain and runs it before the build; its
@@ -251,6 +259,135 @@ int main() {
         expect(fatal(e2e::succeeded(b2))) << "rebuild failed";
         expect(s::no_line(s::text(b2), ran_again)) << "unchanged build.mcpp re-ran";
         expect(s::has_line(s::text(p.mcpp({"run"})), "^ANSWER2=42$")) << "cached include-dir record lost";
+    };
+
+    "a build program declares an installed package by its CPS description"_test[s::gcc] = [] {
+        // Design 2026-11-27 §3.12.2 two: `mcpp::cps_package` finds `<name>.cps` in a prefix laid
+        // out as CMake 4.5 installs one (a main file and a file per configuration), takes the
+        // package's default components under the configuration the profile prefers, and applies
+        // what they state as the directives a program would write: the include directory and
+        // the macro reach the compile, the library by path the link. The record replays them;
+        // a changed description runs the program again.
+        const auto tmp = s::case_dir();
+        s::project lib{tmp / "imaging", {
+            {"src/imaging.cpp", "int imaging_scale(int x) { return x * 2; }\n"},
+            {"mcpp.toml", "[package]\nname    = \"imaging\"\nversion = \"1.2.0\"\n[build]\n"
+                          "sources = [\"src/*.cpp\"]\n[targets.imaging]\nkind = \"lib\"\n"}}};
+        expect(fatal(e2e::succeeded(lib.mcpp({"build"}))));
+        const auto archive = s::find_files(lib.at("target"), R"(libimaging\.a)");
+        expect(fatal(archive.size() == 1)) << "one archive from the library's build";
+        const auto prefix = tmp / "prefix";
+        fs::create_directories(prefix / "lib/cps/Imaging");
+        fs::create_directories(prefix / "include");
+        fs::copy_file(archive.front(), prefix / "lib/libimaging.a");
+        fs::copy_file(archive.front(), prefix / "lib/libimaging_d.a");
+        write_file(prefix / "include/imaging.h", "#pragma once\nint imaging_scale(int x);\n");
+        const auto main_cps = [](int level) {
+            return std::format(R"({{
+  "cps_version": "0.15.0", "name": "Imaging", "version": "1.2.0",
+  "cps_path": "@prefix@/lib/cps/Imaging", "default_components": ["image"],
+  "components": {{ "image": {{ "type": "archive", "includes": ["@prefix@/include"],
+                              "definitions": {{ "*": {{ "IMAGING_LEVEL": "{}" }} }} }} }}
+}})", level);
+        };
+        write_file(prefix / "lib/cps/Imaging/Imaging.cps", main_cps(2));
+        write_file(prefix / "lib/cps/Imaging/Imaging@release.cps",
+                      R"({"name": "Imaging", "configuration": "Release",
+ "components": { "image": { "location": "@prefix@/lib/libimaging.a" } } })");
+        write_file(prefix / "lib/cps/Imaging/Imaging@debug.cps",
+                      R"({"name": "Imaging", "configuration": "Debug",
+ "components": { "image": { "location": "@prefix@/lib/libimaging_d.a" } } })");
+
+        s::project p{tmp / "app", {{"build.mcpp", std::format(R"cpp(import mcpp;
+int main() {{
+    mcpp::cps_package imaging;
+    imaging.name = "Imaging";
+    imaging.prefix("{}");
+    imaging.submit();
+    return 0;
+}}
+)cpp", prefix.generic_string())},
+            {"src/main.cpp", "#include <cstdio>\n#include <imaging.h>\n"
+                             "int main() { std::printf(\"SCALED=%d LEVEL=%d\\n\", imaging_scale(21), IMAGING_LEVEL); }\n"},
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[targets.app]\nkind = \"bin\"\n"
+                          "main = \"src/main.cpp\"\n"}}};
+        auto r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), "^SCALED=42 LEVEL=2$")) << s::text(r);
+        const auto ninja_holds = [&](std::string_view needle) {
+            return std::ranges::any_of(s::find_files(p.at("target"), R"(build\.ninja)"), [&](const fs::path& f) {
+                return !f.generic_string().contains("/.build-mcpp/") && s::read_file(f).contains(needle);
+            });
+        };
+        expect(ninja_holds("libimaging_d.a")) << "the dev profile takes the Debug configuration";
+        r = p.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::no_line(s::text(r), ran_again)) << "the record of the declaration was not replayed";
+        write_file(prefix / "lib/cps/Imaging/Imaging.cps", main_cps(3));
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), "^SCALED=42 LEVEL=3$")) << "a changed description did not reach the build\n"
+                                                                 << s::text(r);
+        r = p.mcpp({"build", "--release"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(ninja_holds("/libimaging.a")) << "the release profile takes the Release configuration";
+    };
+
+    "a CPS declaration that cannot be answered is refused by its reason"_test[s::gcc] = [] {
+        // Design 2026-11-27 §3.12.2 two, §10.2: no description in the prefix, none for this
+        // build's platform, no component named or defaulted, a component that is not there, and a
+        // file that is not CPS each refuse the configuration with their token; a component that
+        // describes C++ modules or is not a library is used as far as it can be and said once.
+        const auto tmp = s::case_dir();
+        const auto prefix = tmp / "prefix";
+        write_file(prefix / "cps/Elsewhere.cps", R"({"cps_version": "0.15.0", "name": "Elsewhere",
+ "cps_path": "@prefix@/cps", "platform": {"isa": "sparc64"}, "default_components": ["x"],
+ "components": {"x": {"type": "interface"}}})");
+        write_file(prefix / "cps/Plain.cps", R"({"cps_version": "0.15.0", "name": "Plain",
+ "cps_path": "@prefix@/cps", "components": {"core": {"type": "interface"}}})");
+        write_file(prefix / "cps/Broken.cps", R"({"cps_version": "0.15.0", "name": "Broken", "components": [)");
+        write_file(prefix / "include/hdr/hdr.h", "#pragma once\n#define HDR_VALUE 7\n");
+        write_file(prefix / "cps/Hdr.cps", R"({"cps_version": "0.15.0", "name": "Hdr",
+ "cps_path": "@prefix@/cps", "default_components": ["hdr", "tool"],
+ "components": {"hdr": {"type": "interface", "includes": ["@prefix@/include/hdr"],
+                        "cpp_module_metadata": "@prefix@/modules.json"},
+                "tool": {"type": "executable", "location": "@prefix@/bin/tool"}}})");
+        s::project p{tmp / "app", {
+            {"src/main.cpp", "#include <cstdio>\nint main() { std::printf(\"ok\\n\"); }\n"},
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[targets.app]\nkind = \"bin\"\n"
+                          "main = \"src/main.cpp\"\n"}}};
+        const auto declare = [&](std::string_view name, std::string_view component) {
+            p.write("build.mcpp", std::format(R"cpp(import mcpp;
+int main() {{
+    mcpp::cps_package pkg;
+    pkg.name = "{}";
+    pkg.prefix("{}");
+    {}
+    pkg.submit();
+    return 0;
+}}
+)cpp", name, prefix.generic_string(),
+                component.empty() ? std::string{} : std::format("pkg.component(\"{}\");", component)));
+        };
+        struct Refused { std::string_view name, component, code, says; };
+        for (auto const& c : {Refused{"Nowhere", "", "cps-no-matching-package", "looked in"},
+                              Refused{"Elsewhere", "", "cps-no-matching-package", "isa sparc64, this build"},
+                              Refused{"Plain", "", "cps-components-unstated", "its components are core"},
+                              Refused{"Plain", "filters", "cps-component-not-found", "no component filters"},
+                              Refused{"Broken", "core", "cps-description-invalid", "Broken.cps"}}) {
+            declare(c.name, c.component);
+            e2e::expect_diagnostic(std::format("\\[{}\\]", c.code));
+            auto r = p.mcpp({"build"});
+            expect(failed(r) && e2e::contains(s::text(r), c.says) && e2e::contains(s::text(r), c.code))
+                << c.name << " was not refused with " << c.code << ":\n" << s::text(r);
+        }
+        declare("Hdr", "");
+        p.write("src/main.cpp", "#include <cstdio>\n#include <hdr.h>\nint main() { std::printf(\"HDR=%d\\n\", HDR_VALUE); }\n");
+        auto r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), "^HDR=7$")) << s::text(r);
+        expect(e2e::contains(s::text(r), "does not import modules through CPS")) << s::text(r);
+        expect(e2e::contains(s::text(r), "Hdr:tool (executable) is not a library")) << s::text(r);
     };
 
     "181 build mcpp import std"_test[s::unix_shell] = [] {

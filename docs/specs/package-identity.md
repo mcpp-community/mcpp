@@ -5,8 +5,8 @@
 | **规范编号** | SPEC-001 |
 | **标题** | 包身份(`package.namespace` / `package.name`)、`[dependencies]` 选择器与匹配机制 |
 | **状态** | **评审中(Review)** —— 已实现 |
-| **版本** | 1.13 |
-| **最后修改** | 2026-11-21 |
+| **版本** | 1.15 |
+| **最后修改** | 2026-12-05 |
 | **最低实现版本** | 描述符身份:mcpp **0.0.106**;精确 selector:mcpp **2026.8.10.1**(xlings >= 0.4.69) |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-06-20-package-resolution-architecture.md` §4<br>`.agents/docs/2026-06-26-identity-first-resolution-no-filename.md`<br>`.agents/docs/2026-07-25-issue278-descriptor-name-form-canonicalization-design.md`<br>`.agents/docs/2026-07-25-name-namespace-bidirectional-verification-report.md`<br>`.agents/docs/2026-07-25-name-namespace-canonical-implementation-spec.md` |
@@ -183,12 +183,15 @@ e2e `163_identity_first_resolution.sh` 锁住:身份为 `(acme, widget)` 的描�
 |---|---|---|---|
 | 1 | `[dependencies]`<br>`cmdline = "0.0.2"` | `(mcpplibs, cmdline)` | **裸名**。省略 namespace 只表示默认 `mcpplibs` |
 | 2 | `[dependencies]`<br>`acme.widget = "1.0"` | `(acme, widget)` | **点式选择器**。最后一段是 name,之前所有段是 namespace |
-| 3 | `[dependencies.acme]`<br>`widget = "1.0"` | `(acme, widget)` | **命名空间子表**。与 #2 完全等价,多个同 namespace 包时更清晰 |
+| 3 | `[dependencies.acme]`<br>`widget = "1.0"` | `(acme, widget)` | **命名空间子表**。与 #2 完全等价 |
 | 4 | `[dependencies]`<br>`"acme.widget" = "1.0"` | `(acme, widget)` | **引号点式键**(legacy source shape)。身份仍与 #2/#3 相同 |
 
 **已实现**(`parse_package_selector` / `normalize_package_selector` / `make_direct_dependency_selector`)。
 
 **#2 与 #3 只有 TOML 版式差异,没有解析差异。** 新增索引或同短名 sibling 不能改变其身份。
+
+推荐的写法是 #2,按名字的次序排列;`mcpp add` 即如此写出,清单已有 #3 的表头时写入该表(SPEC-004 §17,
+mcpp 2026.12.4.1)。
 
 多级命名空间同理,`ns` 逐层累积:`[dependencies.mcpplibs.capi]` + `lua = "0.0.3"` → 单候选 `(mcpplibs.capi, lua)`。
 
@@ -249,12 +252,9 @@ error: dependency 'asio': no package found
   tried: (mcpplibs, asio)
   a package with this name exists under another namespace:
     chriskohlhoff.asio
-  namespace omission means `mcpplibs`; write the exact package:
+  namespace omission means `mcpplibs`. write the exact package:
     [dependencies]
-    "chriskohlhoff.asio" = "1.38.1"
-  or:
-    [dependencies.chriskohlhoff]
-    asio = "1.38.1"
+    chriskohlhoff.asio = "1.38.1"
 ```
 
 该 `did-you-mean` 扫描**仅**在已失败路径触发,结果**只进错误文案**,禁止回灌解析、lockfile 或安装层。
@@ -356,8 +356,9 @@ warning，规范列举命令是 `mcpp new --list-templates pkg`。
 告警只针对写出了命名空间的键。裸键(不在 `[dependencies.<ns>]` 表内、不带点)对这类来源只表示短名
 (§4.2),采用清单声明的命名空间**不得**告警。写出命名空间而与清单矛盾的键,实现**必须**告警,
 且**按声明它的清单与清单声明的命名空间分组**,每组一条:以相对项目根的路径点名声明清单,列出各个键,
-提示以 TOML 写法给出(例如 `write them in a [dependencies.xlings] table, for example
-cancellation = { path = "modules/cancellation" }`)。告警在解析完成之后发出。
+提示以 TOML 写法给出,键为完整身份(例如 `write them in namespace xlings, for example
+xlings.cancellation = { path = "modules/cancellation" }`;2026.12.4.1 起,此前为 `[dependencies.xlings]` 表的
+短键)。告警在解析完成之后发出。
 
 采用而非拒绝:来源已由声明行固定,§4.2 反对候选搜索的理由(索引状态改变依赖的指向)
 在这里不成立。
@@ -616,12 +617,35 @@ mcpp 侧的使用:
 缓存以修改时间命名 `path` 包的树。2026.11.19.1 的条目收入根目录之下的每个单元,两个成员的 `src/main.cpp` 落在同一个
 地址 `obj/src/main.o`,自干净的 target 目录构建时一个成员链接了另一个成员的目标文件(mcpp#979)。
 
+### 10.5 版本表的读法(mcpp 2026.12.4.1+)
+
+mcpp 不运行描述符,读的是 `xpm` 表的一个声明式子集;安装器(xlings 经 libxpkg)运行描述符。同一个条目的两种
+读法**必须**一致,否则 mcpp 判定的修订与安装器记录的修订不同,每次构建都重装该包。
+
+1. **版本的值。** 一个版本的值是就地写出的表;或是对描述符顶层 `local` 表的引用——整张表
+   (`["2.0.0"] = snapshot`),或其中以字面键取出的一项(`["1.2.1"] = versions["1.2.1"]`)——按所引用的表读取。
+   其他写法(函数调用、运算)是**未读**的:该版本的修订是未知,**禁止**当作 0;依赖的判定只依据载荷的文件,
+   `mcpp xpkg parse` 拒绝该描述符,写出就地写表的改法。
+2. **平台引用。** 平台表中的 `inherits = "<平台>"` 或 `ref = "<平台>"`(xpackage V1,libxpkg 0.0.64)是对另一
+   平台表的引用,`inherits` 优先。一个平台持有自身未陈述的版本(自身的在前,被引用表的在后),并在自身未陈述
+   `deps` 时持有被引用表的 `deps`;`deps = {}` 陈述为无。引用链被依次跟随;指向已经过的平台或 `xpm` 中没有表的
+   平台时,链在此结束——与安装器相同——且 `mcpp xpkg parse` 拒绝该描述符并写出原因。
+3. **读法不一致的报告。** 一次安装之后,mcpp 读到的修订与安装器为该载荷记录的修订不同时,mcpp 记录这一对数值
+   (`<元数据缓存>/revision-reads/`),**必须**作为降级报告(`fetch/revision-misread`,写出两个数值、影响与改法),
+   之后的构建对同一对数值不再重装;两者重新一致时记录被移除。
+
+**已实现**(mcpp 2026.12.4.1)。此前第 1 条的引用读作修订 0:修订为 1 的条目每次构建都重装一次,并对已安装的包
+显示 `Downloading`(2026-12-04 测得);第 2 条的引用平台按 2026.11.9.1 起的规则读作所有陈述版本的块共有的版本,
+只有一个块陈述版本时与安装器一致,另一平台陈述不同版本时该平台没有版本;第 3 条不存在。
+
 ---
 
 ## 11. 变更记录
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 1.15 | 2026-12-05 | §4.1 推荐写法为 #2,按名字的次序;§4.3 的诊断与 §5.4 采用声明身份的告警:提示的示例键为完整身份(`<namespace>.<name> = ...`),与 `mcpp add` 写出的形式相同(mcpp 2026.12.4.1) |
+| 1.14 | 2026-12-04 | 新增 §10.5:版本表的读法——经局部表引用的版本按所引用的表读取,未读的写法修订未知并被 `mcpp xpkg parse` 拒绝;平台引用 `ref`/`inherits` 与安装器同样解析;读到的修订与安装器记录不一致时报告一次(mcpp 2026.12.4.1) |
 | 1.13 | 2026-11-21 | §3.5 新增已安装版本的清单经 `installed_manifest` 读取,构建与包特性的查询共用(mcpp#992);§10.4 新增第 7 条:条目只按它编译时所读的接口提供(mcpp 2026.11.21.1) |
 | 1.12 | 2026-11-21 | 新增 §4.5:命令行中 `@` 的读法——写出的前缀、`@=` 的精确键、带运算符的要求;§4.4 的模板表与 §5.5 的命令行引用按它陈述(mcpp 2026.11.21.1) |
 | 1.11 | 2026-11-20 | §10.4 新增第 6 条:条目只含包自己的单元,嵌套于依赖树中的包(如成员的构建程序导入仓库自身包的 workspace)的单元属于该包,在原处构建(mcpp 2026.11.20.1,mcpp#979) |

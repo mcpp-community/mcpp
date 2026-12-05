@@ -790,6 +790,12 @@ dependency_linkage = "shared"        # per profile
 此前依赖包的共享库只取目标名，`compat.sdl3` 与 `mcpplibs.mwrap.sdl3` 都产出 `libsdl3.so`（mcpp#975）。mcpp 按新名字
 链接与查找该库；mcpp 之外按文件名引用依赖共享库的脚本随之改变。
 
+**链接取其编译用到的库** *（2026.12.4.1+）*。一个包的接口到达某个单元的编译时 —— 单元直接或经另一个
+模块导入的模块，或使用要求交给它的包含目录 —— 该包的共享库位于这个单元所属镜像的链接行上，排在镜像的
+直接依赖之后。依赖的头文件中调用另一个包的内联函数或模板，是消费者目标文件的直接引用，只含直接依赖的
+库的链接会留下未定义的符号（mcpp#1031）。私有依赖的包含目录不到达它的消费者，所以新增的只是公开闭包与
+导入闭包；这样的库即使没有符号被引用，也成为镜像的装载依赖。
+
 **这不是 `[target.<triple>].linkage`**（§2.7.1）。那个键回答的是一个
 听起来相似、但关于 **C 库**的问题（musl 的 `-static` 链接、MSVC
 的 `/MT`）。这两者不是独立的，而且方向很重要：一个完全静态的镜像没有
@@ -1021,8 +1027,11 @@ compile_commands = "compile_commands.json"   # 相对工程根目录的路径
 |---|---|
 | `allow_host_libs` | [20 —— 工具链](20-toolchains.md)、[22 —— 目标侧](22-target-side.md) |
 | `allow_host_tools` | [25 —— home、索引与 store](25-home-indices-and-store.md) |
+| `batch_fetch` | [26 —— 构建优化](26-build-optimizations.md) |
 | `ios_deployment_target` | [20 —— 工具链](20-toolchains.md) |
+| `lock_wait` | [25 —— home、索引与 store](25-home-indices-and-store.md)，「等待锁」 |
 | `offline` | [05 —— 依赖](05-dependencies.md)，「离线构建与 mcpp fetch」 |
+| `plan_locks` | [07 —— 工作空间](07-workspace.md)、[26 —— 构建优化](26-build-optimizations.md) |
 | `platform-dependencies` | [22 —— 目标侧](22-target-side.md) |
 | `std-module`、`std-compat-module` | [22 —— 目标侧](22-target-side.md) |
 

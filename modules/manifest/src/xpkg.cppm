@@ -40,8 +40,14 @@ struct XpkgVersionEntry {
     std::string sha256;           // payload digest when declared at entry level
     // The packaging revision of this version's payload (xpkg V2 `revision`),
     // 0 when the entry states none or states something that is not a
-    // non-negative integer -- the reference implementation's reading.
-    int         revision = 0;
+    // non-negative integer -- the reference implementation's reading. None when
+    // the version's value is written in a form this reader does not read, so
+    // that no caller takes the absence for revision 0: the installer, which runs
+    // the descriptor, records the real one.
+    std::optional<int> revision = 0;
+    // The version's value is a form this reader does not read (`mcpp xpkg
+    // parse` reports it); `revision` is then none and `sha256` empty.
+    bool        unread = false;
 };
 
 // Extract the version entries for `platform` (e.g. "linux", "macosx",
@@ -53,6 +59,13 @@ struct XpkgVersionEntry {
 std::vector<XpkgVersionEntry>
 list_xpkg_version_entries(std::string_view luaContent,
                           const mcpp::toolchain::platform::PlatformKey& platform);
+
+// WHAT A PLATFORM REFERENCE NAMES WRONG: a block that refers to a platform
+// xpm has no table for, or a chain of references that returns to a platform
+// it passed. Both end the chain for every reader, the installer included, so
+// the referring platform silently holds only what it declares; a lint
+// (`mcpp xpkg parse`) refuses them. One sentence each, empty when none.
+std::vector<std::string> xpkg_platform_reference_problems(std::string_view luaContent);
 
 // Keys only, aliases included — the shape every caller that just wants to show
 // or existence-check the published versions wants.
@@ -1117,6 +1130,53 @@ struct LuaScan {
         return std::nullopt;
     }
 
+    // `local <name> = { ... }` at the top level of the descriptor, as its braces.
+    std::optional<std::pair<std::size_t, std::size_t>> local_table(std::string_view name) const {
+        for (std::size_t from = 0;;) {
+            const auto at = word_at_lhs(name, from);
+            if (at == std::string_view::npos) return std::nullopt;
+            std::size_t b = at;
+            while (b > 0 && (text[b - 1] == ' ' || text[b - 1] == '\t')) --b;
+            const bool declared = b >= 5 && text.substr(b - 5, 5) == "local"
+                && (b == 5 || !std::isalnum(static_cast<unsigned char>(text[b - 6])));
+            if (declared && depth_at(0, at) == 0) {
+                const auto o = open_brace(at);
+                std::size_t q = at + name.size();
+                while (q < o && (text[q] == ' ' || text[q] == '\t' || text[q] == '\n' || text[q] == '\r' || text[q] == '=')) ++q;
+                if (o == std::string_view::npos || q != o) return std::nullopt;
+                const auto e = table_end(o);
+                if (e == std::string_view::npos) return std::nullopt;
+                return std::pair{o, e};
+            }
+            from = at + name.size();
+        }
+    }
+
+    // The table `["<key>"] = { ... }` written directly inside [open, end]. The
+    // key is read from `original`, where the sanitized text blanked it.
+    std::optional<std::pair<std::size_t, std::size_t>>
+    keyed_table_in(std::string_view original, std::string_view key, std::size_t open, std::size_t end) const {
+        for (std::size_t q = open + 1; q < end; ++q) {
+            if (text[q] != '[') continue;
+            std::size_t r = q + 1;
+            while (r < end && (text[r] == ' ' || text[r] == '\t')) ++r;
+            if (r >= end || (text[r] != '"' && text[r] != '\'')) continue;
+            const char quote = text[r];
+            const std::size_t start = ++r;
+            while (r < end && text[r] != quote && text[r] != '\n') ++r;
+            if (r >= end || text[r] != quote || original.substr(start, r - start) != key) continue;
+            if (depth_at(open, q) != 1) continue;
+            std::size_t v = r + 1;
+            while (v < end && (text[v] == ' ' || text[v] == '\t' || text[v] == ']' || text[v] == '='
+                               || text[v] == '\n' || text[v] == '\r')) ++v;
+            if (v >= end || text[v] != '{') return std::nullopt;
+            const auto e = table_end(v);
+            if (e == std::string_view::npos || e > end) return std::nullopt;
+            return std::pair{v, e};
+        }
+        return std::nullopt;
+    }
+
     // How deep `at` is below the table opened at `open` (1: directly inside it).
     int depth_at(std::size_t open, std::size_t at) const {
         int depth = 0;
@@ -1127,19 +1187,61 @@ struct LuaScan {
         return depth;
     }
 
-    // `xpm.<platform>`, the platform being the first of the axis's keys the
-    // xpm table has a block for.
-    std::optional<std::pair<std::size_t, std::size_t>>
-    platform_table(const mcpp::toolchain::platform::PlatformKey& platformAxis) const {
+    // The `xpm = { ... }` table, as its braces.
+    std::optional<std::pair<std::size_t, std::size_t>> xpm_table() const {
         const auto xpm_pos = word_at_lhs("xpm", 0);
         if (xpm_pos == std::string_view::npos) return std::nullopt;
         const auto xpm_open = open_brace(xpm_pos);
         if (xpm_open == std::string_view::npos) return std::nullopt;
         const auto xpm_end = table_end(xpm_open);
         if (xpm_end == std::string_view::npos) return std::nullopt;
+        return std::pair{xpm_open, xpm_end};
+    }
+
+    // `xpm.<platform>`, the platform being the first of the axis's keys the
+    // xpm table has a block for.
+    std::optional<std::pair<std::size_t, std::size_t>>
+    platform_table(const mcpp::toolchain::platform::PlatformKey& platformAxis) const {
+        const auto xpm = xpm_table();
+        if (!xpm) return std::nullopt;
         for (auto const& key : platformAxis.keys())
-            if (auto t = table_in(key, xpm_open, xpm_end)) return t;
+            if (auto t = table_in(key, xpm->first, xpm->second)) return t;
         return std::nullopt;
+    }
+
+    // THE PLATFORM REFERENCE (xpackage V1; libxpkg 0.0.64): a block that
+    // writes `inherits = "<platform>"`, or `ref = "<platform>"`, holds what it
+    // does not declare itself from that platform's block -- the versions it
+    // lacks, and its `deps` when it has none. One artifact for every system
+    // is written once this way. The blocks the axis reads, its own first, then
+    // each platform referred to in turn; a reference to a platform xpm has no
+    // block for, or back into the chain, ends it, as it does for the
+    // installer (`platform_reference_problems` names both to a lint).
+    std::vector<std::pair<std::size_t, std::size_t>>
+    platform_chain(std::string_view original, const mcpp::toolchain::platform::PlatformKey& platformAxis) const {
+        std::vector<std::pair<std::size_t, std::size_t>> chain;
+        const auto xpm = xpm_table();
+        if (!xpm) return chain;
+        std::vector<std::string> seen;
+        for (auto const& key : platformAxis.keys())
+            if (table_in(key, xpm->first, xpm->second)) { seen.push_back(key); break; }
+        while (!seen.empty()) {
+            const auto block = table_in(seen.back(), xpm->first, xpm->second);
+            if (!block) break;
+            chain.push_back(*block);
+            const auto parent = referred_platform(original, *block);
+            if (parent.empty() || std::ranges::contains(seen, parent)) break;
+            seen.push_back(parent);
+        }
+        return chain;
+    }
+
+    // The platform a block refers to, or empty. `inherits` is read first, as
+    // the installer reads it.
+    std::string referred_platform(std::string_view original, std::pair<std::size_t, std::size_t> block) const {
+        const auto body = original.substr(block.first + 1, block.second - block.first - 1);
+        auto parent = top_level_string_value_for_key(body, "inherits");
+        return parent.empty() ? top_level_string_value_for_key(body, "ref") : parent;
     }
 };
 
@@ -1155,9 +1257,8 @@ entries_of_first_block(std::string_view luaContent,
     std::vector<XpkgVersionEntry> versions;
     auto find_table_end = [&](std::size_t open) { return scan.table_end(open); };
 
-    const auto plat = scan.platform_table(platformAxis);
-    if (!plat) return versions;
-    const auto [plat_open, plat_end] = *plat;
+    const auto chain = scan.platform_chain(luaContent, platformAxis);
+    if (chain.empty()) return versions;
 
     // Does this entry body declare `ref = ...` at its own top level? Nested
     // tables are skipped so a `url = { ref = ... }` (no such shape today, but
@@ -1188,52 +1289,125 @@ entries_of_first_block(std::string_view luaContent,
     };
 
     // Inside platform table: scan for ["X.Y.Z"] = { ... }, skipping each
-    // entry's own body so nested bracket keys are not read as versions.
-    std::size_t q = plat_open + 1;
-    while (q < plat_end) {
-        if (text[q] != '[') { ++q; continue; }
-        std::size_t r = q + 1;
-        while (r < plat_end && (text[r] == ' ' || text[r] == '\t')) ++r;
-        if (r >= plat_end || (text[r] != '"' && text[r] != '\'')) { ++q; continue; }
-        const char quote = text[r];
-        ++r;
-        const std::size_t key_start = r;
-        while (r < plat_end && text[r] != quote && text[r] != '\n') ++r;
-        if (r >= plat_end || text[r] != quote) { ++q; continue; }
-        XpkgVersionEntry e;
-        e.version = std::string(luaContent.substr(key_start, r - key_start));
-
-        // Past the closing quote: `] = <value>`. Only a table value can be an
-        // alias, and only a table value has a body worth skipping.
-        std::size_t v = r + 1;
-        auto skip_blank = [&] {
-            while (v < plat_end && (text[v] == ' ' || text[v] == '\t' ||
-                                    text[v] == '\n' || text[v] == '\r')) ++v;
+    // entry's own body so nested bracket keys are not read as versions. A
+    // block referred to adds the versions the blocks before it lack.
+    for (std::size_t link = 0; link < chain.size(); ++link) {
+        const auto [plat_open, plat_end] = chain[link];
+        const std::size_t inherited = versions.size();
+        auto declared = [&](std::string_view version) {
+            return link > 0 && std::ranges::contains(
+                std::span(versions).first(inherited), version, &XpkgVersionEntry::version);
         };
-        skip_blank();
-        if (v < plat_end && text[v] == ']') ++v;
-        skip_blank();
-        if (v < plat_end && text[v] == '=') ++v;
-        skip_blank();
-        if (v < plat_end && text[v] == '{') {
-            const auto entry_end = find_table_end(v);
-            if (entry_end != std::string_view::npos && entry_end <= plat_end) {
-                e.alias = entry_is_alias(v, entry_end);
-                e.sha256 = top_level_string_value_for_key(
-                    luaContent.substr(v + 1, entry_end - v - 1), "sha256");
-                e.revision = top_level_nonneg_int_for_key(
-                    luaContent.substr(v + 1, entry_end - v - 1), "revision");
-                versions.push_back(std::move(e));
-                q = entry_end + 1;
+        std::size_t q = plat_open + 1;
+        while (q < plat_end) {
+            if (text[q] != '[') { ++q; continue; }
+            std::size_t r = q + 1;
+            while (r < plat_end && (text[r] == ' ' || text[r] == '\t')) ++r;
+            if (r >= plat_end || (text[r] != '"' && text[r] != '\'')) { ++q; continue; }
+            const char quote = text[r];
+            ++r;
+            const std::size_t key_start = r;
+            while (r < plat_end && text[r] != quote && text[r] != '\n') ++r;
+            if (r >= plat_end || text[r] != quote) { ++q; continue; }
+            XpkgVersionEntry e;
+            e.version = std::string(luaContent.substr(key_start, r - key_start));
+
+            // Past the closing quote: `] = <value>`. Only a table value can be an
+            // alias, and only a table value has a body worth skipping.
+            std::size_t v = r + 1;
+            auto skip_blank = [&] {
+                while (v < plat_end && (text[v] == ' ' || text[v] == '\t' ||
+                                        text[v] == '\n' || text[v] == '\r')) ++v;
+            };
+            skip_blank();
+            if (v < plat_end && text[v] == ']') ++v;
+            skip_blank();
+            if (v < plat_end && text[v] == '=') ++v;
+            skip_blank();
+            if (v < plat_end && text[v] == '{') {
+                const auto entry_end = find_table_end(v);
+                if (entry_end != std::string_view::npos && entry_end <= plat_end) {
+                    e.alias = entry_is_alias(v, entry_end);
+                    e.sha256 = top_level_string_value_for_key(
+                        luaContent.substr(v + 1, entry_end - v - 1), "sha256");
+                    e.revision = top_level_nonneg_int_for_key(
+                        luaContent.substr(v + 1, entry_end - v - 1), "revision");
+                    if (!declared(e.version)) versions.push_back(std::move(e));
+                    q = entry_end + 1;
+                    continue;
+                }
+            }
+            // A VERSION STATED THROUGH A LOCAL TABLE (`versions["1.2.1"]`, or the
+            // table's own name), a form the index wrote for 28 packages: read
+            // through the reference. Before, it read as revision 0 while the
+            // installer, which runs the descriptor, recorded 1, and every build
+            // reinstalled the package. Any other form is unread, never revision 0.
+            e.revision = std::nullopt;
+            e.unread = true;
+            auto ident = [&](std::size_t at) {
+                std::size_t n = at;
+                while (n < plat_end && (std::isalnum(static_cast<unsigned char>(text[n])) || text[n] == '_')) ++n;
+                return n;
+            };
+            if (v < plat_end && (std::isalpha(static_cast<unsigned char>(text[v])) || text[v] == '_')) {
+                const std::size_t name_end = ident(v);
+                std::size_t w = name_end;
+                while (w < plat_end && (text[w] == ' ' || text[w] == '\t')) ++w;
+                std::optional<std::pair<std::size_t, std::size_t>> body = scan.local_table(text.substr(v, name_end - v));
+                std::size_t after = name_end;
+                if (body && w < plat_end && text[w] == '[') {
+                    std::size_t k = w + 1;
+                    while (k < plat_end && (text[k] == ' ' || text[k] == '\t')) ++k;
+                    const char quote = k < plat_end ? text[k] : '\0';
+                    std::size_t kend = quote == '"' || quote == '\'' ? k + 1 : plat_end;
+                    while (kend < plat_end && text[kend] != quote) ++kend;
+                    body = kend < plat_end
+                        ? scan.keyed_table_in(luaContent, luaContent.substr(k + 1, kend - k - 1), body->first, body->second)
+                        : std::nullopt;
+                    after = kend + 1;
+                }
+                if (body) {
+                    const auto [o, end] = *body;
+                    e.alias = entry_is_alias(o, end);
+                    e.sha256 = top_level_string_value_for_key(luaContent.substr(o + 1, end - o - 1), "sha256");
+                    e.revision = top_level_nonneg_int_for_key(luaContent.substr(o + 1, end - o - 1), "revision");
+                    e.unread = false;
+                }
+                if (!declared(e.version)) versions.push_back(std::move(e));
+                q = after;
                 continue;
             }
+            if (!declared(e.version)) versions.push_back(std::move(e));
+            q = r + 1;
         }
-        versions.push_back(std::move(e));
-        q = r + 1;
     }
     return versions;
 }
 }  // namespace
+
+std::vector<std::string> xpkg_platform_reference_problems(std::string_view luaContent) {
+    std::vector<std::string> out;
+    const auto sanitized = strip_lua_comments_and_strings(luaContent);
+    const LuaScan scan{ sanitized };
+    const auto xpm = scan.xpm_table();
+    if (!xpm) return out;
+    for (auto os : mcpp::toolchain::platform::xpkg_platforms) {
+        std::vector<std::string> seen{ std::string(os) };
+        auto block = scan.table_in(os, xpm->first, xpm->second);
+        std::string problem;
+        while (block && problem.empty()) {
+            const auto parent = scan.referred_platform(luaContent, *block);
+            if (parent.empty()) break;
+            if (std::ranges::contains(seen, parent))
+                problem = std::format("platform '{}' refers to '{}', which refers back to it", seen.back(), parent);
+            else if (!(block = scan.table_in(parent, xpm->first, xpm->second)))
+                problem = std::format("platform '{}' refers to '{}', which xpm has no table for", seen.back(), parent);
+            seen.push_back(parent);
+        }
+        if (!problem.empty() && !std::ranges::contains(out, problem)) out.push_back(std::move(problem));
+    }
+    return out;
+}
 
 std::vector<std::string>
 list_xpkg_versions(std::string_view luaContent,
@@ -1250,9 +1424,10 @@ xpkg_runtime_deps(std::string_view luaContent,
     std::vector<std::string> out;
     const auto sanitized = strip_lua_comments_and_strings(luaContent);
     const LuaScan scan{ sanitized };
-    const auto plat = scan.platform_table(platformAxis);
-    if (!plat) return out;
-    auto list = scan.table_in("deps", plat->first, plat->second);
+    // A block without `deps` takes the ones of the block it refers to.
+    std::optional<std::pair<std::size_t, std::size_t>> list;
+    for (auto const& block : scan.platform_chain(luaContent, platformAxis))
+        if ((list = scan.table_in("deps", block.first, block.second))) break;
     if (!list) return out;
     if (auto runtime = scan.table_in("runtime", list->first, list->second)) list = runtime;
     // The strings directly inside the list; a nested table (`build = {...}`)

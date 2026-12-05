@@ -31,7 +31,9 @@ import mcpp.invocation;
 export namespace mcpp::buildopt::registry {
 
 enum class Level { Exact, Conditional, Shape, Source };
-enum class Seam  { Source, Graph, Edge };
+// Fetch: how dependencies reach the home. Run: how two commands share a
+// configuration. Neither shapes a graph, so neither is part of its identity.
+enum class Seam  { Source, Graph, Edge, Fetch, Run };
 
 constexpr std::string_view to_string(Level l) {
     switch (l) {
@@ -47,6 +49,8 @@ constexpr std::string_view to_string(Seam s) {
         case Seam::Source: return "source";
         case Seam::Graph:  return "graph";
         case Seam::Edge:   return "edge";
+        case Seam::Fetch:  return "fetch";
+        case Seam::Run:    return "run";
     }
     return "edge";
 }
@@ -78,8 +82,10 @@ inline constexpr std::string_view kGcmLocations    = "gcm-locations";
 inline constexpr std::string_view kScanPass        = "scan-pass";
 inline constexpr std::string_view kSplitSchedule   = "split-schedule";
 inline constexpr std::string_view kPrivateFragment = "private-fragment";
+inline constexpr std::string_view kBatchFetch      = "batch-fetch";
+inline constexpr std::string_view kPlanLocks       = "plan-locks";
 
-inline constexpr std::array<Entry, 7> kEntries{{
+inline constexpr std::array<Entry, 9> kEntries{{
     {kKeepBmi, "a BMI compiled to the bytes it had is kept, and its importers are not compiled",
      Seam::Edge, Level::Exact, true, {}, {}, {}},
     {kKeepObject, "an object compiled to the bytes it had is kept, and nothing is archived or linked for it",
@@ -96,6 +102,15 @@ inline constexpr std::array<Entry, 7> kEntries{{
     {kPrivateFragment, "a private module fragment is built as a unit of its own, so an edit of it reaches no importer",
      Seam::Source, Level::Source, true, "[build] private_fragment", "MCPP_PRIVATE_FRAGMENT",
      "unit | conservative | as-written", "as-written", "conservative"},
+    // Design 2026-11-27 §3.11.2, point 9: the payloads are the same, fetched
+    // in fewer starts of the provider and connections.
+    {kBatchFetch, "the dependencies one step of the walk knows are fetched by one call of the provider per environment",
+     Seam::Fetch, Level::Conditional, true, "[build] batch_fetch", "MCPP_BATCH_FETCH", "waves | each", "each"},
+    // Design 2026-11-27 §3.7.1: a plan's lock is its selection's and the
+    // configuration's is shared, so commands that select different members
+    // build at once. It ran on every host before its default (SPEC-019 §2 item 2).
+    {kPlanLocks, "commands that select different members of a configuration build at once; a unit is protected by its publication",
+     Seam::Run, Level::Shape, true, "[build] plan_locks", "MCPP_PLAN_LOCKS", "selection | configuration", "configuration"},
 }};
 
 constexpr const Entry* find(std::string_view id) {
@@ -121,6 +136,13 @@ std::string stated_shape();
 // The table as `mcpp explain` and the README print it: one row an entry.
 std::string table();
 
+// Whether an entry with a switch of two values is on: `MCPP_BUILDOPT=off`, or
+// its environment variable, or `stated` (its manifest key) naming the entry's
+// `check` value turns it off; any other value keeps the default. `onInvalid`
+// hears a value the entry does not have.
+bool on(std::string_view id, std::string_view stated,
+        const std::function<void(std::string_view)>& onInvalid = {});
+
 } // namespace mcpp::buildopt::registry
 
 namespace mcpp::buildopt::registry {
@@ -130,10 +152,24 @@ bool standard_only() {
     return stated && *stated == "off";
 }
 
+bool on(std::string_view id, std::string_view stated,
+        const std::function<void(std::string_view)>& onInvalid) {
+    const Entry* e = find(id);
+    if (!e) return false;
+    if (standard_only()) return false;
+    std::string v(stated);
+    if (auto env = mcpp::invocation::get(e->env)) v = *env;
+    if (v.empty()) return e->byDefault;
+    if (v == e->check) return false;
+    if (v == e->values.substr(0, e->values.find(' '))) return true;
+    if (onInvalid) onInvalid(v);
+    return e->byDefault;
+}
+
 std::string stated_shape() {
     std::string shape;
     for (auto const& e : kEntries)
-        if (e.seam != Seam::Edge && !e.env.empty())
+        if ((e.seam == Seam::Source || e.seam == Seam::Graph) && !e.env.empty())
             if (auto v = mcpp::invocation::get(e.env)) shape += std::format("{}={};", e.env, *v);
     if (auto v = mcpp::invocation::get(kStandardEnv)) shape += std::format("{}={};", kStandardEnv, *v);
     return shape;

@@ -92,8 +92,8 @@ saying it after the vocabulary grows.
 ## Where the rule package is declared
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.5.2", features = ["rules-cuda", "rules-spirv"] }
+[build-dependencies]
+mcpp.plugins = { version = "0.5.2", features = ["rules-cuda", "rules-spirv"] }
 ```
 
 Two rules, in one build program, which is what an additive-backend package

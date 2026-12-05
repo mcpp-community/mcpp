@@ -244,6 +244,39 @@ enum class Code {
     // candidates of one name. Distinct from a dependency the index lacks: here
     // the index has it twice (design 2026-11-22 §6.2).
     IndexLocationNamedTwice,
+    // A lock another process holds was waited for as long as the caller
+    // allowed (--lock-wait, MCPP_LOCK_WAIT, [build] lock_wait).
+    LockWaitExceeded,
+    // A lock file the system cannot lock at all: permissions, a read-only or
+    // lockless file system, no descriptor left. Waiting would not end.
+    LockUnavailable,
+    // `mcpp new --vcs git` made the project, and `git init` could not be
+    // done: git is not on PATH, or it failed. The project is kept.
+    VcsUnavailable,
+    // A test program and an executable target of one package write one file.
+    TestOutputCollision,
+    // A toolchain named by path has no archiver, in its tree or on PATH.
+    ToolchainHasNoArchiver,
+    // A unit declares or imports a module, and the compiler has no C++
+    // modules: GCC before 14, or a tree's driver that refused a module unit.
+    CompilerWithoutModules,
+    // `mcpp emit xpkg --package` and library packages (design 2026-11-27
+    // §3.3.2): an archive `mcpp pack` did not write; a library package an
+    // mcpp wrote before it carried its description; the directory of a
+    // library package taken for a source tree; a package built with a
+    // toolchain named by path, whose environment no index supplies.
+    NotAPackageOfMcppPack,
+    PackageWithoutDescription,
+    EmitInsideAPackage,
+    PackageBuiltOutsideTheEcosystem,
+    // A build program's `mcpp::cps_package` (design 2026-11-27 §3.12.2 two):
+    // no description of the package in the prefixes matches the build; the
+    // declaration names no component and the package states no default; a
+    // component named or required does not exist; a file is not CPS.
+    CpsNoMatchingPackage,
+    CpsComponentsUnstated,
+    CpsComponentNotFound,
+    CpsDescriptionInvalid,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -317,6 +350,20 @@ constexpr std::string_view name(Code c) {
         case Code::BundleOlderThanLock:  return "bundle-older-than-lock";
         case Code::IndexLocationNamedTwice:
                                          return "index-location-named-twice";
+        case Code::LockWaitExceeded:     return "lock-wait-exceeded";
+        case Code::LockUnavailable:      return "lock-unavailable";
+        case Code::VcsUnavailable:       return "vcs-unavailable";
+        case Code::TestOutputCollision:  return "test-output-collision";
+        case Code::ToolchainHasNoArchiver: return "toolchain-has-no-archiver";
+        case Code::CompilerWithoutModules: return "compiler-without-modules";
+        case Code::NotAPackageOfMcppPack: return "not-a-package-of-mcpp-pack";
+        case Code::PackageWithoutDescription: return "package-without-description";
+        case Code::EmitInsideAPackage:   return "emit-inside-a-package";
+        case Code::PackageBuiltOutsideTheEcosystem: return "package-built-outside-the-ecosystem";
+        case Code::CpsNoMatchingPackage: return "cps-no-matching-package";
+        case Code::CpsComponentsUnstated: return "cps-components-unstated";
+        case Code::CpsComponentNotFound: return "cps-component-not-found";
+        case Code::CpsDescriptionInvalid: return "cps-description-invalid";
         case Code::Other:                return "other";
     }
     return "other";

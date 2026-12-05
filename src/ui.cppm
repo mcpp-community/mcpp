@@ -335,6 +335,9 @@ struct DownloadFile {
     std::size_t total      = 0;   // 0 = size not known yet (connecting)
     bool        started    = false;
     bool        finished   = false;
+    // The verb of its line; empty: `Downloading`. A payload replaced because
+    // its index entry's revision changed is `Updating`.
+    std::string verb;
 };
 
 // Centralized renderer for a streaming multi-file download. Owns the
@@ -1281,13 +1284,12 @@ std::string status_bar_text(std::string_view verb, const std::string& label,
     }
     auto contentBudget = budget - fixed;   // barInner + visible-label-cols
 
-    std::size_t barW = std::min(kBarMax, contentBudget);
+    // The label first, then the bar: the bar shrinks to its minimum before the
+    // label is cut, so a narrow terminal still names what is downloading.
+    const std::size_t labelW = display_width(label);
+    std::size_t barW = contentBudget > labelW ? std::min(kBarMax, contentBudget - labelW) : 0;
+    if (barW < kBarMin) barW = std::min(kBarMin, contentBudget);
     std::size_t labelMax = contentBudget - barW;
-    if (barW < kBarMin && labelMax > 0) {
-        auto steal = std::min(kBarMin - barW, labelMax);
-        barW += steal;
-        labelMax -= steal;
-    }
     auto bar = makeBar(barW);
     auto lbl = trunc_visible(label, labelMax);
     return verb_line(kBrightCyan, verb, std::format("{} {} {}", lbl, bar, info_text));
@@ -1507,7 +1509,8 @@ void DownloadProgress::update(std::span<const DownloadFile> files,
     if (current->name != active_) {
         if (bar_) bar_->finish();
         active_ = current->name;
-        bar_.emplace("Downloading", current->name);
+        bar_.emplace(current->verb.empty() ? std::string_view("Downloading") : std::string_view(current->verb),
+                     current->name);
     }
     if (current->total > 0) {
         bar_->update_bytes(current->downloaded, current->total, elapsed_sec);

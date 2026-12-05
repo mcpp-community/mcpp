@@ -92,6 +92,10 @@ struct Record {
     // host's own build.
     std::string target = "null";
     std::filesystem::path outputDir;
+    // The command's plan's own directory when it has one (design 2026-11-27
+    // §3.7.1): the record is written there too, where no other command's
+    // record replaces it. Not a field of the record.
+    std::filesystem::path planDir;
     std::filesystem::path projectRoot;
     std::filesystem::path compileDatabase;
     std::vector<Artifact> artifacts;
@@ -102,7 +106,8 @@ nlohmann::json to_json(const Launch& l);
 nlohmann::json to_json(const Record& r);
 std::optional<Record> read(const std::filesystem::path& outputDir);
 
-// Writes `<outputDir>/result.json` and `<projectRoot>/target/.last-result.json`.
+// Writes `<outputDir>/result.json`, the plan's own copy, and
+// `<projectRoot>/target/.last-result.json`.
 void write(const Record& r);
 
 // A record for this process, started now.
@@ -134,6 +139,11 @@ bool legs();
 void write_last_of_legs(const std::filesystem::path& projectRoot,
                         std::span<const std::filesystem::path> outputDirs);
 
+// The `.last-result.json` this process wrote last, empty before its first:
+// commands that build one project at once (design 2026-11-27 §3.7.1) each
+// replace the file, and a command reports its own records.
+std::string last_written();
+
 }  // namespace mcpp::build::result
 
 namespace mcpp::build::result {
@@ -141,6 +151,13 @@ namespace mcpp::build::result {
 namespace {
 std::atomic<bool> g_events{false};
 std::mutex g_emit;
+std::mutex g_lastMutex;
+std::string g_lastText;
+
+void remember_last(std::string text) {
+    std::lock_guard lock(g_lastMutex);
+    g_lastText = std::move(text);
+}
 
 void write_atomically(const std::filesystem::path& file, const std::string& text) {
     std::error_code ec;
@@ -287,7 +304,7 @@ std::string render_last(const Record& r) {
         {"schemaVersion", 1},
         {"kind", "mcpp.last-result"},
         {"kindVersion", 1},
-        {"data", {{"result", (r.outputDir / "result.json").generic_string()},
+        {"data", {{"result", ((r.planDir.empty() ? r.outputDir : r.planDir) / "result.json").generic_string()},
                   {"status", r.status},
                   {"finishedAt", r.finishedAt == 0 ? nlohmann::json(nullptr)
                                                    : nlohmann::json(r.finishedAt)}}},
@@ -300,8 +317,13 @@ void write(const Record& r) {
     // mcpp is ending at a request: the record it leaves is already written.
     if (mcpp::run::ending()) return;
     write_atomically(r.outputDir / "result.json", render(r));
+    if (!r.planDir.empty()) write_atomically(r.planDir / "result.json", render(r));
     const auto last = r.projectRoot / "target" / ".last-result.json";
-    if (!r.projectRoot.empty()) write_atomically(last, render_last(r));
+    if (!r.projectRoot.empty()) {
+        auto text = render_last(r);
+        write_atomically(last, text);
+        remember_last(std::move(text));
+    }
     // A running record is armed with its interrupted form: a signal that ends
     // the build leaves `cancelled`, not a `running` record whose process is
     // gone (§5.4). The end of the build disarms it.
@@ -310,6 +332,7 @@ void write(const Record& r) {
         cancelled.status = "cancelled";
         std::vector<std::pair<std::filesystem::path, std::string>> files{
             {r.outputDir / "result.json", render(cancelled)}};
+        if (!r.planDir.empty()) files.emplace_back(r.planDir / "result.json", render(cancelled));
         if (!r.projectRoot.empty()) files.emplace_back(last, render_last(cancelled));
         mcpp::run::set_interrupt_files(files);
     } else {
@@ -458,7 +481,14 @@ void write_last_of_legs(const std::filesystem::path& projectRoot,
                   {"finishedAt", finishedAt == 0 ? nlohmann::json(nullptr) : nlohmann::json(finishedAt)},
                   {"legs", std::move(legs)}}},
     };
-    write_atomically(projectRoot / "target" / ".last-result.json", mcpp::wire::text(last, 2) + "\n");
+    auto text = mcpp::wire::text(last, 2) + "\n";
+    write_atomically(projectRoot / "target" / ".last-result.json", text);
+    remember_last(std::move(text));
+}
+
+std::string last_written() {
+    std::lock_guard lock(g_lastMutex);
+    return g_lastText;
 }
 
 void emit(std::string_view event, nlohmann::json fields) {

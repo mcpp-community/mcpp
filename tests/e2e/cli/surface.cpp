@@ -165,6 +165,13 @@ archives = ["{}"]
         expect(e2e::contains(s::read_file(dir / "surface.txt"), "flag emit surface --output")) << "the surface written lacks its own flag";
         expect(s::lacks(run({"search", "mtest"}), "0.10.0") && e2e::contains(run({"search", "--all-versions", "mtest"}), "0.11.0, 0.10.0"))
             << "--all-versions listed what the newest few list";
+        // `mcpp info` (2026.12.4.1): one package in depth, and the line that adds it.
+        out = run({"info", "mcpplibs.mtest"});
+        // The newest versions the index lists, whichever they are as it grows.
+        expect(e2e::contains(out, "mcpplibs.mtest") && e2e::contains(out, "version")) << out;
+        expect(s::has_line(out, R"(^ *versions +[0-9]+\.[0-9]+\.[0-9]+, [0-9]+\.[0-9]+\.[0-9]+)")) << out;
+        out = run({"info", "mcpplibs.mtest@0.10.0", "--format", "json"});
+        expect(e2e::contains(out, "mcpp.info") && e2e::contains(out, "mcpp add mcpplibs.mtest@0.10.0")) << out;
         expect(e2e::contains(run({"self", "env", "--host", "--host-platform", "none"}), "host conventions"));
         expect(e2e::contains(run({"toolchain", "install", gcc, "--target", triple, "--platform", "none"}), "Installed"));
         expect(e2e::contains(run({"toolchain", "default", gcc, "--target", triple}), "Default set to"));

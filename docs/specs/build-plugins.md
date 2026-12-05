@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-007 |
 | 标题 | 构建插件:配置、施工与校验的分工,运行时与规划期的义务 |
-| 状态 | 草案 v0.16 |
-| 版本 | 0.16 |
-| 最后修改 | 2026-11-21 |
-| 对应实现 | 逐条标注。未注明版本的「已实现」条款对应 mcpp >= 2026.9.26.1;注明 mcpp#702 的条款对应 mcpp >= 2026.9.26.2;注明 mcpp#707、#708、#709、#711 的条款对应 mcpp >= 2026.9.27.1;注明 mcpp#723 的条款对应 mcpp >= 2026.9.28.1;注明 mcpp 2026.9.28.2 的条款对应该版本;§9 与注明 mcpp#734 的条款对应 mcpp >= 2026.9.28.3;注明 mcpp#778 的条款对应 mcpp >= 2026.10.10.1;§10 对应 mcpp >= 2026.10.11.1;R9.10 与协议 17 对应 mcpp >= 2026.10.27.1;§3.1 与协议 18 对应 mcpp >= 2026.11.5.1;协议 19 对应 mcpp >= 2026.11.16.1;协议 20 与 R3.16、R3.17、R6.7、R10.7 对应 mcpp >= 2026.11.19.1;协议 21 与 R10.8–R10.10 对应 mcpp >= 2026.11.21.1 |
+| 状态 | 草案 v0.17 |
+| 版本 | 0.17 |
+| 最后修改 | 2026-12-05 |
+| 对应实现 | 逐条标注。未注明版本的「已实现」条款对应 mcpp >= 2026.9.26.1;注明 mcpp#702 的条款对应 mcpp >= 2026.9.26.2;注明 mcpp#707、#708、#709、#711 的条款对应 mcpp >= 2026.9.27.1;注明 mcpp#723 的条款对应 mcpp >= 2026.9.28.1;注明 mcpp 2026.9.28.2 的条款对应该版本;§9 与注明 mcpp#734 的条款对应 mcpp >= 2026.9.28.3;注明 mcpp#778 的条款对应 mcpp >= 2026.10.10.1;§10 对应 mcpp >= 2026.10.11.1;R9.10 与协议 17 对应 mcpp >= 2026.10.27.1;§3.1 与协议 18 对应 mcpp >= 2026.11.5.1;协议 19 对应 mcpp >= 2026.11.16.1;协议 20 与 R3.16、R3.17、R6.7、R10.7 对应 mcpp >= 2026.11.19.1;协议 21 与 R10.8–R10.10 对应 mcpp >= 2026.11.21.1;协议 22 与 R2.5 对应 mcpp >= 2026.12.4.1 |
 | 相关设计文档 | `.agents/docs/2026-09-26-compile-database-and-issue-699-design.md`(§5)、`.agents/docs/2026-09-28-ecosystem-design-and-optimisation-plan.md`(WS1、WS3)、`.agents/docs/2026-09-28-build-cost-foreign-toolsets-and-library-surface-design.md`(§3、§4)、`.agents/docs/2026-10-10-one-source-one-meaning-design.md`(§4)、`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md` |
 | 相关 issue | mcpp#699、mcpp#701、mcpp#702、mcpp#703、mcpp#707、mcpp#708、mcpp#709、mcpp#711、mcpp#734、mcpp#755、mcpp#778、mcpp#797、mcpp#852、mcpp#991 |
 | 使用文档 | [docs/30 - build.mcpp](../30-build-mcpp.md)、[docs/31 - 编写规则包](../31-authoring-a-rule-package.md) |
@@ -79,6 +79,7 @@
   | 生成的源 | `generated`、`source` 与 `role = "source"` 的 action | `generated`、`source`、`action` | 协议 1 |
   | 重新运行构建程序的依据 | `rerun_if_changed`、`rerun_if_changed_glob`、`rerun_if_env_changed` | 同名 | 协议 1、2 |
   | 报告与探测 | `warning`;`fact`、`floor` | 同名 | 协议 5、7 |
+  | 其他构建系统安装的包,以其 CPS 描述(R2.5) | `cps_package` | `cps-package` | 协议 22 |
 
 - **R2.2** 相对路径按声明它的包的根目录解析。插件**禁止**把宿主系统目录(`/usr/include`、
   `/usr/lib`、`/lib`、`C:\Windows\System32` 及同类)声明为头文件、链接或运行时搜索目录;SDK
@@ -89,6 +90,14 @@
 - **R2.4** 链接选项的一个元素按 SPEC-004 §8 读成词,每个词原样到达链接器。插件**禁止**依赖
   引擎内部的转义拼写(例如 `'$$ORIGIN'`)。(**已实现**,mcpp#703;此前 `ldflags` 与
   `link_flag` 中的 `$` 会被宿主 shell 展开)
+- **R2.5** `cps_package` 声明的包由引擎在构建程序运行之后、任何指令被检查、应用与记录之前读取:在所列前缀
+  (相对声明它的包的根目录)中按 CMake 的位置查找 `<名>.cps` 及其补充文件,候选的 `platform` 中写出的字段**必须**与
+  构建的目标侧相符、版本**必须**满足所要求的版本,所取组件按 `requires`、`link_requires`、`compile_requires`
+  闭合,属性取 profile 所偏好的配置;结果**必须**以本表中前述各行的指令应用(`include-dir`、`cflag`、`cxxflag`、
+  `link-flag`、`runtime-search-dir`、`rerun-if-changed`),程序的记录持有这些指令而不持有声明。读取的结果不是依赖图
+  的节点。无法回答的声明被拒绝,原因码为 `cps-no-matching-package`、`cps-components-unstated`、
+  `cps-component-not-found`、`cps-description-invalid`(docs/14)。工具链阶段与平台阶段**禁止**这条声明。
+  (**已实现**,mcpp >= 2026.12.4.1)
 
 ## 3. 施工:action
 
@@ -297,6 +306,7 @@
   | 19 | 2026.11.16.1 | 包格式提供者陈述它组装产物所取的程序:`pack_program`(`mcpp:pack-program=`,SPEC-014 §6);一条陈述的运行器:`runner_spec`(`mcpp:runner-spec=`,一个 JSON 载荷,字段与 SPEC-013 §10 的表一一对应;同一名字不能既由它又由逐词调用陈述) |
   | 20 | 2026.11.19.1 | 链接单元的对象清单:`objects_of`、`objects_rsp_of`(`${mcpp.objects:<名字>}`、`${mcpp.objects_rsp:<名字>}`,R3.16);`dep_bin` 对未声明的工具陈述 `mcpp:undeclared-tool=`(R6.7) |
   | 21 | 2026.11.21.1 | 类型化读取者按弃用的读法回答时陈述 `mcpp:deprecated=<id>\t<问题>\t<拼写>`(R10.10) |
+  | 22 | 2026.12.4.1 | 以 CPS 描述声明的包:`cps_package`(`mcpp:cps-package=`,一个 JSON 载荷,R2.5) |
 
 - **R9.3** 构建信息以事实陈述解析出的工具链,不针对任何外部构建系统:`tool(role)`(这一行的
   工具)、`abi_tool(role)`(目标 ABI 的原生工具,MSVC ABI 上为工具集的 `cl`、`link`、`lib`、
@@ -411,3 +421,4 @@
 | 0.14 | 2026-11-19 | 随 mcpp 2026.11.19.1(设计 2026-11-19 §8):新增 R3.16(链接单元的对象清单,协议 20,mcpp#959)、R3.17(引擎自身命令的判据与 `${mcpp.self} write`)、R6.7(未声明的工具);R6.3 补充特性的工具到达链接该包库的每个构建程序(mcpp#955);R9.2 的协议表增加协议 20。 |
 | 0.15 | 2026-11-20 | 随 mcpp 2026.11.19.1(mcpp#972,设计 2026-11-19 §21 A1、A2):新增 R10.7 构建程序的库按程序解析;R10.2 构建程序图按版本划分。 |
 | 0.16 | 2026-11-21 | 随 mcpp 2026.11.21.1(mcpp#991、#852,设计 2026-11-21 构建程序的输入):R10.3 的身份覆盖编译读取;新增 R10.8 头文件的用法提示、R10.9 包外读取与发布的拒绝、R10.10 契约中名字的歧义按变量判定;R9.2 的协议表增加协议 21。 |
+| 0.17 | 2026-12-05 | 随 mcpp 2026.12.4.1(设计 2026-11-27 §3.12):R2.1 的表与 R9.2 的协议表增加协议 22(`cps_package`);新增 R2.5 以 CPS 描述声明的包展开为既有指令。 |

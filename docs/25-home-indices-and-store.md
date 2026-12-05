@@ -116,8 +116,35 @@ baseline that only shrinks.
 ### Initialization and network diagnosis (2026.10.19.1+)
 
 `self env`, `self config`, `self doctor` and `toolchain list` read local state
-without installing tools. `self config --mirror auto|CN|GLOBAL` updates only local
+without installing tools. `self config --mirror CN|GLOBAL|auto` updates only local
 configuration, so it remains usable while the network is broken.
+
+The mirror is the region downloads are taken from first: `CN` (GitCode) or
+`GLOBAL` (GitHub), each falling back to the other. It is chosen once, when the
+home is made *(2026.12.4.1+)*: `CN` where the time zone, or the locale's region
+when the zone is UTC or unknown, is mainland China's, and `GLOBAL` otherwise;
+the first network check keeps that choice unless its region was not reached
+and the other was. `self config --mirror CN|GLOBAL` states it; `--mirror auto`
+chooses again. A home that stated `auto` is given the chosen value once.
+`self config` and `self doctor` show the mirror and what it was chosen by; a
+run with no network problem says nothing about it.
+
+The network check of a new home is one line, `Network  4/4 reachable`; each
+source it asked is listed under `--verbose`. A network problem is said once,
+with `help: check the network or proxy, or choose a mirror: mcpp self config
+--mirror <CN|GLOBAL> (now GLOBAL)`, and the run ends with one `tip:` line; it
+never stops a download. The problems are a source the check did not reach and
+a download that stopped (`MCPP_NETWORK_UNREACHABLE`), downloads below 100 KB/s
+over 30 s (`MCPP_NETWORK_SLOW`), and an install that failed on the network.
+
+`mcpp self config` shows the configuration a run of the home is given
+*(2026.12.4.1+)*: `config.toml`, the mirror and what it was chosen by, each
+index, the retention keys, and the provider those keys choose -- its version
+and protocol, whether it is the one mcpp ships, its home, its upstreams and
+archive directories, and the path of its own record. The record's contents, the
+provider's install state, are not shown. The lines are the command's result on
+standard output; `--format json` writes them as `mcpp.config`
+([50](50-machine-output.md) §8).
 
 An install tracks byte progress and source changes separately for each active
 download. Time spent waiting for a download slot does not consume that budget.
@@ -216,6 +243,39 @@ A failed probe does not disable a source or block local reuse.
 The locator is saved after local validation, before acquisition. An incomplete
 offline or failed-network init returns 1 while retaining the chosen directory.
 Rerunning `self init` continues there.
+
+### Waiting for a lock (2026.12.4.1+)
+
+Runs that share a home, or a project, take turns on what one of them writes: a
+build directory, an install into the home, a standard library module, an index
+refresh. A run that waits says so after 300 ms, naming what it waits for, the
+lock file, the last recorded holder and whether that process is visible on this
+machine; it repeats one line at 10 s, 30 s, 60 s and then each minute. A holder
+that is not visible is not known to be gone: it may run in another process
+namespace, a container, or on another machine that shares the home, and the
+report names the command that lists the file's holders on this system.
+
+A run waits as long as the holder holds, unless a limit is stated. The limit is
+a duration (`30s`, `2m`, `1h`; `0` does not wait), taken from the first of:
+
+| tier | statement |
+|---|---|
+| override | `--lock-wait <duration>`, `MCPP_LOCK_WAIT` |
+| project | `[build] lock_wait` in `mcpp.toml` |
+| machine | `[build] lock_wait` in `config.toml` |
+
+The project's limit is the build's root's, as every configuration key is: in a
+workspace, the selected member's. A workspace root without `[package]` states
+none; its `[build]` acts on no package and is reported.
+
+Past the limit the run is refused with `[lock-wait-exceeded]`, naming the
+holder and where the limit was stated. The provider's own locks are bounded by
+the same limit (`XLINGS_LOCK_TIMEOUT`). A lock file the system cannot lock -- a
+directory without write permission, a read-only or lockless file system, no
+descriptor left -- is refused at once with `[lock-unavailable]`, the system's
+reason and a remedy: waiting would not end. A standard library module that is
+complete is read without its lock. The contract is
+[SPEC-011](specs/concurrency.md).
 
 ## 2. Refreshing an index
 
@@ -329,6 +389,14 @@ ships, the default), `"system"` (the one on `PATH`) or a path. Whichever it is,
 mcpp asks it what it is (`xlings interface --version`): its version, its
 protocol and the features mcpp relies on. One that cannot serve this mcpp gives
 way to the bundled one, with a note naming why.
+
+The bundled xlings is 2026.12.5.2 (protocol 1.20) from mcpp 2026.12.4.1, and a
+provider below it is not used: the index's snapshots require it. A package the
+provider refuses on this machine (no artifact for it, a recipe newer than the
+provider) fails its install with the provider's reason and is not retried.
+What a package's install hooks say to the user is stated after the install, as
+`note: <package>: <text> (its <hook> hook)`, at most eight lines a package; the
+rest is in the hook's log, which the last line names.
 
 `[xlings] home` moves the registry; it names a home mcpp made. A home mcpp did
 not make (an `~/.xlings`) is refused there: reusing its packages is what

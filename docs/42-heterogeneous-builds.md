@@ -362,7 +362,7 @@ be read side by side.
 ## Compiling an island
 
 The command that invokes a device compiler is not built into mcpp. It is
-supplied by a **build-rule package**, consumed with `host-module = true`,
+supplied by a **build-rule package**, consumed as a `[build-dependencies]` entry,
 which emits build-graph edges whose outputs join the link. See
 [30 — build.mcpp](30-build-mcpp.md) for the mechanism and
 `examples/09-heterogeneous/cuda` for a working CUDA rule.
@@ -376,8 +376,8 @@ its host-compiler requirements belong to the rule.
 A project that wants a CUDA island writes one edge:
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.3.0", features = ["rules-cuda"], host-module = true }
+[build-dependencies]
+mcpp.plugins = { version = "0.3.0", features = ["rules-cuda"] }
 ```
 
 and nothing else. The vendor toolkit, its runtime and whatever else the rule

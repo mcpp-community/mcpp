@@ -267,7 +267,10 @@ ldflags = ["-Wl,-rpath='$$ORIGIN/../x'"]
     };
     "938 a relink never exposes a partial file"_test = [] {
         // The link rule publishes through a temporary name, so a program started over and over
-        // while it is relinked twelve times never meets a partially written file (POSIX).
+        // while it is relinked twelve times never meets a partially written file (POSIX). C: the
+        // linker writes the artifact's own name in a directory of the process's own, which is gone
+        // afterwards, so a relink of unchanged objects writes the same bytes: a Mach-O linker
+        // writes the output's file name into the program's signature.
         if (!s::on_linux() && !s::on_macos()) skip("POSIX publication");
         auto p = s::project::scaffold("app");
         p.write("src/main.cpp", "int main() { return 0; }\n");
@@ -303,6 +306,15 @@ ldflags = ["-Wl,-rpath='$$ORIGIN/../x'"]
         stop = true;
         starter.join();
         expect(errors.empty()) << "B: a start met a partially written program\n" << errors;
+
+        const auto linked = s::read_file(*exe);
+        fs::remove(*exe);
+        r = p.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "C: the relink failed\n" << s::text(r);
+        expect(fatal(fs::exists(*exe))) << "C: the build did not link the removed program again";
+        expect(s::read_file(*exe) == linked) << "C: a relink of unchanged objects wrote other bytes";
+        for (const auto& e : entries(exe->parent_path()))
+            expect(!e.filename().string().starts_with(".mcpp-link-")) << "C: the link left " << e.filename().string();
     };
 
     "991 a prebuilt archive in ldflags is a link input"_test[s::gcc][s::unix_shell] = [] {
@@ -599,6 +611,31 @@ platform = { path = "../plat" }
         expect(fatal(!fs::exists(d / "app.wasm"))) << "the companion an earlier link left survived the link";
         expect(fatal(fs::exists(d / "app.data"))) << "a file the row does not name as a companion was removed";
         expect(fatal(s::read_file(d / "app.js") == "new")) << "the linker did not run";
+    };
+
+    "1031 the link follows the compile across shared libraries"_test[s::elf] = [] {
+        // Design 2026-11-27 §3.2.1 (mcpp#1031): `app` depends on the shared library `lowb`, whose
+        // public header calls the shared library `lowc` from an inline function; `app`'s object then
+        // references `lowc` directly. Every package whose interface reaches a unit's compile has its
+        // shared image on that unit's link line, so the program links and runs; the import
+        // closure of a module counts as the include directories do.
+        const auto dir = s::case_dir();
+        s::project c(dir / "lowc", {
+            {"mcpp.toml", "[package]\nname    = \"lowc\"\nversion = \"0.1.0\"\n\n[targets.lowc]\nkind = \"shared\"\n\n[build]\ninclude_dirs = [\"include\"]\n"},
+            {"include/c.h", "#pragma once\nint c_value();\n"},
+            {"src/c.cpp", "#include \"c.h\"\nint c_value() { return 41; }\n"},
+        });
+        s::project b(dir / "lowb", {
+            {"mcpp.toml", "[package]\nname    = \"lowb\"\nversion = \"0.1.0\"\n\n[targets.lowb]\nkind = \"shared\"\n\n[build]\ninclude_dirs = [\"include\"]\n\n[dependencies]\nlowc = { path = \"../lowc\" }\n"},
+            {"include/b.h", "#pragma once\n#include \"c.h\"\ninline int b_value() { return c_value() + 1; }\nint b_marker();\n"},
+            {"src/b.cpp", "#include \"b.h\"\nint b_marker() { return 1; }\n"},
+        });
+        s::project app(dir / "app", {
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlowb = { path = \"../lowb\" }\n"},
+            {"src/main.cpp", "#include \"b.h\"\nint main() { return b_value() == 42 && b_marker() == 1 ? 0 : 1; }\n"},
+        });
+        auto r = app.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "the program over lowb and lowc did not link or run: " << s::text(r);
     };
 }};
 

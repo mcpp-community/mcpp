@@ -112,8 +112,11 @@ latest_stored_verdict(const std::filesystem::path& targetRoot);
 // was validated.  The returned snapshot can be compared after ninja; any
 // change drops to the full path, which reconstructs the search closure and
 // validates before reporting success/running the program.
+// `stateDir`: the plan's own directory under `outputDir`, empty for none
+// (design 2026-11-27 §3.7.1); the verdicts are the plan's record.
 std::optional<ArtifactSnapshot> validated_artifact_snapshot(
     const std::filesystem::path& outputDir,
+    const std::filesystem::path& stateDir,
     const mcpp::runtime::RuntimeBinding& binding);
 
 bool artifact_snapshot_unchanged(const ArtifactSnapshot& snapshot);
@@ -448,7 +451,7 @@ nlohmann::json merge_post_link(const nlohmann::json& stored,
 void persist_post_link(const mcpp::build::BuildPlan& plan,
                        std::string_view name, std::string_view key,
                        const nlohmann::json& entries) {
-    auto doc = read_cache(plan.outputDir);
+    auto doc = read_cache(plan.state_dir());
     if (!doc.is_object()) doc = nlohmann::json::object();
     // A key change invalidates the OTHER pass's entries too — they were derived
     // under the same farm and the same policy — so they go with it rather than
@@ -462,7 +465,7 @@ void persist_post_link(const mcpp::build::BuildPlan& plan,
     if (keyMoved || doc.value(std::string(name), nlohmann::json::array()) != entries) {
         doc["post_link_key"] = std::string(key);
         doc[std::string(name)] = entries;
-        write_cache(plan.outputDir, doc);
+        write_cache(plan.state_dir(), doc);
     }
 
     // THE PUBLISHED COPY IS REWRITTEN UNCONDITIONALLY, and the store above is
@@ -473,31 +476,16 @@ void persist_post_link(const mcpp::build::BuildPlan& plan,
     // `runtime.symbol_provision` absent on every warm build — the record was
     // correct and the documented place to read it was empty, which is the
     // failure this whole change exists to remove, moved one file over.
-    const auto path = plan.outputDir / "resolution.json";
     nlohmann::json resolution;
     {
-        std::ifstream input(path);
+        std::ifstream input(plan.resolution_record());
         resolution = nlohmann::json::parse(input, nullptr, false);
     }
     if (resolution.is_discarded() || !resolution.is_object()) return;
     auto runtime = resolution.find("runtime");
     if (runtime == resolution.end() || !runtime->is_object()) return;
     (*runtime)[std::string(name)] = entries;
-
-    std::error_code ec;
-    auto tmp = path;
-    tmp += ".tmp";
-    if (std::ofstream output(tmp); output) {
-        output << resolution.dump(2) << '\n';
-        output.close();
-        std::filesystem::rename(tmp, path, ec);
-        if (ec) {
-            ec.clear();
-            std::filesystem::remove(path, ec);
-            ec.clear();
-            std::filesystem::rename(tmp, path, ec);
-        }
-    }
+    mcpp::build::write_resolution(plan, resolution.dump(2) + "\n");
 }
 
 std::vector<std::filesystem::path>
@@ -677,8 +665,7 @@ void store_artifact(nlohmann::json& doc,
 
 void sync_resolution_verdict(const mcpp::build::BuildPlan& plan,
                              const nlohmann::json& cache) {
-    const auto path = plan.outputDir / "resolution.json";
-    std::ifstream input(path);
+    std::ifstream input(plan.resolution_record());
     auto resolution = nlohmann::json::parse(input, nullptr, false);
     if (resolution.is_discarded() || !resolution.is_object()) return;
     auto runtime = resolution.find("runtime");
@@ -719,21 +706,8 @@ void sync_resolution_verdict(const mcpp::build::BuildPlan& plan,
         {"contract_hash", plan.runtimeBinding.contractHash},
         {"artifacts", std::move(checked)},
     };
-
-    std::error_code ec;
-    auto tmp = path;
-    tmp += ".tmp";
-    if (std::ofstream output(tmp); output) {
-        output << resolution.dump(2) << '\n';
-        output.close();
-        std::filesystem::rename(tmp, path, ec);
-        if (ec) {
-            ec.clear();
-            std::filesystem::remove(path, ec);
-            ec.clear();
-            std::filesystem::rename(tmp, path, ec);
-        }
-    }
+    input.close();
+    mcpp::build::write_resolution(plan, resolution.dump(2) + "\n");
 }
 
 } // namespace
@@ -758,7 +732,7 @@ ArtifactSnapshot snapshot_link_artifacts(const mcpp::build::BuildPlan& plan) {
 // validated artifact snapshot is recorded for this build").
 void record_without_rules(const mcpp::build::BuildPlan& plan,
                           const ArtifactSnapshot& before) {
-    auto doc = read_cache(plan.outputDir);
+    auto doc = read_cache(plan.state_dir());
     bool changed = false;
     if (doc.value("schema", 0) != kValidationSchema
         || doc.value("contract_hash", "") != plan.runtimeBinding.contractHash) {
@@ -782,7 +756,7 @@ void record_without_rules(const mcpp::build::BuildPlan& plan,
         store_artifact(doc, key, fp, v);
         changed = true;
     }
-    if (changed) write_cache(plan.outputDir, doc);
+    if (changed) write_cache(plan.state_dir(), doc);
 }
 
 std::vector<std::string> dlopen_unreachable(const mcpp::build::BuildPlan& plan,
@@ -868,7 +842,7 @@ ValidationReport validate_changed_artifacts(
         return report;
     }
 
-    auto doc = read_cache(plan.outputDir);
+    auto doc = read_cache(plan.state_dir());
     bool changedCache = false;
     if (doc.value("schema", 0) != kValidationSchema
         || doc.value("contract_hash", "") != plan.runtimeBinding.contractHash) {
@@ -973,15 +947,16 @@ ValidationReport validate_changed_artifacts(
         changedCache = true;
         report.artifacts.push_back(std::move(validated));
     }
-    if (changedCache) write_cache(plan.outputDir, doc);
+    if (changedCache) write_cache(plan.state_dir(), doc);
     sync_resolution_verdict(plan, doc);
     return report;
 }
 
 std::optional<ArtifactSnapshot> validated_artifact_snapshot(
     const std::filesystem::path& outputDir,
+    const std::filesystem::path& stateDir,
     const mcpp::runtime::RuntimeBinding& binding) {
-    auto doc = read_cache(outputDir);
+    auto doc = read_cache(stateDir.empty() ? outputDir : outputDir / stateDir);
     if (doc.value("schema", 0) != kValidationSchema
         || doc.value("contract_hash", "") != binding.contractHash)
         return std::nullopt;
@@ -1064,7 +1039,7 @@ check_and_record_loader_tags(const mcpp::build::BuildPlan& plan,
 
     const auto key = post_link_key(plan);
     const auto recorded =
-        stored_post_link(read_cache(plan.outputDir), kLoaderTagsRecord, key);
+        stored_post_link(read_cache(plan.state_dir()), kLoaderTagsRecord, key);
     auto recorded_entry = [&](const std::string& rel) -> const nlohmann::json* {
         for (auto const& e : recorded)
             if (e.is_object() && e.value("path", "") == rel) return &e;
@@ -1183,7 +1158,7 @@ check_symbol_provision(const mcpp::build::BuildPlan& plan,
     // of an entry would read exactly like "checked and clean".
     const auto key = post_link_key(plan);
     const auto recorded =
-        stored_post_link(read_cache(plan.outputDir), kSymbolProvisionRecord, key);
+        stored_post_link(read_cache(plan.state_dir()), kSymbolProvisionRecord, key);
     auto stored_for = [&](const std::string& rel) -> const nlohmann::json* {
         for (auto const& entry : recorded)
             if (entry.is_object() && entry.value("path", "") == rel) return &entry;
@@ -1509,6 +1484,10 @@ latest_stored_verdict(const std::filesystem::path& targetRoot) {
     }
     if (!found) return std::nullopt;
     auto doc = read_cache(newest.parent_path());
+    // The keys are relative to the output directory; a plan's record sits two
+    // levels below it, in `plans/<key>` (design 2026-11-27 §3.7.1).
+    auto base = newest.parent_path();
+    if (base.parent_path().filename() == "plans") base = base.parent_path().parent_path();
     auto artifacts = doc.find("artifacts");
     if (artifacts == doc.end() || !artifacts->is_object()) return std::nullopt;
 
@@ -1522,7 +1501,7 @@ latest_stored_verdict(const std::filesystem::path& targetRoot) {
         const bool worse = status == Status::ProvenMismatch
             || (status == Status::Inconclusive && summary.verdict.status == Status::Pass);
         if (!worse && !summary.artifact.empty()) continue;
-        summary.artifact = newest.parent_path() / it.key();
+        summary.artifact = base / it.key();
         summary.verdict.status = status;
         summary.verdict.diagnostics = it.value().value(
             "diagnostics", std::vector<std::string>{});
@@ -1562,7 +1541,7 @@ check_dlopen_surface(const mcpp::build::BuildPlan& plan) {
     // already cleared the record before this runs.
     auto publish_reason = [&](std::string_view why) {
         const auto key = post_link_key(plan);
-        auto doc = read_cache(plan.outputDir);
+        auto doc = read_cache(plan.state_dir());
         if (doc.is_object() && doc.value("post_link_key", "") == key) {
             auto it = doc.find(std::string(kDlopenSurfaceRecord));
             if (it != doc.end() && it->is_object() && !it->contains("reason")) {

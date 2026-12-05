@@ -868,7 +868,9 @@ Authenticode 可以签名它。Linux 与 macOS 经 shell 启动它：`sh pg-0.1.
 `launcher`、`resource` 或 `metadata`；树中 `lib/<arch>/` 下的每个文件都是该腿的映像。符号链接不列出。
 `linkage` 为 `static`、`shared` 或 `declared`（每个库按它自己的声明）；`launch` 对单个原生腿为 `program`，
 对树为 `runner` 加每个架构的 `entry`；`runs_on` 为包在哪里运行（`{"self": [...], "with": {"okrun": [...]}}`），
-`systems` 为它携带的运行器。
+`systems` 为它携带的运行器。库包写 `"kind": "library"`，以路径点名的工具链构建时写所用的树（`built_with_tree`），
+并为每条共享库腿写运行时下界（`deps`）；它的条目见 [12](12-binary-distribution.md)「索引条目由命令写出」
+（2026.12.4.1+）。
 
 `mcpp emit xpkg --package <归档> [--package …] --url <前缀> [-o <文件>]` 由本命令写出的包的
 `mcpp-package.json` 生成 xim-pkgindex 条目（spec 2）。树是一个资产，每个系统一项只写 `runs_on` 覆盖到的架构，
@@ -905,6 +907,7 @@ compress      = "zstd"              # the default of --compress
 sign          = ["signtool", "sign", "{}"]   # run on each program, image, library and loader before the container
 strip         = true                # default. false ships the artifacts as built
 debug_symbols = "dist/debug"        # separate the debug info here instead of discarding it
+descriptions  = ["pkg-config", "cps"]   # 库包写给其他构建系统的描述（14）
 include       = ["share/**", "config/*.toml"]   # 工程文件，放在包中同样的相对路径下，只放一份
 exclude       = ["debug/**"]
 

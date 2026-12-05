@@ -619,6 +619,15 @@ export struct BuildContext {
     // context is copied; the last copy releases it. Null for a planning pass
     // that describes (PrepareIntent::Describe), which works in its own directory.
     std::shared_ptr<mcpp::home::FileLock> buildLock;
+    // THE PLAN'S LOCK (design 2026-11-27 §3.7.1, SPEC-019 `plan-locks`): held
+    // with `buildLock` shared when the plan has a directory of its own
+    // (`planStateDir`, relative to `outputDir`), so commands that select
+    // different members build at once. `planLocks` says which holding this
+    // build took, `selection` or `configuration`, and `planLocksWhy` why.
+    std::shared_ptr<mcpp::home::FileLock> planLock;
+    std::filesystem::path           planStateDir;
+    std::string                     planLocks = "configuration";
+    std::string                     planLocksWhy;
     std::filesystem::path           stdBmi;
     std::filesystem::path           stdObject;
     // PrepareIntent::Describe: what the std module build WOULD be (sources are on the
@@ -1171,6 +1180,7 @@ export std::vector<std::string> feature_request_tokens(std::string_view s);
 export std::vector<std::string> parse_feature_request(std::string_view s);
 export std::vector<std::string> feature_forward_request_tokens(std::string_view s);
 export bool is_local_git_remote(std::string_view url);
+
 
 // PrepareState (the state every phase reads and writes) and the phase
 // declarations live in the implementation partition `:state` — see the

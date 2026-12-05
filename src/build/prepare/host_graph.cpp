@@ -30,6 +30,7 @@ import :state;
 
 import std;
 import mcpp.diag;
+import mcpp.build.dirlock;   // refused: a lock not taken, as a refusal
 import mcpp.log;
 import mcpp.build.backend;
 import mcpp.build.build_program;
@@ -215,6 +216,12 @@ std::string features_of(const PrepareState& state, std::size_t d) {
 struct HostToolchain {
     std::string spec;
     std::string identity;
+    // A toolchain named by path, as its table (design 2026-11-27 §3.1.1): the
+    // build programs' workspace states it as `[workspace.toolchain]` and the
+    // sub-build reads it there, as any project reads its own. A string spec
+    // carries no table, and `path:<dir>` alone lost the sysroot, the launcher
+    // and the tools the project stated.
+    std::optional<mcpp::manifest::LocalToolchain> table;
     // The host graph's platform (SPEC-013 §6): the spelling the sub-build is
     // told it by and the target of this machine's architecture it serves.
     // Empty: the build programs are this machine's programs.
@@ -242,7 +249,35 @@ std::expected<HostToolchain, std::string> host_toolchain(PrepareState& state) {
     t.spec = state.host_spec_for_build_program();
     t.identity = std::format("{}|{}|{}|{}", t.spec, path_text(host->first),
                              host->second.version, host->second.targetTriple);
+    // The table the build's own toolchain was named by, when the build
+    // programs use that toolchain: its fields and its programs' stamps are in
+    // the driver's identity (local_identity), which keys the programs too.
+    if (state.localToolchain && !state.localToolchain->configure
+        && t.spec == "path:" + state.localToolchain->path) {
+        t.table = *state.localToolchain;
+        t.identity += "|" + mcpp::toolchain::hash_string(host->second.driverIdent);
+    }
     return t;
+}
+
+// `[workspace.toolchain]` for the build programs' workspace: this platform's
+// entry, the table of the toolchain named by path, every path absolute (the
+// manifest is written elsewhere than the project's).
+std::string toolchain_table_text(const mcpp::manifest::LocalToolchain& lt) {
+    std::vector<std::string> fields{"path = " + toml_string(lt.path)};
+    if (!lt.prefix.empty())   fields.push_back("prefix = " + toml_string(lt.prefix));
+    if (!lt.sysroot.empty())  fields.push_back("sysroot = " + toml_string(lt.sysroot));
+    if (!lt.family.empty())   fields.push_back("family = " + toml_string(lt.family));
+    if (!lt.launcher.empty()) fields.push_back("launcher = " + toml_string(lt.launcher));
+    if (!lt.tools.empty()) {
+        std::string tools;
+        for (auto const& [role, program] : lt.tools)
+            tools += std::format("{}{} = {}", tools.empty() ? "" : ", ", role, toml_string(program));
+        fields.push_back("tools = { " + tools + " }");
+    }
+    std::string row;
+    for (auto const& f : fields) row += (row.empty() ? "" : ", ") + f;
+    return std::format("\n[workspace.toolchain]\n{} = {{ {} }}\n", kCurrentPlatform, row);
 }
 
 fs::path host_root(const PrepareState& state) {
@@ -449,8 +484,8 @@ std::expected<void, std::string> check_program_imports(PrepareState& state, std:
             "       A build program imports the public modules of the libraries in its\n"
             "       package's [build-dependencies]; an entry that lists only `tools`, or\n"
             "       states `host-module = false`, asks for no library:\n"
-            "         [build-dependencies.<namespace>]\n"
-            "         <name> = {{ version = \"...\" }}      # or `host-module = true` beside `tools`\n"
+            "         [build-dependencies]\n"
+            "         <namespace>.<name> = {{ version = \"...\" }}      # or `host-module = true` beside `tools`\n"
             "       importable here: {}\n"
             "{}",
             want, importable.empty() ? "(none)" : importable,
@@ -653,7 +688,7 @@ fs::path program_main(const PrepareState& state, const Program& p) {
 
 void write_group(PrepareState& state, const fs::path& dir, const std::vector<Program>& programs,
                  const std::string& standard, const fs::path& enginePackage,
-                 const std::string& toolchainSpec, const std::map<std::string, std::string>& pins) {
+                 const HostToolchain& tc, const std::map<std::string, std::string>& pins) {
     std::string root = std::format(
         "# Written by mcpp {}: the build programs of {} (mcpp#797).\n"
         "# `mcpp build` here reproduces their compile; it is rewritten on every build.\n"
@@ -665,6 +700,7 @@ void write_group(PrepareState& state, const fs::path& dir, const std::vector<Pro
     // by 2026.10.10.1 and later.
     root += std::format("]\n\n[workspace.package]\nmcpp = \">={}\"\n", mcpp::MCPP_VERSION);
     root += "\n[workspace.profile.build-program]\nopt = 0\ndebug = false\n";
+    if (tc.table) root += toolchain_table_text(*tc.table);
     if (!state.m->indices.empty()) {
         root += "\n[workspace.indices]\n";
         for (auto const& [name, idx] : state.m->indices) {
@@ -723,8 +759,9 @@ void write_group(PrepareState& state, const fs::path& dir, const std::vector<Pro
     // What the sub-build is given, for a command run in this directory
     // (driver.cpp, `read_build_programs_marker`).
     {
+        // A table is the manifest's, and is read there.
         std::string marker = std::format("toolchain={}\nprofile=build-program\nindex-store={}\n",
-                                         toolchainSpec, path_text(state.projectIndexRoot()));
+                                         tc.table ? std::string() : tc.spec, path_text(state.projectIndexRoot()));
         // The host graph's platform, when it has one: what `mcpp build` in this
         // directory compiles the programs for.
         if (!state.hostPlatformSel.none)
@@ -869,7 +906,7 @@ build_group(PrepareState& state, const fs::path& dir, const std::vector<Program>
     sub.work_dir     = dir;
     sub.target_triple = "";
     sub.host_target  = true;
-    sub.toolchain    = tc.spec;
+    sub.toolchain    = tc.table ? std::string() : tc.spec;
     // Under a host platform: the platform's target of this architecture, and
     // its toolchain by the platform's own pin.
     if (!tc.platform.empty()) {
@@ -921,9 +958,27 @@ build_group(PrepareState& state, const fs::path& dir, const std::vector<Program>
         ~Quiet() { mcpp::ui::set_quiet(prev); }
     } quiet;
     auto ctx = prepare_build(/*print_fingerprint=*/false, /*includeDevDeps=*/false, {}, sub);
-    if (!ctx)
-        return std::unexpected(std::format("planning the build programs failed: {}{}",
-                                           ctx.error(), reproduce()));
+    if (!ctx) {
+        // THE MESSAGE NAMES THE USER'S OBJECTS (design 2026-11-27 §10, G5): the
+        // build programs it is for, and, for a refusal about the toolchain, the
+        // statement of the main project that chose it. The sub-build's code is
+        // kept for the outer refusal.
+        const auto code = refusal::take_refused();
+        refusal::record(code);
+        std::string names;
+        for (auto const& p : all)
+            names += std::format("{}'{}'", names.empty() ? "" : ", ", qualified(manifest_of(state, p.index)));
+        std::string toolchain;
+        using C = refusal::Code;
+        if (state.m && (code == C::LocalToolchain || code == C::TargetBase || code == C::ToolchainHasNoArchiver
+                        || code == C::CompilerWithoutModules || code == C::StdModulePrecompile))
+            if (const int line = state.m->toolchain.line_for(kCurrentPlatform); line > 0)
+                toolchain = std::format("\n  the toolchain is the one {}:{} names ([toolchain])",
+                                        path_text(state.m->sourcePath), line);
+        return std::unexpected(std::format("build program{} {}: planning failed: {}{}{}",
+                                           all.size() == 1 ? "" : "s", names, ctx.error(), toolchain,
+                                           reproduce()));
+    }
     timer.mark("planned");
     describe(*ctx);
     if (goals.empty()) return std::map<std::string, BuiltProgram>{};
@@ -1277,12 +1332,9 @@ ensure_build_programs(PrepareState& state, const std::vector<std::size_t>& packa
         fs::create_directories(dir, ec);
         // Two configuration groups of one command may share a host toolchain
         // and a standard: one builds, the other waits and finds it built.
-        std::optional<mcpp::home::FileLock> lock;
-        for (int waited = 0; !(lock = mcpp::home::FileLock::try_acquire(dir)); ++waited) {
-            if (waited == 0)
-                mcpp::log::verbose("host-graph", std::format("waiting for {}", path_text(dir)));
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
+        auto lock = mcpp::home::FileLock::acquire(dir, ".lock",
+            {.resource = std::format("the build programs of {}", path_text(dir)), .doing = "building build programs"});
+        if (!lock) return std::unexpected(mcpp::build::dirlock::refused(lock.error()));
 
         auto record = read_record(dir / "programs.json");
         bool recordChanged = false;
@@ -1344,7 +1396,7 @@ ensure_build_programs(PrepareState& state, const std::vector<std::size_t>& packa
             // Described, not built: `mcpp emit build-database` lists the graph
             // of programs that are current too.
             if (state.overrides.describes()) {
-                write_group(state, dir, programs, standard, *enginePackage, tc->spec, pins);
+                write_group(state, dir, programs, standard, *enginePackage, *tc, pins);
                 if (auto r = build_group(state, dir, programs, {}, *tc, pins); !r)
                     mcpp::log::verbose("host-graph", r.error());
             }
@@ -1358,7 +1410,7 @@ ensure_build_programs(PrepareState& state, const std::vector<std::size_t>& packa
                 return std::unexpected(r.error());
         }
 
-        write_group(state, dir, programs, standard, *enginePackage, tc->spec, pins);
+        write_group(state, dir, programs, standard, *enginePackage, *tc, pins);
         const auto began = std::chrono::steady_clock::now();
         for (auto const* p : stale)
             mcpp::build::progress::program_compiling(qualified(manifest_of(state, p->index)),

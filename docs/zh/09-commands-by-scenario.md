@@ -8,7 +8,9 @@
 **不在这里：** 每条命令含义上的细节。一个场景点名命令，并链接到拥有它的
 那一章。在此之前：[08 —— 测试](08-testing.md)。
 
-命令清单是 `mcpp --help`，每个子命令还带自己的 `--help`。本章回答的是另一个
+命令清单是 `mcpp --help`，每个子命令还带自己的 `--help`（`mcpp help <command>` 与之
+同义）；`mcpp --agent-skill-doc` 与 `mcpp <command> --agent-skill-doc` 给出二进制携带的用法
+说明（[52](52-driving-mcpp-from-a-program.md)）。本章回答的是另一个
 问题：某个情形已经发生时该用哪条命令 —— 构建目录一直在变大、一次解析结果
 出乎意料、一个描述符即将发布、一份索引可能已经陈旧。这里收的都是名字本身
 没有说出它所属场景的命令。
@@ -131,6 +133,9 @@ $ mcpp search imgui
 `--all-versions` 打印全部。一个描述符读不到的包，按两列输出 —— 版本列表是
 尽力而为的展示，从不会让 search 失败。
 
+`mcpp info <namespace>.<name>[@<version>]` 展开一个包：全部版本与最新版本（或所指版本）发布于哪些系统、许可证与
+仓库、是否为 mcpp 包及其 feature、工程对它写了什么与锁定了什么，以及 `mcpp add` 的一行（2026.12.4.1+）。
+
 `mcpp add` 在一个名字解析不到时，携带同样的信息。建议里给出该写的命名
 空间，以及它背后的版本：
 
@@ -234,15 +239,15 @@ dependency graph:
 `--target` 与 `--toolchain` 把报告变成对当前目录并不使用的那一对的查询，
 一个目标矩阵正是这样逐格提问的。
 
-诊断里的一个错误码，可以用 `mcpp self explain` 展开：
+一个代码可以用 `mcpp explain`（亦即 `mcpp self explain`）展开：`E` 开头的错误码、JSON
+诊断的 `MCPP_*` 代码，或拒绝末尾括号中的原因码。应答说明代码的含义与补救；查不到的代码
+给出最相近的已有代码（2026.12.4.1+）：
 
 ```
-$ mcpp self explain E0006
-E0006: index requires a newer mcpp
+$ mcpp explain layer-cycle
+layer-cycle: the packages that supply the layers require one another in a circle (...)
 
-The package index declares (index.toml [index].min_mcpp) that its
-descriptors need a newer mcpp than this binary — parsing them would
-silently misbehave, so resolution stops instead. Upgrade mcpp:
+Remove one of the requires edges the message names.
 ```
 
 ## 索引新鲜度与离线构建
@@ -498,7 +503,8 @@ warning: pre-v1 cache at '/home/speak/.mcpp/bmi' occupies 167.5 MiB and is no lo
 ```
 
 `mcpp self env` 打印路径与已解析的工具链，包括 `--format json`。
-`mcpp self config --mirror CN|GLOBAL` 选择下载镜像；mcpp 与 xlings 各自
+`mcpp self config --mirror CN|GLOBAL` 选择下载镜像；新 home 按时区与语言环境的地区得到一个，
+`--mirror auto` 重新选择（[25](25-home-indices-and-store.md)）。mcpp 与 xlings 各自
 持有这个设置，为其中一个选定，不会为另一个选定。
 
 ## 复用另一个 home，以及机器的系统 home

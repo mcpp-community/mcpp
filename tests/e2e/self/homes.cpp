@@ -136,7 +136,9 @@ E2E homes{"homes", s::home_fixture, [] {
         env.emplace_back("NO_PROXY", "");
         p = run({"self", "config", "--mirror", "auto"}, 0, false);
         for (std::string_view w : {"Initialize", "Bootstrap", "Fetching"}) expect(fatal(s::lacks(p.err, w))) << p.err;
-        expect(fatal(s::json_file(target / "registry/.xlings.json")["mirror"] == "auto")) << s::read_file(target / "registry/.xlings.json");
+        // `auto` writes the region mcpp infers (design 2026-11-27 §3.13.2, item 7), never `auto`.
+        const auto inferred = s::json_file(target / "registry/.xlings.json").value("mirror", "");
+        expect(fatal(inferred == "CN" || inferred == "GLOBAL")) << s::read_file(target / "registry/.xlings.json");
         expect(fatal(fs::is_regular_file(sentinel))) << "the mirror change removed the sentinel";
 
         s::project(original, {{"home.toml", "home = [\n"}});
@@ -298,11 +300,15 @@ E2E homes{"homes", s::home_fixture, [] {
         expect(fatal(client_hellos.load() == 1)) << "the TLS probe never reached the handshake oracle (" << client_hellos.load() << ")";
         const int before_doctor = requests.load();
         const auto started = std::chrono::steady_clock::now();
-        auto online = e2e::run({.argv = {s::mcpp_path(), "self", "doctor"}, .cwd = root, .env = env, .timeout = std::chrono::seconds{8}});
+        auto online = e2e::run({.argv = {s::mcpp_path(), "self", "doctor", "--verbose"}, .cwd = root, .env = env, .timeout = std::chrono::seconds{8}});
         expect(fatal(std::chrono::steady_clock::now() - started < std::chrono::seconds{7})) << online.err;
         expect(fatal(online.started && online.status == 1)) << online.status << online.out << online.err;
+        // Design 2026-11-27 §3.13.2: one warning with the sources reached of those checked and the
+        // advice; each source is in --verbose.
         expect(fatal(e2e::contains(online.err, "corp GLOBAL") && e2e::contains(online.err, ": reachable"))) << online.err;
         expect(fatal(e2e::contains(online.err, "corp CN") && e2e::contains(online.err, ": http"))) << online.err;
+        expect(fatal(e2e::contains(online.err, "the network check reached ") && e2e::contains(online.err, "mcpp self config --mirror <CN|GLOBAL>")))
+            << online.err;
         expect(fatal(e2e::contains(online.err, "Checking build policy"))) << online.err;
         expect(fatal(snapshot(home) == before)) << "the online doctor changed the home";
         const int after_doctor = requests.load();

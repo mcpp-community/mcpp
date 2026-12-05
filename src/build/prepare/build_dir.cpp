@@ -172,7 +172,31 @@ std::filesystem::path renew_build_dir(const PrepareState& state, const std::file
 // What this configuration uses beside its directory (`mcpp clean --stale`); its
 // lineage and toolchain, which the next build of the configuration reads; and
 // the whole fingerprint, which the directory's name no longer states.
-void record_build_dir(const PrepareState& state, const std::filesystem::path& outputDir) {
+// A file of the directory written whole: beside it, then renamed over it, so a
+// build that shares the directory never reads half of it.
+void write_whole(const std::filesystem::path& file, const std::string& text) {
+    std::error_code ec;
+    auto tmp = file;
+    tmp += std::format(".{:x}", std::random_device{}());
+    { std::ofstream(tmp, std::ios::binary | std::ios::trunc) << text; }
+    std::filesystem::rename(tmp, file, ec);
+    if (ec) std::filesystem::remove(tmp, ec);
+}
+
+bool build_dir_needs_whole(const PrepareState& state, const std::filesystem::path& outputDir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    // A directory without a graph may be taken over from its predecessor; one
+    // of another toolchain is emptied; one of another fingerprint drops the
+    // compiler records; one whose engine link is another engine's is relinked.
+    if (!fs::exists(outputDir / "build.ninja", ec)) return true;
+    if (read_small(outputDir / "toolchain") != toolchain_text(state.fp)) return true;
+    if (read_small(outputDir / "fingerprint") != state.fp.hex + "\n") return true;
+    return !mcpp::build::graph_engine::current(outputDir, mcpp::build::cache_key::kCacheEpoch);
+}
+
+void record_build_dir(const PrepareState& state, const std::filesystem::path& outputDir,
+                      const std::filesystem::path& stateDir) {
     std::string uses;
     for (auto const& h : state.usedProgramOut) uses += "out " + h + "\n";
     for (auto const& g : state.usedHostGroups) uses += "host " + g + "\n";
@@ -183,18 +207,20 @@ void record_build_dir(const PrepareState& state, const std::filesystem::path& ou
         records.insert((state.describedStdModule->cacheDir / "std-module.json").string());
     for (auto const& r : records) uses += "cache " + r + "\n";
     std::error_code uec;
-    std::filesystem::create_directories(outputDir, uec);
-    std::ifstream in(outputDir / "uses.list", std::ios::binary);
+    // A plan of its own lists what it uses in its directory (the sweeps read
+    // every plan's list).
+    const auto usesDir = stateDir.empty() ? outputDir : outputDir / stateDir;
+    std::filesystem::create_directories(usesDir, uec);
+    std::ifstream in(usesDir / "uses.list", std::ios::binary);
     const std::string was{std::istreambuf_iterator<char>(in), {}};
     in.close();
     // Written when it is absent too: an empty list states that nothing is used.
-    if (was != uses || !std::filesystem::exists(outputDir / "uses.list", uec))
-        std::ofstream(outputDir / "uses.list", std::ios::binary) << uses;
+    if (was != uses || !std::filesystem::exists(usesDir / "uses.list", uec))
+        write_whole(usesDir / "uses.list", uses);
     for (auto const& [name, text] : {std::pair{"lineage", lineage_text(state.fp)},
                                       std::pair{"toolchain", toolchain_text(state.fp)},
                                       std::pair{"fingerprint", state.fp.hex + "\n"}})
-        if (read_small(outputDir / name) != text)
-            std::ofstream(outputDir / name, std::ios::binary) << text;
+        if (read_small(outputDir / name) != text) write_whole(outputDir / name, text);
 }
 
 } // namespace mcpp::build

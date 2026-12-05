@@ -11,12 +11,17 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// The directories holding a graph (build.ninja, test.ninja or both), outside the build programs'.
+// The configuration directories holding a graph (build.ninja, test.ninja or both), outside the
+// build programs'. A selection's plan (`plans/<key>/`) counts as its configuration's directory,
+// whose `.ninja_log` reading (s::ninja_log_outputs) already includes the plan's.
 std::vector<fs::path> graph_dirs(const s::project& p) {
     std::set<fs::path> dirs;
-    for (const auto& f : s::find_files(p.at("target"), "(build|test)\\.ninja"))
-        if (!f.generic_string().contains("/.build-mcpp/"))
-            dirs.insert(f.parent_path());
+    for (const auto& f : s::find_files(p.at("target"), "(build|test)\\.ninja")) {
+        if (f.generic_string().contains("/.build-mcpp/")) continue;
+        auto dir = f.parent_path();
+        if (dir.parent_path().filename() == "plans") dir = dir.parent_path().parent_path();
+        dirs.insert(dir);
+    }
     return {dirs.begin(), dirs.end()};
 }
 
@@ -176,12 +181,14 @@ kind = "lib"
         dirs = graph_dirs(ws);
         expect(fatal(!dirs.empty()));
         const auto dir = dirs.front();
-        const auto before = core_edges(dir);
-        expect(before == 1 && runs() == 1) << "the build did not compile and run core once";
-        auto g = ws.mcpp({"test", "--workspace"});
+        expect(core_edges(dir) == 1 && runs() == 1) << "the build did not compile and run core once";
+        // The tests are a selection of their own (a, b), whose plan places what the build compiled
+        // (SPEC-011 §2 items 7, 10); what it compiles is what its record says ran a compiler.
+        auto [g, built] = s::recorded(ws, {"test", "--workspace"}, "g");
         expect(fatal(e2e::succeeded(g)));
         expect(eq(graph_dirs(ws).front(), dir)) << "the test build used another directory";
-        expect(eq(core_edges(dir), before)) << "test --workspace compiled core again";
+        expect(std::ranges::none_of(built.compiled, [](const std::string& c) { return c.ends_with("/src/core.m.o"); }))
+            << "test --workspace compiled core again";
         expect(eq(runs(), 1u)) << "test --workspace ran core's build program again";
         expect(e2e::contains(s::text(g), "workspace result ok. 3 member(s); 2 passed"));
     };
@@ -456,8 +463,12 @@ int main() {
         expect(fatal(e2e::succeeded(ws.mcpp({"test", "-p", "app"}))));
         expect(fatal(e2e::succeeded(ws.mcpp({"test", "-p", "app"}))));
         expect(eq(gen_edges(), 2)) << "one member's unchanged tests compiled the shared module again";
-        expect(fatal(e2e::succeeded(ws.mcpp({"build"}))));
-        expect(eq(gen_edges(), 2)) << "mcpp build after the tests compiled the shared module again";
+        // The build is a selection of its own, whose plan places what the tests' run compiled
+        // (SPEC-011 §2 items 7, 10); what it compiles is what its record says ran a compiler.
+        auto [b, built] = s::recorded(ws, {"build"}, "build");
+        expect(fatal(e2e::succeeded(b)));
+        expect(std::ranges::none_of(built.compiled, [](const std::string& c) { return c.ends_with("/core/gen.m.o"); }))
+            << "mcpp build after the tests compiled the shared module again";
     };
 
     "1095 the guide at a workspace root plans nothing"_test[s::gcc] = [] {

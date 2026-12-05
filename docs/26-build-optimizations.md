@@ -28,6 +28,8 @@ by default; the others are stated by a parameter.
 | `scan-pass` | on | — | The scans of a graph run before its compiles, as a pass of their own |
 | `split-schedule` | off | `[build] bmi_schedule`, `MCPP_BMI_SCHEDULE` | Importers start when a BMI exists, not when its compiler exits |
 | `private-fragment` | on | `[build] private_fragment` (`unit`, `conservative`, `as-written`), `MCPP_PRIVATE_FRAGMENT` | A private module fragment is built as a unit of its own |
+| `batch-fetch` | on | `[build] batch_fetch` (`waves`, `each`), `MCPP_BATCH_FETCH` | The dependencies one step of the resolution knows are fetched by one call of the provider per environment: the home's, and the project's for the dependencies of its own index |
+| `plan-locks` | on | `[build] plan_locks` (`selection`, `configuration`), `MCPP_PLAN_LOCKS` | Commands that select different members of a workspace build one configuration at once ([07 §5.5](07-workspace.md)) |
 
 `MCPP_BUILDOPT=off mcpp build` is the standard build for one invocation: every entry
 off. An entry with no parameter produces the bytes the standard build produces, so
@@ -118,9 +120,13 @@ ladder is the same for every entry:
 3. A failure that remains after both is not an entry's. A failure that goes with one is worth
    a report naming the file, and the manifest keys above keep the statement.
 
-Three tips exist: a source built as two units that failed, a unit that imports a BMI kept
-with earlier lines that failed, and a failed link where either is in the graph (which cannot
-say which unit). A test program that fails when it runs gives none.
+Four tips exist: a source built as two units that failed, a unit that imports a BMI kept
+with earlier lines that failed, a failed link where either is in the graph (which cannot
+say which unit), and a failed step while another command built a plan of the same
+configuration (`MCPP_PLAN_LOCKS=configuration mcpp build`). A test program that fails when
+it runs gives none. `batch-fetch` gives none either: a wave the provider does not complete is
+followed by each dependency's own fetch, which is what `each` does, so a failure that remains
+is not the wave's.
 
 ## What the home's cache places (2026.11.21.1+)
 
@@ -163,13 +169,16 @@ run for a minute is named once on a `Running` line, with the package and source 
 [build]
 private_fragment = "as-written"   # "unit" (default) | "conservative" | "as-written"
 bmi_schedule     = "on"           # "auto" (default, = off) | "on" | "off"
+batch_fetch      = "each"         # "waves" (default) | "each"
+plan_locks       = "configuration" # "selection" (default) | "configuration"
 
 [profile.dev]
 bmi_cutoff = "exact"              # "ignore-locations" (default) | "exact"
 ```
 
 Each has an environment name for one invocation (`MCPP_PRIVATE_FRAGMENT`,
-`MCPP_BMI_SCHEDULE`, `MCPP_BMI_CUTOFF`), and `MCPP_BUILDOPT=off` covers all of them.
+`MCPP_BMI_SCHEDULE`, `MCPP_BMI_CUTOFF`, `MCPP_BATCH_FETCH`, `MCPP_PLAN_LOCKS`), and
+`MCPP_BUILDOPT=off` covers all of them.
 
 ## Recorded, not implemented
 

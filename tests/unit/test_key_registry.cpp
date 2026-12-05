@@ -41,9 +41,15 @@ UTest the_shared_build_keys_are_the_workspace_build_keys{"KeyRegistry/TheSharedB
 }};
 
 // Every configuration key of [build] is part of the value members are grouped
-// by: two members that differ in one are not one plan.
+// by: two members that differ in one are not one plan. `batch_fetch`,
+// `plan_locks` and `lock_wait` join it where they are stated, so a project that
+// states none keeps the key an earlier engine wrote; they are stated here.
 UTest every_configuration_key_enters_the_grouping_key{"KeyRegistry/EveryConfigurationKeyEntersTheGroupingKey", [] {
-    const auto key = mcpp::project::root_position_key(mm::Manifest{});
+    mm::Manifest stated;
+    stated.buildConfig.batchFetch = "off";
+    stated.buildConfig.planLocks  = "off";
+    stated.buildConfig.lockWait   = "30s";
+    const auto key = mcpp::project::root_position_key(stated);
     const std::map<std::string_view, std::string_view> spelled = {
         {"profile", "default_profile"}, {"default-profile", "default_profile"},
         {"platform-dependencies", "platform_dependencies"},

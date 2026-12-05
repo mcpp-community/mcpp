@@ -221,7 +221,7 @@ std::expected<Published, int> publish_one(const std::filesystem::path& root,
 // `mcpp publish [--dry-run] [--allow-dirty] [--tag TEMPLATE] [--workspace | -p MEMBER...]`.
 export int publish_package(const PublishRequest& req) {
     auto here = mcpp::project::find_manifest_root(std::filesystem::current_path());
-    if (!here) { mcpp::ui::error("no mcpp.toml in current dir or parents"); return 2; }
+    if (!here) { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
     const auto top = req.members.empty() ? *here : req.workspaceRoot;
 
     // Sanity: working tree clean (best-effort via git status).

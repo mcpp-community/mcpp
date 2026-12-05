@@ -112,6 +112,8 @@ resolve_env(const runtime_info::Info& info, const std::filesystem::path& environ
 ProviderInfo describe(const std::filesystem::path& binary) { return mcpp::provider::xlings::describe(binary); }
 std::string unmet(const ProviderInfo& info) { return mcpp::provider::xlings::unmet(info); }
 
+// The provider's name, as a reader is told it.
+inline constexpr std::string_view kName = "xlings";
 // The provider version this mcpp ships with and requires at least.
 inline constexpr std::string_view kPinnedVersion = mcpp::provider::xlings::pinned::kXlingsVersion;
 // The pinned tools mcpp provisions through the provider.

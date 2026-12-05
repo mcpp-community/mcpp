@@ -11,6 +11,7 @@ import mcpp.build.stage;
 import mcpp.build.refusal;
 import mcpp.build.version_floor;
 import mcpp.home;
+import mcpp.home.files;
 import mcpp.invocation;
 import mcpp.runtime.search;
 import nlohmann.json;
@@ -859,7 +860,8 @@ void step13_resolution_json(PrepareState& state, BuildContext& ctx) {
         // from here, beside the steps record the fast path already reads.
         {
             auto summary = sources_summary(ctx.sources);
-            auto sp = ctx.plan.outputDir / "sources.summary";
+            std::filesystem::create_directories(ctx.plan.state_dir(), ec);
+            auto sp = ctx.plan.state_dir() / "sources.summary";
             if (summary.empty()) std::filesystem::remove(sp, ec);
             else if (std::ofstream so(sp); so) so << summary << "\n";
             ec.clear();
@@ -870,36 +872,28 @@ void step13_resolution_json(PrepareState& state, BuildContext& ctx) {
             auto stampPath = ctx.plan.outputDir / "local-toolchain.stamp";
             if (ctx.tc.localRoot.empty()) {
                 std::filesystem::remove(stampPath, ec);
-            } else if (std::ofstream st(stampPath, std::ios::binary); st) {
+            } else {
+                // Replaced whole: plans that share the directory each write it
+                // (design 2026-11-27 §3.7.1), and a fast path reads it.
+                std::string st;
                 auto put = [&](const std::filesystem::path& p) {
                     std::error_code fe;
                     const auto size = std::filesystem::file_size(p, fe);
                     const auto time = std::filesystem::last_write_time(p, fe);
                     // The same two spellings the fast path compares against.
-                    st << std::format("{}", static_cast<std::uint64_t>(size)) << '\t'
-                       << std::format("{}", static_cast<std::int64_t>(
-                              time.time_since_epoch().count())) << '\t'
-                       << p.string() << '\n';
+                    st += std::format("{}\t{}\t{}\n", static_cast<std::uint64_t>(size),
+                                      static_cast<std::int64_t>(time.time_since_epoch().count()), p.string());
                 };
                 put(ctx.tc.binaryPath);
                 for (auto const& [role, p] : ctx.tc.toolOverrides) put(p);
+                // The launcher prefixes every compile, the build programs' too
+                // (design 2026-11-27 §3.1.1): it is one of the programs.
+                if (!ctx.tc.launcher.empty()) put(ctx.tc.launcher);
+                mcpp::home::write_replacing(stampPath, st);
             }
             ec.clear();
         }
-        auto path = ctx.plan.outputDir / "resolution.json";
-        auto tmp = path;
-        tmp += ".tmp";
-        if (std::ofstream js(tmp); js) {
-            js << j.dump(2) << "\n";
-            js.close();
-            std::filesystem::rename(tmp, path, ec);
-            if (ec) {
-                ec.clear();
-                std::filesystem::remove(path, ec);
-                ec.clear();
-                std::filesystem::rename(tmp, path, ec);
-            }
-        }
+        write_resolution(ctx.plan, j.dump(2) + "\n");
     }
 }
 

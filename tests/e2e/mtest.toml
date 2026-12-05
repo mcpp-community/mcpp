@@ -21,6 +21,13 @@ timeout        = "10m"
 tags_from      = { "# requires:" = "requires:" }
 resources_from = ["# resources:"]
 
+# A CASE'S OWN TIME LIMIT comes before the run's (`run --timeout`, run_all.sh's bound for a hang,
+# 600 s). 992 packs one file for every system, so it compiles the openkal stack once per leg: on the
+# four-processor Linux runners it took 465 s to 885 s from 2026-11-24 to 2026-12-05 and once passed
+# 900 s, while 2026.11.22.1 and 2026.12.4.1 take the same wall clock for its pack on one machine.
+[cases."992_a_polyglot_file_runs_on_every_system_it_holds.sh"]
+timeout = "25m"
+
 # The shards of each host CI starts (ci.yml e2e-plan, `mtest ci plan`): the
 # selection's measured time there divided by `shard`, at most `max_shards`; a
 # case a host never ran counts `unknown`. The names are those the runs record.

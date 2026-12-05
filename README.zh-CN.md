@@ -182,7 +182,7 @@ nix profile install github:mcpp-community/nix-mcpp       # 同上，Nix 2.30 之
 ```
 阅读 https://github.com/mcpp-community/mcpp 的 README，
 安装 mcpp，创建一个 C++23 模块项目，然后构建并运行它。
-仓库中的 .agents/skills/mcpp-usage/SKILL.md 提供了详细的使用指南。
+安装之后，`mcpp --agent-skill-doc` 会给出 mcpp 的用法。
 ```
 
 </details>
@@ -443,13 +443,13 @@ mcpp 的身份模型有两条正交的轴：**工具链**是 `family@version`（
 | `5x` 面向程序的契约 | [50 机器可读输出](docs/zh/50-machine-output.md) · [51 受支持的版本与兼容性](docs/zh/51-supported-versions.md) · [52 从程序或 agent 驱动 mcpp](docs/zh/52-driving-mcpp-from-a-program.md) · [规范](docs/specs/README.md) |
 | `9x` mcpp 自身 | [90 从源码构建与参与贡献](docs/zh/90-build-from-source.md) · [92 发布 mcpp](docs/zh/92-release.md) |
 
-[`examples/`](examples/) 下的每个目录都是一个可以构建的项目，[03 —— 示例项目](docs/zh/03-examples.md) 说明每个示例演示什么。任意命令的完整选项可通过 `mcpp <cmd> --help` 查看。
+[`examples/`](examples/) 下的每个目录都是一个可以构建的项目，[03 —— 示例项目](docs/zh/03-examples.md) 说明每个示例演示什么。任意命令的完整选项可通过 `mcpp <cmd> --help` 查看，`mcpp <cmd> --agent-skill-doc` 给出该命令的用法说明（[docs/mcpp-skills](docs/mcpp-skills/mcpp/SKILL.md)）。
 
 **AI 辅助学习**：将以下提示词发给 AI 编码助手，可以快速了解 mcpp：
 
 ```
-阅读 https://github.com/mcpp-community/mcpp 仓库的
-.agents/skills/mcpp-usage/SKILL.md 和 docs/ 目录下的文档，
+运行 `mcpp --agent-skill-doc`，再阅读 https://github.com/mcpp-community/mcpp 仓库
+docs/ 目录下的文档，
 说明如何用 mcpp 创建一个带依赖的 C++23 模块项目。
 ```
 

@@ -117,3 +117,30 @@ right-aligned word (`Compiling`, `Finished`); an mcpp message starts with
 `<path>:<line>:<col>:`; and a next step is on its own line starting `help:`.
 Colour is off in a pipe unless `CLICOLOR_FORCE` or `FORCE_COLOR` asks for it.
 The words themselves carry no compatibility promise; the records above do.
+
+## 8. The usage the binary carries
+
+`mcpp --agent-skill-doc` prints how to use mcpp: the daily loop of commands,
+how a message reads, the output for programs, the statuses, and an index of
+the commands' sheets. `mcpp <command> --agent-skill-doc` prints the sheet of
+one command: when it applies, examples to copy, what it reads, writes and
+downloads, its usual refusals with their remedies, and what it may wait for.
+A subcommand without a sheet of its own answers with its nearest ancestor's.
+The sheets are part of the binary (2026.12.4.1+): the answer needs no project,
+no home and no network, and describes the release that prints it. An
+instruction for a particular agent can be the single line "run
+`mcpp --agent-skill-doc`".
+
+`mcpp --help` lists the command tree in its groups and ends with the line that
+points at the sheets; `mcpp help <command>` is `mcpp <command> --help`.
+
+A usage error is one line and at most two `help:` lines: the declared names
+closest to the word that was not understood, and the `--help` that lists what
+is. Asked for JSON (`--message-format json`, `--format json`), the same error
+is also a `mcpp.usage` envelope on standard output, whose diagnostic carries a
+`MCPP_USAGE_*` code and the closest names in `suggestions`
+([50](50-machine-output.md)). A command that needs a project and is run outside
+one says so and names the two next steps. `mcpp explain <code>` describes an
+`E` code, the `MCPP_*` code of a diagnostic and the reason token in brackets at
+the end of a refusal, with its remedy, and names the closest codes to one it
+does not hold.

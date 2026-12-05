@@ -188,6 +188,7 @@ int main() {
 | `mcpp::run_host(h)` *(protocol 17)* | `mcpp:run-host=` — `"same-arch"` or `"any"`; `runner.host` |
 | `mcpp::runner(tok)` *(2026.8.19.2+)* | `mcpp:runner=` — see below |
 | `mcpp::runner_spec` *(protocol 19)* | `mcpp:runner-spec=` — a runner as one statement, the table of data field for field; see below |
+| `mcpp::cps_package` *(protocol 22)* | `mcpp:cps-package=` — a package another build system installed, by its CPS description, applied as `include-dir`, `cflag`, `cxxflag`, `link-flag`, `runtime-search-dir` and `rerun-if-changed`; see below |
 | `mcpp::xpkg_dir(ns, name)` / `mcpp::xpkg_dir(name)` *(2026.8.19+)* | the payload directory of a package declared in `[xlings.workspace]` — by this manifest, or by a dependency compiled into this build program *(2026.9.6.6+)*; `""` when it was not declared or is not installed (see below) |
 | `mcpp::xpkg_source(ns, name)` / `mcpp::xpkg_program(ns, name)` *(protocol 15)* | where that payload comes from — `payload`, `override`, `pending`, or `""` — and the program an override named |
 | `mcpp::xpkg_request(ns, name)` / `mcpp::xpkg_pending()` *(protocol 15)* | the directory of a payload declared `provision = "on-request"`, asking for it when it is not installed yet; `xpkg_pending()` is then true and the program should return (see below) |
@@ -342,6 +343,27 @@ token calls, a `runner_spec` submitted twice for a name, one without a command,
 or a `host` other than the two words is refused before anything is applied.
 The token calls keep their meaning; overriding, `enabled` and the one supplier
 per name follow the rules of data.
+
+### `cps_package` — a package by its CPS description (2026.12.4.1+, protocol 22)
+
+```cpp
+mcpp::cps_package imaging;
+imaging.name = "Imaging";                       // the package's CPS name
+imaging.prefix("third_party/prefix");           // relative to the package root, or absolute; repeatable
+imaging.component("image");                     // none: the package's default components
+imaging.submit();
+```
+
+`version` requests a version and `configuration` overrides the profile's
+preference. The engine finds `<name>.cps` in the prefixes, checks its platform
+against the build's, closes the components over their requirements and
+applies what they state as the directives in the table above, before anything
+is applied or recorded: the program's record holds those directives, and a
+changed description runs the program again. The prefix exists when the program
+runs. The search, the match, the configuration and the refusals
+(`cps-no-matching-package`, `cps-components-unstated`,
+`cps-component-not-found`, `cps-description-invalid`) are stated in
+[14 — The Common Package Specification](14-cps.md).
 : `toolchain_dir` / `sysroot_dir` (2026.8.19.4+)
 
 ```cpp
@@ -1647,8 +1669,8 @@ reached, with the entry that would make it importable:
 
     error: build.mcpp imports 'mcpp.rules.spirv', and no build dependency provides it.
            ...
-             [build-dependencies.<namespace>]
-             <name> = { version = "..." }      # or `host-module = true` beside `tools`
+             [build-dependencies]
+             <namespace>.<name> = { version = "..." }      # or `host-module = true` beside `tools`
            declared without its library: mcpp.plugins (in [build-dependencies])
 
 **The module name is declared by the rule's source, and `mcpp.*` is reserved.**
@@ -1966,9 +1988,9 @@ int main() {
 }
 ```
 
-The entry asks for the library unless it lists `tools` or `artifacts`;
-`host-module = true` asks for it beside them, and `host-module = false`
-declines it (05 — Dependencies and Resolution). A library a dependency hands on
+The entry asks for the library unless it lists `tools` or `artifacts`, so it
+does not write `host-module = true`; that key asks for the library beside
+them, and `host-module = false` declines it (05 — Dependencies and Resolution). A library a dependency hands on
 with `reexport = true` is used the same way.
 
 #### The build programs' graph
@@ -2083,8 +2105,8 @@ rules-spirv = { sources = ["rules/spirv.cppm"], rule_module = "mcpp.rules.spirv"
 
 ```toml
 # a consumer
-[build-dependencies.mcpp]
-plugins = { version = "0.3.0", features = ["rules-spirv"] }
+[build-dependencies]
+mcpp.plugins = { version = "0.3.0", features = ["rules-spirv"] }
 ```
 
 The module set is the feature set: a unit whose feature is not active is not

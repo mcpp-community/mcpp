@@ -64,8 +64,11 @@ inline constexpr int kEnvelopeVersion = 1;
 // from what comes back.
 struct KindVersion { std::string_view kind; int version; };
 
-inline constexpr std::array<KindVersion, 16> kKinds{{
+inline constexpr std::array<KindVersion, 18> kKinds{{
     {"mcpp.env",             1},
+    // `mcpp self config --format json`: mcpp's keys of the home and the
+    // provider they choose, as mcpp resolved them (docs/50 §8).
+    {"mcpp.config",          1},
     {"mcpp.xpkg",            1},
     {"mcpp.cache",           1},
     // `mcpp why toolchain --format json`: what a build for one (target,
@@ -112,6 +115,11 @@ inline constexpr std::array<KindVersion, 16> kKinds{{
     {"mcpp.index",           1},
     // `mcpp pack --list-formats --format json` (§5.6).
     {"mcpp.pack.formats",    1},
+    // A usage error under `--message-format json` or `--format json`
+    // (design 2026-11-27 §3.9.2): no `data` of a command, the command the
+    // words reached (`data.command`) and one diagnostic, `MCPP_USAGE_*`, whose
+    // `suggestions` are the declared names closest to an unknown one.
+    {"mcpp.usage",           1},
 }};
 
 // What running a command does, beyond writing to stdout.
@@ -173,6 +181,9 @@ struct Diagnostic {
     // false: the terminal was not shown it (a `once` notice already said to this project, a note
     // under --quiet). Written only when false, so an envelope that has none is unchanged.
     bool        shown = true;
+    // The declared names closest to an unknown one, closest first (a usage
+    // error, `mcpp.usage`). Written only when there are any.
+    std::vector<std::string> suggestions;
 };
 
 // ── The envelope ───────────────────────────────────────────────────────────
@@ -252,6 +263,7 @@ inline nlohmann::json to_json(const Diagnostic& in) {
     };
     if (!d.path.empty()) j["path"] = d.path;
     if (!d.shown) j["shown"] = false;
+    if (!d.suggestions.empty()) j["suggestions"] = d.suggestions;
     if (d.range) {
         j["range"] = {
             {"start", {{"line", d.range->start.line}, {"column", d.range->start.column}}},

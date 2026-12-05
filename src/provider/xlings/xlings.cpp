@@ -17,6 +17,7 @@ import mcpp.home.files;
 import mcpp.log;
 import mcpp.ui;                 // closing notices of the refresh guard
 import mcpp.diag;
+import mcpp.provider.network;   // the mirror's advice, slow downloads
 import mcpp.home;
 import mcpp.xpkg_version;
 import mcpp.version_req;
@@ -56,12 +57,50 @@ namespace {
 
 // Right-pad a verb to 12 columns for bootstrap status lines, on standard
 // error: the stream mcpp.ui narrates on.
+// THROUGH THE NARRATION STREAM'S ONE WRITER (design 2026-11-27 §3.11.2, point
+// 4). A line written to standard error beside mcpp.ui moved the cursor under a
+// live region the module had drawn, so its next frame rose one row too few and
+// left the first bar of a download on the screen.
 void print_status(std::string_view verb, std::string_view msg) {
-    constexpr std::size_t W = 12;
-    if (verb.size() >= W) {
-        std::println(libc::stderr(), "{} {}", verb, msg);
-    } else {
-        std::println(libc::stderr(), "{}{} {}", std::string(W - verb.size(), ' '), verb, msg);
+    mcpp::ui::status(verb, msg);
+}
+
+// Which source a download is taken from: said when it changes after the first
+// attempt (a retry on another host is news); the first attempt is in -v.
+void print_source(std::string_view name, std::string_view host, int attempt) {
+    if (attempt <= 1)
+        mcpp::log::verbose("xlings", std::format("{} from {} (attempt {})", name, host, attempt));
+    else
+        print_status("Source", std::format("{} {} (attempt {})", name, host, attempt));
+}
+
+// WHAT A PACKAGE'S HOOKS SAID TO THE USER (protocol 1.20, `install_notices`):
+// a recipe's `log.warn` and `log.error`, by package, which an earlier provider
+// did not pass on (openxlings/xlings#721). Stated as notes once the install has
+// ended: they change nothing mcpp does, so `--strict` does not make a recipe's
+// words refuse a build. At most eight lines a package, as the provider's own
+// command line shows them; the rest is in the hook's log, which is named.
+void state_install_notices(std::string_view payloadJson) {
+    constexpr std::size_t kLines = 8;
+    const auto j = nlohmann::json::parse(payloadJson, nullptr, false);
+    if (!j.is_object() || !j.contains("packages") || !j["packages"].is_array()) return;
+    for (const auto& p : j["packages"]) {
+        if (!p.is_object() || !p.contains("notices") || !p["notices"].is_array()) continue;
+        const auto package = p.value("package", std::string{});
+        const auto& notices = p["notices"];
+        for (std::size_t i = 0; i < std::min(kLines, notices.size()); ++i) {
+            const auto& n = notices[i];
+            if (!n.is_object()) continue;
+            const auto hook = n.value("hook", std::string{});
+            mcpp::diag::note("xlings/hook", std::format("{}: {} (its {}hook{})", package, n.value("text", std::string{}),
+                                                        hook.empty() ? "" : hook + " ",
+                                                        n.value("level", std::string{}) == "error" ? ", as an error" : ""));
+        }
+        if (notices.size() > kLines) {
+            const auto log = p.contains("logs") && p["logs"].is_array() && !p["logs"].empty() && p["logs"][0].is_string()
+                ? p["logs"][0].get<std::string>() : std::string("the provider's log");
+            mcpp::diag::note("xlings/hook", std::format("{}: {} more lines in {}", package, notices.size() - kLines, log));
+        }
     }
 }
 
@@ -398,7 +437,8 @@ std::string unmet(const mcpp::provider::ProviderInfo& info) {
         return std::format("is {}, older than {}", info.version, pinned::kXlingsVersion);
     for (auto feature : {"index_dir", "index_store", "upstreams", "payload_status", "sync_index",
                          "payload_currency", "binding_state", "network_diagnostics",
-                         "download_socket_budgets", "read_only_queries", "store_roots"})
+                         "download_socket_budgets", "read_only_queries", "store_roots",
+                         "step_outcomes", "hook_notices"})
         if (std::ranges::find(info.features, feature) == info.features.end())
             return std::format("does not offer `{}`", feature);
     if (std::ranges::find(info.capabilities, "install_packages") == info.capabilities.end())
@@ -660,7 +700,7 @@ std::optional<std::filesystem::path> active_home_xpkgs() {
 namespace {
 
 // A version dir qualifies as a payload only if it has real content —
-// dot-prefixed entries (.xim-installed, .xpkg.lua) are install metadata,
+// dot-prefixed entries (.xim-installed, .xpkg/, .xpkg.lua) are install metadata,
 // and a dir holding nothing else is the husk a delegating index package
 // leaves behind (the payload lives under another prefix; issue #120).
 // When requiredRelPath is given, the dir must also contain that path.
@@ -700,11 +740,24 @@ payload_versions(const std::filesystem::path& xpkgs, std::string_view packageNam
     return out;
 }
 
+// The recipe a payload was installed with (xlings derived-state §4.1): from
+// 2026.12.5.1 an index of that one recipe, `.xpkg/pkgs/<dir>/<name>.lua`, beside
+// the libs it imports; an earlier client kept `.xpkg.lua` alone, and the payload
+// keeps it until a removal rewrites it.
+std::optional<std::filesystem::path> kept_recipe(const std::filesystem::path& payload, std::string_view name) {
+    std::error_code ec;
+    for (std::filesystem::directory_iterator dir(payload / ".xpkg" / "pkgs", ec), end; !ec && dir != end; dir.increment(ec))
+        if (const auto file = dir->path() / (std::string(name) + ".lua"); std::filesystem::is_regular_file(file, ec))
+            return file;
+    if (const auto file = payload / ".xpkg.lua"; std::filesystem::is_regular_file(file, ec)) return file;
+    return std::nullopt;
+}
+
 // What the payload `compilerBin` belongs to declares for `packageName` on this
 // host, one entry per descriptor that names the package: the requirement of its
 // runtime dependency (`xim:binutils@2.42.1` gives `2.42.1`, an unversioned one
-// gives ""). First the descriptor the payload was installed with
-// (`<version>/.xpkg.lua`), then the index's.
+// gives ""). First the recipe the payload was installed with (`kept_recipe`),
+// then the index's.
 //
 // TWO RECORDS, AND EITHER CAN BE THE ONE THIS STORE FOLLOWED. A home that
 // installed the payload installed the companions its own descriptor named; the
@@ -747,7 +800,8 @@ declared_requirements(const std::filesystem::path& xpkgs, const std::filesystem:
         if (r && std::ranges::find(out, *r) == out.end()) out.push_back(std::move(*r));
     };
     if (auto version = std::next(rel.begin()); version != rel.end())
-        if (auto body = read(xpkgs / *rel.begin() / *version / ".xpkg.lua")) add(requirement(*body));
+        if (auto kept = kept_recipe(xpkgs / *rel.begin() / *version, owner))
+            if (auto body = read(*kept)) add(requirement(*body));
     for (const auto& file : descriptor_candidates(xpkgs.parent_path(), owner))
         if (auto body = read(file)) { add(requirement(*body)); break; }
     return out;
@@ -1078,6 +1132,14 @@ std::vector<InvocationVar> invocation_env(const Env& env) {
     }
     if (mcpp::effects::offline_mode())
         vars.push_back({"XLINGS_NET_UNREACHABLE", "mcpp runs offline", true});
+    // ONE LIMIT FOR EVERY WAIT OF THE COMMAND (design 2026-11-27 §3.11.2
+    // point 11): a stated wait limit reaches the provider's own state lock as
+    // XLINGS_LOCK_TIMEOUT, in whole seconds. There `0` waits without end, so
+    // mcpp's `0` (do not wait) is its shortest wait, one second.
+    if (const auto limit = mcpp::home::wait_limit()) {
+        const auto seconds = std::max<long long>(1, (limit->count() + 999) / 1000);
+        vars.push_back({"XLINGS_LOCK_TIMEOUT", std::to_string(seconds), true});
+    }
     return vars;
 }
 
@@ -1118,12 +1180,20 @@ namespace {
 // takes the turn; a caller already holding it (an install in prepare) nests.
 // When the provider writes atomically, the turn orders writers that no longer
 // collide, and costs a lock per install.
-void hold_state_turn(std::optional<mcpp::home::Turn>& t, const Env& env, std::string_view what) {
-    t.emplace(state_dir(env), mcpp::provider::kStateTurn, what, std::chrono::seconds(2),
-              [](std::string_view holder) {
-                  mcpp::log::verbose("xlings", std::format("waiting for the provider's state turn{}{}",
-                                                           holder.empty() ? "" : ", held by ", holder));
-              });
+// False when the turn is not held: the wait limit passed, or its lock cannot
+// be taken. The refusal is said here, once, and the writer does not write.
+[[nodiscard]] std::string refused_turn(const std::optional<mcpp::home::Turn>& t) {
+    if (!t || !t->failure()) return {};
+    return std::format("{} [{}]", t->failure()->message(), t->failure()->token());
+}
+[[nodiscard]] bool hold_state_turn(std::optional<mcpp::home::Turn>& t, const Env& env, std::string_view what) {
+    t.emplace(state_dir(env), mcpp::provider::kStateTurn,
+              mcpp::home::LockRequest{.resource = "the install state of this home", .doing = std::string(what)});
+    if (auto why = refused_turn(t); !why.empty()) {
+        mcpp::ui::error(why);
+        return false;
+    }
+    return true;
 }
 bool writes_state(std::string_view capability) {
     return capability == "install_packages" || capability == "add_repo" || capability == "remove_repo";
@@ -1132,7 +1202,7 @@ bool writes_state(std::string_view capability) {
 
 void select_runtime(const Env& env, std::string_view runtimeId) {
     std::optional<mcpp::home::Turn> turn;
-    hold_state_turn(turn, env, "choosing the runtime");
+    if (!hold_state_turn(turn, env, "choosing the runtime")) return;
     auto inv = invocation(env, { "config", "--runtime", std::string(runtimeId) });
     inv.options.streams = mcpp::run::Streams::discard;
     (void)mcpp::run::execute(inv.argv, inv.options);
@@ -1301,6 +1371,31 @@ std::optional<Event> parse_event_line(std::string_view line) {
 
 namespace {
 std::optional<BootstrapProgress> download_progress_of(std::string_view line);
+
+// SLOW DOWNLOADS OF ONE INSTALL (design 2026-11-27 §3.13.2, item 11): the bytes
+// its files gained over the last 30 s, below 100 KB/s, are said once with the
+// advice; the install goes on. The seconds are the provider's (`elapsedSec` of
+// each frame), the time its downloads took, not the time mcpp read the frames.
+class SlowDownloads {
+public:
+    explicit SlowDownloads(const Env& env) : env_(env) {}
+    void observe(const BootstrapProgress& p) {
+        std::uint64_t total = 0;
+        bool active = false;
+        for (const auto& f : p.files) {
+            total += static_cast<std::uint64_t>(std::max(0.0, f.downloadedBytes));
+            active |= f.started && !f.finished;
+        }
+        const auto at = std::chrono::steady_clock::time_point{} + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                                                    std::chrono::duration<double>(std::max(0.0, p.elapsedSec)));
+        if (watch_.observe(total, active, at))
+            mcpp::provider::network::trouble("network/slow", std::format(
+                "downloads are slow: {:.0f} KB/s over the last 30 s", watch_.rate() / 1024), configured_mirror(env_));
+    }
+private:
+    const Env& env_;
+    mcpp::provider::network::SlowWatch watch_;
+};
 }
 
 std::expected<CallResult, std::string>
@@ -1317,7 +1412,12 @@ call(const Env& env, std::string_view capability,
     // split an event; discarding it lost the one line that names a rejection.
     // It is read only when the call fails.
     std::optional<mcpp::home::Turn> turn;
-    if (writes_state(capability)) hold_state_turn(turn, env, std::format("xlings {}", capability));
+    if (writes_state(capability)) {
+        turn.emplace(state_dir(env), mcpp::provider::kStateTurn,
+                     mcpp::home::LockRequest{.resource = "the install state of this home",
+                                             .doing = std::format("xlings {}", capability)});
+        if (auto why = refused_turn(turn); !why.empty()) return std::unexpected(why);
+    }
     auto inv = invocation(env, { "interface", std::string(capability), "--args", std::string(argsJson) });
     const auto cmd = mcpp::build::command_line::display(inv.argv);
 
@@ -1338,19 +1438,21 @@ call(const Env& env, std::string_view capability,
     InstallDeadline deadline;
     std::string progressDeadlineReason;
     std::map<std::string, int> sourceAttempts;
+    SlowDownloads slow{env};
     inv.options.streams = mcpp::run::Streams::output_error_kept;
     inv.options.on_line = [&](std::string_view line) {
             if (line.empty()) return;
             if (installing) {
                 deadline.observe(line);
-                if (!mcpp::ui::is_quiet())
-                    if (const auto progress = download_progress_of(line))
+                if (const auto progress = download_progress_of(line)) {
+                    slow.observe(*progress);
+                    if (!mcpp::ui::is_quiet())
                         for (const auto& file : progress->files)
                             if (!file.sourceHost.empty() && sourceAttempts[file.name] != file.sourceAttempt) {
                                 sourceAttempts[file.name] = file.sourceAttempt;
-                                print_status("Source", std::format("{} {} (attempt {})",
-                                    file.name, file.sourceHost, file.sourceAttempt));
+                                print_source(file.name, file.sourceHost, file.sourceAttempt);
                             }
+                }
             }
 
             auto ev = parse_event_line(line);
@@ -1391,14 +1493,17 @@ call(const Env& env, std::string_view capability,
     const auto ran = mcpp::run::execute(inv.argv, inv.options);
     const int rc = ran.exit_code;
     const bool timedOut = ran.timed_out;
+    for (const auto& d : result.dataEvents)
+        if (d.dataKind == "install_notices") state_install_notices(d.payloadJson);
     if (timedOut) {
         result.exitCode = result.exitCode != 0 ? result.exitCode : 124;
         const auto message = progressDeadlineReason.empty()
             ? std::format("provider {} exceeded its process deadline and was stopped", capability)
             : std::format("provider {} stopped: {}", capability, progressDeadlineReason);
+        if (installing || syncing) mcpp::provider::network::remember(configured_mirror(env));
         if (!result.error) result.error = ErrorEvent{
             installing || syncing ? "E_NETWORK" : "E_PROVIDER_TIMEOUT", message,
-            installing || syncing ? "check proxy settings or use mcpp self config --mirror auto|CN|GLOBAL"
+            installing || syncing ? mcpp::provider::network::advice(configured_mirror(env))
                                   : "retry the local provider operation", true};
         result.stderrTail.push_back(message);
     }
@@ -1671,7 +1776,7 @@ int install_with_progress(const Env& env, std::string_view target,
     if (!quiet) print_status("Installing", target);
     mcpp::effects::note_network_access();
     std::optional<mcpp::home::Turn> turn;
-    hold_state_turn(turn, env, std::format("installing {}", target));
+    if (!hold_state_turn(turn, env, std::format("installing {}", target))) return 1;
     auto inv = invocation(env, { "interface", "install_packages", "--args", argsJson });
 
     int resultExitCode = -1;
@@ -1679,6 +1784,8 @@ int install_with_progress(const Env& env, std::string_view target,
     mcpp::ui::DownloadProgress download;
     InstallDeadline deadline;
     std::string progressDeadlineReason;
+    std::vector<std::string> notices;   // `install_notices` payloads, stated after the install
+    SlowDownloads slow{env};
 
     auto handle_line = [&](std::string_view line) {
         deadline.observe(line);
@@ -1686,6 +1793,11 @@ int install_with_progress(const Env& env, std::string_view target,
         auto kind = ls.find_str("kind");
         if (kind == "result") {
             resultExitCode = static_cast<int>(ls.find_num("exitCode"));
+            return;
+        }
+        if (kind == "data" && ls.find_str("dataKind") == "install_notices") {
+            if (const auto j = nlohmann::json::parse(line, nullptr, false); j.is_object() && j.contains("payload"))
+                notices.push_back(j["payload"].dump());
             return;
         }
         if (kind == "error") {
@@ -1713,10 +1825,11 @@ int install_with_progress(const Env& env, std::string_view target,
         if (kind != "data" || ls.find_str("dataKind") != "download_progress") return;
         const auto prog = download_progress_of(line);
         if (!prog) return;
+        slow.observe(*prog);
         for (const auto& file : prog->files) {
             if (!quiet && !file.sourceHost.empty() && sourceAttempts[file.name] != file.sourceAttempt) {
                 sourceAttempts[file.name] = file.sourceAttempt;
-                print_status("Source", std::format("{} {} (attempt {})", file.name, file.sourceHost, file.sourceAttempt));
+                print_source(file.name, file.sourceHost, file.sourceAttempt);
             }
         }
         if (cb) cb(*prog);
@@ -1744,11 +1857,13 @@ int install_with_progress(const Env& env, std::string_view target,
         if (!idleTimedOut && resultExitCode == 0 && closeRc == 0) download.finish();
         else download.finish_failed();
     }
+    for (const auto& payload : notices) state_install_notices(payload);
     if (idleTimedOut) {
         const auto reason = progressDeadlineReason.empty() ? "provider process deadline exceeded"
                                                          : progressDeadlineReason;
         mcpp::log::warn("xlings", std::format("package install stopped: {}", reason));
-        if (!quiet) print_status("Network", std::format("Download stopped: {}; check proxy/mirror settings", reason));
+        mcpp::provider::network::trouble("network/unreachable", std::format("download stopped: {}", reason),
+                                         configured_mirror(env));
         return resultExitCode > 0 ? resultExitCode : 124;
     }
     return (resultExitCode != -1) ? resultExitCode : closeRc;
@@ -1756,14 +1871,14 @@ int install_with_progress(const Env& env, std::string_view target,
 
 int install_direct(const Env& env, std::string_view target, bool quiet) {
     std::optional<mcpp::home::Turn> turn;
-    hold_state_turn(turn, env, std::format("installing {}", target));
+    if (!hold_state_turn(turn, env, std::format("installing {}", target))) return 1;
     auto inv = invocation(env, { "install", std::string(target), "-y" });
     mcpp::effects::note_network_access();
     // An empty standard input. Lines are passed through as the inherited
     // terminal showed them before, unless the caller asked for quiet. They are
     // xlings' own progress text, narration: standard error.
     inv.options.streams = quiet ? mcpp::run::Streams::discard : mcpp::run::Streams::output_error_shown;
-    inv.options.on_line = [](std::string_view line) { std::println(libc::stderr(), "{}", line); };
+    inv.options.on_line = [](std::string_view line) { mcpp::ui::block(std::string(line) + "\n"); };
     inv.options.total = std::chrono::duration_cast<std::chrono::milliseconds>(kDirectInstallTimeout);
     const auto ran = mcpp::run::execute(inv.argv, inv.options);
     const bool timedOut = ran.timed_out;
@@ -1778,7 +1893,7 @@ int install_direct(const Env& env, std::string_view target, bool quiet) {
 namespace {
 int run_shown(Invocation inv) {
     inv.options.streams = mcpp::run::Streams::output_error_shown;
-    inv.options.on_line = [](std::string_view line) { std::println(libc::stderr(), "{}", line); };
+    inv.options.on_line = [](std::string_view line) { mcpp::ui::block(std::string(line) + "\n"); };
     inv.options.total = std::chrono::duration_cast<std::chrono::milliseconds>(kDirectInstallTimeout);
     const auto ran = mcpp::run::execute(inv.argv, inv.options);
     if (ran.timed_out)
@@ -1799,7 +1914,7 @@ int download_to(const Env& env, std::span<const std::string> refs, const std::fi
 
 int install_from(const Env& env, const std::filesystem::path& dir, std::span<const std::string> refs) {
     std::optional<mcpp::home::Turn> turn;
-    hold_state_turn(turn, env, std::format("installing from {}", dir.string()));
+    if (!hold_state_turn(turn, env, std::format("installing from {}", dir.string()))) return 1;
     std::vector<std::string> args{"install", "--from", dir.string()};
     args.insert(args.end(), refs.begin(), refs.end());
     args.push_back("-y");
@@ -1810,7 +1925,7 @@ int collect_store(const Env& env, bool dryRun) {
     // A collection removes payloads an install of another process may be
     // about to name: it holds the turn every writer of the home's state holds.
     std::optional<mcpp::home::Turn> turn;
-    if (!dryRun) hold_state_turn(turn, env, "collecting the store");
+    if (!dryRun && !hold_state_turn(turn, env, "collecting the store")) return 1;
     std::vector<std::string> args{"self", "clean"};
     if (dryRun) args.push_back("--dry-run");
     return run_shown(invocation(env, std::move(args)));
@@ -1892,20 +2007,20 @@ void seed_xlings_json(const Env& env,
     if (!penv.workspace.empty()) emit_obj("workspace", penv.workspace);
     if (!penv.subos.empty())
         json += std::format("  \"subos\": \"{}\",\n", json_escape(penv.subos));
-    json += "  \"lang\": \"en\",\n";
-    json += std::format("  \"mirror\": \"{}\"\n", json_escape(mirror));
-    json += "}\n";
+    json += "  \"lang\": \"en\"";
+    if (!mirror.empty()) json += std::format(",\n  \"mirror\": \"{}\"", json_escape(mirror));
+    json += "\n}\n";
     write_file(path, json);
 }
 
-int config_show(const Env& env) {
+// The top-level `mirror` key of the home's configuration; none when the file
+// is missing or unreadable.
+std::string configured_mirror(const Env& env) {
     std::ifstream file(env.home / ".xlings.json", std::ios::binary);
-    if (!file) {
-        std::println("mirror = auto (default; registry configuration is not initialized)");
-        return 0;
-    }
-    std::cout << file.rdbuf();
-    return 0;
+    if (!file) return {};
+    const auto doc = nlohmann::json::parse(file, nullptr, false);
+    if (!doc.is_object() || !doc.contains("mirror") || !doc["mirror"].is_string()) return {};
+    return doc["mirror"].get<std::string>();
 }
 
 int config_set_mirror(const Env& env, std::string_view mirror, bool quiet) {
@@ -1953,15 +2068,15 @@ void ensure_init(const Env& env, bool quiet) {
     Env globalEnv = env;
     globalEnv.projectDir.clear();
     std::optional<mcpp::home::Turn> turn;
-    hold_state_turn(turn, globalEnv, "initialising the sandbox");
+    if (!hold_state_turn(turn, globalEnv, "initialising the sandbox")) return;
     auto inv = invocation(globalEnv, { "self", "init" });
     inv.options.streams = mcpp::run::Streams::discard;
     inv.options.total = std::chrono::seconds{120};
     const int rc = mcpp::run::execute(inv.argv, inv.options).exit_code;
     if (rc != 0 && !quiet) {
-        std::println(libc::stderr(),
-            "warning: `xlings self init` failed for sandbox at '{}'",
-            env.home.string());
+        mcpp::diag::degraded("provider/sandbox-init",
+            std::format("`xlings self init` failed for the sandbox at '{}'", env.home.string()),
+            "packages that are installed into the sandbox may fail to install");
     }
 
     // The first real `xlings install` (the next bootstrap step) triggers
@@ -1994,9 +2109,9 @@ void ensure_patchelf(const Env& env, bool quiet,
     int rc = install_with_progress(env,
         std::format("xim:patchelf@{}", pinned::kPatchelfVersion), cb, quiet);
     if (rc != 0 && !quiet) {
-        std::println(libc::stderr(),
-            "warning: failed to bootstrap patchelf into mcpp sandbox; "
-            "subsequent xim installs may skip ELF rewriting");
+        mcpp::diag::degraded("provider/patchelf-bootstrap",
+            "patchelf could not be installed into mcpp's sandbox",
+            "later installs may skip rewriting the interpreter and search paths of ELF files");
     }
 }
 
@@ -2043,10 +2158,9 @@ void ensure_ninja(const Env& env, bool quiet,
     if (rc != 0 && !other.empty()) {
         std::ofstream(attempt) << pinned::kNinjaVersion << "\n";
         if (!quiet)
-            std::println(libc::stderr(),
-                "warning: ninja {} could not be installed (exit {}); builds run ninja {}, which "
-                "lacks the correction of ninja-build/ninja#2662",
-                pinned::kNinjaVersion, rc, other);
+            mcpp::diag::degraded("provider/ninja-pin",
+                std::format("ninja {} could not be installed (exit {})", pinned::kNinjaVersion, rc),
+                std::format("builds run ninja {}, which lacks the correction of ninja-build/ninja#2662", other));
         return;
     }
     if (rc != 0) {
@@ -2055,19 +2169,20 @@ void ensure_ninja(const Env& env, bool quiet,
         // home takes that one and says what it lacks, and the pin is asked
         // again after a day.
         if (!quiet)
-            std::println(libc::stderr(),
-                "warning: ninja {} could not be installed (exit {}); installing ninja {}, which "
-                "lacks the correction of ninja-build/ninja#2662",
-                pinned::kNinjaVersion, rc, pinned::kNinjaBaseVersion);
+            mcpp::diag::degraded("provider/ninja-pin",
+                std::format("ninja {} could not be installed (exit {}); installing ninja {}",
+                            pinned::kNinjaVersion, rc, pinned::kNinjaBaseVersion),
+                std::format("builds run ninja {}, which lacks the correction of ninja-build/ninja#2662",
+                            pinned::kNinjaBaseVersion));
         rc = install_with_progress(env,
             std::format("xim:ninja@{}", pinned::kNinjaBaseVersion), cb, quiet);
         std::error_code ec;
         if (rc == 0 && std::filesystem::exists(root, ec)) std::ofstream(attempt) << pinned::kNinjaVersion << "\n";
     }
     if (rc != 0 && !quiet) {
-        std::println(libc::stderr(),
-            "warning: failed to bootstrap ninja into mcpp sandbox (exit {})",
-            rc);
+        mcpp::diag::degraded("provider/ninja-bootstrap",
+            std::format("ninja could not be installed into mcpp's sandbox (exit {})", rc),
+            "builds use a ninja found on PATH, or cannot run");
     }
 }
 
@@ -2294,10 +2409,12 @@ int update_index_unguarded(const Env& env, bool quiet) {
             return 0;
         }
         auto waited = mcpp::home::FileLock::acquire(
-            paths::index_data(env), ".lock", "a refresh of the package index",
-            std::chrono::milliseconds(500), [&](std::string_view) {
-                if (!quiet) print_status("Waiting", "for the package index another mcpp is refreshing");
-            });
+            paths::index_data(env), ".lock",
+            {.resource = "the package index another mcpp is refreshing", .doing = "refreshing the package index"});
+        if (!waited) {
+            mcpp::ui::error(waited.error().message() + std::format(" [{}]", waited.error().token()));
+            return 1;
+        }
         return 0;
     }
 
@@ -2358,11 +2475,11 @@ int update_index_unguarded(const Env& env, bool quiet) {
         // would only be waited on three times. The caller treats the refresh as
         // failed and resolves from the local index, as it does for any failure.
         if (timedOut) {
-            std::println(libc::stderr(),
-                "warning: the package index refresh did not finish within {} seconds and was "
-                "stopped; continuing with the local index "
-                "(the bound is [index] refresh_timeout in mcpp's config.toml)",
-                refreshBound.count());
+            mcpp::diag::degraded("index/refresh-timeout",
+                std::format("the package index refresh did not finish within {} seconds and was stopped",
+                            refreshBound.count()),
+                "the build continues with the local index, which may not have the newest versions",
+                "the bound is [index] refresh_timeout in mcpp's config.toml");
             return rc != 0 ? rc : 124;
         }
         if (attempt < kMaxAttempts) {
@@ -2377,9 +2494,9 @@ int update_index_unguarded(const Env& env, bool quiet) {
     // the TTL refresh before a build), which continues with the local index;
     // `mcpp index update` reports the failure itself.
     if (quiet)
-        std::println(libc::stderr(),
-            "warning: the package index refresh failed after {} attempts (exit {}); "
-            "continuing with the local index", kMaxAttempts, rc);
+        mcpp::diag::degraded("index/refresh-failed",
+            std::format("the package index refresh failed after {} attempts (exit {})", kMaxAttempts, rc),
+            "the build continues with the local index, which may not have the newest versions");
     return rc;
 }
 } // namespace

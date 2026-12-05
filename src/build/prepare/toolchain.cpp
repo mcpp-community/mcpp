@@ -1454,23 +1454,18 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
     // For hosted targets that are not PE. On PE the MSVC runtime is always
     // multithreaded and mingw-w64's threading model belongs to its payload; a
     // freestanding target has no thread library to select.
-    state.abiThreadsRendered = [&] {
-        if (!state.m->buildConfig.abiThreads) return false;
+    state.abi = {};
+    {
         const auto abiTriple = mcpp::toolchain::triple::parse(
             state.overrides.target_triple.empty()
                 ? mcpp::toolchain::triple::host_triple().str()
                 : state.overrides.target_triple);
-        return abiTriple && !abiTriple->is_pe() && !abiTriple->is_freestanding();
-    }();
+        if (state.m->buildConfig.abiThreads && abiTriple && !abiTriple->is_pe() && !abiTriple->is_freestanding())
+            state.abi.threads = "-pthread";
+    }
     state.add_once = [](std::vector<std::string>& v, std::string_view flag) {
         if (std::ranges::find(v, flag) == v.end()) v.emplace_back(flag);
     };
-    if (state.abiThreadsRendered) {
-        state.add_once(state.m->buildConfig.dialectCxxflags, "-pthread");
-        state.add_once(state.m->buildConfig.cflags, "-pthread");
-        state.add_once(state.m->buildConfig.ldflags, "-pthread");
-        state.add_once(state.m->buildConfig.graphLdflags, "-pthread");
-    }
     // `[target.<selector>.abi] exceptions` -- design 2026-09-12 (the UI
     // framework record), section 2.1, A1: the second `abi` member, the
     // ROOT's statement, rendered once. Reaches the dialect flag set (every
@@ -1500,21 +1495,21 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
             if (auto const* row = mcpp::toolchain::target::find_row(t->str()); row && !row->exceptions.empty()) {
                 state.m->buildConfig.abiExceptions = true;
                 state.m->buildConfig.abiExceptionsModel = std::string(row->exceptions);
-                // The long jump follows WebAssembly exception handling (D6),
-                // stated for the C translation units too, which do not read
-                // the C++ flag; under another model it is the SDK's default.
-                if (!state.m->buildConfig.abiLongjmpDeclared && row->exceptions == "wasm") {
-                    state.m->buildConfig.abiLongjmpDeclared = true;
-                    state.m->buildConfig.abiLongjmpModel = "wasm";
-                }
             }
     const bool abiExceptionsRendered = state.m->buildConfig.abiExceptions && emscripten;
-    if (abiExceptionsRendered) {
-        const char* flag = state.m->buildConfig.abiExceptionsModel == "wasm"
+    if (abiExceptionsRendered)
+        state.abi.exceptions = state.m->buildConfig.abiExceptionsModel == "wasm"
             ? "-fwasm-exceptions" : "-fexceptions";
-        state.add_once(state.m->buildConfig.dialectCxxflags, flag);
-        state.add_once(state.m->buildConfig.ldflags, flag);
-        state.add_once(state.m->buildConfig.graphLdflags, flag);
+    // THE LONG JUMP FOLLOWS WEBASSEMBLY EXCEPTION HANDLING when unstated (D6),
+    // whether the row or the project stated the exception model: emcc's
+    // `-fwasm-exceptions` alone leaves `setjmp` on the JavaScript model, and a
+    // C unit's `longjmp` then fails the link (`undefined symbol:
+    // emscripten_longjmp`; measured, M3). Under another model it is the SDK's
+    // default, which follows the exception model.
+    if (abiExceptionsRendered && !state.m->buildConfig.abiLongjmpDeclared
+        && state.m->buildConfig.abiExceptionsModel == "wasm") {
+        state.m->buildConfig.abiLongjmpDeclared = true;
+        state.m->buildConfig.abiLongjmpModel = "wasm";
     }
     // `[target.<selector>.abi] longjmp` -- the third member (2026.11.12.1):
     // how `sigsetjmp`/`siglongjmp` cross the WebAssembly boundary. The flag
@@ -1550,13 +1545,10 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
                 state.m->buildConfig.abiLongjmpModel,
                 state.m->buildConfig.abiExceptionsModel.empty()
                     ? std::string("js") : state.m->buildConfig.abiExceptionsModel));
-        const std::string flag = "-sSUPPORT_LONGJMP="
+        state.abi.longjmp = "-sSUPPORT_LONGJMP="
             + (wasmLongjmp ? std::string("wasm") : std::string("emscripten"));
-        state.add_once(state.m->buildConfig.dialectCxxflags, flag);
-        state.add_once(state.m->buildConfig.cflags, flag);
-        state.add_once(state.m->buildConfig.ldflags, flag);
-        state.add_once(state.m->buildConfig.graphLdflags, flag);
     }
+    render_abi(state.abi, state.m->buildConfig, AbiPlace::Root);
     // #851: emcc runs wasm-opt and minifies the JavaScript launcher AT THE
     // LINK, from the optimisation level the link is given; a link without
     // one is -O0 whatever the compiles were. The profile's level reaches it.

@@ -248,6 +248,9 @@ struct Layer {
     // The package was added to the graph by the target's platform (SPEC-013
     // §4.3): still a graph package, reported as the platform's.
     bool        byPlatform = false;
+    // Supplied by a toolchain named by path, not by a payload of the
+    // ecosystem: reported as `custom` (design 2026-11-27 §3.1.2).
+    bool        custom = false;
     // The kernel-abi layer's measured version, where its headers are a
     // package of the system's (design 2026-11-22 §3.4, §3.8): "6.18.64".
     std::string version;
@@ -588,6 +591,9 @@ struct Inputs {
     // show the whole stack rather than the part of it packages happen to fill.
     std::string compilerFamily;        // "llvm" / "gcc" / "msvc"
     std::string compilerVersion;
+    // The compiler is a tree named by path: what it supplies itself (the
+    // compiler, its runtime, its C++ library) is reported as `custom`.
+    bool        compilerFromTree = false;
 
     // THE C LIBRARY THE TRIPLE ASKED FOR, WHICH IS NOT THE SAME QUESTION AS
     // WHICH ONE RESOLVED.
@@ -808,6 +814,9 @@ inline TargetSide resolve(const Inputs& in) {
     else
         ts.cxx = { Origin::None, {}, {}, false };
     ts.cxxOverBaseMeasured = ts.cAbi.origin == Origin::Xpkg && in.sysrootFitsPayloadCxx;
+    if (in.compilerFromTree)
+        for (Layer* l : {&ts.compiler, &ts.compilerRuntime, &ts.cxx})
+            if (l->origin == Origin::Payload) l->custom = true;
 
     return ts;
 }
@@ -1108,6 +1117,7 @@ inline std::string format_layers(const TargetSide& ts, bool verbose) {
         // One column layout whether or not an implementation is named, so the
         // rows read as a table rather than as a list of sentences.
         const std::string_view from = l.byPlatform ? std::string_view("platform")
+                                    : l.custom     ? std::string_view("custom")
                                                    : origin_name(l.origin);
         const auto shown = l.version.empty() ? l.interfaceName
                                              : std::format("{} {}", l.interfaceName, l.version);

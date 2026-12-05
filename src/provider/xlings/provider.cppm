@@ -401,8 +401,8 @@ public:
         std::filesystem::remove_all(link, ec);
         return {};
     }
-    int show_config() const override { return config_show(env_); }
     int set_mirror(std::string_view mirror, bool quiet) const override { return config_set_mirror(env_, mirror, quiet); }
+    std::string mirror() const override { return configured_mirror(env_); }
     mcpp::provider::NetworkReport check_network(std::chrono::milliseconds budget) const override {
         return network_check(env_, budget);
     }

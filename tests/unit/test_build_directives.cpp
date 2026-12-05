@@ -58,7 +58,9 @@ UTest every_row_is_internally_consistent{"BuildDirectives/EveryRowIsInternallyCo
         // A RerunKey directive feeds only the re-run key, so it must NOT be
         // persisted as a `d` record; everything else must be, or a cache hit
         // would silently apply less than the program asked for.
-        if (def.scope == dirs::Scope::RerunKey)
+        // A Declaration is expanded into other directives before the record
+        // is written, so it is never persisted either.
+        if (def.scope == dirs::Scope::RerunKey || def.scope == dirs::Scope::Declaration)
             expect(def.tag.empty()) << def.wire;
         else
             expect(!def.tag.empty()) << def.wire;
@@ -1131,14 +1133,30 @@ UTest deploy_row_is_protocol_eleven_with_link_global_scope_and_a_tag{"BuildDirec
     expect(eq(def->scope, dirs::Scope::LinkGlobal));
     expect(eq(def->sinceProtocol, 11));
     expect(!(def->tag.empty()));
-    expect(eq(dirs::kProtocolVersion, 21));
+    expect(eq(dirs::kProtocolVersion, 22));
 }};
 
-UTest protocol_twenty_one_is_accepted_and_twenty_two_is_not{"BuildDirectives/ProtocolTwentyOneIsAcceptedAndTwentyTwoIsNot", [] {
-    auto ok = parse("mcpp:protocol=21\n");
+UTest protocol_twenty_two_is_accepted_and_twenty_three_is_not{"BuildDirectives/ProtocolTwentyTwoIsAcceptedAndTwentyThreeIsNot", [] {
+    auto ok = parse("mcpp:protocol=22\n");
     expect(!(dirs::protocol_error(ok).has_value()));
-    auto no = parse("mcpp:protocol=22\n");
+    auto no = parse("mcpp:protocol=23\n");
     expect(dirs::protocol_error(no).has_value());
+}};
+
+// Design 2026-11-27 §3.12.2 two: a package declared by its CPS description is a
+// declaration of protocol 22, held in its slot until the engine expands it and
+// never written to the record.
+UTest cps_package_is_a_protocol_twenty_two_declaration{"BuildDirectives/CpsPackageIsAProtocolTwentyTwoDeclaration", [] {
+    auto def = dirs::find_by_wire("cps-package");
+    expect(fatal(ne(def, nullptr)));
+    expect(eq(def->scope, dirs::Scope::Declaration));
+    expect(eq(def->sinceProtocol, 22));
+    expect(def->tag.empty());
+    auto d = parse("mcpp:protocol=22\nmcpp:cps-package={\"name\":\"zlib\",\"prefixes\":[\"p\"]}\n");
+    expect(eq(d.at(dirs::Slot::CpsPackages).size(), std::size_t{1}));
+    std::ostringstream os;
+    dirs::serialize(os, d);
+    expect(!os.str().contains("zlib")) << "the record holds what a declaration was read into";
 }};
 
 // Design 2026-11-21 §3.7: a deprecated reading a typed reader applied is an

@@ -41,6 +41,10 @@ std::filesystem::path place(const std::filesystem::path& to);
 // a link that is the same file or a copy of it.
 bool is_this_engine(const std::filesystem::path& named);
 
+// Whether the directory's link of `epoch` is this engine already: `refresh`
+// then changes nothing (a build that shares the directory asks first).
+bool current(const std::filesystem::path& outputDir, int epoch);
+
 } // namespace mcpp::build::graph_engine
 
 namespace mcpp::build::graph_engine {
@@ -103,6 +107,10 @@ std::filesystem::path place(const std::filesystem::path& to) {
                          std::format("the build directory's link to this mcpp could not be made: {}", ec.message()),
                          "the graph names this mcpp's own path, so the next mcpp compiles every unit again");
     return self;
+}
+
+bool current(const std::filesystem::path& outputDir, int epoch) {
+    return same_engine(link(outputDir, epoch), mcpp::invocation::self_exe_path());
 }
 
 std::filesystem::path refresh(const std::filesystem::path& outputDir, int epoch) {

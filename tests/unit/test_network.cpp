@@ -3,6 +3,7 @@ import std;
 import mcpplibs.mtest;
 import mcpp.provider;
 import mcpp.provider.xlings;
+import mcpp.provider.network;
 import mcpplibs.os.platform;
 import mcpp.invocation;
 import mcpp.run;
@@ -233,14 +234,17 @@ UTest legacy_status_and_handshake_do_not_write_the_selected_home{"NetworkCheck/L
 
 UTest bootstrap_requires_download_budgets_and_read_only_queries{"NetworkCheck/BootstrapRequiresDownloadBudgetsAndReadOnlyQueries", [] {
     // And `store_roots` (xlings 2026.11.23.1): a provider whose collection does
-    // not read roots is not asked for one.
+    // not read roots is not asked for one. And `step_outcomes`, `hook_notices`
+    // (2026.12.5.2): a refused node fails its install, and what a hook said
+    // arrives as data.
     mcpp::provider::ProviderInfo info;
     info.answered = true;
     info.version = "9999.1.1.1";
     info.capabilities = {"install_packages"};
     info.features = {"index_dir", "index_store", "upstreams", "payload_status", "sync_index",
                      "payload_currency", "binding_state"};
-    for (const auto* feature : {"network_diagnostics", "download_socket_budgets", "read_only_queries", "store_roots"}) {
+    for (const auto* feature : {"network_diagnostics", "download_socket_budgets", "read_only_queries", "store_roots",
+                                "step_outcomes", "hook_notices"}) {
         expect(ne(mcpp::provider::xlings::unmet(info).find(feature), std::string::npos));
         info.features.push_back(feature);
     }
@@ -282,4 +286,53 @@ wait
         expect(eq(std::filesystem::file_size(ticks), before))
             << (metadata ? "metadata" : "resource") << " deadline left a descendant writing";
     }
+}};
+
+// THE MIRROR'S INITIAL VALUE (design 2026-11-27 §3.13.2, items 4 and 5): mainland China's time
+// zone gives CN; a zone elsewhere gives GLOBAL whatever the language; a zone that says nothing
+// (UTC, unknown) leaves it to the locale's region. The check keeps the prior unless only the
+// other region was reached.
+UTest the_mirror_is_chosen_by_where_the_user_is{"Network/TheMirrorIsChosenByWhereTheUserIs", [] {
+    namespace net = mcpp::provider::network;
+    using L = net::Locale;
+    auto s = [](const char* v) { return std::optional<std::string>(v); };
+    expect(eq(net::prior(L{s("Asia/Shanghai"), s("US")}), std::string_view("CN"))) << "a developer in China with en_US";
+    expect(eq(net::prior(L{s("China Standard Time"), std::nullopt}), std::string_view("CN"))) << "Windows' key";
+    expect(eq(net::prior(L{s("China Standard Time"), s("HK")}), std::string_view("GLOBAL")))
+        << "Windows names Hong Kong's zone as Beijing's: the region decides";
+    expect(eq(net::basis(L{s("China Standard Time"), s("CN")}), std::string("region CN (time zone China Standard Time)")));
+    expect(eq(net::prior(L{s("America/Los_Angeles"), s("CN")}), std::string_view("GLOBAL"))) << "a zh_CN user abroad";
+    expect(eq(net::prior(L{s("Asia/Taipei"), s("TW")}), std::string_view("GLOBAL"))) << "only mainland China";
+    expect(eq(net::prior(L{s("UTC"), s("CN")}), std::string_view("CN"))) << "a container in China: the region decides";
+    expect(eq(net::prior(L{s("Etc/UTC"), s("US")}), std::string_view("GLOBAL"))) << "a CI runner";
+    expect(eq(net::prior(L{std::nullopt, std::nullopt}), std::string_view("GLOBAL"))) << "nothing stated";
+    expect(eq(net::basis(L{s("Asia/Shanghai"), s("US")}), std::string("time zone Asia/Shanghai")));
+    expect(eq(net::basis(L{s("UTC"), s("CN")}), std::string("region CN (time zone UTC)")));
+    expect(eq(net::checked("CN", true, true), std::string_view("CN"))) << "both reached: the prior stands";
+    expect(eq(net::checked("CN", false, true), std::string_view("GLOBAL"))) << "only the other reached";
+    expect(eq(net::checked("GLOBAL", false, false), std::string_view("GLOBAL"))) << "none reached: the prior stands";
+    const auto advice = net::advice("GLOBAL");
+    expect(advice.find("mcpp self config --mirror <CN|GLOBAL> (now GLOBAL)") != std::string::npos)
+        << "the advice names the command and the mirror in effect, and chooses none: " << advice;
+}};
+
+// SLOW DOWNLOADS (§3.13.2, items 11 and 13): judged over a window of 30 s of downloading, said
+// once, and never while nothing is active.
+UTest slow_downloads_are_judged_over_thirty_seconds{"Network/SlowDownloadsAreJudgedOverThirtySeconds", [] {
+    using namespace std::chrono_literals;
+    const auto t0 = std::chrono::steady_clock::time_point{} + 1h;
+    mcpp::provider::network::SlowWatch fast, slow;
+    bool said = false;
+    for (int s = 0; s <= 40; ++s) {
+        expect(!fast.observe(static_cast<std::uint64_t>(s) * 1024 * 1024, true, t0 + std::chrono::seconds(s)))
+            << "1 MB/s is not slow";
+        const bool now = slow.observe(static_cast<std::uint64_t>(s) * 20 * 1024, true, t0 + std::chrono::seconds(s));
+        if (s < 30) expect(!now) << "a window shorter than 30 s is not judged (" << s << " s)";
+        if (now) { expect(!said) << "slow is said once"; said = true; }
+    }
+    expect(said) << "20 KB/s over 30 s is slow";
+    expect(slow.rate() < 100.0 * 1024) << slow.rate();
+    mcpp::provider::network::SlowWatch idle;
+    for (int s = 0; s <= 40; ++s)
+        expect(!idle.observe(0, false, t0 + std::chrono::seconds(s))) << "nothing active, nothing judged";
 }};

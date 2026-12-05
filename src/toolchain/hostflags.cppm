@@ -659,6 +659,12 @@ std::vector<std::string> host_link_tokens(const Toolchain& tc,
     // and the SDK's library directories from these, not from the machine.
     for (auto& t : lm.msvc_driver_tokens(esc)) out.push_back(t);
 
+    // A stated linker reaches the build programs' links as it reaches the
+    // project's (flags.cppm): through clang's `--ld-path` (design 2026-11-27
+    // §3.1.2, one rule for both kinds of link).
+    if (is_clang(tc))
+        if (auto* ld = tc.tool_override("ld")) out.push_back("--ld-path=" + esc(*ld));
+
     const bool bypassCfg =
         dm.hasCfg && (opt.cfgBypass == HostFlagOptions::CfgBypass::Always
                       || (opt.cfgBypass == HostFlagOptions::CfgBypass::LinuxOnly
@@ -689,7 +695,8 @@ std::vector<std::string> host_link_tokens(const Toolchain& tc,
         //
         // lld ships with the very toolchain doing the compile, so it cannot
         // be diverted to a libc++ it was not built against.
-        if constexpr (mcpplibs::os::is_macos) out.push_back("-fuse-ld=lld");
+        if constexpr (mcpplibs::os::is_macos)
+            if (std::ranges::contains(dm.linkWords, std::string("-fuse-ld=lld"))) out.push_back("-fuse-ld=lld");
         // AND DELIBERATELY NOT THE TOOLCHAIN'S RUNTIME DIRECTORIES. THIS WAS
         // TRIED, AND WHAT IT COSTS IS RECORDED HERE RATHER THAN REDISCOVERED.
         //

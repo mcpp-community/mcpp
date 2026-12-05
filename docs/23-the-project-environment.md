@@ -222,6 +222,11 @@ naming the payload's path.
 | a tool only one verb or one feature needs | `when = "run"`, `[feature-xlings.<f>]` |
 | which environment | `[xlings] subos` |
 
+`[toolchain]` and `[xlings.workspace]` may name one package at two versions
+(`llvm@23.1.6` and `llvm = "22"`): the first compiles the build, the second is on
+the `PATH` of the programs the build starts. Both are provided, and the pair is
+noted once per project (`xlings/package-at-two-versions`, 2026.12.4.1+).
+
 ## 7. `[xlings]` — the manifest keys
 
 ```toml
@@ -508,8 +513,8 @@ The table above is what a project writes when it has an opinion. Most projects
 have none, and nothing is what they write:
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.3.0", features = ["rules-cuda"], host-module = true }
+[build-dependencies]
+mcpp.plugins = { version = "0.3.0", features = ["rules-cuda"] }
 ```
 
 That one edge is the whole declaration. The rule package names the packages its

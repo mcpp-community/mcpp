@@ -380,3 +380,20 @@ programs = "directory"
     if (auto&& failed = expect(fatal(moved.has_value())); !failed) failed << moved.error();
     expect(eq(moved->targets.size(), 3u));
 }};
+
+UTest output_names_compare_as_the_file_system_does{"TestTargets/OutputNamesCompareAsTheFileSystemDoes", [] {
+    // Design 2026-11-27 §3.2.3 point 4: two output names are one file where the file system does
+    // not distinguish case, and two where it does; the answer is asked of the directory.
+    expect(mcpp::build::output_key("bin/App", true) == mcpp::build::output_key("bin/app", true));
+    expect(mcpp::build::output_key("bin/App", false) != mcpp::build::output_key("bin/app", false));
+    expect(mcpp::build::output_key("bin/./tests/../app", false) == "bin/app");
+    const auto dir = std::filesystem::temp_directory_path() / std::format("mcpp-case-{:x}", std::random_device{}());
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream(dir / "probe-name");
+    }
+    std::error_code ec;
+    const bool measured = std::filesystem::exists(dir / "PROBE-NAME", ec);
+    expect(mcpp::build::folds_case(dir) == measured) << "the probe does not agree with the directory";
+    std::filesystem::remove_all(dir, ec);
+}};

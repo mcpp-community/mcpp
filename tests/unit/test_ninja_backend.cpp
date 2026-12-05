@@ -213,7 +213,7 @@ UTest ordinary_compilers_share_the_detached_schedule_bound{"NinjaBackend/Ordinar
         expect(ne(start, std::string::npos)) << name;
         return start == std::string::npos ? std::string{} : text.substr(start, text.find("\n\n", start) - start);
     };
-    const std::string executor = "__compiler-cap --sem .mcpp-sched --output $out --depfile $out.d";
+    const std::string executor = "__compiler-cap --sem $sched_dir --output $out --depfile $out.d";
     // GCC 16 writes its outputs below an attempt of the compile's own, which the
     // executor publishes (design 2026-11-19 §10.6): the driver's compiles, its
     // assembler and its scans, a scan with no auxiliary outputs to name. NASM,
@@ -254,7 +254,7 @@ UTest links_hold_a_permit_of_the_schedule_bound{"NinjaBackend/LinksHoldAPermitOf
         return start == std::string::npos ? std::string{} : text.substr(start, text.find("\n\n", start) - start);
     };
     const auto text = emit_ninja_string(plan);
-    const std::string permit = "$mcpp __compiler-cap --sem .mcpp-sched --output $out -- ";
+    const std::string permit = "$mcpp __compiler-cap --sem $sched_dir --output $out -- ";
     for (const auto name : {"cxx_link", "cxx_shared"}) {
         const auto r = rule(text, name);
         expect(ne(r.find(permit), std::string::npos)) << name << "\n" << r;
@@ -265,9 +265,31 @@ UTest links_hold_a_permit_of_the_schedule_bound{"NinjaBackend/LinksHoldAPermitOf
                 << name << "\n" << r;
     }
     expect(eq(rule(text, "cxx_archive").find("__compiler-cap"), std::string::npos)) << rule(text, "cxx_archive");
+    // An archive is written whole under a temporary name and renamed, as a link is (SPEC-011 §3).
+    if constexpr (!mcpplibs::os::is_windows)
+        expect(ne(rule(text, "cxx_archive").find("$mcpp link-output --output $out --temporary -- $ar"), std::string::npos))
+            << rule(text, "cxx_archive");
     expect(eq(text.find("--cap"), std::string::npos)) << "the graph names no number of compilers";
     plan.scheduleCompilerCap = 0;
     expect(eq(rule(emit_ninja_string(plan), "cxx_link").find("__compiler-cap"), std::string::npos));
+}};
+
+// A plan with a directory of its own (SPEC-011 §2 item 7) keeps its ninja state there and names
+// its response files after itself: ninja removes an edge's response file when the edge ends, and
+// another plan may be running the same edge.
+UTest a_plan_of_its_own_keeps_its_state_and_its_response_files{"NinjaBackend/APlanOfItsOwnKeepsItsStateAndItsResponseFiles", [] {
+    auto plan = minimal_plan();
+    plan.scheduleCompilerCap = 2;
+    plan.stateDir = "plans/0123456789abcdef";
+    const auto text = emit_ninja_string(plan);
+    expect(ne(text.find("builddir = plans/0123456789abcdef\n"), std::string::npos)) << text;
+    expect(ne(text.find("sched_dir = plans/0123456789abcdef/.mcpp-sched\n"), std::string::npos)) << text;
+    expect(ne(text.find("rspfile = $out.0123456789abcdef.rsp"), std::string::npos)) << text;
+    expect(eq(text.find("rspfile = $out.rsp"), std::string::npos)) << text;
+    plan.stateDir.clear();
+    const auto shared = emit_ninja_string(plan);
+    expect(eq(shared.find("builddir"), std::string::npos)) << shared;
+    expect(ne(shared.find("rspfile = $out.rsp"), std::string::npos)) << shared;
 }};
 
 UTest objective_c_source_uses_c_object_rule_and_c_flags{"NinjaBackend/ObjectiveCSourceUsesCObjectRuleAndCFlags", [] {

@@ -9,6 +9,7 @@ import mcpp.build.prepare_inputs;
 import std;
 import mcpp.targetside;
 import mcpp.diag;
+import mcpp.home.files;   // the project tier of the wait limit
 import mcpp.build.version_floor;
 import mcpp.manifest;
 import mcpp.version;          // this binary's release, for E9's floor
@@ -509,7 +510,7 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
         ? mcpp::project::find_manifest_root(std::filesystem::current_path())
         : std::optional<std::filesystem::path>(state.overrides.project_root);
     if (!state.root) {
-        return std::unexpected("no mcpp.toml found in current directory or any parent");
+        return std::unexpected(mcpp::project::no_project_message());
     }
     // THE PROJECT'S PATH IS PART OF EVERY DOCUMENT A BUILD WRITES, and those
     // documents are UTF-8 text (build.ninja, compile_commands.json). A
@@ -591,6 +592,25 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
     }
 
     if (auto r = step0_workspace_handling(state); !r) return std::unexpected(r.error());
+
+    // The project's tier of the wait limit (`[build] lock_wait`), for every
+    // wait from here on. It is the build's root's, as every configuration key
+    // is (SPEC-004 §9 item 10): the selected member in a workspace, whose
+    // values the plan's root carries, so a workspace root without [package]
+    // states none. Stated after the selection and before the first lock; a
+    // host-tool sub-build plans under its root's.
+    if (!state.overrides.preloaded_manifest && !state.m->buildConfig.lockWait.empty()) {
+        const auto limit = mcpp::home::parse_wait(state.m->buildConfig.lockWait);
+        if (!limit) {
+            const auto written = (state.workspacePlan()
+                ? (*state.root / state.selectedMemberPaths.front() / "mcpp.toml").lexically_normal()
+                : *state.root / "mcpp.toml");
+            return std::unexpected(std::format(
+                "{}: [build] lock_wait = \"{}\" is not a duration; expected a number with s, m, h or ms "
+                "(\"30s\", \"2m\"), or \"0\" for no wait", written.string(), state.m->buildConfig.lockWait));
+        }
+        mcpp::home::state_wait_limit(mcpp::home::WaitSource::Project, limit, "[build] lock_wait in mcpp.toml");
+    }
 
     // A TEST PLAN OF ONE PACKAGE (mcpp#941): the package's `[test] features`
     // join the request of the package under test, as `--features` would state

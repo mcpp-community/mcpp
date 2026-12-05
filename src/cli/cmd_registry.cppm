@@ -38,6 +38,13 @@ export int cmd_search(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::pm::search_packages(keyword, parsed.is_flag_set("all-versions"), json);
 }
 
+export int cmd_info(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    bool json = false;
+    if (auto rc = bad_format(parsed, json)) return *rc;
+    // The argument is required by the command tree, so a missing one is a usage error there.
+    return mcpp::pm::package_info(parsed.positional(0), json);
+}
+
 export int cmd_index_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
     bool json = false;
     if (auto rc = bad_format(parsed, json)) return *rc;

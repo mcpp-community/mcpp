@@ -21,6 +21,7 @@ import mcpp.build.coff_exports;
 import mcpp.build.pe_exports;
 import mcpp.modgraph.glob;          // escaped_spelling, for coff-def's warning
 import mcpp.build.stage;
+import mcpp.build.command_line;   // response_file_words, for --expand
 import mcpp.build.schedule.detach_codegen;
 import mcpp.build.test_targets;
 import mcpp.build.test_schedule;   // --shard, --failed
@@ -48,6 +49,7 @@ import mcpp.config;
 import mcpp.fetcher.progress;   // bootstrap progress for load_or_init
 import mcpp.pm.bundle;          // `mcpp fetch --to`, `--from`
 import mcpplibs.os.env;
+import mcpplibs.os.platform;   // link-output --expand: the host's command-line limit
 import mcpp.ui.terminal;
 import mcpp.project;
 import mcpp.manifest;
@@ -235,12 +237,7 @@ namespace {
 void stream_build_events() {
     namespace res = mcpp::build::result;
     res::enable_events(true);
-    mcpp::build::dirlock::set_waiting_observer(
-        [](const mcpp::build::dirlock::Holder& h, std::chrono::milliseconds waited) {
-            res::emit("waiting", {{"holder", {{"pid", h.pid}, {"command", h.command},
-                                              {"client", h.client}, {"startedAt", h.startedAt}}},
-                                  {"waitedMs", waited.count()}});
-        });
+    // `waiting` is emitted by the one wait reporter the CLI sets (cli.cppm).
     mcpp::build::progress::set_step_observer([](std::size_t finished, std::size_t total) {
         res::emit("progress", {{"finished", finished}, {"total", total}});
     });
@@ -269,7 +266,7 @@ export int cmd_fetch(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
     std::error_code ec;
     const auto root = mcpp::project::find_manifest_root(std::filesystem::current_path(ec));
-    if (!root) { mcpp::ui::error("no mcpp.toml found in current directory or any parent"); return 2; }
+    if (!root) { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
     mcpp::build::BuildOverrides ov = overrides_from_selectors(parsed);
     auto legs = target_legs(parsed, ov);
     if (!legs) { mcpp::ui::error(legs.error()); return 2; }
@@ -363,8 +360,13 @@ export int cmd_build(const mcpplibs::cmdline::ParsedArgs& parsed) {
     env.data = nullptr;
     std::error_code ec;
     if (auto root = mcpp::project::find_manifest_root(std::filesystem::current_path(ec))) {
-        std::ifstream in(*root / "target" / ".last-result.json", std::ios::binary);
-        auto last = nlohmann::json::parse(in, nullptr, false);
+        // This process's own, when it wrote one: another command of the
+        // project may have replaced the file since.
+        auto last = [&] {
+            if (auto text = res::last_written(); !text.empty()) return nlohmann::json::parse(text, nullptr, false);
+            std::ifstream in(*root / "target" / ".last-result.json", std::ios::binary);
+            return nlohmann::json::parse(in, nullptr, false);
+        }();
         // The record this process wrote, at `path`; null otherwise.
         auto record_of = [](const std::filesystem::path& recordPath) -> nlohmann::json {
             if (auto record = res::read(recordPath.parent_path());
@@ -425,7 +427,7 @@ int build_several_legs(const mcpplibs::cmdline::ParsedArgs& parsed,
     std::filesystem::path root;
     if (*selection) root = (*selection)->root;
     else if (auto r = mcpp::project::find_manifest_root(std::filesystem::current_path(ec))) root = *r;
-    else { mcpp::ui::error("no mcpp.toml found in current directory or any parent"); return 2; }
+    else { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
 
     // The specs: one per leg, or in a workspace one per configuration group
     // of each leg.
@@ -496,8 +498,9 @@ int build_several_legs(const mcpplibs::cmdline::ParsedArgs& parsed,
         });
         mcpp::build::result::set_legs(false);
         rc = L::first_failure(results);
+        // Each leg's own record: its plan's copy when the plan has a directory.
         std::vector<std::filesystem::path> dirs;
-        for (auto* c : contexts) dirs.push_back(c->outputDir);
+        for (auto* c : contexts) dirs.push_back(c->plan.state_dir());
         mcpp::build::result::write_last_of_legs(contexts.front()->projectRoot, dirs);
     }
     mcpp::build::publish_workspace_compile_commands(root, firstDirs, rootDb);
@@ -551,7 +554,7 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
         };
         auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
         if (!root) {
-            where("no mcpp.toml found in current directory or any parent");
+            where(mcpp::project::no_project_message());
             return 2;
         }
         auto discovered = mcpp::build::discover_test_targets(*root, memberOv.package_filter,
@@ -865,7 +868,7 @@ export int cmd_emit_build_database(const mcpplibs::cmdline::ParsedArgs& parsed) 
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root)
         return failed("MCPP_BUILD_DATABASE_NO_PROJECT",
-                      "no mcpp.toml found in current directory or any parent");
+                      std::string(mcpp::project::kNoProject));
 
     // One plan per configuration group, as `mcpp build` plans a workspace
     // (workspace design 2026-09-29 §15): a package the members share is one
@@ -1922,9 +1925,9 @@ export int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
         std::ifstream in(outPath, std::ios::binary);
         if (in && std::string(std::istreambuf_iterator<char>(in), {}) == *body) return 0;
     }
-    std::ofstream os(outPath, std::ios::binary);
-    os << *body;
-    return os ? 0 : 1;
+    // Replaced whole: two plans that share the directory may bind one unit at
+    // once (design 2026-11-27 §3.7.1), and the other's ninja reads the file.
+    return mcpp::home::write_replacing(outPath, *body) ? 0 : 1;
 }
 
 // Invoked by ninja during build (stage_file rule):
@@ -1952,10 +1955,12 @@ export int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
 // nothing holds any more are deleted here. A process started while the linker
 // writes fails to start (file not found, sharing violation) -- Windows never
 // starts an image that is being written -- rather than running half of one.
-// On POSIX (`--temporary`) the linker writes `<dir>/.<artifact>` -- the
-// argument after its `-o`, renamed; the name keeps its extension, as a driver
-// that names a file after it writes a second one otherwise (design 2026-11-15
-// N9) -- and the file is renamed over the artifact once the linker succeeds: a
+// On POSIX (`--temporary`) the linker writes `<dir>/.mcpp-link-<pid>/<file>`
+// -- the argument after its `-o`, or an archiver's word that is the artifact,
+// renamed; the file keeps the artifact's name, which a Mach-O linker writes
+// into the program, and the directory is the process's own, as two plans may
+// link one artifact at once (design 2026-11-27 §3.7.1) -- and the file is
+// renamed over the artifact once the linker succeeds: a
 // rename replaces a running program there, and a program started meanwhile
 // never meets a partial file. The publication is one command, so an edge that
 // holds a permit for the link holds it until the artifact is in place.
@@ -1963,19 +1968,66 @@ export int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
 // `--text console` (design 2026-11-19 §20 T2): link.exe and lib.exe write their
 // text in the console's code page, so the command's two streams are read
 // through one pipe and written on as UTF-8, the text of everything mcpp reads.
+//
+// `--expand` (design 2026-11-27 §3.1.2): an archiver that reads `@file` as a
+// member's name is given the words the file holds. When they do not fit on the
+// host's command line, the command runs once per batch, its words before the
+// response file and after it repeated: `ar rcs out.a <batch>` adds the batch's
+// members and indexes the archive, so the batches together leave the archive
+// the one command would have written.
 export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
-                           std::span<const std::string> command) {
+                           std::span<const std::string> given) {
     namespace fs = std::filesystem;
+    // Its one way to say a refusal: this command runs under ninja, whose
+    // output is the build's, so the line is the command's own.
+    auto fail = [](std::string_view why, int rc) {
+        std::println(libc::stderr(), "error: link-output{}", why);
+        return rc;
+    };
     const fs::path out = parsed.option_or_empty("output").value();
-    if (out.empty() || command.empty()) {
-        std::println(libc::stderr(), "error: link-output needs --output <artifact> -- <linker command>");
-        return 2;
+    if (out.empty() || given.empty()) return fail(" needs --output <artifact> -- <linker command>", 2);
+    // The commands to run: the one given, or, with `--expand`, one per batch
+    // of the response file's words the host's command line holds.
+    std::vector<std::vector<std::string>> commands{std::vector<std::string>(given.begin(), given.end())};
+    if (parsed.is_flag_set("expand")) {
+        std::vector<std::string> head, members, tail;
+        bool seen = false;
+        for (auto const& word : given) {
+            if (!seen && word.size() > 1 && word.front() == '@') {
+                std::ifstream in(word.substr(1), std::ios::binary);
+                if (!in) return fail(std::format(" --expand: cannot read {}", word.substr(1)), 2);
+                const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+                members = mcpp::build::command_line::response_file_words(text);
+                seen = true;
+                continue;
+            }
+            (seen ? tail : head).push_back(word);
+        }
+        const std::size_t kLine = mcpp::build::command_line::host_line_limit();
+        std::size_t fixed = 0;
+        for (auto const& w : head) fixed += w.size() + 1;
+        for (auto const& w : tail) fixed += w.size() + 1;
+        std::vector<std::vector<std::string>> batches(1);
+        std::size_t used = fixed;
+        for (auto& m : members) {
+            if (!batches.back().empty() && used + m.size() + 1 > kLine) {
+                batches.emplace_back();
+                used = fixed;
+            }
+            used += m.size() + 1;
+            batches.back().push_back(std::move(m));
+        }
+        commands.clear();
+        for (auto const& batch : batches) {
+            std::vector<std::string> argv = head;
+            argv.insert(argv.end(), batch.begin(), batch.end());
+            argv.insert(argv.end(), tail.begin(), tail.end());
+            commands.push_back(std::move(argv));
+        }
     }
+    const std::span<const std::string> command(commands.front());
     const std::string text = parsed.option_or_empty("text").value();
-    if (!text.empty() && text != "console") {
-        std::println(libc::stderr(), "error: link-output: --text takes `console`, not `{}`", text);
-        return 2;
-    }
+    if (!text.empty() && text != "console") return fail(std::format(": --text takes `console`, not `{}`", text), 2);
     // The linker, on this program's streams or through the decoding pipe.
     auto run_linker = [&](const std::vector<std::string>& argv) {
         if (text.empty())
@@ -1998,33 +2050,50 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
             companion.replace_extension(std::string(std::string_view(part.begin(), part.end())));
             fs::remove(companion, ec);
         }
-    // Moved aside when the edge asks (`--aside`, a Windows host, where a
-    // running program's file cannot be overwritten). An edge that reaches here
-    // for its companions alone does not: an aside file would be named like a
-    // companion (`app.js.old-1`).
+    // THROUGH A DIRECTORY OF THIS PROCESS'S OWN (`<dir>/.mcpp-link-<pid>/<file>`),
+    // the file renamed over the artifact: a program starting sees the old file
+    // or the new one, and two plans that link one artifact at once (design
+    // 2026-11-27 §3.7.1) each write their own file. The linker writes the
+    // artifact's own name: a Mach-O linker writes the output's file name into
+    // the program as its signature's identifier (ld64.lld: `.cli.123` and
+    // `.cli.456` differ, `a/cli` and `b/cli` are identical), so a temporary file
+    // name made every link of an unchanged program differ; and a driver that
+    // names a second file after its output (design 2026-11-15 N9) writes it in
+    // the directory, removed with it. A linker's output follows `-o`; an
+    // archiver's is the word that is the artifact, and its archive is then
+    // written whole rather than updated in place.
     if (parsed.is_flag_set("temporary")) {
-        std::vector<std::string> argv(command.begin(), command.end());
-        const auto temporary = out.parent_path() / ("." + out.filename().string());
-        auto named = std::ranges::adjacent_find(argv, [&](const std::string& a, const std::string& b) {
-            return a == "-o" && fs::path(b) == out;
-        });
-        if (named == argv.end()) {
-            std::println(libc::stderr(), "error: link-output --temporary: the linker command names no `-o {}`",
-                         out.string());
-            return 2;
+        const auto scratch = out.parent_path() / std::format(".mcpp-link-{}", mcpp::invocation::process_id());
+        const auto temporary = scratch / out.filename();
+        for (auto& argv : commands) {
+            auto named = std::ranges::adjacent_find(argv, [&](const std::string& a, const std::string& b) {
+                return a == "-o" && fs::path(b) == out;
+            });
+            auto word = named != argv.end() ? std::next(named)
+                : std::ranges::find_if(argv.begin() + 1, argv.end(), [&](const std::string& w) { return fs::path(w) == out; });
+            if (word == argv.end())
+                return fail(std::format(" --temporary: the command names no `-o {0}` and no `{0}`", out.string()), 2);
+            *word = temporary.string();
         }
-        *std::next(named) = temporary.string();
-        if (const int linked = run_linker(argv); linked != 0) {
-            fs::remove(temporary, ec);
-            return linked;
-        }
+        fs::remove_all(scratch, ec);
+        fs::create_directories(scratch, ec);
+        if (ec)
+            return fail(std::format(" --temporary: cannot create {}: {}", scratch.string(), ec.message()), 1);
+        for (auto const& argv : commands)
+            if (const int linked = run_linker(argv); linked != 0) {
+                fs::remove_all(scratch, ec);
+                return linked;
+            }
         fs::rename(temporary, out, ec);
-        if (ec) {
-            std::println(libc::stderr(), "error: link-output: cannot rename {} over {}: {}",
-                         temporary.string(), out.string(), ec.message());
-            fs::remove(temporary, ec);
-            return 1;
-        }
+        const auto why = ec ? std::format(": cannot rename {} over {}: {}", temporary.string(), out.string(),
+                                          ec.message())
+                            : std::string();
+        fs::remove_all(scratch, ec);
+        return why.empty() ? 0 : fail(why, 1);
+    }
+    if (commands.size() > 1) {
+        for (auto const& argv : commands)
+            if (const int rc = run_linker(argv); rc != 0) return rc;
         return 0;
     }
     if (!parsed.is_flag_set("aside")) {

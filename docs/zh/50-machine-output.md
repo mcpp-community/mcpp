@@ -66,9 +66,13 @@ CI 脚本，以及任何解析 mcpp 输出的程序，都可以依赖本章陈�
   "path": "mcpp.toml",                       // omitted when there is none
   "range": { "start": {"line": 3, "column": 1},
              "end":   {"line": 3, "column": 9} },  // omitted when there is none
-  "shown": false                             // omitted when the terminal showed it
+  "shown": false,                            // omitted when the terminal showed it
+  "suggestions": ["--jobs"]                  // omitted when there are none
 }
 ```
+
+`suggestions` 列出与一个未知名字最相近的已声明名字，最相近的在前（用法错误，`mcpp.usage`；
+2026.12.4.1+）。
 
 `shown` 为 `false` 表示终端没有显示这条诊断：工程已被告知过、一个工程只说一次的提示，以及
 `--quiet` 下的说明（2026.11.21.1+）。信封携带每一条诊断，终端是否显示都携带；读取者不受终端的
@@ -118,8 +122,21 @@ $ echo $?
 ```
 
 一个还不知道自己会得到什么格式的请求，不应该往协议独占的那个通道里写东西。
-结合 §1，客户端的规则就是完整的了：**stdout 上没有 JSON，就意味着不支持**，
+结合 §1，客户端的规则就是完整的了：**stdout 上没有它所要求的 kind 的信封，就意味着不支持**，
 无论原因是什么。
+
+解析器拒绝的命令行 —— 未知的命令或选项、缺少值的选项、命令不接受的值或参数 —— 是用法错误
+（2026.12.4.1+）。它在 stderr 上是一行原因加至多两行 `help:`：与未被理解的词最相近的已声明
+名字，以及列出可用名字的那一级 `--help`。命令行要求 JSON 时（`--format json` 或
+`--message-format json`），stdout 上另有一个 `mcpp.usage` 信封（§8）：它的 kind 从不是所要求
+的 kind，所以上面的规则仍然成立。未知的顶层命令退出码为 127，其余用法错误为 2。
+
+```
+$ mcpp build --jbos 3 --message-format json
+{ "kind": "mcpp.usage", "data": {"command": "mcpp build"},
+  "diagnostics": [{"code": "MCPP_USAGE_UNKNOWN_OPTION", "message": "unknown option: --jbos",
+                   "suggestions": ["--jobs"], ...}], ... }
+```
 
 **带信封命令**的退出码 —— 即 `--protocol-version` 所声明的那几个 kind。这张
 表刻意只覆盖它们：别的命令返回的退出码不在其中，把它写进来等于记录一件这些
@@ -328,6 +345,7 @@ mcpp self env --format json
   "mcppVersion": "2026.8.8.3",
   "program":     "/home/u/.mcpp/registry/data/xpkgs/xim-x-mcpp/2026.10.31.1/bin/mcpp",   // 2026.10.31.1+
   "defaultToolchain": "gcc@16.1.0",  // 2026.9.28.2+
+  "configuredToolchain": "gcc@16.1.0",  // 2026.12.4.1+
   "engineModules": "/home/u/.mcpp/engine/2026.10.11.1/modules"   // 2026.10.11.1+
 }
 ```
@@ -375,6 +393,39 @@ mcpp self env --format json
 `defaultToolchain` 是在这台宿主上、什么都没有配置时一次构建所解析的工具链：首次运行
 安装的正是它，各 CI 宿主也以它核对 docs/01 与 docs/20 的表格。在 Windows 上，它取决于
 是否存在可用的 MSVC（来自 Visual Studio 或受管的工具集）。
+`configuredToolchain` 是配置指名的工具链（config.toml 的 `[toolchain] default`，否则系统 home 的），没有自己工具链的构建
+使用它；没有指名时为空 *（2026.12.4.1+）*。
+
+### `mcpp.config` —— home 给一次运行的配置 *（2026.12.4.1+）*
+
+```
+mcpp self config --format json
+```
+
+```jsonc
+{
+  "home":   "/home/u/.mcpp",
+  "config": "/home/u/.mcpp/config.toml",
+  "mirror": {"value": "CN", "reason": "time zone Asia/Shanghai"},
+  "indices": [{"name": "mcpplibs", "url": "https://github.com/mcpplibs/mcpp-index.git",
+               "artifact": true, "default": true}],
+  "retention": {"cacheUnusedDays": 30, "buildKeepDays": 3},
+  "provider": {
+    "name": "xlings", "pinned": "2026.12.5.2", "installed": true,
+    "version": "2026.12.5.2", "protocol": "1.20",
+    "binary": "/home/u/.mcpp/registry/bin/xlings", "binaryMode": "bundled",
+    "home": "/home/u/.mcpp/registry", "borrowed": false,
+    "upstreams": [], "archives": [], "archivesFrom": "",
+    "state": "/home/u/.mcpp/registry/.xlings.json"
+  }
+}
+```
+
+`mirror.reason` 是 mcpp 推断该值所依据的事实，或 `stated with mcpp self config --mirror`；`value` 为空时理由为
+`none stated; a new home is given one`。`provider.binaryMode` 是 `[xlings] binary`（`bundled`、`system` 或路径）；
+提供者不能服务这个 mcpp 时出现 `unmet`，写明原因：mcpp 自带的那一个由下一次构建替换，配置指名的那一个让位于 mcpp 自带的。`installed` 为
+真时才有 `version` 与 `protocol`。`archivesFrom` 指明归档目录来自哪一层。`state` 是提供者自己记录的路径，其内容不属于
+这份文档。命令不写入任何内容；`--format` 不与 `--mirror`、`--cache-unused-days`、`--keep-days` 同用。
 
 ### `mcpp.xpkg` —— 一份被解析的描述符
 
@@ -624,6 +675,20 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `platform-tool-absent` | 平台的链接或封装要运行的程序（ok 映像的 `okld`）既不由图构建，也不在本机 *(2026.10.27.1+；2026.10.26.2 中为 `image-tool-absent`)* |
 | `platform-version-group` | 平台版本组中的一个包以另一个版本出现在图中 *(2026.10.27.1+)*,或平台系列中没有版本容许本次构建的请求 *(2026.11.19.1+)* |
 | `platform-phase-directive` | 平台插件陈述了其阶段不接受的指令 *(2026.10.27.1+)* |
+| `lock-wait-exceeded` | 另一次运行持有锁超过等待上限（`--lock-wait`、`MCPP_LOCK_WAIT`、`[build] lock_wait`）；消息写出持有者 *(2026.12.4.1+)* |
+| `lock-unavailable` | 系统无法为 mcpp 需要的文件加锁：权限、只读或不支持锁的文件系统、描述符耗尽；等待不会结束 *(2026.12.4.1+)* |
+| `vcs-unavailable` | `mcpp new` 被要求建立仓库而 git 无法运行 *(2026.12.4.1+)* |
+| `test-output-collision` | 同一个包的测试程序与可执行目标写同一个文件；消息写出应改名的测试文件或目录 *(2026.12.4.1+)* |
+| `toolchain-has-no-archiver` | 以路径点名的工具链在树中与 PATH 上都没有归档器 *(2026.12.4.1+)* |
+| `compiler-without-modules` | 有单元声明或导入模块，而编译器没有 C++ 模块（GCC 14 之前，或拒绝模块单元的树的驱动） *(2026.12.4.1+)* |
+| `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` 收到的归档不是 `mcpp pack` 写出的 *(2026.12.4.1+)* |
+| `package-without-description` | 早先的 mcpp 写出的库包不带 mcpp-package.json，而条目由它写出 *(2026.12.4.1+)* |
+| `emit-inside-a-package` | `mcpp emit xpkg` 在库包的目录中运行，那不是源码树 *(2026.12.4.1+)* |
+| `package-built-outside-the-ecosystem` | 包由以路径点名的工具链构建，它的环境不是条目能供给的 *(2026.12.4.1+)* |
+| `cps-no-matching-package` | 构建程序的 `mcpp::cps_package` 所指的包在其前缀中没有相符的描述：没有，或没有一个是为这次构建的平台或所要求的版本 *(2026.12.4.1+)* |
+| `cps-components-unstated` | 构建程序的 `mcpp::cps_package` 没有指定组件，包也没有陈述默认组件 *(2026.12.4.1+)* |
+| `cps-component-not-found` | `mcpp::cps_package` 指定的组件或其所需的组件不在它的包中 *(2026.12.4.1+)* |
+| `cps-description-invalid` | `mcpp::cps_package` 读到的文件不是 CPS 描述，或无法由它求得前缀 *(2026.12.4.1+)* |
 | `other` | 一个尚未被赋予记号的拒绝分支 |
 
 **其中一个记号也由 `mcpp build` 自己打印。** `interface-not-provided` 会
@@ -904,7 +969,8 @@ reason unknown-target
 ```
 
 命令与选项取自解析命令行所用的定义（全局选项不带命令）；键取自清单的键登记表（整张表以其名字）；原因取自拒绝的原因标记表（上文 `mcpp.why.toolchain`）中的
-标记。解析器自己加入的 `--help` 与 `--version` 不是项。
+标记。解析器自己加入的 `--help` 与 `--version` 不是项，帮助所隐藏、由构建图运行的命令（`link-output`、`dyndep`）
+也不是（2026.12.4.1 起）。
 
 两个变量各指明一个调用追加的文件；调用的每个进程都追加，因此构建自己的子构建与它经由 mcpp 启动的编译器写入同一文件：
 
@@ -938,7 +1004,7 @@ mcpp build [target] [-p <member>] [--release] --message-format json
 | 事件 | 携带 |
 |---|---|
 | `plan` | `configuration`：构建已进入其构建目录的那个配置；`platform` 与 `hostPlatform`（2026.10.27.1+）是目标图与宿主图的平台，或 `null` |
-| `waiting` | `holder`（`pid`、`command`、`client`、`startedAt`）与 `waitedMs`：另一次构建持有这个构建目录，本次在等待（§11） |
+| `waiting` | `holder`（`pid`、`command`、`client`、`startedAt`）与 `waitedMs`：另一次运行持有本次需要的锁，本次在等待（§11）；自 2026.12.4.1 起构建的每次等待都报告，另有 `resource`（等待的对象：构建目录、home 的安装状态、标准库模块）、`path`（锁文件）与 `holderVisible`（持有者是否为本机可见的进程） |
 | `progress` | `finished`、`total`：ninja 的步骤计数；一次构建可以运行不止一轮 ninja，每轮重新计数 |
 | `diagnostic` | `diagnostic`：失败步骤输出中的一条编译器诊断，形状同下文记录的 `diagnostics[]` |
 | `artifact` | `artifact`：一个产物，形状同下文记录的 `artifacts[]` |
@@ -989,6 +1055,12 @@ CI 按 `launch` 启动程序，与 `mcpp run` 的启动一致。
 被 SIGINT、SIGTERM 或 SIGHUP 结束的运行在两个文件中都留下 `cancelled`
 （[退出码](../specs/exit-codes.md) §3.7）。`status` 仍为 `running`、而 `pid` 已不存在
 的记录属于一次被强制结束的运行。
+
+**同一配置的两个命令** *(2026.12.4.1+)*。选择工作区不同成员的命令同时构建一个配置（[07 §5.5](07-workspace.md)）。
+每个命令都写 `<outputDir>/result.json`，所以它保存的是最后写它的那个命令的记录；其中的 `pid` 与 `command` 说明是哪一个，
+一个命令写下的 `ok` 可以替换另一个尚未结束的命令的 `running`。每个命令自己的记录另在它的计划目录
+`<outputDir>/plans/<16 位十六进制>/result.json` 中，别的命令不写它；`.last-result.json` 指向这一份，`mcpp.build` 信封
+是该命令自己的记录。字段相同。
 
 `.last-result.json`：
 
@@ -1059,8 +1131,11 @@ exit status 5` 结束，退出 **5**。被拒绝的 `write-global-cache` 不会�
 ## 11. 并发运行
 
 一个配置的构建目录同一时刻只由一次运行写入。同一配置的第二次构建等待第一次，在
-标准错误上报告持有者（`Waiting for the build directory, held by pid 1234 (mcpp
-build, from vscode, 8s)`），并发出 `waiting` 事件，之后几乎无事可做。不同配置的
+标准错误上报告等待的对象与最后记录的持有者（`Waiting for the build directory
+<fingerprint>`，随后是 `last recorded holder: pid 1234 (mcpp build, from vscode, 8s)`），
+并发出 `waiting` 事件，之后几乎无事可做。运行等待的其余每一把锁都以同样方式报告，写明的上限
+（`--lock-wait`）以 `[lock-wait-exceeded]` 结束等待（2026.12.4.1+；
+[25](25-home-indices-and-store.md)）。不同配置的
 构建、查询（`emit build-database`、`cache list`、读取记录），以及 `mcpp run` 与
 `mcpp test` 启动的程序从不等待。链接产物整体替换，因此在链接期间启动的程序不会
 执行半个文件。`mcpp.lock` 以乐观方式写入：本次解析期间被另一次运行写入的锁文件
@@ -1111,6 +1186,18 @@ mcpp 索引中的包带 `features`（2026.11.21.1+）：最新版本（`versions
 （在缺省集合中，含其 `implies` 闭包）、`implies`（本包的 feature）、`enables`
 （`<依赖>/<feature>`），写了时还有 `description`。
 
+### `mcpp.info` —— 索引中的一个包（2026.12.4.1+）
+
+```
+mcpp info <namespace>.<name>[@<version>] --format json
+```
+
+`data` 为 `id`（`namespace.name`）、`namespace`、`name`、`description`、`index`、`versions`（最新在前）、
+`version`（所问的版本，未给出时为最新）、`systems`（发布 `version` 的描述符平台）、`licenses`、`repo`、
+`mcppPackage`（mcpp 是否读取它的清单）、`features`（与 `mcpp.search` 相同，针对 `version`；不是 mcpp 包时为
+`null`）、`stated`（工程清单写有该包时为 `table` 与 `version`，否则为 `null`）、`locked`（`mcpp.lock` 持有的版本，
+否则为 `null`）与 `add`（对应 `version` 的 `mcpp add` 一行）。不安装任何东西。
+
 ### `mcpp.index` —— 注册表与工程的索引
 
 ```
@@ -1131,6 +1218,18 @@ mcpp pack --list-formats
 一个目录中规划，因此不向工程写入任何东西。带 `--target <triple>` 时（2026.10.29.1+；多次给出时取最后一个），
 规划的是该目标的依赖图，并列出其平台的格式：`mcpp pack --target x86_64-openkal --list-formats` 列出
 `okb`，由 `mcpplibs.openkal-platform` 提供。
+
+### `mcpp.usage` —— 用法错误 *(mcpp 2026.12.4.1+)*
+
+```
+mcpp <解析器拒绝的命令行> --format json | --message-format json
+```
+
+`data.command` 是命令行到达的那一级命令（`mcpp build`、`mcpp cache`），它的 `--help` 列出它
+接受的名字。`diagnostics` 中只有一条 `error`：`code` 为 `MCPP_USAGE_UNKNOWN_COMMAND`、
+`MCPP_USAGE_UNKNOWN_OPTION`、`MCPP_USAGE_MISSING_VALUE`、`MCPP_USAGE_INVALID_VALUE`、
+`MCPP_USAGE_MISSING_ARGUMENT` 或 `MCPP_USAGE_INVALID_ARGUMENT`，`suggestions` 为与未知名字最
+相近的已声明名字。`effects` 为空：什么也没有运行。`mcpp explain <code>` 解释每个代码。
 
 ## 当前边界
 

@@ -53,6 +53,7 @@ import mcpp.provider.roots;
 import mcpp.buildopt.keep;
 import mcpp.buildopt.advice;
 import mcpp.buildopt.registry;
+import mcpp.home.files;          // plan-locks: whether another plan holds its lock
 import mcpp.modgraph.graph;
 import mcpplibs.os.platform;
 import mcpplibs.os.windows;
@@ -113,8 +114,10 @@ std::string emit_ninja_string(const BuildPlan& plan);
 // program and in its runtime environment. `placed.list`, beside build.ninja,
 // holds the destinations of the previous graph; one that is not among
 // `placed` now is removed when it is a file inside `outputDir`.
+// `stateDir` holds the plan's list of what it placed (`placed.list`).
 void sweep_stale_placements(const std::filesystem::path& outputDir,
-                            const std::vector<std::filesystem::path>& placed);
+                            const std::vector<std::filesystem::path>& placed,
+                            const std::filesystem::path& stateDir);
 // The same, and when the plan places two or more files beside its programs,
 // the placement list the one `stage_list` edge reads (#734 E4), for the caller
 // to write as `<outputDir>/placements.list`. Empty when there is no such edge.
@@ -375,7 +378,10 @@ void write_buildopt_sidecar(const BuildPlan& plan);
 // After a failed run, in either path: says, as a tip of the failed run, how to
 // check whether an entry is the cause, when an entry acted on the step that
 // failed. `ninjaOutput` is the run's raw output.
-void report_buildopt_failure(const std::filesystem::path& outputDir, std::string_view ninjaOutput);
+// `stateDir` is the plan's directory (the output directory when the plan has
+// none of its own), where the statement and the step record are.
+void report_buildopt_failure(const std::filesystem::path& outputDir, const std::filesystem::path& stateDir,
+                             std::string_view ninjaOutput);
 
 // #693 (M4): whether a Ninja reads build.ninja in the encoding mcpp writes it.
 //
@@ -1026,13 +1032,13 @@ link_inputs(const BuildPlan& plan, const std::string& ninjaProgram,
             const mcpp::build::runtime_validation::ArtifactSnapshot& artifacts) {
     mcpp::build::runtime_validation::LinkInputs out;
     if (artifacts.empty() || ninjaProgram.empty()) return out;
-    std::vector<std::string> argv{ninjaProgram, "-C", plan.outputDir.string(), "-t", "deps"};
+    std::vector<std::string> argv{ninjaProgram, "-C", plan.outputDir.string(), "-f", plan.graphFile, "-t", "deps"};
     for (auto const& [artifact, _] : artifacts) {
         std::error_code ec;
         auto rel = std::filesystem::relative(artifact, plan.outputDir, ec);
         if (!ec && !rel.empty()) argv.push_back(rel.generic_string());
     }
-    if (argv.size() == 5) return out;
+    if (argv.size() == 7) return out;
     auto r = mcpp::run::capture_stdout(argv);
     if (r.exit_code != 0) return out;
     // `<target>: #deps N, deps mtime T (VALID)` and then the inputs, indented.
@@ -1478,19 +1484,29 @@ void write_buildopt_sidecar(const BuildPlan& plan) {
     if (const auto* entry = mcpp::buildopt::registry::find(mcpp::buildopt::registry::kPrivateFragment))
         applied.fragmentCheck = std::string(plan.toolchain.compiler == mcpp::toolchain::CompilerId::GCC
                                             && !entry->checkGcc.empty() ? entry->checkGcc : entry->check);
-    advice::write_applied(plan.outputDir, applied);
+    applied.sharedPlan = !plan.stateDir.empty();
+    advice::write_applied(plan.state_dir(), applied);
 }
 
-void report_buildopt_failure(const std::filesystem::path& outputDir, std::string_view ninjaOutput) {
+void report_buildopt_failure(const std::filesystem::path& outputDir, const std::filesystem::path& stateDir,
+                             std::string_view ninjaOutput) {
     namespace advice = mcpp::buildopt::advice;
     if (mcpp::buildopt::registry::standard_only()) return;
-    const auto applied = advice::read_applied(outputDir);
+    const auto applied = advice::read_applied(stateDir);
     const auto kept = mcpp::buildopt::keep::kept(outputDir);
-    if (applied.fragments.empty() && kept.empty()) return;
+    if (applied.fragments.empty() && kept.empty() && !applied.sharedPlan) return;
     advice::Failed failed;
     failed.linked = advice::linker_failed(ninjaOutput);
+    // Another plan whose lock is held now was building beside this one.
+    if (applied.sharedPlan) {
+        std::error_code ec;
+        for (auto const& e : std::filesystem::directory_iterator(outputDir / "plans", ec))
+            if (e.path() != stateDir && e.is_directory(ec)
+                && !mcpp::home::FileLock::try_acquire(e.path(), ".mcpp-plan.lock"))
+                failed.concurrentPlans = true;
+    }
     // The step that failed, by the source it reads (the step record).
-    if (const auto record = mcpp::build::progress::read_record(outputDir)) {
+    if (const auto record = mcpp::build::progress::read_record(stateDir)) {
         for (auto const& outputs : advice::failed_outputs(ninjaOutput)) {
             for (auto const& o : outputs) {
                 const auto step = record->step.find(mcpp::build::progress::normalise(o));
@@ -1847,7 +1863,8 @@ std::string emit_ninja_string(const BuildPlan& plan) {
 }
 
 void sweep_stale_placements(const std::filesystem::path& outputDir,
-                            const std::vector<std::filesystem::path>& placed) {
+                            const std::vector<std::filesystem::path>& placed,
+                            const std::filesystem::path& stateDir) {
     namespace fs = std::filesystem;
     std::set<std::string> now;
     std::string text;
@@ -1857,7 +1874,7 @@ void sweep_stale_placements(const std::filesystem::path& outputDir,
         if (line.empty() || line.starts_with("..")) continue;
         if (now.insert(line).second) text += line + "\n";
     }
-    const auto listPath = outputDir / "placed.list";
+    const auto listPath = stateDir / "placed.list";
     std::error_code ec;
     std::string old;
     if (fs::exists(listPath, ec)) {
@@ -1898,7 +1915,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // No number of compilers here: the generation carries the cap, so the
     // graph is the same whatever the job count (e2e 861).
     const std::string compilerPrefix = plan.scheduleCompilerCap > 0
-        ? std::string("$mcpp __compiler-cap --sem .mcpp-sched --output $out --depfile $out.d -- ")
+        ? std::string("$mcpp __compiler-cap --sem $sched_dir --output $out --depfile $out.d -- ")
         : std::string{};
     // WHAT THE EXECUTOR READS FOR THE COMPILER (design 2026-11-19 §20): the
     // record of the files a compile read, when the compiler writes one that is
@@ -1921,11 +1938,11 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         ? std::format(" --relocate {}", relocation.auxNaming.empty() ? std::string_view("none") : relocation.auxNaming)
         : std::string{};
     const std::string driverPrefix = plan.scheduleCompilerCap > 0
-        ? std::format("$mcpp __compiler-cap --sem .mcpp-sched --output $out --depfile $out.d{}{}{} -- ",
+        ? std::format("$mcpp __compiler-cap --sem $sched_dir --output $out --depfile $out.d{}{}{} -- ",
                       relocateWord, recordWord, textWord)
         : std::string{};
     const std::string scanPrefix = plan.scheduleCompilerCap > 0
-        ? std::format("$mcpp __compiler-cap --sem .mcpp-sched --output $out --depfile $out.d{}{} -- ",
+        ? std::format("$mcpp __compiler-cap --sem $sched_dir --output $out --depfile $out.d{}{} -- ",
                       relocation.relocatable ? " --relocate none" : "", textWord)
         : std::string{};
     // The same executor for an edge that writes a BMI: it holds the previous
@@ -1941,13 +1958,13 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // as `$out`.
     auto bmi_keeping_prefix = [&](std::string_view bmi) {
         return plan.scheduleCompilerCap > 0
-            ? std::format("$mcpp __compiler-cap --sem .mcpp-sched --output $out --depfile $out.d{}"
+            ? std::format("$mcpp __compiler-cap --sem $sched_dir --output $out --depfile $out.d{}"
                           " --bmi \"{}\"{}{}{} -- ", bmi == "$out" ? "" : " --object", bmi, relocateWord,
                           recordWord, textWord)
             : std::string{};
     };
     const std::string objectPrefix = plan.scheduleCompilerCap > 0
-        ? std::format("$mcpp __compiler-cap --sem .mcpp-sched --output $out --depfile $out.d --object{}{}{} -- ",
+        ? std::format("$mcpp __compiler-cap --sem $sched_dir --output $out --depfile $out.d --object{}{}{} -- ",
                       relocateWord, recordWord, textWord)
         : std::string{};
     // The other split shape. Clang publishes no BMI early — it writes the BMI
@@ -1984,6 +2001,18 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                                     plan.accelOverridden,
                                     plan.packFormat, plan.requestTag) + "\n");
     append("ninja_required_version = 1.11\n\n");
+    // THE PLAN'S OWN STATE (design 2026-11-27 §3.7.1): ninja's log and
+    // dependencies, the compilers' semaphore and the placement list, in the
+    // plan's directory when it has one and in the configuration's otherwise,
+    // where they always were (the evaluated commands are then unchanged).
+    {
+        const auto at = [&](std::string_view name) {
+            return escape_ninja_path(plan.stateDir.empty() ? std::filesystem::path(name)
+                                                           : plan.stateDir / name);
+        };
+        if (!plan.stateDir.empty()) append(std::format("builddir = {}\n", escape_ninja_path(plan.stateDir)));
+        append(std::format("sched_dir = {}\nplacements_list = {}\n\n", at(".mcpp-sched"), at("placements.list")));
+    }
 
     // All compile/link flags are computed once via flags.cppm.
     auto flags = compute_flags(plan);
@@ -2302,7 +2331,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // input of the edge, so adding or removing an entry re-runs it; `restat`
     // keeps an unchanged destination's time stamp.
     append("rule stage_list\n");
-    append("  command = $mcpp stage --list placements.list\n");
+    append("  command = $mcpp stage --list $placements_list\n");
     append("  description = STAGE $count files\n");
     append("  restat = 1\n\n");
 
@@ -2518,6 +2547,13 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // the same over-approximation the link rules use (`separateLinker ||
     // is_windows`).
     const bool useCompileRsp = mcpplibs::os::is_windows || msvcDialect;
+    // A RESPONSE FILE OF THE PLAN'S OWN when the plan has a directory of its
+    // own (design 2026-11-27 §3.7.1): ninja removes an edge's response file
+    // once the edge ends, and two plans that run one edge at once -- a member
+    // both select -- would otherwise remove the file the other's command is
+    // about to read. The unit cache keys a response file by its content.
+    const std::string rspFile = plan.stateDir.empty()
+        ? std::string("$out.rsp") : std::format("$out.{}.rsp", plan.stateDir.filename().string());
     // THE BYTE ORDER MARK, FOR THE TOOLS THAT NEED ONE TO READ UTF-8 (#693).
     //
     // build.ninja is UTF-8, and Ninja copies `rspfile_content` into the
@@ -2532,11 +2568,11 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // Both take the payload with its leading space, so callers read as
     // `command = $cxx{payload} ...` exactly like the inline form did.
     auto rsp_ref = [&](const std::string& payload) {
-        return useCompileRsp ? std::string(" @$out.rsp") : payload;
+        return useCompileRsp ? " @" + rspFile : payload;
     };
     auto append_rspfile = [&](const std::string& payload) {
         if (!useCompileRsp) return;
-        append("  rspfile = $out.rsp\n");
+        append(std::format("  rspfile = {}\n", rspFile));
         append(std::format("  rspfile_content ={}{}\n",
                            msvcDialect ? " " + std::string(kUtf8ByteOrderMark) : "", payload));
     };
@@ -2774,7 +2810,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         append("rule rc_object\n");
         // The cl.exe toolchain's rc.exe writes its text as cl.exe does (T2).
         const std::string rcPrefix = plan.scheduleCompilerCap > 0
-            ? std::format("$mcpp __compiler-cap --sem .mcpp-sched --output $out --depfile $out.d{} -- ",
+            ? std::format("$mcpp __compiler-cap --sem $sched_dir --output $out --depfile $out.d{} -- ",
                           plan.rcStyle == "msvc" ? textWord : std::string{})
             : std::string{};
         if (plan.rcStyle == "msvc")
@@ -2858,15 +2894,32 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     const std::string companionOption = companions.empty() ? std::string() : " --companions " + companions;
     // link.exe and lib.exe write their text as cl.exe does: `link-output`
     // decodes it where it reads it (design 2026-11-19 §20 T2).
-    auto publish_link = [&](std::string cmd) {
+    // An archive (`archive`) holds no permit and names its output as a word
+    // of its own. On a POSIX host it is written whole under a temporary name
+    // and renamed over the artifact, as a link is (design 2026-11-27 §3.7.1):
+    // an archiver updates an archive in place, so two plans that archive one
+    // library at once, or an archiver that is stopped, would leave a mix. A
+    // lib.exe whose text is not UTF-8, and an archiver that reads no response
+    // file, still run through `link-output`, which decodes the text or
+    // expands the words.
+    const std::string expandWord = flags.archiverTakesResponseFiles ? std::string{} : std::string(" --expand");
+    auto publish_link = [&](std::string cmd, bool archive) {
         if constexpr (mcpplibs::os::is_windows) {
+            if (archive)
+                return textWord.empty() && expandWord.empty()
+                    ? cmd : "$mcpp link-output --output $out" + textWord + expandWord + " -- " + cmd;
             return "$mcpp link-output --output $out --aside" + companionOption + textWord + " -- " + cmd;
         } else {
+            if (archive)
+                return separateLinker
+                    ? (textWord.empty() && expandWord.empty()
+                           ? cmd : "$mcpp link-output --output $out" + textWord + expandWord + " -- " + cmd)
+                    : "$mcpp link-output --output $out" + textWord + " --temporary" + expandWord + " -- " + cmd;
             if (!companions.empty() || !textWord.empty())
                 return "$mcpp link-output --output $out" + companionOption + textWord + " -- " + cmd;
             if (inPlaceTarget) return cmd;
             if (cmd.find("-o $out") == std::string::npos) return cmd;
-            // Through a temporary name, `<dir>/.<file>` (cmd_link_output): one
+            // Through a directory of its own, `<dir>/.mcpp-link-<pid>/<file>` (cmd_link_output): one
             // command, so a permit around it is held until the artifact is in
             // place (2026.11.16.1; before it a shell sequence that renamed the
             // file after the linker's command had ended).
@@ -2884,7 +2937,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // together are what this machine runs at once; the graph still names no
         // number (e2e 861). An archive copies its members and holds none.
         const std::string linkPrefix = plan.scheduleCompilerCap > 0
-            ? std::string("$mcpp __compiler-cap --sem .mcpp-sched --output $out -- ")
+            ? std::string("$mcpp __compiler-cap --sem $sched_dir --output $out -- ")
             : std::string{};
         auto link_rule = [&](std::string_view name, std::string cmd,
                              std::string_view desc) {
@@ -2894,16 +2947,14 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             if (reports) cmd += flags.linkReport;
             // The permit wraps the publication: the attempt's output is the
             // artifact in place when the command it holds exits.
-            if (desc != "AR") cmd = linkPrefix + publish_link(std::move(cmd));
-            // An archive holds no permit; a lib.exe whose text is not UTF-8
-            // still runs through `link-output`, which only decodes it.
-            else if (!textWord.empty()) cmd = "$mcpp link-output --output $out" + textWord + " -- " + cmd;
+            if (desc != "AR") cmd = linkPrefix + publish_link(std::move(cmd), false);
+            else cmd = publish_link(std::move(cmd), true);
             append(std::format("rule {}\n", name));
             if (useRsp) {
                 if (auto pos = cmd.find("$in"); pos != std::string::npos)
-                    cmd.replace(pos, 3, "@$out.rsp");
+                    cmd.replace(pos, 3, "@" + rspFile);
                 append(std::format("  command = {}\n", cmd));
-                append("  rspfile = $out.rsp\n");
+                append(std::format("  rspfile = {}\n", rspFile));
                 // `$in_newline`, not `$in`: ninja separates by newlines instead
                 // of spaces. Routing the objects through a response file
                 // removed the COMMAND-LINE ceiling but left a second one
@@ -3007,10 +3058,22 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // is to run first. Its own rule rather than the C rule above because it
     // has no includes (so no depfile machinery) and must not be perturbed by
     // whatever that rule grows next.
+    //
+    // THE CONFIGURATION'S, NOT A PLAN'S (design 2026-11-27 §3.7.1). The object
+    // is below the configuration's directory and each plan keeps a ninja log
+    // of its own, so a plan that had not built it built it again (measured on
+    // macOS: `-p cli` after `--workspace` compiled it). `generator` takes an
+    // object newer than its source as built without the plan's log: the
+    // source is rewritten only when its bytes change, and the command is the
+    // configuration's, which names the directory. Two plans that build it at
+    // once each write a name of their own process and rename it, so a link
+    // reads a whole object. The shim exists on macOS only, where ninja runs
+    // the command through /bin/sh (`$$$$` is the shell's `$$`).
     if (need_ios_init_shim) {
         append("rule ios_init_object\n");
-        append("  command = $cc $cflags -c $in -o $out\n");
-        append("  description = CC $out\n\n");
+        append("  command = $cc $cflags -c $in -o $out.$$$$.tmp && mv -f $out.$$$$.tmp $out\n");
+        append("  description = CC $out\n");
+        append("  generator = 1\n\n");
     }
 
     // The auto-export edge. `mcpp coff-def` reads the same objects the link
@@ -3754,7 +3817,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                     e += "  obj_out = " + obj + "\n";
                     e += "  slot = " + slot + "\n";
                     e += "  scan_dep = " + escape_ninja_path(ddi) + ".dep\n";
-                    e += "  sched_sem = .mcpp-sched\n";
+                    e += "  sched_sem = $sched_dir\n";
                     if (auto inc = local_include_flags(cu, dial); !inc.empty())
                         e += "  local_includes =" + inc + "\n";
                     if (auto fl = unit_cxx_flags(cu); !fl.empty())
@@ -4368,7 +4431,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                 list += std::format("{}\t{}\n", s.generic_string(), d.dest.generic_string());
             }
         }
-        append(std::format("build{} : stage_list{} | placements.list\n  count = {}\n",
+        append(std::format("build{} : stage_list{} | $placements_list\n  count = {}\n",
                            outs, ins, placedFiles.size()));
         if (placements) *placements = std::move(list);
     } else {
@@ -5102,7 +5165,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     mcpp::build::progress::Build* report = opts.progress;
     if (!report && !opts.dryRun && opts.report == BuildOptions::Report::Region
         && mcpp::build::progress::is_open() && !mcpp::ui::is_quiet()) {
-        ownReport.emplace(plan.outputDir);
+        ownReport.emplace(plan.state_dir());
         report = &*ownReport;
     }
     // Where a drive's wall clock went. `mcpp test` calls this once per test on
@@ -5135,10 +5198,11 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
                                           plan.outputDir});
     std::optional<mcpp::build::schedule::detach::RunScope> compilerRun;
     if (!opts.dryRun && plan.scheduleCompilerCap > 0) {
-        auto opened = mcpp::build::schedule::detach::RunScope::begin(plan.outputDir, plan.scheduleCompilerCap);
+        auto opened = mcpp::build::schedule::detach::RunScope::begin(plan.outputDir, plan.state_dir(),
+                                                                    plan.scheduleCompilerCap);
         if (!opened) return std::unexpected(BuildError{opened.error(), plan.outputDir});
         compilerRun.emplace(std::move(*opened));
-        reclaim_stale_schedule_tokens(plan.outputDir);
+        reclaim_stale_schedule_tokens(plan.state_dir());
     }
 
     auto ninja_path = plan.outputDir / plan.graphFile;
@@ -5147,31 +5211,31 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     // reach both channels or it appears depending on whether build.ninja
     // happened to be up to date.
     write_c_abi_absent_sidecar(
-        plan.outputDir, plan.targetSide.cAbi.interfaceName,
+        plan.state_dir(), plan.targetSide.cAbi.interfaceName,
         plan.targetSide.cAbiDecl ? plan.targetSide.cAbiDecl->absent
                                  : std::vector<mcpp::targetside::CAbiAbsentEntry>{});
-    write_consumer_include_sidecar(plan.outputDir, root_include_dirs_of(plan));
-    write_compiler_cap_sidecar(plan.outputDir, plan.scheduleCompilerCap);
-    write_memory_threshold_sidecar(plan.outputDir, plan.memoryThreshold);
-    write_unit_cache_sidecar(plan.outputDir, plan.unitCacheDir, plan.immutableRoots);
+    write_consumer_include_sidecar(plan.state_dir(), root_include_dirs_of(plan));
+    write_compiler_cap_sidecar(plan.state_dir(), plan.scheduleCompilerCap);
+    write_memory_threshold_sidecar(plan.state_dir(), plan.memoryThreshold);
+    write_unit_cache_sidecar(plan.state_dir(), plan.unitCacheDir, plan.immutableRoots);
     write_buildopt_sidecar(plan);
-    write_graph_c_library_sidecar(plan.outputDir, plan.targetSide.cAbi);
+    write_graph_c_library_sidecar(plan.state_dir(), plan.targetSide.cAbi);
     std::string placements;
     mcpp::build::progress::Attribution attribution;
     std::vector<std::filesystem::path> placed;
     auto manifest = emit_ninja_string(plan, &placements, &attribution, &placed);
-    if (!opts.dryRun) sweep_stale_placements(plan.outputDir, placed);
+    if (!opts.dryRun) sweep_stale_placements(plan.outputDir, placed, plan.state_dir());
     stage("emit-ninja");
     // The step record, beside build.ninja like the other files the fast path
     // reads (build progress design 2026-09-29, §6.3).
     {
         auto record = step_record(plan, attribution);
-        mcpp::build::progress::write_record(plan.outputDir, record);
+        mcpp::build::progress::write_record(plan.state_dir(), record);
         if (report) report->set_record(std::move(record));
     }
     if (!placements.empty()) {
         // Written only when it changes: it is an input of the placement edge.
-        const auto listPath = plan.outputDir / "placements.list";
+        const auto listPath = plan.state_dir() / "placements.list";
         std::error_code lec;
         std::string old;
         if (std::filesystem::exists(listPath, lec)) {
@@ -5221,10 +5285,21 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
         write_file(ninja_path, manifest);
         if (existed && !tec && std::filesystem::last_write_time(ninja_path, tec) == before && !tec)
             std::filesystem::last_write_time(ninja_path, std::filesystem::file_time_type::clock::now(), tec);
+        // A plan of its own leaves its graph where a reader of the
+        // configuration finds one, too: the last plan's, written whole, as the
+        // configuration's result record is the last command's.
+        if (!plan.stateDir.empty()) {
+            const auto shown = plan.outputDir / std::filesystem::path(plan.graphFile).filename();
+            auto tmp = shown;
+            tmp += std::format(".{:x}", std::random_device{}());
+            { std::ofstream(tmp, std::ios::binary | std::ios::trunc) << manifest; }
+            std::filesystem::rename(tmp, shown, tec);
+            if (tec) std::filesystem::remove(tmp, tec);
+        }
     }
     // The payloads this graph names are held as the store's roots, so that the
     // provider's collection keeps them (design 2026-11-22 §3.11).
-    if (!opts.dryRun) mcpp::provider::roots::hold(plan.outputDir, manifest);
+    if (!opts.dryRun) mcpp::provider::roots::hold(plan.state_dir(), manifest);
     stage("write-ninja");
 
     // compile_commands.json — via the dedicated module.
@@ -5510,11 +5585,11 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
         nenv.emplace_back(ev.key, ev.value);
     if (compilerRun) compilerRun->environment(nenv);
     nenv.emplace_back("MCPP_MEMORY_THRESHOLD", std::to_string(plan.memoryThreshold));
-    for (auto& kv : read_unit_cache_sidecar(plan.outputDir)) nenv.push_back(std::move(kv));
+    for (auto& kv : read_unit_cache_sidecar(plan.state_dir())) nenv.push_back(std::move(kv));
     // THE BUILD'S RECORD (design 2026-11-20 §5.6): where ninja's log ends now,
     // and the file each compile's executor appends its measurement to.
-    const auto logMark = mcpp::build::progress::mark_log(plan.outputDir);
-    const auto usageFile = plan.outputDir / mcpp::build::record::kUsageFile;
+    const auto logMark = mcpp::build::progress::mark_log(plan.state_dir());
+    const auto usageFile = plan.state_dir() / mcpp::build::record::kUsageFile;
     std::ofstream(usageFile, std::ios::binary | std::ios::trunc);
     nenv.emplace_back(std::string(mcpp::build::record::kUsageEnv), mcpplibs::os::fs::utf8(usageFile));
     const auto compilerStopped=[&] {return compilerRun&&compilerRun->failed();};
@@ -5675,7 +5750,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     }
     // The edges this build ran, kept for the command (`mcpp test` writes them
     // into its run) and appended to MCPP_BUILD_RECORD's file.
-    mcpp::build::progress::keep_ran(plan.outputDir, logMark, usageFile, report);
+    mcpp::build::progress::keep_ran(plan.state_dir(), logMark, usageFile, report);
     // Every package gets its final line before what the build has to say
     // after ninja: validations, advice, `Finished`.
     if (report) {
@@ -5877,7 +5952,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
                 plan.targetSide.cAbiDecl->absent);
         // (the fast path reads the same list from the sidecar this build
         // wrote beside build.ninja — see `write_c_abi_absent_sidecar`)
-        report_buildopt_failure(plan.outputDir, out);
+        report_buildopt_failure(plan.outputDir, plan.state_dir(), out);
         BuildError failure{"build failed", plan.outputDir / plan.graphFile,
                            std::move(diagnostics)};
         failure.reported = reported;
@@ -5951,8 +6026,14 @@ void write_module_maps(const BuildPlan& plan) {
             std::ifstream in(path, std::ios::binary);
             if (std::string(std::istreambuf_iterator<char>(in), {}) == text) return;
         }
+        // Written whole: its name is its content's, so two plans that write one
+        // write the same bytes, and a compiler never reads half of it.
         std::filesystem::create_directories(path.parent_path(), ec);
-        std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
+        auto tmp = path;
+        tmp += std::format(".{:x}", std::random_device{}());
+        { std::ofstream(tmp, std::ios::binary | std::ios::trunc) << text; }
+        std::filesystem::rename(tmp, path, ec);
+        if (ec) std::filesystem::remove(tmp, ec);
     };
     for (auto const& [key, scope] : plan.moduleScopes) {
         write_if_changed(plan.outputDir / scope.mapFile, scope.content);
@@ -5964,7 +6045,7 @@ void write_module_maps(const BuildPlan& plan) {
     // uses now (design 2026-11-19 §11.1); the others age in `instances.tsv`.
     std::vector<std::string> used;
     for (auto const& [pkg, dir] : plan.instanceDirs) used.push_back(dir);
-    record_instances(plan.outputDir, used);
+    record_instances(plan.outputDir, used, !plan.stateDir.empty());
 }
 
 void report_failed_drive(const BuildError& error) {

@@ -45,6 +45,7 @@ import mcpp.ui;
 import mcpp.diag;
 import mcpp.provider;
 import mcpp.provider.select;
+import mcpp.provider.network;
 import mcpplibs.os.fs;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
@@ -219,6 +220,8 @@ export int doctor_report() {
     if (cfg) {
         report_home(*cfg);
         if (mcpp::config::report_network(*cfg)) ++warns;
+        const auto provider = mcpp::provider::open(mcpp::config::make_xlings_env(*cfg));
+        mcpp::ui::status("Mirror", mcpp::config::describe_mirror(cfg->xlingsHome(), provider->mirror()));
     }
 
     // ONE PREPARE, READ-ONLY, AND THE SECTIONS BELOW REPORT ON IT (design
@@ -1642,7 +1645,7 @@ export int why_records_json(std::string_view topic, const std::string& features)
                          .message = ctx.error()});
     if (topic == "compat") data["uses"] = compat_uses_json();
     else if (topic == "features")
-        data["packages"] = ctx ? graph_features_json(ctx->plan.outputDir / "resolution.json")
+        data["packages"] = ctx ? graph_features_json(ctx->plan.resolution_record())
                                : nlohmann::json::array();
     else data["graphs"] = ctx ? build_programs_json(ctx->projectRoot) : nlohmann::json::array();
     mcpp::wire::emit({
@@ -1727,7 +1730,7 @@ export int why_report(const std::string& topic, const std::string& features,
     // which are its defaults, and which this build activates.
     if (topic == "features") {
         std::println("features:");
-        for (auto const& p : graph_features_json(ctx->plan.outputDir / "resolution.json")) {
+        for (auto const& p : graph_features_json(ctx->plan.resolution_record())) {
             std::println("  {}{}", p["package"].value("canonical", std::string("?")),
                          p.value("root", false) ? "  (root)" : "");
             auto const& f = p["features"];
@@ -1771,6 +1774,10 @@ export int why_report(const std::string& topic, const std::string& features,
         for (auto const& w : o.link)
             std::println("  {:<9} {}{}", w.layer, w.word,
                          w.detail.empty() ? std::string{} : std::format("   [{}]", w.detail));
+        for (auto const& u : o.images) {
+            std::println("shared images on the link of {}:", u.file);
+            for (auto const& w : u.words) std::println("  {}   [{}]", w.word, w.detail);
+        }
         return 0;
     }
 
@@ -1790,6 +1797,26 @@ export int why_report(const std::string& topic, const std::string& features,
             std::println("  reason: {}{}", ctx->compilerChoice.origin,
                          ctx->compilerChoice.requiredBy.empty() ? std::string{}
                              : " (" + ctx->compilerChoice.requiredBy + ")");
+        // The std module source with where it came from, and the answers a
+        // driver gave that lay outside the build's roots (design 2026-11-27
+        // §3.1.3); a tree's facts with their sources (§3.1.2).
+        std::println("  std module: {}", !tc.hasImportStd ? std::string("none")
+            : std::format("{} ({})", tc.stdModuleSource.generic_string(),
+                          !tc.base.layers.stdModule.empty() ? "the target base's"
+                          : !tc.pairedSysroot.empty()       ? "the paired system's"
+                                                            : "the driver's answer"));
+        if (!tc.stdModuleRejected.empty()) {
+            std::println("  answers not taken (outside the toolchain's tree and the target base):");
+            for (auto line : std::views::split(std::string_view(tc.stdModuleRejected), '\n')) {
+                std::string_view l(line.begin(), line.end());
+                while (l.starts_with(' ')) l.remove_prefix(1);
+                std::println("    {}", l);
+            }
+        }
+        for (auto const& f : tc.treeFacts) std::println("  {}: {}", f.name, f.value);
+        // Which locks a build of this request holds, and why (design
+        // 2026-11-27 §3.7.1, SPEC-019 `plan-locks`).
+        std::println("  plan locks: {} ({})", ctx->planLocks, ctx->planLocksWhy);
         if (!ctx->manifest.package.platforms.empty()) {
             std::string ps;
             for (auto& p : ctx->manifest.package.platforms) {
@@ -1913,7 +1940,7 @@ export int why_report(const std::string& topic, const std::string& features,
         // dependency, which `mcpp.lock` does not record, is listed too.
         std::println("dependency graph:");
         {
-            const auto recordPath = ctx->plan.outputDir / "resolution.json";
+            const auto recordPath = ctx->plan.resolution_record();
             std::ifstream record(recordPath);
             auto doc = record ? nlohmann::json::parse(record, nullptr, false)
                               : nlohmann::json{};
@@ -1977,78 +2004,6 @@ export int why_report(const std::string& topic, const std::string& features,
         }
     }
     return 0;
-}
-
-// ─── M4 #8.2: mcpp --explain CODE ───────────────────────────────────────
-export int explain_code(std::string_view code) {
-    struct Entry { std::string_view code, title, body; };
-    static constexpr Entry table[] = {
-        {"E0001", "dependency name mismatch",
-         "The package located at the [dependencies.<key>] path declares a different\n"
-         "name in its own [package].name. Either rename the [dependencies.<key>] in\n"
-         "the consumer's mcpp.toml to match the producer, or fix the producer's\n"
-         "[package].name."},
-        {"E0002", "module imported but not provided",
-         "A source file does `import X;` but no source file in the build graph\n"
-         "exports `X`. Either add a dependency that provides X (mcpp add or\n"
-         "[dependencies.X] path = \"...\") or fix the import."},
-        {"E0003", "version constraint unsatisfiable",
-         "No published version of the package matches the requested constraint.\n"
-         "Run `mcpp search <pkg>` to list available versions, then loosen the\n"
-         "constraint in mcpp.toml (e.g. ^1.2 instead of =1.2.3)."},
-        {"E0004", "toolchain pin mismatch",
-         "The [toolchain] pin in mcpp.toml does not match the detected toolchain.\n"
-         "Either install the pinned toolchain (xlings install ...) or relax the\n"
-         "pin (e.g. \"gcc@>=15\" instead of \"gcc@15.1.0\")."},
-        {"E0005", "build cache corruption",
-         "A file listed in a cache entry's entry.json is missing on disk. Such an\n"
-         "entry is treated as a miss and rebuilt, so this is never wrong output —\n"
-         "only wasted space. `mcpp cache verify` lists every affected entry and\n"
-         "`mcpp cache gc --older-than 0s` reclaims them."},
-        {"E0006", "index requires a newer mcpp",
-         "The package index declares (index.toml [index].min_mcpp) that its\n"
-         "descriptors need a newer mcpp than this binary — parsing them would\n"
-         "silently misbehave, so resolution stops instead. Upgrade mcpp:\n"
-         "  curl -fsSL https://github.com/mcpp-community/mcpp/releases/latest/download/install.sh | bash\n"
-         "To bypass for debugging only: MCPP_INDEX_FLOOR=ignore mcpp build"},
-        // The platform's refusals (SPEC-013 §14), by their reason token.
-        {"platform-not-a-platform", "the selected package states no platform",
-         "The package selected as the target's platform (--platform, MCPP_PLATFORM,\n"
-         "[target.<selector>] platform, config.toml, the target table) has no [platform]\n"
-         "section. Select a platform package, or none: --platform none."},
-        {"platform-target-unserved", "the platform does not state this target",
-         "The platform's [platform] targets (and [platform.hosted] targets) do not name\n"
-         "the target being built. Build one of the targets it names, or select another\n"
-         "platform for this target under [target.<selector>] platform."},
-        {"platform-tool-absent", "a tool the platform names is not available",
-         "The platform links or seals with a tool ([platform.tools]) that the graph did\n"
-         "not build and this machine does not have. Name the package that builds it:\n"
-         "  [target.'cfg(platform = \"<name>\")'.tools]\n"
-         "  <tool> = \"<package>@<version>\""},
-        {"platform-version-group", "a family package outside the platform's version group",
-         "The platform's [platform.versions] names one version of each package of its\n"
-         "family, whose pins are exact; the graph holds another version of one. Select\n"
-         "the platform release of that version, or write the group's version where the\n"
-         "package is requested. `mcpp why` names who requested it. A platform selected\n"
-         "as a series skips a release whose group the build does not admit; the build\n"
-         "is refused when no release of the series is left, naming each one."},
-        {"platform-phase-directive", "a platform plugin stated what a platform cannot",
-         "A platform's build.mcpp runs in the platform phase (mcpp::phase() == \"platform\")\n"
-         "and states the platform's build, link and runner fields and the package formats\n"
-         "it provides (pack-format, artifact actions). Move any other directive to a\n"
-         "package of the graph."},
-    };
-    for (auto& e : table) {
-        if (e.code == code) {
-            std::println("{}: {}", e.code, e.title);
-            std::println("");
-            std::println("{}", e.body);
-            return 0;
-        }
-    }
-    std::println(libc::stderr(), "error: unknown error code '{}'", code);
-    std::println(libc::stderr(), "       known codes: E0001..E0006");
-    return 2;
 }
 
 // ─── M6.1: `mcpp self ...` — about mcpp itself ──────────────────────────
@@ -2177,7 +2132,7 @@ export int store_dedupe(bool apply) {
 // retention of the shared build cache and of a project's build directories,
 // in config.toml. Negative values are refused; 0 keeps everything.
 export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays = {},
-                       std::optional<std::int64_t> keepDays = {}) {
+                       std::optional<std::int64_t> keepDays = {}, bool json = false) {
     if (cacheUnusedDays || keepDays) {
         auto cfg = mcpp::config::load_or_init(/*quiet=*/false, {}, {},
                                               mcpp::config::Initialization::Local);
@@ -2206,31 +2161,38 @@ export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnus
         mirror = upper_ascii(std::move(mirror));
         if (mirror != "CN" && mirror != "GLOBAL" && mirror != "AUTO") {
             mcpp::ui::error(std::format(
-                "invalid mirror '{}'; expected auto, CN or GLOBAL", mirror));
+                "invalid mirror '{}'; expected CN, GLOBAL or auto", mirror));
             return 2;
         }
     }
-    if (mirror == "AUTO") mirror = "auto";
+    // `auto` is no region (design 2026-11-27 §3.13.2, item 7): it asks for the
+    // value a new home is given -- by where the user is, then checked against
+    // the network -- and that value is written.
+    const bool infer = mirror == "AUTO";
+    if (infer) mirror = std::string(mcpp::provider::network::prior(mcpp::provider::network::this_machine()));
 
     // Reading configuration is side-effect free; changing it creates only
     // local configuration. Neither operation bootstraps or invokes a download.
     auto cfg = mcpp::config::load_or_init(
-        /*quiet=*/false, {}, mirror, mirror.empty() ? mcpp::config::Initialization::ReadOnly
-                                                 : mcpp::config::Initialization::Local);
+        /*quiet=*/json, {}, mirror, mirror.empty() ? mcpp::config::Initialization::ReadOnly
+                                                : mcpp::config::Initialization::Local);
     if (!cfg) {
         mcpp::ui::error(cfg.error().message);
         return 4;
     }
 
     auto env = mcpp::config::make_xlings_env(*cfg);
+    // Showing it is the command's result, on standard output: mcpp's keys and
+    // the provider they choose, never the provider's own record.
     if (mirror.empty()) {
+        const auto data = mcpp::config::configuration(*cfg);
+        if (json) {
+            mcpp::wire::emit({.kind = "mcpp.config", .effects = {}, .data = data});
+            return 0;
+        }
         report_home(*cfg);
-        mcpp::ui::status("Retention", std::format(
-            "build cache: entries unused for {} days ([cache] unused_days); a project's build "
-            "directories: unused for {} days ([build] keep_days)", cfg->cacheUnusedDays,
-            cfg->buildKeepDays));
-        auto rc = mcpp::provider::open(env)->show_config();
-        return rc == 0 ? 0 : 1;
+        mcpp::config::print_configuration(data);
+        return 0;
     }
 
     auto rc = mcpp::provider::open(env)->set_mirror(mirror, /*quiet=*/true);
@@ -2238,7 +2200,18 @@ export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnus
         mcpp::ui::error(std::format("failed to set xlings mirror to {}", mirror));
         return 1;
     }
-    mcpp::ui::status("Configured", std::format("xlings mirror = {}", mirror));
+    if (infer) {
+        // The check is quiet: the value it settles is the one line below, and
+        // only a source not reached is a warning. A home whose provider is not
+        // installed yet is checked at its first initialization.
+        const auto at = mcpp::provider::network::this_machine();
+        mcpp::config::write_mirror_basis(cfg->xlingsHome(), mirror, mcpp::provider::network::basis(at));
+        (void)mcpp::config::report_network(*cfg, /*quiet=*/true, /*choose=*/true);
+    } else {
+        mcpp::config::forget_mirror_basis(cfg->xlingsHome());
+    }
+    mcpp::ui::status("Configured", std::format("xlings mirror = {}", mcpp::config::describe_mirror(
+                                                   cfg->xlingsHome(), mcpp::provider::open(env)->mirror())));
     return 0;
 }
 

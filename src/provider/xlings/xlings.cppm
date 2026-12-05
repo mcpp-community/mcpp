@@ -211,7 +211,19 @@ namespace pinned {
     // builds have registered their payloads as roots, and an earlier xlings
     // reads none and removes them. Measured on one home before roots: `xlings
     // self clean --dry-run` listed 154 payloads (16 GB) projects use.
-    inline constexpr std::string_view kXlingsVersion   = "2026.11.23.1";
+    //
+    // Nineteenth, at 2026.12.5.2 (openxlings/xlings#742, #752, protocol 1.20).
+    // The index's snapshots from 3618c31f require 2026.12.5.1: an earlier
+    // client stays on the snapshot before them and receives no package or
+    // revision published since. A node a gate refuses fails its install with
+    // `E_UNSUPPORTED` (`step_outcomes`; before, a target with no artifact for
+    // this machine was `E_INVALID_INPUT`, which mcpp read as a damaged
+    // archive), and what a package's hooks say to the user arrives as
+    // `install_notices` (`hook_notices`; it was lost, xlings#721), which mcpp
+    // states as notes. The SubOS `ld` wrapper the index's binutils carries
+    // honours XLINGS_SUBOS_LD_PATHS=0, which mcpp states for its links
+    // (xlings#540, mcpp.runtime.search).
+    inline constexpr std::string_view kXlingsVersion   = "2026.12.5.2";
     inline constexpr std::string_view kNasmVersion     = "3.02";
 }
 
@@ -647,14 +659,11 @@ inline constexpr std::string_view kBundleSnapshotMarker = ".mcpp-bundle-snapshot
 
 // Write .xlings.json seed file.
 //
-// The `mirror` default is "auto": xlings' own adaptive mirror module
-// (xlings.core.mirror.adaptive — latency-probed with per-download failover and
-// failure penalisation) then picks the best reachable host per download. This
-// replaces the historic hardcoded "CN", which FORCED the CN mirror and disabled
-// that mechanism — stranding overseas users and GitHub-hosted CI on a
-// slow/unreachable gitcode. An explicit `mcpp self config --mirror CN|GLOBAL`
-// still writes that fixed value (config priority). Mirror selection is xlings'
-// responsibility; mcpp just declines to override it by default.
+// `mirror` is the region the home downloads from first, `CN` or `GLOBAL`,
+// which mcpp chose (mcpp.provider.network) or the user stated; empty writes no
+// key. A project's file states none, so the home's applies: xlings lets a
+// project's `mirror` override the home's, and the `auto` once written there
+// is no region to xlings -- it took GitHub first whatever the home chose.
 // The project's build-environment payload (L-1), materialized 1:1 into the
 // `.xlings.json` keys xlings already understands. Plain types (no manifest
 // dependency); the caller fills it from a manifest's [xlings] section.
@@ -668,12 +677,13 @@ using SeedRepo = mcpp::provider::SeedRepo;
 
 void seed_xlings_json(const Env& env,
                       std::span<const SeedRepo> repos,
-                      std::string_view mirror = "auto",
+                      std::string_view mirror = {},
                       const ProjectEnv& penv = {});
 
 // Persist the xlings mirror selection in .xlings.json via xlings itself.
-int config_show(const Env& env);
 int config_set_mirror(const Env& env, std::string_view mirror, bool quiet = false);
+// The `mirror` of the home's .xlings.json; empty when it states none.
+std::string configured_mirror(const Env& env);
 
 // Run xlings self init.
 void ensure_init(const Env& env, bool quiet);

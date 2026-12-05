@@ -2159,6 +2159,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         }
         Target t;
         t.name = tname;
+        t.line = static_cast<int>(tval.position.line);
         auto& tt = tval.as_table();
 
         auto kit = tt.find("kind");
@@ -3372,6 +3373,9 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // the whole manifest unloadable. (A published package carrying an unknown
     // key must never break an older mcpp — same rule the dependency keys follow.)
     if (auto v = doc->get_string("build.bmi_schedule")) m.buildConfig.bmiSchedule = *v;
+    if (auto v = doc->get_string("build.batch_fetch")) m.buildConfig.batchFetch = *v;
+    if (auto v = doc->get_string("build.plan_locks")) m.buildConfig.planLocks = *v;
+    if (auto v = doc->get_string("build.lock_wait")) m.buildConfig.lockWait = *v;
     if (auto v = doc->get_string("build.memory_threshold")) m.buildConfig.memoryThreshold = *v;
     else if (auto n = doc->get_int("build.memory_threshold")) m.buildConfig.memoryThreshold = std::to_string(*n);
     if (auto v = doc->get_string("build.private_fragment")) m.buildConfig.privateFragment = *v;
@@ -4334,6 +4338,19 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         m.packConfig.sign = *v;
     }
     if (auto v = doc->get_bool("pack.universal")) m.packConfig.universal = *v;
+    // `[pack] descriptions`: which descriptions for other build systems a
+    // library package carries (design 2026-11-27 §3.12.2 one).
+    if (auto v = doc->get_string_array("pack.descriptions")) {
+        for (auto const& d : *v)
+            if (d != "pkg-config" && d != "cps")
+                return std::unexpected(error(origin, std::format(
+                    "[pack].descriptions: '{}' is not a description mcpp writes; expected 'pkg-config' "
+                    "| 'cps'", d)));
+        m.packConfig.descriptions = *v;
+    } else if (doc->get_string("pack.descriptions")) {
+        return std::unexpected(error(origin, std::string(
+            "[pack].descriptions is a list: `descriptions = [\"pkg-config\", \"cps\"]`, or `[]` for none")));
+    }
     // `[pack] targets` (SPEC-015 §3.3): a string or a list; each a target or a
     // target set. A set's members are known only with the platform the
     // command selects, so a set is checked for its form here and expanded
@@ -6215,6 +6232,66 @@ key_line_span(std::string_view text, const SectionSpan& section, std::string_vie
     return std::nullopt;
 }
 
+// The assignments of a section, each with its key as written (quotes taken off)
+// and its span: what an entry is ordered among.
+struct KeyLine {
+    std::string key;
+    std::size_t start = 0;
+    std::size_t end = 0;
+};
+
+std::vector<KeyLine> key_lines(std::string_view text, const SectionSpan& section) {
+    std::vector<KeyLine> out;
+    std::size_t at = section.bodyStart;
+    while (at < section.sectionEnd) {
+        const auto newline = std::min(text.find('\n', at), text.size());
+        const auto line = trim_line(text.substr(at, std::min(newline, section.sectionEnd) - at));
+        const auto eq = line.find('=');
+        if (line.empty() || line.front() == '#' || eq == std::string_view::npos) {
+            at = newline + 1;
+            continue;
+        }
+        auto key = trim_line(line.substr(0, eq));
+        if (key.size() >= 2 && key.front() == '"' && key.back() == '"') key = key.substr(1, key.size() - 2);
+        const auto end = std::min(assignment_end(text, at), section.sectionEnd);
+        out.push_back(KeyLine{std::string(key), at, end});
+        at = end + 1;
+    }
+    return out;
+}
+
+// An entry placed in name order among the section's keys: before the first key
+// that sorts after it, else after the last key, else first in the body.
+void insert_ordered(std::string& text, const SectionSpan& section, std::string_view key,
+                    const std::string& entry) {
+    const auto keys = key_lines(text, section);
+    for (auto const& k : keys)
+        if (k.key > key) {
+            text.insert(k.start, entry + "\n");
+            return;
+        }
+    if (keys.empty()) {
+        if (section.bodyStart == section.headerEnd) text.insert(section.bodyStart, "\n" + entry);
+        else                                         text.insert(section.bodyStart, entry + "\n");
+        return;
+    }
+    const auto after = keys.back().end;
+    if (after >= text.size()) text += "\n" + entry;
+    else                      text.insert(after + 1, entry + "\n");
+}
+
+// Whether a dotted key and one of the section's keys name a value and a table
+// at one path (`mcpplibs.mtest` beside `mcpplibs.mtest.gtest`): TOML takes one
+// of them only as a quoted key (docs/05).
+bool dotted_conflict(std::string_view text, const SectionSpan& section, std::string_view dotted) {
+    for (auto const& k : key_lines(text, section)) {
+        const std::string_view key = k.key;
+        if (key.starts_with(std::string(dotted) + ".") || dotted.starts_with(std::string(key) + "."))
+            return true;
+    }
+    return false;
+}
+
 
 } // namespace
 
@@ -6329,41 +6406,38 @@ upsert_dependency_text(std::string_view source,
             }
     }
 
-    // The default namespace's dotted spelling (`mcpplibs.cmdline = ...`) is the
-    // same package as the bare one: it is replaced by the bare key.
-    const std::string line = std::format("{} = {}", defaultNamespace ? edit.shortName : dotted, value);
+    // THE ENTRY IS THE FULL IDENTITY AS A DOTTED KEY, IN NAME ORDER (2026.12.4.1):
+    // `mcpplibs.cmdline = "0.2.0"` names one package in every project, where a
+    // bare `cmdline` means the default namespace's. A bare key of the same
+    // package is replaced by it. A table the manifest writes as a
+    // `[<table>.<ns>]` header keeps that form: the short key goes there.
     const std::string shortLine = std::format("{} = {}", edit.shortName, value);
-    if (defaultNamespace) {
-        auto base = find_section(text, baseHeader);
-        if (base)
-            if (auto legacy = key_line_span(text, *base, dotted)) erase_span(*legacy);
-        base = find_section(text, baseHeader);
-        if (!base) {
-            if (!text.empty() && text.back() != '\n') text += '\n';
-            text += std::format("\n{}\n{}\n", baseHeader, line);
-        } else if (auto existing = key_line_span(text, *base, edit.shortName)) {
-            text.replace(existing->first, existing->second - existing->first, line);
-        } else {
-            insert_in(*base, line);
-        }
-    } else if (auto sub = find_section(text, subHeader)) {
+    if (auto sub = find_section(text, subHeader)) {
         // The namespace's own header: the short key there, and no dotted twin.
         if (auto existing = key_line_span(text, *sub, edit.shortName)) {
             text.replace(existing->first, existing->second - existing->first, shortLine);
         } else {
-            insert_in(*sub, shortLine);
+            insert_ordered(text, *sub, edit.shortName, shortLine);
         }
         if (auto base = find_section(text, baseHeader))
             if (auto twin = key_line_span(text, *base, dotted)) erase_span(*twin);
-    } else if (auto base = find_section(text, baseHeader)) {
-        if (auto existing = key_line_span(text, *base, dotted)) {
+    } else {
+        auto base = find_section(text, baseHeader);
+        if (base && defaultNamespace)
+            if (auto bare = key_line_span(text, *base, edit.shortName)) {
+                erase_span(*bare);
+                base = find_section(text, baseHeader);
+            }
+        const bool quoted = base && dotted_conflict(text, *base, dotted);
+        const std::string line = std::format("{} = {}", quoted ? std::format("\"{}\"", dotted) : dotted, value);
+        if (!base) {
+            if (!text.empty() && text.back() != '\n') text += '\n';
+            text += std::format("\n{}\n{}\n", baseHeader, line);
+        } else if (auto existing = key_line_span(text, *base, dotted)) {
             text.replace(existing->first, existing->second - existing->first, line);
         } else {
-            insert_in(*base, line);
+            insert_ordered(text, *base, dotted, line);
         }
-    } else {
-        if (!text.empty() && text.back() != '\n') text += '\n';
-        text += std::format("\n{}\n{}\n", baseHeader, line);
     }
 
     auto reparsed = parse_string(text);

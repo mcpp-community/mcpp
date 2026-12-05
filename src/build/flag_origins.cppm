@@ -36,6 +36,9 @@ struct FlagOrigins {
     std::string                  identity;
     std::vector<UnitFlagOrigins> units;
     std::vector<FlagWord>        link;   // the configuration's link flags
+    // The shared images on each of the root package's links, with why each is
+    // there (layer `image`, detail the reason).
+    std::vector<UnitFlagOrigins> images;
 };
 
 // The units whose source path ends with `unit` (all of the root package's when

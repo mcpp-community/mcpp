@@ -40,7 +40,7 @@ E2E custom{"custom", s::home_fixture, [] {
         // with its launcher and its stated linker, is reported as custom, writes nothing into the
         // tree, keeps the fast path until one of its programs changes, is named by MCPP_TOOLCHAIN
         // too, and is identified (a contradicting family, a tree with no driver, and a gcc tree
-        // that states ld are refused).
+        // that states ld are refused; a tree that holds both families is said once).
         const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
         if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
         const auto work = s::case_dir();
@@ -98,6 +98,17 @@ E2E custom{"custom", s::home_fixture, [] {
         write_manifest(work / "empty", "");
         out = s::text(app.mcpp({"build"}, o));
         expect(fatal(e2e::contains(out, "no C++ driver in bin/"))) << "FAIL: a tree without a driver was accepted: " << out;
+        // A tree that holds both families (`/usr`) builds with clang and says so, with the key
+        // that takes gcc (design 2026-11-27 §10.2).
+        s::write_executable(T / "bin/g++", "#!/bin/sh\necho 13.2.0\n");
+        write_manifest(T, "");
+        app.remove("target");
+        r = app.mcpp({"build"}, o);
+        out = s::text(r);
+        expect(fatal(e2e::succeeded(r))) << "FAIL: a tree that holds both families did not build: " << out;
+        expect(fatal(e2e::contains(out, "and gcc 13.2.0; clang is used"))) << "FAIL: the two families were not said: " << out;
+        expect(fatal(e2e::contains(out, "`family = \"gcc\"` in the [toolchain] table uses the other"))) << "FAIL: " << out;
+        fs::remove(T / "bin/g++");
         // The newest numeric gcc of ~/.mcpp, when it has a g++.
         const auto gcc_base = fs::path(s::env("HOME").value_or("")) / ".mcpp/registry/data/xpkgs/xim-x-gcc";
         std::string gcc_ver;
@@ -123,6 +134,217 @@ E2E custom{"custom", s::home_fixture, [] {
         } else {
             std::println("note: no gcc payload installed, so the gcc refusal is not exercised here");
         }
+    };
+
+    "the table of a toolchain named by path reaches the build programs"_test[s::llvm][s::unix_shell][s::symlink] = [] {
+        // Design 2026-11-27 §3.1.1 (mcpp#1034): a build program is compiled by the toolchain the
+        // project names by path with every field of its table, so the launcher and the stated
+        // driver see the build program's compile as they see the project's; a changed launcher
+        // rebuilds both.
+        const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
+        if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
+        const auto work = s::case_dir();
+        const auto T = work / "llvm";
+        llvm_tree(T);
+        const auto log = work / "calls.log";
+        const auto launcher = work / "launcher";
+        s::write_executable(launcher, std::format("#!/bin/sh\necho \"launcher $*\" >> '{}'\nexec \"$@\"\n", log.string()));
+        const auto driver = work / "driver" / "clang++";
+        fs::create_directories(driver.parent_path());
+        s::write_executable(driver, std::format("#!/bin/sh\necho \"driver $*\" >> '{}'\nexec '{}/bin/clang++' \"$@\"\n",
+                                                log.string(), T.string()));
+        s::project app(work / "app", {{"src/main.cpp", "int main() { return 0; }\n"},
+                                      {"build.mcpp", "int main() { return 0; }\n"}});
+        app.write("mcpp.toml", std::format(
+            "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\n"
+            "default = {{ path = \"{}\", launcher = \"{}\", tools = {{ cxx = \"{}\" }} }}\n",
+            T.string(), launcher.string(), driver.string()));
+        const s::options o{.env = {{"NO_COLOR", "1"}}};
+        auto r = app.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        auto calls = s::read_file(log);
+        for (const std::string_view who : {"launcher", "driver"})
+            for (const std::string_view unit : {"build.mcpp", "main.cpp"})
+                expect(s::has_line(calls, std::format("^{} .*{}", who, literal(unit))))
+                    << "the compile of " << unit << " did not go through the " << who << ":\n" << calls;
+        // Another launcher is another toolchain: the build program is compiled again.
+        s::write_executable(launcher, std::format("#!/bin/sh\necho \"launcher2 $*\" >> '{}'\nexec \"$@\"\n", log.string()));
+        fs::last_write_time(launcher, fs::file_time_type::clock::now() + std::chrono::minutes{1});
+        r = app.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        calls = s::read_file(log);
+        expect(s::has_line(calls, "^launcher2 .*build\\.mcpp")) << "a changed launcher did not rebuild the build program:\n" << calls;
+    };
+
+    "a driver's answer outside the toolchain's tree is not taken"_test[s::llvm][s::unix_shell] = [] {
+        // Design 2026-11-27 §3.1.3 (mcpp#1039): a driver that answers the module-manifest question
+        // with a file outside the tree its table names (here: a host-like `libstdc++.modules.json`
+        // whose `std.cc` does not compile) is not taken; the next probe finds the tree's own
+        // `std.cppm` and `import std` builds. When every answer lies outside, the build is refused
+        // naming each answer not taken.
+        const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
+        if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
+        const auto work = s::case_dir();
+        const auto host = work / "host";
+        auto write = [](const fs::path& file, std::string_view text) {
+            fs::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary) << text;
+        };
+        write(host / "libstdc++.modules.json",
+              R"({"version": 1, "revision": 1, "modules": [{"logical-name": "std", "source-path": "bits/std.cc"}]})");
+        write(host / "bits/std.cc", "#error the module source of another library was taken\n");
+        write(host / "libc++.a", "");
+        const auto driver = work / "driver" / "clang++";
+        auto write_driver = [&](bool archiveOutside) {
+            s::write_executable(driver, std::format(
+                "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in\n"
+                "  -print-library-module-manifest-path) echo '{}'; exit 0;;\n{}"
+                "esac; done\nexec '{}/bin/clang++' \"$@\"\n",
+                (host / "libstdc++.modules.json").string(),
+                archiveOutside ? std::format("  --print-file-name=libc++.a) echo '{}'; exit 0;;\n", (host / "libc++.a").string())
+                               : std::string{},
+                llvm_root.string()));
+        };
+        write_driver(false);
+        s::project app(work / "app", {{"src/main.cpp", "import std;\nint main() { std::println(\"the tree's std module\"); }\n"}});
+        app.write("mcpp.toml", std::format(
+            "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\n"
+            "default = {{ path = \"{}\", tools = {{ cxx = \"{}\" }} }}\n",
+            llvm_root.string(), driver.string()));
+        const s::options o{.env = {{"NO_COLOR", "1"}}};
+        auto r = app.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << "the build took the answer outside the tree: " << s::text(r);
+        const auto bins = s::glob(app.at("target"), "*/*/bin/app");
+        expect(fatal(!bins.empty())) << "no app";
+        expect(e2e::contains(s::run(bins.front()).out, "the tree's std module"));
+
+        // Every probe answers outside the tree: refused, each answer named.
+        write_driver(true);
+        app.remove("target");
+        e2e::expect_diagnostic("provides no std module source");
+        r = app.mcpp({"build"}, o);
+        const auto out = s::text(r);
+        expect(fatal(!e2e::succeeded(r))) << "built with no std module of the tree: " << out;
+        expect(e2e::contains(out, "answers not taken")) << out;
+        expect(e2e::contains(out, (host / "libstdc++.modules.json").generic_string())) << out;
+        expect(e2e::contains(out, (host / "libc++.a").generic_string())) << out;
+        expect(s::lacks(out, "another library was taken")) << out;
+    };
+
+    "a tree's linker, archiver and modules are taken from its statement or a probe"_test[s::llvm][s::unix_shell][s::symlink] = [] {
+        // Design 2026-11-27 §3.1.2: a tree without lld links with its driver's default linker; a
+        // stated archiver that reads `@file` as a member's name is given the expanded words; `mcpp
+        // why toolchain` names each with its source; the layer report says `custom`. A driver that
+        // refuses a module unit builds a program of no modules and refuses a module unit at
+        // planning with `[compiler-without-modules]`, naming the file. A tree without an archiver
+        // takes the host's, reported, and with none on PATH either is refused with
+        // `[toolchain-has-no-archiver]`.
+        const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
+        if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
+        const auto work = s::case_dir();
+        const auto T = work / "llvm";
+        llvm_tree(T);
+        for (std::string n : {"ld.lld", "ld64.lld", "lld-link", "lld", "wasm-ld"}) fs::remove(T / "bin" / n);
+        const auto log = work / "calls.log";
+        const auto archiver = work / "ar-direct";
+        s::write_executable(archiver, std::format(
+            "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in @*) echo \"ar-direct: '$a': no such member\" >&2; exit 1;; esac; done\n"
+            "echo \"ar-direct $*\" >> '{}'\nexec '{}/bin/llvm-ar' \"$@\"\n", log.string(), llvm_root.string()));
+        const auto table = std::format("[toolchain]\ndefault = {{ path = \"{}\", tools = {{ ar = \"{}\" }} }}\n",
+                                       T.string(), archiver.string());
+        // A library package's own build archives it (a path dependency's objects are linked as they are).
+        s::project tally(work / "tally", {
+            {"mcpp.toml", "[package]\nname    = \"tally\"\nversion = \"0.1.0\"\n\n[targets.tally]\nkind = \"lib\"\n\n" + table},
+            {"src/tally.cppm", "export module tally;\nexport int tally_value() { return 42; }\n"},
+        });
+        const s::options o{.env = {{"NO_COLOR", "1"}}};
+        auto r = tally.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto calls = s::read_file(log);
+        expect(s::has_line(calls, R"(^ar-direct \S+ \S+\.a .*\.o)")) << "the archiver was not given the members:\n" << calls;
+        s::project app(work / "app", {{"src/main.cpp", "#include <cstdio>\nimport tally;\nint main() { std::printf(\"%d\\n\", tally_value()); }\n"}});
+        app.write("mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n"
+                               "tally = { path = \"../tally\" }\n\n" + table);
+        r = app.mcpp({"build", "-v"}, o);
+        auto out = s::text(r);
+        expect(fatal(e2e::succeeded(r))) << out;
+        expect(s::has_line(out, R"(compiler +llvm .*\(.*custom\))")) << "the layer report does not say custom:\n" << out;
+        const auto bins = s::glob(app.at("target"), "*/*/bin/app");
+        expect(fatal(!bins.empty())) << "no app";
+        expect(e2e::contains(s::run(bins.front()).out, "42"));
+        std::string ninja;
+        for (const auto& n : s::glob(app.at("target"), "*/*/build.ninja")) ninja += s::read_file(n);
+        expect(s::lacks(ninja, "-fuse-ld=lld")) << "lld was named for a tree without it";
+        r = app.mcpp({"why", "toolchain"}, o);
+        out = s::text(r);
+        expect(e2e::contains(out, "linker: the driver's default")) << out;
+        expect(e2e::contains(out, "takes its arguments directly")) << out;
+        expect(e2e::contains(out, "C++ modules: a module unit compiles")) << out;
+
+        // A driver that refuses a module unit.
+        const auto driver = work / "driver" / "clang++";
+        s::write_executable(driver, std::format(
+            "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in c++-module|--precompile) "
+            "echo \"error: this driver takes no module unit\" >&2; exit 1;; esac; done\nexec '{}/bin/clang++' \"$@\"\n",
+            T.string()));
+        s::project plain(work / "plain", {{"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"no modules\"); }\n"}});
+        plain.write("mcpp.toml", std::format(
+            "[package]\nname    = \"plain\"\nversion = \"0.1.0\"\n\n[toolchain]\n"
+            "default = {{ path = \"{}\", tools = {{ cxx = \"{}\" }} }}\n", T.string(), driver.string()));
+        r = plain.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << "a program of no modules did not build: " << s::text(r);
+        plain.write("src/extra.cppm", "export module extra;\nexport int extra() { return 1; }\n");
+        e2e::expect_diagnostic("\\[compiler-without-modules\\]");
+        r = plain.mcpp({"build"}, o);
+        out = s::text(r);
+        expect(fatal(!e2e::succeeded(r))) << "a module unit was accepted: " << out;
+        expect(e2e::contains(out, "src/extra.cppm")) << out;
+        expect(e2e::contains(out, "this driver takes no module unit")) << out;
+
+        // A tree without an archiver.
+        const auto bare = work / "no-archiver";
+        llvm_tree(bare);
+        for (std::string n : {"llvm-ar", "ar"}) fs::remove(bare / "bin" / n);
+        s::project lone(work / "lone", {{"src/main.cpp", "int main() { return 0; }\n"}});
+        lone.write("mcpp.toml", std::format("[package]\nname    = \"lone\"\nversion = \"0.1.0\"\n\n[toolchain]\n"
+                                            "default = {{ path = \"{}\" }}\n", bare.string()));
+        if (s::on_path("ar") || s::on_path("llvm-ar")) {
+            e2e::expect_diagnostic("the archiver for this build is the host's");
+            r = lone.mcpp({"build"}, o);
+            out = s::text(r);
+            expect(fatal(e2e::succeeded(r))) << "a tree without an archiver did not take the host's: " << out;
+            expect(e2e::contains(out, "the archiver for this build is the host's")) << out;
+            lone.remove("target");
+        } else {
+            std::println("note: no archiver on PATH, so the host's archiver is not exercised here");
+        }
+        fs::create_directories(work / "no-tools");
+        e2e::expect_diagnostic("\\[toolchain-has-no-archiver\\]");
+        r = lone.mcpp({"build"}, {.env = {{"NO_COLOR", "1"}, {"PATH", (work / "no-tools").string()}}});
+        out = s::text(r);
+        expect(fatal(!e2e::succeeded(r))) << "a tree with no archiver anywhere was accepted: " << out;
+        expect(e2e::contains(out, "[toolchain-has-no-archiver]") && e2e::contains(out, "llvm-ar")) << out;
+    };
+
+    "a library packed with a tree named by path gets no index entry"_test[s::llvm] = [] {
+        // Design 2026-11-27 §3.3.3: the package records the tree it was built with, the pack notes
+        // for whom it holds, and `mcpp emit xpkg --package` refuses it with
+        // `[package-built-outside-the-ecosystem]`: an index cannot supply its environment.
+        const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
+        if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
+        s::project lib(s::case_dir() / "lib", {
+            {"mcpp.toml", std::format("[package]\nname    = \"treelib\"\nversion = \"0.1.0\"\n\n[targets.treelib]\n"
+                                      "kind = \"lib\"\n\n[toolchain]\ndefault = {{ path = \"{}\" }}\n", llvm_root.generic_string())},
+            {"src/treelib.cppm", "export module treelib;\nexport int treelib_value() { return 7; }\n"},
+        });
+        e2e::expect_diagnostic("built with the toolchain at");
+        auto r = lib.mcpp({"pack", "treelib", "--pkg-format", "tar"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto archives = s::glob(lib.at("target/dist"), "treelib-0.1.0-*.tar.gz");
+        expect(fatal(archives.size() == 1)) << s::text(r);
+        e2e::expect_diagnostic("\\[package-built-outside-the-ecosystem\\]");
+        r = lib.mcpp({"emit", "xpkg", "--package", archives.front().string(), "--url", "https://example.org"});
+        expect(!e2e::succeeded(r) && e2e::contains(s::text(r), llvm_root.generic_string())) << s::text(r);
     };
 
     "876 toolchain phase"_test[s::llvm][s::unix_shell][s::symlink] = [] {

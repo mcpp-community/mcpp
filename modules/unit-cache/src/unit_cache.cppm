@@ -467,8 +467,11 @@ std::string Cache::refusal(const Unit& u) const {
 std::string Cache::first_key(const Unit& u, const Shape& s) {
     std::string text = "unit-cache-v1\n";
     text += "cwd=" + u.cwd.lexically_normal().generic_string() + "\n";
+    // A response file is keyed by what it holds (below), not by its name: a
+    // plan with a directory of its own names its response files after itself
+    // (design 2026-11-27 §3.7.1), and one unit is still one unit.
     for (const auto& w : u.argv) {
-        text += w;
+        text += w.starts_with("@") && w.size() > 1 ? std::string_view("@") : std::string_view(w);
         text += '\0';
     }
     text += "\nsource=" + digest(s.source.is_absolute() ? s.source : u.cwd / s.source) + "\n";

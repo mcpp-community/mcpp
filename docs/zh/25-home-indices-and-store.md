@@ -87,7 +87,22 @@ Windows 首次显式 `self init` 时，若 D 是可写的本地固定磁盘，�
 ### 初始化与网络诊断（2026.10.19.1+）
 
 `self env`、`self config`、`self doctor` 和 `toolchain list` 读取本地状态，不安装工具。
-`self config --mirror auto|CN|GLOBAL` 仅更新本地配置，因此网络故障时仍可使用。
+`self config --mirror CN|GLOBAL|auto` 仅更新本地配置，因此网络故障时仍可使用。
+
+镜像是下载首先取自的区域：`CN`（GitCode）或 `GLOBAL`（GitHub），两者互为回退。它在建立 home 时选定一次
+*（2026.12.4.1+）*：时区（时区为 UTC 或未知时取语言环境的地区）属于中国大陆时为 `CN`，否则为 `GLOBAL`；首次网络检查
+保留这一选择，除非它的区域不可达而另一区域可达。`self config --mirror CN|GLOBAL` 写明它；`--mirror auto` 重新选择。
+写着 `auto` 的 home 被改写为选定的值一次。`self config` 与 `self doctor` 显示镜像及其依据；没有网络问题的运行不提及它。
+
+新 home 的网络检查为一行：`Network  4/4 reachable`；所检查的每个来源在 `--verbose` 下列出。网络问题只说一次，
+附 `help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now GLOBAL)`，
+运行以一行 `tip:` 结束；它从不中断下载。网络问题包括：检查未能到达的来源与中止的下载（`MCPP_NETWORK_UNREACHABLE`），
+30 秒内低于 100 KB/s 的下载（`MCPP_NETWORK_SLOW`），以及因网络而失败的安装。
+
+`mcpp self config` 显示 home 给一次运行的配置 *（2026.12.4.1+）*：`config.toml`、镜像及其依据、每个索引、保留期的键，
+以及这些键选定的提供者——它的版本与协议、是否为 mcpp 自带的那一个、它的 home、上游与归档目录，以及它自己的记录的路径。
+记录的内容（提供者的安装状态）不显示。这些行是命令的结果，写到标准输出；`--format json` 把它们写成 `mcpp.config`
+（[50](50-machine-output.md) §8）。
 
 安装过程分别跟踪每个活动下载的字节进度与来源切换，等待下载槽位的时间不消耗该预算。
 其他文件取得进度不会延长停滞文件的预算。
@@ -167,6 +182,31 @@ upstream（§3）与归档目录是不同事物的来源，两者并存：upstre
 
 locator 在本地校验成功后、获取资源之前保存。离线缺资源或联网失败导致初始化未完成时，
 退出码为 1，所选目录仍保留。再次运行 `self init` 会在该目录继续。
+
+### 等待锁（2026.12.4.1+）
+
+共享一个 home 或一个工程的多次运行，轮流写入其中一次正在写的东西：构建目录、向 home 的安装、
+标准库模块、索引刷新。等待的运行在 300 ms 后说明这一点：它等的是什么、锁文件、最后记录的
+持有者，以及该进程在本机是否可见；之后在 10 s、30 s、60 s 与此后每分钟各重复一行。不可见的
+持有者并不意味着已经结束：它可能运行在另一个进程命名空间、容器，或共享该 home 的另一台机器上，
+报告给出在本系统上列出该文件持有者的命令。
+
+没有写明上限时，运行一直等到持有者放手。上限是一个时长（`30s`、`2m`、`1h`；`0` 不等待），
+取以下第一个写明的：
+
+| 层 | 位置 |
+|---|---|
+| 覆盖 | `--lock-wait <duration>`、`MCPP_LOCK_WAIT` |
+| 工程 | `mcpp.toml` 的 `[build] lock_wait` |
+| 机器 | `config.toml` 的 `[build] lock_wait` |
+
+工程层的上限取自构建的根，与每个配置键相同：工作区中为被选中的成员。不带 `[package]` 的
+工作区根不写明它，它的 `[build]` 不作用于任何包，并被报告。
+
+超过上限时运行以 `[lock-wait-exceeded]` 被拒绝，消息写出持有者与上限的出处。提供者自己的锁受同一
+上限约束（`XLINGS_LOCK_TIMEOUT`）。系统无法加锁的锁文件 —— 没有写权限的目录、只读或不支持锁的
+文件系统、描述符耗尽 —— 立即以 `[lock-unavailable]` 被拒绝，并给出系统的原因与补救：等待不会
+结束。已完整的标准库模块不加锁即可读取。契约见 [SPEC-011](../specs/concurrency.md)。
 
 ## 2. 刷新索引
 
@@ -258,6 +298,10 @@ sysroot = { path = "/opt/acme/sysroot" }    # 团队约定的路径,用于仓库
 `[xlings] binary` 选择 mcpp 运行的 xlings：`"bundled"`（mcpp 随附的，默认）、`"system"`（`PATH` 上的）或一个路径。
 无论哪一个，mcpp 都会询问它是什么（`xlings interface --version`）：版本、协议以及 mcpp 依赖的特性。不能服务当前 mcpp
 的，让位于随附的 xlings，并以一条 note 说明原因。
+
+自 mcpp 2026.12.4.1 起随附的 xlings 为 2026.12.5.2（协议 1.20），低于它的提供者不被使用：索引的快照要求它。提供者在本机
+拒绝的包（没有本机的产物、配方新于提供者）以提供者给出的原因安装失败，不重试。包的安装钩子对用户说的话在安装之后
+陈述为 `note: <包>: <文本> (its <钩子> hook)`，每个包至多八行；其余在钩子的日志中，最后一行写出日志的位置。
 
 `[xlings] home` 移动 registry，它指向的必须是 mcpp 建立的 home。不是 mcpp 建立的 home（例如 `~/.xlings`）在这里被拒绝：
 复用它的包应使用 `upstream`（§3）。

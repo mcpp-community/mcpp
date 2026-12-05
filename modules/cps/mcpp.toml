@@ -1,0 +1,23 @@
+# mcpp.cps -- the Common Package Specification at mcpp's boundary (design 2026-11-27 §3.12).
+#
+# CPS is an optional compatibility, not a model of mcpp: `mcpp pack` writes a library package's
+# facts as a `.cps` beside its `.pc`, and a build program's `mcpp::cps_package` declaration reads
+# a package another build system installed into the effects of directives mcpp already has. This
+# package is the format: the model, reading with its supplemental files, writing, version
+# comparison, the translation between mcpp's words and CPS's (mcpp.cps), and the search, the
+# platform match and the closure of components that answer a declaration (mcpp.cps.usage). It
+# knows nothing of the plan, the pack pipeline or the directive table; the two use sites adapt.
+
+[package]
+name        = "cps"
+namespace   = "mcpp"
+version     = "0.1.0"
+description = "The Common Package Specification: reading, writing and resolving .cps descriptions"
+license     = "Apache-2.0"
+
+[dependencies]
+nlohmann.json = "3.12.0"
+mcpp.libs     = { path = "../libs" }
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.3"

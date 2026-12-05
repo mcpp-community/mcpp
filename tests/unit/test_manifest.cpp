@@ -491,10 +491,48 @@ compat.libpng = "1.6.43"
         .namespace_ = "compat", .shortName = "zlib", .version = "1.3.2",
     });
     if (auto&& failed = expect(fatal(edited.has_value())); !failed) failed << edited.error();
-    expect(ne(edited->find("[dependencies]\ncompat.zlib = \"1.3.2\"\ncompat.libpng = \"1.6.43\"\n"),
+    expect(ne(edited->find("[dependencies]\ncompat.libpng = \"1.6.43\"\ncompat.zlib = \"1.3.2\"\n"),
               std::string::npos)) << *edited;
     expect(edited->find("[dependencies.compat]") == std::string::npos);
     expect(mcpp::manifest::reopened_dotted_tables(*edited).empty());
+}};
+
+// 2026.12.4.1: every entry is its full identity as a dotted key, in name order; a
+// bare key of the default namespace's package is replaced by it, and a key that
+// would make another one's path a table is quoted (docs/05).
+UTest writes_full_identities_in_name_order{"ManifestEditor/WritesFullIdentitiesInNameOrder", [] {
+    constexpr std::string_view source = R"([package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+# the parser
+cmdline = "0.1.0"
+mcpplibs.tinyhttps = "0.2.2"
+zeta.last = "1.0.0"
+)";
+    auto edited = mcpp::manifest::upsert_dependency_text(source, {
+        .namespace_ = "mcpplibs", .shortName = "cmdline", .version = "0.2.0",
+    });
+    if (auto&& failed = expect(fatal(edited.has_value())); !failed) failed << edited.error();
+    expect(ne(edited->find("# the parser\nmcpplibs.cmdline = \"0.2.0\"\nmcpplibs.tinyhttps = \"0.2.2\"\nzeta.last"),
+              std::string::npos)) << *edited;
+    expect(edited->find("\ncmdline = ") == std::string::npos) << *edited;
+    auto more = mcpp::manifest::upsert_dependency_text(*edited, {
+        .namespace_ = "compat", .shortName = "gtest", .version = "1.15.2",
+    });
+    if (auto&& failed = expect(fatal(more.has_value())); !failed) failed << more.error();
+    expect(ne(more->find("[dependencies]\n# the parser\ncompat.gtest = \"1.15.2\"\nmcpplibs.cmdline"), std::string::npos)
+        || ne(more->find("[dependencies]\ncompat.gtest = \"1.15.2\"\n# the parser"), std::string::npos)) << *more;
+    auto nested = mcpp::manifest::upsert_dependency_text(*more, {
+        .namespace_ = "mcpplibs.cmdline", .shortName = "extra", .version = "0.1.0",
+    });
+    if (auto&& failed = expect(fatal(nested.has_value())); !failed) failed << nested.error();
+    expect(ne(nested->find("\"mcpplibs.cmdline.extra\" = \"0.1.0\""), std::string::npos)) << *nested;
+    auto parsed = mcpp::manifest::parse_string(*nested);
+    if (auto&& failed = expect(fatal(parsed.has_value())); !failed) failed << parsed.error().format();
+    expect(eq(parsed->dependencies.size(), 5u));
+    expect(eq(parsed->dependencies.at("mcpplibs.cmdline").version, "0.2.0"));
 }};
 
 // A manifest an older `mcpp add` wrote: the reader takes it and names the
@@ -746,6 +784,93 @@ package = {
     expect(eq(e[3].revision, 1));
     expect(eq(e[4].revision, 0));   // a string is not a revision
     expect(eq(e[5].revision, 0));   // nor is a negative number
+}};
+
+// A version stated through a local table is read through it (design
+// 2026-11-27 §3.1): before, it read as revision 0 while the installer recorded
+// the table's revision, and every build reinstalled the package. A form the
+// reader does not follow is unread, its revision none rather than 0.
+UTest a_version_through_a_local_table_is_read{"ListXpkgVersions/AVersionThroughALocalTableIsRead", [] {
+    constexpr auto src = R"(
+local versions = {
+    ["1.0.0"] = { url = "u", sha256 = "a", revision = 1 },
+}
+local snapshot = { url = "u", sha256 = "b", revision = 2 }
+package = {
+    name = "refs",
+    xpm = {
+        linux = {
+            ["1.0.0"] = versions["1.0.0"],
+            ["2.0.0"] = snapshot,
+            ["3.0.0"] = make_entry("3.0.0"),
+        },
+    },
+}
+)";
+    auto e = mcpp::manifest::list_xpkg_version_entries(
+        src, mcpp::toolchain::platform::TargetPlatform::for_lint_of("linux"));
+    expect(fatal(eq(e.size(), 3u)));
+    expect(eq(e[0].sha256, "a"));  expect(eq(e[0].revision, 1));  expect(!e[0].unread);
+    expect(eq(e[1].sha256, "b"));  expect(eq(e[1].revision, 2));  expect(!e[1].unread);
+    expect(bool(e[2].unread));     expect(!e[2].revision.has_value());
+}};
+
+// THE PLATFORM REFERENCE (xpackage V1; libxpkg 0.0.64): one artifact for every
+// system is written once. A block that refers to another holds the versions
+// it lacks, after its own, and its deps when it states none; `inherits` is
+// the other spelling, and the chain is followed.
+UTest a_platform_reference_holds_what_it_lacks{"ListXpkgVersions/APlatformReferenceHoldsWhatItLacks", [] {
+    constexpr auto src = R"(
+package = {
+    name = "shared",
+    xpm = {
+        linux = {
+            deps = { "xim:zlib@1.3.1" },
+            ["1.0.0"] = { url = "u", sha256 = "a", revision = 1 },
+            ["2.0.0"] = { url = "u", sha256 = "b" },
+        },
+        macosx = {
+            ref = "linux",
+            ["2.0.0"] = { url = "m", sha256 = "own" },
+        },
+        windows = { inherits = "macosx", deps = {} },
+    },
+}
+)";
+    using mcpp::toolchain::platform::TargetPlatform;
+    auto mac = mcpp::manifest::list_xpkg_version_entries(src, TargetPlatform::for_lint_of("macosx"));
+    expect(fatal(eq(mac.size(), 2u)));
+    expect(eq(mac[0].version, "2.0.0"));  expect(eq(mac[0].sha256, "own"));
+    expect(eq(mac[1].version, "1.0.0"));  expect(eq(mac[1].revision, 1));
+    auto win = mcpp::manifest::list_xpkg_version_entries(src, TargetPlatform::for_lint_of("windows"));
+    expect(fatal(eq(win.size(), 2u)));
+    expect(eq(win[0].sha256, "own"));     expect(eq(win[1].sha256, "a"));
+    auto macDeps = mcpp::manifest::xpkg_runtime_deps(src, TargetPlatform::for_lint_of("macosx"));
+    expect(fatal(eq(macDeps.size(), 1u)));
+    expect(eq(macDeps[0], "xim:zlib@1.3.1"));
+    expect(mcpp::manifest::xpkg_runtime_deps(src, TargetPlatform::for_lint_of("windows")).empty());
+    expect(mcpp::manifest::xpkg_platform_reference_problems(src).empty());
+}};
+
+// A reference to a platform xpm has no table for, or back into its own chain,
+// ends the chain for every reader; the lint names it.
+UTest a_platform_reference_to_nothing_is_named{"ListXpkgVersions/APlatformReferenceToNothingIsNamed", [] {
+    constexpr auto src = R"(
+package = {
+    name = "broken",
+    xpm = {
+        linux   = { ref = "windows" },
+        windows = { ref = "linux" },
+        macosx  = { ref = "linx" },
+    },
+}
+)";
+    auto problems = mcpp::manifest::xpkg_platform_reference_problems(src);
+    expect(fatal(eq(problems.size(), 3u)));
+    expect(problems[0].find("refers back") != std::string::npos);
+    expect(problems[1].find("'linx', which xpm has no table for") != std::string::npos);
+    expect(mcpp::manifest::list_xpkg_version_entries(
+        src, mcpp::toolchain::platform::TargetPlatform::for_lint_of("macosx")).empty());
 }};
 
 // The scanner used to walk the platform table character by character, so a

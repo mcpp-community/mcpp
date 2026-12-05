@@ -309,8 +309,8 @@ mcpp::generated(out->interface_file.c_str());
 
 ## 编译一个岛
 
-调用设备编译器的那条命令不内置在 mcpp 里，而是由一个**构建规则包**提供——以
-`host-module = true` 消费，emit 出的构建图边把输出汇入链接。机制见
+调用设备编译器的那条命令不内置在 mcpp 里，而是由一个**构建规则包**提供——作为
+`[build-dependencies]` 的条目消费，emit 出的构建图边把输出汇入链接。机制见
 [30 —— build.mcpp](30-build-mcpp.md)，可用的 CUDA 规则见
 `examples/09-heterogeneous/cuda`。
 
@@ -322,8 +322,8 @@ mcpp::generated(out->interface_file.c_str());
 一个想要 CUDA 岛的工程只写一条边：
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.3.0", features = ["rules-cuda"], host-module = true }
+[build-dependencies]
+mcpp.plugins = { version = "0.3.0", features = ["rules-cuda"] }
 ```
 
 别的什么都不写。厂商工具包、它的运行时，以及规则需要的其余东西，都由**规则包**

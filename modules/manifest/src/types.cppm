@@ -194,6 +194,8 @@ inline std::string windows_code_page_problem(std::string_view value) {
 
 struct Target {
     std::string                 name;
+    // Where `[targets.<name>]` was written; 0 when the target was inferred.
+    int                         line = 0;
     // `Application` (#622 A3, `kind = "app"`) is "the thing a user launches",
     // and its link form is a property of the ROW, not of this enum: on every
     // row but Android it links exactly as `Binary` does; on `*-linux-android`
@@ -1053,6 +1055,15 @@ struct BuildConfig : BuildInputs {
     // compiler doing the build, and resolving it at parse time would freeze one
     // machine's answer into a manifest that travels.
     std::string bmiSchedule;
+    // `[build] batch_fetch` ("waves" | "each") and `[build] plan_locks`
+    // ("selection" | "configuration"): two entries of the build optimizations
+    // (SPEC-019, mcpp.buildopt.registry), each with its environment variable.
+    std::string batchFetch;
+    std::string planLocks;
+    // `[build] lock_wait`: the longest a command waits for a lock another
+    // process holds ("30s", "10m", "0" for not at all); empty: no bound
+    // (SPEC-011 §2). `--lock-wait` and MCPP_LOCK_WAIT state it for one run.
+    std::string lockWait;
     // `[build] memory_threshold` -- the memory the system must have available
     // before a compiler starts ("2GiB", "512MiB", or bytes; design 2026-11-20
     // §5.5, mcpp#802). Below it the compiler waits for one already running to
@@ -2108,6 +2119,10 @@ struct PackConfig {
     // §3.3): targets and target sets, as `--target` takes them (`openkal`,
     // `x86_64-linux-musl`). Empty: unstated, the build's target.
     std::vector<std::string>            targets;
+    // The descriptions a library package carries for build systems other
+    // than mcpp (design 2026-11-27 §3.12.2 one): "pkg-config" and "cps".
+    // Unset: both; an empty list: none.
+    std::optional<std::vector<std::string>> descriptions;
 };
 
 // `[workspace]` — multi-package workspace support (0.0.11+).

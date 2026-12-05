@@ -117,9 +117,11 @@ jobs:
           coverage: ${{ inputs.coverage }}
 
       - name: E2E suite
-        # About twice the shard's budget of ten minutes (R4): reached only by a
-        # hang. The per-test 600 s limit in run_all.sh names the test that hung.
-        timeout-minutes: 22
+        # About twice the shard's budget of ten minutes (R4), and above the
+        # longest limit a case states (992, 25 minutes, tests/e2e/mtest.toml):
+        # reached only by a hang. The per-test 600 s limit in run_all.sh names
+        # the test that hung.
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           # MCPP is this commit's binary and MCPP_BOOT the released bootstrap
@@ -132,13 +134,6 @@ jobs:
           # the global mirror while mcpp's default remains CN for fresh local
           # sandboxes. E2E tests with their own MCPP_HOME read this variable.
           export MCPP_E2E_TOOLCHAIN_MIRROR=GLOBAL
-          # 992 packs one image for every system, so it compiles the openkal
-          # stack once per leg. It took 465.6 s on 2026-11-24 (main, green) and
-          # has passed the 600 s limit on every runner since 2026-11-25, with
-          # and without a warm sandbox (main at 5032751e and 5d5c125c fail it
-          # alike). 900 s keeps the hung-test bound and leaves the shard well
-          # inside this step's 22 minutes.
-          export E2E_TEST_TIMEOUT=900
           "$MCPP" self config
           bash tests/e2e/run_all.sh
 
@@ -486,7 +481,7 @@ jobs:
 
       - name: Bootstrap xlings + released mcpp
         run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.11.23.1
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.2
           export PATH="$HOME/.xlings/subos/current/bin:$PATH"
           xlings update
           xlings install mcpp -y -g

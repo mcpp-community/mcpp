@@ -78,9 +78,26 @@ cmp cn.tar.gz pkg-0.0.48.tar.gz      # must be identical, not merely present
 },
 ```
 
-**三个平台块都要写** —— `linux`、`macosx`、`windows`。源码 tarball 在每个平台上是
-同样的字节；只写在其中一个平台块里，会在另外两个平台上以 `no such version` 失败，
-读起来像是消费方 manifest 里打错了字。
+**为所有平台写一次。** 源码 tarball 在每个平台上是同样的字节，因此版本写在一个平台的块里，其余平台引用该块：
+
+```lua
+xpm = {
+    linux = {
+        ["0.0.48"] = { url = { GLOBAL = "…", CN = "…" }, sha256 = "…" },
+    },
+    macosx  = { ref = "linux" },
+    windows = { ref = "linux" },
+},
+```
+
+引用另一平台的平台——`ref = "<platform>"` 或 `inherits = "<platform>"`，即 xpackage V1 的平台引用——持有自身
+未陈述的版本，并在自身未陈述 `deps` 时持有被引用平台的 `deps`。引用旁只陈述本平台独有的内容：`deps = { … }`，
+没有时写 `deps = {}`。某平台缺少的版本会在该平台上以 `no such version` 失败，读起来像是消费方 manifest 里打错了字。
+
+mcpp 自 2026.12.4.1 起读取平台引用（SPEC-001 §10.5）。更早的版本把引用平台读作所有陈述版本的块共有的版本，
+只有一个块陈述版本时二者是同一组。版本的值是就地写出的表 `["0.0.48"] = { … }`；2026.12.4.1 之前的版本把经局部表
+陈述的版本 `versions["0.0.48"]` 读作修订 0。`mcpp xpkg parse` 拒绝指向表中没有块的平台的引用、回到已经过的平台
+的引用链，以及 mcpp 不读的版本写法。
 
 不属于这三者的目标，按其目标行列出的块依次读取，与构建机无关（2026.10.30.1+）：
 
@@ -92,7 +109,7 @@ cmp cn.tar.gz pkg-0.0.48.tar.gz      # must be identical, not merely present
 | iOS | `ios`，其次 `macosx` |
 | 裸机（`<arch>-none-<abi>`） | `none` |
 
-读取的是第一个存在的块，`xpm` 下的版本与 `mcpp` 段的按平台表都如此。一个为 Web 构建时有所不同的库——例如不要
+`xpm` 下的版本读取第一个存在的块及其引用的块；`mcpp` 段的按平台表读取第一个存在的块。一个为 Web 构建时有所不同的库——例如不要
 Linux 块添加的 `-pthread`——写一个 `emscripten` 块；为裸机构建的库写一个 `none` 块，没有它就在裸机上没有版本。
 2026.10.30.1 之前，这类目标读构建机的块，同一个项目在 Linux 与 Windows 机器上会得到不同的标志。
 

@@ -178,16 +178,25 @@ std::vector<mcpp::ui::DownloadFile> to_ui_download_files(const std::vector<File>
             out.push_back({ f.name,
                             static_cast<std::size_t>(f.downloadedBytes),
                             static_cast<std::size_t>(f.totalBytes),
-                            f.started, f.finished });
+                            f.started, f.finished, {} });
         } else {
             out.push_back({ f.name,
                             static_cast<std::size_t>(f.downloaded),
                             static_cast<std::size_t>(f.total),
-                            f.started, f.finished });
+                            f.started, f.finished, {} });
         }
     }
     return out;
 }
+
+// How a dependency is named on its line: the identity and version the user
+// wrote in the manifest (`compat.pugixml v1.16`), not the address the provider
+// is asked for (`compat:pugixml@1.16`), which -v and errors show. One spelling
+// of a dependency in every line about it (design 2026-11-27 §3.11.2, point 7).
+export struct DownloadLabel {
+    std::string text;
+    std::string verb;   // empty: Downloading
+};
 
 // One line of git's `--progress` output: the phase and its percentage.
 // `remote: Counting objects:  40% (2/5)` and `Receiving objects: 100% (5/5),
@@ -229,6 +238,8 @@ export mcpp::config::BootstrapProgressCallback make_bootstrap_progress_callback(
 // installs alike, so all three show identical UI.
 export struct InstallProgressHandler : mcpp::fetcher::EventHandler {
     mcpp::ui::DownloadProgress progress_;
+    // Provider address (`ns:name@version`) -> the line's name and verb.
+    std::map<std::string, DownloadLabel, std::less<>> labels;
 
     // #238: retain any error/warn text the child DID emit so the caller can
     // fold it into the install_packages failure diagnostic. The known
@@ -268,6 +279,11 @@ export struct InstallProgressHandler : mcpp::fetcher::EventHandler {
         if (files.empty()) return;
         double elapsed = extract_payload_number(d.payloadJson, "elapsedSec");
         auto ui_files = to_ui_download_files(files);
+        for (auto& f : ui_files)
+            if (const auto it = labels.find(f.name); it != labels.end()) {
+                f.name = it->second.text;
+                f.verb = it->second.verb;
+            }
         progress_.update(ui_files, elapsed);
     }
 

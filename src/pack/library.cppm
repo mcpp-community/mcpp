@@ -81,6 +81,12 @@ struct LibraryLeg {
     // reason `archiveTool` is: a fat package's aarch64 leg must not be
     // stripped by the x86_64 host's tool.
     mcpp::pack::StripTools stripTools;
+    // What a description for other build systems states of the leg (design
+    // 2026-11-27 §3.12.2): the C++ standard library it was built against
+    // (`libstdc++`, `libc++`, `msvc-stl`), and whether it holds C++ objects,
+    // whose consumer links the C++ run-time.
+    std::string           cxxStdlib;
+    bool                  cxx = false;
 };
 
 struct LibraryPackPlan {
@@ -113,7 +119,31 @@ struct LibraryPackPlan {
     std::filesystem::path debugDir;
 
     std::vector<LibraryLeg> legs;
+
+    // FOR OTHER BUILD SYSTEMS (design 2026-11-27 §3.3.3): the system libraries
+    // the package's own link states (`-l<name>` of its ldflags), written as
+    // `Libs.private` of each leg's `.pc`; and the toolchain tree named by path
+    // the package was built with (`<tree> (<driver>)`), empty for a managed
+    // toolchain, which `mcpp emit xpkg` refuses to describe.
+    std::vector<std::string> systemLibs;
+    std::string              builtWithTree;
+    // Per leg, the run-time lower bounds of a shared leg (measured by
+    // mcpp::pack::shared_library_floors), written into the description.
+    std::map<std::string, std::vector<std::string>> legDeps;
+    // Which descriptions for other build systems are written (`[pack]
+    // descriptions`): "pkg-config" and "cps". Per dependency of
+    // `dependencies`, its name without the namespace (the component an
+    // mcpp-written `.cps` names), and the dependencies the package's own
+    // interface does not show (`visibility = "private"`).
+    std::vector<std::string>           descriptions{"pkg-config", "cps"};
+    std::map<std::string, std::string> dependencyNames;
+    std::set<std::string>              privateDependencies;
 };
+
+// The name a package's pkg-config description has: `<namespace>.<name>`, or
+// `<name>` without a namespace. The view of an environment is one flat
+// namespace, so two packages of one name under two namespaces do not collide.
+std::string package_identity(std::string_view ns, std::string_view name);
 
 // NOT `Error`. `mcpp.pack` already exports a `mcpp::pack::Error`, and a name
 // can only be attached to one module — clang rejects the second outright
@@ -151,6 +181,12 @@ std::vector<std::string> archive_remove_command(const std::filesystem::path& too
 } // namespace mcpp::pack
 
 namespace mcpp::pack {
+
+// THE DESCRIPTIONS FOR OTHER BUILD SYSTEMS (design 2026-11-27 §3.3.3, §3.12):
+// each leg's `.pc` and `.cps` as `[pack] descriptions` selects, from the facts
+// the plan holds, and the notes about what they cannot carry. Defined in
+// library/descriptions.cpp, where the formats are; the stage calls it once.
+std::expected<void, LibraryPackError> write_descriptions(const LibraryPackPlan& plan);
 
 namespace {
 
@@ -207,6 +243,10 @@ std::vector<std::string> archive_remove_command(const std::filesystem::path& too
         argv.push_back(archive.string());
     }
     return argv;
+}
+
+std::string package_identity(std::string_view ns, std::string_view name) {
+    return ns.empty() ? std::string(name) : std::format("{}.{}", ns, name);
 }
 
 std::expected<std::filesystem::path, LibraryPackError>
@@ -484,6 +524,43 @@ run_library_pack(const LibraryPackPlan& plan)
         if (!os) return std::unexpected(LibraryPackError{ std::format(
             "cannot write '{}'", (plan.stagingRoot / "mcpp.toml").string()) });
         os << emit_package_manifest(doc);
+    }
+
+    // ── for other build systems (design 2026-11-27 §3.3.3, §3.12) ─────
+    namespace d = mcpp::pack::distribution;
+    if (auto r = write_descriptions(plan); !r) return std::unexpected(r.error());
+    // The package's description, as a program's package writes it: each
+    // file with its role, leg and digest, and what an index entry reads.
+    {
+        d::Package pkg;
+        pkg.name = plan.packageName;
+        pkg.version = plan.packageVersion;
+        pkg.linkage = plan.targetShared ? "shared" : "static";
+        pkg.mode = "library";
+        pkg.kind = "library";
+        pkg.builtWithTree = plan.builtWithTree;
+        d::Stated stated;
+        for (auto const& leg : plan.legs) {
+            pkg.legs.push_back(leg.triple);
+        }
+        pkg.legDeps = plan.legDeps;
+        for (auto const& rel : walk(plan.stagingRoot)) {
+            const auto path = rel.generic_string();
+            auto parts = rel.begin();
+            if (path.starts_with("lib/") && std::distance(rel.begin(), rel.end()) > 2) {
+                const auto triple = (++parts)->string();
+                stated.leg[path] = triple;
+                const bool description = path.find("/pkgconfig/") != std::string::npos
+                                      || path.find("/cps/") != std::string::npos;
+                stated.role[path] = description ? "metadata" : "library";
+            } else if (path.starts_with("include/") || path.starts_with("interface/")) {
+                stated.role[path] = "interface";
+            } else {
+                stated.role[path] = "metadata";
+            }
+        }
+        if (auto r = d::describe(plan.stagingRoot, pkg, stated); !r)
+            return std::unexpected(LibraryPackError{ r.error() });
     }
 
     if (!plan.writeArchive) return plan.stagingRoot;

@@ -10,7 +10,9 @@ environment.
 links to the chapter that owns it. Before: [08 — Testing](08-testing.md).
 
 The command reference is `mcpp --help`, and each subcommand carries its own
-`--help`. This chapter answers a different question: which command applies to a
+`--help` (`mcpp help <command>` is the same); `mcpp --agent-skill-doc` and
+`mcpp <command> --agent-skill-doc` print the usage sheets the binary carries
+([52](52-driving-mcpp-from-a-program.md)). This chapter answers a different question: which command applies to a
 situation that has already arisen — a build directory that keeps growing, a
 resolution nobody expected, a descriptor about to be published, an index that
 may be stale. The commands collected here are the ones whose name does not
@@ -163,6 +165,10 @@ $ mcpp search imgui
 
 The trailing `, ...` marks truncation: three versions are shown by default, and
 its absence means the list is complete. `--all-versions` prints the whole list.
+`mcpp info <namespace>.<name>[@<version>]` shows one package in depth: every
+version and the systems the newest (or the one named) is published for, its
+license and repository, whether it is an mcpp package and its features, what the
+project states and locks of it, and the `mcpp add` line (2026.12.4.1+).
 A package whose descriptor cannot be read prints as two columns — the version
 list is best-effort display and never fails the search.
 
@@ -292,15 +298,16 @@ when none is named. `--target` and `--toolchain` turn the report into a query
 about a pair the current directory does not use, which is how a target matrix
 asks one cell at a time.
 
-An error code in a diagnostic expands through `mcpp self explain`:
+A code expands through `mcpp explain` (also `mcpp self explain`): an `E` code,
+the `MCPP_*` code of a JSON diagnostic, or the reason token a refusal ends with
+in brackets. The answer states what the code means and what to do; a code it
+does not hold is answered with the closest codes it holds (2026.12.4.1+):
 
 ```
-$ mcpp self explain E0006
-E0006: index requires a newer mcpp
+$ mcpp explain layer-cycle
+layer-cycle: the packages that supply the layers require one another in a circle (...)
 
-The package index declares (index.toml [index].min_mcpp) that its
-descriptors need a newer mcpp than this binary — parsing them would
-silently misbehave, so resolution stops instead. Upgrade mcpp:
+Remove one of the requires edges the message names.
 ```
 
 ## Index freshness and offline builds
@@ -644,8 +651,10 @@ warning: pre-v1 cache at '/home/speak/.mcpp/bmi' occupies 167.5 MiB and is no lo
 
 `mcpp self env` prints the paths and the resolved toolchain, `--format json`
 included. `mcpp self config --mirror CN|GLOBAL` selects the download mirror;
-mcpp and xlings hold this setting separately, so selecting it for one does not
-select it for the other.
+a new home is given one by its time zone and its locale's region, and
+`--mirror auto` chooses it again ([25](25-home-indices-and-store.md)). mcpp and
+xlings hold this setting separately, so selecting it for one does not select it
+for the other.
 
 ## Reusing another home, and a machine's system home
 

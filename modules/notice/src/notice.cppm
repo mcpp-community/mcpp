@@ -26,6 +26,8 @@ inline constexpr Kind kKinds[] = {
     {"toolchain/default-changed",     Policy::Once, "docs/20-toolchains.md, \"Resolution and the lock\""},
     {"host-input",                    Policy::Once, "docs/25-home-indices-and-store.md, \"Host inputs\""},
     {"machine-path-in-manifest",      Policy::Once, "docs/25-home-indices-and-store.md, \"Archive directories\""},
+    {"toolchain/tree-holds-two-families", Policy::Once, "docs/20-toolchains.md, \"`{ path = … }`\""},
+    {"xlings/package-at-two-versions",    Policy::Once, "docs/23-the-project-environment.md, \"`[xlings]`\""},
     {"bundle-lacks-target",           Policy::Always, "docs/05-dependencies.md, \"Offline builds and mcpp fetch\""},
 };
 

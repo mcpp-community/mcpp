@@ -4,12 +4,215 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [Unreleased]
+## [2026.12.4.1] - 2026-12-05
+
+### Added
+
+- `--agent-skill-doc` at every level of the command tree prints how to use mcpp: the root sheet
+  (the architecture, the command a task needs, the project conventions, reading a message, what to
+  do when mcpp itself is wrong -- analyse, reduce, work around, report with the user's consent,
+  fix -- and how to contribute) with an index of the commands' sheets, and each command's sheet
+  (when to use it, examples, what it reads, writes and downloads, its refusals with their
+  remedies, what it may wait for), which ends with the commands related to it. The sheets live in
+  `docs/mcpp-skills/` and are rendered into the binary when it is built; the answer needs no
+  project, no home and no network. Tests parse every example of a sheet by the command tree and
+  check that every related command is a visible one.
+- `mcpp info <package>` shows one package of the indices: its identity, description, versions and
+  the systems each serves, its features, the version the project states and the one it locked,
+  and the `mcpp add` line that adds it; `--format json` prints the `mcpp.info` envelope
+  (docs/50).
+- `mcpp help <command>` is `mcpp <command> --help`.
+- A usage error asked for JSON (`--format json`, `--message-format json`) is also a `mcpp.usage`
+  envelope on standard output: one diagnostic with a `MCPP_USAGE_*` code and the closest declared
+  names in `suggestions` (docs/50 §3).
+- `mcpp explain` answers every reason token a refusal can carry, the `MCPP_*` codes of JSON
+  diagnostics and the `E` codes, each with its remedy, from one registry; an unknown code is
+  answered with the closest codes. Three reason tokens: `lock-wait-exceeded`,
+  `lock-unavailable`, `vcs-unavailable`.
+
+- `--lock-wait <duration>` (also `MCPP_LOCK_WAIT`, `[build] lock_wait` in `mcpp.toml` and in
+  `config.toml`; the project's is the build's root's, the selected member's in a workspace, as
+  every configuration key's) bounds every wait for a lock another run holds; past it the run is
+  refused with `[lock-wait-exceeded]`, naming the holder. A wait is reported after 300 ms and
+  then at 10 s, 30 s, 60 s and each minute, with the resource, the lock file and the last
+  recorded holder, as a `waiting` event under `--message-format json`. A file the system cannot
+  lock is refused at once with `[lock-unavailable]`, the system's reason and a remedy
+  (SPEC-011).
+- `mcpp new` makes the new project a git repository with nothing committed. `--vcs git|none`
+  and `config.toml` `[new] vcs` state it; inside another git work tree or project, no repository
+  is made unless one is stated. Without git the project is made and the missing repository
+  reported, or refused with `[vcs-unavailable]` when `--vcs git` asked for one.
+- A platform of a descriptor's `xpm` table that refers to another — `macosx = { ref = "linux" }`, or
+  `inherits = "linux"` (xpackage V1) — holds the versions it does not state itself and that
+  platform's `deps` when it states none, as the installer reads it; versions every platform shares
+  are written once. `mcpp xpkg parse` refuses a reference to a platform the table has no block for
+  and a chain of references that returns to itself (SPEC-001 §10.5).
+- CPS (Common Package Specification 0.15.0) at mcpp's boundary; mcpp's model is unchanged and a
+  package read through CPS is not a node of the dependency graph (docs/14). `mcpp pack` writes,
+  beside each leg's `.pc`, `lib/<triple>/cps/<identity>/<identity>.cps` from the same facts: one
+  component named after the package, the header interface, the `-l` words as `link_libraries`, the
+  dependencies as requirements, the leg's platform and `x_mcpp_abi`; CMake 4.3 and later finds it
+  with the leg's directory as a prefix. `[pack] descriptions` (default `["pkg-config", "cps"]`)
+  selects the descriptions written. The index entry of `mcpp emit xpkg --package` gives the `.cps`
+  its absolute prefix and declares it into the environment's `usr/lib/cps/` with the index's
+  `relocate_cps` and `declare_cps`. A build program's `mcpp::cps_package` (protocol 22) declares a
+  package another build system installed: the engine finds its `.cps` in the prefixes, matches its
+  platform and version, closes the components over their requirements under the configuration the
+  profile prefers, and applies them as `include-dir`, `cflag`, `cxxflag`, `link-flag`,
+  `runtime-search-dir` and `rerun-if-changed`. Reason tokens `cps-no-matching-package`,
+  `cps-components-unstated`, `cps-component-not-found`, `cps-description-invalid`; notes
+  `cps/modules-not-imported`, `cps/component-not-linked` (SPEC-007 R2.5, SPEC-014 §8.1).
+
+### Changed
+
+- xlings 2026.12.5.2 is the pinned provider, and the handshake requires its `step_outcomes` and
+  `hook_notices` features (protocol 1.20); the index's snapshots from 3618c31f require it, and an
+  earlier provider stays on the snapshot before them. A package the provider refuses on this
+  machine fails its install with the provider's reason and is not retried; before, a target with
+  no artifact for the machine was answered with the advice for a damaged archive and retried.
+  What a package's install hooks say to the user is stated after the install as
+  `note: <package>: <text> (its <hook> hook)`, at most eight lines a package; it was lost. The
+  recipe a payload keeps is read in the layout this provider writes, `.xpkg/pkgs/<dir>/<name>.lua`,
+  as the earlier `.xpkg.lua` is, so a toolchain it installed still declares its kernel headers and
+  binutils. The SubOS linker wrapper the index's binutils carries honours the
+  `XLINGS_SUBOS_LD_PATHS=0` mcpp states (openxlings/xlings#742, #752, #721, #540).
+- A new home's mirror is chosen where the home is made: `CN` (GitCode) where the time zone is
+  mainland China's, `GLOBAL` (GitHub) elsewhere; where the zone states no place (`UTC`), the
+  locale's region decides. The first network check of the home replaces the choice when its region
+  is not reached and the other is. The value is written as `CN` or `GLOBAL`, never `auto`, which
+  the provider reads as GitHub first; its basis is kept beside it (`registry/.mcpp-mirror`) and
+  shown by `mcpp self config` and `mcpp self doctor`. `mcpp self config --mirror auto` chooses
+  again; a value stated with `--mirror` is kept as stated. A home from before that states `auto`
+  is given the chosen value once. A project's provider environment states no mirror, so the
+  home's applies; before, it stated `auto` and replaced the home's. mcpp depends on mcpplibs.os
+  0.4.9 for the time zone and the region (`mcpplibs.os.locale`).
+- The network check is one line, `Network  4/4 reachable`; each source is listed under
+  `--verbose`. A source the check does not reach, a download that stops and downloads that gain
+  less than 100 KB/s over 30 s are each one warning (`MCPP_NETWORK_UNREACHABLE`,
+  `MCPP_NETWORK_SLOW`) with one advice,
+  `check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now GLOBAL)`,
+  and the run ends with one `tip:` line that repeats it; a slow download is not interrupted. A
+  run the network does not hinder says nothing of the mirror.
+- `mcpp --help` is printed from the command tree, in its groups, and ends with the line that
+  points agents at `--agent-skill-doc`; the hand-written usage text is removed. Internal commands
+  are hidden from the help and the completion.
+- A usage error is one line and at most two `help:` lines -- the closest declared names and the
+  `--help` that lists what is -- instead of the whole help. An unknown command at a lower level is
+  reported as one (exit 2); an unknown top-level command still exits 127.
+- A command that needs a project, run outside one, says
+  `no mcpp.toml in the current directory or any parent` and names the two next steps.
+- mcpp depends on mcpplibs.cmdline 0.2.0 with its `agent-skills` feature.
+- `mcpp add` writes a dependency's full identity as a dotted key, the default namespace's
+  packages as well (`mcpplibs.cmdline = "0.2.0"`), in name order among the keys of its table,
+  and replaces a bare key of the same package; a table written as `[dependencies.<namespace>]`
+  keeps its form. The hints of the bare-name fallback, of an identity a path or git dependency
+  declares and of a build program's missing import write the dotted key (SPEC-004 §17,
+  SPEC-001 §4.1).
+- A library package carries `mcpp-package.json`, as a program's package does, and per leg a
+  pkg-config description `lib/<triple>/pkgconfig/<identity>.pc` from its own link intent, with
+  `mcpp_abi` stating its compatibility tag. `mcpp emit xpkg --package` writes a library package's
+  index entry: address and digest from the archive, the systems and architectures its legs cover,
+  a shared leg's run-time lower bounds as `deps`, `mcpp = "mcpp.toml"`, and the `.pc` declared into
+  the environment's pkg-config view by the index's own functions. `emit xpkg` refuses an archive
+  `mcpp pack` did not write (`[not-a-package-of-mcpp-pack]`), a library package without the
+  description (`[package-without-description]`), a library package's directory
+  (`[emit-inside-a-package]`) and a package built with a toolchain named by path
+  (`[package-built-outside-the-ecosystem]`), naming the user's file. Notes:
+  `pack/no-header-interface`, `pack/closure-not-in-package`, `pack/built-with-a-tree`,
+  `emit/two-legs-for-one-system`.
+- A toolchain named by path takes what it can do from its statement or a probe, as a managed
+  payload takes it from the index: the archiver from `tools.ar`, the tree, or the host's `PATH`
+  (reported as `build/archiver-from-host`, refused under `--strict`; none anywhere is refused with
+  `[toolchain-has-no-archiver]`); an archiver that reads `@file` as a member's name is given the
+  expanded words; a clang tree links with `-fuse-ld=lld` only when it has lld, and with a runtime
+  word only when its driver names the library, for the project's links and the build programs';
+  a driver that refuses a module unit builds the units that use none, and a module unit is
+  refused with `[compiler-without-modules]`. `mcpp why toolchain` lists each fact with its source
+  and the std module source with its origin; the layer report writes `custom` for the layers a
+  tree supplies.
+- A build program whose planning failed is named in the message, and a refusal about the
+  toolchain points at the main project's `[toolchain]` line.
+- `mcpp why flags` names, for each shared image on a link line, why it is there: a direct
+  dependency, or the package whose interface reaches a compile.
+- Two notes, each said once per project: a tree that holds both clang and gcc with no `family`
+  (`toolchain/tree-holds-two-families`), and a package `[toolchain]` and `[xlings.workspace]`
+  name at two versions (`xlings/package-at-two-versions`).
+- `mcpp test` refuses, while planning, a test program whose executable would be the same file as
+  an executable target of its package, with `[test-output-collision]` (mcpp#1028). The message
+  names the test's file or directory and an example name, or the target's table; names are
+  compared as the output directory's file system compares them, so `App` and `app` collide where
+  it does not distinguish case, here and between test names. A project in this state has no
+  transition period: rename the test (`tests/app.cpp` to `tests/app_test.cpp`) or the target.
+- Fetching the dependencies prints one line per dependency under its manifest name, with no
+  announcement before the provider downloads, and `Updating` when its revision changes; the
+  dependencies known at one step are fetched in one call to the provider. The provider's lines
+  reach standard error through mcpp's one writer, so a terminal keeps no frame of the live
+  region (the `Planning` line, a download's bar) beside them (mcpp#1042).
+- A standard library module whose record is complete is read without taking its lock; the record
+  is written by a rename and lists the files of the entry.
+- Commands that select different members of a workspace build one configuration at once. Each
+  selection is a plan with its own directory, `plans/<16 hex digits>/` of the configuration's:
+  its graph, ninja's state, its records and its runs, under the plan's lock; the configuration's
+  directory is held shared, and alone by what changes it as a whole. A unit both reach is
+  compiled by the first and placed for the other by the unit cache; an artifact both link is
+  written in a directory of its own under the artifact's name and renamed over it, so that a
+  Mach-O program, which carries its file name in its signature, is the same file whichever
+  command linked it. The holding needs relocatable compiler outputs and the unit cache;
+  otherwise, under `--cache off`, under `bmi_schedule = "on"`, in a graph that runs actions and
+  with the new build optimization `plan-locks` off (`[build] plan_locks = "configuration"`,
+  `MCPP_PLAN_LOCKS`), the configuration is held alone as before. `mcpp why toolchain` states the
+  holding and its reason. A selection's first build runs each of its edges once, a lookup for a
+  unit another selection built. `batch-fetch` (`[build] batch_fetch`, `MCPP_BATCH_FETCH`) is
+  listed as the build optimization it is. `<outputDir>/result.json` holds the record of the
+  command that wrote it last; each command's own record is in its plan's directory, which
+  `.last-result.json` names (docs/07 §5.5, docs/50, SPEC-011 §2 items 7 to 11).
+- On a POSIX host an archive is written whole in a directory of its own and renamed over the
+  artifact, as a link is; it is no longer updated in place, so a member an earlier archive held
+  and the sources no longer name does not remain.
 
 ### Fixed
 
-- Test planning refuses a test program whose executable would overwrite an executable target
-  from the same package. The diagnostic names both programs and their shared path (mcpp#1028).
+- `mcpp self config` shows the configuration a run of the home is given, as its result on
+  standard output: `config.toml`, the mirror and what it was chosen by, each index, the retention
+  keys, and the provider those keys choose (its version and protocol, whether it is the one mcpp
+  ships, and why it cannot serve this mcpp when it cannot, its home, upstreams and archive directories, and the
+  path of its own record). It printed the provider's record itself, its install state and the
+  paths of the user's projects: 2.4 MB on a used home. `--format json` writes the same as
+  `mcpp.config` (docs/50 §8). `mcpp self env` names where its `default toolchain` comes from, and
+  `mcpp.env` gains `configuredToolchain`, the toolchain the configuration names, beside
+  `defaultToolchain`, the one a build with nothing configured resolves.
+
+- A build program of a project whose toolchain is named by a table (`{ path = ..., launcher = ...,
+  sysroot = ..., tools = ... }`) is compiled with that table: the build programs' workspace states it
+  as `[workspace.toolchain]`, and their identity holds every field and the stamp of each program,
+  the launcher's included. Before, only `path:<dir>` reached them, and the launcher, the sysroot
+  and the stated tools did not (mcpp#1034).
+- A shared library whose interface reaches a unit's compile -- a module of the import closure, or
+  include directories of the public closure -- is on the link line of that unit's image, after
+  its direct dependencies. A consumer of a shared library whose header calls another shared
+  library inline no longer fails to link (mcpp#1031).
+- The `[target.<selector>.abi]` members are resolved once and rendered by one function into the C
+  units of the root and of every dependency, the C++ units and the link; an unstated `longjmp`
+  follows `exceptions = "wasm"` whether the row or the project stated it. A dependency's C unit
+  that calls `setjmp` on `wasm32-emscripten` links under the row's default, under
+  `exceptions = "wasm"` alone and with both members stated (mcpp#1029).
+- The `std` module source a clang driver names is taken only inside the toolchain's tree or the
+  target base, and a cross build asks for it with the words its precompile is given. A driver that
+  names the host's `libstdc++.modules.json` (an NDK clang asked without `--target`, on a host whose
+  GCC ships one) no longer hands the host's `bits/std.cc` to the precompile; the next question finds
+  the tree's own `std.cppm`. When no answer is taken, `import std` is refused naming each answer not
+  taken (mcpp#1039).
+- A version stated through a local table of its descriptor (`["1.2.1"] = versions["1.2.1"]`) is
+  read through the table. It was read as revision 0, so a package whose entry states revision 1
+  was reinstalled by every build and shown as `Downloading`. A version written in a form mcpp does
+  not read has no revision rather than revision 0, and `mcpp xpkg parse` refuses it; a revision
+  mcpp reads differently from the installer is reported once as `fetch/revision-misread`
+  (SPEC-001 §10.5).
+- On Windows a program mcpp starts -- the compiler, a tool -- and its working directory are named
+  as mcpp's process was given their directories (a volume or the working directory) rather than by
+  the physical path the system reports for a handle. Under a substituted drive the compiler is
+  started as `Z:\...`, which a sandbox that admits the drive and not the physical path requires
+  (openkal-windows 0.23.2, which mcpplibs.os resolves to; mcpp#1032).
 
 ## [2026.11.27.1] - 2026-11-27
 

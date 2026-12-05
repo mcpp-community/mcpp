@@ -85,10 +85,35 @@ In `mcpplibs/mcpp-index`, `pkgs/<first-letter>/<name>.lua`:
 },
 ```
 
-**In all three platform blocks** — `linux`, `macosx`, `windows`. A source
-tarball is the same bytes on every platform, and an entry present in only one
-of them fails on the others as "no such version", which reads like a typo in
-the consumer's manifest.
+**Once, for every platform.** A source tarball is the same bytes on every
+platform, so the version is written in one platform's block and the other
+platforms refer to that block:
+
+```lua
+xpm = {
+    linux = {
+        ["0.0.48"] = { url = { GLOBAL = "…", CN = "…" }, sha256 = "…" },
+    },
+    macosx  = { ref = "linux" },
+    windows = { ref = "linux" },
+},
+```
+
+A platform that refers to another — `ref = "<platform>"`, or
+`inherits = "<platform>"`, the xpackage V1 platform reference — holds the
+versions it does not state itself, and the other platform's `deps` when it
+states none. Beside the reference a platform states only what is its own:
+`deps = { … }`, or `deps = {}` for none. A version absent from a platform fails
+there as "no such version", which reads like a typo in the consumer's manifest.
+
+mcpp reads the reference from 2026.12.4.1 on (SPEC-001 §10.5). An earlier
+release reads a referring platform as the versions every block that states
+versions has in common, which is the same set when one block states them. A
+version's value is a table written in place, `["0.0.48"] = { … }`; a release
+before 2026.12.4.1 reads a version stated through a local table,
+`versions["0.0.48"]`, as revision 0. `mcpp xpkg parse` refuses a reference to a
+platform the table has no block for, a chain of references that returns to a
+platform it passed, and a version written in a form mcpp does not read.
 
 A target that is none of the three reads the blocks its row names, in order,
 and never the build machine's (2026.10.30.1+):
@@ -101,8 +126,9 @@ and never the build machine's (2026.10.30.1+):
 | iOS | `ios`, then `macosx` |
 | bare metal (`<arch>-none-<abi>`) | `none` |
 
-The first block present is the one read, both for the versions under `xpm`
-and for the per-platform table of the `mcpp` segment. A library that builds
+The first block present is the one read, together with the blocks it refers
+to, for the versions under `xpm`; the per-platform table of the `mcpp` segment
+is read from the first block present. A library that builds
 differently for the Web — without the `-pthread` its Linux block adds, say —
 gives it an `emscripten` block; one that builds for bare metal gives it a
 `none` block, and without one it has no version there. Before 2026.10.30.1 such

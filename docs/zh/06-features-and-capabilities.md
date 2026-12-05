@@ -175,8 +175,8 @@ device_extensions = [".comp", ".vert", ".frag", ".glsl"]
 feature 仍然**按名字**请求：
 
 ```toml
-[build-dependencies.mcpp]
-plugins = { version = "0.3.0", features = ["rules-spirv"] }
+[build-dependencies]
+mcpp.plugins = { version = "0.3.0", features = ["rules-spirv"] }
 ```
 
 早先的一版设计，从工程源码里出现的扩展名推导这个集合。它被撤销了，原因有二：

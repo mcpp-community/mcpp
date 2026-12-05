@@ -127,8 +127,19 @@ std::expected<void,std::string> admit_cached_outputs(const fs::path& output_dire
     if(ec)return std::unexpected("cannot enumerate cached compiler outputs");
     // Invalidation removes its certificate. Finish enumeration first so those
     // removals cannot change which other cached objects this admission checks.
-    for(const auto& path:certificates)
+    for(const auto& path:certificates) {
+        // A unit another plan holds is being compiled now (design 2026-11-27
+        // §3.7.1): what it leaves is that plan's to settle, not an interrupted
+        // build's.
+        const auto name=spelling(path.filename());
+        const auto object=name.substr(0,name.size()-std::string_view(".sched.completed").size());
+        std::optional<mcpp::home::FileLock> idle;
+        if(fs::exists(path.parent_path()/(object+".mcpp-unit.lock"),ec)) {
+            idle=mcpp::home::FileLock::try_acquire(path.parent_path(),object+".mcpp-unit.lock");
+            if(!idle)continue;
+        }
         if(auto admitted=admit_completed(path,output_directory);!admitted)return admitted;
+    }
     return {};
 }
 } // namespace mcpp::build::schedule::transaction

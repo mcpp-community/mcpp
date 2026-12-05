@@ -214,6 +214,9 @@ jobs:
       - name: Check that every warning and note goes through mcpp.diag
         run: bash .github/tools/check_diag_sink.sh
 
+      - name: Check that standard error is written through mcpp.ui and mcpp.log
+        run: bash .github/tools/check_stderr_writers.sh
+
       - name: Check that the engine's sources name no more systems than the baseline
         run: python3 .github/tools/check_system_names.py
 

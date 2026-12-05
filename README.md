@@ -206,7 +206,7 @@ Copy the following prompt to your AI coding assistant (Claude Code / Cursor / Co
 ```
 Read the README of https://github.com/mcpp-community/mcpp,
 then install mcpp for me and create a C++23 module project, build and run it.
-The repo's .agents/skills/mcpp-usage/SKILL.md has a detailed usage guide.
+Once mcpp is installed, `mcpp --agent-skill-doc` prints how to use it.
 ```
 
 </details>
@@ -521,12 +521,13 @@ a command in front of a reader, to the chapter that owns it.
 
 Every directory under [`examples/`](examples/) is a project that builds, and
 [03 — Examples](docs/03-examples.md) says which one teaches what. Full options
-for any command are available via `mcpp <cmd> --help`.
+for any command are available via `mcpp <cmd> --help`, and `mcpp <cmd> --agent-skill-doc`
+prints the command's usage sheet ([docs/mcpp-skills](docs/mcpp-skills/mcpp/SKILL.md)).
 
 **AI-assisted learning**: send the following prompt to an AI coding assistant to get up to speed with mcpp quickly:
 
 ```
-Read .agents/skills/mcpp-usage/SKILL.md and the docs/ directory of the
+Run `mcpp --agent-skill-doc`, then read the docs/ directory of the
 https://github.com/mcpp-community/mcpp repository,
 then tell me how to create a C++23 module project with dependencies using mcpp.
 ```

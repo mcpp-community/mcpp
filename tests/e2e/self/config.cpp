@@ -1,6 +1,7 @@
-// A home's configuration: `self env` and `self init`, the mirror chosen without a bootstrap, the
-// index migrated and healed in config.toml and the registry's .xlings.json, and a project's
-// xlings environment materialised (formerly tests/e2e/10, 38, 39, 46, 88, 151).
+// A home's configuration: `self env` and `self init`, what `self config` shows, the mirror chosen
+// by where the user is and set without a bootstrap, the index migrated and healed in config.toml and the registry's .xlings.json, and a project's
+// xlings environment materialised, with a package it names at another version than the toolchain
+// said once (formerly tests/e2e/10, 38, 39, 46, 88, 151).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -48,20 +49,109 @@ E2E config{"config", s::home_fixture, [] {
     };
 
     "38 self config mirror"_test = [] {
-        // Reading the configuration initialises nothing; auto, GLOBAL and cn are written to the
-        // registry's .xlings.json; an invalid mirror is refused.
+        // Reading the configuration initialises nothing; auto writes the region mcpp infers, never
+        // `auto`, with its basis beside it; GLOBAL and cn are written as stated and remove the
+        // basis; an invalid mirror is refused.
         const cold_home h;
         auto r = h.mcpp({"self", "config"});
         expect(fatal(e2e::succeeded(r))) << "reading a fresh configuration failed: " << s::text(r);
         expect(fatal(!fs::exists(h.dir))) << "reading configuration initialized the home";
-        for (auto [arg, want] : {std::pair{"auto", "auto"}, {"GLOBAL", "GLOBAL"}, {"cn", "CN"}}) {
+        r = h.mcpp({"self", "config", "--mirror", "auto"});
+        expect(fatal(e2e::succeeded(r))) << "self config --mirror auto failed: " << s::text(r);
+        const auto inferred = s::json_file(h.dir / "registry/.xlings.json").value("mirror", "");
+        expect(fatal(inferred == "CN" || inferred == "GLOBAL")) << "auto wrote " << inferred << ": " << h.read("registry/.xlings.json");
+        expect(fatal(h.read("registry/.mcpp-mirror").starts_with(inferred + ": "))) << "no basis for the inferred value: " << h.read("registry/.mcpp-mirror");
+        expect(fatal(e2e::contains(s::text(r), std::format("xlings mirror = {} (", inferred)))) << s::text(r);
+        for (auto [arg, want] : {std::pair{"GLOBAL", "GLOBAL"}, {"cn", "CN"}}) {
             r = h.mcpp({"self", "config", "--mirror", arg});
             expect(fatal(e2e::succeeded(r))) << "self config --mirror " << arg << " failed: " << s::text(r);
             expect(fatal(e2e::contains(h.read("registry/.xlings.json"), std::format("\"mirror\": \"{}\"", want)))) << "mirror should be " << want << ": " << h.read("registry/.xlings.json");
+            expect(fatal(!fs::exists(h.dir / "registry/.mcpp-mirror"))) << "a stated mirror kept the inferred basis";
         }
+        r = h.mcpp({"self", "config"});
+        expect(fatal(e2e::contains(r.out, "mirror              = CN (stated with mcpp self config --mirror)"))) << s::text(r);
         r = h.mcpp({"self", "config", "--mirror", "BAD"});
         expect(fatal(r.started && r.status != 0)) << "an invalid mirror unexpectedly succeeded: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "invalid mirror"))) << "invalid mirror diagnostic missing: " << s::text(r);
+    };
+
+    "self config shows mcpp's configuration and the provider it chooses, not the provider's record"_test = [] {
+        // `mcpp self config` is the configuration a run of the home is given: mcpp's keys and the
+        // provider they choose, as mcpp resolved them, on standard output; `--format json` is the
+        // same as `mcpp.config`. The provider's own record (its install state, the paths of the
+        // user's projects) is named by its path and never shown, however much it holds.
+        const cold_home h;
+        auto r = h.mcpp({"--offline", "self", "init"});
+        expect(fatal(r.started && (r.status == 0 || r.status == 1))) << s::text(r);
+        const auto record = h.dir / "registry/.xlings.json";
+        auto doc = s::json_file(record);
+        doc["knownProjects"] = {{"/a/private/project", {{"lastSeen", "2026-12-05T00:00:00Z"}}}};
+        doc["versions"] = {{"xim:a-payload", {{"versions", {"1.0.0"}}}}};
+        s::project(h.dir, {{"registry/.xlings.json", doc.dump(2)}});
+
+        r = h.mcpp({"self", "config"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        for (std::string_view key : {"config ", "mirror ", "index ", "cache.unused_days ", "build.keep_days ", "provider ",
+                                     "provider binary ", "provider home ", "upstreams ", "archives ", "provider state "})
+            expect(e2e::contains(r.out, std::string(key))) << "no " << key << "line: " << r.out;
+        expect(fatal(s::lacks(r.out, "/a/private/project") && s::lacks(r.out, "xim:a-payload") && s::lacks(r.out, "knownProjects")))
+            << "the provider's record was shown: " << r.out;
+        expect(fatal(r.out.size() < 4096u)) << "the configuration is " << r.out.size() << " bytes: " << r.out;
+        expect(fatal(e2e::contains(r.out, record.filename().string() + " (the provider's own record; not shown)"))) << r.out;
+
+        r = h.mcpp({"self", "config", "--format", "json"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto env = s::json(r.out);
+        expect(fatal(env.value("kind", "") == "mcpp.config")) << r.out;
+        const auto& d = env["data"];
+        const auto mirror = d["mirror"].value("value", "");
+        expect(fatal(mirror == "CN" || mirror == "GLOBAL")) << r.out;
+        expect(fatal(!d["mirror"].value("reason", "").empty())) << r.out;
+        expect(fatal(d["indices"].is_array() && !d["indices"].empty() && d["indices"][0].value("name", "") == "mcpplibs")) << r.out;
+        expect(fatal(d["retention"].value("cacheUnusedDays", -1) == 30 && d["retention"].value("buildKeepDays", -1) == 3)) << r.out;
+        const auto& p = d["provider"];
+        expect(fatal(p.value("binaryMode", "") == "bundled" && p.value("borrowed", true) == false)) << r.out;
+        expect(fatal(p.value("installed", false) && !p.value("version", "").empty())) << r.out;
+        expect(fatal(s::lacks(r.out, "/a/private/project"))) << "the provider's record reached the document: " << r.out;
+
+        r = h.mcpp({"self", "config", "--format", "json", "--mirror", "CN"});
+        expect(fatal(r.started && r.status == 2)) << "--format with a change was accepted: " << s::text(r);
+    };
+
+    "a home's mirror follows where the user is"_test[s::tz_environment] = [] {
+        // Design 2026-11-27 §3.13.2: a home made without --mirror is given CN where the time zone
+        // is mainland China's and GLOBAL where another zone states the place; where the zone says
+        // nothing (UTC) the locale's region decides. The basis is written beside the value, shown
+        // by `self config` and never said while the network is not in the way; a home from before
+        // that states `auto` is given the inferred value once.
+        struct place { std::string_view tz, lang, mirror, basis; };
+        const auto at = [](std::string_view name, std::string_view tz, std::string_view lang) {
+            cold_home h;
+            h.dir = s::case_dir() / name;
+            h.o.env = {{"MCPP_HOME", h.dir.string()}, {"TZ", std::string(tz)}, {"LANG", std::string(lang)},
+                       {"LC_ALL", std::nullopt}, {"LC_MESSAGES", std::nullopt}};
+            return h;
+        };
+        for (const auto& [tz, lang, mirror, basis] : {place{"Asia/Shanghai", "en_US.UTF-8", "CN", "time zone Asia/Shanghai"},
+                                                      place{"America/New_York", "zh_CN.UTF-8", "GLOBAL", "time zone America/New_York"},
+                                                      place{"UTC", "zh_CN.UTF-8", "CN", "region CN (time zone UTC)"},
+                                                      place{"UTC", "en_US.UTF-8", "GLOBAL", "region US (time zone UTC)"}}) {
+            const auto h = at(std::format("home-{}-{}", tz.substr(tz.find('/') + 1), lang.substr(0, 5)), tz, lang);
+            auto r = h.mcpp({"--offline", "self", "init"});
+            expect(fatal(r.started && (r.status == 0 || r.status == 1))) << s::text(r);
+            expect(fatal(s::json_file(h.dir / "registry/.xlings.json").value("mirror", "") == mirror))
+                << tz << ", " << lang << ": " << h.read("registry/.xlings.json");
+            expect(fatal(h.read("registry/.mcpp-mirror") == std::format("{}: {}\n", mirror, basis))) << h.read("registry/.mcpp-mirror");
+            expect(fatal(s::lacks(s::text(r), "self config --mirror"))) << "the choice was advised without a problem: " << s::text(r);
+            r = h.mcpp({"self", "config"});
+            expect(fatal(e2e::contains(r.out, std::format("mirror              = {} ({})", mirror, basis)))) << s::text(r);
+        }
+        const auto before = at("home-before", "Asia/Shanghai", "en_US.UTF-8");
+        s::project(before.dir, {{"registry/.xlings.json", R"({"index_repos": [], "lang": "en", "mirror": "auto"})"}});
+        auto r = before.mcpp({"--offline", "self", "init"});
+        expect(fatal(r.started && (r.status == 0 || r.status == 1))) << s::text(r);
+        expect(fatal(s::json_file(before.dir / "registry/.xlings.json").value("mirror", "") == "CN")) << before.read("registry/.xlings.json");
+        expect(fatal(before.read("registry/.mcpp-mirror") == "CN: time zone Asia/Shanghai; was auto\n")) << before.read("registry/.mcpp-mirror");
     };
 
     "39 xlings index migration"_test = [] {
@@ -99,8 +189,8 @@ E2E config{"config", s::home_fixture, [] {
         expect(fatal(e2e::contains(xj, "\"name\": \"mcpplibs\""))) << ".xlings.json repo name was not migrated: " << xj;
         expect(fatal(s::lacks(xj, "\"name\": \"mcpp-index\""))) << ".xlings.json still contains the legacy index name: " << xj;
         r = s::mcpp({"self", "config"}, s::case_dir(), o);
-        expect(fatal(e2e::succeeded(r) && e2e::contains(r.out, "mcpplibs"))) << "self config did not show mcpplibs: " << s::text(r);
-        expect(fatal(s::no_line(r.out, R"(index-repo.*mcpp-index[[:space:]]*:)"))) << "self config still shows the legacy index key: " << r.out;
+        expect(fatal(e2e::succeeded(r) && e2e::contains(r.out, "index               = mcpplibs "))) << "self config did not show mcpplibs: " << s::text(r);
+        expect(fatal(s::lacks(r.out, "mcpp-index "))) << "self config still shows the legacy index: " << r.out;
     };
 
     "46 self config mirror no bootstrap"_test = [] {
@@ -120,7 +210,8 @@ E2E config{"config", s::home_fixture, [] {
 
     "88 xlings environment"_test = [] {
         // A project's [xlings] deps and subos and its [xlings.workspace] are materialised once in
-        // .mcpp/.xlings.json (no envs), with an advisory naming [xlings.workspace].
+        // .mcpp/.xlings.json (no envs, no mirror: the home's applies), with an advisory naming
+        // [xlings.workspace].
         s::project app(s::case_dir() / "app", {
             {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[xlings]\ndeps = [\"ninja@1.12.1\"]\nsubos = \"dev\"\n\n[xlings.workspace]\nninja = \"1.12.1\"\n"},
             {"src/main.cpp", "int main() { return 0; }\n"},
@@ -132,10 +223,40 @@ E2E config{"config", s::home_fixture, [] {
         for (std::string_view w : {"\"deps\"", "ninja@1.12.1", "\"subos\": \"dev\"", "\"workspace\"", "\"ninja\": \"1.12.1\""})
             expect(fatal(e2e::contains(j, w))) << "not materialized: " << w << "\n" << j;
         expect(fatal(s::lacks(j, "\"envs\""))) << "envs is materialized and nothing reads it: " << j;
+        expect(fatal(s::lacks(j, "\"mirror\""))) << "a project states a mirror, which replaces the home's: " << j;
         std::size_t n = 0;
         for (auto at = j.find("ninja@1.12.1"); at != std::string::npos; at = j.find("ninja@1.12.1", at + 1)) ++n;
         expect(fatal(n == 1u)) << "the same statement was materialized " << n << " times";
         expect(fatal(e2e::contains(s::text(r), "[xlings.workspace]"))) << "no advisory for [xlings] deps: " << s::text(r);
+    };
+
+    "a package the toolchain and the environment name at two versions is said once"_test[s::gcc] = [] {
+        // Design 2026-11-27 D8: `[toolchain]` names the compiler of the build and
+        // `[xlings.workspace]` a package on the PATH of the programs it starts. The same version, or
+        // a prefix of it, says nothing; another version is said once per project, with the key as
+        // written. The entry is provided on request, so the case installs no second compiler.
+        const auto gcc = s::gcc_version();
+        const std::string other = gcc.starts_with("15.") ? "16.1.0" : "15.1.0";
+        s::project app(s::case_dir() / "app", {{"src/main.cpp", "int main() { return 0; }\n"}});
+        auto manifest = [&](std::string_view version) {
+            app.write("mcpp.toml", std::format(
+                "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\ndefault = \"gcc@{}\"\n\n"
+                "[xlings.workspace]\n\"xim:gcc\" = {{ version = \"{}\", provision = \"on-request\" }}\n", gcc, version));
+        };
+        manifest(gcc.substr(0, gcc.find('.')));
+        auto r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::lacks(s::text(r), "is named twice")) << "a version the toolchain's begins with was said: " << s::text(r);
+        manifest(other);
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), std::format("gcc is named twice: [toolchain] uses gcc@{}", gcc))
+               && e2e::contains(s::text(r), std::format("names \"xim:gcc\" = \"{}\"", other)))
+            << "the two versions were not said as written: " << s::text(r);
+        app.write("src/main.cpp", "int main() { return 0; }\n// edit\n");
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::lacks(s::text(r), "is named twice")) << "the note was said again: " << s::text(r);
     };
 
     "151 index url artifact migration"_test[s::python3] = [] {

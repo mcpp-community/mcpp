@@ -689,6 +689,18 @@ void publish_by_variable(std::vector<std::pair<std::string, std::string>>& e,
 
 } // namespace mcpp::build
 
+// A BUILD PROGRAM'S `mcpp::cps_package` DECLARATIONS (design 2026-11-27 §3.12.2
+// two), read into the directives they amount to and accepted into `d`, their
+// slot emptied; `contract` is the program's environment, whose target and
+// profile the reading matches. Defined in build_program/cps_package.cpp, an
+// implementation unit, so the format's modules are no part of this interface.
+namespace mcpp::build::cps_package {
+std::expected<void, std::string> expand(mcpp::build::directives::Directives& d,
+                                        const mcpp::toolchain::CommandDialect& dial,
+                                        const std::filesystem::path& root, std::string_view who,
+                                        const std::vector<std::pair<std::string, std::string>>& contract);
+} // namespace mcpp::build::cps_package
+
 namespace mcpp::build {
 
 // See the declaration for why this exists at all.
@@ -1625,6 +1637,15 @@ std::expected<void, std::string> run_build_program_impl(
         return {};
     }
     const bool cacheThisRun = d.at(Slot::XpkgRequests).empty();
+
+    // A PACKAGE DECLARED BY ITS CPS DESCRIPTION (design 2026-11-27 §3.12.2
+    // two) becomes the directives it amounts to, here, before anything below
+    // checks, applies or records them: the record holds those directives and
+    // the files read as its inputs, and a replay applies them as it applies a
+    // program's own.
+    if (!d.at(Slot::CpsPackages).empty())
+        if (auto r = mcpp::build::cps_package::expand(d, dial, root, who, childEnv); !r)
+            return std::unexpected(r.error());
 
     // Dependency mode (genBase set): relative `generated=` paths resolve
     // against OUT_DIR-style genBase, not the (possibly read-only, shared)

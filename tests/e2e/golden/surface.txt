@@ -9,8 +9,6 @@ command cache list
 command cache prune
 command cache verify
 command clean
-command coff-def
-command dyndep
 command emit
 command emit build-database
 command emit sbom
@@ -26,11 +24,9 @@ command index remove
 command index status
 command index unpin
 command index update
-command link-output
+command info
 command new
 command pack
-command place-dlls
-command platform-step
 command publish
 command remove
 command resolve
@@ -59,8 +55,10 @@ command why
 command write
 command xpkg
 command xpkg parse
+flag --agent-skill-doc
 flag --deny
 flag --frozen
+flag --lock-wait
 flag --locked
 flag --managed-only
 flag --no-color
@@ -111,22 +109,6 @@ flag clean --dry-run
 flag clean --older-than
 flag clean --report
 flag clean --stale
-flag coff-def --exports-file
-flag coff-def --llvm-cxx
-flag coff-def --llvm-nm
-flag coff-def --llvm-target
-flag coff-def --name
-flag coff-def --output
-flag coff-def --required
-flag dyndep --bmi-dir
-flag dyndep --bmi-ext
-flag dyndep --expect-imports
-flag dyndep --expect-none
-flag dyndep --expect-provides
-flag dyndep --module-map
-flag dyndep --output
-flag dyndep --single
-flag dyndep --split-module
 flag emit build-database --accel
 flag emit build-database --cap
 flag emit build-database --dev
@@ -166,13 +148,10 @@ flag fetch --to
 flag fetch --toolchain
 flag fetch --workspace
 flag index list --format
-flag link-output --aside
-flag link-output --companions
-flag link-output --output
-flag link-output --temporary
-flag link-output --text
+flag info --format
 flag new --list-templates
 flag new --template
+flag new --vcs
 flag pack --all-programs
 flag pack --compress
 flag pack --debug-symbols
@@ -199,12 +178,6 @@ flag pack --systems
 flag pack --target
 flag pack --toolchain
 flag pack --workspace
-flag place-dlls --crt
-flag place-dlls --depfile
-flag place-dlls --output
-flag place-dlls --toolset-crt
-flag platform-step --out
-flag platform-step --steps-hex
 flag publish --allow-dirty
 flag publish --dry-run
 flag publish --exclude
@@ -242,6 +215,7 @@ flag search --all-versions
 flag search --format
 flag self completion --print
 flag self config --cache-unused-days
+flag self config --format
 flag self config --keep-days
 flag self config --mirror
 flag self env --format
@@ -315,6 +289,7 @@ key build-dependencies
 key build.accel
 key build.allow_host_libs
 key build.allow_host_tools
+key build.batch_fetch
 key build.bmi_schedule
 key build.build_program_timeout
 key build.c_standard
@@ -334,10 +309,12 @@ key build.include_dirs_after
 key build.ios_deployment_target
 key build.jobs
 key build.ldflags
+key build.lock_wait
 key build.macos_deployment_target
 key build.memory_threshold
 key build.module_extensions
 key build.offline
+key build.plan_locks
 key build.platform-dependencies
 key build.private_fragment
 key build.private_include_dirs
@@ -393,9 +370,15 @@ reason c-env-verification-mismatch
 reason capability-pin
 reason companion-too-old
 reason compiler-requirement-conflict
+reason compiler-without-modules
 reason convention-unreplaced
+reason cps-component-not-found
+reason cps-components-unstated
+reason cps-description-invalid
+reason cps-no-matching-package
 reason crt-declared-under-host-coupled
 reason device-source-unconsumed
+reason emit-inside-a-package
 reason exclusive-capability
 reason host-cannot-serve
 reason host-module-missing
@@ -407,13 +390,18 @@ reason layer-ordering
 reason layer-requirement
 reason lld-required-absent
 reason local-toolchain
+reason lock-unavailable
+reason lock-wait-exceeded
 reason lto-export-discovery
 reason managed-only
 reason msvc-redist-unavailable
+reason not-a-package-of-mcpp-pack
 reason offline-download-required
 reason os-mismatch
 reason other
+reason package-built-outside-the-ecosystem
 reason package-cycle
+reason package-without-description
 reason payload-override
 reason payload-request
 reason platform-dependency
@@ -430,9 +418,12 @@ reason static-package-in-two-images
 reason static-tls-image
 reason std-module-precompile
 reason target-base
+reason test-output-collision
 reason tier-planned
 reason tool-version-conflict
+reason toolchain-has-no-archiver
 reason unknown-target
+reason vcs-unavailable
 reason version-floor-unmet
 notice build-program/includes-header
 notice build-program/reads-outside
@@ -440,3 +431,5 @@ notice bundle-lacks-target
 notice host-input
 notice machine-path-in-manifest
 notice toolchain/default-changed
+notice toolchain/tree-holds-two-families
+notice xlings/package-at-two-versions

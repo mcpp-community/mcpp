@@ -224,7 +224,12 @@ discover_test_targets(const std::filesystem::path& manifestRoot,
     }
 
     result.targets.reserve(testFiles.size());
-    std::map<std::string, std::filesystem::path> seenNames;
+    // Names are compared as the file system that will hold the programs
+    // compares them (plan's output_key): where it does not distinguish case,
+    // `Math` and `math` are one program.
+    const bool foldCase = folds_case(packageRoot);
+    struct Seen { std::string name; std::filesystem::path main; };
+    std::map<std::string, Seen> seenNames;
     for (auto const& [file, discoverBase] : testFiles) {
         auto lexical_relative = [&](const std::filesystem::path& base,
                                     std::string_view boundary)
@@ -252,12 +257,13 @@ discover_test_targets(const std::filesystem::path& manifestRoot,
         auto name = named != programNameOf.end() ? named->second
                   : directoryProgram ? testRelative->parent_path().generic_string()
                                      : testRelative->replace_extension("").generic_string();
-        if (auto [it, fresh] = seenNames.emplace(name, *mainRelative); !fresh) {
+        if (auto [it, fresh] = seenNames.emplace(output_key(name, foldCase), Seen{name, *mainRelative}); !fresh) {
             return std::unexpected(std::format(
-                "duplicate test name '{}': '{}' and '{}' map to the same name "
+                "duplicate test name '{}': '{}' and '{}' map to the same name{} "
                 "(a test's name is its path relative to the fixed directory of "
                 "the [test] discover glob that found it)",
-                name, it->second.generic_string(), mainRelative->generic_string()));
+                name, it->second.main.generic_string(), mainRelative->generic_string(),
+                it->second.name == name ? "" : " on a file system that does not distinguish case"));
         }
 
         mcpp::manifest::Target target;
@@ -300,7 +306,7 @@ discover_test_targets(const std::filesystem::path& manifestRoot,
         return std::unexpected(std::format(
             "test '{}' ({}) is a directory of test '{}' ({}): a test's name is the path of its "
             "program, and one cannot be both; move one of them",
-            it->first, it->second.generic_string(), next->first, next->second.generic_string()));
+            it->second.name, it->second.main.generic_string(), next->second.name, next->second.main.generic_string()));
     }
     return result;
 }

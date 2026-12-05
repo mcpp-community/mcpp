@@ -29,7 +29,7 @@ std::optional<fs::path> bin_of(const fs::path& root, std::string_view name) {
 std::vector<fs::path> graphs(const fs::path& root) {
     std::vector<fs::path> out;
     for (const auto& f : s::find_files(root / "target", R"(build\.ninja)"))
-        if (!f.generic_string().contains("/.build-mcpp/")) out.push_back(f);
+        if (!f.generic_string().contains("/.build-mcpp/") && !f.generic_string().contains("/plans/")) out.push_back(f);
     std::ranges::sort(out);
     return out;
 }

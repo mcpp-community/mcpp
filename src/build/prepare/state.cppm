@@ -677,7 +677,9 @@ struct PrepareState {
     std::function<std::string()> resolvedAccel;
     std::function<cfgpred::Ctx()> cfgCtx;
     std::optional<mcpp::toolchain::platform::TargetPlatform> targetPlatform;
-    bool abiThreadsRendered = false;
+    // The root's ABI (render_abi): resolved in the toolchain phase, rendered
+    // into the root there and into each dependency where it is loaded.
+    AbiRecord abi;
     std::function<void(std::vector<std::string>&, std::string_view)> add_once;
     std::optional<mcpp::toolchain::Toolchain> tc;
     bool firstRunNeedsTargetPass = false;
@@ -996,6 +998,14 @@ struct PrepareState {
                                               const std::vector<std::string>&, const std::string&,
                                               const std::string&)>
         loadVersionDepVariant;
+    // FETCHING BY WAVES (SPEC-019 `batch-fetch`, design 2026-11-27 §3.11.2,
+    // point 9): the version dependencies the worklist holds now, not yet
+    // installed, asked of the provider in one call before they are walked one
+    // by one. Each is then found installed; one the call did not install takes
+    // the path of one dependency, which says why. `prefetchConsidered` holds
+    // the `ns:name@version` already asked about.
+    std::function<void()> prefetchPending;
+    std::set<std::string> prefetchConsidered;
 
     std::map<ResolvedKey, ResolvedRecord> resolved;
     // The features asked of each resolved dependency so far (by dep_manifests
@@ -1338,7 +1348,12 @@ void adopt_predecessor_dir(const PrepareState& state, const std::filesystem::pat
 // made this one.
 std::filesystem::path renew_build_dir(const PrepareState& state, const std::filesystem::path& outputDir);
 // `uses.list`, `lineage` and `toolchain` in the directory.
-void record_build_dir(const PrepareState& state, const std::filesystem::path& outputDir);
+void record_build_dir(const PrepareState& state, const std::filesystem::path& outputDir,
+                      const std::filesystem::path& stateDir = {});
+// Whether a build that shares the directory has to hold it alone first: the
+// directory is new or taken over, of another toolchain or fingerprint, or its
+// engine link is another engine's (design 2026-11-27 §3.7.1).
+bool build_dir_needs_whole(const PrepareState& state, const std::filesystem::path& outputDir);
 
 // ── The build programs' graph (mcpp#797), defined in host_graph.cpp ───────
 // Compile, in one build of the build programs' graph, every program of
@@ -1592,6 +1607,14 @@ std::vector<std::string> platform_unit_cxxflags(const PrepareState& state);
 std::expected<void, std::string> step13_finish_platform(PrepareState& state, BuildContext& ctx);
 // retarget.cpp: a retargetable driver told its target, sysroot and multilib.
 std::expected<void, std::string> step2_retarget_for_retargetable_driver(PrepareState& state);
+// The std module source asked of a clang driver with the build's words, held to
+// the build's roots (design 2026-11-27 §3.1.3).
+void step2_ask_std_module_with_words(PrepareState& state);
+// local_toolchain.cpp: what a clang tree named by path links with and whether
+// it compiles modules; and a toolchain package [xlings.workspace] names at
+// another version (design 2026-11-27 §3.1.2, D8).
+void step2_tree_capabilities(PrepareState& state);
+void step2_toolchain_in_workspace(PrepareState& state);
 // The system a paired provider supplies to the declared compiler (SPEC-016 §6).
 std::expected<void, std::string> step2_paired_system(PrepareState& state);
 // The platform root a first pass asks the second to read in P1, once.

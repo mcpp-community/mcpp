@@ -150,6 +150,12 @@ struct UsageRequirements {
     std::vector<std::string>           asmflags;
     std::vector<std::string>           ldflags;
     std::vector<std::string>           modules;
+    // The packages whose include directories this usage carries (qualified
+    // names), the package itself among them when it publishes any. A unit
+    // compiled with a package's headers references its symbols directly --
+    // an inline function, a template -- so the link follows the compile
+    // (design 2026-11-27 §3.2.1, mcpp#1031).
+    std::vector<std::string>           interfacePackages;
 };
 
 // Scan multiple packages (primary + path-based deps) into one combined Graph.

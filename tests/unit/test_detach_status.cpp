@@ -104,8 +104,9 @@ int lifetime_driver(const std::vector<std::string>& argv) {
     }
     if (role == "root") {
         // The generation's cap; build.ninja names none (e2e 861).
-        auto run = detach::RunScope::begin(lifetime_env("MCPP_TEST_LIFETIME_OUTPUT", fs::current_path().string()),
-                                           std::stoi(lifetime_env("MCPP_TEST_LIFETIME_CAP", "1")));
+        // The state directory is the output directory: the generation a build without a plan of its own opens.
+        const fs::path output = lifetime_env("MCPP_TEST_LIFETIME_OUTPUT", fs::current_path().string());
+        auto run = detach::RunScope::begin(output, output, std::stoi(lifetime_env("MCPP_TEST_LIFETIME_CAP", "1")));
         if (!run) { std::println(std::cerr, "{}", run.error()); return 2; }
         std::ofstream("root.ready") << mcpplibs::os::process::self()->id;
         mcpp::run::Env env;

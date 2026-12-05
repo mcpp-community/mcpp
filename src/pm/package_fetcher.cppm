@@ -23,6 +23,7 @@ import mcpp.diag;
 import mcpp.pm.index_spec;
 import mcpp.provider;
 import mcpp.provider.select;
+import mcpp.provider.network;
 import nlohmann.json;
 
 export namespace mcpp::pm {
@@ -1196,10 +1197,14 @@ ParsedTarget parse_target(std::string_view target, std::string_view defaultIndex
 // failure used to end in "check network and retry": a phone whose app sandbox
 // refused hard links was sent to check its network (design 2026-10-10 §13).
 std::string install_failure_hint(const std::optional<mcpp::provider::ErrorEvent>& error,
-                                 const std::filesystem::path& home) {
+                                 const std::filesystem::path& home, std::string_view mirror) {
     const std::string code = error ? error->code : std::string{};
-    if (code == "E_NETWORK")
-        return "run `mcpp self doctor` to check the configured sources, then retry";
+    // A network failure gets the one advice (design 2026-11-27 §3.13.2,
+    // item 10), and the run's closing tip.
+    if (code == "E_NETWORK") {
+        mcpp::provider::network::remember(mirror);
+        return mcpp::provider::network::advice(mirror);
+    }
     if (code == "E_DISK_FULL")
         return std::format("free space on the disk that holds {}, then retry", home.string());
     if (code == "E_PERMISSION")
@@ -1369,7 +1374,7 @@ Fetcher::resolve_xpkg_path(std::string_view target,
         // said, not stamped over.
         return std::unexpected(CallError{std::format(
             "'{}' reported a successful install, but its payload is not complete\n"
-            "  help: {}", targets[0], install_failure_hint(inst->error, cfg_.xlingsHome()))});
+            "  help: {}", targets[0], install_failure_hint(inst->error, cfg_.xlingsHome(), provider->mirror()))});
     }
 
     // The install failed. What happens next depends on why (D5).
@@ -1411,11 +1416,11 @@ Fetcher::resolve_xpkg_path(std::string_view target,
         if (!after.dir.empty() && after.usable)
             return std::unexpected(CallError{std::format(
                 "{}\n  packaging revision {} is still installed and in use\n  help: {}",
-                installError, after.installed, install_failure_hint(inst->error, cfg_.xlingsHome()))});
+                installError, after.installed, install_failure_hint(inst->error, cfg_.xlingsHome(), provider->mirror()))});
     }
     return std::unexpected(CallError{std::format(
         "{}\n  help: {}", installError,
-        install_failure_hint(inst->error, cfg_.xlingsHome()))});
+        install_failure_hint(inst->error, cfg_.xlingsHome(), provider->mirror()))});
 }
 
 namespace {

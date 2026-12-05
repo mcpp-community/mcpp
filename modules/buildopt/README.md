@@ -4,8 +4,8 @@ What mcpp does to a build beyond what the compiler and ninja do, in one package.
 
 A build with none of it is the standard build: one edge per unit, every output the
 compiler writes stands, and whatever follows an output is run. Each addition to that is
-an entry of one register (`src/registry.cppm`). The pipeline asks at three seams —
-source, graph, edge — and knows no entry. The specification is
+an entry of one register (`src/registry.cppm`). The pipeline asks at five seams —
+source, graph, edge, fetch, run — and knows no entry. The specification is
 [SPEC-019](../../docs/specs/build-optimizations.md); the user's chapter is
 [docs/26](../../docs/26-build-optimizations.md).
 
@@ -23,6 +23,8 @@ by a parameter.
 | `scan-pass` | graph | exact | on | — | The scans of a graph run as a pass of their own before its compiles |
 | `split-schedule` | graph | shape | off | `[build] bmi_schedule = "auto" \| "on" \| "off"`, `MCPP_BMI_SCHEDULE` | Importers start when a BMI exists, not when its compiler exits (two-phase with clang, detached code generation with gcc) |
 | `private-fragment` | source | source | on | `[build] private_fragment = "unit" \| "conservative" \| "as-written"`, `MCPP_PRIVATE_FRAGMENT` | A private module fragment is built as a unit of its own, so an edit of it reaches no importer |
+| `batch-fetch` | fetch | conditional | on | `[build] batch_fetch = "waves" \| "each"`, `MCPP_BATCH_FETCH` | The dependencies one step of the resolution knows are fetched by one call of the provider |
+| `plan-locks` | run | shape | on | `[build] plan_locks = "selection" \| "configuration"`, `MCPP_PLAN_LOCKS` | Commands that select different members of a workspace build one configuration at once; a unit is protected by its publication |
 `MCPP_BUILDOPT=off` turns every entry off for one invocation: the standard build.
 An entry with no parameter has nothing to choose — its products are the bytes the
 standard build gives — and is turned off only by that statement.

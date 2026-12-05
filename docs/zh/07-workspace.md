@@ -98,10 +98,8 @@ name      = "http"
 version   = "0.1.0"
 
 [dependencies]
+compat.mbedtls.workspace = true
 myproject.core = { path = "../core" }
-
-[dependencies.compat]
-mbedtls.workspace = true
 ```
 
 ## 3. 依赖版本的继承
@@ -112,21 +110,19 @@ mbedtls.workspace = true
 ```toml
 # 根 mcpp.toml
 [workspace.dependencies]
-cmdline = "0.0.2"
+cmdline           = "0.0.2"
+compat.gtest      = "1.15.2"
+compat.mbedtls    = "3.6.1"
 mcpplibs.capi.lua = "0.0.3"  # 精确 selector:(mcpplibs.capi, lua)
-
-[workspace.dependencies.compat]
-mbedtls = "3.6.1"
-gtest   = "1.15.2"
 ```
 
 ```toml
 # 成员 mcpp.toml
-[dependencies.compat]
-mbedtls.workspace = true    # 继承版本 → "3.6.1"
+[dependencies]
+compat.mbedtls.workspace = true  # 继承版本 → "3.6.1"
 
-[dev-dependencies.compat]
-gtest.workspace = true      # 继承版本 → "1.15.2"
+[dev-dependencies]
+compat.gtest.workspace = true    # 继承版本 → "1.15.2"
 ```
 
 `[workspace.dependencies]` 条目请求的特性随其来源一起继承，排在成员自己的特性之前；
@@ -151,8 +147,8 @@ hl = { workspace = true, features = ["y"] }    # 请求 x 与 y
 成员可以覆盖继承来的版本：
 
 ```toml
-[dependencies.compat]
-mbedtls = "4.0.0"          # override; does not use the workspace version
+[dependencies]
+compat.mbedtls = "4.0.0"  # override; does not use the workspace version
 ```
 
 写了 `.workspace = true` 而没有工作空间解析它的条目，在该包进入构建的每个位置（根包、
@@ -579,13 +575,21 @@ mcpp test --workspace --workspace-timeout 1800   # whole fan-out (default 0 = no
 
 ### 5.5 同时的两个命令，与一个配置的目录随时间的变化
 
-一个配置的构建目录有一把锁，只在写目录时持有。读取清单、解析、下载、确定工具链与扫描都不持锁；`mcpp test` 在第一个测试
-运行之前释放锁，`mcpp run` 在程序启动之前释放。因此：
+一个配置的构建目录在两种锁之下写入，只在写目录时持有。读取清单、解析、下载、确定工具链与扫描都不持锁；`mcpp test` 在第一个
+测试运行之前释放它的锁，`mcpp run` 在程序启动之前释放。
 
-- **测试一个成员的同时可以修改并构建另一个成员。** 两个命令只在各自编译与链接时排队，等待的一方说明持有目录的命令
-  （`Waiting for the build directory, held by …`）。源码改动时正在运行的测试运行的是改动前链接的程序；下一次构建编译该改动。
-- **不同配置的命令互不等待。** 规划出不同配置的 profile、目标或选择是不同的目录。
-- **锁属于配置，不属于成员。** 一个配置只有一份 `build.ninja` 与一份 ninja 状态，两个 ninja 进程不能同时写它们（mcpp#839）。
+- **每个选择有自己的计划（2026.12.4.1+）。** 一个命令选择的成员确定一个计划：它的构建图、ninja 状态、记录与运行位于配置目录的
+  `plans/<16 位十六进制>/`，在计划的锁之下。目录本身由每个计划以共享方式持有，由整体改变它的操作以排他方式持有：创建、接替、
+  为另一个编译器构建而更新，以及 `mcpp clean`。
+- **选择不同成员的命令同时构建。** 二者都到达的单元由先到者编译；另一方的编译执行器在单元缓存中找到它并放置，不启动编译器。
+  二者都链接的产物以产物的名字写入各自的临时目录，再改名到产物上。
+- **同一选择的命令排队。** 等待的一方说明持有计划的命令（`Waiting … for the plan of member 'a', held by …`），继续时
+  几乎无事可做。源码改动时正在运行的测试运行的是改动前链接的程序；下一次构建编译该改动。
+- **这种持有方式是条件，不是承诺。** 编译器的输出可重定向且单元缓存开启时，计划才有自己的目录；否则——工作区之外、
+  `--cache off`、`bmi_schedule = "on"`、图中有动作（动作原地写出输出）、以及 `plan-locks` 条目关闭时（[26](26-build-optimizations.md)）——配置的目录以排他
+  方式持有，与 2026.12.4.1 之前相同。`mcpp why toolchain` 说明一次构建采用哪一种及其原因（`plan locks: selection (…)`）。
+- **不同配置的命令互不等待。** 规划出不同配置的 profile 或目标是不同的目录。
+- 一个选择的第一次构建把它的每条边各运行一次：别的选择已构建的单元是一次查找，不是一次编译。此后它的构建与任何计划相同。
 - 等待目录一秒以上时，`Finished` 说明等待的时长（2026.11.13.1+）。
 
 一个配置的目录以其**谱系**命名（2026.11.13.1+）：编译器家族、目标、标准库家族、C++ 标准、配置的选项与所陈述的基座（默认基座

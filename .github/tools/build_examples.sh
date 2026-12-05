@@ -70,6 +70,9 @@ BUILD=(
     # vocabulary, and the example's README records the measured artifacts and
     # the emulator run for the binary it describes.
     examples/13-platform-targets
+    # A package another build system installed, read through its CPS
+    # description by `mcpp::cps_package`: header-only, so the prefix is text.
+    examples/14-cps/app
 )
 
 # `key|reason`.

@@ -1,6 +1,7 @@
 // A project's local path index and a home's own index: namespace-aware file names, the name a
-// cached dependency is reported by, a payload directory without its marker reinstalled, and a
-// custom namespace filed under a non-canonical file name (formerly tests/e2e/52, 53, 60, 76).
+// cached dependency is reported by, a payload directory without its marker reinstalled, a
+// custom namespace filed under a non-canonical file name (formerly tests/e2e/52, 53, 60, 76), and
+// what a fetch says on a terminal and when its download is slow.
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -47,7 +48,7 @@ default = "{}"
 )", binary.generic_string(), xlings_home.generic_string(), toolchain)}});
 }
 
-constexpr std::string_view handshake = R"HS([[ "${1:-}" == "interface" && "${2:-}" == "--version" ]] && { echo '{"protocol_version":"1.13","version":"9999.1.1.1","capabilities":["install_packages"],"home_layouts":[2],"features":["index_dir","index_store","upstreams","payload_status","sync_index","payload_currency","binding_state","network_diagnostics","download_socket_budgets","read_only_queries","store_roots"]}'; exit 0; })HS";
+constexpr std::string_view handshake = R"HS([[ "${1:-}" == "interface" && "${2:-}" == "--version" ]] && { echo '{"protocol_version":"1.13","version":"9999.1.1.1","capabilities":["install_packages"],"home_layouts":[2],"features":["index_dir","index_store","upstreams","payload_status","sync_index","payload_currency","binding_state","network_diagnostics","download_socket_budgets","read_only_queries","store_roots","step_outcomes","hook_notices"]}'; exit 0; })HS";
 
 std::string lua_package(std::string_view name, std::string_view version, std::string_view description, std::string_view mcpp_segment) {
     return std::format(R"(package = {{
@@ -356,6 +357,165 @@ exit 0
         app.remove("mcpp.lock");
         r = app.mcpp({"build"}, inherited());
         expect(fatal(r.started && r.status != 0)) << "mcpplibs.tensorvia-cpu must NOT resolve (the package is aimol-namespaced): " << s::text(r);
+    };
+
+    "1180 dependencies fetched in one call leave one line each on a terminal"_test[s::gcc][s::fresh_sandbox][s::unix_shell] = [] {
+        // Design 2026-11-27 §3.11.2 items 5 and 9. The two dependencies the first step of the
+        // resolution knows are fetched by one call of the provider (`batch-fetch`). On a terminal
+        // the screen the bytes leave holds one `Downloading` line for each, under its manifest
+        // name, and no frame of the live region (a download's bar, or the `Planning` line drawn
+        // before the first bar), although the provider writes lines of its own to its standard
+        // error before its first frame and while it downloads. What a package's hook said to the
+        // user (`install_notices`, protocol 1.20) is one note. A second build calls no provider.
+        // Under `[build] batch_fetch = "each"` a call names one dependency.
+        const auto tmp = s::case_dir();
+        const auto home = s::case_home(s::home::inherited);
+        s::project index(tmp / "local-index", {
+            {"pkgs/c/compat.one.lua", lua_package("compat.one", "1.0.0", "first of a wave", c_lib_segment("src/one.c", "one"))},
+            {"pkgs/c/compat.two.lua", lua_package("compat.two", "1.0.0", "second of a wave", c_lib_segment("src/two.c", "two"))}});
+        s::write_executable(tmp / "fake-bin/xlings", std::string("#!/usr/bin/env bash\n") + std::string(handshake) + R"SH(
+set -e
+if [[ "${1:-}" == "self" && "${2:-}" == "init" ]]; then
+    mkdir -p "${XLINGS_HOME:?}/subos/default"
+    printf '{}\n' > "$XLINGS_HOME/subos/default/.xlings.json"
+    exit 0
+fi
+if [[ "${1:-}" == "update" || ( "${1:-}" == "interface" && "${2:-}" == "update_packages" ) ]]; then
+    exit 0
+fi
+if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
+    while [[ $# -gt 0 ]]; do
+        if [[ "$1" == "--args" ]]; then printf '%s\n' "$2" >> "${FAKE_INSTALL_LOG:?}"; break; fi
+        shift
+    done
+    for n in one two; do
+        root="${XLINGS_PROJECT_DIR:?}/.xlings/data/xpkgs/compat-x-compat.$n/1.0.0"
+        mkdir -p "$root/src"
+        printf 'int %s_value(void) { return 1; }\n' "$n" > "$root/src/$n.c"
+    done
+    frame() {
+        printf '{"kind":"data","dataKind":"download_progress","payload":{"elapsedSec":%s,"files":[{"name":"compat:compat.one@1.0.0","downloadedBytes":%s,"totalBytes":%s,"started":true,"finished":%s},{"name":"compat:compat.two@1.0.0","downloadedBytes":%s,"totalBytes":%s,"started":true,"finished":%s}]}}\n' "$@"
+    }
+    echo "Source compat:compat.two@1.0.0 example.invalid (attempt 1)" >&2
+    frame 0.1 0 0 false 0 0 false
+    echo "Source compat:compat.one@1.0.0 example.invalid (attempt 1)" >&2
+    frame 0.4 512 1024 false 0 0 false
+    frame 0.7 1024 1024 true 512 1024 false
+    frame 1.0 1024 1024 true 1024 1024 true
+    printf '{"kind":"data","dataKind":"install_notices","payload":{"packages":[{"package":"compat:compat.one@1.0.0","notices":[{"level":"warn","text":"a word for its user","hook":"install"}],"logs":[]}]}}\n'
+    printf '{"kind":"result","exitCode":0}\n'
+    exit 0
+fi
+if [[ "${1:-}" == "install" ]]; then
+    echo "direct install should not be used for project path indices" >&2
+    exit 31
+fi
+exit 0
+)SH");
+        // The sandbox's tools before the fake xlings stands in (see 60).
+        auto primer = s::project::scaffold("primer");
+        expect(fatal(e2e::succeeded(primer.mcpp({"build"}, inherited())))) << "the case's home did not bootstrap";
+        fake_xlings_config(home, tmp / "fake-bin/xlings", home / "registry");
+        s::project app(tmp / "project/app", {
+            {"src/main.cpp", "extern \"C\" int one_value(void);\nextern \"C\" int two_value(void);\nint main() { return one_value() + two_value() == 2 ? 0 : 1; }\n"},
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n"
+                                      "[dependencies.compat]\none = \"1.0.0\"\ntwo = \"1.0.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n",
+                                      index.dir().generic_string())}});
+        const auto log = tmp / "fake-install.log";
+        auto c = s::mcpp_command({"build"}, app.dir(), inherited({{"FAKE_INSTALL_LOG", log.string()}}));
+        s::spawn sp{.argv = c.argv, .cwd = app.dir(), .env = c.env};
+        sp.out = sp.err = s::stream::terminal;
+        sp.session = true;
+        sp.cols = 100;
+        auto build = s::process::start(std::move(sp));
+        const int rc = build.wait();
+        expect(fatal(rc == 0)) << "the build on a terminal failed (" << rc << "):\n" << build.terminal();
+        const auto calls = s::read_file(log);
+        expect(fatal(e2e::contains(calls, "compat:compat.one@1.0.0") && e2e::contains(calls, "compat:compat.two@1.0.0")
+                     && s::count_lines(calls, "{") == 1))
+            << "the two dependencies were not fetched by one call:\n" << calls;
+        std::string shown;
+        for (const auto& row : s::screen_of(build.terminal())) shown += row + "\n";
+        for (std::string_view dep : {"compat.one v1.0.0", "compat.two v1.0.0"})
+            expect(s::count_matching(shown, std::format("Downloading +{}", dep)) == 1u) << "not one line for " << dep << ":\n" << shown;
+        expect(s::no_line(shown, "connecting|\\[[=> -]+\\]|Planning")) << "a frame of the live region was left on the screen:\n" << shown;
+        for (std::string_view dep : {"compat.one@1.0.0", "compat.two@1.0.0"})
+            expect(s::count_lines(shown, std::format("{} example.invalid (attempt 1)", dep)) <= 1u)
+                << "the provider's line for " << dep << " was written more than once:\n" << shown;
+        expect(s::count_lines(shown, "note: compat:compat.one@1.0.0: a word for its user (its install hook)") == 1u)
+            << "what the package's hook said was not stated once:\n" << shown;
+
+        auto again = app.mcpp({"build"}, inherited({{"FAKE_INSTALL_LOG", log.string()}}));
+        expect(fatal(e2e::succeeded(again))) << s::text(again);
+        expect(s::count_lines(s::read_file(log), "{") == 1u) << "the second build called the provider:\n" << s::read_file(log);
+        expect(s::lacks(s::text(again), "Downloading")) << "the second build fetched: " << s::text(again);
+
+        // `[build] batch_fetch = "each"` turns the entry off: a call of the provider names one
+        // dependency.
+        s::project each(tmp / "project/each", {
+            {"src/main.cpp", app.read("src/main.cpp")},
+            {"mcpp.toml", app.read("mcpp.toml") + "\n[build]\nbatch_fetch = \"each\"\n"}});
+        const auto eachLog = tmp / "fake-install-each.log";
+        auto one = each.mcpp({"build"}, inherited({{"FAKE_INSTALL_LOG", eachLog.string()}}));
+        expect(fatal(e2e::succeeded(one))) << s::text(one);
+        const auto eachCalls = s::read_file(eachLog);
+        expect(fatal(s::count_lines(eachCalls, "{") >= 1u)) << "the dependencies were not fetched:\n" << eachCalls;
+        expect(s::count_lines(eachCalls, "compat.one@") + s::count_lines(eachCalls, "compat.two@")
+               == s::count_lines(eachCalls, "{"))
+            << "a call named both dependencies under batch_fetch = \"each\":\n" << eachCalls;
+    };
+
+    "a download below 100 KB/s for 30 s is advised once and goes on"_test[s::gcc][s::fresh_sandbox][s::unix_shell] = [] {
+        // Design 2026-11-27 §3.13.2 items 10 to 13. The provider's frames state a download that
+        // gains 20 KB a second for 32 s of its time (`elapsedSec`, the clock the window is judged
+        // on). The build is not interrupted; one warning states the rate, with the advice that
+        // names the command and the mirror in effect and chooses none; one closing `tip:` is the
+        // last line; `mcpp explain` answers the code a JSON reader is given.
+        const auto tmp = s::case_dir();
+        const auto home = s::case_home(s::home::inherited);
+        s::project index(tmp / "local-index", {
+            {"pkgs/c/compat.slow.lua", lua_package("compat.slow", "1.0.0", "a slow download", c_lib_segment("src/slow.c", "slow"))}});
+        s::write_executable(tmp / "fake-bin/xlings", std::string("#!/usr/bin/env bash\n") + std::string(handshake) + R"SH(
+set -e
+if [[ "${1:-}" == "self" && "${2:-}" == "init" ]]; then
+    mkdir -p "${XLINGS_HOME:?}/subos/default"
+    printf '{}\n' > "$XLINGS_HOME/subos/default/.xlings.json"
+    exit 0
+fi
+if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
+    root="${XLINGS_PROJECT_DIR:?}/.xlings/data/xpkgs/compat-x-compat.slow/1.0.0"
+    mkdir -p "$root/src"
+    printf 'int slow_value(void) { return 1; }\n' > "$root/src/slow.c"
+    for s in $(seq 0 32); do
+        printf '{"kind":"data","dataKind":"download_progress","payload":{"elapsedSec":%s,"files":[{"name":"compat:compat.slow@1.0.0","downloadedBytes":%s,"totalBytes":1048576,"started":true,"finished":false}]}}\n' "$s" "$((s * 20480))"
+    done
+    printf '{"kind":"data","dataKind":"download_progress","payload":{"elapsedSec":33,"files":[{"name":"compat:compat.slow@1.0.0","downloadedBytes":1048576,"totalBytes":1048576,"started":true,"finished":true}]}}\n'
+    printf '{"kind":"result","exitCode":0}\n'
+    exit 0
+fi
+exit 0
+)SH");
+        auto primer = s::project::scaffold("primer");
+        expect(fatal(e2e::succeeded(primer.mcpp({"build"}, inherited())))) << "the case's home did not bootstrap";
+        fake_xlings_config(home, tmp / "fake-bin/xlings", home / "registry");
+        s::project app(tmp / "project/app", {
+            {"src/main.cpp", "extern \"C\" int slow_value(void);\nint main() { return slow_value() == 1 ? 0 : 1; }\n"},
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n"
+                                      "[dependencies.compat]\nslow = \"1.0.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n",
+                                      index.dir().generic_string())}});
+        auto r = app.mcpp({"build"}, inherited());
+        expect(fatal(e2e::succeeded(r))) << "a slow download interrupted the build: " << s::text(r);
+        expect(s::count_lines(r.err, "warning: downloads are slow: ") == 1u) << "not one warning: " << r.err;
+        expect(s::count_lines(r.err, "help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now ") == 1u)
+            << "the advice does not name the command and the mirror in effect: " << r.err;
+        std::string last;
+        for (auto&& part : std::views::split(std::string_view(r.err), '\n'))
+            if (!part.empty()) last.assign(part.begin(), part.end());
+        expect(fatal(last.starts_with("tip: this run met a network problem: check the network or proxy")))
+            << "the closing tip is not the last line: " << r.err;
+        expect(s::count_lines(r.err, "tip: this run met a network problem") == 1u) << r.err;
+        auto explained = s::mcpp({"explain", "MCPP_NETWORK_SLOW"}, tmp);
+        expect(fatal(e2e::succeeded(explained) && e2e::contains(explained.out, "--mirror CN (GitCode)"))) << s::text(explained);
     };
 }};
 

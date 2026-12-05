@@ -11,6 +11,7 @@
 | 树 | 读者 | 内容 |
 |---|---|---|
 | `docs/**` | 手上有任务的人 | mcpp 已实现的东西怎么用 |
+| [`docs/mcpp-skills/**`](../mcpp-skills/mcpp/SKILL.md) | agent，以及手上只有二进制的人 | 二进制以 `--agent-skill-doc` 打印的用法说明：英文、ASCII，每份不超过一百行 |
 | [`docs/specs/**`](../specs/README.md) | 对着机制做实现的人：索引作者、下游工具、贡献者 | 语义、约束与匹配规则，每条标注实现状态 |
 | `.agents/docs/**` | 做过某次改动的人，以及以后问「为什么是这样」的人 | 推理、实测，以及什么被推翻了 |
 | `.agents/skills/**` | 照流程执行的贡献者或 agent | 带判据的步骤 |
@@ -71,6 +72,7 @@
 - [11 —— 发布一个库到 mcpp-index](11-publishing-a-library.md)
 - [12 —— 分发预编译库](12-binary-distribution.md)
 - [13 —— 代码与工程风格](13-code-and-project-style.md)——模块的形态、头文件、宏,以及 mcpp 的构建所增加的
+- [14 —— Common Package Specification](14-cps.md)——库包带的 `.cps`，以及构建程序的 `cps_package`
 
 ### 2x —— 工具链与目标
 

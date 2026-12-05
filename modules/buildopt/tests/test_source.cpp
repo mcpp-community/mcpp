@@ -277,8 +277,12 @@ UTest register_states_every_entry{"Registry/EveryEntryStatesItsDefaultAndWhatSta
         // environment name and its values.
         if (e.level == registry::Level::Exact) expect(e.key.empty() && e.byDefault) << e.id;
         else expect(!e.key.empty() && !e.env.empty() && !e.values.empty()) << e.id;
-        // A shape is off until it has run on every host.
-        if (e.level == registry::Level::Shape) expect(!e.byDefault) << e.id;
+        // A shape is off until it has run on every host (SPEC-019 §2 item 2); the
+        // ones on by default name the run that carried them on each host.
+        static const std::set<std::string_view> ranOnEveryHost{
+            registry::kPlanLocks,   // the CI of 2026.12.4.1, on every host (design 2026-11-27 §3.7.1)
+        };
+        if (e.level == registry::Level::Shape) expect(!e.byDefault || ranOnEveryHost.contains(e.id)) << e.id;
         expect(has(registry::table(), std::format("| `{}` |", e.id))) << e.id;
     }
     expect(registry::find(registry::kPrivateFragment) != nullptr);

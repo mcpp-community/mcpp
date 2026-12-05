@@ -60,7 +60,7 @@ namespace mcpp::pack {
 
 std::expected<PackRoute, std::string> route_pack_target(std::string_view requested) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
-    if (!root) return std::unexpected("no mcpp.toml in current dir or parents");
+    if (!root) return std::unexpected(mcpp::project::no_project_message());
     // The effective manifest (#690): a workspace member that leaves `version`
     // to `[workspace.package]` is refused by a raw load before any routing
     // question is asked.

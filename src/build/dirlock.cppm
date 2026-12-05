@@ -20,131 +20,84 @@
 // releases it before the first test runs. A crashed holder holds nothing: the
 // operating system releases the lock with the process.
 //
-// A waiter is told who holds it once the wait has lasted 300 ms, which is what
-// the owner record exists for: the process, the command, the caller's label
-// (`MCPP_CLIENT`), and how long ago it started.
+// A waiter is told who last held it as every wait of mcpp is told
+// (mcpp::home::FileLock::acquire): the record the holder left, whether that
+// process is visible here, and the wait so far, repeated as the wait goes on.
 export module mcpp.build.dirlock;
 
 import std;
 import mcpp.invocation;
 import mcpp.home.files;
-import mcpp.ui;
+import mcpp.build.refusal;
 
 export namespace mcpp::build::dirlock {
 
 inline constexpr std::string_view kLockName = ".mcpp-build.lock";
 
-// The holder a waiter is shown, parsed from the owner record. Fields absent
-// from the record are empty.
-struct Holder {
-    std::string pid;
-    std::string command;
-    std::string client;
-    std::int64_t startedAt = 0;   // seconds since the epoch, 0 when unknown
-};
-
-Holder parse_holder(std::string_view record);
-
-// "pid 1234 (mcpp build, from mcpp-ide, 8s)" -- or "another mcpp" when the
-// holder published nothing.
-std::string describe(const Holder& h, std::int64_t now);
-
-// This process's owner record.
-std::string owner_record();
+// The holder record and its reading are the home's (mcpp.home.files), shared
+// by every lock of mcpp; these names stay for the build's callers.
+using Holder = mcpp::home::Holder;
+inline Holder parse_holder(std::string_view record) { return mcpp::home::parse_holder(record); }
+inline std::string describe(const Holder& h, std::int64_t now) { return mcpp::home::describe(h, now); }
+inline std::string owner_record() { return mcpp::home::owner_record(); }
+inline const std::string& command() { return mcpp::home::command(); }
+inline void set_command(std::string command) { mcpp::home::set_command(std::move(command)); }
 
 // This process, as the owner record and the result record name it.
 long process_id();
-const std::string& command();
-
-// The command this process runs, as the owner record names it: set once from
-// argv by the CLI, "mcpp" otherwise.
-void set_command(std::string command);
-
-// Called once when a wait has lasted long enough to report (the event stream
-// listens here; the human line is printed by `acquire` itself).
-void set_waiting_observer(std::function<void(const Holder&, std::chrono::milliseconds)> observer);
 
 // Waits for the build directory's lock. Shared, because a BuildContext is
 // copied, and the last copy to go releases it; `release` drops it early.
-std::shared_ptr<mcpp::home::FileLock> acquire(const std::filesystem::path& outputDir);
+// Refused -- the wait limit passed, or the directory cannot be locked -- with
+// the failure, whose sentence names the lock and the remedy.
+// The configuration directory's lock: exclusive, or shared (`shared`) by the
+// commands whose plans each hold a lock of their own (design 2026-11-27
+// §3.7.1). An exclusive holder -- the directory created, taken over, renewed,
+// cleaned, or a build whose units cannot protect themselves -- excludes every
+// other; an earlier mcpp, which holds it exclusively, does too.
+std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
+acquire(const std::filesystem::path& outputDir, bool shared);
 
-// The time this process waited for build directories another command held:
-// part of `Finished`'s account (2026-11-12 §17, W3).
-std::chrono::milliseconds waited();
+// A selection's plan, beside the configuration's directory's other plans:
+// `plans/<16 hex digits of its group>`. The group -- the members the plan
+// builds, joined by U+001E -- is taken as a set, so two selections that name
+// the same members in another order share one plan, its graph and its ninja
+// state, as they shared the configuration's before.
+std::filesystem::path plan_state_dir(std::string_view group);
+
+// The plan a wait names: "the plan of members 'a', 'b'" for a workspace's
+// group, "the plan of this package" else.
+std::string plan_named(std::string_view group);
+
+// The lock of the plan in `outputDir / stateDir`, exclusive: two commands of
+// one selection queue there, as they queued on the directory before. `what`
+// names the plan in a wait's report ("the plan of member 'a'").
+std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
+acquire_plan(const std::filesystem::path& outputDir, const std::filesystem::path& stateDir, std::string_view what);
+
+std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
+acquire(const std::filesystem::path& outputDir);
+
+// A lock not taken, as a refusal: its code recorded (lock-wait-exceeded,
+// lock-unavailable) and the sentence that names the lock, the cause and the
+// remedy, with the token.
+std::string refused(const mcpp::home::LockFailure& f);
+
+// The time this process waited for locks other commands held: part of
+// `Finished`'s account (2026-11-12 §17, W3).
+inline std::chrono::milliseconds waited() { return mcpp::home::time_waited(); }
 
 }  // namespace mcpp::build::dirlock
 
 namespace mcpp::build::dirlock {
 
-namespace {
-std::string& command_slot() {
-    static std::string command = "mcpp";
-    return command;
-}
-std::function<void(const Holder&, std::chrono::milliseconds)>& observer_slot() {
-    static std::function<void(const Holder&, std::chrono::milliseconds)> observer;
-    return observer;
-}
-std::atomic<long long> g_waitedMs{0};
-long current_pid() { return mcpp::invocation::process_id(); }
-std::int64_t now_seconds() {
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
-}  // namespace
+long process_id() { return mcpp::invocation::process_id(); }
 
-void set_command(std::string command) { command_slot() = std::move(command); }
-const std::string& command() { return command_slot(); }
-long process_id() { return current_pid(); }
-
-void set_waiting_observer(std::function<void(const Holder&, std::chrono::milliseconds)> observer) {
-    observer_slot() = std::move(observer);
-}
-
-Holder parse_holder(std::string_view record) {
-    Holder h;
-    std::size_t pos = 0;
-    while (pos < record.size()) {
-        auto end = record.find('\n', pos);
-        if (end == std::string_view::npos) end = record.size();
-        const auto line = record.substr(pos, end - pos);
-        pos = end + 1;
-        const auto eq = line.find('=');
-        if (eq == std::string_view::npos) continue;
-        const auto key = line.substr(0, eq);
-        const auto value = std::string(line.substr(eq + 1));
-        if (key == "pid") h.pid = value;
-        else if (key == "command") h.command = value;
-        else if (key == "client") h.client = value;
-        else if (key == "started") {
-            std::int64_t v = 0;
-            const auto r = std::from_chars(value.data(), value.data() + value.size(), v);
-            if (r.ec == std::errc{}) h.startedAt = v;
-        }
-    }
-    return h;
-}
-
-std::string describe(const Holder& h, std::int64_t now) {
-    if (h.pid.empty()) return "another mcpp";
-    std::vector<std::string> parts;
-    if (!h.command.empty()) parts.push_back(h.command);
-    if (!h.client.empty()) parts.push_back("from " + h.client);
-    if (h.startedAt > 0 && now >= h.startedAt) parts.push_back(std::format("{}s", now - h.startedAt));
-    std::string out = "pid " + h.pid;
-    if (!parts.empty()) {
-        out += " (";
-        for (std::size_t i = 0; i < parts.size(); ++i) out += (i ? ", " : "") + parts[i];
-        out += ")";
-    }
-    return out;
-}
-
-std::string owner_record() {
-    std::string client = mcpp::invocation::get("MCPP_CLIENT").value_or("");
-    return std::format("pid={}\nstarted={}\ncommand={}\nclient={}\n",
-                       current_pid(), now_seconds(),
-                       command_slot(), client);
+std::string refused(const mcpp::home::LockFailure& f) {
+    namespace refusal = mcpp::build::refusal;
+    refusal::record(f.kind == mcpp::home::LockFailure::Kind::Exceeded ? refusal::Code::LockWaitExceeded
+                                                                      : refusal::Code::LockUnavailable);
+    return std::format("{} [{}]", f.message(), f.token());
 }
 
 // HELD ONCE PER PROCESS. One run may enter a configuration's directory more
@@ -158,32 +111,83 @@ std::map<std::string, std::weak_ptr<mcpp::home::FileLock>>& held() {
     return m;
 }
 
-std::shared_ptr<mcpp::home::FileLock> acquire(const std::filesystem::path& outputDir) {
-    const auto key = outputDir.lexically_normal().generic_string();
-    std::lock_guard heldLock(g_heldMutex);
-    if (auto existing = held()[key].lock()) return existing;
-    const auto start = std::chrono::steady_clock::now();
-    bool waiting = false;
-    auto lock = mcpp::home::FileLock::acquire(
-        outputDir, kLockName, owner_record(), std::chrono::milliseconds(300),
-        [&](std::string_view record) {
-            waiting = true;
-            const auto holder = parse_holder(record);
-            mcpp::ui::status("Waiting", std::format("for the build directory, held by {}",
-                                                     describe(holder, now_seconds())));
-            if (auto& observe = observer_slot())
-                observe(holder, std::chrono::duration_cast<std::chrono::milliseconds>(
-                                    std::chrono::steady_clock::now() - start));
-        });
-    if (waiting)
-        g_waitedMs += std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now() - start).count();
-    if (!lock) return nullptr;
-    auto shared = std::make_shared<mcpp::home::FileLock>(std::move(*lock));
-    held()[key] = shared;
-    return shared;
+std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
+acquire(const std::filesystem::path& outputDir) {
+    return acquire(outputDir, false);
 }
 
-std::chrono::milliseconds waited() { return std::chrono::milliseconds(g_waitedMs.load()); }
+std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
+acquire(const std::filesystem::path& outputDir, bool shared) {
+    // A process that holds the directory exclusively holds it for a shared
+    // use too; a shared hold is not an exclusive one.
+    const auto key = outputDir.lexically_normal().generic_string();
+    const auto sharedKey = key + "\x1f" "shared";
+    std::lock_guard heldLock(g_heldMutex);
+    if (auto existing = held()[key].lock()) return existing;
+    if (shared)
+        if (auto existing = held()[sharedKey].lock()) return existing;
+    // ALONE AFTER SHARED, IN ONE PROCESS. `mcpp pack` holds the directory
+    // shared for the selection it built, then plans its dispatch pass, whose
+    // graph runs actions, alone; a second open of the lock file waited for the
+    // first without end (measured: `mcpp pack -p <member> --pkg-format <f>`).
+    // The shared hold is let go and the directory taken alone in its place, so
+    // every holder in this process holds it alone from then on.
+    auto sharedHold = shared ? nullptr : held()[sharedKey].lock();
+    if (sharedHold) { auto released = std::move(*sharedHold); }
+    auto lock = mcpp::home::FileLock::acquire(
+        outputDir, kLockName,
+        {.resource = std::format("the build directory {}", outputDir.filename().string()),
+         .doing = shared ? "building a selection" : "building",
+         .shared = shared});
+    if (!lock) return std::unexpected(lock.error());
+    if (sharedHold) {
+        *sharedHold = std::move(*lock);
+        held()[key] = sharedHold;
+        return sharedHold;
+    }
+    auto held_ = std::make_shared<mcpp::home::FileLock>(std::move(*lock));
+    held()[shared ? sharedKey : key] = held_;
+    return held_;
+}
+
+std::filesystem::path plan_state_dir(std::string_view group) {
+    std::vector<std::string_view> members;
+    for (auto part : std::views::split(group, '\x1e')) members.emplace_back(part.begin(), part.end());
+    std::ranges::sort(members);
+    // FNV-1a, 64 bits: a name, not a secret.
+    std::uint64_t h = 1469598103934665603ull;
+    for (auto m : members) {
+        for (unsigned char c : m) { h ^= c; h *= 1099511628211ull; }
+        h ^= 0x1e; h *= 1099511628211ull;
+    }
+    return std::filesystem::path("plans") / std::format("{:016x}", h);
+}
+
+std::string plan_named(std::string_view group) {
+    if (group.empty()) return "the plan of this package";
+    std::string names;
+    std::size_t count = 0;
+    for (auto part : std::views::split(group, '\x1e')) {
+        names += std::format("{}'{}'", names.empty() ? "" : ", ", std::string_view(part.begin(), part.end()));
+        ++count;
+    }
+    return std::format("the plan of {} {}", count == 1 ? "member" : "members", names);
+}
+
+std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
+acquire_plan(const std::filesystem::path& outputDir, const std::filesystem::path& stateDir, std::string_view what) {
+    const auto dir = outputDir / stateDir;
+    const auto key = dir.lexically_normal().generic_string();
+    std::lock_guard heldLock(g_heldMutex);
+    if (auto existing = held()[key].lock()) return existing;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    auto lock = mcpp::home::FileLock::acquire(dir, ".mcpp-plan.lock",
+                                              {.resource = std::string(what), .doing = "building"});
+    if (!lock) return std::unexpected(lock.error());
+    auto held_ = std::make_shared<mcpp::home::FileLock>(std::move(*lock));
+    held()[key] = held_;
+    return held_;
+}
 
 }  // namespace mcpp::build::dirlock

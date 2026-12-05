@@ -491,7 +491,7 @@ public:
     virtual std::string operation_command(std::string_view operation, std::string_view argsJson) const = 0;
 
     // ── setup ──
-    virtual void seed(std::span<const SeedRepo> repos, std::string_view mirror = "auto",
+    virtual void seed(std::span<const SeedRepo> repos, std::string_view mirror = {},
                       const ProjectEnv& penv = {}) const = 0;
     // The upstreams this home installs from (replacing what it had; none:
     // self-contained). Never written to.
@@ -501,8 +501,10 @@ public:
     // done, else why not).
     virtual std::vector<Duplicate> duplicates() const = 0;
     virtual std::string link_to_upstream(const Duplicate& d) const = 0;
-    virtual int show_config() const = 0;
     virtual int set_mirror(std::string_view mirror, bool quiet = false) const = 0;
+    // The region the provider downloads from first (`CN`, `GLOBAL`), as its
+    // configuration states it; empty when it states none.
+    virtual std::string mirror() const = 0;
     virtual void ensure_initialized(bool quiet) const = 0;
     // The runtime the toolchains this provider installs run on (design
     // 2026-10-16 §7.2): mcpp's selected one ("glibc@2.44.3"), pinned once.
