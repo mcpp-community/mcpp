@@ -136,7 +136,9 @@ E2E homes{"homes", s::home_fixture, [] {
         env.emplace_back("NO_PROXY", "");
         p = run({"self", "config", "--mirror", "auto"}, 0, false);
         for (std::string_view w : {"Initialize", "Bootstrap", "Fetching"}) expect(fatal(s::lacks(p.err, w))) << p.err;
-        expect(fatal(s::json_file(target / "registry/.xlings.json")["mirror"] == "auto")) << s::read_file(target / "registry/.xlings.json");
+        // `auto` writes the region mcpp infers (design 2026-11-27 §3.13.2, item 7), never `auto`.
+        const auto inferred = s::json_file(target / "registry/.xlings.json").value("mirror", "");
+        expect(fatal(inferred == "CN" || inferred == "GLOBAL")) << s::read_file(target / "registry/.xlings.json");
         expect(fatal(fs::is_regular_file(sentinel))) << "the mirror change removed the sentinel";
 
         s::project(original, {{"home.toml", "home = [\n"}});
