@@ -30,8 +30,6 @@ export module mcpp.toolchain.cenv_probe;
 
 import std;
 import mcpp.home;
-import mcpp.run;
-import mcpp.toolchain.fingerprint;   // hash_string — the same 64-bit FNV the std cache keys with
 
 export namespace mcpp::toolchain::cenv_probe {
 
@@ -122,6 +120,11 @@ std::expected<Result, std::string> verify(
     const std::filesystem::path& cacheRoot = mcpp::home::cache_root());
 
 } // namespace mcpp::toolchain::cenv_probe
+
+module :private;
+
+import mcpp.run;
+import mcpp.toolchain.fingerprint;   // hash_string — the same 64-bit FNV the std cache keys with
 
 namespace mcpp::toolchain::cenv_probe {
 

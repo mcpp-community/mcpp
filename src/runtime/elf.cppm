@@ -35,15 +35,7 @@ export namespace mcpp::runtime::elf {
 // of what the loader will do.
 enum class SearchPathTag { None, Rpath, Runpath, Both };
 
-std::string_view to_string(SearchPathTag tag) {
-    switch (tag) {
-        case SearchPathTag::None:    return "none";
-        case SearchPathTag::Rpath:   return "DT_RPATH";
-        case SearchPathTag::Runpath: return "DT_RUNPATH";
-        case SearchPathTag::Both:    return "DT_RPATH+DT_RUNPATH";
-    }
-    return "none";
-}
+std::string_view to_string(SearchPathTag tag);
 
 struct ElfRuntimeFacts {
     std::filesystem::path artifact;
@@ -326,6 +318,22 @@ DlopenSurfaceReport inspect_dlopen_surface(
     const mcpp::runtime::RuntimeBinding& binding,
     std::span<const std::filesystem::path> searchDirs,
     std::span<const std::string> alsoProvided = {});
+
+} // namespace mcpp::runtime::elf
+
+module :private;
+
+namespace mcpp::runtime::elf {
+
+std::string_view to_string(SearchPathTag tag) {
+    switch (tag) {
+        case SearchPathTag::None:    return "none";
+        case SearchPathTag::Rpath:   return "DT_RPATH";
+        case SearchPathTag::Runpath: return "DT_RUNPATH";
+        case SearchPathTag::Both:    return "DT_RPATH+DT_RUNPATH";
+    }
+    return "none";
+}
 
 } // namespace mcpp::runtime::elf
 

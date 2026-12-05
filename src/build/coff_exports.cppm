@@ -96,6 +96,8 @@ std::string write_def(std::string_view libraryName, std::vector<Export> exports)
 
 } // namespace mcpp::build::coff
 
+module :private;
+
 namespace mcpp::build::coff {
 
 namespace {

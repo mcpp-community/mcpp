@@ -8,8 +8,6 @@ export module mcpp.project;
 
 import std;
 import mcpp.manifest;
-import mcpp.ui;
-import mcpp.diag;
 
 namespace mcpp::project {
 
@@ -17,12 +15,367 @@ namespace mcpp::project {
 // steps (design 2026-11-27 §3.9.2): every command that needs a project uses
 // these words, so a reader, a test and an agent meet one message.
 export inline constexpr std::string_view kNoProject = "no mcpp.toml in the current directory or any parent";
-export std::string no_project_message() {
+export std::string no_project_message();
+
+// Locate mcpp.toml by walking upward from cwd.
+export std::optional<std::filesystem::path> find_manifest_root(std::filesystem::path start);
+
+// Find the workspace root by walking upward from a member directory.
+// Returns empty if no workspace root found.
+export std::filesystem::path find_workspace_root(const std::filesystem::path& memberRoot);
+
+// Merge workspace.dependencies into a member's deps (`x.workspace = true`).
+//
+// #224: this used to propagate only `version`, so a workspace-level
+// `[workspace.dependencies] x = { path = "..." }` inherited by a member was
+// silently treated as a version/index dep (empty version) and failed to
+// resolve. Now the location fields (path/git/*) travel too — a dep spec is
+// one of {version, path, git} so copying whichever the workspace declared
+// is correct.
+//
+// `wsRoot` anchors a relative `path`: the workspace author wrote it
+// relative to the WORKSPACE ROOT (where `[workspace.dependencies]` lives),
+// not the inheriting member's own directory, so it is resolved to an
+// absolute path here — downstream path-dep resolution (relative to the
+// member root) then sees an already-absolute path and leaves it alone.
+export void merge_workspace_deps(mcpp::manifest::Manifest& member,
+                          const mcpp::manifest::Manifest& workspace,
+                          const std::filesystem::path& wsRoot = {});
+
+// Inherit the workspace root's `[indices]` when the member declares none.
+// A relative `[indices].path` was written at the WORKSPACE ROOT, so it must
+// resolve against `wsRoot` and not the member directory — otherwise every
+// member needs its own `../`-prefixed copy of the same declaration (#224).
+//
+// Shared so every reader of `[indices]` sees the same effective map: the build
+// path resolves dependencies through it, and `mcpp add` decides whether a
+// package exists through it. Two copies of this rule is how the two ended up
+// disagreeing about which packages are real.
+export void inherit_workspace_indices(mcpp::manifest::Manifest& member,
+                                      const mcpp::manifest::Manifest& workspace,
+                                      const std::filesystem::path& wsRoot);
+
+// Is `candidate` one of this workspace's declared members?
+//
+// The membership test is the workspace's OWN `members` list resolved against
+// the workspace root — not "is this path under the workspace directory". A
+// `path` dependency can live inside the tree without being a member (a vendored
+// copy, an example, a scratch package), and a member's flags are exactly what
+// it must not acquire.
+export bool is_workspace_member(const mcpp::manifest::Manifest& workspace,
+                                const std::filesystem::path& wsRoot,
+                                const std::filesystem::path& candidate);
+
+export void inherit_workspace_build(mcpp::manifest::Manifest& member,
+                                    const mcpp::manifest::Manifest& workspace,
+                                    const std::filesystem::path& wsRoot);
+
+// The `[workspace.package]` half on its own — metadata, no paths, so no anchor
+// argument. Second caller: a member reached as a sibling's `path` dependency,
+// which may legally omit `version` because this table supplies it.
+export void inherit_workspace_package(mcpp::manifest::Manifest& member,
+                                      const mcpp::manifest::Manifest& workspace);
+
+// ─── The workspace layer and the position reading (SPEC-004 §9.10) ──────────
+//
+// A workspace root speaks to its members through `[workspace.X]` (the layer,
+// `WorkspaceConfig::layer`) and nothing else (W1). The merge rule is the key's,
+// not the table's (W3): a scalar the member declared is the member's, a list
+// appends with the workspace first, a named table (`profile.<name>`,
+// `target.<triple>`) is merged key by key, conditional rows are inherited row
+// by row ahead of the member's own, and a relative path is anchored at the
+// manifest that wrote it (#224).
+//
+// The root's own `[toolchain]`, `[indices]`, `[profile.*]`, `[target.*]` and
+// `[xlings]` still reach members by position where they have no
+// `[workspace.X]` (mcpp.pm.compat.workspace_position), with the old merge and
+// a warning.
+
+// The workspace's `[xlings]` entries, for a member, at every position it is
+// reached (W5): selected, a sibling's `path` dependency, a member of a
+// git-hosted workspace, a host tool's sub-build root (#713).
+//
+// An xlings entry describes the environment a build runs in, so it is
+// inherited without an opt-in; only dependencies, which are graph edges, need
+// `.workspace = true` (`merge_workspace_deps`).
+//
+// The entries only: `[xlings.overrides]` is a root-position table
+// (`inherit_workspace_xlings_overrides`). `reportPosition` is false for a
+// member reached as a dependency of a build rooted in the same workspace, whose
+// root already received these entries (R5).
+export void inherit_workspace_xlings(mcpp::manifest::Manifest& member,
+                                     const mcpp::manifest::Manifest& workspace,
+                                     bool reportPosition = true);
+
+// `[workspace.xlings.overrides]` and `[workspace.target.<sel>.xlings.overrides]`,
+// and by position the root's own `[xlings.overrides]`, for a member that is
+// the root of a build (mcpp#797, R4).
+export void inherit_workspace_xlings_overrides(mcpp::manifest::Manifest& member,
+                                               const mcpp::manifest::Manifest& workspace);
+
+// The rows of `[workspace.target.<sel>]` -- `.build`, `.abi`, `.runtime` --
+// for a member, at every position it is reached (W5), ahead of the member's
+// own rows (W3). Their `.xlings` part is `inherit_workspace_xlings`'s.
+// A relative path in them was written against the workspace root (#224).
+export void inherit_workspace_layer_rows(mcpp::manifest::Manifest& member,
+                                         const mcpp::manifest::Manifest& workspace,
+                                         const std::filesystem::path& wsRoot);
+
+// The tables only the root of a build reads -- `toolchain`, `indices`,
+// `profile.<name>`, the scalar rows of `target.<triple>` -- for a member that
+// is the root of one: selected by a command, or the root of a host tool's
+// sub-build (#710). A member reached as somebody's dependency takes them from
+// that build's root instead.
+export void inherit_workspace_root_position(mcpp::manifest::Manifest& member,
+                                            const mcpp::manifest::Manifest& workspace,
+                                            const std::filesystem::path& wsRoot);
+
+// The effective `[indices]` of a member, for a reader that needs only them
+// (`mcpp add`, the index router): `[workspace.indices]` by name (W3), and the
+// root's own `[indices]` by position where the root has no
+// `[workspace.indices]` (COMPAT(workspace-position)). A relative `path` was
+// written at the workspace root and is anchored there (#224).
+void inherit_workspace_indices(mcpp::manifest::Manifest& member,
+                               const mcpp::manifest::Manifest& workspace,
+                               const std::filesystem::path& wsRoot);
+
+// THE ROOT PACKAGE OF A WORKSPACE IS ONE OF ITS MEMBERS.
+//
+// A root that carries `[package]` beside `[workspace]` is selected as member
+// `"."`, and it receives `[workspace.package]`, `[workspace.build]` and the
+// workspace layer once, as every other member does, so that one manifest
+// compiles the same way in every selection. Its own `[toolchain]`,
+// `[target.*]`, ... are its own declarations and come first; its
+// `[workspace.dependencies]` are merged explicitly by the caller.
+//
+// `asBuildRoot` is false when the package is reached as a dependency of a
+// member's build: it then takes the workspace's entries and not its
+// `[xlings.overrides]`, which belong to the build's root (R4).
+export void inherit_as_root_package(mcpp::manifest::Manifest& root,
+                                    const std::filesystem::path& wsRoot,
+                                    bool asBuildRoot = true);
+
+// EVERYTHING A MEMBER INHERITS FROM ITS WORKSPACE ROOT, IN ONE FUNCTION.
+//
+// There are two inheritance SITES in prepare_build — the command issued at the
+// workspace root with `-p <member>`, and the command issued inside a member
+// directory — and until this function existed they were two hand-copied lists
+// of the same merges. A fifth key added to one of them is a defect that
+// compiles, which is exactly how `[build]` came to be inherited by neither
+// (#527 Bug 2).
+//
+// The discipline is stated on `WorkspaceInherited`: scalars are taken when the
+// member did not DECLARE the key, vectors append with the workspace first, and
+// dependencies keep their explicit `.workspace = true` opt-in because they are
+// graph edges. The workspace layer follows the same rule (W3, above).
+//
+// `wsRoot` anchors relative paths: an `[indices].path` or a
+// `[workspace.dependencies] path` was written against the WORKSPACE ROOT, and
+// re-anchoring it to the member directory is #224.
+export void inherit_workspace_config(mcpp::manifest::Manifest& member,
+                                     const mcpp::manifest::Manifest& workspace,
+                                     const std::filesystem::path& wsRoot);
+
+// The `[workspace.build]` half on its own.
+//
+// SEPARATE BECAUSE IT HAS A SECOND CALLER. `inherit_workspace_config` runs for
+// the manifest the command names; this runs additionally for every OTHER member
+// pulled in as a `path` dependency — which is what workspace members are to each
+// other, and therefore the ordinary case rather than an exotic one. Without the
+// second call, `mcpp build -p appb` gave `appb` the workspace flags and gave the
+// sibling `liba` none, while compiling both in the same command.
+//
+// `[workspace.package] standard` needs no second call: the standard is imposed
+// graph-wide from the root for BMI-compatibility reasons, which is precisely
+// why this gap stayed invisible until a `[build]` key became inheritable too.
+export void inherit_workspace_build(mcpp::manifest::Manifest& member,
+                                    const mcpp::manifest::Manifest& workspace,
+                                    const std::filesystem::path& wsRoot);
+
+// The required-field check, asked at the one point where it is answerable.
+//
+// `mcpp.manifest`'s parser cannot enforce `package.name` / `package.version` on
+// a workspace member, because a member manifest carries no evidence that it is
+// one. Deferring the check is not relaxing it: it runs here, after inheritance,
+// and the message can name the workspace table that would have supplied the
+// value — which the parser could not have done either.
+export std::optional<std::string> workspace_inheritance_error(
+    const mcpp::manifest::Manifest& member,
+    const std::filesystem::path& memberDir);
+
+// A `x.workspace = true` entry that no workspace resolved (#714).
+//
+// Inheritance replaces the entry with the workspace's declaration; an entry
+// still marked afterwards names nothing. It used to fall through as a version
+// dependency with an empty version, refused far downstream as "SemVer
+// constraint '' ... run `mcpp index update`" -- an instruction about the index
+// for a mistake in the manifest. Asked once, after inheritance, at each place a
+// manifest enters a build: the root, a member built with `-p`, and every
+// dependency load site. The two ways out are the two ways inheritance happens.
+export std::optional<std::string>
+unresolved_workspace_dependency_error(const mcpp::manifest::Manifest& m,
+                                      const std::filesystem::path& manifestDir);
+
+// THE EFFECTIVE MANIFEST OF A PROJECT DIRECTORY, FOR EVERY READER OUTSIDE
+// `prepare_build`.
+//
+// `prepare_build` applies workspace inheritance where it loads the manifest a
+// command names. Every other command that reads a project manifest (publish,
+// pack routing, `emit xpkg`, `toolchain list`) used to call `manifest::load`
+// directly and therefore saw the raw file: a member that omits `version`
+// because `[workspace.package]` supplies it was refused, and a member without
+// `[toolchain]` was reported against the global default while `mcpp build` in
+// the same directory resolved the workspace's toolchain (#690, F5a and F6).
+//
+// The rule is the one `prepare_build` follows: a directory that its workspace
+// lists as a member is loaded with `insideWorkspace` and receives
+// `inherit_workspace_config` anchored at the workspace root, and the
+// required-field check runs after inheritance. A workspace root that carries
+// its own `[package]` receives the same inheritance as member `"."`
+// (`inherit_as_root_package`). Any other directory is loaded as written.
+export struct EffectiveManifest {
+    mcpp::manifest::Manifest                manifest;       // after inheritance
+    std::optional<mcpp::manifest::Manifest> workspace;      // set when `member`
+    std::filesystem::path                   workspaceRoot;  // empty unless `member`
+    bool                                    member = false;
+};
+
+export std::expected<EffectiveManifest, std::string>
+load_effective_manifest(const std::filesystem::path& dir);
+
+// One declared workspace member, with the identity its own manifest states.
+//
+// #725: `-p, --package <NAME>` promises a package (SPEC-001's `(namespace,
+// name)`), so resolving it needs each member's OWN declaration, not only the
+// directory `[workspace] members` names it with.
+export struct WorkspaceMember {
+    std::string            memberPath;  // as written in [workspace] members
+    std::filesystem::path  dir;         // rootDir / memberPath
+    std::string            namespace_;  // "" when undeclared, or unreadable
+    std::string            name;        // "" when the manifest could not be
+                                        // read -- such a member still matches
+                                        // by directory or path (step 3 below)
+};
+
+// A member's qualified name the way SPEC-001 spells one: `<namespace>.<name>`.
+// Meaningless (and not attempted by the resolver below) when the member
+// declares no namespace -- SPEC-001 §3.1: an unnamespaced package's bare name
+// already IS its full identity, so there is no separate dotted spelling to
+// match against.
+export std::string qualified_member_name(const WorkspaceMember& m);
+
+// Every declared member, with its own package identity. Loaded the way a
+// member is always loaded (`insideWorkspace = true`, so an omitted
+// `package.version` is not refused here); a member whose manifest fails to
+// parse keeps an empty name rather than aborting the listing, because `-p`
+// still owes an answer about the members that DO parse.
+export std::vector<WorkspaceMember>
+workspace_members(const mcpp::manifest::Manifest& rootManifest,
+                  const std::filesystem::path& rootDir);
+
+// Resolve which member directory a workspace command acts on, for the
+// single-member case. Shared by every `-p`/`--package` reader (build, test,
+// run, emit, and prepare_build's own root-level switch, #725), so
+// `build -p X` and `test -p X` always agree on what X means.
+//
+// A value is resolved in this order, because the option names a package
+// (SPEC-001) and a directory is a fallback spelling docs/07 §5.3 has always
+// documented:
+//   1. a member's qualified name, `<namespace>.<name>` (only attempted for a
+//      member that declares a namespace -- see `qualified_member_name`);
+//   2. otherwise, a member's bare package name -- refused, naming every
+//      match's qualified name, when two or more members share it;
+//   3. otherwise, a member's path as written in `[workspace] members`, or its
+//      directory's last segment. Two members sharing a directory basename
+//      keep today's first-match selection (a script written against it keeps
+//      working), with a warning naming the others and their paths.
+// A value that is one member's package name (step 2) and a different
+// member's directory (step 3) selects the step-2 member, with a warning
+// naming the other member and its path.
+//
+// Returns:
+//   - the member dir   when `package_filter` names a member,
+//   - empty path       when no switch applies (not a workspace, or a rooted
+//                      workspace with no filter → act on the root package),
+//   - error            when the filter names no member, names more than one,
+//                      or a *virtual* workspace is addressed with no filter
+//                      (the caller must pick a member with -p or fan out with
+//                      --workspace).
+export std::expected<std::filesystem::path, std::string>
+resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
+                   const std::filesystem::path& rootDir,
+                   std::string_view package_filter);
+
+// ─── Workspace plans (workspace design 2026-09-29 §15) ──────────────────────
+//
+// A command on a workspace selects members and plans them under one root: the
+// root package of a rooted workspace when it is selected, and otherwise a
+// virtual root that holds the values one plan shares. The functions below are
+// shared by the command layer, which groups the selected members into plans,
+// and by the planner, which builds each plan's root; both read the same list
+// of root-position values, so a group and its root cannot disagree about it.
+
+// A selected member's effective manifest: loaded as a member, with the
+// workspace's configuration inherited, exactly as the planner loads the member
+// it builds.
+export std::expected<mcpp::manifest::Manifest, std::string>
+load_member_manifest(const mcpp::manifest::Manifest& workspace,
+                     const std::filesystem::path& wsRoot,
+                     std::string_view memberPath);
+
+// The values of a member's manifest that are one value per plan: the
+// toolchain request and the target rows, the C++ standard, the graph-wide
+// `[build]` keys (among them `linkage`, which chooses the C runtime every
+// object is compiled against), the profiles and the indices. Members whose
+// keys are equal are planned together; the key is a canonical string of those
+// values and nothing else, so a member's own flags, sources and dependencies
+// never separate it from another member.
+//
+// A conditional row's configuration values (`[target.<sel>.build]
+// dialect_cxxflags`, `[target.<sel>.abi]`) count as they evaluate for this
+// build (W4): `applies` answers whether a row's selector holds for the target
+// the members are planned for, and it is the evaluator prepare uses
+// (`cfgpred::matches` over `cfgpred::context_for`). Two members whose rows
+// differ only on other targets therefore share a plan; without `applies` no
+// row counts.
+export std::string root_position_key(
+        const mcpp::manifest::Manifest& m,
+        const std::function<bool(std::string_view)>& applies = {});
+
+// The root of a plan whose selected members do not include a rooted
+// workspace's own package. It carries the root-position values of the first
+// selected member, which every member of the plan shares (`root_position_key`),
+// the workspace's own tables, and nothing a package owns: no sources, targets,
+// dependencies, flags, hooks or build program. Its dependencies are the member
+// edges the planner adds.
+export mcpp::manifest::Manifest
+virtual_workspace_root(const mcpp::manifest::Manifest& workspace,
+                       const mcpp::manifest::Manifest& first,
+                       const std::filesystem::path& wsRoot);
+
+// The directory a member's products are placed in, below the configuration's
+// `bin/` (workspace design 2026-09-29 §5.2): the member's package name, or
+// `<namespace>.<name>` when another member of the workspace has the same
+// name. The workspace's own package, `"."`, keeps `bin/` itself (empty).
+// Decided over every member of the workspace, not over one selection, so a
+// member's directory is the same whichever command built it.
+export std::string product_directory_name(const std::vector<WorkspaceMember>& all,
+                                          std::string_view memberPath);
+
+} // namespace mcpp::project
+
+module :private;
+
+import mcpp.ui;
+import mcpp.diag;
+
+namespace mcpp::project {
+
+std::string no_project_message() {
     return std::format("{}\n  help: run it in a project's directory, or create a project: mcpp new <name>", kNoProject);
 }
 
-// Locate mcpp.toml by walking upward from cwd.
-export std::optional<std::filesystem::path> find_manifest_root(std::filesystem::path start) {
+std::optional<std::filesystem::path> find_manifest_root(std::filesystem::path start) {
     auto p = std::filesystem::absolute(start);
     while (true) {
         if (std::filesystem::exists(p / "mcpp.toml")) return p;
@@ -32,9 +385,7 @@ export std::optional<std::filesystem::path> find_manifest_root(std::filesystem::
     }
 }
 
-// Find the workspace root by walking upward from a member directory.
-// Returns empty if no workspace root found.
-export std::filesystem::path find_workspace_root(const std::filesystem::path& memberRoot) {
+std::filesystem::path find_workspace_root(const std::filesystem::path& memberRoot) {
     auto p = memberRoot.parent_path();
     while (true) {
         if (std::filesystem::exists(p / "mcpp.toml")) {
@@ -54,23 +405,9 @@ export std::filesystem::path find_workspace_root(const std::filesystem::path& me
     return {};
 }
 
-// Merge workspace.dependencies into a member's deps (`x.workspace = true`).
-//
-// #224: this used to propagate only `version`, so a workspace-level
-// `[workspace.dependencies] x = { path = "..." }` inherited by a member was
-// silently treated as a version/index dep (empty version) and failed to
-// resolve. Now the location fields (path/git/*) travel too — a dep spec is
-// one of {version, path, git} so copying whichever the workspace declared
-// is correct.
-//
-// `wsRoot` anchors a relative `path`: the workspace author wrote it
-// relative to the WORKSPACE ROOT (where `[workspace.dependencies]` lives),
-// not the inheriting member's own directory, so it is resolved to an
-// absolute path here — downstream path-dep resolution (relative to the
-// member root) then sees an already-absolute path and leaves it alone.
-export void merge_workspace_deps(mcpp::manifest::Manifest& member,
+void merge_workspace_deps(mcpp::manifest::Manifest& member,
                           const mcpp::manifest::Manifest& workspace,
-                          const std::filesystem::path& wsRoot = {}) {
+                          const std::filesystem::path& wsRoot) {
     auto copy_from = [&](mcpp::manifest::DependencySpec& spec,
                          const mcpp::manifest::DependencySpec& wsSpec) {
         spec.version    = wsSpec.version;
@@ -134,27 +471,7 @@ export void merge_workspace_deps(mcpp::manifest::Manifest& member,
     }
 }
 
-// Inherit the workspace root's `[indices]` when the member declares none.
-// A relative `[indices].path` was written at the WORKSPACE ROOT, so it must
-// resolve against `wsRoot` and not the member directory — otherwise every
-// member needs its own `../`-prefixed copy of the same declaration (#224).
-//
-// Shared so every reader of `[indices]` sees the same effective map: the build
-// path resolves dependencies through it, and `mcpp add` decides whether a
-// package exists through it. Two copies of this rule is how the two ended up
-// disagreeing about which packages are real.
-export void inherit_workspace_indices(mcpp::manifest::Manifest& member,
-                                      const mcpp::manifest::Manifest& workspace,
-                                      const std::filesystem::path& wsRoot);
-
-// Is `candidate` one of this workspace's declared members?
-//
-// The membership test is the workspace's OWN `members` list resolved against
-// the workspace root — not "is this path under the workspace directory". A
-// `path` dependency can live inside the tree without being a member (a vendored
-// copy, an example, a scratch package), and a member's flags are exactly what
-// it must not acquire.
-export bool is_workspace_member(const mcpp::manifest::Manifest& workspace,
+bool is_workspace_member(const mcpp::manifest::Manifest& workspace,
                                 const std::filesystem::path& wsRoot,
                                 const std::filesystem::path& candidate) {
     if (!workspace.workspace.present) return false;
@@ -169,14 +486,7 @@ export bool is_workspace_member(const mcpp::manifest::Manifest& workspace,
     return false;
 }
 
-export void inherit_workspace_build(mcpp::manifest::Manifest& member,
-                                    const mcpp::manifest::Manifest& workspace,
-                                    const std::filesystem::path& wsRoot);
-
-// The `[workspace.package]` half on its own — metadata, no paths, so no anchor
-// argument. Second caller: a member reached as a sibling's `path` dependency,
-// which may legally omit `version` because this table supplies it.
-export void inherit_workspace_package(mcpp::manifest::Manifest& member,
+void inherit_workspace_package(mcpp::manifest::Manifest& member,
                                       const mcpp::manifest::Manifest& workspace) {
     const auto& inh = workspace.workspace.inherited;
     // `standardDeclared` and not `standard != "c++23"`: a member that
@@ -201,22 +511,9 @@ export void inherit_workspace_package(mcpp::manifest::Manifest& member,
     if (member.package.mcppFloor.empty())   member.package.mcppFloor   = inh.mcppFloor;
 }
 
-// ─── The workspace layer and the position reading (SPEC-004 §9.10) ──────────
-//
-// A workspace root speaks to its members through `[workspace.X]` (the layer,
-// `WorkspaceConfig::layer`) and nothing else (W1). The merge rule is the key's,
-// not the table's (W3): a scalar the member declared is the member's, a list
-// appends with the workspace first, a named table (`profile.<name>`,
-// `target.<triple>`) is merged key by key, conditional rows are inherited row
-// by row ahead of the member's own, and a relative path is anchored at the
-// manifest that wrote it (#224).
-//
-// The root's own `[toolchain]`, `[indices]`, `[profile.*]`, `[target.*]` and
-// `[xlings]` still reach members by position where they have no
-// `[workspace.X]` (mcpp.pm.compat.workspace_position), with the old merge and
-// a warning.
+} // namespace mcpp::project
 
-namespace detail {
+namespace mcpp::project::detail {
 
 bool lists(std::span<const std::string> names, std::string_view name) {
     return std::ranges::find(names, name) != names.end();
@@ -262,6 +559,7 @@ void warn_position(const mcpp::manifest::Manifest& workspace,
 // refusal`). Copying the workspace's overrides into a member reached as a
 // dependency made a workspace's own statement fail its own build.
 enum class XlingsPart { Entries, Overrides };
+
 bool merge_xlings(mcpp::manifest::Manifest& member,
                   const mcpp::manifest::XlingsConfig* top,
                   std::span<const mcpp::manifest::ConditionalConfig> rows,
@@ -432,23 +730,13 @@ void merge_layer_root_position(mcpp::manifest::Manifest& member,
                                     layer.platformOverrides.end());
 }
 
-}  // namespace detail
+} // namespace mcpp::project::detail
 
-// The workspace's `[xlings]` entries, for a member, at every position it is
-// reached (W5): selected, a sibling's `path` dependency, a member of a
-// git-hosted workspace, a host tool's sub-build root (#713).
-//
-// An xlings entry describes the environment a build runs in, so it is
-// inherited without an opt-in; only dependencies, which are graph edges, need
-// `.workspace = true` (`merge_workspace_deps`).
-//
-// The entries only: `[xlings.overrides]` is a root-position table
-// (`inherit_workspace_xlings_overrides`). `reportPosition` is false for a
-// member reached as a dependency of a build rooted in the same workspace, whose
-// root already received these entries (R5).
-export void inherit_workspace_xlings(mcpp::manifest::Manifest& member,
+namespace mcpp::project {
+
+void inherit_workspace_xlings(mcpp::manifest::Manifest& member,
                                      const mcpp::manifest::Manifest& workspace,
-                                     bool reportPosition = true) {
+                                     bool reportPosition) {
     static const std::vector<mcpp::manifest::ConditionalConfig> none;
     using detail::XlingsPart;
     if (auto const* layer = workspace.layer.get()) {
@@ -470,10 +758,7 @@ export void inherit_workspace_xlings(mcpp::manifest::Manifest& member,
         detail::warn_position(workspace, member, "xlings", received, reportPosition);
 }
 
-// `[workspace.xlings.overrides]` and `[workspace.target.<sel>.xlings.overrides]`,
-// and by position the root's own `[xlings.overrides]`, for a member that is
-// the root of a build (mcpp#797, R4).
-export void inherit_workspace_xlings_overrides(mcpp::manifest::Manifest& member,
+void inherit_workspace_xlings_overrides(mcpp::manifest::Manifest& member,
                                                const mcpp::manifest::Manifest& workspace) {
     static const std::vector<mcpp::manifest::ConditionalConfig> none;
     using detail::XlingsPart;
@@ -513,11 +798,7 @@ export void inherit_workspace_xlings_overrides(mcpp::manifest::Manifest& member,
         detail::warn_position(workspace, member, "xlings.overrides", received);
 }
 
-// The rows of `[workspace.target.<sel>]` -- `.build`, `.abi`, `.runtime` --
-// for a member, at every position it is reached (W5), ahead of the member's
-// own rows (W3). Their `.xlings` part is `inherit_workspace_xlings`'s.
-// A relative path in them was written against the workspace root (#224).
-export void inherit_workspace_layer_rows(mcpp::manifest::Manifest& member,
+void inherit_workspace_layer_rows(mcpp::manifest::Manifest& member,
                                          const mcpp::manifest::Manifest& workspace,
                                          const std::filesystem::path& wsRoot) {
     auto const* layer = workspace.layer.get();
@@ -541,12 +822,7 @@ export void inherit_workspace_layer_rows(mcpp::manifest::Manifest& member,
                                      std::make_move_iterator(rows.end()));
 }
 
-// The tables only the root of a build reads -- `toolchain`, `indices`,
-// `profile.<name>`, the scalar rows of `target.<triple>` -- for a member that
-// is the root of one: selected by a command, or the root of a host tool's
-// sub-build (#710). A member reached as somebody's dependency takes them from
-// that build's root instead.
-export void inherit_workspace_root_position(mcpp::manifest::Manifest& member,
+void inherit_workspace_root_position(mcpp::manifest::Manifest& member,
                                             const mcpp::manifest::Manifest& workspace,
                                             const std::filesystem::path& wsRoot) {
     if (auto const* layer = workspace.layer.get())
@@ -563,11 +839,6 @@ export void inherit_workspace_root_position(mcpp::manifest::Manifest& member,
     }
 }
 
-// The effective `[indices]` of a member, for a reader that needs only them
-// (`mcpp add`, the index router): `[workspace.indices]` by name (W3), and the
-// root's own `[indices]` by position where the root has no
-// `[workspace.indices]` (COMPAT(workspace-position)). A relative `path` was
-// written at the workspace root and is anchored there (#224).
 void inherit_workspace_indices(mcpp::manifest::Manifest& member,
                                const mcpp::manifest::Manifest& workspace,
                                const std::filesystem::path& wsRoot) {
@@ -584,21 +855,9 @@ void inherit_workspace_indices(mcpp::manifest::Manifest& member,
     detail::warn_position(workspace, member, "indices", !received.empty());
 }
 
-// THE ROOT PACKAGE OF A WORKSPACE IS ONE OF ITS MEMBERS.
-//
-// A root that carries `[package]` beside `[workspace]` is selected as member
-// `"."`, and it receives `[workspace.package]`, `[workspace.build]` and the
-// workspace layer once, as every other member does, so that one manifest
-// compiles the same way in every selection. Its own `[toolchain]`,
-// `[target.*]`, ... are its own declarations and come first; its
-// `[workspace.dependencies]` are merged explicitly by the caller.
-//
-// `asBuildRoot` is false when the package is reached as a dependency of a
-// member's build: it then takes the workspace's entries and not its
-// `[xlings.overrides]`, which belong to the build's root (R4).
-export void inherit_as_root_package(mcpp::manifest::Manifest& root,
+void inherit_as_root_package(mcpp::manifest::Manifest& root,
                                     const std::filesystem::path& wsRoot,
-                                    bool asBuildRoot = true) {
+                                    bool asBuildRoot) {
     if (!root.workspace.present || root.package.name.empty()) return;
     if (root.inheritedAsRootPackage) return;
     root.inheritedAsRootPackage = true;
@@ -622,24 +881,7 @@ export void inherit_as_root_package(mcpp::manifest::Manifest& root,
     }
 }
 
-// EVERYTHING A MEMBER INHERITS FROM ITS WORKSPACE ROOT, IN ONE FUNCTION.
-//
-// There are two inheritance SITES in prepare_build — the command issued at the
-// workspace root with `-p <member>`, and the command issued inside a member
-// directory — and until this function existed they were two hand-copied lists
-// of the same merges. A fifth key added to one of them is a defect that
-// compiles, which is exactly how `[build]` came to be inherited by neither
-// (#527 Bug 2).
-//
-// The discipline is stated on `WorkspaceInherited`: scalars are taken when the
-// member did not DECLARE the key, vectors append with the workspace first, and
-// dependencies keep their explicit `.workspace = true` opt-in because they are
-// graph edges. The workspace layer follows the same rule (W3, above).
-//
-// `wsRoot` anchors relative paths: an `[indices].path` or a
-// `[workspace.dependencies] path` was written against the WORKSPACE ROOT, and
-// re-anchoring it to the member directory is #224.
-export void inherit_workspace_config(mcpp::manifest::Manifest& member,
+void inherit_workspace_config(mcpp::manifest::Manifest& member,
                                      const mcpp::manifest::Manifest& workspace,
                                      const std::filesystem::path& wsRoot) {
     merge_workspace_deps(member, workspace, wsRoot);
@@ -655,20 +897,7 @@ export void inherit_workspace_config(mcpp::manifest::Manifest& member,
     inherit_workspace_build(member, workspace, wsRoot);
 }
 
-
-// The `[workspace.build]` half on its own.
-//
-// SEPARATE BECAUSE IT HAS A SECOND CALLER. `inherit_workspace_config` runs for
-// the manifest the command names; this runs additionally for every OTHER member
-// pulled in as a `path` dependency — which is what workspace members are to each
-// other, and therefore the ordinary case rather than an exotic one. Without the
-// second call, `mcpp build -p appb` gave `appb` the workspace flags and gave the
-// sibling `liba` none, while compiling both in the same command.
-//
-// `[workspace.package] standard` needs no second call: the standard is imposed
-// graph-wide from the root for BMI-compatibility reasons, which is precisely
-// why this gap stayed invisible until a `[build]` key became inheritable too.
-export void inherit_workspace_build(mcpp::manifest::Manifest& member,
+void inherit_workspace_build(mcpp::manifest::Manifest& member,
                                     const mcpp::manifest::Manifest& workspace,
                                     const std::filesystem::path& wsRoot) {
     const auto& inh = workspace.workspace.inherited;
@@ -740,14 +969,7 @@ export void inherit_workspace_build(mcpp::manifest::Manifest& member,
     }
 }
 
-// The required-field check, asked at the one point where it is answerable.
-//
-// `mcpp.manifest`'s parser cannot enforce `package.name` / `package.version` on
-// a workspace member, because a member manifest carries no evidence that it is
-// one. Deferring the check is not relaxing it: it runs here, after inheritance,
-// and the message can name the workspace table that would have supplied the
-// value — which the parser could not have done either.
-export std::optional<std::string> workspace_inheritance_error(
+std::optional<std::string> workspace_inheritance_error(
     const mcpp::manifest::Manifest& member,
     const std::filesystem::path& memberDir) {
     auto missing = [&](std::string_view field, std::string_view wsKey)
@@ -769,16 +991,7 @@ export std::optional<std::string> workspace_inheritance_error(
     return std::nullopt;
 }
 
-// A `x.workspace = true` entry that no workspace resolved (#714).
-//
-// Inheritance replaces the entry with the workspace's declaration; an entry
-// still marked afterwards names nothing. It used to fall through as a version
-// dependency with an empty version, refused far downstream as "SemVer
-// constraint '' ... run `mcpp index update`" -- an instruction about the index
-// for a mistake in the manifest. Asked once, after inheritance, at each place a
-// manifest enters a build: the root, a member built with `-p`, and every
-// dependency load site. The two ways out are the two ways inheritance happens.
-export std::optional<std::string>
+std::optional<std::string>
 unresolved_workspace_dependency_error(const mcpp::manifest::Manifest& m,
                                       const std::filesystem::path& manifestDir) {
     auto first = [](const std::map<std::string, mcpp::manifest::DependencySpec>& deps)
@@ -810,31 +1023,7 @@ unresolved_workspace_dependency_error(const mcpp::manifest::Manifest& m,
         (manifestDir / "mcpp.toml").string(), table, *name, *name);
 }
 
-// THE EFFECTIVE MANIFEST OF A PROJECT DIRECTORY, FOR EVERY READER OUTSIDE
-// `prepare_build`.
-//
-// `prepare_build` applies workspace inheritance where it loads the manifest a
-// command names. Every other command that reads a project manifest (publish,
-// pack routing, `emit xpkg`, `toolchain list`) used to call `manifest::load`
-// directly and therefore saw the raw file: a member that omits `version`
-// because `[workspace.package]` supplies it was refused, and a member without
-// `[toolchain]` was reported against the global default while `mcpp build` in
-// the same directory resolved the workspace's toolchain (#690, F5a and F6).
-//
-// The rule is the one `prepare_build` follows: a directory that its workspace
-// lists as a member is loaded with `insideWorkspace` and receives
-// `inherit_workspace_config` anchored at the workspace root, and the
-// required-field check runs after inheritance. A workspace root that carries
-// its own `[package]` receives the same inheritance as member `"."`
-// (`inherit_as_root_package`). Any other directory is loaded as written.
-export struct EffectiveManifest {
-    mcpp::manifest::Manifest                manifest;       // after inheritance
-    std::optional<mcpp::manifest::Manifest> workspace;      // set when `member`
-    std::filesystem::path                   workspaceRoot;  // empty unless `member`
-    bool                                    member = false;
-};
-
-export std::expected<EffectiveManifest, std::string>
+std::expected<EffectiveManifest, std::string>
 load_effective_manifest(const std::filesystem::path& dir) {
     const auto manifestPath = dir / "mcpp.toml";
     const auto wsRoot = find_workspace_root(std::filesystem::absolute(dir));
@@ -862,35 +1051,11 @@ load_effective_manifest(const std::filesystem::path& dir) {
     return EffectiveManifest{ std::move(*m), std::move(*ws), wsRoot, true };
 }
 
-// One declared workspace member, with the identity its own manifest states.
-//
-// #725: `-p, --package <NAME>` promises a package (SPEC-001's `(namespace,
-// name)`), so resolving it needs each member's OWN declaration, not only the
-// directory `[workspace] members` names it with.
-export struct WorkspaceMember {
-    std::string            memberPath;  // as written in [workspace] members
-    std::filesystem::path  dir;         // rootDir / memberPath
-    std::string            namespace_;  // "" when undeclared, or unreadable
-    std::string            name;        // "" when the manifest could not be
-                                        // read -- such a member still matches
-                                        // by directory or path (step 3 below)
-};
-
-// A member's qualified name the way SPEC-001 spells one: `<namespace>.<name>`.
-// Meaningless (and not attempted by the resolver below) when the member
-// declares no namespace -- SPEC-001 §3.1: an unnamespaced package's bare name
-// already IS its full identity, so there is no separate dotted spelling to
-// match against.
-export std::string qualified_member_name(const WorkspaceMember& m) {
+std::string qualified_member_name(const WorkspaceMember& m) {
     return m.namespace_.empty() ? m.name : m.namespace_ + "." + m.name;
 }
 
-// Every declared member, with its own package identity. Loaded the way a
-// member is always loaded (`insideWorkspace = true`, so an omitted
-// `package.version` is not refused here); a member whose manifest fails to
-// parse keeps an empty name rather than aborting the listing, because `-p`
-// still owes an answer about the members that DO parse.
-export std::vector<WorkspaceMember>
+std::vector<WorkspaceMember>
 workspace_members(const mcpp::manifest::Manifest& rootManifest,
                   const std::filesystem::path& rootDir) {
     std::vector<WorkspaceMember> out;
@@ -908,35 +1073,7 @@ workspace_members(const mcpp::manifest::Manifest& rootManifest,
     return out;
 }
 
-// Resolve which member directory a workspace command acts on, for the
-// single-member case. Shared by every `-p`/`--package` reader (build, test,
-// run, emit, and prepare_build's own root-level switch, #725), so
-// `build -p X` and `test -p X` always agree on what X means.
-//
-// A value is resolved in this order, because the option names a package
-// (SPEC-001) and a directory is a fallback spelling docs/07 §5.3 has always
-// documented:
-//   1. a member's qualified name, `<namespace>.<name>` (only attempted for a
-//      member that declares a namespace -- see `qualified_member_name`);
-//   2. otherwise, a member's bare package name -- refused, naming every
-//      match's qualified name, when two or more members share it;
-//   3. otherwise, a member's path as written in `[workspace] members`, or its
-//      directory's last segment. Two members sharing a directory basename
-//      keep today's first-match selection (a script written against it keeps
-//      working), with a warning naming the others and their paths.
-// A value that is one member's package name (step 2) and a different
-// member's directory (step 3) selects the step-2 member, with a warning
-// naming the other member and its path.
-//
-// Returns:
-//   - the member dir   when `package_filter` names a member,
-//   - empty path       when no switch applies (not a workspace, or a rooted
-//                      workspace with no filter → act on the root package),
-//   - error            when the filter names no member, names more than one,
-//                      or a *virtual* workspace is addressed with no filter
-//                      (the caller must pick a member with -p or fan out with
-//                      --workspace).
-export std::expected<std::filesystem::path, std::string>
+std::expected<std::filesystem::path, std::string>
 resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
                    const std::filesystem::path& rootDir,
                    std::string_view package_filter) {
@@ -1040,20 +1177,7 @@ resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
         package_filter, list));
 }
 
-
-// ─── Workspace plans (workspace design 2026-09-29 §15) ──────────────────────
-//
-// A command on a workspace selects members and plans them under one root: the
-// root package of a rooted workspace when it is selected, and otherwise a
-// virtual root that holds the values one plan shares. The functions below are
-// shared by the command layer, which groups the selected members into plans,
-// and by the planner, which builds each plan's root; both read the same list
-// of root-position values, so a group and its root cannot disagree about it.
-
-// A selected member's effective manifest: loaded as a member, with the
-// workspace's configuration inherited, exactly as the planner loads the member
-// it builds.
-export std::expected<mcpp::manifest::Manifest, std::string>
+std::expected<mcpp::manifest::Manifest, std::string>
 load_member_manifest(const mcpp::manifest::Manifest& workspace,
                      const std::filesystem::path& wsRoot,
                      std::string_view memberPath) {
@@ -1082,24 +1206,9 @@ load_member_manifest(const mcpp::manifest::Manifest& workspace,
     return std::move(*mm);
 }
 
-// The values of a member's manifest that are one value per plan: the
-// toolchain request and the target rows, the C++ standard, the graph-wide
-// `[build]` keys (among them `linkage`, which chooses the C runtime every
-// object is compiled against), the profiles and the indices. Members whose
-// keys are equal are planned together; the key is a canonical string of those
-// values and nothing else, so a member's own flags, sources and dependencies
-// never separate it from another member.
-//
-// A conditional row's configuration values (`[target.<sel>.build]
-// dialect_cxxflags`, `[target.<sel>.abi]`) count as they evaluate for this
-// build (W4): `applies` answers whether a row's selector holds for the target
-// the members are planned for, and it is the evaluator prepare uses
-// (`cfgpred::matches` over `cfgpred::context_for`). Two members whose rows
-// differ only on other targets therefore share a plan; without `applies` no
-// row counts.
-export std::string root_position_key(
+std::string root_position_key(
         const mcpp::manifest::Manifest& m,
-        const std::function<bool(std::string_view)>& applies = {}) {
+        const std::function<bool(std::string_view)>& applies) {
     std::string s;
     auto field = [&](std::string_view name, std::string_view value) {
         s += name; s += '='; s += value; s += '\x1f';
@@ -1214,13 +1323,7 @@ export std::string root_position_key(
     return s;
 }
 
-// The root of a plan whose selected members do not include a rooted
-// workspace's own package. It carries the root-position values of the first
-// selected member, which every member of the plan shares (`root_position_key`),
-// the workspace's own tables, and nothing a package owns: no sources, targets,
-// dependencies, flags, hooks or build program. Its dependencies are the member
-// edges the planner adds.
-export mcpp::manifest::Manifest
+mcpp::manifest::Manifest
 virtual_workspace_root(const mcpp::manifest::Manifest& workspace,
                        const mcpp::manifest::Manifest& first,
                        const std::filesystem::path& wsRoot) {
@@ -1310,13 +1413,7 @@ virtual_workspace_root(const mcpp::manifest::Manifest& workspace,
     return v;
 }
 
-// The directory a member's products are placed in, below the configuration's
-// `bin/` (workspace design 2026-09-29 §5.2): the member's package name, or
-// `<namespace>.<name>` when another member of the workspace has the same
-// name. The workspace's own package, `"."`, keeps `bin/` itself (empty).
-// Decided over every member of the workspace, not over one selection, so a
-// member's directory is the same whichever command built it.
-export std::string product_directory_name(const std::vector<WorkspaceMember>& all,
+std::string product_directory_name(const std::vector<WorkspaceMember>& all,
                                           std::string_view memberPath) {
     if (memberPath == ".") return {};
     auto it = std::ranges::find_if(all, [&](const WorkspaceMember& m) {
@@ -1340,3 +1437,4 @@ export std::string product_directory_name(const std::vector<WorkspaceMember>& al
 }
 
 } // namespace mcpp::project
+

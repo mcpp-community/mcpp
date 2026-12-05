@@ -23,7 +23,6 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
 
 } // namespace mcpp::cli
 
-// What follows is no importer's: the commands, their routing and what they import.
 module :private;
 
 import mcpplibs.mwrap.libc;

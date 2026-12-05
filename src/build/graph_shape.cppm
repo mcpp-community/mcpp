@@ -42,9 +42,7 @@ enum class GraphShape {
     WithTests,
 };
 
-std::string_view to_string(GraphShape shape) {
-    return shape == GraphShape::WithTests ? "test" : "normal";
-}
+std::string_view to_string(GraphShape shape);
 
 // The marker line, without its newline. A ninja comment, so it costs nothing
 // and older ninja versions do not care.
@@ -81,13 +79,7 @@ std::string_view to_string(GraphShape shape) {
 std::string header_line(GraphShape shape, std::string_view scheduleTag,
                         bool accelOverridden = false,
                         std::string_view packFormat = {},
-                        std::string_view requestTag = {}) {
-    return std::format("# mcpp:graph={};schedule={};accel={};dist={};request={}",
-                       to_string(shape), scheduleTag,
-                       accelOverridden ? "override" : "default",
-                       packFormat.empty() ? std::string_view("none") : packFormat,
-                       requestTag);
-}
+                        std::string_view requestTag = {});
 
 // The tag of a request: the workspace members of the plan (their paths joined
 // by a unit separator; empty outside a workspace) and the requested features,
@@ -100,6 +92,82 @@ std::string header_line(GraphShape shape, std::string_view scheduleTag,
 // to check a build that fails (measured: after one that failed, a plain build
 // replayed its graph and failed the same way). Stated by none, the tag is the
 // one it was.
+std::string request_tag(std::string_view group, std::string_view features);
+
+// The request tag this graph was written for; empty when the file predates
+// the field, which the fast paths treat as a miss.
+std::string read_request(const std::filesystem::path& ninjaPath);
+
+// The engine this graph runs as `$mcpp`, the binding every graph carries (see
+// the emitter in ninja_backend.cppm), unescaped and in generic form; empty when
+// the file cannot be read or binds no engine. The record of a build names the
+// engine that wrote the record, and that is not always the one that wrote the
+// graph: another engine's `--configure-only` rewrites build.ninja and leaves the
+// record as it was. The graph is the authority on what it will run.
+std::string read_engine_binding(const std::filesystem::path& ninjaPath);
+
+// Read the shape back. `nullopt` means "this file does not say" — a build.ninja
+// written before this line existed, an unreadable file, or something that is
+// not a mcpp graph at all. Callers must treat that as a MISS, never as
+// `Normal`: the whole point is that an unlabelled graph is exactly the case
+// that used to be replayed blind.
+std::optional<GraphShape> read_shape(const std::filesystem::path& ninjaPath);
+
+// The schedule tag this graph was written with. Empty means the file predates
+// the field — which is NOT the same as "none": an unlabelled graph is exactly
+// the case that must not be replayed blind, so callers compare and miss.
+std::string read_schedule(const std::filesystem::path& ninjaPath);
+
+// The one question every fast path asks.
+//
+// It deliberately does NOT compare the schedule tag. The fast paths run BEFORE
+// a plan exists, so they have no toolchain to derive the expected schedule
+// from — and passing one in would mean deriving the same decision a second
+// time, in a place that cannot see the compiler.
+//
+// Instead the schedule SWITCH is part of the toolchain fingerprint, so flipping
+// it lands in a different build directory: a graph written under one schedule
+// is structurally unreachable from a build configured with another. The tag on
+// the line is then for humans and for `mcpp explain`, not for invalidation.
+// The device-variant selection this graph was written under: "default" for
+// `[build] accel` as the manifest states it, "override" for a `--accel` or
+// `--no-accel` build. Empty when the file predates the field, which callers
+// treat as a miss for the reason read_shape gives.
+std::string read_accel_selection(const std::filesystem::path& ninjaPath);
+
+// The distribution format this graph was generated for, or "none". Empty when
+// the file predates the field, which callers treat as a miss for the reason
+// read_shape gives.
+std::string read_pack_format(const std::filesystem::path& ninjaPath);
+
+// A graph the fast paths may replay: the package's own targets, the device
+// variant the manifest names rather than one a flag chose, and no distribution
+// edge. All three fast-path callers run only for a plain build, so a graph any
+// of the three axes was pointed at is never the graph a plain build would
+// produce.
+bool is_plain_build_graph(const std::filesystem::path& ninjaPath);
+
+} // namespace mcpp::build
+
+module :private;
+
+namespace mcpp::build {
+
+std::string_view to_string(GraphShape shape) {
+    return shape == GraphShape::WithTests ? "test" : "normal";
+}
+
+std::string header_line(GraphShape shape, std::string_view scheduleTag,
+                        bool accelOverridden,
+                        std::string_view packFormat,
+                        std::string_view requestTag) {
+    return std::format("# mcpp:graph={};schedule={};accel={};dist={};request={}",
+                       to_string(shape), scheduleTag,
+                       accelOverridden ? "override" : "default",
+                       packFormat.empty() ? std::string_view("none") : packFormat,
+                       requestTag);
+}
+
 std::string request_tag(std::string_view group, std::string_view features) {
     std::vector<std::string> toks;
     for (std::size_t i = 0; i < features.size();) {
@@ -123,8 +191,6 @@ std::string request_tag(std::string_view group, std::string_view features) {
     return std::format("{:016x}", h);
 }
 
-// The request tag this graph was written for; empty when the file predates
-// the field, which the fast paths treat as a miss.
 std::string read_request(const std::filesystem::path& ninjaPath) {
     std::ifstream input(ninjaPath);
     if (!input) return {};
@@ -146,12 +212,6 @@ std::string read_request(const std::filesystem::path& ninjaPath) {
     return {};
 }
 
-// The engine this graph runs as `$mcpp`, the binding every graph carries (see
-// the emitter in ninja_backend.cppm), unescaped and in generic form; empty when
-// the file cannot be read or binds no engine. The record of a build names the
-// engine that wrote the record, and that is not always the one that wrote the
-// graph: another engine's `--configure-only` rewrites build.ninja and leaves the
-// record as it was. The graph is the authority on what it will run.
 std::string read_engine_binding(const std::filesystem::path& ninjaPath) {
     std::ifstream input(ninjaPath);
     if (!input) return {};
@@ -190,11 +250,6 @@ std::string read_engine_binding(const std::filesystem::path& ninjaPath) {
     return {};
 }
 
-// Read the shape back. `nullopt` means "this file does not say" — a build.ninja
-// written before this line existed, an unreadable file, or something that is
-// not a mcpp graph at all. Callers must treat that as a MISS, never as
-// `Normal`: the whole point is that an unlabelled graph is exactly the case
-// that used to be replayed blind.
 std::optional<GraphShape> read_shape(const std::filesystem::path& ninjaPath) {
     std::ifstream input(ninjaPath);
     if (!input) return std::nullopt;
@@ -220,9 +275,6 @@ std::optional<GraphShape> read_shape(const std::filesystem::path& ninjaPath) {
     return std::nullopt;
 }
 
-// The schedule tag this graph was written with. Empty means the file predates
-// the field — which is NOT the same as "none": an unlabelled graph is exactly
-// the case that must not be replayed blind, so callers compare and miss.
 std::string read_schedule(const std::filesystem::path& ninjaPath) {
     std::ifstream input(ninjaPath);
     if (!input) return {};
@@ -247,21 +299,6 @@ std::string read_schedule(const std::filesystem::path& ninjaPath) {
     return {};
 }
 
-// The one question every fast path asks.
-//
-// It deliberately does NOT compare the schedule tag. The fast paths run BEFORE
-// a plan exists, so they have no toolchain to derive the expected schedule
-// from — and passing one in would mean deriving the same decision a second
-// time, in a place that cannot see the compiler.
-//
-// Instead the schedule SWITCH is part of the toolchain fingerprint, so flipping
-// it lands in a different build directory: a graph written under one schedule
-// is structurally unreachable from a build configured with another. The tag on
-// the line is then for humans and for `mcpp explain`, not for invalidation.
-// The device-variant selection this graph was written under: "default" for
-// `[build] accel` as the manifest states it, "override" for a `--accel` or
-// `--no-accel` build. Empty when the file predates the field, which callers
-// treat as a miss for the reason read_shape gives.
 std::string read_accel_selection(const std::filesystem::path& ninjaPath) {
     std::ifstream input(ninjaPath);
     if (!input) return {};
@@ -283,9 +320,6 @@ std::string read_accel_selection(const std::filesystem::path& ninjaPath) {
     return {};
 }
 
-// The distribution format this graph was generated for, or "none". Empty when
-// the file predates the field, which callers treat as a miss for the reason
-// read_shape gives.
 std::string read_pack_format(const std::filesystem::path& ninjaPath) {
     std::ifstream input(ninjaPath);
     if (!input) return {};
@@ -307,11 +341,6 @@ std::string read_pack_format(const std::filesystem::path& ninjaPath) {
     return {};
 }
 
-// A graph the fast paths may replay: the package's own targets, the device
-// variant the manifest names rather than one a flag chose, and no distribution
-// edge. All three fast-path callers run only for a plain build, so a graph any
-// of the three axes was pointed at is never the graph a plain build would
-// produce.
 bool is_plain_build_graph(const std::filesystem::path& ninjaPath) {
     return read_shape(ninjaPath) == GraphShape::Normal
         && read_accel_selection(ninjaPath) == "default"
@@ -319,3 +348,4 @@ bool is_plain_build_graph(const std::filesystem::path& ninjaPath) {
 }
 
 } // namespace mcpp::build
+

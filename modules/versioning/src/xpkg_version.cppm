@@ -96,6 +96,8 @@ select_installed(std::span<const std::string> installed, std::string_view reques
 
 } // namespace mcpp::xpkg_version
 
+module :private;
+
 namespace mcpp::xpkg_version {
 
 namespace {

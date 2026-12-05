@@ -93,6 +93,8 @@ Fingerprint compute_fingerprint(const FingerprintInputs& in);
 
 } // namespace mcpp::toolchain
 
+module :private;
+
 namespace mcpp::toolchain {
 
 namespace {

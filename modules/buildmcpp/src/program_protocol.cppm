@@ -29,7 +29,6 @@
 export module mcpp.build.program_protocol;
 
 import std;
-import mcpp.invocation;
 
 export namespace mcpp::build::program_protocol {
 
@@ -224,6 +223,10 @@ std::chrono::milliseconds run_timeout(std::optional<int> envSecs,
 std::chrono::milliseconds run_timeout_for(std::optional<int> manifestSecs);
 
 } // namespace mcpp::build::program_protocol
+
+module :private;
+
+import mcpp.invocation;
 
 namespace mcpp::build::program_protocol {
 

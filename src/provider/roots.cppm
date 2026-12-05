@@ -13,11 +13,6 @@
 export module mcpp.provider.roots;
 
 import std;
-import mcpp.provider;
-import mcpp.provider.select;
-import mcpp.diag;
-import mcpplibs.os.error;
-import mcpplibs.os.fs;
 
 export namespace mcpp::provider::roots {
 
@@ -57,6 +52,14 @@ struct Root {
 std::vector<Root> expire(std::int64_t olderThan, bool dryRun);
 
 } // namespace mcpp::provider::roots
+
+module :private;
+
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.diag;
+import mcpplibs.os.error;
+import mcpplibs.os.fs;
 
 namespace mcpp::provider::roots {
 

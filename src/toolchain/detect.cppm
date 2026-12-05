@@ -6,13 +6,8 @@ export import mcpp.toolchain.model;
 export import mcpp.toolchain.probe;
 
 import std;
-import mcpplibs.os.platform;
-import mcpp.toolchain.clang;
 import mcpp.toolchain.gcc;
 import mcpp.toolchain.msvc;
-import mcpp.provider;
-import mcpp.provider.select;
-import mcpp.fallback.probe_sysroot;
 
 export namespace mcpp::toolchain {
 
@@ -35,6 +30,14 @@ std::optional<std::filesystem::path> find_std_module_source(
     const std::filesystem::path& cxx_binary, std::string_view version);
 
 } // namespace mcpp::toolchain
+
+module :private;
+
+import mcpplibs.os.platform;
+import mcpp.toolchain.clang;
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.fallback.probe_sysroot;
 
 namespace mcpp::toolchain {
 

@@ -23,20 +23,12 @@
 export module mcpp.build.build_database;
 
 import std;
-import mcpp.build.build_program;
-import mcpp.build.compile_commands;
-import mcpp.build.flags;
 import mcpp.build.plan;
 import mcpp.build.prepare;
-import mcpp.home;
 import nlohmann.json;
 import mcpp.manifest;
 import mcpp.modgraph.graph;
-import mcpp.modgraph.scanner;
-import mcpp.toolchain.fingerprint;
-import mcpp.toolchain.linkmodel;
 import mcpp.toolchain.model;
-import mcpp.toolchain.stdmod;
 
 export namespace mcpp::build::database {
 
@@ -120,6 +112,17 @@ using mcpp::build::recover_invocation;
 using mcpp::build::split_command_words;
 
 } // namespace mcpp::build::database
+
+module :private;
+
+import mcpp.build.build_program;
+import mcpp.build.compile_commands;
+import mcpp.build.flags;
+import mcpp.home;
+import mcpp.modgraph.scanner;
+import mcpp.toolchain.fingerprint;
+import mcpp.toolchain.linkmodel;
+import mcpp.toolchain.stdmod;
 
 namespace mcpp::build::database {
 

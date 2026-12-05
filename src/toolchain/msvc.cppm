@@ -26,18 +26,7 @@
 export module mcpp.toolchain.msvc;
 
 import std;
-import mcpplibs.os.platform;
-import mcpp.toolchain.platform;
-import mcpp.invocation;
-import mcpplibs.os.windows;
-import mcpp.runtime.launch_env;
-import mcpp.build.command_line;
-import mcpp.run;
 import mcpp.toolchain.model;
-import mcpp.toolchain.probe;
-import mcpp.toolchain.triple;
-import mcpp.provider;
-import mcpp.provider.select;
 
 export namespace mcpp::toolchain::msvc {
 
@@ -406,7 +395,7 @@ bool has_usable_msvc();
 bool msvc_available_here(const std::filesystem::path& pkgsDir);
 
 // The redistributable VC runtime that BELONGS TO THIS TOOLSET:
-//   <VC>\Redist\MSVC\<redistVer>\<arch>\Microsoft.VC<N>.CRT\
+//   <VC>\Redist\MSVC\<redistVer>\<arch>\Microsoft.VC<N>.CRT
 //     vcruntime140.dll  msvcp140.dll  ...
 //
 // It matters because the default CRT model is /MD, and those DLLs are NOT
@@ -481,6 +470,20 @@ std::string compiler_version_in_tools_dir(const std::filesystem::path& toolsDir,
                                           std::string_view archGnu);
 
 } // namespace mcpp::toolchain::msvc
+
+module :private;
+
+import mcpplibs.os.platform;
+import mcpp.toolchain.platform;
+import mcpp.invocation;
+import mcpplibs.os.windows;
+import mcpp.runtime.launch_env;
+import mcpp.build.command_line;
+import mcpp.run;
+import mcpp.toolchain.probe;
+import mcpp.toolchain.triple;
+import mcpp.provider;
+import mcpp.provider.select;
 
 namespace mcpp::toolchain::msvc {
 

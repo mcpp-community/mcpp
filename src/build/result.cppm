@@ -28,10 +28,7 @@ export module mcpp.build.result;
 
 import std;
 import nlohmann.json;
-import mcpp.version;                 // MCPP_VERSION
-import mcpp.run;
 import mcpp.ui.terminal;
-import mcpp.invocation;
 import mcpp.wire;                    // text: a document that carries what a program wrote
 
 export namespace mcpp::build::result {
@@ -144,7 +141,13 @@ void write_last_of_legs(const std::filesystem::path& projectRoot,
 // replace the file, and a command reports its own records.
 std::string last_written();
 
-}  // namespace mcpp::build::result
+} // namespace mcpp::build::result
+
+module :private;
+
+import mcpp.version;                 // MCPP_VERSION
+import mcpp.run;
+import mcpp.invocation;
 
 namespace mcpp::build::result {
 

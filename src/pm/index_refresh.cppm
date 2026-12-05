@@ -36,18 +36,11 @@
 export module mcpp.pm.index_refresh;
 
 import std;
-import mcpp.config;
-import mcpp.log;
 import mcpp.toolchain.platform;
 import mcpp.pm.dep_spec;
-import mcpp.pm.dependency_selector;   // legacy_bare_candidates
-import mcpp.pm.index_contract;
 import mcpp.pm.index_route;
 export import mcpp.pm.refresh_policy;   // the policy half, shared with the fetcher
-import mcpp.pm.resolver;
-import mcpp.ui;
 import mcpp.provider;
-import mcpp.provider.select;
 
 export namespace mcpp::pm {
 
@@ -66,6 +59,16 @@ RefreshDecision decide_for_dependency(const IndexRoute&               route,
 bool routes_to_builtin(const IndexRoute& route, const DependencySpec& spec);
 
 } // namespace mcpp::pm
+
+module :private;
+
+import mcpp.config;
+import mcpp.log;
+import mcpp.pm.dependency_selector;   // legacy_bare_candidates
+import mcpp.pm.index_contract;
+import mcpp.pm.resolver;
+import mcpp.ui;
+import mcpp.provider.select;
 
 namespace mcpp::pm {
 

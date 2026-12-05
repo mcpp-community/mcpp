@@ -17,7 +17,6 @@ export namespace mcpp::buildopt::keep::gcm {
 // Whether the bytes are a BMI of GCC's: the ELF file it writes.
 bool is_format(std::string_view bytes);
 
-
 // Are two BMIs equivalent for the purpose of "did this module's interface
 // change?" — i.e. identical except for the wall clock GCC stamps into them.
 //
@@ -78,12 +77,13 @@ Difference difference(const std::filesystem::path& a, const std::filesystem::pat
 
 } // namespace mcpp::buildopt::keep::gcm
 
+module :private;
+
 namespace mcpp::buildopt::keep::gcm {
 
 bool is_format(std::string_view bytes) {
     return bytes.size() >= 52 && bytes.substr(0, 4) == "\x7f" "ELF";
 }
-
 
 namespace {
 

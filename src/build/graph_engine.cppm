@@ -18,8 +18,6 @@ export module mcpp.build.graph_engine;
 
 import std;
 import mcpplibs.os;
-import mcpp.diag;
-import mcpp.invocation;
 
 export namespace mcpp::build::graph_engine {
 
@@ -46,6 +44,11 @@ bool is_this_engine(const std::filesystem::path& named);
 bool current(const std::filesystem::path& outputDir, int epoch);
 
 } // namespace mcpp::build::graph_engine
+
+module :private;
+
+import mcpp.diag;
+import mcpp.invocation;
 
 namespace mcpp::build::graph_engine {
 

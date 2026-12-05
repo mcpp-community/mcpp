@@ -71,25 +71,11 @@ export module mcpp.build.schedule.detach_codegen;
 import std;
 import mcpplibs.os.fs;
 import mcpplibs.os.process;
-import mcpplibs.os.env;
-import mcpplibs.os.platform;
-import mcpplibs.os.stdio;
 import mcpplibs.os.text;
-import mcpplibs.os.machine;
-import mcpp.build.unit_cache;   // a compile placed by the contents it read (design 2026-11-20 §5.3)
-import mcpp.build.record;       // the compile's measurement (design 2026-11-20 §5.6)
-import mcpp.build.depfile;
-import mcpp.build.command_line;
 import mcpp.run;
-import mcpp.build.stage;
-import mcpp.buildopt.keep;
 import mcpp.build.schedule.compiler_transaction;
 import mcpp.build.schedule.relocation;
-import mcpp.diag;
-import mcpp.home;
 import mcpp.home.files;
-import mcpp.invocation;
-import mcpp.toolchain.fingerprint;
 
 export namespace mcpp::build::schedule::detach {
 
@@ -224,7 +210,24 @@ int run_capped(const std::vector<std::string>& argv,
                const std::filesystem::path& bmi = {}, bool object = false,
                std::string_view relocate = {}, const Reading& reading = {});
 
-}  // namespace mcpp::build::schedule::detach
+} // namespace mcpp::build::schedule::detach
+
+module :private;
+
+import mcpplibs.os.env;
+import mcpplibs.os.platform;
+import mcpplibs.os.stdio;
+import mcpplibs.os.machine;
+import mcpp.build.unit_cache;   // a compile placed by the contents it read (design 2026-11-20 §5.3)
+import mcpp.build.record;       // the compile's measurement (design 2026-11-20 §5.6)
+import mcpp.build.depfile;
+import mcpp.build.command_line;
+import mcpp.build.stage;
+import mcpp.buildopt.keep;
+import mcpp.diag;
+import mcpp.home;
+import mcpp.invocation;
+import mcpp.toolchain.fingerprint;
 
 // ---------------------------------------------------------------------------
 

@@ -10,21 +10,10 @@ export module mcpp.pm.package_fetcher;
 
 import std;
 import mcpp.config;
-import mcpp.log;
-import mcpp.effects;
 import mcpp.manifest;        // xpkg_lua_identity_matches — descriptor identity gate
-import mcpp.pm.compat;
-import mcpp.pm.dep_spec;
-import mcpp.pm.index_contract;   // index.toml floor check (E0006)
-import mcpp.pm.refresh_policy;   // decide_for_miss / apply (#648 A5)
 import mcpp.build.refusal;       // offline-download-required (#648 A1)
 import mcpp.ui;
-import mcpp.diag;
-import mcpp.pm.index_spec;
 import mcpp.provider;
-import mcpp.provider.select;
-import mcpp.provider.network;
-import nlohmann.json;
 
 export namespace mcpp::pm {
 
@@ -57,15 +46,7 @@ using CallResult = mcpp::provider::CallResult;
 // its root by its manifest, SPEC-002 §2.5, whatever directories the system's
 // layout puts beneath it: an OpenBSD sysroot holds only `usr/`); otherwise its
 // one subdirectory is (an extracted source tarball, mcpplibs packages).
-std::filesystem::path payload_root(const std::filesystem::path& verdir) {
-    std::error_code ec;
-    for (auto marker : {"bin", "include", "lib", "mcpp.toml"})
-        if (std::filesystem::exists(verdir / marker, ec)) return verdir;
-    std::vector<std::filesystem::path> subs;
-    for (auto& e : std::filesystem::directory_iterator(verdir, ec))
-        if (e.is_directory(ec)) subs.push_back(e.path());
-    return subs.size() == 1 ? subs.front() : verdir;
-}
+std::filesystem::path payload_root(const std::filesystem::path& verdir);
 
 // What a caller wants of one payload (design 2026-10-17 D3).
 //
@@ -341,6 +322,34 @@ format_install_failure_diagnostic(std::string_view target,
 //                            (artifact-unavailable-offline).
 std::string offline_without_sources(std::string_view what);
 std::string offline_unavailable(std::string_view what, std::string_view providerReport);
+
+} // namespace mcpp::pm
+
+module :private;
+
+import mcpp.log;
+import mcpp.effects;
+import mcpp.pm.compat;
+import mcpp.pm.dep_spec;
+import mcpp.pm.index_contract;   // index.toml floor check (E0006)
+import mcpp.pm.refresh_policy;   // decide_for_miss / apply (#648 A5)
+import mcpp.diag;
+import mcpp.pm.index_spec;
+import mcpp.provider.select;
+import mcpp.provider.network;
+import nlohmann.json;
+
+namespace mcpp::pm {
+
+std::filesystem::path payload_root(const std::filesystem::path& verdir) {
+    std::error_code ec;
+    for (auto marker : {"bin", "include", "lib", "mcpp.toml"})
+        if (std::filesystem::exists(verdir / marker, ec)) return verdir;
+    std::vector<std::filesystem::path> subs;
+    for (auto& e : std::filesystem::directory_iterator(verdir, ec))
+        if (e.is_directory(ec)) subs.push_back(e.path());
+    return subs.size() == 1 ? subs.front() : verdir;
+}
 
 } // namespace mcpp::pm
 

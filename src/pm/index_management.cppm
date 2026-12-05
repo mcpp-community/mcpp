@@ -7,21 +7,11 @@ export module mcpp.pm.index_management;
 import std;
 import mcpp.config;
 import mcpp.fetcher;
-import mcpp.fetcher.progress;
-import mcpp.lockfile;
 import mcpp.manifest;
-import mcpp.effects;
-import mcpp.project;
-import mcpp.pm.index_route;
-import mcpp.pm.dependency_selector;   // `mcpp info`: the package named, as `mcpp add` reads it
-import mcpp.pm.package_manifest;    // a package's features (mcpp#992)
 import mcpp.toolchain.platform;
-import mcpp.ui;
 import mcpp.provider;
-import mcpp.provider.select;
 import nlohmann.json;
 import mcpp.wire;   // `--format json` (design 2026-10-26 §5.6)
-import mcpp.diag;   // the closing `tip:` line
 
 namespace mcpp::pm {
 
@@ -42,7 +32,102 @@ export struct NamedPackage {
     std::string name;
 };
 
-export NamedPackage name_hit(const Fetcher::SearchHit& hit, const Fetcher::HitDescription& d) {
+export NamedPackage name_hit(const Fetcher::SearchHit& hit, const Fetcher::HitDescription& d);
+
+// The package an index holds under `key` (`namespace:name`, `index:name`), with its descriptor:
+// what `mcpp info` and `mcpp add` read a spelling's kind from. nullopt: no index holds it, or the
+// search could not be made (its error has been reported).
+export struct FoundPackage {
+    Fetcher::SearchHit      hit;
+    Fetcher::HitDescription d;
+    NamedPackage            named;
+};
+export std::optional<FoundPackage> find_package(Fetcher& f, std::string_view key);
+
+// Text from an index or a payload, written to a terminal: every byte below a
+// space but the tab and the line feed, and DEL, is dropped, so a descriptor
+// cannot move the cursor or retitle the window (design 2026-12-06 principle 8).
+export std::string printable(std::string_view text);
+
+// The index a query reads (design 2026-12-06 §4.10): refreshed when older than
+// its time to live; when it could not be (offline, unreachable), the answer is
+// the local one, and the line before it says how old that is.
+export void refresh_for_query(const mcpp::config::GlobalConfig& cfg);
+
+// `mcpp search <keyword> [--all-versions]`.
+//
+// Each hit line appends the versions the package publishes, merged across
+// its descriptor's per-OS tables (#487): the latest three by default, all of
+// them under --all-versions. A hit with no readable descriptor prints exactly
+// as before — enrichment is best-effort display, never a failure.
+//
+// `--format json` (design 2026-10-26 §5.6): the `mcpp.search` envelope, one
+// record per package with every version and the descriptor's licenses and
+// repository. The keyword may be empty there, which lists the whole catalogue
+// in one call -- what an editor's library browser reads instead of parsing
+// the index's Lua itself.
+export int search_packages(const std::string& keyword, bool allVersions, bool json = false);
+
+// `mcpp index list` — global registries + project [indices].
+// `--format json`: the `mcpp.index` envelope -- `registries` (name, url,
+// default) and the project's effective `indices` (name, and a path or a url
+// with its pin, tag or revision).
+export int index_list(bool json = false);
+
+// `mcpp index add <name> <url>`.
+export int index_add(const std::string& name, const std::string& url);
+
+// `mcpp index remove <name>`.
+export int index_remove(const std::string& name);
+
+// What the refreshed index packages anew of what is installed (design
+// 2026-10-17 D6): said here, where the index changed, and not by the next
+// build, which keeps every usable payload.
+export void report_newer_packagings(const mcpp::provider::Provider& p);
+
+// `mcpp index update [name]` — empty filterName updates everything.
+//
+// NOTE on `name`: it only filters the PROJECT-level custom indices below. The
+// global repos are always synced wholesale because `xlings update` has no
+// per-index mode to call. Still tracked as a follow-up — the fix is upstream,
+// in xlings.
+//
+// #540: the CLI now says this too. It used to promise "If given, update only
+// this index", so the only place the limitation was written down was this
+// comment, which nobody typing the command can read. A limitation recorded
+// where only its implementers look is indistinguishable, from outside, from a
+// feature that is broken.
+export int index_update(const std::string& filterName);
+
+// `mcpp index status` — read-only, offline snapshot of the local indexes.
+// Never touches the network: reports presence/freshness/age and, when an
+// index is missing or stale, points at the explicit `mcpp index update`.
+export int index_status();
+
+// `mcpp index pin <name> [<rev>]` — empty rev falls back to mcpp.lock.
+export int index_pin(const std::string& name, std::string rev);
+
+// `mcpp index unpin <name>`.
+export int index_unpin(const std::string& name);
+
+} // namespace mcpp::pm
+
+module :private;
+
+import mcpp.fetcher.progress;
+import mcpp.lockfile;
+import mcpp.effects;
+import mcpp.project;
+import mcpp.pm.index_route;
+import mcpp.pm.dependency_selector;   // `mcpp info`: the package named, as `mcpp add` reads it
+import mcpp.pm.package_manifest;    // a package's features (mcpp#992)
+import mcpp.ui;
+import mcpp.provider.select;
+import mcpp.diag;   // the closing `tip:` line
+
+namespace mcpp::pm {
+
+NamedPackage name_hit(const Fetcher::SearchHit& hit, const Fetcher::HitDescription& d) {
     NamedPackage out;
     const auto colon = hit.name.find(':');
     out.ns = colon == std::string::npos ? std::string{} : hit.name.substr(0, colon);
@@ -54,15 +139,7 @@ export NamedPackage name_hit(const Fetcher::SearchHit& hit, const Fetcher::HitDe
     return out;
 }
 
-// The package an index holds under `key` (`namespace:name`, `index:name`), with its descriptor:
-// what `mcpp info` and `mcpp add` read a spelling's kind from. nullopt: no index holds it, or the
-// search could not be made (its error has been reported).
-export struct FoundPackage {
-    Fetcher::SearchHit      hit;
-    Fetcher::HitDescription d;
-    NamedPackage            named;
-};
-export std::optional<FoundPackage> find_package(Fetcher& f, std::string_view key) {
+std::optional<FoundPackage> find_package(Fetcher& f, std::string_view key) {
     const auto colon = key.find(':');
     const auto shortName = colon == std::string_view::npos ? key : key.substr(colon + 1);
     auto hits = f.search(shortName);
@@ -77,10 +154,7 @@ export std::optional<FoundPackage> find_package(Fetcher& f, std::string_view key
     return out;
 }
 
-// Text from an index or a payload, written to a terminal: every byte below a
-// space but the tab and the line feed, and DEL, is dropped, so a descriptor
-// cannot move the cursor or retitle the window (design 2026-12-06 principle 8).
-export std::string printable(std::string_view text) {
+std::string printable(std::string_view text) {
     std::string out;
     out.reserve(text.size());
     for (const unsigned char c : text)
@@ -99,10 +173,7 @@ std::string ago(std::int64_t seconds) {
     return unit(seconds / 86400, "day");
 }
 
-// The index a query reads (design 2026-12-06 §4.10): refreshed when older than
-// its time to live; when it could not be (offline, unreachable), the answer is
-// the local one, and the line before it says how old that is.
-export void refresh_for_query(const mcpp::config::GlobalConfig& cfg) {
+void refresh_for_query(const mcpp::config::GlobalConfig& cfg) {
     auto xlEnv = mcpp::config::make_xlings_env(cfg);
     const auto provider = mcpp::provider::open(xlEnv);
     if (provider->index_fresh(cfg.searchTtlSeconds)) return;
@@ -116,19 +187,7 @@ export void refresh_for_query(const mcpp::config::GlobalConfig& cfg) {
         mcpp::ui::note(std::format("the local indices, refreshed {}", ago(status.ageSeconds)));
 }
 
-// `mcpp search <keyword> [--all-versions]`.
-//
-// Each hit line appends the versions the package publishes, merged across
-// its descriptor's per-OS tables (#487): the latest three by default, all of
-// them under --all-versions. A hit with no readable descriptor prints exactly
-// as before — enrichment is best-effort display, never a failure.
-//
-// `--format json` (design 2026-10-26 §5.6): the `mcpp.search` envelope, one
-// record per package with every version and the descriptor's licenses and
-// repository. The keyword may be empty there, which lists the whole catalogue
-// in one call -- what an editor's library browser reads instead of parsing
-// the index's Lua itself.
-export int search_packages(const std::string& keyword, bool allVersions, bool json = false) {
+int search_packages(const std::string& keyword, bool allVersions, bool json) {
     auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
 
@@ -282,11 +341,7 @@ export int search_packages(const std::string& keyword, bool allVersions, bool js
     return 0;
 }
 
-// `mcpp index list` — global registries + project [indices].
-// `--format json`: the `mcpp.index` envelope -- `registries` (name, url,
-// default) and the project's effective `indices` (name, and a path or a url
-// with its pin, tag or revision).
-export int index_list(bool json = false) {
+int index_list(bool json) {
     auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
     mcpp::fetcher::Fetcher f(*cfg);
@@ -361,8 +416,7 @@ export int index_list(bool json = false) {
     return 0;
 }
 
-// `mcpp index add <name> <url>`.
-export int index_add(const std::string& name, const std::string& url) {
+int index_add(const std::string& name, const std::string& url) {
     auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
     mcpp::fetcher::Fetcher f(*cfg);
@@ -372,8 +426,7 @@ export int index_add(const std::string& name, const std::string& url) {
     return 0;
 }
 
-// `mcpp index remove <name>`.
-export int index_remove(const std::string& name) {
+int index_remove(const std::string& name) {
     auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
     mcpp::fetcher::Fetcher f(*cfg);
@@ -383,10 +436,7 @@ export int index_remove(const std::string& name) {
     return 0;
 }
 
-// What the refreshed index packages anew of what is installed (design
-// 2026-10-17 D6): said here, where the index changed, and not by the next
-// build, which keeps every usable payload.
-export void report_newer_packagings(const mcpp::provider::Provider& p) {
+void report_newer_packagings(const mcpp::provider::Provider& p) {
     const auto stale = mcpp::provider::not_current(p);
     if (stale.empty()) return;
     mcpp::ui::status("Note", "the index has newer packagings of installed payloads:");
@@ -394,19 +444,7 @@ export void report_newer_packagings(const mcpp::provider::Provider& p) {
     mcpp::ui::line("           builds keep the installed ones; `mcpp toolchain install <toolchain>` takes the new one");
 }
 
-// `mcpp index update [name]` — empty filterName updates everything.
-//
-// NOTE on `name`: it only filters the PROJECT-level custom indices below. The
-// global repos are always synced wholesale because `xlings update` has no
-// per-index mode to call. Still tracked as a follow-up — the fix is upstream,
-// in xlings.
-//
-// #540: the CLI now says this too. It used to promise "If given, update only
-// this index", so the only place the limitation was written down was this
-// comment, which nobody typing the command can read. A limitation recorded
-// where only its implementers look is indistinguishable, from outside, from a
-// feature that is broken.
-export int index_update(const std::string& filterName) {
+int index_update(const std::string& filterName) {
     auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
 
@@ -465,10 +503,7 @@ export int index_update(const std::string& filterName) {
     return 0;
 }
 
-// `mcpp index status` — read-only, offline snapshot of the local indexes.
-// Never touches the network: reports presence/freshness/age and, when an
-// index is missing or stale, points at the explicit `mcpp index update`.
-export int index_status() {
+int index_status() {
     auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
     auto xlEnv = mcpp::config::make_xlings_env(*cfg);
@@ -511,8 +546,7 @@ export int index_status() {
     return 0;
 }
 
-// `mcpp index pin <name> [<rev>]` — empty rev falls back to mcpp.lock.
-export int index_pin(const std::string& name, std::string rev) {
+int index_pin(const std::string& name, std::string rev) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root) {
         mcpp::ui::error(mcpp::project::no_project_message());
@@ -643,8 +677,7 @@ export int index_pin(const std::string& name, std::string rev) {
     return 0;
 }
 
-// `mcpp index unpin <name>`.
-export int index_unpin(const std::string& name) {
+int index_unpin(const std::string& name) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root) {
         mcpp::ui::error(mcpp::project::no_project_message());
@@ -754,3 +787,4 @@ export int index_unpin(const std::string& name) {
 }
 
 } // namespace mcpp::pm
+

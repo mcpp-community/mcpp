@@ -13,25 +13,7 @@
 export module mcpp.pm.package_info;
 
 import std;
-import mcpp.config;
 import mcpp.fetcher;
-import mcpp.fetcher.progress;
-import mcpp.lockfile;
-import mcpp.manifest;
-import mcpp.effects;
-import mcpp.project;
-import mcpp.pm.dep_spec;
-import mcpp.pm.dependency_selector;
-import mcpp.pm.descriptor;
-import mcpp.pm.index_management;   // the kinds of package, the query's index refresh
-import mcpp.pm.package_manifest;
-import mcpp.modgraph.scanner;       // the files a package's `sources` select
-import mcpp.modgraph.glob;
-import mcpp.scaffold;               // a package's templates
-import mcpp.toolchain.platform;
-import mcpp.ui;
-import mcpp.diag;
-import mcpp.wire;
 import nlohmann.json;
 
 export namespace mcpp::pm {
@@ -56,6 +38,27 @@ int package_info(const std::string& spelling, const InfoOptions& options);
 int package_sheet(const std::string& spelling, std::optional<std::string> lines);
 
 } // namespace mcpp::pm
+
+module :private;
+
+import mcpp.config;
+import mcpp.fetcher.progress;
+import mcpp.lockfile;
+import mcpp.manifest;
+import mcpp.effects;
+import mcpp.project;
+import mcpp.pm.dep_spec;
+import mcpp.pm.dependency_selector;
+import mcpp.pm.descriptor;
+import mcpp.pm.index_management;   // the kinds of package, the query's index refresh
+import mcpp.pm.package_manifest;
+import mcpp.modgraph.scanner;       // the files a package's `sources` select
+import mcpp.modgraph.glob;
+import mcpp.scaffold;               // a package's templates
+import mcpp.toolchain.platform;
+import mcpp.ui;
+import mcpp.diag;
+import mcpp.wire;
 
 namespace mcpp::pm {
 

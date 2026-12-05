@@ -11,7 +11,6 @@
 export module mcpp.fallback.config_migration;
 
 import std;
-import mcpp.home.files;
 
 export namespace mcpp::fallback {
 
@@ -24,6 +23,10 @@ bool migrate_config_toml_index_names(const std::filesystem::path& path);
 bool migrate_xlings_json_index_names(const std::filesystem::path& path);
 
 } // namespace mcpp::fallback
+
+module :private;
+
+import mcpp.home.files;
 
 namespace mcpp::fallback {
 

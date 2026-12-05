@@ -168,6 +168,8 @@ choose(const Requirement& req, const std::vector<Version>& available);
 
 } // namespace mcpp::version_req
 
+module :private;
+
 namespace mcpp::version_req {
 
 std::string Version::str() const {

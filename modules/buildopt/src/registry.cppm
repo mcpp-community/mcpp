@@ -26,7 +26,6 @@
 export module mcpp.buildopt.registry;
 
 import std;
-import mcpp.invocation;
 
 export namespace mcpp::buildopt::registry {
 
@@ -144,6 +143,10 @@ bool on(std::string_view id, std::string_view stated,
         const std::function<void(std::string_view)>& onInvalid = {});
 
 } // namespace mcpp::buildopt::registry
+
+module :private;
+
+import mcpp.invocation;
 
 namespace mcpp::buildopt::registry {
 

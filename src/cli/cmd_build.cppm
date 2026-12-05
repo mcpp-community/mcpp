@@ -5,12 +5,170 @@
 export module mcpp.cli.cmd_build;
 
 import std;
+import mcpplibs.cmdline;
+
+namespace mcpp::cli {
+
+// `mcpp fetch [--to <dir> | --from <dir>] [--target <t>]...` (design
+// 2026-11-21, offline and toolchain defaults §3.2; docs/05): the step of a
+// build that obtains what it needs, as a command. It resolves and plans each
+// configuration as `mcpp build --configure-only` does -- the dependencies by
+// the lock, the toolchain and its companions, the targets' bases, the build
+// programs' dependencies, the tests' -- so everything is in the home, and
+// compiles nothing.
+//
+// `--to <dir>` then writes what this run used into a self-describing
+// directory (mcpp.pm.bundle); `--from <dir>` first takes such a directory into
+// the home -- its index snapshots before the home's bootstrap, whose tools
+// resolve with them, then its packages and clones -- and the plan that
+// follows uses what it installed.
+export int cmd_fetch(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// `mcpp build --message-format json` (design 2026-10-26 §5.1).
+//
+// NDJSON ON STANDARD OUTPUT WHILE IT BUILDS, THEN ONE ENVELOPE. Events are
+// `{"schemaVersion":1,"kind":"mcpp.event","event":…}`: `plan` (a
+// configuration's directory is entered), `waiting` (another build holds it),
+// `progress` (ninja's count), `diagnostic` (a compiler's, from a failed step),
+// `artifact` (each product, with its launch). The last line is the
+// `mcpp.build` envelope; its `data` is the result record the build wrote
+// (`target/<triple>/<fp>/result.json`). Everything human goes to standard
+// error, as for every machine-readable mode.
+export int cmd_build(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_emit_build_database(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_run(const mcpplibs::cmdline::ParsedArgs& parsed,
+            std::span<const std::string> passthrough);
+
+export int cmd_test(const mcpplibs::cmdline::ParsedArgs& parsed,
+             std::span<const std::string> passthrough);
+
+export int cmd_clean(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// Hidden subcommand: aggregate P1689 .ddi files into a Ninja dyndep file.
+// Invoked by ninja during build (cxx_collect / cxx_dyndep rules).
+//
+// Multi-file mode (legacy cxx_collect):
+//   mcpp dyndep --output <build.ninja.dd> <ddi-1> <ddi-2> ...
+//
+// Single-file mode (P1 per-file dyndep, cxx_dyndep rule):
+//   mcpp dyndep --single --output <file.dd> <file.ddi>
+export int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// Invoked by ninja during build (stage_file rule):
+//   mcpp stage --output <dst> <src>...
+//
+// Publishes a cache-owned artifact (std BMI, std.o, runtime DLL) into the
+// build directory. See mcpp.build.stage for the semantics — in particular why
+// an already-equivalent destination is left untouched (#311).
+//
+// More than one source (SPEC-007 R4.2, mcpp#723) means two or more packages
+// of this graph deploy the same destination; `stage_files` places it when
+// every source is byte-identical and otherwise fails, naming every source
+// and the destination. One source — every invocation before this feature —
+// takes the exact path it always has.
+// `mcpp link-output --output <artifact> -- <linker command…>` (internal:
+// invoked by build.ninja's link edges on Windows; design 2026-10-26 D22).
+//
+// A RUNNING PROGRAM KEEPS ITS FILE; THE NEW ONE TAKES THE NAME.
+//
+// Windows refuses to overwrite an executable or DLL that is running or loaded
+// (error 5), and a relink while `mcpp run` or a test held the old one failed
+// with LNK1104. It does allow the file to be RENAMED. So the artifact is moved
+// aside to `<artifact>.old-<n>` and the linker writes the name afresh; the
+// running program keeps the renamed file, and the previous `.old-*` files that
+// nothing holds any more are deleted here. A process started while the linker
+// writes fails to start (file not found, sharing violation) -- Windows never
+// starts an image that is being written -- rather than running half of one.
+// On POSIX (`--temporary`) the linker writes `<dir>/.mcpp-link-<pid>/<file>`
+// -- the argument after its `-o`, or an archiver's word that is the artifact,
+// renamed; the file keeps the artifact's name, which a Mach-O linker writes
+// into the program, and the directory is the process's own, as two plans may
+// link one artifact at once (design 2026-11-27 §3.7.1) -- and the file is
+// renamed over the artifact once the linker succeeds: a
+// rename replaces a running program there, and a program started meanwhile
+// never meets a partial file. The publication is one command, so an edge that
+// holds a permit for the link holds it until the artifact is in place.
+//
+// `--text console` (design 2026-11-19 §20 T2): link.exe and lib.exe write their
+// text in the console's code page, so the command's two streams are read
+// through one pipe and written on as UTF-8, the text of everything mcpp reads.
+//
+// `--expand` (design 2026-11-27 §3.1.2): an archiver that reads `@file` as a
+// member's name is given the words the file holds. When they do not fit on the
+// host's command line, the command runs once per batch, its words before the
+// response file and after it repeated: `ar rcs out.a <batch>` adds the batch's
+// members and indexes the archive, so the batches together leave the archive
+// the one command would have written.
+export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
+                           std::span<const std::string> given);
+
+// `mcpp platform-step capture --out <file> -- <argv…>`
+// `mcpp platform-step seal --steps <file> --digest <hex> -- <linked> <artifact> [<needed>…]`
+// (internal: invoked by build.ninja for a platform's link; SPEC-013 §4, §4.6).
+//
+// CAPTURE saves a program's standard output as a link input (an ok image's
+// notes, from `okld note-source`), written beside its name and renamed, so an
+// interrupted run leaves no half file.
+//
+// SEAL PUBLISHES AN ARTIFACT ONLY ONCE EVERY STEP ACCEPTED IT. The linked file
+// is copied beside the artifact's name; each step runs on the copy, `{}` being
+// the copy and `{needed}` the shared artifacts it needs (an option before it
+// repeated for each); only then does the copy take the name. A step that fails
+// leaves the previous artifact in place and no copy behind, names the step
+// and prints what it said; the edge runs again next time.
+export int cmd_platform_step(const mcpplibs::cmdline::ParsedArgs& parsed,
+                             std::span<const std::string> rest);
+
+export int cmd_env_configuration(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// `mcpp toolchain install --target <t>` with no compiler named installs THE
+// CONFIGURATION (SPEC-013 §7): the toolchain (already installed by the
+// caller), then the platform package, the packages the platform adds and the
+// tools it builds for this machine, so a build of the target works with
+// `--offline` afterwards.
+export int cmd_install_configuration(std::string_view target);
+
+// `${mcpp.self} write --output <file> [--append <file>]... -- <line>...`
+// (SPEC-007 R3.8, design 2026-11-19 §8.3). The family of the engine's own
+// commands is bounded by one criterion: one output, whose content the
+// declared inputs and the argv decide, the same on every run. A line is
+// written with `\n` after it; an appended file's bytes follow unchanged. The
+// output is written beside itself and renamed, and only when its bytes differ,
+// so a consumer that depends on it is not run again for an equal result.
+export int cmd_write(const mcpplibs::cmdline::ParsedArgs& parsed,
+                     std::span<const std::string> lines);
+
+export int cmd_stage(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// `mcpp coff-def --output <def> --name <dll> <obj>...` — the auto-export edge.
+//
+// A subcommand rather than a shell fragment:
+// a generated ninja command written in POSIX shell is skipped entirely on
+// Windows, which is the only platform this edge exists for. It also keeps the
+// COFF reader testable as a pure function over bytes (tests/unit/test_coff_exports)
+// instead of as whatever a command line happened to produce.
+export int cmd_coff_def(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// Phase 1: start the compiler, return when the BMI is published.
+export int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// The supervisor. Detached by phase 1; never named by a build edge.
+export int cmd_bmi_supervise(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// Phase 2: join the detached compiler before anything reads its object.
+export int cmd_bmi_await(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+} // namespace mcpp::cli
+
+module :private;
+
 import mcpplibs.mwrap.libc;
 import mcpp.platform;
 import mcpp.toolchain.platform;
 import mcpp.toolchain.triple;
 import mcpp.build.runner_lookup;
-import mcpplibs.cmdline;
 import mcpp.build.prepare;
 import mcpp.build.execute;
 import mcpp.build.ninja;          // write_module_maps
@@ -88,6 +246,7 @@ struct GroupTests {
     std::map<std::string, std::vector<mcpp::manifest::Target>>              targets;
     std::vector<std::pair<std::filesystem::path, std::vector<std::string>>> discovery;
 };
+
 std::expected<GroupTests, std::string>
 group_tests(const std::filesystem::path& wsRoot, const std::vector<std::string>& group,
             std::string_view targetTriple = {}) {
@@ -227,6 +386,7 @@ target_legs(const mcpplibs::cmdline::ParsedArgs& parsed, const mcpp::build::Buil
 // compile database (`--configure-only`), or stops once it is planned and
 // everything it needs is in the home (`mcpp fetch`).
 enum class BodyMode { Build, Configure, Fetch };
+
 int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode = BodyMode::Build);
 
 namespace {
@@ -244,20 +404,7 @@ void stream_build_events() {
 }
 } // namespace
 
-// `mcpp fetch [--to <dir> | --from <dir>] [--target <t>]...` (design
-// 2026-11-21, offline and toolchain defaults §3.2; docs/05): the step of a
-// build that obtains what it needs, as a command. It resolves and plans each
-// configuration as `mcpp build --configure-only` does -- the dependencies by
-// the lock, the toolchain and its companions, the targets' bases, the build
-// programs' dependencies, the tests' -- so everything is in the home, and
-// compiles nothing.
-//
-// `--to <dir>` then writes what this run used into a self-describing
-// directory (mcpp.pm.bundle); `--from <dir>` first takes such a directory into
-// the home -- its index snapshots before the home's bootstrap, whose tools
-// resolve with them, then its packages and clones -- and the plan that
-// follows uses what it installed.
-export int cmd_fetch(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_fetch(const mcpplibs::cmdline::ParsedArgs& parsed) {
     const auto to = parsed.value("to");
     const auto from = parsed.value("from");
     if (to && from) {
@@ -322,17 +469,7 @@ export int cmd_fetch(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return 0;
 }
 
-// `mcpp build --message-format json` (design 2026-10-26 §5.1).
-//
-// NDJSON ON STANDARD OUTPUT WHILE IT BUILDS, THEN ONE ENVELOPE. Events are
-// `{"schemaVersion":1,"kind":"mcpp.event","event":…}`: `plan` (a
-// configuration's directory is entered), `waiting` (another build holds it),
-// `progress` (ninja's count), `diagnostic` (a compiler's, from a failed step),
-// `artifact` (each product, with its launch). The last line is the
-// `mcpp.build` envelope; its `data` is the result record the build wrote
-// (`target/<triple>/<fp>/result.json`). Everything human goes to standard
-// error, as for every machine-readable mode.
-export int cmd_build(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_build(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::string messageFormat = parsed.value("message-format").value_or("human");
     if (messageFormat != "human" && messageFormat != "json") {
         mcpp::ui::error(std::format("unknown --message-format '{}' (human|json)", messageFormat));
@@ -785,7 +922,7 @@ std::optional<std::string> read_whole_file(const std::filesystem::path& p) {
 
 } // namespace
 
-export int cmd_emit_build_database(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_emit_build_database(const mcpplibs::cmdline::ParsedArgs& parsed) {
     using mcpp::wire::Diagnostic;
     using mcpp::wire::Effect;
     using mcpp::wire::Severity;
@@ -1176,7 +1313,7 @@ export int cmd_emit_build_database(const mcpplibs::cmdline::ParsedArgs& parsed) 
     return hasError ? 1 : 0;
 }
 
-export int cmd_run(const mcpplibs::cmdline::ParsedArgs& parsed,
+int cmd_run(const mcpplibs::cmdline::ParsedArgs& parsed,
             std::span<const std::string> passthrough) {
     // The action lambda has already split argv at the first "--" and
     // passed post-args as `passthrough`; the only positional we declare
@@ -1293,7 +1430,7 @@ export int cmd_run(const mcpplibs::cmdline::ParsedArgs& parsed,
                                          profile, accel, format, *legs);
 }
 
-export int cmd_test(const mcpplibs::cmdline::ParsedArgs& parsed,
+int cmd_test(const mcpplibs::cmdline::ParsedArgs& parsed,
              std::span<const std::string> passthrough) {
     // Pre-`--` flags select the build mode for the test build (so e.g.
     // `mcpp test --profile contracts` compiles the code-under-test plus the
@@ -1780,7 +1917,7 @@ export int cmd_test(const mcpplibs::cmdline::ParsedArgs& parsed,
     return mcpp::build::run_tests(passthrough, ov, to);
 }
 
-export int cmd_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // EVERY OPTION OF THIS MODE SELECTS IT. `--older-than` is meaningless to a
     // full wipe, so reading it as one leaves `mcpp clean --older-than 3d` --
     // a request for a *scoped* clean -- deleting every triple and profile
@@ -1822,15 +1959,7 @@ export int cmd_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::build::clean_project(parsed.is_flag_set("bmi-cache"));
 }
 
-// Hidden subcommand: aggregate P1689 .ddi files into a Ninja dyndep file.
-// Invoked by ninja during build (cxx_collect / cxx_dyndep rules).
-//
-// Multi-file mode (legacy cxx_collect):
-//   mcpp dyndep --output <build.ninja.dd> <ddi-1> <ddi-2> ...
-//
-// Single-file mode (P1 per-file dyndep, cxx_dyndep rule):
-//   mcpp dyndep --single --output <file.dd> <file.ddi>
-export int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::filesystem::path outPath = parsed.option_or_empty("output").value();
     if (outPath.empty()) {
         std::println(libc::stderr(), "error: --output <path> required");
@@ -1930,52 +2059,7 @@ export int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::home::write_replacing(outPath, *body) ? 0 : 1;
 }
 
-// Invoked by ninja during build (stage_file rule):
-//   mcpp stage --output <dst> <src>...
-//
-// Publishes a cache-owned artifact (std BMI, std.o, runtime DLL) into the
-// build directory. See mcpp.build.stage for the semantics — in particular why
-// an already-equivalent destination is left untouched (#311).
-//
-// More than one source (SPEC-007 R4.2, mcpp#723) means two or more packages
-// of this graph deploy the same destination; `stage_files` places it when
-// every source is byte-identical and otherwise fails, naming every source
-// and the destination. One source — every invocation before this feature —
-// takes the exact path it always has.
-// `mcpp link-output --output <artifact> -- <linker command…>` (internal:
-// invoked by build.ninja's link edges on Windows; design 2026-10-26 D22).
-//
-// A RUNNING PROGRAM KEEPS ITS FILE; THE NEW ONE TAKES THE NAME.
-//
-// Windows refuses to overwrite an executable or DLL that is running or loaded
-// (error 5), and a relink while `mcpp run` or a test held the old one failed
-// with LNK1104. It does allow the file to be RENAMED. So the artifact is moved
-// aside to `<artifact>.old-<n>` and the linker writes the name afresh; the
-// running program keeps the renamed file, and the previous `.old-*` files that
-// nothing holds any more are deleted here. A process started while the linker
-// writes fails to start (file not found, sharing violation) -- Windows never
-// starts an image that is being written -- rather than running half of one.
-// On POSIX (`--temporary`) the linker writes `<dir>/.mcpp-link-<pid>/<file>`
-// -- the argument after its `-o`, or an archiver's word that is the artifact,
-// renamed; the file keeps the artifact's name, which a Mach-O linker writes
-// into the program, and the directory is the process's own, as two plans may
-// link one artifact at once (design 2026-11-27 §3.7.1) -- and the file is
-// renamed over the artifact once the linker succeeds: a
-// rename replaces a running program there, and a program started meanwhile
-// never meets a partial file. The publication is one command, so an edge that
-// holds a permit for the link holds it until the artifact is in place.
-//
-// `--text console` (design 2026-11-19 §20 T2): link.exe and lib.exe write their
-// text in the console's code page, so the command's two streams are read
-// through one pipe and written on as UTF-8, the text of everything mcpp reads.
-//
-// `--expand` (design 2026-11-27 §3.1.2): an archiver that reads `@file` as a
-// member's name is given the words the file holds. When they do not fit on the
-// host's command line, the command runs once per batch, its words before the
-// response file and after it repeated: `ar rcs out.a <batch>` adds the batch's
-// members and indexes the archive, so the batches together leave the archive
-// the one command would have written.
-export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
+int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
                            std::span<const std::string> given) {
     namespace fs = std::filesystem;
     // Its one way to say a refusal: this command runs under ninja, whose
@@ -2120,21 +2204,7 @@ export int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
     return mcpp::run::run_exec(std::vector<std::string>(command.begin(), command.end()));
 }
 
-// `mcpp platform-step capture --out <file> -- <argv…>`
-// `mcpp platform-step seal --steps <file> --digest <hex> -- <linked> <artifact> [<needed>…]`
-// (internal: invoked by build.ninja for a platform's link; SPEC-013 §4, §4.6).
-//
-// CAPTURE saves a program's standard output as a link input (an ok image's
-// notes, from `okld note-source`), written beside its name and renamed, so an
-// interrupted run leaves no half file.
-//
-// SEAL PUBLISHES AN ARTIFACT ONLY ONCE EVERY STEP ACCEPTED IT. The linked file
-// is copied beside the artifact's name; each step runs on the copy, `{}` being
-// the copy and `{needed}` the shared artifacts it needs (an option before it
-// repeated for each); only then does the copy take the name. A step that fails
-// leaves the previous artifact in place and no copy behind, names the step
-// and prints what it said; the edge runs again next time.
-export int cmd_platform_step(const mcpplibs::cmdline::ParsedArgs& parsed,
+int cmd_platform_step(const mcpplibs::cmdline::ParsedArgs& parsed,
                              std::span<const std::string> rest) {
     namespace fs = std::filesystem;
     const std::string mode = parsed.positional_count() > 0 ? parsed.positional(0) : std::string();
@@ -2263,7 +2333,7 @@ void env_print(const mcpp::build::BuildContext& ctx, bool host);
 
 } // namespace
 
-export int cmd_env_configuration(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_env_configuration(const mcpplibs::cmdline::ParsedArgs& parsed) {
     bool json = false;
     if (auto f = parsed.value("format")) {
         if (!mcpp::wire::parse_format(*f)) {
@@ -2431,12 +2501,7 @@ void env_print(const mcpp::build::BuildContext& ctx, bool host) {
 
 } // namespace
 
-// `mcpp toolchain install --target <t>` with no compiler named installs THE
-// CONFIGURATION (SPEC-013 §7): the toolchain (already installed by the
-// caller), then the platform package, the packages the platform adds and the
-// tools it builds for this machine, so a build of the target works with
-// `--offline` afterwards.
-export int cmd_install_configuration(std::string_view target) {
+int cmd_install_configuration(std::string_view target) {
     auto ctx = mcpp::build::prepare_configuration(target);
     if (!ctx) { mcpp::ui::error(ctx.error()); return 1; }
     if (ctx->plan.platform.active)
@@ -2445,14 +2510,7 @@ export int cmd_install_configuration(std::string_view target) {
     return 0;
 }
 
-// `${mcpp.self} write --output <file> [--append <file>]... -- <line>...`
-// (SPEC-007 R3.8, design 2026-11-19 §8.3). The family of the engine's own
-// commands is bounded by one criterion: one output, whose content the
-// declared inputs and the argv decide, the same on every run. A line is
-// written with `\n` after it; an appended file's bytes follow unchanged. The
-// output is written beside itself and renamed, and only when its bytes differ,
-// so a consumer that depends on it is not run again for an equal result.
-export int cmd_write(const mcpplibs::cmdline::ParsedArgs& parsed,
+int cmd_write(const mcpplibs::cmdline::ParsedArgs& parsed,
                      std::span<const std::string> lines) {
     namespace fs = std::filesystem;
     const fs::path out = parsed.option_or_empty("output").value();
@@ -2497,7 +2555,7 @@ export int cmd_write(const mcpplibs::cmdline::ParsedArgs& parsed,
     return 0;
 }
 
-export int cmd_stage(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_stage(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // `--list FILE` (#734 E4): many placements, one process. Each destination
     // keeps the single-file semantics below -- content comparison, an
     // out-of-place write, the check that several sources agree -- because each
@@ -2581,15 +2639,7 @@ export int cmd_stage(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return 0;
 }
 
-
-// `mcpp coff-def --output <def> --name <dll> <obj>...` — the auto-export edge.
-//
-// A subcommand rather than a shell fragment:
-// a generated ninja command written in POSIX shell is skipped entirely on
-// Windows, which is the only platform this edge exists for. It also keeps the
-// COFF reader testable as a pure function over bytes (tests/unit/test_coff_exports)
-// instead of as whatever a command line happened to produce.
-export int cmd_coff_def(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_coff_def(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::filesystem::path out;
     if (auto v = parsed.value("output")) out = *v;
     if (out.empty()) {
@@ -2714,8 +2764,7 @@ std::string opt_value(const mcpplibs::cmdline::ParsedArgs& parsed, std::string_v
 
 }  // namespace
 
-// Phase 1: start the compiler, return when the BMI is published.
-export int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed) {
     mcpp::build::schedule::detach::CompileRequest req;
     // Every file path this edge opens goes through `file_path`; `--self` does
     // not, because it names an executable to spawn rather than a file to open.
@@ -2749,8 +2798,7 @@ export int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::build::schedule::detach::compile_release_at_bmi(req);
 }
 
-// The supervisor. Detached by phase 1; never named by a build edge.
-export int cmd_bmi_supervise(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_bmi_supervise(const mcpplibs::cmdline::ParsedArgs& parsed) {
     const auto slot = mcpplibs::os::fs::extended(
         std::filesystem::path{opt_value(parsed, "slot")});
     const auto semaphore = mcpplibs::os::fs::extended(
@@ -2775,8 +2823,7 @@ export int cmd_bmi_supervise(const mcpplibs::cmdline::ParsedArgs& parsed) {
         relocation.empty() ? std::filesystem::path{} : std::filesystem::path{relocation});
 }
 
-// Phase 2: join the detached compiler before anything reads its object.
-export int cmd_bmi_await(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_bmi_await(const mcpplibs::cmdline::ParsedArgs& parsed) {
     const auto slot = mcpplibs::os::fs::extended(
         std::filesystem::path{opt_value(parsed, "slot")});
     const auto object = mcpplibs::os::fs::extended(
@@ -2789,3 +2836,4 @@ export int cmd_bmi_await(const mcpplibs::cmdline::ParsedArgs& parsed) {
 }
 
 } // namespace mcpp::cli
+

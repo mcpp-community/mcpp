@@ -256,6 +256,8 @@ std::string std_flag_for(const CommandDialect& d,
 
 } // namespace mcpp::toolchain
 
+module :private;
+
 namespace mcpp::toolchain {
 
 namespace {

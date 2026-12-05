@@ -29,7 +29,6 @@ export module mcpp.pack.prebuilt;
 import std;
 import mcpp.manifest;
 import mcpp.pack.abi_tag;
-import mcpp.pack.digest;
 
 export namespace mcpp::pack {
 
@@ -53,6 +52,10 @@ std::expected<void, std::string>
 check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in);
 
 } // namespace mcpp::pack
+
+module :private;
+
+import mcpp.pack.digest;
 
 namespace mcpp::pack {
 

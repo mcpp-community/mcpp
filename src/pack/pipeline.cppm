@@ -7,34 +7,9 @@
 export module mcpp.pack.pipeline;
 
 import std;
-import mcpp.build.runtime_placement;
-import mcpp.build.prepare;
-import mcpp.build.backend;
-import mcpp.build.distribution;
-import mcpp.build.flags;
-import mcpp.build.ninja;
-import mcpp.build.plan;
-import mcpp.build.progress;
-import mcpp.config;
-import mcpp.fetcher.progress;
-import mcpp.manifest;
 import mcpp.pack;
-import mcpp.pack.stage_tree;
-import mcpp.pack.strip;
 import mcpp.pack.compress;
-import mcpp.runtime.launch_env;
-import mcpp.toolchain.model;
-import mcpp.toolchain.probe;
-import mcpp.toolchain.registry;
-import mcpp.toolchain.triple;
-import mcpp.log;
-import mcpp.ui;
-import mcpp.diag;
-import mcpp.provider;
-import mcpp.provider.select;
 import mcpp.toolchain.platform;   // host_arch: the static row
-import mcpp.pack.distribution;    // the package's metadata, for a dispatched format
-import mcpp.platform;             // serves: a leg the platform states
 
 namespace mcpp::pack {
 
@@ -107,6 +82,112 @@ export struct PackOutcome {
     std::vector<Member>                 members;
 };
 
+// #630 A9: build every triple but the PRIMARY one for a `kind = "app"`
+// target whose form is a shared object on every requested row (Android).
+// Each leg is its own `prepare_build` + `ninja` build, the same shape
+// `build_and_pack_library`'s leg loop uses and for the same reason: the
+// artifact a leg contributes is the one THIS run made, never a glob over
+// `target/` that could silently pick up a stale binary from an earlier
+// build. The primary triple is not built here — it takes the ordinary
+// single-triple `build_and_pack` path, which is what stages the tree,
+// deploys the declared files once and runs the one dispatch pass; this
+// function only produces the OTHER legs' bytes and where they belong.
+//
+// Returns `nullopt` on the first leg that fails, having already printed the
+// error — the same contract `build_and_pack_library` and `build_and_pack`
+// use, so `cmd_pack` only has to check the outcome and return.
+export std::optional<std::vector<SharedLeg>>
+build_extra_android_legs(const std::string& targetName,
+                         std::span<const std::string> triples,
+                         const std::string& profile,
+                         const std::string& features);
+
+// What `mcpp pack` over several workspace members packs (member selection
+// design 2026-09-30, K1), as the command selected it.
+//
+// The members are planned as the selection `mcpp build` plans: once per
+// configuration group, one graph and one build for the members of a group, so
+// a package that several members reach is compiled once and its build program
+// runs once. Packing each member alone would plan the graph, run the build
+// programs and start the build again for each (#749).
+export struct MemberPack {
+    // The workspace's root.
+    std::filesystem::path                 root;
+    // The packed members, each as `[workspace] members` spells it, by
+    // configuration group: members whose root-position values are equal are
+    // planned together. Every member has a program target to pack.
+    std::vector<std::vector<std::string>> groups;
+    // `--output` when several members are packed: the directory each member's
+    // archive or tree is written below, under the name it would have by
+    // default. Empty: each member's own `target/dist`.
+    std::filesystem::path                 outputDir;
+    // Every packed member, as `[workspace] members` spells it, in that order:
+    // the order the members are reported in, whichever group each is in.
+    std::vector<std::string>              order;
+};
+
+// Everything after CLI option parsing for `mcpp pack`, for the package of the
+// directory the command runs in (a workspace member included).
+//
+// `wantTarget` is the target NAME the user asked for, empty when they did not.
+// It exists because `mcpp pack <name>` now routes on `[targets.<name>].kind`:
+// a name that resolves to a program has to reach the binary selection below,
+// or a project with two `bin` targets would accept `mcpp pack app2` and
+// silently bundle app1 — the shape where the command succeeds and the answer
+// is wrong.
+//
+// `extraLegs` (#630 A9) is every OTHER triple a several-`--target` app-pack
+// request named, already built by `build_extra_android_legs` above. This call
+// still does exactly one build — of `opts.targetTriple`, the PRIMARY leg — and
+// stages the primary's own artifact and the declared deploy files as it always
+// has; `extraLegs`, when non-empty, only changes WHERE the primary's shared
+// object lands (`Plan::extraSharedLegs`, read by `run_shared_program`) and adds
+// the other legs, each with its own closure, beside it in the same staged tree,
+// before the one dispatch pass runs. Empty for a single-`--target` pack.
+export PackOutcome build_and_pack(Options opts, bool modeFromUser,
+                          const std::string& wantTarget = {},
+                          std::vector<SharedLeg> extraLegs = {});
+
+// `mcpp pack` over several workspace members: the same pipeline, with each
+// configuration group planned once and built once (member selection design
+// 2026-09-30, K1). Each member is staged from the group's build, read through
+// its own view of the plan, and the members of a group are dispatched by one
+// second pass.
+export PackOutcome build_and_pack_members(Options opts, bool modeFromUser,
+                                          const MemberPack& selection);
+
+} // namespace mcpp::pack
+
+module :private;
+
+import mcpp.build.runtime_placement;
+import mcpp.build.prepare;
+import mcpp.build.backend;
+import mcpp.build.distribution;
+import mcpp.build.flags;
+import mcpp.build.ninja;
+import mcpp.build.plan;
+import mcpp.build.progress;
+import mcpp.config;
+import mcpp.fetcher.progress;
+import mcpp.manifest;
+import mcpp.pack.stage_tree;
+import mcpp.pack.strip;
+import mcpp.runtime.launch_env;
+import mcpp.toolchain.model;
+import mcpp.toolchain.probe;
+import mcpp.toolchain.registry;
+import mcpp.toolchain.triple;
+import mcpp.log;
+import mcpp.ui;
+import mcpp.diag;
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.pack.distribution;    // the package's metadata, for a dispatched format
+import mcpp.platform;             // serves: a leg the platform states
+
+namespace mcpp::pack {
+
 // #634 A3: the two directory lists an Android row's closure is read against,
 // asked of the row's own driver rather than derived from the NDK's layout:
 // where the link searches for a library (`-print-search-dirs`), and the
@@ -159,21 +240,7 @@ DriverLibraryDirs driver_library_dirs(const mcpp::toolchain::Toolchain& tc)
     return out;
 }
 
-// #630 A9: build every triple but the PRIMARY one for a `kind = "app"`
-// target whose form is a shared object on every requested row (Android).
-// Each leg is its own `prepare_build` + `ninja` build, the same shape
-// `build_and_pack_library`'s leg loop uses and for the same reason: the
-// artifact a leg contributes is the one THIS run made, never a glob over
-// `target/` that could silently pick up a stale binary from an earlier
-// build. The primary triple is not built here — it takes the ordinary
-// single-triple `build_and_pack` path, which is what stages the tree,
-// deploys the declared files once and runs the one dispatch pass; this
-// function only produces the OTHER legs' bytes and where they belong.
-//
-// Returns `nullopt` on the first leg that fails, having already printed the
-// error — the same contract `build_and_pack_library` and `build_and_pack`
-// use, so `cmd_pack` only has to check the outcome and return.
-export std::optional<std::vector<SharedLeg>>
+std::optional<std::vector<SharedLeg>>
 build_extra_android_legs(const std::string& targetName,
                          std::span<const std::string> triples,
                          const std::string& profile,
@@ -307,30 +374,6 @@ void report_packed(const std::vector<std::filesystem::path>& outputs,
             : std::format("{} ({} {})", mcpp::ui::shorten_path(e.path, pathCtx), e.outputs,
                           e.outputs == 1 ? "file" : "files"));
 }
-
-// What `mcpp pack` over several workspace members packs (member selection
-// design 2026-09-30, K1), as the command selected it.
-//
-// The members are planned as the selection `mcpp build` plans: once per
-// configuration group, one graph and one build for the members of a group, so
-// a package that several members reach is compiled once and its build program
-// runs once. Packing each member alone would plan the graph, run the build
-// programs and start the build again for each (#749).
-export struct MemberPack {
-    // The workspace's root.
-    std::filesystem::path                 root;
-    // The packed members, each as `[workspace] members` spells it, by
-    // configuration group: members whose root-position values are equal are
-    // planned together. Every member has a program target to pack.
-    std::vector<std::vector<std::string>> groups;
-    // `--output` when several members are packed: the directory each member's
-    // archive or tree is written below, under the name it would have by
-    // default. Empty: each member's own `target/dist`.
-    std::filesystem::path                 outputDir;
-    // Every packed member, as `[workspace] members` spells it, in that order:
-    // the order the members are reported in, whichever group each is in.
-    std::vector<std::string>              order;
-};
 
 // One member of a pack, and what each step learned of it. A project that is not
 // a workspace member has one, which is the plan's own package.
@@ -1987,27 +2030,9 @@ PackOutcome run_pack(PackRun run) {
     return out;
 }
 
-// Everything after CLI option parsing for `mcpp pack`, for the package of the
-// directory the command runs in (a workspace member included).
-//
-// `wantTarget` is the target NAME the user asked for, empty when they did not.
-// It exists because `mcpp pack <name>` now routes on `[targets.<name>].kind`:
-// a name that resolves to a program has to reach the binary selection below,
-// or a project with two `bin` targets would accept `mcpp pack app2` and
-// silently bundle app1 — the shape where the command succeeds and the answer
-// is wrong.
-//
-// `extraLegs` (#630 A9) is every OTHER triple a several-`--target` app-pack
-// request named, already built by `build_extra_android_legs` above. This call
-// still does exactly one build — of `opts.targetTriple`, the PRIMARY leg — and
-// stages the primary's own artifact and the declared deploy files as it always
-// has; `extraLegs`, when non-empty, only changes WHERE the primary's shared
-// object lands (`Plan::extraSharedLegs`, read by `run_shared_program`) and adds
-// the other legs, each with its own closure, beside it in the same staged tree,
-// before the one dispatch pass runs. Empty for a single-`--target` pack.
-export PackOutcome build_and_pack(Options opts, bool modeFromUser,
-                          const std::string& wantTarget = {},
-                          std::vector<SharedLeg> extraLegs = {}) {
+PackOutcome build_and_pack(Options opts, bool modeFromUser,
+                          const std::string& wantTarget,
+                          std::vector<SharedLeg> extraLegs) {
     // `--target *-linux-musl` without an explicit `--mode` implies
     // `--mode static` — packaging a musl-static ELF as bundle-project
     // would feed patchelf a static binary and crash. The docs treat
@@ -2032,12 +2057,7 @@ export PackOutcome build_and_pack(Options opts, bool modeFromUser,
     return run_pack(std::move(run));
 }
 
-// `mcpp pack` over several workspace members: the same pipeline, with each
-// configuration group planned once and built once (member selection design
-// 2026-09-30, K1). Each member is staged from the group's build, read through
-// its own view of the plan, and the members of a group are dispatched by one
-// second pass.
-export PackOutcome build_and_pack_members(Options opts, bool modeFromUser,
+PackOutcome build_and_pack_members(Options opts, bool modeFromUser,
                                           const MemberPack& selection) {
     if (!modeFromUser && opts.targetTriple.find("-musl") != std::string::npos) {
         opts.mode     = mcpp::pack::Mode::Static;
@@ -2051,3 +2071,4 @@ export PackOutcome build_and_pack_members(Options opts, bool modeFromUser,
 }
 
 } // namespace mcpp::pack
+

@@ -11,7 +11,6 @@ export module mcpp.provider.network;
 
 import std;
 import mcpplibs.os;
-import mcpp.diag;
 
 export namespace mcpp::provider::network {
 
@@ -72,7 +71,11 @@ void trouble(std::string_view domain, std::string_view what, std::string_view cu
 // advice.
 void remember(std::string_view current);
 
-}  // namespace mcpp::provider::network
+} // namespace mcpp::provider::network
+
+module :private;
+
+import mcpp.diag;
 
 namespace mcpp::provider::network {
 

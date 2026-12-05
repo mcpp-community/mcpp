@@ -464,9 +464,18 @@ private:
     mcpp::provider::Location env_;
 };
 
+const mcpp::provider::Layout& layout_instance();
+
+} // namespace mcpp::provider::xlings
+
+module :private;
+
+namespace mcpp::provider::xlings {
+
 const mcpp::provider::Layout& layout_instance() {
     static const XlingsLayout instance;
     return instance;
 }
 
 } // namespace mcpp::provider::xlings
+

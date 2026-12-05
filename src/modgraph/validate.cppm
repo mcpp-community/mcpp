@@ -5,8 +5,6 @@ export module mcpp.modgraph.validate;
 import std;
 import mcpp.manifest;
 import mcpp.modgraph.graph;
-import mcpp.modgraph.scanner;
-import mcpp.modgraph.library_interface;
 
 export namespace mcpp::modgraph {
 
@@ -37,6 +35,11 @@ bool is_public_package_name(std::string_view name);
 bool is_forbidden_top_module(std::string_view name);
 
 } // namespace mcpp::modgraph
+
+module :private;
+
+import mcpp.modgraph.scanner;
+import mcpp.modgraph.library_interface;
 
 namespace mcpp::modgraph {
 

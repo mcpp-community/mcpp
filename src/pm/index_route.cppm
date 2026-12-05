@@ -31,11 +31,8 @@ export module mcpp.pm.index_route;
 import std;
 import mcpp.config;
 import mcpp.fetcher;
-import mcpp.manifest;
 import mcpp.pm.dep_spec;
-import mcpp.pm.dependency_selector;
 import mcpp.pm.index_spec;
-import mcpp.project;
 
 export namespace mcpp::pm {
 
@@ -96,6 +93,12 @@ std::vector<mcpp::fetcher::Fetcher::ShortNameMatch> cross_namespace_suggestions(
 IndexMap effective_indices(const std::filesystem::path& root);
 
 } // namespace mcpp::pm
+
+module :private;
+
+import mcpp.manifest;
+import mcpp.pm.dependency_selector;
+import mcpp.project;
 
 namespace mcpp::pm {
 

@@ -30,7 +30,6 @@ export module mcpp.modgraph.library_interface;
 import std;
 import mcpp.manifest;
 import mcpp.modgraph.graph;
-import mcpp.modgraph.scanner;
 
 export namespace mcpp::modgraph {
 
@@ -50,7 +49,11 @@ LibraryInterface library_interface(const Graph&                      g,
                                    std::string_view                  packageName,
                                    const std::vector<std::string>&   activeFeatures);
 
-}  // namespace mcpp::modgraph
+} // namespace mcpp::modgraph
+
+module :private;
+
+import mcpp.modgraph.scanner;
 
 namespace mcpp::modgraph {
 

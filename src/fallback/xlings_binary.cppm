@@ -10,12 +10,6 @@
 export module mcpp.fallback.xlings_binary;
 
 import std;
-import mcpplibs.mwrap.libc;
-import mcpplibs.os.platform;
-import mcpp.invocation;
-import mcpp.run;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 export namespace mcpp::fallback {
 
@@ -99,7 +93,41 @@ bool version_is_older(std::string_view have, std::string_view want);
 std::expected<std::filesystem::path, std::string>
 acquire_xlings_binary(const std::filesystem::path& destBin, bool quiet = false,
                       std::string_view pinnedVersion = {},
-                      const std::filesystem::path& versionMemo = {}) {
+                      const std::filesystem::path& versionMemo = {});
+
+std::string vendored_xlings_version(const std::filesystem::path& bin);
+
+bool version_is_older(std::string_view have, std::string_view want);
+
+std::filesystem::path released_xlings_source(const std::filesystem::path& destBin);
+
+std::optional<XlingsSource> choose_xlings_source(std::optional<XlingsSource> override_,
+                                                 std::optional<XlingsSource> released,
+                                                 std::optional<XlingsSource> onPath);
+
+std::optional<XlingsSource> select_xlings_source(const std::filesystem::path& destBin,
+                                                 const std::filesystem::path& versionMemo);
+
+std::string known_xlings_version(const std::filesystem::path& bin,
+                                 const std::filesystem::path& memoFile);
+
+} // namespace mcpp::fallback
+
+module :private;
+
+import mcpplibs.mwrap.libc;
+import mcpplibs.os.platform;
+import mcpp.invocation;
+import mcpp.run;
+
+namespace libc = mcpplibs::mwrap::libc::macros;
+
+namespace mcpp::fallback {
+
+std::expected<std::filesystem::path, std::string>
+acquire_xlings_binary(const std::filesystem::path& destBin, bool quiet,
+                      std::string_view pinnedVersion,
+                      const std::filesystem::path& versionMemo) {
     static std::mutex m;
     static std::set<std::filesystem::path> settled;
     static bool noted = false, updated = false;
@@ -216,7 +244,6 @@ acquire_xlings_binary(const std::filesystem::path& destBin, bool quiet = false,
         (destBin.parent_path().parent_path() / "config.toml").string()));
 }
 
-
 std::string vendored_xlings_version(const std::filesystem::path& bin) {
     std::error_code ec;
     if (!std::filesystem::exists(bin, ec)) return {};
@@ -277,7 +304,6 @@ bool version_is_older(std::string_view have, std::string_view want) {
     }
     return false;
 }
-
 
 std::filesystem::path released_xlings_source(const std::filesystem::path& destBin) {
     auto exe = mcpp::invocation::self_exe_path();
@@ -376,3 +402,4 @@ std::string known_xlings_version(const std::filesystem::path& bin,
 }
 
 } // namespace mcpp::fallback
+

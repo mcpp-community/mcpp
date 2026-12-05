@@ -25,12 +25,7 @@
 export module mcpp.toolchain.compat;
 
 import std;
-import mcpplibs.mwrap.libc;
-import mcpp.toolchain.platform;
 import mcpp.toolchain.triple;
-import mcpp.toolchain.payloads;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 export namespace mcpp::toolchain::compat {
 
@@ -55,8 +50,15 @@ struct NormalizedSpec {
 std::optional<NormalizedSpec> normalize_spec(std::string_view compiler,
                                              std::string_view version);
 
-
 } // namespace mcpp::toolchain::compat
+
+module :private;
+
+import mcpplibs.mwrap.libc;
+import mcpp.toolchain.platform;
+import mcpp.toolchain.payloads;
+
+namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::toolchain::compat {
 

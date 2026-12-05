@@ -25,12 +25,21 @@
 export module mcpp.cli.cmd_sbom;
 
 import std;
+import mcpplibs.cmdline;
+
+export namespace mcpp::cli {
+
+int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+} // namespace mcpp::cli
+
+module :private;
+
 import mcpp.lockfile;
 import mcpp.version;
 import mcpp.manifest;
 import mcpp.project;
 import mcpp.ui;
-import mcpplibs.cmdline;
 
 namespace {
 
@@ -103,7 +112,7 @@ std::string licence_block(std::string_view spdx) {
 
 }  // namespace
 
-export namespace mcpp::cli {
+namespace mcpp::cli {
 
 int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
@@ -251,4 +260,5 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return 0;
 }
 
-}  // namespace mcpp::cli
+} // namespace mcpp::cli
+

@@ -13,7 +13,6 @@ export module mcpp.build.test_fixture;
 
 import std;
 import mcpplibs.os.process;
-import mcpp.build.test_protocol;
 
 export namespace mcpp::build::test_fixture {
 
@@ -78,7 +77,11 @@ private:
     std::map<std::string, Served>           served_;
 };
 
-}  // namespace mcpp::build::test_fixture
+} // namespace mcpp::build::test_fixture
+
+module :private;
+
+import mcpp.build.test_protocol;
 
 namespace mcpp::build::test_fixture {
 

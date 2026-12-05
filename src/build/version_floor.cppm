@@ -77,6 +77,8 @@ std::optional<bool> version_at_least(std::string_view have, std::string_view wan
 
 } // namespace mcpp::build
 
+module :private;
+
 namespace mcpp::build {
 
 namespace {

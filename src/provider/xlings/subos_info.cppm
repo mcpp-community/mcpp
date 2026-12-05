@@ -36,8 +36,6 @@
 export module mcpp.provider.xlings.subos_info;
 
 import std;
-import nlohmann.json;
-import mcpp.runtime.launch_env;
 import mcpp.provider;
 
 export namespace mcpp::provider::xlings::subos {
@@ -46,7 +44,39 @@ export namespace mcpp::provider::xlings::subos {
 // (mcpp.provider runtime_info); this module reads xlings' block of them.
 inline constexpr int kSupportedSchema = mcpp::provider::runtime_info::kSupportedSchema;
 inline constexpr std::string_view kBlock = "subos_info";
-std::string family_of(std::string_view runtime, std::string_view arch = "x86_64") { return mcpp::provider::runtime_info::family_of(runtime, arch); }
+std::string family_of(std::string_view runtime, std::string_view arch = "x86_64");
+
+mcpp::provider::runtime_info::Info read(const std::filesystem::path& subosDir);
+
+// Resolve the declarations into concrete (var, value) pairs with
+// `${subosdir}` expanded.
+//
+// `prepend` joins in provider order and de-duplicates; `set` replaces. That
+// is xlings's own precedence, and the de-duplication matters because these
+// variables are inherited: without it a nested invocation grows the list
+// every time.
+//
+// The separator is the PLATFORM's, never a literal ':'. Hardcoding one is a
+// mistake this repository has made before and it is not cosmetic: on Windows
+// the list separator is ';' and ':' appears INSIDE every absolute path, so a
+// ':'-keyed split cuts "C:\\x" into "C" and "\\x" -- the de-duplication then
+// never matches and the joined value is a corrupt list. Caught by CI on
+// Windows, not by any amount of reading.
+std::vector<std::pair<std::string, std::string>>
+resolve_env(const mcpp::provider::runtime_info::Info& info, const std::filesystem::path& subosDir,
+            const std::function<std::optional<std::string>(std::string_view)>&
+                ambient = {});
+
+} // namespace mcpp::provider::xlings::subos
+
+module :private;
+
+import nlohmann.json;
+import mcpp.runtime.launch_env;
+
+namespace mcpp::provider::xlings::subos {
+
+std::string family_of(std::string_view runtime, std::string_view arch) { return mcpp::provider::runtime_info::family_of(runtime, arch); }
 
 mcpp::provider::runtime_info::Info read(const std::filesystem::path& subosDir) {
     mcpp::provider::runtime_info::Info info;
@@ -240,24 +270,10 @@ mcpp::provider::runtime_info::Info read(const std::filesystem::path& subosDir) {
     return info;
 }
 
-// Resolve the declarations into concrete (var, value) pairs with
-// `${subosdir}` expanded.
-//
-// `prepend` joins in provider order and de-duplicates; `set` replaces. That
-// is xlings's own precedence, and the de-duplication matters because these
-// variables are inherited: without it a nested invocation grows the list
-// every time.
-//
-// The separator is the PLATFORM's, never a literal ':'. Hardcoding one is a
-// mistake this repository has made before and it is not cosmetic: on Windows
-// the list separator is ';' and ':' appears INSIDE every absolute path, so a
-// ':'-keyed split cuts "C:\\x" into "C" and "\\x" -- the de-duplication then
-// never matches and the joined value is a corrupt list. Caught by CI on
-// Windows, not by any amount of reading.
 std::vector<std::pair<std::string, std::string>>
 resolve_env(const mcpp::provider::runtime_info::Info& info, const std::filesystem::path& subosDir,
             const std::function<std::optional<std::string>(std::string_view)>&
-                ambient = {}) {
+                ambient) {
     std::vector<std::pair<std::string, std::string>> out;
 
     // What the caller's environment already says about a variable.
@@ -341,4 +357,5 @@ resolve_env(const mcpp::provider::runtime_info::Info& info, const std::filesyste
     return out;
 }
 
-}  // namespace mcpp::provider::xlings::subos
+} // namespace mcpp::provider::xlings::subos
+

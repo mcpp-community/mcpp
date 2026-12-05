@@ -31,21 +31,7 @@ export module mcpp.toolchain.stdmod;
 
 import std;
 import mcpp.home;
-import mcpp.home.files;   // mark_used, FileLock
-import mcpp.build.dirlock;
-import mcpp.ui;
-import nlohmann.json;
-import mcpplibs.os.platform;
-import mcpp.build.command_line;
-import mcpp.run;
-import mcpp.toolchain.clang;
 import mcpp.toolchain.detect;
-import mcpp.toolchain.fingerprint;
-import mcpp.toolchain.gcc;
-import mcpp.toolchain.hostflags;
-import mcpp.toolchain.linkmodel;
-import mcpp.toolchain.msvc;
-import mcpp.toolchain.msvc_coroutines;
 import mcpp.toolchain.dialect;
 
 export namespace mcpp::toolchain {
@@ -115,6 +101,23 @@ std::expected<StdModuleDescription, StdModError> describe_std_module(
     bool                              want_compat = true);
 
 } // namespace mcpp::toolchain
+
+module :private;
+
+import mcpp.home.files;   // mark_used, FileLock
+import mcpp.build.dirlock;
+import mcpp.ui;
+import nlohmann.json;
+import mcpplibs.os.platform;
+import mcpp.build.command_line;
+import mcpp.run;
+import mcpp.toolchain.clang;
+import mcpp.toolchain.fingerprint;
+import mcpp.toolchain.gcc;
+import mcpp.toolchain.hostflags;
+import mcpp.toolchain.linkmodel;
+import mcpp.toolchain.msvc;
+import mcpp.toolchain.msvc_coroutines;
 
 namespace mcpp::toolchain {
 

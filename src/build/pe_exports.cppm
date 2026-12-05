@@ -4,10 +4,6 @@ export module mcpp.build.pe_exports;
 
 import std;
 import mcpp.build.coff_exports;
-import mcpp.modgraph.glob;
-import mcpplibs.os.fs;
-import mcpp.run;
-import mcpp.toolchain.triple;
 
 export namespace mcpp::build::pe {
 
@@ -47,6 +43,13 @@ std::vector<coff::Export> narrow(std::vector<coff::Export> candidates,
                                  std::span<const std::string> patterns);
 
 } // namespace mcpp::build::pe
+
+module :private;
+
+import mcpp.modgraph.glob;
+import mcpplibs.os.fs;
+import mcpp.run;
+import mcpp.toolchain.triple;
 
 namespace mcpp::build::pe {
 namespace {

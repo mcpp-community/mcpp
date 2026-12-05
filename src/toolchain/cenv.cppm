@@ -164,9 +164,7 @@ struct Realisation {
 // data model nobody asked for — `realise` only trusts this for `arch-default`
 // and refuses every explicit request it cannot itself verify by triple
 // substitution.
-inline bool arch_is_64bit(std::string_view arch) {
-    return arch.find("64") != std::string_view::npos;
-}
+bool arch_is_64bit(std::string_view arch);
 
 // WHAT `data-model = "arch-default"` MEANS: THE CONVENTION THE DECLARED
 // ENVIRONMENT ITSELF USES ON THAT ARCHITECTURE, NOT THE TRIPLE'S. design
@@ -193,13 +191,8 @@ inline bool arch_is_64bit(std::string_view arch) {
 // `triple_native_data_model` below asks what the BASE TRIPLE already has
 // with no declaration at all, and the two are compared to decide whether any
 // realisation is needed — never confused for one function.
-inline mcpp::targetside::CAbiDataModel arch_default_data_model(
-    mcpp::targetside::CAbiPresents presents, std::string_view arch) {
-    using mcpp::targetside::CAbiDataModel;
-    using mcpp::targetside::CAbiPresents;
-    if (presents == CAbiPresents::Windows) return CAbiDataModel::Llp64;
-    return arch_is_64bit(arch) ? CAbiDataModel::Lp64 : CAbiDataModel::Ilp32;
-}
+mcpp::targetside::CAbiDataModel arch_default_data_model(
+    mcpp::targetside::CAbiPresents presents, std::string_view arch);
 
 // The data model the BASE, UNMODIFIED triple already has — what deciding
 // "is any realisation needed at all" is compared against, and what
@@ -207,12 +200,8 @@ inline mcpp::targetside::CAbiDataModel arch_default_data_model(
 // of its own. Windows is LLP64 on every architecture it supports, MinGW and
 // MSVC alike; every other OS this table covers follows the architecture's
 // own convention.
-inline mcpp::targetside::CAbiDataModel triple_native_data_model(
-    std::string_view container, std::string_view arch) {
-    using mcpp::targetside::CAbiDataModel;
-    if (container == "PE") return CAbiDataModel::Llp64;
-    return arch_is_64bit(arch) ? CAbiDataModel::Lp64 : CAbiDataModel::Ilp32;
-}
+mcpp::targetside::CAbiDataModel triple_native_data_model(
+    std::string_view container, std::string_view arch);
 
 // The `wchar_t` width a target's default triple already has. Measured
 // (design §1.4): 16 on Windows (MinGW and Cygwin alike, absent
@@ -230,9 +219,7 @@ inline mcpp::targetside::CAbiDataModel triple_native_data_model(
 // declaration asks for 32, regardless of what the toolchain would have
 // defaulted to — so the probe then measures the state the engine actually
 // produced, not the host's leak.
-inline int native_wchar_bits(std::string_view container) {
-    return container == "PE" ? 16 : 32;
-}
+int native_wchar_bits(std::string_view container);
 
 // `decl.declared` must be true — callers hold `TargetSide::cAbiDecl`, which is
 // only ever set when a `[c-abi]` block was read (§3.2). `os`/`arch` are mcpp's
@@ -240,7 +227,40 @@ inline int native_wchar_bits(std::string_view container) {
 //
 // Returns the tokens to append, or a refusal naming the target, the request
 // and what is missing (§3.2: "无法满足...明确拒绝并说明缺什么，不静默降级").
-inline std::expected<Realisation, std::string> realise(
+std::expected<Realisation, std::string> realise(
+    const mcpp::targetside::CAbiDecl& decl, std::string_view os,
+    std::string_view arch, std::string_view container, bool freestanding);
+
+} // namespace mcpp::toolchain::cenv
+
+module :private;
+
+namespace mcpp::toolchain::cenv {
+
+bool arch_is_64bit(std::string_view arch) {
+    return arch.find("64") != std::string_view::npos;
+}
+
+mcpp::targetside::CAbiDataModel arch_default_data_model(
+    mcpp::targetside::CAbiPresents presents, std::string_view arch) {
+    using mcpp::targetside::CAbiDataModel;
+    using mcpp::targetside::CAbiPresents;
+    if (presents == CAbiPresents::Windows) return CAbiDataModel::Llp64;
+    return arch_is_64bit(arch) ? CAbiDataModel::Lp64 : CAbiDataModel::Ilp32;
+}
+
+mcpp::targetside::CAbiDataModel triple_native_data_model(
+    std::string_view container, std::string_view arch) {
+    using mcpp::targetside::CAbiDataModel;
+    if (container == "PE") return CAbiDataModel::Llp64;
+    return arch_is_64bit(arch) ? CAbiDataModel::Lp64 : CAbiDataModel::Ilp32;
+}
+
+int native_wchar_bits(std::string_view container) {
+    return container == "PE" ? 16 : 32;
+}
+
+std::expected<Realisation, std::string> realise(
     const mcpp::targetside::CAbiDecl& decl, std::string_view os,
     std::string_view arch, std::string_view container, bool freestanding) {
     using mcpp::targetside::CAbiPresents;
@@ -625,3 +645,4 @@ inline std::expected<Realisation, std::string> realise(
 }
 
 } // namespace mcpp::toolchain::cenv
+

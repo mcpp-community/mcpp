@@ -16,7 +16,6 @@
 export module mcpp.toolchain.cppfly;
 
 import std;
-import mcpp.toolchain.dialect;
 import mcpp.toolchain.model;
 
 export namespace mcpp::toolchain::cppfly {
@@ -60,6 +59,10 @@ std::vector<std::string> effective_dialect_flags(const Toolchain& tc,
     bool experimental, std::vector<std::string> manifestDialectFlags);
 
 } // namespace mcpp::toolchain::cppfly
+
+module :private;
+
+import mcpp.toolchain.dialect;
 
 namespace mcpp::toolchain::cppfly {
 

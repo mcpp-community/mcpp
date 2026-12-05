@@ -1238,6 +1238,22 @@ static ProtocolAnnouncer mcpp_protocol_announcer;
 // literals still match — over-detection costs one cached BMI lookup, never
 // a wrong build, and that is the same trade the `import mcpp` check has
 // always made.
+bool imports_module(std::string_view src, std::string_view name);
+
+// The unit that makes `import mcpp.core;` and `import mcpp;` name one
+// interface. Written beside `mcpp.cppm` and compiled after it, so either
+// spelling -- or both in one program -- reaches the same symbols. Placeholders
+// for the keywords, for the reason `kMcppModuleSource` gives: mcpp's own
+// line-based scanner must not read this literal as a second module of this file.
+inline constexpr std::string_view kMcppCoreAliasSource =
+    "@MODULE@ mcpp.core;\n@EXPORT@ import mcpp;\n";
+
+} // namespace mcpp::build
+
+module :private;
+
+namespace mcpp::build {
+
 bool imports_module(std::string_view src, std::string_view name) {
     constexpr std::string_view kImport = "import";
     std::size_t pos = 0;
@@ -1256,13 +1272,5 @@ bool imports_module(std::string_view src, std::string_view name) {
     return false;
 }
 
-
-// The unit that makes `import mcpp.core;` and `import mcpp;` name one
-// interface. Written beside `mcpp.cppm` and compiled after it, so either
-// spelling -- or both in one program -- reaches the same symbols. Placeholders
-// for the keywords, for the reason `kMcppModuleSource` gives: mcpp's own
-// line-based scanner must not read this literal as a second module of this file.
-inline constexpr std::string_view kMcppCoreAliasSource =
-    "@MODULE@ mcpp.core;\n@EXPORT@ import mcpp;\n";
-
 } // namespace mcpp::build
+

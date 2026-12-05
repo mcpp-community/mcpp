@@ -11,7 +11,6 @@
 export module mcpp.build.unit_reads;
 
 import std;
-import mcpp.build.unit_cache;   // depfile_prerequisites
 import mcpplibs.os;
 
 export namespace mcpp::build::unit_reads {
@@ -34,7 +33,11 @@ std::optional<std::vector<std::filesystem::path>>
 reads_of(const std::filesystem::path& outputDir, const std::filesystem::path& object,
          const std::filesystem::path& source, const DepsLog& deps);
 
-}  // namespace mcpp::build::unit_reads
+} // namespace mcpp::build::unit_reads
+
+module :private;
+
+import mcpp.build.unit_cache;   // depfile_prerequisites
 
 namespace mcpp::build::unit_reads {
 

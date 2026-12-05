@@ -14,8 +14,6 @@ export module mcpp.build.schedule.policy;
 import std;
 import mcpp.toolchain.model;
 import mcpp.manifest;
-import mcpp.invocation;
-import mcpp.build.capacity;
 export import mcpp.buildopt.schedule;
 
 export namespace mcpp::build::schedule {
@@ -105,6 +103,27 @@ Decision decide(const toolchain::Toolchain& tc, std::string_view requested, int 
 // ---------------------------------------------------------------------------
 
 Decision decide(const toolchain::Toolchain& tc, std::string_view requested, int hostJobs,
+                int autoJobs);
+
+int resolve_jobs(const manifest::Manifest& m,
+                 const std::function<void(std::string_view)>& onInvalid,
+                 int globalDefault);
+
+std::optional<std::uint64_t> parse_size(std::string_view text);
+
+std::uint64_t resolve_memory_threshold(const manifest::Manifest& m, std::string_view machine,
+                                       const std::function<void(std::string_view)>& onInvalid);
+
+} // namespace mcpp::build::schedule
+
+module :private;
+
+import mcpp.invocation;
+import mcpp.build.capacity;
+
+namespace mcpp::build::schedule {
+
+Decision decide(const toolchain::Toolchain& tc, std::string_view requested, int hostJobs,
                 int autoJobs) {
     Decision d = decide_shape(tc, requested, hostJobs, autoJobs);
     // EVERY COMPILER OF A BUILD IS A PARTICIPANT OF ITS GENERATION (2026.11.7.1).
@@ -180,4 +199,5 @@ std::uint64_t resolve_memory_threshold(const manifest::Manifest& m, std::string_
     return kDefaultMemoryThreshold;
 }
 
-}  // namespace mcpp::build::schedule
+} // namespace mcpp::build::schedule
+

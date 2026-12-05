@@ -123,6 +123,14 @@ constexpr std::optional<Overrun> check_inline(std::string_view text,
 // exactly what every underlying error fails to do — and it fires while
 // generating build.ninja, before anything has been compiled, rather than at
 // the end of a build that has already spent its time.
+std::string explain(std::string_view what, const Overrun& o);
+
+} // namespace mcpp::build::cmdlimits
+
+module :private;
+
+namespace mcpp::build::cmdlimits {
+
 std::string explain(std::string_view what, const Overrun& o) {
     auto const& l = limit_of(o.channel);
     return std::format(
@@ -133,4 +141,5 @@ std::string explain(std::string_view what, const Overrun& o) {
         what, o.actual, l.bytes, l.imposedBy, l.symptom, l.remedy);
 }
 
-}  // namespace mcpp::build::cmdlimits
+} // namespace mcpp::build::cmdlimits
+

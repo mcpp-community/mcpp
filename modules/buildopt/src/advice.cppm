@@ -29,7 +29,6 @@
 export module mcpp.buildopt.advice;
 
 import std;
-import mcpp.buildopt.registry;
 
 export namespace mcpp::buildopt::advice {
 
@@ -111,6 +110,10 @@ struct Tip {
 std::vector<Tip> suspects(const Applied& applied, const std::vector<std::string>& kept, const Failed& failed);
 
 } // namespace mcpp::buildopt::advice
+
+module :private;
+
+import mcpp.buildopt.registry;
 
 namespace mcpp::buildopt::advice {
 

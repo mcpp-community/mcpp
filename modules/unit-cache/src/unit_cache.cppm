@@ -21,7 +21,6 @@
 export module mcpp.build.unit_cache;
 
 import std;
-import mcpp.toolchain.fingerprint;
 
 export namespace mcpp::build::unit_cache {
 
@@ -142,7 +141,11 @@ private:
     bool                                                     memoLoaded_ = false;
 };
 
-}  // namespace mcpp::build::unit_cache
+} // namespace mcpp::build::unit_cache
+
+module :private;
+
+import mcpp.toolchain.fingerprint;
 
 namespace mcpp::build::unit_cache {
 

@@ -129,6 +129,8 @@ depth_first_order(const AdjacencyList& deps, std::span<const std::size_t> roots,
 
 } // namespace mcpp::graph
 
+module :private;
+
 namespace mcpp::graph {
 
 namespace {

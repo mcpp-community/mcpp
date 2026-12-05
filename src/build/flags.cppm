@@ -9,34 +9,16 @@
 export module mcpp.build.flags;
 
 import std;
-import mcpp.build.command_line;
 import mcpp.build.distribution;
 import mcpp.build.plan;
 import mcpp.build.runtime_placement;
 import mcpp.pack.binfmt;
-import mcpp.build.refusal;
-import mcpp.diag;
-import mcpp.freestanding.target;
-import mcpp.freestanding.linkline;
-import mcpp.platform;
 import mcpp.manifest.types;
-import mcpp.manifest.flag_words;
-import mcpp.modgraph.scanner;
 import mcpplibs.os.platform;
 import mcpp.toolchain.platform;
-import mcpp.toolchain.apple_sdk;
-import mcpp.runtime.search;
-import mcpp.toolchain.clang;
 import mcpp.toolchain.detect;
-import mcpp.toolchain.gcc;          // binutils_prefix_dir: the one -B
 import mcpp.toolchain.dialect;
-import mcpp.toolchain.triple;
-import mcpp.toolchain.hostflags;
-import mcpp.toolchain.linkmodel;
 import mcpp.toolchain.model;
-import mcpp.toolchain.provider;
-import mcpp.toolchain.probe;      // compresses_debug_sections
-import mcpp.toolchain.registry;
 
 export namespace mcpp::build {
 
@@ -421,7 +403,28 @@ std::string include_token(const mcpp::toolchain::CommandDialect& d,
 // as `<package dir>/@executable_path/..`.
 bool is_loader_relative_search_path(std::string_view entry);
 
-}  // namespace mcpp::build
+} // namespace mcpp::build
+
+module :private;
+
+import mcpp.build.command_line;
+import mcpp.build.refusal;
+import mcpp.diag;
+import mcpp.freestanding.target;
+import mcpp.freestanding.linkline;
+import mcpp.platform;
+import mcpp.manifest.flag_words;
+import mcpp.modgraph.scanner;
+import mcpp.toolchain.apple_sdk;
+import mcpp.runtime.search;
+import mcpp.toolchain.clang;
+import mcpp.toolchain.gcc;          // binutils_prefix_dir: the one -B
+import mcpp.toolchain.triple;
+import mcpp.toolchain.hostflags;
+import mcpp.toolchain.linkmodel;
+import mcpp.toolchain.provider;
+import mcpp.toolchain.probe;      // compresses_debug_sections
+import mcpp.toolchain.registry;
 
 namespace mcpp::build {
 

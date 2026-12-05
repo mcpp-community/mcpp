@@ -4,9 +4,43 @@
 export module mcpp.cli.cmd_publish;
 
 import std;
+import mcpplibs.cmdline;
+
+namespace mcpp::cli {
+
+// `mcpp emit xpkg ...` — only one subcommand defined, so the action sits
+// directly on the `emit xpkg` nested subcommand and receives its ParsedArgs.
+export int cmd_emit_xpkg(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_publish(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// `mcpp place-dlls --output <stamp> --depfile <d> <program> <dir>...`
+// -- the edge that follows a Windows program's link when its plan has runtime
+// search directories (mcpp.pack's `place_runtime_dlls`, SPEC-007 R4.3).
+// Internal: only a generated build.ninja names it, and it runs on whatever
+// host builds, because it reads the program's import table rather than asking
+// a loader.
+//
+// The command line names no DLL. Which DLLs beside the program belong to
+// another writer (a declared deploy, the toolchain's staged runtime) is
+// decided below, from the program's directory, the stamp and the search
+// directories, so that the command does not change when the plan's deploy set
+// does (SPEC-007 R4.2/R4.3).
+//
+// The depfile names every DLL placed, so ninja runs the edge again when one of
+// them changes in its directory; the stamp is the edge's only declared output,
+// because the DLL names are not known when the graph is written, and it holds
+// the names placed, one per line, for the next run.
+export int cmd_place_dlls(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_pack(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+} // namespace mcpp::cli
+
+module :private;
+
 import mcpplibs.mwrap.libc;
 import mcpp.build.advice;
-import mcpplibs.cmdline;
 import mcpp.build.prepare;   // profile_override_from_flags
 import mcpp.build.progress;  // the build's report (build progress design 2026-09-29)
 import mcpp.cli.selection;    // which members `pack` acts on, as `build` plans them
@@ -63,9 +97,7 @@ int refuse_emit(mcpp::build::refusal::Code code, const std::string& message) {
 
 } // namespace
 
-// `mcpp emit xpkg ...` — only one subcommand defined, so the action sits
-// directly on the `emit xpkg` nested subcommand and receives its ParsedArgs.
-export int cmd_emit_xpkg(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_emit_xpkg(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // Each archive is its own `--package`: a word past one (a shell glob's
     // second file) would otherwise go undescribed.
     if (parsed.positional_count() > 0) {
@@ -225,7 +257,7 @@ static int refuse_before_publish(const std::filesystem::path& root) {
     return 2;
 }
 
-export int cmd_publish(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_publish(const mcpplibs::cmdline::ParsedArgs& parsed) {
     mcpp::publish::PublishRequest req;
     req.dryRun = parsed.is_flag_set("dry-run");
     req.allowDirty = parsed.is_flag_set("allow-dirty");
@@ -248,24 +280,7 @@ export int cmd_publish(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::publish::publish_package(req);
 }
 
-// `mcpp place-dlls --output <stamp> --depfile <d> <program> <dir>...`
-// -- the edge that follows a Windows program's link when its plan has runtime
-// search directories (mcpp.pack's `place_runtime_dlls`, SPEC-007 R4.3).
-// Internal: only a generated build.ninja names it, and it runs on whatever
-// host builds, because it reads the program's import table rather than asking
-// a loader.
-//
-// The command line names no DLL. Which DLLs beside the program belong to
-// another writer (a declared deploy, the toolchain's staged runtime) is
-// decided below, from the program's directory, the stamp and the search
-// directories, so that the command does not change when the plan's deploy set
-// does (SPEC-007 R4.2/R4.3).
-//
-// The depfile names every DLL placed, so ninja runs the edge again when one of
-// them changes in its directory; the stamp is the edge's only declared output,
-// because the DLL names are not known when the graph is written, and it holds
-// the names placed, one per line, for the next run.
-export int cmd_place_dlls(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_place_dlls(const mcpplibs::cmdline::ParsedArgs& parsed) {
     const std::filesystem::path stamp{parsed.option_or_empty("output").value()};
     const std::filesystem::path depfile{parsed.option_or_empty("depfile").value()};
     if (stamp.empty() || depfile.empty() || parsed.positional_count() < 1) {
@@ -503,7 +518,7 @@ int cmd_pack_list_formats(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return 0;
 }
 
-export int cmd_pack(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_pack(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (parsed.is_flag_set("list-formats")) return cmd_pack_list_formats(parsed);
     std::string messageFormat = "human";
     if (auto mf = parsed.value("message-format")) messageFormat = *mf;

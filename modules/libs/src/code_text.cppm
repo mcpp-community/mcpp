@@ -38,6 +38,8 @@ Code read(std::string_view text);
 
 } // namespace mcpp::libs::code_text
 
+module :private;
+
 namespace mcpp::libs::code_text {
 
 namespace {

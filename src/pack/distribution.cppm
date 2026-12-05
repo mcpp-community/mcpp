@@ -12,15 +12,9 @@
 export module mcpp.pack.distribution;
 
 import std;
-import nlohmann.json;
 import mcpp.pack.compress;
-import mcpp.pack.zip;
-import mcpp.pack.polyglot;      // a polyglot file is refused by name (§8)
-import mcpp.toolchain.triple;   // the system of a package's leg (§8)
 import mcpp.toolchain.target_rows;  // the system table: `uname -s` words (N20)
 import mcpp.toolchain.platform;     // a system's key in a descriptor (`macosx`)
-import mcpp.libs.toml;          // a generated manifest quotes its keys (mcpp#911 B1)
-import mcpp.diag;                 // emit: a note about a package of two legs for one system
 import mcpplibs.os;
 
 export namespace mcpp::pack::distribution {
@@ -72,7 +66,6 @@ struct Launch {
     // `libexec/<loader>/<os>-<arch>/`; empty when it carries none.
     std::string                        loader;
 };
-
 
 std::string posix_launcher(const Launch& l);
 
@@ -242,7 +235,16 @@ std::expected<std::filesystem::path, std::string> merge(const MergeRequest& req)
 // user alone: where packages are unpacked to be read.
 std::expected<std::filesystem::path, std::string> work_directory(std::string_view purpose);
 
-}  // namespace mcpp::pack::distribution
+} // namespace mcpp::pack::distribution
+
+module :private;
+
+import nlohmann.json;
+import mcpp.pack.zip;
+import mcpp.pack.polyglot;      // a polyglot file is refused by name (§8)
+import mcpp.toolchain.triple;   // the system of a package's leg (§8)
+import mcpp.libs.toml;          // a generated manifest quotes its keys (mcpp#911 B1)
+import mcpp.diag;                 // emit: a note about a package of two legs for one system
 
 namespace mcpp::pack::distribution {
 

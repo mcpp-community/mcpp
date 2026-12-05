@@ -27,13 +27,9 @@
 export module mcpp.ui;
 
 import std;
-import mcpplibs.mwrap.libc;
 import mcpplibs.os.platform;
 import mcpp.ui.terminal;
 import mcpp.log;
-import mcpp.invocation;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 export namespace mcpp::ui {
 
@@ -418,6 +414,13 @@ struct PathContext {
 std::string shorten_path(const std::filesystem::path& p, const PathContext& ctx);
 
 } // namespace mcpp::ui
+
+module :private;
+
+import mcpplibs.mwrap.libc;
+import mcpp.invocation;
+
+namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::ui {
 

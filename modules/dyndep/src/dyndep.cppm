@@ -106,6 +106,8 @@ verify_unit_expectations(const UnitInfo& actual,
 
 } // namespace mcpp::dyndep
 
+module :private;
+
 namespace mcpp::dyndep {
 
 namespace {
@@ -407,7 +409,6 @@ emit_dyndep_single(const std::filesystem::path& ddiPath,
     }
     return out;
 }
-
 
 std::optional<std::string>
 verify_unit_expectations(const UnitInfo& actual,

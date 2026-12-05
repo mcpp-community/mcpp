@@ -38,7 +38,6 @@
 export module mcpp.pack.manifest_emit;
 
 import std;
-import mcpp.libs.toml;   // a generated manifest quotes its keys (mcpp#911 B1)
 
 export namespace mcpp::pack {
 
@@ -108,6 +107,10 @@ std::string cfg_predicate_for(std::string_view triple);
 std::string emit_package_manifest(const PackageDoc& doc);
 
 } // namespace mcpp::pack
+
+module :private;
+
+import mcpp.libs.toml;   // a generated manifest quotes its keys (mcpp#911 B1)
 
 namespace mcpp::pack {
 

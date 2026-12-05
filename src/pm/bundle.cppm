@@ -14,19 +14,11 @@ export module mcpp.pm.bundle;
 
 import std;
 import mcpp.config;
-import mcpp.provider;
 import mcpp.provider.select;
-import mcpp.effects;
 import mcpp.run;
-import mcpp.home;
-import mcpp.home.files;
-import mcpp.libs.toml;
 import mcpp.pm.lock_io;
 import mcpp.toolchain.platform;
 import mcpp.build.refusal;
-import mcpp.diag;
-import mcpp.ui;
-import mcpp.version;
 
 export namespace mcpp::pm::bundle {
 
@@ -94,6 +86,17 @@ std::expected<Imported, std::string>
 install(const Bundle& b, const mcpp::config::GlobalConfig& cfg, const std::filesystem::path& projectRoot);
 
 } // namespace mcpp::pm::bundle
+
+module :private;
+
+import mcpp.provider;
+import mcpp.effects;
+import mcpp.home;
+import mcpp.home.files;
+import mcpp.libs.toml;
+import mcpp.diag;
+import mcpp.ui;
+import mcpp.version;
 
 namespace mcpp::pm::bundle {
 

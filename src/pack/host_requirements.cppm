@@ -85,7 +85,27 @@ inline constexpr std::string_view kFileName = "HOST-REQUIREMENTS";
 // capability at the root, which is the one shape real projects do not have.
 std::vector<HostRequirement>
 host_requirements_of(std::span<const mcpp::manifest::RuntimeRequirement> requirements,
-                     std::span<const std::string> legacyCapabilities = {}) {
+                     std::span<const std::string> legacyCapabilities = {});
+
+// Convenience for callers that only have a manifest (e.g. `mcpp emit xpkg`
+// describing the package's OWN declarations rather than a resolved graph).
+std::vector<HostRequirement>
+host_requirements_of(const mcpp::manifest::RuntimeConfig& runtime);
+
+// Render. One requirement per line, `key=value` fields, so the format can be
+// read by a shell one-liner as well as by a program — a manifest nobody can
+// grep is a manifest nobody reads.
+std::string render(std::span<const HostRequirement> requirements);
+
+} // namespace mcpp::pack
+
+module :private;
+
+namespace mcpp::pack {
+
+std::vector<HostRequirement>
+host_requirements_of(std::span<const mcpp::manifest::RuntimeRequirement> requirements,
+                     std::span<const std::string> legacyCapabilities) {
     std::vector<HostRequirement> out;
     auto add = [&](std::string capability, std::string discovery, bool required) {
         if (capability.empty()) return;
@@ -109,16 +129,11 @@ host_requirements_of(std::span<const mcpp::manifest::RuntimeRequirement> require
     return out;
 }
 
-// Convenience for callers that only have a manifest (e.g. `mcpp emit xpkg`
-// describing the package's OWN declarations rather than a resolved graph).
 std::vector<HostRequirement>
 host_requirements_of(const mcpp::manifest::RuntimeConfig& runtime) {
     return host_requirements_of(runtime.requirements, runtime.capabilities);
 }
 
-// Render. One requirement per line, `key=value` fields, so the format can be
-// read by a shell one-liner as well as by a program — a manifest nobody can
-// grep is a manifest nobody reads.
 std::string render(std::span<const HostRequirement> requirements) {
     std::string out =
         "# These must be provided by the TARGET machine. They are not bundled:\n"
@@ -136,3 +151,4 @@ std::string render(std::span<const HostRequirement> requirements) {
 }
 
 } // namespace mcpp::pack
+

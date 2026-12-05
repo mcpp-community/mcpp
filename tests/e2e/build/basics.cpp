@@ -296,6 +296,20 @@ E2E basics{"basics", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << "its test did not link the fragment's unit: " << s::text(r);
     };
 
+    "1181 a fragment may import a module that imports its own"_test = [] {
+        // SPEC-019 §5. The units of a split source have their own edges: `c`'s fragment
+        // imports `b`, and `b`'s interface imports `c`. The file as written is a cycle; the
+        // units are not (c's interface, then b, then c's fragment), and the program builds.
+        auto p = s::project::scaffold("fragring");
+        p.write("src/c.cppm", "export module c;\nexport int c_val();\nexport int c_base();\n"
+                              "module :private;\nimport b;\nint c_base() { return 1; }\nint c_val() { return b_val() + 1; }\n");
+        p.write("src/b.cppm", "export module b;\nimport c;\nexport int b_val();\nint b_val() { return c_base() + 10; }\n");
+        p.write("src/main.cpp", "import std;\nimport c;\nint main() { std::println(\"value {}\", c_val()); }\n");
+        auto r = p.mcpp({"run"});
+        expect(fatal(e2e::contains(s::text(r), "value 12"))) << "a fragment importing an importer of its module did not build: " << s::text(r);
+        expect(s::lacks(s::text(r), "circular module dependency")) << s::text(r);
+    };
+
     "1113 a fragment is handed to the compiler as written on request"_test[s::llvm] = [] {
         // `private_fragment = "as-written"` (and MCPP_BUILDOPT=off): the source is the unit,
         // and an edit of its fragment compiles the importers, as the compiler has it. A fragment

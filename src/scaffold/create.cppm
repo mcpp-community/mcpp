@@ -4,6 +4,53 @@
 export module mcpp.scaffold.create;
 
 import std;
+import mcpp.scaffold;
+import mcpp.scaffold.project_name;
+
+namespace mcpp::scaffold {
+
+// ── The new project's version control (design 2026-11-27 §3.8, #1038) ──────
+//
+// One concept, `vcs`, two values: `git` (the engine's default) and `none`.
+// The command's `--vcs` is the highest tier and config.toml's `[new] vcs` the
+// machine's; a project has none, for it does not exist yet. A project made
+// inside another project or a version-controlled tree is that tree's: it gets
+// no repository of its own unless `--vcs git` asks for one. `git init` runs
+// after the scaffold is committed and is not part of it: it adds nothing and
+// commits nothing, and leaves the branch name to the user's git.
+export struct VcsRequest {
+    std::string value = "git";
+    enum class From { Engine, Machine, Command } from = From::Engine;
+};
+
+export void set_vcs_request(VcsRequest request);
+
+// The machine's `[new] vcs` (config.toml of this home, then the system's),
+// read without making a home: `mcpp new` needs none.
+export std::optional<std::string> machine_vcs();
+
+export int list_package_templates(const mcpp::scaffold::TemplateSpec& spec);
+
+export int new_from_package_template(
+    const mcpp::scaffold::PortableProjectName& project,
+    const mcpp::scaffold::TemplateSpec& spec);
+
+// The builtin skeletons of `mcpp new`: a program (bin, and the transitional
+// gui alias) and a library (lib).
+export enum class builtin { bin, gui, lib };
+
+// `mcpp new --template platform` (SPEC-016 §2, §3): a platform package that
+// defines one row, `<arch>-<name>`, and the provider that serves it, with the
+// llvm the built-in bare-metal rows pin. `mcpp why platform` lists what it serves.
+export int create_platform_project(const mcpp::scaffold::PortableProjectName& project);
+
+export int create_builtin_project(
+    const mcpp::scaffold::PortableProjectName& project, builtin kind);
+
+} // namespace mcpp::scaffold
+
+module :private;
+
 import mcpp.config;
 import mcpp.fetcher;
 import mcpp.fetcher.progress;
@@ -15,8 +62,6 @@ import mcpp.pm.package_info;   // the fetch of one package, shared with `mcpp in
 import mcpp.pm.index_route;
 import mcpp.toolchain.platform;
 import mcpp.pm.resolver;
-import mcpp.scaffold;
-import mcpp.scaffold.project_name;
 import mcpp.ui;
 import mcpp.diag;
 import mcpp.log;
@@ -156,20 +201,6 @@ void print_template_listing(const FetchedTemplatePackage& pkg,
                  pkg.selector);
 }
 
-// ── The new project's version control (design 2026-11-27 §3.8, #1038) ──────
-//
-// One concept, `vcs`, two values: `git` (the engine's default) and `none`.
-// The command's `--vcs` is the highest tier and config.toml's `[new] vcs` the
-// machine's; a project has none, for it does not exist yet. A project made
-// inside another project or a version-controlled tree is that tree's: it gets
-// no repository of its own unless `--vcs git` asks for one. `git init` runs
-// after the scaffold is committed and is not part of it: it adds nothing and
-// commits nothing, and leaves the branch name to the user's git.
-export struct VcsRequest {
-    std::string value = "git";
-    enum class From { Engine, Machine, Command } from = From::Engine;
-};
-
 namespace {
 VcsRequest g_vcs;
 
@@ -214,11 +245,9 @@ std::string enclosing_tree(const std::filesystem::path& dir) {
 }
 }  // namespace
 
-export void set_vcs_request(VcsRequest request) { g_vcs = std::move(request); }
+void set_vcs_request(VcsRequest request) { g_vcs = std::move(request); }
 
-// The machine's `[new] vcs` (config.toml of this home, then the system's),
-// read without making a home: `mcpp new` needs none.
-export std::optional<std::string> machine_vcs() {
+std::optional<std::string> machine_vcs() {
     for (auto const& file : {mcpp::home::root() / "config.toml", mcpp::home::system_config_file()}) {
         std::error_code ec;
         if (!std::filesystem::is_regular_file(file, ec)) continue;
@@ -309,7 +338,7 @@ int report_created(std::string_view what, const std::filesystem::path& dir, std:
     return 0;
 }
 
-export int list_package_templates(const mcpp::scaffold::TemplateSpec& spec) {
+int list_package_templates(const mcpp::scaffold::TemplateSpec& spec) {
     auto pkg = fetch_template_package(spec);
     if (!pkg) { mcpp::ui::error(pkg.error()); return 1; }
     auto entries = mcpp::scaffold::list_templates(pkg->root);
@@ -318,7 +347,7 @@ export int list_package_templates(const mcpp::scaffold::TemplateSpec& spec) {
     return 0;
 }
 
-export int new_from_package_template(
+int new_from_package_template(
     const mcpp::scaffold::PortableProjectName& project,
     const mcpp::scaffold::TemplateSpec& spec) {
     const auto parent = std::filesystem::current_path();
@@ -421,15 +450,6 @@ export int new_from_package_template(
     return 0;
 }
 
-// The builtin skeletons of `mcpp new`: a program (bin, and the transitional
-// gui alias) and a library (lib).
-export enum class builtin { bin, gui, lib };
-
-// `mcpp new --template platform` (SPEC-016 §2, §3): a platform package that
-// defines one row, `<arch>-<name>`, and the provider that serves it, with the
-// llvm the built-in bare-metal rows pin. `mcpp why platform` lists what it serves.
-export int create_platform_project(const mcpp::scaffold::PortableProjectName& project);
-
 // What a project's library is named in C++: its module, the qualified name
 // with `-` written `_` (`acme.my-lib` -> `acme.my_lib`), and its namespace
 // (`acme::my_lib`). Empty when a component does not begin with a letter or
@@ -438,6 +458,7 @@ struct cxx_names {
     std::string module;
     std::string space;
 };
+
 std::optional<cxx_names> cxx_names_of(std::string_view qualified) {
     cxx_names out;
     for (auto part : std::views::split(qualified, '.')) {
@@ -459,7 +480,7 @@ std::string test_dependency() {
                        mcpp::build::test_protocol::kMtestRelease);
 }
 
-export int create_builtin_project(
+int create_builtin_project(
     const mcpp::scaffold::PortableProjectName& project, builtin kind) {
     const bool gui = kind == builtin::gui;
     const bool lib = kind == builtin::lib;

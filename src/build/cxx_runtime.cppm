@@ -34,7 +34,6 @@
 export module mcpp.build.cxx_runtime;
 
 import std;
-import mcpp.runtime.elf;
 
 export namespace mcpp::build::cxx_runtime {
 
@@ -69,7 +68,11 @@ struct ImageCheck {
 };
 std::optional<std::string> verify_image(const ImageCheck& in);
 
-}  // namespace mcpp::build::cxx_runtime
+} // namespace mcpp::build::cxx_runtime
+
+module :private;
+
+import mcpp.runtime.elf;
 
 namespace mcpp::build::cxx_runtime {
 

@@ -4,8 +4,17 @@
 export module mcpp.cli.cmd_toolchain;
 
 import std;
-import mcpplibs.mwrap.libc;
 import mcpplibs.cmdline;
+
+namespace mcpp::cli {
+
+export int cmd_toolchain(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+} // namespace mcpp::cli
+
+module :private;
+
+import mcpplibs.mwrap.libc;
 import mcpp.config;
 import mcpp.fetcher.progress;
 import mcpp.toolchain.lifecycle;
@@ -16,7 +25,7 @@ namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::cli {
 
-export int cmd_toolchain(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_toolchain(const mcpplibs::cmdline::ParsedArgs& parsed) {
     auto subname = parsed.subcommand_name();
     if (subname.empty()) {
         mcpp::ui::error("`mcpp toolchain` requires a subcommand: install / list / default / remove");
@@ -65,3 +74,4 @@ export int cmd_toolchain(const mcpplibs::cmdline::ParsedArgs& parsed) {
 }
 
 } // namespace mcpp::cli
+

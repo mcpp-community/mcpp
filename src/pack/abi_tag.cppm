@@ -45,7 +45,6 @@ export module mcpp.pack.abi_tag;
 
 import std;
 import mcpp.toolchain.model;
-import mcpp.toolchain.triple;
 
 export namespace mcpp::pack {
 
@@ -187,6 +186,10 @@ bool accel_accepts(std::span<const AccelSet> published,
                    std::span<const AccelSet> wanted);
 
 } // namespace mcpp::pack
+
+module :private;
+
+import mcpp.toolchain.triple;
 
 namespace mcpp::pack {
 

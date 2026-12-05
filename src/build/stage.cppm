@@ -114,6 +114,8 @@ Verify parse_verify(std::string_view value);
 
 } // namespace mcpp::build::stage
 
+module :private;
+
 namespace mcpp::build::stage {
 
 namespace {

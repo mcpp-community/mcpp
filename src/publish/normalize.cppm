@@ -30,7 +30,6 @@
 export module mcpp.publish.normalize;
 
 import std;
-import mcpp.libs.toml;
 import mcpp.manifest;
 import mcpp.project;
 
@@ -51,6 +50,10 @@ normalize_for_publish(const std::filesystem::path&           packageDir,
                       const mcpp::project::EffectiveManifest& effective);
 
 } // namespace mcpp::publish
+
+module :private;
+
+import mcpp.libs.toml;
 
 namespace mcpp::publish {
 

@@ -64,28 +64,13 @@ inline constexpr std::string_view kMsvcCrtNames[] = {
     "vcruntime140_threads.dll",
 };
 
-inline std::string fold(std::string_view s) {
-    std::string out(s);
-    std::ranges::transform(out, out.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return out;
-}
+std::string fold(std::string_view s);
 
-inline bool is_msvc_crt_name(std::string_view name) {
-    const auto f = fold(name);
-    return std::ranges::any_of(kMsvcCrtNames, [&](std::string_view n) { return n == f; });
-}
+bool is_msvc_crt_name(std::string_view name);
 
 enum class Kind { Declared, Toolchain, Derived };
 
-inline std::string_view to_string(Kind k) {
-    switch (k) {
-        case Kind::Declared:  return "declared";
-        case Kind::Toolchain: return "toolchain";
-        case Kind::Derived:   return "derived";
-    }
-    return "derived";
-}
+std::string_view to_string(Kind k);
 
 // How the C++ runtime contract governs a CRT name (SPEC-006 §3.7).
 enum class CrtPolicy {
@@ -131,6 +116,33 @@ struct Decision {
 };
 
 Decision resolve(const Input& in);
+
+} // namespace mcpp::build::runtime_placement
+
+module :private;
+
+namespace mcpp::build::runtime_placement {
+
+std::string fold(std::string_view s) {
+    std::string out(s);
+    std::ranges::transform(out, out.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+bool is_msvc_crt_name(std::string_view name) {
+    const auto f = fold(name);
+    return std::ranges::any_of(kMsvcCrtNames, [&](std::string_view n) { return n == f; });
+}
+
+std::string_view to_string(Kind k) {
+    switch (k) {
+        case Kind::Declared:  return "declared";
+        case Kind::Toolchain: return "toolchain";
+        case Kind::Derived:   return "derived";
+    }
+    return "derived";
+}
 
 } // namespace mcpp::build::runtime_placement
 

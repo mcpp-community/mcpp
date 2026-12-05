@@ -16,7 +16,6 @@ export module mcpp.pm.lock_io;
 
 import std;
 import mcpp.libs.toml;
-import mcpp.toolchain.fingerprint;   // hash_string — the cross-platform FNV-1a
 
 export namespace mcpp::pm {
 
@@ -162,6 +161,10 @@ std::string index_package_digest(std::string_view indexNamespace,
                                  std::string_view version);
 
 } // namespace mcpp::pm
+
+module :private;
+
+import mcpp.toolchain.fingerprint;   // hash_string — the cross-platform FNV-1a
 
 namespace mcpp::pm {
 

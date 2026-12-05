@@ -13,6 +13,20 @@
 export module mcpp.pm.commands;
 
 import std;
+import mcpplibs.cmdline;
+
+export namespace mcpp::pm::commands {
+
+int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+int cmd_update(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+} // namespace mcpp::pm::commands
+
+module :private;
+
 import mcpp.config;
 import mcpp.fetcher.progress;      // bootstrap progress for load_or_init
 import mcpp.manifest;             // kDefaultNamespace alias
@@ -30,13 +44,12 @@ import mcpp.provider;
 import mcpp.provider.select;               // index freshness
 import mcpp.pm.index_management;   // the kinds of package; the query's index refresh
 import mcpp.fetcher;
-import mcpplibs.cmdline;
 
 namespace mcpp::pm::commands::detail {
 
 // Render candidate coordinates the way prepare's resolution error does, so a
 // rejected `mcpp add` and a failed `mcpp build` name the same identities.
-inline std::string format_tried(
+std::string format_tried(
     const std::vector<mcpp::pm::DependencyCoordinate>& candidates) {
     std::string tried;
     for (auto& c : candidates) {
@@ -53,7 +66,7 @@ inline std::string format_tried(
 // "absent". Say what IS published and let the user decide — the alternative is
 // a hard failure on a dependency that resolves fine on the platform it was
 // added for.
-inline void warn_unpublished_version(std::string_view lua,
+void warn_unpublished_version(std::string_view lua,
                                      std::string_view display,
                                      const std::string& version) {
     if (mcpp::pm::is_version_constraint(version)) return;
@@ -73,7 +86,7 @@ inline void warn_unpublished_version(std::string_view lua,
 }
 
 // The manifest's text, and its replacement, as `mcpp add` and `mcpp remove` read and write it.
-inline std::optional<std::string> read_manifest(const std::filesystem::path& manifestPath) {
+std::optional<std::string> read_manifest(const std::filesystem::path& manifestPath) {
     std::ifstream in(manifestPath, std::ios::binary);
     if (!in) {
         mcpp::ui::error(std::format("cannot read '{}'", manifestPath.string()));
@@ -84,7 +97,7 @@ inline std::optional<std::string> read_manifest(const std::filesystem::path& man
     return ss.str();
 }
 
-inline bool write_manifest(const std::filesystem::path& manifestPath, std::string_view text) {
+bool write_manifest(const std::filesystem::path& manifestPath, std::string_view text) {
     std::ofstream os(manifestPath, std::ios::binary | std::ios::trunc);
     os.write(text.data(), static_cast<std::streamsize>(text.size()));
     os.close();
@@ -99,7 +112,7 @@ inline bool write_manifest(const std::filesystem::path& manifestPath, std::strin
 // runtime, a sysroot, written into `[xlings.workspace]` under the key its search line printed.
 // The verbs that need it are its `when`, as `--when` states it; a library's tables (`--dev`,
 // `--build`) are not its words.
-inline int add_tool(const std::filesystem::path& manifestPath, const mcpp::pm::FoundPackage& found,
+int add_tool(const std::filesystem::path& manifestPath, const mcpp::pm::FoundPackage& found,
                     std::string version, std::optional<std::string> when, std::string_view tableFlag) {
     const auto& id = found.named.identity;
     if (!tableFlag.empty()) {
@@ -137,9 +150,9 @@ inline int add_tool(const std::filesystem::path& manifestPath, const mcpp::pm::F
 
 } // namespace mcpp::pm::commands::detail
 
-export namespace mcpp::pm::commands {
+namespace mcpp::pm::commands {
 
-inline int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::string spec = parsed.positional(0);
     if (spec.empty()) {
         mcpp::ui::error("usage: mcpp add [<ns>.]<pkg>@<version>");
@@ -441,7 +454,7 @@ inline int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return 0;
 }
 
-inline int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::string name = parsed.positional(0);
     if (name.empty()) {
         mcpp::ui::error("usage: mcpp remove <pkg>");
@@ -545,7 +558,7 @@ inline int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return 0;
 }
 
-inline int cmd_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::optional<std::string> only;
     if (parsed.positional_count() > 0) only = parsed.positional(0);
 
@@ -630,3 +643,4 @@ inline int cmd_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
 }
 
 } // namespace mcpp::pm::commands
+

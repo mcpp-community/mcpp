@@ -2,7 +2,6 @@
 // command's exit status and output postconditions remain authoritative.
 export module mcpp.build.action_progress;
 import std;
-import nlohmann.json;
 import mcpplibs.os.fs;
 
 export namespace mcpp::build::action_progress {
@@ -20,7 +19,12 @@ std::optional<Snapshot> read(const std::filesystem::path& file);
 std::filesystem::path channel(const std::filesystem::path& root, std::string_view output);
 std::filesystem::path make_directory(const std::filesystem::path& buildDir);
 std::string describe(const Snapshot& snapshot);
-}
+
+} // namespace mcpp::build::action_progress
+
+module :private;
+
+import nlohmann.json;
 
 namespace mcpp::build::action_progress {
 namespace {

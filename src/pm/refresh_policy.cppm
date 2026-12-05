@@ -17,12 +17,7 @@ export module mcpp.pm.refresh_policy;
 
 import std;
 import mcpp.config;
-import mcpp.log;
-import mcpp.effects;
-import mcpp.pm.index_contract;
-import mcpp.ui;
 import mcpp.provider;
-import mcpp.provider.select;
 
 export namespace mcpp::pm {
 
@@ -93,6 +88,14 @@ std::expected<void, std::string> force_refresh(const mcpp::provider::Location& e
 std::string staleness_note(const mcpp::provider::Location& env);
 
 } // namespace mcpp::pm
+
+module :private;
+
+import mcpp.log;
+import mcpp.effects;
+import mcpp.pm.index_contract;
+import mcpp.ui;
+import mcpp.provider.select;
 
 namespace mcpp::pm {
 

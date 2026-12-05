@@ -3,7 +3,6 @@
 export module mcpp.toolchain.model;
 
 import std;
-import mcpp.toolchain.triple;
 export import mcpp.toolchain.base;
 import mcpp.toolchain.platform;
 
@@ -35,9 +34,7 @@ enum class CompilerId { Unknown, GCC, Clang, MSVC };
 // different predicates in the same build.
 enum class Origin { Managed, SystemMsvc };
 
-inline std::string_view origin_name(Origin o) {
-    return o == Origin::SystemMsvc ? "system" : "managed";
-}
+std::string_view origin_name(Origin o);
 
 // Fine-grained sysroot paths derived from xpkgs payloads.
 // When populated, flags are assembled from these paths instead of --sysroot.
@@ -589,6 +586,18 @@ struct OutputRelocation {
     std::string_view auxNaming;
 };
 OutputRelocation output_relocation(const Toolchain& tc);
+
+} // namespace mcpp::toolchain
+
+module :private;
+
+import mcpp.toolchain.triple;
+
+namespace mcpp::toolchain {
+
+std::string_view origin_name(Origin o) {
+    return o == Origin::SystemMsvc ? "system" : "managed";
+}
 
 } // namespace mcpp::toolchain
 

@@ -6,49 +6,9 @@
 export module mcpp.doctor;
 
 import std;
-import mcpplibs.mwrap.libc;
-import mcpp.build.program_protocol;
-import mcpp.source_kind;
-import mcpp.manifest;
-import mcpp.bmi_cache.maintenance;
-import mcpp.build.prepare;
-import mcpp.build.refusal;
-import mcpp.targetside;
-import mcpp.wire;
-import mcpp.build.plan;
-import mcpp.build.flag_origins;
-import mcpp.build.runtime_validation;
-import mcpp.config;
-import mcpp.fallback.probe_sysroot;
-import mcpp.fallback.xlings_binary;
-import mcpp.fetcher.progress;
-import mcpp.home;
 import nlohmann.json;
-import mcpplibs.os.platform;
-import mcpplibs.os.windows;
-import mcpp.toolchain.platform;
-import mcpp.invocation;
-import mcpp.run;
-import mcpp.home.files;
-import mcpp.runtime.elf;
 import mcpp.pm.index_refresh;   // staleness_note for `mcpp why deps`
-import mcpp.pm.index_contract;  // the floor each index declares
-import mcpp.version;            // MCPP_VERSION, compared with each floor
-import mcpp.project;
-import mcpp.toolchain.detect;
-import mcpp.toolchain.msvc;
-import mcpp.toolchain.registry;
-import mcpp.toolchain.linkmodel;
-import mcpp.toolchain.stdmod;
-import mcpp.toolchain.abi;
 import mcpp.ui;
-import mcpp.diag;
-import mcpp.provider;
-import mcpp.provider.select;
-import mcpp.provider.network;
-import mcpplibs.os.fs;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::doctor {
 
@@ -58,35 +18,7 @@ namespace mcpp::doctor {
 //   0x...000f (RPATH)    Library rpath:   [/a/lib:/b/lib:...]
 // We pull the text inside the [...] and split on ':'. Exported so it can be
 // unit-tested without spawning a process. Empty entries are dropped.
-export std::vector<std::string> parse_readelf_runpath(std::string_view dump) {
-    std::vector<std::string> out;
-    std::size_t pos = 0;
-    while (pos < dump.size()) {
-        auto nl = dump.find('\n', pos);
-        std::string_view line = dump.substr(pos, nl == std::string_view::npos
-            ? std::string_view::npos : nl - pos);
-        pos = (nl == std::string_view::npos) ? dump.size() : nl + 1;
-
-        if (line.find("(RUNPATH)") == std::string_view::npos
-            && line.find("(RPATH)") == std::string_view::npos)
-            continue;
-        auto lb = line.find('[');
-        auto rb = line.find(']', lb == std::string_view::npos ? 0 : lb);
-        if (lb == std::string_view::npos || rb == std::string_view::npos || rb <= lb + 1)
-            continue;
-        std::string_view body = line.substr(lb + 1, rb - lb - 1);
-        std::size_t s = 0;
-        while (s <= body.size()) {
-            auto c = body.find(':', s);
-            std::string_view tok = body.substr(s, c == std::string_view::npos
-                ? std::string_view::npos : c - s);
-            if (!tok.empty()) out.emplace_back(tok);
-            if (c == std::string_view::npos) break;
-            s = c + 1;
-        }
-    }
-    return out;
-}
+export std::vector<std::string> parse_readelf_runpath(std::string_view dump);
 
 // A frozen copy of the BUILD MACHINE's own libc header, found in a GCC
 // payload's `include-fixed`.
@@ -122,6 +54,135 @@ export struct FixincludesFinding {
 // past that point (none does; it is fixincludes' own wording) is not this
 // function's concern.
 export std::vector<FixincludesFinding>
+find_fixincludes_banners(const std::filesystem::path& payloadRoot);
+
+// `mcpp self env`.
+export int env_report();
+
+// `mcpp self doctor`.
+export int doctor_report();
+
+// `mcpp why [topic]` / `mcpp resolve --explain`.
+
+export int why_toolchain_json(std::string_view target, std::string_view tcSpec);
+
+export int why_sources_json(std::string_view topic, std::string_view subject,
+                            const std::string& features);
+
+// ── `mcpp why build-programs` and `mcpp why compat` (mcpp#797) ───────────
+
+// `mcpp why target|flags|platform --format json`.
+export int why_target_or_flags_json(std::string_view topic, std::string_view target,
+                                    std::string_view unit, const std::string& features);
+
+// `mcpp why build-programs|compat|features --format json`: a record the
+// preparation wrote, read back.
+export int why_records_json(std::string_view topic, const std::string& features);
+
+export int why_report(const std::string& topic, const std::string& features,
+                      const std::string& subject = {}, const std::string& target = {});
+
+// ─── M6.1: `mcpp self ...` — about mcpp itself ──────────────────────────
+//
+// `self` is declared as a parent subcommand on the top-level App with
+// nested `doctor / env / version / explain` subcommands. Each nested
+// subcommand has its own action; these helpers wrap the bodies so we
+// can share `cmd_doctor` / `cmd_env` between top-level and `mcpp self`.
+
+// `mcpp self init [--force]`.
+export int self_init(bool force, std::string_view target = {});
+
+// `mcpp self store dedupe [--apply]` (design 2026-10-16 §8.5): the payloads
+// this home installed itself that an upstream has the same of -- namespace,
+// name, version and revision, complete there -- listed; with --apply each is
+// replaced by a link to the upstream's, atomically, one at a time.
+export int store_dedupe(bool apply);
+
+// `mcpp self config [--mirror CN|GLOBAL]` (mirror = raw option value).
+// `--cache-unused-days` and `--keep-days` (design 2026-10-31 §4.6, §8.4): the
+// retention of the shared build cache and of a project's build directories,
+// in config.toml. Negative values are refused; 0 keeps everything.
+export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays = {},
+                       std::optional<std::int64_t> keepDays = {}, bool json = false);
+
+} // namespace mcpp::doctor
+
+module :private;
+
+import mcpplibs.mwrap.libc;
+import mcpp.build.program_protocol;
+import mcpp.source_kind;
+import mcpp.manifest;
+import mcpp.bmi_cache.maintenance;
+import mcpp.build.prepare;
+import mcpp.build.refusal;
+import mcpp.targetside;
+import mcpp.wire;
+import mcpp.build.plan;
+import mcpp.build.flag_origins;
+import mcpp.build.runtime_validation;
+import mcpp.config;
+import mcpp.fallback.probe_sysroot;
+import mcpp.fallback.xlings_binary;
+import mcpp.fetcher.progress;
+import mcpp.home;
+import mcpplibs.os.platform;
+import mcpplibs.os.windows;
+import mcpp.toolchain.platform;
+import mcpp.invocation;
+import mcpp.run;
+import mcpp.home.files;
+import mcpp.runtime.elf;
+import mcpp.pm.index_contract;  // the floor each index declares
+import mcpp.version;            // MCPP_VERSION, compared with each floor
+import mcpp.project;
+import mcpp.toolchain.detect;
+import mcpp.toolchain.msvc;
+import mcpp.toolchain.registry;
+import mcpp.toolchain.linkmodel;
+import mcpp.toolchain.stdmod;
+import mcpp.toolchain.abi;
+import mcpp.diag;
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.provider.network;
+import mcpplibs.os.fs;
+
+namespace libc = mcpplibs::mwrap::libc::macros;
+
+namespace mcpp::doctor {
+
+std::vector<std::string> parse_readelf_runpath(std::string_view dump) {
+    std::vector<std::string> out;
+    std::size_t pos = 0;
+    while (pos < dump.size()) {
+        auto nl = dump.find('\n', pos);
+        std::string_view line = dump.substr(pos, nl == std::string_view::npos
+            ? std::string_view::npos : nl - pos);
+        pos = (nl == std::string_view::npos) ? dump.size() : nl + 1;
+
+        if (line.find("(RUNPATH)") == std::string_view::npos
+            && line.find("(RPATH)") == std::string_view::npos)
+            continue;
+        auto lb = line.find('[');
+        auto rb = line.find(']', lb == std::string_view::npos ? 0 : lb);
+        if (lb == std::string_view::npos || rb == std::string_view::npos || rb <= lb + 1)
+            continue;
+        std::string_view body = line.substr(lb + 1, rb - lb - 1);
+        std::size_t s = 0;
+        while (s <= body.size()) {
+            auto c = body.find(':', s);
+            std::string_view tok = body.substr(s, c == std::string_view::npos
+                ? std::string_view::npos : c - s);
+            if (!tok.empty()) out.emplace_back(tok);
+            if (c == std::string_view::npos) break;
+            s = c + 1;
+        }
+    }
+    return out;
+}
+
+std::vector<FixincludesFinding>
 find_fixincludes_banners(const std::filesystem::path& payloadRoot) {
     constexpr std::string_view kBanner = "auto-edited by fixincludes";
     constexpr std::size_t      kHeadBytes = 2048;
@@ -188,8 +249,7 @@ void report_home(const mcpp::config::GlobalConfig& cfg) {
 }
 }
 
-// `mcpp self env`.
-export int env_report() {
+int env_report() {
     auto cfg = mcpp::config::load_or_init(true, {}, {}, mcpp::config::Initialization::ReadOnly);
 
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
@@ -210,8 +270,7 @@ export int env_report() {
     return 0;
 }
 
-// `mcpp self doctor`.
-export int doctor_report() {
+int doctor_report() {
     int warns = 0, errors = 0;
     auto ok    = [](std::string_view m) { mcpp::ui::status("ok", m); };
     auto warn = [&](std::string_view m) { mcpp::diag::warning("doctor", m); ++warns; };
@@ -1166,8 +1225,6 @@ int print_stored_runtime_resolution() {
     return 0;
 }
 
-// `mcpp why [topic]` / `mcpp resolve --explain`.
-
 // THE SAME RESOLUTION `why toolchain` PRINTS, AS DATA.
 //
 // A build for one (target, toolchain) pair resolves five layers, a driver, a
@@ -1188,7 +1245,7 @@ int print_stored_runtime_resolution() {
 // why the target matrix can afford to ask it for every cell.
 nlohmann::json target_selection_json(const mcpp::build::BuildContext& ctx);
 
-export int why_toolchain_json(std::string_view target, std::string_view tcSpec) {
+int why_toolchain_json(std::string_view target, std::string_view tcSpec) {
     mcpp::build::BuildOverrides ov;
     ov.target_triple = std::string(target);
     // `MCPP_TOOLCHAIN`, not a field on the overrides — that is the channel
@@ -1439,7 +1496,7 @@ void print_sources(const std::vector<mcpp::build::SourceDecision>& sources,
 }
 } // namespace
 
-export int why_sources_json(std::string_view topic, std::string_view subject,
+int why_sources_json(std::string_view topic, std::string_view subject,
                             const std::string& features) {
     const bool wasQuiet = mcpp::ui::is_quiet();
     mcpp::ui::set_quiet(true);
@@ -1480,8 +1537,6 @@ export int why_sources_json(std::string_view topic, std::string_view subject,
     });
     return 0;
 }
-
-// ── `mcpp why build-programs` and `mcpp why compat` (mcpp#797) ───────────
 
 // The build programs' graphs of the project at `root`, read from the records
 // each graph writes beside its workspace (`programs.json`): which program is in
@@ -1593,8 +1648,7 @@ nlohmann::json platform_json(const mcpp::build::BuildContext& ctx) {
              {"warnings", f.warnings} };
 }
 
-// `mcpp why target|flags|platform --format json`.
-export int why_target_or_flags_json(std::string_view topic, std::string_view target,
+int why_target_or_flags_json(std::string_view topic, std::string_view target,
                                     std::string_view unit, const std::string& features) {
     const bool wasQuiet = mcpp::ui::is_quiet();
     mcpp::ui::set_quiet(true);
@@ -1625,9 +1679,7 @@ export int why_target_or_flags_json(std::string_view topic, std::string_view tar
     return ctx ? 0 : 2;
 }
 
-// `mcpp why build-programs|compat|features --format json`: a record the
-// preparation wrote, read back.
-export int why_records_json(std::string_view topic, const std::string& features) {
+int why_records_json(std::string_view topic, const std::string& features) {
     const bool wasQuiet = mcpp::ui::is_quiet();
     mcpp::ui::set_quiet(true);
     struct QuietGuard {
@@ -1658,8 +1710,8 @@ export int why_records_json(std::string_view topic, const std::string& features)
     return ctx ? 0 : 2;
 }
 
-export int why_report(const std::string& topic, const std::string& features,
-                      const std::string& subject = {}, const std::string& target = {}) {
+int why_report(const std::string& topic, const std::string& features,
+                      const std::string& subject, const std::string& target) {
     const bool all = topic.empty() || topic == "all";
     static constexpr std::string_view kTopics[] = {
         "all", "target", "toolchain", "sysroot", "runtime", "deps", "runners", "sources", "tool",
@@ -2007,15 +2059,7 @@ export int why_report(const std::string& topic, const std::string& features,
     return 0;
 }
 
-// ─── M6.1: `mcpp self ...` — about mcpp itself ──────────────────────────
-//
-// `self` is declared as a parent subcommand on the top-level App with
-// nested `doctor / env / version / explain` subcommands. Each nested
-// subcommand has its own action; these helpers wrap the bodies so we
-// can share `cmd_doctor` / `cmd_env` between top-level and `mcpp self`.
-
-// `mcpp self init [--force]`.
-export int self_init(bool force, std::string_view target = {}) {
+int self_init(bool force, std::string_view target) {
     if (!target.empty()) {
         // Hold the original home's lock from conflict inspection through
         // local initialization and atomic publication, never through a download.
@@ -2091,12 +2135,7 @@ std::string upper_ascii(std::string s) {
     return s;
 }
 
-
-// `mcpp self store dedupe [--apply]` (design 2026-10-16 §8.5): the payloads
-// this home installed itself that an upstream has the same of -- namespace,
-// name, version and revision, complete there -- listed; with --apply each is
-// replaced by a link to the upstream's, atomically, one at a time.
-export int store_dedupe(bool apply) {
+int store_dedupe(bool apply) {
     auto cfg = mcpp::config::load_or_init(/*quiet=*/true);
     if (!cfg) {
         mcpp::ui::error(cfg.error().message);
@@ -2128,12 +2167,8 @@ export int store_dedupe(bool apply) {
     return failed == 0 ? 0 : 1;
 }
 
-// `mcpp self config [--mirror CN|GLOBAL]` (mirror = raw option value).
-// `--cache-unused-days` and `--keep-days` (design 2026-10-31 §4.6, §8.4): the
-// retention of the shared build cache and of a project's build directories,
-// in config.toml. Negative values are refused; 0 keeps everything.
-export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays = {},
-                       std::optional<std::int64_t> keepDays = {}, bool json = false) {
+int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
+                       std::optional<std::int64_t> keepDays, bool json) {
     if (cacheUnusedDays || keepDays) {
         auto cfg = mcpp::config::load_or_init(/*quiet=*/false, {}, {},
                                               mcpp::config::Initialization::Local);
@@ -2217,3 +2252,4 @@ export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnus
 }
 
 } // namespace mcpp::doctor
+

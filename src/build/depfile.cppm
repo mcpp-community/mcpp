@@ -17,30 +17,13 @@
 export module mcpp.build.depfile;
 
 import std;
-import nlohmann.json;
 
 export namespace mcpp::build::depfile {
 
 // The first line, then every following line up to the first one that starts
 // with a character other than a space. An empty line does not end the record,
 // as it does not for the awk program.
-inline std::string first_record(std::string_view raw) {
-    std::string out;
-    std::size_t at = 0;
-    bool first = true;
-    while (at < raw.size()) {
-        auto nl = raw.find('\n', at);
-        const auto end = nl == std::string_view::npos ? raw.size() : nl + 1;
-        const auto line = raw.substr(at, end - at);
-        if (!first && !line.empty() && line.front() != ' ' && line.front() != '\n'
-            && line.front() != '\r')
-            break;
-        out.append(line);
-        first = false;
-        at = end;
-    }
-    return out;
-}
+std::string first_record(std::string_view raw);
 
 // THE FILES cl.exe'S RECORD NAMES (mcpp#970, design 2026-11-19 §20 T1).
 //
@@ -81,6 +64,51 @@ struct SourceRecord {
 
 namespace detail {
 
+std::string generic(std::string_view path);
+
+bool same_text(std::string_view a, std::string_view b, bool fold);
+
+// The part of `path` below `dir`, when `path` is beneath it.
+std::optional<std::string_view> below(std::string_view path, std::string_view dir, bool fold);
+
+// `path` with its first `count` names after the root as the file system spells
+// them, and the rest as written; empty when it has fewer.
+std::string respelled_prefix(std::string_view path, std::size_t count, const SourceRecord& in);
+
+} // namespace detail
+
+std::expected<std::vector<std::string>, std::string> inputs_from_source_dependencies(const SourceRecord& in);
+
+} // namespace mcpp::build::depfile
+
+module :private;
+
+import nlohmann.json;
+
+namespace mcpp::build::depfile {
+
+std::string first_record(std::string_view raw) {
+    std::string out;
+    std::size_t at = 0;
+    bool first = true;
+    while (at < raw.size()) {
+        auto nl = raw.find('\n', at);
+        const auto end = nl == std::string_view::npos ? raw.size() : nl + 1;
+        const auto line = raw.substr(at, end - at);
+        if (!first && !line.empty() && line.front() != ' ' && line.front() != '\n'
+            && line.front() != '\r')
+            break;
+        out.append(line);
+        first = false;
+        at = end;
+    }
+    return out;
+}
+
+} // namespace mcpp::build::depfile
+
+namespace mcpp::build::depfile::detail {
+
 std::string generic(std::string_view path) {
     std::string out(path);
     std::ranges::replace(out, '\\', '/');
@@ -99,15 +127,12 @@ bool same_text(std::string_view a, std::string_view b, bool fold) {
     return true;
 }
 
-// The part of `path` below `dir`, when `path` is beneath it.
 std::optional<std::string_view> below(std::string_view path, std::string_view dir, bool fold) {
     if (dir.empty() || path.size() <= dir.size() + 1) return std::nullopt;
     if (!same_text(path.substr(0, dir.size()), dir, fold) || path[dir.size()] != '/') return std::nullopt;
     return path.substr(dir.size() + 1);
 }
 
-// `path` with its first `count` names after the root as the file system spells
-// them, and the rest as written; empty when it has fewer.
 std::string respelled_prefix(std::string_view path, std::size_t count, const SourceRecord& in) {
     const auto root = path.find('/');
     if (root == std::string_view::npos) return {};
@@ -123,7 +148,9 @@ std::string respelled_prefix(std::string_view path, std::size_t count, const Sou
     return at < path.size() ? out + '/' + std::string(path.substr(at)) : out;
 }
 
-} // namespace detail
+} // namespace mcpp::build::depfile::detail
+
+namespace mcpp::build::depfile {
 
 std::expected<std::vector<std::string>, std::string> inputs_from_source_dependencies(const SourceRecord& in) {
     const auto doc = nlohmann::json::parse(in.record, nullptr, false);
@@ -164,3 +191,4 @@ std::expected<std::vector<std::string>, std::string> inputs_from_source_dependen
 }
 
 } // namespace mcpp::build::depfile
+

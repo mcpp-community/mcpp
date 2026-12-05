@@ -41,27 +41,9 @@ struct PackageRef {
     std::string version;   // empty = unpinned; otherwise a version or a requirement
 };
 
-PackageRef parse_ref(std::string_view spec) {
-    PackageRef r;
-    std::string_view rest = spec;
-    if (auto colon = rest.find(':'); colon != std::string_view::npos) {
-        r.ns = std::string(rest.substr(0, colon));
-        rest = rest.substr(colon + 1);
-    } else {
-        r.ns = "xim";
-    }
-    if (auto at = rest.find('@'); at != std::string_view::npos) {
-        r.name = std::string(rest.substr(0, at));
-        r.version = std::string(rest.substr(at + 1));
-    } else {
-        r.name = std::string(rest);
-    }
-    return r;
-}
+PackageRef parse_ref(std::string_view spec);
 
-std::string to_string(const PackageRef& r) {
-    return r.version.empty() ? std::format("{}:{}", r.ns, r.name) : std::format("{}:{}@{}", r.ns, r.name, r.version);
-}
+std::string to_string(const PackageRef& r);
 
 // ─── What an operation says while it runs ──────────────────────────
 
@@ -239,16 +221,7 @@ struct Info {
 };
 
 // "glibc@2.39" -> "linux-<arch>-glibc": the runtime string says its family.
-std::string family_of(std::string_view runtime, std::string_view arch = "x86_64") {
-    const auto at   = runtime.find('@');
-    const auto name = runtime.substr(0, at == std::string_view::npos ? runtime.size() : at);
-    if (name == "glibc")     return std::format("linux-{}-glibc", arch);
-    if (name == "musl")      return std::format("linux-{}-musl", arch);
-    if (name == "wasi-libc") return "wasm32-wasi";
-    if (name == "macos_sdk") return std::format("darwin-{}", arch);
-    if (name == "ucrt")      return std::format("windows-{}-ucrt", arch);
-    return "unknown";
-}
+std::string family_of(std::string_view runtime, std::string_view arch = "x86_64");
 
 } // namespace runtime_info
 
@@ -535,3 +508,47 @@ public:
 };
 
 } // namespace mcpp::provider
+
+module :private;
+
+namespace mcpp::provider {
+
+PackageRef parse_ref(std::string_view spec) {
+    PackageRef r;
+    std::string_view rest = spec;
+    if (auto colon = rest.find(':'); colon != std::string_view::npos) {
+        r.ns = std::string(rest.substr(0, colon));
+        rest = rest.substr(colon + 1);
+    } else {
+        r.ns = "xim";
+    }
+    if (auto at = rest.find('@'); at != std::string_view::npos) {
+        r.name = std::string(rest.substr(0, at));
+        r.version = std::string(rest.substr(at + 1));
+    } else {
+        r.name = std::string(rest);
+    }
+    return r;
+}
+
+std::string to_string(const PackageRef& r) {
+    return r.version.empty() ? std::format("{}:{}", r.ns, r.name) : std::format("{}:{}@{}", r.ns, r.name, r.version);
+}
+
+} // namespace mcpp::provider
+
+namespace mcpp::provider::runtime_info {
+
+std::string family_of(std::string_view runtime, std::string_view arch) {
+    const auto at   = runtime.find('@');
+    const auto name = runtime.substr(0, at == std::string_view::npos ? runtime.size() : at);
+    if (name == "glibc")     return std::format("linux-{}-glibc", arch);
+    if (name == "musl")      return std::format("linux-{}-musl", arch);
+    if (name == "wasi-libc") return "wasm32-wasi";
+    if (name == "macos_sdk") return std::format("darwin-{}", arch);
+    if (name == "ucrt")      return std::format("windows-{}-ucrt", arch);
+    return "unknown";
+}
+
+} // namespace mcpp::provider::runtime_info
+

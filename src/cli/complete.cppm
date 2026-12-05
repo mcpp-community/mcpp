@@ -15,14 +15,6 @@
 export module mcpp.cli.complete;
 
 import std;
-import mcpp.manifest;
-import mcpp.project;
-import mcpp.home;
-import mcpp.config;
-import mcpp.provider;
-import mcpp.provider.select;
-import mcpp.toolchain.payloads;
-import mcpp.toolchain.target_rows;
 
 export namespace mcpp::cli::complete {
 
@@ -34,6 +26,17 @@ std::vector<std::string> toolchains(std::string_view prefix);
 std::vector<std::string> index_packages(std::string_view prefix);
 
 } // namespace mcpp::cli::complete
+
+module :private;
+
+import mcpp.manifest;
+import mcpp.project;
+import mcpp.home;
+import mcpp.config;
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.toolchain.payloads;
+import mcpp.toolchain.target_rows;
 
 namespace mcpp::cli::complete {
 

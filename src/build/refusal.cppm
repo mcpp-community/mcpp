@@ -32,8 +32,6 @@
 export module mcpp.build.refusal;
 
 import std;
-import mcpp.effects;
-import mcpp.surface;
 
 export namespace mcpp::build::refusal {
 
@@ -384,6 +382,11 @@ Code take_refused();
 std::vector<Code> codes();
 
 } // namespace mcpp::build::refusal
+
+module :private;
+
+import mcpp.effects;
+import mcpp.surface;
 
 // ── implementation ──────────────────────────────────────────────────────────
 

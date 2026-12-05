@@ -3,18 +3,30 @@
 export module mcpp.build.configure;
 
 import std;
+import mcpp.build.plan;
+import mcpp.build.prepare;
+
+export namespace mcpp::build {
+
+std::expected<std::size_t, std::string>
+stage_configure_prerequisites(const BuildPlan& plan);
+
+int run_configure_plan(BuildContext& ctx, bool verbose);
+
+} // namespace mcpp::build
+
+module :private;
+
 import mcpp.build.backend;
 import mcpp.build.execute;
 import mcpp.build.ninja;
-import mcpp.build.plan;
-import mcpp.build.prepare;
 import mcpp.build.stage;
 import mcpp.diag;
 import mcpp.toolchain.model;
 import mcpp.toolchain.registry;
 import mcpp.ui;
 
-export namespace mcpp::build {
+namespace mcpp::build {
 
 std::expected<std::size_t, std::string>
 stage_configure_prerequisites(const BuildPlan& plan) {
@@ -120,3 +132,4 @@ int run_configure_plan(BuildContext& ctx, bool verbose) {
 }
 
 } // namespace mcpp::build
+

@@ -37,40 +37,18 @@ module;
 export module mcpp.pack;
 
 import std;
-import mcpp.build.loader_contract;
-import mcpp.build.stage;      // place_runtime_dlls publishes through the staging primitive
-import mcpp.build.runtime_placement;   // and decides the C++ runtime's names by the plan's rule
 import mcpp.config;
 import mcpp.pack.binfmt;
 import mcpp.pack.host_requirements;
-import mcpp.pack.relocate;
 import mcpp.pack.stage_tree;
 import mcpp.pack.strip;
-import mcpp.pack.zip;
-import mcpp.pack.polyglot;
 import mcpp.pack.compress;
-import mcpp.pack.distribution;
-import mcpp.modgraph.glob;     // [pack] include / exclude
-import mcpp.modgraph.scanner;  // license_files globs (design 2026-11-16 §4.3)
 import mcpplibs.os.platform;
 import mcpp.toolchain.platform;
-import mcpp.invocation;
-import mcpp.effects;
-import mcpp.build.command_line;
 import mcpp.run;
-import mcpp.provider;
-import mcpp.provider.select;
 import mcpp.manifest;
-import mcpp.libs.toml;           // a generated manifest quotes its keys (mcpp#911 B1)
-import mcpp.project;              // the effective manifest a build reads
-import mcpp.build.prepare_inputs;  // cfgpred: the target's conditional tables
-import mcpp.toolchain.triple;
-import mcpp.toolchain.target_schema;
 import mcpp.toolchain.target_rows;   // the rows of a system a platform defines (G10)
-import mcpp.toolchain.base;
 import mcpp.ui;
-import mcpp.diag;
-import mcpp.runtime.elf;
 import mcpp.platform;
 
 export namespace mcpp::pack {
@@ -129,11 +107,7 @@ struct LoadedLeg {
 // one enum value, so it is tested without building a Plan.
 enum class ClosureUnavailableOutcome { CommandFails, StageWithoutClosure };
 
-ClosureUnavailableOutcome closure_unavailable_outcome(Format format) {
-    return format == Format::Dispatched
-        ? ClosureUnavailableOutcome::StageWithoutClosure
-        : ClosureUnavailableOutcome::CommandFails;
-}
+ClosureUnavailableOutcome closure_unavailable_outcome(Format format);
 
 struct Options {
     Mode                            mode         = Mode::BundleProject;
@@ -671,6 +645,41 @@ std::optional<Mode> parse_mode(std::string_view s);
 // import of mcpp.cli (a segmentation fault reading the BMIs, mcpp#1027).
 std::vector<std::string> shared_library_floors(const std::filesystem::path& artifact,
                                                std::string_view cxxRuntimeDep);
+
+} // namespace mcpp::pack
+
+module :private;
+
+import mcpp.build.loader_contract;
+import mcpp.build.stage;      // place_runtime_dlls publishes through the staging primitive
+import mcpp.build.runtime_placement;   // and decides the C++ runtime's names by the plan's rule
+import mcpp.pack.relocate;
+import mcpp.pack.zip;
+import mcpp.pack.polyglot;
+import mcpp.pack.distribution;
+import mcpp.modgraph.glob;     // [pack] include / exclude
+import mcpp.modgraph.scanner;  // license_files globs (design 2026-11-16 §4.3)
+import mcpp.invocation;
+import mcpp.effects;
+import mcpp.build.command_line;
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.libs.toml;           // a generated manifest quotes its keys (mcpp#911 B1)
+import mcpp.project;              // the effective manifest a build reads
+import mcpp.build.prepare_inputs;  // cfgpred: the target's conditional tables
+import mcpp.toolchain.triple;
+import mcpp.toolchain.target_schema;
+import mcpp.toolchain.base;
+import mcpp.diag;
+import mcpp.runtime.elf;
+
+namespace mcpp::pack {
+
+ClosureUnavailableOutcome closure_unavailable_outcome(Format format) {
+    return format == Format::Dispatched
+        ? ClosureUnavailableOutcome::StageWithoutClosure
+        : ClosureUnavailableOutcome::CommandFails;
+}
 
 } // namespace mcpp::pack
 

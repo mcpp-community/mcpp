@@ -40,6 +40,8 @@ void exercised(std::string_view kind, std::string_view name);
 
 } // namespace mcpp::surface
 
+module :private;
+
 namespace mcpp::surface {
 
 std::string line(const Item& item) { return std::format("{} {}\n", item.kind, item.name); }

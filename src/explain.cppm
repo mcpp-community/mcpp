@@ -31,6 +31,8 @@ const Entry* find(std::string_view code);
 
 } // namespace mcpp::explain
 
+module :private;
+
 namespace mcpp::explain {
 namespace {
 

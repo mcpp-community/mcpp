@@ -233,7 +233,9 @@ nlohmann::json listing_json(const Report& r);
 // A case's steps as B4 and the records write them (P5.6).
 nlohmann::json steps_json(const std::vector<Step>& steps);
 
-}  // namespace mcpp::build::test_protocol
+} // namespace mcpp::build::test_protocol
+
+module :private;
 
 namespace mcpp::build::test_protocol {
 
@@ -445,7 +447,6 @@ std::vector<ReportReader::Change> ReportReader::poll(const std::filesystem::path
     offset_ += at;
     return out;
 }
-
 
 Report ReportReader::finish(int exitStatus) {
     for (auto& c : r_.cases)

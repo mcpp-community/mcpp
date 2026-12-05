@@ -35,7 +35,6 @@ export module mcpp.diag;
 import std;
 import mcpp.log;
 import mcpp.notice;
-import mcpp.surface;   // a registered notice is an item of the surface
 import mcpp.ui;
 
 export namespace mcpp::diag {
@@ -143,6 +142,10 @@ std::vector<Record> records();
 void reset();
 
 } // namespace mcpp::diag
+
+module :private;
+
+import mcpp.surface;   // a registered notice is an item of the surface
 
 // ── implementation ──────────────────────────────────────────────────────────
 

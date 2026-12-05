@@ -6,34 +6,23 @@
 export module mcpp.build.plan;
 
 import std;
-import mcpp.pm.patch;          // a variant's name (design 2026-11-02 §14.1)
 import mcpp.build.graph_shape;
 import mcpp.build.refusal;
 import mcpp.targetside;
-import mcpp.build.loader_contract;
 import mcpp.manifest;
 import mcpp.source_kind;
 import mcpp.modgraph.graph;
 import mcpp.modgraph.scanner;
-import mcpp.modgraph.glob;     // a deploy glob's fixed directory (design 2026-11-16 §4.1)
-import mcpp.toolchain.cppfly;
 import mcpp.toolchain.detect;
-import mcpp.toolchain.dialect;
 import mcpp.toolchain.fingerprint;
-import mcpp.toolchain.linkmodel;
-import mcpp.toolchain.triple;
 import mcpp.toolchain.target_rows;   // a row's fixed executable suffix (N48)
-import mcpp.pack.prebuilt;   // is_distribution_package — a shipped shared lib is not rebuilt
 import mcpplibs.os.platform;
 import mcpp.toolchain.platform;
 import mcpp.runtime.search;
-import mcpp.runtime.env_contract;
 import mcpp.runtime.binding;
 import mcpp.provider;
-import mcpp.provider.select;
 import mcpp.home;
 import mcpp.home.files;
-import mcpp.diag;
 import mcpp.platform;
 
 export namespace mcpp::build {
@@ -853,19 +842,7 @@ struct BuildPlan {
 // Exchange a link group's fields with the plan's own. Called twice, it
 // restores both; between the calls, the plan describes the group's units to
 // every reader of those fields (`compute_flags` in particular).
-void swap_link_group(BuildPlan& plan, BuildPlan::LinkGroup& g) {
-    std::swap(plan.manifest.buildConfig.ldflags, g.ldflags);
-    std::swap(plan.runtimeLibraryDirs, g.runtimeLibraryDirs);
-    std::swap(plan.depRuntimeLibraryDirs, g.depRuntimeLibraryDirs);
-    std::swap(plan.runtimeRequirements, g.runtimeRequirements);
-    std::swap(plan.runtimeArtifacts, g.runtimeArtifacts);
-    std::swap(plan.linkIntent, g.linkIntent);
-    std::swap(plan.runtimeDeployFiles, g.runtimeDeployFiles);
-    std::swap(plan.runtimeDlopenLibs, g.runtimeDlopenLibs);
-    std::swap(plan.runtimeCapabilities, g.runtimeCapabilities);
-    std::swap(plan.runtimeProviders, g.runtimeProviders);
-    std::swap(plan.productDir, g.productDir);
-}
+void swap_link_group(BuildPlan& plan, BuildPlan::LinkGroup& g);
 
 // Merge the generic facts exported by the already-selected xlings
 // RuntimeBinding.  This is data ingestion only: xlings has already selected
@@ -1069,6 +1046,38 @@ trim_map(const std::vector<mcpp::modgraph::PackageRoot>& packages,
          const std::filesystem::path& outputDir,
          const std::vector<std::filesystem::path>& storeRoots,
          const std::vector<char>& keep = {});
+
+} // namespace mcpp::build
+
+module :private;
+
+import mcpp.pm.patch;          // a variant's name (design 2026-11-02 §14.1)
+import mcpp.build.loader_contract;
+import mcpp.modgraph.glob;     // a deploy glob's fixed directory (design 2026-11-16 §4.1)
+import mcpp.toolchain.cppfly;
+import mcpp.toolchain.dialect;
+import mcpp.toolchain.linkmodel;
+import mcpp.toolchain.triple;
+import mcpp.pack.prebuilt;   // is_distribution_package — a shipped shared lib is not rebuilt
+import mcpp.runtime.env_contract;
+import mcpp.provider.select;
+import mcpp.diag;
+
+namespace mcpp::build {
+
+void swap_link_group(BuildPlan& plan, BuildPlan::LinkGroup& g) {
+    std::swap(plan.manifest.buildConfig.ldflags, g.ldflags);
+    std::swap(plan.runtimeLibraryDirs, g.runtimeLibraryDirs);
+    std::swap(plan.depRuntimeLibraryDirs, g.depRuntimeLibraryDirs);
+    std::swap(plan.runtimeRequirements, g.runtimeRequirements);
+    std::swap(plan.runtimeArtifacts, g.runtimeArtifacts);
+    std::swap(plan.linkIntent, g.linkIntent);
+    std::swap(plan.runtimeDeployFiles, g.runtimeDeployFiles);
+    std::swap(plan.runtimeDlopenLibs, g.runtimeDlopenLibs);
+    std::swap(plan.runtimeCapabilities, g.runtimeCapabilities);
+    std::swap(plan.runtimeProviders, g.runtimeProviders);
+    std::swap(plan.productDir, g.productDir);
+}
 
 } // namespace mcpp::build
 
@@ -3556,7 +3565,6 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             lu.objects.push_back(cu.object);
         }
     };
-
 
     // THE PROGRAMS A CONSUMER SHIPS FROM ITS DEPENDENCIES (mcpp#711).
     //

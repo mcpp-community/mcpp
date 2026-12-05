@@ -11,7 +11,6 @@ export module mcpp.toolchain.target_rows;
 
 import std;
 import mcpp.toolchain.target_schema;
-import mcpp.toolchain.builtin_targets;
 
 export namespace mcpp::toolchain::target {
 
@@ -69,6 +68,10 @@ bool defines_env(std::string_view os, std::string_view env);
 const Row* defined_row(std::string_view triple);
 
 } // namespace mcpp::toolchain::target
+
+module :private;
+
+import mcpp.toolchain.builtin_targets;
 
 namespace mcpp::toolchain::target {
 

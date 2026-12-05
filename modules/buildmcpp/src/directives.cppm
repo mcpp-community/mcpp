@@ -39,12 +39,9 @@ export module mcpp.build.directives;
 
 import std;
 import mcpp.build.program_protocol;
-import nlohmann.json;
 import mcpp.manifest;
 import mcpp.source_kind;
 import mcpp.toolchain.dialect;
-import mcpp.toolchain.fingerprint;   // hash_string for the glob fingerprint
-import mcpp.modgraph.glob;           // the one path-glob matcher
 
 export namespace mcpp::build::directives {
 
@@ -804,6 +801,12 @@ void fold_private_tail(Usage& dst, const mcpp::manifest::Manifest& ran, const Ma
 }
 
 } // namespace mcpp::build::directives
+
+module :private;
+
+import nlohmann.json;
+import mcpp.toolchain.fingerprint;   // hash_string for the glob fingerprint
+import mcpp.modgraph.glob;           // the one path-glob matcher
 
 namespace mcpp::build::directives {
 

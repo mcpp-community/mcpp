@@ -17,33 +17,17 @@
 export module mcpp.config;
 
 import std;
-import mcpplibs.mwrap.libc;
 import mcpp.home;
-import mcpp.modgraph.glob;   // try_narrow: the one UTF-8 spelling of a path
 import mcpp.libs.toml;
-import mcpp.libs.path_identity;
 import mcpp.manifest.platform;
-import mcpp.manifest.platform_toml;
 import nlohmann.json;
 import mcpp.pm.index_spec;
 import mcpp.provider;
 import mcpp.provider.select;
-import mcpp.provider.roots;
 import mcpplibs.os.platform;
-import mcpplibs.os.windows;
-import mcpplibs.os.env;
-import mcpp.invocation;
-import mcpp.effects;
-import mcpp.home.files;
-import mcpp.log;
 import mcpp.diag;
 import mcpp.ui;
 import mcpp.provider.network;
-import mcpp.toolchain.triple;   // pins: the host's first run, named in a hint
-import mcpp.fallback.xlings_binary;
-import mcpp.fallback.config_migration;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 export namespace mcpp::config {
 
@@ -223,47 +207,19 @@ struct GlobalConfig {
 };
 
 // Create an xlings::Env from the resolved GlobalConfig.
-mcpp::provider::Location make_xlings_env(const GlobalConfig& cfg) {
-    if constexpr (mcpplibs::os::is_windows) {
-        // On Windows, the copied xlings binary in the sandbox may not function
-        // correctly for large package installs (missing runtime environment).
-        // When MCPP_VENDORED_XLINGS is set, use the original xlings binary
-        // directly — it has the full xlings runtime. The XLINGS_HOME env var
-        // ensures packages are installed into the mcpp sandbox.
-        if (auto e = mcpp::invocation::get("MCPP_VENDORED_XLINGS")) {
-            std::filesystem::path vendored{*e};
-            if (std::filesystem::exists(vendored))
-                return { vendored, cfg.xlingsHome() };
-        }
-    }
-    return { cfg.xlingsBinary, cfg.xlingsHome() };
-}
+mcpp::provider::Location make_xlings_env(const GlobalConfig& cfg);
 
 // Create an xlings::Env that targets the project-level .mcpp/ directory.
 // Used when custom (non-builtin) indices are configured in mcpp.toml.
 mcpp::provider::Location make_project_xlings_env(const GlobalConfig& cfg,
-                                           const std::filesystem::path& projectDir) {
-    return { cfg.xlingsBinary, cfg.xlingsHome(), projectDir / ".mcpp" };
-}
+                                           const std::filesystem::path& projectDir);
 
 std::vector<std::filesystem::path>
-project_xlings_data_roots(const std::filesystem::path& projectDir)
-{
-    auto dotMcpp = projectDir / ".mcpp";
-    return {
-        dotMcpp / "data",
-        dotMcpp / ".xlings" / "data",
-    };
-}
+project_xlings_data_roots(const std::filesystem::path& projectDir);
 
 std::filesystem::path
 resolve_project_index_path(const std::filesystem::path& projectDir,
-                           const mcpp::pm::IndexSpec& spec)
-{
-    auto source = spec.path;
-    if (source.is_relative()) source = projectDir / source;
-    return source.lexically_normal();
-}
+                           const mcpp::pm::IndexSpec& spec);
 
 // ONE LOCATION IS ONE INDEX (design 2026-11-22 §6.2). Two entries of the
 // effective `[indices]` -- one manifest's, or a member's beside its
@@ -275,152 +231,37 @@ resolve_project_index_path(const std::filesystem::path& projectDir,
 // workspace's `compat`. Empty when every location has one name; otherwise the
 // refusal, naming both entries, the location and the remedy.
 std::string index_location_named_twice(const std::filesystem::path& projectDir,
-                                       const std::map<std::string, mcpp::pm::IndexSpec>& indices)
-{
-    std::map<std::filesystem::path, std::string> dirs;
-    std::map<std::string, std::string> repos;
-    for (auto const& [name, spec] : indices) {
-        if (spec.is_builtin()) continue;
-        std::string first, where;
-        if (spec.is_local()) {
-            const auto written = resolve_project_index_path(projectDir, spec);
-            std::error_code ec;
-            auto dir = std::filesystem::weakly_canonical(written, ec);
-            if (ec) dir = written;
-            // `<dir>/..` normalises to `<parent>/`, and a directory not yet
-            // present keeps that spelling through weakly_canonical.
-            if (!dir.has_filename() && dir.has_relative_path()) dir = dir.parent_path();
-            auto [it, fresh] = dirs.try_emplace(dir, name);
-            if (fresh) continue;
-            const auto text = dir.generic_u8string();
-            first = it->second;
-            where = std::format("the directory {}", std::string(text.begin(), text.end()));
-        } else {
-            const auto pin = !spec.rev.empty() ? "rev " + spec.rev : !spec.tag.empty() ? "tag " + spec.tag
-                           : !spec.branch.empty() ? "branch " + spec.branch : std::string("its default branch");
-            auto [it, fresh] = repos.try_emplace(spec.url + "\n" + pin, name);
-            if (fresh) continue;
-            first = it->second;
-            where = std::format("the repository {} at {}", spec.url, pin);
-        }
-        return std::format(
-            "[indices] `{}` and `{}` name one index, {}: each of its packages would be two candidates of "
-            "one name, and installing one is refused as ambiguous [index-location-named-twice]\n"
-            "       Keep one name for the location: drop one entry, or, when one of them is a "
-            "[workspace.indices] entry, state the index in the members that use it instead.",
-            first, name, where);
-    }
-    return {};
-}
+                                       const std::map<std::string, mcpp::pm::IndexSpec>& indices);
 
-bool project_index_data_initialized(const std::filesystem::path& projectDir)
-{
-    for (auto const& data : project_xlings_data_roots(projectDir))
-        if (mcpp::provider::layout().index_data_present(data)) return true;
-    return false;
-}
+bool project_index_data_initialized(const std::filesystem::path& projectDir);
 
 // Check that the sandbox bootstrap completed successfully.
 // Returns empty string if ok, or a description of what's missing.
-std::string check_base_init(const GlobalConfig& cfg) {
-    auto xlEnv = make_xlings_env(cfg);
-    struct Check { std::string_view name; std::filesystem::path path; };
-
-    auto ninjaRoot = mcpp::provider::open(xlEnv)->versions("ninja");
-    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::exe_suffix);
-
-    // Check xlings binary
-    if (!std::filesystem::exists(cfg.xlingsBinary))
-        return std::format("xlings binary missing: {}", cfg.xlingsBinary.string());
-
-    // The provider's own environment, initialised once.
-    if (!mcpp::provider::open(xlEnv)->initialized())
-        return "the provider's environment is not initialized";
-
-    // PATCHELF IS NOT ASKED FOR HERE (design 2026-11-21, offline and toolchain
-    // defaults §3.3). A payload's install declares it as a build dependency and
-    // the provider installs it then; mcpp itself runs it only when it packs
-    // (`sandbox_patchelf`), which asks for it there. Requiring it of every
-    // build refused one with the machine's toolchain and `glibc@system`, which
-    // relocates nothing.
-
-    // Ninja: the store's, or the machine's when the run allows it.
-    bool ninjaOk = false;
-    if (std::filesystem::exists(ninjaRoot)) {
-        std::error_code ec;
-        for (auto& v : std::filesystem::directory_iterator(ninjaRoot, ec)) {
-            if (std::filesystem::exists(v.path() / ninja_name)) { ninjaOk = true; break; }
-        }
-    }
-    if (!ninjaOk && mcpp::effects::host_tool_allowed("ninja") && mcpp::invocation::which(ninja_name))
-        ninjaOk = true;
-    if (!ninjaOk)
-        return mcpp::effects::host_tool_allowed("ninja")
-            ? std::string("ninja missing from sandbox and from PATH ([build] allow_host_tools names it)")
-            : std::string("ninja missing from sandbox");
-
-    return {};  // all ok
-}
+std::string check_base_init(const GlobalConfig& cfg);
 
 // THE MIRROR MCPP CHOSE (design 2026-11-27 §3.13.2, items 3 to 7): the value it
 // wrote and why, `CN: time zone Asia/Shanghai`, beside the provider's
 // configuration. The file marks the value as inferred, which the first check
 // of the network may correct; a value the user states removes it.
-std::filesystem::path mirror_basis_file(const std::filesystem::path& xlingsHome) {
-    return xlingsHome / ".mcpp-mirror";
-}
+std::filesystem::path mirror_basis_file(const std::filesystem::path& xlingsHome);
 
-std::optional<std::string> mirror_basis(const std::filesystem::path& xlingsHome) {
-    std::ifstream in(mirror_basis_file(xlingsHome), std::ios::binary);
-    std::string line;
-    if (!in || !std::getline(in, line) || line.empty()) return std::nullopt;
-    return line;
-}
+std::optional<std::string> mirror_basis(const std::filesystem::path& xlingsHome);
 
-void write_mirror_basis(const std::filesystem::path& xlingsHome, std::string_view mirror, std::string_view why) {
-    std::ofstream(mirror_basis_file(xlingsHome), std::ios::binary | std::ios::trunc) << mirror << ": " << why << "\n";
-    mcpp::log::verbose("network", std::format("mirror {}: {}", mirror, why));
-}
+void write_mirror_basis(const std::filesystem::path& xlingsHome, std::string_view mirror, std::string_view why);
 
-void forget_mirror_basis(const std::filesystem::path& xlingsHome) {
-    std::error_code ec;
-    std::filesystem::remove(mirror_basis_file(xlingsHome), ec);
-}
+void forget_mirror_basis(const std::filesystem::path& xlingsHome);
 
 // Why the mirror in effect is the one: what mcpp inferred it from, or the
 // user's statement.
-std::string mirror_reason(const std::filesystem::path& xlingsHome, std::string_view mirror) {
-    if (mirror.empty()) return "none stated; a new home is given one";
-    if (const auto basis = mirror_basis(xlingsHome); basis && basis->starts_with(std::string(mirror) + ": "))
-        return basis->substr(mirror.size() + 2);
-    return "stated with mcpp self config --mirror";
-}
+std::string mirror_reason(const std::filesystem::path& xlingsHome, std::string_view mirror);
 
 // The mirror in effect and why, for `mcpp self doctor` and `mcpp self config`.
-std::string describe_mirror(const std::filesystem::path& xlingsHome, std::string_view mirror) {
-    if (mirror.empty()) return mirror_reason(xlingsHome, mirror);
-    return std::format("{} ({})", mirror, mirror_reason(xlingsHome, mirror));
-}
+std::string describe_mirror(const std::filesystem::path& xlingsHome, std::string_view mirror);
 
 // The first check of a home whose mirror mcpp inferred: the inference stands
 // unless its region was not reached and the other region was.
 void check_inferred_mirror(const std::filesystem::path& xlingsHome, const mcpp::provider::Provider& provider,
-                           const mcpp::provider::NetworkReport& report) {
-    namespace net = mcpp::provider::network;
-    const auto basis = mirror_basis(xlingsHome);
-    const auto current = provider.mirror();
-    if (!basis || current.empty() || !basis->starts_with(current + ": ")) return;
-    bool reached = false, otherReached = false;
-    for (const auto& e : report.endpoints) {
-        if (e.region == current) reached |= e.reachable;
-        else if (e.region == net::other(current)) otherReached |= e.reachable;
-    }
-    const auto chosen = net::checked(current, reached, otherReached);
-    if (chosen == current) return;
-    if (provider.set_mirror(chosen, /*quiet=*/true) != 0) return;
-    write_mirror_basis(xlingsHome, chosen, std::format("{}; {} was not reached and {} was",
-                       basis->substr(current.size() + 2), net::host(current), net::host(chosen)));
-}
+                           const mcpp::provider::NetworkReport& report);
 
 // THE NETWORK, IN ONE LINE (design 2026-11-27 §3.13.2, items 8 to 10): the
 // sources reached of those checked; each source is in --verbose. A source not
@@ -429,61 +270,11 @@ void check_inferred_mirror(const std::filesystem::path& xlingsHome, const mcpp::
 // failure never prevents reuse of installed tools, and never changes the
 // command's local errors. `choose`: the first initialization of the home, where
 // an inferred mirror is checked against what was reached.
-bool report_network(const GlobalConfig& cfg, bool quiet = false, bool choose = false) {
-    const auto provider = mcpp::provider::open(make_xlings_env(cfg));
-    const auto report = provider->check_network();
-    if (report.status == "offline") {
-        if (!quiet) mcpp::ui::status("Network", "Skipped (offline mode)");
-        return false;
-    }
-    if (report.status != "checked") {
-        if (!quiet) mcpp::ui::status("Network", std::format("Check {} (local operations remain available)", report.status));
-        return true;
-    }
-    if (report.endpoints.empty()) {
-        if (!quiet) mcpp::ui::status("Network", "No remote index sources configured");
-        return false;
-    }
-    if (choose) check_inferred_mirror(cfg.xlingsHome(), *provider, report);
-    std::size_t reached = 0;
-    bool proxy = false;
-    std::string missed;
-    for (const auto& e : report.endpoints) {
-        mcpp::log::verbose("network", std::format("{} {} {}: {}{}{}", e.resource,
-            e.region.empty() ? "custom" : e.region, e.host.empty() ? "endpoint" : e.host, e.status,
-            e.elapsedSeconds > 0 ? std::format(", {:.0f} ms", e.elapsedSeconds * 1000) : std::string(),
-            e.proxy ? " (proxy)" : ""));
-        reached += e.reachable ? 1 : 0;
-        proxy |= e.proxy;
-        const auto name = e.host.empty() ? e.resource : e.host;
-        if (!e.reachable && missed.find(name) == std::string::npos)
-            missed += (missed.empty() ? "" : ", ") + name;
-    }
-    const auto total = report.endpoints.size();
-    if (reached == total) {
-        if (!quiet) mcpp::ui::status("Network", std::format("{}/{} reachable{}", reached, total, proxy ? " (proxy)" : ""));
-        return false;
-    }
-    mcpp::provider::network::trouble("network/unreachable",
-        std::format("the network check reached {}/{} sources; not reached: {}", reached, total, missed),
-        provider->mirror());
-    return true;
-}
+bool report_network(const GlobalConfig& cfg, bool quiet = false, bool choose = false);
 
 // Delete the registry directory (sandbox) for a clean re-init.
 // Preserves: bin/mcpp (self-contained mode), config.toml, log/.
-void reset_registry(const GlobalConfig& cfg) {
-    std::error_code ec;
-    auto registry = cfg.xlingsHome();
-    if (std::filesystem::exists(registry))
-        std::filesystem::remove_all(registry, ec);
-
-    // Also clear BMI and metadata caches (stale after registry reset).
-    if (std::filesystem::exists(cfg.bmiCacheDir))
-        std::filesystem::remove_all(cfg.bmiCacheDir, ec);
-    if (std::filesystem::exists(cfg.metaCacheDir))
-        std::filesystem::remove_all(cfg.metaCacheDir, ec);
-}
+void reset_registry(const GlobalConfig& cfg);
 
 // Ensure the project-level .mcpp/ directory exists and contains a
 // .xlings.json seeded with custom non-builtin index entries
@@ -584,6 +375,260 @@ write_config_value(const GlobalConfig& cfg, std::string_view section, std::strin
 // Persist [toolchain].default_target ("" = host / clear).
 std::expected<void, ConfigError>
 write_default_target(const GlobalConfig& cfg, std::string_view targetTriple);
+
+} // namespace mcpp::config
+
+module :private;
+
+import mcpplibs.mwrap.libc;
+import mcpp.modgraph.glob;   // try_narrow: the one UTF-8 spelling of a path
+import mcpp.libs.path_identity;
+import mcpp.manifest.platform_toml;
+import mcpp.provider.roots;
+import mcpplibs.os.windows;
+import mcpplibs.os.env;
+import mcpp.invocation;
+import mcpp.effects;
+import mcpp.home.files;
+import mcpp.log;
+import mcpp.toolchain.triple;   // pins: the host's first run, named in a hint
+import mcpp.fallback.xlings_binary;
+import mcpp.fallback.config_migration;
+
+namespace libc = mcpplibs::mwrap::libc::macros;
+
+namespace mcpp::config {
+
+mcpp::provider::Location make_xlings_env(const GlobalConfig& cfg) {
+    if constexpr (mcpplibs::os::is_windows) {
+        // On Windows, the copied xlings binary in the sandbox may not function
+        // correctly for large package installs (missing runtime environment).
+        // When MCPP_VENDORED_XLINGS is set, use the original xlings binary
+        // directly — it has the full xlings runtime. The XLINGS_HOME env var
+        // ensures packages are installed into the mcpp sandbox.
+        if (auto e = mcpp::invocation::get("MCPP_VENDORED_XLINGS")) {
+            std::filesystem::path vendored{*e};
+            if (std::filesystem::exists(vendored))
+                return { vendored, cfg.xlingsHome() };
+        }
+    }
+    return { cfg.xlingsBinary, cfg.xlingsHome() };
+}
+
+mcpp::provider::Location make_project_xlings_env(const GlobalConfig& cfg,
+                                           const std::filesystem::path& projectDir) {
+    return { cfg.xlingsBinary, cfg.xlingsHome(), projectDir / ".mcpp" };
+}
+
+std::vector<std::filesystem::path>
+project_xlings_data_roots(const std::filesystem::path& projectDir)
+{
+    auto dotMcpp = projectDir / ".mcpp";
+    return {
+        dotMcpp / "data",
+        dotMcpp / ".xlings" / "data",
+    };
+}
+
+std::filesystem::path
+resolve_project_index_path(const std::filesystem::path& projectDir,
+                           const mcpp::pm::IndexSpec& spec)
+{
+    auto source = spec.path;
+    if (source.is_relative()) source = projectDir / source;
+    return source.lexically_normal();
+}
+
+std::string index_location_named_twice(const std::filesystem::path& projectDir,
+                                       const std::map<std::string, mcpp::pm::IndexSpec>& indices)
+{
+    std::map<std::filesystem::path, std::string> dirs;
+    std::map<std::string, std::string> repos;
+    for (auto const& [name, spec] : indices) {
+        if (spec.is_builtin()) continue;
+        std::string first, where;
+        if (spec.is_local()) {
+            const auto written = resolve_project_index_path(projectDir, spec);
+            std::error_code ec;
+            auto dir = std::filesystem::weakly_canonical(written, ec);
+            if (ec) dir = written;
+            // `<dir>/..` normalises to `<parent>/`, and a directory not yet
+            // present keeps that spelling through weakly_canonical.
+            if (!dir.has_filename() && dir.has_relative_path()) dir = dir.parent_path();
+            auto [it, fresh] = dirs.try_emplace(dir, name);
+            if (fresh) continue;
+            const auto text = dir.generic_u8string();
+            first = it->second;
+            where = std::format("the directory {}", std::string(text.begin(), text.end()));
+        } else {
+            const auto pin = !spec.rev.empty() ? "rev " + spec.rev : !spec.tag.empty() ? "tag " + spec.tag
+                           : !spec.branch.empty() ? "branch " + spec.branch : std::string("its default branch");
+            auto [it, fresh] = repos.try_emplace(spec.url + "\n" + pin, name);
+            if (fresh) continue;
+            first = it->second;
+            where = std::format("the repository {} at {}", spec.url, pin);
+        }
+        return std::format(
+            "[indices] `{}` and `{}` name one index, {}: each of its packages would be two candidates of "
+            "one name, and installing one is refused as ambiguous [index-location-named-twice]\n"
+            "       Keep one name for the location: drop one entry, or, when one of them is a "
+            "[workspace.indices] entry, state the index in the members that use it instead.",
+            first, name, where);
+    }
+    return {};
+}
+
+bool project_index_data_initialized(const std::filesystem::path& projectDir)
+{
+    for (auto const& data : project_xlings_data_roots(projectDir))
+        if (mcpp::provider::layout().index_data_present(data)) return true;
+    return false;
+}
+
+std::string check_base_init(const GlobalConfig& cfg) {
+    auto xlEnv = make_xlings_env(cfg);
+    struct Check { std::string_view name; std::filesystem::path path; };
+
+    auto ninjaRoot = mcpp::provider::open(xlEnv)->versions("ninja");
+    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::exe_suffix);
+
+    // Check xlings binary
+    if (!std::filesystem::exists(cfg.xlingsBinary))
+        return std::format("xlings binary missing: {}", cfg.xlingsBinary.string());
+
+    // The provider's own environment, initialised once.
+    if (!mcpp::provider::open(xlEnv)->initialized())
+        return "the provider's environment is not initialized";
+
+    // PATCHELF IS NOT ASKED FOR HERE (design 2026-11-21, offline and toolchain
+    // defaults §3.3). A payload's install declares it as a build dependency and
+    // the provider installs it then; mcpp itself runs it only when it packs
+    // (`sandbox_patchelf`), which asks for it there. Requiring it of every
+    // build refused one with the machine's toolchain and `glibc@system`, which
+    // relocates nothing.
+
+    // Ninja: the store's, or the machine's when the run allows it.
+    bool ninjaOk = false;
+    if (std::filesystem::exists(ninjaRoot)) {
+        std::error_code ec;
+        for (auto& v : std::filesystem::directory_iterator(ninjaRoot, ec)) {
+            if (std::filesystem::exists(v.path() / ninja_name)) { ninjaOk = true; break; }
+        }
+    }
+    if (!ninjaOk && mcpp::effects::host_tool_allowed("ninja") && mcpp::invocation::which(ninja_name))
+        ninjaOk = true;
+    if (!ninjaOk)
+        return mcpp::effects::host_tool_allowed("ninja")
+            ? std::string("ninja missing from sandbox and from PATH ([build] allow_host_tools names it)")
+            : std::string("ninja missing from sandbox");
+
+    return {};  // all ok
+}
+
+std::filesystem::path mirror_basis_file(const std::filesystem::path& xlingsHome) {
+    return xlingsHome / ".mcpp-mirror";
+}
+
+std::optional<std::string> mirror_basis(const std::filesystem::path& xlingsHome) {
+    std::ifstream in(mirror_basis_file(xlingsHome), std::ios::binary);
+    std::string line;
+    if (!in || !std::getline(in, line) || line.empty()) return std::nullopt;
+    return line;
+}
+
+void write_mirror_basis(const std::filesystem::path& xlingsHome, std::string_view mirror, std::string_view why) {
+    std::ofstream(mirror_basis_file(xlingsHome), std::ios::binary | std::ios::trunc) << mirror << ": " << why << "\n";
+    mcpp::log::verbose("network", std::format("mirror {}: {}", mirror, why));
+}
+
+void forget_mirror_basis(const std::filesystem::path& xlingsHome) {
+    std::error_code ec;
+    std::filesystem::remove(mirror_basis_file(xlingsHome), ec);
+}
+
+std::string mirror_reason(const std::filesystem::path& xlingsHome, std::string_view mirror) {
+    if (mirror.empty()) return "none stated; a new home is given one";
+    if (const auto basis = mirror_basis(xlingsHome); basis && basis->starts_with(std::string(mirror) + ": "))
+        return basis->substr(mirror.size() + 2);
+    return "stated with mcpp self config --mirror";
+}
+
+std::string describe_mirror(const std::filesystem::path& xlingsHome, std::string_view mirror) {
+    if (mirror.empty()) return mirror_reason(xlingsHome, mirror);
+    return std::format("{} ({})", mirror, mirror_reason(xlingsHome, mirror));
+}
+
+void check_inferred_mirror(const std::filesystem::path& xlingsHome, const mcpp::provider::Provider& provider,
+                           const mcpp::provider::NetworkReport& report) {
+    namespace net = mcpp::provider::network;
+    const auto basis = mirror_basis(xlingsHome);
+    const auto current = provider.mirror();
+    if (!basis || current.empty() || !basis->starts_with(current + ": ")) return;
+    bool reached = false, otherReached = false;
+    for (const auto& e : report.endpoints) {
+        if (e.region == current) reached |= e.reachable;
+        else if (e.region == net::other(current)) otherReached |= e.reachable;
+    }
+    const auto chosen = net::checked(current, reached, otherReached);
+    if (chosen == current) return;
+    if (provider.set_mirror(chosen, /*quiet=*/true) != 0) return;
+    write_mirror_basis(xlingsHome, chosen, std::format("{}; {} was not reached and {} was",
+                       basis->substr(current.size() + 2), net::host(current), net::host(chosen)));
+}
+
+bool report_network(const GlobalConfig& cfg, bool quiet, bool choose) {
+    const auto provider = mcpp::provider::open(make_xlings_env(cfg));
+    const auto report = provider->check_network();
+    if (report.status == "offline") {
+        if (!quiet) mcpp::ui::status("Network", "Skipped (offline mode)");
+        return false;
+    }
+    if (report.status != "checked") {
+        if (!quiet) mcpp::ui::status("Network", std::format("Check {} (local operations remain available)", report.status));
+        return true;
+    }
+    if (report.endpoints.empty()) {
+        if (!quiet) mcpp::ui::status("Network", "No remote index sources configured");
+        return false;
+    }
+    if (choose) check_inferred_mirror(cfg.xlingsHome(), *provider, report);
+    std::size_t reached = 0;
+    bool proxy = false;
+    std::string missed;
+    for (const auto& e : report.endpoints) {
+        mcpp::log::verbose("network", std::format("{} {} {}: {}{}{}", e.resource,
+            e.region.empty() ? "custom" : e.region, e.host.empty() ? "endpoint" : e.host, e.status,
+            e.elapsedSeconds > 0 ? std::format(", {:.0f} ms", e.elapsedSeconds * 1000) : std::string(),
+            e.proxy ? " (proxy)" : ""));
+        reached += e.reachable ? 1 : 0;
+        proxy |= e.proxy;
+        const auto name = e.host.empty() ? e.resource : e.host;
+        if (!e.reachable && missed.find(name) == std::string::npos)
+            missed += (missed.empty() ? "" : ", ") + name;
+    }
+    const auto total = report.endpoints.size();
+    if (reached == total) {
+        if (!quiet) mcpp::ui::status("Network", std::format("{}/{} reachable{}", reached, total, proxy ? " (proxy)" : ""));
+        return false;
+    }
+    mcpp::provider::network::trouble("network/unreachable",
+        std::format("the network check reached {}/{} sources; not reached: {}", reached, total, missed),
+        provider->mirror());
+    return true;
+}
+
+void reset_registry(const GlobalConfig& cfg) {
+    std::error_code ec;
+    auto registry = cfg.xlingsHome();
+    if (std::filesystem::exists(registry))
+        std::filesystem::remove_all(registry, ec);
+
+    // Also clear BMI and metadata caches (stale after registry reset).
+    if (std::filesystem::exists(cfg.bmiCacheDir))
+        std::filesystem::remove_all(cfg.bmiCacheDir, ec);
+    if (std::filesystem::exists(cfg.metaCacheDir))
+        std::filesystem::remove_all(cfg.metaCacheDir, ec);
+}
 
 } // namespace mcpp::config
 

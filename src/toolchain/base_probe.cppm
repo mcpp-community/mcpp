@@ -12,14 +12,9 @@ export module mcpp.toolchain.base_probe;
 
 import std;
 import mcpplibs.os.platform;
-import mcpp.run;
 import mcpp.toolchain.base;
-import mcpp.toolchain.linkmodel;
 import mcpp.toolchain.model;
 import mcpp.toolchain.triple;
-import mcpp.runtime.elf;
-import mcpp.toolchain.apple_sdk;
-import mcpp.invocation;
 
 export namespace mcpp::toolchain::base {
 
@@ -28,70 +23,26 @@ namespace fs = std::filesystem;
 // The ecosystem's payload layout (`<root>/include/features.h`, `<root>/lib64`
 // or `<root>/lib`) rather than a sysroot's (`<root>/usr/include`). A glibc
 // package is the first; a crosstool-ng or Debian root is the second.
-inline bool is_payload_layout(const fs::path& root) {
-    std::error_code ec;
-    if (fs::exists(root / "usr" / "include", ec)) return false;
-    if (!fs::exists(root / "include" / "features.h", ec)) return false;
-    return fs::exists(root / "lib64" / "libc.so.6", ec) || fs::exists(root / "lib" / "libc.so.6", ec)
-        || fs::exists(root / "lib64" / "libc.so", ec)   || fs::exists(root / "lib" / "libc.so", ec);
-}
+bool is_payload_layout(const fs::path& root);
 
-inline PayloadPaths payload_layout_paths(const fs::path& root) {
-    PayloadPaths pp;
-    std::error_code ec;
-    pp.glibcInclude = root / "include";
-    pp.glibcLib = fs::exists(root / "lib64" / "libc.so.6", ec) || fs::exists(root / "lib64" / "libc.so", ec)
-                ? root / "lib64" : root / "lib";
-    return pp;
-}
+PayloadPaths payload_layout_paths(const fs::path& root);
 
 // The directories of a gnu-sysroot a loader searches, in the order the
 // layouts put them: crosstool-ng and Fedora (`lib64`, `usr/lib64`), the
 // generic `lib`, then Debian multiarch.
-inline std::vector<fs::path> library_dirs(const fs::path& root, std::string_view tuple) {
-    std::vector<fs::path> out{root / "lib64", root / "usr" / "lib64", root / "lib", root / "usr" / "lib"};
-    if (!tuple.empty()) {
-        out.push_back(root / "lib" / std::string(tuple));
-        out.push_back(root / "usr" / "lib" / std::string(tuple));
-    }
-    return out;
-}
+std::vector<fs::path> library_dirs(const fs::path& root, std::string_view tuple);
 
 namespace detail {
 
-inline std::string trim(std::string s) {
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
-    return s;
-}
+std::string trim(std::string s);
 
 // `-print-file-name=<name>`: an absolute path when the driver found it, the
 // name echoed back when it did not.
-inline fs::path print_file_name(const std::vector<std::string>& base, std::string_view name) {
-    auto argv = base;
-    argv.push_back(std::format("-print-file-name={}", name));
-    auto r = mcpp::run::capture_stdout(argv);
-    if (r.exit_code != 0) return {};
-    fs::path p(trim(r.output));
-    std::error_code ec;
-    if (!p.is_absolute() || !fs::exists(p, ec)) return {};
-    return p;
-}
+fs::path print_file_name(const std::vector<std::string>& base, std::string_view name);
 
-inline void mix(std::uint64_t& h, std::string_view s) {
-    for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; }
-    h ^= 0x1f; h *= 1099511628211ull;
-}
+void mix(std::uint64_t& h, std::string_view s);
 
-inline void stamp(std::uint64_t& h, const fs::path& p) {
-    std::error_code ec;
-    mix(h, p.generic_string());
-    auto real = fs::canonical(p, ec);
-    if (ec) { mix(h, "absent"); return; }
-    mix(h, real.generic_string());
-    mix(h, std::format("{}", static_cast<std::uint64_t>(fs::file_size(real, ec))));
-    auto t = fs::last_write_time(real, ec);
-    mix(h, std::format("{}", static_cast<std::int64_t>(t.time_since_epoch().count())));
-}
+void stamp(std::uint64_t& h, const fs::path& p);
 
 } // namespace detail
 
@@ -109,7 +60,118 @@ struct GnuMeasurement {
 // `driverBase` is the driver and the flags that select its target
 // (`--target=`, `--no-default-config`), without any sysroot. `probeDir` is a
 // writable directory for the probe translation unit.
-inline GnuMeasurement measure_gnu(const std::vector<std::string>& driverBase,
+GnuMeasurement measure_gnu(const std::vector<std::string>& driverBase,
+                                  const triple::Triple& t,
+                                  const fs::path& root,
+                                  bool clangDriver,
+                                  const fs::path& probeDir);
+
+// THE BASE'S CONTENT IDENTITY (§4.9): the statement, the root, and the path,
+// size and modification time of each file the measurement rested on. A base
+// rewritten in place gets a new identity, and so a new output directory,
+// without hashing a gigabyte of libraries on every build.
+std::string identity_of(std::string_view text, const fs::path& root,
+                               const std::vector<fs::path>& evidence,
+                               std::string_view measured);
+
+// THE C LIBRARY THE COMPILER'S OWN RUNTIME REQUIRES (§4.8): the highest
+// `GLIBC_x.y` named by the version needs of the runtime libraries a produced
+// artifact links. Asked of the driver without the base, because these are the
+// compiler's own. Empty when none is found or none names glibc.
+struct RuntimeFloor {
+    std::string version;   // "2.38"
+    fs::path    from;      // the library that requires it
+};
+
+RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase);
+
+// ── Apple (§4.4): the platform's own conventions, on every host ────────────
+
+// The SDK a statement names, or the reason there is none. `name` is the row's
+// xcrun SDK name. `SDKROOT` is honoured on every host; `xcrun` and the
+// developer directory only exist on an Apple one (inside `sdk_path`).
+std::expected<AppleSdk, std::string>
+locate_apple(const Statement& s, std::string_view name);
+
+} // namespace mcpp::toolchain::base
+
+module :private;
+
+import mcpp.run;
+import mcpp.toolchain.linkmodel;
+import mcpp.runtime.elf;
+import mcpp.toolchain.apple_sdk;
+import mcpp.invocation;
+
+namespace mcpp::toolchain::base {
+
+bool is_payload_layout(const fs::path& root) {
+    std::error_code ec;
+    if (fs::exists(root / "usr" / "include", ec)) return false;
+    if (!fs::exists(root / "include" / "features.h", ec)) return false;
+    return fs::exists(root / "lib64" / "libc.so.6", ec) || fs::exists(root / "lib" / "libc.so.6", ec)
+        || fs::exists(root / "lib64" / "libc.so", ec)   || fs::exists(root / "lib" / "libc.so", ec);
+}
+
+PayloadPaths payload_layout_paths(const fs::path& root) {
+    PayloadPaths pp;
+    std::error_code ec;
+    pp.glibcInclude = root / "include";
+    pp.glibcLib = fs::exists(root / "lib64" / "libc.so.6", ec) || fs::exists(root / "lib64" / "libc.so", ec)
+                ? root / "lib64" : root / "lib";
+    return pp;
+}
+
+std::vector<fs::path> library_dirs(const fs::path& root, std::string_view tuple) {
+    std::vector<fs::path> out{root / "lib64", root / "usr" / "lib64", root / "lib", root / "usr" / "lib"};
+    if (!tuple.empty()) {
+        out.push_back(root / "lib" / std::string(tuple));
+        out.push_back(root / "usr" / "lib" / std::string(tuple));
+    }
+    return out;
+}
+
+} // namespace mcpp::toolchain::base
+
+namespace mcpp::toolchain::base::detail {
+
+std::string trim(std::string s) {
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+    return s;
+}
+
+fs::path print_file_name(const std::vector<std::string>& base, std::string_view name) {
+    auto argv = base;
+    argv.push_back(std::format("-print-file-name={}", name));
+    auto r = mcpp::run::capture_stdout(argv);
+    if (r.exit_code != 0) return {};
+    fs::path p(trim(r.output));
+    std::error_code ec;
+    if (!p.is_absolute() || !fs::exists(p, ec)) return {};
+    return p;
+}
+
+void mix(std::uint64_t& h, std::string_view s) {
+    for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; }
+    h ^= 0x1f; h *= 1099511628211ull;
+}
+
+void stamp(std::uint64_t& h, const fs::path& p) {
+    std::error_code ec;
+    mix(h, p.generic_string());
+    auto real = fs::canonical(p, ec);
+    if (ec) { mix(h, "absent"); return; }
+    mix(h, real.generic_string());
+    mix(h, std::format("{}", static_cast<std::uint64_t>(fs::file_size(real, ec))));
+    auto t = fs::last_write_time(real, ec);
+    mix(h, std::format("{}", static_cast<std::int64_t>(t.time_since_epoch().count())));
+}
+
+} // namespace mcpp::toolchain::base::detail
+
+namespace mcpp::toolchain::base {
+
+GnuMeasurement measure_gnu(const std::vector<std::string>& driverBase,
                                   const triple::Triple& t,
                                   const fs::path& root,
                                   bool clangDriver,
@@ -189,11 +251,7 @@ inline GnuMeasurement measure_gnu(const std::vector<std::string>& driverBase,
     return m;
 }
 
-// THE BASE'S CONTENT IDENTITY (§4.9): the statement, the root, and the path,
-// size and modification time of each file the measurement rested on. A base
-// rewritten in place gets a new identity, and so a new output directory,
-// without hashing a gigabyte of libraries on every build.
-inline std::string identity_of(std::string_view text, const fs::path& root,
+std::string identity_of(std::string_view text, const fs::path& root,
                                const std::vector<fs::path>& evidence,
                                std::string_view measured) {
     std::uint64_t h = 1469598103934665603ull;
@@ -204,16 +262,7 @@ inline std::string identity_of(std::string_view text, const fs::path& root,
     return std::format("{:016x}", h);
 }
 
-// THE C LIBRARY THE COMPILER'S OWN RUNTIME REQUIRES (§4.8): the highest
-// `GLIBC_x.y` named by the version needs of the runtime libraries a produced
-// artifact links. Asked of the driver without the base, because these are the
-// compiler's own. Empty when none is found or none names glibc.
-struct RuntimeFloor {
-    std::string version;   // "2.38"
-    fs::path    from;      // the library that requires it
-};
-
-inline RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase) {
+RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase) {
     RuntimeFloor best;
     for (auto name : {"libstdc++.so.6", "libgcc_s.so.1", "libc++.so.1", "libc++abi.so.1",
                       "libunwind.so.1", "libatomic.so.1"}) {
@@ -231,12 +280,7 @@ inline RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>&
     return best;
 }
 
-// ── Apple (§4.4): the platform's own conventions, on every host ────────────
-
-// The SDK a statement names, or the reason there is none. `name` is the row's
-// xcrun SDK name. `SDKROOT` is honoured on every host; `xcrun` and the
-// developer directory only exist on an Apple one (inside `sdk_path`).
-inline std::expected<AppleSdk, std::string>
+std::expected<AppleSdk, std::string>
 locate_apple(const Statement& s, std::string_view name) {
     namespace mac = mcpp::toolchain::apple;
     AppleSdk sdk;
@@ -273,3 +317,4 @@ locate_apple(const Statement& s, std::string_view name) {
 }
 
 } // namespace mcpp::toolchain::base
+

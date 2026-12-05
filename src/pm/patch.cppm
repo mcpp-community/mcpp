@@ -17,7 +17,6 @@
 export module mcpp.pm.patch;
 
 import std;
-import mcpp.pack.distribution;   // sha256
 
 export namespace mcpp::pm::patch {
 
@@ -54,7 +53,11 @@ std::expected<void, std::string> materialize(const std::filesystem::path& source
 // digest>`. Short, because Windows paths have a length.
 std::string variant_dir_name(std::string_view version, std::string_view digest);
 
-}  // namespace mcpp::pm::patch
+} // namespace mcpp::pm::patch
+
+module :private;
+
+import mcpp.pack.distribution;   // sha256
 
 namespace mcpp::pm::patch {
 

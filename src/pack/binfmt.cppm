@@ -47,15 +47,7 @@ struct Ident {
     bool        is64 = false;
 };
 
-std::string_view format_name(Format f) {
-    switch (f) {
-        case Format::Elf:   return "ELF";
-        case Format::Pe:    return "PE";
-        case Format::MachO: return "Mach-O";
-        case Format::Unknown: break;
-    }
-    return "unknown";
-}
+std::string_view format_name(Format f);
 
 // Identify by magic. Never throws, never runs anything; an unreadable or
 // truncated file simply comes back Unknown.
@@ -184,6 +176,22 @@ std::optional<PeVersion> pe_file_version(const std::filesystem::path& image);
 std::optional<PeVersion> pe_file_version(std::string_view bytes);
 std::optional<PeVersion> pe_linker_version(const std::filesystem::path& image);
 std::optional<PeVersion> pe_linker_version(std::string_view bytes);
+
+} // namespace mcpp::pack::binfmt
+
+module :private;
+
+namespace mcpp::pack::binfmt {
+
+std::string_view format_name(Format f) {
+    switch (f) {
+        case Format::Elf:   return "ELF";
+        case Format::Pe:    return "PE";
+        case Format::MachO: return "Mach-O";
+        case Format::Unknown: break;
+    }
+    return "unknown";
+}
 
 } // namespace mcpp::pack::binfmt
 

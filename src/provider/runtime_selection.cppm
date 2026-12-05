@@ -23,14 +23,7 @@ struct RuntimeSelection {
 
 namespace detail {
 
-bool valid_subos_name(std::string_view name) {
-    if (name.empty() || name == "." || name == "..") return false;
-    for (unsigned char c : name) {
-        if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.'))
-            return false;
-    }
-    return true;
-}
+bool valid_subos_name(std::string_view name);
 
 } // namespace detail
 
@@ -44,7 +37,34 @@ select_runtime(
     std::optional<std::reference_wrapper<const mcpp::manifest::Manifest>>
         workspaceManifest,
     const std::filesystem::path& projectRoot,
-    const std::filesystem::path& workspaceRoot = {}) {
+    const std::filesystem::path& workspaceRoot = {});
+
+} // namespace mcpp::provider::runtime
+
+module :private;
+
+namespace mcpp::provider::runtime::detail {
+
+bool valid_subos_name(std::string_view name) {
+    if (name.empty() || name == "." || name == "..") return false;
+    for (unsigned char c : name) {
+        if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.'))
+            return false;
+    }
+    return true;
+}
+
+} // namespace mcpp::provider::runtime::detail
+
+namespace mcpp::provider::runtime {
+
+std::expected<RuntimeSelection, std::string>
+select_runtime(
+    const mcpp::manifest::Manifest& projectManifest,
+    std::optional<std::reference_wrapper<const mcpp::manifest::Manifest>>
+        workspaceManifest,
+    const std::filesystem::path& projectRoot,
+    const std::filesystem::path& workspaceRoot) {
     const auto& owner = workspaceManifest ? workspaceManifest->get()
                                           : projectManifest;
 
@@ -68,3 +88,4 @@ select_runtime(
 }
 
 } // namespace mcpp::provider::runtime
+

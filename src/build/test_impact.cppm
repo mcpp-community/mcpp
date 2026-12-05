@@ -15,8 +15,6 @@ export module mcpp.build.test_impact;
 
 import std;
 import mcpp.build.plan;
-import mcpp.modgraph.graph;
-import mcpp.build.unit_reads;
 import mcpplibs.os;
 
 export namespace mcpp::build::test_impact {
@@ -39,7 +37,12 @@ Affected affected_tests(const BuildPlan& plan, const std::vector<std::string>& c
 std::expected<std::vector<std::string>, std::string>
 changed_since(const std::filesystem::path& root, std::string_view base);
 
-}  // namespace mcpp::build::test_impact
+} // namespace mcpp::build::test_impact
+
+module :private;
+
+import mcpp.modgraph.graph;
+import mcpp.build.unit_reads;
 
 namespace mcpp::build::test_impact {
 

@@ -18,12 +18,7 @@
 export module mcpp.toolchain.linkmodel;
 
 import std;
-import mcpplibs.os.platform;
-import mcpp.toolchain.apple_sdk;
 import mcpp.toolchain.model;
-import mcpp.toolchain.triple;
-import mcpp.toolchain.target_rows;
-import mcpp.toolchain.target_schema;
 
 export namespace mcpp::toolchain {
 
@@ -41,7 +36,7 @@ using PathEscape = std::function<std::string(const std::filesystem::path&)>;
 
 // Identity escape — for the argv consumers, which hand tokens straight to
 // exec and must NOT carry ninja `$` escapes or shell quotes.
-inline std::string no_escape(const std::filesystem::path& p) { return p.string(); }
+std::string no_escape(const std::filesystem::path& p);
 
 // Render argv tokens as the leading-space-separated string the ninja and
 // shell channels want.
@@ -53,11 +48,7 @@ inline std::string no_escape(const std::filesystem::path& p) { return p.string()
 // duplication that 2026-08-02-host-compile-single-producer-design.md exists to
 // remove. Splitting a rendered string back into tokens is not a substitute:
 // it cannot tell a space *inside* a token from a separator.
-inline std::string render_tokens(const std::vector<std::string>& tokens) {
-    std::string out;
-    for (auto const& t : tokens) { out += ' '; out += t; }
-    return out;
-}
+std::string render_tokens(const std::vector<std::string>& tokens);
 
 struct ToolchainLinkModel {
     CLibMode mode = CLibMode::None;
@@ -344,13 +335,52 @@ struct ClangDriverModel {
 // directory.
 
 // The distro-side loader path of a target (`mcpp pack`, the host's own root).
+std::string distro_loader_path(std::string_view targetTriple);
+
+// Its file name; empty when the row states none.
+std::string loader_filename(std::string_view targetTriple);
+
+std::filesystem::path resolve_loader(const std::filesystem::path& libDir,
+                                     std::string_view targetTriple);
+
+// Locate a glibc payload's lib dir (lib64 preferred, then lib) that actually
+// carries a dynamic loader. Replaces the hand-rolled
+// `exists(lib64/ld-linux-x86-64.so.2)` probes scattered through
+// lifecycle/post_install.
+std::filesystem::path payload_lib_dir_with_loader(
+    const std::filesystem::path& payloadVersionRoot,
+    std::string_view targetTriple = {});
+
+ClangDriverModel resolve_clang_driver(const Toolchain& tc);
+
+ToolchainLinkModel resolve_link_model(const Toolchain& tc);
+
+} // namespace mcpp::toolchain
+
+module :private;
+
+import mcpplibs.os.platform;
+import mcpp.toolchain.apple_sdk;
+import mcpp.toolchain.triple;
+import mcpp.toolchain.target_rows;
+import mcpp.toolchain.target_schema;
+
+namespace mcpp::toolchain {
+
+std::string no_escape(const std::filesystem::path& p) { return p.string(); }
+
+std::string render_tokens(const std::vector<std::string>& tokens) {
+    std::string out;
+    for (auto const& t : tokens) { out += ' '; out += t; }
+    return out;
+}
+
 std::string distro_loader_path(std::string_view targetTriple) {
     auto t = triple::parse(targetTriple);
     auto const* r = target::find_row(t ? t->str() : std::string(targetTriple));
     return r ? std::string(r->loader) : std::string{};
 }
 
-// Its file name; empty when the row states none.
 std::string loader_filename(std::string_view targetTriple) {
     const auto p = distro_loader_path(targetTriple);
     const auto slash = p.rfind('/');
@@ -379,13 +409,9 @@ std::filesystem::path resolve_loader(const std::filesystem::path& libDir,
     return {};
 }
 
-// Locate a glibc payload's lib dir (lib64 preferred, then lib) that actually
-// carries a dynamic loader. Replaces the hand-rolled
-// `exists(lib64/ld-linux-x86-64.so.2)` probes scattered through
-// lifecycle/post_install.
 std::filesystem::path payload_lib_dir_with_loader(
     const std::filesystem::path& payloadVersionRoot,
-    std::string_view targetTriple = {}) {
+    std::string_view targetTriple) {
     for (auto sub : {"lib64", "lib"}) {
         auto candidate = payloadVersionRoot / sub;
         if (!resolve_loader(candidate, targetTriple).empty())
@@ -682,3 +708,4 @@ ToolchainLinkModel resolve_link_model(const Toolchain& tc) {
 }
 
 } // namespace mcpp::toolchain
+

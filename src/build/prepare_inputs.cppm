@@ -19,16 +19,10 @@
 export module mcpp.build.prepare_inputs;
 
 import std;
-import mcpp.diag;
 import mcpp.manifest;
-import mcpp.modgraph.graph;
-import mcpp.modgraph.scanner;
-import mcpp.toolchain.apple_sdk;
 import mcpp.toolchain.model;
 import mcpp.toolchain.fingerprint;
 import mcpp.toolchain.triple;
-import mcpp.toolchain.target_rows;
-import mcpp.ui;
 
 export namespace mcpp::build {
 
@@ -49,19 +43,7 @@ enum class AbiPlace { Root, Dependency };
 // The one renderer. A member that changes the code a C compiler emits
 // (`threads`, `longjmp`) reaches every package's C units; `exceptions` has no
 // C meaning and reaches the C++ units and the link.
-inline void render_abi(const AbiRecord& abi, mcpp::manifest::BuildConfig& bc, AbiPlace place) {
-    auto add = [](std::vector<std::string>& v, const std::string& flag) {
-        if (!flag.empty() && std::ranges::find(v, flag) == v.end()) v.push_back(flag);
-    };
-    for (auto const* flag : {&abi.threads, &abi.longjmp}) add(bc.cflags, *flag);
-    if (place == AbiPlace::Dependency) return;
-    for (auto const* flag : {&abi.threads, &abi.exceptions, &abi.longjmp}) {
-        add(bc.dialectCxxflags, *flag);
-        add(bc.ldflags, *flag);
-        add(bc.graphLdflags, *flag);
-    }
-}
-
+void render_abi(const AbiRecord& abi, mcpp::manifest::BuildConfig& bc, AbiPlace place);
 
 // ── L1 platform-conditional config: cfg() predicate evaluation ──────────────
 // Context = the RESOLVED target's coordinates. A `[target.'cfg(...)'.build]`
@@ -181,38 +163,8 @@ struct Ctx {
 // triple parser — so the cfg vocabulary IS the canonical triple vocabulary
 // (os: linux|macos|windows, arch: GNU spellings, env: gnu|musl|msvc), and
 // alias spellings ("x86_64-w64-mingw32") evaluate identically to canonical.
-inline Ctx context_for(std::string_view targetTriple,
-                       std::string_view platformPackage = {}) {
-    namespace triple = mcpp::toolchain::triple;
-    Ctx c;
-    if (!platformPackage.empty()) {
-        c.platformPackage = std::string(platformPackage);
-        c.platform = mcpp::manifest::platform::platform_name(platformPackage);
-    }
-    auto t = targetTriple.empty()
-        ? std::optional<triple::Triple>(triple::host_triple())
-        : triple::parse(targetTriple);
-    if (t) {
-        c.os     = t->os;
-        c.arch   = t->arch;
-        c.env    = t->env;
-        c.family = t->family();
-        c.objectFormat = std::string(triple::object_format_word(t->object_format()));
-        // Canonical spelling on BOTH sides of the later comparison, so an
-        // `x86_64-w64-mingw32` key and an `x86_64-windows-gnu` build agree.
-        c.triple = t->str();
-    } else {
-        // Escape-hatch triple outside the language: only the leading arch
-        // segment is derivable; other dimensions stay empty (never match).
-        auto dash = targetTriple.find('-');
-        c.arch = std::string(dash == std::string_view::npos ? targetTriple
-                                                            : targetTriple.substr(0, dash));
-        // Unparseable: keep it verbatim so the exact-string fallback in
-        // `matches()` can still hit an explicit escape-hatch section.
-        c.triple = std::string(targetTriple);
-    }
-    return c;
-}
+Ctx context_for(std::string_view targetTriple,
+                       std::string_view platformPackage = {});
 
 // ── The cfg() vocabulary ────────────────────────────────────────────────────
 //
@@ -255,18 +207,12 @@ using mcpp::manifest::cfg::kCfgLayerKeys;
 using mcpp::manifest::cfg::kCfgFamilyBareword;
 
 // Answerable before resolution. Its value comes from the build's own accel.
-inline bool is_cfg_early_layer_key(std::string_view k) {
-    return std::ranges::find(kCfgEarlyLayerKeys, k) != std::end(kCfgEarlyLayerKeys);
-}
+bool is_cfg_early_layer_key(std::string_view k);
 // Answerable only after resolution -- what the second merge pass owns.
-inline bool is_cfg_late_layer_key(std::string_view k) {
-    return std::ranges::find(kCfgLayerKeys, k) != std::end(kCfgLayerKeys);
-}
+bool is_cfg_late_layer_key(std::string_view k);
 // The vocabulary question: is this a layer key at all. Both sets, because an
 // unknown token must stay unknown and `accelerator` is not one.
-inline bool is_cfg_layer_key(std::string_view k) {
-    return is_cfg_early_layer_key(k) || is_cfg_late_layer_key(k);
-}
+bool is_cfg_layer_key(std::string_view k);
 
 // Recursive-descent evaluator over the inside of `cfg(...)`:
 //   expr := all(list) | any(list) | not(expr) | key="value" | bareword
@@ -369,35 +315,7 @@ struct Parser {
 //
 // The resolved triple comes from `c`, never from a second parameter: see the
 // note on Ctx for what having two of them cost.
-inline bool matches(const std::string& predicate, const Ctx& c) {
-    const std::string_view triple = c.triple;
-    std::string_view k = predicate;
-    if (k.starts_with("cfg(") && k.ends_with(")")) {
-        Parser p{ k.substr(4, k.size() - 5), 0, c };
-        return p.expr();
-    }
-    // Bare OS/family alias sugar: `[target.linux]` ≡ `[target.'cfg(linux)']`.
-    // A bareword is never a valid triple (no dash), so there is no ambiguity
-    // with the exact-triple namespace. Evaluated as the cfg bareword.
-    if (mcpp::manifest::cfg::is_bareword(predicate)) {
-        Parser p{ predicate, 0, c };
-        return p.expr();
-    }
-    // Bare-triple match, spelling-independent: a `[target.x86_64-w64-mingw32]`
-    // key matches a resolved `x86_64-windows-gnu` build (and vice versa) —
-    // both normalize through triple::parse. Unparseable keys (the explicit-
-    // section escape hatch) fall back to exact string comparison.
-    //
-    // `c.triple` is populated for every build, native included, so this is a
-    // guard and no longer a behaviour: it used to be the line that made a
-    // bare-triple section silently inert without `--target`.
-    if (triple.empty()) return false;
-    if (auto p = mcpp::toolchain::triple::parse(predicate)) {
-        if (auto rt = mcpp::toolchain::triple::parse(triple))
-            return p->str() == rt->str();
-    }
-    return predicate == triple;
-}
+bool matches(const std::string& predicate, const Ctx& c);
 
 // ── One traversal, three answers ────────────────────────────────────────────
 //
@@ -410,20 +328,7 @@ struct PredicateScan {
     std::vector<std::string> barewords;  // every bareword
 };
 
-inline PredicateScan scan_predicate(const std::string& predicate) {
-    PredicateScan out;
-    std::string_view k = predicate;
-    // Only the `cfg(...)` namespace. A bare alias or a bare triple is the
-    // documented escape hatch — `matches()` falls back to an exact string
-    // comparison for keys it cannot parse — and validating it would reject the
-    // explicit-section spelling that hatch exists to allow.
-    if (k.starts_with("cfg(") && k.ends_with(")")) {
-        Ctx scratch;
-        Parser p{ k.substr(4, k.size() - 5), 0, scratch, &out.keys, &out.barewords };
-        (void)p.expr();
-    }
-    return out;
-}
+PredicateScan scan_predicate(const std::string& predicate);
 
 // ── #630 item 7: an OS-only selector is a platform ──────────────────────────
 //
@@ -460,7 +365,195 @@ inline PredicateScan scan_predicate(const std::string& predicate) {
 // OS-only predicate maps onto, in the same spelling `emit_xpkg` and
 // `XlingsConfig::workspaceByPlatform` use; empty for anything else, including
 // a predicate this function cannot classify as OS-only at all.
-inline std::vector<std::string> os_only_platforms(const std::string& predicate) {
+std::vector<std::string> os_only_platforms(const std::string& predicate);
+
+// True when the predicate names a target-side layer and therefore cannot be
+// answered before dependency resolution. This is the classifier that keeps the
+// two merge passes disjoint: `append()` is additive, so a section evaluated by
+// both would contribute its inputs twice.
+bool uses_layer(const std::string& predicate);
+
+// The systems the rows name (built-in and defined), and the family word. Not inline: GCC 16.1
+// emitted the std::set<std::string> members it instantiates in no object once no other module of
+// the binary instantiated them, and an importer then failed to link.
+std::vector<std::string> system_barewords();
+bool known_bareword(std::string_view w);
+
+// Tokens outside the vocabulary. A predicate naming one of these used to
+// evaluate to false in silence, which is indistinguishable from a predicate
+// that correctly did not apply — so `[target.'cfg(c-abi = "musl")'.build]` was
+// dropped without a word for the entire time docs/14 documented it.
+std::vector<std::string> unknown_tokens(const std::string& predicate);
+
+// The message body, built FROM the vocabulary rather than beside it.
+std::string vocabulary_sentence();
+
+}  // namespace cfgpred
+
+// The `[target.<triple>]` section of `t`, whichever spelling either uses: a
+// section keyed `x86_64-w64-mingw32` is the `x86_64-windows-gnu` row, and one
+// keyed `x86-windows-msvc` the `i686-windows-msvc` row. Every reader of a row
+// asks here. Readers that compared the key exactly gave a section that applied
+// to `toolchain` and not to `runner`, which is a defect nobody would think to
+// look for -- measured for the `x86` spelling (2026.10.5.3). A key the parser
+// does not know compares exactly: the escape hatch for a custom triple.
+const mcpp::manifest::TargetEntry*
+find_target_entry(const mcpp::manifest::Manifest& m,
+                  const mcpp::toolchain::triple::Triple& t);
+
+// The section a `--target` request matches: the key written as the request,
+// else the section of the row the request parses to (`parsed`, which the
+// selection may have completed). One lookup for the refusal of an unknown or
+// `planned` row and for the refresh of the platform column (mcpp#996), so
+// the two cannot disagree about whether a section answers the request.
+const mcpp::manifest::TargetEntry*
+find_request_entry(const mcpp::manifest::Manifest& m, std::string_view request,
+                   const std::optional<mcpp::toolchain::triple::Triple>& parsed);
+
+std::filesystem::path target_dir(const mcpp::toolchain::Toolchain& tc,
+                                 const mcpp::toolchain::Fingerprint& fp,
+                                 const std::filesystem::path& root);
+
+// The configuration's part of the build directory's name (workspace design
+// 2026-09-29 §3). A build directory is one configuration: the inputs every
+// node of one graph shares because objects compiled under two values of them
+// cannot be linked or imported together. They are the C++ standard, the
+// macOS deployment target, the dialect flags, the profile knobs and the
+// dependency linkage, read from the root, which is the virtual root of a
+// workspace plan; the toolchain, the target, the standard library, the runtime
+// contract and the mcpp version enter the fingerprint beside this string.
+//
+// A package's own flags, sources, include directories, per-glob flags,
+// C standard, module extensions and runtime needs are ATTRIBUTES of its node,
+// not inputs of the configuration. They reach that package's command lines,
+// and ninja, which records every edge's command, rebuilds exactly the edges
+// whose commands changed. Hashing them into the directory's name instead moved
+// every package of the graph to a new directory, and rebuilt all of them,
+// when one package's `cxxflags` changed.
+std::string canonical_configuration_flags(const mcpp::manifest::Manifest& root,
+                                          bool targetIsMacos = false);
+
+} // namespace mcpp::build
+
+module :private;
+
+import mcpp.diag;
+import mcpp.modgraph.graph;
+import mcpp.modgraph.scanner;
+import mcpp.toolchain.apple_sdk;
+import mcpp.toolchain.target_rows;
+import mcpp.ui;
+
+namespace mcpp::build {
+
+void render_abi(const AbiRecord& abi, mcpp::manifest::BuildConfig& bc, AbiPlace place) {
+    auto add = [](std::vector<std::string>& v, const std::string& flag) {
+        if (!flag.empty() && std::ranges::find(v, flag) == v.end()) v.push_back(flag);
+    };
+    for (auto const* flag : {&abi.threads, &abi.longjmp}) add(bc.cflags, *flag);
+    if (place == AbiPlace::Dependency) return;
+    for (auto const* flag : {&abi.threads, &abi.exceptions, &abi.longjmp}) {
+        add(bc.dialectCxxflags, *flag);
+        add(bc.ldflags, *flag);
+        add(bc.graphLdflags, *flag);
+    }
+}
+
+} // namespace mcpp::build
+
+namespace mcpp::build::cfgpred {
+
+Ctx context_for(std::string_view targetTriple,
+                       std::string_view platformPackage) {
+    namespace triple = mcpp::toolchain::triple;
+    Ctx c;
+    if (!platformPackage.empty()) {
+        c.platformPackage = std::string(platformPackage);
+        c.platform = mcpp::manifest::platform::platform_name(platformPackage);
+    }
+    auto t = targetTriple.empty()
+        ? std::optional<triple::Triple>(triple::host_triple())
+        : triple::parse(targetTriple);
+    if (t) {
+        c.os     = t->os;
+        c.arch   = t->arch;
+        c.env    = t->env;
+        c.family = t->family();
+        c.objectFormat = std::string(triple::object_format_word(t->object_format()));
+        // Canonical spelling on BOTH sides of the later comparison, so an
+        // `x86_64-w64-mingw32` key and an `x86_64-windows-gnu` build agree.
+        c.triple = t->str();
+    } else {
+        // Escape-hatch triple outside the language: only the leading arch
+        // segment is derivable; other dimensions stay empty (never match).
+        auto dash = targetTriple.find('-');
+        c.arch = std::string(dash == std::string_view::npos ? targetTriple
+                                                            : targetTriple.substr(0, dash));
+        // Unparseable: keep it verbatim so the exact-string fallback in
+        // `matches()` can still hit an explicit escape-hatch section.
+        c.triple = std::string(targetTriple);
+    }
+    return c;
+}
+
+bool is_cfg_early_layer_key(std::string_view k) {
+    return std::ranges::find(kCfgEarlyLayerKeys, k) != std::end(kCfgEarlyLayerKeys);
+}
+
+bool is_cfg_late_layer_key(std::string_view k) {
+    return std::ranges::find(kCfgLayerKeys, k) != std::end(kCfgLayerKeys);
+}
+
+bool is_cfg_layer_key(std::string_view k) {
+    return is_cfg_early_layer_key(k) || is_cfg_late_layer_key(k);
+}
+
+bool matches(const std::string& predicate, const Ctx& c) {
+    const std::string_view triple = c.triple;
+    std::string_view k = predicate;
+    if (k.starts_with("cfg(") && k.ends_with(")")) {
+        Parser p{ k.substr(4, k.size() - 5), 0, c };
+        return p.expr();
+    }
+    // Bare OS/family alias sugar: `[target.linux]` ≡ `[target.'cfg(linux)']`.
+    // A bareword is never a valid triple (no dash), so there is no ambiguity
+    // with the exact-triple namespace. Evaluated as the cfg bareword.
+    if (mcpp::manifest::cfg::is_bareword(predicate)) {
+        Parser p{ predicate, 0, c };
+        return p.expr();
+    }
+    // Bare-triple match, spelling-independent: a `[target.x86_64-w64-mingw32]`
+    // key matches a resolved `x86_64-windows-gnu` build (and vice versa) —
+    // both normalize through triple::parse. Unparseable keys (the explicit-
+    // section escape hatch) fall back to exact string comparison.
+    //
+    // `c.triple` is populated for every build, native included, so this is a
+    // guard and no longer a behaviour: it used to be the line that made a
+    // bare-triple section silently inert without `--target`.
+    if (triple.empty()) return false;
+    if (auto p = mcpp::toolchain::triple::parse(predicate)) {
+        if (auto rt = mcpp::toolchain::triple::parse(triple))
+            return p->str() == rt->str();
+    }
+    return predicate == triple;
+}
+
+PredicateScan scan_predicate(const std::string& predicate) {
+    PredicateScan out;
+    std::string_view k = predicate;
+    // Only the `cfg(...)` namespace. A bare alias or a bare triple is the
+    // documented escape hatch — `matches()` falls back to an exact string
+    // comparison for keys it cannot parse — and validating it would reject the
+    // explicit-section spelling that hatch exists to allow.
+    if (k.starts_with("cfg(") && k.ends_with(")")) {
+        Ctx scratch;
+        Parser p{ k.substr(4, k.size() - 5), 0, scratch, &out.keys, &out.barewords };
+        (void)p.expr();
+    }
+    return out;
+}
+
+std::vector<std::string> os_only_platforms(const std::string& predicate) {
     std::string_view text = predicate;
     const bool wrapped = text.starts_with("cfg(") && text.ends_with(")");
     // The bare-alias sugar (`[target.windows]` ≡ `[target.'cfg(windows)']`,
@@ -503,11 +596,7 @@ inline std::vector<std::string> os_only_platforms(const std::string& predicate) 
     return {};   // `os = "<something this vocabulary does not name>"`
 }
 
-// True when the predicate names a target-side layer and therefore cannot be
-// answered before dependency resolution. This is the classifier that keeps the
-// two merge passes disjoint: `append()` is additive, so a section evaluated by
-// both would contribute its inputs twice.
-inline bool uses_layer(const std::string& predicate) {
+bool uses_layer(const std::string& predicate) {
     auto scan = scan_predicate(predicate);
     // The LATE keys only. A predicate naming `accelerator` is answered in the
     // first pass, so claiming it here would move it to a pass that adds
@@ -517,9 +606,6 @@ inline bool uses_layer(const std::string& predicate) {
                                [](auto const& k) { return is_cfg_late_layer_key(k); });
 }
 
-// The systems the rows name (built-in and defined), and the family word. Not inline: GCC 16.1
-// emitted the std::set<std::string> members it instantiates in no object once no other module of
-// the binary instantiated them, and an importer then failed to link.
 std::vector<std::string> system_barewords() {
     std::set<std::string> systems;
     for (auto const* r : mcpp::toolchain::target::rows())
@@ -528,16 +614,13 @@ std::vector<std::string> system_barewords() {
     out.insert(out.end(), systems.begin(), systems.end());
     return out;
 }
-inline bool known_bareword(std::string_view w) {
+
+bool known_bareword(std::string_view w) {
     if (w == kCfgFamilyBareword) return true;
     return std::ranges::any_of(mcpp::toolchain::target::rows(), [&](auto const* r) { return r->os == w; });
 }
 
-// Tokens outside the vocabulary. A predicate naming one of these used to
-// evaluate to false in silence, which is indistinguishable from a predicate
-// that correctly did not apply — so `[target.'cfg(c-abi = "musl")'.build]` was
-// dropped without a word for the entire time docs/14 documented it.
-inline std::vector<std::string> unknown_tokens(const std::string& predicate) {
+std::vector<std::string> unknown_tokens(const std::string& predicate) {
     auto scan = scan_predicate(predicate);
     std::vector<std::string> out;
     auto add = [&](const std::string& t) {
@@ -554,8 +637,7 @@ inline std::vector<std::string> unknown_tokens(const std::string& predicate) {
     return out;
 }
 
-// The message body, built FROM the vocabulary rather than beside it.
-inline std::string vocabulary_sentence() {
+std::string vocabulary_sentence() {
     std::string keys, words;
     for (auto k : kCfgTripleKeys) { if (!keys.empty()) keys += ", "; keys += k; }
     for (auto k : kCfgLayerKeys)  { if (!keys.empty()) keys += ", "; keys += k; }
@@ -564,16 +646,11 @@ inline std::string vocabulary_sentence() {
                        "defines.", keys, words);
 }
 
-}  // namespace cfgpred
+} // namespace mcpp::build::cfgpred
 
-// The `[target.<triple>]` section of `t`, whichever spelling either uses: a
-// section keyed `x86_64-w64-mingw32` is the `x86_64-windows-gnu` row, and one
-// keyed `x86-windows-msvc` the `i686-windows-msvc` row. Every reader of a row
-// asks here. Readers that compared the key exactly gave a section that applied
-// to `toolchain` and not to `runner`, which is a defect nobody would think to
-// look for -- measured for the `x86` spelling (2026.10.5.3). A key the parser
-// does not know compares exactly: the escape hatch for a custom triple.
-inline const mcpp::manifest::TargetEntry*
+namespace mcpp::build {
+
+const mcpp::manifest::TargetEntry*
 find_target_entry(const mcpp::manifest::Manifest& m,
                   const mcpp::toolchain::triple::Triple& t) {
     if (auto it = m.targetOverrides.find(t.str()); it != m.targetOverrides.end())
@@ -585,12 +662,7 @@ find_target_entry(const mcpp::manifest::Manifest& m,
     return nullptr;
 }
 
-// The section a `--target` request matches: the key written as the request,
-// else the section of the row the request parses to (`parsed`, which the
-// selection may have completed). One lookup for the refusal of an unknown or
-// `planned` row and for the refresh of the platform column (mcpp#996), so
-// the two cannot disagree about whether a section answers the request.
-inline const mcpp::manifest::TargetEntry*
+const mcpp::manifest::TargetEntry*
 find_request_entry(const mcpp::manifest::Manifest& m, std::string_view request,
                    const std::optional<mcpp::toolchain::triple::Triple>& parsed) {
     if (auto it = m.targetOverrides.find(std::string(request)); it != m.targetOverrides.end())
@@ -613,25 +685,8 @@ std::filesystem::path target_dir(const mcpp::toolchain::Toolchain& tc,
     return root / "target" / triple / fp.lineage;
 }
 
-
-// The configuration's part of the build directory's name (workspace design
-// 2026-09-29 §3). A build directory is one configuration: the inputs every
-// node of one graph shares because objects compiled under two values of them
-// cannot be linked or imported together. They are the C++ standard, the
-// macOS deployment target, the dialect flags, the profile knobs and the
-// dependency linkage, read from the root, which is the virtual root of a
-// workspace plan; the toolchain, the target, the standard library, the runtime
-// contract and the mcpp version enter the fingerprint beside this string.
-//
-// A package's own flags, sources, include directories, per-glob flags,
-// C standard, module extensions and runtime needs are ATTRIBUTES of its node,
-// not inputs of the configuration. They reach that package's command lines,
-// and ninja, which records every edge's command, rebuilds exactly the edges
-// whose commands changed. Hashing them into the directory's name instead moved
-// every package of the graph to a new directory, and rebuilt all of them,
-// when one package's `cxxflags` changed.
 std::string canonical_configuration_flags(const mcpp::manifest::Manifest& root,
-                                          bool targetIsMacos = false) {
+                                          bool targetIsMacos) {
     std::string s;
     s += "-std="; s += root.package.standard;
     s += " -fmodules";
@@ -661,5 +716,5 @@ std::string canonical_configuration_flags(const mcpp::manifest::Manifest& root,
     return s;
 }
 
+} // namespace mcpp::build
 
-}  // namespace mcpp::build

@@ -173,6 +173,8 @@ std::string serialize(const Document& doc);
 
 } // namespace mcpp::libs::toml
 
+module :private;
+
 // =====================================================================
 // Implementation
 // =====================================================================

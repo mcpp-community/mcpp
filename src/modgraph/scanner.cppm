@@ -12,9 +12,7 @@
 export module mcpp.modgraph.scanner;
 
 import std;
-import mcpp.libs.code_text;
 import mcpp.manifest;
-import mcpp.modgraph.glob;
 import mcpp.modgraph.graph;
 import mcpp.modgraph.p1689;
 import mcpp.source_kind;
@@ -218,7 +216,18 @@ ScanResult scan_packages_p1689(const std::vector<PackageRoot>&     packages,
                                std::span<const std::string>        stdWords,
                                const Closures&                     closures = {});
 
+// The providers and the edges again, over units another step replaced (a
+// source built as other units, SPEC-019 §5): a unit's edges are its own
+// imports, not those of the file it was cut from. The checks of the scan are
+// not repeated, since a replacement provides what its file provided.
+void relink(ScanResult& result);
+
 } // namespace mcpp::modgraph
+
+module :private;
+
+import mcpp.libs.code_text;
+import mcpp.modgraph.glob;
 
 namespace mcpp::modgraph {
 
@@ -341,7 +350,6 @@ bool is_module_name_char(char c) {
 // (is_excluded_walk_dir, walk_glob_tree), shared with build-program inputs.
 
 } // namespace
-
 
 // mcpp#228: `{a,b}` alternation, recursively. Finds the first top-level `{`,
 // its MATCHING `}` (brace-depth tracked, so a nested group's inner braces
@@ -1506,6 +1514,18 @@ void resolve_graph(ScanResult& result) {
 }
 
 } // namespace
+
+void relink(ScanResult& result) {
+    auto& g = result.graph;
+    g.providersOf.clear();
+    g.producerOf.clear();
+    g.edges.clear();
+    const auto errors = result.errors.size();
+    const auto warnings = result.warnings.size();
+    resolve_graph(result);
+    result.errors.erase(result.errors.begin() + static_cast<std::ptrdiff_t>(errors), result.errors.end());
+    result.warnings.erase(result.warnings.begin() + static_cast<std::ptrdiff_t>(warnings), result.warnings.end());
+}
 
 // The units the text scanner marked, given the compiler's declaration and
 // imports (mcpp#1026). The text scanner's own reading of a marked unit is

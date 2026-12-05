@@ -131,61 +131,7 @@ struct Statement {
 //   <family>@system         Locator
 //   glibc@<v> / musl@<v>    Package `xim:<family>@<v>` (SPEC-006 §2.3)
 //   macosx|iphoneos|iphonesimulator|msvc@<v>   Locator with a version
-inline std::expected<Statement, std::string> parse_text(std::string_view text) {
-    Statement s;
-    s.text = std::string(text);
-    if (text.empty()) { s.form = Form::Empty; return s; }
-    if (text.starts_with("path:")) {
-        auto p = text.substr(5);
-        if (p.empty())
-            return std::unexpected(std::string("`path:` names no directory"));
-        s.form = Form::Path;
-        s.path = std::filesystem::path(std::string(p)).lexically_normal();
-        s.text = "path:" + s.path.generic_string();
-        return s;
-    }
-    const auto at = text.find('@');
-    const auto colon = text.find(':');
-    if (colon != std::string_view::npos && (at == std::string_view::npos || colon < at)) {
-        // A package. Apple SDKs and the host's own C library are located, so
-        // the package spelling of a locator names something that cannot exist.
-        auto ns = text.substr(0, colon);
-        auto rest = text.substr(colon + 1);
-        auto name = rest.substr(0, rest.find('@'));
-        if (ns.empty() || name.empty())
-            return std::unexpected(std::format(
-                "'{}' is not a package reference; expected `<namespace>:<name>[@<version>]`", text));
-        if (is_apple_family(name))
-            return std::unexpected(std::format(
-                "'{}': an Apple SDK is located, not installed, so it has no package; "
-                "write \"{}@system\", \"{}@<version>\" or {{ path = \"…\" }}", text, name, name));
-        if (rest.ends_with("@system"))
-            return std::unexpected(std::format(
-                "'{}': `@system` is a locator and takes no namespace; write \"{}\"",
-                text, rest));
-        s.form = Form::Package;
-        return s;
-    }
-    if (at != std::string_view::npos) {
-        auto family = text.substr(0, at);
-        auto version = text.substr(at + 1);
-        if (is_locator_family(family) && !version.empty()) {
-            if (version != "system" && (family == "glibc" || family == "musl")) {
-                s.form = Form::Package;
-                s.text = std::format("xim:{}", text);
-                return s;
-            }
-            s.form = Form::Locator;
-            s.family = std::string(family);
-            s.version = std::string(version);
-            return s;
-        }
-    }
-    return std::unexpected(std::format(
-        "'{}' is not a sysroot. A sysroot is a package (\"xim:glibc@2.39\"), a locator "
-        "(\"glibc@system\", \"musl@system\", \"macosx@system\", \"iphoneos@18.5\", "
-        "\"msvc@system\"), {{ path = \"<dir>\" }}, or \"\" for no prebuilt C library", text));
-}
+std::expected<Statement, std::string> parse_text(std::string_view text);
 
 // ── The rows ────────────────────────────────────────────────────────────────
 //
@@ -203,80 +149,15 @@ struct RowBase {
     std::string_view accepted;        // the accepted spellings, for a refusal
 };
 
-inline RowBase row_base(const triple::Triple& t) {
-    const auto pkg = bit(Form::Package), loc = bit(Form::Locator),
-               path = bit(Form::Path), empty = bit(Form::Empty);
-    if (t.has_own_sysroot())
-        return {Address::DriverInternal, static_cast<std::uint8_t>(pkg | empty), {},
-                "nothing new: the SDK toolchain carries its own system"};
-    if (t.is_freestanding())
-        return {Address::Multilib, static_cast<std::uint8_t>(pkg | path | empty), {},
-                "a package (\"xim:picolibc-riscv@1.8.12\"), { path = \"<dir>\" } or \"\""};
-    // The Apple rows took a package and "" before they took a locator, and
-    // those spellings keep their meaning (§9).
-    if (t.os == "macos")
-        return {Address::AppleIsysroot, static_cast<std::uint8_t>(loc | path | pkg | empty), "macosx",
-                "\"macosx@system\", \"macosx@<version>\" or { path = \"<dir>\" }"};
-    if (t.is_ios_simulator())
-        return {Address::AppleIsysroot, static_cast<std::uint8_t>(loc | path | pkg | empty), "iphonesimulator",
-                "\"iphonesimulator@system\", \"iphonesimulator@<version>\" or { path = \"<dir>\" }"};
-    if (t.is_ios())
-        return {Address::AppleIsysroot, static_cast<std::uint8_t>(loc | path | pkg | empty), "iphoneos",
-                "\"iphoneos@system\", \"iphoneos@<version>\" or { path = \"<dir>\" }"};
-    if (t.os == "windows" && t.is_msvc_env())
-        return {Address::MsvcRoots, static_cast<std::uint8_t>(pkg | loc | path), "msvc",
-                "\"msvc@system\", \"msvc@<toolset>\", \"xim:msvc@<toolset>\" or, for clang, "
-                "{ path = \"<dir>\" }"};
-    // A MinGW-w64 toolchain carries its own system, and a base package
-    // (`xim:mingw-w64-sysroot@<v>`, or its directory) is one for clang (E9).
-    if (t.os == "windows")
-        return {Address::DriverInternal, static_cast<std::uint8_t>(pkg | path | empty), {},
-                "a base package (\"xim:mingw-w64-sysroot@<version>\"), { path = \"<dir>\" } or \"\""};
-    if (t.os == "linux" && t.is_musl())
-        return {Address::GnuSysroot, static_cast<std::uint8_t>(pkg | loc | path | empty), "musl",
-                "a package, \"musl@system\", { path = \"<dir>\" } or \"\""};
-    if (t.os == "linux")
-        return {Address::GnuSysroot, static_cast<std::uint8_t>(pkg | loc | path | empty), "glibc",
-                "a package (\"xim:glibc@2.39\"), \"glibc@system\", { path = \"<dir>\" } or \"\""};
-    return {Address::GnuSysroot, static_cast<std::uint8_t>(pkg | path | empty), {},
-            "a package, { path = \"<dir>\" } or \"\""};
-}
+RowBase row_base(const triple::Triple& t);
 
 // The refusal for a statement this row cannot take, or nullopt.
-inline std::optional<std::string> refusal(const triple::Triple& t, const Statement& s) {
-    if (!s.stated()) return std::nullopt;
-    const auto row = row_base(t);
-    const auto shown = s.form == Form::Path
-        ? std::format("{{ path = \"{}\" }}", s.path.generic_string())
-        : std::format("\"{}\"", s.text);
-    if ((row.forms & bit(s.form)) == 0)
-        return std::format("[target.{}].sysroot = {}: this row takes {}",
-                           t.str(), shown, row.accepted);
-    if (s.form == Form::Locator && s.family != row.family)
-        return std::format(
-            "[target.{}].sysroot = {}: `{}` describes another platform; this row takes {}",
-            t.str(), shown, s.family, row.accepted);
-    if (row.address == Address::MsvcRoots && s.form == Form::Package
-        && !s.text.starts_with("xim:msvc@"))
-        return std::format("[target.{}].sysroot = {}: this row takes {}",
-                           t.str(), shown, row.accepted);
-    return std::nullopt;
-}
+std::optional<std::string> refusal(const triple::Triple& t, const Statement& s);
 
 // `{ path = "/" }` IS THE HOST'S C LIBRARY, AND IT HAS A NAME. Normalised to the
 // row's `<family>@system` so that the two spellings of one statement cannot
 // resolve differently.
-inline Statement normalise(const triple::Triple& t, Statement s) {
-    if (s.form != Form::Path || s.path != std::filesystem::path("/")) return s;
-    const auto row = row_base(t);
-    if (row.family != "glibc" && row.family != "musl") return s;
-    s.form = Form::Locator;
-    s.family = std::string(row.family);
-    s.version = "system";
-    s.text = s.family + "@system";
-    s.path.clear();
-    return s;
-}
+Statement normalise(const triple::Triple& t, Statement s);
 
 // ── Measurement data (§4.3) ────────────────────────────────────────────────
 //
@@ -290,54 +171,11 @@ struct LibcFact {
     std::string factName;  // the key a report and a floor use
 };
 
-inline std::optional<LibcFact>
-classify_macros(const std::map<std::string, std::string, std::less<>>& m) {
-    auto get = [&](std::string_view k) -> std::string {
-        auto it = m.find(k);
-        return it == m.end() ? std::string{} : it->second;
-    };
-    if (m.contains("__GLIBC__"))
-        return LibcFact{"glibc", std::format("{}.{}", get("__GLIBC__"), get("__GLIBC_MINOR__")), "glibc"};
-    if (m.contains("__BIONIC__"))
-        return LibcFact{"bionic", get("__ANDROID_API__"), "android.api"};
-    if (m.contains("__PICOLIBC__")) {
-        auto v = get("__PICOLIBC_VERSION__");
-        if (v.size() >= 2 && v.front() == '"') v = v.substr(1, v.size() - 2);
-        return LibcFact{"picolibc", v, "picolibc"};
-    }
-    if (m.contains("_NEWLIB_VERSION")) {
-        auto v = get("_NEWLIB_VERSION");
-        if (v.size() >= 2 && v.front() == '"') v = v.substr(1, v.size() - 2);
-        return LibcFact{"newlib", v, "newlib"};
-    }
-    if (m.contains("__EMSCRIPTEN__"))
-        return LibcFact{"emscripten",
-                        std::format("{}.{}.{}", get("__EMSCRIPTEN_major__"),
-                                    get("__EMSCRIPTEN_minor__"), get("__EMSCRIPTEN_tiny__")),
-                        "emscripten"};
-    return std::nullopt;
-}
+std::optional<LibcFact>
+classify_macros(const std::map<std::string, std::string, std::less<>>& m);
 
 // `#define NAME VALUE` lines, as `-E -dM` prints them.
-inline std::map<std::string, std::string, std::less<>> parse_defines(std::string_view out) {
-    std::map<std::string, std::string, std::less<>> m;
-    std::size_t pos = 0;
-    while (pos < out.size()) {
-        auto end = out.find('\n', pos);
-        auto line = out.substr(pos, end == std::string_view::npos ? std::string_view::npos : end - pos);
-        pos = end == std::string_view::npos ? out.size() : end + 1;
-        constexpr std::string_view kDef = "#define ";
-        if (!line.starts_with(kDef)) continue;
-        line.remove_prefix(kDef.size());
-        auto sp = line.find(' ');
-        auto name = line.substr(0, sp);
-        if (name.find('(') != std::string_view::npos) continue;   // function-like
-        auto value = sp == std::string_view::npos ? std::string_view{} : line.substr(sp + 1);
-        while (!value.empty() && (value.back() == '\r' || value.back() == ' ')) value.remove_suffix(1);
-        m.emplace(std::string(name), std::string(value));
-    }
-    return m;
-}
+std::map<std::string, std::string, std::less<>> parse_defines(std::string_view out);
 
 // THE KERNEL HEADERS' VERSION (design 2026-11-22 §3.4), read from the defines
 // a probe unit that includes the system's header printed. The parts' macros
@@ -356,117 +194,30 @@ struct KernelVersion {
     }
 };
 
-inline std::optional<unsigned> decimal_value(std::string_view v) {
-    while (!v.empty() && (v.front() == '(' || v.front() == ' ')) v.remove_prefix(1);
-    while (!v.empty() && (v.back() == ')' || v.back() == ' ' || v.back() == 'U' || v.back() == 'L'))
-        v.remove_suffix(1);
-    if (v.empty()) return std::nullopt;
-    unsigned out = 0;
-    auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), out);
-    if (ec != std::errc{} || p != v.data() + v.size()) return std::nullopt;
-    return out;
-}
+std::optional<unsigned> decimal_value(std::string_view v);
 
-inline std::optional<KernelVersion>
+std::optional<KernelVersion>
 kernel_version(const std::map<std::string, std::string, std::less<>>& defines,
                std::span<const std::string_view> partMacros, std::string_view packedMacro,
-               std::span<const int> bits) {
-    KernelVersion kv;
-    for (auto name : partMacros) {
-        auto it = defines.find(name);
-        auto v = it == defines.end() ? std::nullopt : decimal_value(it->second);
-        if (!v) { kv.parts.clear(); break; }
-        kv.parts.push_back(*v);
-    }
-    if (!partMacros.empty() && kv.parts.size() == partMacros.size()) {
-        kv.saturated.assign(kv.parts.size(), false);
-        return kv;
-    }
-    kv.parts.clear();
-    if (packedMacro.empty() || bits.empty()) return std::nullopt;
-    auto it = defines.find(packedMacro);
-    auto code = it == defines.end() ? std::nullopt : decimal_value(it->second);
-    if (!code) return std::nullopt;
-    int shift = 0;
-    for (auto b : bits) shift += b;
-    for (auto b : bits) {
-        shift -= b;
-        const unsigned max = b >= 32 ? 0xffffffffu : ((1u << b) - 1u);
-        const unsigned part = static_cast<unsigned>((static_cast<unsigned long long>(*code) >> shift) & max);
-        kv.parts.push_back(part);
-        kv.saturated.push_back(part == max);
-    }
-    return kv;
-}
+               std::span<const int> bits);
 
 // Whether a measured version is the stated one, to the measurement's
 // precision: each part the measurement holds and did not saturate is equal.
-inline bool kernel_version_matches(const KernelVersion& measured, std::string_view stated) {
-    std::size_t i = 0;
-    while (!stated.empty() && i < measured.parts.size()) {
-        const auto dot = stated.find('.');
-        const auto part = decimal_value(stated.substr(0, dot));
-        if (!part) return false;
-        if (!measured.saturated[i] && *part != measured.parts[i]) return false;
-        stated = dot == std::string_view::npos ? std::string_view{} : stated.substr(dot + 1);
-        ++i;
-    }
-    return i > 0;
-}
+bool kernel_version_matches(const KernelVersion& measured, std::string_view stated);
 
 // THE DEBIAN MULTIARCH TUPLE, from Debian's MultiarchTuples table. This is the
 // one piece of layout knowledge the engine carries (D10): it is specified, and
 // a gcc built without multiarch support cannot find `crt1.o` in a Debian or
 // Ubuntu root without it (measured, scenario J). Empty for an unknown arch.
-inline std::string multiarch_tuple(const triple::Triple& t) {
-    const bool musl = t.is_musl();
-    struct Row { std::string_view arch, gnu, musl; };
-    static constexpr Row kRows[] = {
-        {"x86_64",      "x86_64-linux-gnu",      "x86_64-linux-musl"},
-        {"aarch64",     "aarch64-linux-gnu",     "aarch64-linux-musl"},
-        {"i686",        "i386-linux-gnu",        "i386-linux-musl"},
-        {"i386",        "i386-linux-gnu",        "i386-linux-musl"},
-        {"riscv64",     "riscv64-linux-gnu",     "riscv64-linux-musl"},
-        {"loongarch64", "loongarch64-linux-gnu", "loongarch64-linux-musl"},
-        {"powerpc64le", "powerpc64le-linux-gnu", "powerpc64le-linux-musl"},
-        {"s390x",       "s390x-linux-gnu",       "s390x-linux-musl"},
-        {"armv7",       "arm-linux-gnueabihf",   "arm-linux-musleabihf"},
-    };
-    for (auto const& r : kRows)
-        if (t.arch == r.arch) return std::string(musl ? r.musl : r.gnu);
-    return {};
-}
+std::string multiarch_tuple(const triple::Triple& t);
 
 // Dotted numeric versions, compared numerically: "2.9" < "2.31". Anything
 // that is not a number compares as 0, so a version that cannot be read never
 // produces a refusal on its own.
-inline int compare_versions(std::string_view a, std::string_view b) {
-    auto next = [](std::string_view& s) -> unsigned {
-        unsigned v = 0;
-        std::size_t i = 0;
-        while (i < s.size() && s[i] >= '0' && s[i] <= '9') { v = v * 10 + unsigned(s[i] - '0'); ++i; }
-        while (i < s.size() && s[i] != '.') ++i;
-        s.remove_prefix(i < s.size() ? i + 1 : i);
-        return v;
-    };
-    while (!a.empty() || !b.empty()) {
-        auto x = next(a), y = next(b);
-        if (x != y) return x < y ? -1 : 1;
-    }
-    return 0;
-}
+int compare_versions(std::string_view a, std::string_view b);
 
 // The highest `GLIBC_x.y` a list of version needs names, or empty.
-inline std::string highest_glibc(const std::vector<std::string>& needs) {
-    std::string best;
-    for (auto const& n : needs) {
-        if (!n.starts_with("GLIBC_")) continue;
-        auto v = n.substr(6);
-        if (v.empty() || !(v[0] >= '0' && v[0] <= '9')) continue;
-        if (best.empty() || compare_versions(v, best) > 0) best = std::move(v);
-    }
-    return best;
-}
+std::string highest_glibc(const std::vector<std::string>& needs);
 
 // ── The resolution ────────────────────────────────────────────────────────
 
@@ -572,3 +323,287 @@ struct Resolution {
 };
 
 } // namespace mcpp::toolchain::base
+
+module :private;
+
+namespace mcpp::toolchain::base {
+
+std::expected<Statement, std::string> parse_text(std::string_view text) {
+    Statement s;
+    s.text = std::string(text);
+    if (text.empty()) { s.form = Form::Empty; return s; }
+    if (text.starts_with("path:")) {
+        auto p = text.substr(5);
+        if (p.empty())
+            return std::unexpected(std::string("`path:` names no directory"));
+        s.form = Form::Path;
+        s.path = std::filesystem::path(std::string(p)).lexically_normal();
+        s.text = "path:" + s.path.generic_string();
+        return s;
+    }
+    const auto at = text.find('@');
+    const auto colon = text.find(':');
+    if (colon != std::string_view::npos && (at == std::string_view::npos || colon < at)) {
+        // A package. Apple SDKs and the host's own C library are located, so
+        // the package spelling of a locator names something that cannot exist.
+        auto ns = text.substr(0, colon);
+        auto rest = text.substr(colon + 1);
+        auto name = rest.substr(0, rest.find('@'));
+        if (ns.empty() || name.empty())
+            return std::unexpected(std::format(
+                "'{}' is not a package reference; expected `<namespace>:<name>[@<version>]`", text));
+        if (is_apple_family(name))
+            return std::unexpected(std::format(
+                "'{}': an Apple SDK is located, not installed, so it has no package; "
+                "write \"{}@system\", \"{}@<version>\" or {{ path = \"…\" }}", text, name, name));
+        if (rest.ends_with("@system"))
+            return std::unexpected(std::format(
+                "'{}': `@system` is a locator and takes no namespace; write \"{}\"",
+                text, rest));
+        s.form = Form::Package;
+        return s;
+    }
+    if (at != std::string_view::npos) {
+        auto family = text.substr(0, at);
+        auto version = text.substr(at + 1);
+        if (is_locator_family(family) && !version.empty()) {
+            if (version != "system" && (family == "glibc" || family == "musl")) {
+                s.form = Form::Package;
+                s.text = std::format("xim:{}", text);
+                return s;
+            }
+            s.form = Form::Locator;
+            s.family = std::string(family);
+            s.version = std::string(version);
+            return s;
+        }
+    }
+    return std::unexpected(std::format(
+        "'{}' is not a sysroot. A sysroot is a package (\"xim:glibc@2.39\"), a locator "
+        "(\"glibc@system\", \"musl@system\", \"macosx@system\", \"iphoneos@18.5\", "
+        "\"msvc@system\"), {{ path = \"<dir>\" }}, or \"\" for no prebuilt C library", text));
+}
+
+RowBase row_base(const triple::Triple& t) {
+    const auto pkg = bit(Form::Package), loc = bit(Form::Locator),
+               path = bit(Form::Path), empty = bit(Form::Empty);
+    if (t.has_own_sysroot())
+        return {Address::DriverInternal, static_cast<std::uint8_t>(pkg | empty), {},
+                "nothing new: the SDK toolchain carries its own system"};
+    if (t.is_freestanding())
+        return {Address::Multilib, static_cast<std::uint8_t>(pkg | path | empty), {},
+                "a package (\"xim:picolibc-riscv@1.8.12\"), { path = \"<dir>\" } or \"\""};
+    // The Apple rows took a package and "" before they took a locator, and
+    // those spellings keep their meaning (§9).
+    if (t.os == "macos")
+        return {Address::AppleIsysroot, static_cast<std::uint8_t>(loc | path | pkg | empty), "macosx",
+                "\"macosx@system\", \"macosx@<version>\" or { path = \"<dir>\" }"};
+    if (t.is_ios_simulator())
+        return {Address::AppleIsysroot, static_cast<std::uint8_t>(loc | path | pkg | empty), "iphonesimulator",
+                "\"iphonesimulator@system\", \"iphonesimulator@<version>\" or { path = \"<dir>\" }"};
+    if (t.is_ios())
+        return {Address::AppleIsysroot, static_cast<std::uint8_t>(loc | path | pkg | empty), "iphoneos",
+                "\"iphoneos@system\", \"iphoneos@<version>\" or { path = \"<dir>\" }"};
+    if (t.os == "windows" && t.is_msvc_env())
+        return {Address::MsvcRoots, static_cast<std::uint8_t>(pkg | loc | path), "msvc",
+                "\"msvc@system\", \"msvc@<toolset>\", \"xim:msvc@<toolset>\" or, for clang, "
+                "{ path = \"<dir>\" }"};
+    // A MinGW-w64 toolchain carries its own system, and a base package
+    // (`xim:mingw-w64-sysroot@<v>`, or its directory) is one for clang (E9).
+    if (t.os == "windows")
+        return {Address::DriverInternal, static_cast<std::uint8_t>(pkg | path | empty), {},
+                "a base package (\"xim:mingw-w64-sysroot@<version>\"), { path = \"<dir>\" } or \"\""};
+    if (t.os == "linux" && t.is_musl())
+        return {Address::GnuSysroot, static_cast<std::uint8_t>(pkg | loc | path | empty), "musl",
+                "a package, \"musl@system\", { path = \"<dir>\" } or \"\""};
+    if (t.os == "linux")
+        return {Address::GnuSysroot, static_cast<std::uint8_t>(pkg | loc | path | empty), "glibc",
+                "a package (\"xim:glibc@2.39\"), \"glibc@system\", { path = \"<dir>\" } or \"\""};
+    return {Address::GnuSysroot, static_cast<std::uint8_t>(pkg | path | empty), {},
+            "a package, { path = \"<dir>\" } or \"\""};
+}
+
+std::optional<std::string> refusal(const triple::Triple& t, const Statement& s) {
+    if (!s.stated()) return std::nullopt;
+    const auto row = row_base(t);
+    const auto shown = s.form == Form::Path
+        ? std::format("{{ path = \"{}\" }}", s.path.generic_string())
+        : std::format("\"{}\"", s.text);
+    if ((row.forms & bit(s.form)) == 0)
+        return std::format("[target.{}].sysroot = {}: this row takes {}",
+                           t.str(), shown, row.accepted);
+    if (s.form == Form::Locator && s.family != row.family)
+        return std::format(
+            "[target.{}].sysroot = {}: `{}` describes another platform; this row takes {}",
+            t.str(), shown, s.family, row.accepted);
+    if (row.address == Address::MsvcRoots && s.form == Form::Package
+        && !s.text.starts_with("xim:msvc@"))
+        return std::format("[target.{}].sysroot = {}: this row takes {}",
+                           t.str(), shown, row.accepted);
+    return std::nullopt;
+}
+
+Statement normalise(const triple::Triple& t, Statement s) {
+    if (s.form != Form::Path || s.path != std::filesystem::path("/")) return s;
+    const auto row = row_base(t);
+    if (row.family != "glibc" && row.family != "musl") return s;
+    s.form = Form::Locator;
+    s.family = std::string(row.family);
+    s.version = "system";
+    s.text = s.family + "@system";
+    s.path.clear();
+    return s;
+}
+
+std::optional<LibcFact>
+classify_macros(const std::map<std::string, std::string, std::less<>>& m) {
+    auto get = [&](std::string_view k) -> std::string {
+        auto it = m.find(k);
+        return it == m.end() ? std::string{} : it->second;
+    };
+    if (m.contains("__GLIBC__"))
+        return LibcFact{"glibc", std::format("{}.{}", get("__GLIBC__"), get("__GLIBC_MINOR__")), "glibc"};
+    if (m.contains("__BIONIC__"))
+        return LibcFact{"bionic", get("__ANDROID_API__"), "android.api"};
+    if (m.contains("__PICOLIBC__")) {
+        auto v = get("__PICOLIBC_VERSION__");
+        if (v.size() >= 2 && v.front() == '"') v = v.substr(1, v.size() - 2);
+        return LibcFact{"picolibc", v, "picolibc"};
+    }
+    if (m.contains("_NEWLIB_VERSION")) {
+        auto v = get("_NEWLIB_VERSION");
+        if (v.size() >= 2 && v.front() == '"') v = v.substr(1, v.size() - 2);
+        return LibcFact{"newlib", v, "newlib"};
+    }
+    if (m.contains("__EMSCRIPTEN__"))
+        return LibcFact{"emscripten",
+                        std::format("{}.{}.{}", get("__EMSCRIPTEN_major__"),
+                                    get("__EMSCRIPTEN_minor__"), get("__EMSCRIPTEN_tiny__")),
+                        "emscripten"};
+    return std::nullopt;
+}
+
+std::map<std::string, std::string, std::less<>> parse_defines(std::string_view out) {
+    std::map<std::string, std::string, std::less<>> m;
+    std::size_t pos = 0;
+    while (pos < out.size()) {
+        auto end = out.find('\n', pos);
+        auto line = out.substr(pos, end == std::string_view::npos ? std::string_view::npos : end - pos);
+        pos = end == std::string_view::npos ? out.size() : end + 1;
+        constexpr std::string_view kDef = "#define ";
+        if (!line.starts_with(kDef)) continue;
+        line.remove_prefix(kDef.size());
+        auto sp = line.find(' ');
+        auto name = line.substr(0, sp);
+        if (name.find('(') != std::string_view::npos) continue;   // function-like
+        auto value = sp == std::string_view::npos ? std::string_view{} : line.substr(sp + 1);
+        while (!value.empty() && (value.back() == '\r' || value.back() == ' ')) value.remove_suffix(1);
+        m.emplace(std::string(name), std::string(value));
+    }
+    return m;
+}
+
+std::optional<unsigned> decimal_value(std::string_view v) {
+    while (!v.empty() && (v.front() == '(' || v.front() == ' ')) v.remove_prefix(1);
+    while (!v.empty() && (v.back() == ')' || v.back() == ' ' || v.back() == 'U' || v.back() == 'L'))
+        v.remove_suffix(1);
+    if (v.empty()) return std::nullopt;
+    unsigned out = 0;
+    auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), out);
+    if (ec != std::errc{} || p != v.data() + v.size()) return std::nullopt;
+    return out;
+}
+
+std::optional<KernelVersion>
+kernel_version(const std::map<std::string, std::string, std::less<>>& defines,
+               std::span<const std::string_view> partMacros, std::string_view packedMacro,
+               std::span<const int> bits) {
+    KernelVersion kv;
+    for (auto name : partMacros) {
+        auto it = defines.find(name);
+        auto v = it == defines.end() ? std::nullopt : decimal_value(it->second);
+        if (!v) { kv.parts.clear(); break; }
+        kv.parts.push_back(*v);
+    }
+    if (!partMacros.empty() && kv.parts.size() == partMacros.size()) {
+        kv.saturated.assign(kv.parts.size(), false);
+        return kv;
+    }
+    kv.parts.clear();
+    if (packedMacro.empty() || bits.empty()) return std::nullopt;
+    auto it = defines.find(packedMacro);
+    auto code = it == defines.end() ? std::nullopt : decimal_value(it->second);
+    if (!code) return std::nullopt;
+    int shift = 0;
+    for (auto b : bits) shift += b;
+    for (auto b : bits) {
+        shift -= b;
+        const unsigned max = b >= 32 ? 0xffffffffu : ((1u << b) - 1u);
+        const unsigned part = static_cast<unsigned>((static_cast<unsigned long long>(*code) >> shift) & max);
+        kv.parts.push_back(part);
+        kv.saturated.push_back(part == max);
+    }
+    return kv;
+}
+
+bool kernel_version_matches(const KernelVersion& measured, std::string_view stated) {
+    std::size_t i = 0;
+    while (!stated.empty() && i < measured.parts.size()) {
+        const auto dot = stated.find('.');
+        const auto part = decimal_value(stated.substr(0, dot));
+        if (!part) return false;
+        if (!measured.saturated[i] && *part != measured.parts[i]) return false;
+        stated = dot == std::string_view::npos ? std::string_view{} : stated.substr(dot + 1);
+        ++i;
+    }
+    return i > 0;
+}
+
+std::string multiarch_tuple(const triple::Triple& t) {
+    const bool musl = t.is_musl();
+    struct Row { std::string_view arch, gnu, musl; };
+    static constexpr Row kRows[] = {
+        {"x86_64",      "x86_64-linux-gnu",      "x86_64-linux-musl"},
+        {"aarch64",     "aarch64-linux-gnu",     "aarch64-linux-musl"},
+        {"i686",        "i386-linux-gnu",        "i386-linux-musl"},
+        {"i386",        "i386-linux-gnu",        "i386-linux-musl"},
+        {"riscv64",     "riscv64-linux-gnu",     "riscv64-linux-musl"},
+        {"loongarch64", "loongarch64-linux-gnu", "loongarch64-linux-musl"},
+        {"powerpc64le", "powerpc64le-linux-gnu", "powerpc64le-linux-musl"},
+        {"s390x",       "s390x-linux-gnu",       "s390x-linux-musl"},
+        {"armv7",       "arm-linux-gnueabihf",   "arm-linux-musleabihf"},
+    };
+    for (auto const& r : kRows)
+        if (t.arch == r.arch) return std::string(musl ? r.musl : r.gnu);
+    return {};
+}
+
+int compare_versions(std::string_view a, std::string_view b) {
+    auto next = [](std::string_view& s) -> unsigned {
+        unsigned v = 0;
+        std::size_t i = 0;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') { v = v * 10 + unsigned(s[i] - '0'); ++i; }
+        while (i < s.size() && s[i] != '.') ++i;
+        s.remove_prefix(i < s.size() ? i + 1 : i);
+        return v;
+    };
+    while (!a.empty() || !b.empty()) {
+        auto x = next(a), y = next(b);
+        if (x != y) return x < y ? -1 : 1;
+    }
+    return 0;
+}
+
+std::string highest_glibc(const std::vector<std::string>& needs) {
+    std::string best;
+    for (auto const& n : needs) {
+        if (!n.starts_with("GLIBC_")) continue;
+        auto v = n.substr(6);
+        if (v.empty() || !(v[0] >= '0' && v[0] <= '9')) continue;
+        if (best.empty() || compare_versions(v, best) > 0) best = std::move(v);
+    }
+    return best;
+}
+
+} // namespace mcpp::toolchain::base
+
