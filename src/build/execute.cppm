@@ -8597,30 +8597,68 @@ std::vector<std::filesystem::path> configuration_dirs(const std::filesystem::pat
     return out;
 }
 
+// A tree removed, its files' bytes summed by the same walk that removes them
+// (design 2026-12-06 §4.4): no second pass to say how much was freed. A link
+// is removed, never followed. The first failure stops the walk.
+std::expected<std::uintmax_t, std::string> remove_counted(const std::filesystem::path& dir) {
+    std::uintmax_t bytes = 0;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code sec;
+        const auto status = it->symlink_status(sec);
+        if (std::filesystem::is_directory(status)) {
+            auto below = remove_counted(it->path());
+            if (!below) return below;
+            bytes += *below;
+            continue;
+        }
+        if (std::filesystem::is_regular_file(status)) bytes += it->file_size(sec);
+        if (!std::filesystem::remove(it->path(), sec) && sec)
+            return std::unexpected(std::format("cannot remove {}: {}", it->path().generic_string(), sec.message()));
+    }
+    if (ec) return std::unexpected(std::format("cannot read {}: {}", dir.generic_string(), ec.message()));
+    if (std::filesystem::remove(dir, ec); ec)
+        return std::unexpected(std::format("cannot remove {}: {}", dir.generic_string(), ec.message()));
+    return bytes;
+}
+
 export int clean_project(bool wipe_bmi) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
-    if (!root) { std::println(libc::stderr(), "error: not in an mcpp package"); return 2; }
+    if (!root) {
+        mcpp::ui::error("not in an mcpp package\n  help: run it in a directory with mcpp.toml");
+        return 2;
+    }
     std::error_code ec;
-    // Each configuration's compiler runs are retired first (§10.3 D); one a
-    // build holds keeps target/ as it is.
-    for (const auto& dir : configuration_dirs(*root / "target"))
-        if (auto retired = mcpp::build::schedule::detach::retire_compiler_runs(dir); !retired) {
-            std::println(libc::stderr(), "error: {}", retired.error());
+    const auto target = *root / "target";
+    if (!std::filesystem::exists(target, ec)) {
+        mcpp::ui::status("Removed", "nothing: target/ does not exist");
+    } else {
+        // Each configuration's compiler runs are retired first (§10.3 D); one a
+        // build holds keeps target/ as it is.
+        const auto configurations = configuration_dirs(target);
+        for (const auto& dir : configurations)
+            if (auto retired = mcpp::build::schedule::detach::retire_compiler_runs(dir); !retired) {
+                mcpp::ui::error(retired.error());
+                return 1;
+            }
+        auto removed = remove_counted(target);
+        if (!removed) {
+            mcpp::ui::error(removed.error());
             return 1;
         }
-    std::filesystem::remove_all(*root / "target", ec);
-    if (ec) {
-        std::println(libc::stderr(), "error: cannot remove target/: {}", ec.message());
-        return 1;
+        mcpp::ui::status("Removed", std::format("target/ ({} configuration{}, {})", configurations.size(),
+                                                configurations.size() == 1 ? "" : "s",
+                                                mcpp::bmi_cache::human_bytes(*removed)));
     }
-    mcpp::ui::line(std::format("Cleaned: {}", (*root / "target").string()));
-
     if (wipe_bmi) {
-        auto cache = mcpp::toolchain::default_cache_root();
-        std::filesystem::remove_all(cache, ec);
-        mcpp::ui::line(std::format("Cleaned build cache: {}", cache.string()));
-        mcpp::ui::line("  (`mcpp cache clean --legacy` also removes the unused "
-                       "pre-v1 cache, if any)");
+        const auto cache = mcpp::toolchain::default_cache_root();
+        auto removed = std::filesystem::exists(cache, ec) ? remove_counted(cache) : std::uintmax_t{0};
+        if (!removed) {
+            mcpp::ui::error(removed.error());
+            return 1;
+        }
+        mcpp::ui::status("Removed", std::format("build cache {} ({})", cache.generic_string(),
+                                                mcpp::bmi_cache::human_bytes(*removed)));
     }
     return 0;
 }
@@ -9185,8 +9223,11 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
                               removed, removed == 1 ? "y" : "ies", mcpp::bmi_cache::human_bytes(bytes))
                 : std::format("{} build director{} no configuration used for {} days ({}; [build] keep_days in config.toml)",
                               removed, removed == 1 ? "y" : "ies", keepWithinSecs / 86400, mcpp::bmi_cache::human_bytes(bytes)));
-        line(std::format("{} {} director{} ({})", dryRun ? "Would remove" : "Removed", removed,
-                     removed == 1 ? "y" : "ies", mcpp::bmi_cache::human_bytes(bytes)));
+        if (!quiet)
+            mcpp::ui::status(dryRun ? "Would remove" : "Removed",
+                             std::format("{} stale director{} ({}){}", removed, removed == 1 ? "y" : "ies",
+                                         mcpp::bmi_cache::human_bytes(bytes),
+                                         kept ? std::format("; {} kept (--older-than)", kept) : std::string{}));
     }
     return failed ? 1 : 0;
 }

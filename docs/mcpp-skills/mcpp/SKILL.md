@@ -5,38 +5,38 @@ description: Use mcpp, the build tool and package manager for C++23 modules - it
 
 # mcpp
 
-mcpp builds C++23 module projects that `mcpp.toml` describes, and is built by
-itself. Every command answers `--agent-skill-doc` with its own sheet, which
-ends with the related commands: start here, then follow the links.
+mcpp builds C++23 module projects that `mcpp.toml` describes. Every command
+answers `--agent-skill-doc` with a sheet that ends with the related commands.
 
 ## Architecture
 
 - The engine plans a build from data: the manifest, the target's rows and
-  providers, the packages of the indices. A default is data, and every
-  default has an override (command line, `mcpp.toml`, `config.toml`).
+  providers, the indices' packages. Every default is data and has an override.
 - The home (`~/.mcpp`, or `MCPP_HOME`) holds the toolchains, the std module,
   the packages and the cache. A compiler of the host is used only when the
   project states it (`mcpp why toolchain` says which one was used).
-- Two indices feed it: mcpp-index (C++ libraries: `mcpplibs.*` module
-  libraries, `compat.*` C libraries) and xim-pkgindex (toolchains, tools).
-- A dependency is a package of mcpp's graph, resolved before planning and
-  locked in `mcpp.lock`. A build program (`build.mcpp`) runs before the build
-  and states flags, generated sources and actions; plugins are libraries it
-  imports (`mcpp.plugins`: `rules-*`, `deps-*`, `dist-*`, `tools-*`).
+- Two kinds of package. An mcpp package (`namespace.name`: a library, a
+  plugin; mcpp-index) is a dependency, resolved before planning and locked in
+  `mcpp.lock`. A provider's package (`xim:name`: a tool, a runtime, a
+  toolchain; xim-pkgindex) belongs to the project environment.
+- The project environment: `[xlings.workspace]` lists the tools and runtimes
+  the project's build programs, tests and `mcpp run` find on `PATH` (`mcpp add
+  xim:<name>`); `[xlings] subos = "<name>"` keeps it the project's own.
+- A build program (`build.mcpp`) runs before the build and states flags,
+  generated sources and actions; plugins are libraries it imports
+  (`mcpp.plugins`: `rules-*`, `deps-*`, `dist-*`, `tools-*`).
 
 ## Tasks
 
-| task | commands |
-|---|---|
-| start a program, a library or a workspace | `new`, `build`, `run`, `test` |
-| find and use a library | `search`, `info`, `add`, `remove`, `update` |
-| understand a result or a refusal | `why`, `explain`, `self env` |
-| another machine, another compiler | `toolchain`, `build --target` |
-| ship a program or a library | `pack`, `emit`, `publish`, `xpkg` |
-| offline, CI, disk | `fetch`, `cache`, `clean`, `self doctor` |
+| section | commands | for |
+|---|---|---|
+| Project | `new`, `build`, `run`, `test`, `clean` | make, build, run and test a package |
+| Packages | `search`, `info`, `add`, `remove`, `update`, `fetch`, `index` | find, read and use packages |
+| Inspect | `why`, `resolve`, `explain` | understand a result or a refusal |
+| Distribute | `pack`, `publish`, `emit`, `xpkg` | ship a program or a library |
+| Machine | `toolchain`, `cache`, `self` | toolchains, the cache, the home |
 
-Explore by asking mcpp: `mcpp --help`, `mcpp <command> --agent-skill-doc`,
-`mcpp why <topic>`, `mcpp self env --format json`.
+Ask mcpp: `mcpp --help`, `mcpp <command> --agent-skill-doc`, `mcpp why <topic>`.
 
 ## Conventions
 
@@ -44,11 +44,17 @@ Explore by asking mcpp: `mcpp --help`, `mcpp <command> --agent-skill-doc`,
   with what is not exported and the implementation. mcpp builds the private
   fragment as a unit of its own, so an edit there recompiles no importer.
 - Dependencies are full identities as dotted keys in name order, as
-  `mcpp add` writes them: `mcpplibs.cmdline = "0.2.0"` under `[dependencies]`.
+  `mcpp add` writes them: `mcpplibs.cmdline = "0.3.0"` under `[dependencies]`.
 - A library is chosen in this order: a module library of mcpp-index (the
-  `mcpplibs` namespace is maintained by its community), a `compat.*` C
-  library, a CMake or vcpkg package through the `deps-cmake` or `deps-vcpkg`
-  plugin. A module that exists is depended on, not written again.
+  `mcpplibs` namespace is maintained by its community); the module wrapper of
+  an established library; a `compat.*` library; a CMake or vcpkg package
+  through the `deps-cmake` or `deps-vcpkg` plugin. A module that exists is
+  depended on, not written again.
+- An established C or C++ library (zlib, sqlite3, lua, opencv) is used through
+  its module wrapper in `mcpplibs.mwrap` rather than through headers:
+  `mcpp search mwrap`, https://github.com/mcpplibs/mwrap.
+- Before using a dependency's interface, read `mcpp info <package>
+  --agent-skill-doc`: its author's account of it, read as its documentation.
 - A key mcpp does not know is reported, never ignored; fix it, do not mute it.
 
 ## Reading a message
@@ -79,22 +85,16 @@ that differ. An error of the compiler in the project's own code is not one.
    same question whether to open a pull request with the fix as well.
 5. Print the address of what was opened, for the user to review.
 
-An issue (`gh issue create -R mcpp-community/mcpp --label bug`) carries one
-label - `bug`, `upstream-bug` (the cause is a compiler or a tool),
-`documentation`, `enhancement` - and the command, its full output,
-`mcpp --version`, `mcpp self env` and the smallest project.
+An issue (`gh issue create -R mcpp-community/mcpp --label bug`; or
+`upstream-bug`, `documentation`, `enhancement`) carries the command, its full
+output, `mcpp --version`, `mcpp self env` and the smallest project.
 
 ## Contributing to mcpp
 
-mcpp is built by itself: `mcpp build` in a checkout, `mcpp test` for its
-tests (docs/90-build-from-source.md). A fix is one pull request from a branch
-that closes its issue and carries a test of the behaviour, the spec clause,
-the documentation in English and Chinese and a CHANGELOG entry; `AGENTS.md`
-at the root states the rules, `.agents/skills/` the procedures.
+`mcpp build` and `mcpp test` in a checkout; `AGENTS.md` states the rules and
+`.agents/skills/` the procedures; a fix is one pull request with its test.
 
 ## Where to read on
 
-- https://github.com/mcpp-community/mcpp/tree/main/docs (the documentation)
-- https://github.com/mcpp-community/mcpp-index (the C++ library index)
-- https://github.com/mcpp-community/mcpp-plugins (the official plugins)
-- https://github.com/openxlings/xim-pkgindex (toolchains and tools)
+https://github.com/mcpp-community/mcpp/tree/main/docs (the documentation),
+mcpp-index and mcpp-plugins beside it, openxlings/xim-pkgindex (tools).

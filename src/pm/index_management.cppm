@@ -21,8 +21,100 @@ import mcpp.provider;
 import mcpp.provider.select;
 import nlohmann.json;
 import mcpp.wire;   // `--format json` (design 2026-10-26 §5.6)
+import mcpp.diag;   // the closing `tip:` line
 
 namespace mcpp::pm {
+
+// THE TWO KINDS OF PACKAGE (design 2026-12-06 §4.5.1). An mcpp package (a
+// library, a plugin, a platform) is written as its manifest key,
+// `namespace.name`, and goes to `[dependencies]`; a provider's package (a tool,
+// a runtime, a sysroot, a toolchain) is written as its `[xlings.workspace]`
+// key, `index:name`, and goes to the project environment. The kind is the
+// descriptor's (mcpp#992: it states an `mcpp` field, or sits outside the
+// provider's official index), never the spelling's: a provider has several
+// indices, and a name's shape says nothing about which is which.
+export enum class PackageKind { Library, Tool };
+
+export struct NamedPackage {
+    PackageKind kind = PackageKind::Library;
+    std::string identity;   // `mcpplibs.cmdline`, `xim:fx`: what search prints and add takes
+    std::string ns;         // the hit's first half: a namespace or an index
+    std::string name;
+};
+
+export NamedPackage name_hit(const Fetcher::SearchHit& hit, const Fetcher::HitDescription& d) {
+    NamedPackage out;
+    const auto colon = hit.name.find(':');
+    out.ns = colon == std::string::npos ? std::string{} : hit.name.substr(0, colon);
+    out.name = colon == std::string::npos ? hit.name : hit.name.substr(colon + 1);
+    // A hit whose descriptor no index root holds is the provider's listing alone.
+    out.kind = !d.descriptor.empty() && d.mcppPackage ? PackageKind::Library : PackageKind::Tool;
+    out.identity = out.ns.empty() ? out.name
+                 : out.ns + (out.kind == PackageKind::Library ? "." : ":") + out.name;
+    return out;
+}
+
+// The package an index holds under `key` (`namespace:name`, `index:name`), with its descriptor:
+// what `mcpp info` and `mcpp add` read a spelling's kind from. nullopt: no index holds it, or the
+// search could not be made (its error has been reported).
+export struct FoundPackage {
+    Fetcher::SearchHit      hit;
+    Fetcher::HitDescription d;
+    NamedPackage            named;
+};
+export std::optional<FoundPackage> find_package(Fetcher& f, std::string_view key) {
+    const auto colon = key.find(':');
+    const auto shortName = colon == std::string_view::npos ? key : key.substr(colon + 1);
+    auto hits = f.search(shortName);
+    if (!hits) {
+        mcpp::ui::error(hits.error().message);
+        return std::nullopt;
+    }
+    const auto hit = std::ranges::find_if(*hits, [&](auto const& h) { return h.name == key; });
+    if (hit == hits->end()) return std::nullopt;
+    FoundPackage out{*hit, f.describe_hits(std::span(&*hit, 1)).front(), {}};
+    out.named = name_hit(out.hit, out.d);
+    return out;
+}
+
+// Text from an index or a payload, written to a terminal: every byte below a
+// space but the tab and the line feed, and DEL, is dropped, so a descriptor
+// cannot move the cursor or retitle the window (design 2026-12-06 principle 8).
+export std::string printable(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const unsigned char c : text)
+        if (c >= 0x20 ? c != 0x7f : (c == '\t' || c == '\n')) out += static_cast<char>(c);
+    return out;
+}
+
+// How long ago, in the largest unit that is at least one.
+std::string ago(std::int64_t seconds) {
+    const auto unit = [](std::int64_t n, std::string_view one) {
+        return std::format("{} {}{} ago", n, one, n == 1 ? "" : "s");
+    };
+    if (seconds < 60) return "just now";
+    if (seconds < 3600) return unit(seconds / 60, "minute");
+    if (seconds < 86400) return unit(seconds / 3600, "hour");
+    return unit(seconds / 86400, "day");
+}
+
+// The index a query reads (design 2026-12-06 §4.10): refreshed when older than
+// its time to live; when it could not be (offline, unreachable), the answer is
+// the local one, and the line before it says how old that is.
+export void refresh_for_query(const mcpp::config::GlobalConfig& cfg) {
+    auto xlEnv = mcpp::config::make_xlings_env(cfg);
+    const auto provider = mcpp::provider::open(xlEnv);
+    if (provider->index_fresh(cfg.searchTtlSeconds)) return;
+    if (!mcpp::effects::offline_mode()) {
+        mcpp::ui::status("Updating", "package index (auto-refresh)");
+        provider->ensure_index_fresh(cfg.searchTtlSeconds, /*quiet=*/true);
+        if (provider->index_fresh(cfg.searchTtlSeconds)) return;
+    }
+    const auto status = provider->default_index_status(cfg.searchTtlSeconds);
+    if (status.present && status.ageSeconds >= 0)
+        mcpp::ui::note(std::format("the local indices, refreshed {}", ago(status.ageSeconds)));
+}
 
 // `mcpp search <keyword> [--all-versions]`.
 //
@@ -50,11 +142,7 @@ export int search_packages(const std::string& keyword, bool allVersions, bool js
     // right instrument here — do not "unify" this with mcpp.pm.index_refresh.
     // Offline is still honoured: update_index() returns without touching the
     // network, and search reports whatever the local copy holds.
-    auto xlEnv = mcpp::config::make_xlings_env(*cfg);
-    if (!mcpp::provider::open(xlEnv)->index_fresh(cfg->searchTtlSeconds)) {
-        mcpp::ui::status("Updating", "package index (auto-refresh)");
-        mcpp::provider::open(xlEnv)->ensure_index_fresh(cfg->searchTtlSeconds, /*quiet=*/true);
-    }
+    refresh_for_query(*cfg);
 
     mcpp::fetcher::Fetcher f(*cfg);
     auto hits = f.search(keyword);
@@ -77,8 +165,11 @@ export int search_packages(const std::string& keyword, bool allVersions, bool js
             const auto ns = colon == std::string::npos ? std::string{} : h.name.substr(0, colon);
             const auto name = colon == std::string::npos ? h.name : h.name.substr(colon + 1);
             const auto& d = described[i];
+            const auto named = name_hit(h, d);
             nlohmann::json e{
                 {"id", h.name},
+                {"identity", named.identity},
+                {"kind", named.kind == PackageKind::Library ? "package" : "tool"},
                 {"namespace", ns},
                 {"name", name},
                 {"description", h.description},
@@ -104,145 +195,90 @@ export int search_packages(const std::string& keyword, bool allVersions, bool js
     if (!hits) { mcpp::ui::error(hits.error().message); return 1; }
 
     if (hits->empty()) {
-        std::println("");
-        std::println("No packages match `{}`.", keyword);
+        std::println("No package matches {}", keyword);
+        std::println("help: mcpp index update refreshes the indices");
         return 0;
     }
-    constexpr std::size_t kAllVersions = std::numeric_limits<std::size_t>::max();
-    std::println("");
-    for (auto& h : *hits) {
-        auto versions = f.versions_for_hit(h);
-        if (versions.empty()) {
-            std::println("  {:<20}  {}", h.name, h.description);
-        } else {
-            std::println("  {:<20}  {}  ({})", h.name, h.description,
-                         mcpp::manifest::join_versions_desc(
-                             versions, allVersions ? kAllVersions
-                                                   : mcpp::manifest::kVersionsShown));
-        }
-    }
-    return 0;
-}
-
-// `mcpp info <package>[@<version>]` (2026.12.4.1): one package of the indices,
-// in the depth `search` does not give a list -- its description, licenses and
-// repository, every version and the systems the newest serves, whether it is an
-// mcpp package and its features, what this project states and locks of it, and
-// the `mcpp add` line. Read from the index descriptor and the project's files;
-// nothing is installed.
-//
-// `--format json`: the `mcpp.info` envelope.
-export int package_info(const std::string& spelling, bool json = false) {
-    const auto at = spelling.find('@');
-    const auto name = spelling.substr(0, at);
-    const auto wanted = at == std::string::npos ? std::string{} : spelling.substr(at + 1);
-    auto selector = mcpp::pm::parse_package_selector(name);
-    if (!selector) { mcpp::ui::error(selector.error().message); return 2; }
-    const auto coordinate = mcpp::pm::normalize_package_selector(*selector);
-    // The full identity, the default namespace's packages included: the spelling `mcpp add` writes.
-    const auto identity = coordinate.namespace_.empty()
-        ? coordinate.shortName : std::format("{}.{}", coordinate.namespace_, coordinate.shortName);
-
-    auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
-    if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
-    auto xlEnv = mcpp::config::make_xlings_env(*cfg);
-    if (!mcpp::provider::open(xlEnv)->index_fresh(cfg->searchTtlSeconds)) {
-        mcpp::ui::status("Updating", "package index (auto-refresh)");
-        mcpp::provider::open(xlEnv)->ensure_index_fresh(cfg->searchTtlSeconds, /*quiet=*/true);
-    }
-    mcpp::fetcher::Fetcher f(*cfg);
-    auto hits = f.search(coordinate.shortName);
-    if (!hits) { mcpp::ui::error(hits.error().message); return 1; }
-    const auto key = coordinate.namespace_ + ":" + coordinate.shortName;
-    const auto hit = std::ranges::find_if(*hits, [&](auto const& h) { return h.name == key; });
-    if (hit == hits->end()) {
-        mcpp::ui::error(std::format("no index holds {}", identity));
-        mcpp::ui::line(std::format("help: `mcpp search {}` lists the packages whose name holds it",
-                                   coordinate.shortName));
-        return 1;
-    }
-    const auto d = f.describe_hits(std::span(&*hit, 1)).front();
-    if (!wanted.empty() && std::ranges::find(d.versions, wanted) == d.versions.end()) {
-        mcpp::ui::error(std::format("{} publishes no version {}; it has {}", identity, wanted,
-                                    mcpp::manifest::join_versions_desc(d.versions, d.versions.size())));
-        return 1;
-    }
-    const auto version = !wanted.empty() ? wanted : d.versions.empty() ? std::string{} : d.versions.front();
-    // The systems `version` is published for, by the descriptor's own platform tables.
-    std::vector<std::string> systems;
-    for (auto const& platform : mcpp::toolchain::platform::xpkg_platforms) {
-        const auto platformKey = mcpp::toolchain::platform::TargetPlatform::for_lint_of(platform);
-        if (std::ranges::contains(mcpp::manifest::list_xpkg_versions(d.descriptor, platformKey), version))
-            systems.emplace_back(platform);
-    }
-    nlohmann::json features = nullptr;
-    if (d.mcppPackage && !version.empty()) {
-        const auto host = mcpp::toolchain::platform::HostPlatform::current();
-        const auto dir = f.install_path(coordinate.namespace_, coordinate.shortName, version)
-                             .value_or(std::filesystem::path{});
-        features = mcpp::pm::feature_answer_json(mcpp::pm::package_features(
-            d.descriptor, dir, coordinate.shortName, version, host));
-    }
-    // What this project states and locks of it.
-    std::string stated, table, locked;
-    if (auto root = mcpp::project::find_manifest_root(std::filesystem::current_path())) {
-        if (auto m = mcpp::manifest::load(*root / "mcpp.toml")) {
-            for (auto [t, deps] : {std::pair{"dependencies", &m->dependencies},
-                                   std::pair{"dev-dependencies", &m->devDependencies},
-                                   std::pair{"build-dependencies", &m->buildDependencies}}) {
-                auto dep = std::ranges::find_if(*deps, [&](auto const& kv) {
-                    return kv.second.namespace_ == coordinate.namespace_ && kv.second.shortName == coordinate.shortName;
-                });
-                if (dep == deps->end()) continue;
-                stated = dep->second.version;
-                table = t;
-                break;
-            }
-        }
-        if (auto lock = mcpp::lockfile::load(*root / "mcpp.lock"))
-            for (auto const& p : lock->packages)
-                if (p.namespace_ == coordinate.namespace_ && p.name == coordinate.shortName) locked = p.version;
-    }
-    const auto add = version.empty() ? std::string{} : std::format("mcpp add {}@{}", identity, version);
-    if (json) {
-        mcpp::wire::Envelope env{.kind = "mcpp.info", .effects = {mcpp::wire::Effect::InitMcppHome}};
-        env.data = {{"id", identity}, {"namespace", coordinate.namespace_}, {"name", coordinate.shortName},
-                    {"description", hit->description}, {"index", hit->source}, {"versions", d.versions},
-                    {"version", version}, {"systems", systems}, {"licenses", d.catalog.licenses},
-                    {"repo", d.catalog.repo}, {"mcppPackage", d.mcppPackage}, {"features", features},
-                    {"stated", stated.empty() ? nlohmann::json(nullptr) : nlohmann::json{{"table", table}, {"version", stated}}},
-                    {"locked", locked.empty() ? nlohmann::json(nullptr) : nlohmann::json(locked)},
-                    {"add", add}};
-        mcpp::wire::emit(env);
-        return 0;
-    }
-    auto join = [](const std::vector<std::string>& v) {
-        std::string out;
-        for (auto const& s : v) out += (out.empty() ? "" : ", ") + s;
+    // ONE LINE A PACKAGE, IN TWO SECTIONS (design 2026-12-06 §4.5.2): what a
+    // reader decides which package to read `info` of by is the name to copy,
+    // the newest version and the sentence; the libraries come first, so a
+    // reader looking for one stops at the second heading.
+    struct Row {
+        NamedPackage named;
+        std::vector<std::string> versions;
+        std::string description;
+        int rank = 3;
+    };
+    const auto lower = [](std::string_view t) {
+        std::string out(t);
+        for (auto& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return out;
     };
-    std::println("");
-    std::println("  {}  {}", identity, hit->description);
-    std::println("    {:<11} {}", "versions", d.versions.empty() ? std::string("none published")
-                                   : mcpp::manifest::join_versions_desc(d.versions, mcpp::manifest::kVersionsShown));
-    if (!version.empty())
-        std::println("    {:<11} {} ({})", "version", version, systems.empty() ? std::string("no system") : join(systems));
-    if (!d.catalog.licenses.empty()) std::println("    {:<11} {}", "license", join(d.catalog.licenses));
-    if (!d.catalog.repo.empty()) std::println("    {:<11} {}", "repository", d.catalog.repo);
-    std::println("    {:<11} {} ({})", "index", hit->source,
-                 d.mcppPackage ? "an mcpp package: its mcpp.toml states its modules and features"
-                               : "a package the index installs; mcpp reads no manifest of it");
-    if (features.is_object() && features.contains("features") && features["features"].is_array()
-        && !features["features"].empty()) {
-        std::vector<std::string> names;
-        for (auto const& ft : features["features"])
-            if (ft.is_object() && ft.contains("name")) names.push_back(ft["name"].get<std::string>());
-        if (!names.empty()) std::println("    {:<11} {}", "features", join(names));
+    const auto word = lower(keyword);
+    const auto described = f.describe_hits(*hits);
+    std::vector<Row> rows;
+    for (std::size_t i = 0; i < hits->size(); ++i) {
+        Row r{name_hit((*hits)[i], described[i]), described[i].versions,
+              printable((*hits)[i].description)};
+        const auto name = lower(r.named.name), identity = lower(r.named.identity);
+        // By relevance: the name is the keyword, begins with it, holds it, or
+        // only the description does.
+        r.rank = name == word || identity == word ? 0
+               : name.starts_with(word) || identity.starts_with(word) ? 1
+               : identity.find(word) != std::string::npos ? 2 : 3;
+        rows.push_back(std::move(r));
     }
-    if (!stated.empty())
-        std::println("    {:<11} [{}] {}{}", "this project", table, stated,
-                     locked.empty() ? std::string{} : std::format(", locked {}", locked));
-    if (!add.empty() && stated.empty()) std::println("    {:<11} {}", "add", add);
+    // The official namespace (or index) first within a rank, then by name.
+    const auto official = [](const NamedPackage& n) {
+        return n.ns == (n.kind == PackageKind::Library ? std::string(mcpp::manifest::kDefaultNamespace) : "xim");
+    };
+    std::ranges::stable_sort(rows, [&](const Row& a, const Row& b) {
+        if (a.named.kind != b.named.kind) return a.named.kind == PackageKind::Library;
+        if (a.rank != b.rank) return a.rank < b.rank;
+        if (official(a.named) != official(b.named)) return official(a.named);
+        return a.named.identity < b.named.identity;
+    });
+    std::size_t nameWidth = 0, versionWidth = 0;
+    for (auto const& r : rows) {
+        nameWidth = std::max(nameWidth, r.named.identity.size());
+        versionWidth = std::max(versionWidth, r.versions.empty() ? std::size_t{1} : r.versions.front().size());
+    }
+    // A terminal shows each line whole or cut at its edge with `...`; a pipe
+    // and an agent read the whole line.
+    const auto columns = mcpp::ui::result_columns();
+    std::size_t libraries = 0, tools = 0;
+    for (auto const& r : rows) ++(r.named.kind == PackageKind::Library ? libraries : tools);
+    std::optional<PackageKind> section;
+    for (auto const& r : rows) {
+        if (section != r.named.kind) {
+            if (section) std::println("");
+            section = r.named.kind;
+            const bool lib = r.named.kind == PackageKind::Library;
+            std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading,
+                std::format("{} ({}):", lib ? "Libraries" : "Tools and runtimes", lib ? libraries : tools)));
+        }
+        const std::string version = r.versions.empty() ? std::string("-") : r.versions.front();
+        const std::size_t column = 2 + nameWidth + 3 + versionWidth + 3;
+        std::string description = r.description;
+        if (columns > column + 4 && column + description.size() > columns)
+            description = description.substr(0, columns - column - 3) + "...";
+        std::println("  {}{}   {}{}   {}", mcpp::ui::styled(mcpp::ui::Role::Literal, r.named.identity),
+                     std::string(nameWidth - r.named.identity.size(), ' '), version,
+                     std::string(versionWidth - version.size(), ' '), description);
+        if (allVersions && r.versions.size() > 1)
+            std::println("{}{}", std::string(2 + nameWidth + 3, ' '),
+                         mcpp::manifest::join_versions_desc(r.versions, r.versions.size()));
+    }
+    // Where to go next, as the last line (design 2026-12-06 §4.4).
+    if (libraries && tools)
+        mcpp::diag::closing("search", "mcpp info <name> shows one package; mcpp add <name> adds a library to "
+                                      "[dependencies], a tool or a runtime to the project environment "
+                                      "([xlings.workspace])");
+    else if (libraries)
+        mcpp::diag::closing("search", "mcpp info <name> shows one package; mcpp add <name> adds it to [dependencies]");
+    else
+        mcpp::diag::closing("search", "mcpp info <name> shows one package; mcpp add <name> adds it to the project "
+                                      "environment ([xlings.workspace])");
     return 0;
 }
 

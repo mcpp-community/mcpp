@@ -294,6 +294,37 @@ value_for_platform(const std::vector<std::pair<std::string, std::string>>& vals,
     return pick("default");
 }
 
+// `[package] agent_skill_doc` (design 2026-12-06 §4.6.1): a path, or `{ path, lines }`. The path
+// is relative to the package's root and stays inside it: absolute paths and `..` segments are
+// refused here, and a link that leads out is refused where the file is read.
+inline std::expected<std::pair<std::string, std::optional<std::size_t>>, std::string>
+read_agent_skill_doc(const mcpp::libs::toml::Value& v) {
+    std::string path;
+    std::optional<std::size_t> lines;
+    if (v.is_string()) {
+        path = v.as_string();
+    } else if (v.is_table()) {
+        for (auto const& [k, item] : v.as_table()) {
+            if (k == "path" && item.is_string()) path = item.as_string();
+            else if (k == "lines" && item.is_int() && item.as_int() > 0) lines = static_cast<std::size_t>(item.as_int());
+            else if (k == "path") return std::unexpected(std::string("`path` is a string"));
+            else if (k == "lines") return std::unexpected(std::string("`lines` is a whole number above 0"));
+            else return std::unexpected(std::format("unknown key '{}'; the table states `path` and `lines`", k));
+        }
+        if (path.empty()) return std::unexpected(std::string("the table names no `path`"));
+    } else {
+        return std::unexpected(std::string("a path, or a table of `path` and `lines`"));
+    }
+    if (path.empty()) return std::unexpected(std::string("the path is empty"));
+    const std::filesystem::path p(path);
+    if (p.is_absolute() || p.has_root_name() || path.starts_with('/') || path.starts_with('\\'))
+        return std::unexpected(std::format("'{}' is absolute; write it relative to the package's root", path));
+    for (auto const& part : p)
+        if (part == "..")
+            return std::unexpected(std::format("'{}' leaves the package; the file is inside the package", path));
+    return std::pair{path, lines};
+}
+
 // Retained so the pre-#544 spelling of a `deps` entry keeps parsing while the
 // key is deprecated.
 inline std::expected<std::optional<std::string>, std::string>
@@ -652,6 +683,17 @@ std::expected<std::optional<std::string>, std::string>
 remove_dependency_text(std::string_view source, std::string_view namespace_,
                        std::string_view shortName, DependencyTableKind table = DependencyTableKind::Normal);
 
+// THE PROJECT ENVIRONMENT'S EDITOR (design 2026-12-06 §4.5.1): `mcpp add <index>:<name>` writes
+// its `[xlings.workspace]` entry as `"<index>:<name>" = "<version>"`, or `{ version, when }` when a
+// tier is stated; an entry of the same package, under either spelling of its key, is replaced.
+// `when` is empty, `build`, `run` or `dev`.
+std::expected<std::string, std::string>
+upsert_workspace_text(std::string_view source, std::string_view index, std::string_view name,
+                      std::string_view version, std::string_view when = {});
+// `mcpp remove <index>:<name>`: its entry, and the header when no entry is left. nullopt: none.
+std::expected<std::optional<std::string>, std::string>
+remove_workspace_text(std::string_view source, std::string_view index, std::string_view name);
+
 // The tables a header and a dotted key both define, as the deprecation
 // `reopened-dotted-table` names them: `[dependencies.compat]`, with the
 // dotted spelling that replaces it. Read from the text, so a manifest whose
@@ -690,6 +732,56 @@ ManifestError error(const std::filesystem::path& origin,
                     const std::string& msg,
                     t::Position pos = {0, 0}) {
     return ManifestError{msg, origin, pos.line, pos.column};
+}
+
+// TWO KEYS AT ONE PATH (mcpp#1043, design 2026-12-06 §4.8). In a dependency table the two are a
+// package and a package of its namespace (`mcpplibs.mwrap` beside `mcpplibs.mwrap.opencv`), and
+// TOML holds both only when the shorter is quoted: one key quoted, however many longer ones there
+// are. The message names the shorter key once, counts the others under it, and shows its line
+// with the key quoted -- which is its spelling, not the quoted key docs/51 deprecates.
+std::string key_conflict_message(std::string_view text, const t::KeyConflict& c) {
+    static constexpr std::string_view kTables[] = {"dependencies.", "dev-dependencies.", "build-dependencies."};
+    std::string_view table;
+    std::string_view key = c.shorter;
+    for (auto const t : kTables) {
+        const auto at = c.shorter.find(t);
+        if (at != std::string::npos && (at == 0 || c.shorter[at - 1] == '.')) {
+            table = std::string_view(c.shorter).substr(0, at + t.size() - 1);
+            key = std::string_view(c.shorter).substr(at + t.size());
+            break;
+        }
+    }
+    const auto relative = [&](std::string_view full) {
+        return table.empty() ? full : full.substr(table.size() + 1);
+    };
+    if (c.shorter == c.longer)
+        return std::format("`{}` is defined twice: line {} and line {}", relative(c.shorter), c.shorterAt.line,
+                           c.longerAt.line);
+    // The other keys below the shorter one, by the lines that begin with it.
+    std::size_t below = 0;
+    const auto prefix = std::string(key) + ".";
+    std::string line;
+    std::size_t n = 0;
+    for (std::size_t at = 0; at <= text.size(); ++n) {
+        const auto eol = std::min(text.find('\n', at), text.size());
+        auto l = text.substr(at, eol - at);
+        while (!l.empty() && (l.front() == ' ' || l.front() == '\t')) l.remove_prefix(1);
+        if (l.starts_with(prefix) && l.find('=') != std::string_view::npos) ++below;
+        if (n + 1 == c.shorterAt.line) line = std::string(l);
+        at = eol + 1;
+    }
+    std::string message = std::format("`{}` is a value here, and a table for `{}` (line {}){}", key,
+                                      relative(c.longer), c.longerAt.line,
+                                      below > 1 ? std::format(" and {} more key{}", below - 1, below > 2 ? "s" : "") : "");
+    if (table.empty()) return message;
+    const auto eq = line.find('=');
+    const auto value = eq == std::string::npos ? std::string("...") : std::string(line.substr(eq + 1));
+    auto trimmed = std::string_view(value);
+    while (!trimmed.empty() && trimmed.front() == ' ') trimmed.remove_prefix(1);
+    message += std::format("\n  help: quote the shorter key: \"{}\" = {}", key, trimmed);
+    message += "\n  note: a quoted key that names a package beside its children is its spelling, and is not "
+               "the deprecated one";
+    return message;
 }
 
 // A rejection that names its key -- `[build].sources must be …`, `[package]
@@ -1145,6 +1237,9 @@ std::expected<Manifest, ManifestError> parse_string(std::string_view content,
                                                     LoadContext ctx) {
     auto doc = t::parse(content);
     if (!doc) {
+        if (doc.error().conflict)
+            return std::unexpected(error(origin, key_conflict_message(content, *doc.error().conflict),
+                                         doc.error().where));
         return std::unexpected(error(origin, doc.error().message, doc.error().where));
     }
     auto m = parse_document(*doc, origin, ctx);
@@ -1259,6 +1354,12 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     if (auto v = doc->get_string("package.description")) m.package.description = *v;
     if (auto v = doc->get_string("package.license"))     m.package.license     = *v;
     if (auto v = doc->get_string_array("package.license_files")) m.package.licenseFiles = *v;
+    if (auto* pt = doc->get_table("package"); pt && pt->contains("agent_skill_doc")) {
+        auto stated = read_agent_skill_doc(pt->at("agent_skill_doc"));
+        if (!stated) return std::unexpected(error(origin, std::format("[package] agent_skill_doc: {}", stated.error())));
+        m.package.agentSkillDoc = std::move(stated->first);
+        m.package.agentSkillDocLines = stated->second;
+    }
     if (auto v = doc->get_string("package.repo"))        m.package.repo        = *v;
     if (auto v = doc->get_string_array("package.authors")) m.package.authors  = *v;
     if (auto v = doc->get_string_array("package.platforms")) m.package.platforms = *v;
@@ -2035,7 +2136,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     //
     // MUST stay in sync with the `doc->get_*("package.<key>")` reads above.
     static constexpr std::string_view kKnownPackageKeys[] = {
-        "accelerators", "authors", "c-environment", "description", "exclusive",
+        "accelerators", "agent_skill_doc", "authors", "c-environment", "description", "exclusive",
         "license", "license_files", "mcpp", "metadata", "name", "namespace", "platforms", "provides",
         "repo", "requires", "requires_abi", "standard", "std-compat-module",
         "std-module", "std-module-flags", "version",
@@ -6280,16 +6381,26 @@ void insert_ordered(std::string& text, const SectionSpan& section, std::string_v
     else                      text.insert(after + 1, entry + "\n");
 }
 
-// Whether a dotted key and one of the section's keys name a value and a table
-// at one path (`mcpplibs.mtest` beside `mcpplibs.mtest.gtest`): TOML takes one
-// of them only as a quoted key (docs/05).
-bool dotted_conflict(std::string_view text, const SectionSpan& section, std::string_view dotted) {
-    for (auto const& k : key_lines(text, section)) {
-        const std::string_view key = k.key;
-        if (key.starts_with(std::string(dotted) + ".") || dotted.starts_with(std::string(key) + "."))
-            return true;
+// Whether `dotted` is the shorter of two keys at one path (`mcpplibs.mtest`
+// beside `mcpplibs.mtest.gtest`): some key of the section continues it at a
+// dot. TOML takes the two only with the shorter quoted (docs/05).
+bool dotted_prefix_of_another(std::string_view text, const SectionSpan& section, std::string_view dotted) {
+    return std::ranges::any_of(key_lines(text, section), [&](const KeyLine& k) {
+        return k.key.starts_with(std::string(dotted) + ".");
+    });
+}
+
+// The section's keys that `dotted` continues at a dot, written quoted where
+// they are not: the shorter key of each pair is the quoted one.
+void quote_prefix_keys(std::string& text, const SectionSpan& section, std::string_view dotted) {
+    const auto keys = key_lines(text, section);
+    for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
+        if (!dotted.starts_with(it->key + ".")) continue;
+        const auto lead = text.find_first_not_of(" \t", it->start);
+        if (lead == std::string::npos || text[lead] == '"') continue;
+        if (std::string_view(text).substr(lead, it->key.size()) != it->key) continue;
+        text.replace(lead, it->key.size(), std::format("\"{}\"", it->key));
     }
-    return false;
 }
 
 
@@ -6428,7 +6539,15 @@ upsert_dependency_text(std::string_view source,
                 erase_span(*bare);
                 base = find_section(text, baseHeader);
             }
-        const bool quoted = base && dotted_conflict(text, *base, dotted);
+        // THE CANONICAL FORM (mcpp#1043): of a package and a package of its
+        // namespace in one table, the shorter key is quoted and only it. A
+        // shorter key already here is quoted in place; the new key is quoted
+        // when it is the shorter one.
+        const bool quoted = base && dotted_prefix_of_another(text, *base, dotted);
+        if (base) {
+            quote_prefix_keys(text, *base, dotted);
+            base = find_section(text, baseHeader);
+        }
         const std::string line = std::format("{} = {}", quoted ? std::format("\"{}\"", dotted) : dotted, value);
         if (!base) {
             if (!text.empty() && text.back() != '\n') text += '\n';
@@ -6469,6 +6588,69 @@ upsert_dependency_text(std::string_view source,
     return text;
 }
 
+
+std::expected<std::string, std::string>
+upsert_workspace_text(std::string_view source, std::string_view index, std::string_view name,
+                      std::string_view version, std::string_view when) {
+    if (auto original = parse_string(source); !original)
+        return std::unexpected(std::format("invalid manifest before the edit: {}", original.error().format()));
+    for (auto const part : {index, name, version, when})
+        for (unsigned char ch : part)
+            if (ch < 0x20 || ch == 0x7f || ch == '"' || ch == '\\')
+                return std::unexpected("the entry holds an unsafe TOML character");
+    if (!when.empty() && when != "build" && when != "run" && when != "dev")
+        return std::unexpected(std::format("when = '{}' is not a tier; expected build, run or dev", when));
+    const auto key = std::format("{}:{}", index, name);
+    const auto line = when.empty() ? std::format("\"{}\" = \"{}\"", key, version)
+                                   : std::format("\"{}\" = {{ version = \"{}\", when = \"{}\" }}", key, version, when);
+    std::string text(source);
+    if (auto section = find_section(text, "[xlings.workspace]")) {
+        std::optional<KeyLine> existing;
+        for (auto const& k : key_lines(text, *section))
+            if (k.key == key || k.key == name) existing = k;
+        if (existing) text.replace(existing->start, existing->end - existing->start, line);
+        else          insert_ordered(text, *section, key, line);
+    } else {
+        if (!text.empty() && text.back() != '\n') text += '\n';
+        text += std::format("\n[xlings.workspace]\n{}\n", line);
+    }
+    auto reparsed = parse_string(text);
+    if (!reparsed)
+        return std::unexpected(std::format("the edit produced an invalid manifest: {}", reparsed.error().format()));
+    if (!reparsed->xlings.workspace.contains(std::string(name)))
+        return std::unexpected(std::format("the edit did not state {} in [xlings.workspace]", key));
+    return text;
+}
+
+std::expected<std::optional<std::string>, std::string>
+remove_workspace_text(std::string_view source, std::string_view index, std::string_view name) {
+    if (auto original = parse_string(source); !original)
+        return std::unexpected(std::format("invalid manifest before the edit: {}", original.error().format()));
+    std::string text(source);
+    auto section = find_section(text, "[xlings.workspace]");
+    if (!section) return std::optional<std::string>{};
+    const auto key = std::format("{}:{}", index, name);
+    std::optional<KeyLine> existing;
+    for (auto const& k : key_lines(text, *section))
+        if (k.key == key || k.key == name) existing = k;
+    if (!existing) return std::optional<std::string>{};
+    auto end = existing->end;
+    if (end < text.size() && text[end] == '\n') ++end;
+    text.erase(existing->start, end - existing->start);
+    if (auto after = find_section(text, "[xlings.workspace]"); after && key_lines(text, *after).empty()) {
+        bool comments = false;
+        for (std::size_t at = after->bodyStart; at < after->sectionEnd;) {
+            const auto nl = std::min(text.find('\n', at), after->sectionEnd);
+            comments = comments || !trim_line(std::string_view(text).substr(at, nl - at)).empty();
+            at = nl + 1;
+        }
+        if (!comments) text.erase(after->headerStart, after->sectionEnd - after->headerStart);
+    }
+    while (text.ends_with("\n\n")) text.pop_back();
+    if (auto reparsed = parse_string(text); !reparsed)
+        return std::unexpected(std::format("the edit produced an invalid manifest: {}", reparsed.error().format()));
+    return std::optional<std::string>{std::move(text)};
+}
 
 std::expected<std::optional<std::string>, std::string>
 remove_dependency_text(std::string_view source, std::string_view namespace_,

@@ -23,7 +23,8 @@ mcpp test --shard 1/4
 mcpp test --target aarch64-linux-musl --no-run --archive tests.tar
 ```
 
-A pattern selects test programs by path. `--case` selects the cases of a
+Tests find the project environment's tools (`[xlings.workspace]`, `mcpp add
+xim:<name>`) on `PATH`. A pattern selects test programs by path. `--case` selects the cases of a
 program that speaks the test protocol (mtest); other frameworks take their
 own filter after `--`.
 

@@ -411,8 +411,8 @@ mcpp self config --format json
                "artifact": true, "default": true}],
   "retention": {"cacheUnusedDays": 30, "buildKeepDays": 3},
   "provider": {
-    "name": "xlings", "pinned": "2026.12.5.2", "installed": true,
-    "version": "2026.12.5.2", "protocol": "1.20",
+    "name": "xlings", "pinned": "2026.12.5.3", "installed": true,
+    "version": "2026.12.5.3", "protocol": "1.20",
     "binary": "/home/u/.mcpp/registry/bin/xlings", "binaryMode": "bundled",
     "home": "/home/u/.mcpp/registry", "borrowed": false,
     "upstreams": [], "archives": [], "archivesFrom": "",

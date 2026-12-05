@@ -193,6 +193,33 @@ std::string status_line(std::string_view phase, std::string_view rest);
 enum class Hue { Plain, Cyan, Magenta, Blue, Dim };
 std::string hue(std::string_view text, Hue h);
 
+// --- the roles of fixed output (design 2026-12-06 §4.1) ---
+//
+// What a piece of a help, a report or a query's result is: a section's name, words to type as
+// written, a placeholder or a report's key, an aside (a source, a default's origin), and three
+// states. The style of each is decided here alone, for standard output, and is the text itself
+// when standard output takes no colour: removing the escapes leaves the plain output, so there is
+// no second layout to fall back to. Sixteen colours, bold and dim; no background, so the user's
+// theme decides the contrast on a dark or a light terminal. Nothing a reader must read is dim.
+enum class Role { Heading, Literal, Field, Aside, Good, Warn, Bad };
+std::string styled(Role role, std::string_view text);
+// Whether standard output takes colour (the same decision `init` made for it).
+bool result_colored();
+// The column a help or a report on standard output is broken before: the terminal's columns held
+// between 60 and 100; 0, which breaks nothing, when standard output is not a terminal, so that a
+// pipe and an agent read whole lines.
+std::size_t result_width();
+// The columns of the terminal standard output is; 0 when it is not one. A query's line that is
+// longer is cut there with `...` on a terminal and written whole anywhere else.
+std::size_t result_columns();
+// A report's row on standard output (design 2026-12-06 §4.3): `key = value`, the key padded to
+// `width` after `indent` spaces; a parenthesized part that ends the value is an aside. `role` is
+// the value's own. The text is the same with and without the style.
+void report_row(std::string_view key, std::string_view value, std::size_t width = 20,
+                std::size_t indent = 0, Role role = Role::Literal, bool styledValue = false);
+// A report's section name on standard output, preceded by a blank line unless it is the first.
+void report_heading(std::string_view title, bool first = false);
+
 // --- the command's clock ---
 
 // The moment the command started; main() marks it before anything else. The
@@ -853,9 +880,29 @@ void block(std::string_view text) {
 
 void tip(std::string_view message) {
     init();
+    // On a terminal the sentence is broken at words and its lines indented
+    // under its first word, as a help's prose is; elsewhere it is one line.
+    std::string text;
+    const std::size_t width = term::is_terminal(term::Stream::Err)
+        ? std::clamp<std::size_t>(term::cols(term::Stream::Err), 60, 100) : 0;
+    std::size_t column = 5;
+    for (std::size_t i = 0; i < message.size();) {
+        const auto space = message.find(' ', i);
+        const auto word = message.substr(i, space == std::string_view::npos ? std::string_view::npos : space - i);
+        i = space == std::string_view::npos ? message.size() : space + 1;
+        if (width && column > 5 && column + 1 + word.size() > width) {
+            text += "\n     ";
+            column = 5;
+        } else if (column > 5) {
+            text += ' ';
+            ++column;
+        }
+        text += word;
+        column += word.size();
+    }
     emit(term::Stream::Err, colored(term::Stream::Err)
-        ? std::format("{}{}tip:{} {}\n", kBold, kCyan, kReset, message)
-        : std::format("tip: {}\n", message));
+        ? std::format("{}{}tip:{} {}\n", kBold, kCyan, kReset, text)
+        : std::format("tip: {}\n", text));
 }
 
 void plain(std::string_view message) {
@@ -1058,6 +1105,52 @@ std::string status_line(std::string_view phase, std::string_view rest) {
         ? std::format("{}{}{}{}", kBold, kBrightCyan, verb, kReset) : verb;
     if (!rest.empty()) s += std::format(" {}", rest);
     return s;
+}
+
+std::string styled(Role role, std::string_view text) {
+    if (!colored(kResult) || text.empty()) return std::string(text);
+    const std::string_view code = role == Role::Heading ? "\033[1m"
+                                : role == Role::Literal ? "\033[1;36m"
+                                : role == Role::Field   ? "\033[36m"
+                                : role == Role::Aside   ? "\033[2m"
+                                : role == Role::Good    ? "\033[32m"
+                                : role == Role::Warn    ? "\033[33m"
+                                                        : "\033[31m";
+    std::string out;
+    out.reserve(code.size() + text.size() + kReset.size());
+    out.append(code).append(text).append(kReset);
+    return out;
+}
+
+bool result_colored() { return colored(kResult); }
+
+std::size_t result_width() {
+    if (!term::is_terminal(kResult)) return 0;
+    return std::clamp<std::size_t>(term::cols(kResult), 60, 100);
+}
+
+void report_row(std::string_view key, std::string_view value, std::size_t width, std::size_t indent, Role role,
+                bool styledValue) {
+    std::string_view main = value, aside;
+    if (value.ends_with(')'))
+        if (const auto open = value.rfind(" ("); open != std::string_view::npos && open > 0) {
+            main = value.substr(0, open);
+            aside = value.substr(open + 1);
+        }
+    const std::string pad(key.size() < width ? width - key.size() : 1, ' ');
+    std::println("{}{}{}= {}{}", std::string(indent, ' '), styled(Role::Field, key), pad,
+                 styledValue ? styled(role, main) : std::string(main),
+                 aside.empty() ? std::string{} : " " + styled(Role::Aside, aside));
+}
+
+void report_heading(std::string_view title, bool first) {
+    if (!first) std::println("");
+    std::println("{}", styled(Role::Heading, title));
+}
+
+std::size_t result_columns() {
+    if (!term::is_terminal(kResult)) return 0;
+    return term::cols(kResult);
 }
 
 std::string hue(std::string_view text, Hue h) {

@@ -390,8 +390,10 @@ mcpp asks it what it is (`xlings interface --version`): its version, its
 protocol and the features mcpp relies on. One that cannot serve this mcpp gives
 way to the bundled one, with a note naming why.
 
-The bundled xlings is 2026.12.5.2 (protocol 1.20) from mcpp 2026.12.4.1, and a
-provider below it is not used: the index's snapshots require it. A package the
+The bundled xlings is 2026.12.5.3 (protocol 1.20), and a provider below it is
+not used: the index's snapshots require 2026.12.5.2, and 2026.12.5.3 places a
+file no link can reach (a project on another volume than the home) as a copy
+it records. A package the
 provider refuses on this machine (no artifact for it, a recipe newer than the
 provider) fails its install with the provider's reason and is not retried.
 What a package's install hooks say to the user is stated after the install, as

@@ -19,9 +19,22 @@ struct Position {
     std::size_t column = 1;
 };
 
+// Two keys at one path (mcpp#1043): a key written twice, a key assigned where a dotted key made
+// a table, or a dotted key into an inline table, which is closed. `shorter` is the key that is a
+// prefix of the other at a dot boundary (the key itself when it is written twice); the positions
+// are where each was written. TOML 1.0 refuses all of them, and so does this reader: a file it
+// accepted would be refused by every other reader of the file.
+struct KeyConflict {
+    std::string shorter;
+    std::string longer;
+    Position    shorterAt;
+    Position    longerAt;
+};
+
 struct ParseError {
-    std::string message;
-    Position    where;
+    std::string                message;
+    Position                   where;
+    std::optional<KeyConflict> conflict = {};
 };
 
 class Value;
@@ -131,8 +144,16 @@ private:
     std::vector<TableRedefinition> redefinitions_;
 };
 
-std::expected<Document, ParseError> parse(std::string_view src);
-std::expected<Document, ParseError> parse_file(const std::filesystem::path& p);
+// How a key written twice is read. `refuse` is TOML 1.0's rule and every document's default
+// (mcpp#1043). `last` is the reading of releases before it, kept for mcpp.lock alone: the lock is
+// mcpp's own record, and an earlier writer gave one package's two entries one table there.
+enum class Duplicates { refuse, last };
+struct ParseOptions {
+    Duplicates duplicates = Duplicates::refuse;
+};
+
+std::expected<Document, ParseError> parse(std::string_view src, ParseOptions options = {});
+std::expected<Document, ParseError> parse_file(const std::filesystem::path& p, ParseOptions options = {});
 
 // Serialization helpers (for emitting mcpp.lock and xpkg generation)
 std::string escape_string(std::string_view raw);
@@ -596,7 +617,7 @@ const Table* Document::get_table(std::string_view path) const {
     return &v->as_table();
 }
 
-std::expected<Document, ParseError> parse(std::string_view src) {
+std::expected<Document, ParseError> parse(std::string_view src, ParseOptions options) {
     using namespace detail;
     // A UTF-8 byte-order mark is not part of the document.
     //
@@ -622,6 +643,18 @@ std::expected<Document, ParseError> parse(std::string_view src) {
     // table of their own. `dottedTables` holds the tables dotted keys defined.
     std::optional<std::string> currentPath = std::string{};
     std::map<std::string, Position, std::less<>> dottedTables;
+    // Every key a `key = value` line assigned, and every inline table, by
+    // its path from the root (mcpp#1043).
+    std::map<std::string, Position, std::less<>> assigned;
+    std::map<std::string, Position, std::less<>> inlineTables;
+    const auto conflict = [](std::string shorter, Position shorterAt, std::string longer, Position longerAt) {
+        std::string message = shorter == longer
+            ? std::format("`{}` is defined twice: line {} and line {}", shorter, shorterAt.line, longerAt.line)
+            : std::format("`{}` is a value here, and a table for `{}` (line {})", shorter, longer, longerAt.line);
+        const Position where = shorter == longer ? longerAt : shorterAt;
+        return std::unexpected(ParseError{std::move(message), where,
+                                          KeyConflict{std::move(shorter), std::move(longer), shorterAt, longerAt}});
+    };
     std::vector<TableRedefinition> redefinitions;
     auto redefined = [&](const std::string& path, Position header, Position dotted) {
         if (std::ranges::none_of(redefinitions, [&](auto const& r) { return r.path == path; }))
@@ -664,6 +697,16 @@ std::expected<Document, ParseError> parse(std::string_view src) {
                 return std::unexpected(ParseError{"expected ']'", L.position()});
             }
             L.advance();
+            // A header into an inline table, or into a key's value, opens a
+            // table that is closed or is not one (mcpp#1043).
+            if (options.duplicates == Duplicates::refuse) {
+                std::string prefix;
+                for (auto const& seg : *path) {
+                    prefix += (prefix.empty() ? "" : ".") + seg;
+                    if (auto in = inlineTables.find(prefix); in != inlineTables.end())
+                        return conflict(prefix, in->second, join_path(*path), headerAt);
+                }
+            }
             auto* t = dive(root, *path);
             if (!t) return std::unexpected(ParseError{
                 std::format("table path '{}' conflicts with non-table value",
@@ -689,6 +732,22 @@ std::expected<Document, ParseError> parse(std::string_view src) {
             if (!v) return std::unexpected(v.error());
 
             Table* target = current_table;
+            // The key's path from the root; none inside an array of tables,
+            // whose elements are tables of their own.
+            std::optional<std::string> full;
+            if (currentPath && options.duplicates == Duplicates::refuse) {
+                full = *currentPath;
+                for (auto const& seg : *path) *full += (full->empty() ? "" : ".") + seg;
+                // A dotted key into an inline table, or into a key's value.
+                std::string prefix = *currentPath;
+                for (std::size_t i = 0; i + 1 < path->size(); ++i) {
+                    prefix += (prefix.empty() ? "" : ".") + (*path)[i];
+                    if (auto in = inlineTables.find(prefix); in != inlineTables.end())
+                        return conflict(prefix, in->second, *full, keyAt);
+                    if (auto a = assigned.find(prefix); a != assigned.end())
+                        return conflict(prefix, a->second, *full, keyAt);
+                }
+            }
             if (path->size() > 1) {
                 std::vector<std::string> parents(path->begin(), path->end() - 1);
                 auto* t = dive(*current_table, parents);
@@ -703,6 +762,23 @@ std::expected<Document, ParseError> parse(std::string_view src) {
                         redefined(defined, h->second, keyAt);
                 }
             }
+            if (full) {
+                // Written twice, or assigned where dotted keys made a table:
+                // the key a later line names cannot replace or merge what an
+                // earlier one defined (mcpp#1043).
+                if (auto a = assigned.find(*full); a != assigned.end())
+                    return conflict(*full, a->second, *full, keyAt);
+                if (target->contains(path->back())) {
+                    const auto below = *full + ".";
+                    auto child = assigned.lower_bound(below);
+                    if (child != assigned.end() && child->first.starts_with(below))
+                        return conflict(*full, keyAt, child->first, child->second);
+                    const auto h = headers.find(*full);
+                    return conflict(*full, h != headers.end() ? h->second : keyAt, *full, keyAt);
+                }
+                assigned.emplace(*full, keyAt);
+                if (v->is_table()) inlineTables.emplace(*full, keyAt);
+            }
             (*target)[path->back()] = std::move(*v);
         }
     }
@@ -711,7 +787,7 @@ std::expected<Document, ParseError> parse(std::string_view src) {
                     std::move(redefinitions)};
 }
 
-std::expected<Document, ParseError> parse_file(const std::filesystem::path& p) {
+std::expected<Document, ParseError> parse_file(const std::filesystem::path& p, ParseOptions options) {
     std::ifstream is(p);
     if (!is) {
         return std::unexpected(ParseError{
@@ -719,7 +795,7 @@ std::expected<Document, ParseError> parse_file(const std::filesystem::path& p) {
     }
     std::stringstream ss;
     ss << is.rdbuf();
-    return parse(ss.str());
+    return parse(ss.str(), options);
 }
 
 namespace detail {

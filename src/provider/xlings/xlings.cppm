@@ -223,7 +223,15 @@ namespace pinned {
     // states as notes. The SubOS `ld` wrapper the index's binutils carries
     // honours XLINGS_SUBOS_LD_PATHS=0, which mcpp states for its links
     // (xlings#540, mcpp.runtime.search).
-    inline constexpr std::string_view kXlingsVersion   = "2026.12.5.2";
+    //
+    // Twentieth, at 2026.12.5.3 (openxlings/xlings#755, #754, protocol 1.20).
+    // A file no link can reach is placed as a copy the SubOS records (a
+    // project on another volume than the home, as a Windows runner's D: and
+    // C:, or a filesystem without links), and a recorded copy whose source
+    // changed is replaced. A reinstall of one release withdraws, in the same
+    // transaction, the members its revision no longer registers, so a
+    // package's revision takes effect whole.
+    inline constexpr std::string_view kXlingsVersion   = "2026.12.5.3";
     inline constexpr std::string_view kNasmVersion     = "3.02";
 }
 

@@ -478,13 +478,6 @@ format_install_failure_diagnostic(std::string_view target,
                            repoList);
     }
 
-    if (indexRepos.size() >= 2) {
-        msg += "; ≥2 project-level index repos is a known xlings resolution "
-               "gap that can make install_packages silently exit non-zero "
-               "(mcpp #238; root cause openxlings/xlings#374 — the resolver "
-               "does not report which repo/package failed)";
-    }
-
     if (!childError.empty()) {
         msg += std::format("\n  xlings reported: {}", childError);
     } else {

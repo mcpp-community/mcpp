@@ -530,6 +530,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
 
 // Pretty-print resolved config for `mcpp env` command.
 void print_env(const GlobalConfig& cfg);
+std::string default_toolchain_line(const GlobalConfig& cfg);
 
 // THE CONFIGURATION THIS HOME GIVES A RUN (`mcpp self config`, `mcpp.config`):
 // mcpp's own keys and the provider they choose, each as mcpp resolved it,
@@ -1589,30 +1590,31 @@ int collect_store(const GlobalConfig& cfg, bool dryRun) {
 }
 
 void print_env(const GlobalConfig& cfg) {
+    // One report in sections (design 2026-12-06 §4.3): the paths, then the
+    // indices; the toolchain section follows from its caller.
+    const auto row = [](std::string_view key, std::string_view value) { mcpp::ui::report_row(key, value, 20, 2); };
     const auto home = mcpp::home::selection();
-    std::println("MCPP_HOME           = {}", mcpp::home::spelling(home.original));
-    if (home.redirected)
-        std::println("mcpp home           = {}", mcpp::home::spelling(cfg.mcppHome));
-    std::println("xlings binary       = {}", cfg.xlingsBinary.string());
-    std::println("xlings pinned       = {}", kXlingsPinnedVersion);
-    std::println("xlings home         = {}", cfg.xlingsHome().string());
-    std::println("config              = {}", cfg.configFile.string());
-    std::println("build cache         = {}", cfg.bmiCacheDir.string());
-    std::println("meta cache          = {}", cfg.metaCacheDir.string());
-    if (!cfg.defaultToolchain.empty())
-        std::println("default toolchain   = {} (config.toml [toolchain] default)", cfg.defaultToolchain);
-    else
-        std::println("default toolchain   = (none — run `mcpp toolchain install {}`)",
-                     mcpp::toolchain::triple::pins::install_words(mcpp::toolchain::triple::pins::kFirstRunNoMsvc));
-    std::println("");
-    std::println("Index repos:");
-    for (auto& r : cfg.indexRepos) {
-        bool isDefault = (r.name == cfg.defaultIndex);
-        std::println("  {} {}{}{}",
-                     r.name, r.url,
-                     r.artifact.empty() ? "" : "  [artifact]",
-                     isDefault ? "  (default)" : "");
-    }
+    mcpp::ui::report_heading("Paths:", /*first=*/true);
+    row("MCPP_HOME", mcpp::home::spelling(home.original));
+    if (home.redirected) row("mcpp home", mcpp::home::spelling(cfg.mcppHome));
+    row("config", cfg.configFile.string());
+    row("build cache", cfg.bmiCacheDir.string());
+    row("meta cache", cfg.metaCacheDir.string());
+    row("xlings binary", cfg.xlingsBinary.string());
+    row("xlings home", cfg.xlingsHome().string());
+    row("xlings pinned", kXlingsPinnedVersion);
+    mcpp::ui::report_heading("Indices:");
+    for (auto& r : cfg.indexRepos)
+        row(r.name, std::format("{}{}", r.url, r.name == cfg.defaultIndex ? " (default)"
+                                                : r.artifact.empty() ? "" : " (artifact)"));
+}
+
+// The default toolchain and where it is stated: the first row of `self env`'s
+// toolchain section.
+std::string default_toolchain_line(const GlobalConfig& cfg) {
+    if (!cfg.defaultToolchain.empty()) return std::format("{} (config.toml [toolchain] default)", cfg.defaultToolchain);
+    return std::format("none (mcpp toolchain install {})",
+                       mcpp::toolchain::triple::pins::install_words(mcpp::toolchain::triple::pins::kFirstRunNoMsvc));
 }
 
 nlohmann::json configuration(const GlobalConfig& cfg) {
@@ -1660,7 +1662,8 @@ nlohmann::json configuration(const GlobalConfig& cfg) {
 }
 
 void print_configuration(const nlohmann::json& d) {
-    const auto line = [](std::string_view key, std::string_view value) { std::println("{:<20}= {}", key, value); };
+    // The text of 2026.12.4.1, line for line; the keys and the asides styled.
+    const auto line = [](std::string_view key, std::string_view value) { mcpp::ui::report_row(key, value); };
     const auto text = [](const nlohmann::json& v) { return v.is_string() ? v.get<std::string>() : v.dump(); };
     const auto joined = [&](const nlohmann::json& list) {
         std::string out;
@@ -1691,9 +1694,9 @@ void print_configuration(const nlohmann::json& d) {
     std::println("");
     line("provider", std::format("{} ({})", what, chosen));
     if (p.contains("unmet"))
-        std::println("{:22}{}", "", mode == "bundled"
+        std::println("{:22}{}", "", mcpp::ui::styled(mcpp::ui::Role::Warn, mode == "bundled"
             ? std::format("it {}; the next build replaces it with {}", text(p["unmet"]), text(p["pinned"]))
-            : std::format("it {}; builds use the one mcpp ships", text(p["unmet"])));
+            : std::format("it {}; builds use the one mcpp ships", text(p["unmet"]))));
     line("provider binary", text(p["binary"]));
     line("provider home", std::format("{} ({})", text(p["home"]),
                                       p["borrowed"].get<bool>() ? "another home's, linked" : "this home's own"));

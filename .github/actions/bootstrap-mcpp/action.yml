@@ -26,14 +26,9 @@ inputs:
     # comment here listed the files to keep in lock-step, and that list was
     # already incomplete; that is why the check exists.)
     #
-    # Hard floor: 0.4.69. The index's SPEC-001 short-name migration put two
-    # packages named `lua` in one repo (`compat:lua` and `mcpplibs.capi:lua`,
-    # both pulled in transitively by mcpplibs.xpkg). Before 0.4.69
-    # (openxlings/xlings#381) a repo keyed its table by the bare
-    # `package.name`, so one of the two was simply unreachable — and which one
-    # depended on the machine, which is why CI failed on `compat:lua` on
-    # Windows and `mcpplibs.capi:lua` on Linux. Never pin below that.
-    default: '2026.12.5.2'
+    # The floor is the pin itself: mcpp uses no provider below it, and the
+    # pin's comment in xlings.cppm states what each floor added.
+    default: '2026.12.5.3'
 
 outputs:
   sandbox-key:

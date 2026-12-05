@@ -194,17 +194,18 @@ export int env_report() {
 
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
 
-    mcpp::config::print_env(*cfg);
+    // The home's narration first, then the report (as `self config` does).
     report_home(*cfg);
-
+    mcpp::config::print_env(*cfg);
+    const auto row = [](std::string_view key, std::string_view value) { mcpp::ui::report_row(key, value, 20, 2); };
+    mcpp::ui::report_heading("Toolchain:");
+    row("default toolchain", mcpp::config::default_toolchain_line(*cfg));
     auto tc = mcpp::toolchain::detect();
     if (tc) {
-        std::println("");
-        std::println("Toolchain       = {}", tc->label());
-        std::println("std module src  = {}", tc->stdModuleSource.string());
+        row("toolchain", tc->label());
+        row("std module src", tc->stdModuleSource.string());
     } else {
-        std::println("");
-        std::println("Toolchain       = (not detected: {})", tc.error().message);
+        row("toolchain", std::format("none ({})", tc.error().message));
     }
     return 0;
 }

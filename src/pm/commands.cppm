@@ -28,6 +28,8 @@ import mcpp.ui;
 import mcpp.diag;
 import mcpp.provider;
 import mcpp.provider.select;               // index freshness
+import mcpp.pm.index_management;   // the kinds of package; the query's index refresh
+import mcpp.fetcher;
 import mcpplibs.cmdline;
 
 namespace mcpp::pm::commands::detail {
@@ -70,6 +72,69 @@ inline void warn_unpublished_version(std::string_view lua,
         display, version, avail));
 }
 
+// The manifest's text, and its replacement, as `mcpp add` and `mcpp remove` read and write it.
+inline std::optional<std::string> read_manifest(const std::filesystem::path& manifestPath) {
+    std::ifstream in(manifestPath, std::ios::binary);
+    if (!in) {
+        mcpp::ui::error(std::format("cannot read '{}'", manifestPath.string()));
+        return std::nullopt;
+    }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+inline bool write_manifest(const std::filesystem::path& manifestPath, std::string_view text) {
+    std::ofstream os(manifestPath, std::ios::binary | std::ios::trunc);
+    os.write(text.data(), static_cast<std::streamsize>(text.size()));
+    os.close();
+    if (!os) {
+        mcpp::ui::error(std::format("write '{}' failed", manifestPath.string()));
+        return false;
+    }
+    return true;
+}
+
+// A PROVIDER'S PACKAGE IS ADDED TO THE PROJECT ENVIRONMENT (design 2026-12-06 §4.5.1): a tool, a
+// runtime, a sysroot, written into `[xlings.workspace]` under the key its search line printed.
+// The verbs that need it are its `when`, as `--when` states it; a library's tables (`--dev`,
+// `--build`) are not its words.
+inline int add_tool(const std::filesystem::path& manifestPath, const mcpp::pm::FoundPackage& found,
+                    std::string version, std::optional<std::string> when, std::string_view tableFlag) {
+    const auto& id = found.named.identity;
+    if (!tableFlag.empty()) {
+        mcpp::ui::error(std::format("{} names a table of libraries, and {} is a tool\n  help: a tool states "
+                                    "it with --when {}", tableFlag, id, tableFlag == "--dev" ? "dev" : "build"));
+        return 2;
+    }
+    const auto& versions = found.d.versions;
+    if (version.empty()) {
+        if (versions.empty()) {
+            mcpp::ui::error(std::format("{} publishes no version", id));
+            return 1;
+        }
+        version = versions.front();
+    } else if (!versions.empty() && std::ranges::find(versions, version) == versions.end()) {
+        mcpp::ui::error(std::format("{} publishes no version {}; it has {}", id, version,
+                                    mcpp::manifest::join_versions_desc(versions, versions.size())));
+        return 1;
+    }
+    auto text = read_manifest(manifestPath);
+    if (!text) return 2;
+    auto edited = mcpp::manifest::upsert_workspace_text(*text, found.named.ns, found.named.name, version,
+                                                        when.value_or(""));
+    if (!edited) {
+        mcpp::ui::error(edited.error());
+        return 2;
+    }
+    if (!write_manifest(manifestPath, *edited)) return 2;
+    mcpp::ui::status("Added", std::format("{} {} to [xlings.workspace]{}", id, version,
+                                          when ? std::format(" (when {})", *when) : std::string{}));
+    mcpp::diag::closing("add", "the project's build programs, tests and mcpp run find it on PATH; mcpp build "
+                               "installs it");
+    return 0;
+}
+
 } // namespace mcpp::pm::commands::detail
 
 export namespace mcpp::pm::commands {
@@ -98,12 +163,6 @@ inline int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
         version = spec.substr(at + 1);
     }
 
-    if (version.empty()) {
-        mcpp::ui::error(std::format(
-            "package version required: `mcpp add {}@<version>` (M2 supports exact-version only)",
-            rawNameSpec));
-        return 2;
-    }
     for (unsigned char ch : version) {
         if (ch < 0x20 || ch == 0x7f || ch == '"' || ch == '\\') {
             mcpp::ui::error(std::format(
@@ -113,9 +172,35 @@ inline int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
         }
     }
 
-    // Canonical CLI syntax is `[ns.]name@version`. Keep the historical
-    // `ns:name@version` form for one migration release, but normalize it
-    // before validation, lookup, diagnostics, or manifest mutation.
+    const bool dev = parsed.is_flag_set("dev"), buildDep = parsed.is_flag_set("build");
+    if (dev && buildDep) {
+        mcpp::ui::error("--dev and --build name two tables; give one");
+        return 2;
+    }
+    const auto when = parsed.value("when");
+    if (when && *when != "build" && *when != "run" && *when != "dev") {
+        mcpp::ui::error(std::format("--when takes build, run or dev, not `{}`", *when));
+        return 2;
+    }
+
+    auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
+    if (!root) { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
+    auto manifestPath = *root / "mcpp.toml";
+    auto cfg = mcpp::config::load_or_init(
+        /*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
+    if (!cfg) {
+        mcpp::ui::error(cfg.error().message);
+        return 4;
+    }
+    // The newest version is the index's answer: read it fresh (design
+    // 2026-12-06 §4.10), or say how old the local one is.
+    if (version.empty()) mcpp::pm::refresh_for_query(*cfg);
+
+    // Canonical CLI syntax is `[ns.]name@version`. A colon names a provider's
+    // package (`xim:fx`), which goes to the project environment; for an mcpp
+    // package it is the historical `ns:name@version` form, kept for one
+    // migration release and normalized before validation, lookup,
+    // diagnostics, or manifest mutation. The descriptor tells the two apart.
     bool legacyColon = false;
     std::string selectorSpelling = rawNameSpec;
     if (auto col = rawNameSpec.find(':'); col != std::string::npos) {
@@ -125,6 +210,11 @@ inline int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
                 "invalid package spec '{}': expected <namespace>:<name>", spec));
             return 2;
         }
+        mcpp::fetcher::Fetcher f(*cfg);
+        if (auto found = mcpp::pm::find_package(f, rawNameSpec);
+            found && found->named.kind == mcpp::pm::PackageKind::Tool)
+            return detail::add_tool(manifestPath, *found, version, when,
+                                    dev ? "--dev" : buildDep ? "--build" : "");
         legacyColon = true;
         selectorSpelling = std::format("{}.{}",
             rawNameSpec.substr(0, col), rawNameSpec.substr(col + 1));
@@ -147,13 +237,14 @@ inline int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
 
     if (legacyColon) {
         mcpp::diag::warning("pm", std::format(
-            "package selector '{}' is deprecated; use `mcpp add {}@{}`",
-            rawNameSpec, canonicalSelector, version));
+            "package selector '{}' is deprecated; use `mcpp add {}{}`",
+            rawNameSpec, canonicalSelector, version.empty() ? std::string{} : "@" + version));
     }
-
-    auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
-    if (!root) { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
-    auto manifestPath = *root / "mcpp.toml";
+    if (when) {
+        mcpp::ui::error(std::format("--when states when a tool is installed, and {} is a library\n  help: a "
+                                    "library states it with --dev or --build", canonicalSelector));
+        return 2;
+    }
 
     // ── Existence gate (#305) ──────────────────────────────────────────
     // Refuse to write a dependency no index can serve, so a typo fails here
@@ -172,13 +263,6 @@ inline int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
     {
         auto selector = mcpp::pm::make_direct_dependency_selector(
             ns, shortName, canonicalSelector);
-
-        auto cfg = mcpp::config::load_or_init(
-            /*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
-        if (!cfg) {
-            mcpp::ui::error(cfg.error().message);
-            return 4;
-        }
 
         auto indices = mcpp::pm::effective_indices(*root);
         mcpp::pm::IndexRoute route{ &indices, *root, &*cfg };
@@ -302,42 +386,44 @@ inline int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
                 hint));
             return 2;
         }
+        if (!found.hit && version.empty()) {
+            mcpp::ui::error(std::format(
+                "no readable index covers '{}', so its newest version is not known\n  help: give it: "
+                "mcpp add {}@<version>", canonicalSelector, canonicalSelector));
+            return 2;
+        }
         if (!found.hit) {
             mcpp::diag::warning("pm", std::format(
                 "'{}' could not be verified — no readable index covers that "
                 "namespace yet; adding it unchecked", canonicalSelector));
+        } else if (version.empty()) {
+            // NO VERSION WRITTEN: the newest the index publishes for this
+            // host, written exactly -- the manifest stays reproducible, and
+            // search, info and add need no version copied between them.
+            auto newest = mcpp::pm::resolve_semver(coordinate.namespace_, coordinate.shortName, "*", route,
+                                                   mcpp::toolchain::platform::HostPlatform::current());
+            if (!newest) {
+                mcpp::ui::error(newest.error());
+                return 1;
+            }
+            version = *newest;
         } else {
             detail::warn_unpublished_version(
                 found.hit->lua, canonicalSelector, version);
         }
     }
 
-    std::ifstream in(manifestPath);
-    if (!in) {
-        mcpp::ui::error(std::format(
-            "cannot read '{}'", manifestPath.string()));
-        return 2;
-    }
-    std::stringstream ss;
-    ss << in.rdbuf();
-    if (in.bad()) {
-        mcpp::ui::error(std::format(
-            "read '{}' failed", manifestPath.string()));
-        return 2;
-    }
+    auto source = detail::read_manifest(manifestPath);
+    if (!source) return 2;
 
     // `mcpp add` and scaffold injection share one structured, source-preserving
     // editor. Default identities go under [dependencies]; foreign/nested
     // identities use [dependencies.<namespace>] with the short key.
-    if (parsed.is_flag_set("dev") && parsed.is_flag_set("build")) {
-        mcpp::ui::error("--dev and --build name two tables; give one");
-        return 2;
-    }
-    const auto tableKind = parsed.is_flag_set("build") ? mcpp::manifest::DependencyTableKind::Build
-                         : parsed.is_flag_set("dev")   ? mcpp::manifest::DependencyTableKind::Dev
-                                                       : mcpp::manifest::DependencyTableKind::Normal;
+    const auto tableKind = buildDep ? mcpp::manifest::DependencyTableKind::Build
+                         : dev      ? mcpp::manifest::DependencyTableKind::Dev
+                                    : mcpp::manifest::DependencyTableKind::Normal;
     const std::string table(mcpp::manifest::dependency_table_name(tableKind));
-    auto edited = mcpp::manifest::upsert_dependency_text(ss.str(), {
+    auto edited = mcpp::manifest::upsert_dependency_text(*source, {
         .namespace_ = ns,
         .shortName = shortName,
         .version = version,
@@ -347,32 +433,11 @@ inline int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
         mcpp::ui::error(edited.error());
         return 2;
     }
-    {
-        std::ofstream os(manifestPath, std::ios::binary | std::ios::trunc);
-        if (!os) {
-            mcpp::ui::error(std::format(
-                "cannot open '{}' for writing", manifestPath.string()));
-            return 2;
-        }
-        os.write(edited->data(), static_cast<std::streamsize>(edited->size()));
-        os.flush();
-        if (!os) {
-            mcpp::ui::error(std::format(
-                "write '{}' failed", manifestPath.string()));
-            return 2;
-        }
-        os.close();
-        if (!os) {
-            mcpp::ui::error(std::format(
-                "close '{}' failed", manifestPath.string()));
-            return 2;
-        }
-    }
+    if (!detail::write_manifest(manifestPath, *edited)) return 2;
 
-    mcpp::ui::status("Adding", std::format(
-        "{} v{} to {}", canonicalSelector, version, table));
-    mcpp::ui::line("");
-    mcpp::ui::line("Run `mcpp build` to fetch and build with the new dependency.");
+    // The result, then where its usage is (design 2026-12-06 §4.4, §4.6.3).
+    mcpp::ui::status("Added", std::format("{} {} to [{}]", canonicalSelector, version, table));
+    mcpp::diag::closing("add", std::format("mcpp info {} --agent-skill-doc prints its usage", canonicalSelector));
     return 0;
 }
 
@@ -390,6 +455,22 @@ inline int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::ifstream in(manifestPath);
     std::stringstream ss; ss << in.rdbuf();
     std::string text = ss.str();
+
+    // A provider's package the project environment states (`mcpp add xim:fx`)
+    // is removed from it; any other colon spelling is an mcpp package's.
+    if (auto col = name.find(':'); col != std::string::npos && col > 0 && col + 1 < name.size()) {
+        if (parsed.is_flag_set("dev") || parsed.is_flag_set("build")) {
+            // A library's table; the tool's entry is looked for below as a dependency.
+        } else if (auto tool = mcpp::manifest::remove_workspace_text(text, name.substr(0, col), name.substr(col + 1));
+                   !tool) {
+            mcpp::ui::error(tool.error());
+            return 2;
+        } else if (*tool) {
+            if (!detail::write_manifest(manifestPath, **tool)) return 2;
+            mcpp::ui::status("Removed", std::format("{} from [xlings.workspace]", name));
+            return 0;
+        }
+    }
 
     // Accept the same canonical selector as `mcpp add`; retain `ns:name` as a
     // one-release migration alias.
@@ -448,8 +529,7 @@ inline int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
     text = std::move(**removed);
     std::ofstream os(manifestPath);
     os << text;
-    mcpp::ui::status("Removing", std::format(
-        "{} from {}", canonicalSelector, tableName));
+    mcpp::ui::status("Removed", std::format("{} from [{}]", canonicalSelector, tableName));
     // Also clean lockfile entry if present
     auto lockPath = *root / "mcpp.lock";
     if (std::filesystem::exists(lockPath)) {
@@ -538,15 +618,14 @@ inline int cmd_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
                 }
             }
         }
-        mcpp::ui::status("Updating", std::format("{} in mcpp.lock", *only));
+        mcpp::ui::status("Updated", std::format("{} in mcpp.lock", *only));
     } else {
         // Wholesale update — wipe the lockfile.
         std::error_code ec;
         std::filesystem::remove(lockPath, ec);
-        mcpp::ui::status("Updating", "all dependencies (mcpp.lock cleared)");
+        mcpp::ui::status("Updated", "every dependency: mcpp.lock cleared");
     }
-    mcpp::ui::line("");
-    mcpp::ui::line("Run `mcpp build` to re-resolve and rewrite mcpp.lock.");
+    mcpp::diag::closing("update", "mcpp build resolves again and writes mcpp.lock");
     return 0;
 }
 

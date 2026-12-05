@@ -585,11 +585,11 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
     };
 
     if (payloads.empty()) {
-        std::println("(no toolchains installed — run `mcpp toolchain install {}` "
+        std::println("(no toolchains installed - run `mcpp toolchain install {}` "
                      "or just `mcpp build` to auto-install the default)",
                      mcpp::toolchain::triple::pins::install_words(mcpp::toolchain::triple::pins::kFirstRunNoMsvc));
     } else {
-        if (!json) std::println("Toolchains:");
+        if (!json) std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "Toolchains:"));
         for (auto& f : famvers) {
             bool isDefault = defSpec
                 && mcpp::toolchain::spec_matches_payload(*defSpec, { f.family, {} }, f.version);
@@ -613,10 +613,13 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
                                   newer->revision, mcpp::toolchain::family_name(f.family), f.version)
                     : std::format("  (revision {} is below the index's floor {}; the next build replaces it)",
                                   newer->installedRevision, newer->floor);
-            std::println("  {:<3}{:<22}{}{}",
-                isDefault ? "*" : "",
-                std::format("{} {}", mcpp::toolchain::family_name(f.family), f.version),
-                isDefault ? "  (default)" : "", currencyNote);
+            // The default is marked in text (`*`, `(default)`) and bold; a
+            // revision note is an aside (design 2026-12-06 §4.3).
+            const auto label = std::format("{} {}", mcpp::toolchain::family_name(f.family), f.version);
+            std::println("  {:<3}{}{}{}{}", isDefault ? "*" : "",
+                isDefault ? mcpp::ui::styled(mcpp::ui::Role::Heading, label) : label,
+                std::string(label.size() < 22 ? 22 - label.size() : 0, ' '),
+                isDefault ? "  (default)" : "", mcpp::ui::styled(mcpp::ui::Role::Aside, currencyNote));
         }
         if (!json && effective.fromProject) {
             std::println("  (* = effective toolchain from project mcpp.toml "
@@ -664,7 +667,7 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
             bool isDefault = defSpec
                 && defSpec->family == mcpp::toolchain::Family::Msvc;
             std::println("");
-            std::println("System:");
+            std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "System:"));
             std::println("  {:<3}{:<22}  {}",
                 isDefault ? "*" : "",
                 std::format("msvc {}", inst->display_version()),
@@ -681,7 +684,7 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
             }
         } else {
             std::println("");
-            std::println("  (msvc: not detected — run `mcpp toolchain default msvc` "
+            std::println("  (msvc: not detected - run `mcpp toolchain default msvc` "
                          "for setup guidance)");
         }
     }
@@ -891,12 +894,13 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
     }
     if (!targetRows.empty()) {
         std::println("");
-        std::println("Targets:");
-        std::println("  {:<3}{:<24}{:<22}{:<18}{:<26}{}",
-                     "", "TARGET", "NOTE", "TOOLCHAIN", "PLATFORM", "STATUS");
+        std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "Targets:"));
+        std::println("  {:<3}{}", "", mcpp::ui::styled(mcpp::ui::Role::Heading,
+            std::format("{:<24}{:<22}{:<18}{:<26}{}", "TARGET", "NOTE", "TOOLCHAIN", "PLATFORM", "STATUS")));
         for (auto& r : targetRows) {
-            // The platform package without its namespace, `name version`.
-            std::string platform = "—";
+            // The platform package without its namespace, `name version`; a
+            // cell with nothing in it is `-` (ASCII, design 2026-12-06 §3).
+            std::string platform = "-";
             if (!r.platform.empty()) {
                 platform = r.platform.substr(r.platform.find('.') == std::string::npos
                                                  ? 0 : r.platform.find('.') + 1);
@@ -904,7 +908,8 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
             }
             std::println("  {:<3}{:<24}{:<22}{:<18}{:<26}{}",
                 r.isDefault ? "*" : "",
-                r.target, r.note, r.toolchain, platform, r.status);
+                r.target, r.note.empty() ? "-" : r.note, r.toolchain.empty() ? "-" : r.toolchain, platform,
+                r.status.starts_with("installed") ? mcpp::ui::styled(mcpp::ui::Role::Good, r.status) : r.status);
         }
     }
 
@@ -926,7 +931,7 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
     }
     if (!avail.empty()) {
         std::println("");
-        std::println("Available toolchains (run `mcpp toolchain install <family> <version>`):");
+        std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "Available toolchains:"));
         for (auto& [family, versions] : avail) {
             std::sort(versions.begin(), versions.end(), version_greater);
             std::string joined;
@@ -937,6 +942,7 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
             std::println("  {:<3}{} {}", "",
                 mcpp::toolchain::family_name(family), joined);
         }
+        mcpp::diag::closing("toolchain", "mcpp toolchain install <family> <version> installs one");
     }
     return 0;
 }

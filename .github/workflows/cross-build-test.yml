@@ -119,20 +119,9 @@ jobs:
           # Must equal `pinned::kXlingsVersion` (src/provider/xlings/xlings.cppm) and the
           # xlings the release bundles — enforced by
           # .github/tools/check_version_pins.sh.
-          #
-          # Floors worth remembering. 0.4.67 carried the
-          # multi-index_repo install fix (openxlings/xlings#374); 0.4.68 adds
-          # per-repo index artifact sources (openxlings/xlings#377) so the
-          # mcpplibs index syncs via artifact with git as fallback (mcpp#269);
-          # 0.4.69 keys the index by (namespace, name) so two packages sharing
-          # a short name in ONE index are both addressable (openxlings/xlings#381)
-          # — the floor for SPEC-001 short-name descriptors.
-          # A past 0.4.61 "download 404
-          # for mcpp@<pin>" was NOT a version bug — the xlings-res/mcpp GitHub
-          # release assets were uploaded in a broken state (records present,
-          # blobs missing → 404 on GET); re-uploaded clean. The stale-INDEX
-          # half is handled by the marker-clear below.
-          XLINGS_VERSION: '2026.12.5.2'
+          # The floor is the pin itself; the pin's comment in xlings.cppm
+          # states what each floor added.
+          XLINGS_VERSION: '2026.12.5.3'
         run: |
           tarball="xlings-${XLINGS_VERSION}-linux-x86_64.tar.gz"
           bash "$GITHUB_WORKSPACE/.github/tools/fetch_release.sh" \
@@ -257,7 +246,7 @@ jobs:
       - name: Bootstrap mcpp via xlings
         env:
           XLINGS_NON_INTERACTIVE: '1'
-          XLINGS_VERSION: '2026.12.5.2'
+          XLINGS_VERSION: '2026.12.5.3'
         run: |
           tarball="xlings-${XLINGS_VERSION}-linux-x86_64.tar.gz"
           bash "$GITHUB_WORKSPACE/.github/tools/fetch_release.sh" \

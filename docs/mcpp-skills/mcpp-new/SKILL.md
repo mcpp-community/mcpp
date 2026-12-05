@@ -5,8 +5,8 @@ description: Use when creating a new mcpp project, a library, or a project from 
 
 # mcpp new
 
-Creates a project directory: `mcpp.toml`, `src/main.cpp` (or a module for a
-library), `tests/test_smoke.cpp`, `.gitignore` and a git repository.
+Creates a project directory: `mcpp.toml`, `src/main.cpp` (or a module and a
+`README.md` for a library), a test, `.gitignore` and a git repository.
 
 ## Examples
 
@@ -18,14 +18,21 @@ mcpp new --list-templates mcpplibs.mwrap.opencv@5.0.0.1
 mcpp new tool --vcs none
 ```
 
+```
+     Created bin package hello at ./hello (git repository, branch main)
+tip: cd hello && mcpp run
+```
+
 A template is `bin` (default), `lib`, `platform`, or a package's own:
 `[namespace.]name[@version][:template]`; the template name may be left out
-when the package has one.
+when the package has one. The repository's branch is `main`, or what git's
+`init.defaultBranch` states.
 
 ## Reads, writes, network
 
-- Writes only the new directory. A package template is fetched from the
-  package index (network; `--offline` uses what the home holds).
+- Writes only the new directory. A built-in template uses no network; a
+  package's template fetches that package (network; `--offline` uses what
+  the home holds, and with nothing there exits 5).
 - The repository: `--vcs git` (default) or `--vcs none`; `config.toml`
   `[new] vcs` states the machine's default. Inside another repository or
   project, no repository is made unless one is stated.

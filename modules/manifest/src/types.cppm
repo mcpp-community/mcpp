@@ -78,6 +78,13 @@ struct Package {
     // notice files, globs relative to its root, staged by every pack under
     // `share/licenses/<package>/`. Unset: `default_license_files()`.
     std::optional<std::vector<std::string>> licenseFiles;
+    // `agent_skill_doc` (design 2026-12-06 §4.6.1): the file `mcpp info <package>
+    // --agent-skill-doc` prints, relative to the package's root, and how many of its lines.
+    // Unset: the root's `README.md`, its first 100 lines -- a README is not written for an agent,
+    // and its first lines are where its usage is. A stated file is written for one, so it is
+    // printed whole unless `lines` states a number.
+    std::string                 agentSkillDoc;
+    std::optional<std::size_t>  agentSkillDocLines;
     std::vector<std::string>    authors;
     std::string                 repo;
     // `mcpp = ">=V"`: the oldest mcpp release this package supports, stored as

@@ -8,6 +8,7 @@ import mcpplibs.mtest;
 import mcpplibs.cmdline;
 import mcpplibs.cmdline.agent_skills;
 import mcpp.cli;
+import mcpp.cli.sheet_subjects;
 import mcpp.skills;
 import mcpp.explain;
 import mcpp.build.refusal;
@@ -28,9 +29,102 @@ UTest sheets_agree_with_the_tree{"CliDocuments/SheetsAgreeWithTheCommandTree", [
     const std::vector<std::string> passthrough;
     const mcpplibs::cmdline::App* self = nullptr;
     const auto app = mcpp::cli::command_tree(passthrough, self);
+    // The help's examples are in the sheets' `## Examples`, its related commands in their
+    // `## Related`, and each subject's form in its command's sheet (design 2026-12-06 §4.2.2).
     const auto problems = mcpplibs::cmdline::agent_skills::check(
-        app, mcpp::skills::sheets, {.ascii_only = true, .max_lines = 100});
+        app, mcpp::skills::sheets, {.ascii_only = true, .max_lines = 100, .subjects = mcpp::cli::sheet_subjects()});
     for (const auto& problem : problems) expect(false) << problem;
+}};
+
+UTest help_lines_are_short{"CliDocuments/HelpLinesAreShortAndAscii", [] {
+    // A command's line in its parent's help is at most 40 characters, an option's help at most
+    // 60, both ASCII (design 2026-12-06 §4.2.1): the help is an index, the sheets the content.
+    const std::vector<std::string> passthrough;
+    const mcpplibs::cmdline::App* self = nullptr;
+    const auto app = mcpp::cli::command_tree(passthrough, self);
+    for (const auto& problem : mcpplibs::cmdline::lint(app, {.max_description = 40, .max_option_help = 60,
+                                                             .ascii_only = true}))
+        expect(false) << problem;
+}};
+
+UTest help_is_ascii_and_its_style_is_escapes_only{"CliDocuments/HelpStyleIsEscapesOnly", [] {
+    // The style adds escapes and nothing else (design 2026-12-06 principle 2): every help, styled
+    // and stripped of its escapes, is the plain help byte for byte; and the plain help is ASCII.
+    const std::vector<std::string> passthrough;
+    const mcpplibs::cmdline::App* self = nullptr;
+    const auto plain = [&] {
+        auto app = mcpp::cli::command_tree(passthrough, self);
+        (void)app.help_options({.groups_as_sections = true, .help_command = true,
+                                .layout = mcpplibs::cmdline::HelpLayout::compact, .width = 80});
+        return app;
+    }();
+    auto styled = plain;
+    (void)styled.help_options({.groups_as_sections = true, .help_command = true,
+                               .layout = mcpplibs::cmdline::HelpLayout::compact,
+                               .style = [](mcpplibs::cmdline::HelpRole role, std::string_view text) {
+                                   return std::format("\x1b[{}m{}\x1b[0m", static_cast<int>(role) + 1, text);
+                               },
+                               .width = 80});
+    const auto unescaped = [](std::string_view text) {
+        std::string out;
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            if (text[i] != '\x1b') { out += text[i]; continue; }
+            while (i < text.size() && text[i] != 'm') ++i;
+        }
+        return out;
+    };
+    const auto ascii = [](std::string_view text) {
+        return std::ranges::all_of(text, [](unsigned char c) { return c == '\n' || (c >= 0x20 && c <= 0x7e); });
+    };
+    // Every visible command at every depth, at both ends of the levels.
+    std::vector<std::string> paths{""};
+    const auto walk = [&](this const auto& self, const mcpplibs::cmdline::completions::Command& c,
+                          const std::string& path) -> void {
+        for (const auto& sub : c.subcommands) {
+            if (sub.generated) continue;
+            const auto key = path.empty() ? sub.name : path + "." + sub.name;
+            paths.push_back(key);
+            self(sub, key);
+        }
+    };
+    walk(mcpplibs::cmdline::snapshot(plain), "");
+    expect(paths.size() > 40u) << paths.size();
+    for (const auto& path : paths)
+        for (const auto level : {mcpplibs::cmdline::Level::common, mcpplibs::cmdline::Level::expert}) {
+            const auto a = plain.help_text_at(path, level), b = styled.help_text_at(path, level);
+            expect(fatal(a.has_value() && b.has_value())) << path;
+            expect(*b != *a) << "'" << path << "': the styled help has no escape";
+            expect(unescaped(*b) == *a) << "'" << path << "': the styled help differs from the plain one";
+            expect(ascii(*a)) << "'" << path << "': the help holds a byte outside printable ASCII";
+        }
+}};
+
+UTest root_sheet_tasks_are_the_help_sections{"CliDocuments/RootSheetTasksAreTheHelpSections", [] {
+    // The root sheet's table of tasks lists, per section of `mcpp -h`, the commands the tree groups
+    // there (design 2026-12-06 §4.2.1): the sheet and the help cannot disagree.
+    const std::vector<std::string> passthrough;
+    const mcpplibs::cmdline::App* self = nullptr;
+    const auto app = mcpp::cli::command_tree(passthrough, self);
+    std::map<std::string, std::vector<std::string>> sections;
+    for (const auto& c : mcpplibs::cmdline::snapshot(app).subcommands)
+        if (!c.generated && c.level == mcpplibs::cmdline::Level::common) sections[c.group].push_back(c.name);
+    std::string root;
+    for (const auto& sheet : mcpp::skills::sheets)
+        if (std::string_view(sheet.key) == "root") root.assign(reinterpret_cast<const char*>(sheet.data), sheet.size);
+    expect(fatal(!root.empty())) << "no root sheet";
+    static const std::regex row{R"(^\| ([A-Z][a-z]+) \| ([^|]+) \|)"};
+    static const std::regex command{R"(`([a-z-]+)`)"};
+    std::map<std::string, std::vector<std::string>> stated;
+    std::istringstream in(root);
+    for (std::string line; std::getline(in, line);) {
+        std::smatch m;
+        if (!std::regex_search(line, m, row)) continue;
+        const std::string cells = m[2];
+        auto& names = stated[m[1]];
+        for (auto it = std::sregex_iterator(cells.begin(), cells.end(), command); it != std::sregex_iterator(); ++it)
+            names.push_back((*it)[1]);
+    }
+    expect(stated == sections) << "the root sheet's sections differ from the help's";
 }};
 
 UTest sheets_end_with_related_commands{"CliDocuments/SheetsEndWithRelatedCommands", [] {

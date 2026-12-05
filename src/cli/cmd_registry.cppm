@@ -7,6 +7,7 @@ import std;
 import mcpplibs.mwrap.libc;
 import mcpplibs.cmdline;
 import mcpp.pm.index_management;
+import mcpp.pm.package_info;
 import mcpp.ui;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
@@ -42,7 +43,11 @@ export int cmd_info(const mcpplibs::cmdline::ParsedArgs& parsed) {
     bool json = false;
     if (auto rc = bad_format(parsed, json)) return *rc;
     // The argument is required by the command tree, so a missing one is a usage error there.
-    return mcpp::pm::package_info(parsed.positional(0), json);
+    if (parsed.value("lines")) {
+        mcpp::ui::error("--lines is the length of the package's sheet: mcpp info <package> --agent-skill-doc --lines <n|all>");
+        return 2;
+    }
+    return mcpp::pm::package_info(parsed.positional(0), {.json = json, .fetch = parsed.is_flag_set("fetch")});
 }
 
 export int cmd_index_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
