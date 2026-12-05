@@ -564,7 +564,8 @@ main = "src/main.cpp"
         member(r2, "a", "[target.'cfg(os = \"none\")'.build]\ndialect_cxxflags = [\"-DNEVER=1\"]");
         member(r2, "b", "");
         expect(fatal(e2e::succeeded(r2.mcpp({"build", "--workspace"}, inherited)))) << "--workspace";
-        expect(fatal(ninjas(r2).size() == 1u)) << "a row for another target split the members into " << ninjas(r2).size() << " configurations";
+        const auto configurations = s::configuration_dirs(r2.at("target"));
+        expect(fatal(configurations.size() == 1u)) << "a row for another target split the members into " << configurations.size() << " configurations";
 
         s::project r3{tmp / "r3", {{"mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"}}};
         member(r3, "a", std::format("[target.'{}'.build]\ndialect_cxxflags = [\"-DDIAL=3\"]", host));

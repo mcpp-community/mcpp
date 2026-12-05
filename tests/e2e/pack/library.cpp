@@ -909,9 +909,11 @@ version = "0.1.0"
         r = lib.mcpp({"emit", "xpkg", "--package", archive->string(), "--url", "https://example.org/v0.1.0"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         const auto entry = r.out;
-        for (std::string_view word : {R"(mcpp = "mcpp.toml")", "linux = {", "https://example.org/v0.1.0/",
+        for (std::string_view word : {R"(mcpp = "mcpp.toml")", "https://example.org/v0.1.0/",
                                       "declare_pkgconfig", "relocate_pkgconfig", "relocate_cps", "declare_cps"})
             expect(e2e::contains(entry, word)) << "the entry lacks '" << word << "':\n" << entry;
+        // The table of the platform the archive was packed on.
+        expect(s::has_line(entry, R"(^ *(linux|macosx|windows) = \{)")) << "the entry has no platform table:\n" << entry;
 
         // Refused by name.
         const auto foreign = tmp / "foreign-0.1.tar.gz";

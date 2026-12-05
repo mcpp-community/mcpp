@@ -66,10 +66,8 @@ E2E routes{"routes", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << "member-b's program failed: " << s::text(r);
         r = ws.mcpp({"build", "--workspace"}, inherited);
         expect(fatal(e2e::succeeded(r))) << "--workspace: " << s::text(r);
-        std::vector<std::string> ninjas;
-        for (const auto& f : s::find_files(ws.at("target"), "build\\.ninja"))
-            if (!f.generic_string().contains("/.build-mcpp/")) ninjas.push_back(f.string());
-        expect(fatal(ninjas.size() == 1u)) << "members naming one index tree are " << ninjas.size() << " configurations, expected 1";
+        const auto configurations = s::configuration_dirs(ws.at("target"));
+        expect(fatal(configurations.size() == 1u)) << "members naming one index tree are " << configurations.size() << " configurations, expected 1";
         expect(fatal(ws.exists("mcpp.lock") && e2e::contains(ws.read("mcpp.lock"), "[package.\"x.widget2\"]"))) << "expected an x.widget2 lock entry";
     };
 

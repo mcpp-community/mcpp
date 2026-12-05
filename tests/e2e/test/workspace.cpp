@@ -11,12 +11,17 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// The directories holding a graph (build.ninja, test.ninja or both), outside the build programs'.
+// The configuration directories holding a graph (build.ninja, test.ninja or both), outside the
+// build programs'. A selection's plan (`plans/<key>/`) counts as its configuration's directory,
+// whose `.ninja_log` reading (s::ninja_log_outputs) already includes the plan's.
 std::vector<fs::path> graph_dirs(const s::project& p) {
     std::set<fs::path> dirs;
-    for (const auto& f : s::find_files(p.at("target"), "(build|test)\\.ninja"))
-        if (!f.generic_string().contains("/.build-mcpp/"))
-            dirs.insert(f.parent_path());
+    for (const auto& f : s::find_files(p.at("target"), "(build|test)\\.ninja")) {
+        if (f.generic_string().contains("/.build-mcpp/")) continue;
+        auto dir = f.parent_path();
+        if (dir.parent_path().filename() == "plans") dir = dir.parent_path().parent_path();
+        dirs.insert(dir);
+    }
     return {dirs.begin(), dirs.end()};
 }
 

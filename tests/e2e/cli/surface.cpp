@@ -167,8 +167,9 @@ archives = ["{}"]
             << "--all-versions listed what the newest few list";
         // `mcpp info` (2026.12.4.1): one package in depth, and the line that adds it.
         out = run({"info", "mcpplibs.mtest"});
-        expect(e2e::contains(out, "mcpplibs.mtest") && e2e::contains(out, "0.11.0, 0.10.0")
-               && e2e::contains(out, "version")) << out;
+        // The newest versions the index lists, whichever they are as it grows.
+        expect(e2e::contains(out, "mcpplibs.mtest") && e2e::contains(out, "version")) << out;
+        expect(s::has_line(out, R"(^ *versions +[0-9]+\.[0-9]+\.[0-9]+, [0-9]+\.[0-9]+\.[0-9]+)")) << out;
         out = run({"info", "mcpplibs.mtest@0.10.0", "--format", "json"});
         expect(e2e::contains(out, "mcpp.info") && e2e::contains(out, "mcpp add mcpplibs.mtest@0.10.0")) << out;
         expect(e2e::contains(run({"self", "env", "--host", "--host-platform", "none"}), "host conventions"));
