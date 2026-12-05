@@ -2965,6 +2965,10 @@ struct FastPathIdentity {
     // `[test] files`, unconditional or conditional (design 2026-11-16 §5.3):
     // the tests' working directories are prepared on the full path.
     bool testFiles = false;
+    // `[build] lock_wait` of the build's root, the workspace's in a workspace,
+    // as written: the project's tier of the wait limit (SPEC-011 §2), which a
+    // replay states before its locks as the full path states it before its own.
+    std::string lockWait;
 };
 
 std::optional<FastPathIdentity>
@@ -2994,6 +2998,7 @@ fast_path_identity(const std::filesystem::path& projectRoot,
         }()),
         !m->testFiles.empty() || std::ranges::any_of(m->conditionalConfigs,
                                                      [](auto const& cc) { return !cc.testFiles.empty(); }),
+        effective->workspace ? effective->workspace->buildConfig.lockWait : m->buildConfig.lockWait,
     };
 }
 
@@ -3219,9 +3224,16 @@ export struct ReplayableBuild {
 // (design 2026-11-27 §3.7.1): the configuration's directory alone, or the
 // directory shared and the plan's own lock alone. Taken before admission: a
 // build of the plan that held them may have rewritten the graph while this
-// one waited, and the record is judged against what is there now.
+// one waited, and the record is judged against what is there now. They are
+// waited for under the project's limit, read from the manifest this replay
+// read; a value that is not a duration states nothing here, and the full path,
+// which the changed manifest sends the build to, refuses it.
 using ReplayLocks = std::vector<std::shared_ptr<mcpp::home::FileLock>>;
-std::expected<ReplayLocks, mcpp::home::LockFailure> replay_locks(const BuildCacheEntry& e) {
+std::expected<ReplayLocks, mcpp::home::LockFailure> replay_locks(const BuildCacheEntry& e,
+                                                                 const FastPathIdentity& want) {
+    if (!want.lockWait.empty())
+        if (const auto limit = mcpp::home::parse_wait(want.lockWait))
+            mcpp::home::state_wait_limit(mcpp::home::WaitSource::Project, limit, "[build] lock_wait in mcpp.toml");
     const std::filesystem::path outputDir(e.outputDir);
     ReplayLocks held;
     auto dir = mcpp::build::dirlock::acquire(outputDir, /*shared=*/!e.planState.empty());
@@ -3416,7 +3428,7 @@ export std::optional<int> try_fast_build(const std::filesystem::path& projectRoo
     // replay_locks). Not taken (the wait limit, or a directory that cannot be
     // locked): the command refuses here rather than waiting again on the full
     // path.
-    auto buildLock = replay_locks(*match);
+    auto buildLock = replay_locks(*match, *want);
     if (!buildLock) {
         mcpp::ui::error(mcpp::build::dirlock::refused(buildLock.error()));
         return 1;
@@ -3531,7 +3543,7 @@ export std::optional<int> try_fast_workspace_build(
         // Each group's directory under its own locks (replay_locks). Groups
         // are visited in one order by every command, so two never wait on
         // each other.
-        auto groupLock = replay_locks(*match);
+        auto groupLock = replay_locks(*match, *want);
         if (!groupLock) {
             mcpp::ui::error(mcpp::build::dirlock::refused(groupLock.error()));
             return 1;
@@ -3792,7 +3804,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
     // Under the directory's lock while ninja writes it, released before the
     // program starts: a program that runs for an hour holds nothing, and a
     // build of the same configuration meanwhile proceeds (mcpp#839).
-    auto buildLock = replay_locks(*match);
+    auto buildLock = replay_locks(*match, *want);
     if (!buildLock) {
         mcpp::ui::error(mcpp::build::dirlock::refused(buildLock.error()));
         return kRunBuildFailed;
@@ -7558,7 +7570,7 @@ fast_test_plan(const std::filesystem::path& projectRoot, const TestOptions& test
     if (recordedNames != discoveredNames) return declined("the package's tests are not the recorded ones");
 
     // A lock not taken declines: the full path refuses with it.
-    auto testLock = replay_locks(*match);
+    auto testLock = replay_locks(*match, *want);
     if (!testLock) return declined(testLock.error().message());
     ctx.buildLock = testLock->front();
     if (testLock->size() > 1) ctx.planLock = testLock->back();
