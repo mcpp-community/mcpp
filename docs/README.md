@@ -186,3 +186,4 @@ downstream tooling.
   - [SPEC-017 — The mcpp test spec: test programs, the test protocol, records, the store, launch descriptions and framework declarations; base and optional capabilities](specs/test.md)
   - [SPEC-018 — The rebuild of modules: the cutoff by BMI content, GCC's stamps and line maps, `bmi_cutoff`, the build directory's record](specs/module-rebuilds.md)
   - [SPEC-019 — Build optimizations: the register, levels, seams, the statement that turns all of it off, the private module fragment as a unit, the advice after a build](specs/build-optimizations.md)
+  - [SPEC-020 — Paths: the uses of a path (an address, a kept key, an object, a link followed), the table of roots, tools named by their address](specs/paths.md)

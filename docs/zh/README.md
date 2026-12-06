@@ -181,3 +181,4 @@
   - [SPEC-017 —— mcpp 测试规范：测试程序、测试协议、记录、存储、启动描述与框架声明；基础能力与可选能力](../specs/test.md)
   - [SPEC-018 —— 模块的重编译：按 BMI 内容截断、GCC 的时间戳与行映射、`bmi_cutoff`、构建目录的记录](../specs/module-rebuilds.md)
   - [SPEC-019 —— 构建优化：登记表、级别、接缝、总开关，私有模块片段作为独立单元，构建后的建议](../specs/build-optimizations.md)
+  - [SPEC-020 —— 路径：路径的用途（地址、保存的键、对象、跟随链接），根目录表，工具由地址指名](../specs/paths.md)
