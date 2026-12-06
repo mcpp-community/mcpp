@@ -123,15 +123,17 @@ E2E path{"path", s::home_fixture, [] {
         expect(e2e::succeeded(app.mcpp({"remove", "--build", "gadget"}))) << "remove --build failed";
         expect(e2e::succeeded(app.mcpp({"remove", "--dev", "gadget"}))) << "remove --dev failed";
         expect(eq(s::count_matching(manifest(), R"(^mcpplibs\.gadget = "0\.2\.0"$)"), std::size_t{1})) << "remove --build/--dev did not take the entries out of their tables, or took [dependencies]'\n" << manifest();
+        // Without a version `add` takes the newest (design 2026-12-06 §4.10): a name no index
+        // holds is refused as such; `name@` states a version and gives none.
         auto bare = app.mcpp({"add", "bareword"});
-        expect(failed(bare)) << "expected error for missing version";
-        expect(e2e::contains(s::text(bare), "version required")) << "wrong error";
+        expect(failed(bare)) << "a package no index holds was added";
+        expect(e2e::contains(s::text(bare), "not found")) << "wrong error: " << s::text(bare);
         expect(failed(app.mcpp({"add", ":@1.0"}))) << "expected error for empty package name";
         const auto before_invalid = manifest();
         for (auto invalid : {"ocornut..imgui@1.0.0", "acme/util@1.0.0", "acme\\util@1.0.0", "acme.util@", "acme.util@1.0@2.0", "widget@1.0\"bad"}) {
             auto r = app.mcpp({"add", invalid});
             expect(failed(r)) << "expected error for invalid selector: " << invalid;
-            expect(s::text(r).contains("invalid") || s::text(r).contains("version required")) << "wrong error for " << invalid << ": " << s::text(r);
+            expect(s::text(r).contains("invalid")) << "wrong error for " << invalid << ": " << s::text(r);
             expect(eq(manifest(), before_invalid)) << "mcpp.toml mutated for invalid selector: " << invalid;
         }
         const auto before = manifest();
@@ -219,23 +221,23 @@ E2E path{"path", s::home_fixture, [] {
         auto app = s::project::scaffold("myapp");
         app.write("mcpp.toml", app.read("mcpp.toml") + "\n[dependencies]\nfoo = \"1.0.0\"\nbaz = {\n    version  = \"3.0.0\",   # an inline table over several lines (TOML 1.1)\n    features = [\"x\"],\n}\nbar = \"2.0.0\"\n");
         auto r = app.mcpp({"remove", "foo"}, fresh);
-        expect(fatal(e2e::contains(s::text(r), "Removing"))) << "remove foo: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "Removed foo from [dependencies]"))) << "remove foo: " << s::text(r);
         expect(s::no_line(app.read("mcpp.toml"), R"(^("foo"|foo) = )")) << "foo not actually removed: " << app.read("mcpp.toml");
         expect(s::has_line(app.read("mcpp.toml"), R"(^("bar"|bar) = "2\.0\.0")")) << "bar accidentally removed: " << app.read("mcpp.toml");
         // an entry written over several lines goes whole, not only the line that opens it (#928)
         r = app.mcpp({"remove", "baz"}, fresh);
-        expect(fatal(e2e::contains(s::text(r), "Removing"))) << "remove baz: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "Removed baz from [dependencies]"))) << "remove baz: " << s::text(r);
         expect(s::lacks(app.read("mcpp.toml"), "baz") && s::lacks(app.read("mcpp.toml"), "3.0.0") && s::lacks(app.read("mcpp.toml"), "features") && s::no_line(app.read("mcpp.toml"), R"(^\}$)")) << "baz not wholly removed: " << app.read("mcpp.toml");
         expect(s::has_line(app.read("mcpp.toml"), R"(^("bar"|bar) = "2\.0\.0")")) << "bar accidentally removed: " << app.read("mcpp.toml");
         r = app.mcpp({"remove", "nonexistent"}, fresh);
         expect(eq(r.status, 1)) << "remove nonexistent should exit 1: " << s::text(r);
         app.write("mcpp.lock", "version = 1\n[package.bar]\nversion = \"2.0.0\"\nsource  = \"mcpplibs+https://example.com\"\nhash    = \"sha256:placeholder\"\n");
         r = app.mcpp({"update", "bar"}, fresh);
-        expect(fatal(e2e::contains(s::text(r), "Updating"))) << "update bar: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "Updated bar in mcpp.lock"))) << "update bar: " << s::text(r);
         expect(s::lacks(app.read("mcpp.lock"), "bar")) << "update bar did not drop bar from the lock: " << app.read("mcpp.lock");
         app.write("mcpp.lock", "version = 1\n");
         r = app.mcpp({"update"}, fresh);
-        expect(fatal(e2e::contains(s::text(r), "all dependencies"))) << "update: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "every dependency: mcpp.lock cleared"))) << "update: " << s::text(r);
         expect(!app.exists("mcpp.lock")) << "the lock was not removed";
     };
 

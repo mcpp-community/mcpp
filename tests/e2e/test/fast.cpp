@@ -105,7 +105,11 @@ E2E fast_machine{"fast-machine", s::home_fixture, resource{"machine"}, [] {
         // fast path declines when the home's environment description is newer than its graph.
         auto p = s::project::scaffold("app");
         for (const auto& f : s::glob(p.at("tests"), "*.cpp")) fs::remove(f);
-        p.write("mcpp.toml", p.read("mcpp.toml") + "[dev-dependencies]\nmcpplibs.mtest = \"0.5.2\"\n");
+        // The scaffold states mcpplibs.mtest; its version is replaced, not stated a second time
+        // (a key defined twice is an error, mcpp#1043).
+        p.write("mcpp.toml", std::regex_replace(p.read("mcpp.toml"), std::regex(R"((^|\n)mcpplibs\.mtest = "[^"]*")"),
+                                                "$1mcpplibs.mtest = \"0.5.2\""));
+        expect(fatal(s::has_line(p.read("mcpp.toml"), R"(^mcpplibs\.mtest = "0\.5\.2"$)"))) << p.read("mcpp.toml");
         auto write_cases = [&](int two) {
             p.write("tests/cases.cpp", std::format(R"(import std;
 import mcpplibs.mtest;

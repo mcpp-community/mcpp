@@ -398,8 +398,10 @@ std::string toolchain_request_identity() {
     std::string targets;
     std::error_code ec;
     const auto configFile = mcpp::home::root() / "config.toml";
+    // A machine file is read as config.toml's load reads it (mcpp#1043): the later of two definitions.
+    constexpr mcpp::libs::toml::ParseOptions machine{.duplicates = mcpp::libs::toml::Duplicates::last};
     auto target_table = [&](const std::filesystem::path& file) {
-        auto doc = mcpp::libs::toml::parse_file(file);
+        auto doc = mcpp::libs::toml::parse_file(file, machine);
         // `[host]` too: the host graph's platform (SPEC-013 §6.1).
         if (!doc || (!doc->get_table("target") && !doc->get_table("host"))) return;
         std::ifstream is(file, std::ios::binary);
@@ -409,7 +411,7 @@ std::string toolchain_request_identity() {
         targets += std::format("{:016x}", h);
     };
     if (std::filesystem::exists(configFile, ec)) {
-        if (auto doc = mcpp::libs::toml::parse_file(configFile))
+        if (auto doc = mcpp::libs::toml::parse_file(configFile, machine))
             machineDefault = doc->get_string("toolchain.default").value_or("");
         target_table(configFile);
     }
@@ -8800,7 +8802,7 @@ export std::int64_t configured_keep_days() {
     std::error_code ec;
     const auto config = mcpp::home::root() / "config.toml";
     if (fs::exists(config, ec))
-        if (auto doc = mcpp::libs::toml::parse_file(config))
+        if (auto doc = mcpp::libs::toml::parse_file(config, {.duplicates = mcpp::libs::toml::Duplicates::last}))
             days = doc->get_int("build.keep_days").value_or(days);
     return days;
 }
@@ -8811,7 +8813,10 @@ std::optional<std::uintmax_t> target_budget(const std::filesystem::path& root) {
     for (auto const& file : {root / "mcpp.toml", mcpp::home::root() / "config.toml"}) {
         std::error_code ec;
         if (!std::filesystem::exists(file, ec)) continue;
-        auto doc = mcpp::libs::toml::parse_file(file);
+        // config.toml as its load reads it (mcpp#1043); mcpp.toml as TOML 1.0 does.
+        auto doc = mcpp::libs::toml::parse_file(file, {.duplicates = file.filename() == "config.toml"
+                                                                          ? mcpp::libs::toml::Duplicates::last
+                                                                          : mcpp::libs::toml::Duplicates::refuse});
         if (!doc) continue;
         if (auto v = doc->get_string("build.target_budget"))
             if (auto n = mcpp::bmi_cache::parse_size(*v)) return n;

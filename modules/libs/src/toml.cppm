@@ -145,8 +145,9 @@ private:
 };
 
 // How a key written twice is read. `refuse` is TOML 1.0's rule and every document's default
-// (mcpp#1043). `last` is the reading of releases before it, kept for mcpp.lock alone: the lock is
-// mcpp's own record, and an earlier writer gave one package's two entries one table there.
+// (mcpp#1043). `last` is the reading of releases before it, kept for two files: mcpp.lock, mcpp's
+// own record, where an earlier writer gave one package's two entries one table; and the machine's
+// config.toml, where a table appended to the default file is the documented key's common form.
 enum class Duplicates { refuse, last };
 struct ParseOptions {
     Duplicates duplicates = Duplicates::refuse;

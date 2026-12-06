@@ -1112,6 +1112,24 @@ parse_target_defaults(const mcpp::libs::toml::Document& doc,
     return {};
 }
 
+// A MACHINE FILE KEEPS THE READING OF EARLIER RELEASES (mcpp#1043). TOML 1.0 refuses a key
+// written twice; releases before 2026.12.6.1 read the later definition, and `[index]
+// auto_refresh = false` appended to the default file, as docs/05 states the key, is such a
+// file. Refusing it would stop every command, `self doctor` too, so the later definition is
+// read and the file is reported (once a process, as diag prints a fact).
+std::expected<mcpp::libs::toml::Document, mcpp::libs::toml::ParseError>
+read_machine_toml(std::string_view text, const std::filesystem::path& file) {
+    namespace t = mcpp::libs::toml;
+    auto strict = t::parse(text);
+    if (strict) return strict;
+    auto later = t::parse(text, {.duplicates = t::Duplicates::last});
+    if (!later) return strict;
+    mcpp::diag::warning("config", std::format("{}: {}; the later definition is read, as earlier releases read it",
+                                              file.string(), strict.error().message),
+                        "keep one of the two definitions");
+    return later;
+}
+
 std::expected<std::map<std::string, GlobalConfig::PayloadOverride>, std::string>
 parse_payload_overrides(const mcpp::libs::toml::Document& doc) {
     std::map<std::string, GlobalConfig::PayloadOverride> out;
@@ -1225,7 +1243,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
                                          : mcpp::home::read_whole(cfg.configFile);
     if (!configText)
         return std::unexpected(ConfigError{std::format("invalid config.toml: cannot open '{}'", cfg.configFile.string())});
-    auto doc = t::parse(*configText);
+    auto doc = read_machine_toml(*configText, cfg.configFile);
     if (!doc) {
         return std::unexpected(ConfigError{
             std::format("invalid config.toml: {}", doc.error().message)});
@@ -1289,7 +1307,9 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     // administrator states for every user, below what the user states.
     cfg.systemHome = mcpp::home::is_system_home(cfg.mcppHome);
     std::optional<mcpp::libs::toml::Document> systemDoc;
-    if (auto sys = mcpp::libs::toml::parse_file(mcpp::home::system_config_file()); sys) systemDoc = std::move(*sys);
+    if (const auto sysFile = mcpp::home::system_config_file(); std::filesystem::exists(sysFile, ec))
+        if (auto text = mcpp::home::read_whole(sysFile))
+            if (auto sys = read_machine_toml(*text, sysFile)) systemDoc = std::move(*sys);
     if (cfg.defaultToolchain.empty() && systemDoc) {
         cfg.defaultToolchain = systemDoc->get_string("toolchain.default").value_or("");
         if (cfg.defaultTarget.empty())

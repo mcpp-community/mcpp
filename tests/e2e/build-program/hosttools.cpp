@@ -100,10 +100,13 @@ required_features = ["codegen"]
         app.write("mcpp.toml", app_manifest);
         s::write_executable(root / "fake_codegen.sh", "#!/usr/bin/env bash\nprintf 'int generated_answer() { return 7; }\\n' > \"$1\"\n");
         app.remove("target");
-        auto b5 = app.mcpp({"build"}, {.where = s::home::linked, .env = {{"MCPP_TOOL_TOOLPKG_CODEGEN", (root / "fake_codegen.sh").string()}}});
+        // The run states the override too: without it, a run that plans again builds the tool's
+        // own answer, and whether a run plans again is not this case's subject (CI saw both).
+        const s::options overridden{.where = s::home::linked, .env = {{"MCPP_TOOL_TOOLPKG_CODEGEN", (root / "fake_codegen.sh").string()}}};
+        auto b5 = app.mcpp({"build"}, overridden);
         expect(fatal(e2e::succeeded(b5))) << "build with a tool override failed";
         expect(e2e::contains(s::text(b5), "override")) << "the override was not reported";
-        expect(eq(s::last_starting(s::text(app.mcpp({"run"}, home)), "ANSWER="), std::string("ANSWER=7")))
+        expect(eq(s::last_starting(s::text(app.mcpp({"run"}, overridden)), "ANSWER="), std::string("ANSWER=7")))
             << "the override was not actually used";
 
         // A legacy dotted name answers its canonical and short spellings.
@@ -599,7 +602,7 @@ int main() {
         auto c_app = write_app(root / "deep/app", "../tools/installer");
         std::smatch m;
         const auto env = c_inst.mcpp({"self", "env"}).out;
-        const std::string cache_dir = std::regex_search(env, m, std::regex("(^|\n)build cache *= *([^\r\n]*)")) ? m[2].str() : "";
+        const std::string cache_dir = std::regex_search(env, m, std::regex("(^|\n) *build cache *= *([^\r\n]*)")) ? m[2].str() : "";
         expect(fatal(e2e::succeeded(c_inst.mcpp({"build"})))) << "the deep installer did not build at its own root";
         const auto deep_addr = helper_address(c_inst);
         const auto builds = s::glob(c_inst.at("target"), "*/*");

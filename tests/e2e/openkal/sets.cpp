@@ -446,7 +446,7 @@ E2E sets{"sets", s::home_fixture, timeout{std::chrono::minutes{45}}, [] {
         // A `--no-universal` with one target packs the leg and notes the layout; B with a set it
         // is refused; C `[pack] universal = true` is refused naming `[pack] targets`, `false`
         // is noted; D `[pack] targets = ["openkal"]` packs both legs; E `pack --help` puts the
-        // common options first.
+        // common options and leaves the others to `--help --all` (design 2026-12-06 §4.2).
         needs_image_row();
         const std::string ht = std::string(host_arch) + "-openkal";
         s::project app({{"mcpp.toml", "[package]\nname    = \"mig\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "import std;\nint main() { std::println(\"mig\"); }\n"}});
@@ -480,16 +480,15 @@ E2E sets{"sets", s::home_fixture, timeout{std::chrono::minutes{45}}, [] {
         r = app.mcpp({"pack", "--help"});
         expect(fatal(e2e::succeeded(r))) << "E: pack --help: " << s::text(r);
         const auto text = s::text(r);
-        const auto common = text.find("Options:"), advanced = text.find("Advanced options:");
-        expect(fatal(common != std::string::npos && advanced != std::string::npos && common < advanced)) << "E: the groups are not in order: " << text;
-        for (std::string_view flag : {"--target", "--mode", "--pkg-format", "--systems", "--linkage", "--output"}) {
-            const auto at = text.find(flag);
-            expect(fatal(at != std::string::npos && common < at && at < advanced)) << "E: " << flag << " is not among the common options: " << text;
-        }
-        for (std::string_view flag : {"--compress", "--merge", "--no-universal"}) {
-            const auto at = text.find(flag);
-            expect(fatal(at != std::string::npos && at > advanced)) << "E: " << flag << " is not among the advanced options: " << text;
-        }
+        for (std::string_view flag : {"--target", "--mode", "--pkg-format", "--systems", "--linkage", "--output"})
+            expect(fatal(e2e::contains(text, flag))) << "E: " << flag << " is not among the common options: " << text;
+        for (std::string_view flag : {"--compress", "--merge", "--no-universal"})
+            expect(fatal(s::lacks(text, flag))) << "E: " << flag << " is in the compact help: " << text;
+        expect(fatal(e2e::contains(text, "more options: mcpp pack --help --all"))) << "E: the help does not count what it left out: " << text;
+        r = app.mcpp({"pack", "--help", "--all"});
+        expect(fatal(e2e::succeeded(r))) << "E: pack --help --all: " << s::text(r);
+        for (std::string_view flag : {"--compress", "--merge", "--no-universal"})
+            expect(fatal(e2e::contains(s::text(r), flag))) << "E: " << flag << " is not under --help --all: " << s::text(r);
     };
 }};
 

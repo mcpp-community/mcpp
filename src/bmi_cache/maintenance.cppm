@@ -924,7 +924,7 @@ void collect_unused_entries() {
     std::error_code ec;
     const auto config = mcpp::home::root() / "config.toml";
     if (std::filesystem::exists(config, ec))
-        if (auto doc = mcpp::libs::toml::parse_file(config))
+        if (auto doc = mcpp::libs::toml::parse_file(config, {.duplicates = mcpp::libs::toml::Duplicates::last}))
             days = doc->get_int("cache.unused_days").value_or(days);
     if (days <= 0) return;
     const auto stamp = mcpp::home::cache_root() / ".collected";

@@ -174,6 +174,13 @@ int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
         }
         rawNameSpec = spec.substr(0, at);
         version = spec.substr(at + 1);
+        // `name@` states a version and gives none; without the `@` the newest is taken.
+        if (version.empty()) {
+            mcpp::ui::error(std::format(
+                "invalid package spec '{}': no version after '@'\n  help: `mcpp add {}` takes the newest version",
+                spec, rawNameSpec));
+            return 2;
+        }
     }
 
     for (unsigned char ch : version) {

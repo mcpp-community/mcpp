@@ -25,7 +25,8 @@
   `buildDependencies`, `templates` and `agentSkillDoc` (docs/50).
 - `mcpp add xim:<name>[@<version>]` writes a tool or a runtime into `[xlings.workspace]`, with
   `--when <build|run|dev>`; `mcpp remove xim:<name>` takes it out. `mcpp add` without a version
-  writes the newest version the index publishes for this system, exactly. `mcpp info` and
+  writes the newest version the index publishes for this system, exactly; `<name>@` without one
+  is a usage error. `mcpp info` and
   `mcpp search` accept a provider's package.
 - `mcpp search` lists libraries and tools in two sections, each by relevance, one line a package
   with the name `mcpp add` takes; the `mcpp.search` envelope gains `identity` and `kind`.
@@ -61,7 +62,9 @@
   makes one key both a value and a table is refused with both keys and both lines; before, the
   later definition replaced the earlier one or was merged into the table. A dependency key that is
   a value and the prefix of another is reported once, with the line that quotes it
-  (mcpp#1043). `mcpp.lock` is read with the later definition taking effect.
+  (mcpp#1043). `mcpp.lock` is read with the later definition taking effect; so are `config.toml`
+  and the system configuration, with a warning that names both lines, since a table appended to
+  the default file (`[index] auto_refresh = false`) is such a file.
 - `mcpp info` accepts the name `mcpp search` prints, and `mcpp add` no longer writes a provider's
   package into `[dependencies]`.
 - The install failure no longer attributes a failure to the resolution gap of two project indices,

@@ -325,7 +325,8 @@ asio = "1.38.1"
 放在已有的键之间；缺省命名空间的包同样如此（`mcpplibs.cmdline = "0.2.0"`），同一个包的裸键被它取代。清单以
 `[dependencies.<ns>]` 表头书写的表保持该形式：条目为该节中的短键，按名字的次序。一个包与其命名空间下的包并存时，较短的键
 写为带引号的键，已有的较短的键在较长的键加入时被加上引号 *（2026.12.6.1+；2026.12.4.1 给新加入的键加引号）*。不带
-`@<版本>` 时写入索引为本系统发布的最新版本的确切版本号 *（2026.12.6.1+；此前须给出版本）*。`mcpp add xim:<名>` 把工具或
+`@<版本>` 时写入索引为本系统发布的最新版本的确切版本号 *（2026.12.6.1+；此前须给出版本）*；`<名>@`（`@` 之后没有
+版本）是用法错误。`mcpp add xim:<名>` 把工具或
 运行时写入 `[xlings.workspace]`（[docs/23](23-the-project-environment.md)）。2026.12.4.1 之前，缺省命名空间的包写裸键，
 条目写在表的最前。`--dev` 写入
 `[dev-dependencies]`，`--build` 写入 `[build-dependencies]`；`mcpp remove` 接受同样的旗标，不带时从
@@ -420,7 +421,7 @@ mcpp index status     # local state: state, age and revision
 | `--offline`（任意命令） | 完全不碰网络 —— 不刷索引、不下载、不自动安装工具链，也不发出 `git ls-remote`/`clone`。已安装的东西照常构建，包括 commit 已在 `mcpp.lock`、克隆已在缓存里的 git 依赖；home 缺少的载荷在写明了归档目录时取自归档目录（见下文） |
 | `MCPP_OFFLINE=1` | 同上，作用于整个 shell 会话或一次 CI job |
 | `[build] offline = true`（2026.11.21.1 起） | 同上，由工程（`mcpp.toml`）或机器（`config.toml`）陈述；命令行与变量优先，其次工程，再次机器。`MCPP_OFFLINE=0` 在一次运行中关闭已陈述的 `offline` |
-| `~/.mcpp/config.toml` 中的 `[index] auto_refresh = false` | 永不隐式刷新索引：依赖未命中时不刷新，索引的平台列未列出目标行时不刷新（2026.11.19.1 起），安装本地索引没有的包之前不刷新，工程自定义索引的首次同步也不做（该次构建停止，并指出 `mcpp index update`）。下载仍然可用 |
+| `~/.mcpp/config.toml` 中的 `[index] auto_refresh = false` | 永不隐式刷新索引：依赖未命中时不刷新，索引的平台列未列出目标行时不刷新（2026.11.19.1 起），安装本地索引没有的包之前不刷新，工程自定义索引的首次同步也不做（该次构建停止，并指出 `mcpp index update`）。下载仍然可用。默认文件在 `[index]` 下已有 `auto_refresh = true`：改这一行；再写一个 `[index]` 表即把这个键定义两次，读取时给出 warning（2026.12.6.1 起） |
 
 `MCPP_NO_AUTO_INSTALL=1` 作为 `--offline` 更早、更窄的拼法，仍然被接受
 （它只约束工具链的自动安装）。
