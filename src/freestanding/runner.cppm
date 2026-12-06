@@ -30,7 +30,24 @@ export namespace mcpp::freestanding {
 // emulator that wants the image in the middle.
 inline constexpr std::string_view kArtifactPlaceholder = "{}";
 
-inline std::vector<std::string> expand(std::span<const std::string> tmpl,
+std::vector<std::string> expand(std::span<const std::string> tmpl,
+                                       const std::filesystem::path& artifact);
+
+// The diagnostic for "this target needs a runner and none is configured".
+//
+// Its own function so the wording is asserted once. It names the exact key and
+// shows a working value, because the user reading it has just been told their
+// build succeeded and their run did not — the gap between those two is the
+// whole content of the message.
+std::string no_runner_message(std::string_view triple);
+
+} // namespace mcpp::freestanding
+
+module :private;
+
+namespace mcpp::freestanding {
+
+std::vector<std::string> expand(std::span<const std::string> tmpl,
                                        const std::filesystem::path& artifact)
 {
     std::vector<std::string> argv;
@@ -48,13 +65,7 @@ inline std::vector<std::string> expand(std::span<const std::string> tmpl,
     return argv;
 }
 
-// The diagnostic for "this target needs a runner and none is configured".
-//
-// Its own function so the wording is asserted once. It names the exact key and
-// shows a working value, because the user reading it has just been told their
-// build succeeded and their run did not — the gap between those two is the
-// whole content of the message.
-inline std::string no_runner_message(std::string_view triple) {
+std::string no_runner_message(std::string_view triple) {
     return std::format(
         "no runner is configured for '{}' — a freestanding artifact cannot "
         "execute on this machine.\n"
@@ -73,3 +84,4 @@ inline std::string no_runner_message(std::string_view triple) {
 }
 
 } // namespace mcpp::freestanding
+

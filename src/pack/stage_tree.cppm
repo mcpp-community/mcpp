@@ -67,11 +67,7 @@ export namespace mcpp::pack {
 // `prepare` names it as an implicit input while the file does not yet exist,
 // and `pack::run` writes it. A second derivation of a path is a path that
 // disagrees on the platform whose separator the author did not test.
-std::filesystem::path stage_manifest_path(const std::filesystem::path& stagingRoot) {
-    auto p = stagingRoot;
-    p += ".stage-manifest";
-    return p;
-}
+std::filesystem::path stage_manifest_path(const std::filesystem::path& stagingRoot);
 
 // Whether `mcpp pack` resolved the staged tree's dependency closure, and why
 // not when it did not.
@@ -106,6 +102,60 @@ struct ClosureStatus {
 };
 
 // The `needs` line for `need`, without its newline.
+std::string render_closure_need(const ClosureNeed& need);
+
+// Write the manifest for the tree now on disk at `stagingRoot`.
+//
+// Best-effort by construction and deliberately so: the manifest is a
+// dependency-tracking convenience, and a pack that produced a correct tree must
+// not fail because a sibling bookkeeping file could not be written. A missing
+// manifest makes the dist edge fail with ninja's own "missing and no known rule
+// to make it", which names the file — a legible failure rather than a silent
+// staleness.
+bool write_stage_manifest(const std::filesystem::path& stagingRoot,
+                          ClosureStatus closure = {});
+
+// The names `--pkg-format` answers for without consulting the graph.
+//
+// Held here rather than in the CLI because two layers need the same list: the
+// parser decides whether a value is a built-in or a dispatch, and the
+// declaration check refuses a package that claims one of them. A package
+// claiming `tar` would be silently unreachable, since the built-in wins.
+constexpr std::array<std::string_view, 5> kBuiltinPackFormats{"tar", "zip", "dir", "single-file", "polyglot"};
+
+bool is_builtin_pack_format(std::string_view name);
+
+// #622 A5 — the wasm32-emscripten stem family, read from the directory the
+// link wrote into rather than assumed from a fixed extension list.
+//
+// THE RULE: the launcher (`<name>.js`) is the executable; the family is every
+// other `<name>.<anything>` the SAME link also wrote. `.wasm` is required —
+// the link edge declares it as an implicit output (see ninja_backend.cppm),
+// so a missing one names a build directory that does not match the graph,
+// not a program that legitimately produced none. A `.data`
+// (`--preload-file`), a `.worker.js` (`-pthread`) or a `.wasm.map` are
+// optional and travel exactly when the link wrote them — this asks the link,
+// never a list this module would have to keep in step with emcc's.
+struct EmscriptenStemFamily {
+    std::vector<std::string> siblings;    // sorted; excludes the launcher itself
+    bool                     hasWasm = false;
+};
+
+EmscriptenStemFamily emscripten_stem_family(const std::filesystem::path& builtDir,
+                                            std::string_view launcherName);
+
+} // namespace mcpp::pack
+
+module :private;
+
+namespace mcpp::pack {
+
+std::filesystem::path stage_manifest_path(const std::filesystem::path& stagingRoot) {
+    auto p = stagingRoot;
+    p += ".stage-manifest";
+    return p;
+}
+
 std::string render_closure_need(const ClosureNeed& need) {
     switch (need.kind) {
         case ClosureNeed::Kind::Staged:
@@ -118,16 +168,8 @@ std::string render_closure_need(const ClosureNeed& need) {
     return std::format("needs\t{}\tunresolved", need.name);
 }
 
-// Write the manifest for the tree now on disk at `stagingRoot`.
-//
-// Best-effort by construction and deliberately so: the manifest is a
-// dependency-tracking convenience, and a pack that produced a correct tree must
-// not fail because a sibling bookkeeping file could not be written. A missing
-// manifest makes the dist edge fail with ninja's own "missing and no known rule
-// to make it", which names the file — a legible failure rather than a silent
-// staleness.
 bool write_stage_manifest(const std::filesystem::path& stagingRoot,
-                          ClosureStatus closure = {}) {
+                          ClosureStatus closure) {
     std::error_code ec;
     if (!std::filesystem::is_directory(stagingRoot, ec)) return false;
 
@@ -206,33 +248,9 @@ bool write_stage_manifest(const std::filesystem::path& stagingRoot,
     return static_cast<bool>(os);
 }
 
-// The names `--pkg-format` answers for without consulting the graph.
-//
-// Held here rather than in the CLI because two layers need the same list: the
-// parser decides whether a value is a built-in or a dispatch, and the
-// declaration check refuses a package that claims one of them. A package
-// claiming `tar` would be silently unreachable, since the built-in wins.
-constexpr std::array<std::string_view, 5> kBuiltinPackFormats{"tar", "zip", "dir", "single-file", "polyglot"};
-
 bool is_builtin_pack_format(std::string_view name) {
     return std::ranges::find(kBuiltinPackFormats, name) != kBuiltinPackFormats.end();
 }
-
-// #622 A5 — the wasm32-emscripten stem family, read from the directory the
-// link wrote into rather than assumed from a fixed extension list.
-//
-// THE RULE: the launcher (`<name>.js`) is the executable; the family is every
-// other `<name>.<anything>` the SAME link also wrote. `.wasm` is required —
-// the link edge declares it as an implicit output (see ninja_backend.cppm),
-// so a missing one names a build directory that does not match the graph,
-// not a program that legitimately produced none. A `.data`
-// (`--preload-file`), a `.worker.js` (`-pthread`) or a `.wasm.map` are
-// optional and travel exactly when the link wrote them — this asks the link,
-// never a list this module would have to keep in step with emcc's.
-struct EmscriptenStemFamily {
-    std::vector<std::string> siblings;    // sorted; excludes the launcher itself
-    bool                     hasWasm = false;
-};
 
 EmscriptenStemFamily emscripten_stem_family(const std::filesystem::path& builtDir,
                                             std::string_view launcherName) {
@@ -254,3 +272,4 @@ EmscriptenStemFamily emscripten_stem_family(const std::filesystem::path& builtDi
 }
 
 } // namespace mcpp::pack
+

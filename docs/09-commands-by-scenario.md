@@ -152,25 +152,40 @@ flags `--deps`, `--std` and `--tools` each remove one kind and leave them. A
 directory written before the record is dated by its own time. Removing one costs the
 next plan of that project nothing but writing it again (mcpp#969).
 
-## The versions a package publishes
+## Finding a package, and reading one
 
-`mcpp search` matches a substring and appends what each hit publishes, merged
-across the descriptor's per-OS tables and sorted semver-descending:
+`mcpp search <word>` lists the packages whose name or description holds the
+word, one line each -- the name to copy, the newest version, the description --
+in two sections *(2026.12.6.1+)*: libraries, which `mcpp add` writes to a
+dependency table and code imports, and tools and runtimes, which `mcpp add`
+writes to `[xlings.workspace]` ([23](23-the-project-environment.md)):
 
 ```
 $ mcpp search imgui
-  compat:imgui          Dear ImGui immediate-mode GUI library core sources  (1.92.8, 1.92.8-docking)
-  mcpplibs:imgui        C++23 module package for Dear ImGui core and GLFW/OpenGL3 backends  (0.0.6, 0.0.5, 0.0.4, ...)
+Libraries (4):
+  mcpplibs.imgui         1.93.0   C++23 module package for Dear ImGui core and GLFW/OpenGL3 backends
+  compat.imgui           1.93.0   Dear ImGui immediate-mode GUI library core sources
+  mcpplibs.mwrap.imgui   1.93.0   imgui-m upstream-preserving C++23 module wrapper
+  ocornut.imgui          1.93.0   Dear ImGui 1.92.8 core and GLFW/OpenGL3 backend modules for mcpp (import imgui.core;)
+tip: mcpp info <name> shows one package; mcpp add <name> adds it to [dependencies]
 ```
 
-The trailing `, ...` marks truncation: three versions are shown by default, and
-its absence means the list is complete. `--all-versions` prints the whole list.
-`mcpp info <namespace>.<name>[@<version>]` shows one package in depth: every
-version and the systems the newest (or the one named) is published for, its
-license and repository, whether it is an mcpp package and its features, what the
-project states and locks of it, and the `mcpp add` line (2026.12.4.1+).
-A package whose descriptor cannot be read prints as two columns — the version
-list is best-effort display and never fails the search.
+Within a section, the name that is the word comes first, then names that begin
+with it, hold it, and description matches. `--all-versions` adds every version
+the package publishes, merged across its descriptor's per-OS tables; an alias
+such as `latest` is not a version. A search reads the local index when it cannot
+refresh a stale one, and says how old it is.
+
+`mcpp info <name>[@<version>]` shows one package as a card: its versions and
+systems, license and repository, index, and the `mcpp add` line; for a library
+also its kind, features, dependencies and, once the payload is in the home, the
+modules its sources declare and its sheet (2026.12.4.1+; graded by what the home
+holds 2026.12.6.1+). Nothing is fetched by default; the last line says what
+`--fetch` adds, and `--fetch` downloads that one package, no dependency and no
+build. Inside a project the version shown is the one `mcpp.lock` holds.
+`mcpp info <name> --agent-skill-doc` prints the usage its author wrote for an
+agent ([04](04-mcpp-toml.md) `agent_skill_doc`), fetching the payload when the
+home does not hold it.
 
 `mcpp add` carries the same information when a name does not resolve. The
 suggestion names the namespace to write and the versions behind it:

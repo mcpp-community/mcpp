@@ -65,7 +65,6 @@ export module mcpp.buildopt.schedule;
 import std;
 import mcpp.toolchain.model;
 import mcpp.manifest;
-import mcpp.invocation;
 import mcpp.buildopt.registry;
 
 export namespace mcpp::buildopt::schedule {
@@ -127,7 +126,11 @@ std::string requested_switch(const manifest::Manifest& m,
 Decision decide_shape(const toolchain::Toolchain& tc, std::string_view requested, int hostJobs,
                       int autoJobs = 0);
 
-}  // namespace mcpp::buildopt::schedule
+} // namespace mcpp::buildopt::schedule
+
+module :private;
+
+import mcpp.invocation;
 
 namespace mcpp::buildopt::schedule {
 

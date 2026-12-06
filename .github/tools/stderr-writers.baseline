@@ -1,6 +1,6 @@
 # One line per source file that writes to standard error without mcpp.ui or mcpp.log: its count
 # (.github/tools/check_stderr_writers.sh). The numbers only fall.
-src/build/execute.cppm 47
+src/build/execute.cppm 44
 src/build/schedule/compiler_transaction.cppm 1
 src/build/schedule/detach_codegen.cppm 41
 src/cli/cmd_build.cppm 53
@@ -17,4 +17,4 @@ src/fallback/xlings_binary.cppm 4
 src/main.cpp 1
 src/pack/distribution.cppm 5
 src/publish/pipeline.cppm 6
-src/run/run.cpp 6
+src/run.cppm 6

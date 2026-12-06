@@ -15,10 +15,6 @@
 export module mcpp.log;
 
 import std;
-import mcpplibs.mwrap.libc;
-import mcpp.invocation;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 export namespace mcpp::log {
 
@@ -85,6 +81,13 @@ struct ScopedTimer {
 bool is_enabled(Level l);
 
 } // namespace mcpp::log
+
+module :private;
+
+import mcpplibs.mwrap.libc;
+import mcpp.invocation;
+
+namespace libc = mcpplibs::mwrap::libc::macros;
 
 // ─── Implementation ─────────────────────────────────────────────────
 

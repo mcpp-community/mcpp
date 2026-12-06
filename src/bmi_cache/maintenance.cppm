@@ -24,9 +24,89 @@
 export module mcpp.bmi_cache.maintenance;
 
 import std;
+import nlohmann.json;
+
+namespace mcpp::bmi_cache {
+
+export std::uintmax_t dir_size(const std::filesystem::path& p);
+
+export std::string human_bytes(std::uintmax_t n);
+
+// Parse `<N>{s,m,h,d}` into seconds.
+export std::optional<std::int64_t> parse_duration(std::string_view v);
+
+// Parse `<N>{B,KiB,MiB,GiB,TiB}` (suffix optional, case-insensitive, bare
+// number = bytes) into bytes.
+export std::optional<std::uintmax_t> parse_size(std::string_view v);
+
+// THE WORK DIRECTORIES OF PLANS THAT DESCRIBE (mcpp#969). `mcpp emit
+// build-database`, `mcpp pack --list-formats` and the pin check of `mcpp
+// publish` plan a project without writing into it (PrepareIntent::Describe),
+// each in a directory of the home, `cache/<area>/<key>`, one per project.
+// Nothing removed one: a home measured on 2026-11-19 held 626 of them, 3.4 GB,
+// most of them for projects that no longer existed. A plan states its use on
+// the directory's record, and `cache list`, `gc`, `prune` and the collection
+// after a build treat each directory as an entry. Removing one costs nothing
+// but the next plan's writing it again (SPEC-005 R2.1).
+export enum class PlanArea { BuildDatabase, PackFormats, PublishPlan };
+
+// The work directory of a plan of `area` named `key`, created, with its use
+// stated: the record is written when the directory is new and its time set to
+// now otherwise. `project` is what `cache list` names the directory by.
+export std::filesystem::path plan_work_dir(PlanArea area, std::string_view key,
+                                           const std::filesystem::path& project);
+
+// How long ago `stampSeconds` was, as the commands here word it ("3d ago").
+export std::string age_text(std::int64_t stampSeconds);
+
+// `mcpp cache dir` — where IS the cache? Before this, `cache *`, `doctor` and
+// `clean --bmi-cache` each resolved the root themselves while config.cppm's
+// reset path used GlobalConfig::bmiCacheDir, and the copies could disagree.
+export int cache_dir();
+
+// `mcpp cache list [--json]`.
+// The legacy `--json` payload, as a value.
+//
+// Split out so `--format json` can put the SAME object inside an envelope
+// without the two drifting. The two spellings are not the same output --
+// `--json` has shipped with `{root, entries}` at the top level and this
+// repository's e2e asserts those keys, so it keeps that shape for ever --
+// but they must always describe the same cache.
+export nlohmann::json cache_list_json();
+
+export int cache_list(bool asJson);
+
+// `mcpp cache info <pkg>@<ver>`.
+export int cache_info(const std::string& needle);
+
+// `mcpp cache prune --older-than <N>{s,m,h,d}` — kept as the age-only form.
+export int cache_prune(const std::string& v);
+
+// `mcpp cache gc [--max-size N] [--older-than N]` — real LRU, driven by
+// entry.json's `accessed` stamp.
+export int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, bool dryRun = false);
+
+// `mcpp cache clean [--deps] [--std] [--all] [--legacy]`.
+export int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy);
+
+// COLLECTION BY LAST USE, AFTER A BUILD (mcpp#874). Nothing collected the
+// cache unless a user ran `gc`: superseded package versions, every std
+// module a toolchain ever built and every variant of every host tool stayed.
+// After a successful build, at most once a day, an entry of any kind not used
+// for `[cache] unused_days` (config.toml; default 30, 0 turns it off) is
+// removed -- the same entries `cache prune --older-than <N>d` removes, std
+// modules included, each of which a hit marks used.
+export void collect_unused_entries();
+
+// `mcpp cache verify` — entry.json against the disk, for every entry.
+export int cache_verify();
+
+} // namespace mcpp::bmi_cache
+
+module :private;
+
 import mcpp.home;
 import mcpp.home.files;   // mark_used
-import nlohmann.json;
 import mcpp.libs.toml;
 import mcpp.ui;
 import mcpp.diag;
@@ -35,8 +115,7 @@ import mcpplibs.os.process;
 
 namespace mcpp::bmi_cache {
 
-
-export std::uintmax_t dir_size(const std::filesystem::path& p) {
+std::uintmax_t dir_size(const std::filesystem::path& p) {
     std::error_code ec;
     if (!std::filesystem::exists(p, ec)) return 0;
     std::uintmax_t total = 0;
@@ -50,7 +129,7 @@ export std::uintmax_t dir_size(const std::filesystem::path& p) {
     return total;
 }
 
-export std::string human_bytes(std::uintmax_t n) {
+std::string human_bytes(std::uintmax_t n) {
     constexpr const char* units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
     double v = static_cast<double>(n);
     int u = 0;
@@ -58,8 +137,7 @@ export std::string human_bytes(std::uintmax_t n) {
     return std::format("{:.1f} {}", v, units[u]);
 }
 
-// Parse `<N>{s,m,h,d}` into seconds.
-export std::optional<std::int64_t> parse_duration(std::string_view v) {
+std::optional<std::int64_t> parse_duration(std::string_view v) {
     if (v.size() < 2) return std::nullopt;
     char unit = v.back();
     std::int64_t n = 0;
@@ -74,9 +152,7 @@ export std::optional<std::int64_t> parse_duration(std::string_view v) {
     }
 }
 
-// Parse `<N>{B,KiB,MiB,GiB,TiB}` (suffix optional, case-insensitive, bare
-// number = bytes) into bytes.
-export std::optional<std::uintmax_t> parse_size(std::string_view v) {
+std::optional<std::uintmax_t> parse_size(std::string_view v) {
     std::size_t digits = 0;
     while (digits < v.size() && std::isdigit(static_cast<unsigned char>(v[digits])))
         ++digits;
@@ -97,17 +173,6 @@ export std::optional<std::uintmax_t> parse_size(std::string_view v) {
         return n * 1024ull * 1024 * 1024 * 1024;
     return std::nullopt;
 }
-
-// THE WORK DIRECTORIES OF PLANS THAT DESCRIBE (mcpp#969). `mcpp emit
-// build-database`, `mcpp pack --list-formats` and the pin check of `mcpp
-// publish` plan a project without writing into it (PrepareIntent::Describe),
-// each in a directory of the home, `cache/<area>/<key>`, one per project.
-// Nothing removed one: a home measured on 2026-11-19 held 626 of them, 3.4 GB,
-// most of them for projects that no longer existed. A plan states its use on
-// the directory's record, and `cache list`, `gc`, `prune` and the collection
-// after a build treat each directory as an entry. Removing one costs nothing
-// but the next plan's writing it again (SPEC-005 R2.1).
-export enum class PlanArea { BuildDatabase, PackFormats, PublishPlan };
 
 namespace {
 
@@ -133,10 +198,7 @@ std::filesystem::path plan_area_root(const PlanAreaInfo& area) {
 
 } // namespace
 
-// The work directory of a plan of `area` named `key`, created, with its use
-// stated: the record is written when the directory is new and its time set to
-// now otherwise. `project` is what `cache list` names the directory by.
-export std::filesystem::path plan_work_dir(PlanArea area, std::string_view key,
+std::filesystem::path plan_work_dir(PlanArea area, std::string_view key,
                                            const std::filesystem::path& project) {
     const auto& info = *std::ranges::find(kPlanAreas, area, &PlanAreaInfo::area);
     const auto dir = plan_area_root(info) / std::string(key);
@@ -541,13 +603,9 @@ std::uintmax_t remove_entry(const Entry& e) {
 
 } // namespace
 
-// How long ago `stampSeconds` was, as the commands here word it ("3d ago").
-export std::string age_text(std::int64_t stampSeconds) { return format_age(stampSeconds); }
+std::string age_text(std::int64_t stampSeconds) { return format_age(stampSeconds); }
 
-// `mcpp cache dir` — where IS the cache? Before this, `cache *`, `doctor` and
-// `clean --bmi-cache` each resolved the root themselves while config.cppm's
-// reset path used GlobalConfig::bmiCacheDir, and the copies could disagree.
-export int cache_dir() {
+int cache_dir() {
     std::println("{}", mcpp::home::cache_root().string());
     auto legacy = mcpp::home::legacy_bmi_root();
     std::error_code ec;
@@ -558,15 +616,7 @@ export int cache_dir() {
     return 0;
 }
 
-// `mcpp cache list [--json]`.
-// The legacy `--json` payload, as a value.
-//
-// Split out so `--format json` can put the SAME object inside an envelope
-// without the two drifting. The two spellings are not the same output --
-// `--json` has shipped with `{root, entries}` at the top level and this
-// repository's e2e asserts those keys, so it keeps that shape for ever --
-// but they must always describe the same cache.
-export nlohmann::json cache_list_json() {
+nlohmann::json cache_list_json() {
     auto entries = walk_collectable();
     auto stds    = walk_std_entries();
     nlohmann::json j;
@@ -589,7 +639,7 @@ export nlohmann::json cache_list_json() {
     return j;
 }
 
-export int cache_list(bool asJson) {
+int cache_list(bool asJson) {
     if (asJson) {
         // The legacy shape, from the same producer as the enveloped one --
         // two spellings of one answer, never two answers.
@@ -620,8 +670,7 @@ export int cache_list(bool asJson) {
     return 0;
 }
 
-// `mcpp cache info <pkg>@<ver>`.
-export int cache_info(const std::string& needle) {
+int cache_info(const std::string& needle) {
     auto entries = walk_pkg_entries(/*verify=*/true);
     bool found = false;
     for (auto& e : entries) {
@@ -648,8 +697,7 @@ export int cache_info(const std::string& needle) {
     return 0;
 }
 
-// `mcpp cache prune --older-than <N>{s,m,h,d}` — kept as the age-only form.
-export int cache_prune(const std::string& v) {
+int cache_prune(const std::string& v) {
     if (v.empty()) {
         mcpp::ui::error("`mcpp cache prune` requires --older-than <N>{s,m,h,d}");
         return 2;
@@ -748,9 +796,7 @@ void reclaim_runner_cache() {
     mcpp::ui::status("Reclaimed", said.empty() ? std::string("the ok-image runner's cache") : said);
 }
 
-// `mcpp cache gc [--max-size N] [--older-than N]` — real LRU, driven by
-// entry.json's `accessed` stamp.
-export int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, bool dryRun = false) {
+int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, bool dryRun) {
     if (maxSizeArg.empty() && olderThanArg.empty()) {
         mcpp::ui::error("`mcpp cache gc` requires --max-size <N>{MiB,GiB} "
                         "and/or --older-than <N>{s,m,h,d}");
@@ -830,8 +876,7 @@ export int cache_gc(const std::string& maxSizeArg, const std::string& olderThanA
     return 0;
 }
 
-// `mcpp cache clean [--deps] [--std] [--all] [--legacy]`.
-export int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy) {
+int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy) {
     if (all) { deps = true; stds = true; tools = true; }
     if (!deps && !stds && !tools && !legacy) deps = true;   // bare `clean` = dep entries
 
@@ -874,19 +919,12 @@ export int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy) 
     return 0;
 }
 
-// COLLECTION BY LAST USE, AFTER A BUILD (mcpp#874). Nothing collected the
-// cache unless a user ran `gc`: superseded package versions, every std
-// module a toolchain ever built and every variant of every host tool stayed.
-// After a successful build, at most once a day, an entry of any kind not used
-// for `[cache] unused_days` (config.toml; default 30, 0 turns it off) is
-// removed -- the same entries `cache prune --older-than <N>d` removes, std
-// modules included, each of which a hit marks used.
-export void collect_unused_entries() {
+void collect_unused_entries() {
     std::int64_t days = 30;
     std::error_code ec;
     const auto config = mcpp::home::root() / "config.toml";
     if (std::filesystem::exists(config, ec))
-        if (auto doc = mcpp::libs::toml::parse_file(config))
+        if (auto doc = mcpp::libs::toml::parse_file(config, {.duplicates = mcpp::libs::toml::Duplicates::last}))
             days = doc->get_int("cache.unused_days").value_or(days);
     if (days <= 0) return;
     const auto stamp = mcpp::home::cache_root() / ".collected";
@@ -912,8 +950,7 @@ export void collect_unused_entries() {
             removed, removed == 1 ? "y" : "ies", days, human_bytes(freed)));
 }
 
-// `mcpp cache verify` — entry.json against the disk, for every entry.
-export int cache_verify() {
+int cache_verify() {
     auto entries = walk_pkg_entries(/*verify=*/true);
     for (auto& e : walk_tool_entries()) entries.push_back(std::move(e));
     auto stds    = walk_std_entries();
@@ -940,3 +977,4 @@ export int cache_verify() {
 }
 
 } // namespace mcpp::bmi_cache
+

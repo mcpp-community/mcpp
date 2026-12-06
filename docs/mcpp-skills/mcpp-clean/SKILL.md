@@ -18,8 +18,14 @@ mcpp clean --older-than 12h
 mcpp clean --bmi-cache
 ```
 
+```
+     Removed target/ (2 configurations, 412.3 MiB)
+     Removed nothing: target/ does not exist
+```
+
 `--report` shows where `target/` holds its bytes and removes nothing.
-`--bmi-cache` also empties the global build cache (`mcpp cache clean`).
+`--bmi-cache` also empties the global build cache; `mcpp cache clean
+--legacy` removes the unused cache of releases before it.
 
 ## Reads, writes, network
 
@@ -27,7 +33,7 @@ Reads the project's build records; writes nothing but deletions; no network.
 
 ## Refusals
 
-Outside a project there is nothing to clean: the message says so.
+Outside a project: `help: run it in a directory with mcpp.toml` (exit 2).
 
 ## Waits
 

@@ -27,6 +27,8 @@ uploads (network). A tree with uncommitted changes is refused unless
 
 - `[build-program-unpublished-input]`: the build program reads a file the
   archive does not carry; include it in the package or stop reading it.
+- `[agent-skill-doc-unpublished]`: the file `[package] agent_skill_doc`
+  names is missing or not committed; write and commit it.
 - Uncommitted changes: commit them, or `--allow-dirty`.
 
 ## Waits

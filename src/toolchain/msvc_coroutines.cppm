@@ -35,8 +35,6 @@
 export module mcpp.toolchain.msvc_coroutines;
 
 import std;
-import mcpp.run;
-import mcpp.toolchain.triple;
 
 export namespace mcpp::toolchain::msvc_coroutines {
 
@@ -87,6 +85,11 @@ std::optional<Probe> run_probe(const FailedCommand& cmd);
 std::string advice(std::string_view output);
 
 } // namespace mcpp::toolchain::msvc_coroutines
+
+module :private;
+
+import mcpp.run;
+import mcpp.toolchain.triple;
 
 namespace mcpp::toolchain::msvc_coroutines {
 

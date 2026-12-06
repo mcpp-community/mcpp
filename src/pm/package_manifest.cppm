@@ -12,8 +12,6 @@ export module mcpp.pm.package_manifest;
 
 import std;
 import mcpp.manifest;
-import mcpp.project;
-import mcpp.pm.descriptor;
 import mcpp.toolchain.platform;
 import nlohmann.json;
 import mcpplibs.os.fs;
@@ -89,6 +87,11 @@ nlohmann::json feature_list_json(const std::vector<mcpp::manifest::FeatureInfo>&
 nlohmann::json feature_answer_json(const FeatureAnswer& answer);
 
 } // namespace mcpp::pm
+
+module :private;
+
+import mcpp.project;
+import mcpp.pm.descriptor;
 
 namespace mcpp::pm {
 

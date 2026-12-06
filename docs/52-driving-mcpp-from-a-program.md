@@ -131,8 +131,19 @@ no home and no network, and describes the release that prints it. An
 instruction for a particular agent can be the single line "run
 `mcpp --agent-skill-doc`".
 
-`mcpp --help` lists the command tree in its groups and ends with the line that
-points at the sheets; `mcpp help <command>` is `mcpp <command> --help`.
+One form answers at run time *(2026.12.6.1+)*: `mcpp info <package>
+--agent-skill-doc` prints the sheet a package's author wrote, `[package]
+agent_skill_doc` or the head of its `README.md` ([04](04-mcpp-toml.md)), under
+a header that names the package, the file and the lines. It reads the home and
+fetches the one payload it needs; offline it prints a version the home holds,
+named, and exits 5 when there is none. The root sheet's index lists the form.
+
+`mcpp --help` is an index *(2026.12.6.1+)*: the commands in five sections by what
+they act on (Project, Packages, Inspect, Distribute, Machine), one line each;
+`mcpp <command> --help` adds the command's examples, its related commands and
+the line of its sheet. Rarely used commands and options are under `--help
+--all`. On a terminal the help is styled and wrapped to its width; in a pipe it
+is the same text, plain. `mcpp help <command>` is `mcpp <command> --help`.
 
 A usage error is one line and at most two `help:` lines: the declared names
 closest to the word that was not understood, and the `--help` that lists what

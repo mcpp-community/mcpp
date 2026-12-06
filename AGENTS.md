@@ -61,6 +61,9 @@ CHANGELOG in the same pull request.
   `.github/tools/check_modules_wiring.sh` checks.
 - `import std;` and `import mcpp.<x>;`. An import names the module that defines a type, not one that
   forwards it.
+- A `.cppm` states its exported interface first; non-exported declarations, every implementation
+  and the imports only they need follow `module :private;`, and an implementation unit is folded in
+  ([contributing](.agents/skills/mcpp-contributing/SKILL.md) states the exceptions).
 - Follow the neighbouring code; change only what the task needs. Loops nest at most two levels.
   Files under the prepare decomposition stay under 2,500 lines and functions under ~400.
 - A comment states why, from what was measured, not what the next line does.

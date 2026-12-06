@@ -17,23 +17,14 @@
 export module mcpp.toolchain.registry;
 
 import std;
-import mcpp.diag;
-import nlohmann.json;
 import mcpplibs.os.platform;
 import mcpp.toolchain.platform;
 import mcpp.provider;
-import mcpp.provider.select;
 import mcpp.toolchain.clang;
-import mcpp.toolchain.compat;
 import mcpp.toolchain.gcc;
-import mcpp.toolchain.llvm;
 import mcpp.toolchain.model;
 import mcpp.toolchain.msvc;
 import mcpp.toolchain.triple;
-import mcpp.toolchain.target_schema;
-import mcpp.toolchain.target_rows;
-import mcpp.toolchain.payloads;
-import mcpp.toolchain.target_select;
 
 export namespace mcpp::toolchain {
 
@@ -60,15 +51,7 @@ export namespace mcpp::toolchain {
 // users who already had it.
 enum class Family { Gcc, Llvm, Msvc };
 
-
-inline std::string_view family_name(Family f) {
-    switch (f) {
-        case Family::Gcc:  return "gcc";
-        case Family::Llvm: return "llvm";
-        case Family::Msvc: return "msvc";
-    }
-    return "?";
-}
+std::string_view family_name(Family f);
 
 struct ToolchainSpec {
     Family          family = Family::Gcc;
@@ -197,7 +180,6 @@ XimToolchainPackage to_xim_package(const ToolchainSpec& spec);
 // at all. The comparison is the one the installed-version source already
 // makes, so the two sources of a family's version answer the same question.
 std::vector<std::string> pinned_versions_for(const ToolchainSpec& requested);
-
 
 ToolchainSpec with_resolved_xim_version(const ToolchainSpec& spec,
                                         std::string_view ximVersion);
@@ -473,6 +455,31 @@ std::filesystem::path staged_std_compat_bmi_path(const Toolchain& tc,
 
 } // namespace mcpp::toolchain
 
+module :private;
+
+import mcpp.diag;
+import nlohmann.json;
+import mcpp.provider.select;
+import mcpp.toolchain.compat;
+import mcpp.toolchain.llvm;
+import mcpp.toolchain.target_schema;
+import mcpp.toolchain.target_rows;
+import mcpp.toolchain.payloads;
+import mcpp.toolchain.target_select;
+
+namespace mcpp::toolchain {
+
+std::string_view family_name(Family f) {
+    switch (f) {
+        case Family::Gcc:  return "gcc";
+        case Family::Llvm: return "llvm";
+        case Family::Msvc: return "msvc";
+    }
+    return "?";
+}
+
+} // namespace mcpp::toolchain
+
 namespace mcpp::toolchain {
 
 namespace {
@@ -481,7 +488,6 @@ bool ends_with(std::string_view s, std::string_view suf) {
     return s.size() >= suf.size()
         && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
 }
-
 
 triple::Triple host_musl_triple() {
     return { std::string(mcpp::toolchain::platform::host_arch), "linux", "musl" };
@@ -719,7 +725,6 @@ void print_compat_hint(const ToolchainSpec& spec) {
     if (!spec.compatHint.empty()) mcpp::diag::note("toolchain/spec-alias", spec.compatHint);
 }
 
-
 // The NDK's own name for the HOST it runs on, which is the directory component
 // under `toolchains/llvm/prebuilt/`. Upstream ships `linux-x86_64`,
 // `darwin-x86_64` (a universal binary, so Apple silicon reads it too) and
@@ -816,7 +821,6 @@ XimToolchainPackage to_xim_package(const ToolchainSpec& spec) {
     pkg.needsGccPostInstallFixup = r->glibcFixup;
     return pkg;
 }
-
 
 ToolchainSpec with_resolved_xim_version(const ToolchainSpec& spec,
                                         std::string_view ximVersion) {
@@ -1146,7 +1150,6 @@ std::optional<PayloadIdentity> identify_xim_payload(std::string_view ximDirName)
                             id->target };
 }
 
-
 bool spec_matches_payload(const ToolchainSpec& def,
                           const PayloadIdentity& id,
                           std::string_view payloadVersion) {
@@ -1201,7 +1204,6 @@ std::vector<AvailableIndex> available_toolchain_indexes() {
         if (auto id = identify_xim_payload(name)) out.push_back({ name, id->family });
     return out;
 }
-
 
 std::filesystem::path derive_c_compiler(const Toolchain& tc) {
     return derive_c_compiler_path(tc.binaryPath);

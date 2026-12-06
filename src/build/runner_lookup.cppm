@@ -23,7 +23,6 @@
 export module mcpp.build.runner_lookup;
 
 import std;
-import mcpplibs.os.platform;
 
 export namespace mcpp::build::runner_lookup {
 
@@ -33,14 +32,7 @@ struct Lookup {
 };
 
 namespace detail {
-inline bool executable_file(const std::filesystem::path& p) {
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(p, ec)) return false;
-    if constexpr (mcpplibs::os::is_windows) return true;
-    auto perms = std::filesystem::status(p, ec).permissions();
-    using P = std::filesystem::perms;
-    return (perms & (P::owner_exec | P::group_exec | P::others_exec)) != P::none;
-}
+bool executable_file(const std::filesystem::path& p);
 } // namespace detail
 
 // The directories one installed payload contributes to `locate`, in order:
@@ -60,17 +52,114 @@ inline bool executable_file(const std::filesystem::path& p) {
 // know, and a recipe that uses `bin/` is unaffected because that entry is
 // still tried first. A function rather than two `push_back`s at the call site
 // so that the order is a stated rule a unit test can hold.
-inline std::vector<std::filesystem::path>
-payload_search_dirs(const std::filesystem::path& payloadRoot) {
-    return { payloadRoot / "bin", payloadRoot };
-}
+std::vector<std::filesystem::path>
+payload_search_dirs(const std::filesystem::path& payloadRoot);
 
 // `argv0` absolute, or containing a directory separator: taken as-is when it
 // is an executable file. Otherwise `<each depBinDir>/argv0`, then each `PATH`
 // entry (`pathEnv` split on the platform's list separator); the first
 // executable regular file wins. Every directory looked in is recorded so the
 // not-found message can list them.
-inline Lookup locate(std::string_view argv0,
+Lookup locate(std::string_view argv0,
+                     std::span<const std::filesystem::path> depBinDirs,
+                     std::string_view pathEnv);
+
+// What the kernel's refusal means. Only ENOEXEC says "this host cannot load
+// the artifact": mcpp.run reports every refusal of that kind under it (a file
+// that is no image, and an image built for another processor, EBADARCH on
+// macOS); everything else — EACCES, ENOENT on a found program — is reported
+// verbatim and never turned into advice about runners.
+enum class SpawnClass { Unloadable, Other };
+
+SpawnClass classify(int e);
+
+std::string errno_text(int e);
+
+std::string not_found_message(std::string_view triple, std::string_view argv0,
+                                     std::span<const std::filesystem::path> searched);
+
+// `detail` is the system's own account (`RunResult::spawn_detail`), which
+// names what the classification `e` does not.
+std::string spawn_failed_message(std::string_view program, int e,
+                                        std::string_view detail = {});
+
+// The hosted sibling of mcpp::freestanding::no_runner_message. It reports what
+// the kernel answered rather than asserting why: on a hosted triple mcpp does
+// not know whether the refusal is a foreign ISA or a file that is not an
+// executable at all. The declaration it prints is the key's shape; which
+// program runs the artifact is the statement of a provider, a platform or the
+// project (SPEC-016 §6), and no program is named here.
+std::string unrunnable_message(std::string_view triple,
+                                      const std::filesystem::path& artifact, int e);
+
+// THE PROGRAM A SCRIPT'S `#!` LINE HANDS IT TO (#621).
+//
+// An artefact the run slot executes directly can be a script: emsdk's
+// JavaScript launcher begins `#!/usr/bin/env node`. When that program is not
+// there, the refusal comes after mcpp has handed the process over -- from the
+// kernel, or from `env` once it has started (`/usr/bin/env: 'node': No such
+// file or directory`) -- so none of the messages above applies. The line is
+// read as the kernel reads it: the interpreter is the first word after `#!`
+// and the rest is its argument; through `env`, that argument names the program
+// `env` looks up on PATH. A form this does not read with certainty (an
+// interpreter that is not an absolute path, an `env` option other than `-S`,
+// `env` with no program) names no program, so a note built on it never names
+// the wrong one.
+struct ScriptInterpreter {
+    std::string           line;      // the `#!` line, without its line end
+    std::filesystem::path program;   // what the kernel executes
+    std::string           viaEnv;    // what `program`, an `env`, looks up on PATH; empty otherwise
+};
+
+std::optional<ScriptInterpreter> parse_script_interpreter(std::string_view head);
+
+// The artefact's own `#!` line. Read on every host: where the system starts no
+// file by it, the artefact is not started either, and the remedy -- a toolchain
+// descriptor that names the runner -- is the same.
+std::optional<ScriptInterpreter> script_interpreter(const std::filesystem::path& artifact);
+
+// What `mcpp run` and `mcpp test` say before they execute `artifact` directly
+// when the program its `#!` line names is not there; empty when it is, and
+// when the artefact is no script this reads. `pathEnv` is the PATH the
+// artefact receives, the one `env` searches.
+//
+// The remedy is the one an emsdk payload installed before its recipe wrote
+// `.mcpp-toolchain.json` needs (docs/20, "Running what they produce"). Its
+// commands name `toolchain`, the managed spec this build used (`emsdk@6.0.9`):
+// the file's first line does not say which payload built it, the build does.
+// Empty (a toolchain given by path, which mcpp does not install) leaves the
+// spec to the reader.
+std::string missing_interpreter_note(const std::filesystem::path& artifact,
+                                            std::string_view pathEnv,
+                                            std::string_view toolchain = {});
+
+} // namespace mcpp::build::runner_lookup
+
+module :private;
+
+import mcpplibs.os.platform;
+
+namespace mcpp::build::runner_lookup::detail {
+
+bool executable_file(const std::filesystem::path& p) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(p, ec)) return false;
+    if constexpr (mcpplibs::os::is_windows) return true;
+    auto perms = std::filesystem::status(p, ec).permissions();
+    using P = std::filesystem::perms;
+    return (perms & (P::owner_exec | P::group_exec | P::others_exec)) != P::none;
+}
+
+} // namespace mcpp::build::runner_lookup::detail
+
+namespace mcpp::build::runner_lookup {
+
+std::vector<std::filesystem::path>
+payload_search_dirs(const std::filesystem::path& payloadRoot) {
+    return { payloadRoot / "bin", payloadRoot };
+}
+
+Lookup locate(std::string_view argv0,
                      std::span<const std::filesystem::path> depBinDirs,
                      std::string_view pathEnv)
 {
@@ -120,23 +209,16 @@ inline Lookup locate(std::string_view argv0,
     return out;
 }
 
-// What the kernel's refusal means. Only ENOEXEC says "this host cannot load
-// the artifact": mcpp.run reports every refusal of that kind under it (a file
-// that is no image, and an image built for another processor, EBADARCH on
-// macOS); everything else — EACCES, ENOENT on a found program — is reported
-// verbatim and never turned into advice about runners.
-enum class SpawnClass { Unloadable, Other };
-
-inline SpawnClass classify(int e) {
+SpawnClass classify(int e) {
     if (e == static_cast<int>(std::errc::executable_format_error)) return SpawnClass::Unloadable;
     return SpawnClass::Other;
 }
 
-inline std::string errno_text(int e) {
+std::string errno_text(int e) {
     return std::generic_category().message(e);
 }
 
-inline std::string not_found_message(std::string_view triple, std::string_view argv0,
+std::string not_found_message(std::string_view triple, std::string_view argv0,
                                      std::span<const std::filesystem::path> searched) {
     // The first line stands on its own: `mcpp test` repeats it in its summary.
     std::string dirs;
@@ -150,21 +232,13 @@ inline std::string not_found_message(std::string_view triple, std::string_view a
         argv0, triple, dirs);
 }
 
-// `detail` is the system's own account (`RunResult::spawn_detail`), which
-// names what the classification `e` does not.
-inline std::string spawn_failed_message(std::string_view program, int e,
-                                        std::string_view detail = {}) {
+std::string spawn_failed_message(std::string_view program, int e,
+                                        std::string_view detail) {
     return std::format("'{}' could not be started: {} (error {}){}{}",
                        program, errno_text(e), e, detail.empty() ? "" : "; ", detail);
 }
 
-// The hosted sibling of mcpp::freestanding::no_runner_message. It reports what
-// the kernel answered rather than asserting why: on a hosted triple mcpp does
-// not know whether the refusal is a foreign ISA or a file that is not an
-// executable at all. The declaration it prints is the key's shape; which
-// program runs the artifact is the statement of a provider, a platform or the
-// project (SPEC-016 §6), and no program is named here.
-inline std::string unrunnable_message(std::string_view triple,
+std::string unrunnable_message(std::string_view triple,
                                       const std::filesystem::path& artifact, int e) {
     return std::format(
         "this host cannot execute '{}': {} (error {}).\n"
@@ -179,26 +253,7 @@ inline std::string unrunnable_message(std::string_view triple,
         artifact.string(), errno_text(e), e, triple, triple);
 }
 
-// THE PROGRAM A SCRIPT'S `#!` LINE HANDS IT TO (#621).
-//
-// An artefact the run slot executes directly can be a script: emsdk's
-// JavaScript launcher begins `#!/usr/bin/env node`. When that program is not
-// there, the refusal comes after mcpp has handed the process over -- from the
-// kernel, or from `env` once it has started (`/usr/bin/env: 'node': No such
-// file or directory`) -- so none of the messages above applies. The line is
-// read as the kernel reads it: the interpreter is the first word after `#!`
-// and the rest is its argument; through `env`, that argument names the program
-// `env` looks up on PATH. A form this does not read with certainty (an
-// interpreter that is not an absolute path, an `env` option other than `-S`,
-// `env` with no program) names no program, so a note built on it never names
-// the wrong one.
-struct ScriptInterpreter {
-    std::string           line;      // the `#!` line, without its line end
-    std::filesystem::path program;   // what the kernel executes
-    std::string           viaEnv;    // what `program`, an `env`, looks up on PATH; empty otherwise
-};
-
-inline std::optional<ScriptInterpreter> parse_script_interpreter(std::string_view head) {
+std::optional<ScriptInterpreter> parse_script_interpreter(std::string_view head) {
     if (!head.starts_with("#!")) return std::nullopt;
     head = head.substr(0, head.find_first_of("\r\n"));
     ScriptInterpreter out;
@@ -228,10 +283,7 @@ inline std::optional<ScriptInterpreter> parse_script_interpreter(std::string_vie
     return std::nullopt;
 }
 
-// The artefact's own `#!` line. Read on every host: where the system starts no
-// file by it, the artefact is not started either, and the remedy -- a toolchain
-// descriptor that names the runner -- is the same.
-inline std::optional<ScriptInterpreter> script_interpreter(const std::filesystem::path& artifact) {
+std::optional<ScriptInterpreter> script_interpreter(const std::filesystem::path& artifact) {
     std::ifstream in(artifact, std::ios::binary);
     if (!in) return std::nullopt;
     // The kernel reads no more of the line than this (BINPRM_BUF_SIZE).
@@ -241,20 +293,9 @@ inline std::optional<ScriptInterpreter> script_interpreter(const std::filesystem
     return parse_script_interpreter(head);
 }
 
-// What `mcpp run` and `mcpp test` say before they execute `artifact` directly
-// when the program its `#!` line names is not there; empty when it is, and
-// when the artefact is no script this reads. `pathEnv` is the PATH the
-// artefact receives, the one `env` searches.
-//
-// The remedy is the one an emsdk payload installed before its recipe wrote
-// `.mcpp-toolchain.json` needs (docs/20, "Running what they produce"). Its
-// commands name `toolchain`, the managed spec this build used (`emsdk@6.0.9`):
-// the file's first line does not say which payload built it, the build does.
-// Empty (a toolchain given by path, which mcpp does not install) leaves the
-// spec to the reader.
-inline std::string missing_interpreter_note(const std::filesystem::path& artifact,
+std::string missing_interpreter_note(const std::filesystem::path& artifact,
                                             std::string_view pathEnv,
-                                            std::string_view toolchain = {}) {
+                                            std::string_view toolchain) {
     auto script = script_interpreter(artifact);
     if (!script) return {};
     std::string missing;
@@ -276,3 +317,4 @@ inline std::string missing_interpreter_note(const std::filesystem::path& artifac
 }
 
 } // namespace mcpp::build::runner_lookup
+

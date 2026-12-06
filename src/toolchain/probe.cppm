@@ -8,21 +8,8 @@ export module mcpp.toolchain.probe;
 
 import std;
 import mcpp.toolchain.model;
-import mcpp.toolchain.triple;
-import mcpp.provider;
-import mcpp.provider.select;
-import mcpplibs.os.platform;
-import mcpp.toolchain.apple_sdk;
-import mcpp.invocation;
-import mcpp.effects;
-import mcpp.build.command_line;
 import mcpp.run;
-import mcpp.log;
-import mcpp.home;                    // the probe cache lives under the home's cache
-import mcpp.libs.path_identity;      // inside_roots: a file and a root compared as the same object
-import mcpp.toolchain.fingerprint;   // hash_string
 import mcpp.fallback.sysroot_complete;
-import mcpp.fallback.probe_sysroot;
 
 export namespace mcpp::toolchain {
 
@@ -144,6 +131,22 @@ void ensure_sysroot_complete(const std::filesystem::path& sysroot,
 
 } // namespace mcpp::toolchain
 
+module :private;
+
+import mcpp.toolchain.triple;
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpplibs.os.platform;
+import mcpp.toolchain.apple_sdk;
+import mcpp.invocation;
+import mcpp.effects;
+import mcpp.build.command_line;
+import mcpp.log;
+import mcpp.home;                    // the probe cache lives under the home's cache
+import mcpp.libs.path_identity;      // inside_roots: a file and a root compared as the same object
+import mcpp.toolchain.fingerprint;   // hash_string
+import mcpp.fallback.probe_sysroot;
+
 namespace mcpp::toolchain {
 
 namespace {
@@ -185,7 +188,6 @@ std::string join_colon_paths(const std::vector<std::filesystem::path>& dirs) {
     }
     return joined;
 }
-
 
 } // namespace
 

@@ -21,8 +21,6 @@ export module mcpp.hooks;
 import std;
 import mcpp.manifest;
 import mcpp.run;
-import mcpp.ui;
-import mcpp.diag;
 
 export namespace mcpp::hooks {
 
@@ -90,6 +88,11 @@ private:
 };
 
 } // namespace mcpp::hooks
+
+module :private;
+
+import mcpp.ui;
+import mcpp.diag;
 
 namespace mcpp::hooks {
 

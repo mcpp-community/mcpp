@@ -153,12 +153,7 @@ inline constexpr std::array<Entry, 3> kContract {{
 // parser, so this always yields a valid identifier. That is a property of
 // another module, so `test_predefines.cpp` asserts it over the TARGET
 // REGISTRY rather than over this sentence.
-inline std::string upper(std::string_view s) {
-    std::string out(s);
-    for (char& c : out)
-        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-    return out;
-}
+std::string upper(std::string_view s);
 
 // THE TOKENS FOR ONE BUILD, for the entries this module emits.
 //
@@ -171,7 +166,27 @@ inline std::string upper(std::string_view s) {
 // the triple's own `os` field, so a target added to the triple parser gets
 // its macro with no change here --- the same discipline `[kernel-abi]`
 // interface names follow.
-inline std::vector<std::string> define_tokens(std::string_view targetOs,
+std::vector<std::string> define_tokens(std::string_view targetOs,
+                                              bool kernelAbiIsOpenkal);
+
+// The spelling `kContract` uses, for one concrete target. Exists so a test
+// can compare the table against `define_tokens` without knowing either.
+std::string spelling_for(const Entry& e, std::string_view targetOs);
+
+} // namespace mcpp::toolchain::predefines
+
+module :private;
+
+namespace mcpp::toolchain::predefines {
+
+std::string upper(std::string_view s) {
+    std::string out(s);
+    for (char& c : out)
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    return out;
+}
+
+std::vector<std::string> define_tokens(std::string_view targetOs,
                                               bool kernelAbiIsOpenkal) {
     std::vector<std::string> out;
     if (!targetOs.empty())
@@ -181,9 +196,7 @@ inline std::vector<std::string> define_tokens(std::string_view targetOs,
     return out;
 }
 
-// The spelling `kContract` uses, for one concrete target. Exists so a test
-// can compare the table against `define_tokens` without knowing either.
-inline std::string spelling_for(const Entry& e, std::string_view targetOs) {
+std::string spelling_for(const Entry& e, std::string_view targetOs) {
     std::string s(e.spelling);
     if (const auto at = s.find("<OS>"); at != std::string::npos)
         s.replace(at, 4, upper(targetOs));
@@ -191,3 +204,4 @@ inline std::string spelling_for(const Entry& e, std::string_view targetOs) {
 }
 
 } // namespace mcpp::toolchain::predefines
+

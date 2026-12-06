@@ -22,23 +22,44 @@ using LockedToolchain = mcpp::pm::LockedToolchain;
 using Lockfile      = mcpp::pm::Lockfile;
 using LockError     = mcpp::pm::LockError;
 
-inline std::expected<Lockfile, LockError>
+std::expected<Lockfile, LockError>
+load(const std::filesystem::path& path);
+
+std::expected<void, LockError>
+write(const Lockfile& lock, const std::filesystem::path& path);
+
+std::string serialize(const Lockfile& lock);
+std::string compute_hash(const Lockfile& lock);
+
+std::string index_package_digest(std::string_view indexNamespace,
+                                        std::string_view name,
+                                        std::string_view version);
+
+} // namespace mcpp::lockfile
+
+module :private;
+
+namespace mcpp::lockfile {
+
+std::expected<Lockfile, LockError>
 load(const std::filesystem::path& path) {
     return mcpp::pm::load(path);
 }
 
-inline std::expected<void, LockError>
+std::expected<void, LockError>
 write(const Lockfile& lock, const std::filesystem::path& path) {
     return mcpp::pm::write(lock, path);
 }
 
-inline std::string serialize(const Lockfile& lock)    { return mcpp::pm::serialize(lock); }
-inline std::string compute_hash(const Lockfile& lock) { return mcpp::pm::compute_hash(lock); }
+std::string serialize(const Lockfile& lock)    { return mcpp::pm::serialize(lock); }
 
-inline std::string index_package_digest(std::string_view indexNamespace,
+std::string compute_hash(const Lockfile& lock) { return mcpp::pm::compute_hash(lock); }
+
+std::string index_package_digest(std::string_view indexNamespace,
                                         std::string_view name,
                                         std::string_view version) {
     return mcpp::pm::index_package_digest(indexNamespace, name, version);
 }
 
 } // namespace mcpp::lockfile
+

@@ -57,6 +57,8 @@ void supersede(const std::filesystem::path& entry, std::string_view versionPrefi
 
 } // namespace mcpp::libs::entry_users
 
+module :private;
+
 namespace mcpp::libs::entry_users {
 
 namespace {

@@ -298,7 +298,7 @@ inline constexpr std::string_view kKnownXpkgKeys[] = {
     "linux", "macosx", "modules", "provides", "requires", "runtime",
     "scan_overrides",
     "schema", "sources", "target_cfg", "targets", "windows",
-    "license_files",
+    "license_files", "agent_skill_doc",
     // The per-platform blocks of the rows that read their own (design
     // 2026-10-29 §5.1): the Web, Apple's phones, ok images, bare metal.
     "android", "emscripten", "ios", "openkal", "none",
@@ -1535,11 +1535,15 @@ XpkgCatalogFields xpkg_catalog_fields(std::string_view lua) {
 }
 
 std::vector<std::string> all_xpkg_versions_desc(std::string_view luaContent) {
+    // An alias (`["latest"] = { ref = "..." }`) names a version and is not one:
+    // the list says what is published, and the alias's target is in it.
     std::vector<std::vector<std::string>> perPlatform;
     perPlatform.reserve(std::size(mcpp::toolchain::platform::xpkg_platforms));
-    for (auto os : mcpp::toolchain::platform::xpkg_platforms)
-        perPlatform.push_back(list_xpkg_versions(
-            luaContent, mcpp::toolchain::platform::TargetPlatform::for_lint_of(os)));
+    for (auto os : mcpp::toolchain::platform::xpkg_platforms) {
+        auto& versions = perPlatform.emplace_back();
+        for (auto& e : list_xpkg_version_entries(luaContent, mcpp::toolchain::platform::TargetPlatform::for_lint_of(os)))
+            if (!e.alias) versions.push_back(std::move(e.version));
+    }
     return merge_xpkg_versions_desc(perPlatform);
 }
 
@@ -1736,6 +1740,49 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
             }
             cur.consume('}');
             m.package.licenseFiles = std::move(files);
+        }
+        else if (key == "agent_skill_doc") {
+            // design 2026-12-06 §4.6.1: the package's sheet, relative to the
+            // payload's root: a path, or `{ path = "...", lines = N }`.
+            std::string path;
+            std::optional<std::size_t> lines;
+            cur.skip_ws_and_comments();
+            if (cur.peek() == '{') {
+                auto body = cur.read_table_body();
+                LuaCursor tc { body };
+                tc.skip_ws_and_comments();
+                while (!tc.eof()) {
+                    auto sub = tc.read_key();
+                    tc.skip_ws_and_comments();
+                    if (sub.empty() || !tc.consume('=')) {
+                        return std::unexpected(ManifestError{
+                            "agent_skill_doc: a path, or a table of `path` and `lines`", m.sourcePath, 0, 0});
+                    }
+                    if (sub == "path") path = tc.read_string();
+                    else if (sub == "lines") {
+                        const auto n = tc.read_bareword();
+                        std::size_t v = 0;
+                        auto [end, ec] = std::from_chars(n.data(), n.data() + n.size(), v);
+                        if (ec != std::errc{} || end != n.data() + n.size() || v == 0)
+                            return std::unexpected(ManifestError{
+                                "agent_skill_doc: `lines` is a whole number above 0", m.sourcePath, 0, 0});
+                        lines = v;
+                    } else {
+                        return std::unexpected(ManifestError{std::format(
+                            "agent_skill_doc: unknown key '{}'; the table states `path` and `lines`", sub),
+                            m.sourcePath, 0, 0});
+                    }
+                    tc.skip_ws_and_comments();
+                    tc.consume(',');
+                    tc.skip_ws_and_comments();
+                }
+            } else {
+                path = cur.read_string();
+            }
+            if (auto problem = agent_skill_doc_problem(path); !problem.empty())
+                return std::unexpected(ManifestError{std::format("agent_skill_doc: {}", problem), m.sourcePath, 0, 0});
+            m.package.agentSkillDoc = std::move(path);
+            m.package.agentSkillDocLines = lines;
         }
         else if (key == "sources") {
             if (!cur.consume('{')) {

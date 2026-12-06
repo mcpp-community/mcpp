@@ -67,9 +67,6 @@
 export module mcpp.pack.strip;
 
 import std;
-import mcpp.pack.binfmt;
-import mcpp.build.command_line;
-import mcpp.run;
 
 export namespace mcpp::pack {
 
@@ -125,6 +122,12 @@ strip_artifact(const std::filesystem::path& artifact,
                const std::filesystem::path& debugDir);
 
 } // namespace mcpp::pack
+
+module :private;
+
+import mcpp.pack.binfmt;
+import mcpp.build.command_line;
+import mcpp.run;
 
 namespace mcpp::pack {
 

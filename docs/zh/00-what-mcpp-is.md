@@ -97,8 +97,8 @@ mcpp 在 C++ 上是这个形状，外加二者都没有的一部分：环境层 
 
 ```console
 $ mcpp new hello
-Created bin package 'hello' at /tmp/zero-demo/hello
-Next: cd hello && mcpp build && mcpp run  (or `mcpp test`)
+     Created bin package hello at ./hello (git repository, branch main)
+tip: cd hello && mcpp run
 ```
 
 四个文件，manifest 五行：

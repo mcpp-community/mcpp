@@ -221,18 +221,21 @@ self = {{ features = ["alpha", "beta"] }}
             << "L7: the refusal does not name the directory it looked for\n" << s::text(r);
 
         // 8. A foreign namespace with the same short name.
-        r = run({"new", "app-acme", "--template", "acme.tpl-demo"}, o);
+        // The result is one line; where the template came from is the verbose output (design
+        // 2026-12-06 §4.4).
+        r = run({"new", "app-acme", "--template", "acme.tpl-demo", "--verbose"}, o);
         out = s::text(r);
         expect(fatal(e2e::succeeded(r))) << "exact acme template failed\n" << out;
         const auto acme = in("app-acme/mcpp.toml");
         expect(fatal(e2e::contains(acme, "fixture-marker=acme-solo"))) << "default sibling stole acme selector\n" << acme;
         expect(fatal(s::has_line(acme, R"(^acme\.tpl-demo = "3\.0\.0"$)"))) << "canonical self dependency lost namespace\n" << acme;
+        expect(fatal(s::has_line(out, R"(^ +Created app-acme from acme\.tpl-demo@3\.0\.0:solo at )"))) << "the result is not one line\n" << out;
         expect(fatal(e2e::contains(out, "namespace=acme name=tpl-demo"))) << "resolved output lost PackageId\n" << out;
         expect(fatal(e2e::contains(out, "payload=digest-tpl-demo"))) << "resolved output lost payload provenance\n" << out;
         expect(fatal(e2e::contains(out, "acme.tpl-demo@3.0.0:solo"))) << "sole template did not become default\n" << out;
 
         // 9. A nested namespace.
-        r = run({"new", "app-lua", "--template", "mcpplibs.capi.lua@5.4.7"}, o);
+        r = run({"new", "app-lua", "--template", "mcpplibs.capi.lua@5.4.7", "--verbose"}, o);
         out = s::text(r);
         expect(fatal(e2e::succeeded(r))) << "nested namespace template failed\n" << out;
         const auto lua = in("app-lua/mcpp.toml");

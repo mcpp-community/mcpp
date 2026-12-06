@@ -13,11 +13,7 @@ export module mcpp.cli.cmd_surface;
 
 import std;
 import mcpplibs.cmdline;
-import mcpp.manifest.key_registry;
-import mcpp.build.refusal;
-import mcpp.notice;           // the notices whose policy is registered
 import mcpp.surface;
-import mcpp.ui;
 
 export namespace mcpp::cli {
 
@@ -35,7 +31,14 @@ void record_invocation(const mcpplibs::cmdline::App& app, const mcpplibs::cmdlin
 // out of it, `--protocol-version` answers before it -- so the parsed record never holds them.
 void record_global_flags(const mcpplibs::cmdline::App& app, int argc, char** argv);
 
-}  // namespace mcpp::cli
+} // namespace mcpp::cli
+
+module :private;
+
+import mcpp.manifest.key_registry;
+import mcpp.build.refusal;
+import mcpp.notice;           // the notices whose policy is registered
+import mcpp.ui;
 
 namespace mcpp::cli {
 namespace {

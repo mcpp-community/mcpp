@@ -15,8 +15,6 @@
 export module mcpp.scaffold;
 
 import std;
-import mcpp.libs.toml;
-import mcpp.manifest;
 import mcpp.pm.dependency_selector;
 import mcpplibs.os.fs;
 
@@ -38,83 +36,7 @@ struct TemplateSpecError {
 };
 
 std::expected<TemplateSpec, TemplateSpecError>
-parse_template_spec(std::string_view spelling) {
-    std::string_view packageAndVersion = spelling;
-    std::optional<std::string> templateName;
-    bool legacyList = false;
-
-    // Delimiters are parsed outside-in in one fixed order. A second delimiter
-    // is always an error; it is never reinterpreted as package/version text.
-    if (auto colon = spelling.find(':'); colon != std::string_view::npos) {
-        if (spelling.find(':', colon + 1) != std::string_view::npos) {
-            return std::unexpected(TemplateSpecError{std::format(
-                "invalid template spec '{}': multiple ':' delimiters",
-                spelling)});
-        }
-        packageAndVersion = spelling.substr(0, colon);
-        auto requested = spelling.substr(colon + 1);
-        if (requested.empty()) {
-            legacyList = true;
-        } else {
-            auto parsedName = mcpp::pm::parse_package_selector(requested);
-            if (!parsedName || parsedName->namespace_) {
-                return std::unexpected(TemplateSpecError{std::format(
-                    "invalid template spec '{}': template name '{}' must be "
-                    "one atom containing only ASCII letters, digits, '-' or '_'",
-                    spelling, requested)});
-            }
-            templateName = std::string(requested);
-        }
-    }
-
-    std::string_view packageSpelling = packageAndVersion;
-    std::optional<std::string> version;
-    if (auto at = packageAndVersion.find('@'); at != std::string_view::npos) {
-        if (packageAndVersion.find('@', at + 1) != std::string_view::npos) {
-            return std::unexpected(TemplateSpecError{std::format(
-                "invalid template spec '{}': multiple '@' delimiters",
-                spelling)});
-        }
-        packageSpelling = packageAndVersion.substr(0, at);
-        auto exact = packageAndVersion.substr(at + 1);
-        if (exact.empty()) {
-            return std::unexpected(TemplateSpecError{std::format(
-                "invalid template spec '{}': version after '@' is empty",
-                spelling)});
-        }
-        // The command line's `@` (design 2026-11-21 §3.9): a written prefix,
-        // `=<key>`, or a requirement with an operator.
-        for (unsigned char ch : exact) {
-            const bool versionChar = (ch >= 'a' && ch <= 'z')
-                || (ch >= 'A' && ch <= 'Z')
-                || (ch >= '0' && ch <= '9')
-                || ch == '.' || ch == '-' || ch == '_' || ch == '+'
-                || ch == '=' || ch == '^' || ch == '~' || ch == '<' || ch == '>' || ch == '*'
-                || ch == ',';
-            if (!versionChar) {
-                return std::unexpected(TemplateSpecError{std::format(
-                    "invalid template spec '{}': version '{}' holds a character no version "
-                    "or requirement has",
-                    spelling, exact)});
-            }
-        }
-        version = std::string(exact);
-    }
-
-    auto package = mcpp::pm::parse_package_selector(packageSpelling);
-    if (!package) {
-        return std::unexpected(TemplateSpecError{std::format(
-            "invalid template spec '{}': {}", spelling,
-            package.error().message)});
-    }
-
-    return TemplateSpec{
-        .package = std::move(*package),
-        .version = std::move(version),
-        .templateName = std::move(templateName),
-        .legacyList = legacyList,
-    };
-}
+parse_template_spec(std::string_view spelling);
 
 struct TemplateMeta {
     std::string description;
@@ -140,56 +62,7 @@ struct TemplateMeta {
 };
 
 std::expected<TemplateMeta, std::string>
-load_meta(const std::filesystem::path& templateDir) {
-    // u8string(), not string(): `templateDir` comes from a directory walk of a
-    // third-party template provider, and on Windows `.string()` throws for a
-    // name the active code page cannot spell (mcpp#516). A diagnostic that
-    // throws the exception it is trying to report is the worst version of this
-    // bug, and these two are diagnostics.
-    auto dirNameU8 = templateDir.filename().u8string();
-    auto dirName   = std::string(reinterpret_cast<const char*>(dirNameU8.data()),
-                                 dirNameU8.size());
-
-    auto metaPath = templateDir / "template.toml";
-    if (!std::filesystem::exists(metaPath)) {
-        return std::unexpected(std::format(
-            "template '{}' has no template.toml", dirName));
-    }
-    auto doc = mcpp::libs::toml::parse_file(metaPath);
-    if (!doc) {
-        return std::unexpected(std::format(
-            "template '{}': bad template.toml: {}",
-            dirName, doc.error().message));
-    }
-
-    TemplateMeta meta;
-    if (auto v = doc->get_string("template.description"))  meta.description = *v;
-    if (auto v = doc->get_string("template.post_message")) meta.postMessage = *v;
-    if (auto* t = doc->get_table("template")) {
-        if (auto it = t->find("default"); it != t->end() && it->second.is_bool())
-            meta.isDefault = it->second.as_bool();
-        if (auto it = t->find("inject"); it != t->end() && it->second.is_table()) {
-            auto& inj = it->second.as_table();
-            // The bool form declines the injection outright; the table form
-            // keeps it and carries features.
-            if (auto self = inj.find("self");
-                self != inj.end() && self->second.is_bool()) {
-                meta.injectSelf = self->second.as_bool();
-            }
-            if (auto self = inj.find("self");
-                self != inj.end() && self->second.is_table()) {
-                auto& st = self->second.as_table();
-                if (auto f = st.find("features");
-                    f != st.end() && f->second.is_array()) {
-                    for (auto& fv : f->second.as_array())
-                        if (fv.is_string())
-                            meta.injectSelfFeatures.push_back(fv.as_string());
-                }
-            }
-        }
-    }
-    return meta;
-}
+load_meta(const std::filesystem::path& templateDir);
 
 struct TemplateEntry {
     std::string  name;
@@ -197,119 +70,15 @@ struct TemplateEntry {
 };
 
 std::string template_choice_list(
-    const std::vector<TemplateEntry>& entries) {
-    std::string choices;
-    for (auto const& entry : entries) {
-        if (!choices.empty()) choices += ", ";
-        choices += entry.name;
-    }
-    return choices;
-}
+    const std::vector<TemplateEntry>& entries);
 
 std::expected<const TemplateEntry*, std::string>
 select_template(const std::vector<TemplateEntry>& entries,
-                std::optional<std::string_view> requested) {
-    if (entries.empty()) {
-        return std::unexpected(
-            "package provides no templates (templates/ is empty)");
-    }
-
-    std::size_t defaults = 0;
-    const TemplateEntry* explicitDefault = nullptr;
-    for (auto const& entry : entries) {
-        if (!entry.meta.isDefault) continue;
-        ++defaults;
-        explicitDefault = &entry;
-    }
-    if (defaults > 1) {
-        return std::unexpected(
-            "package declares more than one default template (template.toml "
-            "`default = true` must appear at most once)");
-    }
-
-    if (requested) {
-        for (auto const& entry : entries)
-            if (entry.name == *requested) return &entry;
-        return std::unexpected(std::format(
-            "no template '{}'; available templates: {}",
-            *requested, template_choice_list(entries)));
-    }
-    if (explicitDefault) return explicitDefault;
-    if (entries.size() == 1) return &entries.front();
-    return std::unexpected(std::format(
-        "package declares no default template; choose one explicitly: {}",
-        template_choice_list(entries)));
-}
+                std::optional<std::string_view> requested);
 
 // Enumerate templates/<name>/ entries of a package root (sorted by name).
 std::expected<std::vector<TemplateEntry>, std::string>
-list_templates(const std::filesystem::path& packageRoot) {
-    auto dir = packageRoot / "templates";
-    if (!std::filesystem::exists(dir)) {
-        return std::unexpected(std::format(
-            "package ships no templates: there is no directory '{}'", dir.string()));
-    }
-    std::vector<TemplateEntry> out;
-    std::error_code ec;
-    std::filesystem::directory_iterator iterator(dir, ec), end;
-    if (ec) {
-        return std::unexpected(std::format(
-            "cannot enumerate package templates: {}", ec.message()));
-    }
-    while (iterator != end) {
-        const auto e = *iterator;
-        auto status = e.symlink_status(ec);
-        if (ec) {
-            return std::unexpected(std::format(
-                "cannot inspect template provider entry '{}': {}",
-                e.path().string(), ec.message()));
-        }
-        if (std::filesystem::is_symlink(status)) {
-            return std::unexpected(std::format(
-                "template provider entry '{}' is a symlink", e.path().string()));
-        }
-        if (!std::filesystem::is_directory(status)) {
-            iterator.increment(ec);
-            if (ec) {
-                return std::unexpected(std::format(
-                    "cannot enumerate package templates: {}", ec.message()));
-            }
-            continue;
-        }
-        // u8string(), not string(): this is an unfiltered directory walk of a
-        // third-party template provider, and on Windows `.string()` throws for
-        // any directory name the active code page cannot spell (mcpp#516).
-        // The name is validated as "one ASCII atom" three lines down, so a
-        // non-ASCII name still gets refused — it now gets refused with the
-        // message that explains it, instead of aborting the whole command.
-        auto nameU8 = e.path().filename().u8string();
-        auto templateName = std::string(reinterpret_cast<const char*>(nameU8.data()),
-                                        nameU8.size());
-        auto parsedName = mcpp::pm::parse_package_selector(templateName);
-        if (!parsedName || parsedName->namespace_) {
-            return std::unexpected(std::format(
-                "template provider contains invalid template directory '{}': "
-                "name must be one ASCII atom", templateName));
-        }
-        auto meta = load_meta(e.path());
-        if (!meta) return std::unexpected(meta.error());
-        out.push_back({std::move(templateName), std::move(*meta)});
-        iterator.increment(ec);
-        if (ec) {
-            return std::unexpected(std::format(
-                "cannot enumerate package templates: {}", ec.message()));
-        }
-    }
-    std::ranges::sort(out, {}, &TemplateEntry::name);
-    int defaults = 0;
-    for (auto& t : out) defaults += t.meta.isDefault ? 1 : 0;
-    if (defaults > 1) {
-        return std::unexpected(
-            "package declares more than one default template (template.toml "
-            "`default = true` must appear at most once)");
-    }
-    return out;
-}
+list_templates(const std::filesystem::path& packageRoot);
 
 // The placeholder vocabulary is deliberately minimal and mcpp-owned. Values
 // are appended by a single-pass renderer and are never scanned as template
@@ -333,55 +102,7 @@ struct RenderError {
 };
 
 std::expected<std::string, RenderError>
-render_tokens(std::string_view input, const RenderVars& vars) {
-    auto value_for = [&](std::string_view token)
-        -> std::optional<std::string_view> {
-        if (token == "project.name") return vars.projectName;
-        if (token == "project.namespace") return vars.projectNamespace;
-        if (token == "project.qualifiedName") return vars.projectQualifiedName;
-        if (token == "project.module" && !vars.projectModule.empty()) return vars.projectModule;
-        if (token == "project.cxxNamespace" && !vars.projectCxxNamespace.empty())
-            return vars.projectCxxNamespace;
-        if (token == "template.package.namespace")
-            return vars.templatePackageNamespace;
-        if (token == "template.package.name") return vars.templatePackageName;
-        if (token == "template.package.selector")
-            return vars.templatePackageSelector;
-        if (token == "template.package.version")
-            return vars.templatePackageVersion;
-        if (token == "template.name") return vars.templateName;
-        // One compatibility train for existing template packages.
-        if (token == "self.name") return vars.templatePackageSelector;
-        if (token == "self.version") return vars.templatePackageVersion;
-        return std::nullopt;
-    };
-
-    std::string out;
-    out.reserve(input.size());
-    std::size_t cursor = 0;
-    while (cursor < input.size()) {
-        auto open = input.find("{{", cursor);
-        if (open == std::string_view::npos) {
-            out.append(input.substr(cursor));
-            break;
-        }
-        out.append(input.substr(cursor, open - cursor));
-        auto close = input.find("}}", open + 2);
-        if (close == std::string_view::npos) {
-            return std::unexpected(RenderError{std::format(
-                "unterminated template token at byte {}", open)});
-        }
-        auto token = input.substr(open + 2, close - open - 2);
-        auto value = value_for(token);
-        if (!value) {
-            return std::unexpected(RenderError{std::format(
-                "unknown template token '{{{{{}}}}}'", token)});
-        }
-        out.append(*value); // intentionally never rescanned
-        cursor = close + 2;
-    }
-    return out;
-}
+render_tokens(std::string_view input, const RenderVars& vars);
 
 class ScaffoldTransaction {
     std::filesystem::path finalPath_;
@@ -469,6 +190,330 @@ public:
 };
 
 std::expected<void, std::string>
+write_text_file(const std::filesystem::path& path, std::string_view content);
+
+// Instantiate templateDir into destDir: `.in` files are rendered (suffix
+// stripped), everything else copied verbatim; template.toml is metadata
+// only and never copied.
+std::expected<void, std::string>
+instantiate(const std::filesystem::path& templateDir,
+            const std::filesystem::path& destDir,
+            const RenderVars& vars);
+
+// Ensure the generated manifest depends on the template's own package.
+// If the template already declares it (typically via {{self.version}}),
+// nothing is injected — template wins.
+std::expected<void, std::string>
+inject_self_dependency(const std::filesystem::path& manifestPath,
+                       const RenderVars& vars,
+                       const std::vector<std::string>& features);
+
+} // namespace mcpp::scaffold
+
+module :private;
+
+import mcpp.libs.toml;
+import mcpp.manifest;
+
+namespace mcpp::scaffold {
+
+std::expected<TemplateSpec, TemplateSpecError>
+parse_template_spec(std::string_view spelling) {
+    std::string_view packageAndVersion = spelling;
+    std::optional<std::string> templateName;
+    bool legacyList = false;
+
+    // Delimiters are parsed outside-in in one fixed order. A second delimiter
+    // is always an error; it is never reinterpreted as package/version text.
+    if (auto colon = spelling.find(':'); colon != std::string_view::npos) {
+        if (spelling.find(':', colon + 1) != std::string_view::npos) {
+            return std::unexpected(TemplateSpecError{std::format(
+                "invalid template spec '{}': multiple ':' delimiters",
+                spelling)});
+        }
+        packageAndVersion = spelling.substr(0, colon);
+        auto requested = spelling.substr(colon + 1);
+        if (requested.empty()) {
+            legacyList = true;
+        } else {
+            auto parsedName = mcpp::pm::parse_package_selector(requested);
+            if (!parsedName || parsedName->namespace_) {
+                return std::unexpected(TemplateSpecError{std::format(
+                    "invalid template spec '{}': template name '{}' must be "
+                    "one atom containing only ASCII letters, digits, '-' or '_'",
+                    spelling, requested)});
+            }
+            templateName = std::string(requested);
+        }
+    }
+
+    std::string_view packageSpelling = packageAndVersion;
+    std::optional<std::string> version;
+    if (auto at = packageAndVersion.find('@'); at != std::string_view::npos) {
+        if (packageAndVersion.find('@', at + 1) != std::string_view::npos) {
+            return std::unexpected(TemplateSpecError{std::format(
+                "invalid template spec '{}': multiple '@' delimiters",
+                spelling)});
+        }
+        packageSpelling = packageAndVersion.substr(0, at);
+        auto exact = packageAndVersion.substr(at + 1);
+        if (exact.empty()) {
+            return std::unexpected(TemplateSpecError{std::format(
+                "invalid template spec '{}': version after '@' is empty",
+                spelling)});
+        }
+        // The command line's `@` (design 2026-11-21 §3.9): a written prefix,
+        // `=<key>`, or a requirement with an operator.
+        for (unsigned char ch : exact) {
+            const bool versionChar = (ch >= 'a' && ch <= 'z')
+                || (ch >= 'A' && ch <= 'Z')
+                || (ch >= '0' && ch <= '9')
+                || ch == '.' || ch == '-' || ch == '_' || ch == '+'
+                || ch == '=' || ch == '^' || ch == '~' || ch == '<' || ch == '>' || ch == '*'
+                || ch == ',';
+            if (!versionChar) {
+                return std::unexpected(TemplateSpecError{std::format(
+                    "invalid template spec '{}': version '{}' holds a character no version "
+                    "or requirement has",
+                    spelling, exact)});
+            }
+        }
+        version = std::string(exact);
+    }
+
+    auto package = mcpp::pm::parse_package_selector(packageSpelling);
+    if (!package) {
+        return std::unexpected(TemplateSpecError{std::format(
+            "invalid template spec '{}': {}", spelling,
+            package.error().message)});
+    }
+
+    return TemplateSpec{
+        .package = std::move(*package),
+        .version = std::move(version),
+        .templateName = std::move(templateName),
+        .legacyList = legacyList,
+    };
+}
+
+std::expected<TemplateMeta, std::string>
+load_meta(const std::filesystem::path& templateDir) {
+    // u8string(), not string(): `templateDir` comes from a directory walk of a
+    // third-party template provider, and on Windows `.string()` throws for a
+    // name the active code page cannot spell (mcpp#516). A diagnostic that
+    // throws the exception it is trying to report is the worst version of this
+    // bug, and these two are diagnostics.
+    auto dirNameU8 = templateDir.filename().u8string();
+    auto dirName   = std::string(reinterpret_cast<const char*>(dirNameU8.data()),
+                                 dirNameU8.size());
+
+    auto metaPath = templateDir / "template.toml";
+    if (!std::filesystem::exists(metaPath)) {
+        return std::unexpected(std::format(
+            "template '{}' has no template.toml", dirName));
+    }
+    auto doc = mcpp::libs::toml::parse_file(metaPath);
+    if (!doc) {
+        return std::unexpected(std::format(
+            "template '{}': bad template.toml: {}",
+            dirName, doc.error().message));
+    }
+
+    TemplateMeta meta;
+    if (auto v = doc->get_string("template.description"))  meta.description = *v;
+    if (auto v = doc->get_string("template.post_message")) meta.postMessage = *v;
+    if (auto* t = doc->get_table("template")) {
+        if (auto it = t->find("default"); it != t->end() && it->second.is_bool())
+            meta.isDefault = it->second.as_bool();
+        if (auto it = t->find("inject"); it != t->end() && it->second.is_table()) {
+            auto& inj = it->second.as_table();
+            // The bool form declines the injection outright; the table form
+            // keeps it and carries features.
+            if (auto self = inj.find("self");
+                self != inj.end() && self->second.is_bool()) {
+                meta.injectSelf = self->second.as_bool();
+            }
+            if (auto self = inj.find("self");
+                self != inj.end() && self->second.is_table()) {
+                auto& st = self->second.as_table();
+                if (auto f = st.find("features");
+                    f != st.end() && f->second.is_array()) {
+                    for (auto& fv : f->second.as_array())
+                        if (fv.is_string())
+                            meta.injectSelfFeatures.push_back(fv.as_string());
+                }
+            }
+        }
+    }
+    return meta;
+}
+
+std::string template_choice_list(
+    const std::vector<TemplateEntry>& entries) {
+    std::string choices;
+    for (auto const& entry : entries) {
+        if (!choices.empty()) choices += ", ";
+        choices += entry.name;
+    }
+    return choices;
+}
+
+std::expected<const TemplateEntry*, std::string>
+select_template(const std::vector<TemplateEntry>& entries,
+                std::optional<std::string_view> requested) {
+    if (entries.empty()) {
+        return std::unexpected(
+            "package provides no templates (templates/ is empty)");
+    }
+
+    std::size_t defaults = 0;
+    const TemplateEntry* explicitDefault = nullptr;
+    for (auto const& entry : entries) {
+        if (!entry.meta.isDefault) continue;
+        ++defaults;
+        explicitDefault = &entry;
+    }
+    if (defaults > 1) {
+        return std::unexpected(
+            "package declares more than one default template (template.toml "
+            "`default = true` must appear at most once)");
+    }
+
+    if (requested) {
+        for (auto const& entry : entries)
+            if (entry.name == *requested) return &entry;
+        return std::unexpected(std::format(
+            "no template '{}'; available templates: {}",
+            *requested, template_choice_list(entries)));
+    }
+    if (explicitDefault) return explicitDefault;
+    if (entries.size() == 1) return &entries.front();
+    return std::unexpected(std::format(
+        "package declares no default template; choose one explicitly: {}",
+        template_choice_list(entries)));
+}
+
+std::expected<std::vector<TemplateEntry>, std::string>
+list_templates(const std::filesystem::path& packageRoot) {
+    auto dir = packageRoot / "templates";
+    if (!std::filesystem::exists(dir)) {
+        return std::unexpected(std::format(
+            "package ships no templates: there is no directory '{}'", dir.string()));
+    }
+    std::vector<TemplateEntry> out;
+    std::error_code ec;
+    std::filesystem::directory_iterator iterator(dir, ec), end;
+    if (ec) {
+        return std::unexpected(std::format(
+            "cannot enumerate package templates: {}", ec.message()));
+    }
+    while (iterator != end) {
+        const auto e = *iterator;
+        auto status = e.symlink_status(ec);
+        if (ec) {
+            return std::unexpected(std::format(
+                "cannot inspect template provider entry '{}': {}",
+                e.path().string(), ec.message()));
+        }
+        if (std::filesystem::is_symlink(status)) {
+            return std::unexpected(std::format(
+                "template provider entry '{}' is a symlink", e.path().string()));
+        }
+        if (!std::filesystem::is_directory(status)) {
+            iterator.increment(ec);
+            if (ec) {
+                return std::unexpected(std::format(
+                    "cannot enumerate package templates: {}", ec.message()));
+            }
+            continue;
+        }
+        // u8string(), not string(): this is an unfiltered directory walk of a
+        // third-party template provider, and on Windows `.string()` throws for
+        // any directory name the active code page cannot spell (mcpp#516).
+        // The name is validated as "one ASCII atom" three lines down, so a
+        // non-ASCII name still gets refused — it now gets refused with the
+        // message that explains it, instead of aborting the whole command.
+        auto nameU8 = e.path().filename().u8string();
+        auto templateName = std::string(reinterpret_cast<const char*>(nameU8.data()),
+                                        nameU8.size());
+        auto parsedName = mcpp::pm::parse_package_selector(templateName);
+        if (!parsedName || parsedName->namespace_) {
+            return std::unexpected(std::format(
+                "template provider contains invalid template directory '{}': "
+                "name must be one ASCII atom", templateName));
+        }
+        auto meta = load_meta(e.path());
+        if (!meta) return std::unexpected(meta.error());
+        out.push_back({std::move(templateName), std::move(*meta)});
+        iterator.increment(ec);
+        if (ec) {
+            return std::unexpected(std::format(
+                "cannot enumerate package templates: {}", ec.message()));
+        }
+    }
+    std::ranges::sort(out, {}, &TemplateEntry::name);
+    int defaults = 0;
+    for (auto& t : out) defaults += t.meta.isDefault ? 1 : 0;
+    if (defaults > 1) {
+        return std::unexpected(
+            "package declares more than one default template (template.toml "
+            "`default = true` must appear at most once)");
+    }
+    return out;
+}
+
+std::expected<std::string, RenderError>
+render_tokens(std::string_view input, const RenderVars& vars) {
+    auto value_for = [&](std::string_view token)
+        -> std::optional<std::string_view> {
+        if (token == "project.name") return vars.projectName;
+        if (token == "project.namespace") return vars.projectNamespace;
+        if (token == "project.qualifiedName") return vars.projectQualifiedName;
+        if (token == "project.module" && !vars.projectModule.empty()) return vars.projectModule;
+        if (token == "project.cxxNamespace" && !vars.projectCxxNamespace.empty())
+            return vars.projectCxxNamespace;
+        if (token == "template.package.namespace")
+            return vars.templatePackageNamespace;
+        if (token == "template.package.name") return vars.templatePackageName;
+        if (token == "template.package.selector")
+            return vars.templatePackageSelector;
+        if (token == "template.package.version")
+            return vars.templatePackageVersion;
+        if (token == "template.name") return vars.templateName;
+        // One compatibility train for existing template packages.
+        if (token == "self.name") return vars.templatePackageSelector;
+        if (token == "self.version") return vars.templatePackageVersion;
+        return std::nullopt;
+    };
+
+    std::string out;
+    out.reserve(input.size());
+    std::size_t cursor = 0;
+    while (cursor < input.size()) {
+        auto open = input.find("{{", cursor);
+        if (open == std::string_view::npos) {
+            out.append(input.substr(cursor));
+            break;
+        }
+        out.append(input.substr(cursor, open - cursor));
+        auto close = input.find("}}", open + 2);
+        if (close == std::string_view::npos) {
+            return std::unexpected(RenderError{std::format(
+                "unterminated template token at byte {}", open)});
+        }
+        auto token = input.substr(open + 2, close - open - 2);
+        auto value = value_for(token);
+        if (!value) {
+            return std::unexpected(RenderError{std::format(
+                "unknown template token '{{{{{}}}}}'", token)});
+        }
+        out.append(*value); // intentionally never rescanned
+        cursor = close + 2;
+    }
+    return out;
+}
+
+std::expected<void, std::string>
 write_text_file(const std::filesystem::path& path, std::string_view content) {
     std::ofstream os(path, std::ios::binary | std::ios::trunc);
     if (!os) {
@@ -491,9 +536,6 @@ write_text_file(const std::filesystem::path& path, std::string_view content) {
     return {};
 }
 
-// Instantiate templateDir into destDir: `.in` files are rendered (suffix
-// stripped), everything else copied verbatim; template.toml is metadata
-// only and never copied.
 std::expected<void, std::string>
 instantiate(const std::filesystem::path& templateDir,
             const std::filesystem::path& destDir,
@@ -599,9 +641,6 @@ instantiate(const std::filesystem::path& templateDir,
     return {};
 }
 
-// Ensure the generated manifest depends on the template's own package.
-// If the template already declares it (typically via {{self.version}}),
-// nothing is injected — template wins.
 std::expected<void, std::string>
 inject_self_dependency(const std::filesystem::path& manifestPath,
                        const RenderVars& vars,
@@ -648,3 +687,4 @@ inject_self_dependency(const std::filesystem::path& manifestPath,
 }
 
 } // namespace mcpp::scaffold
+

@@ -43,17 +43,12 @@ export namespace mcpp::freestanding {
 // `-dumpmachine`) nothing about the driver's identity says which target is
 // wanted. Omit it and the build silently produces host objects — measured, and
 // the exact shape of the E1 defect this work exists to close.
-inline std::string compile_prefix(const Spec& s, bool targetCxxRuntime = false,
-                                  bool hostedC = false) {
-    std::string out;
-    out += " --target=" + std::string(s.target);
-    for (auto const& f : compile_flags(s, targetCxxRuntime, hostedC)) { out += ' '; out += f; }
-    return out;
-}
+std::string compile_prefix(const Spec& s, bool targetCxxRuntime = false,
+                                  bool hostedC = false);
 
 // Assembly goes through the C driver, which needs the same target selection
 // but none of the C++ dialect flags.
-inline std::string assemble_prefix(const Spec& s) { return compile_prefix(s); }
+std::string assemble_prefix(const Spec& s);
 
 // What the link line must NOT do, spelled as flags:
 //   -nostdlib      no C runtime, no default libraries
@@ -76,7 +71,115 @@ struct LinkInputs {
     std::vector<std::filesystem::path> epilogue;  // after them
 };
 
-inline std::string link_flags(const Spec& s, const LinkInputs& in,
+std::string link_flags(const Spec& s, const LinkInputs& in,
+                              const std::function<std::string(
+                                  const std::filesystem::path&)>& esc);
+
+// The same link, expressed for `ld.lld` itself rather than for a driver.
+//
+// Used when the target's row carries an `lldEmulation` — see the column's
+// comment in mcpp.freestanding.target for the measurement that made this
+// necessary. The two lines are deliberately NOT one function with a flag: a
+// driver line and a linker line share no vocabulary, and writing them together
+// would mean a conditional at every token.
+//
+// WHAT CLANG WOULD HAVE ADDED, AND WHAT IS DELIBERATELY NOT REPRODUCED.
+// Measured on llvm 22.1.8 for the two rows whose driver does reach lld: it
+// passes `-Bstatic`, `-m <emulation>`, `-X`, and three `-L` paths under
+// `lib/clang-runtimes/<triple>/lib` and `lib/clang/22/lib/<triple>`. The `-L`s
+// name directories THAT DO NOT EXIST in this payload — it ships no bare-metal
+// runtime at all — so reproducing them would add three paths to nothing.
+// `-X` discards local symbols, which changes what `nm` reports about an image;
+// a link that silently drops symbols is not the same link.
+std::string link_flags_direct(const Spec& s, const LinkInputs& in,
+                                     const std::function<std::string(
+                                         const std::filesystem::path&)>& esc);
+
+// The map flag, for a linker rather than a driver: no `-Wl,` to route it
+// through.
+std::string map_flag_direct(const std::filesystem::path& artifact,
+                                   const std::function<std::string(
+                                       const std::filesystem::path&)>& esc);
+
+// The link map, for the question only a map can answer on a bare-metal target:
+// why a section is where it is, and why something did or did not get pulled in.
+//
+// A flag on the link rather than a separate edge, because the linker is the
+// only thing that can produce it and it does so as a side effect of the link
+// it is already doing.
+std::string map_flag(const std::filesystem::path& artifact,
+                            const std::function<std::string(
+                                const std::filesystem::path&)>& esc);
+
+// LLD inside the same payload as the driver.
+//
+// Derived from the driver's own path rather than searched for, because a
+// search is exactly how the wrong linker gets picked. Returns "" when the
+// payload has no LLD, and the caller must treat that as a hard error rather
+// than falling back to `-fuse-ld=lld` — falling back is the failure.
+std::filesystem::path resolve_lld(const std::filesystem::path& driver);
+
+// THE ELF LINKER OF A PAYLOAD, under any of the names lld answers to:
+// `ld.lld`, the generic `lld`, or `lld-link` -- one program that takes its
+// flavour from its name or from a leading `-flavor`. A payload that ships the
+// COFF name alone (the llvm payload for Windows) still links an ELF file with
+// `-flavor gnu`, which the caller adds unless the name is `ld.lld`.
+std::filesystem::path resolve_lld_any(const std::filesystem::path& driver);
+
+// llvm-objcopy inside the same payload as the driver, for the flat image a
+// flasher takes. Derived from the driver's path for the same reason
+// `resolve_lld` is: a search is how the wrong tool gets picked. Returns "" for
+// a hosted target — a loader wants the ELF, so there is nothing to convert.
+std::filesystem::path
+resolve_objcopy(const std::filesystem::path& driver, std::string_view triple);
+
+// Does this look like LLD? Checked against the linker's own `--version`
+// output rather than its filename, because the filename is exactly what was
+// wrong in the failure this guards.
+bool version_output_is_lld(std::string_view versionText);
+
+// The diagnostic for the case above. Its own function so the wording is
+// asserted in one place and cannot drift between call sites.
+std::string wrong_linker_message(const std::filesystem::path& linker,
+                                        std::string_view versionText);
+
+// ── Size summary ───────────────────────────────────────────────────────────
+//
+// The core constraint on a bare-metal target is CAPACITY, and mcpp already
+// knows the number the moment the link finishes. Not printing it means every
+// user runs `size` themselves — and the ones who do not find out the image no
+// longer fits when the flasher refuses it.
+//
+// Parsed rather than passed through so the shape is mcpp's, not the tool's:
+// `llvm-size` and GNU `size` differ in their headers, and a build that printed
+// one tool's table would change appearance with the toolchain.
+struct SizeSummary { long long text = 0, data = 0, bss = 0; };
+
+long long size_total(const SizeSummary& s);
+
+// Parse the Berkeley-format second line: "   text	   data	    bss	    dec …".
+std::optional<SizeSummary> parse_size_output(std::string_view out);
+
+// `llvm-size` beside the driver, same derivation as the linker and objcopy.
+std::filesystem::path resolve_size_tool(const std::filesystem::path& driver);
+
+} // namespace mcpp::freestanding
+
+module :private;
+
+namespace mcpp::freestanding {
+
+std::string compile_prefix(const Spec& s, bool targetCxxRuntime,
+                                  bool hostedC) {
+    std::string out;
+    out += " --target=" + std::string(s.target);
+    for (auto const& f : compile_flags(s, targetCxxRuntime, hostedC)) { out += ' '; out += f; }
+    return out;
+}
+
+std::string assemble_prefix(const Spec& s) { return compile_prefix(s); }
+
+std::string link_flags(const Spec& s, const LinkInputs& in,
                               const std::function<std::string(
                                   const std::filesystem::path&)>& esc)
 {
@@ -107,23 +210,7 @@ inline std::string link_flags(const Spec& s, const LinkInputs& in,
     return out;
 }
 
-// The same link, expressed for `ld.lld` itself rather than for a driver.
-//
-// Used when the target's row carries an `lldEmulation` — see the column's
-// comment in mcpp.freestanding.target for the measurement that made this
-// necessary. The two lines are deliberately NOT one function with a flag: a
-// driver line and a linker line share no vocabulary, and writing them together
-// would mean a conditional at every token.
-//
-// WHAT CLANG WOULD HAVE ADDED, AND WHAT IS DELIBERATELY NOT REPRODUCED.
-// Measured on llvm 22.1.8 for the two rows whose driver does reach lld: it
-// passes `-Bstatic`, `-m <emulation>`, `-X`, and three `-L` paths under
-// `lib/clang-runtimes/<triple>/lib` and `lib/clang/22/lib/<triple>`. The `-L`s
-// name directories THAT DO NOT EXIST in this payload — it ships no bare-metal
-// runtime at all — so reproducing them would add three paths to nothing.
-// `-X` discards local symbols, which changes what `nm` reports about an image;
-// a link that silently drops symbols is not the same link.
-inline std::string link_flags_direct(const Spec& s, const LinkInputs& in,
+std::string link_flags_direct(const Spec& s, const LinkInputs& in,
                                      const std::function<std::string(
                                          const std::filesystem::path&)>& esc)
 {
@@ -148,9 +235,7 @@ inline std::string link_flags_direct(const Spec& s, const LinkInputs& in,
     return out;
 }
 
-// The map flag, for a linker rather than a driver: no `-Wl,` to route it
-// through.
-inline std::string map_flag_direct(const std::filesystem::path& artifact,
+std::string map_flag_direct(const std::filesystem::path& artifact,
                                    const std::function<std::string(
                                        const std::filesystem::path&)>& esc)
 {
@@ -158,13 +243,7 @@ inline std::string map_flag_direct(const std::filesystem::path& artifact,
     return " -Map=" + esc(m);
 }
 
-// The link map, for the question only a map can answer on a bare-metal target:
-// why a section is where it is, and why something did or did not get pulled in.
-//
-// A flag on the link rather than a separate edge, because the linker is the
-// only thing that can produce it and it does so as a side effect of the link
-// it is already doing.
-inline std::string map_flag(const std::filesystem::path& artifact,
+std::string map_flag(const std::filesystem::path& artifact,
                             const std::function<std::string(
                                 const std::filesystem::path&)>& esc)
 {
@@ -172,13 +251,7 @@ inline std::string map_flag(const std::filesystem::path& artifact,
     return " -Wl,-Map=" + esc(m);
 }
 
-// LLD inside the same payload as the driver.
-//
-// Derived from the driver's own path rather than searched for, because a
-// search is exactly how the wrong linker gets picked. Returns "" when the
-// payload has no LLD, and the caller must treat that as a hard error rather
-// than falling back to `-fuse-ld=lld` — falling back is the failure.
-inline std::filesystem::path resolve_lld(const std::filesystem::path& driver) {
+std::filesystem::path resolve_lld(const std::filesystem::path& driver) {
     if (driver.empty()) return {};
     const auto bin = driver.parent_path();
     std::error_code ec;
@@ -189,12 +262,7 @@ inline std::filesystem::path resolve_lld(const std::filesystem::path& driver) {
     return {};
 }
 
-// THE ELF LINKER OF A PAYLOAD, under any of the names lld answers to:
-// `ld.lld`, the generic `lld`, or `lld-link` -- one program that takes its
-// flavour from its name or from a leading `-flavor`. A payload that ships the
-// COFF name alone (the llvm payload for Windows) still links an ELF file with
-// `-flavor gnu`, which the caller adds unless the name is `ld.lld`.
-inline std::filesystem::path resolve_lld_any(const std::filesystem::path& driver) {
+std::filesystem::path resolve_lld_any(const std::filesystem::path& driver) {
     if (auto p = resolve_lld(driver); !p.empty()) return p;
     if (driver.empty()) return {};
     std::error_code ec;
@@ -205,11 +273,7 @@ inline std::filesystem::path resolve_lld_any(const std::filesystem::path& driver
     return {};
 }
 
-// llvm-objcopy inside the same payload as the driver, for the flat image a
-// flasher takes. Derived from the driver's path for the same reason
-// `resolve_lld` is: a search is how the wrong tool gets picked. Returns "" for
-// a hosted target — a loader wants the ELF, so there is nothing to convert.
-inline std::filesystem::path
+std::filesystem::path
 resolve_objcopy(const std::filesystem::path& driver, std::string_view triple) {
     if (driver.empty()) return {};
     if (!resolve(triple)) return {};      // not a bare-metal target we know
@@ -223,16 +287,11 @@ resolve_objcopy(const std::filesystem::path& driver, std::string_view triple) {
     return {};
 }
 
-// Does this look like LLD? Checked against the linker's own `--version`
-// output rather than its filename, because the filename is exactly what was
-// wrong in the failure this guards.
-inline bool version_output_is_lld(std::string_view versionText) {
+bool version_output_is_lld(std::string_view versionText) {
     return versionText.find("LLD") != std::string_view::npos;
 }
 
-// The diagnostic for the case above. Its own function so the wording is
-// asserted in one place and cannot drift between call sites.
-inline std::string wrong_linker_message(const std::filesystem::path& linker,
+std::string wrong_linker_message(const std::filesystem::path& linker,
                                         std::string_view versionText)
 {
     std::string firstLine(versionText.substr(0, versionText.find('\n')));
@@ -245,22 +304,9 @@ inline std::string wrong_linker_message(const std::filesystem::path& linker,
         linker.string(), firstLine.empty() ? "(no output)" : firstLine);
 }
 
-// ── Size summary ───────────────────────────────────────────────────────────
-//
-// The core constraint on a bare-metal target is CAPACITY, and mcpp already
-// knows the number the moment the link finishes. Not printing it means every
-// user runs `size` themselves — and the ones who do not find out the image no
-// longer fits when the flasher refuses it.
-//
-// Parsed rather than passed through so the shape is mcpp's, not the tool's:
-// `llvm-size` and GNU `size` differ in their headers, and a build that printed
-// one tool's table would change appearance with the toolchain.
-struct SizeSummary { long long text = 0, data = 0, bss = 0; };
+long long size_total(const SizeSummary& s) { return s.text + s.data + s.bss; }
 
-inline long long size_total(const SizeSummary& s) { return s.text + s.data + s.bss; }
-
-// Parse the Berkeley-format second line: "   text	   data	    bss	    dec …".
-inline std::optional<SizeSummary> parse_size_output(std::string_view out) {
+std::optional<SizeSummary> parse_size_output(std::string_view out) {
     std::size_t nl = out.find('\n');
     if (nl == std::string_view::npos) return std::nullopt;
     auto row = out.substr(nl + 1);
@@ -281,8 +327,7 @@ inline std::optional<SizeSummary> parse_size_output(std::string_view out) {
     return std::nullopt;
 }
 
-// `llvm-size` beside the driver, same derivation as the linker and objcopy.
-inline std::filesystem::path resolve_size_tool(const std::filesystem::path& driver) {
+std::filesystem::path resolve_size_tool(const std::filesystem::path& driver) {
     if (driver.empty()) return {};
     const auto bin = driver.parent_path();
     std::error_code ec;
@@ -294,3 +339,4 @@ inline std::filesystem::path resolve_size_tool(const std::filesystem::path& driv
 }
 
 } // namespace mcpp::freestanding
+

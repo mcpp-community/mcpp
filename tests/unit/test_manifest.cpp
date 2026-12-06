@@ -528,7 +528,9 @@ zeta.last = "1.0.0"
         .namespace_ = "mcpplibs.cmdline", .shortName = "extra", .version = "0.1.0",
     });
     if (auto&& failed = expect(fatal(nested.has_value())); !failed) failed << nested.error();
-    expect(ne(nested->find("\"mcpplibs.cmdline.extra\" = \"0.1.0\""), std::string::npos)) << *nested;
+    // The canonical form (mcpp#1043): the prefix is quoted, the longer key is not.
+    expect(ne(nested->find("\"mcpplibs.cmdline\" = \"0.2.0\""), std::string::npos)) << *nested;
+    expect(ne(nested->find("\nmcpplibs.cmdline.extra = \"0.1.0\""), std::string::npos)) << *nested;
     auto parsed = mcpp::manifest::parse_string(*nested);
     if (auto&& failed = expect(fatal(parsed.has_value())); !failed) failed << parsed.error().format();
     expect(eq(parsed->dependencies.size(), 5u));
@@ -7611,4 +7613,88 @@ runner = true
     std::string all;
     for (auto const& w : m->schemaWarnings) { all += w; all += '\n'; }
     expect(all.find("runner") == std::string::npos) << all;
+}};
+
+// [package] agent_skill_doc (design 2026-12-06 §4.6.1): a path, or a table of a
+// path and the lines to print; a path inside the package.
+UTest agent_skill_doc_is_a_path_or_a_table{"Manifest/AgentSkillDocIsAPathOrATable", [] {
+    const auto with = [](std::string_view value) {
+        return mcpp::manifest::parse_string(std::format(
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nagent_skill_doc = {}\n", value));
+    };
+    auto none = mcpp::manifest::parse_string("[package]\nname = \"lib\"\nversion = \"0.1.0\"\n");
+    if (auto&& failed = expect(fatal(none.has_value())); !failed) failed << none.error().format();
+    expect(none->package.agentSkillDoc.empty());
+    auto path = with("\"docs/skill.md\"");
+    if (auto&& failed = expect(fatal(path.has_value())); !failed) failed << path.error().format();
+    expect(eq(path->package.agentSkillDoc, "docs/skill.md"));
+    expect(!path->package.agentSkillDocLines.has_value());
+    auto table = with("{ path = \"README.md\", lines = 150 }");
+    if (auto&& failed = expect(fatal(table.has_value())); !failed) failed << table.error().format();
+    expect(eq(table->package.agentSkillDoc, "README.md"));
+    expect(eq(table->package.agentSkillDocLines.value_or(0), 150u));
+    for (auto const* refused : {"\"/etc/passwd\"", "\"../other/README.md\"", "{ lines = 10 }",
+                                "{ path = \"a.md\", lines = 0 }", "{ path = \"a.md\", limit = false }", "42"}) {
+        auto m = with(refused);
+        expect(!m.has_value()) << refused;
+        if (!m) expect(ne(m.error().format().find("agent_skill_doc"), std::string::npos)) << m.error().format();
+    }
+}};
+
+// mcpp#1043: a key that is a value and the prefix of another is refused once, at
+// the shorter key, with the line that quotes it.
+UTest a_prefix_key_is_refused_with_the_quoting_help{"Manifest/APrefixKeyIsRefusedWithTheQuotingHelp", [] {
+    auto m = mcpp::manifest::parse_string(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\n"
+        "mcpplibs.mwrap = { version = \"0.1.0\", features = [\"zlib\"] }\n"
+        "mcpplibs.mwrap.opencv = \"4.12.0\"\nmcpplibs.mwrap.zlib = \"1.3.2\"\n");
+    expect(fatal(!m.has_value()));
+    const auto text = m.error().format();
+    expect(ne(text.find("`mcpplibs.mwrap` is a value here, and a table for `mcpplibs.mwrap.opencv` (line 6) and 1 more key"),
+              std::string::npos)) << text;
+    expect(ne(text.find("help: quote the shorter key: \"mcpplibs.mwrap\" = { version = \"0.1.0\", features = [\"zlib\"] }"),
+              std::string::npos)) << text;
+    auto quoted = mcpp::manifest::parse_string(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\n"
+        "\"mcpplibs.mwrap\" = { version = \"0.1.0\", features = [\"zlib\"] }\n"
+        "mcpplibs.mwrap.opencv = \"4.12.0\"\nmcpplibs.mwrap.zlib = \"1.3.2\"\n");
+    if (auto&& failed = expect(fatal(quoted.has_value())); !failed) failed << quoted.error().format();
+    expect(eq(quoted->dependencies.size(), 3u));
+    expect(eq(quoted->dependencies.at("mcpplibs.mwrap.opencv").version, "4.12.0"));
+}};
+
+// `mcpp add` writes the canonical form: a prefix added beside its children is
+// the quoted key, and the children stay dotted.
+UTest add_quotes_the_prefix_it_writes{"ManifestEditor/AddQuotesThePrefixItWrites", [] {
+    const std::string source = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n"
+                               "mcpplibs.mwrap.opencv = \"4.12.0\"\n";
+    auto edited = mcpp::manifest::upsert_dependency_text(source, {
+        .namespace_ = "mcpplibs", .shortName = "mwrap", .version = "0.1.0",
+    });
+    if (auto&& failed = expect(fatal(edited.has_value())); !failed) failed << edited.error();
+    expect(ne(edited->find("\"mcpplibs.mwrap\" = \"0.1.0\""), std::string::npos)) << *edited;
+    expect(ne(edited->find("\nmcpplibs.mwrap.opencv = \"4.12.0\""), std::string::npos)) << *edited;
+    auto parsed = mcpp::manifest::parse_string(*edited);
+    if (auto&& failed = expect(fatal(parsed.has_value())); !failed) failed << parsed.error().format();
+    expect(eq(parsed->dependencies.size(), 2u));
+}};
+
+// `mcpp add xim:<name>`: the project environment's table, in the forms the key
+// `when` has; `mcpp remove` takes the entry and an empty header out.
+UTest the_workspace_table_takes_a_tool_and_gives_it_back{"ManifestEditor/TheWorkspaceTableTakesAToolAndGivesItBack", [] {
+    const std::string source = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+    auto always = mcpp::manifest::upsert_workspace_text(source, "xim", "fx", "39.2.0");
+    if (auto&& failed = expect(fatal(always.has_value())); !failed) failed << always.error();
+    expect(ne(always->find("[xlings.workspace]\n\"xim:fx\" = \"39.2.0\""), std::string::npos)) << *always;
+    auto run = mcpp::manifest::upsert_workspace_text(*always, "xim", "fx", "39.2.0", "run");
+    if (auto&& failed = expect(fatal(run.has_value())); !failed) failed << run.error();
+    expect(ne(run->find("\"xim:fx\" = { version = \"39.2.0\", when = \"run\" }"), std::string::npos)) << *run;
+    expect(eq(run->find("\"xim:fx\" = \"39.2.0\""), std::string::npos)) << *run;
+    auto removed = mcpp::manifest::remove_workspace_text(*run, "xim", "fx");
+    if (auto&& failed = expect(fatal(removed.has_value() && removed->has_value())); !failed) failed << *run;
+    expect(eq((*removed)->find("xim:fx"), std::string::npos)) << **removed;
+    expect(eq((*removed)->find("[xlings.workspace]"), std::string::npos)) << **removed;
+    auto absent = mcpp::manifest::remove_workspace_text(source, "xim", "fx");
+    expect(fatal(absent.has_value()));
+    expect(!absent->has_value());
 }};

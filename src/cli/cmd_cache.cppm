@@ -4,8 +4,33 @@
 export module mcpp.cli.cmd_cache;
 
 import std;
-import mcpplibs.mwrap.libc;
 import mcpplibs.cmdline;
+
+namespace mcpp::cli {
+
+export int cmd_cache_dir(const mcpplibs::cmdline::ParsedArgs& /*parsed*/);
+
+export int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_cache_info(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_cache_prune(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// THE CACHE, THEN THE STORE (design 2026-11-22 §3.11). The store's payloads
+// are collected by the provider, whose one implementation keeps what anything
+// references; mcpp's part is its roots: with `--older-than`, the roots of
+// payloads no build used for that long are removed first.
+export int cmd_cache_gc(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_cache_clean(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_cache_verify(const mcpplibs::cmdline::ParsedArgs& /*parsed*/);
+
+} // namespace mcpp::cli
+
+module :private;
+
+import mcpplibs.mwrap.libc;
 import mcpp.bmi_cache.maintenance;
 import mcpp.config;
 import mcpp.provider.roots;
@@ -17,11 +42,11 @@ namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::cli {
 
-export int cmd_cache_dir(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
+int cmd_cache_dir(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
     return mcpp::bmi_cache::cache_dir();
 }
 
-export int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // `--format json` is enveloped; `--json` keeps the payload it shipped
     // with (`{root, entries}` at the top level, which this repo's own e2e
     // asserts). Spelling compatibility is not payload compatibility, and
@@ -42,7 +67,7 @@ export int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::bmi_cache::cache_list(parsed.is_flag_set("json"));
 }
 
-export int cmd_cache_info(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_cache_info(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::string needle = parsed.positional(0);
     if (needle.empty()) {
         mcpp::ui::error("usage: mcpp cache info <pkg>@<ver>");
@@ -51,15 +76,11 @@ export int cmd_cache_info(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::bmi_cache::cache_info(needle);
 }
 
-export int cmd_cache_prune(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_cache_prune(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::bmi_cache::cache_prune(parsed.option_or_empty("older-than").value());
 }
 
-// THE CACHE, THEN THE STORE (design 2026-11-22 §3.11). The store's payloads
-// are collected by the provider, whose one implementation keeps what anything
-// references; mcpp's part is its roots: with `--older-than`, the roots of
-// payloads no build used for that long are removed first.
-export int cmd_cache_gc(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_cache_gc(const mcpplibs::cmdline::ParsedArgs& parsed) {
     const bool dryRun = parsed.is_flag_set("dry-run");
     const auto olderThan = parsed.option_or_empty("older-than").value();
     if (int rc = mcpp::bmi_cache::cache_gc(parsed.option_or_empty("max-size").value(), olderThan, dryRun); rc != 0)
@@ -87,7 +108,7 @@ export int cmd_cache_gc(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::config::collect_store(*cfg, dryRun);
 }
 
-export int cmd_cache_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_cache_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::bmi_cache::cache_clean(parsed.is_flag_set("deps"),
                                         parsed.is_flag_set("std"),
                                         parsed.is_flag_set("tools"),
@@ -95,8 +116,9 @@ export int cmd_cache_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
                                         parsed.is_flag_set("legacy"));
 }
 
-export int cmd_cache_verify(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
+int cmd_cache_verify(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
     return mcpp::bmi_cache::cache_verify();
 }
 
 } // namespace mcpp::cli
+

@@ -77,6 +77,8 @@ std::string subjects(std::span<const std::string> names, std::size_t limit = 5);
 
 } // namespace mcpp::notice
 
+module :private;
+
 namespace mcpp::notice {
 
 const Kind* find(std::string_view domain) {

@@ -13,108 +13,11 @@ module;
 export module mcpp.build.build_program;
 
 import std;
-import mcpp.diag;   // structured diagnostics of build programs (#734 E11)
 import mcpp.home;      // cache_root — the global home of the engine's compiled module (#748)
-import mcpp.log;       // the compile of a build program is timestamped in the verbose log
 import mcpp.manifest;
-import mcpp.effects;
-import mcpp.runtime.launch_env;
-import mcpp.run;
-import mcpp.pm.mangle;        // imported_module_names -- what build.mcpp asks for
-import mcpp.pm.compat.registry;   // a deprecated reading a typed reader applied
-import mcpp.toolchain.cppfly;        // std_flag (dialect- and c++fly-aware -std= spelling)
-import mcpp.toolchain.dialect;       // CommandDialect — gnu vs cl.exe spellings
-import mcpp.toolchain.fingerprint;   // hash_file / hash_string (FNV-1a, 16 hex)
-import mcpp.build.cmdlimits;
-import mcpp.build.unit_cache;       // Stamp: how a recorded file is compared
-import nlohmann.json;                // programs.json, the record of a group's programs
-import mcpp.build.directives;        // the directive definition table (own module: see its header)
-import mcpp.build.progress;          // the program's line (build progress design 2026-09-29)
 import mcpp.build.refusal;           // the machine-readable identity of a refusal
-import mcpp.build.hostprogram;       // the bundled `mcpp` module's text (own module: see its header)
-import mcpp.build.resources;         // compile_utf8_manifest — the build program speaks UTF-8 (#693)
-import mcpp.toolchain.hostflags;     // the shared host-compile flag producer
-import mcpp.toolchain.linkmodel;     // shared C-library / clang-cfg-bypass model
 import mcpp.toolchain.model;         // Toolchain, PayloadPaths, is_clang/is_musl_target/is_mingw_target
-import mcpp.toolchain.registry;      // archive_tool
-import mcpp.toolchain.stdmod;        // ensure_built — the SAME std BMI the main build uses
-import mcpp.toolchain.triple;        // host_triple (MCPP_HOST contract value)
-import mcpp.ui;
-import mcpp.version;         // MCPP_VERSION — the hint names the engine the reader is on
-import mcpp.invocation;
 import mcpplibs.os;                  // from_utf8: a recorded path back to a path
-
-namespace {
-// #734 E11: a build program's structured diagnostics, in the engine's own form.
-// Called at both sites that report advisories -- the run path and the cache
-// hit -- for the reason stated there: a replayed record must say what the run
-// said.
-void report_stated_diagnostics(std::string_view packageName,
-                               const mcpp::build::directives::Directives& d) {
-    namespace dirs = mcpp::build::directives;
-    for (auto const& sd : dirs::stated_diagnostics(d)) {
-        const auto sev = sd.severity == "note"     ? mcpp::diag::Severity::Note
-                       : sd.severity == "degraded" ? mcpp::diag::Severity::Degraded
-                                                   : mcpp::diag::Severity::Warning;
-        mcpp::diag::report(sev, std::format("build.mcpp/{}", packageName),
-                           packageName.empty() ? sd.message
-                                               : std::format("{}: {}", packageName, sd.message),
-                           sd.impact, sd.hint);
-    }
-}
-// Design 2026-11-19 §8.4: a tool `mcpp::dep_bin` was asked for that no edge
-// and no feature declares. The program received "" -- which also reads as a
-// tool the build machine lacks -- so the engine names the declaration.
-void report_undeclared_tools(std::string_view packageName,
-                             const mcpp::build::directives::Directives& d) {
-    namespace dirs = mcpp::build::directives;
-    std::set<std::string> said;
-    for (auto const& raw : d.at(dirs::Slot::UndeclaredTools)) {
-        if (!said.insert(raw).second) continue;
-        const auto tab = raw.find('\t');
-        const auto pkg  = raw.substr(0, tab);
-        const auto tool = tab == std::string::npos ? std::string{} : raw.substr(tab + 1);
-        mcpp::diag::report(mcpp::diag::Severity::Warning, "build-program/undeclared-tool",
-            std::format("{}: the build program asked for the tool '{}' of '{}', which no "
-                        "dependency edge and no active feature declares",
-                        packageName, tool, pkg),
-            "mcpp::dep_bin answered \"\", and the program ran without the tool",
-            std::format("declare it on the edge, `\"{}\" = {{ ..., tools = [\"{}\"] }}` under "
-                        "[build-dependencies], or in the providing package's feature, "
-                        "`[features.<name>] tools = [\"{}\"]`", pkg, tool, tool));
-    }
-}
-// Design 2026-11-21 §3.7: a deprecated reading a typed reader applied
-// (`<id>\t<question>\t<spellings>`), warned by the registry's row on every run
-// that applies it, a replay included: the answer is one of several, and the
-// reading ends at the row's floor.
-void report_deprecated_readings(std::string_view packageName,
-                                const mcpp::build::directives::Directives& d) {
-    namespace dirs = mcpp::build::directives;
-    namespace compat = mcpp::pm::compat;
-    std::set<std::string> said;
-    for (auto const& raw : d.at(dirs::Slot::DeprecatedReadings)) {
-        if (!said.insert(raw).second) continue;
-        const auto t1 = raw.find('\t');
-        const auto t2 = t1 == std::string::npos ? t1 : raw.find('\t', t1 + 1);
-        const auto id = raw.substr(0, t1);
-        const auto question = t1 == std::string::npos ? std::string{} : raw.substr(t1 + 1, t2 - t1 - 1);
-        const auto which = t2 == std::string::npos ? std::string{} : raw.substr(t2 + 1);
-        const auto* row = compat::find_deprecation(id);
-        if (!row) continue;   // a reading this engine never deprecated: nothing to say about it
-        // What to write, as every deprecation's warning says it ("Write ... instead").
-        const auto instead = which.empty()
-            ? std::string("another name for one of the packages (the two differ only in characters "
-                          "a contract variable cannot hold)")
-            : std::format("one of {}", which);
-        compat::record_use(id, std::format("{}'s build.mcpp", packageName), question, true, instead);
-        mcpp::diag::warning(row->domain, std::format(
-            "{}: build.mcpp asks {}, which several dependencies answer, and received the first; "
-            "the reading is {}. Write {} instead.", packageName, question,
-            compat::deprecation_clause(*row), instead));
-    }
-}
-} // namespace
 
 export namespace mcpp::build {
 
@@ -487,75 +390,16 @@ struct BuildProgramEnv {
 // The suffix selects the fact: `DIR` (the payload directory), `SOURCE` and
 // `PROGRAM` (where it came from, mcpp#755), read back by `xpkg_source` and
 // `xpkg_program`.
-std::string response_file_body(std::span<const std::string> args, bool gnuQuoting) {
-    std::string body;
-    for (auto const& a : args) {
-        if (gnuQuoting) {
-            // GNU TOKENIZATION TREATS A BACKSLASH AS AN ESCAPE, INCLUDING INSIDE
-            // QUOTES -- which is where this differs from a POSIX shell, and where
-            // the first attempt at this function was wrong. A Windows path
-            // written plainly arrives with its separators eaten: clang read
-            // `D:\a\mcpp-plugins\...` back as `D:amcpp-plugins...` and
-            // reported `no such file or directory`, and single-quoting it changed
-            // nothing. Measured with clang 22.1.8: a response file holding
-            // `'-DX=a\b'` yields `X=ab`, and one holding `-DX=a\\b` yields
-            // `X=a\b`. So every backslash is doubled and every quote escaped,
-            // and whitespace is handled by quoting the whole argument.
-            const bool quote = a.find_first_of(" \t") != std::string::npos;
-            if (quote) body.push_back('"');
-            for (char c : a) {
-                if (c == '\\' || c == '"') body.push_back('\\');
-                body.push_back(c);
-            }
-            if (quote) body.push_back('"');
-            body.push_back('\n');
-            continue;
-        }
-        // Windows tokenization (cl, clang-cl): a backslash is literal except
-        // before a quote, so only whitespace and quotes need handling.
-        if (a.find_first_of(" \t\"") == std::string::npos) {
-            body += a;
-            body.push_back('\n');
-            continue;
-        }
-        body.push_back('"');
-        std::size_t slashes = 0;
-        for (char c : a) {
-            if (c == '\\') { ++slashes; body.push_back(c); continue; }
-            if (c == '"') { body.append(slashes, '\\'); body += "\\\""; }
-            else body.push_back(c);
-            slashes = 0;
-        }
-        // A run of backslashes that ends the argument would escape the closing
-        // quote, so it is doubled.
-        body.append(slashes, '\\');
-        body += "\"\n";
-    }
-    return body;
-}
+std::string response_file_body(std::span<const std::string> args, bool gnuQuoting);
 
 // The key a payload is published under: `<NS>_<NAME>`, or `<NAME>` bare.
-inline std::string xpkg_env_key(std::string_view ns, std::string_view name) {
-    std::string out;
-    auto put = [&](std::string_view s) {
-        for (char c : s)
-            out += (c >= 'a' && c <= 'z') ? char(c - 'a' + 'A')
-                 : ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) ? c : '_';
-    };
-    if (!ns.empty()) { put(ns); out += '_'; }
-    put(name);
-    return out;
-}
+std::string xpkg_env_key(std::string_view ns, std::string_view name);
 
-inline std::string xpkg_env_var(std::string_view ns, std::string_view name,
-                                std::string_view suffix = "DIR") {
-    return std::format("MCPP_XPKG_{}_{}", xpkg_env_key(ns, name), suffix);
-}
+std::string xpkg_env_var(std::string_view ns, std::string_view name,
+                                std::string_view suffix = "DIR");
 
 // What a reader of `xpkg_*` reads when several payloads answer the key (§3.7).
-inline std::string xpkg_ambiguous_var(std::string_view ns, std::string_view name) {
-    return "MCPP_XPKG_AMBIGUOUS_" + xpkg_env_key(ns, name);
-}
+std::string xpkg_ambiguous_var(std::string_view ns, std::string_view name);
 
 // THE CONTENT OF A RESPONSE FILE CARRYING `args`, one argument per line.
 //
@@ -689,11 +533,187 @@ void publish_by_variable(std::vector<std::pair<std::string, std::string>>& e,
 
 } // namespace mcpp::build
 
+module :private;
+
+import mcpp.diag;   // structured diagnostics of build programs (#734 E11)
+import mcpp.log;       // the compile of a build program is timestamped in the verbose log
+import mcpp.effects;
+import mcpp.runtime.launch_env;
+import mcpp.run;
+import mcpp.pm.mangle;        // imported_module_names -- what build.mcpp asks for
+import mcpp.pm.compat.registry;   // a deprecated reading a typed reader applied
+import mcpp.toolchain.cppfly;        // std_flag (dialect- and c++fly-aware -std= spelling)
+import mcpp.toolchain.dialect;       // CommandDialect — gnu vs cl.exe spellings
+import mcpp.toolchain.fingerprint;   // hash_file / hash_string (FNV-1a, 16 hex)
+import mcpp.build.cmdlimits;
+import mcpp.build.unit_cache;       // Stamp: how a recorded file is compared
+import nlohmann.json;                // programs.json, the record of a group's programs
+import mcpp.build.directives;        // the directive definition table (own module: see its header)
+import mcpp.build.progress;          // the program's line (build progress design 2026-09-29)
+import mcpp.build.hostprogram;       // the bundled `mcpp` module's text (own module: see its header)
+import mcpp.build.resources;         // compile_utf8_manifest — the build program speaks UTF-8 (#693)
+import mcpp.toolchain.hostflags;     // the shared host-compile flag producer
+import mcpp.toolchain.linkmodel;     // shared C-library / clang-cfg-bypass model
+import mcpp.toolchain.registry;      // archive_tool
+import mcpp.toolchain.stdmod;        // ensure_built — the SAME std BMI the main build uses
+import mcpp.toolchain.triple;        // host_triple (MCPP_HOST contract value)
+import mcpp.ui;
+import mcpp.version;         // MCPP_VERSION — the hint names the engine the reader is on
+import mcpp.invocation;
+import mcpp.cps;
+import mcpp.cps.usage;
+import mcpp.manifest.flag_words;
+import mcpp.toolchain.target_rows;
+
+namespace {
+// #734 E11: a build program's structured diagnostics, in the engine's own form.
+// Called at both sites that report advisories -- the run path and the cache
+// hit -- for the reason stated there: a replayed record must say what the run
+// said.
+void report_stated_diagnostics(std::string_view packageName,
+                               const mcpp::build::directives::Directives& d) {
+    namespace dirs = mcpp::build::directives;
+    for (auto const& sd : dirs::stated_diagnostics(d)) {
+        const auto sev = sd.severity == "note"     ? mcpp::diag::Severity::Note
+                       : sd.severity == "degraded" ? mcpp::diag::Severity::Degraded
+                                                   : mcpp::diag::Severity::Warning;
+        mcpp::diag::report(sev, std::format("build.mcpp/{}", packageName),
+                           packageName.empty() ? sd.message
+                                               : std::format("{}: {}", packageName, sd.message),
+                           sd.impact, sd.hint);
+    }
+}
+// Design 2026-11-19 §8.4: a tool `mcpp::dep_bin` was asked for that no edge
+// and no feature declares. The program received "" -- which also reads as a
+// tool the build machine lacks -- so the engine names the declaration.
+void report_undeclared_tools(std::string_view packageName,
+                             const mcpp::build::directives::Directives& d) {
+    namespace dirs = mcpp::build::directives;
+    std::set<std::string> said;
+    for (auto const& raw : d.at(dirs::Slot::UndeclaredTools)) {
+        if (!said.insert(raw).second) continue;
+        const auto tab = raw.find('\t');
+        const auto pkg  = raw.substr(0, tab);
+        const auto tool = tab == std::string::npos ? std::string{} : raw.substr(tab + 1);
+        mcpp::diag::report(mcpp::diag::Severity::Warning, "build-program/undeclared-tool",
+            std::format("{}: the build program asked for the tool '{}' of '{}', which no "
+                        "dependency edge and no active feature declares",
+                        packageName, tool, pkg),
+            "mcpp::dep_bin answered \"\", and the program ran without the tool",
+            std::format("declare it on the edge, `\"{}\" = {{ ..., tools = [\"{}\"] }}` under "
+                        "[build-dependencies], or in the providing package's feature, "
+                        "`[features.<name>] tools = [\"{}\"]`", pkg, tool, tool));
+    }
+}
+// Design 2026-11-21 §3.7: a deprecated reading a typed reader applied
+// (`<id>\t<question>\t<spellings>`), warned by the registry's row on every run
+// that applies it, a replay included: the answer is one of several, and the
+// reading ends at the row's floor.
+void report_deprecated_readings(std::string_view packageName,
+                                const mcpp::build::directives::Directives& d) {
+    namespace dirs = mcpp::build::directives;
+    namespace compat = mcpp::pm::compat;
+    std::set<std::string> said;
+    for (auto const& raw : d.at(dirs::Slot::DeprecatedReadings)) {
+        if (!said.insert(raw).second) continue;
+        const auto t1 = raw.find('\t');
+        const auto t2 = t1 == std::string::npos ? t1 : raw.find('\t', t1 + 1);
+        const auto id = raw.substr(0, t1);
+        const auto question = t1 == std::string::npos ? std::string{} : raw.substr(t1 + 1, t2 - t1 - 1);
+        const auto which = t2 == std::string::npos ? std::string{} : raw.substr(t2 + 1);
+        const auto* row = compat::find_deprecation(id);
+        if (!row) continue;   // a reading this engine never deprecated: nothing to say about it
+        // What to write, as every deprecation's warning says it ("Write ... instead").
+        const auto instead = which.empty()
+            ? std::string("another name for one of the packages (the two differ only in characters "
+                          "a contract variable cannot hold)")
+            : std::format("one of {}", which);
+        compat::record_use(id, std::format("{}'s build.mcpp", packageName), question, true, instead);
+        mcpp::diag::warning(row->domain, std::format(
+            "{}: build.mcpp asks {}, which several dependencies answer, and received the first; "
+            "the reading is {}. Write {} instead.", packageName, question,
+            compat::deprecation_clause(*row), instead));
+    }
+}
+} // namespace
+
+namespace mcpp::build {
+
+std::string response_file_body(std::span<const std::string> args, bool gnuQuoting) {
+    std::string body;
+    for (auto const& a : args) {
+        if (gnuQuoting) {
+            // GNU TOKENIZATION TREATS A BACKSLASH AS AN ESCAPE, INCLUDING INSIDE
+            // QUOTES -- which is where this differs from a POSIX shell, and where
+            // the first attempt at this function was wrong. A Windows path
+            // written plainly arrives with its separators eaten: clang read
+            // `D:\a\mcpp-plugins\...` back as `D:amcpp-plugins...` and
+            // reported `no such file or directory`, and single-quoting it changed
+            // nothing. Measured with clang 22.1.8: a response file holding
+            // `'-DX=a\b'` yields `X=ab`, and one holding `-DX=a\\b` yields
+            // `X=a\b`. So every backslash is doubled and every quote escaped,
+            // and whitespace is handled by quoting the whole argument.
+            const bool quote = a.find_first_of(" \t") != std::string::npos;
+            if (quote) body.push_back('"');
+            for (char c : a) {
+                if (c == '\\' || c == '"') body.push_back('\\');
+                body.push_back(c);
+            }
+            if (quote) body.push_back('"');
+            body.push_back('\n');
+            continue;
+        }
+        // Windows tokenization (cl, clang-cl): a backslash is literal except
+        // before a quote, so only whitespace and quotes need handling.
+        if (a.find_first_of(" \t\"") == std::string::npos) {
+            body += a;
+            body.push_back('\n');
+            continue;
+        }
+        body.push_back('"');
+        std::size_t slashes = 0;
+        for (char c : a) {
+            if (c == '\\') { ++slashes; body.push_back(c); continue; }
+            if (c == '"') { body.append(slashes, '\\'); body += "\\\""; }
+            else body.push_back(c);
+            slashes = 0;
+        }
+        // A run of backslashes that ends the argument would escape the closing
+        // quote, so it is doubled.
+        body.append(slashes, '\\');
+        body += "\"\n";
+    }
+    return body;
+}
+
+std::string xpkg_env_key(std::string_view ns, std::string_view name) {
+    std::string out;
+    auto put = [&](std::string_view s) {
+        for (char c : s)
+            out += (c >= 'a' && c <= 'z') ? char(c - 'a' + 'A')
+                 : ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) ? c : '_';
+    };
+    if (!ns.empty()) { put(ns); out += '_'; }
+    put(name);
+    return out;
+}
+
+std::string xpkg_env_var(std::string_view ns, std::string_view name,
+                                std::string_view suffix) {
+    return std::format("MCPP_XPKG_{}_{}", xpkg_env_key(ns, name), suffix);
+}
+
+std::string xpkg_ambiguous_var(std::string_view ns, std::string_view name) {
+    return "MCPP_XPKG_AMBIGUOUS_" + xpkg_env_key(ns, name);
+}
+
+} // namespace mcpp::build
+
 // A BUILD PROGRAM'S `mcpp::cps_package` DECLARATIONS (design 2026-11-27 §3.12.2
 // two), read into the directives they amount to and accepted into `d`, their
 // slot emptied; `contract` is the program's environment, whose target and
-// profile the reading matches. Defined in build_program/cps_package.cpp, an
-// implementation unit, so the format's modules are no part of this interface.
+// profile the reading matches. Defined after `module :private;`, so the
+// format's modules are no part of this interface.
 namespace mcpp::build::cps_package {
 std::expected<void, std::string> expand(mcpp::build::directives::Directives& d,
                                         const mcpp::toolchain::CommandDialect& dial,
@@ -1212,7 +1232,6 @@ bool cache_fresh(const fs::path& root, const fs::path& bdir, CacheRecord& c,
                  const std::string& ctxHash) {
     return cache_stale_reason(root, bdir, c, programHash, compilerHash, ctxHash).empty();
 }
-
 
 // The program a set of rule modules describes.
 //
@@ -1865,5 +1884,137 @@ void publish_by_variable(std::vector<std::pair<std::string, std::string>>& e,
     }
 }
 
-
 } // namespace mcpp::build
+
+// A build program's `mcpp::cps_package` declaration, read into the directives it amounts to
+// (design 2026-11-27 §3.12.2 two).
+//
+// THE DECLARATION ADDS NO MECHANISM. A package another build system installed reaches the build
+// the way any package a build program maps does: through `include-dir`, `cflag`, `cxxflag`,
+// `link-flag`, `runtime-search-dir` and `rerun-if-changed`. This file turns a declaration into
+// those lines and hands them to the directive table, which spells and checks them as it does a
+// program's own; the record of the run then holds those lines and no declaration, so a replay
+// applies them as it applies any other. What CPS means -- where a description is, which platform
+// it is for, which components and configuration it gives -- is mcpp.cps's.
+//
+// AN IMPLEMENTATION UNIT OF mcpp.build.build_program, NOT A MODULE OF ITS OWN: the format's
+// modules (and the system table) are imported here only, so they are no part of any BMI an
+// importer reads -- a change of the format recompiles no importer, and removing the format
+// removes this file and one call.
+
+namespace mcpp::build::cps_package {
+
+namespace {
+
+namespace dirs = mcpp::build::directives;
+namespace refusal = mcpp::build::refusal;
+
+// What the declaring program's build is: the package's root (where a relative prefix is), its
+// name for messages, its target in mcpp's words, and its profile.
+struct Context {
+    std::filesystem::path   root;
+    std::string             packageName;
+    mcpp::cps::TargetWords  target;
+    std::string             profile;
+};
+
+refusal::Code code_of(std::string_view token) {
+    if (token == "cps-no-matching-package") return refusal::Code::CpsNoMatchingPackage;
+    if (token == "cps-components-unstated") return refusal::Code::CpsComponentsUnstated;
+    if (token == "cps-component-not-found") return refusal::Code::CpsComponentNotFound;
+    if (token == "cps-description-invalid") return refusal::Code::CpsDescriptionInvalid;
+    return refusal::Code::Other;
+}
+
+std::vector<std::string> strings(const nlohmann::json& j, const char* key) {
+    std::vector<std::string> out;
+    if (auto it = j.find(key); it != j.end() && it->is_array())
+        for (auto const& v : *it)
+            if (v.is_string()) out.push_back(v.get<std::string>());
+    return out;
+}
+
+// The directive lines a package's usage amounts to, in the order a program would state them.
+std::vector<std::string> lines_of(const mcpp::cps::Usage& u) {
+    using mcpp::manifest::flag_element;
+    std::vector<std::string> out;
+    for (auto const& f : u.filesRead) out.push_back("mcpp:rerun-if-changed=" + f.generic_string());
+    for (auto const& i : u.includeDirs) out.push_back("mcpp:include-dir=" + i);
+    for (auto const& w : u.cflags) out.push_back("mcpp:cflag=" + flag_element(w));
+    for (auto const& w : u.cxxflags) out.push_back("mcpp:cxxflag=" + flag_element(w));
+    for (auto const& w : u.linkWords) out.push_back("mcpp:link-flag=" + flag_element(w));
+    for (auto const& r : u.runtimeDirs) out.push_back("mcpp:runtime-search-dir=" + r);
+    return out;
+}
+
+} // namespace
+
+std::expected<void, std::string> expand(mcpp::build::directives::Directives& d,
+                                        const mcpp::toolchain::CommandDialect& dial,
+                                        const std::filesystem::path& root, std::string_view who,
+                                        const std::vector<std::pair<std::string, std::string>>& contract) {
+    namespace dirs = mcpp::build::directives;
+    auto value = [&](std::string_view key) {
+        auto it = std::ranges::find_if(contract, [&](auto const& kv) { return kv.first == key; });
+        return it == contract.end() ? std::string{} : it->second;
+    };
+    Context ctx;
+    ctx.root = root;
+    ctx.packageName = std::string(who);
+    ctx.target.arch = value("MCPP_TARGET_ARCH");
+    ctx.target.os = value("MCPP_TARGET_OS");
+    ctx.target.env = value("MCPP_TARGET_ENV");
+    ctx.target.cxxStdlib = value("MCPP_CXX_STDLIB");
+    if (const auto* system = mcpp::toolchain::target::find_system(ctx.target.os))
+        ctx.target.uname = std::string(system->uname);
+    ctx.profile = value("MCPP_PROFILE");
+    auto declarations = std::move(d.at(dirs::Slot::CpsPackages));
+    d.at(dirs::Slot::CpsPackages).clear();
+    const auto build = mcpp::cps::platform_of(ctx.target);
+    for (auto const& payload : declarations) {
+        auto j = nlohmann::json::parse(payload, nullptr, false);
+        const auto name = j.is_object() ? j.value("name", std::string{}) : std::string{};
+        if (name.empty() || j.value("overflow", false)) {
+            refusal::record(refusal::Code::CpsDescriptionInvalid);
+            return std::unexpected(std::format(
+                "build.mcpp of '{}' emitted `mcpp:cps-package={}`, which is not a cps_package declaration "
+                "(it names no package{})", ctx.packageName, payload,
+                j.is_object() && j.value("overflow", false) ? ", or the program ran out of memory writing it" : ""));
+        }
+        mcpp::cps::Request r;
+        r.name = name;
+        for (auto const& p : strings(j, "prefixes")) {
+            const std::filesystem::path prefix(p);
+            r.prefixes.push_back((prefix.is_absolute() ? prefix : ctx.root / prefix).lexically_normal());
+        }
+        r.components = strings(j, "components");
+        r.version = j.value("version", std::string{});
+        r.configuration = j.value("configuration", std::string{});
+        r.preferred = mcpp::cps::preferred_configurations(ctx.profile);
+        r.build = build;
+        if (r.prefixes.empty()) {
+            refusal::record(refusal::Code::CpsNoMatchingPackage);
+            return std::unexpected(std::format(
+                "build.mcpp of '{}' declares the CPS package '{}' in no prefix: name the installation with "
+                "`.prefix(\"<dir>\")`", ctx.packageName, name));
+        }
+        auto u = mcpp::cps::usage(r);
+        if (!u) {
+            refusal::record(code_of(u.error().code));
+            return std::unexpected(std::format("build.mcpp of '{}' declares the CPS package '{}': {} [{}]",
+                                               ctx.packageName, name, u.error().message, u.error().code));
+        }
+        for (auto const& line : lines_of(*u)) dirs::accept_line(d, dial, ctx.root, line);
+        for (auto const& c : u->modulesNotImported)
+            mcpp::diag::note("cps/modules-not-imported", std::format(
+                "{}: the CPS component {} describes C++ modules; mcpp uses its library and headers and does "
+                "not import modules through CPS", ctx.packageName, c));
+        for (auto const& c : u->notLinked)
+            mcpp::diag::note("cps/component-not-linked", std::format(
+                "{}: the CPS component {} is not a library, so it reaches neither the compile nor the link",
+                ctx.packageName, c));
+    }
+    return {};
+}
+
+} // namespace mcpp::build::cps_package

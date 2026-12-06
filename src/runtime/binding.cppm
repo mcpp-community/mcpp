@@ -12,11 +12,8 @@ import std;
 // whole thing put the platform layer above configuration, xlings and the
 // package manager -- which is what kept `src/platform` from being a package of
 // its own. The caller passes the path; see subos_path.
-import nlohmann.json;
 import mcpplibs.os.platform;
-import mcpp.toolchain.platform;
 import mcpp.provider;
-import mcpp.provider.select;
 import mcpp.provider.runtime_selection;
 
 export namespace mcpp::runtime {
@@ -121,11 +118,7 @@ struct RuntimeBinding {
 // day a second provider appeared, each of those sites silently classified it
 // as "no runtime identity" rather than "an identity with no rules here". The
 // two are not the same thing, and only one of them is worth reporting.
-std::string_view runtime_provider(std::string_view runtimeId) {
-    auto at = runtimeId.find('@');
-    if (at == std::string_view::npos) return {};
-    return runtimeId.substr(0, at);
-}
+std::string_view runtime_provider(std::string_view runtimeId);
 
 // Attach the Windows C runtime identity to an already-resolved snapshot, and
 // re-derive the contract hash so it takes effect.
@@ -169,6 +162,79 @@ struct TargetBase {
 void bind_target_base(RuntimeBinding& binding, const TargetBase& base);
 
 namespace detail {
+
+std::string hash_contract(std::string_view data);
+
+void append_field(std::string& out, std::string_view value);
+
+std::string canonical_contract(const RuntimeBinding& binding);
+
+std::filesystem::path subos_path(
+    const mcpp::provider::runtime::RuntimeSelection& selection,
+    const std::filesystem::path& xlingsHome);
+
+// `subos_info.runtime` is the provider's declared identity, while the SubOS
+// view is the provider's resolved result.  Older xlings states can retain the
+// declaration after a package transaction has atomically repointed the view
+// (observed in CI as runtime=glibc@2.39 with libc.so.6 resolving to the managed
+// 2.44 payload).  When the physical target can be proven to be one exact
+// provider payload, use that immutable identity.  This is not directory
+// discovery: the selected SubOS link supplies the one path, and mcpp merely
+// canonicalizes its provenance.
+std::optional<std::string> managed_glibc_identity(
+    const std::filesystem::path& libraryDir,
+    const std::filesystem::path& xlingsRoot);
+
+struct ManagedGlibcPayload {
+    std::filesystem::path libraryDir;
+    std::filesystem::path loader;
+};
+
+std::optional<ManagedGlibcPayload> exact_declared_glibc_payload(
+    std::string_view runtimeId,
+    const std::filesystem::path& xlingsRoot);
+
+} // namespace detail
+
+std::expected<RuntimeBinding, std::string>
+resolve_runtime_binding(
+    const mcpp::provider::runtime::RuntimeSelection& selection,
+    const std::filesystem::path& /*compiler*/,
+    const std::filesystem::path& xlingsHome);
+
+void bind_windows_ucrt(RuntimeBinding& binding, std::string_view sdkVersion);
+
+void bind_target_base(RuntimeBinding& binding, const TargetBase& base);
+
+std::string serialize_runtime_binding(const RuntimeBinding& binding);
+
+std::expected<RuntimeBinding, std::string>
+deserialize_runtime_binding(std::string_view encoded);
+
+std::vector<std::pair<std::string, std::string>>
+resolve_runtime_environment(
+    const RuntimeBinding& binding,
+    const std::function<std::optional<std::string>(std::string_view)>& ambient = {});
+
+} // namespace mcpp::runtime
+
+module :private;
+
+import nlohmann.json;
+import mcpp.toolchain.platform;
+import mcpp.provider.select;
+
+namespace mcpp::runtime {
+
+std::string_view runtime_provider(std::string_view runtimeId) {
+    auto at = runtimeId.find('@');
+    if (at == std::string_view::npos) return {};
+    return runtimeId.substr(0, at);
+}
+
+} // namespace mcpp::runtime
+
+namespace mcpp::runtime::detail {
 
 std::string hash_contract(std::string_view data) {
     std::uint64_t h = 0xcbf29ce484222325ull;
@@ -271,14 +337,6 @@ std::filesystem::path subos_path(
     return layout.environment(layout.project_home(selection.ownerRoot), selection.subosName);
 }
 
-// `subos_info.runtime` is the provider's declared identity, while the SubOS
-// view is the provider's resolved result.  Older xlings states can retain the
-// declaration after a package transaction has atomically repointed the view
-// (observed in CI as runtime=glibc@2.39 with libc.so.6 resolving to the managed
-// 2.44 payload).  When the physical target can be proven to be one exact
-// provider payload, use that immutable identity.  This is not directory
-// discovery: the selected SubOS link supplies the one path, and mcpp merely
-// canonicalizes its provenance.
 std::optional<std::string> managed_glibc_identity(
     const std::filesystem::path& libraryDir,
     const std::filesystem::path& xlingsRoot) {
@@ -303,11 +361,6 @@ std::optional<std::string> managed_glibc_identity(
         return std::nullopt;
     return "glibc@" + version;
 }
-
-struct ManagedGlibcPayload {
-    std::filesystem::path libraryDir;
-    std::filesystem::path loader;
-};
 
 std::optional<ManagedGlibcPayload> exact_declared_glibc_payload(
     std::string_view runtimeId,
@@ -346,7 +399,9 @@ std::optional<ManagedGlibcPayload> exact_declared_glibc_payload(
     return std::nullopt;
 }
 
-} // namespace detail
+} // namespace mcpp::runtime::detail
+
+namespace mcpp::runtime {
 
 std::expected<RuntimeBinding, std::string>
 resolve_runtime_binding(
@@ -726,7 +781,7 @@ deserialize_runtime_binding(std::string_view encoded) {
 std::vector<std::pair<std::string, std::string>>
 resolve_runtime_environment(
     const RuntimeBinding& binding,
-    const std::function<std::optional<std::string>(std::string_view)>& ambient = {}) {
+    const std::function<std::optional<std::string>(std::string_view)>& ambient) {
     mcpp::provider::runtime_info::Info info;
     info.present = true;
     mcpp::provider::runtime_info::Declarer snapshot;
@@ -737,3 +792,4 @@ resolve_runtime_environment(
 }
 
 } // namespace mcpp::runtime
+

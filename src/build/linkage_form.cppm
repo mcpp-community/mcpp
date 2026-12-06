@@ -211,6 +211,8 @@ bool needs_pic(std::span<const DepLinkage> resolved, bool anyOwnSharedTarget);
 
 } // namespace mcpp::build::linkage_form
 
+module :private;
+
 namespace mcpp::build::linkage_form {
 
 std::string_view to_string(DepLinkage linkage) {

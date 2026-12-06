@@ -81,6 +81,7 @@ static void build_private_fragments_as_units(PrepareState& state,
     if (policy == source::Fragment::AsWritten) return;
     auto& units = state.scan.graph.units;
     const auto count = units.size();
+    bool anySplit = false;
     for (std::size_t i = 0; i < count; ++i) {
         if (!units[i].provides || units[i].scanOverridden) continue;
         const auto written = units[i].path;
@@ -158,7 +159,12 @@ static void build_private_fragments_as_units(PrepareState& state,
         mcpp::log::verbose("build", std::format("{}: the private module fragment is a unit of its own", written.string()));
         units[i] = std::move(*interfaceUnit);
         units.push_back(std::move(*implementation));
+        anySplit = true;
     }
+    // The edges were read from the files as written: the interface kept the
+    // fragment's imports and the fragment's unit had none, so a fragment that
+    // imports a module importing this one read as a cycle the units do not have.
+    if (anySplit) mcpp::modgraph::relink(state.scan);
 }
 
 // THE COMPILER'S ANSWER FOR A UNIT WHOSE IMPORTS STAND INSIDE A PREPROCESSOR

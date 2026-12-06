@@ -16,7 +16,6 @@ export module mcpp.pm.lock_io;
 
 import std;
 import mcpp.libs.toml;
-import mcpp.toolchain.fingerprint;   // hash_string — the cross-platform FNV-1a
 
 export namespace mcpp::pm {
 
@@ -163,6 +162,10 @@ std::string index_package_digest(std::string_view indexNamespace,
 
 } // namespace mcpp::pm
 
+module :private;
+
+import mcpp.toolchain.fingerprint;   // hash_string — the cross-platform FNV-1a
+
 namespace mcpp::pm {
 
 namespace t = mcpp::libs::toml;
@@ -193,7 +196,9 @@ std::expected<Lockfile, LockError> load(const std::filesystem::path& path) {
 
 std::expected<std::optional<Lockfile>, LockError> load_existing(const std::filesystem::path& path) {
     if (!std::filesystem::exists(path)) return std::optional<Lockfile>{};
-    auto doc = t::parse_file(path);
+    // Read as releases before mcpp#1043 read it: a lock an earlier writer gave one package's two
+    // entries under one name stays readable, the later entry winning as it did.
+    auto doc = t::parse_file(path, {.duplicates = t::Duplicates::last});
     if (!doc) return std::unexpected(LockError{
         std::format("{}:{}:{}: {}", path.string(), doc.error().where.line,
                     doc.error().where.column, doc.error().message)});

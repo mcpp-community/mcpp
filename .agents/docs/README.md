@@ -18,7 +18,7 @@ superseded_by: 2026-09-07-....md  # when status is superseded
 ---
 ```
 
-376 records.
+377 records.
 
 ## By subject
 
@@ -95,6 +95,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### ecosystem
 
+- [命令行表面的两种读者：帮助与固定输出的版式和样式、包的种类与信息、包自带的 agent 说明](2026-12-06-cli-surface-people-and-agents-design.md) — active
 - [生态与外部的交界：工具链的事实、二进制库交付物、被启动的外部程序、名字的拼写与共享的状态](2026-11-27-ecosystem-boundary-design.md) — active
 - [包的特性作为机器可读的回答：一个目录项，两种来源，三种状态（mcpp#992）](2026-11-21-package-features-query-design.md) — active
 - [离线、宿主输入与工具链的缺省：按内容取归档的来源、项目的取齐、宿主输入的声明、工具链的解析与锁、缺省版本的规则（mcpp#988、#989、#990）](2026-11-21-offline-host-inputs-and-toolchain-defaults-design.md) — active
@@ -216,6 +217,9 @@ Records that declare one. Everything else is listed by date below.
 
 ## By date
 
+### 2026-12
+
+- [命令行表面的两种读者：帮助与固定输出的版式和样式、包的种类与信息、包自带的 agent 说明](2026-12-06-cli-surface-people-and-agents-design.md) — active
 ### 2026-11
 
 - [陈述的闭包、单一读者与六项功能:十四项缺陷的收敛设计](2026-11-27-stated-closure-single-reader-and-feature-designs.md) — landed

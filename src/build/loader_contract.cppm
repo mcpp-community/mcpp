@@ -46,14 +46,7 @@ enum class Form { Executable, SharedLibrary, NotElf };
 // What it must carry.
 enum class RequiredTag { Rpath, Runpath, NotApplicable };
 
-RequiredTag required_tag(Form form) {
-    switch (form) {
-        case Form::Executable:    return RequiredTag::Rpath;
-        case Form::SharedLibrary: return RequiredTag::Runpath;
-        case Form::NotElf:        return RequiredTag::NotApplicable;
-    }
-    return RequiredTag::NotApplicable;
-}
+RequiredTag required_tag(Form form);
 
 // The linker flag that produces `tag`, or nothing when the default already
 // does.
@@ -63,40 +56,16 @@ RequiredTag required_tag(Form form) {
 // xlings' first linker wrapper put its arguments first, the tag stayed
 // DT_RUNPATH, and the only entry point exercised at the time (GLX) worked
 // anyway — so the bug shipped looking fixed.
-std::optional<std::string_view> link_flag(RequiredTag tag) {
-    switch (tag) {
-        // GNU ld and lld both default to --enable-new-dtags (DT_RUNPATH) on
-        // every distribution mcpp targets, so the executable case is the one
-        // that needs saying.
-        case RequiredTag::Rpath:          return "-Wl,--disable-new-dtags";
-        case RequiredTag::Runpath:        return std::nullopt;
-        case RequiredTag::NotApplicable:  return std::nullopt;
-    }
-    return std::nullopt;
-}
+std::optional<std::string_view> link_flag(RequiredTag tag);
 
 // The patchelf argument that produces `tag` alongside `--set-rpath`.
 //
 // `patchelf --set-rpath` writes DT_RUNPATH by default, which is the same
 // defect one layer later: a packaged GL program with a bundled vendor would
 // carry the path and be unable to dlopen through it.
-std::optional<std::string_view> patchelf_flag(RequiredTag tag) {
-    switch (tag) {
-        case RequiredTag::Rpath:          return "--force-rpath";
-        case RequiredTag::Runpath:        return std::nullopt;
-        case RequiredTag::NotApplicable:  return std::nullopt;
-    }
-    return std::nullopt;
-}
+std::optional<std::string_view> patchelf_flag(RequiredTag tag);
 
-std::string_view to_string(RequiredTag tag) {
-    switch (tag) {
-        case RequiredTag::Rpath:         return "DT_RPATH";
-        case RequiredTag::Runpath:       return "DT_RUNPATH";
-        case RequiredTag::NotApplicable: return "n/a";
-    }
-    return "n/a";
-}
+std::string_view to_string(RequiredTag tag);
 
 struct TagFinding {
     std::filesystem::path artifact;
@@ -132,6 +101,53 @@ struct TagFinding {
 
 // Rule E, evaluated where the artifact lands rather than in a repository
 // workflow the user's machine never sees.
+TagFinding check_artifact(const std::filesystem::path& artifact);
+
+} // namespace mcpp::build::loader
+
+module :private;
+
+namespace mcpp::build::loader {
+
+RequiredTag required_tag(Form form) {
+    switch (form) {
+        case Form::Executable:    return RequiredTag::Rpath;
+        case Form::SharedLibrary: return RequiredTag::Runpath;
+        case Form::NotElf:        return RequiredTag::NotApplicable;
+    }
+    return RequiredTag::NotApplicable;
+}
+
+std::optional<std::string_view> link_flag(RequiredTag tag) {
+    switch (tag) {
+        // GNU ld and lld both default to --enable-new-dtags (DT_RUNPATH) on
+        // every distribution mcpp targets, so the executable case is the one
+        // that needs saying.
+        case RequiredTag::Rpath:          return "-Wl,--disable-new-dtags";
+        case RequiredTag::Runpath:        return std::nullopt;
+        case RequiredTag::NotApplicable:  return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string_view> patchelf_flag(RequiredTag tag) {
+    switch (tag) {
+        case RequiredTag::Rpath:          return "--force-rpath";
+        case RequiredTag::Runpath:        return std::nullopt;
+        case RequiredTag::NotApplicable:  return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::string_view to_string(RequiredTag tag) {
+    switch (tag) {
+        case RequiredTag::Rpath:         return "DT_RPATH";
+        case RequiredTag::Runpath:       return "DT_RUNPATH";
+        case RequiredTag::NotApplicable: return "n/a";
+    }
+    return "n/a";
+}
+
 TagFinding check_artifact(const std::filesystem::path& artifact) {
     using SearchPathTag = mcpp::runtime::elf::SearchPathTag;
     TagFinding out;
@@ -164,3 +180,4 @@ TagFinding check_artifact(const std::filesystem::path& artifact) {
 }
 
 } // namespace mcpp::build::loader
+

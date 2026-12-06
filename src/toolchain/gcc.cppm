@@ -3,15 +3,7 @@
 export module mcpp.toolchain.gcc;
 
 import std;
-import mcpplibs.os.platform;
-import mcpp.build.command_line;
-import mcpp.run;
 import mcpp.toolchain.model;
-import mcpp.toolchain.probe;
-import mcpp.provider;
-import mcpp.provider.select;
-import mcpp.toolchain.triple;
-import mcpp.toolchain.target_rows;
 
 export namespace mcpp::toolchain::gcc {
 
@@ -65,6 +57,17 @@ std::vector<std::string> std_compat_build_commands(
     std::string_view cppStandardFlag);
 
 } // namespace mcpp::toolchain::gcc
+
+module :private;
+
+import mcpplibs.os.platform;
+import mcpp.build.command_line;
+import mcpp.run;
+import mcpp.toolchain.probe;
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.toolchain.triple;
+import mcpp.toolchain.target_rows;
 
 namespace mcpp::toolchain::gcc {
 

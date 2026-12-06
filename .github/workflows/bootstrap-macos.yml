@@ -15,9 +15,8 @@ jobs:
     env:
       XLINGS_NON_INTERACTIVE: '1'
       # Dormant (workflow_dispatch only), but kept in step with the rest —
-      # check_version_pins.sh holds it there. Floor: 0.4.69, below which the
-      # index cannot resolve two packages that share a short name.
-      XLINGS_VERSION: '2026.12.5.2'
+      # check_version_pins.sh holds it there; the pin is also the floor.
+      XLINGS_VERSION: '2026.12.5.3'
     steps:
       - uses: actions/checkout@v4
 

@@ -13,8 +13,17 @@
 export module mcpp.cli.cmd_xpkg;
 
 import std;
-import mcpplibs.mwrap.libc;
 import mcpplibs.cmdline;
+
+namespace mcpp::cli {
+
+export int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+} // namespace mcpp::cli
+
+module :private;
+
+import mcpplibs.mwrap.libc;
 import mcpp.manifest;
 import mcpp.pm.descriptor;
 import mcpp.toolchain.platform;
@@ -107,7 +116,7 @@ std::string joined_versions(const std::vector<std::string>& v) {
 
 } // namespace
 
-export int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
     auto file = parsed.positional(0);
     if (file.empty()) {
         mcpp::ui::error("usage: mcpp xpkg parse <file.lua> [--json] [--allow-unknown] [--all-os]");
@@ -379,3 +388,4 @@ export int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
 }
 
 } // namespace mcpp::cli
+

@@ -3,7 +3,6 @@
 export module mcpp.toolchain.llvm;
 
 import std;
-import mcpplibs.os.platform;
 
 export namespace mcpp::toolchain::llvm {
 
@@ -13,6 +12,10 @@ std::vector<std::string> frontend_candidates();
 std::vector<std::string> list_aliases();
 
 } // namespace mcpp::toolchain::llvm
+
+module :private;
+
+import mcpplibs.os.platform;
 
 namespace mcpp::toolchain::llvm {
 

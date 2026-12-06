@@ -4,8 +4,17 @@
 export module mcpp.cli.cmd_new;
 
 import std;
-import mcpplibs.mwrap.libc;
 import mcpplibs.cmdline;
+
+namespace mcpp::cli {
+
+export int cmd_new(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+} // namespace mcpp::cli
+
+module :private;
+
+import mcpplibs.mwrap.libc;
 import mcpp.scaffold;
 import mcpp.scaffold.create;
 import mcpp.scaffold.project_name;
@@ -16,7 +25,7 @@ namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::cli {
 
-export int cmd_new(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_new(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // Discovery mode: `mcpp new --list-templates <pkg>[@ver]` — no project.
     if (auto lt = parsed.value("list-templates")) {
         auto spec = mcpp::scaffold::parse_template_spec(*lt);
@@ -104,3 +113,4 @@ export int cmd_new(const mcpplibs::cmdline::ParsedArgs& parsed) {
 }
 
 } // namespace mcpp::cli
+

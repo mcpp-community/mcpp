@@ -4,6 +4,53 @@
 export module mcpp.scaffold.create;
 
 import std;
+import mcpp.scaffold;
+import mcpp.scaffold.project_name;
+
+namespace mcpp::scaffold {
+
+// ── The new project's version control (design 2026-11-27 §3.8, #1038) ──────
+//
+// One concept, `vcs`, two values: `git` (the engine's default) and `none`.
+// The command's `--vcs` is the highest tier and config.toml's `[new] vcs` the
+// machine's; a project has none, for it does not exist yet. A project made
+// inside another project or a version-controlled tree is that tree's: it gets
+// no repository of its own unless `--vcs git` asks for one. `git init` runs
+// after the scaffold is committed and is not part of it: it adds nothing and
+// commits nothing, and leaves the branch name to the user's git.
+export struct VcsRequest {
+    std::string value = "git";
+    enum class From { Engine, Machine, Command } from = From::Engine;
+};
+
+export void set_vcs_request(VcsRequest request);
+
+// The machine's `[new] vcs` (config.toml of this home, then the system's),
+// read without making a home: `mcpp new` needs none.
+export std::optional<std::string> machine_vcs();
+
+export int list_package_templates(const mcpp::scaffold::TemplateSpec& spec);
+
+export int new_from_package_template(
+    const mcpp::scaffold::PortableProjectName& project,
+    const mcpp::scaffold::TemplateSpec& spec);
+
+// The builtin skeletons of `mcpp new`: a program (bin, and the transitional
+// gui alias) and a library (lib).
+export enum class builtin { bin, gui, lib };
+
+// `mcpp new --template platform` (SPEC-016 §2, §3): a platform package that
+// defines one row, `<arch>-<name>`, and the provider that serves it, with the
+// llvm the built-in bare-metal rows pin. `mcpp why platform` lists what it serves.
+export int create_platform_project(const mcpp::scaffold::PortableProjectName& project);
+
+export int create_builtin_project(
+    const mcpp::scaffold::PortableProjectName& project, builtin kind);
+
+} // namespace mcpp::scaffold
+
+module :private;
+
 import mcpp.config;
 import mcpp.fetcher;
 import mcpp.fetcher.progress;
@@ -11,13 +58,13 @@ import mcpp.manifest;
 import mcpp.pm.dep_spec;
 import mcpp.pm.dependency_selector;
 import mcpp.pm.descriptor;
+import mcpp.pm.package_info;   // the fetch of one package, shared with `mcpp info`
 import mcpp.pm.index_route;
 import mcpp.toolchain.platform;
 import mcpp.pm.resolver;
-import mcpp.scaffold;
-import mcpp.scaffold.project_name;
 import mcpp.ui;
 import mcpp.diag;
+import mcpp.log;
 import mcpp.run;
 import mcpp.home;
 import mcpp.libs.toml;
@@ -118,28 +165,8 @@ fetch_template_package(const mcpp::scaffold::TemplateSpec& spec) {
             "pin the concrete version entry instead", selector, version));
     }
 
-    auto installed = fetcher.install_path(ns, shortName, version);
-    if (!installed) {
-        // Human-facing name is the resolved identity; the WIRE address is the
-        // descriptor's own `<namespace>:<literal name>` (SPEC-001 §6). Deriving
-        // it as `<ns>.<short>` only matched while every descriptor spelled
-        // `name` fully-qualified — the short-name migration killed that, the
-        // same way it killed the dependency path.
-        auto fq = ns.empty() ? shortName : std::format("{}.{}", ns, shortName);
-        auto wireAddr = mcpp::manifest::xpkg_wire_address(lua, ns, shortName);
-        mcpp::ui::info("Downloading", std::format("{} v{}", fq, version));
-        mcpp::fetcher::InstallProgressHandler progress;
-        std::vector<std::string> targets{
-            std::format("{}@{}", wireAddr.target, version) };
-        auto r = fetcher.install(targets, &progress);
-        if (!r) return std::unexpected(std::format(
-            "fetch '{}@{}': {}", fq, version, r.error().message));
-        if (r->exitCode != 0) return std::unexpected(std::format(
-            "fetch '{}@{}' failed (exit {})", fq, version, r->exitCode));
-        installed = fetcher.install_path(ns, shortName, version);
-        if (!installed) return std::unexpected(std::format(
-            "package '{}@{}' install path missing after fetch", fq, version));
-    }
+    auto installed = mcpp::pm::fetch_payload(fetcher, lua, ns, shortName, version);
+    if (!installed) return std::unexpected(installed.error());
 
     // The package's root is where its descriptor says its manifest is
     // (SPEC-001 §3.5), and its templates are the directory `templates/` there.
@@ -173,20 +200,6 @@ void print_template_listing(const FetchedTemplatePackage& pkg,
     std::println("usage: mcpp new <name> --template {}[@ver][:<template>]",
                  pkg.selector);
 }
-
-// ── The new project's version control (design 2026-11-27 §3.8, #1038) ──────
-//
-// One concept, `vcs`, two values: `git` (the engine's default) and `none`.
-// The command's `--vcs` is the highest tier and config.toml's `[new] vcs` the
-// machine's; a project has none, for it does not exist yet. A project made
-// inside another project or a version-controlled tree is that tree's: it gets
-// no repository of its own unless `--vcs git` asks for one. `git init` runs
-// after the scaffold is committed and is not part of it: it adds nothing and
-// commits nothing, and leaves the branch name to the user's git.
-export struct VcsRequest {
-    std::string value = "git";
-    enum class From { Engine, Machine, Command } from = From::Engine;
-};
 
 namespace {
 VcsRequest g_vcs;
@@ -232,11 +245,9 @@ std::string enclosing_tree(const std::filesystem::path& dir) {
 }
 }  // namespace
 
-export void set_vcs_request(VcsRequest request) { g_vcs = std::move(request); }
+void set_vcs_request(VcsRequest request) { g_vcs = std::move(request); }
 
-// The machine's `[new] vcs` (config.toml of this home, then the system's),
-// read without making a home: `mcpp new` needs none.
-export std::optional<std::string> machine_vcs() {
+std::optional<std::string> machine_vcs() {
     for (auto const& file : {mcpp::home::root() / "config.toml", mcpp::home::system_config_file()}) {
         std::error_code ec;
         if (!std::filesystem::is_regular_file(file, ec)) continue;
@@ -247,14 +258,41 @@ export std::optional<std::string> machine_vcs() {
     return std::nullopt;
 }
 
-// After the scaffold of `dir` is committed: 0, or 1 when a `--vcs git` the
-// command stated could not be done (the project stays).
-export int init_vcs(const std::filesystem::path& dir) {
-    if (g_vcs.value == "none") return 0;
+// What `init_vcs` made: the status (1 when a `--vcs git` the command stated
+// could not be done; the project stays), and the branch of the repository it
+// made, empty when it made none.
+struct Vcs {
+    int         status = 0;
+    std::string branch;
+};
+
+// The branch a new repository begins on: what the user's git configuration
+// states (`init.defaultBranch`), else `main`. The name is git's fact, and
+// git's configuration is where it is changed; mcpp has no key of its own.
+std::string initial_branch() {
+    if (auto r = git({"config", "--get", "init.defaultBranch"}); r.spawn_error == 0 && r.exit_code == 0) {
+        auto name = r.output;
+        while (!name.empty() && (name.back() == '\n' || name.back() == '\r' || name.back() == ' ')) name.pop_back();
+        if (!name.empty()) return name;
+    }
+    return "main";
+}
+
+// After the scaffold of `dir` is committed.
+Vcs init_vcs(const std::filesystem::path& dir) {
+    if (g_vcs.value == "none") return {};
     const bool stated = g_vcs.from == VcsRequest::From::Command;
     const auto inside = enclosing_tree(dir);
-    if (!inside.empty() && !stated) return 0;   // the enclosing tree's; nothing to say
-    const auto r = git({"init", "--quiet", dir.string()});
+    if (!inside.empty() && !stated) return {};   // the enclosing tree's; nothing to say
+    const auto branch = initial_branch();
+    auto r = git({"init", "--quiet", std::format("--initial-branch={}", branch), dir.string()});
+    // A git older than 2.28 knows no --initial-branch: the repository is made
+    // as it makes one, and its unborn branch named after.
+    if (r.spawn_error == 0 && r.exit_code != 0 && !std::filesystem::exists(dir / ".git")) {
+        r = git({"init", "--quiet", dir.string()});
+        if (r.spawn_error == 0 && r.exit_code == 0)
+            (void)git({"-C", dir.string(), "symbolic-ref", "HEAD", std::format("refs/heads/{}", branch)});
+    }
     if (r.spawn_error != 0 || r.exit_code != 0) {
         std::string why = r.spawn_error != 0
             ? std::format("git could not be started ({})", r.spawn_detail.empty() ? "not found on PATH" : r.spawn_detail)
@@ -264,23 +302,43 @@ export int init_vcs(const std::filesystem::path& dir) {
             mcpp::build::refusal::record(mcpp::build::refusal::Code::VcsUnavailable);
             mcpp::ui::error(std::format("{} was created, but it is not a repository: {} [vcs-unavailable]",
                                         dir.string(), why));
-            return 1;
+            return {1, {}};
         }
         mcpp::diag::degraded("new/vcs-unavailable",
             std::format("{} was created without a repository: {}", dir.string(), why),
             "the directory is not a repository, and its .gitignore takes effect only once it is one",
             std::format("`git init {}`, or `mcpp new --vcs none` (config.toml [new] vcs = \"none\")",
                         dir.string()));
-        return 0;
+        return {};
     }
     if (!inside.empty())
         mcpp::diag::note("new/vcs-inside-another",
             std::format("{} is inside {}; it has a repository of its own, as --vcs git asks", dir.string(), inside));
-    mcpp::ui::status("Initialized", std::format("a git repository in {}", dir.string()));
+    return {0, branch};
+}
+
+// The new project's directory as its reader typed it: `./<dir>` below the
+// working directory, else the whole path.
+std::string shown_path(const std::filesystem::path& dir) {
+    const auto rel = dir.lexically_relative(std::filesystem::current_path());
+    if (!rel.empty() && *rel.begin() != "..") return "./" + rel.generic_string();
+    return dir.generic_string();
+}
+
+// THE TWO LINES `mcpp new` SAYS (design 2026-12-06 §4.4): what it made, where,
+// and the repository it made, as one verb line; then the next command, as the
+// closing `tip:`.
+int report_created(std::string_view what, const std::filesystem::path& dir, std::string_view next) {
+    const auto vcs = init_vcs(dir);
+    if (vcs.status != 0) return vcs.status;
+    mcpp::ui::status("Created", std::format("{} at {}{}", what, shown_path(dir),
+                                            vcs.branch.empty() ? std::string{}
+                                                               : std::format(" (git repository, branch {})", vcs.branch)));
+    if (!next.empty()) mcpp::diag::closing("new", next);
     return 0;
 }
 
-export int list_package_templates(const mcpp::scaffold::TemplateSpec& spec) {
+int list_package_templates(const mcpp::scaffold::TemplateSpec& spec) {
     auto pkg = fetch_template_package(spec);
     if (!pkg) { mcpp::ui::error(pkg.error()); return 1; }
     auto entries = mcpp::scaffold::list_templates(pkg->root);
@@ -289,7 +347,7 @@ export int list_package_templates(const mcpp::scaffold::TemplateSpec& spec) {
     return 0;
 }
 
-export int new_from_package_template(
+int new_from_package_template(
     const mcpp::scaffold::PortableProjectName& project,
     const mcpp::scaffold::TemplateSpec& spec) {
     const auto parent = std::filesystem::current_path();
@@ -375,17 +433,15 @@ export int new_from_package_template(
         return 1;
     }
 
-    mcpp::ui::status("Created", std::format(
-        "{} (template {}@{}:{})", project.qualifiedName,
-        pkg->selector, pkg->version,
-        chosen->name));
-    if (const int vcs = init_vcs(tx.final_path()); vcs != 0) return vcs;
-    // What `new` says about what it made is narration, like the `Created`
-    // line above it: standard error, so that the project's creation is not
-    // part of what a pipe receives.
-    mcpp::ui::line(std::format(
-        "Resolved template package: namespace={} name={} route={} "
-        "descriptor={} payload={}",
+    if (const int rc = report_created(std::format("{} from {}@{}:{}", project.qualifiedName, pkg->selector,
+                                                  pkg->version, chosen->name),
+                                      tx.final_path(), std::format("cd {} && mcpp build", project.directoryName));
+        rc != 0)
+        return rc;
+    // Where the template came from, for a reader who asks (`-v`): the route
+    // and the digests of what was read.
+    mcpp::log::verbose("new", std::format(
+        "template package: namespace={} name={} route={} descriptor={} payload={}",
         pkg->id.namespace_, pkg->id.shortName, pkg->indexRoute,
         pkg->descriptorDigest,
         pkg->payloadDigest.empty() ? "unavailable" : pkg->payloadDigest));
@@ -393,15 +449,6 @@ export int new_from_package_template(
         mcpp::ui::line(chosen->meta.postMessage);
     return 0;
 }
-
-// The builtin skeletons of `mcpp new`: a program (bin, and the transitional
-// gui alias) and a library (lib).
-export enum class builtin { bin, gui, lib };
-
-// `mcpp new --template platform` (SPEC-016 §2, §3): a platform package that
-// defines one row, `<arch>-<name>`, and the provider that serves it, with the
-// llvm the built-in bare-metal rows pin. `mcpp why platform` lists what it serves.
-export int create_platform_project(const mcpp::scaffold::PortableProjectName& project);
 
 // What a project's library is named in C++: its module, the qualified name
 // with `-` written `_` (`acme.my-lib` -> `acme.my_lib`), and its namespace
@@ -411,6 +458,7 @@ struct cxx_names {
     std::string module;
     std::string space;
 };
+
 std::optional<cxx_names> cxx_names_of(std::string_view qualified) {
     cxx_names out;
     for (auto part : std::views::split(qualified, '.')) {
@@ -432,7 +480,7 @@ std::string test_dependency() {
                        mcpp::build::test_protocol::kMtestRelease);
 }
 
-export int create_builtin_project(
+int create_builtin_project(
     const mcpp::scaffold::PortableProjectName& project, builtin kind) {
     const bool gui = kind == builtin::gui;
     const bool lib = kind == builtin::lib;
@@ -581,6 +629,38 @@ std::string hello(std::string_view name) {
                 return 1;
             }
         }
+        // README.md: what `mcpp info <package> --agent-skill-doc` prints of a
+        // library that states no sheet (design 2026-12-06 §4.6.1), so a new
+        // library has a usage to read from its first commit.
+        constexpr std::string_view readme = R"(# {{project.qualifiedName}}
+
+A C++23 module library: `import {{project.module}};`.
+
+```toml
+[dependencies]
+{{project.qualifiedName}} = "0.1.0"
+```
+
+```cpp
+import std;
+import {{project.module}};
+
+int main() {
+    std::println("{}", {{project.cxxNamespace}}::hello("mcpp"));
+}
+```
+
+`mcpp test` runs its tests.
+)";
+        auto body = mcpp::scaffold::render_tokens(readme, vars);
+        if (!body) {
+            mcpp::ui::error(body.error().message);
+            return 1;
+        }
+        if (auto written = mcpp::scaffold::write_text_file(root / "README.md", *body); !written) {
+            mcpp::ui::error(written.error());
+            return 1;
+        }
     }
     // tests/ — the skeleton's test, a file of mtest's cases with no `main`:
     // `mcpp test` lists, selects and reports each case (docs/08).
@@ -659,13 +739,9 @@ UTest greeting{"hello greets by name", [] {
         return 1;
     }
 
-    mcpp::ui::line(std::format("Created {} package '{}' at {}", lib ? "lib" : gui ? "gui" : "bin",
-                               project.qualifiedName, tx.final_path().string()));
-    if (const int vcs = init_vcs(tx.final_path()); vcs != 0) return vcs;
-    mcpp::ui::line(lib ? std::format("Next: cd {} && mcpp build && mcpp test", project.directoryName)
-                       : std::format("Next: cd {} && mcpp build && mcpp run  (or `mcpp test`)",
-                                     project.directoryName));
-    return 0;
+    return report_created(std::format("{} package {}", lib ? "lib" : gui ? "gui" : "bin", project.qualifiedName),
+                          tx.final_path(),
+                          std::format("cd {} && mcpp {}", project.directoryName, lib ? "test" : "run"));
 }
 
 int create_platform_project(const mcpp::scaffold::PortableProjectName& project) {
@@ -739,11 +815,8 @@ driver = "compiler"
         mcpp::ui::error(committed.error());
         return 1;
     }
-    mcpp::ui::line(std::format("Created platform package '{}' at {}, defining {}", project.qualifiedName,
-                               tx.final_path().string(), triple));
-    if (const int vcs = init_vcs(tx.final_path()); vcs != 0) return vcs;
-    mcpp::ui::line(std::format("Next: cd {} && mcpp why platform", project.directoryName));
-    return 0;
+    return report_created(std::format("platform package {}, defining {},", project.qualifiedName, triple),
+                          tx.final_path(), std::format("cd {} && mcpp why platform", project.directoryName));
 }
 
 } // namespace mcpp::scaffold

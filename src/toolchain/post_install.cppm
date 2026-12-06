@@ -12,17 +12,7 @@
 export module mcpp.toolchain.post_install;
 
 import std;
-import mcpp.config;
-import nlohmann.json;
-import mcpp.log;
-import mcpplibs.os.platform;
-import mcpp.run;
-import mcpp.runtime.binding;
-import mcpp.toolchain.linkmodel;
 import mcpp.toolchain.registry;
-import mcpp.ui;
-import mcpp.provider;
-import mcpp.provider.select;
 
 namespace mcpp::toolchain {
 
@@ -62,38 +52,7 @@ export std::filesystem::path write_clean_link_specs(
     const std::filesystem::path& compilerBin,
     const std::filesystem::path& outputDir);
 
-export std::string detect_baked_loader(const std::string& specsContent) {
-    // Path-character whitelist. Specs embed loader paths inside %-spec
-    // syntax (`%{mmusl:...;:/baked/dir/ld-linux-x86-64.so.2}`), so scanning
-    // to "whitespace or :;" is NOT a valid boundary — it would swallow the
-    // closing braces, and replacing that string corrupts the spec grammar
-    // ("braced spec body ... is invalid" from every subsequent g++ run).
-    auto is_path_char = [](char c) {
-        return std::isalnum(static_cast<unsigned char>(c))
-            || c == '/' || c == '.' || c == '-' || c == '_' || c == '+';
-    };
-
-    // The baked GNU loader is the ld-linux entry whose directory is NOT a
-    // standard /lib* location — specs also contain pristine defaults
-    // (/lib/ld-linux.so.2, /libx32/…) for other multilib branches that must
-    // never be rewritten.
-    constexpr std::string_view kLoaderMark = "/ld-linux-";
-    for (std::size_t pos = specsContent.find(kLoaderMark);
-         pos != std::string::npos;
-         pos = specsContent.find(kLoaderMark, pos + 1)) {
-        auto start = pos;
-        while (start > 0 && is_path_char(specsContent[start - 1])) --start;
-        auto end = pos + 1;
-        while (end < specsContent.size() && is_path_char(specsContent[end])) ++end;
-        auto loader = specsContent.substr(start, end - start);
-        if (loader.empty() || loader[0] != '/') continue;
-        auto dir = std::filesystem::path(loader).parent_path().string();
-        if (dir == "/lib" || dir == "/lib64" || dir == "/lib32" || dir == "/libx32")
-            continue;  // pristine multilib default, not a baked path
-        return loader;
-    }
-    return "";
-}
+export std::string detect_baked_loader(const std::string& specsContent);
 
 // fixup_gcc_specs is GONE.
 //
@@ -130,6 +89,93 @@ export std::string detect_baked_loader(const std::string& specsContent) {
 // `ensure_declared_runtime` before any fixup, so an absent directory is a
 // fact to report, with the coordinate that provides it.
 export std::expected<std::filesystem::path, std::string>
+select_glibc_payload_lib(const std::filesystem::path& glibcRoot,
+                         std::string_view runtimeId);
+
+export std::string read_elf_interp(const std::filesystem::path& bin);
+
+// Whether the programs of the payload at `root` start through a loader its
+// provider home keeps: a C runtime payload of that home, or the home's link to
+// one (`<home>/abi/...`). Asked of the provider's layout and of the programs
+// themselves (PT_INTERP of the first ELF of `bin/` that names a loader; a
+// payload's programs are linked alike), so no payload and no system loader is
+// named here. A Mach-O or PE program names none, and the answer is no.
+export bool starts_through_its_home(const std::filesystem::path& root);
+
+// WHICH TOOLCHAIN PAYLOADS RUN ON A C RUNTIME PAYLOAD, stated once. A GNU
+// gcc and an llvm on Linux by their recipes, before they are installed; any
+// payload, once its directory `root` is known, by its programs: they start
+// through a loader their provider home keeps (`starts_through_its_home`; the
+// emsdk payload, whose clang names the home's loader link; design 2026-11-14
+// §5.5). The
+// runtime they run on is the one the provider bound them to when it installed
+// them (its home's runtime pin, design 2026-10-16 §7.2); mcpp makes sure that
+// runtime is installed and linked, and writes nothing into the toolchain
+// (§7.1: the patchelf, specs and cfg rewrites that once lived here are gone).
+// Empty on every other payload and on Windows, where a PE toolchain has no C
+// runtime payload.
+export std::string_view runtime_payload_kind(const XimToolchainPackage& pkg,
+                                             const std::filesystem::path& root = {});
+
+// PT_INTERP of an ELF, read directly.
+//
+// Not via `patchelf --print-interpreter`: this runs during prepare, where
+// patchelf is not guaranteed to be resolved, and a dependency on an external
+// tool for four fields of a header is a dependency that will be missing on
+// exactly the machine that needs the answer.
+export std::string read_elf_interp(const std::filesystem::path& bin);
+
+} // namespace mcpp::toolchain
+
+module :private;
+
+import mcpp.config;
+import nlohmann.json;
+import mcpp.log;
+import mcpplibs.os.platform;
+import mcpp.run;
+import mcpp.runtime.binding;
+import mcpp.toolchain.linkmodel;
+import mcpp.ui;
+import mcpp.provider;
+import mcpp.provider.select;
+
+namespace mcpp::toolchain {
+
+std::string detect_baked_loader(const std::string& specsContent) {
+    // Path-character whitelist. Specs embed loader paths inside %-spec
+    // syntax (`%{mmusl:...;:/baked/dir/ld-linux-x86-64.so.2}`), so scanning
+    // to "whitespace or :;" is NOT a valid boundary — it would swallow the
+    // closing braces, and replacing that string corrupts the spec grammar
+    // ("braced spec body ... is invalid" from every subsequent g++ run).
+    auto is_path_char = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c))
+            || c == '/' || c == '.' || c == '-' || c == '_' || c == '+';
+    };
+
+    // The baked GNU loader is the ld-linux entry whose directory is NOT a
+    // standard /lib* location — specs also contain pristine defaults
+    // (/lib/ld-linux.so.2, /libx32/…) for other multilib branches that must
+    // never be rewritten.
+    constexpr std::string_view kLoaderMark = "/ld-linux-";
+    for (std::size_t pos = specsContent.find(kLoaderMark);
+         pos != std::string::npos;
+         pos = specsContent.find(kLoaderMark, pos + 1)) {
+        auto start = pos;
+        while (start > 0 && is_path_char(specsContent[start - 1])) --start;
+        auto end = pos + 1;
+        while (end < specsContent.size() && is_path_char(specsContent[end])) ++end;
+        auto loader = specsContent.substr(start, end - start);
+        if (loader.empty() || loader[0] != '/') continue;
+        auto dir = std::filesystem::path(loader).parent_path().string();
+        if (dir == "/lib" || dir == "/lib64" || dir == "/lib32" || dir == "/libx32")
+            continue;  // pristine multilib default, not a baked path
+        return loader;
+    }
+    return "";
+}
+
+std::expected<std::filesystem::path, std::string>
 select_glibc_payload_lib(const std::filesystem::path& glibcRoot,
                          std::string_view runtimeId) {
     constexpr std::string_view prefix = "glibc@";
@@ -178,15 +224,7 @@ select_glibc_payload_lib(const std::filesystem::path& glibcRoot,
     return lib;
 }
 
-export std::string read_elf_interp(const std::filesystem::path& bin);
-
-// Whether the programs of the payload at `root` start through a loader its
-// provider home keeps: a C runtime payload of that home, or the home's link to
-// one (`<home>/abi/...`). Asked of the provider's layout and of the programs
-// themselves (PT_INTERP of the first ELF of `bin/` that names a loader; a
-// payload's programs are linked alike), so no payload and no system loader is
-// named here. A Mach-O or PE program names none, and the answer is no.
-export bool starts_through_its_home(const std::filesystem::path& root) {
+bool starts_through_its_home(const std::filesystem::path& root) {
     const auto& layout = mcpp::provider::layout();
     const auto store = layout.store_of(root);
     if (store.empty()) return false;
@@ -208,20 +246,8 @@ export bool starts_through_its_home(const std::filesystem::path& root) {
     return false;
 }
 
-// WHICH TOOLCHAIN PAYLOADS RUN ON A C RUNTIME PAYLOAD, stated once. A GNU
-// gcc and an llvm on Linux by their recipes, before they are installed; any
-// payload, once its directory `root` is known, by its programs: they start
-// through a loader their provider home keeps (`starts_through_its_home`; the
-// emsdk payload, whose clang names the home's loader link; design 2026-11-14
-// §5.5). The
-// runtime they run on is the one the provider bound them to when it installed
-// them (its home's runtime pin, design 2026-10-16 §7.2); mcpp makes sure that
-// runtime is installed and linked, and writes nothing into the toolchain
-// (§7.1: the patchelf, specs and cfg rewrites that once lived here are gone).
-// Empty on every other payload and on Windows, where a PE toolchain has no C
-// runtime payload.
-export std::string_view runtime_payload_kind(const XimToolchainPackage& pkg,
-                                             const std::filesystem::path& root = {}) {
+std::string_view runtime_payload_kind(const XimToolchainPackage& pkg,
+                                             const std::filesystem::path& root) {
     if constexpr (mcpplibs::os::is_windows) return {};
     if (pkg.needsGccPostInstallFixup) return "gcc";
     if (pkg.ximName == "llvm")        return "llvm";
@@ -229,13 +255,7 @@ export std::string_view runtime_payload_kind(const XimToolchainPackage& pkg,
     return {};
 }
 
-// PT_INTERP of an ELF, read directly.
-//
-// Not via `patchelf --print-interpreter`: this runs during prepare, where
-// patchelf is not guaranteed to be resolved, and a dependency on an external
-// tool for four fields of a header is a dependency that will be missing on
-// exactly the machine that needs the answer.
-export std::string read_elf_interp(const std::filesystem::path& bin) {
+std::string read_elf_interp(const std::filesystem::path& bin) {
     std::ifstream is(bin, std::ios::binary);
     if (!is) return {};
     unsigned char ident[16]{};
@@ -404,7 +424,6 @@ std::string baked_runtime_binding(const std::filesystem::path& compilerBin) {
             installed.size()));
     return {};
 }
-
 
 std::filesystem::path write_clean_link_specs(
     const std::filesystem::path& compilerBin,

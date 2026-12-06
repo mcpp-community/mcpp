@@ -93,6 +93,66 @@ enum class Origin {
 // Today the farm's `libc.so.6` is a symlink to that same payload, so the two
 // orders behave identically — which is precisely why the rule has to be
 // written down and asserted rather than left to chance.
+int rank(Origin origin);
+
+// Is this directory part of THIS machine's private state?
+//
+// `mcpp pack` asks this to decide what may not be baked into a distributable
+// artifact. A path under the build machine's store or SubOS is meaningless —
+// or worse, silently different — anywhere else.
+//
+// `HostDefault` is NOT machine-local: `/usr/lib` is a convention every Linux
+// target machine shares, and a binary relying on it is making an ordinary
+// (declarable) host requirement rather than depending on the build box.
+bool is_machine_local(Origin origin);
+
+std::string_view to_string(Origin origin);
+
+struct Dir {
+    std::filesystem::path path;
+    Origin origin = Origin::Payload;
+
+    bool operator==(const Dir&) const = default;
+};
+
+// THE single ordering. Stable within a rank, so insertion order still decides
+// among peers (which is what libglvnd's vendor resolution depends on), and
+// de-duplicated by path with the STRONGEST origin winning.
+//
+// Strongest wins rather than first-seen: the same directory reachable both as
+// a payload and through the farm view is a payload — the farm is only an
+// alternate route to it, and ranking it as farm would push the real libc
+// behind whatever else the farm holds.
+std::vector<Dir> ordered(std::vector<Dir> dirs);
+
+// The declarative exit from xlings' linker wrapper (openxlings/xlings#540).
+//
+// That wrapper appends `-rpath "$XLINGS_SUBOS_LIB" --disable-new-dtags` to the
+// link of an executable whose loader is the environment's (openxlings/xlings
+// #532), as mcpp's links through a SubOS gcc are. mcpp wants the tag half and
+// must refuse the path half: `$XLINGS_SUBOS_LIB` names the ACTIVE shell's
+// SubOS, which is measurably not the one mcpp resolved — mcpp keeps its own
+// xlings home under `<mcpp home>/registry`, so the variable points at a
+// different farm backed by a different physical glibc payload. Inheriting it
+// would put a second libc on the artifact's search path, which is the one thing
+// rule B exists to prevent.
+//
+// The wrapper the index's binutils carries (for xlings 2026.12.5.1 and later)
+// honours the exit: it still adds `--disable-new-dtags` and adds no path, so
+// mcpp's DT_RPATH is exactly what mcpp decided. Set in mcpp's own process
+// environment rather than per link command: the link line has a hard 128KiB
+// ceiling that real workspaces already spend 43% of, and children inherit the
+// environment anyway.
+inline constexpr std::string_view kLinkerPathInjectionOptOut =
+    "XLINGS_SUBOS_LD_PATHS";
+inline constexpr std::string_view kLinkerPathInjectionOptOutValue = "0";
+
+} // namespace mcpp::runtime::search
+
+module :private;
+
+namespace mcpp::runtime::search {
+
 int rank(Origin origin) {
     switch (origin) {
         case Origin::Payload:     return 0;
@@ -104,15 +164,6 @@ int rank(Origin origin) {
     return 4;
 }
 
-// Is this directory part of THIS machine's private state?
-//
-// `mcpp pack` asks this to decide what may not be baked into a distributable
-// artifact. A path under the build machine's store or SubOS is meaningless —
-// or worse, silently different — anywhere else.
-//
-// `HostDefault` is NOT machine-local: `/usr/lib` is a convention every Linux
-// target machine shares, and a binary relying on it is making an ordinary
-// (declarable) host requirement rather than depending on the build box.
 bool is_machine_local(Origin origin) {
     switch (origin) {
         case Origin::Payload:     return true;
@@ -140,21 +191,6 @@ std::string_view to_string(Origin origin) {
     return "unknown";
 }
 
-struct Dir {
-    std::filesystem::path path;
-    Origin origin = Origin::Payload;
-
-    bool operator==(const Dir&) const = default;
-};
-
-// THE single ordering. Stable within a rank, so insertion order still decides
-// among peers (which is what libglvnd's vendor resolution depends on), and
-// de-duplicated by path with the STRONGEST origin winning.
-//
-// Strongest wins rather than first-seen: the same directory reachable both as
-// a payload and through the farm view is a payload — the farm is only an
-// alternate route to it, and ranking it as farm would push the real libc
-// behind whatever else the farm holds.
 std::vector<Dir> ordered(std::vector<Dir> dirs) {
     // `lexically_normal` KEEPS a trailing separator (`/a/./b/` → `/a/b/`), and
     // a path with one does not compare equal to the same path without. These
@@ -184,26 +220,5 @@ std::vector<Dir> ordered(std::vector<Dir> dirs) {
     return merged;
 }
 
-// The declarative exit from xlings' linker wrapper (openxlings/xlings#540).
-//
-// That wrapper appends `-rpath "$XLINGS_SUBOS_LIB" --disable-new-dtags` to the
-// link of an executable whose loader is the environment's (openxlings/xlings
-// #532), as mcpp's links through a SubOS gcc are. mcpp wants the tag half and
-// must refuse the path half: `$XLINGS_SUBOS_LIB` names the ACTIVE shell's
-// SubOS, which is measurably not the one mcpp resolved — mcpp keeps its own
-// xlings home under `<mcpp home>/registry`, so the variable points at a
-// different farm backed by a different physical glibc payload. Inheriting it
-// would put a second libc on the artifact's search path, which is the one thing
-// rule B exists to prevent.
-//
-// The wrapper the index's binutils carries (for xlings 2026.12.5.1 and later)
-// honours the exit: it still adds `--disable-new-dtags` and adds no path, so
-// mcpp's DT_RPATH is exactly what mcpp decided. Set in mcpp's own process
-// environment rather than per link command: the link line has a hard 128KiB
-// ceiling that real workspaces already spend 43% of, and children inherit the
-// environment anyway.
-inline constexpr std::string_view kLinkerPathInjectionOptOut =
-    "XLINGS_SUBOS_LD_PATHS";
-inline constexpr std::string_view kLinkerPathInjectionOptOutValue = "0";
-
 } // namespace mcpp::runtime::search
+

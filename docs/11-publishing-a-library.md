@@ -261,6 +261,26 @@ are one release; where the tags differ, each has its own checksum file,
 `SHA256SUMS-<tag>`. `mcpp publish` writes archives, checksums and descriptors;
 it creates no tag and no release.
 
+## A sheet for agents *(mcpp 2026.12.6.1+)*
+
+An agent that uses a library reads `mcpp info <package> --agent-skill-doc`.
+Without a statement it reads the first 100 lines of the package's `README.md`,
+which is usually written for people browsing a repository. A sheet written for
+the purpose states, in at most a hundred lines, the module to import, the
+smallest program, the features and the parts of the API a first use needs; the
+manifest names it:
+
+```toml
+[package]
+agent_skill_doc = "docs/skill.md"
+```
+
+The file is printed whole, its front matter (`name`, `description`, as in Agent
+Skills) left out. `mcpp publish` refuses a stated file the package does not carry
+or HEAD does not track (`agent-skill-doc-unpublished`) and warns of one over 300
+lines. An older mcpp that reads the package as a dependency does not report the
+key; the library's own build with an older mcpp warns that the key is unknown.
+
 ## Manifest keys that need a version floor
 
 Most `[build]` keys degrade cleanly on an older mcpp: it warns that the key is
@@ -289,4 +309,5 @@ re-refreshing the index looking for it.
 - [ ] cold resolve (seeded copy deleted) downloads and compiles it
 - [ ] consumers bumped
 - [ ] a workspace member: the normalised `target/dist/<name>-<version>.mcpp.toml` reviewed
+- [ ] `mcpp info <package> --agent-skill-doc` prints the sheet an agent should read
 

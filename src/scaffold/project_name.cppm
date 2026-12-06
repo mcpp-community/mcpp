@@ -3,12 +3,35 @@
 export module mcpp.scaffold.project_name;
 
 import std;
-import mcpp.pm.dependency_selector;
 
 export namespace mcpp::scaffold {
 
 // A name Windows reserves for a device, whatever the host: a project created
 // on Linux under it cannot be checked out on Windows.
+bool is_windows_reserved_project_name(std::string_view name);
+
+struct PortableProjectName {
+    std::string directoryName;
+    std::string namespace_;
+    std::string name;
+    std::string qualifiedName;
+};
+
+struct ProjectNameError {
+    std::string message;
+};
+
+std::expected<PortableProjectName, ProjectNameError>
+validate_project_name(std::string_view spelling);
+
+} // namespace mcpp::scaffold
+
+module :private;
+
+import mcpp.pm.dependency_selector;
+
+namespace mcpp::scaffold {
+
 bool is_windows_reserved_project_name(std::string_view name) {
     // Windows reserves the device basename even when an extension is present
     // (`CON.txt`, `LPT1.log`). Comparison is ASCII case-insensitive.
@@ -32,18 +55,6 @@ bool is_windows_reserved_project_name(std::string_view name) {
     }
     return false;
 }
-
-
-struct PortableProjectName {
-    std::string directoryName;
-    std::string namespace_;
-    std::string name;
-    std::string qualifiedName;
-};
-
-struct ProjectNameError {
-    std::string message;
-};
 
 std::expected<PortableProjectName, ProjectNameError>
 validate_project_name(std::string_view spelling) {
@@ -107,3 +118,4 @@ validate_project_name(std::string_view spelling) {
 }
 
 } // namespace mcpp::scaffold
+

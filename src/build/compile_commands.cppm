@@ -38,18 +38,9 @@
 export module mcpp.build.compile_commands;
 
 import std;
-import mcpp.source_kind;
 import mcpp.build.plan;
 import mcpp.build.flags;
-import mcpp.home;
-import nlohmann.json;
-import mcpplibs.os.platform;
 import mcpp.home.files;
-import mcpp.manifest.flag_words;
-import mcpp.toolchain.model;
-import mcpp.toolchain.dialect;
-import mcpp.ui;                 // the one-time note about a root database no longer asked for
-import mcpp.diag;
 
 export namespace mcpp::build {
 
@@ -221,7 +212,19 @@ std::string foreign_entries_warning(std::size_t n);
 // named once per project, with the key that keeps it.
 void note_unrequested_root_compile_commands(const std::filesystem::path& projectRoot);
 
-}  // namespace mcpp::build
+} // namespace mcpp::build
+
+module :private;
+
+import mcpp.source_kind;
+import mcpp.home;
+import nlohmann.json;
+import mcpplibs.os.platform;
+import mcpp.manifest.flag_words;
+import mcpp.toolchain.model;
+import mcpp.toolchain.dialect;
+import mcpp.ui;                 // the one-time note about a root database no longer asked for
+import mcpp.diag;
 
 namespace mcpp::build {
 

@@ -21,16 +21,7 @@
 export module mcpp.build.hermetic;
 
 import std;
-import mcpp.log;
-import mcpplibs.os.platform;
-import mcpp.build.command_line;
-import mcpp.run;
-import mcpp.provider;
-import mcpp.provider.select;
-import mcpp.toolchain.fingerprint;
 import mcpp.toolchain.model;
-import mcpp.toolchain.triple;
-import mcpp.invocation;
 
 export namespace mcpp::build {
 
@@ -54,6 +45,18 @@ std::expected<void, std::string> verify_hermetic_link(
     const std::vector<std::filesystem::path>& graphRoots = {});
 
 } // namespace mcpp::build
+
+module :private;
+
+import mcpp.log;
+import mcpplibs.os.platform;
+import mcpp.build.command_line;
+import mcpp.run;
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.toolchain.fingerprint;
+import mcpp.toolchain.triple;
+import mcpp.invocation;
 
 namespace mcpp::build {
 

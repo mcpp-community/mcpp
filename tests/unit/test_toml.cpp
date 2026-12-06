@@ -249,3 +249,58 @@ foo = "1.0"
     expect(fatal(v->is_array()));
     expect(eq(v->as_array().size(), 1u));
 }};
+
+// mcpp#1043: what TOML defines once is defined once. Each refusal names both
+// keys and both lines, structured, so the manifest layer can say which key to
+// quote.
+UTest a_key_defined_twice_is_refused{"Toml/AKeyDefinedTwiceIsRefused", [] {
+    auto d = t::parse("[dependencies]\na = \"1.0\"\nb = \"2.0\"\na = \"3.0\"\n");
+    expect(fatal(!d.has_value()));
+    expect(fatal(d.error().conflict.has_value())) << d.error().message;
+    expect(eq(d.error().conflict->shorter, "dependencies.a"));
+    expect(eq(d.error().conflict->longer, "dependencies.a"));
+    expect(eq(d.error().conflict->shorterAt.line, 2u));
+    expect(eq(d.error().conflict->longerAt.line, 4u));
+    expect(ne(d.error().message.find("defined twice"), std::string::npos)) << d.error().message;
+}};
+
+UTest a_value_and_a_table_below_it_conflict_in_either_order{"Toml/AValueAndATableBelowItConflictInEitherOrder", [] {
+    for (auto const* text : {"[dependencies]\na.b = \"1.0\"\na.b.c = \"2.0\"\n",
+                             "[dependencies]\na.b.c = \"2.0\"\na.b = \"1.0\"\n"}) {
+        auto d = t::parse(text);
+        expect(fatal(!d.has_value())) << text;
+        expect(fatal(d.error().conflict.has_value())) << d.error().message;
+        expect(eq(d.error().conflict->shorter, "dependencies.a.b")) << text;
+        expect(eq(d.error().conflict->longer, "dependencies.a.b.c")) << text;
+    }
+}};
+
+UTest an_inline_table_is_closed{"Toml/AnInlineTableIsClosed", [] {
+    auto dotted = t::parse("[dependencies]\na = { version = \"1.0\" }\na.features = [\"x\"]\n");
+    expect(fatal(!dotted.has_value()));
+    expect(fatal(dotted.error().conflict.has_value())) << dotted.error().message;
+    expect(eq(dotted.error().conflict->shorter, "dependencies.a"));
+    auto header = t::parse("a = { x = 1 }\n[a.b]\ny = 2\n");
+    expect(fatal(!header.has_value()));
+    expect(fatal(header.error().conflict.has_value())) << header.error().message;
+    expect(eq(header.error().conflict->longer, "a.b"));
+}};
+
+// The canonical form: the shorter key quoted is one key, and the longer one a
+// path below another; TOML has them apart, and so does the check.
+UTest a_quoted_prefix_stands_beside_its_children{"Toml/AQuotedPrefixStandsBesideItsChildren", [] {
+    auto d = t::parse("[dependencies]\n\"a.b\" = \"1.0\"\na.b.c = \"2.0\"\na.b.x = \"3.0\"\n");
+    if (auto&& failed = expect(fatal(d.has_value())); !failed) failed << d.error().message;
+    auto const& deps = d->root().at("dependencies").as_table();
+    expect(eq(deps.at("a.b").as_string(), "1.0"));
+    expect(eq(deps.at("a").as_table().at("b").as_table().at("c").as_string(), "2.0"));
+}};
+
+// A reader of a file mcpp itself writes (mcpp.lock) takes the last of two
+// definitions: an older mcpp could write one twice, and the lock is rewritten
+// by the next resolution.
+UTest the_last_definition_holds_on_request{"Toml/TheLastDefinitionHoldsOnRequest", [] {
+    auto d = t::parse("a = 1\na = 2\n", {.duplicates = t::Duplicates::last});
+    if (auto&& failed = expect(fatal(d.has_value())); !failed) failed << d.error().message;
+    expect(eq(d->get_int("a").value_or(0), 2));
+}};

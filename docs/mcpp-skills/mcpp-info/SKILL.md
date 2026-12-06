@@ -1,54 +1,65 @@
 ---
 name: mcpp-info
-description: Use when deciding whether and how to depend on one package - its versions, the systems they serve, its license, repository and features, and what the project already states or locks of it.
+description: Use when deciding whether and how to depend on one package - its versions, systems, license, kind, modules, features and dependencies, what the project states of it - and to read the usage its author wrote.
 ---
 
 # mcpp info
 
-Shows one package of the indices in depth, and the line that adds it.
+Shows one package of the indices as a card, and prints the sheet its author
+wrote for agents. The name is the one `mcpp search` prints.
 
 ## Examples
 
 ```
 mcpp info mcpplibs.cmdline
-mcpp info compat.gtest@1.15.2
-mcpp info mcpplibs.cmdline --format json
+mcpp info xim:fx
+mcpp info mcpplibs.cmdline --agent-skill-doc
+mcpp info mcpplibs.cmdline --fetch
+mcpp info compat.gtest@1.15.2 --format json
 ```
 
-```
-  mcpplibs.cmdline  A simple command-line parsing library for modern C++
-    versions    0.2.0, 0.1.0, 0.0.7, ...
-    version     0.2.0 (linux, macosx, windows)
-    license     Apache-2.0
-    repository  https://github.com/mcpplibs/cmdline
-    index       mcpplibs (an mcpp package: its mcpp.toml states its modules and features)
-    add         mcpp add mcpplibs.cmdline@0.2.0
-```
+- The card's rows come from three places. The descriptor (always): versions,
+  systems, license, repository, index, the `add` line. The manifest: kind,
+  features, dependencies. The payload's files: modules, templates, the sheet.
+- Nothing is fetched by default. When the payload is in the home (a project's
+  built dependency, a package fetched before) the card is whole; otherwise the
+  last line, `tip:`, says what `--fetch` adds. `--fetch` downloads that one
+  package (no dependency of it, no build) and shows the whole card.
+- The version: `@<version>`, else the one the project's `mcpp.lock` holds,
+  else the newest. When the home holds only another version, its rows are
+  shown and marked `from <version>, the version this home holds`.
+- A provider's package (`xim:fx`) has the descriptor's rows only; `--fetch`
+  fetches nothing for it.
 
-- The name is the full identity, as `mcpp add` takes it; `@<version>` asks
-  about that version instead of the newest.
-- An mcpp package states its modules and features in its own manifest; a
-  package the index installs for other tools (a compiler, a C library's
-  payload) has none, and is used through a plugin or a toolchain.
-- In a project, the line `this project` gives the table, the version the
-  manifest states and the one `mcpp.lock` holds.
-- `--format json` prints the `mcpp.info` envelope.
+## The package's own sheet
+
+`mcpp info <package> --agent-skill-doc` prints what the package states in
+`[package] agent_skill_doc` (whole), else the first 100 lines of its
+`README.md`; `--lines <n|all>` changes the count. A header names the package,
+the file and the lines; the text is the author's, not mcpp's. The payload is
+fetched when the home does not hold it; offline, a version the home holds is
+printed and named, and none is exit 5. Without a package, this prints the
+sheet of `info`.
 
 ## Reads, writes, network
 
-Refreshes an index older than its time to live (network); `--offline` reads
-what the home holds. Reads the project's `mcpp.toml` and `mcpp.lock` when run
-in one; installs nothing.
+Refreshes a stale index (network), or reads the local one and says how old it
+is. The card fetches nothing unless `--fetch`; the package's sheet fetches the
+one package it needs (`network`, `write-global-cache`; `--offline` refuses).
+Reads the project's `mcpp.toml` and `mcpp.lock` when run in one.
 
 ## Refusals
 
-- No index holds the identity: `mcpp search <word>` lists the names that hold
-  the word.
+- No index holds the name: `mcpp search <word>` lists those that hold it.
 - The version is not published: the message lists those that are.
+- `--fetch` or the sheet offline with nothing in the home, or a home with no
+  index offline: exit 5.
+- A provider's package, or a package with no sheet: exit 1, with its
+  repository.
 
 ## Waits
 
-An index refresh waits for another run's; `--lock-wait` bounds it.
+An index refresh or a fetch waits for another run's; `--lock-wait` bounds it.
 
 ## Related
 

@@ -14,62 +14,20 @@
 export module mcpp.build.ninja;
 
 import std;
-import mcpp.freestanding.linkline;
 import mcpp.build.backend;
 import mcpp.manifest;
 import mcpp.targetside;
-import mcpp.source_kind;
-import mcpp.build.distribution;
-import mcpp.build.graph_shape;
-import mcpp.build.link_line;
-import mcpp.build.loader_contract;
 import mcpp.build.plan;
-import mcpp.build.flags;
-import mcpp.build.hermetic;
-import mcpp.build.runtime_validation;
-import mcpp.runtime.elf;
-import mcpp.build.compile_commands;
-import mcpp.build.cmdlimits;
 import mcpp.diag;
-import mcpp.build.advice;
-import mcpp.dyndep;
 import mcpp.toolchain.detect;
 import mcpp.build.refusal;
-import mcpp.pm.compat.registry;
-import mcpp.modgraph.p1689;
 import mcpp.toolchain.model;
-import mcpp.modgraph.glob;
-import mcpp.toolchain.dialect;
-import mcpp.build.depfile;          // the prefix of the lines cl.exe's record is given in
-import mcpp.toolchain.provider;
-import mcpp.toolchain.registry;
-import mcpp.toolchain.triple;   // shared_soname_flag decides by TARGET, not host
-import mcpp.toolchain.target_rows;   // the row's companions (N33)
-import mcpp.toolchain.fingerprint;   // hash_string: a platform seal's digest
-import mcpp.toolchain.msvc_coroutines;
-import mcpp.provider;
-import mcpp.provider.select;
-import mcpp.provider.roots;
-import mcpp.buildopt.keep;
-import mcpp.buildopt.advice;
-import mcpp.buildopt.registry;
-import mcpp.home.files;          // plan-locks: whether another plan holds its lock
-import mcpp.modgraph.graph;
 import mcpplibs.os.platform;
-import mcpplibs.os.windows;
-import mcpp.invocation;
-import mcpp.effects;
 import mcpp.build.record;     // what a build ran, edge by edge (design 2026-11-20 §5.6)
-import mcpp.build.unit_cache; // the variables of the unit cache (design 2026-11-20 §5.3)
 import mcpplibs.os.fs;          // the usage file's spelling for the executor
-import mcpp.runtime.launch_env;
-import mcpp.build.command_line;
-import mcpp.run;
 import mcpp.ui;
 import mcpp.log;
-import mcpp.build.action_progress;
 import mcpp.build.progress;
-import mcpp.build.schedule.detach_codegen;
 
 export namespace mcpp::build {
 
@@ -402,14 +360,58 @@ std::optional<std::string> ninja_encoding_mismatch(std::string_view reported,
 // graph does; two spellings of "where am I" would be one decision derived twice.
 std::filesystem::path mcpp_exe_path();
 
-}  // namespace mcpp::build
+} // namespace mcpp::build
+
+module :private;
+
+import mcpp.freestanding.linkline;
+import mcpp.source_kind;
+import mcpp.build.distribution;
+import mcpp.build.graph_shape;
+import mcpp.build.link_line;
+import mcpp.build.loader_contract;
+import mcpp.build.flags;
+import mcpp.build.hermetic;
+import mcpp.build.runtime_validation;
+import mcpp.runtime.elf;
+import mcpp.build.compile_commands;
+import mcpp.build.cmdlimits;
+import mcpp.build.advice;
+import mcpp.dyndep;
+import mcpp.pm.compat.registry;
+import mcpp.modgraph.p1689;
+import mcpp.modgraph.glob;
+import mcpp.toolchain.dialect;
+import mcpp.build.depfile;          // the prefix of the lines cl.exe's record is given in
+import mcpp.toolchain.provider;
+import mcpp.toolchain.registry;
+import mcpp.toolchain.triple;   // shared_soname_flag decides by TARGET, not host
+import mcpp.toolchain.target_rows;   // the row's companions (N33)
+import mcpp.toolchain.fingerprint;   // hash_string: a platform seal's digest
+import mcpp.toolchain.msvc_coroutines;
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.provider.roots;
+import mcpp.buildopt.keep;
+import mcpp.buildopt.advice;
+import mcpp.buildopt.registry;
+import mcpp.home.files;          // plan-locks: whether another plan holds its lock
+import mcpp.modgraph.graph;
+import mcpplibs.os.windows;
+import mcpp.invocation;
+import mcpp.effects;
+import mcpp.build.unit_cache; // the variables of the unit cache (design 2026-11-20 §5.3)
+import mcpp.runtime.launch_env;
+import mcpp.build.command_line;
+import mcpp.run;
+import mcpp.build.action_progress;
+import mcpp.build.schedule.detach_codegen;
 
 namespace mcpp::build {
 
 std::filesystem::path mcpp_exe_path() {
     return mcpp::invocation::self_exe_path();
 }
-
 
 namespace {
 
@@ -808,7 +810,6 @@ bool is_gas_source(const mcpp::build::CompileUnit& cu) {
 bool is_scan_exempt(const mcpp::build::CompileUnit& cu) {
     return mcpp::is_scan_exempt(cu.kind);
 }
-
 
 std::string ltrim_copy(std::string_view s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
@@ -4761,7 +4762,6 @@ std::string append_goal_phony(std::string& manifest,
     manifest += '\n';
     return std::string(kGoalPhony);
 }
-
 
 // Edges whose rule has no `rspfile` carry their inputs ON THE COMMAND LINE, so
 // their `build` line length is what the OS will have to accept. Edges that DO

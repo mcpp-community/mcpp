@@ -22,10 +22,8 @@ export module mcpp.modgraph.p1689;
 
 import std;
 import mcpp.modgraph.graph;
-import mcpp.run;
 import mcpp.source_kind;
 import mcpp.toolchain.model;
-import mcpp.toolchain.linkmodel;
 
 export namespace mcpp::modgraph::p1689 {
 
@@ -93,6 +91,11 @@ scan_file(const std::filesystem::path&        source,
           const std::filesystem::path&        scanDeps = {});
 
 } // namespace mcpp::modgraph::p1689
+
+module :private;
+
+import mcpp.run;
+import mcpp.toolchain.linkmodel;
 
 namespace mcpp::modgraph::p1689 {
 

@@ -24,22 +24,12 @@ export module mcpp.toolchain.abi;
 
 import std;
 import mcpp.toolchain.model;
-import mcpp.toolchain.triple;
 
 export namespace mcpp::toolchain {
 
 enum class AbiDim { Libc, CxxStdlib, Arch, Os, CxxAbi };
 
-inline std::string_view dim_name(AbiDim d) {
-    switch (d) {
-        case AbiDim::Libc:      return "libc";
-        case AbiDim::CxxStdlib: return "cxxstdlib";
-        case AbiDim::Arch:      return "arch";
-        case AbiDim::Os:        return "os";
-        case AbiDim::CxxAbi:    return "cxxabi";
-    }
-    return "?";
-}
+std::string_view dim_name(AbiDim d);
 
 // A fully-resolved toolchain's ABI coordinates. Empty string on a dimension
 // means "unknown / not detected" → that dimension never causes a mismatch.
@@ -68,7 +58,56 @@ struct AbiProfile {
 // bug). os vocabulary is the canonical one: linux | macos | windows —
 // this used to say "darwin" while cfg() said "macos" for the same concept;
 // converged on "macos" (parse_abi_capability accepts "darwin" as an alias).
-inline AbiProfile abi_profile(const Toolchain& tc) {
+AbiProfile abi_profile(const Toolchain& tc);
+
+// One dimensional constraint a dependency places on the toolchain.
+struct AbiConstraint {
+    AbiDim      dim;
+    std::string value;
+    std::string source;   // provenance (provider package) for diagnostics
+};
+
+// Parse an `abi:` runtime capability string into a dimensional constraint:
+//   legacy bare form  "abi:glibc" / "abi:musl" / "abi:msvcrt"  → libc dimension
+//   dimensional form  "abi:<dim>=<value>"  e.g. "abi:cxxstdlib=libc++"
+// Returns nullopt for non-`abi:` capabilities or an unknown dimension name
+// (unknown dims are ignored for forward-compatibility).
+std::optional<AbiConstraint>
+parse_abi_capability(std::string_view cap, std::string_view source = {});
+
+struct AbiMismatch {
+    AbiDim      dim;
+    std::string need;
+    std::string got;
+    std::string source;
+};
+
+// Check a toolchain profile against a set of dimensional constraints.
+// A dimension the profile doesn't pin (empty) can't conflict. Returns all
+// mismatches (empty vector = compatible).
+std::vector<AbiMismatch>
+abi_check(const AbiProfile& prof, const std::vector<AbiConstraint>& constraints);
+
+} // namespace mcpp::toolchain
+
+module :private;
+
+import mcpp.toolchain.triple;
+
+namespace mcpp::toolchain {
+
+std::string_view dim_name(AbiDim d) {
+    switch (d) {
+        case AbiDim::Libc:      return "libc";
+        case AbiDim::CxxStdlib: return "cxxstdlib";
+        case AbiDim::Arch:      return "arch";
+        case AbiDim::Os:        return "os";
+        case AbiDim::CxxAbi:    return "cxxabi";
+    }
+    return "?";
+}
+
+AbiProfile abi_profile(const Toolchain& tc) {
     AbiProfile p;
 
     if (auto t = mcpp::toolchain::triple::parse(tc.targetTriple)) {
@@ -105,20 +144,8 @@ inline AbiProfile abi_profile(const Toolchain& tc) {
     return p;
 }
 
-// One dimensional constraint a dependency places on the toolchain.
-struct AbiConstraint {
-    AbiDim      dim;
-    std::string value;
-    std::string source;   // provenance (provider package) for diagnostics
-};
-
-// Parse an `abi:` runtime capability string into a dimensional constraint:
-//   legacy bare form  "abi:glibc" / "abi:musl" / "abi:msvcrt"  → libc dimension
-//   dimensional form  "abi:<dim>=<value>"  e.g. "abi:cxxstdlib=libc++"
-// Returns nullopt for non-`abi:` capabilities or an unknown dimension name
-// (unknown dims are ignored for forward-compatibility).
-inline std::optional<AbiConstraint>
-parse_abi_capability(std::string_view cap, std::string_view source = {}) {
+std::optional<AbiConstraint>
+parse_abi_capability(std::string_view cap, std::string_view source) {
     constexpr std::string_view kPrefix = "abi:";
     if (cap.size() < kPrefix.size() || cap.substr(0, kPrefix.size()) != kPrefix)
         return std::nullopt;
@@ -144,17 +171,7 @@ parse_abi_capability(std::string_view cap, std::string_view source = {}) {
     return AbiConstraint{ dim, std::move(v), std::string(source) };
 }
 
-struct AbiMismatch {
-    AbiDim      dim;
-    std::string need;
-    std::string got;
-    std::string source;
-};
-
-// Check a toolchain profile against a set of dimensional constraints.
-// A dimension the profile doesn't pin (empty) can't conflict. Returns all
-// mismatches (empty vector = compatible).
-inline std::vector<AbiMismatch>
+std::vector<AbiMismatch>
 abi_check(const AbiProfile& prof, const std::vector<AbiConstraint>& constraints) {
     std::vector<AbiMismatch> out;
     for (auto& c : constraints) {
@@ -167,3 +184,4 @@ abi_check(const AbiProfile& prof, const std::vector<AbiConstraint>& constraints)
 }
 
 } // namespace mcpp::toolchain
+

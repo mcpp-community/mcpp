@@ -20,7 +20,9 @@ mcpp run --print-launch --message-format json
 mcpp run --list-runners
 ```
 
-Of several programs, name the one to run. A target this host cannot execute
+The program finds the project environment's tools and runtimes
+(`[xlings.workspace]`, `mcpp add xim:<name>`) on `PATH`. Of several programs,
+name the one to run. A target this host cannot execute
 runs through the runner the target states (an emulator, a device); `--runner`
 names another and `--no-runner` runs the file directly.
 
@@ -46,3 +48,4 @@ on by mcpp's locks.
 
 - `mcpp build` builds what it runs; `mcpp test` runs the tests.
 - `mcpp pack` ships the program; `mcpp toolchain list` names the runners of a target.
+- `mcpp add xim:<name> --when run` puts an emulator or a probe in its environment.

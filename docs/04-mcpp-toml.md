@@ -69,6 +69,7 @@ standard    = "c++23"              # C++ standard (default c++23; can be set to 
 description = "My awesome app"     # Description (optional)
 license     = "MIT"                # License (optional)
 license_files = ["LICENSE", "ThirdPartyNotices.txt"]   # License and notice files (optional)
+agent_skill_doc = "docs/skill.md"  # The package's usage, for agents (optional; default README.md, 100 lines)
 authors     = ["Alice", "Bob"]     # Author list (optional)
 repo        = "https://github.com/user/myapp"  # Repository URL (optional)
 ```
@@ -88,6 +89,16 @@ package that states none uses the engine's default, `{LICENSE,LICENCE,COPYING,NO
 so most packages need not write the key; a package whose license files lie elsewhere states them.
 A package for which neither finds a file is named in the pack's report, and a declared glob that
 selects nothing is warned about. A descriptor writes the same key in its `mcpp` segment.
+
+`agent_skill_doc` *(2026.12.6.1+)* names the file `mcpp info <package> --agent-skill-doc` prints:
+the usage of the package written by its author for an agent -- the module to import, the smallest
+program, its features. A path is printed whole; `{ path = "README.md", lines = 150 }` prints the
+first `lines` lines; without the key, the `README.md` at the package's root is printed to its 100th
+line. The reader overrides the count with `--lines <n|all>`. The path is relative to the package's
+root and stays inside it; front matter (`name`, `description` between `---` lines) is not printed.
+`mcpp publish` refuses a stated file the package does not carry or HEAD does not track
+(`agent-skill-doc-unpublished`), and warns of one over 300 lines. A descriptor writes the same key
+in its `mcpp` segment, relative to the payload's root.
 - `gnu++20` / `gnu++23` / `gnu++26`: GNU dialects; the choice enters the fingerprint and the std BMI cache key.
 - `c++latest`: resolves to the newest standard level the resolved toolchain supports. Good for local experimentation, but not recommended for release packages that require reproducibility.
 - `c++fly`: `c++latest` **plus every experimental standard feature the resolved toolchain can enable** (language + standard library). On GCC ≥ 16 this turns on C++26 reflection (`-freflection`) and contracts; on Clang/libc++ it adds `-fexperimental-library`; unsupported gates are skipped with a printed summary. Deliberately toolchain-dependent — the bleeding-edge playground mode, never for published packages.

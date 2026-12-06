@@ -14,10 +14,12 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// The visible top-level commands, in the order the help lists them, and some hidden ones.
-constexpr std::array kVisible{"new", "build", "fetch", "run", "test", "clean", "why", "resolve", "add", "remove",
-                              "update", "search", "info", "publish", "pack", "emit", "xpkg", "toolchain", "cache", "index",
-                              "self", "explain", "version", "stage", "write"};
+// The commands the root help lists, in its order (design 2026-12-06 §4.2.1: five sections by what a
+// command acts on), those `--help --all` adds, and some hidden ones.
+constexpr std::array kVisible{"new", "build", "run", "test", "clean", "search", "info", "add", "remove", "update",
+                              "fetch", "index", "why", "resolve", "explain", "pack", "publish", "emit", "xpkg",
+                              "toolchain", "cache", "self"};
+constexpr std::array kMore{"version", "stage", "write"};
 constexpr std::array kHidden{"dyndep", "link-output", "platform-step", "place-dlls", "coff-def", "bmi-compile"};
 
 std::size_t lines(std::string_view text) { return static_cast<std::size_t>(std::ranges::count(text, '\n')); }
@@ -34,27 +36,44 @@ E2E usage{"usage", [] {
         const auto here = empty_dir("help");
         const auto r = s::mcpp({"--help"}, here);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        for (const std::string_view heading : {"PROJECT COMMANDS:", "RESOURCE MANAGEMENT:", "ABOUT MCPP ITSELF:", "TOOLS FOR ACTIONS:"})
+        for (const std::string_view heading : {"\nProject:\n", "\nPackages:\n", "\nInspect:\n", "\nDistribute:\n", "\nMachine:\n"})
             expect(e2e::contains(r.out, heading)) << "--help has no section " << heading;
         std::size_t last = 0;
         for (const std::string_view command : kVisible) {
-            const auto at = r.out.find(std::format("\n    {} ", command));
+            const auto at = r.out.find(std::format("\n  {} ", command));
             expect(at != std::string::npos) << "--help does not list '" << command << "'";
             if (at != std::string::npos) {
                 expect(at > last) << "'" << command << "' is listed out of the tree's order";
                 last = at;
             }
         }
+        for (const std::string_view command : kMore)
+            expect(!e2e::contains(r.out, std::format("\n  {} ", command))) << "--help lists '" << command << "', which --all adds";
         for (const std::string_view command : kHidden)
-            expect(!e2e::contains(r.out, std::format("\n    {} ", command))) << "--help lists the internal '" << command << "'";
-        expect(e2e::contains(r.out, "Agents: mcpp --agent-skill-doc prints how to use mcpp; every command takes the flag."))
-            << r.out;
+            expect(!e2e::contains(r.out, std::format("\n  {} ", command))) << "--help lists the internal '" << command << "'";
+        expect(e2e::contains(r.out, "mcpp --agent-skill-doc   how to use mcpp, for agents; every command takes it")) << r.out;
+        expect(e2e::contains(r.out, "3 more commands, 7 more options: mcpp --help --all")) << r.out;
+        // A pipe reads the help without escapes, and no line is wrapped for a terminal it does not have.
+        expect(!e2e::contains(r.out, "\x1b[")) << "the help in a pipe carries escapes";
+        const auto all = s::mcpp({"--help", "--all"}, here);
+        expect(fatal(e2e::succeeded(all)));
+        for (const std::string_view command : kMore)
+            expect(e2e::contains(all.out, std::format("\n  {} ", command))) << "--help --all does not list '" << command << "'";
+        // FORCE_COLOR styles the same text: the escapes removed, the bytes are the plain help's.
+        const s::options forced{.env = {{"FORCE_COLOR", "1"}}};
+        const auto styled = s::mcpp({"--help"}, here, forced);
+        expect(e2e::contains(styled.out, "\x1b[")) << "FORCE_COLOR left the help plain";
+        expect(std::regex_replace(styled.out, std::regex("\x1b\\[[0-9;]*m"), "") == r.out)
+            << "the styled help is not the plain help with escapes";
         expect(s::mcpp({}, here).out == r.out) << "a bare `mcpp` prints another help";
         expect(s::mcpp({"help"}, here).out == r.out) << "`mcpp help` prints another help";
         const auto build = s::mcpp({"build", "--help"}, here);
         expect(fatal(e2e::succeeded(build)));
         expect(s::mcpp({"help", "build"}, here).out == build.out) << "`mcpp help build` is not `mcpp build --help`";
-        expect(e2e::contains(s::mcpp({"help", "pack"}, here).out, "Advanced options:")) << "`mcpp help pack` is not pack's help";
+        const auto pack = s::mcpp({"help", "pack"}, here).out;
+        expect(e2e::contains(pack, "Usage: mcpp pack")) << "`mcpp help pack` is not pack's help\n" << pack;
+        expect(e2e::contains(build.out, "Examples:") && e2e::contains(build.out, "See also:")
+               && e2e::contains(build.out, "Agents:   mcpp build --agent-skill-doc")) << build.out;
     };
 
     "--agent-skill-doc answers without a project, a home or the network"_test = [] {

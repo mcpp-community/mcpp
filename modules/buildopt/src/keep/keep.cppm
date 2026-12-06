@@ -26,7 +26,6 @@ export module mcpp.buildopt.keep;
 import std;
 export import mcpp.buildopt.keep.difference;
 import mcpp.buildopt.keep.gcm;
-import mcpp.buildopt.registry;
 
 export namespace mcpp::buildopt::keep {
 
@@ -93,6 +92,10 @@ std::vector<std::string> kept(const std::filesystem::path& dir);
 std::vector<std::string> summary(const Run& run);
 
 } // namespace mcpp::buildopt::keep
+
+module :private;
+
+import mcpp.buildopt.registry;
 
 namespace mcpp::buildopt::keep {
 

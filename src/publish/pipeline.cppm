@@ -6,6 +6,32 @@
 export module mcpp.publish.pipeline;
 
 import std;
+
+namespace mcpp::publish {
+
+// `mcpp emit xpkg [-V version] [-o output] [--namespace NS]`.
+export int emit_xpkg_to(std::string version, const std::filesystem::path& output,
+                        std::string namespaceOverride = {});
+
+// What `mcpp publish` is asked (mcpp#947).
+export struct PublishRequest {
+    bool dryRun = false;
+    bool allowDirty = false;
+    // The tag's template (`{version}`, `{name}`, `{namespace}`); empty: `v{version}`.
+    std::string tag;
+    // The members of a workspace to publish, as `[workspace] members` spells
+    // them, and its root. Empty: the package the command is run in.
+    std::filesystem::path    workspaceRoot;
+    std::vector<std::string> members;
+};
+
+// `mcpp publish [--dry-run] [--allow-dirty] [--tag TEMPLATE] [--workspace | -p MEMBER...]`.
+export int publish_package(const PublishRequest& req);
+
+} // namespace mcpp::publish
+
+module :private;
+
 import mcpplibs.mwrap.libc;
 import mcpp.manifest;
 import mcpp.modgraph.scanner;
@@ -40,9 +66,8 @@ mcpp::manifest::Manifest descriptor_manifest(const mcpp::project::EffectiveManif
 
 } // namespace
 
-// `mcpp emit xpkg [-V version] [-o output] [--namespace NS]`.
-export int emit_xpkg_to(std::string version, const std::filesystem::path& output,
-                        std::string namespaceOverride = {}) {
+int emit_xpkg_to(std::string version, const std::filesystem::path& output,
+                        std::string namespaceOverride) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root) {
         std::println(libc::stderr(), "error: no mcpp.toml found");
@@ -90,18 +115,6 @@ export int emit_xpkg_to(std::string version, const std::filesystem::path& output
     }
     return 0;
 }
-
-// What `mcpp publish` is asked (mcpp#947).
-export struct PublishRequest {
-    bool dryRun = false;
-    bool allowDirty = false;
-    // The tag's template (`{version}`, `{name}`, `{namespace}`); empty: `v{version}`.
-    std::string tag;
-    // The members of a workspace to publish, as `[workspace] members` spells
-    // them, and its root. Empty: the package the command is run in.
-    std::filesystem::path    workspaceRoot;
-    std::vector<std::string> members;
-};
 
 namespace {
 
@@ -218,8 +231,7 @@ std::expected<Published, int> publish_one(const std::filesystem::path& root,
 
 } // namespace
 
-// `mcpp publish [--dry-run] [--allow-dirty] [--tag TEMPLATE] [--workspace | -p MEMBER...]`.
-export int publish_package(const PublishRequest& req) {
+int publish_package(const PublishRequest& req) {
     auto here = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!here) { mcpp::ui::error(mcpp::project::no_project_message()); return 2; }
     const auto top = req.members.empty() ? *here : req.workspaceRoot;
@@ -307,3 +319,4 @@ export int publish_package(const PublishRequest& req) {
 }
 
 } // namespace mcpp::publish
+

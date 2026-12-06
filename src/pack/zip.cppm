@@ -79,6 +79,8 @@ std::uint32_t crc32(std::string_view data);
 
 } // namespace mcpp::pack::zip
 
+module :private;
+
 namespace mcpp::pack::zip {
 
 namespace detail {

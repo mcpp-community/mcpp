@@ -21,7 +21,6 @@ export module mcpp.toolchain.target_select;
 
 import std;
 import mcpp.toolchain.target_schema;
-import mcpp.toolchain.target_rows;
 
 export namespace mcpp::toolchain::target {
 
@@ -78,6 +77,10 @@ Selection select(std::string_view request, std::string_view arch, std::string_vi
 std::string host_pair(std::string_view os, std::string_view arch);
 
 } // namespace mcpp::toolchain::target
+
+module :private;
+
+import mcpp.toolchain.target_rows;
 
 namespace mcpp::toolchain::target {
 

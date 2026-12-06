@@ -58,11 +58,6 @@ import nlohmann.json;
 import mcpp.manifest;
 import mcpp.modgraph.scanner;
 import mcpp.toolchain.detect;
-import mcpp.toolchain.dialect;
-import mcpp.toolchain.fingerprint;
-import mcpp.toolchain.linkmodel;
-import mcpp.toolchain.triple;
-import mcpp.freestanding.target;   // the flags a bare-metal triple implies
 
 export namespace mcpp::build::cache_key {
 
@@ -319,6 +314,14 @@ void fill_package_config(PackageAxes&                              out,
                          const std::filesystem::path&              outRoot);
 
 } // namespace mcpp::build::cache_key
+
+module :private;
+
+import mcpp.toolchain.dialect;
+import mcpp.toolchain.fingerprint;
+import mcpp.toolchain.linkmodel;
+import mcpp.toolchain.triple;
+import mcpp.freestanding.target;   // the flags a bare-metal triple implies
 
 namespace mcpp::build::cache_key {
 

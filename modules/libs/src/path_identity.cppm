@@ -42,6 +42,8 @@ std::optional<bool> same(const std::filesystem::path& a, const std::filesystem::
 
 } // namespace mcpp::libs::path_identity
 
+module :private;
+
 namespace mcpp::libs::path_identity {
 
 std::filesystem::path given(const std::filesystem::path& p) {

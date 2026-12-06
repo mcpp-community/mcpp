@@ -53,10 +53,24 @@ E2E new_repository{"new-repository", [] {
         const auto r = plain_new(dir, {"alpha"}, gitEnv);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(fatal(repository(dir / "alpha")));
-        expect(e2e::contains(r.err, "Initialized a git repository in"));
+        expect(e2e::contains(r.err, "(git repository, branch trunk)")) << r.err;
         expect(git(dir / "alpha", {"symbolic-ref", "--short", "HEAD"}, gitEnv) == "trunk");
         expect(git(dir / "alpha", {"rev-list", "--all", "--count"}) == "0") << "a commit was made";
         expect(git(dir / "alpha", {"status", "--porcelain"}) != "") << "the files were added";
+    };
+
+    "a project made where git states no initial branch is on main"_test[s::git] = [] {
+        // design 2026-12-06 §4.4: git's own default (`master` before git 3) is not the branch a
+        // new project starts on; a configuration that states one still decides.
+        const auto dir = s::case_dir();
+        const auto config = dir / "gitconfig";
+        std::ofstream(config) << "[user]\n\tname = e2e\n";
+        const Env gitEnv{{"GIT_CONFIG_GLOBAL", config.string()}, {"GIT_CONFIG_NOSYSTEM", "1"}};
+        const auto r = plain_new(dir, {"beta"}, gitEnv);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.err, "Created bin package beta at ./beta (git repository, branch main)")) << r.err;
+        expect(e2e::contains(r.err, "tip: cd beta && mcpp run")) << r.err;
+        expect(git(dir / "beta", {"symbolic-ref", "--short", "HEAD"}, gitEnv) == "main");
     };
 
     "a project made inside another tree has no repository of its own"_test[s::git] = [] {

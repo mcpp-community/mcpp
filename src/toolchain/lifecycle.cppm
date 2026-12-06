@@ -5,29 +5,9 @@
 export module mcpp.toolchain.lifecycle;
 
 import std;
-import mcpp.provider.roots;
 import mcpp.config;
-import mcpp.fetcher;
-import mcpp.fetcher.progress;
-import mcpp.manifest;
-import mcpplibs.os.platform;
-import mcpp.toolchain.platform;
-import mcpp.project;
-import mcpp.toolchain.detect;
-import mcpp.toolchain.msvc;
 import mcpp.toolchain.registry;
-import mcpp.toolchain.triple;
-import mcpp.toolchain.target_rows;
-import mcpp.toolchain.target_schema;
-import mcpp.toolchain.post_install;
-import mcpp.ui;
-import mcpp.diag;
-import mcpp.wire;
 import nlohmann.json;
-import mcpp.log;
-import mcpp.provider;
-import mcpp.provider.select;
-import mcpp.provider.runtime_selection;
 import mcpp.runtime.binding;
 
 namespace mcpp::toolchain {
@@ -38,6 +18,184 @@ namespace mcpp::toolchain {
 // the latest installed/available 15.x.y, `gcc 15.1` matches the latest
 // 15.1.y, etc. Accept either `<comp> <ver>` (two positionals) or `<comp>@<ver>`
 // (one positional with `@`) — both forms are normalised here.
+
+// Pick the version from `available` that best matches `partial`:
+//   ""       → highest version overall
+//   "15"     → highest 15.X.Y
+//   "15.1"   → highest 15.1.Y
+//   "15.1.0" → exact match (or empty if not present)
+// Empty result = no match.
+// EXPORTED SO THAT "WHICH VERSION OF THIS FAMILY" HAS ONE ANSWER.
+// `mcpp toolchain default llvm` resolves a bare family through these two, and
+// `prepare_build` now has to answer the same question when the dependency graph
+// asks for a compiler family by name. A second implementation there would be
+// the same decision derived twice — the shape this codebase keeps paying for.
+export
+std::optional<std::string>
+resolve_version_match(std::string_view partial,
+                      std::vector<std::string> available);
+
+// Enumerate installed `<pkgsDir>/xim-x-<name>/<version>/` subdirs.
+export
+std::vector<std::string>
+list_installed_versions(const std::filesystem::path& pkgsDir,
+                        std::string_view ximName);
+
+// THE ONE RESOLUTION OF A TOOLCHAIN REQUEST (mcpp#988; design 2026-11-21,
+// offline and toolchain defaults §3.4). `mcpp toolchain install`, `mcpp
+// toolchain default` and a build all ask it, and it gives one answer: a
+// partial version (`gcc@16`, `gcc@16.2`) is the newest RELEASE of the local
+// index that it is a prefix of, installed when it is not; a prerelease
+// (`17.0.0-20261108`) is selected only by its full key. They answered three
+// ways before -- the index's newest, the newest installed, and whatever the
+// payload manager kept active -- so `gcc@16` built with one version and was
+// installed as another. With no readable index (offline, or never synced) the
+// newest installed version answers, and the build says it did less.
+//
+// `installed` is the versions this home holds. Returns the version, or none
+// when neither the index nor the home has a match.
+export
+std::optional<std::string>
+resolve_toolchain_version(std::string_view requested,
+                          const std::vector<std::string>& indexed,
+                          const std::vector<std::string>& installed,
+                          std::string_view what = {});
+
+// The same, for a spec: its version resolved against this home's index and store.
+export
+mcpp::toolchain::ToolchainSpec
+resolve_toolchain_spec(const mcpp::config::GlobalConfig& cfg, const mcpp::toolchain::ToolchainSpec& spec);
+
+// ─── M4 #3: mcpp remove / mcpp update ───────────────────────────────────
+// `cmd_remove` and `cmd_update` have moved to `mcpp.pm.commands` (PR-R5).
+
+// ─── M4 #2: mcpp publish ────────────────────────────────────────────────
+// ─── M5.5 #toolchain: mcpp toolchain install/list/default/remove ────────
+//
+// `mcpp toolchain` is dispatched as a single nested-subcommand handler
+// (the App-level `toolchain` action calls this with the toolchain
+// ParsedArgs that includes a populated `subcommand_name_`). This
+// preserves the shared setup (cfg load + xlings bootstrap progress)
+
+// ─── msvc@system: system-toolchain helpers ──────────────────────────────
+//
+// MSVC is located and identified, never installed/removed by mcpp. All four
+// subcommands branch here before the xim-package path.
+
+export bool remove_payload_tree(const std::filesystem::path& root,
+                         std::error_code& ec);
+
+// Delete `.trash-*` left behind by a removal that had to park a held payload.
+// Takes the directory the payload lived IN (`<pkgs>/xim-x-<name>`), which is
+// where park() puts them -- one place, one level, nothing to walk.
+//
+// Best-effort and run before a lifecycle operation rather than after one: by
+// the next command the process that held the bytes is normally gone, so this
+// is where they actually get freed.
+export void sweep_parked_payloads(const std::filesystem::path& pkgRoot,
+                           const std::filesystem::path& skeleton);
+
+// The first entry that is still there after a failed removal. The error code
+// alone says "Access is denied" and not by whom or to what, which is the
+// difference between a report someone can act on and one they cannot.
+//
+// It does not probe by deleting. `remove_all` has already removed everything
+// it could, so whatever SURVIVED is exactly what blocked it -- reporting the
+// first survivor needs no further destruction. (An earlier version did probe
+// by deleting, which turns a diagnostic into a second act of damage on a
+// payload the caller may well want to keep and retry.)
+export std::optional<std::filesystem::path>
+first_undeletable(const std::filesystem::path& root);
+
+// `json` SUPPRESSES EVERY HUMAN LINE AND EMITS THE SAME TWO TABLES AS DATA.
+//
+// The two tables here — installed toolchains, and target rows with their status
+// — are what `tests/matrix/scan.sh` and four e2e tests need to know before they
+// can ask anything. All of them read them by parsing this function's aligned
+// columns with awk, which makes a column width a load-bearing part of the test
+// suite. Two versions of one test disagreed on which column held the version,
+// and the one that read `$NF` picked up `(default)` — a value that appears on
+// exactly the row most likely to be chosen.
+//
+// ONE SOURCE, TWO RENDERINGS. The rows are built once above and rendered
+// either way at the bottom; a second enumeration for the machine path is how
+// the two come to disagree about what is installed.
+export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
+                          bool json = false);
+
+// THE RUNTIME A SUBOS DECLARES IS INSTALLED BY THE READER OF THE DECLARATION
+// (mcpp#660).
+//
+// A SubOS declares its C runtime by exact version (`glibc@2.44.3`), and the
+// toolchain fixup patches against the payload directory of that version. The
+// declaration was read; the payload was never installed on purpose. The two
+// install loops meant to do it passed `xim:glibc` without a version, which
+// `Fetcher::resolve_xpkg_path` rejects, and the rejection was logged at debug
+// level and discarded. The payload therefore arrived only as a side effect of
+// xlings installing a toolchain whose recipe depends on glibc. A toolchain
+// restored from a cache is not installed again, so the side effect did not
+// happen and the fixup found no payload for the declared version. A directory
+// scan that accepted any `2.44.x` for `2.44` concealed this until two
+// revisions were present at once.
+//
+// This function installs the declared payload by its exact coordinate and
+// re-resolves `binding` in place. It chooses nothing: the version is the
+// SubOS's, and xlings performs the install. It does nothing when the binding
+// already locates a payload, off Linux, and for a provider other than glibc,
+// so a home in its normal state starts no process.
+//
+// A toolchain that runs on this runtime cannot start without it (design
+// 2026-10-16 §7.2: its loader is the runtime's), so a failed install is the
+// caller's error, naming the exact coordinate that provides the payload. The
+// callers ask only for a toolchain that runs on it. Returns whether `binding`
+// changed.
+export std::expected<bool, std::string>
+ensure_declared_runtime(const mcpp::config::GlobalConfig& cfg,
+                        mcpp::runtime::RuntimeBinding& binding);
+
+// `mcpp toolchain install <spec> [--target <triple>]` — install + fixups.
+export int toolchain_install(const mcpp::config::GlobalConfig& cfg,
+                             const std::string& pos0, const std::string& pos1,
+                             const std::string& targetArg = {});
+
+// `mcpp toolchain default <spec> [--target <triple>]` — persist the default
+// (toolchain axis + target axis) pair.
+export int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
+                                 const std::string& pos0, const std::string& pos1,
+                                 const std::string& targetArg = {});
+
+// `mcpp toolchain remove <spec> [--target <triple>]` — uninstall a payload.
+export int toolchain_remove(const mcpp::config::GlobalConfig& cfg,
+                            const std::string& pos0,
+                            const std::string& pos1,
+                            const std::string& targetArg = {});
+
+} // namespace mcpp::toolchain
+
+module :private;
+
+import mcpp.provider.roots;
+import mcpp.fetcher;
+import mcpp.fetcher.progress;
+import mcpp.manifest;
+import mcpplibs.os.platform;
+import mcpp.toolchain.platform;
+import mcpp.project;
+import mcpp.toolchain.detect;
+import mcpp.toolchain.msvc;
+import mcpp.toolchain.triple;
+import mcpp.toolchain.target_rows;
+import mcpp.toolchain.target_schema;
+import mcpp.toolchain.post_install;
+import mcpp.ui;
+import mcpp.diag;
+import mcpp.wire;
+import mcpp.log;
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.provider.runtime_selection;
+
+namespace mcpp::toolchain {
 
 // Split "X.Y.Z…" into integer components. A trailing "-musl" (or any other
 // non-numeric tail) is dropped — the caller has already handled the libc
@@ -59,18 +217,6 @@ std::vector<int> parse_version_components(std::string_view s) {
     return out;
 }
 
-// Pick the version from `available` that best matches `partial`:
-//   ""       → highest version overall
-//   "15"     → highest 15.X.Y
-//   "15.1"   → highest 15.1.Y
-//   "15.1.0" → exact match (or empty if not present)
-// Empty result = no match.
-// EXPORTED SO THAT "WHICH VERSION OF THIS FAMILY" HAS ONE ANSWER.
-// `mcpp toolchain default llvm` resolves a bare family through these two, and
-// `prepare_build` now has to answer the same question when the dependency graph
-// asks for a compiler family by name. A second implementation there would be
-// the same decision derived twice — the shape this codebase keeps paying for.
-export
 std::optional<std::string>
 resolve_version_match(std::string_view partial,
                       std::vector<std::string> available)
@@ -99,8 +245,6 @@ resolve_version_match(std::string_view partial,
     return best;
 }
 
-// Enumerate installed `<pkgsDir>/xim-x-<name>/<version>/` subdirs.
-export
 std::vector<std::string>
 list_installed_versions(const std::filesystem::path& pkgsDir,
                         std::string_view ximName)
@@ -150,25 +294,11 @@ list_available_xpkg_versions(const mcpp::config::GlobalConfig& cfg,
     return {};
 }
 
-// THE ONE RESOLUTION OF A TOOLCHAIN REQUEST (mcpp#988; design 2026-11-21,
-// offline and toolchain defaults §3.4). `mcpp toolchain install`, `mcpp
-// toolchain default` and a build all ask it, and it gives one answer: a
-// partial version (`gcc@16`, `gcc@16.2`) is the newest RELEASE of the local
-// index that it is a prefix of, installed when it is not; a prerelease
-// (`17.0.0-20261108`) is selected only by its full key. They answered three
-// ways before -- the index's newest, the newest installed, and whatever the
-// payload manager kept active -- so `gcc@16` built with one version and was
-// installed as another. With no readable index (offline, or never synced) the
-// newest installed version answers, and the build says it did less.
-//
-// `installed` is the versions this home holds. Returns the version, or none
-// when neither the index nor the home has a match.
-export
 std::optional<std::string>
 resolve_toolchain_version(std::string_view requested,
                           const std::vector<std::string>& indexed,
                           const std::vector<std::string>& installed,
-                          std::string_view what = {})
+                          std::string_view what)
 {
     auto is_prerelease = [](std::string_view v) { return v.find('-') != std::string_view::npos; };
     auto candidates = [&](const std::vector<std::string>& from) {
@@ -191,8 +321,6 @@ resolve_toolchain_version(std::string_view requested,
     return picked;
 }
 
-// The same, for a spec: its version resolved against this home's index and store.
-export
 mcpp::toolchain::ToolchainSpec
 resolve_toolchain_spec(const mcpp::config::GlobalConfig& cfg, const mcpp::toolchain::ToolchainSpec& spec)
 {
@@ -207,17 +335,6 @@ resolve_toolchain_spec(const mcpp::config::GlobalConfig& cfg, const mcpp::toolch
     return spec;
 }
 
-// ─── M4 #3: mcpp remove / mcpp update ───────────────────────────────────
-// `cmd_remove` and `cmd_update` have moved to `mcpp.pm.commands` (PR-R5).
-
-// ─── M4 #2: mcpp publish ────────────────────────────────────────────────
-// ─── M5.5 #toolchain: mcpp toolchain install/list/default/remove ────────
-//
-// `mcpp toolchain` is dispatched as a single nested-subcommand handler
-// (the App-level `toolchain` action calls this with the toolchain
-// ParsedArgs that includes a populated `subcommand_name_`). This
-// preserves the shared setup (cfg load + xlings bootstrap progress)
-
 // `mcpp toolchain list` — installed + available toolchains.
 // The toolchain that `mcpp build`/`run` actually resolves from the current
 // directory. A project mcpp.toml `[toolchain]` shadows the global config
@@ -230,11 +347,6 @@ struct EffectiveDefault {
     std::string spec;
     bool        fromProject = false;
 };
-
-// ─── msvc@system: system-toolchain helpers ──────────────────────────────
-//
-// MSVC is located and identified, never installed/removed by mcpp. All four
-// subcommands branch here before the xim-package path.
 
 int msvc_wrong_host() {
     mcpp::ui::error("the msvc toolchain is only available on Windows hosts");
@@ -288,7 +400,7 @@ bool any_regular_file(const std::filesystem::path& root) {
     return false;
 }
 
-export bool remove_payload_tree(const std::filesystem::path& root,
+bool remove_payload_tree(const std::filesystem::path& root,
                          std::error_code& ec) {
     std::filesystem::remove_all(root, ec);
     if (!ec) return true;
@@ -379,14 +491,7 @@ export bool remove_payload_tree(const std::filesystem::path& root,
     return !any_regular_file(root);
 }
 
-// Delete `.trash-*` left behind by a removal that had to park a held payload.
-// Takes the directory the payload lived IN (`<pkgs>/xim-x-<name>`), which is
-// where park() puts them -- one place, one level, nothing to walk.
-//
-// Best-effort and run before a lifecycle operation rather than after one: by
-// the next command the process that held the bytes is normally gone, so this
-// is where they actually get freed.
-export void sweep_parked_payloads(const std::filesystem::path& pkgRoot,
+void sweep_parked_payloads(const std::filesystem::path& pkgRoot,
                            const std::filesystem::path& skeleton) {
     std::error_code ec;
     if (!std::filesystem::is_directory(pkgRoot, ec)) return;
@@ -415,16 +520,7 @@ export void sweep_parked_payloads(const std::filesystem::path& pkgRoot,
         std::filesystem::remove_all(skeleton, ec);
 }
 
-// The first entry that is still there after a failed removal. The error code
-// alone says "Access is denied" and not by whom or to what, which is the
-// difference between a report someone can act on and one they cannot.
-//
-// It does not probe by deleting. `remove_all` has already removed everything
-// it could, so whatever SURVIVED is exactly what blocked it -- reporting the
-// first survivor needs no further destruction. (An earlier version did probe
-// by deleting, which turns a diagnostic into a second act of damage on a
-// payload the caller may well want to keep and retry.)
-export std::optional<std::filesystem::path>
+std::optional<std::filesystem::path>
 first_undeletable(const std::filesystem::path& root) {
     std::error_code ec;
     if (!std::filesystem::exists(root, ec)) return std::nullopt;
@@ -483,21 +579,8 @@ bool version_greater(const std::string& a, const std::string& b) {
     return b < a;   // stable tie-break for non-numeric tails
 }
 
-// `json` SUPPRESSES EVERY HUMAN LINE AND EMITS THE SAME TWO TABLES AS DATA.
-//
-// The two tables here — installed toolchains, and target rows with their status
-// — are what `tests/matrix/scan.sh` and four e2e tests need to know before they
-// can ask anything. All of them read them by parsing this function's aligned
-// columns with awk, which makes a column width a load-bearing part of the test
-// suite. Two versions of one test disagreed on which column held the version,
-// and the one that read `$NF` picked up `(default)` — a value that appears on
-// exactly the row most likely to be chosen.
-//
-// ONE SOURCE, TWO RENDERINGS. The rows are built once above and rendered
-// either way at the bottom; a second enumeration for the machine path is how
-// the two come to disagree about what is installed.
-export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
-                          bool json = false) {
+int toolchain_list(const mcpp::config::GlobalConfig& cfg,
+                          bool json) {
     auto pkgsDir = mcpp::provider::open(mcpp::config::make_xlings_env(cfg))->store();
     auto effective = effective_default_toolchain(cfg);
 
@@ -585,11 +668,11 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
     };
 
     if (payloads.empty()) {
-        std::println("(no toolchains installed — run `mcpp toolchain install {}` "
+        std::println("(no toolchains installed - run `mcpp toolchain install {}` "
                      "or just `mcpp build` to auto-install the default)",
                      mcpp::toolchain::triple::pins::install_words(mcpp::toolchain::triple::pins::kFirstRunNoMsvc));
     } else {
-        if (!json) std::println("Toolchains:");
+        if (!json) std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "Toolchains:"));
         for (auto& f : famvers) {
             bool isDefault = defSpec
                 && mcpp::toolchain::spec_matches_payload(*defSpec, { f.family, {} }, f.version);
@@ -613,10 +696,13 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
                                   newer->revision, mcpp::toolchain::family_name(f.family), f.version)
                     : std::format("  (revision {} is below the index's floor {}; the next build replaces it)",
                                   newer->installedRevision, newer->floor);
-            std::println("  {:<3}{:<22}{}{}",
-                isDefault ? "*" : "",
-                std::format("{} {}", mcpp::toolchain::family_name(f.family), f.version),
-                isDefault ? "  (default)" : "", currencyNote);
+            // The default is marked in text (`*`, `(default)`) and bold; a
+            // revision note is an aside (design 2026-12-06 §4.3).
+            const auto label = std::format("{} {}", mcpp::toolchain::family_name(f.family), f.version);
+            std::println("  {:<3}{}{}{}{}", isDefault ? "*" : "",
+                isDefault ? mcpp::ui::styled(mcpp::ui::Role::Heading, label) : label,
+                std::string(label.size() < 22 ? 22 - label.size() : 0, ' '),
+                isDefault ? "  (default)" : "", mcpp::ui::styled(mcpp::ui::Role::Aside, currencyNote));
         }
         if (!json && effective.fromProject) {
             std::println("  (* = effective toolchain from project mcpp.toml "
@@ -664,7 +750,7 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
             bool isDefault = defSpec
                 && defSpec->family == mcpp::toolchain::Family::Msvc;
             std::println("");
-            std::println("System:");
+            std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "System:"));
             std::println("  {:<3}{:<22}  {}",
                 isDefault ? "*" : "",
                 std::format("msvc {}", inst->display_version()),
@@ -681,7 +767,7 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
             }
         } else {
             std::println("");
-            std::println("  (msvc: not detected — run `mcpp toolchain default msvc` "
+            std::println("  (msvc: not detected - run `mcpp toolchain default msvc` "
                          "for setup guidance)");
         }
     }
@@ -891,12 +977,13 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
     }
     if (!targetRows.empty()) {
         std::println("");
-        std::println("Targets:");
-        std::println("  {:<3}{:<24}{:<22}{:<18}{:<26}{}",
-                     "", "TARGET", "NOTE", "TOOLCHAIN", "PLATFORM", "STATUS");
+        std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "Targets:"));
+        std::println("  {:<3}{}", "", mcpp::ui::styled(mcpp::ui::Role::Heading,
+            std::format("{:<24}{:<22}{:<18}{:<26}{}", "TARGET", "NOTE", "TOOLCHAIN", "PLATFORM", "STATUS")));
         for (auto& r : targetRows) {
-            // The platform package without its namespace, `name version`.
-            std::string platform = "—";
+            // The platform package without its namespace, `name version`; a
+            // cell with nothing in it is `-` (ASCII, design 2026-12-06 §3).
+            std::string platform = "-";
             if (!r.platform.empty()) {
                 platform = r.platform.substr(r.platform.find('.') == std::string::npos
                                                  ? 0 : r.platform.find('.') + 1);
@@ -904,7 +991,8 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
             }
             std::println("  {:<3}{:<24}{:<22}{:<18}{:<26}{}",
                 r.isDefault ? "*" : "",
-                r.target, r.note, r.toolchain, platform, r.status);
+                r.target, r.note.empty() ? "-" : r.note, r.toolchain.empty() ? "-" : r.toolchain, platform,
+                r.status.starts_with("installed") ? mcpp::ui::styled(mcpp::ui::Role::Good, r.status) : r.status);
         }
     }
 
@@ -926,7 +1014,7 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
     }
     if (!avail.empty()) {
         std::println("");
-        std::println("Available toolchains (run `mcpp toolchain install <family> <version>`):");
+        std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "Available toolchains:"));
         for (auto& [family, versions] : avail) {
             std::sort(versions.begin(), versions.end(), version_greater);
             std::string joined;
@@ -937,6 +1025,7 @@ export int toolchain_list(const mcpp::config::GlobalConfig& cfg,
             std::println("  {:<3}{} {}", "",
                 mcpp::toolchain::family_name(family), joined);
         }
+        mcpp::diag::closing("toolchain", "mcpp toolchain install <family> <version> installs one");
     }
     return 0;
 }
@@ -960,33 +1049,7 @@ int attach_target_arg(mcpp::toolchain::ToolchainSpec& spec,
     return 0;
 }
 
-// THE RUNTIME A SUBOS DECLARES IS INSTALLED BY THE READER OF THE DECLARATION
-// (mcpp#660).
-//
-// A SubOS declares its C runtime by exact version (`glibc@2.44.3`), and the
-// toolchain fixup patches against the payload directory of that version. The
-// declaration was read; the payload was never installed on purpose. The two
-// install loops meant to do it passed `xim:glibc` without a version, which
-// `Fetcher::resolve_xpkg_path` rejects, and the rejection was logged at debug
-// level and discarded. The payload therefore arrived only as a side effect of
-// xlings installing a toolchain whose recipe depends on glibc. A toolchain
-// restored from a cache is not installed again, so the side effect did not
-// happen and the fixup found no payload for the declared version. A directory
-// scan that accepted any `2.44.x` for `2.44` concealed this until two
-// revisions were present at once.
-//
-// This function installs the declared payload by its exact coordinate and
-// re-resolves `binding` in place. It chooses nothing: the version is the
-// SubOS's, and xlings performs the install. It does nothing when the binding
-// already locates a payload, off Linux, and for a provider other than glibc,
-// so a home in its normal state starts no process.
-//
-// A toolchain that runs on this runtime cannot start without it (design
-// 2026-10-16 §7.2: its loader is the runtime's), so a failed install is the
-// caller's error, naming the exact coordinate that provides the payload. The
-// callers ask only for a toolchain that runs on it. Returns whether `binding`
-// changed.
-export std::expected<bool, std::string>
+std::expected<bool, std::string>
 ensure_declared_runtime(const mcpp::config::GlobalConfig& cfg,
                         mcpp::runtime::RuntimeBinding& binding) {
     namespace rt = mcpp::runtime;
@@ -1017,10 +1080,9 @@ ensure_declared_runtime(const mcpp::config::GlobalConfig& cfg,
     return true;
 }
 
-// `mcpp toolchain install <spec> [--target <triple>]` — install + fixups.
-export int toolchain_install(const mcpp::config::GlobalConfig& cfg,
+int toolchain_install(const mcpp::config::GlobalConfig& cfg,
                              const std::string& pos0, const std::string& pos1,
-                             const std::string& targetArg = {}) {
+                             const std::string& targetArg) {
         // Accept three input shapes — they all collapse to (family, version):
         //   mcpp toolchain install gcc 16.1.0      → ("gcc", "16.1.0")
         //   mcpp toolchain install gcc@16.1.0      → ("gcc", "16.1.0")
@@ -1214,11 +1276,9 @@ export int toolchain_install(const mcpp::config::GlobalConfig& cfg,
         return 0;
     }
 
-// `mcpp toolchain default <spec> [--target <triple>]` — persist the default
-// (toolchain axis + target axis) pair.
-export int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
+int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
                                  const std::string& pos0, const std::string& pos1,
-                                 const std::string& targetArg = {}) {
+                                 const std::string& targetArg) {
     auto pkgsDir = mcpp::provider::open(mcpp::config::make_xlings_env(cfg))->store();
     auto xlEnv = mcpp::config::make_xlings_env(cfg);
         // Accept three input shapes (mirrors `install`):
@@ -1351,11 +1411,10 @@ export int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
         return 0;
     }
 
-// `mcpp toolchain remove <spec> [--target <triple>]` — uninstall a payload.
-export int toolchain_remove(const mcpp::config::GlobalConfig& cfg,
+int toolchain_remove(const mcpp::config::GlobalConfig& cfg,
                             const std::string& pos0,
                             const std::string& pos1,
-                            const std::string& targetArg = {}) {
+                            const std::string& targetArg) {
     auto xlEnv = mcpp::config::make_xlings_env(cfg);
         auto parsedSpec = mcpp::toolchain::parse_toolchain_spec(pos0, pos1);
         if (!parsedSpec) {
@@ -1430,3 +1489,4 @@ export int toolchain_remove(const mcpp::config::GlobalConfig& cfg,
     }
 
 } // namespace mcpp::toolchain
+

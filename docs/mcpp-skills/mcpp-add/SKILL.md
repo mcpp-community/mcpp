@@ -1,65 +1,72 @@
 ---
 name: mcpp-add
-description: Use when adding a dependency, a test-only dependency or a build dependency (a plugin, a tool) to mcpp.toml.
+description: Use when adding a dependency (a library, a test-only one, a build plugin) or a tool or runtime of the project environment to mcpp.toml.
 ---
 
 # mcpp add
 
-Writes a dependency into `mcpp.toml` at an exact version: its full identity
-as a dotted key, in name order, under the table the flags name.
+Writes a package into `mcpp.toml` at an exact version. An mcpp package
+(`namespace.name`) goes to a dependency table as a dotted key, in name order;
+a provider's package (`xim:name`) goes to `[xlings.workspace]`.
 
 ## Examples
 
 ```
-mcpp add mcpplibs.cmdline@0.2.0
+mcpp add mcpplibs.cmdline
 mcpp add compat.gtest@1.15.2 --dev
+mcpp add xim:fx@39.2.0 --when run
 mcpp add mcpp.plugins@0.27.0 --build
 ```
 
 ```toml
 [dependencies]
-mcpplibs.cmdline = "0.2.0"
+mcpplibs.cmdline = "0.3.0"
 
 [dev-dependencies]
 compat.gtest = "1.15.2"
 
-[build-dependencies]
-mcpp.plugins = "0.27.0"
+[xlings.workspace]
+"xim:fx" = { version = "39.2.0", when = "run" }
 ```
 
-- The version is required and exact; `mcpp info <name>` lists the versions
-  published and the line to run.
+- Without `@<version>`, the newest the index publishes for this system is
+  written, exactly. The result line names it:
+  `Added mcpplibs.cmdline 0.3.0 to [dependencies]`.
 - `--dev`: `[dev-dependencies]`, compiled for tests only. `--build`:
-  `[build-dependencies]`, for the build program (a plugin, a host tool). A
-  plugin's members are chosen by editing the entry into a table with
-  `features`; its library reaches `build.mcpp` without more (see
-  `mcpp build --agent-skill-doc`).
-- A table written as `[dependencies.<namespace>]` keeps its form: the entry
-  goes there under its short name. A bare key of the same package is
-  replaced by the dotted one; `mcpp.lock` changes at the next build.
+  `[build-dependencies]`, for the build program (a plugin, a host tool).
+- A table written as `[dependencies.<namespace>]` keeps its form. A package
+  beside another of its namespace (`a.b` and `a.b.c`) is written with the
+  shorter key quoted: `"a.b" = "1.0"` (docs/05).
 
-## Choosing what to add
+## Tools and runtimes
 
-1. A module library of mcpp-index (`mcpplibs.*`): `import` it, no header.
-2. A `compat.*` package: a C or C++ library built by mcpp, used by header.
-3. A CMake or vcpkg package through the `deps-cmake` or `deps-vcpkg` plugin.
+`mcpp add xim:<name>[@<version>]` puts a tool or a runtime in the project
+environment: the project's build programs, tests and `mcpp run` find it on
+`PATH`. `--when` states the verbs that need it, as the key `when` does:
 
-A dependency is a package of mcpp's graph: resolved before planning, locked,
-built with the project's toolchain for its target. A library another build
-system already installed is declared in `build.mcpp` instead
-(`mcpp::cps_package`), and is not locked.
+| written | means |
+|---|---|
+| `"xim:fx" = "39.2.0"` | every build installs it |
+| `{ version = "39.2.0", when = "run" }` | `mcpp run` and `mcpp test` install it |
+| `{ version = "39.2.0", when = "dev" }` | only when this package is the root |
+
+`[xlings] subos = "<name>"` makes the environment the project's own. An entry
+for one target (`[target.<triple>.xlings.workspace]`) is written by hand;
+docs/23 states the rest. A library takes `--dev` and `--build`, a tool
+`--when`; each refuses the other's.
 
 ## Reads, writes, network
 
-Reads the package index (refreshed when stale; network); writes `mcpp.toml`.
-The next build resolves it and updates `mcpp.lock`.
+Reads the index to check the name. Without a version, refreshes a stale
+index to take the newest version (network); offline it reads the local index
+and says how old it is. Writes `mcpp.toml`; the next build resolves it and
+updates `mcpp.lock`.
 
 ## Refusals
 
-- No version: `mcpp add <name>@<version>`.
 - A name no index has: the message lists the names tried.
-- A version the index does not have for this platform: the message lists
-  those it has.
+- A version the index does not publish: the message lists those it does.
+- `--when` for a library, `--dev` or `--build` for a tool: a usage error.
 
 ## Waits
 
@@ -68,5 +75,6 @@ An index refresh waits for another run's; `--lock-wait` bounds it.
 ## Related
 
 - `mcpp search` finds a package by keyword; `mcpp info` shows one.
-- `mcpp remove` takes a dependency out; `mcpp update` moves the lock.
+- `mcpp info <package> --agent-skill-doc` prints its usage, by its author.
+- `mcpp remove` takes it out; `mcpp update` moves the lock.
 - `mcpp build` resolves and builds it; `mcpp why deps` states who needs what.

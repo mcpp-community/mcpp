@@ -65,7 +65,6 @@
 export module mcpp.pack.relocate;
 
 import std;
-import mcpp.pack.binfmt;
 
 export namespace mcpp::pack::relocate {
 
@@ -102,6 +101,10 @@ std::string_view describe(Outcome o);
 std::expected<Report, std::string> strip_search_paths(const std::filesystem::path& image);
 
 } // namespace mcpp::pack::relocate
+
+module :private;
+
+import mcpp.pack.binfmt;
 
 namespace mcpp::pack::relocate {
 

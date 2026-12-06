@@ -91,7 +91,15 @@ transitive_dependencies(const std::vector<Edge>& edges, std::size_t from) {
 // had each open-coded the `rfind('.')` split, and a fourth was about to. A
 // consumer may write `compat.zlib` or `zlib`, and every place that surfaces a
 // dependency by name has to accept both.
-inline std::vector<std::string> name_spellings(const std::string& canonical) {
+std::vector<std::string> name_spellings(const std::string& canonical);
+
+} // namespace mcpp::build::dep_graph
+
+module :private;
+
+namespace mcpp::build::dep_graph {
+
+std::vector<std::string> name_spellings(const std::string& canonical) {
     std::vector<std::string> out{canonical};
     if (auto dot = canonical.rfind('.');
         dot != std::string::npos && dot + 1 < canonical.size())
@@ -100,3 +108,4 @@ inline std::vector<std::string> name_spellings(const std::string& canonical) {
 }
 
 } // namespace mcpp::build::dep_graph
+

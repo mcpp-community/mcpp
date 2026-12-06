@@ -43,8 +43,6 @@
 export module mcpp.build.provisions;
 
 import std;
-import mcpp.pm.dep_spec;
-import mcpp.pm.mangle;
 
 export namespace mcpp::build::provisions {
 
@@ -206,77 +204,17 @@ struct BareBinding {
     bool                     contested = false;  // more than one candidate
 };
 
-inline std::string namespace_of(std::string_view fqn) {
-    auto dot = fqn.rfind('.');
-    if (dot == std::string_view::npos) return {};
-    return std::string(fqn.substr(0, dot));
-}
+std::string namespace_of(std::string_view fqn);
 
-inline std::string tail_of(std::string_view fqn) {
-    auto dot = fqn.rfind('.');
-    if (dot == std::string_view::npos || dot + 1 >= fqn.size())
-        return std::string(fqn);
-    return std::string(fqn.substr(dot + 1));
-}
+std::string tail_of(std::string_view fqn);
 
 // tail → binding, over every package that provides something.
-inline std::map<std::string, BareBinding>
-bind_bare_names(const std::vector<std::string>& fqns) {
-    std::map<std::string, std::vector<std::string>> byTail;
-    for (auto const& f : fqns) {
-        auto& v = byTail[tail_of(f)];
-        if (std::find(v.begin(), v.end(), f) == v.end()) v.push_back(f);
-    }
-
-    const std::string ladder[] = {
-        std::string(mcpp::pm::kDefaultNamespace),
-        std::string(mcpp::pm::kCompatNamespace),
-        std::string{},
-    };
-
-    std::map<std::string, BareBinding> out;
-    for (auto& [tail, cands] : byTail) {
-        std::ranges::sort(cands);
-        BareBinding b;
-        b.candidates = cands;
-        b.contested  = cands.size() > 1;
-        if (cands.size() == 1) {
-            b.owner = cands.front();
-        } else {
-            for (auto const& ns : ladder) {
-                std::vector<std::string> rung;
-                for (auto const& c : cands)
-                    if (namespace_of(c) == ns) rung.push_back(c);
-                if (rung.size() == 1) { b.owner = rung.front(); break; }
-                if (rung.size() > 1) break;  // ambiguous *within* a rung: unbind
-            }
-        }
-        out.emplace(tail, std::move(b));
-    }
-    return out;
-}
+std::map<std::string, BareBinding>
+bind_bare_names(const std::vector<std::string>& fqns);
 
 // The human-readable half of a contested binding. Empty when there is nothing
 // to say, so callers can `if (auto m = …; !m.empty())`.
-inline std::string contest_note(std::string_view tail, const BareBinding& b) {
-    if (!b.contested) return {};
-    std::string list;
-    for (auto const& c : b.candidates) {
-        if (!list.empty()) list += ", ";
-        list += c;
-    }
-    if (b.owner.empty())
-        return std::format(
-            "the unqualified name '{}' is offered by more than one package "
-            "({}) and none of them wins the namespace ladder, so it is NOT "
-            "bound — address the one you mean by its full name",
-            tail, list);
-    return std::format(
-        "the unqualified name '{}' is offered by more than one package ({}); "
-        "it resolves to '{}' by the namespace ladder — use the full name to "
-        "address a different one",
-        tail, list, b.owner);
-}
+std::string contest_note(std::string_view tail, const BareBinding& b);
 
 // ── Host module identity ───────────────────────────────────────────────────
 //
@@ -298,17 +236,8 @@ inline std::string contest_note(std::string_view tail, const BareBinding& b) {
 // named module. Both of those are real conditions with better diagnostics
 // elsewhere — `build_host_module` reports a missing interface unit by path —
 // and those diagnostics need a name to report the package WITH.
-inline std::string host_module_name(const std::filesystem::path& interfacePath,
-                                    std::string_view fallback)
-{
-    std::ifstream is(interfacePath);
-    if (!is) return std::string(fallback);
-    std::stringstream buf;
-    buf << is.rdbuf();
-    auto declared = mcpp::pm::declared_module_roots(buf.str());
-    if (declared.empty()) return std::string(fallback);
-    return declared.front();
-}
+std::string host_module_name(const std::filesystem::path& interfacePath,
+                                    std::string_view fallback);
 
 // The name a PRIMARY module interface unit declares, or an empty string.
 //
@@ -322,41 +251,7 @@ inline std::string host_module_name(const std::filesystem::path& interfacePath,
 // <name>;` qualifies: `module <name>;`, `export module <name>:<part>;` and the
 // global module fragment `module;` do not, and a line that is a comment does
 // not either -- a rule's own documentation may quote the declaration.
-inline std::string declared_interface_name(std::string_view source)
-{
-    auto is_name = [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-            || (c >= '0' && c <= '9') || c == '_' || c == '.';
-    };
-    auto is_ws = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
-    std::size_t lineStart = 0;
-    while (lineStart < source.size()) {
-        auto eol = source.find('\n', lineStart);
-        if (eol == std::string_view::npos) eol = source.size();
-        auto line = source.substr(lineStart, eol - lineStart);
-        lineStart = eol + 1;
-
-        std::size_t i = 0;
-        while (i < line.size() && is_ws(line[i])) ++i;
-        if (line.substr(i).starts_with("//")) continue;
-        if (!line.substr(i).starts_with("export")) continue;
-        i += 6;
-        if (i >= line.size() || !is_ws(line[i])) continue;
-        while (i < line.size() && is_ws(line[i])) ++i;
-        if (!line.substr(i).starts_with("module")) continue;
-        i += 6;
-        if (i >= line.size() || !is_ws(line[i])) continue;
-        while (i < line.size() && is_ws(line[i])) ++i;
-        std::size_t start = i;
-        while (i < line.size() && is_name(line[i])) ++i;
-        if (i == start) continue;                 // `export module;` or `:part`
-        std::string name(line.substr(start, i - start));
-        while (i < line.size() && is_ws(line[i])) ++i;
-        if (i >= line.size() || line[i] != ';') continue;   // a partition, or noise
-        return name;
-    }
-    return {};
-}
+std::string declared_interface_name(std::string_view source);
 
 // The module names a unit IMPORTS, for ordering one package's host modules
 // among themselves.
@@ -382,43 +277,7 @@ inline std::string declared_interface_name(std::string_view source)
 // `export import` counts -- it is an import. A partition import (`import :p;`)
 // does not: a partition is not a unit compiled alone under a name of its own,
 // which is the same reason `declared_interface_name` rejects one.
-inline std::vector<std::string> declared_imports(std::string_view source)
-{
-    auto is_name = [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-            || (c >= '0' && c <= '9') || c == '_' || c == '.';
-    };
-    auto is_ws = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
-    std::vector<std::string> out;
-    std::size_t lineStart = 0;
-    while (lineStart < source.size()) {
-        auto eol = source.find('\n', lineStart);
-        if (eol == std::string_view::npos) eol = source.size();
-        auto line = source.substr(lineStart, eol - lineStart);
-        lineStart = eol + 1;
-
-        std::size_t i = 0;
-        while (i < line.size() && is_ws(line[i])) ++i;
-        if (line.substr(i).starts_with("//")) continue;
-        if (line.substr(i).starts_with("export")) {
-            i += 6;
-            if (i >= line.size() || !is_ws(line[i])) continue;
-            while (i < line.size() && is_ws(line[i])) ++i;
-        }
-        if (!line.substr(i).starts_with("import")) continue;
-        i += 6;
-        if (i >= line.size() || !is_ws(line[i])) continue;
-        while (i < line.size() && is_ws(line[i])) ++i;
-        std::size_t start = i;
-        while (i < line.size() && is_name(line[i])) ++i;
-        if (i == start) continue;                 // `import :part;`, `import <h>;`
-        std::string name(line.substr(start, i - start));
-        while (i < line.size() && is_ws(line[i])) ++i;
-        if (i >= line.size() || line[i] != ';') continue;
-        out.push_back(std::move(name));
-    }
-    return out;
-}
+std::vector<std::string> declared_imports(std::string_view source);
 
 // One host module as registered for one consumer's build program.
 struct HostModule {
@@ -456,7 +315,200 @@ struct HostModule {
 // Scoped to what one `build.mcpp` can see. Deliberately NOT an index-wide
 // uniqueness rule: `path` dependencies and private registries are invisible to
 // that, and the index carries no such invariant for this to inherit.
-inline std::optional<std::string>
+std::optional<std::string>
+host_module_collision(const std::vector<HostModule>& mods);
+
+// `mcpp.*` reads to a user as an endorsement by the mcpp project, and handing
+// out that impression is a supply-chain statement. It is a WARNING rather than
+// an error because the engine cannot decide who is official: a path
+// dependency, a private mirror and an internal fork are all legitimate and all
+// indistinguishable from here. The message names both halves -- the module name
+// and the package identity -- because exactly one of them is the surprising one
+// and the reader is better placed to say which.
+//
+// THE RULE (#734 E10, SPEC-007). A build-program module may use the prefix to
+// say that it is an mcpp plugin, under its package's own namespace:
+// `mcpp.<namespace>.*` (`mcpp.acme.protobuf`, `mcpp.mcpplibs.capi.lua`). The
+// second segments below belong to the official families and to the engine's
+// own interface; only packages in namespace `mcpp` provide them. mcpp-index
+// applies the same list as an admission rule, so the two enforcers state one
+// rule.
+inline constexpr std::string_view kReservedModulePrefix = "mcpp.";
+inline constexpr std::string_view kOfficialNamespace    = "mcpp";
+inline constexpr std::string_view kReservedSecondSegments[] = {
+    "core", "plugins", "deps", "rules", "dist", "tools",
+};
+
+std::optional<std::string>
+reserved_prefix_warning(std::string_view moduleName,
+                        std::string_view packageNamespace,
+                        std::string_view packageFqn);
+
+} // namespace mcpp::build::provisions
+
+module :private;
+
+import mcpp.pm.dep_spec;
+import mcpp.pm.mangle;
+
+namespace mcpp::build::provisions {
+
+std::string namespace_of(std::string_view fqn) {
+    auto dot = fqn.rfind('.');
+    if (dot == std::string_view::npos) return {};
+    return std::string(fqn.substr(0, dot));
+}
+
+std::string tail_of(std::string_view fqn) {
+    auto dot = fqn.rfind('.');
+    if (dot == std::string_view::npos || dot + 1 >= fqn.size())
+        return std::string(fqn);
+    return std::string(fqn.substr(dot + 1));
+}
+
+std::map<std::string, BareBinding>
+bind_bare_names(const std::vector<std::string>& fqns) {
+    std::map<std::string, std::vector<std::string>> byTail;
+    for (auto const& f : fqns) {
+        auto& v = byTail[tail_of(f)];
+        if (std::find(v.begin(), v.end(), f) == v.end()) v.push_back(f);
+    }
+
+    const std::string ladder[] = {
+        std::string(mcpp::pm::kDefaultNamespace),
+        std::string(mcpp::pm::kCompatNamespace),
+        std::string{},
+    };
+
+    std::map<std::string, BareBinding> out;
+    for (auto& [tail, cands] : byTail) {
+        std::ranges::sort(cands);
+        BareBinding b;
+        b.candidates = cands;
+        b.contested  = cands.size() > 1;
+        if (cands.size() == 1) {
+            b.owner = cands.front();
+        } else {
+            for (auto const& ns : ladder) {
+                std::vector<std::string> rung;
+                for (auto const& c : cands)
+                    if (namespace_of(c) == ns) rung.push_back(c);
+                if (rung.size() == 1) { b.owner = rung.front(); break; }
+                if (rung.size() > 1) break;  // ambiguous *within* a rung: unbind
+            }
+        }
+        out.emplace(tail, std::move(b));
+    }
+    return out;
+}
+
+std::string contest_note(std::string_view tail, const BareBinding& b) {
+    if (!b.contested) return {};
+    std::string list;
+    for (auto const& c : b.candidates) {
+        if (!list.empty()) list += ", ";
+        list += c;
+    }
+    if (b.owner.empty())
+        return std::format(
+            "the unqualified name '{}' is offered by more than one package "
+            "({}) and none of them wins the namespace ladder, so it is NOT "
+            "bound — address the one you mean by its full name",
+            tail, list);
+    return std::format(
+        "the unqualified name '{}' is offered by more than one package ({}); "
+        "it resolves to '{}' by the namespace ladder — use the full name to "
+        "address a different one",
+        tail, list, b.owner);
+}
+
+std::string host_module_name(const std::filesystem::path& interfacePath,
+                                    std::string_view fallback)
+{
+    std::ifstream is(interfacePath);
+    if (!is) return std::string(fallback);
+    std::stringstream buf;
+    buf << is.rdbuf();
+    auto declared = mcpp::pm::declared_module_roots(buf.str());
+    if (declared.empty()) return std::string(fallback);
+    return declared.front();
+}
+
+std::string declared_interface_name(std::string_view source)
+{
+    auto is_name = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9') || c == '_' || c == '.';
+    };
+    auto is_ws = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
+    std::size_t lineStart = 0;
+    while (lineStart < source.size()) {
+        auto eol = source.find('\n', lineStart);
+        if (eol == std::string_view::npos) eol = source.size();
+        auto line = source.substr(lineStart, eol - lineStart);
+        lineStart = eol + 1;
+
+        std::size_t i = 0;
+        while (i < line.size() && is_ws(line[i])) ++i;
+        if (line.substr(i).starts_with("//")) continue;
+        if (!line.substr(i).starts_with("export")) continue;
+        i += 6;
+        if (i >= line.size() || !is_ws(line[i])) continue;
+        while (i < line.size() && is_ws(line[i])) ++i;
+        if (!line.substr(i).starts_with("module")) continue;
+        i += 6;
+        if (i >= line.size() || !is_ws(line[i])) continue;
+        while (i < line.size() && is_ws(line[i])) ++i;
+        std::size_t start = i;
+        while (i < line.size() && is_name(line[i])) ++i;
+        if (i == start) continue;                 // `export module;` or `:part`
+        std::string name(line.substr(start, i - start));
+        while (i < line.size() && is_ws(line[i])) ++i;
+        if (i >= line.size() || line[i] != ';') continue;   // a partition, or noise
+        return name;
+    }
+    return {};
+}
+
+std::vector<std::string> declared_imports(std::string_view source)
+{
+    auto is_name = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9') || c == '_' || c == '.';
+    };
+    auto is_ws = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
+    std::vector<std::string> out;
+    std::size_t lineStart = 0;
+    while (lineStart < source.size()) {
+        auto eol = source.find('\n', lineStart);
+        if (eol == std::string_view::npos) eol = source.size();
+        auto line = source.substr(lineStart, eol - lineStart);
+        lineStart = eol + 1;
+
+        std::size_t i = 0;
+        while (i < line.size() && is_ws(line[i])) ++i;
+        if (line.substr(i).starts_with("//")) continue;
+        if (line.substr(i).starts_with("export")) {
+            i += 6;
+            if (i >= line.size() || !is_ws(line[i])) continue;
+            while (i < line.size() && is_ws(line[i])) ++i;
+        }
+        if (!line.substr(i).starts_with("import")) continue;
+        i += 6;
+        if (i >= line.size() || !is_ws(line[i])) continue;
+        while (i < line.size() && is_ws(line[i])) ++i;
+        std::size_t start = i;
+        while (i < line.size() && is_name(line[i])) ++i;
+        if (i == start) continue;                 // `import :part;`, `import <h>;`
+        std::string name(line.substr(start, i - start));
+        while (i < line.size() && is_ws(line[i])) ++i;
+        if (i >= line.size() || line[i] != ';') continue;
+        out.push_back(std::move(name));
+    }
+    return out;
+}
+
+std::optional<std::string>
 host_module_collision(const std::vector<HostModule>& mods)
 {
     std::map<std::string, const HostModule*> seen;
@@ -480,28 +532,7 @@ host_module_collision(const std::vector<HostModule>& mods)
     return std::nullopt;
 }
 
-// `mcpp.*` reads to a user as an endorsement by the mcpp project, and handing
-// out that impression is a supply-chain statement. It is a WARNING rather than
-// an error because the engine cannot decide who is official: a path
-// dependency, a private mirror and an internal fork are all legitimate and all
-// indistinguishable from here. The message names both halves -- the module name
-// and the package identity -- because exactly one of them is the surprising one
-// and the reader is better placed to say which.
-//
-// THE RULE (#734 E10, SPEC-007). A build-program module may use the prefix to
-// say that it is an mcpp plugin, under its package's own namespace:
-// `mcpp.<namespace>.*` (`mcpp.acme.protobuf`, `mcpp.mcpplibs.capi.lua`). The
-// second segments below belong to the official families and to the engine's
-// own interface; only packages in namespace `mcpp` provide them. mcpp-index
-// applies the same list as an admission rule, so the two enforcers state one
-// rule.
-inline constexpr std::string_view kReservedModulePrefix = "mcpp.";
-inline constexpr std::string_view kOfficialNamespace    = "mcpp";
-inline constexpr std::string_view kReservedSecondSegments[] = {
-    "core", "plugins", "deps", "rules", "dist", "tools",
-};
-
-inline std::optional<std::string>
+std::optional<std::string>
 reserved_prefix_warning(std::string_view moduleName,
                         std::string_view packageNamespace,
                         std::string_view packageFqn)
@@ -535,3 +566,4 @@ reserved_prefix_warning(std::string_view moduleName,
 }
 
 } // namespace mcpp::build::provisions
+

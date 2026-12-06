@@ -19,8 +19,6 @@ export module mcpp.cli.selection;
 import std;
 import mcpplibs.cmdline;
 import mcpp.manifest;
-import mcpp.project;
-import mcpp.build.prepare_inputs;
 
 export namespace mcpp::cli {
 
@@ -53,24 +51,7 @@ struct MemberSelection {
 std::expected<std::string, std::string>
 member_path_of(const mcpp::manifest::Manifest& ws,
                const std::filesystem::path& wsRoot,
-               std::string_view value) {
-    auto dir = mcpp::project::resolve_member_dir(ws, wsRoot, value);
-    if (!dir) return std::unexpected(dir.error());
-    std::string rel = ".";
-    if (!dir->empty()) {
-        const auto u8 = dir->lexically_normal()
-                            .lexically_relative(wsRoot.lexically_normal())
-                            .generic_u8string();
-        rel.assign(reinterpret_cast<const char*>(u8.data()), u8.size());
-        if (rel.empty()) rel = ".";
-    }
-    // The spelling the manifest uses, so that "./libs/core" and "libs/core"
-    // are one member to every reader of the selection.
-    for (auto const& mp : ws.workspace.members)
-        if (std::filesystem::path(mp).lexically_normal() == std::filesystem::path(rel))
-            return mp;
-    return rel;
-}
+               std::string_view value);
 
 // The selection over a workspace whose manifest is `ws` and whose root is
 // `wsRoot`. `inside` is the member, as `[workspace] members` spells it, that
@@ -90,6 +71,69 @@ member_path_of(const mcpp::manifest::Manifest& ws,
 // names every match), `--exclude` together with `-p`, `--exclude` without an
 // "all" form, an `--exclude` that names no member, and an `--exclude` that
 // removes every member.
+std::expected<MemberSelection, std::string>
+select_members(const mcpp::manifest::Manifest& ws,
+               const std::filesystem::path& wsRoot,
+               std::string_view inside,
+               const MemberRequest& req);
+
+// The selection for a command run in `cwd`: nullopt outside a workspace (the
+// command then acts on the one package it is in). Inside a member's directory
+// the workspace is the one that lists the member, and `--workspace` there
+// still means the whole of it.
+std::expected<std::optional<MemberSelection>, std::string>
+select_members(const MemberRequest& req,
+               const std::filesystem::path& cwd = std::filesystem::current_path());
+
+// The selectors of a command line, as `mcpp::cli::select_members` reads them
+// (member selection design 2026-09-30, S1): every command that acts on members
+// reads its `-p`, `--workspace` and `--exclude` the same way, so the members a
+// command plans are the ones the flags name whatever the command is.
+MemberRequest member_request(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// The workspace a fan-out acts on, and its members grouped by configuration
+// (workspace design 2026-09-29 §15): members whose root-position values are
+// equal are planned together, in one graph, in one build directory.
+//
+// A member's conditional configuration rows are evaluated for the target the
+// command builds -- `--target`, else the member's `[build] target`, else the
+// host -- with prepare's evaluator, so a group and the plan it becomes agree
+// on them by construction (W4).
+std::expected<std::vector<std::vector<std::string>>, std::string>
+workspace_groups(const std::filesystem::path& wsRoot, const std::vector<std::string>& members,
+                 std::string_view targetTriple);
+
+} // namespace mcpp::cli
+
+module :private;
+
+import mcpp.project;
+import mcpp.build.prepare_inputs;
+
+namespace mcpp::cli {
+
+std::expected<std::string, std::string>
+member_path_of(const mcpp::manifest::Manifest& ws,
+               const std::filesystem::path& wsRoot,
+               std::string_view value) {
+    auto dir = mcpp::project::resolve_member_dir(ws, wsRoot, value);
+    if (!dir) return std::unexpected(dir.error());
+    std::string rel = ".";
+    if (!dir->empty()) {
+        const auto u8 = dir->lexically_normal()
+                            .lexically_relative(wsRoot.lexically_normal())
+                            .generic_u8string();
+        rel.assign(reinterpret_cast<const char*>(u8.data()), u8.size());
+        if (rel.empty()) rel = ".";
+    }
+    // The spelling the manifest uses, so that "./libs/core" and "libs/core"
+    // are one member to every reader of the selection.
+    for (auto const& mp : ws.workspace.members)
+        if (std::filesystem::path(mp).lexically_normal() == std::filesystem::path(rel))
+            return mp;
+    return rel;
+}
+
 std::expected<MemberSelection, std::string>
 select_members(const mcpp::manifest::Manifest& ws,
                const std::filesystem::path& wsRoot,
@@ -156,13 +200,9 @@ select_members(const mcpp::manifest::Manifest& ws,
     return sel;
 }
 
-// The selection for a command run in `cwd`: nullopt outside a workspace (the
-// command then acts on the one package it is in). Inside a member's directory
-// the workspace is the one that lists the member, and `--workspace` there
-// still means the whole of it.
 std::expected<std::optional<MemberSelection>, std::string>
 select_members(const MemberRequest& req,
-               const std::filesystem::path& cwd = std::filesystem::current_path()) {
+               const std::filesystem::path& cwd) {
     auto root = mcpp::project::find_manifest_root(cwd);
     if (!root) return std::optional<MemberSelection>{};
     auto m = mcpp::manifest::load(*root / "mcpp.toml", {.insideWorkspace = true});
@@ -194,11 +234,6 @@ select_members(const MemberRequest& req,
     return std::optional<MemberSelection>{std::move(*sel)};
 }
 
-
-// The selectors of a command line, as `mcpp::cli::select_members` reads them
-// (member selection design 2026-09-30, S1): every command that acts on members
-// reads its `-p`, `--workspace` and `--exclude` the same way, so the members a
-// command plans are the ones the flags name whatever the command is.
 MemberRequest member_request(const mcpplibs::cmdline::ParsedArgs& parsed) {
     MemberRequest req;
     req.all = parsed.is_flag_set("workspace");
@@ -207,14 +242,6 @@ MemberRequest member_request(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return req;
 }
 
-// The workspace a fan-out acts on, and its members grouped by configuration
-// (workspace design 2026-09-29 §15): members whose root-position values are
-// equal are planned together, in one graph, in one build directory.
-//
-// A member's conditional configuration rows are evaluated for the target the
-// command builds -- `--target`, else the member's `[build] target`, else the
-// host -- with prepare's evaluator, so a group and the plan it becomes agree
-// on them by construction (W4).
 std::expected<std::vector<std::vector<std::string>>, std::string>
 workspace_groups(const std::filesystem::path& wsRoot, const std::vector<std::string>& members,
                  std::string_view targetTriple) {
@@ -239,3 +266,4 @@ workspace_groups(const std::filesystem::path& wsRoot, const std::vector<std::str
 }
 
 } // namespace mcpp::cli
+

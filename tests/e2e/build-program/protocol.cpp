@@ -824,7 +824,7 @@ int main() {
         expect(fatal(e2e::succeeded(b))) << "build failed";
         std::smatch m;
         const auto env = p.mcpp({"self", "env"}).out;
-        expect(fatal(std::regex_search(env, m, std::regex("(^|\n)xlings home *= *([^\r\n]*)")))) << "cannot read the registry from mcpp self env";
+        expect(fatal(std::regex_search(env, m, std::regex("(^|\n) *xlings home *= *([^\r\n]*)")))) << "cannot read the registry from mcpp self env";
         // `self env` prints the native spelling; the accessor joins generic paths with the list
         // separator, which `.` matches.
         auto registry = std::regex_replace(m[2].str(), std::regex(R"(\\)"), "/");

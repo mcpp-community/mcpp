@@ -68,12 +68,7 @@ export namespace mcpp::toolchain::platform {
 // half-known. `nullopt` means the token names none of the three, which the
 // caller decides how to treat: `descriptor_keys_for_os` gives the row's own
 // keys, a manifest parser reports it.
-inline std::optional<std::string_view> xpkg_platform_key_for(std::string_view os) {
-    if (os == "macos" || os == "macosx") return "macosx";
-    if (os == "windows")                 return "windows";
-    if (os == "linux")                   return "linux";
-    return std::nullopt;
-}
+std::optional<std::string_view> xpkg_platform_key_for(std::string_view os);
 
 // The three keys a descriptor has a block for, in that vocabulary.
 inline constexpr std::string_view xpkg_platforms[] = {"linux", "macosx", "windows"};
@@ -119,13 +114,7 @@ private:
 //   emscripten   emscripten, linux            ios    ios, macosx
 //   openkal      openkal, linux (a platform may state its own: descriptor_keys)
 //   none         none                         any other token: itself alone
-inline std::vector<std::string> descriptor_keys_for_os(std::string_view os) {
-    if (auto k = xpkg_platform_key_for(os)) return {std::string(*k)};
-    if (os == "emscripten") return {"emscripten", "linux"};
-    if (os == "ios")        return {"ios", "macosx"};
-    if (os == "openkal")    return {"openkal", "linux"};
-    return {std::string(os)};
-}
+std::vector<std::string> descriptor_keys_for_os(std::string_view os);
 
 // The platform the artifacts being produced will run on.
 class TargetPlatform : public PlatformKey {
@@ -156,3 +145,46 @@ private:
 };
 
 } // namespace mcpp::toolchain::platform
+
+module :private;
+
+import mcpp.invocation;
+
+namespace mcpp::toolchain::platform {
+
+std::optional<std::string_view> xpkg_platform_key_for(std::string_view os) {
+    if (os == "macos" || os == "macosx") return "macosx";
+    if (os == "windows")                 return "windows";
+    if (os == "linux")                   return "linux";
+    return std::nullopt;
+}
+
+std::vector<std::string> descriptor_keys_for_os(std::string_view os) {
+    if (auto k = xpkg_platform_key_for(os)) return {std::string(*k)};
+    if (os == "emscripten") return {"emscripten", "linux"};
+    if (os == "ios")        return {"ios", "macosx"};
+    if (os == "openkal")    return {"openkal", "linux"};
+    return {std::string(os)};
+}
+
+} // namespace mcpp::toolchain::platform
+
+// mcpp.toolchain.platform — the facts of the host that are read at run time.
+
+namespace mcpp::toolchain::platform {
+
+bool is_android_host() {
+    if constexpr (mcpplibs::os::is_linux) {
+        static const bool android = [] {
+            if (mcpp::invocation::get("ANDROID_ROOT") && mcpp::invocation::get("ANDROID_DATA")) return true;
+            std::error_code ec;
+            return std::filesystem::exists("/system/bin/linker64", ec)
+                || std::filesystem::exists("/system/bin/linker", ec);
+        }();
+        return android;
+    } else {
+        return false;
+    }
+}
+
+}  // namespace mcpp::toolchain::platform

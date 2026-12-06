@@ -37,7 +37,6 @@ export module mcpp.pack.interface;
 
 import std;
 import mcpp.modgraph.graph;
-import mcpp.source_kind;
 
 export namespace mcpp::pack {
 
@@ -105,6 +104,10 @@ std::vector<std::string> published_object_names(const InterfaceClosure& closure,
                                                 std::string_view objExt = ".o");
 
 } // namespace mcpp::pack
+
+module :private;
+
+import mcpp.source_kind;
 
 namespace mcpp::pack {
 

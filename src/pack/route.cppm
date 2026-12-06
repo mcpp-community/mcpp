@@ -14,9 +14,6 @@
 export module mcpp.pack.route;
 
 import std;
-import mcpp.manifest;
-import mcpp.project;
-import mcpp.toolchain.triple;
 
 export namespace mcpp::pack {
 
@@ -55,6 +52,12 @@ bool accepts_several_targets(const PackRoute& route,
                              std::span<const std::string> triples);
 
 } // namespace mcpp::pack
+
+module :private;
+
+import mcpp.manifest;
+import mcpp.project;
+import mcpp.toolchain.triple;
 
 namespace mcpp::pack {
 

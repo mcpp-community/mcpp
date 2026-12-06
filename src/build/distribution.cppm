@@ -126,76 +126,13 @@ enum class Format { Elf, MachO, Pe, Wasm };
 //
 // The substring tests remain as a fallback for a triple the vocabulary cannot
 // parse — the `[target.X]` escape hatch — where a spelling is all there is.
-Format format_for(std::string_view targetTriple, Format hostFallback) {
-    if (auto parsed = mcpp::toolchain::triple::parse(targetTriple)) {
-        if (parsed->is_pe())         return Format::Pe;
-        if (parsed->is_wasm())       return Format::Wasm;
-        // `is_mach_o()`, not `os == "macos"`: the latter answered the
-        // opposite-hosts defect above for macOS and would still get iOS
-        // wrong the same way, since iOS's `os` is `ios`.
-        if (parsed->is_mach_o())     return Format::MachO;
-        // EVERY OTHER PARSED TARGET IS ELF, AS THE TRIPLE ITSELF ANSWERS
-        // (`object_format`). This used to name two systems, `linux` and
-        // `none`, so a target of any other ELF system reached `hostFallback`:
-        // an `x86_64-openbsd` link on a macOS host took the Apple SDK line,
-        //
-        //     ld64.lld: error: unknown argument '--disable-new-dtags'
-        //
-        // and its compile read the macOS SDK's headers under the target's own
-        // (`use of undeclared identifier '_CTYPE_BL'`, x86_64-netbsd). The
-        // fallback is for a spelling that does not parse.
-        return Format::Elf;
-        // THE FOURTH MEMBER, and this comment used to say it was deferred
-        // "to whoever gives this module a mechanism for it". A wasm target
-        // parses here and fell out of every branch -- `is_pe()` and
-        // `is_mach_o()` are both false, and its `os` is `emscripten`, neither
-        // `linux` nor `none` -- reaching `hostFallback` and answering the
-        // MACHINE's format, which is the defect class this header measured
-        // for macOS.
-        //
-        // What it cost while it stood: every wasm build printed
-        //
-        //   warning: cxx_runtime: distributable target: this toolchain ships
-        //   no libc++.a/libc++abi.a; using toolchain-coupled (the artifact
-        //   keeps a run-time dependency on the toolchain's libc++.so)
-        //
-        // -- a promise about a `libc++.so` that cannot exist for this target,
-        // on an artifact that has no run-time dependency of any kind.
-    }
-    if (targetTriple.find("windows") != std::string_view::npos
-        || targetTriple.find("mingw") != std::string_view::npos)
-        return Format::Pe;
-    if (targetTriple.find("apple") != std::string_view::npos
-        || targetTriple.find("darwin") != std::string_view::npos)
-        return Format::MachO;
-    return hostFallback;
-}
+Format format_for(std::string_view targetTriple, Format hostFallback);
 
-std::string_view to_string(Contract c) {
-    switch (c) {
-        case Contract::SelfContained:    return "self-contained";
-        case Contract::ToolchainCoupled: return "toolchain-coupled";
-        case Contract::HostCoupled:      return "host-coupled";
-    }
-    return "self-contained";
-}
+std::string_view to_string(Contract c);
 
-std::string_view to_string(Role r) {
-    switch (r) {
-        case Role::Distributable: return "distributable";
-        case Role::Test:          return "test";
-        case Role::Intermediate:  return "intermediate";
-        case Role::SharedLibrary: return "shared-library";
-    }
-    return "distributable";
-}
+std::string_view to_string(Role r);
 
-std::optional<Contract> parse_contract(std::string_view s) {
-    if (s == "self-contained")    return Contract::SelfContained;
-    if (s == "toolchain-coupled") return Contract::ToolchainCoupled;
-    if (s == "host-coupled")      return Contract::HostCoupled;
-    return std::nullopt;
-}
+std::optional<Contract> parse_contract(std::string_view s);
 
 // The (role x format) -> default contract policy, in one place.
 //
@@ -220,44 +157,7 @@ std::optional<Contract> parse_contract(std::string_view s) {
 // role model makes that trade visible instead of hard-coding it in the
 // emitter; a project that wants the other side of it writes
 // `cxx_runtime = { tests = "host-coupled" }` and now actually gets it.
-Contract default_contract(Role r, Format f) {
-    switch (r) {
-        case Role::Distributable: return Contract::SelfContained;
-        case Role::Test:          return Contract::SelfContained;
-        case Role::Intermediate:  return Contract::SelfContained;
-        case Role::SharedLibrary:
-            // ELF has ONE global symbol namespace and the first definition
-            // loaded wins. A .so that statically embedded libstdc++ exports
-            // those symbols UNVERSIONED, and the linker then resolves
-            // the executable's own std references against that .so — because
-            // `-lfoo` precedes the driver's `-lstdc++`, so the archive member
-            // is never pulled. The executable's `-static-libstdc++` becomes a
-            // no-op and its C++ runtime is, in fact, whichever build of that
-            // .so happens to be loaded. Swap the .so for another build of the
-            // same SONAME and `std::runtime_error::what()` simply is not
-            // there. Coupling to the toolchain's libstdc++.so is the only
-            // spelling under which the executable keeps its own contract.
-            //
-            // The other two formats do not have that hazard, and their
-            // current behaviour is therefore correct and unchanged:
-            //
-            //   Mach-O  the self-contained mechanism already IS hiding —
-            //           `-Wl,-load_hidden,<archive>` gives the archive's
-            //           symbols hidden visibility precisely so dyld cannot
-            //           unify them (PR #117). ToolchainCoupled is also a
-            //           documented dead end there (#202): LLVM's macOS
-            //           libc++abi/libunwind dylibs upward-link /usr/lib/libc++
-            //           and a second libc++ loads alongside the toolchain's.
-            //
-            //   PE      no global symbol namespace at all — imports resolve
-            //           per-DLL by name, so a DLL's private CRT cannot be
-            //           picked up by anything else. `-static` is additionally
-            //           the standalone-DLL convention there.
-            return f == Format::Elf ? Contract::ToolchainCoupled
-                                    : Contract::SelfContained;
-    }
-    return Contract::SelfContained;
-}
+Contract default_contract(Role r, Format f);
 
 // THE MSVC-ABI WHOLE-PROJECT DEFAULT (§7.2, §7.3, #718), used in place of
 // `default_contract` for EVERY role there. The CRT is a per-ABI switch, not a
@@ -274,10 +174,7 @@ Contract default_contract(Role r, Format f) {
 //                               this is RECORDED rather than degraded with a
 //                               warning (a property of the row, not of one
 //                               build).
-Contract msvc_abi_default_contract(bool staticCrt, bool hasRedist) {
-    if (staticCrt) return Contract::SelfContained;
-    return hasRedist ? Contract::ToolchainCoupled : Contract::HostCoupled;
-}
+Contract msvc_abi_default_contract(bool staticCrt, bool hasRedist);
 
 // What a manifest states about the C++ runtime, read once for every role.
 struct ContractStatement {
@@ -335,69 +232,11 @@ std::optional<Role> runtime_split(const RoleContracts& c, Format f, CxxSharedLoa
 // two must agree about what was written.
 std::optional<Contract> stated_shared_library_contract(std::string_view cxxRuntime,
                                                        std::string_view cxxRuntimeShared,
-                                                       bool staticStdlib, Format f) {
-    if (auto shared = parse_contract(cxxRuntimeShared)) return shared;
-    if (cxxRuntime.empty() && staticStdlib) return std::nullopt;
-    return parse_contract(cxxRuntime).value_or(
-        staticStdlib ? default_contract(Role::Distributable, f) : Contract::HostCoupled);
-}
+                                                       bool staticStdlib, Format f);
 
-RoleContracts role_contracts(const ContractStatement& s, Format f, CxxSharedLoad load) {
-    RoleContracts c;
-    // The MSVC-ABI default replaces `default_contract` for EVERY role passed
-    // through it below — the CRT model has no per-role judgement to make.
-    const Contract distributableDefault = s.msvcAbiDefault.value_or(
-        default_contract(Role::Distributable, f));
-    const Contract sharedDefault = s.msvcAbiDefault.value_or(
-        default_contract(Role::SharedLibrary, f));
-    c.programStated = !s.cxxRuntime.empty() || !s.staticStdlib;
-    c.program = parse_contract(s.cxxRuntime).value_or(
-        s.staticStdlib ? distributableDefault : Contract::HostCoupled);
-    c.intermediate = c.program;
-    c.testsStated = c.programStated || !s.cxxRuntimeTests.empty();
-    c.tests = parse_contract(s.cxxRuntimeTests).value_or(c.program);
-    c.sharedStated = c.programStated || !s.cxxRuntimeShared.empty();
-    c.shared = stated_shared_library_contract(s.cxxRuntime, s.cxxRuntimeShared,
-                                              s.staticStdlib, f)
-                   .value_or(sharedDefault);
+RoleContracts role_contracts(const ContractStatement& s, Format f, CxxSharedLoad load);
 
-    // ONE PROCESS, ONE C++ RUNTIME (#646 F3a).
-    //
-    // The ELF defaults are right one at a time and wrong together. A program
-    // is self-contained and a shared library couples to the toolchain's
-    // runtime, so a program that LOADS such a library holds a static runtime
-    // and a shared one. The executable exports the runtime symbols the library
-    // references, the library binds some of them to the program's copy and
-    // keeps the rest, and the two halves disagree about shared state.
-    // Measured on Linux x86_64 with llvm@22.1.8: the program aborted with
-    // `std::bad_cast` (exit 134) as soon as the library formatted a string;
-    // with gcc@16.1.0 it ran with 900 libstdc++ symbols interposed.
-    //
-    // So a role nobody stated takes the shared library's contract when its
-    // image loads a C++ shared library this build makes. The process already
-    // needs that runtime through the library's own NEEDED entry, so no
-    // deployment gains a requirement; what changes is that the program binds
-    // to the same copy. A stated contract is never changed here; one that
-    // splits the runtime is refused by the caller (`runtime_split`).
-    if (f == Format::Elf) {
-        if (load.program && !c.programStated) c.program = c.shared;
-        if (load.tests && !c.testsStated)     c.tests   = c.shared;
-    }
-    return c;
-}
-
-std::optional<Role> runtime_split(const RoleContracts& c, Format f, CxxSharedLoad load) {
-    if (f != Format::Elf) return std::nullopt;
-    // A shared library that embeds a hidden private copy keeps its runtime to
-    // itself (`hide_static_cxx_runtime`); that is the documented private-copy
-    // arrangement, not a split. A coupled library shares the process's.
-    if (c.shared == Contract::SelfContained) return std::nullopt;
-    if (load.program && c.programStated && c.program == Contract::SelfContained)
-        return Role::Distributable;
-    if (load.tests && c.testsStated && c.tests == Contract::SelfContained)
-        return Role::Test;
-    return std::nullopt;
-}
+std::optional<Role> runtime_split(const RoleContracts& c, Format f, CxxSharedLoad load);
 
 // ---------------------------------------------------------------- Layer 3
 
@@ -568,8 +407,8 @@ struct Mechanism {
 
 namespace detail {
 
-inline bool is_libstdcxx(std::string_view id) { return id == "libstdc++"; }
-inline bool is_libcxx(std::string_view id)    { return id == "libc++"; }
+bool is_libstdcxx(std::string_view id);
+bool is_libcxx(std::string_view id);
 
 // Keep a statically linked standard library OUT of a shared object's dynamic
 // symbol table.
@@ -605,6 +444,243 @@ inline bool is_libcxx(std::string_view id)    { return id == "libc++"; }
 // lld agree on it. Listed by name rather than `ALL` so a user's own static
 // library linked into their .so keeps its exports.
 std::string hide_static_cxx_runtime(Role role, bool foreignCxxRuntime,
+                                    std::initializer_list<std::string_view> archives);
+
+}  // namespace detail
+
+// The one table. Total by construction: every return path sets `effective`,
+// and every path where `effective != requested` also sets `diagnostic`.
+Mechanism resolve(const MechanismInput& in);
+
+// The Mach-O initializer-ordering shim, as a C translation unit.
+//
+// WHY C: it needs no standard library, no module flags and no C++ ABI of its
+// own — it only has to run before everything else and poke one symbol.
+//
+// WHY THE NAME IS SPELLED WITH TWO UNDERSCORES: an `__asm__` label is used
+// VERBATIM — clang does not add Mach-O's global `_` prefix to it. The C++
+// symbol `_ZNSt3__18ios_base4InitC1Ev` therefore has to be written
+// `__ZNSt3__18ios_base4InitC1Ev` here. Getting this wrong is not a silent
+// no-op: ld64.lld reports `undefined symbol: ZNSt3__18ios_base4InitC1Ev` and
+// every link fails, which is exactly what the first CI round did.
+//
+// WHY `weak_import` AND a presence check: Mach-O's weak-undefined form is
+// `weak_import` (plain `weak` on a declaration does NOT make an undefined
+// reference optional there). Even so, the real safety net is upstream — the
+// backend only generates this TU when the archive actually defines the
+// symbol, so an unexpected libc++ spelling disables the shim rather than
+// breaking the link. The attribute is the second line of defence.
+//
+// The reference does not itself drag iostream.cpp.o out of the archive: if the
+// program never touches a stream, there is nothing to order.
+//
+// WHY IT WORKS: libc++'s `ios_base::Init::Init()` is not empty — it is a
+// guarded function-local static that calls `DoIOSInit::DoIOSInit()`, and THAT
+// is the function whose relocations placement-new cin/cout/cerr. Calling it
+// early constructs the streams; the archive's own `_GLOBAL__I_000100` then
+// hits the same `__cxa_guard` and does nothing. `this` is never read by that
+// constructor (verified by disassembly), but real storage is passed anyway.
+//
+// The object must be FIRST on the link line — see the backend, which prepends
+// it to the link unit's inputs. Mach-O runs __init_offsets in link order.
+std::string_view stream_init_shim_source();
+
+} // namespace mcpp::build::dist
+
+module :private;
+
+namespace mcpp::build::dist {
+
+Format format_for(std::string_view targetTriple, Format hostFallback) {
+    if (auto parsed = mcpp::toolchain::triple::parse(targetTriple)) {
+        if (parsed->is_pe())         return Format::Pe;
+        if (parsed->is_wasm())       return Format::Wasm;
+        // `is_mach_o()`, not `os == "macos"`: the latter answered the
+        // opposite-hosts defect above for macOS and would still get iOS
+        // wrong the same way, since iOS's `os` is `ios`.
+        if (parsed->is_mach_o())     return Format::MachO;
+        // EVERY OTHER PARSED TARGET IS ELF, AS THE TRIPLE ITSELF ANSWERS
+        // (`object_format`). This used to name two systems, `linux` and
+        // `none`, so a target of any other ELF system reached `hostFallback`:
+        // an `x86_64-openbsd` link on a macOS host took the Apple SDK line,
+        //
+        //     ld64.lld: error: unknown argument '--disable-new-dtags'
+        //
+        // and its compile read the macOS SDK's headers under the target's own
+        // (`use of undeclared identifier '_CTYPE_BL'`, x86_64-netbsd). The
+        // fallback is for a spelling that does not parse.
+        return Format::Elf;
+        // THE FOURTH MEMBER, and this comment used to say it was deferred
+        // "to whoever gives this module a mechanism for it". A wasm target
+        // parses here and fell out of every branch -- `is_pe()` and
+        // `is_mach_o()` are both false, and its `os` is `emscripten`, neither
+        // `linux` nor `none` -- reaching `hostFallback` and answering the
+        // MACHINE's format, which is the defect class this header measured
+        // for macOS.
+        //
+        // What it cost while it stood: every wasm build printed
+        //
+        //   warning: cxx_runtime: distributable target: this toolchain ships
+        //   no libc++.a/libc++abi.a; using toolchain-coupled (the artifact
+        //   keeps a run-time dependency on the toolchain's libc++.so)
+        //
+        // -- a promise about a `libc++.so` that cannot exist for this target,
+        // on an artifact that has no run-time dependency of any kind.
+    }
+    if (targetTriple.find("windows") != std::string_view::npos
+        || targetTriple.find("mingw") != std::string_view::npos)
+        return Format::Pe;
+    if (targetTriple.find("apple") != std::string_view::npos
+        || targetTriple.find("darwin") != std::string_view::npos)
+        return Format::MachO;
+    return hostFallback;
+}
+
+std::string_view to_string(Contract c) {
+    switch (c) {
+        case Contract::SelfContained:    return "self-contained";
+        case Contract::ToolchainCoupled: return "toolchain-coupled";
+        case Contract::HostCoupled:      return "host-coupled";
+    }
+    return "self-contained";
+}
+
+std::string_view to_string(Role r) {
+    switch (r) {
+        case Role::Distributable: return "distributable";
+        case Role::Test:          return "test";
+        case Role::Intermediate:  return "intermediate";
+        case Role::SharedLibrary: return "shared-library";
+    }
+    return "distributable";
+}
+
+std::optional<Contract> parse_contract(std::string_view s) {
+    if (s == "self-contained")    return Contract::SelfContained;
+    if (s == "toolchain-coupled") return Contract::ToolchainCoupled;
+    if (s == "host-coupled")      return Contract::HostCoupled;
+    return std::nullopt;
+}
+
+Contract default_contract(Role r, Format f) {
+    switch (r) {
+        case Role::Distributable: return Contract::SelfContained;
+        case Role::Test:          return Contract::SelfContained;
+        case Role::Intermediate:  return Contract::SelfContained;
+        case Role::SharedLibrary:
+            // ELF has ONE global symbol namespace and the first definition
+            // loaded wins. A .so that statically embedded libstdc++ exports
+            // those symbols UNVERSIONED, and the linker then resolves
+            // the executable's own std references against that .so — because
+            // `-lfoo` precedes the driver's `-lstdc++`, so the archive member
+            // is never pulled. The executable's `-static-libstdc++` becomes a
+            // no-op and its C++ runtime is, in fact, whichever build of that
+            // .so happens to be loaded. Swap the .so for another build of the
+            // same SONAME and `std::runtime_error::what()` simply is not
+            // there. Coupling to the toolchain's libstdc++.so is the only
+            // spelling under which the executable keeps its own contract.
+            //
+            // The other two formats do not have that hazard, and their
+            // current behaviour is therefore correct and unchanged:
+            //
+            //   Mach-O  the self-contained mechanism already IS hiding —
+            //           `-Wl,-load_hidden,<archive>` gives the archive's
+            //           symbols hidden visibility precisely so dyld cannot
+            //           unify them (PR #117). ToolchainCoupled is also a
+            //           documented dead end there (#202): LLVM's macOS
+            //           libc++abi/libunwind dylibs upward-link /usr/lib/libc++
+            //           and a second libc++ loads alongside the toolchain's.
+            //
+            //   PE      no global symbol namespace at all — imports resolve
+            //           per-DLL by name, so a DLL's private CRT cannot be
+            //           picked up by anything else. `-static` is additionally
+            //           the standalone-DLL convention there.
+            return f == Format::Elf ? Contract::ToolchainCoupled
+                                    : Contract::SelfContained;
+    }
+    return Contract::SelfContained;
+}
+
+Contract msvc_abi_default_contract(bool staticCrt, bool hasRedist) {
+    if (staticCrt) return Contract::SelfContained;
+    return hasRedist ? Contract::ToolchainCoupled : Contract::HostCoupled;
+}
+
+std::optional<Contract> stated_shared_library_contract(std::string_view cxxRuntime,
+                                                       std::string_view cxxRuntimeShared,
+                                                       bool staticStdlib, Format f) {
+    if (auto shared = parse_contract(cxxRuntimeShared)) return shared;
+    if (cxxRuntime.empty() && staticStdlib) return std::nullopt;
+    return parse_contract(cxxRuntime).value_or(
+        staticStdlib ? default_contract(Role::Distributable, f) : Contract::HostCoupled);
+}
+
+RoleContracts role_contracts(const ContractStatement& s, Format f, CxxSharedLoad load) {
+    RoleContracts c;
+    // The MSVC-ABI default replaces `default_contract` for EVERY role passed
+    // through it below — the CRT model has no per-role judgement to make.
+    const Contract distributableDefault = s.msvcAbiDefault.value_or(
+        default_contract(Role::Distributable, f));
+    const Contract sharedDefault = s.msvcAbiDefault.value_or(
+        default_contract(Role::SharedLibrary, f));
+    c.programStated = !s.cxxRuntime.empty() || !s.staticStdlib;
+    c.program = parse_contract(s.cxxRuntime).value_or(
+        s.staticStdlib ? distributableDefault : Contract::HostCoupled);
+    c.intermediate = c.program;
+    c.testsStated = c.programStated || !s.cxxRuntimeTests.empty();
+    c.tests = parse_contract(s.cxxRuntimeTests).value_or(c.program);
+    c.sharedStated = c.programStated || !s.cxxRuntimeShared.empty();
+    c.shared = stated_shared_library_contract(s.cxxRuntime, s.cxxRuntimeShared,
+                                              s.staticStdlib, f)
+                   .value_or(sharedDefault);
+
+    // ONE PROCESS, ONE C++ RUNTIME (#646 F3a).
+    //
+    // The ELF defaults are right one at a time and wrong together. A program
+    // is self-contained and a shared library couples to the toolchain's
+    // runtime, so a program that LOADS such a library holds a static runtime
+    // and a shared one. The executable exports the runtime symbols the library
+    // references, the library binds some of them to the program's copy and
+    // keeps the rest, and the two halves disagree about shared state.
+    // Measured on Linux x86_64 with llvm@22.1.8: the program aborted with
+    // `std::bad_cast` (exit 134) as soon as the library formatted a string;
+    // with gcc@16.1.0 it ran with 900 libstdc++ symbols interposed.
+    //
+    // So a role nobody stated takes the shared library's contract when its
+    // image loads a C++ shared library this build makes. The process already
+    // needs that runtime through the library's own NEEDED entry, so no
+    // deployment gains a requirement; what changes is that the program binds
+    // to the same copy. A stated contract is never changed here; one that
+    // splits the runtime is refused by the caller (`runtime_split`).
+    if (f == Format::Elf) {
+        if (load.program && !c.programStated) c.program = c.shared;
+        if (load.tests && !c.testsStated)     c.tests   = c.shared;
+    }
+    return c;
+}
+
+std::optional<Role> runtime_split(const RoleContracts& c, Format f, CxxSharedLoad load) {
+    if (f != Format::Elf) return std::nullopt;
+    // A shared library that embeds a hidden private copy keeps its runtime to
+    // itself (`hide_static_cxx_runtime`); that is the documented private-copy
+    // arrangement, not a split. A coupled library shares the process's.
+    if (c.shared == Contract::SelfContained) return std::nullopt;
+    if (load.program && c.programStated && c.program == Contract::SelfContained)
+        return Role::Distributable;
+    if (load.tests && c.testsStated && c.tests == Contract::SelfContained)
+        return Role::Test;
+    return std::nullopt;
+}
+
+} // namespace mcpp::build::dist
+
+namespace mcpp::build::dist::detail {
+
+bool is_libstdcxx(std::string_view id) { return id == "libstdc++"; }
+
+bool is_libcxx(std::string_view id)    { return id == "libc++"; }
+
+std::string hide_static_cxx_runtime(Role role, bool foreignCxxRuntime,
                                     std::initializer_list<std::string_view> archives) {
     if (role != Role::SharedLibrary && !foreignCxxRuntime) return {};
     std::string out;
@@ -615,10 +691,10 @@ std::string hide_static_cxx_runtime(Role role, bool foreignCxxRuntime,
     return out;
 }
 
-}  // namespace detail
+} // namespace mcpp::build::dist::detail
 
-// The one table. Total by construction: every return path sets `effective`,
-// and every path where `effective != requested` also sets `diagnostic`.
+namespace mcpp::build::dist {
+
 Mechanism resolve(const MechanismInput& in) {
     Mechanism m;
     m.effective = in.requested;
@@ -969,37 +1045,6 @@ Mechanism resolve(const MechanismInput& in) {
     }
 }
 
-// The Mach-O initializer-ordering shim, as a C translation unit.
-//
-// WHY C: it needs no standard library, no module flags and no C++ ABI of its
-// own — it only has to run before everything else and poke one symbol.
-//
-// WHY THE NAME IS SPELLED WITH TWO UNDERSCORES: an `__asm__` label is used
-// VERBATIM — clang does not add Mach-O's global `_` prefix to it. The C++
-// symbol `_ZNSt3__18ios_base4InitC1Ev` therefore has to be written
-// `__ZNSt3__18ios_base4InitC1Ev` here. Getting this wrong is not a silent
-// no-op: ld64.lld reports `undefined symbol: ZNSt3__18ios_base4InitC1Ev` and
-// every link fails, which is exactly what the first CI round did.
-//
-// WHY `weak_import` AND a presence check: Mach-O's weak-undefined form is
-// `weak_import` (plain `weak` on a declaration does NOT make an undefined
-// reference optional there). Even so, the real safety net is upstream — the
-// backend only generates this TU when the archive actually defines the
-// symbol, so an unexpected libc++ spelling disables the shim rather than
-// breaking the link. The attribute is the second line of defence.
-//
-// The reference does not itself drag iostream.cpp.o out of the archive: if the
-// program never touches a stream, there is nothing to order.
-//
-// WHY IT WORKS: libc++'s `ios_base::Init::Init()` is not empty — it is a
-// guarded function-local static that calls `DoIOSInit::DoIOSInit()`, and THAT
-// is the function whose relocations placement-new cin/cout/cerr. Calling it
-// early constructs the streams; the archive's own `_GLOBAL__I_000100` then
-// hits the same `__cxa_guard` and does nothing. `this` is never read by that
-// constructor (verified by disassembly), but real storage is passed anyway.
-//
-// The object must be FIRST on the link line — see the backend, which prepends
-// it to the link unit's inputs. Mach-O runs __init_offsets in link order.
 std::string_view stream_init_shim_source() {
     return
         "/* Generated by mcpp. macOS + self-contained (static libc++) only.\n"
@@ -1025,4 +1070,5 @@ std::string_view stream_init_shim_source() {
         "}\n";
 }
 
-}  // namespace mcpp::build::dist
+} // namespace mcpp::build::dist
+

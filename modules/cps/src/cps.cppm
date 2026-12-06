@@ -11,8 +11,6 @@
 export module mcpp.cps;
 
 import std;
-import nlohmann.json;
-import mcpp.libs.path_identity;
 
 export namespace mcpp::cps {
 
@@ -149,6 +147,11 @@ std::vector<std::string> mismatches(const Platform& stated, const Platform& buil
 std::vector<std::string> preferred_configurations(std::string_view profile);
 
 } // namespace mcpp::cps
+
+module :private;
+
+import nlohmann.json;
+import mcpp.libs.path_identity;
 
 namespace mcpp::cps {
 

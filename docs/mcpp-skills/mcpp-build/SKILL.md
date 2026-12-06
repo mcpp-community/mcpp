@@ -23,6 +23,8 @@ mcpp build --configure-only
 mcpp build --message-format json
 ```
 
+The build program (`build.mcpp`) finds the project environment's tools
+(`[xlings.workspace]`, `mcpp add xim:<name>`) on `PATH`.
 `--configure-only` writes `compile_commands.json` and builds nothing.
 `--message-format json` streams NDJSON events and ends with the `mcpp.build`
 envelope.

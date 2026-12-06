@@ -8,9 +8,9 @@ import mcpplibs.os.process;
 import mcpplibs.os.ipc;
 import mcpplibs.os.dirs;
 import mcpp.home;
-import mcpp.build.stage;
 import mcpp.buildopt.keep;
 import mcpp.toolchain.fingerprint;
+import mcpp.home.files;   // contention_point (SPEC-017 O12)
 
 export namespace mcpp::build::schedule::transaction {
 namespace fs = std::filesystem;
@@ -23,21 +23,10 @@ template<class T> bool decimal(std::string_view text) {
     T value{};const auto parsed=std::from_chars(text.data(),text.data()+text.size(),value);
     return !text.empty()&&parsed.ec==std::errc{}&&parsed.ptr==text.data()+text.size();
 }
-bool digest(std::string_view text) {
-    return text.size()==16&&std::ranges::all_of(text,[](unsigned char c) {
-        return (c>='0'&&c<='9')||(c>='a'&&c<='f');
-    });
-}
-bool output_stamp(std::string_view size,std::string_view time) {
-    return (size=="missing"&&time=="missing")
-        ||(decimal<std::uintmax_t>(size)&&decimal<long long>(time));
-}
+bool digest(std::string_view text);
+bool output_stamp(std::string_view size,std::string_view time);
 
-std::string pack(std::string_view tag, const Fields& fields) {
-    std::string body = std::string(tag) + "\n" + std::to_string(fields.size()) + "\n";
-    for (const auto& field : fields) body += std::to_string(field.size()) + "\n" + field;
-    return body + "\n" + mcpp::toolchain::hash_string(body) + "\n";
-}
+std::string pack(std::string_view tag, const Fields& fields);
 // Atomic visibility across process loss; storage durability is not promised.
 bool replace_record(const fs::path& path,std::string_view bytes,std::string* diagnostic=nullptr);
 bool publish(const fs::path& path,std::string_view tag,const Fields& fields);
@@ -59,100 +48,15 @@ inline constexpr auto kStartupGrace=std::chrono::seconds(10);
 inline constexpr std::string_view kRecordUnreadable="cannot read compiler transaction record";
 enum class Opened { yes, absent, refused };
 // Opens `path' for reading, waiting out a publication in progress.
-Opened open_settled(std::ifstream& input,const fs::path& path) {
-    input.open(path,std::ios::binary);
-    if(input)return Opened::yes;
-    const auto limit=std::chrono::steady_clock::now()+kRecordSettle;
-    auto pause=std::chrono::milliseconds(1);
-    for(;;) {
-        std::error_code ec;
-        const bool present=fs::exists(path,ec);
-        if(!present&&!ec)return Opened::absent;
-        input.clear();
-        input.open(path,std::ios::binary);
-        if(input)return Opened::yes;
-        if(std::chrono::steady_clock::now()>=limit)return Opened::refused;
-        std::this_thread::sleep_for(pause);
-        pause=std::min(pause*2,std::chrono::milliseconds(32));
-    }
-}
-Record read(const fs::path& path, std::string_view tag) {
-    std::ifstream input;
-    const auto opened=open_settled(input,path);
-    if(opened==Opened::absent)return std::optional<Fields>{};
-    if(opened==Opened::refused)return std::unexpected(std::string(kRecordUnreadable));
-    std::string bytes(65537,'\0');
-    input.read(bytes.data(),bytes.size());bytes.resize(static_cast<std::size_t>(input.gcount()));
-    if(input.bad())return std::unexpected(std::string(kRecordUnreadable));
-    if (bytes.size() < 18 || bytes.size() > 65536 || bytes[bytes.size()-18] != '\n' || bytes.back() != '\n')
-        return std::unexpected("corrupt compiler transaction record");
-    const auto body = std::string_view(bytes).substr(0,bytes.size()-18);
-    if (mcpp::toolchain::hash_string(body) != std::string_view(bytes).substr(bytes.size()-17,16))
-        return std::unexpected("compiler transaction checksum mismatch");
-    std::size_t at=0;
-    auto word = [&]() -> std::optional<std::string_view> {
-        const auto end=body.find('\n',at); if (end==body.npos) return {};
-        const auto value=body.substr(at,end-at);at=end+1;return value;
-    };
-    auto number = [&]() -> std::optional<std::size_t> {
-        const auto text=word();if(!text)return {};
-        std::size_t value=0;const auto result=std::from_chars(text->data(),text->data()+text->size(),value);
-        if(result.ec!=std::errc{}||result.ptr!=text->data()+text->size())return {};return value;
-    };
-    const auto schema=word();const auto count=number();
-    if(!schema||*schema!=tag||!count||*count>32)return std::unexpected("unknown compiler transaction schema");
-    Fields fields;
-    for(std::size_t i=0;i<*count;++i) {
-        const auto n=number();if(!n||*n>body.size()-at)return std::unexpected("truncated compiler transaction record");
-        fields.emplace_back(body.substr(at,*n));at+=*n;
-    }
-    if(at!=body.size())return std::unexpected("unexpected compiler transaction record data");
-    return std::optional<Fields>{std::move(fields)};
-}
-std::expected<fs::path,std::string> output_identity(const fs::path& path) {
-    if(path.empty())return fs::path{};
-    std::error_code ec;const auto absolute=fs::absolute(path,ec).lexically_normal();
-    if(ec)return std::unexpected("cannot resolve a compiler output identity");
-    const auto parent=fs::weakly_canonical(absolute.parent_path(),ec);
-    if(ec)return std::unexpected("cannot resolve a compiler output directory");
-    return parent/absolute.filename();
-}
-std::string spelling(const fs::path& path) { return mcpp::home::spelling(path); }
-fs::path named(std::string_view path) { return mcpp::home::from_utf8(path); }
-fs::path suffix(const fs::path& path,std::string_view tail) { return named(spelling(path)+std::string(tail)); }
-std::optional<long long> journal_time(fs::file_time_type time) {
-    // libc++ uses a wider file-clock representation. The v1 journal accepts
-    // signed 64-bit ticks; never truncate a timestamp into a different identity.
-    using Rep=fs::file_time_type::duration::rep;
-    const Rep ticks=time.time_since_epoch().count();
-    if constexpr(std::numeric_limits<Rep>::digits>std::numeric_limits<long long>::digits) {
-        if(ticks>static_cast<Rep>(std::numeric_limits<long long>::max()))return {};
-        if constexpr(std::numeric_limits<Rep>::is_signed)
-            if(ticks<static_cast<Rep>(std::numeric_limits<long long>::min()))return {};
-    }
-    return static_cast<long long>(ticks);
-}
-std::optional<Fields> identity(const fs::path& path) {
-    if(path.empty())return Fields{"", ""};
-    std::error_code ec;
-    const auto status=fs::symlink_status(path,ec);
-    if(ec||status.type()!=fs::file_type::regular)return {};
-    const auto size=fs::file_size(path,ec);if(ec)return {};
-    const auto time=fs::last_write_time(path,ec);if(ec)return {};
-    const auto ticks=journal_time(time);if(!ticks)return {};
-    return Fields{std::to_string(size),std::to_string(*ticks)};
-}
-bool copy_atomic(const fs::path& from,const fs::path& to) {
-    std::error_code ec;const auto temp=suffix(to,".mcpp-restore");
-    fs::copy_file(from,temp,fs::copy_options::overwrite_existing,ec);if(ec)return false;
-    const auto time=fs::last_write_time(from,ec);if(ec)return false;
-    fs::last_write_time(temp,time,ec);if(ec)return false;
-    // The host namespace, as for every record of this module (the copy was
-    // written through it); a name in Windows' long spelling stays valid.
-    fs::rename(temp,to,ec);
-    if(ec) {fs::remove(temp,ec);return false;}
-    return true;
-}
+Opened open_settled(std::ifstream& input,const fs::path& path);
+Record read(const fs::path& path, std::string_view tag);
+std::expected<fs::path,std::string> output_identity(const fs::path& path);
+std::string spelling(const fs::path& path);
+fs::path named(std::string_view path);
+fs::path suffix(const fs::path& path,std::string_view tail);
+std::optional<long long> journal_time(fs::file_time_type time);
+std::optional<Fields> identity(const fs::path& path);
+bool copy_atomic(const fs::path& from,const fs::path& to);
 struct Attempt {
     fs::path directory, bmi, object, slot, dep;
     bool ordinary=false, before_present=false;
@@ -261,60 +165,9 @@ struct Attempt {
     std::expected<void,std::string> register_unit(os::process::owned_unit& unit,const fs::path& actor,const fs::path& reservation) const;
 };
 
-std::expected<std::optional<Attempt>,std::string> for_slot(const fs::path& generation,const fs::path& slot) {
-    auto pointer=read(suffix(slot,".transaction"),"mcpp-attempt-pointer-v1");
-    if(!pointer)return std::unexpected(pointer.error());
-    if(!*pointer)return std::optional<Attempt>{};
-    if((**pointer).size()!=1)return std::unexpected("invalid compiler transaction pointer");
-    const auto directory=named((**pointer)[0]);
-    if(directory.parent_path()!=generation/"attempts")return std::unexpected("compiler transaction belongs to another generation");
-    auto attempt=Attempt::load(directory);if(!attempt)return std::unexpected(attempt.error());
-    return std::optional<Attempt>{std::move(*attempt)};
-}
-std::expected<void,std::string> validate(const Attempt& attempt) {
-    struct Shape {const char* file;const char* tag;std::size_t fields;};
-    std::set<std::string_view> present;
-    for(const auto& shape:std::array{
-        Shape{"baseline","mcpp-baseline-v1",2}, Shape{"unit","mcpp-unit-v1",4},
-        Shape{"controller","mcpp-controller-v1",3},
-        Shape{"reservation","mcpp-reservation-pointer-v1",1}, Shape{"admitted","mcpp-admitted-v1",0},
-        Shape{"published","mcpp-publication-v1",0}, Shape{"retired","mcpp-retired-v1",3},
-        Shape{"result","mcpp-result-v1",1}, Shape{"relocated","mcpp-relocated-v1",1}}) {
-        auto record=read(attempt.directory/shape.file,shape.tag);
-        if(!record)return std::unexpected(record.error());
-        if(!*record)continue;
-        const auto& fields=**record;
-        if(fields.size()!=shape.fields)return std::unexpected("invalid compiler transaction record fields");
-        const std::string_view file=shape.file;present.insert(file);
-        bool valid=true;
-        if(file=="retired")valid=decimal<int>(fields[0])&&output_stamp(fields[1],fields[2]);
-        else if(file=="result")valid=decimal<int>(fields[0]);
-        else if(file=="controller")valid=decimal<std::uint64_t>(fields[0])&&fields[0]!="0"
-            &&decimal<std::uint64_t>(fields[1])&&fields[1]!="0"&&named(fields[2]).is_absolute();
-        else if(file=="unit")valid=!fields[0].empty()&&decimal<std::uint64_t>(fields[1])&&fields[1]!="0"
-            &&decimal<std::uint64_t>(fields[2])&&fields[2]!="0"&&named(fields[3]).is_absolute();
-        else if(file=="baseline")valid=fields[0]==spelling(attempt.bmi)&&digest(fields[1]);
-        else if(file=="reservation"||file=="relocated")valid=named(fields[0]).is_absolute();
-        if(!valid)return std::unexpected("invalid compiler transaction record value");
-    }
-    const auto has=[&](std::string_view file){return present.contains(file);};
-    if((has("admitted")&&(!has("unit")||!has("controller")||!has("reservation")))
-        ||((has("published")||has("retired"))&&!has("admitted"))
-        ||(has("result")&&(!attempt.ordinary||!has("retired"))))
-        return std::unexpected("inconsistent compiler transaction stages");
-    return {};
-}
-std::expected<bool,std::string> certified_quiet(const Attempt& attempt) {
-    if(auto valid=validate(attempt);!valid)return std::unexpected(valid.error());
-    auto retired=read(attempt.directory/"retired","mcpp-retired-v1");
-    if(!retired)return std::unexpected(retired.error());
-    if(*retired && (**retired).size()!=3)return std::unexpected("invalid compiler retirement certificate");
-    if(*retired)return true;
-    auto admitted=read(attempt.directory/"admitted","mcpp-admitted-v1");
-    if(!admitted)return std::unexpected(admitted.error());
-    if(*admitted && !(**admitted).empty())return std::unexpected("invalid compiler admission record");
-    return !*admitted; // publication/ACK precede admission; no compiler otherwise
-}
+std::expected<std::optional<Attempt>,std::string> for_slot(const fs::path& generation,const fs::path& slot);
+std::expected<void,std::string> validate(const Attempt& attempt);
+std::expected<bool,std::string> certified_quiet(const Attempt& attempt);
 // WHAT AN OBSERVATION OF AN ATTEMPT'S UNIT ANSWERS (design 2026-11-19 §10.2).
 // Three facts and a fourth that may pass: the unit is empty, it is occupied,
 // it cannot be observed from this process space at all (openkal 0.26 clause
@@ -323,141 +176,24 @@ std::expected<bool,std::string> certified_quiet(const Attempt& attempt) {
 // `unknown', and a build interrupted in another process space was refused for
 // ever, `mcpp clean' included.
 enum class Observation { empty, occupied, unknown, unobservable };
-std::expected<Observation,std::string> observed(const Attempt& attempt,ObserverMap* held=nullptr) {
-    const auto quiet=certified_quiet(attempt);if(!quiet)return std::unexpected(quiet.error());
-    if(*quiet)return Observation::empty;
-    auto unit=read(attempt.directory/"unit","mcpp-unit-v1");if(!unit)return std::unexpected(unit.error());
-    if(!*unit||(**unit).size()!=4)return std::unexpected("missing admitted compiler unit reference");
-    auto answer=[](const os::result<os::process::unit_state>& value) {
-        if(!value)return Observation::unknown;
-        return *value==os::process::unit_state::empty ? Observation::empty
-             : *value==os::process::unit_state::occupied ? Observation::occupied : Observation::unknown;
-    };
-    const auto key=spelling(attempt.directory);
-    if(held)if(const auto found=held->find(key);found!=held->end())return answer(found->second.observe());
-    auto observer=os::process::unit_observer::open((**unit)[0]);
-    if(!observer)return observer.error().code==os::errc::not_supported ? Observation::unobservable
-                                                                       : Observation::unknown;
-    return answer(observer->observe());
-}
-std::expected<bool,std::string> reservation_available(const fs::path& reservation) {
-    auto previous=read(reservation,"mcpp-reservation-v1");if(!previous)return std::unexpected(previous.error());
-    if(!*previous)return true;
-    if((**previous).size()!=1)return std::unexpected("invalid compiler reservation");
-    auto attempt=Attempt::load(named((**previous)[0]));if(!attempt)return std::unexpected(attempt.error());
-    const auto state=observed(*attempt);if(!state)return std::unexpected(state.error());
-    return *state==Observation::empty;
-}
-bool release_reservation(const fs::path& reservation,const fs::path& attempt) {
-    auto current=read(reservation,"mcpp-reservation-v1");
-    if(!current)return false;
-    if(!*current)return true;
-    if((**current).size()!=1)return false;
-    if((**current)[0]!=spelling(attempt))return true; // a later, separately locked slot
-    std::error_code ec;fs::remove(reservation,ec);return !ec;
-}
+std::expected<Observation,std::string> observed(const Attempt& attempt,ObserverMap* held=nullptr);
+std::expected<bool,std::string> reservation_available(const fs::path& reservation);
+bool release_reservation(const fs::path& reservation,const fs::path& attempt);
 // WHETHER A CONTROLLER IS RUNNING IS A QUESTION ABOUT A PROCESS, NOT ABOUT A
 // FILE. Only an identity that names an ended process answers `ended'; a record
 // that cannot be read yet answers `unknown', and the caller keeps waiting
 // within its own bounds. A record that is absent is the existing startup case.
 enum class Controller { running, ended, unknown };
-Controller controller_state(const Attempt& attempt) {
-    auto controller=read(attempt.directory/"controller","mcpp-controller-v1");
-    if(!controller)return Controller::unknown;
-    if(!*controller)return Controller::running; // the existing startup bound applies
-    if((**controller).size()!=3)return Controller::ended;
-    os::process::program who{};const auto& fields=**controller;
-    const auto id=std::from_chars(fields[0].data(),fields[0].data()+fields[0].size(),who.id);
-    const auto birth=std::from_chars(fields[1].data(),fields[1].data()+fields[1].size(),who.started_ns);
-    const bool valid=id.ec==std::errc{}&&id.ptr==fields[0].data()+fields[0].size()
-        &&birth.ec==std::errc{}&&birth.ptr==fields[1].data()+fields[1].size()&&who.id&&who.started_ns;
-    if(!valid)return Controller::ended;
-    return os::process::alive(who) ? Controller::running : Controller::ended;
-}
-std::string_view describe(Controller c) {
-    return c==Controller::running ? "running" : c==Controller::ended ? "ended" : "unknown";
-}
+Controller controller_state(const Attempt& attempt);
+std::string_view describe(Controller c);
 
 // One frame of the registration channel. A bounded read (the owner reading a
 // request) ends at its bound; an unbounded one (a controller awaiting its
 // answer) waits while the peer holds the connection, which only a live owner
 // does, and ends when the peer closes it.
 std::expected<std::string,std::string> receive(os::ipc::connection& connection,
-                                               std::optional<std::chrono::milliseconds> bound) {
-    const auto limit=std::chrono::steady_clock::now()+bound.value_or(std::chrono::milliseconds(0));
-    auto exact=[&](std::size_t n)->std::expected<std::string,std::string> {
-        std::string bytes;
-        while(bytes.size()<n) {
-            auto left=std::chrono::milliseconds(1000);
-            if(bound) {
-                left=std::chrono::duration_cast<std::chrono::milliseconds>(limit-std::chrono::steady_clock::now());
-                if(left.count()<=0)return std::unexpected("compiler registration acknowledgement timed out");
-            }
-            auto got=connection.read_for(left,n-bytes.size());
-            if(!got)return std::unexpected("compiler registration channel failed: "+got.error().message());
-            if(!*got) {
-                if(bound)return std::unexpected("compiler registration acknowledgement timed out");
-                continue;   // the owner holds the connection and has not answered yet
-            }
-            if((**got).empty())return std::unexpected("compiler registration channel closed");
-            bytes+=**got;
-        }
-        return bytes;
-    };
-    auto prefix=exact(8);if(!prefix)return std::unexpected(prefix.error());
-    std::size_t size=0;const auto parsed=std::from_chars(prefix->data(),prefix->data()+prefix->size(),size,16);
-    if(parsed.ec!=std::errc{}||parsed.ptr!=prefix->data()+prefix->size()||size>65536)return std::unexpected("invalid compiler registration frame");
-    return exact(size);
-}
-bool send(os::ipc::connection& connection,std::string_view bytes) {
-    return bool(connection.write(std::format("{:08x}",bytes.size())+std::string(bytes)));
-}
-std::expected<void,std::string> Attempt::register_unit(os::process::owned_unit& unit,
-    const fs::path& actor,const fs::path& reservation) const {
-    const auto who=os::process::self();if(!who||!who->id||!who->started_ns)return std::unexpected("cannot identify a compiler controller");
-    if(!publish(directory/"unit","mcpp-unit-v1",{unit.reference(),std::to_string(who->id),std::to_string(who->started_ns),spelling(actor)}))
-        return std::unexpected("cannot record the compiler unit before admission");
-    if(!publish(directory/"reservation","mcpp-reservation-pointer-v1",{spelling(reservation)})
-        ||!publish(reservation,"mcpp-reservation-v1",{spelling(directory)}))
-        return std::unexpected("cannot reserve compiler capacity before admission");
-    const auto generation=directory.parent_path().parent_path();
-    auto transport=read(generation/"transport","mcpp-unit-transport-v1");
-    if(!transport||!*transport||(**transport).size()!=2)return std::unexpected("missing compiler-run registration channel");
-    // THE OWNER ANSWERS ONE REGISTRATION AT A TIME, between its audits of the
-    // units it holds, so under load an answer takes as long as the requests
-    // before it. The answer is awaited on the connection that carries the
-    // request for as long as the owner holds that connection: a live owner
-    // answers every request it reads, and a connection it has not yet accepted
-    // waits in its queue. A controller that gave up after a fixed wait and sent
-    // the request again added a duplicate to that queue with every retry, and a
-    // registration failed while its owner was alive and working through them
-    // (macOS CI on a two-configuration workspace; Windows CI, the target
-    // matrix's x86_64-macos cell: "compiler registration channel closed or
-    // timed out" after the startup grace). A closed connection is sent again
-    // within the startup grace: the owner closes one whose request it could not
-    // read within its own bound, and admits a unit under its attempt's name, so
-    // a repeated request admits it once. An owner that has ended accepts no
-    // connection, and the controller ends at once, as the next build waits for
-    // it. A refusal is final.
-    const auto deadline=std::chrono::steady_clock::now()+kStartupGrace;
-    for(;;) {
-        auto connection=os::ipc::connection::connect(named((**transport)[0]),(**transport)[1]);
-        if(!connection||!send(*connection,spelling(directory)))return std::unexpected("cannot register the compiler unit");
-        auto ack=receive(*connection,std::nullopt);
-        if(ack&&*ack=="ACK")return {};
-        // THE OWNER SAYS WHY (§10.3 F): `REFUSED <condition>`. A record it
-        // could not yet read is retried within the startup grace, as an
-        // unanswered registration is; every other condition is final.
-        if(ack) {
-            const auto condition=ack->starts_with("REFUSED ") ? ack->substr(8) : std::string("unstated");
-            if(condition!="record-unreadable"||std::chrono::steady_clock::now()>=deadline)
-                return std::unexpected("compiler-run owner refused unit admission: "+condition
-                    +" (state: "+spelling(directory)+")");
-            continue;
-        }
-        if(std::chrono::steady_clock::now()>=deadline)return std::unexpected(ack.error());
-    }
-}
+                                               std::optional<std::chrono::milliseconds> bound);
+bool send(os::ipc::connection& connection,std::string_view bytes);
 
 class Witnesses {
 public:
@@ -584,7 +320,338 @@ struct Recovery {
 // writes only below the attempt, and what it published is complete. It is
 // settled at once, its unpublished files discarded.
 std::expected<bool,std::string> recover(const Attempt& attempt,ObserverMap* held=nullptr,
-                                        Recovery* met=nullptr,bool abandonUnobservable=false) {
+                                        Recovery* met=nullptr,bool abandonUnobservable=false);
+// A completed generation leaves this quiet-unit proof beside the cached
+// status. A later missing object can invalidate its BMI without guessing that
+// an old controller's absence means no writer, even after journals are retired.
+std::expected<std::optional<int>,std::string> cached_result(const fs::path& slot,const fs::path& requested_object);
+
+std::expected<Recovery,std::string> recover_generation(const fs::path& generation,ObserverMap* held=nullptr,
+                                                      bool abandonUnobservable=false);
+// Admit Ninja only after certified cached outputs have been checked.
+// This reads existing completion certificates; it creates no source-dirty index.
+std::expected<void,std::string> admit_cached_outputs(const fs::path& output_directory);
+
+} // namespace mcpp::build::schedule::transaction
+
+module :private;
+
+import mcpp.build.stage;
+
+namespace mcpp::build::schedule::transaction {
+
+bool digest(std::string_view text) {
+    return text.size()==16&&std::ranges::all_of(text,[](unsigned char c) {
+        return (c>='0'&&c<='9')||(c>='a'&&c<='f');
+    });
+}
+
+bool output_stamp(std::string_view size,std::string_view time) {
+    return (size=="missing"&&time=="missing")
+        ||(decimal<std::uintmax_t>(size)&&decimal<long long>(time));
+}
+
+std::string pack(std::string_view tag, const Fields& fields) {
+    std::string body = std::string(tag) + "\n" + std::to_string(fields.size()) + "\n";
+    for (const auto& field : fields) body += std::to_string(field.size()) + "\n" + field;
+    return body + "\n" + mcpp::toolchain::hash_string(body) + "\n";
+}
+
+Opened open_settled(std::ifstream& input,const fs::path& path) {
+    input.open(path,std::ios::binary);
+    if(input)return Opened::yes;
+    const auto limit=std::chrono::steady_clock::now()+kRecordSettle;
+    auto pause=std::chrono::milliseconds(1);
+    for(;;) {
+        std::error_code ec;
+        const bool present=fs::exists(path,ec);
+        if(!present&&!ec)return Opened::absent;
+        input.clear();
+        input.open(path,std::ios::binary);
+        if(input)return Opened::yes;
+        if(std::chrono::steady_clock::now()>=limit)return Opened::refused;
+        std::this_thread::sleep_for(pause);
+        pause=std::min(pause*2,std::chrono::milliseconds(32));
+    }
+}
+
+Record read(const fs::path& path, std::string_view tag) {
+    std::ifstream input;
+    const auto opened=open_settled(input,path);
+    if(opened==Opened::absent)return std::optional<Fields>{};
+    if(opened==Opened::refused)return std::unexpected(std::string(kRecordUnreadable));
+    std::string bytes(65537,'\0');
+    input.read(bytes.data(),bytes.size());bytes.resize(static_cast<std::size_t>(input.gcount()));
+    if(input.bad())return std::unexpected(std::string(kRecordUnreadable));
+    if (bytes.size() < 18 || bytes.size() > 65536 || bytes[bytes.size()-18] != '\n' || bytes.back() != '\n')
+        return std::unexpected("corrupt compiler transaction record");
+    const auto body = std::string_view(bytes).substr(0,bytes.size()-18);
+    if (mcpp::toolchain::hash_string(body) != std::string_view(bytes).substr(bytes.size()-17,16))
+        return std::unexpected("compiler transaction checksum mismatch");
+    std::size_t at=0;
+    auto word = [&]() -> std::optional<std::string_view> {
+        const auto end=body.find('\n',at); if (end==body.npos) return {};
+        const auto value=body.substr(at,end-at);at=end+1;return value;
+    };
+    auto number = [&]() -> std::optional<std::size_t> {
+        const auto text=word();if(!text)return {};
+        std::size_t value=0;const auto result=std::from_chars(text->data(),text->data()+text->size(),value);
+        if(result.ec!=std::errc{}||result.ptr!=text->data()+text->size())return {};return value;
+    };
+    const auto schema=word();const auto count=number();
+    if(!schema||*schema!=tag||!count||*count>32)return std::unexpected("unknown compiler transaction schema");
+    Fields fields;
+    for(std::size_t i=0;i<*count;++i) {
+        const auto n=number();if(!n||*n>body.size()-at)return std::unexpected("truncated compiler transaction record");
+        fields.emplace_back(body.substr(at,*n));at+=*n;
+    }
+    if(at!=body.size())return std::unexpected("unexpected compiler transaction record data");
+    return std::optional<Fields>{std::move(fields)};
+}
+
+std::expected<fs::path,std::string> output_identity(const fs::path& path) {
+    if(path.empty())return fs::path{};
+    std::error_code ec;const auto absolute=fs::absolute(path,ec).lexically_normal();
+    if(ec)return std::unexpected("cannot resolve a compiler output identity");
+    const auto parent=fs::weakly_canonical(absolute.parent_path(),ec);
+    if(ec)return std::unexpected("cannot resolve a compiler output directory");
+    return parent/absolute.filename();
+}
+
+std::string spelling(const fs::path& path) { return mcpp::home::spelling(path); }
+
+fs::path named(std::string_view path) { return mcpp::home::from_utf8(path); }
+
+fs::path suffix(const fs::path& path,std::string_view tail) { return named(spelling(path)+std::string(tail)); }
+
+std::optional<long long> journal_time(fs::file_time_type time) {
+    // libc++ uses a wider file-clock representation. The v1 journal accepts
+    // signed 64-bit ticks; never truncate a timestamp into a different identity.
+    using Rep=fs::file_time_type::duration::rep;
+    const Rep ticks=time.time_since_epoch().count();
+    if constexpr(std::numeric_limits<Rep>::digits>std::numeric_limits<long long>::digits) {
+        if(ticks>static_cast<Rep>(std::numeric_limits<long long>::max()))return {};
+        if constexpr(std::numeric_limits<Rep>::is_signed)
+            if(ticks<static_cast<Rep>(std::numeric_limits<long long>::min()))return {};
+    }
+    return static_cast<long long>(ticks);
+}
+
+std::optional<Fields> identity(const fs::path& path) {
+    if(path.empty())return Fields{"", ""};
+    std::error_code ec;
+    const auto status=fs::symlink_status(path,ec);
+    if(ec||status.type()!=fs::file_type::regular)return {};
+    const auto size=fs::file_size(path,ec);if(ec)return {};
+    const auto time=fs::last_write_time(path,ec);if(ec)return {};
+    const auto ticks=journal_time(time);if(!ticks)return {};
+    return Fields{std::to_string(size),std::to_string(*ticks)};
+}
+
+bool copy_atomic(const fs::path& from,const fs::path& to) {
+    std::error_code ec;const auto temp=suffix(to,".mcpp-restore");
+    fs::copy_file(from,temp,fs::copy_options::overwrite_existing,ec);if(ec)return false;
+    const auto time=fs::last_write_time(from,ec);if(ec)return false;
+    fs::last_write_time(temp,time,ec);if(ec)return false;
+    // The host namespace, as for every record of this module (the copy was
+    // written through it); a name in Windows' long spelling stays valid.
+    fs::rename(temp,to,ec);
+    if(ec) {fs::remove(temp,ec);return false;}
+    return true;
+}
+
+std::expected<std::optional<Attempt>,std::string> for_slot(const fs::path& generation,const fs::path& slot) {
+    auto pointer=read(suffix(slot,".transaction"),"mcpp-attempt-pointer-v1");
+    if(!pointer)return std::unexpected(pointer.error());
+    if(!*pointer)return std::optional<Attempt>{};
+    if((**pointer).size()!=1)return std::unexpected("invalid compiler transaction pointer");
+    const auto directory=named((**pointer)[0]);
+    if(directory.parent_path()!=generation/"attempts")return std::unexpected("compiler transaction belongs to another generation");
+    auto attempt=Attempt::load(directory);if(!attempt)return std::unexpected(attempt.error());
+    return std::optional<Attempt>{std::move(*attempt)};
+}
+
+std::expected<void,std::string> validate(const Attempt& attempt) {
+    struct Shape {const char* file;const char* tag;std::size_t fields;};
+    std::set<std::string_view> present;
+    for(const auto& shape:std::array{
+        Shape{"baseline","mcpp-baseline-v1",2}, Shape{"unit","mcpp-unit-v1",4},
+        Shape{"controller","mcpp-controller-v1",3},
+        Shape{"reservation","mcpp-reservation-pointer-v1",1}, Shape{"admitted","mcpp-admitted-v1",0},
+        Shape{"published","mcpp-publication-v1",0}, Shape{"retired","mcpp-retired-v1",3},
+        Shape{"result","mcpp-result-v1",1}, Shape{"relocated","mcpp-relocated-v1",1}}) {
+        auto record=read(attempt.directory/shape.file,shape.tag);
+        if(!record)return std::unexpected(record.error());
+        if(!*record)continue;
+        const auto& fields=**record;
+        if(fields.size()!=shape.fields)return std::unexpected("invalid compiler transaction record fields");
+        const std::string_view file=shape.file;present.insert(file);
+        bool valid=true;
+        if(file=="retired")valid=decimal<int>(fields[0])&&output_stamp(fields[1],fields[2]);
+        else if(file=="result")valid=decimal<int>(fields[0]);
+        else if(file=="controller")valid=decimal<std::uint64_t>(fields[0])&&fields[0]!="0"
+            &&decimal<std::uint64_t>(fields[1])&&fields[1]!="0"&&named(fields[2]).is_absolute();
+        else if(file=="unit")valid=!fields[0].empty()&&decimal<std::uint64_t>(fields[1])&&fields[1]!="0"
+            &&decimal<std::uint64_t>(fields[2])&&fields[2]!="0"&&named(fields[3]).is_absolute();
+        else if(file=="baseline")valid=fields[0]==spelling(attempt.bmi)&&digest(fields[1]);
+        else if(file=="reservation"||file=="relocated")valid=named(fields[0]).is_absolute();
+        if(!valid)return std::unexpected("invalid compiler transaction record value");
+    }
+    const auto has=[&](std::string_view file){return present.contains(file);};
+    if((has("admitted")&&(!has("unit")||!has("controller")||!has("reservation")))
+        ||((has("published")||has("retired"))&&!has("admitted"))
+        ||(has("result")&&(!attempt.ordinary||!has("retired"))))
+        return std::unexpected("inconsistent compiler transaction stages");
+    return {};
+}
+
+std::expected<bool,std::string> certified_quiet(const Attempt& attempt) {
+    if(auto valid=validate(attempt);!valid)return std::unexpected(valid.error());
+    auto retired=read(attempt.directory/"retired","mcpp-retired-v1");
+    if(!retired)return std::unexpected(retired.error());
+    if(*retired && (**retired).size()!=3)return std::unexpected("invalid compiler retirement certificate");
+    if(*retired)return true;
+    auto admitted=read(attempt.directory/"admitted","mcpp-admitted-v1");
+    if(!admitted)return std::unexpected(admitted.error());
+    if(*admitted && !(**admitted).empty())return std::unexpected("invalid compiler admission record");
+    return !*admitted; // publication/ACK precede admission; no compiler otherwise
+}
+
+std::expected<Observation,std::string> observed(const Attempt& attempt,ObserverMap* held) {
+    const auto quiet=certified_quiet(attempt);if(!quiet)return std::unexpected(quiet.error());
+    if(*quiet)return Observation::empty;
+    auto unit=read(attempt.directory/"unit","mcpp-unit-v1");if(!unit)return std::unexpected(unit.error());
+    if(!*unit||(**unit).size()!=4)return std::unexpected("missing admitted compiler unit reference");
+    auto answer=[](const os::result<os::process::unit_state>& value) {
+        if(!value)return Observation::unknown;
+        return *value==os::process::unit_state::empty ? Observation::empty
+             : *value==os::process::unit_state::occupied ? Observation::occupied : Observation::unknown;
+    };
+    const auto key=spelling(attempt.directory);
+    if(held)if(const auto found=held->find(key);found!=held->end())return answer(found->second.observe());
+    auto observer=os::process::unit_observer::open((**unit)[0]);
+    if(!observer)return observer.error().code==os::errc::not_supported ? Observation::unobservable
+                                                                       : Observation::unknown;
+    return answer(observer->observe());
+}
+
+std::expected<bool,std::string> reservation_available(const fs::path& reservation) {
+    auto previous=read(reservation,"mcpp-reservation-v1");if(!previous)return std::unexpected(previous.error());
+    if(!*previous)return true;
+    if((**previous).size()!=1)return std::unexpected("invalid compiler reservation");
+    auto attempt=Attempt::load(named((**previous)[0]));if(!attempt)return std::unexpected(attempt.error());
+    const auto state=observed(*attempt);if(!state)return std::unexpected(state.error());
+    return *state==Observation::empty;
+}
+
+bool release_reservation(const fs::path& reservation,const fs::path& attempt) {
+    auto current=read(reservation,"mcpp-reservation-v1");
+    if(!current)return false;
+    if(!*current)return true;
+    if((**current).size()!=1)return false;
+    if((**current)[0]!=spelling(attempt))return true; // a later, separately locked slot
+    std::error_code ec;fs::remove(reservation,ec);return !ec;
+}
+
+Controller controller_state(const Attempt& attempt) {
+    auto controller=read(attempt.directory/"controller","mcpp-controller-v1");
+    if(!controller)return Controller::unknown;
+    if(!*controller)return Controller::running; // the existing startup bound applies
+    if((**controller).size()!=3)return Controller::ended;
+    os::process::program who{};const auto& fields=**controller;
+    const auto id=std::from_chars(fields[0].data(),fields[0].data()+fields[0].size(),who.id);
+    const auto birth=std::from_chars(fields[1].data(),fields[1].data()+fields[1].size(),who.started_ns);
+    const bool valid=id.ec==std::errc{}&&id.ptr==fields[0].data()+fields[0].size()
+        &&birth.ec==std::errc{}&&birth.ptr==fields[1].data()+fields[1].size()&&who.id&&who.started_ns;
+    if(!valid)return Controller::ended;
+    return os::process::alive(who) ? Controller::running : Controller::ended;
+}
+
+std::string_view describe(Controller c) {
+    return c==Controller::running ? "running" : c==Controller::ended ? "ended" : "unknown";
+}
+
+std::expected<std::string,std::string> receive(os::ipc::connection& connection,
+                                               std::optional<std::chrono::milliseconds> bound) {
+    const auto limit=std::chrono::steady_clock::now()+bound.value_or(std::chrono::milliseconds(0));
+    auto exact=[&](std::size_t n)->std::expected<std::string,std::string> {
+        std::string bytes;
+        while(bytes.size()<n) {
+            auto left=std::chrono::milliseconds(1000);
+            if(bound) {
+                left=std::chrono::duration_cast<std::chrono::milliseconds>(limit-std::chrono::steady_clock::now());
+                if(left.count()<=0)return std::unexpected("compiler registration acknowledgement timed out");
+            }
+            auto got=connection.read_for(left,n-bytes.size());
+            if(!got)return std::unexpected("compiler registration channel failed: "+got.error().message());
+            if(!*got) {
+                if(bound)return std::unexpected("compiler registration acknowledgement timed out");
+                continue;   // the owner holds the connection and has not answered yet
+            }
+            if((**got).empty())return std::unexpected("compiler registration channel closed");
+            bytes+=**got;
+        }
+        return bytes;
+    };
+    auto prefix=exact(8);if(!prefix)return std::unexpected(prefix.error());
+    std::size_t size=0;const auto parsed=std::from_chars(prefix->data(),prefix->data()+prefix->size(),size,16);
+    if(parsed.ec!=std::errc{}||parsed.ptr!=prefix->data()+prefix->size()||size>65536)return std::unexpected("invalid compiler registration frame");
+    return exact(size);
+}
+
+bool send(os::ipc::connection& connection,std::string_view bytes) {
+    return bool(connection.write(std::format("{:08x}",bytes.size())+std::string(bytes)));
+}
+
+std::expected<void,std::string> Attempt::register_unit(os::process::owned_unit& unit,
+    const fs::path& actor,const fs::path& reservation) const {
+    const auto who=os::process::self();if(!who||!who->id||!who->started_ns)return std::unexpected("cannot identify a compiler controller");
+    if(!publish(directory/"unit","mcpp-unit-v1",{unit.reference(),std::to_string(who->id),std::to_string(who->started_ns),spelling(actor)}))
+        return std::unexpected("cannot record the compiler unit before admission");
+    if(!publish(directory/"reservation","mcpp-reservation-pointer-v1",{spelling(reservation)})
+        ||!publish(reservation,"mcpp-reservation-v1",{spelling(directory)}))
+        return std::unexpected("cannot reserve compiler capacity before admission");
+    const auto generation=directory.parent_path().parent_path();
+    auto transport=read(generation/"transport","mcpp-unit-transport-v1");
+    if(!transport||!*transport||(**transport).size()!=2)return std::unexpected("missing compiler-run registration channel");
+    // THE OWNER ANSWERS ONE REGISTRATION AT A TIME, between its audits of the
+    // units it holds, so under load an answer takes as long as the requests
+    // before it. The answer is awaited on the connection that carries the
+    // request for as long as the owner holds that connection: a live owner
+    // answers every request it reads, and a connection it has not yet accepted
+    // waits in its queue. A controller that gave up after a fixed wait and sent
+    // the request again added a duplicate to that queue with every retry, and a
+    // registration failed while its owner was alive and working through them
+    // (macOS CI on a two-configuration workspace; Windows CI, the target
+    // matrix's x86_64-macos cell: "compiler registration channel closed or
+    // timed out" after the startup grace). A closed connection is sent again
+    // within the startup grace: the owner closes one whose request it could not
+    // read within its own bound, and admits a unit under its attempt's name, so
+    // a repeated request admits it once. An owner that has ended accepts no
+    // connection, and the controller ends at once, as the next build waits for
+    // it. A refusal is final.
+    const auto deadline=std::chrono::steady_clock::now()+kStartupGrace;
+    for(;;) {
+        auto connection=os::ipc::connection::connect(named((**transport)[0]),(**transport)[1]);
+        if(!connection||!send(*connection,spelling(directory)))return std::unexpected("cannot register the compiler unit");
+        auto ack=receive(*connection,std::nullopt);
+        if(ack&&*ack=="ACK")return {};
+        // THE OWNER SAYS WHY (§10.3 F): `REFUSED <condition>`. A record it
+        // could not yet read is retried within the startup grace, as an
+        // unanswered registration is; every other condition is final.
+        if(ack) {
+            const auto condition=ack->starts_with("REFUSED ") ? ack->substr(8) : std::string("unstated");
+            if(condition!="record-unreadable"||std::chrono::steady_clock::now()>=deadline)
+                return std::unexpected("compiler-run owner refused unit admission: "+condition
+                    +" (state: "+spelling(directory)+")");
+            continue;
+        }
+        if(std::chrono::steady_clock::now()>=deadline)return std::unexpected(ack.error());
+    }
+}
+
+std::expected<bool,std::string> recover(const Attempt& attempt,ObserverMap* held,
+                                        Recovery* met,bool abandonUnobservable) {
     const auto relocation=attempt.relocation();if(!relocation)return std::unexpected(relocation.error());
     if(*relocation) {
         if(auto valid=validate(attempt);!valid)return std::unexpected(valid.error());
@@ -685,9 +752,7 @@ std::expected<bool,std::string> recover(const Attempt& attempt,ObserverMap* held
     }
     return true;
 }
-// A completed generation leaves this quiet-unit proof beside the cached
-// status. A later missing object can invalidate its BMI without guessing that
-// an old controller's absence means no writer, even after journals are retired.
+
 std::expected<std::optional<int>,std::string> cached_result(const fs::path& slot,const fs::path& requested_object) {
     auto completed=read(suffix(slot,".completed"),"mcpp-completed-unit-v1");
     if(!completed)return std::unexpected(completed.error());
@@ -712,8 +777,8 @@ std::expected<std::optional<int>,std::string> cached_result(const fs::path& slot
     return std::optional<int>{1};
 }
 
-std::expected<Recovery,std::string> recover_generation(const fs::path& generation,ObserverMap* held=nullptr,
-                                                      bool abandonUnobservable=false) {
+std::expected<Recovery,std::string> recover_generation(const fs::path& generation,ObserverMap* held,
+                                                      bool abandonUnobservable) {
     const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(5);
     for(;;) {
         bool pending=false;std::error_code ec;
@@ -753,7 +818,147 @@ std::expected<Recovery,std::string> recover_generation(const fs::path& generatio
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
-// Admit Ninja only after certified cached outputs have been checked.
-// This reads existing completion certificates; it creates no source-dirty index.
-std::expected<void,std::string> admit_cached_outputs(const fs::path& output_directory);
+
+} // namespace mcpp::build::schedule::transaction
+
+namespace mcpp::build::schedule::transaction {
+
+bool replace_record(const fs::path& path,std::string_view bytes,std::string* diagnostic) {
+    // No process may observe a partial record. This protects process loss,
+    // not power loss; do not change the OS library's durable write_atomic.
+    static const auto who=os::process::self();
+    static std::atomic<unsigned long long> sequence{0};
+    auto fail=[&](std::string_view stage) {
+        if(diagnostic)*diagnostic=stage;
+        return false;
+    };
+    if(!who||!who->id||!who->started_ns)return fail("identify writer");
+    const auto temporary=path.parent_path()/named(std::format(".mcpp-record-{}-{}-{}",
+        who->id,who->started_ns,sequence++));
+    std::ofstream output(temporary,std::ios::binary|std::ios::out|std::ios::noreplace);
+    if(!output)return fail("open temporary"); // Never remove a name this invocation did not create.
+    output.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
+    output.flush();
+    const bool written=bool(output);
+    output.close();
+    const bool closed=bool(output);
+    if(written&&closed) {
+        // The temporary was created through std::filesystem's host namespace.
+        // Publish it through the same namespace, in this same directory.
+        // The detached controller's OpenKal lookup rejected this exact file
+        // on Windows even though the host filesystem could rename it.
+        std::error_code renamed;
+        fs::rename(temporary,path,renamed);
+        if(!renamed)return true;
+        if(diagnostic) {
+            std::error_code sourceError, targetError;
+            const auto source=fs::symlink_status(temporary,sourceError);
+            const auto target=fs::symlink_status(path,targetError);
+            *diagnostic=std::format("rename temporary (system {} {}; source regular {} ec {}; target exists {} ec {})",
+                renamed.value(),renamed.category().name(),
+                fs::is_regular_file(source),sourceError.value(),fs::exists(target),targetError.value());
+        }
+    } else if(!written) {
+        fail("write/flush temporary");
+    } else {
+        fail("close temporary");
+    }
+    std::error_code ec;fs::remove(temporary,ec);return false;
+}
+bool publish(const fs::path& path,std::string_view tag,const Fields& fields) {
+    mcpp::home::contention_point();
+    return replace_record(path,pack(tag,fields));
+}
+namespace {
+std::expected<void,std::string> admit_completed(const fs::path& certificate,
+                                               const fs::path& output_directory) {
+    auto record=read(certificate,"mcpp-completed-unit-v1");
+    if(!record||!*record)return std::unexpected("cannot read a cached compiler completion certificate");
+    const auto& v=**record;
+    if(v.size()!=6||!decimal<std::uintmax_t>(v[2])||!decimal<long long>(v[3])
+        ||!decimal<std::uintmax_t>(v[4])||!decimal<long long>(v[5]))
+        return std::unexpected("invalid cached compiler completion fields");
+    const auto name=spelling(certificate);
+    const auto slot=named(std::string_view(name).substr(0,name.size()-std::string_view(".completed").size()));
+    const auto object=named(std::string_view(name).substr(0,name.size()-std::string_view(".sched.completed").size()));
+    if(named(v[1])!=object) {
+        // A certificate of another directory's object: the directory was taken over,
+        // moved or restored elsewhere. It authorizes nothing here, so the slot's
+        // records go and the object is compiled again; nothing it names is touched.
+        std::error_code rec;
+        const auto prefix=spelling(slot.filename())+".";
+        std::vector<fs::path> records;
+        for(const auto& e:fs::directory_iterator(slot.parent_path(),rec))
+            if(spelling(e.path().filename()).starts_with(prefix))records.push_back(e.path());
+        for(const auto& r:records){std::error_code one;fs::remove(r,one);}
+        return {};
+    }
+    const auto bmi=named(v[0]);const auto cache=output_directory/"gcm.cache";
+    const auto relative=bmi.lexically_relative(cache);
+    if(!bmi.is_absolute()||bmi!=bmi.lexically_normal()||relative.empty()||relative.is_absolute()
+        ||*relative.begin()==".."||relative==".")
+        return std::unexpected("cached compiler certificate names a BMI outside this configuration");
+    std::error_code ec;
+    const bool present=fs::exists(object,ec);
+    if(ec)return std::unexpected("cannot inspect a cached compiler object");
+    if(present)return {};
+    // Parent identity was fixed by the original attempt. A newly redirected
+    // cache directory cannot authorize touching a different BMI or baseline.
+    const auto current=output_identity(bmi);
+    if(!current||*current!=bmi)return std::unexpected("cached compiler BMI directory identity changed");
+    const auto state=fs::symlink_status(bmi,ec);
+    if(ec&&ec!=std::errc::no_such_file_or_directory)
+        return std::unexpected("cannot inspect the cached compiler BMI");
+    if(state.type()!=fs::file_type::not_found&&!fs::is_regular_file(state))
+        return std::unexpected("cached compiler BMI is not a regular output");
+    // Reuse the same certified-baseline invalidation as an exceptional join.
+    // Ninja has not evaluated this BMI edge yet, so it can rebuild normally.
+    auto invalidated=cached_result(slot,object);
+    if(!invalidated)return std::unexpected(invalidated.error());
+    if(!*invalidated||**invalidated!=1)return std::unexpected("cached compiler completion changed during admission");
+    return {};
+}
+}
+
+std::expected<void,std::string> admit_cached_outputs(const fs::path& output_directory) {
+    const auto objects=output_directory/"obj";
+    std::error_code ec;const auto root=fs::symlink_status(objects,ec);
+    if(root.type()==fs::file_type::not_found)return {};
+    if(ec||!fs::is_directory(root))return std::unexpected("cannot inspect the compiler object directory");
+    fs::recursive_directory_iterator entries(objects,fs::directory_options::none,ec),end;
+    std::vector<fs::path> certificates;
+    if(ec)return std::unexpected("cannot enumerate cached compiler outputs");
+    for(;entries!=end;entries.increment(ec)) {
+        if(ec)return std::unexpected("cannot enumerate cached compiler outputs");
+        const auto path=entries->path();
+        const bool certificate=spelling(path.filename()).ends_with(".sched.completed");
+        const auto state=entries->symlink_status(ec);
+        if(ec)return std::unexpected("cannot inspect cached compiler state");
+        if(fs::is_symlink(state)) {
+            if(certificate||entries->is_directory(ec))
+                return std::unexpected("symlinked cached compiler state cannot authorize recovery");
+            ec.clear();continue;
+        }
+        if(!certificate)continue;
+        if(!fs::is_regular_file(state))return std::unexpected("cached compiler certificate is not a regular file");
+        certificates.push_back(path);
+    }
+    if(ec)return std::unexpected("cannot enumerate cached compiler outputs");
+    // Invalidation removes its certificate. Finish enumeration first so those
+    // removals cannot change which other cached objects this admission checks.
+    for(const auto& path:certificates) {
+        // A unit another plan holds is being compiled now (design 2026-11-27
+        // §3.7.1): what it leaves is that plan's to settle, not an interrupted
+        // build's.
+        const auto name=spelling(path.filename());
+        const auto object=name.substr(0,name.size()-std::string_view(".sched.completed").size());
+        std::optional<mcpp::home::FileLock> idle;
+        if(fs::exists(path.parent_path()/(object+".mcpp-unit.lock"),ec)) {
+            idle=mcpp::home::FileLock::try_acquire(path.parent_path(),object+".mcpp-unit.lock");
+            if(!idle)continue;
+        }
+        if(auto admitted=admit_completed(path,output_directory);!admitted)return admitted;
+    }
+    return {};
+}
 } // namespace mcpp::build::schedule::transaction

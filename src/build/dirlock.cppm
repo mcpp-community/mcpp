@@ -37,11 +37,11 @@ inline constexpr std::string_view kLockName = ".mcpp-build.lock";
 // The holder record and its reading are the home's (mcpp.home.files), shared
 // by every lock of mcpp; these names stay for the build's callers.
 using Holder = mcpp::home::Holder;
-inline Holder parse_holder(std::string_view record) { return mcpp::home::parse_holder(record); }
-inline std::string describe(const Holder& h, std::int64_t now) { return mcpp::home::describe(h, now); }
-inline std::string owner_record() { return mcpp::home::owner_record(); }
-inline const std::string& command() { return mcpp::home::command(); }
-inline void set_command(std::string command) { mcpp::home::set_command(std::move(command)); }
+Holder parse_holder(std::string_view record);
+std::string describe(const Holder& h, std::int64_t now);
+std::string owner_record();
+const std::string& command();
+void set_command(std::string command);
 
 // This process, as the owner record and the result record name it.
 long process_id();
@@ -85,9 +85,27 @@ std::string refused(const mcpp::home::LockFailure& f);
 
 // The time this process waited for locks other commands held: part of
 // `Finished`'s account (2026-11-12 §17, W3).
-inline std::chrono::milliseconds waited() { return mcpp::home::time_waited(); }
+std::chrono::milliseconds waited();
 
-}  // namespace mcpp::build::dirlock
+} // namespace mcpp::build::dirlock
+
+module :private;
+
+namespace mcpp::build::dirlock {
+
+Holder parse_holder(std::string_view record) { return mcpp::home::parse_holder(record); }
+
+std::string describe(const Holder& h, std::int64_t now) { return mcpp::home::describe(h, now); }
+
+std::string owner_record() { return mcpp::home::owner_record(); }
+
+const std::string& command() { return mcpp::home::command(); }
+
+void set_command(std::string command) { mcpp::home::set_command(std::move(command)); }
+
+std::chrono::milliseconds waited() { return mcpp::home::time_waited(); }
+
+} // namespace mcpp::build::dirlock
 
 namespace mcpp::build::dirlock {
 

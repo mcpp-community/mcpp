@@ -30,15 +30,9 @@
 export module mcpp.build.progress;
 
 import std;
-import mcpp.run;
-import mcpp.build.action_progress;
-import mcpp.build.dirlock;
 import mcpp.ui;
-import mcpp.ui.dots_screen;
 import mcpp.log;
-import mcpp.invocation;
 import mcpplibs.os.fs;
-import mcpp.ui.terminal;
 import mcpp.build.record;   // what a build did, edge by edge (design 2026-11-20 §5.6)
 
 export namespace mcpp::build::progress {
@@ -318,6 +312,15 @@ void keep_ran(const std::filesystem::path& buildDir, const LogMark& mark,
               const std::filesystem::path& usageFile, Build* report);
 
 } // namespace mcpp::build::progress
+
+module :private;
+
+import mcpp.run;
+import mcpp.build.action_progress;
+import mcpp.build.dirlock;
+import mcpp.ui.dots_screen;
+import mcpp.invocation;
+import mcpp.ui.terminal;
 
 namespace mcpp::build::progress {
 

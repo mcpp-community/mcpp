@@ -23,10 +23,8 @@ import std;
 import mcpp.manifest;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.target_schema;
-import mcpp.toolchain.target_rows;   // the execution relations (N23)
 import mcpp.toolchain.target_select; // host_pair
 import mcpp.toolchain.platform;
-import mcpp.invocation;
 
 export namespace mcpp::platform {
 
@@ -203,6 +201,11 @@ std::vector<std::pair<std::string, std::string>> report_rows(const Resolved& r);
 std::string to_json(const Resolved& r);
 
 } // namespace mcpp::platform
+
+module :private;
+
+import mcpp.toolchain.target_rows;   // the execution relations (N23)
+import mcpp.invocation;
 
 // ── implementation ──────────────────────────────────────────────────────────
 

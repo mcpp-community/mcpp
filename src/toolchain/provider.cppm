@@ -64,6 +64,8 @@ ProviderCapabilities capabilities_for(const Toolchain& tc);
 
 } // namespace mcpp::toolchain
 
+module :private;
+
 // ─── Implementation ──────────────────────────────────────────────────────────
 
 namespace mcpp::toolchain {

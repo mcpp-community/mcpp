@@ -8,10 +8,6 @@
 export module mcpp.fallback.probe_sysroot;
 
 import std;
-import mcpp.provider;
-import mcpp.provider.select;
-import mcpp.toolchain.apple_sdk;
-import mcpp.log;
 
 export namespace mcpp::fallback {
 
@@ -23,13 +19,7 @@ export namespace mcpp::fallback {
 // since a directory genuinely named `..cache` starts with those two
 // characters without escaping anything.
 bool path_is_under(const std::filesystem::path& child,
-                   const std::filesystem::path& anchor) {
-    if (anchor.empty() || child.empty()) return false;
-    auto rel = child.lexically_relative(anchor);
-    if (rel.empty()) return false;
-    static const std::filesystem::path kUp{".."};
-    return *rel.begin() != kUp;
-}
+                   const std::filesystem::path& anchor);
 
 // When GCC reports a baked "subos/default" sysroot that does not belong to
 // THIS toolchain's home, remap it to the equivalent sysroot under the
@@ -45,6 +35,64 @@ bool path_is_under(const std::filesystem::path& child,
 // Existence says nothing about ownership. What matters is whether the path is
 // under the same registry as the compiler, and a path that is not gets
 // remapped whether or not something happens to be there.
+std::optional<std::filesystem::path>
+remap_xlings_baked_sysroot(std::string_view reportedPath,
+                           const std::filesystem::path& compilerBin);
+
+// Does this sysroot belong to the same registry as the compiler that reported
+// it? Callers need this BEFORE deciding whether a usable sysroot is
+// acceptable: usability and ownership are independent, and a path can pass the
+// first while failing the second.
+bool sysroot_is_owned(std::string_view reportedPath,
+                      const std::filesystem::path& compilerBin);
+
+// Is this sysroot foreign -- neither this mcpp home's registry nor a tree
+// belonging to the project being built?
+//
+// The hazard is specific and was measured: gcc bakes `--sysroot=<...>/.xlings/
+// subos/default` as a STRING at build time, and a developer machine has many
+// directories by that name. The baked one therefore frequently EXISTS while
+// belonging to an unrelated checkout, and headers silently come from a tree
+// this build never declared. remap_xlings_baked_sysroot repairs the case it
+// can see; this predicate is what reports the case it cannot.
+//
+// Both anchors are required. Registry alone would flag every legitimate
+// project-local tree; project alone would flag every payload sysroot.
+// In a Luban system (`systemRoot`, "/" but for a test) the sysroot `/` is the
+// system's own declared root (xlings design 2026-10-21 §3.7).
+bool sysroot_is_foreign(const std::filesystem::path& sysroot,
+                        const std::filesystem::path& registryRoot,
+                        const std::filesystem::path& projectRoot,
+                        const std::filesystem::path& systemRoot = "/");
+
+// Parse a Clang .cfg file alongside the compiler binary for --sysroot=.
+std::optional<std::filesystem::path>
+parse_clang_cfg_sysroot(const std::filesystem::path& compilerBin);
+
+// macOS fallback: use xcrun to discover the SDK path.
+std::optional<std::filesystem::path>
+probe_macos_sdk_sysroot();
+
+} // namespace mcpp::fallback
+
+module :private;
+
+import mcpp.provider;
+import mcpp.provider.select;
+import mcpp.toolchain.apple_sdk;
+import mcpp.log;
+
+namespace mcpp::fallback {
+
+bool path_is_under(const std::filesystem::path& child,
+                   const std::filesystem::path& anchor) {
+    if (anchor.empty() || child.empty()) return false;
+    auto rel = child.lexically_relative(anchor);
+    if (rel.empty()) return false;
+    static const std::filesystem::path kUp{".."};
+    return *rel.begin() != kUp;
+}
+
 std::optional<std::filesystem::path>
 remap_xlings_baked_sysroot(std::string_view reportedPath,
                            const std::filesystem::path& compilerBin) {
@@ -70,10 +118,6 @@ remap_xlings_baked_sysroot(std::string_view reportedPath,
     return std::nullopt;
 }
 
-// Does this sysroot belong to the same registry as the compiler that reported
-// it? Callers need this BEFORE deciding whether a usable sysroot is
-// acceptable: usability and ownership are independent, and a path can pass the
-// first while failing the second.
 bool sysroot_is_owned(std::string_view reportedPath,
                       const std::filesystem::path& compilerBin) {
     if (reportedPath.empty()) return false;
@@ -84,24 +128,10 @@ bool sysroot_is_owned(std::string_view reportedPath,
                          mcpp::provider::layout().home_of_store(*xpkgs));
 }
 
-// Is this sysroot foreign -- neither this mcpp home's registry nor a tree
-// belonging to the project being built?
-//
-// The hazard is specific and was measured: gcc bakes `--sysroot=<...>/.xlings/
-// subos/default` as a STRING at build time, and a developer machine has many
-// directories by that name. The baked one therefore frequently EXISTS while
-// belonging to an unrelated checkout, and headers silently come from a tree
-// this build never declared. remap_xlings_baked_sysroot repairs the case it
-// can see; this predicate is what reports the case it cannot.
-//
-// Both anchors are required. Registry alone would flag every legitimate
-// project-local tree; project alone would flag every payload sysroot.
-// In a Luban system (`systemRoot`, "/" but for a test) the sysroot `/` is the
-// system's own declared root (xlings design 2026-10-21 §3.7).
 bool sysroot_is_foreign(const std::filesystem::path& sysroot,
                         const std::filesystem::path& registryRoot,
                         const std::filesystem::path& projectRoot,
-                        const std::filesystem::path& systemRoot = "/") {
+                        const std::filesystem::path& systemRoot) {
     if (sysroot.empty()) return false;
     // A Luban system's own root: its compiler's `/` is the system it is.
     if (sysroot.lexically_normal() == "/" && mcpp::provider::layout().declared_system_root(systemRoot)) return false;
@@ -109,7 +139,6 @@ bool sysroot_is_foreign(const std::filesystem::path& sysroot,
         && !path_is_under(sysroot, projectRoot);
 }
 
-// Parse a Clang .cfg file alongside the compiler binary for --sysroot=.
 std::optional<std::filesystem::path>
 parse_clang_cfg_sysroot(const std::filesystem::path& compilerBin) {
     auto stem = compilerBin.stem().string();
@@ -134,7 +163,6 @@ parse_clang_cfg_sysroot(const std::filesystem::path& compilerBin) {
     return std::nullopt;
 }
 
-// macOS fallback: use xcrun to discover the SDK path.
 std::optional<std::filesystem::path>
 probe_macos_sdk_sysroot() {
     auto sdk = mcpp::toolchain::apple::sdk_path();
@@ -145,3 +173,4 @@ probe_macos_sdk_sysroot() {
 }
 
 } // namespace mcpp::fallback
+

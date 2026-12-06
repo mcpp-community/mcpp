@@ -31,7 +31,6 @@
 export module mcpp.build.schedule.relocation;
 
 import std;
-import mcpp.buildopt.keep;
 import mcpp.home.files;
 
 export namespace mcpp::build::schedule::relocation {
@@ -117,7 +116,11 @@ void sweep(const std::filesystem::path& buildDir);
 // The words that name the auxiliary outputs after `object`.
 std::vector<std::string> aux_words(std::string_view auxNaming, std::string_view object);
 
-}  // namespace mcpp::build::schedule::relocation
+} // namespace mcpp::build::schedule::relocation
+
+module :private;
+
+import mcpp.buildopt.keep;
 
 namespace mcpp::build::schedule::relocation {
 namespace {

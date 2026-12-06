@@ -114,6 +114,10 @@ E2E refresh{"refresh", s::home_fixture, [] {
         s::project(home, {{"config.toml", s::read_file(home / "config.toml") + "\n[index]\nauto_refresh = false\n"}});
         log = build("absentpkg = \"1.0.0\"", false);
         expect(fatal(s::has_line(log, "auto_refresh = false"))) << "the config opt-out must suppress the refresh and name itself: " << log;
+        // The table appended to the default file defines the key twice (mcpp#1043): the machine
+        // file is read as earlier releases read it, and says so.
+        expect(fatal(s::has_line(log, R"(config\.toml: `index\.auto_refresh` is defined twice: line [0-9]+ and line [0-9]+; the later definition is read)")))
+            << "a key config.toml defines twice is not reported: " << log;
         expect(fatal(s::no_line(log, "Refreshing +package index"))) << "auto_refresh = false must prevent the sync: " << log;
         s::options off = inherited;
         off.env.emplace_back("MCPP_OFFLINE", "1");

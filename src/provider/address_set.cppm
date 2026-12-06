@@ -38,8 +38,6 @@
 export module mcpp.provider.address_set;
 
 import std;
-import mcpp.manifest;
-import mcpp.version_req;
 
 export namespace mcpp::provider::addrset {
 
@@ -98,6 +96,11 @@ std::vector<std::string> requirements_for(std::span<const Claim> claims,
                                           std::string_view key);
 
 } // namespace mcpp::provider::addrset
+
+module :private;
+
+import mcpp.manifest;
+import mcpp.version_req;
 
 // ── implementation ──────────────────────────────────────────────────────────
 

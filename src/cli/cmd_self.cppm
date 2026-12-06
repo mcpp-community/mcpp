@@ -4,11 +4,49 @@
 export module mcpp.cli.cmd_self;
 
 import std;
+import mcpplibs.cmdline;
+
+namespace mcpp::cli {
+
+export int cmd_env(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_doctor(const mcpplibs::cmdline::ParsedArgs& /*parsed*/);
+
+export int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// Also called directly by the dispatcher for the legacy `--explain CODE` form.
+// A code it does not hold is answered with the closest it holds: the three
+// kinds share one registry (mcpp.explain), so the closest may be of any kind.
+export int cmd_explain(std::string_view code);
+
+export int cmd_self_version(const mcpplibs::cmdline::ParsedArgs& /*parsed*/);
+
+// `mcpp self completion [shell]` (design 2026-11-27 §4.11): the adapter a shell
+// reads to complete mcpp, written to `<home>/config/shell/`, and the line that
+// loads it. The adapter asks `mcpp __complete`, so it is written once: a
+// release that adds a command completes it with the same file. The shell's own
+// configuration is the user's, and is not edited.
+export int cmd_self_completion(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_self_init(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// `mcpp self store dedupe [--apply]`.
+export int cmd_self_store(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+// Used both by `mcpp explain <CODE>` (top-level) and `mcpp self explain
+// <CODE>` (legacy alias).
+export int cmd_explain_action(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+} // namespace mcpp::cli
+
+module :private;
+
 import mcpplibs.mwrap.libc;
 import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.build.engine_package;
-import mcpplibs.cmdline;
 import mcpp.doctor;
 import mcpp.config;                    // load_or_init: the configured toolchain
 import mcpp.explain;
@@ -93,7 +131,7 @@ nlohmann::json env_data_readonly() {
 
 }  // namespace
 
-export int cmd_env(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_env(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (auto f = parsed.value("format")) {
         auto fmt = mcpp::wire::parse_format(*f);
         if (!fmt) {
@@ -111,11 +149,11 @@ export int cmd_env(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::doctor::env_report();
 }
 
-export int cmd_doctor(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
+int cmd_doctor(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
     return mcpp::doctor::doctor_report();
 }
 
-export int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // `--format` IS ONLY DEFINED FOR THE `toolchain` TOPIC, and saying so
     // beats emitting an envelope whose `data` silently omits what was asked
     // for. `runtime` and `deps` have their own shapes and no consumer yet;
@@ -159,10 +197,7 @@ export int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
                                     parsed.option_or_empty("target").value());
 }
 
-// Also called directly by the dispatcher for the legacy `--explain CODE` form.
-// A code it does not hold is answered with the closest it holds: the three
-// kinds share one registry (mcpp.explain), so the closest may be of any kind.
-export int cmd_explain(std::string_view code) {
+int cmd_explain(std::string_view code) {
     if (const auto* entry = mcpp::explain::find(code)) {
         std::println("{}: {}", entry->code, entry->title);
         std::println("");
@@ -183,17 +218,12 @@ export int cmd_explain(std::string_view code) {
     return 2;
 }
 
-export int cmd_self_version(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
+int cmd_self_version(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
     std::println("mcpp {}", mcpp::toolchain::MCPP_VERSION);
     return 0;
 }
 
-// `mcpp self completion [shell]` (design 2026-11-27 §4.11): the adapter a shell
-// reads to complete mcpp, written to `<home>/config/shell/`, and the line that
-// loads it. The adapter asks `mcpp __complete`, so it is written once: a
-// release that adds a command completes it with the same file. The shell's own
-// configuration is the user's, and is not edited.
-export int cmd_self_completion(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_self_completion(const mcpplibs::cmdline::ParsedArgs& parsed) {
     namespace cmp = mcpplibs::cmdline::completions;
     std::string name = parsed.positional(0);
     if (name.empty())
@@ -241,7 +271,7 @@ export int cmd_self_completion(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return 0;
 }
 
-export int cmd_self_init(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_self_init(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::string target = parsed.option_or_empty("home").value();
     if (parsed.value("home") && target.empty()) {
         std::println(libc::stderr(), "error: --home requires a non-empty directory");
@@ -287,7 +317,7 @@ export int cmd_self_init(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::doctor::self_init(parsed.is_flag_set("force"), target);
 }
 
-export int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {
     auto days = [&](const char* name) -> std::optional<std::int64_t> {
         auto v = parsed.value(name);
         if (!v) return std::nullopt;
@@ -311,8 +341,7 @@ export int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {
                                      days("cache-unused-days"), days("keep-days"), json);
 }
 
-// `mcpp self store dedupe [--apply]`.
-export int cmd_self_store(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_self_store(const mcpplibs::cmdline::ParsedArgs& parsed) {
     auto sub = parsed.has_subcommand() && parsed.subcommand_name() == "dedupe" ? parsed.subcommand() : std::nullopt;
     if (!sub) {
         std::println(libc::stderr(), "error: `mcpp self store` requires a subcommand: dedupe");
@@ -321,9 +350,7 @@ export int cmd_self_store(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::doctor::store_dedupe(sub->get().is_flag_set("apply"));
 }
 
-// Used both by `mcpp explain <CODE>` (top-level) and `mcpp self explain
-// <CODE>` (legacy alias).
-export int cmd_explain_action(const mcpplibs::cmdline::ParsedArgs& parsed) {
+int cmd_explain_action(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::string code = parsed.positional(0);
     if (code.empty()) {
         mcpp::ui::error("explain needs a code: an E code (E0001), an MCPP_* code, or a reason token (layer-cycle)");
@@ -333,3 +360,4 @@ export int cmd_explain_action(const mcpplibs::cmdline::ParsedArgs& parsed) {
 }
 
 } // namespace mcpp::cli
+

@@ -26,8 +26,6 @@
 export module mcpp.pack.polyglot;
 
 import std;
-import mcpp.toolchain.target_rows;
-import mcpp.toolchain.target_schema;
 
 export namespace mcpp::pack::polyglot {
 
@@ -55,6 +53,11 @@ bool is_polyglot(std::string_view head);
 bool holds(std::string_view system);
 
 } // namespace mcpp::pack::polyglot
+
+module :private;
+
+import mcpp.toolchain.target_rows;
+import mcpp.toolchain.target_schema;
 
 namespace mcpp::pack::polyglot {
 

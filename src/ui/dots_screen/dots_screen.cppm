@@ -36,6 +36,8 @@ std::unique_ptr<Game> make_game(std::string_view name, std::uint64_t seed);
 
 } // namespace mcpp::ui::dots_screen
 
+module :private;
+
 namespace mcpp::ui::dots_screen {
 
 namespace {

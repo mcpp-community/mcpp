@@ -13,12 +13,21 @@
 export module mcpp.cli;
 
 import std;
+import mcpplibs.cmdline;
+
+export namespace mcpp::cli {
+
+int run(int argc, char** argv);
+mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
+                                    const mcpplibs::cmdline::App*& self);
+
+} // namespace mcpp::cli
+
+module :private;
+
 import mcpplibs.mwrap.libc;
 import mcpp.build.depfile;
 import mcpp.build.schedule.detach_codegen;
-import mcpplibs.cmdline;
-import mcpplibs.cmdline.agent_skills;
-import mcpp.skills;                 // the sheets build.mcpp rendered from docs/mcpp-skills
 import mcpp.cli.cmd_build;
 import mcpp.cli.cmd_cache;
 import mcpp.cli.cmd_new;
@@ -29,6 +38,7 @@ import mcpp.cli.cmd_self;
 import mcpp.cli.complete;
 import mcpp.cli.cmd_toolchain;
 import mcpp.pm.commands;
+import mcpp.cli.sheet_subjects;  // `--agent-skill-doc` of what a command's argument names
 import mcpp.toolchain.fingerprint;   // MCPP_VERSION
 import mcpp.wire;
 import nlohmann.json;
@@ -58,14 +68,6 @@ import mcpp.diag;               // the single sink for the report below
 import mcpp.modgraph.glob;      // take_unnarrowable_paths()
 
 namespace libc = mcpplibs::mwrap::libc::macros;
-
-export namespace mcpp::cli {
-
-int run(int argc, char** argv);
-mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
-                                    const mcpplibs::cmdline::App*& self);
-
-} // namespace mcpp::cli
 
 namespace mcpp::cli {
 
@@ -108,49 +110,6 @@ int usage_error(const mcpplibs::cmdline::ParseError& e, std::span<char*> words) 
         mcpp::wire::emit(envelope);
     }
     return unknownCommand && command == "mcpp" ? 127 : 2;
-}
-
-// `mcpp pack --help`, IN TWO GROUPS (design 2026-10-29 §4.8): the options a
-// pack is usually written with -- which targets, what the machine provides,
-// the format, the runners or systems, the linkage, where -- and then the
-// rest. cmdline lists options in one block in declaration order.
-void print_pack_usage() {
-    std::println("Build + package: a program becomes a bundle, a library an interface + prebuilt binaries");
-    std::println("");
-    std::println("Usage: mcpp pack [target] [options]");
-    std::println("");
-    std::println("Options:");
-    std::println("  --target <T>             A target (x86_64-linux-gnu) or a target set (openkal, linux-musl);");
-    std::println("                           repeatable: the legs (default: [pack] targets, else [build] target)");
-    std::println("  --mode <M>               What the machine provides: system | vendored (default) |");
-    std::println("                           self-contained | static (= --linkage static --mode self-contained)");
-    std::println("  --pkg-format <F>         tar | zip | dir | single-file | polyglot | a format the resolved graph provides");
-    std::println("                           (okb, appimage, msi); a list of containers of one tree: tar,okb");
-    std::println("  --systems <S>            The runners a self-contained package carries, or the systems single");
-    std::println("                           files are made for: linux | linux-aarch64 | all (comma-separated)");
-    std::println("  --linkage <L>            static | shared: the program's libraries in it or beside it");
-    std::println("  -o, --output <PATH>      The package's path; a directory (ending in /) when it writes several");
-    std::println("");
-    std::println("Advanced options:");
-    std::println("  --compress <ALG[:LEVEL]> The engine containers' compression: gzip | zstd | xz | none");
-    std::println("  --merge <PACKAGE>        Merge packages this command wrote (legs, systems) into one; repeatable");
-    std::println("  --profile <NAME>         Build profile (default: [build] default-profile, else release)");
-    std::println("  --release, --dev         Shorthands for --profile release | dev");
-    std::println("  --features <LIST>        Features of the root package, <dependency>/<feature> of a dependency");
-    std::println("  --no-strip               Ship the artifacts as built (default: strip debug info)");
-    std::println("  --debug-symbols <DIR>    Write the separated *.debug files here");
-    std::println("  --toolchain <SPEC>       Build with this toolchain for one invocation (llvm@22.1.8)");
-    std::println("  --sysroot <SYSROOT>      The target's base for this invocation (= MCPP_SYSROOT)");
-    std::println("  --platform <SPEC>        The target's platform for this invocation (= MCPP_PLATFORM)");
-    std::println("  --host-platform <SPEC>   The host graph's platform for this invocation");
-    std::println("  -p, --package <NAME>     Pack the named workspace member; repeatable");
-    std::println("  --workspace              Pack every workspace member that has a program target");
-    std::println("  --exclude <NAME>         With --workspace, leave the named member out");
-    std::println("  --list-formats           Print the formats --pkg-format accepts here (mcpp.pack.formats)");
-    std::println("  --message-format <FMT>   human (default) | json (one mcpp.pack envelope on stdout)");
-    std::println("  --no-universal           Deprecated: a pack of one target packs that target alone");
-    std::println("");
-    std::println("Docs: docs/10-pack-and-release.md");
 }
 
 // The ONE place this run's "has no UTF-8 spelling" records are reported: a
@@ -283,150 +242,139 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
     namespace cl = mcpplibs::cmdline;
     auto app = cl::App("mcpp")
         .version(std::string{mcpp::toolchain::MCPP_VERSION})
-        .description("modern C++ build tool")
+        .description("build tool and package manager for C++23 modules")
         // Completion is the library's (design 2026-11-27 §4.11): `mcpp
         // __complete <words>` answers from this tree, and `mcpp self
         // completion` writes the adapter a shell reads.
         .completion({.command = ""})
-        // The root's help is the command tree: each group a section of its
-        // own, then where an agent and a reader go next (design 2026-11-27
-        // §3.9.2).
-        .help_options({.groups_as_sections = true})
-        .help_epilogue("Agents: mcpp --agent-skill-doc prints how to use mcpp; every command takes the flag.\n"
-                       "Docs: https://github.com/mcpp-community/mcpp/tree/main/docs")
-        .option(cl::Option("quiet").short_name('q')
-            .help("Suppress status output").global())
-        .option(cl::Option("verbose").short_name('v')
-            .help("Show detailed progress on stderr").global())
-        .option(cl::Option("no-color")
-            .help("Disable colored output").global())
-        .option(cl::Option("offline")
-            .help("Never touch the network (index refresh, downloads, toolchain install); = --deny network")
-            .global())
-        .option(cl::Option("deny").takes_value().value_name("EFFECTS")
-            .help("Stop before any of these effects, exit 5: network, write-project, write-global-cache, exec-build-script, init-mcpp-home (also: MCPP_DENY_EFFECTS)")
-            .global())
-        .option(cl::Option("system")
-            .help("Maintain the machine's system home (self init|doctor|store, toolchain install|remove|default, index update)")
-            .global())
+        // The help is an index (design 2026-12-06 §4.2): five sections by what
+        // a command acts on, one line a command, the rest under `--help --all`
+        // and in the sheets. The style is mcpp.ui's roles for standard output,
+        // the width its terminal's: a pipe reads whole lines without escapes.
+        .help_options({.groups_as_sections = true, .help_command = true,
+                       .layout = cl::HelpLayout::compact,
+                       .style = [](cl::HelpRole role, std::string_view text) {
+                           using mcpp::ui::Role;
+                           switch (role) {
+                               case cl::HelpRole::heading: return mcpp::ui::styled(Role::Heading, text);
+                               case cl::HelpRole::literal: return mcpp::ui::styled(Role::Literal, text);
+                               case cl::HelpRole::placeholder: return mcpp::ui::styled(Role::Field, text);
+                               case cl::HelpRole::text: break;
+                           }
+                           return std::string(text);
+                       },
+                       .width = mcpp::ui::result_width()})
+        .help_epilogue("mcpp <command> -h        a command's options and examples\n"
+                       "mcpp --agent-skill-doc   how to use mcpp, for agents; every command takes it\n"
+                       "https://github.com/mcpp-community/mcpp/tree/main/docs")
+        .option(cl::Option("quiet").short_name('q').global()
+            .help("Print results and errors only"))
+        .option(cl::Option("verbose").short_name('v').global()
+            .help("Print each step"))
+        .option(cl::Option("offline").global()
+            .help("Use no network"))
         // Declared here as well as read in the pre-pass: the pre-pass sets the
         // env var, and this makes the parser accept the token instead of
         // rejecting it as unknown. Both halves are needed, which is exactly the
         // arrangement `--offline` above already has.
-        .option(cl::Option("locked")
-            .help("Fail if dependency resolution differs from mcpp.lock")
-            .global())
-        .option(cl::Option("frozen")
-            .help("Alias for --locked")
-            .global())
-        .option(cl::Option("managed-only")
-            .help("Fail if a toolchain, payload or plugin tool does not come from the ecosystem")
-            .global())
-        .option(cl::Option("lock-wait").takes_value().value_name("DURATION")
-            .help("Wait at most this long for a lock another mcpp holds, then refuse (30s, 2m, 0; also: MCPP_LOCK_WAIT)")
-            .global())
+        .option(cl::Option("locked").global()
+            .help("Refuse a resolution that differs from mcpp.lock"))
+        .option(cl::Option("no-color").global()
+            .help("Print without colours"))
+        .option(cl::Option("deny").takes_value().value_name("effects").global().level(cl::Level::more)
+            .help("Stop before these effects, exit 5 (MCPP_DENY_EFFECTS)"))
+        .option(cl::Option("system").global().level(cl::Level::more)
+            .help("Maintain the machine's system home"))
+        .option(cl::Option("frozen").global().level(cl::Level::more)
+            .help("Alias for --locked"))
+        .option(cl::Option("managed-only").global().level(cl::Level::more)
+            .help("Refuse a tool that does not come from the indices"))
+        .option(cl::Option("lock-wait").takes_value().value_name("duration").global().level(cl::Level::more)
+            .help("Wait this long for another mcpp's lock (MCPP_LOCK_WAIT)"))
 
         // Answers "what do you speak" without spawning a command that might
         // fail. An optimisation, NOT the client's detection rule: on any mcpp
         // predating it this is itself an unknown option, so a client must
         // still detect the protocol by parsing stdout for schemaVersion+kind.
-        .option(cl::Option("protocol-version")
-            .help("Print the machine-output protocol this build speaks (JSON)"))
+        .option(cl::Option("protocol-version").level(cl::Level::more)
+            .help("Print the machine-output protocol (JSON)"))
 
-        // ─── project commands ──────────────────────────────────────────
-        .subcommand(cl::App("new").group("PROJECT COMMANDS")
-            .description("Create a new mcpp package skeleton")
+        .subcommand(cl::App("new").group("Project")
+            .description("Create a package from a template")
+            .example("mcpp new hello")
+            .example("mcpp new mathlib --template lib")
+            .related({"build", "run", "add"})
             // not .required(): `--list-templates` runs without a name
             // (cmd_new validates presence for project creation itself).
             .arg(cl::Arg("name").help("Package directory name"))
-            .option(cl::Option("template").short_name('t').takes_value().value_name("SPEC")
-                .help("bin (default) | lib | platform | [ns.]pkg[@ver][:template] — exact package template"))
-            .option(cl::Option("list-templates").takes_value().value_name("PKG")
-                .help("List templates from exact [ns.]pkg[@ver]"))
-            .option(cl::Option("vcs").takes_value().value_name("VCS")
-                .help("git (default) | none: a repository for the new project; inside another project or repository, only when stated (config.toml [new] vcs)"))
+            .option(cl::Option("template").short_name('t').takes_value().value_name("spec")
+                .help("bin (default), lib, platform, or <pkg>[@<ver>][:<name>]"))
+            .option(cl::Option("list-templates").takes_value().value_name("package")
+                .help("List the templates of a package"))
+            .option(cl::Option("vcs").takes_value().value_name("git|none")
+                .help("Whether the package gets a repository (default git)"))
             .action(cmd_new))
-        .subcommand(cl::App("build").group("PROJECT COMMANDS")
-            .description("Build the current package")
-            .option(cl::Option("configure-only")
+        .subcommand(cl::App("build").group("Project")
+            .description("Build the package")
+            .example("mcpp build")
+            .example("mcpp build --release")
+            .example("mcpp build --target x86_64-linux-musl --static")
+            .related({"run", "test", "why"})
+            .option(cl::Option("configure-only").level(cl::Level::more)
                 .help("Generate compile_commands.json without compiling or linking"))
-            .option(cl::Option("print-fingerprint")
+            .option(cl::Option("print-fingerprint").level(cl::Level::more)
                 .help("Show toolchain fingerprint and 11 inputs"))
-            .option(cl::Option("cache").takes_value().value_name("MODE")
-                .help("Global dependency cache: global (default) | local | off"))
-            .option(cl::Option("jobs").short_name('j').takes_value().value_name("N")
-                .help("Concurrent compiles: a number, or 'auto' to size from cores + free RAM"))
-            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("SPEC")
-                .help("Build with this toolchain for one build, e.g. llvm@22.1.8"))
-            .option(cl::Option("sysroot").takes_value().value_name("SYSROOT")
-                .help("The target's base for this invocation (= MCPP_SYSROOT): a package, glibc@system, path:<dir>, none"))
-            .option(cl::Option("platform").takes_value().value_name("SPEC")
-                .help("The target's platform for this invocation (= MCPP_PLATFORM): <name>@<version>, path:<dir>, none"))
-            .option(cl::Option("host-platform").takes_value().value_name("SPEC")
-                .help("The host graph's platform for this invocation (= MCPP_HOST_PLATFORM)"))
-            .option(cl::Option("no-cache")
-                .help("Deprecated alias for --cache=off (also clears the build dir)"))
-            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().multiple().help(
-                "Build for <triple> (e.g. x86_64-linux-musl), or for a target set (e.g. openkal, "
-                "linux-musl); repeatable: one leg per target"))
-            .option(cl::Option("accel").takes_value().value_name("SPEC")
-                .help("Device backends and architectures, e.g. 'cuda12.8+{sm_89}'; overrides [build] accel"))
-            .option(cl::Option("no-accel")
+            .option(cl::Option("cache").level(cl::Level::more).takes_value().value_name("global|local|off")
+                .help("The dependency cache (default global)"))
+            .option(cl::Option("jobs").short_name('j').takes_value().value_name("n|auto")
+                .help("Concurrent compiles; auto sizes from cores and memory"))
+            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("spec")
+                .help("Build with this toolchain, e.g. llvm@22.1.8"))
+            .option(cl::Option("sysroot").level(cl::Level::more).takes_value().value_name("sysroot")
+                .help("The target's base: a package, path:<dir> or none"))
+            .option(cl::Option("platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The target's platform: <name>@<version>, path:<dir>, none"))
+            .option(cl::Option("host-platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The host graph's platform"))
+            .option(cl::Option("no-cache").level(cl::Level::more)
+                .help("Deprecated: --cache off"))
+            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("triple").multiple().help("A target triple or a target set; repeatable"))
+            .option(cl::Option("accel").level(cl::Level::more).takes_value().value_name("spec")
+                .help("Device backends and architectures (cuda12.8+{sm_89})"))
+            .option(cl::Option("no-accel").level(cl::Level::more)
                 .help("Target no accelerator, ignoring [build] accel"))
-            .option(cl::Option("static").help(
-                "Force static linking (-static). On Linux, prefer pairing with --target <arch>-linux-musl"))
-            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("NAME")
-                .help("Build the named workspace member (namespace.name or package name, then directory); repeat to build several"))
-            .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("NAME")
-                .help("Build profile: dev (default) | release | dist | <[profile.*] name>"))
+            .option(cl::Option("static").help("Link statically (-static); pair with a musl target"))
+            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("name")
+                .help("Build this workspace member; repeatable"))
+            .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("name")
+                .help("dev (default), release, dist or a [profile.*] name"))
             .option(cl::Option("release").help("Shorthand for --profile release"))
             .option(cl::Option("dev").help("Shorthand for --profile dev (-O0 -g)"))
-            .option(cl::Option("features").takes_value().value_name("LIST")
-                .help("Activate root-package features, and a dependency's as <dependency>/<feature> (comma-separated)"))
-            .option(cl::Option("cap").takes_value().value_name("LIST")
-                .help("Pin capability providers (e.g. blas=openblas,lapack=mkl)"))
-            .option(cl::Option("strict")
-                .help("Treat manifest schema warnings (unknown feature/platform) as errors"))
+            .option(cl::Option("features").takes_value().value_name("list")
+                .help("Features, and <dependency>/<feature>, comma-separated"))
+            .option(cl::Option("cap").level(cl::Level::more).takes_value().value_name("list")
+                .help("Pin capability providers (blas=openblas)"))
+            .option(cl::Option("strict").level(cl::Level::more)
+                .help("Treat manifest warnings as errors"))
             .option(cl::Option("workspace")
                 .help("Build all workspace members"))
-            .option(cl::Option("exclude").takes_value().multiple().value_name("NAME")
-                .help("With --workspace (or at a virtual workspace root), leave the named member out; repeatable, refused with -p"))
-            .option(cl::Option("play-game")
-                .help("Play a game in the status row while it builds: --play-game=snake|stack|runner, or one at random"))
-            .option(cl::Option("message-format").takes_value().value_name("FMT")
-                .help("human (default) | json: NDJSON events on stdout, then the mcpp.build envelope"))
+            .option(cl::Option("exclude").takes_value().multiple().value_name("name")
+                .help("With --workspace, leave this member out; repeatable"))
+            .option(cl::Option("play-game").level(cl::Level::more)
+                .help("Play a game while it builds: snake, stack or runner"))
+            .option(cl::Option("message-format").level(cl::Level::more).takes_value().value_name("human|json")
+                .help("json: NDJSON events, then the mcpp.build envelope"))
             .action([](const cl::ParsedArgs& p) {
                 const int rc = cmd_build(p);
                 if (rc == 0) mcpp::build::sweep_after_build();
                 return rc;
             }))
-        .subcommand(cl::App("fetch").group("PROJECT COMMANDS")
-            .description("Put what the package's build needs in the home; write it to a directory, or take it from one")
-            .option(cl::Option("to").takes_value().value_name("DIR")
-                .help("Then write what the build uses (payloads, index snapshots, git clones) into DIR"))
-            .option(cl::Option("from").takes_value().value_name("DIR")
-                .help("First take a directory `mcpp fetch --to` wrote into the home"))
-            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().multiple().help(
-                "Fetch for <triple>, or for a target set; repeatable: one leg per target"))
-            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("SPEC")
-                .help("Fetch for this toolchain, e.g. llvm@22.1.8"))
-            .option(cl::Option("sysroot").takes_value().value_name("SYSROOT")
-                .help("The target's base for this invocation (= MCPP_SYSROOT)"))
-            .option(cl::Option("platform").takes_value().value_name("SPEC")
-                .help("The target's platform for this invocation (= MCPP_PLATFORM)"))
-            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("NAME")
-                .help("Fetch for the named workspace member; repeat for several"))
-            .option(cl::Option("workspace")
-                .help("Fetch for all workspace members"))
-            .option(cl::Option("exclude").takes_value().multiple().value_name("NAME")
-                .help("With --workspace, leave the named member out; repeatable"))
-            .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("NAME")
-                .help("Build profile: dev (default) | release | dist | <[profile.*] name>"))
-            .option(cl::Option("features").takes_value().value_name("LIST")
-                .help("Activate root-package features, and a dependency's as <dependency>/<feature>"))
-            .action(cmd_fetch))
-        .subcommand(cl::App("run").group("PROJECT COMMANDS")
-            .description("Build + run a binary target (after `--`, args are passed to it)")
+        .subcommand(cl::App("run").group("Project")
+            .description("Build and run a program")
+            .example("mcpp run")
+            .example("mcpp run server -- --port 8080")
+            .example("mcpp run --release")
+            .related({"build", "test", "pack"})
             // Named `bin`, NOT `target`, and the rename is load-bearing.
             //
             // This positional is a BINARY NAME from [[bin]]/src layout. It was
@@ -444,39 +392,38 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             // lets `run` spell the flag `--target` like every other
             // subcommand, instead of being the one command that cannot.
             .arg(cl::Arg("bin").help("Binary name (optional)"))
-            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().multiple().value_name("TRIPLE")
-                .help("Cross target triple or target set (same axis as `mcpp build --target`); "
-                      "of several, the first this host reaches, its own architecture first"))
-            .option(cl::Option("accel").takes_value().value_name("SPEC")
-                .help("Device backends and architectures (same axis as `mcpp build --accel`)"))
-            .option(cl::Option("no-accel")
-                .help("Run the variant built for no accelerator (same as `mcpp build --no-accel`)"))
+            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().multiple().value_name("triple")
+                .help("A target triple or set; the first this host reaches"))
+            .option(cl::Option("accel").level(cl::Level::more).takes_value().value_name("spec")
+                .help("Device backends and architectures, as for build"))
+            .option(cl::Option("no-accel").level(cl::Level::more)
+                .help("Run the variant built for no accelerator"))
             // Kept as an alias: it shipped in 2026.8.19.1 as the only spelling
             // `run` accepted, and scripts written against it must keep working.
-            .option(cl::Option("target-triple").takes_value().value_name("TRIPLE")
+            .option(cl::Option("target-triple").level(cl::Level::more).takes_value().value_name("triple")
                 .help("Alias for --target"))
-            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("NAME")
-                .help("Run only the named workspace member (namespace.name or package name, then directory; one member: a second -p is refused)"))
+            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("name")
+                .help("Run this workspace member"))
             // DECLARED ON THE THREE COMMANDS THAT BUILD BEFORE THEY ACT, AS ON
             // `build`. The value has always reached them: the pre-parse loop
             // above publishes it as MCPP_TOOLCHAIN for every command, and
             // `MCPP_TOOLCHAIN=llvm@22.1.8 mcpp test` compiled with clang, while
             // the spelling the help of `build` teaches was refused here as an
             // unknown option (#634 A10).
-            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("SPEC")
-                .help("Build with this toolchain for one invocation, e.g. llvm@22.1.8"))
-            .option(cl::Option("sysroot").takes_value().value_name("SYSROOT")
-                .help("The target's base for this invocation (= MCPP_SYSROOT): a package, glibc@system, path:<dir>, none"))
-            .option(cl::Option("platform").takes_value().value_name("SPEC")
-                .help("The target's platform for this invocation (= MCPP_PLATFORM): <name>@<version>, path:<dir>, none"))
-            .option(cl::Option("host-platform").takes_value().value_name("SPEC")
-                .help("The host graph's platform for this invocation (= MCPP_HOST_PLATFORM)"))
-            .option(cl::Option("cache").takes_value().value_name("MODE")
-                .help("Global dependency cache: global (default) | local | off"))
-            .option(cl::Option("no-cache")
-                .help("Deprecated alias for --cache=off (also clears the build dir)"))
-            .option(cl::Option("no-runner")
-                .help("Execute the artifact directly, ignoring any [target.<triple>].runner (a host that runs it natively)"))
+            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("spec")
+                .help("Build with this toolchain, e.g. llvm@22.1.8"))
+            .option(cl::Option("sysroot").level(cl::Level::more).takes_value().value_name("sysroot")
+                .help("The target's base: a package, path:<dir> or none"))
+            .option(cl::Option("platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The target's platform: <name>@<version>, path:<dir>, none"))
+            .option(cl::Option("host-platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The host graph's platform"))
+            .option(cl::Option("cache").level(cl::Level::more).takes_value().value_name("global|local|off")
+                .help("The dependency cache (default global)"))
+            .option(cl::Option("no-cache").level(cl::Level::more)
+                .help("Deprecated: --cache off"))
+            .option(cl::Option("no-runner").level(cl::Level::more)
+                .help("Run the program directly, ignoring a runner"))
             // THE TWO AXES `build` AND `test` HAVE ALWAYS TAKEN.
             //
             // Both decide WHAT IS BUILT, so without them `run` could only
@@ -489,10 +436,10 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             // `mcpp run --features hardware` is what a developer types when the
             // board arrives. That was the one scenario the design could not
             // actually run.
-            .option(cl::Option("features").takes_value().value_name("LIST")
-                .help("Activate features (comma/space separated), same axis as `mcpp build --features`"))
-            .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("NAME")
-                .help("Build profile to run (dev | release | <custom>)"))
+            .option(cl::Option("features").takes_value().value_name("list")
+                .help("Features, and <dependency>/<feature>, comma-separated"))
+            .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("name")
+                .help("dev (default), release, dist or a [profile.*] name"))
             .option(cl::Option("release").help("Shorthand for --profile release"))
             .option(cl::Option("dev").help("Shorthand for --profile dev"))
             // THE WAY TO REACH THE ARTEFACT, BY NAME.
@@ -509,8 +456,8 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             // `[target.<triple>.runners]`; `--list-runners` reports what THIS
             // project has, which beats a static list of what the engine
             // theoretically supports.
-            .option(cl::Option("runner").takes_value().value_name("NAME")
-                .help("Reach the artifact by a named runner a package supplied; see --list-runners"))
+            .option(cl::Option("runner").takes_value().value_name("name")
+                .help("Reach the program through a named runner"))
             .option(cl::Option("list-runners")
                 .help("List the named runners this project supplies, and exit"))
             // #622 A10: `mcpp run --format <name>` IS `mcpp pack --format
@@ -522,482 +469,223 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             // given a run-specific spelling, because it is the same request:
             // "produce this distributable", asked from a command that also
             // executes it afterward.
-            .option(cl::Option("pkg-format").takes_value().value_name("FORMAT")
-                .help("Run the distributable a `--pkg-format <name>` pack would produce "
-                      "(same values as `mcpp pack --pkg-format`); refused together with "
-                      "--no-runner"))
-            .option(cl::Option("format").takes_value()
+            .option(cl::Option("pkg-format").level(cl::Level::more).takes_value().value_name("format")
+                .help("Run the package a pack of this format produces"))
+            .option(cl::Option("format").level(cl::Level::more).takes_value().value_name("format")
                 .help("Earlier spelling of --pkg-format"))
-            .option(cl::Option("play-game")
-                .help("Play a game in the status row while it builds: --play-game=snake|stack|runner, or one at random"))
-            .option(cl::Option("print-launch")
-                .help("Build, then print how the program would be started (argv, the environment mcpp adds, cwd, runner) as the mcpp.launch envelope, instead of starting it"))
+            .option(cl::Option("play-game").level(cl::Level::more)
+                .help("Play a game while it builds: snake, stack or runner"))
+            .option(cl::Option("print-launch").level(cl::Level::more)
+                .help("Print how the program would start; start nothing"))
             // RUN FILES (design 2026-11-16 §5): the spelling dirun's `--file
             // HOST=GUEST` already has, for the same concept.
-            .option(cl::Option("file").takes_value().multiple().value_name("FROM[=TO]")
-                .help("Copy FROM into the run's working directory as TO (default: its name); "
-                      "the program then runs in a directory of the build tree, removed after it ends; repeatable"))
-            .option(cl::Option("message-format").takes_value().value_name("FMT")
-                .help("With --print-launch: human (default) | json (the build's events as NDJSON, then the envelope as the last line)"))
+            .option(cl::Option("file").level(cl::Level::more).takes_value().multiple().value_name("from[=to]")
+                .help("Copy a file into the run's directory; repeatable"))
+            .option(cl::Option("message-format").level(cl::Level::more).takes_value().value_name("human|json")
+                .help("With --print-launch: events, then the envelope"))
             .action([&passthrough](const cl::ParsedArgs& p) {
                 return cmd_run(p, std::span<const std::string>(passthrough));
             }))
-        .subcommand(cl::App("test").group("PROJECT COMMANDS")
-            .description("Build + run all tests/**/*.cpp (after `--`, args go to each test binary)")
+        .subcommand(cl::App("test").group("Project")
+            .description("Build and run the tests")
+            .example("mcpp test")
+            .example("mcpp test unit/math")
+            .example("mcpp test --list")
+            .related({"build", "run"})
             .arg(cl::Arg("pattern")
-                .help("Run only tests whose name contains a PATTERN; several select every test one of them names (optional)"))
-            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().multiple().value_name("TRIPLE")
-                .help("Cross target triple or target set (same axis as `mcpp build --target`); "
-                      "repeatable: every leg is built, and run where this host reaches it"))
-            .option(cl::Option("accel").takes_value().value_name("SPEC")
-                .help("Device backends and architectures (same axis as `mcpp build --accel`)"))
-            .option(cl::Option("no-accel")
-                .help("Test the variant built for no accelerator (same as `mcpp build --no-accel`)"))
-            .option(cl::Option("message-format").takes_value().value_name("FMT")
-                .help("Output format: human (default) | json (NDJSON, one record per test)"))
+                .help("Run only the tests whose name contains it"))
+            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().multiple().value_name("triple")
+                .help("A target triple or set; repeatable"))
+            .option(cl::Option("accel").level(cl::Level::more).takes_value().value_name("spec")
+                .help("Device backends and architectures, as for build"))
+            .option(cl::Option("no-accel").level(cl::Level::more)
+                .help("Test the variant built for no accelerator"))
+            .option(cl::Option("message-format").level(cl::Level::more).takes_value().value_name("human|json")
+                .help("json: one record per test (NDJSON)"))
             .option(cl::Option("list")
                 .help("List (filtered) tests without building or running them"))
-            .option(cl::Option("case").takes_value().multiple().value_name("PATTERN")
-                .help("Of each test program that implements the test protocol, run the cases PATTERN matches (`*`, `?`; a name without them matches itself and the cases below it); repeatable"))
-            .option(cl::Option("cases")
-                .help("Build the tests and list the cases of each program that implements the test protocol, running none"))
+            .option(cl::Option("case").takes_value().multiple().value_name("pattern")
+                .help("Run the cases a pattern matches (*, ?); repeatable"))
+            .option(cl::Option("cases").level(cl::Level::more)
+                .help("List the cases of each protocol program; run none"))
             .option(cl::Option("guide")
-                .help("How this package's tests are written and run: its test frameworks, each with its guide and repository, and the commands for cases; builds nothing"))
-            .option(cl::Option("since").takes_value().value_name("COMMIT")
-                .help("Only the tests a change since COMMIT affects (committed, uncommitted and new files): a test built from a changed file, or whose files name it; a manifest, lock, build program or header affects every test"))
-            .option(cl::Option("changed").takes_value().multiple().value_name("PATH")
-                .help("Only the tests a change of PATH affects (relative to the project root); repeatable"))
-            .option(cl::Option("seed").takes_value().value_name("N")
-                .help("The seed of anything random in a protocol program's cases (MTEST_SEED)"))
-            .option(cl::Option("no-runner")
-                .help("Run test binaries directly, ignoring any [target.<triple>].runner (a host that runs them natively)"))
-            .option(cl::Option("runner").takes_value().value_name("NAME")
-                .help("Run tests through this named runner instead of the default runner"))
-            .option(cl::Option("print-launch")
-                .help("Build the one test PATTERN names, then print how it would be started (the mcpp.launch envelope, as `mcpp run --print-launch` prints) instead of running it; arguments after `--` are in its argv"))
-            .option(cl::Option("no-run")
-                .help("Build the tests for --target and stop; a build that succeeds is the result (for a target this host cannot execute)"))
-            .option(cl::Option("archive").takes_value().value_name("FILE")
-                .help("With --no-run: write the built tests to FILE. Without: run the tests FILE holds, building nothing (in a checkout of the same project)"))
-            .option(cl::Option("no-programs")
-                .help("Build none of the package's programs: the tests take each from the environment's MCPP_BIN_<NAME> (a program built elsewhere); with --no-run --archive, the archive does not carry them and its run's environment names them"))
-            .option(cl::Option("shard").takes_value().value_name("I/N")
-                .help("Run the I-th of N shards: the run's tests divided by the durations its store measured, longest first, so that N machines running 1/N to N/N run every test once"))
-            .option(cl::Option("split").takes_value().value_name("MODE")
-                .help("How a test program's cases are run as processes, for this invocation ([test] split): file | case | auto | none"))
+                .help("How this package's tests are written and run"))
+            .option(cl::Option("since").takes_value().value_name("commit")
+                .help("Only the tests a change since this commit affects"))
+            .option(cl::Option("changed").level(cl::Level::more).takes_value().multiple().value_name("path")
+                .help("Only the tests a change of this path affects"))
+            .option(cl::Option("seed").level(cl::Level::more).takes_value().value_name("n")
+                .help("The seed of random cases (MTEST_SEED)"))
+            .option(cl::Option("no-runner").level(cl::Level::more)
+                .help("Run the tests directly, ignoring a runner"))
+            .option(cl::Option("runner").level(cl::Level::more).takes_value().value_name("name")
+                .help("Run the tests through this named runner"))
+            .option(cl::Option("print-launch").level(cl::Level::more)
+                .help("Print how the named test would start; run nothing"))
+            .option(cl::Option("no-run").level(cl::Level::more)
+                .help("Build the tests and stop"))
+            .option(cl::Option("archive").level(cl::Level::more).takes_value().value_name("file")
+                .help("With --no-run, write the tests here; else run them"))
+            .option(cl::Option("no-programs").level(cl::Level::more)
+                .help("Take the package's programs from MCPP_BIN_<NAME>"))
+            .option(cl::Option("shard").level(cl::Level::more).takes_value().value_name("i/n")
+                .help("Run the i-th of n shards, balanced by duration"))
+            .option(cl::Option("split").level(cl::Level::more).takes_value().value_name("file|case|auto|none")
+                .help("How a program's cases run as processes"))
             .option(cl::Option("failed")
-                .help("Run what failed in the store's last run: its failed cases, or the program whole when it failed outside its cases"))
-            .option(cl::Option("timeout").takes_value().value_name("SECS")
-                .help("Kill a test still RUNNING after SECS seconds (default 300; 0 = no limit)"))
-            .option(cl::Option("build-timeout").takes_value().value_name("SECS")
-                .help("Kill a compile/link drive still running after SECS seconds (default 0 = no limit; POSIX only)"))
-            .option(cl::Option("workspace-timeout").takes_value().value_name("SECS")
-                .help("Start no further member's tests after SECS seconds since the command began, and report what did not run (default 0 = no limit); the build is bounded by --build-timeout"))
-            .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("NAME")
-                .help("Build profile for the test build: dev (default) | release | dist | <[profile.*] name>"))
-            .option(cl::Option("features").takes_value().value_name("LIST")
-                .help("Activate root-package features, and a dependency's as <dependency>/<feature>, for the test build (comma-separated)"))
-            .option(cl::Option("cap").takes_value().value_name("LIST")
-                .help("Pin capability providers (e.g. blas=openblas,lapack=mkl)"))
-            .option(cl::Option("strict")
-                .help("Treat manifest schema warnings (unknown feature/platform) as errors"))
-            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("NAME")
-                .help("Run the tests of the named workspace member (namespace.name or package name, then directory); repeat to test several"))
-            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("SPEC")
-                .help("Build the tests with this toolchain for one invocation, e.g. llvm@22.1.8"))
-            .option(cl::Option("sysroot").takes_value().value_name("SYSROOT")
-                .help("The target's base for this invocation (= MCPP_SYSROOT): a package, glibc@system, path:<dir>, none"))
-            .option(cl::Option("platform").takes_value().value_name("SPEC")
-                .help("The target's platform for this invocation (= MCPP_PLATFORM): <name>@<version>, path:<dir>, none"))
-            .option(cl::Option("host-platform").takes_value().value_name("SPEC")
-                .help("The host graph's platform for this invocation (= MCPP_HOST_PLATFORM)"))
-            .option(cl::Option("cache").takes_value().value_name("MODE")
-                .help("Global dependency cache: global (default) | local | off"))
-            .option(cl::Option("no-cache")
-                .help("Deprecated alias for --cache=off (also clears the build dir)"))
+                .help("Run what failed in the last run"))
+            .option(cl::Option("timeout").takes_value().value_name("secs")
+                .help("Kill a test running longer (default 300; 0: none)"))
+            .option(cl::Option("build-timeout").level(cl::Level::more).takes_value().value_name("secs")
+                .help("Kill a compile running longer (default 0: none)"))
+            .option(cl::Option("workspace-timeout").level(cl::Level::more).takes_value().value_name("secs")
+                .help("Start no member's tests after this long (0: none)"))
+            .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("name")
+                .help("dev (default), release, dist or a [profile.*] name"))
+            .option(cl::Option("features").takes_value().value_name("list")
+                .help("Features, and <dependency>/<feature>, comma-separated"))
+            .option(cl::Option("cap").level(cl::Level::more).takes_value().value_name("list")
+                .help("Pin capability providers (blas=openblas)"))
+            .option(cl::Option("strict").level(cl::Level::more)
+                .help("Treat manifest warnings as errors"))
+            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("name")
+                .help("Test this workspace member; repeatable"))
+            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("spec")
+                .help("Build with this toolchain, e.g. llvm@22.1.8"))
+            .option(cl::Option("sysroot").level(cl::Level::more).takes_value().value_name("sysroot")
+                .help("The target's base: a package, path:<dir> or none"))
+            .option(cl::Option("platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The target's platform: <name>@<version>, path:<dir>, none"))
+            .option(cl::Option("host-platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The host graph's platform"))
+            .option(cl::Option("cache").level(cl::Level::more).takes_value().value_name("global|local|off")
+                .help("The dependency cache (default global)"))
+            .option(cl::Option("no-cache").level(cl::Level::more)
+                .help("Deprecated: --cache off"))
             .option(cl::Option("workspace")
                 .help("Run tests for all workspace members"))
-            .option(cl::Option("exclude").takes_value().multiple().value_name("NAME")
-                .help("With --workspace (or at a virtual workspace root), leave the named member out; repeatable, refused with -p"))
-            .option(cl::Option("play-game")
-                .help("Play a game in the status row while it builds: --play-game=snake|stack|runner, or one at random"))
+            .option(cl::Option("exclude").takes_value().multiple().value_name("name")
+                .help("With --workspace, leave this member out; repeatable"))
+            .option(cl::Option("play-game").level(cl::Level::more)
+                .help("Play a game while it builds: snake, stack or runner"))
             .action([&passthrough](const cl::ParsedArgs& p) {
                 const int rc = cmd_test(p, std::span<const std::string>(passthrough));
                 if (rc == 0) mcpp::build::sweep_after_build();
                 return rc;
             }))
-        .subcommand(cl::App("clean").group("PROJECT COMMANDS")
-            .description("Remove target/, or with --stale only what no configuration still uses: fingerprint directories, generated sources, build-program groups")
-            .option(cl::Option("bmi-cache").help("Also wipe the global build cache (see `mcpp cache clean`)"))
-            .option(cl::Option("stale").help("Only remove target/<triple>/<fingerprint>/ directories that no recorded build considers current"))
-            .option(cl::Option("dry-run").help("List what would be removed and delete nothing (implies --stale)"))
-            .option(cl::Option("report").help("Show where target/ holds its bytes, per configuration and area; removes nothing"))
-            .option(cl::Option("older-than").takes_value().value_name("DURATION")
-                .help("Keep unrecorded directories written more recently than this, e.g. 12h, 3d (default [build] keep_days, 3d; 0 keeps none; implies --stale)"))
+        .subcommand(cl::App("clean").group("Project")
+            .description("Remove build outputs")
+            .example("mcpp clean")
+            .example("mcpp clean --stale")
+            .example("mcpp clean --report")
+            .related({"cache", "build"})
+            .option(cl::Option("bmi-cache").help("Also remove the global build cache"))
+            .option(cl::Option("stale").help("Remove only what no recorded build uses"))
+            .option(cl::Option("dry-run").help("List what --stale would remove; remove nothing"))
+            .option(cl::Option("report").help("Show where target/ holds its bytes; remove nothing"))
+            .option(cl::Option("older-than").takes_value().value_name("duration")
+                .help("With --stale, keep what is newer (default 3d)"))
             .action(cmd_clean))
-        .subcommand(cl::App("why").group("PROJECT COMMANDS")
-            .description("Explain how the target / toolchain / runtime / deps / runners / sources / flags were resolved")
-            .arg(cl::Arg("topic").help("target | toolchain | sysroot | runtime | deps | runners | sources | tool | payload | build-programs | compat | flags | platform | features (default: all but flags, platform and features)"))
-            .arg(cl::Arg("subject").help("for `tool` and `payload`: the name to look up; for `flags`: the unit, by the end of its path"))
-            // `--target` / `--toolchain` make this a QUERY rather than a
-            // report on the current directory's default: "what would a build
-            // for THIS pair resolve to" is the question the target matrix asks
-            // once per cell, and it builds nothing.
-            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value()
-                .help("Ask about this target instead of the project's default"))
-            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value()
-                .help("Ask about this toolchain, e.g. llvm@22.1.8"))
-            .option(cl::Option("sysroot").takes_value().value_name("SYSROOT")
-                .help("The target's base for this invocation (= MCPP_SYSROOT): a package, glibc@system, path:<dir>, none"))
-            .option(cl::Option("platform").takes_value().value_name("SPEC")
-                .help("The target's platform for this invocation (= MCPP_PLATFORM): <name>@<version>, path:<dir>, none"))
-            .option(cl::Option("host-platform").takes_value().value_name("SPEC")
-                .help("The host graph's platform for this invocation (= MCPP_HOST_PLATFORM)"))
-            .option(cl::Option("features").takes_value().value_name("LIST")
-                .help("Resolve with these features, as `build --features` does (root features and <dependency>/<feature>)"))
+        .subcommand(cl::App("search").group("Packages")
+            .description("Find packages by keyword")
+            .example("mcpp search cmdline")
+            .example("mcpp search json --format json")
+            .related({"info", "add", "index"})
+            .arg(cl::Arg("keyword").help("A word of the name or the description"))
+            .option(cl::Option("all-versions")
+                .help("List every version"))
             .option(cl::Option("format").takes_value().value_name("json")
-                .help("Machine-readable output (enveloped; see docs/50-machine-output.md)"))
-            .action(cmd_why))
-        .subcommand(cl::App("resolve").group("PROJECT COMMANDS")
-            .description("Re-resolve the build plan and explain it")
-            .option(cl::Option("explain").help("Print resolved toolchain / runtime / deps / runners"))
-            .action(cmd_why))
-        .subcommand(cl::App("add").group("PROJECT COMMANDS")
-            .description("Add a dependency to mcpp.toml")
-            .arg(cl::Arg("pkg").help(
-                "Exact package spec, e.g. foo@1.0.0 or compat.gtest@1.15.2")
+                .help("Print the mcpp.search envelope"))
+            .action(cmd_search))
+        .subcommand(cl::App("info").group("Packages")
+            .description("Show one package")
+            .example("mcpp info mcpplibs.cmdline")
+            .example("mcpp info xim:fx")
+            .example("mcpp info mcpplibs.cmdline --agent-skill-doc")
+            .related({"search", "add"})
+            .arg(cl::Arg("package").help("namespace.name or index:name, then @version").required())
+            .option(cl::Option("fetch")
+                .help("Download the package to read its manifest and files"))
+            .option(cl::Option("lines").takes_value().value_name("n|all")
+                .help("Lines of the package's sheet, with --agent-skill-doc"))
+            .option(cl::Option("format").takes_value().value_name("json")
+                .help("Print the mcpp.info envelope"))
+            .action(cmd_info))
+        .subcommand(cl::App("add").group("Packages")
+            .description("Add a dependency or a tool")
+            .example("mcpp add mcpplibs.cmdline")
+            .example("mcpp add compat.gtest@1.15.2 --dev")
+            .example("mcpp add xim:fx@39.2.0 --when run")
+            .related({"search", "info", "remove"})
+            .arg(cl::Arg("pkg").help("A package, @version optional: mcpplibs.cmdline, xim:fx")
                 .required().complete(mcpp::cli::complete::index_packages))
-            .option(cl::Option("dev").help(
-                "Add to [dev-dependencies] (test-only, e.g. compat.gtest)"))
-            .option(cl::Option("build").help(
-                "Add to [build-dependencies] (a build plugin or a tool the build runs)"))
+            .option(cl::Option("dev").help("Add to [dev-dependencies]: a library the tests use"))
+            .option(cl::Option("build").help("Add to [build-dependencies]: a plugin or a build tool"))
+            .option(cl::Option("when").takes_value().value_name("build|run|dev")
+                .help("When a tool is installed (default build)"))
             .action(mcpp::pm::commands::cmd_add))
-        .subcommand(cl::App("remove").group("PROJECT COMMANDS")
-            .description("Remove a dependency from mcpp.toml")
-            .arg(cl::Arg("pkg").help("Exact package selector [ns.]name").required()
+        .subcommand(cl::App("remove").group("Packages")
+            .description("Remove a dependency or a tool")
+            .example("mcpp remove mcpplibs.cmdline")
+            .example("mcpp remove xim:fx")
+            .related({"add", "update"})
+            .arg(cl::Arg("pkg").help("The dependency: namespace.name or index:name").required()
                 .complete(mcpp::cli::complete::dependencies))
             .option(cl::Option("dev").help("Remove from [dev-dependencies]"))
             .option(cl::Option("build").help("Remove from [build-dependencies]"))
             .action(mcpp::pm::commands::cmd_remove))
-        .subcommand(cl::App("update").group("PROJECT COMMANDS")
-            .description("Re-resolve dependencies and rewrite mcpp.lock")
+        .subcommand(cl::App("update").group("Packages")
+            .description("Update the locked versions")
+            .example("mcpp update")
+            .example("mcpp update mcpplibs.cmdline")
+            .related({"add", "resolve"})
             .arg(cl::Arg("pkg").help("If given, update only that package"))
             .action(mcpp::pm::commands::cmd_update))
-        .subcommand(cl::App("search").group("PROJECT COMMANDS")
-            .description("Search packages in configured registries")
-            .arg(cl::Arg("keyword").help("Search keyword (substring match); optional with --format json, which then lists every package"))
-            .option(cl::Option("all-versions")
-                .help("List every published version instead of the latest few"))
-            .option(cl::Option("format").takes_value().value_name("FMT")
-                .help("json: the mcpp.search envelope (every version, licenses, repo)"))
-            .action(cmd_search))
-        .subcommand(cl::App("info").group("PROJECT COMMANDS")
-            .description("Show one package of the indices: versions, systems, license, features, the add line")
-            .arg(cl::Arg("package").help("<namespace>.<name>[@<version>], as `mcpp add` takes it").required())
-            .option(cl::Option("format").takes_value().value_name("FMT")
-                .help("json: the mcpp.info envelope"))
-            .action(cmd_info))
-        .subcommand(cl::App("publish").group("PROJECT COMMANDS")
-            .description("Publish package to default registry")
-            .option(cl::Option("dry-run").help("Print xpkg.lua without uploading"))
-            .option(cl::Option("allow-dirty").help("Allow uncommitted changes"))
-            .option(cl::Option("tag").takes_value().value_name("TEMPLATE")
-                .help("The release's tag, of {version}, {name} and {namespace} (default: v{version})"))
-            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("NAME")
-                .help("Publish the named workspace member; repeat to publish several under one tag"))
+        .subcommand(cl::App("fetch").group("Packages")
+            .description("Download what a build needs")
+            .example("mcpp fetch")
+            .example("mcpp fetch --to bundle/")
+            .example("mcpp fetch --from bundle/")
+            .related({"build", "cache"})
+            .option(cl::Option("to").takes_value().value_name("dir")
+                .help("Then write what the build uses into this directory"))
+            .option(cl::Option("from").takes_value().value_name("dir")
+                .help("First take what `mcpp fetch --to` wrote"))
+            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("triple").multiple().help("A target triple or set; repeatable"))
+            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("spec")
+                .help("Fetch for this toolchain, e.g. llvm@22.1.8"))
+            .option(cl::Option("sysroot").level(cl::Level::more).takes_value().value_name("sysroot")
+                .help("The target's base: a package, path:<dir> or none"))
+            .option(cl::Option("platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The target's platform: <name>@<version>, path:<dir>, none"))
+            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("name")
+                .help("Fetch for this workspace member; repeatable"))
             .option(cl::Option("workspace")
-                .help("Publish every workspace member: one archive and one descriptor each, and SHA256SUMS"))
-            .option(cl::Option("exclude").takes_value().multiple().value_name("NAME")
-                .help("With --workspace: leave the named member out; repeatable"))
-            .action(cmd_publish))
-        .subcommand(cl::App("pack").group("PROJECT COMMANDS")
-            // "archive", not "tarball": a Windows target produces a .zip, and
-            // the help said tarball while the code had already stopped
-            // agreeing. `--format tar` likewise selects "an archive rather
-            // than a plain directory" — WHICH archive follows the artifact,
-            // because a .tar.gz full of DLLs is a package most Windows users
-            // cannot open without installing something first.
-            // Says both shapes, because `[targets.<n>].kind` picks between them
-            // and the one-line help is where a reader finds that out. "Bundle
-            // into a self-contained archive" described only the program case,
-            // which is now half of what this command does.
-            .description("Build + package: a program becomes a self-contained "
-                         "bundle, a library an interface + prebuilt binaries")
-            // NB: a target NAME from [targets.*], not a triple — the same
-            // split `mcpp run [target]` has. Its `kind` decides what is
-            // packed, so there is no --lib and no --artifact: a program
-            // becomes an application bundle, a library becomes a library
-            // package. Omit it and mcpp picks the only packable target.
-            .arg(cl::Arg("target").help("Target name from [targets.*] (optional)"))
-            .option(cl::Option("mode").takes_value()
-                .help("What the machine that runs it provides: system | vendored (default) | "
-                      "self-contained | static (= --linkage static --mode self-contained)"))
-            .option(cl::Option("linkage").takes_value().value_name("static|shared")
-                .help("The program's libraries in it (static) or beside it (shared); rebuilds "
-                      "with [build] dependency_linkage (default: as the project builds)"))
-            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().multiple()
-                .help("A target (x86_64-linux-gnu) or a target set (openkal, linux-musl); "
-                      "repeatable: the legs"))
-            .option(cl::Option("no-universal")
-                .help("Deprecated: a pack of one target packs that target alone"))
-            .option(cl::Option("systems").takes_value().multiple().value_name("LIST")
-                .help("The runners a self-contained package carries, or the systems single files "
-                      "are made for: <os>, <os>-<arch>, all (default: this machine's)"))
-            .option(cl::Option("compress").takes_value().value_name("ALG[:LEVEL]")
-                .help("The container's compression: gzip (tar default) | zstd | xz | none; "
-                      "a zip deflates unless none"))
-            .option(cl::Option("merge").takes_value().multiple().value_name("PACKAGE")
-                .help("Merge packages this command wrote (legs, systems) into one; "
-                      "repeatable, nothing is built"))
-            // "plus any format the resolved graph provides", because the
-            // values are no longer a fixed list. A package declares one with
-            // `mcpp::provides_pack_format` and `--format <name>` dispatches to
-            // it; an unknown value names what IS available rather than a
-            // constant, so the help text does not have to enumerate them.
-            .option(cl::Option("pkg-format").takes_value().value_name("FORMAT")
-                .help("The package format: tar | zip | dir | single-file | polyglot | any format the "
-                      "resolved graph provides (e.g. appimage, msi, okb), or a list of containers "
-                      "of one tree (tar,okb); default: zip for a Windows program, tar elsewhere"))
-            .option(cl::Option("format").takes_value()
-                .help("Earlier spelling of --pkg-format"))
-            .option(cl::Option("output").short_name('o').takes_value()
-                .help("Override output path; a directory (ending in /) when the pack writes several files"))
-            // Packaging builds RELEASE by default — the artifact leaves this
-            // machine. `[build] default-profile` still wins when it is set;
-            // this only replaces the "dev" fallback every other command uses.
-            .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value()
-                .help("Build profile (default: [build] default-profile, else release)"))
-            // The shorthands `build` and `run` take, with their precedence:
-            // `--profile` wins over either (#649 E9).
-            .option(cl::Option("release").help("Shorthand for --profile release"))
-            .option(cl::Option("dev").help("Shorthand for --profile dev"))
-            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("SPEC")
-                .help("Build with this toolchain for one invocation, e.g. llvm@22.1.8"))
-            .option(cl::Option("sysroot").takes_value().value_name("SYSROOT")
-                .help("The target's base for this invocation (= MCPP_SYSROOT): a package, glibc@system, path:<dir>, none"))
-            .option(cl::Option("platform").takes_value().value_name("SPEC")
-                .help("The target's platform for this invocation (= MCPP_PLATFORM): <name>@<version>, path:<dir>, none"))
-            .option(cl::Option("host-platform").takes_value().value_name("SPEC")
-                .help("The host graph's platform for this invocation (= MCPP_HOST_PLATFORM)"))
-            .option(cl::Option("features").takes_value().value_name("LIST")
-                .help("Activate root-package features, and a dependency's as <dependency>/<feature>, for every build pass of the pack (comma-separated)"))
-            // `--format` names the PACKAGE format here, so machine output is
-            // asked for the way `mcpp test` asks for it (docs/50 §3).
-            .option(cl::Option("list-formats")
-                .help("Print the formats --format accepts here, the engine's and those the resolved graph provides, as the mcpp.pack.formats envelope"))
-            .option(cl::Option("message-format").takes_value().value_name("FMT")
-                .help("Output format: human (default) | json (one mcpp.pack envelope on stdout; narration on stderr)"))
-            .option(cl::Option("no-strip")
-                .help("Ship the artifacts as built (default: strip debug info)"))
-            .option(cl::Option("all-programs")
-                .help("Ship every program of the package: the one named after it (or the named one) and the others beside it"))
-            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("NAME")
-                .help("Pack the named workspace member (namespace.name or package name, then directory), as if run in its directory; repeat to pack several, planned and built once"))
-            .option(cl::Option("workspace")
-                .help("Pack every workspace member that has a program target, planned and built once"))
-            .option(cl::Option("exclude").takes_value().multiple().value_name("NAME")
-                .help("With --workspace, leave the named member out; repeatable, refused with -p"))
-            .option(cl::Option("debug-symbols").takes_value().value_name("DIR")
-                .help("Write the separated *.debug files here (default: discard)"))
-            .action(cmd_pack))
-
-        // ─── emit (one nested subcommand: xpkg) ────────────────────────
-        .subcommand(cl::App("emit").group("PROJECT COMMANDS")
-            .description("Generate a document describing this project (xpkg, sbom, build-database) or mcpp (surface)")
-            .subcommand(cl::App("xpkg")
-                .description("Generate xpkg Lua entry")
-                .option(cl::Option("version").short_name('V').takes_value().value_name("VER")
-                    .help("Override package version"))
-                .option(cl::Option("output").short_name('o').takes_value().value_name("FILE")
-                    .help("Write to file instead of stdout"))
-                .option(cl::Option("namespace").takes_value().value_name("NS")
-                    .help("Package namespace for the emitted descriptor "
-                          "(overrides [package] namespace). Emits both "
-                          "`namespace` and the fully-qualified `name`"))
-                .option(cl::Option("package").takes_value().multiple().value_name("ARCHIVE")
-                    .help("Describe packages `mcpp pack` wrote (repeatable): an xim-pkgindex entry "
-                          "of the program, from their mcpp-package.json"))
-                .option(cl::Option("url").takes_value().value_name("PREFIX")
-                    .help("With --package: where the packages are published (<PREFIX>/<file>)"))
-                .action(cmd_emit_xpkg))
-            // `sbom` belongs HERE rather than at the top level: `emit`
-            // already means "generate a document describing this project" and
-            // already carries `-o`. A separate `mcpp sbom` would be a second
-            // spelling of an abstraction that exists.
-            .subcommand(cl::App("sbom")
-                .description("Write a CycloneDX bill of materials for the recorded resolution")
-                .option(cl::Option("output").short_name('o').takes_value().value_name("FILE")
-                    .help("Write to file instead of stdout"))
-                .action(mcpp::cli::cmd_sbom))
-            // The plan as an S1 build database, planned as `build
-            // --configure-only` plans it and written into nothing; the build
-            // selectors are `build`'s own (docs/specs/build-database.md).
-            .subcommand(cl::App("build-database")
-                .description("Print the build plan as an S1 build database, without writing into the project")
-                .option(cl::Option("spec").takes_value().value_name("NAME")
-                    .help("Document specification: s1 (default; the S1 IDE profile of P2977R2) | compile-commands"))
-                .option(cl::Option("format").takes_value().value_name("json")
-                    .help("Machine-readable output (enveloped; see docs/50-machine-output.md)"))
-                .option(cl::Option("output").short_name('o').takes_value().value_name("FILE")
-                    .help("Write to file instead of stdout"))
-                .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("TRIPLE")
-                    .help("Describe the build for <triple> (same axis as `mcpp build --target`)"))
-                .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("SPEC")
-                    .help("Describe the build with this toolchain, e.g. llvm@22.1.8"))
-                .option(cl::Option("sysroot").takes_value().value_name("SYSROOT")
-                    .help("The target's base for this invocation (= MCPP_SYSROOT): a package, glibc@system, path:<dir>, none"))
-                .option(cl::Option("platform").takes_value().value_name("SPEC")
-                    .help("The target's platform for this invocation (= MCPP_PLATFORM): <name>@<version>, path:<dir>, none"))
-                .option(cl::Option("host-platform").takes_value().value_name("SPEC")
-                    .help("The host graph's platform for this invocation (= MCPP_HOST_PLATFORM)"))
-                .option(cl::Option("accel").takes_value().value_name("SPEC")
-                    .help("Device backends and architectures (same axis as `mcpp build --accel`)"))
-                .option(cl::Option("no-accel")
-                    .help("Describe the variant built for no accelerator"))
-                .option(cl::Option("static").help("Describe the build with --static"))
-                .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("NAME")
-                    .help("Describe the named workspace member (namespace.name or package name, then directory); repeat to describe several"))
-                .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("NAME")
-                    .help("Build profile: dev (default) | release | dist | <[profile.*] name>"))
-                .option(cl::Option("release").help("Shorthand for --profile release"))
-                .option(cl::Option("dev").help("Shorthand for --profile dev"))
-                .option(cl::Option("features").takes_value().value_name("LIST")
-                    .help("Activate root-package features, and a dependency's as <dependency>/<feature> (comma-separated)"))
-                .option(cl::Option("cap").takes_value().value_name("LIST")
-                    .help("Pin capability providers (e.g. blas=openblas,lapack=mkl)"))
-                .option(cl::Option("strict")
-                    .help("Treat manifest schema warnings (unknown feature/platform) as errors"))
-                .option(cl::Option("workspace")
-                    .help("Describe all workspace members in one document"))
-                .option(cl::Option("exclude").takes_value().multiple().value_name("NAME")
-                    .help("With --workspace (or at a virtual workspace root), leave the named member out; repeatable, refused with -p"))
-                .action(mcpp::cli::cmd_emit_build_database))
-            // The surface is the product's, not a project's; it is a document mcpp writes about
-            // itself, and `emit` already means "write a document" (design 2026-11-20 §5.16).
-            .subcommand(cl::App("surface")
-                .description("List mcpp's commands, flags, manifest keys and reason tokens, one per line")
-                .option(cl::Option("output").short_name('o').takes_value().value_name("FILE")
-                    .help("Write to file instead of stdout"))
-                .action([&self](const cl::ParsedArgs& p) { return mcpp::cli::cmd_emit_surface(*self, p); })))
-
-        // ─── xpkg (descriptor tooling: parse) ──────────────────────────
-        .subcommand(cl::App("xpkg").group("PROJECT COMMANDS")
-            .description("Inspect / validate xpkg descriptors")
-            .subcommand(cl::App("parse")
-                .description("Parse a descriptor's mcpp segment exactly as the resolver would (strict: unknown keys are errors)")
-                .option(cl::Option("json")
-                    .help("Emit machine-readable JSON (legacy payload, kept for ever)"))
-                .option(cl::Option("format").takes_value().value_name("json")
-                    .help("Machine-readable output (enveloped; see docs/50-machine-output.md)"))
-                .option(cl::Option("allow-unknown")
-                    .help("Downgrade unknown mcpp-segment keys from error to warning"))
-                .option(cl::Option("all-os")
-                    .help("Validate every per-OS section (linux/macosx/windows), "
-                          "not just the running host's"))
-                .option(cl::Option("allow-split-name")
-                    .help("OBSOLETE (kept accepted so 0.0.105-era index CI keeps "
-                          "working): skip the package.name form check. Since "
-                          "0.0.106 the canonical form IS the short name, so "
-                          "xlings-native descriptors pass without this flag"))
-                .action(cmd_xpkg_parse)))
-
-        // ─── resource management ───────────────────────────────────────
-        .subcommand(cl::App("toolchain").group("RESOURCE MANAGEMENT")
-            .description("Install / list / select / remove C++ toolchains")
-            .subcommand(cl::App("list").description("List installed toolchains")
-                .option(cl::Option("format").takes_value().value_name("json")
-                    .help("Machine-readable output (enveloped; see docs/50-machine-output.md)")))
-            .subcommand(cl::App("install")
-                .description("Install a toolchain via mcpp's xlings")
-                // Both `mcpp toolchain install gcc 16.1.0` and `mcpp toolchain
-                // install gcc@16.1.0` are accepted, and the version may be
-                // partial (`15`, `15.1`) — mcpp resolves to the highest match.
-                // With --target the family may be omitted entirely (taken from
-                // the target's convention pin):
-                //   mcpp toolchain install --target x86_64-windows-gnu
-                .arg(cl::Arg("compiler").help("gcc | llvm | msvc | emsdk | android-ndk (or gcc@16.1.0; legacy aliases accepted)"))
-                .arg(cl::Arg("version").help("e.g. 16.1.0, 15, 15.1"))
-                .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().help(
-                    "Install the toolchain payload for <triple> (e.g. x86_64-windows-gnu)"))
-                .option(cl::Option("platform").takes_value().value_name("SPEC")
-                    .help("With --target: the target's platform for this invocation (= MCPP_PLATFORM)")))
-            .subcommand(cl::App("default")
-                .description("Set the default toolchain (and optionally the default target)")
-                // Same dual-form as `install`: `gcc@16.1.0` or `gcc 16.1.0`,
-                // partial versions allowed.
-                .arg(cl::Arg("spec").help("<family>[@<version>] (version may be partial)").required())
-                .arg(cl::Arg("version").help("(optional, alternative to @-form)"))
-                .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().help(
-                    "Default build target <triple> (omit = host)")))
-            .subcommand(cl::App("remove")
-                .description("Uninstall a toolchain")
-                // Same dual-form as `default`: `gcc@16.1.0` or `gcc 16.1.0`.
-                // NOT partial versions: `default` resolves `gcc 15` to the
-                // highest installed 15.x.y, but a removal must name the one
-                // payload it deletes, so the version here is exact.
-                .arg(cl::Arg("spec")
-                    .help("<family>[@<version>] (exact version)")
-                    .required())
-                .arg(cl::Arg("version").help("(optional, alternative to @-form)"))
-                .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().help(
-                    "Remove the payload for <triple> instead of the host one")))
-            .action(cmd_toolchain_any))
-        .subcommand(cl::App("cache").group("RESOURCE MANAGEMENT")
-            .description("Inspect and manage the global build cache")
-            .subcommand(cl::App("dir")
-                .description("Print the cache root (and any pre-v1 cache)")
-                .action(cmd_cache_dir))
+                .help("Fetch for all workspace members"))
+            .option(cl::Option("exclude").level(cl::Level::more).takes_value().multiple().value_name("name")
+                .help("With --workspace, leave this member out; repeatable"))
+            .option(cl::Option("profile").level(cl::Level::more).complete(mcpp::cli::complete::profiles).takes_value().value_name("name")
+                .help("dev (default), release, dist or a [profile.*] name"))
+            .option(cl::Option("features").level(cl::Level::more).takes_value().value_name("list")
+                .help("Features, and <dependency>/<feature>, comma-separated"))
+            .action(cmd_fetch))
+        .subcommand(cl::App("index").group("Packages")
+            .description("Manage the package indices")
+            .example("mcpp index list")
+            .example("mcpp index update")
+            .related({"search", "info"})
             .subcommand(cl::App("list")
-                .description("List cache entries with size + last-use")
-                .option(cl::Option("json")
-                    .help("Emit machine-readable JSON (legacy payload, kept for ever)"))
+                .description("List the indices")
                 .option(cl::Option("format").takes_value().value_name("json")
-                    .help("Machine-readable output (enveloped; see docs/50-machine-output.md)"))
-                .action(cmd_cache_list))
-            .subcommand(cl::App("info")
-                .description("Show details (incl. key inputs) for a cached package")
-                .arg(cl::Arg("pkg").help("<pkg>@<ver>").required())
-                .action(cmd_cache_info))
-            .subcommand(cl::App("prune")
-                .description("Drop entries not used within a threshold")
-                .option(cl::Option("older-than").takes_value().value_name("N{s|m|h|d}")
-                    .help("Age threshold (e.g. 30d)"))
-                .action(cmd_cache_prune))
-            .subcommand(cl::App("gc")
-                .description("LRU-collect package and host tool entries to a size and/or age budget")
-                .option(cl::Option("max-size").takes_value().value_name("N{MiB|GiB}")
-                    .help("Keep the package cache under this size (e.g. 5GiB)"))
-                .option(cl::Option("older-than").takes_value().value_name("N{s|m|h|d}")
-                    .help("Also drop entries, and the store's roots, unused for longer than this"))
-                .option(cl::Option("dry-run")
-                    .help("Say what would be collected, and remove nothing"))
-                .action(cmd_cache_gc))
-            .subcommand(cl::App("clean")
-                .description("Drop cache entries (default: package entries only)")
-                .option(cl::Option("deps").help("Drop package entries (default)"))
-                .option(cl::Option("std").help("Drop std module entries"))
-                .option(cl::Option("tools").help("Drop host tool entries"))
-                .option(cl::Option("all").help("Drop every kind of entry"))
-                .option(cl::Option("legacy")
-                    .help("Remove the unused pre-v1 cache at $MCPP_HOME/bmi"))
-                .action(cmd_cache_clean))
-            .subcommand(cl::App("verify")
-                .description("Check every entry's manifest against the files on disk")
-                .action(cmd_cache_verify)))
-        .subcommand(cl::App("index").group("RESOURCE MANAGEMENT")
-            .description("Manage configured package registries")
-            .subcommand(cl::App("list")
-                .description("List configured registries")
-                .option(cl::Option("format").takes_value().value_name("FMT")
-                    .help("json: the mcpp.index envelope"))
+                    .help("Print the mcpp.index envelope"))
                 .action(cmd_index_list))
             .subcommand(cl::App("add")
-                .description("Add a custom registry")
+                .description("Add an index")
                 .arg(cl::Arg("name").help("Registry name").required())
                 .arg(cl::Arg("url").help("Registry URL").required())
                 .action(cmd_index_add))
             .subcommand(cl::App("remove")
-                .description("Remove a registry")
+                .description("Remove an index")
                 .arg(cl::Arg("name").help("Registry name").required())
                 .action(cmd_index_remove))
             .subcommand(cl::App("update")
@@ -1008,116 +696,422 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                 // since it was written, in a comment no one typing the command
                 // can read. Saying it here is not the fix; it is the honest
                 // description until the upstream mode exists.
-                .description("Refresh local registry clones "
-                             "(global repos always sync in full)")
-                .arg(cl::Arg("name").help(
-                    "Update only this PROJECT-level custom index "
-                    "(the global repos sync regardless)"))
+                .description("Refresh the indices")
+                .arg(cl::Arg("name").help("Update only this project index"))
                 .action(cmd_index_update))
             .subcommand(cl::App("status")
-                .description("Show local index presence/freshness (offline)")
+                .description("Show the indices' state")
                 .action(cmd_index_status))
             .subcommand(cl::App("pin")
-                .description("Pin a custom index to a commit rev in mcpp.toml")
+                .description("Pin a project index to a commit")
                 .arg(cl::Arg("name").help("Index name").required())
                 .arg(cl::Arg("rev").help("Commit sha (defaults to current lock rev)"))
                 .action(cmd_index_pin))
             .subcommand(cl::App("unpin")
-                .description("Remove rev pin from a custom index in mcpp.toml")
+                .description("Unpin a project index")
                 .arg(cl::Arg("name").help("Index name").required())
                 .action(cmd_index_unpin)))
-
-        // ─── about mcpp itself ─────────────────────────────────────────
-        .subcommand(cl::App("self").group("ABOUT MCPP ITSELF")
-            .description("Inspect and manage mcpp itself")
+        .subcommand(cl::App("why").group("Inspect")
+            .description("Show how a build input was resolved")
+            .example("mcpp why")
+            .example("mcpp why toolchain")
+            .example("mcpp why deps")
+            .related({"explain", "build"})
+            .arg(cl::Arg("topic").help("target, toolchain, deps, flags, ... (default: most)"))
+            .arg(cl::Arg("subject").help("The name for tool and payload; the unit for flags"))
+            // `--target` / `--toolchain` make this a QUERY rather than a
+            // report on the current directory's default: "what would a build
+            // for THIS pair resolve to" is the question the target matrix asks
+            // once per cell, and it builds nothing.
+            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("triple")
+                .help("Ask about this target instead of the project's default"))
+            .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("spec")
+                .help("Ask about this toolchain, e.g. llvm@22.1.8"))
+            .option(cl::Option("sysroot").level(cl::Level::more).takes_value().value_name("sysroot")
+                .help("The target's base: a package, path:<dir> or none"))
+            .option(cl::Option("platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The target's platform: <name>@<version>, path:<dir>, none"))
+            .option(cl::Option("host-platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The host graph's platform"))
+            .option(cl::Option("features").takes_value().value_name("list")
+                .help("Resolve with these features, as build does"))
+            .option(cl::Option("format").takes_value().value_name("json")
+                .help("Print the JSON envelope (docs/50)"))
+            .action(cmd_why))
+        .subcommand(cl::App("resolve").group("Inspect")
+            .description("Show the resolved build plan")
+            .example("mcpp resolve --explain")
+            .related({"update", "why"})
+            .option(cl::Option("explain").help("Print resolved toolchain / runtime / deps / runners"))
+            .action(cmd_why))
+        // Preserves `mcpp explain E0001` as a shortcut for
+        // `mcpp self explain E0001`.
+        .subcommand(cl::App("explain").group("Inspect")
+            .description("Explain an error code or a reason token")
+            .example("mcpp explain E0003")
+            .example("mcpp explain layer-cycle")
+            .related({"why", "build"})
+            .arg(cl::Arg("code").help("An E code, an MCPP_* code or a reason token").required())
+            .action(cmd_explain_action))
+        .subcommand(cl::App("pack").group("Distribute")
+            .description("Package a program or a library")
+            .example("mcpp pack")
+            .example("mcpp pack --target x86_64-linux-musl --mode static")
+            .example("mcpp pack --pkg-format tar,okb")
+            .related({"build", "publish"})
+            // NB: a target NAME from [targets.*], not a triple — the same
+            // split `mcpp run [target]` has. Its `kind` decides what is
+            // packed, so there is no --lib and no --artifact: a program
+            // becomes an application bundle, a library becomes a library
+            // package. Omit it and mcpp picks the only packable target.
+            .arg(cl::Arg("target").help("Target name from [targets.*] (optional)"))
+            .option(cl::Option("mode").takes_value().value_name("system|vendored|self-contained|static")
+                .help("What the machine that runs it provides (default vendored)"))
+            .option(cl::Option("linkage").takes_value().value_name("static|shared")
+                .help("The program's libraries in it or beside it"))
+            .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("triple").multiple()
+                .help("A target or a target set; repeatable: the legs"))
+            .option(cl::Option("no-universal").level(cl::Level::more)
+                .help("Deprecated: a pack of one target packs that target alone"))
+            .option(cl::Option("systems").takes_value().multiple().value_name("list")
+                .help("The systems a package is made for (default this one)"))
+            .option(cl::Option("compress").level(cl::Level::more).takes_value().value_name("alg[:level]")
+                .help("The container's compression (tar: gzip)"))
+            .option(cl::Option("merge").level(cl::Level::more).takes_value().multiple().value_name("package")
+                .help("Merge packages this command wrote; builds nothing"))
+            // "plus any format the resolved graph provides", because the
+            // values are no longer a fixed list. A package declares one with
+            // `mcpp::provides_pack_format` and `--format <name>` dispatches to
+            // it; an unknown value names what IS available rather than a
+            // constant, so the help text does not have to enumerate them.
+            .option(cl::Option("pkg-format").takes_value().value_name("format")
+                .help("tar, zip, dir, single-file, or a format a package adds"))
+            .option(cl::Option("format").level(cl::Level::more).takes_value().value_name("format")
+                .help("Earlier spelling of --pkg-format"))
+            .option(cl::Option("output").short_name('o').takes_value().value_name("path")
+                .help("The package's path; a directory (ending in /) for several"))
+            // Packaging builds RELEASE by default — the artifact leaves this
+            // machine. `[build] default-profile` still wins when it is set;
+            // this only replaces the "dev" fallback every other command uses.
+            .option(cl::Option("profile").level(cl::Level::more).complete(mcpp::cli::complete::profiles).takes_value().value_name("name")
+                .help("Build profile (default release)"))
+            // The shorthands `build` and `run` take, with their precedence:
+            // `--profile` wins over either (#649 E9).
+            .option(cl::Option("release").level(cl::Level::more).help("Shorthand for --profile release"))
+            .option(cl::Option("dev").level(cl::Level::more).help("Shorthand for --profile dev"))
+            .option(cl::Option("toolchain").level(cl::Level::more).complete(mcpp::cli::complete::toolchains).takes_value().value_name("spec")
+                .help("Build with this toolchain, e.g. llvm@22.1.8"))
+            .option(cl::Option("sysroot").level(cl::Level::more).takes_value().value_name("sysroot")
+                .help("The target's base: a package, path:<dir> or none"))
+            .option(cl::Option("platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The target's platform: <name>@<version>, path:<dir>, none"))
+            .option(cl::Option("host-platform").level(cl::Level::more).takes_value().value_name("spec")
+                .help("The host graph's platform"))
+            .option(cl::Option("features").level(cl::Level::more).takes_value().value_name("list")
+                .help("Features, and <dependency>/<feature>, comma-separated"))
+            // `--format` names the PACKAGE format here, so machine output is
+            // asked for the way `mcpp test` asks for it (docs/50 §3).
+            .option(cl::Option("list-formats").level(cl::Level::more)
+                .help("Print the formats --pkg-format accepts here"))
+            .option(cl::Option("message-format").level(cl::Level::more).takes_value().value_name("human|json")
+                .help("json: one mcpp.pack envelope on stdout"))
+            .option(cl::Option("no-strip").level(cl::Level::more)
+                .help("Ship the artifacts as built (default: strip debug info)"))
+            .option(cl::Option("all-programs").level(cl::Level::more)
+                .help("Ship every program of the package"))
+            .option(cl::Option("package").level(cl::Level::more).complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("name")
+                .help("Pack this workspace member; repeatable"))
+            .option(cl::Option("workspace").level(cl::Level::more)
+                .help("Pack every member that has a program"))
+            .option(cl::Option("exclude").level(cl::Level::more).takes_value().multiple().value_name("name")
+                .help("With --workspace, leave this member out; repeatable"))
+            .option(cl::Option("debug-symbols").level(cl::Level::more).takes_value().value_name("dir")
+                .help("Write the separated *.debug files here (default: discard)"))
+            .action(cmd_pack))
+        .subcommand(cl::App("publish").group("Distribute")
+            .description("Publish the package to an index")
+            .example("mcpp publish --dry-run")
+            .example("mcpp publish")
+            .related({"pack", "emit"})
+            .option(cl::Option("dry-run").help("Print xpkg.lua without uploading"))
+            .option(cl::Option("allow-dirty").help("Allow uncommitted changes"))
+            .option(cl::Option("tag").takes_value().value_name("template")
+                .help("The release tag of {version}, {name}, {namespace}"))
+            .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("name")
+                .help("Publish this workspace member; repeatable"))
+            .option(cl::Option("workspace")
+                .help("Publish every member: archives, descriptors, SHA256SUMS"))
+            .option(cl::Option("exclude").takes_value().multiple().value_name("name")
+                .help("With --workspace, leave this member out; repeatable"))
+            .action(cmd_publish))
+        .subcommand(cl::App("emit").group("Distribute")
+            .description("Write a description of the project")
+            .example("mcpp emit sbom -o sbom.json")
+            .example("mcpp emit build-database --format json")
+            .related({"pack", "publish"})
+            .subcommand(cl::App("xpkg")
+                .description("Write the xpkg descriptor")
+                .option(cl::Option("version").short_name('V').takes_value().value_name("version")
+                    .help("Override package version"))
+                .option(cl::Option("output").short_name('o').takes_value().value_name("file")
+                    .help("Write to file instead of stdout"))
+                .option(cl::Option("namespace").takes_value().value_name("namespace")
+                    .help("The descriptor's namespace (overrides [package])"))
+                .option(cl::Option("package").takes_value().multiple().value_name("archive")
+                    .help("Describe packages `mcpp pack` wrote; repeatable"))
+                .option(cl::Option("url").takes_value().value_name("prefix")
+                    .help("With --package: where the packages are published"))
+                .action(cmd_emit_xpkg))
+            // `sbom` belongs HERE rather than at the top level: `emit`
+            // already means "generate a document describing this project" and
+            // already carries `-o`. A separate `mcpp sbom` would be a second
+            // spelling of an abstraction that exists.
+            .subcommand(cl::App("sbom")
+                .description("Write a CycloneDX bill of materials")
+                .option(cl::Option("output").short_name('o').takes_value().value_name("file")
+                    .help("Write to file instead of stdout"))
+                .action(mcpp::cli::cmd_sbom))
+            // The plan as an S1 build database, planned as `build
+            // --configure-only` plans it and written into nothing; the build
+            // selectors are `build`'s own (docs/specs/build-database.md).
+            .subcommand(cl::App("build-database")
+                .description("Print the plan as an S1 build database")
+                .option(cl::Option("spec").takes_value().value_name("s1|compile-commands")
+                    .help("Document specification (default s1)"))
+                .option(cl::Option("format").takes_value().value_name("json")
+                    .help("Print the JSON envelope (docs/50)"))
+                .option(cl::Option("output").short_name('o').takes_value().value_name("file")
+                    .help("Write to file instead of stdout"))
+                .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("triple")
+                    .help("Describe the build for this target triple"))
+                .option(cl::Option("toolchain").complete(mcpp::cli::complete::toolchains).takes_value().value_name("spec")
+                    .help("Describe the build with this toolchain, e.g. llvm@22.1.8"))
+                .option(cl::Option("sysroot").level(cl::Level::more).takes_value().value_name("sysroot")
+                    .help("The target's base: a package, path:<dir> or none"))
+                .option(cl::Option("platform").level(cl::Level::more).takes_value().value_name("spec")
+                    .help("The target's platform: <name>@<version>, path:<dir>, none"))
+                .option(cl::Option("host-platform").level(cl::Level::more).takes_value().value_name("spec")
+                    .help("The host graph's platform"))
+                .option(cl::Option("accel").level(cl::Level::more).takes_value().value_name("spec")
+                    .help("Device backends and architectures, as for build"))
+                .option(cl::Option("no-accel").level(cl::Level::more)
+                    .help("Describe the variant built for no accelerator"))
+                .option(cl::Option("static").level(cl::Level::more).help("Describe the build with --static"))
+                .option(cl::Option("package").complete(mcpp::cli::complete::members).short_name('p').takes_value().multiple().value_name("name")
+                    .help("Describe this workspace member; repeatable"))
+                .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("name")
+                    .help("dev (default), release, dist or a [profile.*] name"))
+                .option(cl::Option("release").level(cl::Level::more).help("Shorthand for --profile release"))
+                .option(cl::Option("dev").level(cl::Level::more).help("Shorthand for --profile dev"))
+                .option(cl::Option("features").level(cl::Level::more).takes_value().value_name("list")
+                    .help("Features, and <dependency>/<feature>, comma-separated"))
+                .option(cl::Option("cap").level(cl::Level::more).takes_value().value_name("list")
+                    .help("Pin capability providers (blas=openblas)"))
+                .option(cl::Option("strict").level(cl::Level::more)
+                    .help("Treat manifest warnings as errors"))
+                .option(cl::Option("workspace").level(cl::Level::more)
+                    .help("Describe all workspace members in one document"))
+                .option(cl::Option("exclude").level(cl::Level::more).takes_value().multiple().value_name("name")
+                    .help("With --workspace, leave this member out; repeatable"))
+                .action(mcpp::cli::cmd_emit_build_database))
+            // The surface is the product's, not a project's; it is a document mcpp writes about
+            // itself, and `emit` already means "write a document" (design 2026-11-20 §5.16).
+            .subcommand(cl::App("surface")
+                .description("List mcpp's commands, keys and reasons")
+                .option(cl::Option("output").short_name('o').takes_value().value_name("file")
+                    .help("Write to file instead of stdout"))
+                .action([&self](const cl::ParsedArgs& p) { return mcpp::cli::cmd_emit_surface(*self, p); })))
+        .subcommand(cl::App("xpkg").group("Distribute")
+            .description("Check an xpkg descriptor")
+            .example("mcpp xpkg parse pkgs/c/cmdline.lua")
+            .related({"emit", "publish"})
+            .subcommand(cl::App("parse")
+                .description("Parse a descriptor as the resolver does")
+                .option(cl::Option("json").level(cl::Level::more)
+                    .help("Print the legacy JSON"))
+                .option(cl::Option("format").takes_value().value_name("json")
+                    .help("Print the JSON envelope (docs/50)"))
+                .option(cl::Option("allow-unknown")
+                    .help("Downgrade unknown mcpp-segment keys from error to warning"))
+                .option(cl::Option("all-os")
+                    .help("Validate every OS section, not only this host's"))
+                .option(cl::Option("allow-split-name").level(cl::Level::more)
+                    .help("Obsolete; accepted and ignored"))
+                .action(cmd_xpkg_parse)))
+        .subcommand(cl::App("toolchain").group("Machine")
+            .description("Install and select toolchains")
+            .example("mcpp toolchain list")
+            .example("mcpp toolchain install gcc 16")
+            .example("mcpp toolchain install llvm 22")
+            .related({"build", "why"})
+            .subcommand(cl::App("list").description("List the installed toolchains")
+                .option(cl::Option("format").takes_value().value_name("json")
+                    .help("Print the JSON envelope (docs/50)")))
+            .subcommand(cl::App("install")
+                .description("Install a toolchain")
+                // Both `mcpp toolchain install gcc 16.1.0` and `mcpp toolchain
+                // install gcc@16.1.0` are accepted, and the version may be
+                // partial (`15`, `15.1`) — mcpp resolves to the highest match.
+                // With --target the family may be omitted entirely (taken from
+                // the target's convention pin):
+                //   mcpp toolchain install --target x86_64-windows-gnu
+                .arg(cl::Arg("compiler").help("gcc, llvm, msvc, emsdk, android-ndk (or gcc@16.1.0)"))
+                .arg(cl::Arg("version").help("e.g. 16.1.0, 15, 15.1"))
+                .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("triple").help("Install the toolchain for this target triple"))
+                .option(cl::Option("platform").takes_value().value_name("spec")
+                    .help("With --target: the target's platform")))
+            .subcommand(cl::App("default")
+                .description("Set the default toolchain")
+                // Same dual-form as `install`: `gcc@16.1.0` or `gcc 16.1.0`,
+                // partial versions allowed.
+                .arg(cl::Arg("spec").help("<family>[@<version>] (version may be partial)").required())
+                .arg(cl::Arg("version").help("(optional, alternative to @-form)"))
+                .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("triple").help(
+                    "Default build target <triple> (omit = host)")))
+            .subcommand(cl::App("remove")
+                .description("Remove a toolchain")
+                // Same dual-form as `default`: `gcc@16.1.0` or `gcc 16.1.0`.
+                // NOT partial versions: `default` resolves `gcc 15` to the
+                // highest installed 15.x.y, but a removal must name the one
+                // payload it deletes, so the version here is exact.
+                .arg(cl::Arg("spec")
+                    .help("<family>[@<version>] (exact version)")
+                    .required())
+                .arg(cl::Arg("version").help("(optional, alternative to @-form)"))
+                .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("triple").help(
+                    "Remove the payload for <triple> instead of the host one")))
+            .action(cmd_toolchain_any))
+        .subcommand(cl::App("cache").group("Machine")
+            .description("Inspect and collect the build cache")
+            .example("mcpp cache dir")
+            .example("mcpp cache list")
+            .example("mcpp cache gc --max-size 5GiB")
+            .related({"clean", "fetch"})
+            .subcommand(cl::App("dir")
+                .description("Print the cache's directory")
+                .action(cmd_cache_dir))
+            .subcommand(cl::App("list")
+                .description("List the entries")
+                .option(cl::Option("json").level(cl::Level::more)
+                    .help("Print the legacy JSON"))
+                .option(cl::Option("format").takes_value().value_name("json")
+                    .help("Print the JSON envelope (docs/50)"))
+                .action(cmd_cache_list))
+            .subcommand(cl::App("info")
+                .description("Show one cached package")
+                .arg(cl::Arg("pkg").help("<pkg>@<ver>").required())
+                .action(cmd_cache_info))
+            .subcommand(cl::App("prune")
+                .description("Drop entries older than a threshold")
+                .option(cl::Option("older-than").takes_value().value_name("duration")
+                    .help("Age threshold (e.g. 30d)"))
+                .action(cmd_cache_prune))
+            .subcommand(cl::App("gc")
+                .description("Collect entries to a budget")
+                .option(cl::Option("max-size").takes_value().value_name("size")
+                    .help("Keep the package cache under this size (e.g. 5GiB)"))
+                .option(cl::Option("older-than").takes_value().value_name("duration")
+                    .help("Also drop entries unused for longer than this"))
+                .option(cl::Option("dry-run")
+                    .help("Say what would be collected, and remove nothing"))
+                .action(cmd_cache_gc))
+            .subcommand(cl::App("clean")
+                .description("Drop entries of the chosen kinds")
+                .option(cl::Option("deps").help("Drop package entries (default)"))
+                .option(cl::Option("std").help("Drop std module entries"))
+                .option(cl::Option("tools").help("Drop host tool entries"))
+                .option(cl::Option("all").help("Drop every kind of entry"))
+                .option(cl::Option("legacy")
+                    .help("Remove the unused pre-v1 cache at $MCPP_HOME/bmi"))
+                .action(cmd_cache_clean))
+            .subcommand(cl::App("verify")
+                .description("Check the entries against their files")
+                .action(cmd_cache_verify)))
+        .subcommand(cl::App("self").group("Machine")
+            .description("Configure and diagnose mcpp")
+            .example("mcpp self doctor")
+            .example("mcpp self env")
+            .example("mcpp self config")
+            .related({"toolchain", "cache"})
             .subcommand(cl::App("init")
-                .description("Initialize or repair mcpp sandbox")
-                .option(cl::Option("home").takes_value().value_name("PATH")
-                    .help("Initialize PATH and remember it from the original home (does not migrate data)"))
+                .description("Create or repair the home")
+                .option(cl::Option("home").takes_value().value_name("path")
+                    .help("Initialize this home and remember it"))
                 .option(cl::Option("force")
-                    .help("Rebuild registry/caches; with --home, replace the default without deleting data"))
+                    .help("Rebuild the registry and caches"))
                 .action(cmd_self_init))
             .subcommand(cl::App("doctor")
-                .description("Diagnose mcpp environment health")
+                .description("Check the home and report problems")
                 .action(cmd_doctor))
             .subcommand(cl::App("env")
-                .description("Print mcpp paths and configuration; with --target, one configuration: toolchain, platform, tools, runner")
-                .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().multiple().value_name("TRIPLE")
-                    .help("Report this target's configuration (prepared, not built; the project's when run in one); "
-                          "a target set or several reports each leg"))
+                .description("Print the paths and the toolchain in use")
+                .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().multiple().value_name("triple")
+                    .help("Report this target's configuration; repeatable"))
                 .option(cl::Option("host")
-                    .help("Report the host graph's configuration: what build programs and tools are built for"))
-                .option(cl::Option("platform").takes_value().value_name("SPEC")
-                    .help("The target's platform for this invocation (= MCPP_PLATFORM): <name>@<version>, path:<dir>, none"))
-                .option(cl::Option("host-platform").takes_value().value_name("SPEC")
-                    .help("The host graph's platform for this invocation (= MCPP_HOST_PLATFORM)"))
+                    .help("Report the host graph's configuration"))
+                .option(cl::Option("platform").takes_value().value_name("spec")
+                    .help("The target's platform: <name>@<version>, path:<dir>, none"))
+                .option(cl::Option("host-platform").takes_value().value_name("spec")
+                    .help("The host graph's platform"))
                 .option(cl::Option("format").takes_value().value_name("json")
-                    .help("Machine-readable output (enveloped; see docs/50-machine-output.md)"))
+                    .help("Print the JSON envelope (docs/50)"))
                 .action(cmd_env_any))
             .subcommand(cl::App("config")
-                .description("Show or modify mcpp's configuration: the mirror, the indices, the retention of build outputs and the provider")
+                .description("Show or change the configuration")
                 .option(cl::Option("mirror").takes_value().value_name("CN|GLOBAL|auto")
-                    .help("Where downloads are taken from first: CN (GitCode) or GLOBAL (GitHub); auto chooses again"))
-                .option(cl::Option("cache-unused-days").takes_value().value_name("DAYS")
-                    .help("Collect build-cache entries no build used for DAYS days (default 30; 0 keeps all)"))
-                .option(cl::Option("keep-days").takes_value().value_name("DAYS")
-                    .help("Sweep a project's build directories no configuration used for DAYS days (default 3; 0 keeps all)"))
+                    .help("Where downloads come from first"))
+                .option(cl::Option("cache-unused-days").takes_value().value_name("days")
+                    .help("Collect cache entries unused this long (default 30)"))
+                .option(cl::Option("keep-days").takes_value().value_name("days")
+                    .help("Sweep build directories unused this long (default 3)"))
                 .option(cl::Option("format").takes_value().value_name("json")
-                    .help("Machine-readable output (enveloped; see docs/50-machine-output.md)"))
+                    .help("Print the JSON envelope (docs/50)"))
                 .action(cmd_self_config))
             .subcommand(cl::App("version")
-                .description("Show mcpp version")
+                .description("Print the version")
                 .action(cmd_self_version))
             .subcommand(cl::App("completion")
-                .description("Write the completion script of a shell into the home and say how to load it")
+                .description("Install the completion of a shell")
                 .arg(cl::Arg("shell").values({"bash", "zsh", "fish", "powershell"})
-                    .help("bash, zsh, fish or powershell; the shell $SHELL names when absent"))
+                    .help("bash, zsh, fish or powershell (default: $SHELL)"))
                 .option(cl::Option("print").help("Print the script instead of writing it"))
                 .action(cmd_self_completion))
             .subcommand(cl::App("explain")
-                .description("Explain a code and its remedy: an E code, an MCPP_* diagnostic code or a reason token")
-                .arg(cl::Arg("code").help("An E code (E0001), the MCPP_* code of a JSON diagnostic, or a refusal's reason token (layer-cycle)").required())
+                .description("Explain an error code or a reason token")
+                .arg(cl::Arg("code").help("An E code, an MCPP_* code or a reason token").required())
                 .action(cmd_explain_action))
             .subcommand(cl::App("store")
-                .description("Compare this home's payloads with its upstreams")
+                .description("Compare payloads with the upstreams")
                 .subcommand(cl::App("dedupe")
-                    .description("List payloads an upstream has the same of; --apply links them")
+                    .description("Link payloads an upstream also holds")
                     .option(cl::Option("apply").help("Replace each by a link to the upstream's")))
                 .action(cmd_self_store)))
-
-        // ─── top-level explain alias ──────────────────────────────────
-        // Preserves `mcpp explain E0001` as a shortcut for
-        // `mcpp self explain E0001`.
-        .subcommand(cl::App("explain").group("ABOUT MCPP ITSELF")
-            .description("Explain a code and its remedy: an E code, an MCPP_* diagnostic code or a reason token")
-            .arg(cl::Arg("code").help("An E code (E0001), the MCPP_* code of a JSON diagnostic, or a refusal's reason token (layer-cycle)").required())
-            .action(cmd_explain_action))
-
-        // ─── bareword `version` alias ─────────────────────────────────
         // cmdline natively handles `--help`/`--version`/`-h`; the bareword
         // `mcpp help` is intercepted by the pre-scan above (prints the
         // canonical usage screen). `mcpp version` is wired through the
         // App so it shows up in the auto-generated subcommand list.
-        .subcommand(cl::App("version").group("ABOUT MCPP ITSELF")
-            .description("Show mcpp version")
+        .subcommand(cl::App("version").group("Machine").level(cl::Level::more)
+            .description("Print the version")
+            .example("mcpp version")
+            .related({"self"})
             .action(cmd_self_version))
 
         // ─── hidden / internal ─────────────────────────────────────────
         .subcommand(cl::App("dyndep").hidden()
             .description("(internal: invoked by ninja) Emit ninja dyndep file from .ddi inputs")
-            .option(cl::Option("output").short_name('o').takes_value().value_name("PATH")
+            .option(cl::Option("output").short_name('o').takes_value().value_name("path")
                 .help("Path to write dyndep file"))
             .option(cl::Option("single").help("Single-file mode: one .ddi → one .dd"))
-            .option(cl::Option("bmi-dir").takes_value().value_name("DIR")
+            .option(cl::Option("bmi-dir").takes_value().value_name("dir")
                 .help("BMI cache directory name (default: gcm.cache)"))
             .option(cl::Option("bmi-ext").takes_value().value_name("EXT")
                 .help("BMI file extension (default: .gcm)"))
-            .option(cl::Option("module-map").takes_value().value_name("FILE")
+            .option(cl::Option("module-map").takes_value().value_name("file")
                 .help("Module name -> BMI path, one `<name> <path>` per line (mcpp#732)"))
             .option(cl::Option("split-module")
                 .help("Also emit a record for the provided BMI (two-phase "
                       "schedule: BMI and object are separate edges)"))
-            .option(cl::Option("expect-provides").takes_value().value_name("NAME")
+            .option(cl::Option("expect-provides").takes_value().value_name("name")
                 .help("(verification) planned provided module for this TU"))
             .option(cl::Option("expect-imports").takes_value().value_name("CSV")
                 .help("(verification) planned imports for this TU, comma-separated"))
@@ -1129,24 +1123,28 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
         // the argument shape below is a contract: `stage --verify content
         // --output <dst> <src>` copies one file, creates the destination's
         // parent, and writes only when the bytes differ.
-        .subcommand(cl::App("stage").group("TOOLS FOR ACTIONS")
-            .description("Copy one file into place: create the destination's parent, write only when the content differs (invoked by build.ninja and by ${mcpp.self} actions)")
-            .option(cl::Option("output").short_name('o').takes_value().value_name("PATH")
+        .subcommand(cl::App("stage").group("Actions").level(cl::Level::more)
+            .description("Copy one file when its content changed")
+            .example("mcpp stage --list placements.tsv")
+            .related({"write", "build"})
+            .option(cl::Option("output").short_name('o').takes_value().value_name("path")
                 .help("Destination path; its parent directory is created"))
-            .option(cl::Option("verify").takes_value().value_name("MODE")
-                .help("How an existing destination is judged up to date: content (default) | size"))
-            .option(cl::Option("list").takes_value().value_name("FILE")
-                .help("Place every `<source>\\t<destination>` pair of FILE in one process (#734 E4); several lines naming one destination are its sources"))
+            .option(cl::Option("verify").takes_value().value_name("content|size")
+                .help("How a destination is judged up to date"))
+            .option(cl::Option("list").takes_value().value_name("file")
+                .help("Place every <source><TAB><destination> pair of a file"))
             .action(cmd_stage))
         // Named by a build program's actions through `${mcpp.self}` (SPEC-007
         // R3.8): one output, its content decided by the lines after `--` and
         // the files named by `--append`, written only when the bytes differ.
-        .subcommand(cl::App("write").group("TOOLS FOR ACTIONS")
-            .description("Write the lines after `--`, then each --append file, to --output; write only when the content differs (invoked by ${mcpp.self} actions)")
-            .option(cl::Option("output").short_name('o').takes_value().value_name("PATH")
+        .subcommand(cl::App("write").group("Actions").level(cl::Level::more)
+            .description("Write lines to a file when they changed")
+            .example("mcpp write -o target/gen/version.txt -- 2026.12.4.1")
+            .related({"stage", "build"})
+            .option(cl::Option("output").short_name('o').takes_value().value_name("path")
                 .help("Destination path; its parent directory is created"))
-            .option(cl::Option("append").takes_value().multiple().value_name("FILE")
-                .help("A file whose bytes follow the lines, in the order given; declare it as the action's input"))
+            .option(cl::Option("append").takes_value().multiple().value_name("file")
+                .help("A file to append after the lines; repeatable"))
             .action([&passthrough](const cl::ParsedArgs& p) {
                 return cmd_write(p, std::span<const std::string>(passthrough));
             }))
@@ -1219,35 +1217,16 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .action(cmd_bmi_await))
     ;
 
-    // `--agent-skill-doc` at every level of the tree answers from the sheets
-    // the build rendered into the binary (docs/mcpp-skills; build.mcpp): no
-    // file is read and nothing is asked of the home or the network. The root's
-    // index lists the commands in the order the help does.
+    // `--agent-skill-doc` at every level of the tree (mcpp.cli.sheet_subjects). The root's index
+    // lists the commands in the order the help does.
     std::vector<std::string> listed;
     for (const auto& command : cl::snapshot(app).subcommands) listed.push_back(command.name);
-    cl::agent_skills::install_default(app, mcpp::skills::sheets,
-        {.help = "Print the command's usage sheet: when to use it, examples, refusals and remedies",
-         .root_commands = std::move(listed)});
+    mcpp::cli::install_sheets(app, std::move(listed));
     return app;
 }
 
 int run(int argc, char** argv) {
     namespace cl = mcpplibs::cmdline;
-
-    // `mcpp help <command>...` is `mcpp <command>... --help`, and a bare
-    // `mcpp help` the root's: one help, printed from the command tree (design
-    // 2026-11-27 §3.9.2). Rewritten before anything reads the words, so the
-    // help of `pack` is the one `mcpp pack --help` prints.
-    static char helpFlag[] = "--help";
-    std::vector<char*> helpWords;
-    if (argc > 1 && std::string_view(argv[1]) == "help") {
-        helpWords.push_back(argv[0]);
-        for (int i = 2; i < argc; ++i) helpWords.push_back(argv[i]);
-        helpWords.push_back(helpFlag);
-        helpWords.push_back(nullptr);
-        argc = static_cast<int>(helpWords.size()) - 1;
-        argv = helpWords.data();
-    }
 
     // Internal split-schedule executor. Everything after `--` is the
     // compiler's argv, including flags with the same names as these options.
@@ -1655,21 +1634,12 @@ int run(int argc, char** argv) {
     if (auto v = mcpp::invocation::get("MCPP_VERBOSE"); v && *v != "0")
         mcpp::log::set_verbose(true);
 
-    // ─── `pack --help` and the version line ─────────────────────────────
-    // The root's help and every other command's come from the command tree.
-    // `pack --help` lists its options in two groups, which the tree does not
-    // state; the version line is `mcpp X.Y.Z`, the name first, which scripts
+    // ─── The version line ───────────────────────────────────────────────
+    // Every help comes from the command tree (`pack`'s two groups are its
+    // levels). The version line is `mcpp X.Y.Z`, the name first, which scripts
     // read.
     if (argc >= 2) {
         std::string_view a = argv[1];
-        if (a == "pack")
-            for (int i = 2; i < argc; ++i)
-                if (std::string_view h = argv[i]; h == "--help" || h == "-h") {
-                    print_pack_usage();
-                    return 0;
-                } else if (h == "--") {
-                    break;
-                }
         if (a == "--version" || a == "-V") {
             std::println("mcpp {}", mcpp::toolchain::MCPP_VERSION);
             return 0;

@@ -48,6 +48,18 @@ std::optional<std::string>
 scan_legacy_install_dirs(const std::filesystem::path& xpkgsBase,
                          std::string_view qualifiedName,
                          std::string_view shortName,
+                         const std::vector<std::string>& acceptedPrefixes);
+
+} // namespace mcpp::provider::xlings
+
+module :private;
+
+namespace mcpp::provider::xlings {
+
+std::optional<std::string>
+scan_legacy_install_dirs(const std::filesystem::path& xpkgsBase,
+                         std::string_view qualifiedName,
+                         std::string_view shortName,
                          const std::vector<std::string>& acceptedPrefixes) {
     std::error_code ec;
     std::string suffix1 = std::format("-x-{}", qualifiedName);
@@ -74,3 +86,4 @@ scan_legacy_install_dirs(const std::filesystem::path& xpkgsBase,
 }
 
 } // namespace mcpp::provider::xlings
+

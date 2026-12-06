@@ -180,6 +180,8 @@ std::expected<std::vector<std::size_t>, CycleError> topo_sort(const Graph& g);
 
 } // namespace mcpp::modgraph
 
+module :private;
+
 namespace mcpp::modgraph {
 
 std::optional<std::size_t> choose_provider(std::span<const std::string> providerPackages,

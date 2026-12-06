@@ -20,7 +20,6 @@
 export module mcpp.pack.digest;
 
 import std;
-import mcpp.toolchain.fingerprint;
 
 export namespace mcpp::pack {
 
@@ -36,6 +35,10 @@ std::string file_digest(const std::filesystem::path& p);
 std::string interface_set_digest(const std::vector<std::filesystem::path>& files);
 
 } // namespace mcpp::pack
+
+module :private;
+
+import mcpp.toolchain.fingerprint;
 
 namespace mcpp::pack {
 

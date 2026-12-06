@@ -25,12 +25,8 @@
 export module mcpp.toolchain.hostflags;
 
 import std;
-import mcpplibs.os.platform;
-import mcpp.toolchain.platform;
 import mcpp.toolchain.model;
 import mcpp.toolchain.linkmodel;
-import mcpp.toolchain.registry;
-import mcpp.toolchain.triple;
 
 export namespace mcpp::toolchain {
 
@@ -244,6 +240,13 @@ std::optional<std::string> orphaned_reference(
     const std::vector<std::string>& argv);
 
 } // namespace mcpp::toolchain
+
+module :private;
+
+import mcpplibs.os.platform;
+import mcpp.toolchain.platform;
+import mcpp.toolchain.registry;
+import mcpp.toolchain.triple;
 
 namespace mcpp::toolchain {
 

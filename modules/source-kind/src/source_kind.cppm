@@ -244,6 +244,8 @@ std::string object_filename_for(const std::filesystem::path& src,
 
 } // namespace mcpp
 
+module :private;
+
 namespace mcpp {
 
 namespace {

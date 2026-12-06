@@ -57,14 +57,27 @@ glfw = "3.4"                    # Explicit namespace; no fallback search
 mcpp 把它读作这些点所拼写的选择器，警告该拼法已弃用（自 2026.11.8.1 起，
 2027.2 起移除；docs/51），并给出替代它的不加引号的键：
 `mcpplibs.cmdline = "0.0.2"`。
-同一张表中的一个包与其命名空间下的包（`mcpplibs.mtest` 与 `mcpplibs.mtest.gtest`）不能都不加引号——一个名字
-会既是值又是表——因此其中一个的加引号键就是这对包的写法，不属于弃用：
+同一张表中的一个包与其命名空间下的包（`mcpplibs.mwrap` 与 `mcpplibs.mwrap.opencv`）不能都不加引号——一个名字
+会既是值又是表——因此较短的键加引号就是这些包的写法，不属于弃用。一个前缀可以与任意多个较长的键并存
+*（2026.12.6.1+）*：
 
 ```toml
-[dev-dependencies]
-mcpplibs.mtest         = "0.11.3"
-"mcpplibs.mtest.gtest" = "0.11.3"
+[dependencies]
+"mcpplibs.mwrap"      = { version = "0.1.0", features = ["zlib"] }
+mcpplibs.mwrap.opencv = "4.12.0"
+mcpplibs.mwrap.zlib   = "1.3.2"
 ```
+
+不加引号时，清单在较短的键处被拒绝一次，并给出修正的写法：
+
+```
+error: mcpp.toml:7: `mcpplibs.mwrap` is a value here, and a table for `mcpplibs.mwrap.opencv` (line 8) and 1 more key
+  help: quote the shorter key: "mcpplibs.mwrap" = { version = "0.1.0", features = ["zlib"] }
+```
+
+同一个键写两次、点号键或表头伸入内联表（`a = { version = "1.0" }` 之后写 `a.features = [...]`）同样被拒绝：TOML 中
+每个键只定义一次 *（2026.12.6.1+；此前后一次定义取代前一次，或并入该表）*。给较长的键加引号的写法（mcpp 此前写出的
+形式）照常读取。
 
 ```toml
 # Path dependency (local development)
@@ -310,8 +323,11 @@ asio = "1.38.1"
 
 **`mcpp add` 写出的形式（2026.12.4.1+）。** 包的完整身份写为 `[dependencies]` 中的点号键 `<ns>.<名>`，按名字的次序
 放在已有的键之间；缺省命名空间的包同样如此（`mcpplibs.cmdline = "0.2.0"`），同一个包的裸键被它取代。清单以
-`[dependencies.<ns>]` 表头书写的表保持该形式：条目为该节中的短键，按名字的次序。会使另一个键的路径成为表的键
-（`mcpplibs.mtest` 与 `mcpplibs.mtest.gtest` 并存）写为带引号的键。2026.12.4.1 之前，缺省命名空间的包写裸键，
+`[dependencies.<ns>]` 表头书写的表保持该形式：条目为该节中的短键，按名字的次序。一个包与其命名空间下的包并存时，较短的键
+写为带引号的键，已有的较短的键在较长的键加入时被加上引号 *（2026.12.6.1+；2026.12.4.1 给新加入的键加引号）*。不带
+`@<版本>` 时写入索引为本系统发布的最新版本的确切版本号 *（2026.12.6.1+；此前须给出版本）*；`<名>@`（`@` 之后没有
+版本）是用法错误。`mcpp add xim:<名>` 把工具或
+运行时写入 `[xlings.workspace]`（[docs/23](23-the-project-environment.md)）。2026.12.4.1 之前，缺省命名空间的包写裸键，
 条目写在表的最前。`--dev` 写入
 `[dev-dependencies]`，`--build` 写入 `[build-dependencies]`；`mcpp remove` 接受同样的旗标，不带时从
 `[dependencies]` 移除。点号键已经定义了一个表之后又用表头重新打开它——`[dependencies]` 下有 `compat.libpng`，
@@ -405,7 +421,7 @@ mcpp index status     # local state: state, age and revision
 | `--offline`（任意命令） | 完全不碰网络 —— 不刷索引、不下载、不自动安装工具链，也不发出 `git ls-remote`/`clone`。已安装的东西照常构建，包括 commit 已在 `mcpp.lock`、克隆已在缓存里的 git 依赖；home 缺少的载荷在写明了归档目录时取自归档目录（见下文） |
 | `MCPP_OFFLINE=1` | 同上，作用于整个 shell 会话或一次 CI job |
 | `[build] offline = true`（2026.11.21.1 起） | 同上，由工程（`mcpp.toml`）或机器（`config.toml`）陈述；命令行与变量优先，其次工程，再次机器。`MCPP_OFFLINE=0` 在一次运行中关闭已陈述的 `offline` |
-| `~/.mcpp/config.toml` 中的 `[index] auto_refresh = false` | 永不隐式刷新索引：依赖未命中时不刷新，索引的平台列未列出目标行时不刷新（2026.11.19.1 起），安装本地索引没有的包之前不刷新，工程自定义索引的首次同步也不做（该次构建停止，并指出 `mcpp index update`）。下载仍然可用 |
+| `~/.mcpp/config.toml` 中的 `[index] auto_refresh = false` | 永不隐式刷新索引：依赖未命中时不刷新，索引的平台列未列出目标行时不刷新（2026.11.19.1 起），安装本地索引没有的包之前不刷新，工程自定义索引的首次同步也不做（该次构建停止，并指出 `mcpp index update`）。下载仍然可用。默认文件在 `[index]` 下已有 `auto_refresh = true`：改这一行；再写一个 `[index]` 表即把这个键定义两次，读取时给出 warning（2026.12.6.1 起） |
 
 `MCPP_NO_AUTO_INSTALL=1` 作为 `--offline` 更早、更窄的拼法，仍然被接受
 （它只约束工具链的自动安装）。

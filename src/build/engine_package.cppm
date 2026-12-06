@@ -28,10 +28,7 @@
 export module mcpp.build.engine_package;
 
 import std;
-import mcpp.build.directives;   // kProtocolVersion -- the announced value has ONE source
-import mcpp.build.hostprogram;  // the interface text
 import mcpp.home;
-import mcpp.version;
 
 export namespace mcpp::build::engine {
 
@@ -61,7 +58,13 @@ std::pair<std::string, std::string> module_texts();
 // (a sibling directory renamed into place), and returns its directory.
 std::expected<std::filesystem::path, std::string> ensure_package();
 
-}  // namespace mcpp::build::engine
+} // namespace mcpp::build::engine
+
+module :private;
+
+import mcpp.build.directives;   // kProtocolVersion -- the announced value has ONE source
+import mcpp.build.hostprogram;  // the interface text
+import mcpp.version;
 
 namespace mcpp::build::engine {
 

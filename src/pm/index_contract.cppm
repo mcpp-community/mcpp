@@ -20,11 +20,6 @@
 export module mcpp.pm.index_contract;
 
 import std;
-import mcpplibs.os.platform;
-import mcpp.libs.toml;
-import mcpp.invocation;
-import mcpp.version_req;
-import mcpp.version;                 // MCPP_VERSION (leaf — see that module)
 
 export namespace mcpp::pm {
 
@@ -108,6 +103,14 @@ std::string unusable_index_hint();
 void reset_unusable_indexes_for_test();
 
 } // namespace mcpp::pm
+
+module :private;
+
+import mcpplibs.os.platform;
+import mcpp.libs.toml;
+import mcpp.invocation;
+import mcpp.version_req;
+import mcpp.version;                 // MCPP_VERSION (leaf — see that module)
 
 namespace mcpp::pm {
 

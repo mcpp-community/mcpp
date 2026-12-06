@@ -16,24 +16,16 @@
 export module mcpp.build.runtime_validation;
 
 import std;
-import mcpp.build.refusal;
-import mcpp.libs.path_identity;
-import mcpp.pm.compat.registry;
 import mcpp.provider;
-import mcpp.provider.select;
 import mcpp.build.loader_contract;
 import mcpp.build.plan;
 import mcpp.build.symbol_provision;
 import mcpp.manifest;
-import nlohmann.json;
-import mcpplibs.os.platform;
 import mcpp.runtime.search;
 import mcpp.runtime.elf;
 import mcpp.runtime.binding;
-import mcpp.ui;
 import mcpp.diag;
 import mcpp.toolchain.triple;
-import mcpp.invocation;
 
 export namespace mcpp::build::runtime_validation {
 
@@ -211,6 +203,17 @@ mcpp::runtime::elf::DlopenSurfaceReport
 check_dlopen_surface(const mcpp::build::BuildPlan& plan);
 
 } // namespace mcpp::build::runtime_validation
+
+module :private;
+
+import mcpp.build.refusal;
+import mcpp.libs.path_identity;
+import mcpp.pm.compat.registry;
+import mcpp.provider.select;
+import nlohmann.json;
+import mcpplibs.os.platform;
+import mcpp.ui;
+import mcpp.invocation;
 
 namespace mcpp::build::runtime_validation {
 namespace {

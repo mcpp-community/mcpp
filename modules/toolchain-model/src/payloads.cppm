@@ -12,9 +12,6 @@ export module mcpp.toolchain.payloads;
 import std;
 import mcpplibs.os;
 import mcpp.toolchain.platform;
-import mcpp.toolchain.target_schema;
-import mcpp.toolchain.target_rows;
-import mcpp.toolchain.builtin_targets;
 import mcpp.toolchain.triple;
 
 export namespace mcpp::toolchain::payloads {
@@ -68,6 +65,12 @@ std::vector<std::string> offered(const Host& host = this_host());
 std::vector<std::string> names();
 
 } // namespace mcpp::toolchain::payloads
+
+module :private;
+
+import mcpp.toolchain.target_schema;
+import mcpp.toolchain.target_rows;
+import mcpp.toolchain.builtin_targets;
 
 namespace mcpp::toolchain::payloads {
 

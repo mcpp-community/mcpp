@@ -1,16 +1,18 @@
 ---
 name: mcpp-remove
-description: Use when removing a dependency from mcpp.toml.
+description: Use when removing a dependency, or a tool of the project environment, from mcpp.toml.
 ---
 
 # mcpp remove
 
-Removes a dependency from `mcpp.toml`.
+Removes a dependency from `mcpp.toml`, or a provider's package (`xim:fx`)
+from `[xlings.workspace]`.
 
 ## Examples
 
 ```
 mcpp remove mcpplibs.cmdline
+mcpp remove xim:fx
 mcpp remove gtest --dev
 mcpp remove mcpplibs.mplugin.cmdline --build
 ```

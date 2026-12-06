@@ -21,7 +21,6 @@
 export module mcpp.build.advice;
 
 import std;
-import mcpp.diag;
 
 export namespace mcpp::build::advice {
 
@@ -43,6 +42,10 @@ void write(const std::filesystem::path& stamp, std::span<const Line> lines);
 std::size_t report_and_clear(const std::filesystem::path& buildDir);
 
 } // namespace mcpp::build::advice
+
+module :private;
+
+import mcpp.diag;
 
 // ── implementation ──────────────────────────────────────────────────────────
 

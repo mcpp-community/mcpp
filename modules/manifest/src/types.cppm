@@ -78,6 +78,13 @@ struct Package {
     // notice files, globs relative to its root, staged by every pack under
     // `share/licenses/<package>/`. Unset: `default_license_files()`.
     std::optional<std::vector<std::string>> licenseFiles;
+    // `agent_skill_doc` (design 2026-12-06 §4.6.1): the file `mcpp info <package>
+    // --agent-skill-doc` prints, relative to the package's root, and how many of its lines.
+    // Unset: the root's `README.md`, its first 100 lines -- a README is not written for an agent,
+    // and its first lines are where its usage is. A stated file is written for one, so it is
+    // printed whole unless `lines` states a number.
+    std::string                 agentSkillDoc;
+    std::optional<std::size_t>  agentSkillDocLines;
     std::vector<std::string>    authors;
     std::string                 repo;
     // `mcpp = ">=V"`: the oldest mcpp release this package supports, stored as
@@ -190,6 +197,19 @@ inline std::string start_symbol_problem(std::string_view value) {
 inline std::string windows_code_page_problem(std::string_view value) {
     if (value == "utf-8" || value == "legacy") return {};
     return "\"utf-8\", \"legacy\"";
+}
+
+// The path `agent_skill_doc` states (design 2026-12-06 §4.6.1), in a manifest
+// and in an inline descriptor alike: relative to the package's root and inside
+// it. Returns an empty string when it is, and otherwise why not.
+inline std::string agent_skill_doc_problem(std::string_view path) {
+    if (path.empty()) return "the path is empty";
+    const std::filesystem::path p(path);
+    if (p.is_absolute() || p.has_root_name() || path.starts_with('/') || path.starts_with('\\'))
+        return std::format("'{}' is absolute; write it relative to the package's root", path);
+    for (auto const& part : p)
+        if (part == "..") return std::format("'{}' leaves the package; the file is inside the package", path);
+    return {};
 }
 
 struct Target {

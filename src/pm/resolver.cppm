@@ -32,13 +32,8 @@
 export module mcpp.pm.resolver;
 
 import std;
-import mcpp.manifest;
 import mcpp.toolchain.platform;
-import mcpp.pm.compat;
-import mcpp.pm.dep_spec;
 import mcpp.pm.index_route;
-import mcpp.version_req;
-import mcpp.xpkg_version;   // the command line's `@`: the written prefix
 
 export namespace mcpp::pm {
 
@@ -101,6 +96,14 @@ try_merge_semver(std::string_view name,
                  const mcpp::pm::IndexRoute& route);
 
 } // namespace mcpp::pm
+
+module :private;
+
+import mcpp.manifest;
+import mcpp.pm.compat;
+import mcpp.pm.dep_spec;
+import mcpp.version_req;
+import mcpp.xpkg_version;   // the command line's `@`: the written prefix
 
 namespace mcpp::pm {
 

@@ -66,10 +66,7 @@
 export module mcpp.buildopt.source;
 
 import std;
-import mcpp.invocation;
-import mcpp.libs.code_text;
 import mcpp.manifest;
-import mcpp.buildopt.registry;
 
 export namespace mcpp::buildopt::source {
 
@@ -96,6 +93,12 @@ Fragment private_fragment_policy(const mcpp::manifest::Manifest& m,
                                  const std::function<void(std::string_view)>& onInvalid = {});
 
 } // namespace mcpp::buildopt::source
+
+module :private;
+
+import mcpp.invocation;
+import mcpp.libs.code_text;
+import mcpp.buildopt.registry;
 
 namespace mcpp::buildopt::source {
 

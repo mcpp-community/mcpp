@@ -12,7 +12,6 @@ export module mcpp.cps.usage;
 
 import std;
 import mcpp.cps;
-import mcpp.libs.path_identity;
 
 export namespace mcpp::cps {
 
@@ -55,6 +54,10 @@ std::vector<std::filesystem::path> candidates(const std::vector<std::filesystem:
 std::expected<Usage, Refusal> usage(const Request& r);
 
 } // namespace mcpp::cps
+
+module :private;
+
+import mcpp.libs.path_identity;
 
 namespace mcpp::cps {
 

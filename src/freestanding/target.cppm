@@ -124,46 +124,20 @@ inline constexpr auto kTable = [] {
 // leaves the processor to the compiler's default for the clang triple and
 // states `link-emulation = "i386pep"`, the COFF link of ld.lld's MinGW driver.
 // Either column makes the description; `row_words` emits only what is stated.
-inline std::optional<Spec> defined_spec(std::string_view triple) {
-    auto const* d = mcpp::toolchain::target::defined_row(triple);
-    if (!d || (d->march.empty() && d->linkEmulation.empty())) return std::nullopt;
-    return Spec{ d->triple, d->march, d->mabi, d->codeModel, d->multilib, d->flags, d->linkEmulation, target_of(*d) };
-}
+std::optional<Spec> defined_spec(std::string_view triple);
 
 // The single read point. Returns nullopt for anything that is not a known
 // bare-metal target — including hosted triples, so a caller can use this as
 // "is this a target I know how to build freestanding".
-inline std::optional<Spec> resolve(const mcpp::toolchain::triple::Triple& t) {
-    if (!t.is_freestanding()) return std::nullopt;
-    const std::string s = t.str();
-    for (const auto& row : kTable)
-        if (row.triple == s) return row;
-    if (auto spec = defined_spec(s)) return spec;
-    // A BARE-METAL ROW A PLATFORM DEFINES WITHOUT A MACHINE DESCRIPTION is a
-    // known bare-metal row all the same: the compiler is told its target and
-    // keeps its defaults for the processor. Without this its compiles and the
-    // C library's verification probe ran with no target selection, and the
-    // probe refused openkal-musl's `riscv64-none-musl` row for it.
-    if (auto const* d = mcpp::toolchain::target::defined_row(s))
-        return Spec{ .triple = d->triple, .target = target_of(*d) };
-    return std::nullopt;
-}
+std::optional<Spec> resolve(const mcpp::toolchain::triple::Triple& t);
 
 // The machine description of a row with an operating system under it: only a
 // row a platform defines can state one (every built-in hosted row leaves it to
 // the compiler's defaults), and it reaches each compile as the bare-metal row's
 // does, and the link when the platform links with `ld.lld` itself.
-inline std::optional<Spec> hosted_spec(std::string_view triple) {
-    auto t = mcpp::toolchain::triple::parse(triple);
-    if (!t || t->is_freestanding()) return std::nullopt;
-    return defined_spec(t->str());
-}
+std::optional<Spec> hosted_spec(std::string_view triple);
 
-inline std::optional<Spec> resolve(std::string_view triple) {
-    auto t = mcpp::toolchain::triple::parse(triple);
-    if (!t) return std::nullopt;
-    return resolve(*t);
-}
+std::optional<Spec> resolve(std::string_view triple);
 
 // Compile flags this target needs on EVERY translation unit, freestanding or
 // not. Emitted from the spec rather than hardcoded per call site.
@@ -179,7 +153,60 @@ inline std::optional<Spec> resolve(std::string_view triple) {
 // so the answer is the graph's rather than a guess about the target.
 // THE ROW'S OWN WORDS: its machine description; everything `compile_flags` adds
 // after them is the engine's convention (`mcpp why flags` tells them apart).
-inline std::vector<std::string> row_words(const Spec& s) {
+std::vector<std::string> row_words(const Spec& s);
+
+// The row's own words of a link by ld.lld itself: the emulation, one word.
+std::vector<std::string> row_link_words(const Spec& s);
+
+std::vector<std::string> compile_flags(const Spec& s,
+                                              bool targetCxxRuntime = false,
+                                              bool hostedC = false);
+
+// Every bare-metal target this build of mcpp knows, for `mcpp target list`
+// and for diagnostics that want to say what IS available.
+std::span<const Spec> known();
+
+} // namespace mcpp::freestanding
+
+module :private;
+
+namespace mcpp::freestanding {
+
+std::optional<Spec> defined_spec(std::string_view triple) {
+    auto const* d = mcpp::toolchain::target::defined_row(triple);
+    if (!d || (d->march.empty() && d->linkEmulation.empty())) return std::nullopt;
+    return Spec{ d->triple, d->march, d->mabi, d->codeModel, d->multilib, d->flags, d->linkEmulation, target_of(*d) };
+}
+
+std::optional<Spec> resolve(const mcpp::toolchain::triple::Triple& t) {
+    if (!t.is_freestanding()) return std::nullopt;
+    const std::string s = t.str();
+    for (const auto& row : kTable)
+        if (row.triple == s) return row;
+    if (auto spec = defined_spec(s)) return spec;
+    // A BARE-METAL ROW A PLATFORM DEFINES WITHOUT A MACHINE DESCRIPTION is a
+    // known bare-metal row all the same: the compiler is told its target and
+    // keeps its defaults for the processor. Without this its compiles and the
+    // C library's verification probe ran with no target selection, and the
+    // probe refused openkal-musl's `riscv64-none-musl` row for it.
+    if (auto const* d = mcpp::toolchain::target::defined_row(s))
+        return Spec{ .triple = d->triple, .target = target_of(*d) };
+    return std::nullopt;
+}
+
+std::optional<Spec> hosted_spec(std::string_view triple) {
+    auto t = mcpp::toolchain::triple::parse(triple);
+    if (!t || t->is_freestanding()) return std::nullopt;
+    return defined_spec(t->str());
+}
+
+std::optional<Spec> resolve(std::string_view triple) {
+    auto t = mcpp::toolchain::triple::parse(triple);
+    if (!t) return std::nullopt;
+    return resolve(*t);
+}
+
+std::vector<std::string> row_words(const Spec& s) {
     std::vector<std::string> out;
     if (!s.march.empty()) out.emplace_back(std::string("-march=") + std::string(s.march));
     if (!s.mabi.empty())
@@ -193,15 +220,14 @@ inline std::vector<std::string> row_words(const Spec& s) {
     return out;
 }
 
-// The row's own words of a link by ld.lld itself: the emulation, one word.
-inline std::vector<std::string> row_link_words(const Spec& s) {
+std::vector<std::string> row_link_words(const Spec& s) {
     if (s.lldEmulation.empty()) return {};
     return { "-m " + std::string(s.lldEmulation) };
 }
 
-inline std::vector<std::string> compile_flags(const Spec& s,
-                                              bool targetCxxRuntime = false,
-                                              bool hostedC = false) {
+std::vector<std::string> compile_flags(const Spec& s,
+                                              bool targetCxxRuntime,
+                                              bool hostedC) {
     std::vector<std::string> out = row_words(s);
     // ONE SECTION PER FUNCTION, SO THE LINKER CAN DROP WHAT NOTHING CALLS.
     //
@@ -332,8 +358,7 @@ inline std::vector<std::string> compile_flags(const Spec& s,
     return out;
 }
 
-// Every bare-metal target this build of mcpp knows, for `mcpp target list`
-// and for diagnostics that want to say what IS available.
-inline std::span<const Spec> known() { return kTable; }
+std::span<const Spec> known() { return kTable; }
 
 } // namespace mcpp::freestanding
+

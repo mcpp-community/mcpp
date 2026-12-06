@@ -115,8 +115,8 @@ On the same machine, whose only C++ compiler is the GCC 13 above.
 
 ```console
 $ mcpp new hello
-Created bin package 'hello' at /tmp/zero-demo/hello
-Next: cd hello && mcpp build && mcpp run  (or `mcpp test`)
+     Created bin package hello at ./hello (git repository, branch main)
+tip: cd hello && mcpp run
 ```
 
 Four files, and the manifest is five lines:

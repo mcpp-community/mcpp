@@ -44,11 +44,8 @@
 export module mcpp.build.tool_store;
 
 import std;
-import mcpp.invocation;
-import mcpp.libs.entry_users;
 import nlohmann.json;
 import mcpp.manifest;
-import mcpp.toolchain.fingerprint;
 
 export namespace mcpp::build::tool_store {
 
@@ -187,6 +184,12 @@ std::string env_var_name(std::string_view packageName, std::string_view toolName
 std::string ambiguous_env_var_name(std::string_view packageName, std::string_view toolName);
 
 } // namespace mcpp::build::tool_store
+
+module :private;
+
+import mcpp.invocation;
+import mcpp.libs.entry_users;
+import mcpp.toolchain.fingerprint;
 
 namespace mcpp::build::tool_store {
 

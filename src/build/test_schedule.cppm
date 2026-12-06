@@ -7,7 +7,6 @@
 export module mcpp.build.test_schedule;
 
 import std;
-import nlohmann.json;
 
 export namespace mcpp::build::test_schedule {
 
@@ -97,7 +96,11 @@ struct Failures {
 };
 std::optional<Failures> last_failures(const std::filesystem::path& store);
 
-}  // namespace mcpp::build::test_schedule
+} // namespace mcpp::build::test_schedule
+
+module :private;
+
+import nlohmann.json;
 
 namespace mcpp::build::test_schedule {
 

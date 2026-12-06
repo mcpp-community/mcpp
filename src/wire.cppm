@@ -44,9 +44,7 @@
 export module mcpp.wire;
 
 import std;
-import mcpp.version;
 import nlohmann.json;
-import mcpp.effects;
 
 export namespace mcpp::wire {
 
@@ -198,80 +196,19 @@ struct Envelope {
     std::vector<Diagnostic> diagnostics;
 };
 
-inline int kind_version(std::string_view kind) {
-    for (auto const& k : kKinds) if (k.kind == kind) return k.version;
-    return 0;
-}
+int kind_version(std::string_view kind);
 
 // The source location a message begins with: `<path>:<line>:<col>: `,
 // `<path>:<line>: ` or `<path>: error: ` -- the form every located message of
 // mcpp's is written in (a manifest's rejections, a compiler's lines). A
 // Windows drive letter's colon belongs to the path.
 struct Located { std::string path; int line = 0; int column = 0; };
-inline std::optional<Located> message_location(std::string_view msg) {
-    auto number = [](std::string_view s, int& v) {
-        return !s.empty() && std::from_chars(s.data(), s.data() + s.size(), v).ec == std::errc{}
-            && v > 0;
-    };
-    const auto end = msg.find(": ");
-    if (end == std::string_view::npos || end == 0) return std::nullopt;
-    auto loc = msg.substr(0, end);
-    if (loc.find(' ') != std::string_view::npos && loc.find('/') == std::string_view::npos
-        && loc.find('\\') == std::string_view::npos)
-        return std::nullopt;
-    Located l;
-    int a = 0, b = 0;
-    auto c2 = loc.rfind(':');
-    if (c2 != std::string_view::npos && c2 > 1 && number(loc.substr(c2 + 1), a)) {
-        auto head = loc.substr(0, c2);
-        auto c1 = head.rfind(':');
-        if (c1 != std::string_view::npos && c1 > 1 && number(head.substr(c1 + 1), b)) {
-            l.path = std::string(head.substr(0, c1)); l.line = b; l.column = a;
-        } else {
-            l.path = std::string(head); l.line = a;
-        }
-        return l;
-    }
-    if (msg.substr(end + 2).starts_with("error: ") || msg.substr(end + 2).starts_with("warning: ")) {
-        l.path = std::string(loc);
-        return l;
-    }
-    return std::nullopt;
-}
+std::optional<Located> message_location(std::string_view msg);
 
 // A diagnostic without a range whose message begins with a location carries
 // that location as `path` and `range` (docs/50 §2): a caller that already
 // named the file keeps its spelling of it, and gains the line.
-inline nlohmann::json to_json(const Diagnostic& in) {
-    Diagnostic d = in;
-    if (!d.range) {
-        if (auto l = message_location(d.message);
-            l && (d.path.empty() || std::filesystem::path(l->path).filename()
-                                        == std::filesystem::path(d.path).filename())) {
-            if (d.path.empty()) d.path = l->path;
-            if (l->line > 0) {
-                const int col = std::max(l->column, 1);
-                d.range = Range{{l->line, col}, {l->line, col}};
-            }
-        }
-    }
-    nlohmann::json j{
-        {"code",     d.code},
-        {"severity", std::string(severity_name(d.severity))},
-        {"source",   "mcpp"},
-        {"message",  d.message},
-    };
-    if (!d.path.empty()) j["path"] = d.path;
-    if (!d.shown) j["shown"] = false;
-    if (!d.suggestions.empty()) j["suggestions"] = d.suggestions;
-    if (d.range) {
-        j["range"] = {
-            {"start", {{"line", d.range->start.line}, {"column", d.range->start.column}}},
-            {"end",   {{"line", d.range->end.line},   {"column", d.range->end.column}}},
-        };
-    }
-    return j;
-}
+nlohmann::json to_json(const Diagnostic& in);
 
 // THE FEATURES A CLIENT GATES ON (docs/50 §4, design 2026-10-30 part 2 §4.3).
 // `kinds` say which schemas the output follows and `commands` which commands
@@ -302,13 +239,152 @@ inline constexpr std::array<std::string_view, 17> kFeatures{{
 // The same list as JSON: `--protocol-version` and every envelope's `mcpp` field
 // carry it, so a client's one `self env` learns the version and the features
 // together (design 2026-10-30 part 2 §4.3).
-inline nlohmann::json features_json() {
+nlohmann::json features_json();
+
+nlohmann::json to_json(const Envelope& e);
+
+// THE TEXT OF A DOCUMENT THAT CARRIES WHAT A PROGRAM WROTE (design 2026-11-19
+// §20 T3). JSON is UTF-8 (RFC 8259 §8.1), and no program's bytes may end mcpp
+// with an internal error, as a compiler's GBK diagnostic did when it reached
+// `result.json` (mcpp#970): a sequence that is not UTF-8 is written as U+FFFD.
+// A program's text is decoded where mcpp reads it (T2), so what this replaces
+// is a byte a program wrote as UTF-8 and was not -- a GCC diagnostic quoting a
+// Latin-1 source line; the terminal and the logs keep it as written.
+template <class Json>
+inline std::string text(const Json& document, int indent = -1) {
+    return document.dump(indent, ' ', false, Json::error_handler_t::replace);
+}
+
+// Serialise and write to stdout. Two spaces, trailing newline: a client reads
+// it with a JSON parser either way, and a person reading a bug report should
+// not have to reformat it first.
+void emit(const Envelope& e);
+
+// ── Negotiation ────────────────────────────────────────────────────────────
+//
+// `mcpp --protocol-version`. Answers three things a client would otherwise
+// have to discover by spawning commands and interpreting failures: which
+// envelope versions, which kinds at which versions, and what each command
+// does before it prints anything.
+// The caller supplies the table. This module deliberately does NOT know which
+// commands exist: the effects of `self env` are a fact about `self env`, and
+// belong next to where it is declared. Keeping the list here would mean adding
+// a command in one file and remembering to describe it in another.
+struct CommandEffects { std::string_view command; std::vector<Effect> effects; };
+
+nlohmann::json protocol_document(
+        const std::vector<CommandEffects>& commands);
+
+// ── Output format selection ────────────────────────────────────────────────
+//
+// One spelling in the core (`--format <value>`), with `--json` accepted for
+// ever at the entry points. Same shape as `toolchain/compat.cppm`: the only
+// place that knows the old spelling is the boundary, and no deprecation
+// warning is ever printed — clients already parse this output, and a warning
+// would land in the middle of it.
+//
+// IMPORTANT, and the reason `--json` is not merely an alias: the two are not
+// the same OUTPUT. `cache list --json` has shipped with `{root, entries}` at
+// the top level and this repository's own e2e asserts those keys. Wrapping
+// that in an envelope is a breaking change. So `--json` keeps the legacy
+// payload for ever, and `--format json` is the enveloped one. Spelling
+// compatibility is not payload compatibility, and treating them as the same
+// thing is how a published contract gets broken quietly.
+enum class Format { Human, LegacyJson, Json };
+
+// Unknown values are NOT decided here — the caller reports them, because only
+// the caller knows the command name for the message. See `unsupported_format`.
+std::optional<Format> parse_format(std::string_view v);
+
+// The message for an unsupported `--format`. Goes to stderr with exit 2 (the
+// caller does that): a request that does not yet know what it will be given
+// must not write into the channel the protocol owns, and a client that finds
+// no JSON on stdout has its answer.
+std::string unsupported_format(std::string_view got);
+
+} // namespace mcpp::wire
+
+module :private;
+
+import mcpp.version;
+import mcpp.effects;
+
+namespace mcpp::wire {
+
+int kind_version(std::string_view kind) {
+    for (auto const& k : kKinds) if (k.kind == kind) return k.version;
+    return 0;
+}
+
+std::optional<Located> message_location(std::string_view msg) {
+    auto number = [](std::string_view s, int& v) {
+        return !s.empty() && std::from_chars(s.data(), s.data() + s.size(), v).ec == std::errc{}
+            && v > 0;
+    };
+    const auto end = msg.find(": ");
+    if (end == std::string_view::npos || end == 0) return std::nullopt;
+    auto loc = msg.substr(0, end);
+    if (loc.find(' ') != std::string_view::npos && loc.find('/') == std::string_view::npos
+        && loc.find('\\') == std::string_view::npos)
+        return std::nullopt;
+    Located l;
+    int a = 0, b = 0;
+    auto c2 = loc.rfind(':');
+    if (c2 != std::string_view::npos && c2 > 1 && number(loc.substr(c2 + 1), a)) {
+        auto head = loc.substr(0, c2);
+        auto c1 = head.rfind(':');
+        if (c1 != std::string_view::npos && c1 > 1 && number(head.substr(c1 + 1), b)) {
+            l.path = std::string(head.substr(0, c1)); l.line = b; l.column = a;
+        } else {
+            l.path = std::string(head); l.line = a;
+        }
+        return l;
+    }
+    if (msg.substr(end + 2).starts_with("error: ") || msg.substr(end + 2).starts_with("warning: ")) {
+        l.path = std::string(loc);
+        return l;
+    }
+    return std::nullopt;
+}
+
+nlohmann::json to_json(const Diagnostic& in) {
+    Diagnostic d = in;
+    if (!d.range) {
+        if (auto l = message_location(d.message);
+            l && (d.path.empty() || std::filesystem::path(l->path).filename()
+                                        == std::filesystem::path(d.path).filename())) {
+            if (d.path.empty()) d.path = l->path;
+            if (l->line > 0) {
+                const int col = std::max(l->column, 1);
+                d.range = Range{{l->line, col}, {l->line, col}};
+            }
+        }
+    }
+    nlohmann::json j{
+        {"code",     d.code},
+        {"severity", std::string(severity_name(d.severity))},
+        {"source",   "mcpp"},
+        {"message",  d.message},
+    };
+    if (!d.path.empty()) j["path"] = d.path;
+    if (!d.shown) j["shown"] = false;
+    if (!d.suggestions.empty()) j["suggestions"] = d.suggestions;
+    if (d.range) {
+        j["range"] = {
+            {"start", {{"line", d.range->start.line}, {"column", d.range->start.column}}},
+            {"end",   {{"line", d.range->end.line},   {"column", d.range->end.column}}},
+        };
+    }
+    return j;
+}
+
+nlohmann::json features_json() {
     nlohmann::json f = nlohmann::json::array();
     for (auto n : kFeatures) f.push_back(std::string(n));
     return f;
 }
 
-inline nlohmann::json to_json(const Envelope& e) {
+nlohmann::json to_json(const Envelope& e) {
     nlohmann::json effects = nlohmann::json::array();
     for (auto f : e.effects) effects.push_back(std::string(effect_name(f)));
     // `effects` states what running the command did (docs/50 section 2). Network
@@ -337,38 +413,11 @@ inline nlohmann::json to_json(const Envelope& e) {
     return out;
 }
 
-// THE TEXT OF A DOCUMENT THAT CARRIES WHAT A PROGRAM WROTE (design 2026-11-19
-// §20 T3). JSON is UTF-8 (RFC 8259 §8.1), and no program's bytes may end mcpp
-// with an internal error, as a compiler's GBK diagnostic did when it reached
-// `result.json` (mcpp#970): a sequence that is not UTF-8 is written as U+FFFD.
-// A program's text is decoded where mcpp reads it (T2), so what this replaces
-// is a byte a program wrote as UTF-8 and was not -- a GCC diagnostic quoting a
-// Latin-1 source line; the terminal and the logs keep it as written.
-template <class Json>
-inline std::string text(const Json& document, int indent = -1) {
-    return document.dump(indent, ' ', false, Json::error_handler_t::replace);
-}
-
-// Serialise and write to stdout. Two spaces, trailing newline: a client reads
-// it with a JSON parser either way, and a person reading a bug report should
-// not have to reformat it first.
-inline void emit(const Envelope& e) {
+void emit(const Envelope& e) {
     std::println("{}", text(to_json(e), 2));
 }
 
-// ── Negotiation ────────────────────────────────────────────────────────────
-//
-// `mcpp --protocol-version`. Answers three things a client would otherwise
-// have to discover by spawning commands and interpreting failures: which
-// envelope versions, which kinds at which versions, and what each command
-// does before it prints anything.
-// The caller supplies the table. This module deliberately does NOT know which
-// commands exist: the effects of `self env` are a fact about `self env`, and
-// belong next to where it is declared. Keeping the list here would mean adding
-// a command in one file and remembering to describe it in another.
-struct CommandEffects { std::string_view command; std::vector<Effect> effects; };
-
-inline nlohmann::json protocol_document(
+nlohmann::json protocol_document(
         const std::vector<CommandEffects>& commands) {
     nlohmann::json kinds = nlohmann::json::object();
     for (auto const& k : kKinds) kinds[std::string(k.kind)] = k.version;
@@ -391,36 +440,14 @@ inline nlohmann::json protocol_document(
     };
 }
 
-// ── Output format selection ────────────────────────────────────────────────
-//
-// One spelling in the core (`--format <value>`), with `--json` accepted for
-// ever at the entry points. Same shape as `toolchain/compat.cppm`: the only
-// place that knows the old spelling is the boundary, and no deprecation
-// warning is ever printed — clients already parse this output, and a warning
-// would land in the middle of it.
-//
-// IMPORTANT, and the reason `--json` is not merely an alias: the two are not
-// the same OUTPUT. `cache list --json` has shipped with `{root, entries}` at
-// the top level and this repository's own e2e asserts those keys. Wrapping
-// that in an envelope is a breaking change. So `--json` keeps the legacy
-// payload for ever, and `--format json` is the enveloped one. Spelling
-// compatibility is not payload compatibility, and treating them as the same
-// thing is how a published contract gets broken quietly.
-enum class Format { Human, LegacyJson, Json };
-
-// Unknown values are NOT decided here — the caller reports them, because only
-// the caller knows the command name for the message. See `unsupported_format`.
-inline std::optional<Format> parse_format(std::string_view v) {
+std::optional<Format> parse_format(std::string_view v) {
     if (v == "json") return Format::Json;
     return std::nullopt;
 }
 
-// The message for an unsupported `--format`. Goes to stderr with exit 2 (the
-// caller does that): a request that does not yet know what it will be given
-// must not write into the channel the protocol owns, and a client that finds
-// no JSON on stdout has its answer.
-inline std::string unsupported_format(std::string_view got) {
+std::string unsupported_format(std::string_view got) {
     return std::format("unsupported --format '{}'; expected: json", got);
 }
 
-}  // namespace mcpp::wire
+} // namespace mcpp::wire
+

@@ -69,6 +69,7 @@ standard    = "c++23"              # C++ standard (default c++23; can be set to 
 description = "My awesome app"     # Description (optional)
 license     = "MIT"                # License (optional)
 license_files = ["LICENSE", "ThirdPartyNotices.txt"]   # 许可证与声明文件（可选）
+agent_skill_doc = "docs/skill.md"  # 写给 agent 的用法（可选；缺省为 README.md 的前 100 行）
 authors     = ["Alice", "Bob"]     # Author list (optional)
 repo        = "https://github.com/user/myapp"  # Repository URL (optional)
 ```
@@ -95,6 +96,12 @@ repo        = "https://github.com/user/myapp"  # Repository URL (optional)
 `share/licenses/<包>/`，角色为 `metadata`。未写这个键的包取引擎的缺省值：包根下的 `{LICENSE,LICENCE,COPYING,NOTICE}*`，
 所以多数包不必写；许可证文件在别处的包写明它们。两者都找不到文件的包在打包报告中列出，声明的通配符没有匹配时给出警告。
 描述符在 `mcpp` 段写同名的键。
+
+`agent_skill_doc` *（2026.12.6.1+）* 陈述 `mcpp info <包> --agent-skill-doc` 输出的文件：包的作者写给 agent 的用法——
+导入哪个模块、最小的程序、有哪些特性。路径的形式输出全文；`{ path = "README.md", lines = 150 }` 输出前 `lines` 行；
+不写时输出包根的 `README.md` 的前 100 行。读者以 `--lines <n|all>` 覆盖行数。路径相对包根且留在包内；前言（`---`
+之间的 `name`、`description`）不输出。`mcpp publish` 拒绝包中没有或 HEAD 未跟踪的陈述文件
+（`agent-skill-doc-unpublished`），超过 300 行时给出警告。描述符在 `mcpp` 段写同名的键，路径相对载荷的根。
 - `c++fly`：`c++latest` **加上所用工具链能启用的每一项实验性标准特性**
   （语言特性加标准库）。在 GCC ≥ 16 上会打开 C++26 反射（`-freflection`）
   与 contracts；在 Clang/libc++ 上会加上 `-fexperimental-library`；工具链

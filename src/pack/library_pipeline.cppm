@@ -24,6 +24,32 @@ export module mcpp.pack.library_pipeline;
 
 import std;
 import mcpp.diag;   // SPEC-008 W2 (#734 E6)
+import mcpp.pack;
+
+namespace mcpp::pack {
+
+// `mcpp pack <target>` for a `kind = "lib"` / `"shared"` target.
+//
+// `triples` is the `--target` list; empty means "this host". Each entry gets
+// its own prepare+build, so the artifacts really are the ones this run made —
+// the packer never searches `target/` for something that looks right.
+//
+// `report`, when given, receives what `mcpp pack --message-format json` states
+// (#649 E9): the package produced and the canonical triple of each leg.
+export struct LibraryPackReport {
+    std::filesystem::path    artifact;
+    std::vector<std::string> targets;
+};
+
+export int build_and_pack_library(const std::string& targetName,
+                                  const std::vector<std::string>& triples,
+                                  const mcpp::pack::Options& opts,
+                                  LibraryPackReport* report = nullptr);
+
+} // namespace mcpp::pack
+
+module :private;
+
 import mcpp.build.backend;
 import mcpp.build.ninja;
 import mcpp.build.plan;
@@ -33,7 +59,6 @@ import mcpp.build.flags;      // profile_descriptor
 import mcpp.manifest;
 import mcpp.modgraph.graph;
 import mcpp.modgraph.scanner;
-import mcpp.pack;
 import mcpp.pack.abi_tag;
 import mcpp.pack.interface;
 import mcpp.pack.library;
@@ -107,23 +132,10 @@ std::vector<std::filesystem::path> extras_of(const mcpp::manifest::Manifest& m,
 
 } // namespace
 
-// `mcpp pack <target>` for a `kind = "lib"` / `"shared"` target.
-//
-// `triples` is the `--target` list; empty means "this host". Each entry gets
-// its own prepare+build, so the artifacts really are the ones this run made —
-// the packer never searches `target/` for something that looks right.
-//
-// `report`, when given, receives what `mcpp pack --message-format json` states
-// (#649 E9): the package produced and the canonical triple of each leg.
-export struct LibraryPackReport {
-    std::filesystem::path    artifact;
-    std::vector<std::string> targets;
-};
-
-export int build_and_pack_library(const std::string& targetName,
+int build_and_pack_library(const std::string& targetName,
                                   const std::vector<std::string>& triples,
                                   const mcpp::pack::Options& opts,
-                                  LibraryPackReport* report = nullptr)
+                                  LibraryPackReport* report)
 {
     std::vector<std::string> legs = triples;
     if (legs.empty()) legs.push_back({});   // one leg, this host
@@ -665,3 +677,4 @@ export int build_and_pack_library(const std::string& targetName,
 }
 
 } // namespace mcpp::pack
+

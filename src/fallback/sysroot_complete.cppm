@@ -14,6 +14,15 @@ export namespace mcpp::fallback {
 // payload xpkgs. Called when GCC's probed sysroot exists but may
 // be missing the glibc headers.
 void ensure_sysroot_complete(const std::filesystem::path& sysroot,
+                             const mcpp::toolchain::PayloadPaths& pp);
+
+} // namespace mcpp::fallback
+
+module :private;
+
+namespace mcpp::fallback {
+
+void ensure_sysroot_complete(const std::filesystem::path& sysroot,
                              const mcpp::toolchain::PayloadPaths& pp) {
     if (sysroot.empty()) return;
 
@@ -43,3 +52,4 @@ void ensure_sysroot_complete(const std::filesystem::path& sysroot,
 }
 
 } // namespace mcpp::fallback
+

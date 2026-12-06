@@ -14,7 +14,7 @@ src/build/runtime_validation.cppm 3
 src/build/schedule/compiler_transaction.cppm 2
 src/build/schedule/detach_codegen.cppm 2
 src/config.cppm 1
-src/home/files.cpp 1
+src/home/files.cppm 1
 src/modgraph/scanner.cppm 1
 src/pack/distribution.cppm 2
 src/pack/pack.cppm 5
@@ -25,6 +25,6 @@ src/provider/xlings/xlings.cpp 1
 src/runtime/binding.cppm 4
 src/runtime/elf.cppm 2
 src/toolchain/base_probe.cppm 4
-src/toolchain/clang.cpp 2
+src/toolchain/clang.cppm 2
 src/toolchain/post_install.cppm 3
 src/toolchain/registry.cppm 2

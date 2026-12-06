@@ -6,7 +6,6 @@
 export module mcpp.build.record;
 
 import std;
-import nlohmann.json;
 
 export namespace mcpp::build::record {
 
@@ -80,7 +79,11 @@ Totals totals(const Record& r);
 void keep(Record r);
 std::vector<Record> kept();
 
-}  // namespace mcpp::build::record
+} // namespace mcpp::build::record
+
+module :private;
+
+import nlohmann.json;
 
 namespace mcpp::build::record {
 

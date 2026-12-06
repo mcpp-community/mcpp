@@ -47,9 +47,6 @@ export module mcpp.build.resources;
 import std;
 import mcpp.manifest;
 import mcpp.toolchain.detect;
-import mcpp.toolchain.triple;
-import mcpp.version_req;
-import mcpp.run;
 
 export namespace mcpp::build::resources {
 
@@ -196,6 +193,12 @@ compile_utf8_manifest(const mcpp::toolchain::Toolchain& tc,
                       std::string_view                  stem);
 
 } // namespace mcpp::build::resources
+
+module :private;
+
+import mcpp.toolchain.triple;
+import mcpp.version_req;
+import mcpp.run;
 
 namespace mcpp::build::resources {
 

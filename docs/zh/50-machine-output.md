@@ -411,8 +411,8 @@ mcpp self config --format json
                "artifact": true, "default": true}],
   "retention": {"cacheUnusedDays": 30, "buildKeepDays": 3},
   "provider": {
-    "name": "xlings", "pinned": "2026.12.5.2", "installed": true,
-    "version": "2026.12.5.2", "protocol": "1.20",
+    "name": "xlings", "pinned": "2026.12.5.3", "installed": true,
+    "version": "2026.12.5.3", "protocol": "1.20",
     "binary": "/home/u/.mcpp/registry/bin/xlings", "binaryMode": "bundled",
     "home": "/home/u/.mcpp/registry", "borrowed": false,
     "upstreams": [], "archives": [], "archivesFrom": "",
@@ -650,6 +650,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `static-tls-image` | 精确 `exports` 表明宿主以 `dlopen` 加载的共享镜像，以静态 TLS 块（`DF_STATIC_TLS`）占用的大小超过 C 库为这类镜像提供的余量（2026.11.27.1+） |
 | `soname-collision` | 同一次构建的两个共享库以同一个名字加载，即文件名或陈述的 `soname` 相同（2026.11.27.1+） |
 | `build-program-unpublished-input` | `mcpp publish`：包的构建程序读到了包的归档不含的文件——包目录之外的文件，或 HEAD 未跟踪的文件（2026.11.21.1+） |
+| `agent-skill-doc-unpublished` | `mcpp publish`：`[package] agent_skill_doc` 所陈述的文件不在包中，或 HEAD 未跟踪它（2026.12.6.1+） |
 | `companion-too-old` | 工具链旁写明的配套载荷（`companions = { binutils = … }`）低于工具链载荷声明的版本（SPEC-006 §2.9） |
 | `tool-version-conflict` | 两处声明把同一个 xlings 包定在不能同时成立的两个版本上 |
 | `shared-library-cxx-runtime` | 图所在的构建中，C++ 运行时是一个包，而某个依赖的 C++ 共享库没有声明私有副本 |
@@ -1160,8 +1161,9 @@ mcpp search [keyword] --format json
 ```
 
 `data` 为 `keyword`（未给出时为 `""`，此时列出全部包）与 `packages`：每个包一条
-记录，含 `id`（`namespace:name`）、`namespace`、`name`、`index`、`description`、
-`licenses`、`repo` 与 `versions`（最新在前）。每个索引只读一次；命令不需要工程。
+记录，含 `id`（`namespace:name`）、`identity`（`mcpp add` 接受的名字：mcpp 包为 `namespace.name`，提供者的包为
+`index:name`，2026.12.6.1+）、`kind`（`package` 或 `tool`，2026.12.6.1+）、`namespace`、`name`、`index`、
+`description`、`licenses`、`repo` 与 `versions`（最新在前；`latest` 这样的别名不是版本）。每个索引只读一次；命令不需要工程。
 
 mcpp 索引中的包带 `features`（2026.11.21.1+）：最新版本（`versions` 的第一项）的回答，取自 home 中已有的内容；
 查询不安装任何东西。提供方作为自身载荷提供、不是 mcpp 包的条目不带该字段。
@@ -1197,6 +1199,14 @@ mcpp info <namespace>.<name>[@<version>] --format json
 `mcppPackage`（mcpp 是否读取它的清单）、`features`（与 `mcpp.search` 相同，针对 `version`；不是 mcpp 包时为
 `null`）、`stated`（工程清单写有该包时为 `table` 与 `version`，否则为 `null`）、`locked`（`mcpp.lock` 持有的版本，
 否则为 `null`）与 `add`（对应 `version` 的 `mcpp add` 一行）。不安装任何东西。
+
+2026.12.6.1 增加 `identity` 与 `kind`（与 `mcpp.search` 相同），接受提供者的包（`xim:fx`：`kind` 为 `"tool"`，
+`features`、`manifest` 与 `agentSkillDoc` 为 `null`），并增加 home 对 `version` 所持有的内容：`manifest`（`state`：
+`read`、`not-fetched` 或 `unreadable`；`from`：`index` 或 `payload`；`version`，home 只持有另一个版本时为所读的版本）、
+`modules`（`name`，特性加入的模块另有 `feature`）、`dependencies`（`name`、`requirement`：版本、`path` 或 `git`）、
+`buildDependencies`（`name`、`reexport`）、`templates` 与
+`agentSkillDoc`（`state`、`path`、`lines`、`stated`、`description`）。工程之内，`version` 为 `mcpp.lock` 所锁的版本。
+`--fetch` 先下载这一个载荷。
 
 ### `mcpp.index` —— 注册表与工程的索引
 

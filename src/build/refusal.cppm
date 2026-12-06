@@ -32,8 +32,6 @@
 export module mcpp.build.refusal;
 
 import std;
-import mcpp.effects;
-import mcpp.surface;
 
 export namespace mcpp::build::refusal {
 
@@ -225,6 +223,10 @@ enum class Code {
     // track -- so the consumer's copy of `build.mcpp` cannot be compiled
     // (design 2026-11-21, build programs' inputs §3.4).
     BuildProgramUnpublishedInput,
+    // `mcpp publish`: the file `[package] agent_skill_doc` names is not in the
+    // package, or HEAD does not track it, so the archive does not carry the
+    // sheet `mcpp info <package> --agent-skill-doc` reads (design 2026-12-06 §4.6.1).
+    AgentSkillDocUnpublished,
     // A companion the project states beside its toolchain (`companions =
     // { binutils = … }`) is older than the one the toolchain's payload
     // declares (SPEC-006 §2.9).
@@ -344,6 +346,8 @@ constexpr std::string_view name(Code c) {
                                          return "platform-phase-directive";
         case Code::BuildProgramUnpublishedInput:
                                          return "build-program-unpublished-input";
+        case Code::AgentSkillDocUnpublished:
+                                         return "agent-skill-doc-unpublished";
         case Code::CompanionTooOld:      return "companion-too-old";
         case Code::ArtifactUnavailableOffline:
                                          return "artifact-unavailable-offline";
@@ -384,6 +388,11 @@ Code take_refused();
 std::vector<Code> codes();
 
 } // namespace mcpp::build::refusal
+
+module :private;
+
+import mcpp.effects;
+import mcpp.surface;
 
 // ── implementation ──────────────────────────────────────────────────────────
 

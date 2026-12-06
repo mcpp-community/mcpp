@@ -15,11 +15,6 @@
 export module mcpp.home;
 
 import std;
-import mcpplibs.os.platform;
-import mcpp.invocation;
-import mcpp.build.command_line;
-import mcpp.home.files;
-import mcpp.libs.toml;
 
 export namespace mcpp::home {
 
@@ -38,7 +33,6 @@ std::filesystem::path system_root();
 // whether `home` has it.
 inline constexpr std::string_view kHomeMarker = ".mcpp-home";
 bool is_system_home(const std::filesystem::path& home);
-
 
 // $MCPP_HOME. See root() below for the resolution order.
 std::filesystem::path root();
@@ -96,6 +90,14 @@ std::filesystem::path legacy_bmi_root();
 void mark_project_state(const std::filesystem::path& dir);
 
 } // namespace mcpp::home
+
+module :private;
+
+import mcpplibs.os.platform;
+import mcpp.invocation;
+import mcpp.build.command_line;
+import mcpp.home.files;
+import mcpp.libs.toml;
 
 namespace mcpp::home {
 

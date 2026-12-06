@@ -39,7 +39,6 @@
 export module mcpp.build.source_digest;
 
 import std;
-import mcpp.toolchain.fingerprint;   // hash_file / hash_string
 
 export namespace mcpp::build {
 
@@ -49,7 +48,11 @@ export namespace mcpp::build {
 std::string source_tree_digest(const std::filesystem::path& root,
                                const std::filesystem::path& statCache);
 
-}  // namespace mcpp::build
+} // namespace mcpp::build
+
+module :private;
+
+import mcpp.toolchain.fingerprint;   // hash_file / hash_string
 
 namespace mcpp::build {
 

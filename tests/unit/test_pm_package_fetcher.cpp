@@ -189,7 +189,7 @@ UTest resolves_custom_namespace_descriptor_under_non_canonical_filename{"PmPacka
 // .xlings.json index_repos reader so the enriched, actionable error shape is
 // locked without needing a live (failing) multi-repo xlings.
 
-UTest install_failure_diagnostic_flags_multi_repo_gap{"PmPackageFetcher/InstallFailureDiagnosticFlagsMultiRepoGap", [] {
+UTest install_failure_diagnostic_names_the_repos{"PmPackageFetcher/InstallFailureDiagnosticNamesTheRepos", [] {
     std::vector<std::string> repos = {
         "mcpplibs -> https://example/mcpplibs",
         "myindex  -> https://example/myindex",
@@ -204,9 +204,10 @@ UTest install_failure_diagnostic_flags_multi_repo_gap{"PmPackageFetcher/InstallF
     expect(ne(msg.find("2 index repos"), std::string::npos));
     expect(ne(msg.find("mcpplibs"), std::string::npos));
     expect(ne(msg.find("myindex"), std::string::npos));
-    // Flags the known ≥2-repo xlings gap and links the tracking issue.
-    expect(ne(msg.find("#238"), std::string::npos));
-    expect(ne(msg.find("openxlings/xlings"), std::string::npos));
+    // The pinned xlings resolves two or more project indices (xlings#374):
+    // the message no longer attributes the failure to that gap.
+    expect(eq(msg.find("#238"), std::string::npos));
+    expect(eq(msg.find("known xlings resolution gap"), std::string::npos));
     // No child error → points at MCPP_VERBOSE for the raw output.
     expect(ne(msg.find("MCPP_VERBOSE"), std::string::npos));
 }};

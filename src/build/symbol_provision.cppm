@@ -171,6 +171,8 @@ Report not_evaluated(std::string reason);
 
 } // namespace mcpp::build::symbol_provision
 
+module :private;
+
 namespace mcpp::build::symbol_provision {
 
 std::string_view to_string(Status status) {

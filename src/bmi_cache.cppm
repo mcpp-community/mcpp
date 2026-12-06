@@ -60,8 +60,6 @@ export module mcpp.bmi_cache;
 
 import std;
 import nlohmann.json;
-import mcpp.home.files;
-import mcpp.toolchain.fingerprint;   // hash_file, hash_string: an entry's interfaces by content
 
 export namespace mcpp::bmi_cache {
 
@@ -214,7 +212,6 @@ std::expected<DepArtifacts, std::string> resolve_cached(const CacheKey& key);
 // dependency that hit on every build looked stale.
 void touch_accessed(const CacheKey& key);
 
-
 // Copy fresh build outputs from projectTarget/{bmiDirName,obj} into the entry,
 // then write entry.json last as the sentinel.
 std::expected<void, std::string>
@@ -247,6 +244,11 @@ std::filesystem::path cached_bmi_path(const CacheKey& key, std::string_view base
 std::filesystem::path cached_obj_path(const CacheKey& key, std::string_view rel);
 
 } // namespace mcpp::bmi_cache
+
+module :private;
+
+import mcpp.home.files;
+import mcpp.toolchain.fingerprint;   // hash_file, hash_string: an entry's interfaces by content
 
 namespace mcpp::bmi_cache {
 

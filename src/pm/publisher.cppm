@@ -8,13 +8,10 @@ export module mcpp.pm.publisher;
 
 import std;
 import mcpp.manifest;
-import mcpp.diag;
-import mcpp.run;
 // `cfgpred::os_only_platforms` (#630 item 7) — the standalone half of
 // `mcpp.build.prepare`, carrying no dependency on the rest of it (see that
 // module's header comment), which is what makes it importable from the
 // publish side without pulling in the build plan.
-import mcpp.build.prepare_inputs;
 
 export namespace mcpp::pm {
 
@@ -114,6 +111,12 @@ ReleaseInfo make_release_info(std::string_view version,
                               std::string_view sha256);
 
 } // namespace mcpp::pm
+
+module :private;
+
+import mcpp.diag;
+import mcpp.run;
+import mcpp.build.prepare_inputs;
 
 namespace mcpp::pm {
 

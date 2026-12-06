@@ -398,8 +398,10 @@ std::string toolchain_request_identity() {
     std::string targets;
     std::error_code ec;
     const auto configFile = mcpp::home::root() / "config.toml";
+    // A machine file is read as config.toml's load reads it (mcpp#1043): the later of two definitions.
+    constexpr mcpp::libs::toml::ParseOptions machine{.duplicates = mcpp::libs::toml::Duplicates::last};
     auto target_table = [&](const std::filesystem::path& file) {
-        auto doc = mcpp::libs::toml::parse_file(file);
+        auto doc = mcpp::libs::toml::parse_file(file, machine);
         // `[host]` too: the host graph's platform (SPEC-013 §6.1).
         if (!doc || (!doc->get_table("target") && !doc->get_table("host"))) return;
         std::ifstream is(file, std::ios::binary);
@@ -409,7 +411,7 @@ std::string toolchain_request_identity() {
         targets += std::format("{:016x}", h);
     };
     if (std::filesystem::exists(configFile, ec)) {
-        if (auto doc = mcpp::libs::toml::parse_file(configFile))
+        if (auto doc = mcpp::libs::toml::parse_file(configFile, machine))
             machineDefault = doc->get_string("toolchain.default").value_or("");
         target_table(configFile);
     }
@@ -8597,30 +8599,68 @@ std::vector<std::filesystem::path> configuration_dirs(const std::filesystem::pat
     return out;
 }
 
+// A tree removed, its files' bytes summed by the same walk that removes them
+// (design 2026-12-06 §4.4): no second pass to say how much was freed. A link
+// is removed, never followed. The first failure stops the walk.
+std::expected<std::uintmax_t, std::string> remove_counted(const std::filesystem::path& dir) {
+    std::uintmax_t bytes = 0;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code sec;
+        const auto status = it->symlink_status(sec);
+        if (std::filesystem::is_directory(status)) {
+            auto below = remove_counted(it->path());
+            if (!below) return below;
+            bytes += *below;
+            continue;
+        }
+        if (std::filesystem::is_regular_file(status)) bytes += it->file_size(sec);
+        if (!std::filesystem::remove(it->path(), sec) && sec)
+            return std::unexpected(std::format("cannot remove {}: {}", it->path().generic_string(), sec.message()));
+    }
+    if (ec) return std::unexpected(std::format("cannot read {}: {}", dir.generic_string(), ec.message()));
+    if (std::filesystem::remove(dir, ec); ec)
+        return std::unexpected(std::format("cannot remove {}: {}", dir.generic_string(), ec.message()));
+    return bytes;
+}
+
 export int clean_project(bool wipe_bmi) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
-    if (!root) { std::println(libc::stderr(), "error: not in an mcpp package"); return 2; }
+    if (!root) {
+        mcpp::ui::error("not in an mcpp package\n  help: run it in a directory with mcpp.toml");
+        return 2;
+    }
     std::error_code ec;
-    // Each configuration's compiler runs are retired first (§10.3 D); one a
-    // build holds keeps target/ as it is.
-    for (const auto& dir : configuration_dirs(*root / "target"))
-        if (auto retired = mcpp::build::schedule::detach::retire_compiler_runs(dir); !retired) {
-            std::println(libc::stderr(), "error: {}", retired.error());
+    const auto target = *root / "target";
+    if (!std::filesystem::exists(target, ec)) {
+        mcpp::ui::status("Removed", "nothing: target/ does not exist");
+    } else {
+        // Each configuration's compiler runs are retired first (§10.3 D); one a
+        // build holds keeps target/ as it is.
+        const auto configurations = configuration_dirs(target);
+        for (const auto& dir : configurations)
+            if (auto retired = mcpp::build::schedule::detach::retire_compiler_runs(dir); !retired) {
+                mcpp::ui::error(retired.error());
+                return 1;
+            }
+        auto removed = remove_counted(target);
+        if (!removed) {
+            mcpp::ui::error(removed.error());
             return 1;
         }
-    std::filesystem::remove_all(*root / "target", ec);
-    if (ec) {
-        std::println(libc::stderr(), "error: cannot remove target/: {}", ec.message());
-        return 1;
+        mcpp::ui::status("Removed", std::format("target/ ({} configuration{}, {})", configurations.size(),
+                                                configurations.size() == 1 ? "" : "s",
+                                                mcpp::bmi_cache::human_bytes(*removed)));
     }
-    mcpp::ui::line(std::format("Cleaned: {}", (*root / "target").string()));
-
     if (wipe_bmi) {
-        auto cache = mcpp::toolchain::default_cache_root();
-        std::filesystem::remove_all(cache, ec);
-        mcpp::ui::line(std::format("Cleaned build cache: {}", cache.string()));
-        mcpp::ui::line("  (`mcpp cache clean --legacy` also removes the unused "
-                       "pre-v1 cache, if any)");
+        const auto cache = mcpp::toolchain::default_cache_root();
+        auto removed = std::filesystem::exists(cache, ec) ? remove_counted(cache) : std::uintmax_t{0};
+        if (!removed) {
+            mcpp::ui::error(removed.error());
+            return 1;
+        }
+        mcpp::ui::status("Removed", std::format("build cache {} ({})", cache.generic_string(),
+                                                mcpp::bmi_cache::human_bytes(*removed)));
     }
     return 0;
 }
@@ -8762,7 +8802,7 @@ export std::int64_t configured_keep_days() {
     std::error_code ec;
     const auto config = mcpp::home::root() / "config.toml";
     if (fs::exists(config, ec))
-        if (auto doc = mcpp::libs::toml::parse_file(config))
+        if (auto doc = mcpp::libs::toml::parse_file(config, {.duplicates = mcpp::libs::toml::Duplicates::last}))
             days = doc->get_int("build.keep_days").value_or(days);
     return days;
 }
@@ -8773,7 +8813,10 @@ std::optional<std::uintmax_t> target_budget(const std::filesystem::path& root) {
     for (auto const& file : {root / "mcpp.toml", mcpp::home::root() / "config.toml"}) {
         std::error_code ec;
         if (!std::filesystem::exists(file, ec)) continue;
-        auto doc = mcpp::libs::toml::parse_file(file);
+        // config.toml as its load reads it (mcpp#1043); mcpp.toml as TOML 1.0 does.
+        auto doc = mcpp::libs::toml::parse_file(file, {.duplicates = file.filename() == "config.toml"
+                                                                          ? mcpp::libs::toml::Duplicates::last
+                                                                          : mcpp::libs::toml::Duplicates::refuse});
         if (!doc) continue;
         if (auto v = doc->get_string("build.target_budget"))
             if (auto n = mcpp::bmi_cache::parse_size(*v)) return n;
@@ -9185,8 +9228,11 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
                               removed, removed == 1 ? "y" : "ies", mcpp::bmi_cache::human_bytes(bytes))
                 : std::format("{} build director{} no configuration used for {} days ({}; [build] keep_days in config.toml)",
                               removed, removed == 1 ? "y" : "ies", keepWithinSecs / 86400, mcpp::bmi_cache::human_bytes(bytes)));
-        line(std::format("{} {} director{} ({})", dryRun ? "Would remove" : "Removed", removed,
-                     removed == 1 ? "y" : "ies", mcpp::bmi_cache::human_bytes(bytes)));
+        if (!quiet)
+            mcpp::ui::status(dryRun ? "Would remove" : "Removed",
+                             std::format("{} stale director{} ({}){}", removed, removed == 1 ? "y" : "ies",
+                                         mcpp::bmi_cache::human_bytes(bytes),
+                                         kept ? std::format("; {} kept (--older-than)", kept) : std::string{}));
     }
     return failed ? 1 : 0;
 }
