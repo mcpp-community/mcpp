@@ -31,6 +31,11 @@ void record_invocation(const mcpplibs::cmdline::App& app, const mcpplibs::cmdlin
 // out of it, `--protocol-version` answers before it -- so the parsed record never holds them.
 void record_global_flags(const mcpplibs::cmdline::App& app, int argc, char** argv);
 
+// A help the parser answered, recorded as used: `help <command>...` is a command of the surface
+// that the parser answers before any action runs, so the parsed record never holds it.
+void record_answered(const mcpplibs::cmdline::App& app, const mcpplibs::cmdline::ParseError& answered,
+                     int argc, char** argv);
+
 } // namespace mcpp::cli
 
 module :private;
@@ -158,6 +163,14 @@ void record_global_flags(const cl::App& app, int argc, char** argv) {
         const auto name = a.substr(2, eq == std::string_view::npos ? std::string_view::npos : eq - 2);
         if (declares(root, name) && !parser_added("", name)) sf::exercised(sf::kFlag, sf::flag_name("", name));
     }
+}
+
+void record_answered(const cl::App& app, const cl::ParseError& answered, int argc, char** argv) {
+    if (std::getenv(std::string(sf::kRecordEnv).c_str()) == nullptr) return;
+    // The parser reads `help` as a command only as the first word, as it is read here.
+    if (answered.kind != cl::ParseError::help || argc < 2 || std::string_view(argv[1]) != "help") return;
+    const Node root = cl::snapshot(app);
+    if (find_sub(root, "help") != nullptr) sf::exercised(sf::kCommand, "help");
 }
 
 }  // namespace mcpp::cli
