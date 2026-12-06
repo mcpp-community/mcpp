@@ -4,6 +4,40 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.6.2] - 2026-12-06
+
+### Changed
+
+- On a terminal, a closing `tip:` stands one blank line below a block of results (a report, a
+  list, a card), and a tip is one short sentence: `mcpp info <name> shows a package; mcpp add
+  <name> adds it` after `search`; the table a package goes to is the line `add` prints, the rows
+  `--fetch` adds are the card's (SPEC-012 §3.1).
+- `mcpp remove` names the package's full identity, as `add` does (`Removed mcpplibs.cmdline from
+  [dependencies]`). `toolchain list` sizes its columns by their widest cell, so a long target or
+  toolchain no longer runs into the next column, and writes `-` for a row with no toolchain; the
+  `info` card cuts a row at a terminal's edge with `...`, as `search` does.
+- openkal-platform 0.32.3 is the default platform of the openkal rows: the openkal 0.26.2 family
+  (`openkal.secret`), openkal-image 0.7.4 and openkal-musl 0.30.6. mcpplibs.os 0.4.10 asks for that
+  family (openkal-linux 0.27.4, openkal-macos 0.24.3, openkal-windows 0.23.3), which 0.32.1's version
+  group refused (`openkal-windows is requested as '>=0.23.3, <0.24.0' by mcpplibs.os@0.4.10`).
+
+### Fixed
+
+- On Linux, a text over 256 bytes whose reader is gone (`mcpp --help | head -1`, a sheet, a JSON
+  envelope, `--protocol-version`, a generated file's text) ends mcpp by SIGPIPE, 141 to a shell, as a
+  closed reader ends a shorter one; before, mcpp ended in `std::terminate` with
+  `terminate called after throwing an instance of 'std::system_error'`. libstdc++ 16's `std::print`
+  on musl writes its buffer again after a refused write; mcpp writes a whole result in one write,
+  and mcpplibs.cmdline 0.4.1 writes the help, the sheets and a completion so. `--help` reached it in
+  2026.12.6.1, the others before (mcpp#1027).
+- A root's `override = true` of a package the platform's version group lists is the project's
+  choice throughout: every request of the package, a dependency's too, takes it, and the check
+  after the walk accepts the version it chose; the group's version is named once in the warning.
+  A member a build selects is the root of its build, so its overrides answer the graph's requests;
+  two declarations that override one package differently are refused naming both. Before, the
+  warning announced the override and a dependency's request, or the check after the walk, refused
+  it (mcpp#1045; SPEC-013 §7.5, SPEC-004 §12).
+
 ## [2026.12.6.1] - 2026-12-06
 
 ### Added

@@ -71,11 +71,16 @@ emulator-run)
     A=/data/data/com.termux/files
     adb wait-for-device
     adb install -r "$WORK/termux.apk" >/dev/null
-    adb shell am start -n com.termux/com.termux.app.TermuxActivity >/dev/null
-    for _ in $(seq 1 60); do
-        adb shell run-as com.termux ls "$A/usr/bin/sh" >/dev/null 2>&1 && break
+    # The app unpacks its userland when its activity first runs. Once (2026-12-06) nothing was
+    # unpacked 300 s after the one start and the run then failed as if mcpp had printed nothing,
+    # so the start is repeated each minute, and a userland that never appears is named as such.
+    ready=0
+    for i in $(seq 1 120); do
+        [ $((i % 12)) = 1 ] && adb shell am start -n com.termux/com.termux.app.TermuxActivity >/dev/null 2>&1 || true
+        adb shell run-as com.termux ls "$A/usr/bin/sh" >/dev/null 2>&1 && { ready=1; break; }
         sleep 5
     done
+    [ "$ready" = 1 ] || { echo "FAIL: Termux did not unpack its userland in 600 s; mcpp was not run" | tee -a "$S"; exit 1; }
     for f in mcpp.tar.gz inside.sh; do
         adb push "$WORK/$f" /data/local/tmp/ >/dev/null
         adb shell chmod 644 "/data/local/tmp/$f"

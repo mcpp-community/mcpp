@@ -5084,7 +5084,7 @@ static void emit_test_json(const std::string& memberName, const TestResult& r) {
     }
     if (!r.guide.empty()) record["guide"] = r.guide;
     if (r.launch) record["launch"] = mcpp::build::result::to_json(*r.launch);
-    std::println("{}", mcpp::wire::text(record));
+    mcpp::ui::document(mcpp::wire::text(record) + "\n");
     std::fflush(libc::stdout());
 }
 
@@ -5160,7 +5160,7 @@ static void print_test_guide(std::span<const mcpp::build::TestFramework> framewo
         };
         if (frameworks.empty()) g["suggest"] = {{"dev-dependency", std::format("mcpplibs.mtest = \"{}\"", kMtestRelease)}, {"repo", kMtestRepo}};
         if (members > 1) g["members"] = members;
-        std::println("{}", nlohmann::ordered_json{{"guide", g}}.dump());
+        mcpp::ui::document(nlohmann::ordered_json{{"guide", g}}.dump() + "\n");
         std::fflush(libc::stdout());
         return;
     }
@@ -6178,7 +6178,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                                 if (it.key() != "id") body[it.key()] = *it;
                         }
                         std::scoped_lock lock(reportMutex);
-                        std::println("{}", mcpp::wire::text(nlohmann::ordered_json{{"case", std::move(body)}}));
+                        mcpp::ui::document(mcpp::wire::text(nlohmann::ordered_json{{"case", std::move(body)}}) + "\n");
                         std::fflush(libc::stdout());
                     }
                 };

@@ -109,7 +109,7 @@ int cmd_emit_surface(const cl::App& app, const cl::ParsedArgs& parsed) {
     for (auto const& i : items) text += sf::line(i);
     const auto o = parsed.value("output");
     if (!o) {
-        std::print("{}", text);
+        mcpp::ui::document(text);
         return 0;
     }
     std::error_code ec;

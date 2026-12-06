@@ -271,9 +271,12 @@ repository the request names:
 mcpplibs.os = { version = "0.4.4", override = true }
 ```
 
-- **Where it holds.** On the root's tables and on `[workspace.dependencies]`,
+- **Where it holds.** On the root's tables, on `[workspace.dependencies]`,
   which governs every plan of the workspace's members (declaring a package
-  there does not make a member depend on it). `[dependencies]` governs the
+  there does not make a member depend on it), and on the tables of each member
+  a build selects, the root of its build *(2026.12.6.2+; before, a member's
+  override answered its own request only)*. Two declarations that override one
+  package with different versions or sources are refused, naming both. `[dependencies]` governs the
   build's graph and the tests'; `[dev-dependencies]` the tests' only;
   `[build-dependencies]` the build programs' only. A library that writes it is
   told that it is ignored: the decision is the project's.
@@ -283,7 +286,10 @@ mcpplibs.os = { version = "0.4.4", override = true }
   `--locked` reads the marker as part of the recorded resolution.
 - **The platform's version group.** An override of a package the group lists
   is taken, with a warning that names the group's version: the platform states
-  the defaults, and the project may choose another.
+  the defaults, and the project may choose another. Every request of the
+  package, a dependency's too, takes it, and so does the check after the walk
+  *(2026.12.6.2+; before, a dependency's request or that check refused the
+  version the warning had announced)*.
 - **When it is needed.** Two version requests that no SemVer merge reconciles
   are refused naming both, and the refusal ends with the line that overrides
   the package. Two requests of one build program's resolution are refused the

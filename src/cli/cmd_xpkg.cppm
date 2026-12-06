@@ -50,7 +50,7 @@ namespace {
 // means mcpp emitted invalid JSON, which is a bug worth surfacing loudly
 // rather than papering over.
 void emit_xpkg(std::string_view payload, bool enveloped) {
-    if (!enveloped) { std::println("{}", payload); return; }
+    if (!enveloped) { mcpp::ui::document(std::string(payload) + "\n"); return; }
     auto j = nlohmann::json::parse(payload, nullptr, /*allow_exceptions=*/false);
     if (j.is_discarded()) {
         mcpp::ui::error("internal: xpkg payload is not valid JSON");

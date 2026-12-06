@@ -255,7 +255,7 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed) {
         mcpp::ui::info("sbom", std::format("wrote {} ({} component{})", *o,
             pkgs.size(), pkgs.size() == 1 ? "" : "s"));
     } else {
-        std::print("{}", out);
+        mcpp::ui::document(out);
     }
     return 0;
 }

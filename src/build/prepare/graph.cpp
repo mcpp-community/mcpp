@@ -1973,6 +1973,11 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
                 return std::unexpected(r.error());
             depPackage->selectedMember = true;
             depPackage->memberProducts = state.selectedMembers.at(*selectedMember);
+            // A selected member is the root of its build: its overrides answer the requests of
+            // the graph, as the root's do (mcpp#1045). The virtual root declares only its
+            // members, so every member is read here before any request of a member is walked.
+            if (auto r = step4b_read_member_overrides(state, *state.dep_manifests.back()); !r)
+                return std::unexpected(r.error());
         }
         state.packages.push_back(std::move(*depPackage));
         recordDependencyEdge(state, item.consumerDepIndex, depPackageIndex, spec,
@@ -2166,7 +2171,7 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
     if (auto r = step4b_platform_within_engine(state); !r) return r;
 
     // The root's overrides (T2), before any request is resolved.
-    step4b_read_root_overrides(state);
+    if (auto r = step4b_read_root_overrides(state); !r) return std::unexpected(r.error());
 
     // Seed the worklist from the main manifest. Dev-deps only when the
     // caller wants them; they're never propagated transitively.

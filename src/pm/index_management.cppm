@@ -332,11 +332,10 @@ int search_packages(const std::string& keyword, bool allVersions, bool json) {
     std::optional<PackageKind> section;
     for (auto const& r : rows) {
         if (section != r.named.kind) {
-            if (section) std::println("");
-            section = r.named.kind;
             const bool lib = r.named.kind == PackageKind::Library;
-            std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading,
-                std::format("{} ({}):", lib ? "Libraries" : "Tools and runtimes", lib ? libraries : tools)));
+            mcpp::ui::report_heading(std::format("{} ({}):", lib ? "Libraries" : "Tools and runtimes", lib ? libraries : tools),
+                                     /*first=*/!section);
+            section = r.named.kind;
         }
         const std::string version = r.versions.empty() ? std::string("-") : r.versions.front();
         const std::size_t column = 2 + nameWidth + 3 + versionWidth + 3;
@@ -350,16 +349,9 @@ int search_packages(const std::string& keyword, bool allVersions, bool json) {
             std::println("{}{}", std::string(2 + nameWidth + 3, ' '),
                          mcpp::manifest::join_versions_desc(r.versions, r.versions.size()));
     }
-    // Where to go next, as the last line (design 2026-12-06 §4.4).
-    if (libraries && tools)
-        mcpp::diag::closing("search", "mcpp info <name> shows one package; mcpp add <name> adds a library to "
-                                      "[dependencies], a tool or a runtime to the project environment "
-                                      "([xlings.workspace])");
-    else if (libraries)
-        mcpp::diag::closing("search", "mcpp info <name> shows one package; mcpp add <name> adds it to [dependencies]");
-    else
-        mcpp::diag::closing("search", "mcpp info <name> shows one package; mcpp add <name> adds it to the project "
-                                      "environment ([xlings.workspace])");
+    // Where to go next, as the last line and in one short sentence (design 2026-12-06 §4.4): the
+    // table `add` writes to is the line `add` prints, and the kinds are the sections above.
+    mcpp::diag::closing("search", "mcpp info <name> shows a package; mcpp add <name> adds it");
     return 0;
 }
 

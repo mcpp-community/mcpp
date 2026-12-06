@@ -160,7 +160,7 @@ int cmd_emit_xpkg(const mcpplibs::cmdline::ParsedArgs& parsed) {
             if (!os) { mcpp::ui::error(std::format("cannot write '{}'", *out)); return 1; }
             return 0;
         }
-        std::print("{}", *lua);
+        mcpp::ui::document(*lua);
         return 0;
     }
     // A LIBRARY PACKAGE IS NOT A SOURCE TREE: its entry is written from its

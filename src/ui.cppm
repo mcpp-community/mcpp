@@ -94,8 +94,12 @@ void note(std::string_view message);
 void block(std::string_view text);
 
 // A `tip:` line on stderr: the rendering of mcpp.diag's closing notices, which own their order,
-// their deduplication and when they are said.
+// their deduplication and when they are said. The first tip after a block of result lines stands
+// one blank line below it (`result_block`), on a terminal both streams reach.
 void tip(std::string_view message);
+// The command's result above is a block of lines -- a report, a list, a card -- rather than one
+// line: the closing tips stand apart from it. `report_heading` and `report_row` say so themselves.
+void result_block();
 
 // Multi-line Rust-style diagnostic (M4 #8.1).
 // Renders as:
@@ -128,6 +132,14 @@ void diagnostic(const Diagnostic& d);
 // standard output. `mcpp test` prints each test's verdict and the members'
 // summary lines through it.
 void plain(std::string_view message);
+
+// A RESULT WRITTEN WHOLE, on standard output and whatever -q says: a JSON
+// envelope, a sheet, the text of a generated file. Through the one writer, never
+// one std::print: libstdc++ 16 on musl, the C library of the Linux release,
+// writes a print's 256-byte buffer again after a refused write, and the second
+// exception, thrown while the first unwinds, ends mcpp in std::terminate instead
+// of as a closed reader ends it (`mcpp … --format json | head -1`; mcpp#1027).
+void document(std::string_view text);
 
 // Flush both standard streams. Every writing function above already flushes
 // what it wrote, so callers only need it when they wrote directly
@@ -433,6 +445,8 @@ namespace term = mcpp::ui::terminal;
 // Indexed by `term::Stream`.
 bool g_color[2] = {false, false};
 bool g_quiet  = false;
+// A block of result lines was written and no tip has stood below it yet.
+std::atomic<bool> g_resultBlock{false};
 bool g_inited = false;
 // -1: follow the narration stream; 0 / 1: set by set_live_progress.
 int  g_liveOverride = -1;
@@ -903,14 +917,23 @@ void tip(std::string_view message) {
         text += word;
         column += word.size();
     }
-    emit(term::Stream::Err, colored(term::Stream::Err)
+    // Apart from a block of results, and only where the block is on the same screen: a tip on a
+    // terminal whose results went to a pipe has nothing above it to stand apart from.
+    const bool apart = g_resultBlock.exchange(false) && term::same_terminal();
+    emit(term::Stream::Err, std::string(apart ? "\n" : "") + (colored(term::Stream::Err)
         ? std::format("{}{}tip:{} {}\n", kBold, kCyan, kReset, text)
-        : std::format("tip: {}\n", text));
+        : std::format("tip: {}\n", text)));
 }
+
+void result_block() { g_resultBlock = true; }
 
 void plain(std::string_view message) {
     if (g_quiet) return;
     emit(kResult, std::string(message) + "\n");
+}
+
+void document(std::string_view text) {
+    emit(kResult, text);
 }
 
 void line(std::string_view text) {
@@ -1141,12 +1164,14 @@ void report_row(std::string_view key, std::string_view value, std::size_t width,
             aside = value.substr(open + 1);
         }
     const std::string pad(key.size() < width ? width - key.size() : 1, ' ');
+    result_block();
     std::println("{}{}{}= {}{}", std::string(indent, ' '), styled(Role::Field, key), pad,
                  styledValue ? styled(role, main) : std::string(main),
                  aside.empty() ? std::string{} : " " + styled(Role::Aside, aside));
 }
 
 void report_heading(std::string_view title, bool first) {
+    result_block();
     if (!first) std::println("");
     std::println("{}", styled(Role::Heading, title));
 }

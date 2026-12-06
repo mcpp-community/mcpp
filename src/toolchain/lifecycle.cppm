@@ -672,7 +672,11 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
                      "or just `mcpp build` to auto-install the default)",
                      mcpp::toolchain::triple::pins::install_words(mcpp::toolchain::triple::pins::kFirstRunNoMsvc));
     } else {
-        if (!json) std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "Toolchains:"));
+        if (!json) mcpp::ui::report_heading("Toolchains:", /*first=*/true);
+        // The labels' column is as wide as the widest label; a row with no aside ends at its label.
+        std::size_t labelWidth = 0;
+        for (auto& f : famvers)
+            labelWidth = std::max(labelWidth, mcpp::toolchain::family_name(f.family).size() + 1 + f.version.size());
         for (auto& f : famvers) {
             bool isDefault = defSpec
                 && mcpp::toolchain::spec_matches_payload(*defSpec, { f.family, {} }, f.version);
@@ -689,20 +693,22 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
             }
             jsonToolchains.push_back(std::move(row));
             if (json) continue;
-            std::string currencyNote;
-            if (newer)
-                currencyNote = newer->usable
-                    ? std::format("  (packaging revision {} available: `mcpp toolchain install {} {}`)",
+            std::string asides;
+            if (isDefault) asides = "(default)";
+            if (newer) {
+                const auto note = newer->usable
+                    ? std::format("(packaging revision {} available: `mcpp toolchain install {} {}`)",
                                   newer->revision, mcpp::toolchain::family_name(f.family), f.version)
-                    : std::format("  (revision {} is below the index's floor {}; the next build replaces it)",
+                    : std::format("(revision {} is below the index's floor {}; the next build replaces it)",
                                   newer->installedRevision, newer->floor);
+                asides += (asides.empty() ? "" : "  ") + mcpp::ui::styled(mcpp::ui::Role::Aside, note);
+            }
             // The default is marked in text (`*`, `(default)`) and bold; a
             // revision note is an aside (design 2026-12-06 §4.3).
             const auto label = std::format("{} {}", mcpp::toolchain::family_name(f.family), f.version);
-            std::println("  {:<3}{}{}{}{}", isDefault ? "*" : "",
+            std::println("  {:<3}{}{}", isDefault ? "*" : "",
                 isDefault ? mcpp::ui::styled(mcpp::ui::Role::Heading, label) : label,
-                std::string(label.size() < 22 ? 22 - label.size() : 0, ' '),
-                isDefault ? "  (default)" : "", mcpp::ui::styled(mcpp::ui::Role::Aside, currencyNote));
+                asides.empty() ? std::string{} : std::string(labelWidth - label.size() + 3, ' ') + asides);
         }
         if (!json && effective.fromProject) {
             std::println("  (* = effective toolchain from project mcpp.toml "
@@ -976,22 +982,38 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
         return 0;
     }
     if (!targetRows.empty()) {
-        std::println("");
-        std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "Targets:"));
-        std::println("  {:<3}{}", "", mcpp::ui::styled(mcpp::ui::Role::Heading,
-            std::format("{:<24}{:<22}{:<18}{:<26}{}", "TARGET", "NOTE", "TOOLCHAIN", "PLATFORM", "STATUS")));
+        // The cells as the table shows them: the platform package without its namespace, `name
+        // version`; a cell with nothing in it is `-` (ASCII, SPEC-012 §3.1; the envelope keeps its
+        // own spelling of a row without a toolchain).
+        struct Cells { std::string target, note, toolchain, platform; };
+        std::vector<Cells> cells;
+        std::size_t wTarget = 6, wNote = 4, wToolchain = 9, wPlatform = 8;
         for (auto& r : targetRows) {
-            // The platform package without its namespace, `name version`; a
-            // cell with nothing in it is `-` (ASCII, design 2026-12-06 §3).
             std::string platform = "-";
             if (!r.platform.empty()) {
                 platform = r.platform.substr(r.platform.find('.') == std::string::npos
                                                  ? 0 : r.platform.find('.') + 1);
                 if (auto at = platform.find('@'); at != std::string::npos) platform[at] = ' ';
             }
-            std::println("  {:<3}{:<24}{:<22}{:<18}{:<26}{}",
-                r.isDefault ? "*" : "",
-                r.target, r.note.empty() ? "-" : r.note, r.toolchain.empty() ? "-" : r.toolchain, platform,
+            cells.push_back({r.target, r.note.empty() ? "-" : r.note,
+                             r.toolchain.empty() || r.toolchain == "—" ? "-" : r.toolchain, platform});
+            wTarget = std::max(wTarget, cells.back().target.size());
+            wNote = std::max(wNote, cells.back().note.size());
+            wToolchain = std::max(wToolchain, cells.back().toolchain.size());
+            wPlatform = std::max(wPlatform, cells.back().platform.size());
+        }
+        // Each column as wide as its widest cell and two spaces apart: a fixed width let a long
+        // target or toolchain run into the next column.
+        const auto line = [&](std::string_view t, std::string_view n, std::string_view tc, std::string_view pl) {
+            return std::format("{:<{}}{:<{}}{:<{}}{:<{}}", t, wTarget + 2, n, wNote + 2, tc, wToolchain + 2, pl, wPlatform + 2);
+        };
+        mcpp::ui::report_heading("Targets:");
+        std::println("  {:<3}{}", "", mcpp::ui::styled(mcpp::ui::Role::Heading,
+            line("TARGET", "NOTE", "TOOLCHAIN", "PLATFORM") + "STATUS"));
+        for (std::size_t i = 0; i < targetRows.size(); ++i) {
+            const auto& r = targetRows[i];
+            const auto& c = cells[i];
+            std::println("  {:<3}{}{}", r.isDefault ? "*" : "", line(c.target, c.note, c.toolchain, c.platform),
                 r.status.starts_with("installed") ? mcpp::ui::styled(mcpp::ui::Role::Good, r.status) : r.status);
         }
     }
@@ -1013,8 +1035,7 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
         }
     }
     if (!avail.empty()) {
-        std::println("");
-        std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "Available toolchains:"));
+        mcpp::ui::report_heading("Available toolchains:");
         for (auto& [family, versions] : avail) {
             std::sort(versions.begin(), versions.end(), version_greater);
             std::string joined;

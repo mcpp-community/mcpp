@@ -222,7 +222,7 @@ jobs:
           # pipefail `tee` would report success for it (WS7, #729).
           set -o pipefail
           cd "$(mktemp -d)"
-          mcpp new abc1 --template mcpplibs.imgui 2>&1 | tee template.log
+          mcpp new abc1 --template mcpplibs.imgui --verbose 2>&1 | tee template.log
           test -f abc1/mcpp.toml
           grep -F 'namespace=mcpplibs name=imgui' template.log
 
@@ -510,7 +510,7 @@ jobs:
           # pipefail `tee` would report success for it (WS7, #729).
           set -o pipefail
           cd "$(mktemp -d)"
-          mcpp new abc1 --template mcpplibs.imgui 2>&1 | tee template.log
+          mcpp new abc1 --template mcpplibs.imgui --verbose 2>&1 | tee template.log
           test -f abc1/mcpp.toml
           grep -F 'namespace=mcpplibs name=imgui' template.log
 
@@ -751,7 +751,7 @@ jobs:
         run: |
           $tmp = New-TemporaryFile | ForEach-Object { Remove-Item $_; New-Item -ItemType Directory -Path $_ }
           Set-Location $tmp
-          mcpp new abc1 --template mcpplibs.imgui 2>&1 | Tee-Object -Variable templateOutput
+          mcpp new abc1 --template mcpplibs.imgui --verbose 2>&1 | Tee-Object -Variable templateOutput
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path abc1/mcpp.toml)) { exit 1 }
           if (-not (($templateOutput -join "`n") -match 'namespace=mcpplibs name=imgui')) { exit 1 }

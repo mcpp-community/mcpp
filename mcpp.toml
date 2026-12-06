@@ -1,6 +1,6 @@
 [package]
 name        = "mcpp"
-version     = "2026.12.6.1"
+version     = "2026.12.6.2"
 description = "Modern C++ build & package management tool"
 license     = "Apache-2.0"
 authors     = ["mcpp-community"]
@@ -58,7 +58,7 @@ linkage = "static"
 
 # `agent-skills` answers `--agent-skill-doc` from docs/mcpp-skills, which build.mcpp renders.
 [dependencies]
-mcpplibs.cmdline = { version = "0.4.0", features = ["agent-skills"] }
+mcpplibs.cmdline = { version = "0.4.1", features = ["agent-skills"] }
 nlohmann.json = "3.12.0"
 # The C library's macros (`stdout`, `errno`, ...) as C++ names: `import std` carries none.
 mcpplibs.mwrap.libc = "17.0.0"
