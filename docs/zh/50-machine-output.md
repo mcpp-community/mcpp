@@ -1143,6 +1143,11 @@ exit status 5` 结束，退出 **5**。被拒绝的 `write-global-cache` 不会�
 不会被覆盖，运行以 `[lockfile-concurrent]` 停下。契约见
 [docs/specs/concurrency.md](../specs/concurrency.md)。
 
+未发布：编译登记通过 OS 运行时目录传入的绝对、词法规范化拼写监听。
+传输记录、控制程序连接与停止唤醒沿用同一路径。
+不可访问的运行时目录仍导致失败；此行为不改变平台的本地端点地址上限，
+也不绕过编译准入检查。
+
 ## 12. 调用方的名字、颜色与单次运行的 home *（mcpp 2026.10.26.1+）*
 
 - `MCPP_CLIENT=<name>` 在构建目录锁的持有者与结果记录中写明调用方（IDE 的后端、

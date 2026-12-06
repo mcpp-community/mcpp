@@ -197,20 +197,10 @@ bool send(os::ipc::connection& connection,std::string_view bytes);
 
 class Witnesses {
 public:
-    static std::expected<std::unique_ptr<Witnesses>,std::string> start(const fs::path& generation) {
-        auto runtime=os::dirs::runtime();if(!runtime)return std::unexpected("no local directory for compiler registration");
-        auto result=std::unique_ptr<Witnesses>(new Witnesses);result->generation_=generation;
-        std::error_code ec;result->directory_=fs::weakly_canonical(*runtime,ec);
-        if(ec)return std::unexpected("cannot identify the compiler registration directory");
-        result->name_="mc-"+mcpp::toolchain::hash_string(spelling(generation));
-        auto listener=os::ipc::listener::listen(result->directory_,result->name_);
-        if(!listener)return std::unexpected("cannot create a compiler registration endpoint: "+listener.error().message());
-        result->listener_.emplace(std::move(*listener));
-        if(!publish(generation/"transport","mcpp-unit-transport-v1",{spelling(result->directory_),result->name_}))
-            return std::unexpected("cannot publish compiler registration transport");
-        result->thread_=std::jthread([self=result.get()] {self->serve();});
-        return result;
-    }
+    static std::expected<std::unique_ptr<Witnesses>,std::string> start(const fs::path& generation);
+    // Explicit runtime route for an internal caller that already obtained it.
+    static std::expected<std::unique_ptr<Witnesses>,std::string> start(
+        const fs::path& generation, const fs::path& runtime);
     ~Witnesses() { stop(); }
     void stop() {
         { std::lock_guard guard(admission_);if(stopping_.exchange(true))return; }
@@ -339,6 +329,29 @@ module :private;
 import mcpp.build.stage;
 
 namespace mcpp::build::schedule::transaction {
+
+std::expected<std::unique_ptr<Witnesses>,std::string> Witnesses::start(const fs::path& generation) {
+    auto runtime=os::dirs::runtime();
+    if(!runtime)return std::unexpected("no local directory for compiler registration");
+    return start(generation,*runtime);
+}
+
+std::expected<std::unique_ptr<Witnesses>,std::string> Witnesses::start(
+    const fs::path& generation, const fs::path& runtime) {
+    auto result=std::unique_ptr<Witnesses>(new Witnesses);result->generation_=generation;
+    // A runtime directory is an access route, not an output identity.
+    // Listener, transport clients and shutdown must keep the given route.
+    std::error_code ec;result->directory_=fs::absolute(runtime,ec).lexically_normal();
+    if(ec)return std::unexpected("cannot identify the compiler registration directory");
+    result->name_="mc-"+mcpp::toolchain::hash_string(spelling(generation));
+    auto listener=os::ipc::listener::listen(result->directory_,result->name_);
+    if(!listener)return std::unexpected("cannot create a compiler registration endpoint: "+listener.error().message());
+    result->listener_.emplace(std::move(*listener));
+    if(!publish(generation/"transport","mcpp-unit-transport-v1",{spelling(result->directory_),result->name_}))
+        return std::unexpected("cannot publish compiler registration transport");
+    result->thread_=std::jthread([self=result.get()] {self->serve();});
+    return result;
+}
 
 bool digest(std::string_view text) {
     return text.size()==16&&std::ranges::all_of(text,[](unsigned char c) {

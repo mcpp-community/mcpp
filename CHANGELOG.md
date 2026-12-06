@@ -4,6 +4,14 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- Compiler registration retains the OS runtime directory spelling for listening, transport records,
+  controller connections and shutdown. An allowed alias is not replaced by an inaccessible physical
+  path; admission checks and backend address limits remain unchanged (#1049; SPEC-011 §5.2).
+
 ## [2026.12.6.2] - 2026-12-06
 
 ### Changed

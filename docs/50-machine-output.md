@@ -1306,6 +1306,12 @@ optimistically: a lock another run wrote while this one resolved is not
 overwritten, and the run stops with `[lockfile-concurrent]`. The contract is
 [docs/specs/concurrency.md](specs/concurrency.md).
 
+Unreleased: compiler registration listens in the OS runtime directory through
+its supplied absolute, lexically normalized spelling. The transport record,
+controller connections and shutdown wakeup use that same route. An inaccessible
+runtime directory still fails; this does not change the platform's local-endpoint
+address limit or bypass compiler admission checks.
+
 ## 12. The caller's name, colour, and the home of one run *(mcpp 2026.10.26.1+)*
 
 - `MCPP_CLIENT=<name>` names the caller (an IDE's backend, an agent's host) in
