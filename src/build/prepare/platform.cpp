@@ -1346,6 +1346,9 @@ std::expected<void, std::string> step4b_check_platform_versions(PrepareState& st
         if (auto r = state.resolved.find({n.namespace_, n.shortName});
             r != state.resolved.end() && r->second.source != "version")
             continue;
+        // A version a root's override chose is the project's choice, said when the
+        // request was taken (mcpp#1045): the group gives the default.
+        if (step4b_overridden_by_root(state, n.namespace_, n.shortName)) continue;
         std::string by;
         if (auto r = state.resolved.find({n.namespace_, n.shortName}); r != state.resolved.end())
             by = r->second.requestedBy;

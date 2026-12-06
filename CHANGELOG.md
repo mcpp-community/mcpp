@@ -26,6 +26,13 @@
   on musl writes its buffer again after a refused write; mcpp writes a whole result in one write,
   and mcpplibs.cmdline 0.4.1 writes the help, the sheets and a completion so. `--help` reached it in
   2026.12.6.1, the others before (mcpp#1027).
+- A root's `override = true` of a package the platform's version group lists is the project's
+  choice throughout: every request of the package, a dependency's too, takes it, and the check
+  after the walk accepts the version it chose; the group's version is named once in the warning.
+  A member a build selects is the root of its build, so its overrides answer the graph's requests;
+  two declarations that override one package differently are refused naming both. Before, the
+  warning announced the override and a dependency's request, or the check after the walk, refused
+  it (mcpp#1045; SPEC-013 §7.5, SPEC-004 §12).
 
 ## [2026.12.6.1] - 2026-12-06
 

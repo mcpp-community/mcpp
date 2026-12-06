@@ -1173,16 +1173,23 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state);
 void withdraw_link_flags(PrepareState& state, std::size_t p);
 // The lookups the later phases ask of the graph (graph_closures.cpp).
 void step4b_define_lookup_closures(PrepareState& state);
-// The root's overrides (overrides.cpp, T2): read before the walk; applied to a
-// dependency's request for an identity one of them answers for, which then
-// takes the root's source; a library's `override` is reported and ignored.
-void step4b_read_root_overrides(PrepareState& state);
+// The roots' overrides (overrides.cpp, T2): the root's tables and
+// `[workspace.dependencies]` before the walk, a selected member's tables when the
+// walk reaches it (a member is the root of its build); two that answer one
+// package differently are refused. Applied to a dependency's request for an
+// identity one of them answers for, which then takes the root's source; a
+// library's `override` is reported and ignored.
+std::expected<void, std::string> step4b_read_root_overrides(PrepareState& state);
+std::expected<void, std::string> step4b_read_member_overrides(PrepareState& state,
+                                                              const mcpp::manifest::Manifest& member);
 bool step4b_apply_root_override(PrepareState& state, WorkItem& item);
-// The root's override of a member of the platform's version group: it is not
-// pinned to the group, which is said once (SPEC-013: the platform gives the
-// defaults, the project may override them).
+// A root's override of a member of the platform's version group, the root's own
+// request or a request it answered: it is not pinned to the group, which is said
+// once (SPEC-013 §7.5: the platform gives the defaults, the project may override
+// them), and the check after the walk takes the version it chose.
 bool step4b_root_overrides_group(PrepareState& state, const WorkItem& item, std::string_view shortName,
                                  std::string_view groupVersion);
+bool step4b_overridden_by_root(const PrepareState& state, std::string_view ns, std::string_view shortName);
 // A request that pins one release of a package every consumer shares (it
 // provides a target-side layer or a kernel ABI): noted for a dependency,
 // recorded for the root (overrides.cpp, T3).

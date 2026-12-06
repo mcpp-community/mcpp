@@ -195,6 +195,62 @@ int main() {
         expect(fatal(e2e::succeeded(r))) << "C: a development tree was bound by the group: " << s::text(r);
     };
 
+    "1188 a root's override of a group member is the project's choice"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {
+        // mcpp#1045, SPEC-013 §7.5. A root's `override = true` of a package the version group
+        // lists answers every request of it, a dependency's too, and the check after the walk
+        // takes the version it chose; the group's version is named once, in a warning. A the
+        // root's [dependencies]; B a member the build selects, which is the root of its build;
+        // C two selected members that override the package differently are refused naming both.
+        const auto tmp = s::case_dir();
+        s::project(tmp / "plat", {{"mcpp.toml", "[package]\nname    = \"group-platform\"\nversion = \"0.1.0\"\n\n[platform]\ntargets = [\"x86_64-linux-gnu\", \"aarch64-linux-gnu\", \"aarch64-macos\", \"x86_64-macos\"]\n\n[platform.versions]\nfam = \"1.1.0\"\n"}});
+        const std::string index = R"(package = {
+    spec = "1", namespace = "acme", name = "acme.fam",
+    description = "version-group fixture", licenses = {"MIT"}, type = "package",
+    xpm = {
+        linux  = { ["1.2.0"] = { url = "u", sha256 = "0" }, ["1.1.0"] = { url = "u", sha256 = "0" } },
+        macosx = { ["1.2.0"] = { url = "u", sha256 = "0" }, ["1.1.0"] = { url = "u", sha256 = "0" } },
+    },
+    mcpp = { language = "c++23", import_std = false, sources = { "src/fam.cppm" },
+             targets = { ["fam"] = { kind = "lib" } }, deps = {} },
+}
+)";
+        s::project(tmp / "local-index", {{"pkgs/a/acme.fam.lua", index}});
+        // A library that asks for any 1.x of the family, which the group alone would answer 1.1.0.
+        s::project(tmp / "mid", {{"mcpp.toml", "[package]\nname = \"mid\"\nversion = \"0.1.0\"\n\n[indices]\nacme = { path = \"../local-index\" }\n\n[build]\nsources = [\"src/mid.cppm\"]\n\n[targets.mid]\nkind = \"lib\"\n\n[dependencies]\nacme.fam = \"^1.0.0\"\n"},
+                                 {"src/mid.cppm", "export module mid;\nimport fam;\nexport int mid_value() { return fam_value(); }\n"}});
+        const auto payloads = [&](const fs::path& home) {
+            s::project(home, {{".mcpp/.xlings/data/xpkgs/acme.fam/1.1.0/src/fam.cppm", "export module fam;\nexport int fam_value() { return 110; }\n"},
+                              {".mcpp/.xlings/data/xpkgs/acme.fam/1.2.0/src/fam.cppm", "export module fam;\nexport int fam_value() { return 120; }\n"}});
+        };
+        const std::string program = "import mid;\nint main() { return mid_value() == 120 ? 0 : 1; }\n";
+        const auto group_warning = "fam =1.2.0 overrides the version group-platform";
+        // A
+        s::project proj(tmp / "proj", {{"src/main.cpp", program},
+                                       {"mcpp.toml", "[package]\nname    = \"proj\"\nversion = \"0.1.0\"\n\n[indices]\nacme = { path = \"../local-index\" }\n\n[target.'cfg(any(linux, macos))']\nplatform = { path = \"../plat\" }\n\n[dependencies]\nmid = { path = \"../mid\" }\nacme.fam = { version = \"=1.2.0\", override = true }\n\n[targets.proj]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}});
+        payloads(proj.dir());
+        auto r = proj.mcpp({"build"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << "A: the root's override was refused: " << s::text(r);
+        expect(fatal(s::count_matching(s::text(r), group_warning) == 1)) << "A: the group's version is not said once: " << s::text(r);
+        r = proj.mcpp({"run"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << "A: the program did not take the version the override chose: " << s::text(r);
+        // B
+        const auto member = [&](std::string_view name, std::string_view version) {
+            return std::format("[package]\nname    = \"{0}\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = {{ path = \"../../mid\" }}\nacme.fam = {{ version = \"={1}\", override = true }}\n\n[targets.{0}]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", name, version);
+        };
+        s::project ws(tmp / "ws", {{"mcpp.toml", "[workspace]\nmembers = [\"app\", \"other\"]\n\n[workspace.indices]\nacme = { path = \"../local-index\" }\n\n[workspace.target.'cfg(any(linux, macos))']\nplatform = { path = \"../plat\" }\n"},
+                                   {"app/mcpp.toml", member("app", "1.2.0")}, {"app/src/main.cpp", program},
+                                   {"other/mcpp.toml", member("other", "1.1.0")}, {"other/src/main.cpp", "int main() { return 0; }\n"}});
+        payloads(ws.dir());
+        r = ws.mcpp({"build", "-p", "app"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << "B: a selected member's override did not answer the dependency's request: " << s::text(r);
+        expect(fatal(s::count_matching(s::text(r), group_warning) == 1)) << "B: the group's version is not said once: " << s::text(r);
+        // C
+        r = ws.mcpp({"build", "--workspace"}, inherited);
+        expect(fatal(!e2e::succeeded(r))) << "C: two overrides of one package were both taken: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "acme.fam is overridden as") && e2e::contains(s::text(r), "[dependencies] of app")
+                     && e2e::contains(s::text(r), "[dependencies] of other"))) << "C: the refusal does not name both declarations: " << s::text(r);
+    };
+
     "956 the version group binds one version for every request of a package"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {
         // mcpp#956, SPEC-013 §7.5. The group's version is a constraint of the request it binds.
         // A build program's request of the same package, which the group does not bind, takes
