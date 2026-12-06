@@ -881,8 +881,9 @@ UTest a_projects_install_takes_the_homes_turn{"XlingsState/AProjectsInstallTakes
     const mcpp::provider::xlings::Env global{.home = home};
     const mcpp::provider::xlings::Env scoped{.home = home, .projectDir = project / ".mcpp"};
     expect(eq(mcpp::provider::xlings::state_dir(scoped), mcpp::provider::xlings::state_dir(global)));
-    expect(eq(mcpp::provider::xlings::state_dir(global),
-              std::filesystem::weakly_canonical(home / "subos")));
+    // The address, as the home was given (SPEC-020 §2): a temporary directory a runner names by
+    // its short (8.3) spelling keeps it.
+    expect(eq(mcpp::provider::xlings::state_dir(global), (home / "subos").lexically_normal()));
     std::filesystem::remove_all(home);
     std::filesystem::remove_all(project);
 }};

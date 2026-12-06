@@ -182,17 +182,28 @@ std::optional<fs::path> beneath(const fs::path& p, const fs::path& dir) {
     if (!present(rd)) return std::nullopt;
     const auto id = ofs::identity_of(rd);
     std::string unread = id ? std::string{} : id.error().message();
-    // The root of the volume `dir` is spelled on is `dir` only when `dir` is that root, which
-    // the spellings answered above; a root spelled otherwise (a drive alias, a mount) may name
-    // `dir`, and only its identity is asked.
-    const auto own_root = [&](const fs::path& at) { return at == at.root_path() && ofs::same(at, rd.root_path()); };
+    // A volume's root is not asked for its identity: the system gives none for a root by its
+    // name (measured on windows-2022: `asking about D:/: invalid argument`). The root `dir` is
+    // spelled on is `dir` only when `dir` is that root, which the spellings answered above. A
+    // root spelled otherwise (a drive alias) names `dir` when the entry beneath it on the way
+    // to `p` is the entry of that name beneath `dir`.
+    fs::path below;
     for (auto at = rp; id && !at.empty(); at = at.parent_path()) {
-        if (!own_root(at) && present(at)) {
+        if (at == at.root_path() || at.parent_path() == at) {
+            const auto twin = rd / below.filename();
+            if (!below.empty() && !ofs::same(at, rd.root_path()) && present(twin)) {
+                const auto a = ofs::identity_of(below), b = ofs::identity_of(twin);
+                if (a && b && *a == *b) return rp.lexically_relative(at);
+                if ((!a || !b) && unread.empty()) unread = (a ? b : a).error().message();
+            }
+            break;
+        }
+        if (present(at)) {
             const auto here = ofs::identity_of(at);
             if (here && *here == *id) return rp.lexically_relative(at);
             if (!here && unread.empty()) unread = here.error().message();
         }
-        if (at.parent_path() == at) break;
+        below = at;
     }
     if (!unread.empty())
         undecided(std::format("whether {} lies within {} could not be read: {}", text(gp), text(gd), unread));

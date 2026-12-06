@@ -110,3 +110,21 @@ UTest a_physical_spelling_is_for_a_diagnostic{"PathIdentity/APhysicalSpellingIsF
     expect(eq(pi::describe(t.base / "link" / "x"), pi::describe(t.base / "real" / "x")));
     expect(eq(pi::describe(t.base / "absent"), pi::key(t.base / "absent")));
 }};
+
+UTest a_path_outside_is_decided_without_a_report{"PathIdentity/APathOutsideIsDecidedWithoutAReport", [] {
+    // No link is needed, so this holds on every host: a path outside a directory is answered
+    // without a report, on one volume and across two (the working directory and the temporary
+    // one are on different drives on a Windows runner). No volume's root is asked for its
+    // identity, which a root does not give by its name on Windows.
+    const auto base = fs::temp_directory_path() / std::format("mcpp-path-outside-{:08x}", std::random_device{}());
+    fs::create_directories(base / "a" / "deep");
+    fs::create_directories(base / "b");
+    pi::on_undecided(count_undecided);
+    g_undecided = 0;
+    expect(!pi::within(base / "a" / "deep", base / "b"));
+    expect(!pi::within(fs::current_path(), base / "b"));
+    expect(!pi::within(base / "a", fs::current_path() / "no-such-directory"));
+    expect(eq(g_undecided, 0));
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}};
