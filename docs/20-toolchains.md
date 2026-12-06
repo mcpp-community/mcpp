@@ -604,6 +604,12 @@ the name `ld` inside a directory it is given with `-B`, so a program under any
 other name could not be selected, and a stated tool that took no part in the
 build is what this mechanism exists to prevent.
 
+For a local Clang tree targeting the MSVC ABI, automatic `lld-link` selection
+uses the supplied tree's `bin` directory, or the supplied driver's sibling
+directory, as a linker-program search prefix when that directory holds
+`lld-link` (unreleased; mcpp#1050). The supplied path spelling is retained.
+An explicit `tools.ld` choice does not take this automatic path.
+
 **What the tree can do is stated or probed (2026.12.4.1+).** A managed payload's
 shape is the index's data; a tree's is read from the tree:
 

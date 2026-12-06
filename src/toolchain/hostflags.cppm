@@ -243,6 +243,8 @@ std::optional<std::string> orphaned_reference(
 
 module :private;
 
+import mcpp.toolchain.clang_program_search;
+
 import mcpplibs.os.platform;
 import mcpp.toolchain.platform;
 import mcpp.toolchain.registry;
@@ -667,6 +669,8 @@ std::vector<std::string> host_link_tokens(const Toolchain& tc,
     // §3.1.2, one rule for both kinds of link).
     if (is_clang(tc))
         if (auto* ld = tc.tool_override("ld")) out.push_back("--ld-path=" + esc(*ld));
+    if (const auto prefix = clang_link_program_prefix(tc); !prefix.empty())
+        out.push_back("-B" + esc(prefix));
 
     const bool bypassCfg =
         dm.hasCfg && (opt.cfgBypass == HostFlagOptions::CfgBypass::Always

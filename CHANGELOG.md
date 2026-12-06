@@ -4,6 +4,15 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- A local Clang tree targeting the MSVC ABI passes its supplied `lld-link` directory to the
+  driver's linker-program search. Project C and C++ links and build-program links retain the
+  supplied path spelling instead of rediscovering the physical installation directory. Explicit
+  `tools.ld` choices and other toolchains are unchanged (mcpp#1050; SPEC-006 §2.2.2).
+
 ## [2026.12.6.2] - 2026-12-06
 
 ### Changed

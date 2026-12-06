@@ -4,11 +4,11 @@
 |---|---|
 | 规范编号 | SPEC-006 |
 | 标题 | 工具链管理:身份、来源、选择与载荷契约 |
-| 状态 | 草案 v0.14 |
-| 最后修改 | 2026-11-23 |
-| 对应实现 | 逐条标注;标为「已实现」的条款对应 mcpp >= 2026.9.24.1。标为「未实现」的条款计划与下一批 LLVM 工具链一同落地,届时按实测修订本规范 |
+| 状态 | 草案 v0.15 |
+| 最后修改 | 2026-12-06 |
+| 对应实现 | 逐条标注;标为「已实现」的条款对应 mcpp >= 2026.9.24.1;§2.2.2 为未发布实现。标为「未实现」的条款计划与下一批 LLVM 工具链一同落地,届时按实测修订本规范 |
 | 相关设计文档 | `.agents/docs/2026-10-23-target-base-and-execution-host-design.md`、`.agents/docs/2026-09-24-toolchain-selection-and-payload-trust-design.md`、`.agents/docs/2026-09-24-685-687-msvc-stl-and-toolchain-payloads.md`、`.agents/docs/2026-09-28-ecosystem-design-and-optimisation-plan.md`、`.agents/docs/2026-10-02-pr-ci-acceleration-and-the-toolchain-specification-design.md`、`.agents/docs/2026-11-21-offline-host-inputs-and-toolchain-defaults-design.md` |
-| 相关 issue | mcpp#685、mcpp#687、mcpp#718、mcpp#755、mcpp#832、mcpp#988 |
+| 相关 issue | mcpp#685、mcpp#687、mcpp#718、mcpp#755、mcpp#832、mcpp#988、mcpp#1050 |
 | 使用文档 | [docs/20 - 工具链](../zh/20-toolchains.md)、[docs/32 - 编写载荷](../zh/32-authoring-a-payload.md)、[docs/91 - 工具链内部](../zh/91-toolchain-internals.md) |
 
 本规范定义 mcpp 对工具链的命名、选择和使用方式,以及一个工具链载荷在发布前必须满足的条件。
@@ -68,6 +68,14 @@
 `tool.<角色>` 同时出现时**必须**被拒绝,拒绝信息点名这些键。
 
 **状态:已实现**(mcpp 2026.10.1.3,mcpp#755)。
+
+### 2.2.2 本地 Clang 的链接器搜索 已实现(未发布;mcpp#1050)
+
+本地 Clang 以 MSVC ABI 为目标、没有显式 `tools.ld` 且被陈述的树的 `bin` 目录或驱动所在目录中
+有 `lld-link` 时,工程的 C、C++ 链接与构建程序链接**必须**以 `-B` 把该目录交给驱动。
+树的 `bin` 目录优先;目录拼写**禁止**规范化为物理路径。该前缀**禁止**进入编译命令。
+托管工具链、其他编译器或目标 ABI、缺少该链接器、显式 `tools.ld` 的情况**必须**保持原有选择。
+实现位于 `mcpp.toolchain.clang_program_search`,不扩展调用者的执行权限。
 
 ### 2.3 生态包前缀 已实现
 
@@ -463,6 +471,7 @@ doctor 如实报告这一点。它同时报告 mcpp 的包 home 中指向不存�
 | v0.10 | 2026-10-23 | 随 mcpp 2026.10.24.1:§1 定义目标基座与执行宿主;新增 §3.9 目标基座(一次解析、四档写法与优先级、测量与声明、不写入、运行时语义)、§3.10 自备输入、§3.11 核心知识判据;§2.2.1 工具链阶段可陈述 `spec` 与 `sysroot`,`spec` 与路径专属键同时出现时拒绝;§3.1 补全读者名单;§3.3 增加主体 `sysroot` 与 `run_under`;§3.5 clang 行接受 `{ path }`;§4.3 要求被陈述的 gnu-sysroot 基座把 `--sysroot` 交给链接器;新增附录 A。 |
 | v0.11 | 2026-11-10 | 随 mcpp 2026.11.10.1:§3.9.2 引擎默认档为所选提供者的 `sysroot` 列,为包时按工程陈述的规则解析;附录 A 的 `*-windows-gnu` 接受基座包与 `{ path }`,新增 `*-freebsd` 行(基座包见 SPEC-002 §2.5)。 |
 | v0.13 | 2026-11-22 | 随 mcpp 2026.11.22.1:§2.9 配套载荷的声明依次取自载荷安装时的描述文件与索引的描述文件,取 store 持有的第一个。 |
+| v0.15 | 2026-12-06 | 未发布: §2.2.2 规定本地 Clang/MSVC 自动链接器搜索保留被陈述的目录拼写(mcpp#1050)。 |
 | v0.14 | 2026-11-23 | 随 mcpp 2026.11.23.1(设计 2026-11-22 内核接口与派生状态 §3.3、§3.11):§2.9 内核头文件是目标的 `kernel-abi` 层;基座不带时缺省取工具链载荷的声明,没有声明时拒绝;引擎不向共享视图写入内核头文件。新增 §2.10 存储的根。 |
 | v0.9 | 2026-10-17 | 随 mcpp 2026.10.17.1:新增 §4.7,已安装的修订在构建中继续使用,`floor` 决定是否必须替换,`toolchain install` 取当前修订;§6.4 doctor 只读,报告构建实际使用的工具链与包 home 的一致性。 |
 

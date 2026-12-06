@@ -407,6 +407,8 @@ bool is_loader_relative_search_path(std::string_view entry);
 
 module :private;
 
+import mcpp.toolchain.clang_program_search;
+
 import mcpp.build.command_line;
 import mcpp.build.refusal;
 import mcpp.diag;
@@ -2868,6 +2870,13 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             if (f.ld.find("--ld-path=") == std::string::npos)  f.ld  += opt;
             if (f.ldC.find("--ld-path=") == std::string::npos) f.ldC += opt;
         }
+
+    if (const auto prefix = mcpp::toolchain::clang_link_program_prefix(plan.toolchain);
+        !prefix.empty()) {
+        const auto opt = " -B" + escape_path(prefix);
+        f.ld += opt;
+        f.ldC += opt;
+    }
 
     // THE LINKER'S OWN REPORT (SPEC-004 §8.1, mcpp#931). What the flags name
     // is known when the graph is written; what the linker finds by searching
