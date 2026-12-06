@@ -4,13 +4,53 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [Unreleased]
+## [2026.12.7.1] - 2026-12-07
+
+### Changed
+
+- A path the user, the environment or the system gives is kept in the spelling it was given: an
+  address is made absolute and lexically normal, and no link or drive alias along it is resolved.
+  Whether two paths are one object is answered by their spellings, then by their spellings with
+  every link followed, then by the identity the system reads for the deepest part that exists
+  (mcpplibs.os); a question whose identity cannot be read is decided by the spellings and reported
+  once as a degradation (`path`). A path's physical spelling appears in diagnostics only, and a CI
+  check holds every other resolution of a path to its canonical form at zero (SPEC-020).
+- The working directory of a compiler run and its lock are opened by the given spelling, and a
+  compiler registration publishes its endpoint and transport record under the runtime directory as
+  the system reports it; before, both were resolved to physical paths, which a process granted
+  only the given spelling cannot open (mcpp#1048, mcpp#1049).
+- The linker of a clang toolchain named by path is one fact, decided once: `tools.ld`, else the
+  tree's lld of the link's flavour, named by its address. It reaches the driver in the form each
+  link route reads: `--ld-path` for ELF, Mach-O and MinGW, an absolute `-fuse-ld` for wasm, and
+  `-B<directory> -fuse-ld=<name>` on the MSVC ABI, where `--ld-path` was reported unused and a
+  stated linker took no part in the link. On the MSVC ABI a stated linker named `link` or `lld` is
+  refused, since the driver finds those names by its own rules (SPEC-006 §3.12; mcpp#1050,
+  mcpp#1053).
+- Every clang driver mcpp starts, for a compile, a link or a probe, is given
+  `-no-canonical-prefixes`: it derives its installation, resource and program directories from
+  the path it was started by. A tree of links finds its resource directory and programs in itself,
+  not in the tree its links lead to. A project built with clang compiles once more after the
+  upgrade, its std module included (SPEC-020 §9).
+- The roots of a build are one table: the `trim_paths` prefix map and the link's hermetic check
+  read it, and the check allows every store of the home, as the map names them (SPEC-020 §8).
+- `--verbose` applies to every build a command runs: `mcpp test --verbose` prints its compile
+  commands, as `mcpp build --verbose` and `mcpp pack --verbose` do. A build program's inner build
+  prints them only under `MCPP_TOOL_BUILD_VERBOSE` (docs/09).
+
+### Added
+
+- On the MSVC ABI, `-nostdlib` in `[build] ldflags` is noted once (`build/msvc-nostdlib`): it drops
+  the driver's `-defaultlib:` words, and each object still names the default libraries of the CRT
+  model. A program without the CRT also states `-fms-omit-default-lib` (clang) or `/Zl` (cl) in its
+  compile flags; the build is otherwise unchanged (mcpp#1051).
 
 ### Fixed
 
 - `mcpp pack --verbose` forwards verbosity to every pack-owned build, including
   library packages, additional legs and distribution-format builds (mcpp#1052).
   Builds without `--verbose` retain their normal output.
+- The link's hermetic check compares its allowed directories by path components; before, a
+  directory whose name extended an allowed one (`store2` beside `store`) was taken as inside it.
 
 ## [2026.12.6.2] - 2026-12-06
 
