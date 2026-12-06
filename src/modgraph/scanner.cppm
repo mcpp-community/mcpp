@@ -228,6 +228,7 @@ module :private;
 
 import mcpp.libs.code_text;
 import mcpp.modgraph.glob;
+import mcpp.libs.path_identity;
 
 namespace mcpp::modgraph {
 
@@ -539,11 +540,10 @@ std::vector<std::filesystem::path> expand_glob_one(const std::filesystem::path& 
     std::sort(out.begin(), out.end());
     // Dedup files reachable through more than one directory link (first
     // lexical occurrence wins).
-    std::error_code eec;
-    std::set<fs::path> seenFiles;
+    std::set<mcpp::libs::path_identity::Object> seenFiles;
     out.erase(std::remove_if(out.begin(), out.end(), [&](const fs::path& p) {
-        auto c = fs::canonical(p, eec);
-        return !eec && !seenFiles.insert(c).second;
+        const auto o = mcpp::libs::path_identity::object(p);
+        return o && !seenFiles.insert(*o).second;
     }), out.end());
     return out;
 }

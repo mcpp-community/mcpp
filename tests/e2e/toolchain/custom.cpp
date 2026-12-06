@@ -47,7 +47,9 @@ E2E custom{"custom", s::home_fixture, [] {
         const auto T = work / "llvm";
         llvm_tree(T);
         const auto wrapper = work / "ld-wrapper";
-        s::write_executable(wrapper, std::format("#!/bin/sh\nexec \"{}/bin/ld.lld\" \"$@\"\n", llvm_root.string()));
+        const auto linked = work / "ld-wrapper.log";
+        s::write_executable(wrapper, std::format("#!/bin/sh\necho \"$@\" >> '{}'\nexec \"{}/bin/ld.lld\" \"$@\"\n",
+                                                 linked.string(), llvm_root.string()));
         const s::options o{.env = {{"NO_COLOR", "1"}}};
         s::project app(work / "app", {{"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"built by a toolchain named by path\"); return 0; }\n"}});
         auto write_manifest = [&](const fs::path& root, std::string_view extra) {
@@ -68,7 +70,8 @@ E2E custom{"custom", s::home_fixture, [] {
         std::string ninja;
         for (const auto& n : s::glob(app.at("target"), "*/*/build.ninja")) ninja += s::read_file(n);
         expect(fatal(s::has_line(ninja, std::format(R"(^cxx *= /usr/bin/env {}/bin/clang\+\+)", literal(T.string()))))) << "FAIL: the launcher does not prefix the compiler";
-        expect(fatal(e2e::contains(ninja, "--ld-path=" + wrapper.string()))) << "FAIL: the stated linker is not used";
+        expect(fatal(e2e::contains(ninja, "--ld-path=" + wrapper.string()))) << "FAIL: the stated linker is not named";
+        expect(fatal(fs::exists(linked) && !s::read_file(linked).empty())) << "FAIL: the stated linker did not run";
         bool cfg = false;
         for (const auto& e : fs::directory_iterator(T)) {
             if (e.path().extension() == ".cfg") cfg = true;
@@ -231,6 +234,67 @@ E2E custom{"custom", s::home_fixture, [] {
         expect(s::lacks(out, "another library was taken")) << out;
     };
 
+    "a tree's lld is named by its address"_test[s::llvm][s::unix_shell][s::symlink] = [] {
+        // SPEC-020 §9: the linker of a tree named by path is the tree's lld of the link's
+        // flavour, handed to the driver by its address. The tree's driver is a link into the
+        // payload, so a driver that searched by name beside its resolved self would run the
+        // payload's lld; the tree's own `ld.lld` here records each call.
+        const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
+        if (!fs::exists(llvm_root / "bin/clang++")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
+        const auto work = s::case_dir();
+        const auto T = work / "llvm";
+        llvm_tree(T);
+        const auto linked = work / "tree-lld.log";
+        fs::remove(T / "bin/ld.lld");
+        s::write_executable(T / "bin/ld.lld", std::format("#!/bin/sh\necho \"$@\" >> '{}'\nexec '{}/bin/ld.lld' \"$@\"\n",
+                                                          linked.string(), llvm_root.string()));
+        s::project app(work / "app", {{"src/main.cpp", "int main() { return 0; }\n"}});
+        app.write("mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\ndefault = {{ path = \"{}\" }}\n", T.string()));
+        const s::options o{.env = {{"NO_COLOR", "1"}}};
+        auto r = app.mcpp({"build"}, o);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        std::string ninja;
+        for (const auto& n : s::glob(app.at("target"), "*/*/build.ninja")) ninja += s::read_file(n);
+        expect(e2e::contains(ninja, "--ld-path=" + (T / "bin/ld.lld").string())) << "the tree's lld is not named by its address";
+        expect(fatal(fs::exists(linked) && !s::read_file(linked).empty())) << "the tree's lld did not run";
+        r = app.mcpp({"why", "toolchain"}, o);
+        expect(e2e::contains(s::text(r), "linker: lld in the tree (" + (T / "bin/ld.lld").generic_string() + ")")) << s::text(r);
+    };
+
+    "a stated linker runs on the msvc abi"_test[s::windows] = [] {
+        // SPEC-006 §3.12: the MSVC route of clang reads no `--ld-path`; a stated linker is named
+        // in a `-B` directory by its file name, and the driver runs it. Shown by the driver's own
+        // account of the link (`-v`), which prints the program it starts in quotes.
+        const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
+        if (!fs::exists(llvm_root / "bin/lld-link.exe")) skip(std::format("no llvm payload installed ({})", llvm_root.string()));
+        const auto work = s::case_dir();
+        fs::create_directories(work / "tools");
+        const auto tracer = work / "tools" / "trace-link.exe";
+        std::error_code ec;
+        fs::create_hard_link(llvm_root / "bin/lld-link.exe", tracer, ec);
+        if (ec) fs::copy_file(llvm_root / "bin/lld-link.exe", tracer);
+        s::project app(work / "app", {{"src/main.cpp", "int main() { return 0; }\n"}});
+        app.write("mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[build]\nldflags = [\"-v\"]\n\n"
+                                           "[toolchain]\ndefault = {{ path = '{}', tools = {{ ld = '{}' }} }}\n",
+                                           llvm_root.generic_string(), tracer.generic_string()));
+        const s::options o{.env = {{"NO_COLOR", "1"}}};
+        auto r = app.mcpp({"build", "--verbose"}, o);
+        const auto out = s::text(r);
+        expect(fatal(e2e::succeeded(r))) << out;
+        expect(s::has_line(out, R"(trace-link(\.exe)?")")) << "the driver did not start the stated linker:\n" << out;
+        expect(s::lacks(out, "argument unused during compilation: '--ld-path")) << out;
+        // A linker the MSVC route takes by its own rules cannot be named by address.
+        const auto named_link = work / "named" / "link.exe";
+        fs::create_directories(named_link.parent_path());
+        fs::copy_file(tracer, named_link, ec);
+        app.write("mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n"
+                                           "[toolchain]\ndefault = {{ path = '{}', tools = {{ ld = '{}' }} }}\n",
+                                           llvm_root.generic_string(), named_link.generic_string()));
+        r = app.mcpp({"build"}, o);
+        expect(!e2e::succeeded(r)) << "a linker named link was accepted: " << s::text(r);
+        expect(e2e::contains(s::text(r), "Give the program another file name")) << s::text(r);
+    };
+
     "a tree's linker, archiver and modules are taken from its statement or a probe"_test[s::llvm][s::unix_shell][s::symlink] = [] {
         // Design 2026-11-27 §3.1.2: a tree without lld links with its driver's default linker; a
         // stated archiver that reads `@file` as a member's name is given the expanded words; `mcpp
@@ -281,12 +345,14 @@ E2E custom{"custom", s::home_fixture, [] {
         expect(e2e::contains(out, "takes its arguments directly")) << out;
         expect(e2e::contains(out, "C++ modules: a module unit compiles")) << out;
 
-        // A driver that refuses a module unit.
+        // A driver that refuses a module unit. It runs the payload's own driver, which reads its own
+        // configuration: the tree holds no `.cfg`, and a driver started from it sees itself there
+        // (SPEC-020 §9), so the tree's driver would find no C++ library of its own.
         const auto driver = work / "driver" / "clang++";
         s::write_executable(driver, std::format(
             "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in c++-module|--precompile) "
             "echo \"error: this driver takes no module unit\" >&2; exit 1;; esac; done\nexec '{}/bin/clang++' \"$@\"\n",
-            T.string()));
+            llvm_root.string()));
         s::project plain(work / "plain", {{"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"no modules\"); }\n"}});
         plain.write("mcpp.toml", std::format(
             "[package]\nname    = \"plain\"\nversion = \"0.1.0\"\n\n[toolchain]\n"

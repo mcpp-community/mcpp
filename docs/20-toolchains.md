@@ -598,11 +598,14 @@ whether `import std` is available are read from the driver itself. The tools
 beside them are found as `<prefix><tool>`, then `llvm-<tool>`, then `<tool>`;
 `tools` names any the tree does not have.
 
-`tools = { ld = … }` is read by a clang tree, where the linker reaches the link
-as `--ld-path`. A gcc tree that states `ld` is refused: gcc chooses its linker by
-the name `ld` inside a directory it is given with `-B`, so a program under any
-other name could not be selected, and a stated tool that took no part in the
-build is what this mechanism exists to prevent.
+`tools = { ld = … }` is read by a clang tree, which hands the linker to the
+driver by its address, in the form the target's link reads
+([SPEC-006 §3.12](specs/toolchain-management.md)). On the MSVC ABI a linker whose
+file name is `link` or `lld` is refused: the driver takes those two names for
+programs it finds by its own rules. A gcc tree that states `ld` is refused: gcc
+chooses its linker by the name `ld` inside a directory it is given with `-B`, so
+a program under any other name could not be selected, and a stated tool that
+took no part in the build is what this mechanism exists to prevent.
 
 **What the tree can do is stated or probed (2026.12.4.1+).** A managed payload's
 shape is the index's data; a tree's is read from the tree:
@@ -611,12 +614,15 @@ shape is the index's data; a tree's is read from the tree:
 |---|---|
 | archiver | `tools.ar`; else the tree (`<prefix>ar`, `llvm-ar`, `ar`); else the same names on `PATH`, reported as `build/archiver-from-host` (a degradation, refused under `--strict`); none anywhere is refused with `[toolchain-has-no-archiver]` |
 | response files | asked of the archiver once; one that reads `@file` as a member's name is given the expanded words, in batches when they exceed the host's command line |
-| linker (clang) | `tools.ld` through `--ld-path`; else `-fuse-ld=lld` when the tree has lld; else the driver's default |
+| linker (clang) | `tools.ld`; else the tree's lld of the link's flavour (`ld.lld`, `ld64.lld`, `wasm-ld`, `lld-link`), named by its address; else the driver's default |
 | compiler runtime, unwinder (clang) | `--rtlib=compiler-rt` and `--unwindlib=libunwind` only when the driver names the library |
 | C++ modules (clang) | a two-line module unit compiled once; a driver that refuses it builds the units that use no module, and a unit that declares or imports one is refused with `[compiler-without-modules]`, naming the file |
 
-The project's links and the build programs' links take the same words. Each
-answer is kept under the program's identity, and `mcpp why toolchain` lists each
+The project's links and the build programs' links take the same words. Every
+command mcpp starts gives a clang driver `-no-canonical-prefixes`, so the driver
+of a tree of links finds its resource directory and programs in the tree it was
+started from, not in the tree its links lead to
+([SPEC-020 §9](specs/paths.md)). Each answer is kept under the program's identity, and `mcpp why toolchain` lists each
 fact with its source; the layer report writes `custom` for the layers the tree
 supplies. A tree that holds both `clang++` and `g++` with no `family` stated is
 noted once (`toolchain/tree-holds-two-families`), naming the one used.
@@ -1936,6 +1942,13 @@ not warned, because `cxx_runtime` is the root's key. A debug word (`/MTd`,
 `/MDd`, `-fms-runtime-lib=*_dbg`) is always refused: the model has no debug
 axis, and the standard library module and the link use the release CRT. The
 engine never lets the last word on the command line decide silently.
+
+**`-nostdlib` does not remove the CRT on the MSVC ABI.** In `[build] ldflags` it
+drops the `-defaultlib:` words the driver adds to the link, and each object
+still names the default libraries of the CRT model, which the linker reads. A
+note says so once (`build/msvc-nostdlib`); the build is otherwise unchanged. A
+program built without the CRT also states `-fms-omit-default-lib` (clang) or
+`/Zl` (cl) in its compile flags.
 
 > **Upgrading to 2026.9.28.2?** A program whose runtime search directories
 > hold an older copy of the MSVC C++ runtime now receives the toolset's copy,

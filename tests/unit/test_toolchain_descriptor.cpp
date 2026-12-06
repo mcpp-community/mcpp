@@ -330,7 +330,8 @@ UTest a_runner_in_the_same_store_is_the_default_for_its_compiler{"PayloadDescrip
 
     auto argv = payload_default_runner(compiler);
     expect(fatal(eq(argv.size(), 1u)));
-    expect(eq(std::filesystem::path(argv[0]), std::filesystem::weakly_canonical(node)));
+    // The runner's address as the descriptor states it (SPEC-020 §2).
+    expect(eq(std::filesystem::path(argv[0]), node.lexically_normal()));
 
     // The relative form resolves against the root the descriptor came from.
     FakeStore::describe(emsdk, R"({"schema": 1, "runner": "bin/node"})");

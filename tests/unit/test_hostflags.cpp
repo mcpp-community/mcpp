@@ -945,8 +945,10 @@ UTest payload_served_command_line_is_unchanged{"HostFlags/PayloadServedCommandLi
 
     const auto toks = mcpp::toolchain::host_compile_tokens(
         tc, opt, mcpp::toolchain::no_escape);
+    // The driver's word for itself leads (SPEC-020 §9); the rest is the
+    // sequence this guard has always held.
     const std::vector<std::string> expected{
-        "--no-default-config", "-nostdinc++",
+        "-no-canonical-prefixes", "--no-default-config", "-nostdinc++",
         "-isystem" + (fx.root / "include" / "c++" / "v1").string(),
     };
     expect(eq(toks, expected));

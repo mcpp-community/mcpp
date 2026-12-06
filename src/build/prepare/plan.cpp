@@ -4,6 +4,7 @@
 
 module mcpp.build.prepare;
 import :state;
+import mcpp.libs.path_identity;
 
 import mcpp.build.prepare_inputs;
 
@@ -193,16 +194,11 @@ static std::expected<void, std::string> step13_source_packages(PrepareState& sta
     // The selected members, in selection order (§15).
     if (state.workspacePlan()) {
         for (auto const& mp : state.selectedMemberPaths) {
-            std::error_code ec;
-            auto dir = std::filesystem::weakly_canonical(state.runtimeWorkspaceRoot / mp, ec);
-            if (ec) dir = (state.runtimeWorkspaceRoot / mp).lexically_normal();
+            const auto dir = state.runtimeWorkspaceRoot / mp;
             for (std::size_t i = 1; i < state.packages.size(); ++i) {
                 auto const& pkg = state.packages[i];
                 if (!pkg.selectedMember) continue;
-                std::error_code pec;
-                auto root = std::filesystem::weakly_canonical(pkg.root, pec);
-                if (pec) root = pkg.root.lexically_normal();
-                if (root != dir) continue;
+                if (!mcpp::libs::path_identity::same(pkg.root, dir)) continue;
                 ctx.workspaceMembers.push_back({
                     .name = pkg.manifest.package.namespace_.empty()
                         ? pkg.manifest.package.name

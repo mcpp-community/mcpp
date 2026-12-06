@@ -466,6 +466,7 @@ import mcpp.toolchain.target_schema;
 import mcpp.toolchain.target_rows;
 import mcpp.toolchain.payloads;
 import mcpp.toolchain.target_select;
+import mcpp.libs.path_identity;
 
 namespace mcpp::toolchain {
 
@@ -1078,20 +1079,17 @@ payload_default_runner(const std::filesystem::path& compilerPath) {
     // PAYLOAD. The layout is `<store>/<package>/<version>`, so the store is
     // the root's grandparent, and a dependency's program lives beside it.
     //
-    // Compared on canonical paths, because a store reached through a symbolic
-    // link is still that store; and IGNORED rather than refused when it is
+    // Compared as objects (SPEC-020), because a store reached through a
+    // symbolic link is still that store; and IGNORED rather than refused when it is
     // outside, because where a store lives is a property of this machine and
     // not a defect in the file. What the rule removes is the one case that
     // matters: a payload choosing a host interpreter.
-    std::error_code rootEc, runnerEc;
-    const auto store = std::filesystem::weakly_canonical(d.root, rootEc)
-                           .parent_path().parent_path();
-    const auto program = std::filesystem::weakly_canonical(
-        std::filesystem::path(d.runner), runnerEc);
-    if (rootEc || runnerEc || store.empty()) return {};
-    const auto rel = program.lexically_relative(store);
-    if (rel.empty() || rel == "." || *rel.begin() == "..") return {};
-    return { program.string() };
+    const auto store = mcpp::libs::path_identity::resolved(d.root).parent_path().parent_path();
+    if (store.empty()) return {};
+    const auto program = std::filesystem::path(d.runner);
+    const auto rel = mcpp::libs::path_identity::beneath(program, store);
+    if (!rel || *rel == ".") return {};
+    return { mcpp::libs::path_identity::given(program).string() };
 }
 
 std::filesystem::path payload_frontend_dir(const std::filesystem::path& payloadRoot,

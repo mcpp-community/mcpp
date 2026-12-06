@@ -3,6 +3,7 @@
 export module mcpp.build.backend;
 
 import std;
+import mcpp.log;
 import mcpp.build.plan;
 import mcpp.build.progress;
 
@@ -11,7 +12,11 @@ export namespace mcpp::build {
 enum class BackendKind { Ninja, Native };
 
 struct BuildOptions {
-    bool                        verbose       = false;
+    // Ninja's own lines and the commands it runs: by default the command's
+    // verbosity (`--verbose`), so every build a command runs follows it. Set
+    // only where a drive deliberately differs -- a build program's inner
+    // build, whose lines are filtered unless MCPP_TOOL_BUILD_VERBOSE asks.
+    bool                        verbose       = mcpp::log::is_verbose();
     bool                        dryRun       = false;
     bool                        requireCompileDatabase = false;
     // Explicit ninja goal targets (LinkUnit::output paths, relative to the

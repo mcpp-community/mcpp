@@ -672,6 +672,7 @@ import mcpp.toolchain.target_schema;
 import mcpp.toolchain.base;
 import mcpp.diag;
 import mcpp.runtime.elf;
+import mcpp.libs.path_identity;
 
 namespace mcpp::pack {
 
@@ -1292,33 +1293,19 @@ strip_program(const Plan& plan, const std::filesystem::path& staged)
     return {};
 }
 
-// IS `file` ONE OF `set`? Compared as file-system identity (after `..` and
-// symbolic links are resolved), so the loader's spelling of a path and the
-// plan's spelling of the same file agree.
+// IS `file` ONE OF `set`? Compared as objects (SPEC-020), so the loader's
+// spelling of a path and the plan's spelling of the same file agree.
 bool path_in(const std::filesystem::path& file,
              const std::vector<std::filesystem::path>& set)
 {
-    std::error_code ec;
-    const auto want = std::filesystem::weakly_canonical(file, ec);
-    for (auto const& p : set) {
-        std::error_code pec;
-        if (std::filesystem::weakly_canonical(p, pec) == want) return true;
-    }
-    return false;
+    return std::ranges::any_of(set, [&](auto const& p) { return mcpp::libs::path_identity::same(p, file); });
 }
 
 // DOES `file` LIE UNDER ONE OF `dirs`?
 bool path_under(const std::filesystem::path& file,
                 const std::vector<std::filesystem::path>& dirs)
 {
-    std::error_code ec;
-    const auto f = std::filesystem::weakly_canonical(file, ec);
-    for (auto const& d : dirs) {
-        std::error_code dec;
-        const auto rel = f.lexically_relative(std::filesystem::weakly_canonical(d, dec));
-        if (!rel.empty() && *rel.begin() != "..") return true;
-    }
-    return false;
+    return std::ranges::any_of(dirs, [&](auto const& d) { return mcpp::libs::path_identity::within(file, d); });
 }
 
 // SHOULD THE STAGED COPY OF `source` BE STRIPPED? (#649 E5)
@@ -3781,9 +3768,8 @@ run(const Plan& plan, const mcpp::config::GlobalConfig& cfg)
                     for (auto const& d : toBundle) {
                         if (d.soname != loader) continue;
                         std::error_code dec;
-                        const auto payload =
-                            std::filesystem::canonical(d.path, dec).parent_path().parent_path();
-                        if (dec) break;
+                        if (!std::filesystem::exists(d.path, dec)) break;
+                        const auto payload = mcpp::libs::path_identity::resolved(d.path).parent_path().parent_path();
                         auto copy_dir = [&](std::string_view sub) {
                             const auto from = payload / "lib" / std::string(sub);
                             std::error_code cec;

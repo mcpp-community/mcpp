@@ -25,6 +25,7 @@ import mcpp.toolchain.triple;
 import mcpp.toolchain.post_install;
 import mcpp.toolchain.probe;     // the tree's probes, `ask_driver`
 import mcpp.toolchain.model;
+import mcpp.toolchain.linkmodel;  // lld_name, linker_name
 import mcpp.diag;
 import mcpp.ui;
 
@@ -337,9 +338,10 @@ step2_use_local_toolchain(PrepareState& state, const mcpp::toolchain::ToolchainS
     for (auto const& [role, p] : lt.tools)
         if (!fs::exists(p, ec))
             return refuse(std::format("tools.{} names '{}', which does not exist", role, p));
-    // A STATED LINKER REACHES THE LINK THROUGH CLANG'S `--ld-path`, which gcc
-    // does not have: gcc selects a linker by the name `ld` inside a `-B`
-    // directory, so a program named anything else cannot be chosen that way.
+    // A STATED LINKER REACHES THE LINK BY ITS ADDRESS, WHICH CLANG TAKES AND
+    // GCC DOES NOT (SPEC-006 §3.12): gcc selects a linker by the name `ld`
+    // inside a `-B` directory, so a program named anything else cannot be
+    // chosen that way.
     // Refused here rather than ignored in the link: the alternative is a stated
     // tool that enters the fingerprint and takes no part in the build, which is
     // what this mechanism exists to prevent.
@@ -347,8 +349,8 @@ step2_use_local_toolchain(PrepareState& state, const mcpp::toolchain::ToolchainS
         for (auto const& [role, p] : lt.tools)
             if (role == "ld")
                 return refuse(std::format(
-                    "tools.ld names '{}', and this is a gcc toolchain: a linker is stated "
-                    "through clang's `--ld-path`, which gcc has no counterpart for. Either "
+                    "tools.ld names '{}', and this is a gcc toolchain: a stated linker is "
+                    "handed to clang by its address, which gcc has no counterpart for. Either "
                     "name an llvm toolchain, or place a program called `ld` in the tree "
                     "gcc searches", p));
     state.explicit_compiler = driver;
@@ -426,31 +428,48 @@ std::expected<void, std::string> step2_apply_local_toolchain(PrepareState& state
 
 // WHAT A CLANG TREE NAMED BY PATH LINKS WITH, AND WHETHER IT COMPILES MODULES
 // (design 2026-11-27 §3.1.2), asked once the build's target is known and with
-// its words. The linker: `tools.ld` (through `--ld-path`, flags.cppm and
-// hostflags.cppm), else lld in the tree, else the driver's default; a runtime
-// word only when the driver has that library. One rule for the project's
-// links and the build programs': both read `Toolchain::treeLinkWords`.
-void step2_tree_capabilities(PrepareState& state) {
-    if (!state.tc || state.tc->localRoot.empty()) return;
+// its words. The linker (SPEC-020 §9): `tools.ld`, else the tree's lld of the
+// link's flavour, else the driver's default -- named by its address, because a
+// driver that searches by name searches beside its resolved self, and the
+// driver of a tree of links resolves into another tree. A runtime word only
+// when the driver has that library. One rule for the project's links and the
+// build programs': both read `Toolchain::linker` and `Toolchain::treeLinkWords`.
+std::expected<void, std::string> step2_tree_capabilities(PrepareState& state) {
+    if (!state.tc || state.tc->localRoot.empty()) return {};
     auto& tc = *state.tc;
     using Fact = mcpp::toolchain::Toolchain::TreeFact;
-    if (tc.compiler != mcpp::toolchain::CompilerId::Clang) return;
-    std::vector<std::string> base;
+    if (tc.compiler != mcpp::toolchain::CompilerId::Clang) return {};
+    std::vector<std::string> base = mcpp::toolchain::driver_self_words(tc);
     if (!tc.crossTargetFlag.empty()) base.push_back(tc.crossTargetFlag);
     const auto env = mcpp::toolchain::compiler_env(tc);
     std::vector<std::string> words;
     std::error_code ec;
     if (auto* ld = tc.tool_override("ld")) {
-        tc.treeFacts.push_back(Fact{"linker", std::format("{} (stated, --ld-path)", ld->generic_string())});
+        // On the MSVC ABI clang selects a linker by its name in a `-B` directory
+        // (SPEC-006 §3.12) and takes `link` and `lld` for programs it finds by
+        // its own rules: a stated linker of either name would not be the one
+        // that runs.
+        if (mcpp::toolchain::is_msvc_target(tc)) {
+            const auto name = mcpp::toolchain::linker_name(*ld);
+            auto lower = name;
+            std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (lower == "link" || lower == "lld") {
+                refusal::record(refusal::Code::LocalToolchain);
+                return std::unexpected(std::format(
+                    "tools.ld names '{}'; on the MSVC ABI clang takes the name `{}` for a program it "
+                    "finds by its own rules, so this one would not be the linker that runs. Give the "
+                    "program another file name, such as `{}-ld.exe`", ld->generic_string(), name, name));
+            }
+        }
+        tc.linker = *ld;
+        tc.treeFacts.push_back(Fact{"linker", std::format("{} (stated)", ld->generic_string())});
     } else {
-        fs::path lld;
+        const auto name = std::string(mcpp::toolchain::lld_name(tc)) + std::string(mcpplibs::os::exe_suffix);
         for (auto const& dir : {tc.localRoot / "bin", tc.binaryPath.parent_path()})
-            for (std::string n : {"ld.lld", "ld64.lld", "lld-link", "lld"})
-                if (lld.empty() && fs::exists(dir / (n + std::string(mcpplibs::os::exe_suffix)), ec))
-                    lld = dir / (n + std::string(mcpplibs::os::exe_suffix));
-        if (!lld.empty()) words.push_back("-fuse-ld=lld");
-        tc.treeFacts.push_back(Fact{"linker", lld.empty() ? std::string("the driver's default (no lld in the tree)")
-                                                          : std::format("lld in the tree ({})", lld.generic_string())});
+            if (tc.linker.empty() && fs::exists(dir / name, ec)) tc.linker = dir / name;
+        tc.treeFacts.push_back(Fact{"linker", tc.linker.empty()
+            ? std::format("the driver's default (no {} in the tree)", name)
+            : std::format("lld in the tree ({})", tc.linker.generic_string())});
     }
     auto has = [&](std::vector<std::string> w, std::string_view question) {
         w.insert(w.begin(), base.begin(), base.end());
@@ -475,6 +494,7 @@ void step2_tree_capabilities(PrepareState& state) {
     tc.compilesModules = mcpp::toolchain::driver_compiles_modules(tc.binaryPath, base, env, &why);
     tc.treeFacts.push_back(Fact{"C++ modules", tc.compilesModules ? std::string("a module unit compiles (probed)")
                                                                   : std::format("refused a module unit (probed: {})", why)});
+    return {};
 }
 
 // ONE PACKAGE AT TWO VERSIONS, ONE FOR EACH PURPOSE (design 2026-11-27 D8):

@@ -1,24 +1,25 @@
-// mcpp.libs.path_identity — whether two paths name one object, kept apart from
-// the paths a program opens.
+// mcpp.libs.path_identity — the uses of a path, each answered by one function (SPEC-020).
 //
-// A path the user or the environment gives (`MCPP_HOME`, `MCPP_TOOLCHAIN`, an
-// argument, the working directory) is opened and handed to a program as it is
-// spelled, made absolute and lexically normal and no more. Its canonical form
-// is an identity: what two spellings have in common when they name one object.
-// The two were one value: the home was resolved to its canonical form and every
-// path derived from it was opened under that form. Under a sandbox that grants
-// a tree through a drive alias (an AppContainer whose `Z:` names a directory
-// whose ancestors it may not open), the canonical form leads through those
-// ancestors, and the home could not be opened (mcpp#1024). On Linux the same
-// conversion turned a home given through a symbolic link into its target.
+// A path the user, the environment or the system gives (`MCPP_HOME`, `MCPP_TOOLCHAIN`, an
+// argument, the working directory, the runtime directory) is an ADDRESS: it is opened and
+// handed to a program as it is spelled, made absolute and lexically normal and no more
+// (`given`), and a key built from it is that spelling (`key`). Whether two paths name one
+// object, or one lies within a directory, is a question of IDENTITY (`same`, `within`,
+// `beneath`): it is answered by the spellings, then by the spellings with their links
+// followed, then by the objects' identities, which the system reads through a handle opened
+// by the given spelling (mcpplibs.os `identity_of`). No ancestor is opened by any other
+// spelling, so a process granted a tree through a drive alias -- an AppContainer whose `Z:`
+// names a directory whose ancestors it may not open -- asks these questions as any other
+// process does (mcpp#1024). A path whose links are to be followed -- a library's soname
+// chain, a link a package carries -- is `resolved`: every symbolic link and junction along it
+// is replaced by its target, and the volume's own spelling (a drive alias, a `subst` drive, a
+// mapped drive) is kept. The physical spelling of a path serves none of these uses; a
+// diagnostic prints it (`describe`).
 //
-// Identity is asked here. Resolving it reads every ancestor of the path, which
-// a restricted process may not do; the answer is then absent, and the caller
-// decides with the spelling and says that it did (`diag::degraded`).
-// `.github/tools/check_path_identity.sh` counts the resolutions made anywhere
-// else, against a baseline that only falls.
-//
-// It imports nothing of mcpp.
+// When an identity cannot be read, the question is decided by the spellings, and the
+// decision is reported through the handler the program installs (`on_undecided`): this
+// package imports nothing of mcpp. `.github/tools/check_path_identity.sh` holds the
+// resolutions of a path to its canonical form outside this file at zero.
 
 export module mcpp.libs.path_identity;
 
@@ -26,48 +27,205 @@ import std;
 
 export namespace mcpp::libs::path_identity {
 
-// The spelling a given path is opened under: absolute, lexically normal, every
-// link and alias kept.
+// The address of a given path: absolute, lexically normal, every link and alias kept; a
+// directory's address carries no trailing separator (`a/b/.` and `a/b` are one address).
 std::filesystem::path given(const std::filesystem::path& p);
 
-// The object `p` names, whatever its spelling: links resolved, and for a path
-// whose last components do not exist yet, the existing part resolved and the
-// rest appended. nullopt when it cannot be resolved (an ancestor this process
-// may not read).
-std::optional<std::filesystem::path> identity(const std::filesystem::path& p);
+// A key built from a path: the UTF-8 text of its address, with `/` separators. Two
+// spellings of one object make two keys, which costs one more entry and gives no wrong
+// result.
+std::string key(const std::filesystem::path& p);
 
-// Whether `a` and `b` name one object. nullopt when either identity cannot be
-// resolved; the caller compares the given spellings then, and says so.
-std::optional<bool> same(const std::filesystem::path& a, const std::filesystem::path& b);
+// The address with every symbolic link and junction along it followed, relative targets
+// joined to the link's directory; the volume's spelling kept, and a part that does not exist
+// appended as it is. A loop of links answers the address itself.
+std::filesystem::path resolved(const std::filesystem::path& p);
+
+// Whether `a` and `b` name one object. A part that does not exist yet is compared as
+// spelled beneath the deepest part that does.
+bool same(const std::filesystem::path& a, const std::filesystem::path& b);
+
+// beneath: where the object `p` reaches lies beneath the object `dir` reaches: the path from `dir`
+// to it with links followed (`.` for `dir` itself), or nullopt when it does not lie there.
+// A link beneath `dir` that leads out of it is not within it. Whether a NAME lies beneath a
+// directory is a question of spelling alone: mcpplibs.os `fs::within`.
+std::optional<std::filesystem::path> beneath(const std::filesystem::path& p, const std::filesystem::path& dir);
+
+// Whether the object `p` reaches is the object `dir` reaches or lies beneath it.
+bool within(const std::filesystem::path& p, const std::filesystem::path& dir);
+
+// The identity of the object a path reaches, as the system reads it through a handle: a key
+// of a set of objects -- the directories of a walk, files met twice. Not a key of anything
+// kept: an index is reused once its file is gone.
+struct Object {
+    std::uint64_t volume = 0;
+    std::uint64_t index = 0;
+    auto operator<=>(const Object&) const = default;
+};
+// nullopt when `p` does not exist or its identity cannot be read.
+std::optional<Object> object(const std::filesystem::path& p);
+
+// The physical spelling of a path, for a diagnostic only; the address when it cannot be read.
+std::string describe(const std::filesystem::path& p);
+
+// The report of a question decided by the spellings because an identity could not be read:
+// the question and the node whose identity was not read, as one sentence. One handler for
+// the process, installed before any question is asked.
+void on_undecided(void (*report)(std::string_view question));
 
 } // namespace mcpp::libs::path_identity
 
 module :private;
 
+import mcpplibs.os.fs;
+
 namespace mcpp::libs::path_identity {
+namespace {
 
-std::filesystem::path given(const std::filesystem::path& p) {
-    std::error_code ec;
-    auto abs = std::filesystem::absolute(p, ec);
-    return (ec ? p : abs).lexically_normal();
+namespace fs = std::filesystem;
+namespace ofs = mcpplibs::os::fs;
+
+std::atomic<void (*)(std::string_view)> g_report{nullptr};
+
+// A loop of links is cut at the bound the POSIX systems use for one lookup.
+constexpr int kLinkHops = 40;
+
+std::string text(const fs::path& p) { return ofs::generic_utf8(p); }
+
+void undecided(std::string_view question) {
+    if (auto* report = g_report.load(std::memory_order_acquire)) report(question);
 }
 
-std::optional<std::filesystem::path> identity(const std::filesystem::path& p) {
+bool present(const fs::path& p) {
     std::error_code ec;
-    auto resolved = std::filesystem::weakly_canonical(given(p), ec);
-    if (ec) return std::nullopt;
-    return resolved;
+    return fs::exists(p, ec);
 }
 
-std::optional<bool> same(const std::filesystem::path& a, const std::filesystem::path& b) {
-    std::error_code ec;
-    if (std::filesystem::exists(a, ec) && std::filesystem::exists(b, ec)) {
-        const bool eq = std::filesystem::equivalent(a, b, ec);
-        if (!ec) return eq;
+// The deepest part of `p` that exists, and what follows it.
+std::pair<fs::path, fs::path> existing_part(const fs::path& p) {
+    fs::path node = p, tail;
+    while (!node.empty() && !present(node)) {
+        const auto parent = node.parent_path();
+        if (parent == node) break;
+        tail = tail.empty() ? node.filename() : node.filename() / tail;
+        node = parent;
     }
-    auto ia = identity(a), ib = identity(b);
-    if (!ia || !ib) return std::nullopt;
-    return *ia == *ib;
+    return {node, tail};
+}
+
+}  // namespace
+
+fs::path given(const fs::path& p) {
+    std::error_code ec;
+    auto abs = fs::absolute(p, ec);
+    auto out = (ec ? p : abs).lexically_normal();
+    // `lexically_normal` keeps a trailing separator (`a/b/.` is `a/b/`), which a tool that
+    // reads its own escapes takes for one (llvm-windres: `-IC:\a\b\` is an unterminated
+    // escape, measured on windows-2022).
+    if (out.has_relative_path() && out.filename().empty()) out = out.parent_path();
+    return out;
+}
+
+std::string key(const fs::path& p) { return text(given(p)); }
+
+fs::path resolved(const fs::path& p) {
+    const auto start = given(p);
+    fs::path out = start.root_path();
+    std::deque<fs::path> rest;
+    for (auto const& c : start.relative_path()) rest.push_back(c);
+    int hops = 0;
+    while (!rest.empty()) {
+        const auto c = std::move(rest.front());
+        rest.pop_front();
+        if (c.empty() || c == ".") continue;
+        if (c == "..") { out = out.parent_path(); continue; }
+        auto next = out / c;
+        auto link = ofs::read_link(next);
+        if (!link) {
+            out = std::move(next);
+            // Nothing beneath a missing part can be a link: the rest is appended as spelled.
+            if (link.error().code == mcpplibs::os::errc::not_found)
+                for (; !rest.empty(); rest.pop_front()) out /= rest.front();
+            continue;
+        }
+        if (++hops > kLinkHops) return start;
+        const auto target = ofs::from_utf8(*link);
+        const auto rel = target.relative_path();
+        rest.insert(rest.begin(), rel.begin(), rel.end());
+        if (target.has_root_path()) out = target.root_path();
+    }
+    return out.lexically_normal();
+}
+
+bool same(const fs::path& a, const fs::path& b) {
+    const auto ga = given(a), gb = given(b);
+    if (ofs::same(ga, gb)) return true;
+    const auto ra = resolved(ga), rb = resolved(gb);
+    if (ofs::same(ra, rb)) return true;
+    const auto [na, ta] = existing_part(ra);
+    const auto [nb, tb] = existing_part(rb);
+    if (!ofs::same(ta, tb)) return false;
+    const auto ia = ofs::identity_of(na), ib = ofs::identity_of(nb);
+    if (ia && ib) return *ia == *ib;
+    undecided(std::format("whether {} and {} are one object could not be read: {}", text(ga), text(gb),
+                          ia ? ib.error().message() : ia.error().message()));
+    return false;
+}
+
+std::optional<fs::path> beneath(const fs::path& p, const fs::path& dir) {
+    // The object, not the name: a link beneath `dir` may lead out of it, so the spellings are
+    // compared with their links followed. Whether a NAME lies beneath a directory is
+    // mcpplibs.os's lexical `within`.
+    const auto gp = given(p), gd = given(dir);
+    const auto rp = resolved(gp), rd = resolved(gd);
+    if (ofs::within(rp, rd)) return rp.lexically_relative(rd);
+    if (!present(rd)) return std::nullopt;
+    const auto id = ofs::identity_of(rd);
+    std::string unread = id ? std::string{} : id.error().message();
+    // A volume's root is not asked for its identity: the system gives none for a root by its
+    // name (measured on windows-2022: `asking about D:/: invalid argument`). The root `dir` is
+    // spelled on is `dir` only when `dir` is that root, which the spellings answered above. A
+    // root spelled otherwise (a drive alias) names `dir` when the entry beneath it on the way
+    // to `p` is the entry of that name beneath `dir`.
+    fs::path below;
+    for (auto at = rp; id && !at.empty(); at = at.parent_path()) {
+        if (at == at.root_path() || at.parent_path() == at) {
+            const auto twin = rd / below.filename();
+            if (!below.empty() && !ofs::same(at, rd.root_path()) && present(twin)) {
+                const auto a = ofs::identity_of(below), b = ofs::identity_of(twin);
+                if (a && b && *a == *b) return rp.lexically_relative(at);
+                if ((!a || !b) && unread.empty()) unread = (a ? b : a).error().message();
+            }
+            break;
+        }
+        if (present(at)) {
+            const auto here = ofs::identity_of(at);
+            if (here && *here == *id) return rp.lexically_relative(at);
+            if (!here && unread.empty()) unread = here.error().message();
+        }
+        below = at;
+    }
+    if (!unread.empty())
+        undecided(std::format("whether {} lies within {} could not be read: {}", text(gp), text(gd), unread));
+    return std::nullopt;
+}
+
+bool within(const fs::path& p, const fs::path& dir) { return beneath(p, dir).has_value(); }
+
+std::optional<Object> object(const fs::path& p) {
+    const auto id = ofs::identity_of(given(p));
+    if (!id) return std::nullopt;
+    return Object{id->volume, id->index};
+}
+
+std::string describe(const fs::path& p) {
+    const auto at = given(p);
+    if (!present(at)) return text(at);
+    return text(ofs::canonical(at));
+}
+
+void on_undecided(void (*report)(std::string_view question)) {
+    g_report.store(report, std::memory_order_release);
 }
 
 } // namespace mcpp::libs::path_identity

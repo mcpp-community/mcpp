@@ -199,6 +199,7 @@ module :private;
 import mcpp.toolchain.triple;
 import mcpp.version_req;
 import mcpp.run;
+import mcpp.libs.path_identity;
 
 namespace mcpp::build::resources {
 
@@ -210,8 +211,7 @@ bool is_llvm_windres(const std::filesystem::path& p) {
     };
     if (named(p)) return true;
     std::error_code ec;
-    const auto real = std::filesystem::canonical(p, ec);
-    return !ec && named(real);
+    return std::filesystem::exists(p, ec) && named(mcpp::libs::path_identity::resolved(p));
 }
 
 std::vector<std::filesystem::path> system_include_dirs(const mcpp::toolchain::Toolchain& tc,

@@ -139,6 +139,7 @@ import mcpp.toolchain.linkmodel;
 import mcpp.ui;
 import mcpp.provider;
 import mcpp.provider.select;
+import mcpp.libs.path_identity;
 
 namespace mcpp::toolchain {
 
@@ -228,20 +229,17 @@ bool starts_through_its_home(const std::filesystem::path& root) {
     const auto& layout = mcpp::provider::layout();
     const auto store = layout.store_of(root);
     if (store.empty()) return false;
-    // Both sides as the filesystem resolves them: a home reached through a
-    // link (a borrowed registry) names its loader by either spelling.
+    // Both sides as objects: a home reached through a link (a borrowed
+    // registry) names its loader by either spelling.
+    const auto home = layout.home_of_store(store);
+    if (home.empty()) return false;
     std::error_code ec;
-    const auto home = std::filesystem::weakly_canonical(layout.home_of_store(store), ec);
-    if (ec || home.empty()) return false;
     for (auto it = std::filesystem::directory_iterator(root / "bin", ec);
          !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
         if (it->is_symlink(ec) || !it->is_regular_file(ec)) continue;
         const auto interp = read_elf_interp(it->path());
         if (interp.empty()) continue;
-        std::error_code iec;
-        const auto loader = std::filesystem::weakly_canonical(std::filesystem::path(interp), iec);
-        const auto rel = (iec ? std::filesystem::path(interp) : loader).lexically_relative(home);
-        return !rel.empty() && *rel.begin() != "..";
+        return mcpp::libs::path_identity::within(std::filesystem::path(interp), home);
     }
     return false;
 }
@@ -322,8 +320,8 @@ std::string baked_runtime_binding(const std::filesystem::path& compilerBin) {
         // payload before reading a version off it. A view path has no version
         // component at all, and parsing one yields nothing.
         std::error_code cec;
-        if (auto real = std::filesystem::canonical(loader, cec); !cec)
-            loader = real.string();
+        if (std::filesystem::exists(loader, cec))
+            loader = mcpp::libs::path_identity::resolved(loader).string();
         // .../xim-x-glibc/<ver>/lib64/ld-linux-... — the version is the
         // grandparent of the lib dir.
         auto dir = std::filesystem::path(loader).parent_path();   // lib64

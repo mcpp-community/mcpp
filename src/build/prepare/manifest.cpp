@@ -3,6 +3,7 @@
 
 module mcpp.build.prepare;
 import :state;
+import mcpp.libs.path_identity;
 
 import mcpp.build.prepare_inputs;
 
@@ -235,9 +236,7 @@ select_workspace_members(PrepareState& state, const std::filesystem::path& wsRoo
 
     for (auto const& mp : selection) {
         const auto dir = (wsRoot / mp).lexically_normal();
-        std::error_code canonEc;
-        auto canonical = std::filesystem::weakly_canonical(dir, canonEc);
-        if (canonEc) canonical = dir;
+        const auto canonical = mcpp::libs::path_identity::resolved(dir);
         state.selectedMembers[canonical] = mcpp::project::product_directory_name(all, mp);
         if (auto t = state.overrides.member_targets.find(mp); t != state.overrides.member_targets.end())
             state.memberTargets[canonical] = t->second;

@@ -432,6 +432,7 @@ reason vcs-unavailable
 reason version-floor-unmet
 notice build-program/includes-header
 notice build-program/reads-outside
+notice build/msvc-nostdlib
 notice bundle-lacks-target
 notice host-input
 notice machine-path-in-manifest

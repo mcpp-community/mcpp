@@ -517,9 +517,11 @@ MCPP_TOOLCHAIN=path:/opt/llvm-trunk mcpp build
 得到。旁边的工具按 `<prefix><tool>`、`llvm-<tool>`、`<tool>` 查找；`tools` 点名树里没有的
 那些。
 
-`tools = { ld = … }` 只对 clang 的树成立——被陈述的链接器以 `--ld-path` 进入链接。gcc 的树
-陈述 `ld` 会被拒绝：gcc 按 `-B` 给出的目录里的名字 `ld` 选链接器，叫别的名字的程序无法那样
-被选中，而一个进了声明却不参与构建的工具，正是这套机制要防的事。
+`tools = { ld = … }` 只对 clang 的树成立：被陈述的链接器以地址交给驱动，写法取目标的链接所
+读的形式（[SPEC-006 §3.12](../specs/toolchain-management.md)）。MSVC ABI 上文件名为 `link` 或
+`lld` 的链接器会被拒绝：驱动按自己的规则为这两个名字另找程序。gcc 的树陈述 `ld` 会被拒绝：
+gcc 按 `-B` 给出的目录里的名字 `ld` 选链接器，叫别的名字的程序无法那样被选中，而一个进了
+声明却不参与构建的工具，正是这套机制要防的事。
 
 **树能做什么，取自陈述或探测（2026.12.4.1+）。** 托管载荷的形状是索引的数据；树的形状从树中读取：
 
@@ -527,11 +529,13 @@ MCPP_TOOLCHAIN=path:/opt/llvm-trunk mcpp build
 |---|---|
 | 归档器 | `tools.ar`；否则树中的（`<prefix>ar`、`llvm-ar`、`ar`）；否则 `PATH` 上的同名程序，报告为 `build/archiver-from-host`（降级，`--strict` 下拒绝）；处处都没有时以 `[toolchain-has-no-archiver]` 拒绝 |
 | 响应文件 | 向归档器询问一次；把 `@file` 当作成员名的归档器得到展开后的词，超出宿主命令行上限时分批 |
-| 链接器（clang） | `tools.ld`，经 `--ld-path`；否则树中有 lld 时写 `-fuse-ld=lld`；否则用驱动的默认链接器 |
+| 链接器（clang） | `tools.ld`；否则树中与链接格式对应的 lld（`ld.lld`、`ld64.lld`、`wasm-ld`、`lld-link`），以地址指名；否则用驱动的默认链接器 |
 | 编译器运行库、展开库（clang） | 只在驱动给出该库时写 `--rtlib=compiler-rt` 与 `--unwindlib=libunwind` |
 | C++ 模块（clang） | 编译一次两行的模块单元；拒绝它的驱动构建不用模块的单元，声明或导入模块的单元以 `[compiler-without-modules]` 拒绝，并指出文件 |
 
-工程的链接与构建程序的链接用同样的词。每个答案按程序的身份保存，`mcpp why toolchain` 列出每一项及其来源；
+工程的链接与构建程序的链接用同样的词。mcpp 启动的每条命令都给 clang 驱动
+`-no-canonical-prefixes`：由符号链接组成的树，其驱动在启动它的那棵树中找资源目录与程序，
+而不在链接所指向的树中（[SPEC-020 §9](../specs/paths.md)）。每个答案按程序的身份保存，`mcpp why toolchain` 列出每一项及其来源；
 层报告对树供给的层写 `custom`。一棵树同时有 `clang++` 与 `g++` 而未陈述 `family` 时，说明一次
 （`toolchain/tree-holds-two-families`），写出用的是哪一个。
 
@@ -1706,6 +1710,11 @@ profile 表达的是调试信息，不是另一个 CRT。这根轴留待有消�
 一致的不警告，因为 `cxx_runtime` 是根的键。调试 CRT 词(`/MTd`、`/MDd`、
 `-fms-runtime-lib=*_dbg`)总被拒绝：模型没有调试这一轴，标准库模块与链接
 使用的是发布版 CRT。引擎绝不让命令行上最后一个词静默胜出。
+
+**MSVC ABI 上 `-nostdlib` 不去掉 CRT。** `[build] ldflags` 中的 `-nostdlib` 去掉驱动加到链接上的
+`-defaultlib:`，而每个目标文件仍写着 CRT 模型的默认库，链接器照样读取。mcpp 对此说明一次
+（`build/msvc-nostdlib`），构建的其余部分不变。不带 CRT 的程序还需在编译参数中写
+`-fms-omit-default-lib`（clang）或 `/Zl`（cl）。
 
 > **升级到 2026.9.28.2?** 运行时搜索目录中带有较旧 MSVC C++ 运行时副本的
 > 程序，现在得到工具集的副本，此前得到的是该目录的副本；这一差异以一条

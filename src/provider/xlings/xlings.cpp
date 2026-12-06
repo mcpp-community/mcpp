@@ -26,6 +26,7 @@ import mcpp.toolchain.platform; // ...for this host
 import nlohmann.json;
 import mcpplibs.os.fs;
 import mcpplibs.os.env;
+import mcpp.libs.path_identity;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
@@ -1166,10 +1167,9 @@ std::filesystem::path state_dir(const Env& env) {
     // in the project's directory let it collide with an install of another
     // project, or of none, on Windows (e2e images/1033, run 43632995462). One
     // turn per home orders every writer of either state.
-    const auto dir = env.home / "subos";
-    std::error_code ec;
-    auto real = std::filesystem::weakly_canonical(dir, ec);
-    return ec ? dir : real;
+    // The lock lies in the directory, so every spelling of one home takes the
+    // same lock (SPEC-020): the address is the given spelling.
+    return mcpp::libs::path_identity::given(env.home / "subos");
 }
 
 namespace {

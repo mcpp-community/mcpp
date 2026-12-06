@@ -102,6 +102,7 @@ import mcpp.toolchain.linkmodel;
 import mcpp.runtime.elf;
 import mcpp.toolchain.apple_sdk;
 import mcpp.invocation;
+import mcpp.libs.path_identity;
 
 namespace mcpp::toolchain::base {
 
@@ -159,8 +160,9 @@ void mix(std::uint64_t& h, std::string_view s) {
 void stamp(std::uint64_t& h, const fs::path& p) {
     std::error_code ec;
     mix(h, p.generic_string());
-    auto real = fs::canonical(p, ec);
-    if (ec) { mix(h, "absent"); return; }
+    if (!fs::exists(p, ec)) { mix(h, "absent"); return; }
+    // The file a link names is evidence too: a loader link moved to another file is another base.
+    const auto real = mcpp::libs::path_identity::resolved(p);
     mix(h, real.generic_string());
     mix(h, std::format("{}", static_cast<std::uint64_t>(fs::file_size(real, ec))));
     auto t = fs::last_write_time(real, ec);
@@ -238,10 +240,7 @@ GnuMeasurement measure_gnu(const std::vector<std::string>& driverBase,
                                    : (fs::exists(d / "libc.so", ec) || fs::exists(d / "libc.a", ec));
         if (hasLibc && std::ranges::find(m.runtimeDirs, d) == m.runtimeDirs.end()) {
             // A symlinked `lib64 -> usr/lib64` is one directory.
-            auto real = fs::canonical(d, ec);
-            bool dup = false;
-            for (auto const& seen : m.runtimeDirs)
-                if (!ec && fs::canonical(seen, ec) == real) dup = true;
+            const bool dup = std::ranges::any_of(m.runtimeDirs, [&](auto const& seen) { return mcpp::libs::path_identity::same(seen, d); });
             if (!dup) m.runtimeDirs.push_back(d);
         }
     }
@@ -269,9 +268,8 @@ RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driver
         auto p = detail::print_file_name(driverBase, name);
         if (p.empty()) continue;
         std::error_code ec;
-        auto real = fs::canonical(p, ec);
-        if (ec) continue;
-        auto facts = mcpp::runtime::elf::inspect_elf_runtime(real);
+        if (!fs::exists(p, ec)) continue;
+        auto facts = mcpp::runtime::elf::inspect_elf_runtime(mcpp::libs::path_identity::resolved(p));
         if (!facts) continue;
         auto v = highest_glibc(facts->requiredGlibcVersions);
         if (!v.empty() && (best.version.empty() || compare_versions(v, best.version) > 0))

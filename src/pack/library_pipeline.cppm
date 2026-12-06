@@ -217,7 +217,6 @@ int build_and_pack_library(const std::string& targetName,
         auto built = mcpp::build::legs::build(contexts, [&](mcpp::build::BuildContext& c) {
             auto be = mcpp::build::make_ninja_backend();
             mcpp::build::BuildOptions bo;
-            bo.verbose = mcpp::log::is_verbose();
             if (auto br = be->build(c.plan, bo); !br) {
                 // The compiler's own output, not just "build failed". `mcpp
                 // build` has always printed this; `mcpp pack` dropped it, so a

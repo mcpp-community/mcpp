@@ -207,6 +207,7 @@ DriverLibraryDirs driver_library_dirs(const mcpp::toolchain::Toolchain& tc)
     DriverLibraryDirs out;
     auto query = [&](std::string_view flag) {
         std::vector<std::string> argv{ tc.binaryPath.string() };
+        for (auto& w : mcpp::toolchain::driver_self_words(tc)) argv.push_back(std::move(w));
         if (!tc.crossTargetFlag.empty()) argv.push_back(tc.crossTargetFlag);
         argv.emplace_back(flag);
         return mcpp::toolchain::run_capture(argv, mcpp::toolchain::compiler_env(tc));
@@ -269,7 +270,6 @@ build_extra_android_legs(const std::string& targetName,
     auto built = mcpp::build::legs::build(contexts, [](mcpp::build::BuildContext& c) {
         auto be = mcpp::build::make_ninja_backend();
         mcpp::build::BuildOptions bo;
-        bo.verbose = mcpp::log::is_verbose();
         if (auto br = be->build(c.plan, bo); !br) {
             mcpp::build::report_failed_drive(br.error());
             return 1;
@@ -811,8 +811,7 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
             auto built = mcpp::build::legs::build(contexts, [](mcpp::build::BuildContext& c) {
                 auto be = mcpp::build::make_ninja_backend();
                 mcpp::build::BuildOptions bo;
-                bo.verbose = mcpp::log::is_verbose();
-                if (auto br = be->build(c.plan, bo); !br) {
+                        if (auto br = be->build(c.plan, bo); !br) {
                     mcpp::build::report_failed_drive(br.error());
                     return 1;
                 }
@@ -1665,7 +1664,6 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
     }
     mcpp::build::progress::programs_done();
     mcpp::build::BuildOptions dbo;
-    dbo.verbose = mcpp::log::is_verbose();
     dbo.keepGoing = run.several;
     auto dr = be.build(distCtx->plan, dbo);
     const bool driveFailed = !dr.has_value();
@@ -1903,7 +1901,6 @@ PackOutcome run_pack(PackRun run) {
     for (auto& g : groups) {
         if (g.rc != 0) continue;
         mcpp::build::BuildOptions bo;
-        bo.verbose = mcpp::log::is_verbose();
         auto br = be->build(g.ctx->plan, bo);
         if (!br) {
             mcpp::build::report_failed_drive(br.error());

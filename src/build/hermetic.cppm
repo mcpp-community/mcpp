@@ -22,6 +22,7 @@ export module mcpp.build.hermetic;
 
 import std;
 import mcpp.toolchain.model;
+import mcpp.build.roots;
 
 export namespace mcpp::build {
 
@@ -36,13 +37,14 @@ export namespace mcpp::build {
 // package may add a package-relative `-L`, and a path dependency's root can be
 // anywhere): the C library comes from the graph, so a host library directory
 // would answer a `-l` the graph does not.
+// `roots` is the build's table (SPEC-020 §8): its build directory, its stores
+// and, for an isolated graph link, its packages.
 std::expected<void, std::string> verify_hermetic_link(
     const mcpp::toolchain::Toolchain& tc,
     const std::string& ldflagsNinja,
-    const std::filesystem::path& outputDir,
+    const std::vector<mcpp::build::roots::Root>& roots,
     bool allowHostLibs,
-    bool isolatedGraphLink = false,
-    const std::vector<std::filesystem::path>& graphRoots = {});
+    bool isolatedGraphLink = false);
 
 } // namespace mcpp::build
 
@@ -50,6 +52,7 @@ module :private;
 
 import mcpp.log;
 import mcpplibs.os.platform;
+import mcpplibs.os.fs;
 import mcpp.build.command_line;
 import mcpp.run;
 import mcpp.provider;
@@ -57,6 +60,7 @@ import mcpp.provider.select;
 import mcpp.toolchain.fingerprint;
 import mcpp.toolchain.triple;
 import mcpp.invocation;
+import mcpp.libs.path_identity;
 
 namespace mcpp::build {
 
@@ -83,14 +87,14 @@ bool is_crt_object(std::string_view base) {
         || base.find("clang_rt.crt") != std::string_view::npos;
 }
 
+// Whether the name `p` lies within one of `prefixes`, by its components
+// (SPEC-020 §4.3): the driver's answer is a name, as it spelled it.
 bool under_any(const std::filesystem::path& p,
                const std::vector<std::filesystem::path>& prefixes) {
-    auto s = p.lexically_normal().string();
-    for (auto& pre : prefixes) {
-        if (pre.empty()) continue;
-        if (s.starts_with(pre.lexically_normal().string())) return true;
-    }
-    return false;
+    const auto name = p.lexically_normal();
+    return std::ranges::any_of(prefixes, [&](const std::filesystem::path& pre) {
+        return !pre.empty() && mcpplibs::os::fs::within(name, pre.lexically_normal());
+    });
 }
 
 // Split a `-###` output line into tokens; the driver quotes each argument
@@ -143,12 +147,15 @@ std::string expand_response_files(const std::string& flags) {
 std::expected<void, std::string> verify_hermetic_link(
     const mcpp::toolchain::Toolchain& tc,
     const std::string& ldflagsNinja,
-    const std::filesystem::path& outputDir,
+    const std::vector<mcpp::build::roots::Root>& roots,
     bool allowHostLibs,
-    bool isolatedGraphLink,
-    const std::vector<std::filesystem::path>& graphRoots)
+    bool isolatedGraphLink)
 {
     if constexpr (!mcpplibs::os::is_linux) return {};
+    namespace rt = mcpp::build::roots;
+    const auto outputs = rt::paths(roots, rt::Kind::output);
+    const auto outputDir = outputs.empty() ? std::filesystem::path{} : outputs.front();
+    const auto graphRoots = rt::paths(roots, rt::Kind::package);
 
     // Provider toolchains only: the compiler must live in a store. A
     // host/system compiler is the user's explicit opt-in to the host world.
@@ -157,15 +164,17 @@ std::expected<void, std::string> verify_hermetic_link(
     std::vector<std::filesystem::path> allowed;
     allowed.push_back(*store);
     // A toolchain borrowed from an upstream is a link entry (design
-    // 2026-10-16 §8): mcpp passes the link's paths on the command line, but
-    // the driver reports its own resource dir (clang_rt.crt*) through the
-    // path the link names. That store is allowed too.
-    {
-        std::error_code ec;
-        auto real = std::filesystem::weakly_canonical(tc.binaryPath, ec);
-        if (!ec)
-            if (auto upstream = mcpp::provider::store_of(real)) allowed.push_back(*upstream);
-    }
+    // 2026-10-16 §8). A clang driver reports its resource directory through
+    // the path it was started by (`-no-canonical-prefixes`, SPEC-020 §9),
+    // which lies in this store; gcc resolves its own path and reports its
+    // runtime (crtbegin.o) through the store the link leads to, which is
+    // allowed too (measured: e2e layers/201 under a home that borrows gcc).
+    if (auto upstream = mcpp::provider::store_of(mcpp::libs::path_identity::resolved(tc.binaryPath)))
+        allowed.push_back(*upstream);
+    // Every store of the build, and its stated base, as the table names them.
+    for (auto const& s : rt::paths(roots, rt::Kind::store)) allowed.push_back(s);
+    for (auto const& b : rt::paths(roots, rt::Kind::base)) allowed.push_back(b);
+    // The toolchain's own facts: a base it carries unstated, the sysroot it is paired with.
     if (!tc.base.root.empty()) allowed.push_back(tc.base.root);
     if (!tc.pairedSysroot.empty()) allowed.push_back(tc.pairedSysroot);
 

@@ -498,3 +498,45 @@ UTest a_closed_channel_ends_the_wait{"CompilerTransaction/AClosedChannelEndsTheW
     expect(!answer);
     owner.join();
 }};
+
+// THE REGISTRATION DIRECTORY IS AN ADDRESS (SPEC-020, mcpp#1049): given through a link, the
+// listener, the transport record, a controller's connection and the stop reach it by that
+// spelling, not by the link's target. The directory is short: a local endpoint's name has a
+// length limit of its own, which this case does not measure.
+UTest registration_keeps_the_given_runtime_spelling{"CompilerTransaction/RegistrationKeepsTheGivenRuntimeSpelling", [] {
+    const auto root=fs::temp_directory_path()/std::format("mcr-{:08x}",std::random_device{}());
+    fs::create_directories(root/"generation");fs::create_directories(root/"r");
+    std::error_code ec;fs::create_directory_symlink(root/"r",root/"a",ec);
+    if(ec){fs::remove_all(root,ec);skip("no privilege for a directory link here");}
+    const auto given=(root/"a").lexically_normal();
+    {
+        auto witnesses=tx::Witnesses::start(root/"generation",given);
+        if(auto&& ok=expect(fatal(bool(witnesses)));!ok)ok<<witnesses.error();
+        auto transport=tx::read(root/"generation/transport","mcpp-unit-transport-v1");
+        expect(fatal(transport&&transport->has_value()&&(**transport).size()==2u));
+        expect(eq(tx::named((**transport)[0]),given));
+        auto connection=mcpplibs::os::ipc::connection::connect(tx::named((**transport)[0]),(**transport)[1]);
+        if(auto&& ok=expect(fatal(bool(connection)));!ok)ok<<connection.error().message();
+        expect(fatal(tx::send(*connection,tx::spelling(root/"not-an-attempt"))));
+        auto response=tx::receive(*connection,std::chrono::seconds(2));
+        expect(fatal(bool(response)));
+        expect(eq(*response,std::string("REFUSED outside-generation")));
+        (*witnesses)->stop();
+        expect(!(*witnesses)->failed());
+    }
+    fs::remove_all(root,ec);
+}};
+
+// A COMPILER'S OUTPUT IS AN OBJECT (SPEC-020): named through a linked directory -- a POSIX
+// working directory is reported with its links followed -- it is the output mcpp names.
+UTest an_output_through_a_link_is_the_same_output{"CompilerTransaction/AnOutputThroughALinkIsTheSameOutput", [] {
+    const auto root=fs::temp_directory_path()/std::format("mco-{:08x}",std::random_device{}());
+    fs::create_directories(root/"real"/"obj");
+    std::error_code ec;fs::create_directory_symlink(root/"real",root/"link",ec);
+    if(ec){fs::remove_all(root,ec);skip("no privilege for a directory link here");}
+    const auto viaLink=tx::output_identity(root/"link"/"obj"/"x.o");
+    const auto viaReal=tx::output_identity(root/"real"/"obj"/"x.o");
+    expect(fatal(viaLink&&viaReal));
+    expect(eq(*viaLink,*viaReal));
+    fs::remove_all(root,ec);
+}};

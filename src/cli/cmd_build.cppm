@@ -307,7 +307,7 @@ int run_build_with_hooks(mcpp::build::BuildContext& ctx, bool verbose,
         if (!invoke(*sub.hooks, mcpp::hooks::Event::BuildStart, sub.root))
             return 1;
 
-    int rc = mcpp::build::run_build_plan(ctx, verbose, no_cache, targetOverride);
+    int rc = mcpp::build::run_build_plan(ctx, no_cache, targetOverride);
 
     // Closed BEFORE the terminal hook. A "build finished" sound competing with
     // the background music it replaces is the ordering this line settles.
@@ -624,7 +624,7 @@ int build_several_legs(const mcpplibs::cmdline::ParsedArgs& parsed,
     if (configure_only) {
         for (auto* c : contexts) {
             c->plan.publishRootCompileDb = false;
-            if (int r = mcpp::build::run_configure_plan(*c, verbose); r != 0 && rc == 0) rc = r;
+            if (int r = mcpp::build::run_configure_plan(*c); r != 0 && rc == 0) rc = r;
         }
     } else {
         std::map<const mcpp::build::BuildContext*, std::string> tripleOf;
@@ -718,7 +718,7 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
             rootCompileDb = ctx->plan.rootCompileDb;
             configured->push_back(ctx->outputDir);
         }
-        return mcpp::build::run_configure_plan(*ctx, verbose);
+        return mcpp::build::run_configure_plan(*ctx);
     };
 
     // A workspace: the selected members, planned by configuration group
@@ -775,7 +775,7 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
                 if (fetch_only) continue;
                 ctx->plan.publishRootCompileDb = false;
                 rootCompileDb = ctx->plan.rootCompileDb;
-                if (int r = mcpp::build::run_configure_plan(*ctx, verbose); r != 0) rc = r;
+                if (int r = mcpp::build::run_configure_plan(*ctx); r != 0) rc = r;
                 configured.push_back(ctx->outputDir);
             }
             if (!configured.empty())

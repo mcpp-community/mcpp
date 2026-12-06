@@ -11,7 +11,7 @@ export namespace mcpp::build {
 std::expected<std::size_t, std::string>
 stage_configure_prerequisites(const BuildPlan& plan);
 
-int run_configure_plan(BuildContext& ctx, bool verbose);
+int run_configure_plan(BuildContext& ctx);
 
 } // namespace mcpp::build
 
@@ -90,7 +90,7 @@ stage_configure_prerequisites(const BuildPlan& plan) {
     return staged;
 }
 
-int run_configure_plan(BuildContext& ctx, bool verbose) {
+int run_configure_plan(BuildContext& ctx) {
     auto staged = stage_configure_prerequisites(ctx.plan);
     if (!staged) {
         mcpp::ui::error(staged.error());
@@ -99,7 +99,6 @@ int run_configure_plan(BuildContext& ctx, bool verbose) {
 
     auto backend = mcpp::build::make_ninja_backend();
     BuildOptions options;
-    options.verbose = verbose;
     options.dryRun = true;
     options.requireCompileDatabase = true;
 

@@ -294,14 +294,21 @@ struct Toolchain {
     // and none of these is set for it.
     //   treeLinkWords   the clang link words in place of the payload's fixed
     //                   `-fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind`:
-    //                   `-fuse-ld=lld` when the tree has lld and no `tools.ld`
-    //                   is stated, a runtime word when the driver has the library
+    //                   a runtime word when the driver has the library (the
+    //                   linker is `linker`, below)
     //   archiverTakesResponseFiles  false: mcpp expands the response file and
     //                   archives in batches (`mcpp __archive`)
     //   compilesModules false: the driver refused a module unit; the build
     //                   takes the path of a compiler without C++ modules
     //   treeFacts       each fact with its source, for `mcpp why toolchain`
     std::optional<std::vector<std::string>> treeLinkWords;
+    // THE LINKER, NAMED BY ITS ADDRESS (SPEC-020 §9, SPEC-006 §3.12): the
+    // stated `tools.ld`, else the lld of the link's flavour in a clang tree
+    // named by path. A driver that finds lld by name finds it beside its
+    // resolved self, and a tree of links resolves elsewhere. Empty: the
+    // driver's own choice -- a managed payload's lld lies beside its driver.
+    // Every clang link takes it through `linker_words` (linkmodel).
+    std::filesystem::path               linker;
     bool                                archiverTakesResponseFiles = true;
     bool                                compilesModules = true;
     // A named struct for the reason `ToolOverride` is one (below).
@@ -358,6 +365,20 @@ bool is_clang(const Toolchain& tc);
 bool is_musl_target(const Toolchain& tc);
 bool is_msvc_target(const Toolchain& tc);
 bool is_mingw_target(const Toolchain& tc);
+
+// THE WORD THAT HAS A CLANG DRIVER SEE ITSELF BY THE PATH IT WAS STARTED BY
+// (SPEC-020 §9). Without it the driver resolves its own path to the physical
+// one (`getMainExecutable`, `real_path`) and derives its installation, resource
+// and program directories from that: a tree of links resolves into the tree it
+// links to, and a drive alias into a path a process granted only the alias
+// cannot open. Measured on LLVM 23.1.3 with a tree of links: `-print-resource-
+// dir` and `-print-prog-name=ld.lld` answer the payload's directories without
+// it and the tree's with it.
+inline constexpr std::string_view kDriverSelfWord = "-no-canonical-prefixes";
+// The word for `tc`'s driver on every command mcpp starts: clang's, unless the
+// toolchain ships its own sysroot (`em++` is a wrapper whose configuration is
+// its own, and is told nothing it does not need); none for any other driver.
+std::vector<std::string> driver_self_words(const Toolchain& tc);
 
 // THE FLAGS A WHOLE GRAPH HAS TO AGREE ON WHEN THE RUNTIME COMES FROM IT.
 //
@@ -609,6 +630,12 @@ bool is_gcc(const Toolchain& tc) {
 
 bool is_clang(const Toolchain& tc) {
     return tc.compiler == CompilerId::Clang;
+}
+
+std::vector<std::string> driver_self_words(const Toolchain& tc) {
+    if (!is_clang(tc)) return {};
+    if (auto t = triple::parse(tc.targetTriple); t && t->has_own_sysroot()) return {};
+    return {std::string(kDriverSelfWord)};
 }
 
 // Target-shape predicates read the parsed canonical Triple (triple.cppm is

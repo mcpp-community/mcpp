@@ -4,8 +4,8 @@
 |---|---|
 | 规范编号 | SPEC-006 |
 | 标题 | 工具链管理:身份、来源、选择与载荷契约 |
-| 状态 | 草案 v0.14 |
-| 最后修改 | 2026-11-23 |
+| 状态 | 草案 v0.15 |
+| 最后修改 | 2026-12-07 |
 | 对应实现 | 逐条标注;标为「已实现」的条款对应 mcpp >= 2026.9.24.1。标为「未实现」的条款计划与下一批 LLVM 工具链一同落地,届时按实测修订本规范 |
 | 相关设计文档 | `.agents/docs/2026-10-23-target-base-and-execution-host-design.md`、`.agents/docs/2026-09-24-toolchain-selection-and-payload-trust-design.md`、`.agents/docs/2026-09-24-685-687-msvc-stl-and-toolchain-payloads.md`、`.agents/docs/2026-09-28-ecosystem-design-and-optimisation-plan.md`、`.agents/docs/2026-10-02-pr-ci-acceleration-and-the-toolchain-specification-design.md`、`.agents/docs/2026-11-21-offline-host-inputs-and-toolchain-defaults-design.md` |
 | 相关 issue | mcpp#685、mcpp#687、mcpp#718、mcpp#755、mcpp#832、mcpp#988 |
@@ -333,6 +333,27 @@ loader,基座是下限。静态产物与裸机为 `none`。被陈述基座的内
 Apple 的 `SDKROOT` 与 `xcrun`、微软的 vswhere 与 `/winsysroot` 布局)。第三方生态与工具的知识(例如
 Swift SDK 包、`QEMU_LD_PREFIX`)**禁止**进入引擎,由包与插件经 §3.9 与 SPEC-002 §6 的通用接口接入。
 
+### 3.12 链接器由地址指名 已实现(2026.12.7.1 起)
+
+1. clang 工具链的链接器**必须**在解析工具链时确定一次:按路径命名的工具链所陈述的 `tools.ld`;否则该树
+   中与链接格式对应的 lld(MSVC ABI 为 `lld-link`,Mach-O 为 `ld64.lld`,wasm 为 `wasm-ld`,其余含 MinGW
+   为 `ld.lld`;在 `<path>/bin` 与驱动所在目录中查找);否则由驱动决定。托管载荷的 lld 位于其驱动旁,
+   不另行指名。
+2. 链接器**必须**以地址交给驱动,参数取目标的链接路线所读的形式:
+
+   | 路线 | 参数 |
+   |---|---|
+   | ELF、Mach-O、MinGW | `--ld-path=<地址>`;链接器的文件名为 lld 的名字时前加 `-fuse-ld=lld` |
+   | wasm | `-fuse-ld=<地址>` |
+   | MSVC ABI | `-B<目录> -fuse-ld=<文件名,去掉末尾的 .exe>` |
+
+   依据(LLVM 23.1.3,以 `-###` 实测):wasm 与 MSVC 路线不读 `--ld-path`,驱动报告该参数未使用;MSVC
+   路线给含目录的名字加三元组前缀,并在 `-B` 目录中先于其他位置查找 `<名字>` 与 `<名字>.exe`。
+3. MSVC ABI 上,文件名(去掉 `.exe`)为 `link` 或 `lld` 的被陈述链接器**必须**在规划时被拒绝:驱动按
+   自己的规则为这两个名字另找程序。
+4. 平台直接运行链接器的链接(`link.driver = "lld"`)由该链接器运行。
+5. 链接器及其来源**必须**由 `mcpp why toolchain` 陈述。
+
 ## 4. 载荷契约
 
 ### 4.1 可重定位 部分实现
@@ -464,6 +485,7 @@ doctor 如实报告这一点。它同时报告 mcpp 的包 home 中指向不存�
 | v0.11 | 2026-11-10 | 随 mcpp 2026.11.10.1:§3.9.2 引擎默认档为所选提供者的 `sysroot` 列,为包时按工程陈述的规则解析;附录 A 的 `*-windows-gnu` 接受基座包与 `{ path }`,新增 `*-freebsd` 行(基座包见 SPEC-002 §2.5)。 |
 | v0.13 | 2026-11-22 | 随 mcpp 2026.11.22.1:§2.9 配套载荷的声明依次取自载荷安装时的描述文件与索引的描述文件,取 store 持有的第一个。 |
 | v0.14 | 2026-11-23 | 随 mcpp 2026.11.23.1(设计 2026-11-22 内核接口与派生状态 §3.3、§3.11):§2.9 内核头文件是目标的 `kernel-abi` 层;基座不带时缺省取工具链载荷的声明,没有声明时拒绝;引擎不向共享视图写入内核头文件。新增 §2.10 存储的根。 |
+| v0.15 | 2026-12-07 | 随 mcpp 2026.12.7.1(设计 2026-12-07 路径的用途 §4.4):新增 §3.12,clang 工具链的链接器是一项事实,以地址交给驱动,参数按链接路线;MSVC ABI 上名为 `link` 或 `lld` 的被陈述链接器被拒绝。 |
 | v0.9 | 2026-10-17 | 随 mcpp 2026.10.17.1:新增 §4.7,已安装的修订在构建中继续使用,`floor` 决定是否必须替换,`toolchain install` 取当前修订;§6.4 doctor 只读,报告构建实际使用的工具链与包 home 的一致性。 |
 
 ---

@@ -449,11 +449,8 @@ std::string index_location_named_twice(const std::filesystem::path& projectDir,
         std::string first, where;
         if (spec.is_local()) {
             const auto written = resolve_project_index_path(projectDir, spec);
-            std::error_code ec;
-            auto dir = std::filesystem::weakly_canonical(written, ec);
-            if (ec) dir = written;
-            // `<dir>/..` normalises to `<parent>/`, and a directory not yet
-            // present keeps that spelling through weakly_canonical.
+            auto dir = mcpp::libs::path_identity::resolved(written);
+            // `<dir>/..` normalises to `<parent>/`.
             if (!dir.has_filename() && dir.has_relative_path()) dir = dir.parent_path();
             auto [it, fresh] = dirs.try_emplace(dir, name);
             if (fresh) continue;
@@ -1463,17 +1460,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
         if (!std::filesystem::exists(mcpp::provider::open(make_xlings_env(cfg))->config_file(), ec)) return false;
         if (!cfg.xlingsHomeOverride.empty())
             return !std::filesystem::equivalent(cfg.xlingsHomeOverride, cfg.registryDir, ec);
-        const auto real = mcpp::libs::path_identity::identity(cfg.registryDir);
-        const auto home = mcpp::libs::path_identity::identity(cfg.mcppHome);
-        if (!real || !home) {
-            mcpp::diag::degraded("config", std::format(
-                "whether the registry {} is a link to another home's could not be read",
-                mcpp::home::spelling(cfg.registryDir)),
-                "it is taken as this home's own, as its spelling says");
-            return false;
-        }
-        const auto rel = real->lexically_relative(*home);
-        return rel.empty() || *rel.begin() == "..";
+        return !mcpp::libs::path_identity::within(cfg.registryDir, cfg.mcppHome);
     }();
     for (auto& r : cfg.indexRepos) {
         if (cfg.registryBorrowed || mcpp::provider::layout().is_provider_index(r.name)) continue;

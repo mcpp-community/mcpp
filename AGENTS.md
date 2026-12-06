@@ -10,7 +10,7 @@ linked document holds.
 | Tree | States | Rule |
 |---|---|---|
 | [`docs/`](docs/README.md), [`docs/zh/`](docs/zh/README.md) | how to use what mcpp implements | describes the current implementation only; English and Chinese stay in parity |
-| [`docs/specs/`](docs/specs/README.md) | semantics and constraints (SPEC-001 to SPEC-016) | RFC 2119 wording; every clause carries its implementation status and the version it holds from |
+| [`docs/specs/`](docs/specs/README.md) | semantics and constraints (SPEC-001 to SPEC-020) | RFC 2119 wording; every clause carries its implementation status and the version it holds from |
 | [`.agents/docs/`](.agents/docs/README.md) | design records: measurements, decisions, what was refuted | front matter `subject`, `status`; the index is generated (`.github/tools/gen_agents_index.py`) |
 | [`.agents/skills/`](.agents/skills/) | procedures: [contributing](.agents/skills/mcpp-contributing/SKILL.md), [docs style](.agents/skills/mcpp-docs-style/SKILL.md), [release](.agents/skills/mcpp-release/SKILL.md), [usage](.agents/skills/mcpp-usage/SKILL.md) (a pointer to [`docs/mcpp-skills/`](docs/mcpp-skills/mcpp/SKILL.md), the sheets `--agent-skill-doc` prints) | ordered steps with criteria |
 | [`CHANGELOG.md`](CHANGELOG.md) | one section per release; release.yml publishes it as the release notes | English, Keep a Changelog |
@@ -69,6 +69,9 @@ CHANGELOG in the same pull request.
 - A comment states why, from what was measured, not what the next line does.
 - A path from a directory walk is never narrowed with `.string()`: compare as `path`, hash
   `u8string()`, hand to tools through `try_narrow` ([contributing](.agents/skills/mcpp-contributing/SKILL.md)).
+- A path is opened and handed on under the spelling it was given; whether two paths are one
+  object, and links followed, are asked of `mcpp.libs.path_identity`, and a physical spelling
+  is printed in a diagnostic only ([SPEC-020](docs/specs/paths.md); `check_path_identity.sh`).
 
 ## 5. Build and test
 

@@ -12,6 +12,7 @@ module mcpp.build.prepare:state;
 // primary interface. PrepareState needs BuildOverrides, BuildContext,
 // PlanNote, CacheMode, TcOrigin and ToolPurpose, all exported from there.
 import mcpp.build.prepare;
+import mcpp.libs.path_identity;
 
 import mcpp.build.prepare_inputs;
 
@@ -555,13 +556,11 @@ struct PrepareState {
     // included): its build program runs where a root's does (§15).
     std::function<bool(std::size_t)> isWorkspaceMemberPackage;
     // The selected member whose directory is `dir`, when there is one: the
-    // key into `selectedMembers` and `memberCliForwards` (weakly canonical,
-    // so a symbolic link in the path names the same member).
+    // key into `selectedMembers` and `memberCliForwards` (its links followed,
+    // so a symbolic link in the path names the same member; SPEC-020).
     std::optional<std::filesystem::path> selectedMemberAt(const std::filesystem::path& dir) const {
         if (selectedMembers.empty()) return std::nullopt;
-        std::error_code ec;
-        auto key = std::filesystem::weakly_canonical(dir, ec);
-        if (ec) key = dir.lexically_normal();
+        const auto key = mcpp::libs::path_identity::resolved(dir);
         if (selectedMembers.contains(key)) return key;
         return std::nullopt;
     }
@@ -1620,7 +1619,7 @@ void step2_ask_std_module_with_words(PrepareState& state);
 // local_toolchain.cpp: what a clang tree named by path links with and whether
 // it compiles modules; and a toolchain package [xlings.workspace] names at
 // another version (design 2026-11-27 §3.1.2, D8).
-void step2_tree_capabilities(PrepareState& state);
+std::expected<void, std::string> step2_tree_capabilities(PrepareState& state);
 void step2_toolchain_in_workspace(PrepareState& state);
 // The system a paired provider supplies to the declared compiler (SPEC-016 §6).
 std::expected<void, std::string> step2_paired_system(PrepareState& state);

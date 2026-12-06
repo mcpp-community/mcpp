@@ -223,6 +223,7 @@ module :private;
 import nlohmann.json;
 import mcpp.toolchain.platform;
 import mcpp.provider.select;
+import mcpp.libs.path_identity;
 
 namespace mcpp::runtime {
 
@@ -340,15 +341,10 @@ std::filesystem::path subos_path(
 std::optional<std::string> managed_glibc_identity(
     const std::filesystem::path& libraryDir,
     const std::filesystem::path& xlingsRoot) {
-    std::error_code bec, lec;
     const auto& layout = mcpp::provider::layout();
-    auto base = std::filesystem::weakly_canonical(
-        layout.tool_in(layout.store_of_home(xlingsRoot), "glibc"), bec);
-    auto real = std::filesystem::weakly_canonical(libraryDir, lec);
-    if (bec || lec || base.empty() || real.empty()) return std::nullopt;
-
-    auto relative = real.lexically_relative(base);
-    if (relative.empty() || relative.is_absolute()) return std::nullopt;
+    const auto beneath = mcpp::libs::path_identity::beneath(libraryDir, layout.tool_in(layout.store_of_home(xlingsRoot), "glibc"));
+    if (!beneath) return std::nullopt;
+    const auto& relative = *beneath;
     std::vector<std::string> parts;
     for (auto const& part : relative) parts.push_back(part.string());
     if (parts.size() != 2 || (parts[1] != "lib" && parts[1] != "lib64"))
@@ -511,9 +507,7 @@ resolve_runtime_binding(
             std::error_code lec;
             auto libc = candidate / "libc.so.6";
             if (!std::filesystem::is_regular_file(libc, lec)) continue;
-            auto realLibc = std::filesystem::canonical(libc, lec);
-            auto libDir = lec ? candidate.lexically_normal()
-                              : realLibc.parent_path();
+            auto libDir = mcpp::libs::path_identity::resolved(libc).parent_path();
             out.libraryDirs.push_back(libDir);
             if (auto physical = detail::managed_glibc_identity(
                     libDir, out.subosDir.parent_path().parent_path())) {
@@ -532,8 +526,7 @@ resolve_runtime_binding(
             }
             std::sort(loaders.begin(), loaders.end());
             if (loaders.size() == 1) {
-                auto realLoader = std::filesystem::canonical(loaders.front(), lec);
-                out.loader = lec ? loaders.front().lexically_normal() : realLoader;
+                out.loader = mcpp::libs::path_identity::resolved(loaders.front());
             }
             break;
         }
