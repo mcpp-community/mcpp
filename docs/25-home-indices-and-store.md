@@ -98,20 +98,25 @@ For a redirected home it names the effective target before resetting it.
 `--system self init --home` is refused. The exact selection and persistence
 rules are in [SPEC-010](specs/home-initialization.md).
 
-**The home keeps the spelling it is given (2026.11.27.1+).** A home named
-through a symbolic link is used under that name: mcpp makes the path absolute
-and lexically normal, and opens files and starts programs under it, so `mcpp
-self env` and every path handed to a tool show the directory the user named.
-The physical path decides only whether two paths are one object -- a home
-borrowed from an upstream, a project inside the home. When that cannot be
-decided, because a parent directory is not accessible, the comparison falls
-back to the spelling and the build reports it as degraded, naming the
-decision. A key built from a path (a cache entry's user, a plan's work
-directory) uses the spelling too: two spellings of one tree make two keys,
-which costs one more entry and gives no wrong result. Before, the home was
-resolved to its physical path when it was read (mcpp#1024). A check in CI holds
-the number of physical-path calls outside the one identity function to a
-baseline that only shrinks.
+**A path keeps the spelling it is given (home 2026.11.27.1+, every path
+2026.12.7.1+).** A home, a project, a path dependency, a toolchain tree or a
+directory the system reports (the temporary and runtime directories) named
+through a symbolic link, a junction, a `subst` drive or an AppContainer's
+drive letter is used under that name: mcpp makes the path absolute and
+lexically normal, and opens files and starts programs under it, so `mcpp self
+env` and every path handed to a tool show the directory the user named. Whether
+two paths are one object -- a home borrowed from an upstream, a project inside
+the home, two declarations of one path dependency -- is answered with their
+links followed and then by the objects' identities, which the system reads
+without opening any parent directory by another spelling. When an identity
+cannot be read, the question is decided by the spelling and the build reports
+it as degraded, naming the question. A key built from a path (a cache entry's
+user, a plan's work directory) uses the spelling: two spellings of one tree
+make two keys, which costs one more entry and gives no wrong result. A process
+granted a tree through a drive alias whose parents it may not open builds as
+any other process does. [SPEC-020](specs/paths.md) states the rules; a check in
+CI holds the calls that resolve a path to its physical spelling to the one
+module that prints it in a diagnostic.
 
 ### Initialization and network diagnosis (2026.10.19.1+)
 
