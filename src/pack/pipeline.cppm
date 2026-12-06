@@ -269,7 +269,6 @@ build_extra_android_legs(const std::string& targetName,
     auto built = mcpp::build::legs::build(contexts, [](mcpp::build::BuildContext& c) {
         auto be = mcpp::build::make_ninja_backend();
         mcpp::build::BuildOptions bo;
-        bo.verbose = mcpp::log::is_verbose();
         if (auto br = be->build(c.plan, bo); !br) {
             mcpp::build::report_failed_drive(br.error());
             return 1;
@@ -811,8 +810,7 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
             auto built = mcpp::build::legs::build(contexts, [](mcpp::build::BuildContext& c) {
                 auto be = mcpp::build::make_ninja_backend();
                 mcpp::build::BuildOptions bo;
-                bo.verbose = mcpp::log::is_verbose();
-                if (auto br = be->build(c.plan, bo); !br) {
+                        if (auto br = be->build(c.plan, bo); !br) {
                     mcpp::build::report_failed_drive(br.error());
                     return 1;
                 }
@@ -1665,7 +1663,6 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
     }
     mcpp::build::progress::programs_done();
     mcpp::build::BuildOptions dbo;
-    dbo.verbose = mcpp::log::is_verbose();
     dbo.keepGoing = run.several;
     auto dr = be.build(distCtx->plan, dbo);
     const bool driveFailed = !dr.has_value();
@@ -1903,7 +1900,6 @@ PackOutcome run_pack(PackRun run) {
     for (auto& g : groups) {
         if (g.rc != 0) continue;
         mcpp::build::BuildOptions bo;
-        bo.verbose = mcpp::log::is_verbose();
         auto br = be->build(g.ctx->plan, bo);
         if (!br) {
             mcpp::build::report_failed_drive(br.error());

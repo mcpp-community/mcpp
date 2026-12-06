@@ -1028,8 +1028,9 @@ build_group(PrepareState& state, const fs::path& dir, const std::vector<Program>
     mcpp::build::BuildOptions bopt;
     bopt.ninjaTargets = ninjaGoals;
     bopt.report = mcpp::build::BuildOptions::Report::Caller;
-    if (auto v = mcpp::invocation::get("MCPP_TOOL_BUILD_VERBOSE"); v && *v != "0")
-        bopt.verbose = true;
+    // A build program's inner build is filtered whatever the command's
+    // verbosity: its lines are the program's, not the user's build.
+    bopt.verbose = mcpp::invocation::get("MCPP_TOOL_BUILD_VERBOSE").value_or("0") != "0";
     auto br = be->build(ctx->plan, bopt);
     timer.mark("built");
     // What an index package and the engine interface compiled to is kept in

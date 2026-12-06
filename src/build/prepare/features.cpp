@@ -1817,8 +1817,9 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
     // ninja's own progress and command echoes, which is right
     // for a normal build and wrong when the question is "what
     // did the inner build actually do".
-    if (auto v = mcpp::invocation::get("MCPP_TOOL_BUILD_VERBOSE"); v && *v != "0")
-        bopt.verbose = true;
+    // A build program's inner build is filtered whatever the command's
+    // verbosity: its lines are the program's, not the user's build.
+    bopt.verbose = mcpp::invocation::get("MCPP_TOOL_BUILD_VERBOSE").value_or("0") != "0";
     auto br = be->build(subCtx->plan, bopt);
     if (!br) {
         auto diag = br.error().diagnosticOutput;

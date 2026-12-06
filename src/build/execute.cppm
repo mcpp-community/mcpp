@@ -2244,7 +2244,7 @@ std::optional<std::string> verify_cxx_island(const BuildContext& ctx) {
     return std::nullopt;
 }
 
-export int run_build_plan(BuildContext& ctx, bool verbose, bool no_cache,
+export int run_build_plan(BuildContext& ctx, bool no_cache,
                    std::string_view targetOverride = "") {
     // `--cache=off` means a cold build: no global cache, and target/ cleared —
     // which is exactly what `--no-cache` has always done, hence the alias.
@@ -2351,7 +2351,6 @@ export int run_build_plan(BuildContext& ctx, bool verbose, bool no_cache,
     // (pack drive and selection design 2026-10-01, A1, A2): every command's
     // drive takes them from the plan and the open report.
     mcpp::build::BuildOptions opts;
-    opts.verbose = verbose;
     auto record = start_record(ctx);
     auto r = be->build(ctx.plan, opts);
     if (!r) {
@@ -4508,7 +4507,7 @@ export int build_run_target(const std::optional<std::string>& targetName,
         auto ctx2 = prepare_build(/*print_fp=*/false, /*includeDevDeps=*/false,
                                   /*extraTargets=*/{}, ov2);
         if (!ctx2) { mcpp::ui::error(std::format("{}", ctx2.error())); return kRunBuildFailed; }
-        if (run_build_plan(*ctx2, /*verbose=*/false, no_cache, target) != 0)
+        if (run_build_plan(*ctx2, no_cache, target) != 0)
             return kRunBuildFailed;
         // ONE DISTRIBUTABLE, OR A SENTENCE. The pack pipeline reports the
         // terminal artifacts of the request (outputs no other introduced
@@ -4582,7 +4581,7 @@ export int build_run_target(const std::optional<std::string>& targetName,
     // The comment on `try_fast_run` records the same defect reached through the
     // MANIFEST's default target, and guards that door alone. This is the other
     // door: the flag. Measured on 2026.8.24.3, from a clean `target/`.
-    if (run_build_plan(*ctx, /*verbose=*/false, no_cache, target) != 0)
+    if (run_build_plan(*ctx, no_cache, target) != 0)
         return kRunBuildFailed;
     // The program run is the selected member's (workspace design 2026-09-29
     // §15), with its closure's runtime.
@@ -7821,7 +7820,7 @@ export int run_tests(std::span<const std::string> passthrough,
                 // bare `mcpp run` warned "fingerprint changed" and rebuilt.
                 // `--no-programs`: planned for their names, not built.
                 if (!testOpts.noPrograms)
-                    if (int rc = run_build_plan(*binCtx, mcpp::log::is_verbose(), false,
+                    if (int rc = run_build_plan(*binCtx, false,
                                                 overrides.target_triple); rc != 0)
                         return rc;
                 for (auto const& lu : binCtx->plan.linkUnits) {
@@ -8091,7 +8090,7 @@ export int run_test_legs(std::span<const std::string> passthrough,
         if (l.programs) {
             // `--no-programs`: planned for their names, not built.
             if (!testOpts.noPrograms
-                && run_build_plan(*l.programs, mcpp::log::is_verbose(), false, l.triple) != 0) {
+                && run_build_plan(*l.programs, false, l.triple) != 0) {
                 l.programsFailed = true;
                 return 1;
             }
@@ -8451,7 +8450,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
             if (!binCtx) { why = binCtx.error(); return false; }
             // `--no-programs`: planned for their names, and the environment's.
             if (!testOpts.noPrograms
-                && run_build_plan(*binCtx, mcpp::log::is_verbose(), false, base.target_triple) != 0) {
+                && run_build_plan(*binCtx, false, base.target_triple) != 0) {
                 why.clear();
                 return false;
             }
