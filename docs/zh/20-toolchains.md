@@ -1651,6 +1651,15 @@ CRT 模型是**目标 ABI** 的属性，不是编译器的属性：`cl` 与以
 | `toolchain-coupled`(**默认值**) | 动态 CRT，toolset 自带的 `vcruntime140.dll`/`msvcp140.dll` 会被放到产物旁边 | `/MD` | `-fms-runtime-lib=dll` |
 | `host-coupled` | 动态 CRT，不放置任何文件——由目标机器自己提供这些 DLL(Visual Studio,或 redistributable 安装程序) | `/MD` | `-fms-runtime-lib=dll` |
 
+**工程的无标准库链接（未发布，mcpp#1051）。** 工程解析后的 `[build] ldflags` 精确包含
+`-nostdlib` 时，以 MSVC ABI 为目标的 Clang 为 C、C++ 编译添加 `-fms-omit-default-lib`，
+并保留选定的 `-fms-runtime-lib` 及其 CRT ABI 定义。这省略工程对象中编译器注入的 CRT
+与 `oldnames` 默认库指令。
+
+链接不添加 `/nodefaultlib`，其他对象的显式库指令仍然有效。
+`-nostdlib++`、`-nodefaultlibs`、其他编译器与目标 ABI 不触发此策略；构建契约、构建程序
+与标准库模块的编译不继承该工程专用的省略。
+
 **`toolchain-coupled` 是默认值**，不论 `cxx_runtime` 写了什么，对每个角色
 皆然。这一点值得说清楚，因为「默认即可移植」这个直觉在这里是错的：
 `ucrtbase.dll` **是**一个 Windows 组件(Windows 10 起)，mcpp 从不分发它；

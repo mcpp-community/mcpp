@@ -4,6 +4,16 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- Clang project compiles targeting the MSVC ABI retain their selected CRT ABI
+  without injected CRT and `oldnames` default-library directives when the
+  project's parsed link words explicitly contain `-nostdlib`. Other objects'
+  library directives and build-contract, build-program and standard-library
+  module compiles are unchanged (mcpp#1051; SPEC-006 §3.7.2).
+
 ## [2026.12.6.2] - 2026-12-06
 
 ### Changed

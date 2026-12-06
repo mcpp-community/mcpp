@@ -255,6 +255,9 @@ jobs:
       - name: The protocol table of SPEC-007 names the engine's protocol
         run: python3 tests/scripts/test_protocol_table.py
 
+      - name: The project CRT policy remains in its focused private implementation
+        run: python3 tests/scripts/test_msvc_runtime_policy_structure.py
+
       - name: The target matrix names every refusal
         run: bash .github/tools/check_matrix_reasons.sh
 

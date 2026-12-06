@@ -1869,6 +1869,17 @@ honoured and is reported rather than ignored.
 | `toolchain-coupled` (**default**) | the dynamic CRT, with the toolset's own copy of `vcruntime140.dll`/`msvcp140.dll` staged beside the artifact | `/MD` | `-fms-runtime-lib=dll` |
 | `host-coupled` | the dynamic CRT, with nothing staged — the target provides those DLLs itself (Visual Studio, or the redistributable installer) | `/MD` | `-fms-runtime-lib=dll` |
 
+**Library-free project links (unreleased, mcpp#1051).** If the project's parsed
+`[build] ldflags` contain exactly `-nostdlib`, Clang targeting the MSVC ABI adds
+`-fms-omit-default-lib` to C and C++ compiles while retaining the selected
+`-fms-runtime-lib` and its CRT ABI definitions. This omits the compiler's CRT
+and `oldnames` default-library directives from project objects.
+
+The link does not add `/nodefaultlib`, so other objects' explicit library directives remain
+effective. `-nostdlib++`, `-nodefaultlibs`, other compilers and target ABIs do
+not trigger this policy. Build-contract, build-program and standard-library
+module compiles do not inherit the project-only omission.
+
 **`toolchain-coupled` is the default**, whatever `cxx_runtime` says, for every
 role. This is worth spelling out, because the obvious reading of "portable by
 default" is wrong here: `ucrtbase.dll` *is* a Windows component (since Windows

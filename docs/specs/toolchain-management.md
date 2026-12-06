@@ -4,11 +4,11 @@
 |---|---|
 | 规范编号 | SPEC-006 |
 | 标题 | 工具链管理:身份、来源、选择与载荷契约 |
-| 状态 | 草案 v0.14 |
-| 最后修改 | 2026-11-23 |
-| 对应实现 | 逐条标注;标为「已实现」的条款对应 mcpp >= 2026.9.24.1。标为「未实现」的条款计划与下一批 LLVM 工具链一同落地,届时按实测修订本规范 |
+| 状态 | 草案 v0.15 |
+| 最后修改 | 2026-12-06 |
+| 对应实现 | 逐条标注;标为「已实现」的条款对应 mcpp >= 2026.9.24.1;§3.7.2 为未发布实现。标为「未实现」的条款计划与下一批 LLVM 工具链一同落地,届时按实测修订本规范 |
 | 相关设计文档 | `.agents/docs/2026-10-23-target-base-and-execution-host-design.md`、`.agents/docs/2026-09-24-toolchain-selection-and-payload-trust-design.md`、`.agents/docs/2026-09-24-685-687-msvc-stl-and-toolchain-payloads.md`、`.agents/docs/2026-09-28-ecosystem-design-and-optimisation-plan.md`、`.agents/docs/2026-10-02-pr-ci-acceleration-and-the-toolchain-specification-design.md`、`.agents/docs/2026-11-21-offline-host-inputs-and-toolchain-defaults-design.md` |
-| 相关 issue | mcpp#685、mcpp#687、mcpp#718、mcpp#755、mcpp#832、mcpp#988 |
+| 相关 issue | mcpp#685、mcpp#687、mcpp#718、mcpp#755、mcpp#832、mcpp#988、mcpp#1051 |
 | 使用文档 | [docs/20 - 工具链](../zh/20-toolchains.md)、[docs/32 - 编写载荷](../zh/32-authoring-a-payload.md)、[docs/91 - 工具链内部](../zh/91-toolchain-internals.md) |
 
 本规范定义 mcpp 对工具链的命名、选择和使用方式,以及一个工具链载荷在发布前必须满足的条件。
@@ -265,6 +265,17 @@ PE 程序旁的每个名字,其字节来自哪里,**必须**由一个解析器�
 MinGW 的运行时(`libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll`)按种类次序决定,
 没有版本规则:这些 DLL 不携带可靠的 `VERSIONINFO`,也没有工具链候选为它们放置。
 
+#### 3.7.2 工程无标准库链接的编译策略 已实现(未发布)
+
+工程解析后的 `[build] ldflags` 精确包含 `-nostdlib` 且驱动为以 MSVC ABI 为目标的
+Clang 时,工程 C、C++ 编译**必须**保留已选 CRT ABI 词,并添加 `-fms-omit-default-lib`,
+以省略编译器因该 ABI 选择而注入的默认库指令。实现**禁止**为此向链接添加
+`/nodefaultlib`;其他对象的库指令仍按原有规则处理。`-nostdlib++`、`-nodefaultlibs`
+与字符串子串**禁止**被当作本条触发词。构建契约、构建程序与标准库模块的编译
+**禁止**继承该工程专用策略。其他编译器、目标 ABI 与未陈述该词的工程保持原有策略。
+
+**状态:已实现,未发布**(mcpp#1051);不属于上述已发布版本。
+
 ---
 
 ### 3.8 系统头文件不取自宿主 已实现
@@ -464,6 +475,7 @@ doctor 如实报告这一点。它同时报告 mcpp 的包 home 中指向不存�
 | v0.11 | 2026-11-10 | 随 mcpp 2026.11.10.1:§3.9.2 引擎默认档为所选提供者的 `sysroot` 列,为包时按工程陈述的规则解析;附录 A 的 `*-windows-gnu` 接受基座包与 `{ path }`,新增 `*-freebsd` 行(基座包见 SPEC-002 §2.5)。 |
 | v0.13 | 2026-11-22 | 随 mcpp 2026.11.22.1:§2.9 配套载荷的声明依次取自载荷安装时的描述文件与索引的描述文件,取 store 持有的第一个。 |
 | v0.14 | 2026-11-23 | 随 mcpp 2026.11.23.1(设计 2026-11-22 内核接口与派生状态 §3.3、§3.11):§2.9 内核头文件是目标的 `kernel-abi` 层;基座不带时缺省取工具链载荷的声明,没有声明时拒绝;引擎不向共享视图写入内核头文件。新增 §2.10 存储的根。 |
+| v0.15 | 2026-12-06 | 未发布(mcpp#1051):新增 §3.7.2,工程显式陈述 `-nostdlib` 时,Clang MSVC ABI 编译保留 CRT ABI 定义并省略其默认库指令;宿主与标准库模块编译不继承。 |
 | v0.9 | 2026-10-17 | 随 mcpp 2026.10.17.1:新增 §4.7,已安装的修订在构建中继续使用,`floor` 决定是否必须替换,`toolchain install` 取当前修订;§6.4 doctor 只读,报告构建实际使用的工具链与包 home 的一致性。 |
 
 ---

@@ -422,6 +422,7 @@ import mcpp.toolchain.gcc;          // binutils_prefix_dir: the one -B
 import mcpp.toolchain.triple;
 import mcpp.toolchain.hostflags;
 import mcpp.toolchain.linkmodel;
+import mcpp.toolchain.msvc_runtime_policy;
 import mcpp.toolchain.provider;
 import mcpp.toolchain.probe;      // compresses_debug_sections
 import mcpp.toolchain.registry;
@@ -1456,6 +1457,10 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     const auto linkWords = packageLinkFlags
         ? mcpp::manifest::flag_words(plan.manifest.buildConfig.ldflags)
         : std::vector<std::string>{};
+    // -nostdlib removes the driver's defaults, not CRT directives already
+    // embedded in the objects. Keep the ABI word but omit those directives.
+    if (mcpp::toolchain::omit_clang_msvc_default_libraries(plan.toolchain, linkWords))
+        msvc_base += " -fms-omit-default-lib";
     for (auto const& word : linkWords) {
         const auto rendered = ninja_command_word(normalize_ldflag(plan.projectRoot, word));
         if (plan.cxxIsland && std::ranges::find(plan.cxxIsland->namedWords, word)
