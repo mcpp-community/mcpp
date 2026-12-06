@@ -16,6 +16,10 @@
   [dependencies]`). `toolchain list` sizes its columns by their widest cell, so a long target or
   toolchain no longer runs into the next column, and writes `-` for a row with no toolchain; the
   `info` card cuts a row at a terminal's edge with `...`, as `search` does.
+- openkal-platform 0.32.3 is the default platform of the openkal rows: the openkal 0.26.2 family
+  (`openkal.secret`), openkal-image 0.7.4 and openkal-musl 0.30.6. mcpplibs.os 0.4.10 asks for that
+  family (openkal-linux 0.27.4, openkal-macos 0.24.3, openkal-windows 0.23.3), which 0.32.1's version
+  group refused (`openkal-windows is requested as '>=0.23.3, <0.24.0' by mcpplibs.os@0.4.10`).
 
 ### Fixed
 
