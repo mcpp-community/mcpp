@@ -5,7 +5,7 @@ import mcpp.toolchain.linkmodel;
 
 using namespace mcpplibs::mtest;
 
-// SUBSYSTEM-LEVEL: the linker named by its address (SPEC-020 §9, SPEC-006 §2.10). One fact,
+// SUBSYSTEM-LEVEL: the linker named by its address (SPEC-020 §9, SPEC-006 §3.12). One fact,
 // handed to the driver in the form the target's route reads; measured with `-###` on LLVM
 // 23.1.3: `--ld-path` reaches the ELF, Mach-O and MinGW links, the wasm link reads only an
 // absolute `-fuse-ld`, and the MSVC link reads only `-fuse-ld`, by a name it looks up in `-B`.

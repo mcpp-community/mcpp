@@ -1790,7 +1790,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         const bool driverPlacesArchives =
             (format == dist::Format::Elf || format == dist::Format::MachO)
             && !mi.freestanding && !mi.graphCxxRuntime && !mi.appleCrossTarget;
-        std::vector<std::string> driverFlags;
+        std::vector<std::string> driverFlags = mcpp::toolchain::driver_self_words(plan.toolchain);
         if (!plan.toolchain.crossTargetFlag.empty()) driverFlags.push_back(plan.toolchain.crossTargetFlag);
         if (isClangWithCfg) driverFlags.push_back("--no-default-config");
         auto find_archive = [&](std::string_view name) -> std::filesystem::path {
@@ -2872,6 +2872,20 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             f.ld  += words;
             f.ldC += words;
         }
+    }
+    // THE DRIVER SEES ITSELF BY THE PATH IT WAS STARTED BY (SPEC-020 §9), on
+    // every line it runs, whichever shape built the line: the compile words
+    // carry it from `host_compile_tokens` where a shape reads them, and a
+    // shape that builds its own line (freestanding, a graph-supplied target
+    // side) is given it here. A line the linker runs itself takes no driver
+    // word.
+    for (auto const& w : mcpp::toolchain::driver_self_words(plan.toolchain)) {
+        const auto word = " " + w;
+        for (auto* line : {&f.cxx, &f.cc, &f.as})
+            if (!line->contains(word)) *line += word;
+        if (f.ldDriver.empty())
+            for (auto* line : {&f.ld, &f.ldC})
+                if (!line->contains(word)) *line += word;
     }
 
     // THE LINKER'S OWN REPORT (SPEC-004 §8.1, mcpp#931). What the flags name

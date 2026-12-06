@@ -488,7 +488,7 @@ void step2_ask_std_module_with_words(PrepareState& state) {
     if (!cross && mcpp::toolchain::inside_roots(tc.stdModuleSource, roots)) return;
     // The words the std module's precompile is given (mcpp.toolchain.stdmod):
     // the target, the base, the library the cfg bypass selects.
-    std::vector<std::string> words;
+    std::vector<std::string> words = mcpp::toolchain::driver_self_words(tc);
     if (cross) {
         mcpp::toolchain::HostFlagOptions hopt;
         hopt.cfgBypass         = mcpp::toolchain::HostFlagOptions::CfgBypass::Always;

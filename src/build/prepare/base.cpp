@@ -243,6 +243,7 @@ namespace {
 // a measurement asks.
 std::vector<std::string> driver_base(const mcpp::toolchain::Toolchain& tc) {
     std::vector<std::string> v{tc.binaryPath.string()};
+    for (auto& w : mcpp::toolchain::driver_self_words(tc)) v.push_back(std::move(w));
     if (mcpp::toolchain::is_clang(tc)) v.push_back("--no-default-config");
     if (!tc.crossTargetFlag.empty()) v.push_back(tc.crossTargetFlag);
     return v;

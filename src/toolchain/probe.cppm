@@ -235,7 +235,7 @@ bool compresses_debug_sections(const std::filesystem::path& compiler, const mcpp
         // of its own, and its driver runs the one on PATH -- on a CI image,
         // another LLVM's, built without zlib.
         std::filesystem::path lld;
-        if (auto r = run_capture({compiler.string(), "-print-prog-name=ld.lld"}, env)) {
+        if (auto r = run_capture({compiler.string(), std::string(kDriverSelfWord), "-print-prog-name=ld.lld"}, env)) {
             const auto named = std::filesystem::path(trim_line(first_line_of(*r)));
             std::error_code fec;
             if (named.is_absolute() && std::filesystem::exists(named, fec)) lld = named;

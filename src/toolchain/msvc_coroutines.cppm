@@ -89,6 +89,7 @@ std::string advice(std::string_view output);
 module :private;
 
 import mcpp.run;
+import mcpp.toolchain.model;   // kDriverSelfWord
 import mcpp.toolchain.triple;
 
 namespace mcpp::toolchain::msvc_coroutines {
@@ -308,8 +309,8 @@ std::optional<Probe> run_probe(const FailedCommand& cmd) {
         / std::format("mcpp-coroutine-probe-{}.cpp", std::random_device{}());
     if (ec) return std::nullopt;
     { std::ofstream touch(empty); if (!touch) return std::nullopt; }
-    std::vector<std::string> argv{cmd.compiler, "--no-default-config",
-                                  "--target=" + cmd.target};
+    std::vector<std::string> argv{cmd.compiler, std::string(mcpp::toolchain::kDriverSelfWord),
+                                  "--no-default-config", "--target=" + cmd.target};
     if (!cmd.standard.empty()) argv.push_back("-std=" + cmd.standard);
     for (std::string_view a : {"-dM", "-E", "-x", "c++"}) argv.emplace_back(a);
     argv.push_back(empty.string());

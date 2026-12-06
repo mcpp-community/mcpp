@@ -2094,7 +2094,9 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         append("  command = $mcpp platform-step capture --out $out -- $argv\n");
         append("  description = GEN $out\n\n");
         append("rule platform_asm\n");
-        append(std::format("  command = $cc {}-c $in -o $out\n",
+        std::string self;
+        for (auto const& w : mcpp::toolchain::driver_self_words(plan.toolchain)) self += w + " ";
+        append(std::format("  command = $cc {}{}-c $in -o $out\n", self,
                            clangDriver && tt ? std::format("--target={} --no-default-config ",
                                                            tt->llvm_triple())
                                              : std::string{}));

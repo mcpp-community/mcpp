@@ -262,7 +262,7 @@ E2E custom{"custom", s::home_fixture, [] {
     };
 
     "a stated linker runs on the msvc abi"_test[s::windows] = [] {
-        // SPEC-006 §2.10: the MSVC route of clang reads no `--ld-path`; a stated linker is named
+        // SPEC-006 §3.12: the MSVC route of clang reads no `--ld-path`; a stated linker is named
         // in a `-B` directory by its file name, and the driver runs it. Shown by the driver's own
         // account of the link (`-v`), which prints the program it starts in quotes.
         const auto llvm_root = s::payload_root("xim-x-llvm", s::llvm_version());
@@ -345,12 +345,14 @@ E2E custom{"custom", s::home_fixture, [] {
         expect(e2e::contains(out, "takes its arguments directly")) << out;
         expect(e2e::contains(out, "C++ modules: a module unit compiles")) << out;
 
-        // A driver that refuses a module unit.
+        // A driver that refuses a module unit. It runs the payload's own driver, which reads its own
+        // configuration: the tree holds no `.cfg`, and a driver started from it sees itself there
+        // (SPEC-020 §9), so the tree's driver would find no C++ library of its own.
         const auto driver = work / "driver" / "clang++";
         s::write_executable(driver, std::format(
             "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in c++-module|--precompile) "
             "echo \"error: this driver takes no module unit\" >&2; exit 1;; esac; done\nexec '{}/bin/clang++' \"$@\"\n",
-            T.string()));
+            llvm_root.string()));
         s::project plain(work / "plain", {{"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"no modules\"); }\n"}});
         plain.write("mcpp.toml", std::format(
             "[package]\nname    = \"plain\"\nversion = \"0.1.0\"\n\n[toolchain]\n"

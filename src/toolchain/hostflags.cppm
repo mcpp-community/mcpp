@@ -324,6 +324,9 @@ std::vector<std::string> host_compile_tokens(const Toolchain& tc,
     // produce a string of unknown options and then LNK1181.
     if (tc.compiler == CompilerId::MSVC) return out;
 
+    // The driver sees itself by the path it was started by (SPEC-020 §9).
+    for (auto& w : driver_self_words(tc)) out.push_back(std::move(w));
+
     const auto dm = resolve_clang_driver(tc);
     const auto lm = resolve_link_model(tc);
 
@@ -654,6 +657,7 @@ std::vector<std::string> host_link_tokens(const Toolchain& tc,
                                           const PathEscape& esc) {
     std::vector<std::string> out;
     if (tc.compiler == CompilerId::MSVC) return out;
+    for (auto& w : driver_self_words(tc)) out.push_back(std::move(w));
 
     const auto dm = resolve_clang_driver(tc);
     const auto lm = resolve_link_model(tc);

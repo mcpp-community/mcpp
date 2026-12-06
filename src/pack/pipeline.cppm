@@ -207,6 +207,7 @@ DriverLibraryDirs driver_library_dirs(const mcpp::toolchain::Toolchain& tc)
     DriverLibraryDirs out;
     auto query = [&](std::string_view flag) {
         std::vector<std::string> argv{ tc.binaryPath.string() };
+        for (auto& w : mcpp::toolchain::driver_self_words(tc)) argv.push_back(std::move(w));
         if (!tc.crossTargetFlag.empty()) argv.push_back(tc.crossTargetFlag);
         argv.emplace_back(flag);
         return mcpp::toolchain::run_capture(argv, mcpp::toolchain::compiler_env(tc));

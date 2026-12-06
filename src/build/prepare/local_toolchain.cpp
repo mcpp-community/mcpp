@@ -339,7 +339,7 @@ step2_use_local_toolchain(PrepareState& state, const mcpp::toolchain::ToolchainS
         if (!fs::exists(p, ec))
             return refuse(std::format("tools.{} names '{}', which does not exist", role, p));
     // A STATED LINKER REACHES THE LINK BY ITS ADDRESS, WHICH CLANG TAKES AND
-    // GCC DOES NOT (SPEC-006 §2.10): gcc selects a linker by the name `ld`
+    // GCC DOES NOT (SPEC-006 §3.12): gcc selects a linker by the name `ld`
     // inside a `-B` directory, so a program named anything else cannot be
     // chosen that way.
     // Refused here rather than ignored in the link: the alternative is a stated
@@ -439,14 +439,14 @@ std::expected<void, std::string> step2_tree_capabilities(PrepareState& state) {
     auto& tc = *state.tc;
     using Fact = mcpp::toolchain::Toolchain::TreeFact;
     if (tc.compiler != mcpp::toolchain::CompilerId::Clang) return {};
-    std::vector<std::string> base;
+    std::vector<std::string> base = mcpp::toolchain::driver_self_words(tc);
     if (!tc.crossTargetFlag.empty()) base.push_back(tc.crossTargetFlag);
     const auto env = mcpp::toolchain::compiler_env(tc);
     std::vector<std::string> words;
     std::error_code ec;
     if (auto* ld = tc.tool_override("ld")) {
         // On the MSVC ABI clang selects a linker by its name in a `-B` directory
-        // (SPEC-006 §2.10) and takes `link` and `lld` for programs it finds by
+        // (SPEC-006 §3.12) and takes `link` and `lld` for programs it finds by
         // its own rules: a stated linker of either name would not be the one
         // that runs.
         if (mcpp::toolchain::is_msvc_target(tc)) {

@@ -49,9 +49,8 @@ std::vector<std::string> std_module_build_commands(const Toolchain& tc,
                                                    std::string_view cppStandardFlag,
                                                    std::string_view crtFlag = {});
 
-std::optional<std::filesystem::path> find_libcxx_std_compat_source(
-    const std::filesystem::path& cxx_binary,
-    const mcpp::run::Env& env);
+// `std.compat.cppm` beside the std module source `stdSource`, when it is there.
+std::optional<std::filesystem::path> find_libcxx_std_compat_source(const std::filesystem::path& stdSource);
 
 std::filesystem::path std_compat_bmi_path(const std::filesystem::path& cacheDir);
 std::filesystem::path staged_std_compat_bmi_path(const std::filesystem::path& outputDir);
@@ -246,10 +245,11 @@ void enrich_toolchain(Toolchain& tc, const mcpp::run::Env& env) {
     // host without one (mcpp#1039: an NDK clang named the host GCC's
     // `libstdc++.modules.json`); the next probe finds its own. A build asks
     // again with its words (prepare, `step2_ask_std_module_with_words`).
+    // The driver sees itself by the path it was started by (SPEC-020 §9).
+    const auto self = mcpp::toolchain::driver_self_words(tc);
     std::vector<std::string> rejected;
-    if (auto p = find_libcxx_std_module_source(tc.binaryPath, env, {}, tree_roots(tc), &rejected)) {
-        tc.set_std_modules(*p, find_libcxx_std_compat_source(tc.binaryPath, env)
-                                   .value_or(std::filesystem::path{}));
+    if (auto p = find_libcxx_std_module_source(tc.binaryPath, env, self, tree_roots(tc), &rejected)) {
+        tc.set_std_modules(*p, find_libcxx_std_compat_source(*p).value_or(std::filesystem::path{}));
         // libc++ documents the std module for C++20 and later, and its
         // std.cppm carries no __cplusplus guard. Verified on clang 22.1.8 +
         // libc++ (std and std.compat) at -std=c++20 (design §2.2).
@@ -260,8 +260,10 @@ void enrich_toolchain(Toolchain& tc, const mcpp::run::Env& env) {
         // the refusal of `import std`, which otherwise names only its absence.
         // A driver for the MSVC ABI is not asked: its std module is the STL's,
         // looked for below.
-        if (auto r = mcpp::toolchain::run_capture(
-                { tc.binaryPath.string(), "--print-file-name=libc++.a" }, env, /*withErrors=*/true); !r)
+        std::vector<std::string> argv{tc.binaryPath.string()};
+        argv.insert(argv.end(), self.begin(), self.end());
+        argv.push_back("--print-file-name=libc++.a");
+        if (auto r = mcpp::toolchain::run_capture(argv, env, /*withErrors=*/true); !r)
             tc.stdModuleUnanswered = r.error().message;
     }
     for (auto const& r : rejected)
@@ -549,9 +551,7 @@ std::filesystem::path runtime_archive_path(const Toolchain& tc,
     return out;
 }
 
-std::optional<std::filesystem::path> find_libcxx_std_compat_source(
-    const std::filesystem::path& cxx_binary,
-    const mcpp::run::Env& env)
+std::optional<std::filesystem::path> find_libcxx_std_compat_source(const std::filesystem::path& stdSource)
 {
     // DERIVED FROM THE SIBLING, NOT SEARCHED FOR SEPARATELY.
     //
@@ -564,11 +564,11 @@ std::optional<std::filesystem::path> find_libcxx_std_compat_source(
     // `std.compat.cppm` sits beside `std.cppm` in every libc++ layout, because
     // the same install rule places both. Deriving it makes the two answers
     // structurally consistent rather than two searches that can disagree,
-    // which is what the comment claimed all along.
-    if (auto std_src = find_libcxx_std_module_source(cxx_binary, env)) {
-        auto p = std_src->parent_path() / "std.compat.cppm";
-        if (std::filesystem::exists(p)) return p;
-    }
+    // which is what the comment claimed all along. The sibling of the answer
+    // already taken, so it is asked by the same words and held to the same roots.
+    std::error_code ec;
+    auto p = stdSource.parent_path() / "std.compat.cppm";
+    if (std::filesystem::exists(p, ec)) return p;
     return std::nullopt;
 }
 

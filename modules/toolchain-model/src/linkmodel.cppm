@@ -359,7 +359,7 @@ ClangDriverModel resolve_clang_driver(const Toolchain& tc);
 std::string_view lld_name(const Toolchain& tc);
 
 // THE WORDS THAT HAND `tc.linker` TO A CLANG DRIVER, by the route each driver
-// reads it (SPEC-006 §2.10; measured with `-###` on LLVM 23.1.3):
+// reads it (SPEC-006 §3.12; measured with `-###` on LLVM 23.1.3):
 //   ELF, Mach-O, MinGW  `--ld-path=<path>`, after `-fuse-ld=lld` when the
 //                       program is an lld, which tells the driver so
 //   wasm                `-fuse-ld=<path>`: the wasm linker reads no `--ld-path`
