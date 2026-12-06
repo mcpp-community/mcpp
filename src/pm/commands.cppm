@@ -143,8 +143,7 @@ int add_tool(const std::filesystem::path& manifestPath, const mcpp::pm::FoundPac
     if (!write_manifest(manifestPath, *edited)) return 2;
     mcpp::ui::status("Added", std::format("{} {} to [xlings.workspace]{}", id, version,
                                           when ? std::format(" (when {})", *when) : std::string{}));
-    mcpp::diag::closing("add", "the project's build programs, tests and mcpp run find it on PATH; mcpp build "
-                               "installs it");
+    mcpp::diag::closing("add", "mcpp build installs it for the build programs, the tests and mcpp run");
     return 0;
 }
 
@@ -552,7 +551,9 @@ int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
     text = std::move(**removed);
     std::ofstream os(manifestPath);
     os << text;
-    mcpp::ui::status("Removed", std::format("{} from [{}]", canonicalSelector, tableName));
+    // The package's full identity, as `add` names it (`Added mcpplibs.cmdline …`).
+    mcpp::ui::status("Removed", std::format("{} from [{}]", ns.empty() ? shortName : std::format("{}.{}", ns, shortName),
+                                            tableName));
     // Also clean lockfile entry if present
     auto lockPath = *root / "mcpp.lock";
     if (std::filesystem::exists(lockPath)) {

@@ -221,12 +221,12 @@ E2E path{"path", s::home_fixture, [] {
         auto app = s::project::scaffold("myapp");
         app.write("mcpp.toml", app.read("mcpp.toml") + "\n[dependencies]\nfoo = \"1.0.0\"\nbaz = {\n    version  = \"3.0.0\",   # an inline table over several lines (TOML 1.1)\n    features = [\"x\"],\n}\nbar = \"2.0.0\"\n");
         auto r = app.mcpp({"remove", "foo"}, fresh);
-        expect(fatal(e2e::contains(s::text(r), "Removed foo from [dependencies]"))) << "remove foo: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "Removed mcpplibs.foo from [dependencies]"))) << "remove foo: " << s::text(r);
         expect(s::no_line(app.read("mcpp.toml"), R"(^("foo"|foo) = )")) << "foo not actually removed: " << app.read("mcpp.toml");
         expect(s::has_line(app.read("mcpp.toml"), R"(^("bar"|bar) = "2\.0\.0")")) << "bar accidentally removed: " << app.read("mcpp.toml");
         // an entry written over several lines goes whole, not only the line that opens it (#928)
         r = app.mcpp({"remove", "baz"}, fresh);
-        expect(fatal(e2e::contains(s::text(r), "Removed baz from [dependencies]"))) << "remove baz: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "Removed mcpplibs.baz from [dependencies]"))) << "remove baz: " << s::text(r);
         expect(s::lacks(app.read("mcpp.toml"), "baz") && s::lacks(app.read("mcpp.toml"), "3.0.0") && s::lacks(app.read("mcpp.toml"), "features") && s::no_line(app.read("mcpp.toml"), R"(^\}$)")) << "baz not wholly removed: " << app.read("mcpp.toml");
         expect(s::has_line(app.read("mcpp.toml"), R"(^("bar"|bar) = "2\.0\.0")")) << "bar accidentally removed: " << app.read("mcpp.toml");
         r = app.mcpp({"remove", "nonexistent"}, fresh);

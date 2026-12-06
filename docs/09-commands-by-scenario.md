@@ -167,7 +167,8 @@ Libraries (4):
   compat.imgui           1.93.0   Dear ImGui immediate-mode GUI library core sources
   mcpplibs.mwrap.imgui   1.93.0   imgui-m upstream-preserving C++23 module wrapper
   ocornut.imgui          1.93.0   Dear ImGui 1.92.8 core and GLFW/OpenGL3 backend modules for mcpp (import imgui.core;)
-tip: mcpp info <name> shows one package; mcpp add <name> adds it to [dependencies]
+
+tip: mcpp info <name> shows a package; mcpp add <name> adds it
 ```
 
 Within a section, the name that is the word comes first, then names that begin

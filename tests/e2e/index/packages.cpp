@@ -51,7 +51,7 @@ E2E packages{"packages", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "Libraries (")) << r.out;
         expect(e2e::contains(r.out, std::format("\n  {} ", kLibrary))) << r.out;
-        expect(e2e::contains(s::text(r), "tip: mcpp info <name> shows one package")) << s::text(r);
+        expect(e2e::contains(s::text(r), "tip: mcpp info <name> shows a package; mcpp add <name> adds it")) << s::text(r);
         r = s::mcpp({"search", "fx"}, here);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "Tools and runtimes (")) << r.out;

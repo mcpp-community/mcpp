@@ -515,12 +515,22 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
     using mcpp::ui::Role;
     using mcpp::ui::styled;
     constexpr std::size_t kKey = 15;
+    // A terminal shows a row whole or cut at its edge with `...`, as `search` does; a pipe and an
+    // agent read it whole. A value that carries its style is short and is not cut.
+    const auto columns = mcpp::ui::result_columns();
+    const auto fitted = [&](std::string_view value, std::string_view aside) -> std::string {
+        const std::size_t used = 2 + kKey + (aside.empty() ? 0 : 3 + mcpp::ui::display_width(aside));
+        if (columns == 0 || value.find('\x1b') != std::string_view::npos || columns < used + 8
+            || used + mcpp::ui::display_width(value) <= columns)
+            return std::string(value);
+        return std::string(value.substr(0, columns - used - 3)) + "...";
+    };
     const auto row = [&](std::string_view key, std::string_view value, std::string_view aside = {}) {
         std::println("  {}{}{}{}", styled(Role::Field, key), std::string(kKey - std::min(kKey - 1, key.size()), ' '),
-                     value, aside.empty() ? std::string{} : "   " + styled(Role::Aside, aside));
+                     fitted(value, aside), aside.empty() ? std::string{} : "   " + styled(Role::Aside, aside));
     };
     const auto more = [&](std::string_view value, std::string_view aside = {}) {
-        std::println("  {}{}{}", std::string(kKey, ' '), value,
+        std::println("  {}{}{}", std::string(kKey, ' '), fitted(value, aside),
                      aside.empty() ? std::string{} : "   " + styled(Role::Aside, aside));
     };
     const auto list = [&](std::string_view key, const std::vector<std::string>& values) {
@@ -529,6 +539,7 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
         for (std::size_t i = 1; i < values.size(); ++i) more(values[i]);
     };
 
+    mcpp::ui::result_block();
     std::println("{} {}   {}", styled(Role::Literal, p.named.identity), version, join(p.d.catalog.licenses));
     if (!p.hit.description.empty()) std::println("{}", printable(p.hit.description));
     std::println("");
@@ -596,8 +607,7 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
     // What `--fetch` adds, when something is unread and no other version stands in.
     if (!tool && heldVersion.empty())
         if (const auto rows = unread_rows(c); !rows.empty())
-            mcpp::diag::closing("info", std::format("mcpp info {} --fetch downloads the package and adds {}",
-                                                    p.named.identity, rows));
+            mcpp::diag::closing("info", std::format("mcpp info {} --fetch adds {}", p.named.identity, rows));
     return 0;
 }
 

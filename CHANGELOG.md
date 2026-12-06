@@ -6,6 +6,17 @@
 
 ## [2026.12.6.2] - 2026-12-06
 
+### Changed
+
+- On a terminal, a closing `tip:` stands one blank line below a block of results (a report, a
+  list, a card), and a tip is one short sentence: `mcpp info <name> shows a package; mcpp add
+  <name> adds it` after `search`; the table a package goes to is the line `add` prints, the rows
+  `--fetch` adds are the card's (SPEC-012 §3.1).
+- `mcpp remove` names the package's full identity, as `add` does (`Removed mcpplibs.cmdline from
+  [dependencies]`). `toolchain list` sizes its columns by their widest cell, so a long target or
+  toolchain no longer runs into the next column, and writes `-` for a row with no toolchain; the
+  `info` card cuts a row at a terminal's edge with `...`, as `search` does.
+
 ### Fixed
 
 - On Linux, a text over 256 bytes whose reader is gone (`mcpp --help | head -1`, a sheet, a JSON

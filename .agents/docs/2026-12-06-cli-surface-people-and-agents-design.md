@@ -264,7 +264,9 @@ $ mcpp clean --stale
 ```
 
 - **一个标签。** 成功之后指向下一步的那一行，在 `new`、`add`、`search` 中都是 `tip:`，经同一个收尾机制（`diag::closing`）输出：
-  它是命令的最后一行，`--quiet` 与 JSON 输出下没有。不另设 `Next:` 与 `Tips:`。
+  它是命令的最后一行，`--quiet` 与 JSON 输出下没有。不另设 `Next:` 与 `Tips:`：小写与 `error:`、`warning:`、`note:`、`help:`
+  同属一类标注，首字母大写的是报告的段名。结果是一块（报告、列表、卡片）时，第一个 `tip:` 与它隔一个空行，两个流到达同一个
+  终端时才如此；结果是一行时紧随其后。一条 `tip:` 只给下一步的一句，细节在命令的帮助与说明里。
 - 字节数在删除的同一次遍历中累计，不为它多走一遍。
 - `--bmi-cache` 的结果是第二行 `Removed build cache …`；关于旧缓存的括注移到说明。
 - `clean` 的错误经 `mcpp::ui::error` 输出并带 `help:`（不在工程里时：`help: run it in a directory with mcpp.toml`）。
@@ -327,8 +329,7 @@ Tools and runtimes (2):
   xim:fx                     39.2.0   Terminal JSON viewer & processor
   xim:gron                   0.7.1    Make JSON greppable
 
-tip: mcpp info <name> shows one package; mcpp add <name> adds a library to [dependencies],
-     a tool or a runtime to the project environment ([xlings.workspace])
+tip: mcpp info <name> shows a package; mcpp add <name> adds it
 ```
 
 - **两段，段名带数量。** mcpp 包在前。第二段名为 Tools and runtimes：提供者的包既有在构建机上运行的工具（宿主轴），
@@ -392,8 +393,7 @@ A simple command-line parsing library/framework for modern C++
 3. **有读不到的行时，最后一行是 `tip:`，写明 `--fetch` 会增加哪些行**；没有读不到的行时没有这一行：
 
    ```
-   tip: mcpp info mcpplibs.cmdline --fetch downloads the package and adds its kind, features,
-        dependencies, modules and sheet
+   tip: mcpp info mcpplibs.cmdline --fetch adds its kind, features, dependencies, modules and sheet
    ```
 
    内联形式的包只列 `modules and sheet`。提供者的包没有可取回的行，因而从不出现这一行。
