@@ -4,6 +4,14 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- `mcpp pack --verbose` forwards verbosity to every pack-owned build, including
+  library packages, additional legs and distribution-format builds (mcpp#1052).
+  Builds without `--verbose` retain their normal output.
+
 ## [2026.12.6.2] - 2026-12-06
 
 ### Changed

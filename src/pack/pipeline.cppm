@@ -163,6 +163,7 @@ module :private;
 import mcpp.build.runtime_placement;
 import mcpp.build.prepare;
 import mcpp.build.backend;
+import mcpp.pack.build_options;
 import mcpp.build.distribution;
 import mcpp.build.flags;
 import mcpp.build.ninja;
@@ -268,7 +269,7 @@ build_extra_android_legs(const std::string& targetName,
     mcpp::build::progress::programs_done();
     auto built = mcpp::build::legs::build(contexts, [](mcpp::build::BuildContext& c) {
         auto be = mcpp::build::make_ninja_backend();
-        mcpp::build::BuildOptions bo;
+        auto bo = build_options(mcpp::log::is_verbose());
         if (auto br = be->build(c.plan, bo); !br) {
             mcpp::build::report_failed_drive(br.error());
             return 1;
@@ -809,7 +810,7 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
             for (auto& l : planned->legs) contexts.push_back(&l.ctx);
             auto built = mcpp::build::legs::build(contexts, [](mcpp::build::BuildContext& c) {
                 auto be = mcpp::build::make_ninja_backend();
-                mcpp::build::BuildOptions bo;
+                auto bo = build_options(mcpp::log::is_verbose());
                 if (auto br = be->build(c.plan, bo); !br) {
                     mcpp::build::report_failed_drive(br.error());
                     return 1;
@@ -1662,8 +1663,7 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
             for (auto const& o : s.outputs) std::filesystem::remove_all(absolute_of(o), rmEc);
     }
     mcpp::build::progress::programs_done();
-    mcpp::build::BuildOptions dbo;
-    dbo.keepGoing = run.several;
+    auto dbo = build_options(mcpp::log::is_verbose(), run.several);
     auto dr = be.build(distCtx->plan, dbo);
     const bool driveFailed = !dr.has_value();
     if (!dr) {
@@ -1899,7 +1899,7 @@ PackOutcome run_pack(PackRun run) {
     bool everyGroupBuilt = true;
     for (auto& g : groups) {
         if (g.rc != 0) continue;
-        mcpp::build::BuildOptions bo;
+        auto bo = build_options(mcpp::log::is_verbose());
         auto br = be->build(g.ctx->plan, bo);
         if (!br) {
             mcpp::build::report_failed_drive(br.error());

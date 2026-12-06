@@ -55,6 +55,11 @@ when glibc is actually required. Read the `/proc/self/exe` note below before
 choosing it: launching through a bundled loader changes what the program sees
 about itself.
 
+`mcpp pack --verbose` displays the compiler commands of the builds it runs, including
+additional legs and distribution-format builds (Unreleased). Without `--verbose`,
+those builds retain their normal output. A cached build that compiles nothing has
+no compiler command to display.
+
 ## Three axes and legs
 
 A pack is decided by three independent choices and a set of legs (2026.10.27.1+):

@@ -294,6 +294,7 @@ jobs:
           python3 tests/scripts/test_check_default_toolchain_docs.py
           python3 tests/scripts/test_check_provider_boundary.py
           python3 tests/scripts/test_native_candidate_admission.py
+          python3 tests/scripts/test_pack_build_options_structure.py
           python3 -m unittest discover -s tests/scripts -p test_toolchain_env.py
 
   build-linux:
