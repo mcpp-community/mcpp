@@ -65,6 +65,7 @@ module :private;
 import mcpp.build.directives;   // kProtocolVersion -- the announced value has ONE source
 import mcpp.build.hostprogram;  // the interface text
 import mcpp.version;
+import mcpp.libs.path_identity;
 
 namespace mcpp::build::engine {
 
@@ -123,10 +124,7 @@ bool is_engine_package(const fs::path& dir) {
     if (inside(dir, root())) return true;
     // One directory has more than one spelling: `/var` is `/private/var` on
     // macOS, and Windows has HOME and USERPROFILE, drive-letter case, 8.3 names.
-    std::error_code e1, e2;
-    const auto cd = fs::weakly_canonical(dir, e1);
-    const auto cr = fs::weakly_canonical(root(), e2);
-    return !e1 && !e2 && inside(cd, cr);
+    return mcpp::libs::path_identity::within(dir, root());
 }
 
 std::pair<std::string, std::string> module_texts() {

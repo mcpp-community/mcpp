@@ -584,7 +584,7 @@ std::vector<std::string> linked_and_loaded_apart(const mcpp::build::BuildPlan& p
             return o.soname == facts->soname || o.artifact.filename() == facts->soname;
         });
         if (loaded == resolution.objects.end() || under_binding(loaded->artifact) || under_binding(file)) continue;
-        if (mcpp::libs::path_identity::same(file, loaded->artifact).value_or(false)) continue;
+        if (mcpp::libs::path_identity::same(file, loaded->artifact)) continue;
         const auto a = digest(file), b = digest(loaded->artifact);
         if (a && b && *a == *b) continue;
         mcpp::build::refusal::record(mcpp::build::refusal::Code::RuntimeClosure);
@@ -1021,8 +1021,7 @@ ArtifactVerdict artifact_identity_verdict(
     // the loader will reach, and a payload directory is normally reached
     // through a symlink that some later install can silently repoint. Reading
     // the declared path alone would confirm the promise against itself.
-    auto real = std::filesystem::weakly_canonical(artifact.path, ec);
-    if (ec) real = artifact.path;
+    const auto real = mcpp::libs::path_identity::resolved(artifact.path);
 
     // A path COMPONENT, not a substring: `0.1.1` must not satisfy `0.1.11`,
     // and a version appearing inside a file name is not the store directory
@@ -1209,23 +1208,14 @@ check_symbol_provision(const mcpp::build::BuildPlan& plan,
                 names = std::move(*symbols);
         return objectSymbolCache.emplace(object, std::move(names)).first->second;
     };
-    // The installation the toolchain's compiler belongs to, canonical, for
-    // the second rule below: `<root>/bin/<compiler>`, whose C++ runtime
-    // library and module source both live under `<root>`.
+    // The installation the toolchain's compiler belongs to, its links
+    // followed, for the second rule below: `<root>/bin/<compiler>`, whose C++
+    // runtime library and module source both live under `<root>`.
     std::filesystem::path toolchainRoot;
-    {
-        std::error_code ec;
-        auto compiler = std::filesystem::weakly_canonical(plan.toolchain.binaryPath, ec);
-        if (!ec && compiler.has_parent_path())
-            toolchainRoot = compiler.parent_path().parent_path();
-    }
+    if (!plan.toolchain.binaryPath.empty())
+        toolchainRoot = mcpp::libs::path_identity::resolved(plan.toolchain.binaryPath).parent_path().parent_path();
     auto in_toolchain = [&](const std::filesystem::path& file) {
-        if (toolchainRoot.empty()) return false;
-        std::error_code ec;
-        auto canonical = std::filesystem::weakly_canonical(file, ec);
-        if (ec) return false;
-        auto rel = canonical.lexically_relative(toolchainRoot);
-        return !rel.empty() && *rel.begin() != "..";
+        return !toolchainRoot.empty() && mcpp::libs::path_identity::within(file, toolchainRoot);
     };
     // For each provider in `resolution` that is a shared library of this
     // plan: the names defined by objects linked into both it and `image`.

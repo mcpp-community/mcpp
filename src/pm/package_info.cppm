@@ -269,14 +269,11 @@ Sheet read_sheet(const fs::path& root, const mcpp::manifest::Manifest& m) {
         s.path = s.file.filename().generic_string();
     }
     // The objects the root and the file name, links resolved: the file is read when it is inside.
-    const auto realRoot = mcpp::libs::path_identity::identity(root);
-    const auto resolved = mcpp::libs::path_identity::identity(s.file);
-    const auto rel = realRoot && resolved ? resolved->lexically_relative(*realRoot) : fs::path{};
-    if (rel.empty() || *rel.begin() == ".." || !fs::is_regular_file(*resolved, ec)) {
+    if (!mcpp::libs::path_identity::within(s.file, root) || !fs::is_regular_file(s.file, ec)) {
         s.state = "absent";
         return s;
     }
-    const auto& real = *resolved;
+    const auto& real = s.file;
     std::ifstream in(real, std::ios::binary);
     std::string bytes(static_cast<std::size_t>(std::min<std::uintmax_t>(fs::file_size(real, ec), kSheetBytes)), '\0');
     in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));

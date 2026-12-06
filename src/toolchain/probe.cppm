@@ -484,19 +484,13 @@ std::string ask_driver(const std::filesystem::path& compiler, const std::vector<
 bool inside_roots(const std::filesystem::path& file, const std::vector<std::filesystem::path>& roots) {
     if (roots.empty()) return true;
     namespace pi = mcpp::libs::path_identity;
-    auto spelled = [](const std::filesystem::path& p) { return pi::given(p); };
-    // An identity that cannot be read (an ancestor this process may not open)
-    // is compared as spelled.
-    auto resolved = [](const std::filesystem::path& p) { return pi::identity(p).value_or(pi::given(p)); };
-    auto under = [](const std::filesystem::path& f, const std::filesystem::path& r) {
-        const auto rel = f.lexically_relative(r);
-        return !rel.empty() && *rel.begin() != "..";
-    };
-    const auto fileSpelled = spelled(file), fileResolved = resolved(file);
-    for (auto const& root : roots)
-        if (!root.empty() && (under(fileSpelled, spelled(root)) || under(fileResolved, resolved(root))))
-            return true;
-    return false;
+    // By name, then as objects (SPEC-020): a driver may name its file by either spelling.
+    const auto spelled = pi::given(file);
+    return std::ranges::any_of(roots, [&](auto const& root) {
+        if (root.empty()) return false;
+        const auto rel = spelled.lexically_relative(pi::given(root));
+        return (!rel.empty() && *rel.begin() != "..") || pi::within(file, root);
+    });
 }
 
 std::expected<std::string, DetectError> run_capture(const std::vector<std::string>& argv,

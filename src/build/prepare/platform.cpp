@@ -17,6 +17,7 @@
 
 module mcpp.build.prepare;
 import :state;
+import mcpp.libs.path_identity;
 
 import std;
 import mcpp.build.prepare_inputs;
@@ -905,7 +906,7 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
             auto n = mcpp::pm::compat::resolve_package_name(pr.manifest.package.name,
                                                              pr.manifest.package.namespace_);
             const bool byPath = !ref.spec.path.empty()
-                && fs::weakly_canonical(pr.root) == fs::weakly_canonical(fs::path(ref.spec.path));
+                && mcpp::libs::path_identity::same(pr.root, fs::path(ref.spec.path));
             if (byPath || n.shortName == state.platformPackageShortName) { found = &pr; break; }
         }
         if (!found)

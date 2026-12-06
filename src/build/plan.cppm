@@ -1062,6 +1062,7 @@ import mcpp.pack.prebuilt;   // is_distribution_package — a shipped shared lib
 import mcpp.runtime.env_contract;
 import mcpp.provider.select;
 import mcpp.diag;
+import mcpp.libs.path_identity;
 
 namespace mcpp::build {
 
@@ -1949,7 +1950,7 @@ bool path_is_under_any(const std::filesystem::path&              p,
     for (auto const& root : roots) {
         if (root.empty()) continue;
         if (inside(p, root)) return true;
-        // Retry on canonicalized paths. Lexical is the PRIMARY answer (it is
+        // Retry as objects (SPEC-020). Lexical is the PRIMARY answer (it is
         // the only one that survives a symlinked store), but it also requires
         // the two paths to be spelled the same way, and mcpp's home is reached
         // through more than one spelling on Windows (HOME vs USERPROFILE, drive
@@ -1957,10 +1958,7 @@ bool path_is_under_any(const std::filesystem::path&              p,
         // under different equivalence relations, and either "yes" is sufficient
         // evidence that the payload was installed into a store — so a spelling
         // difference degrades to a slower build, never to a wrong one.
-        std::error_code e1, e2;
-        auto cp = std::filesystem::weakly_canonical(p, e1);
-        auto cr = std::filesystem::weakly_canonical(root, e2);
-        if (!e1 && !e2 && inside(cp, cr)) return true;
+        if (mcpp::libs::path_identity::within(p, root)) return true;
     }
     return false;
 }

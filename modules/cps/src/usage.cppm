@@ -366,7 +366,7 @@ std::vector<std::filesystem::path> candidates(const std::vector<std::filesystem:
             const auto f = dir / file;
             if (!fs::is_regular_file(f, ec)) continue;
             namespace id = mcpp::libs::path_identity;
-            if (seen.insert(id::identity(f).value_or(id::given(f))).second) out.push_back(f);
+            if (seen.insert(id::resolved(f)).second) out.push_back(f);
         }
     return out;
 }

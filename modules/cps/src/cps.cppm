@@ -582,8 +582,7 @@ std::expected<std::filesystem::path, std::string> prefix_of(const Package& p) {
     const auto dir = fs::absolute(p.file, ec).parent_path();
     if (auto d = strip(dir)) return *d;
     // A file reached through a link: its own directory, as CMake retries with the real path.
-    if (auto real = mcpp::libs::path_identity::identity(p.file))
-        if (auto d = strip(real->parent_path())) return *d;
+    if (auto d = strip(mcpp::libs::path_identity::resolved(p.file).parent_path())) return *d;
     return std::unexpected(std::format("its `cps_path` {} is not the tail of the directory {}", p.cpsPath,
                                        dir.generic_string()));
 }

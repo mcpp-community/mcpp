@@ -8,6 +8,7 @@ import std;
 import mcpplibs.os.fs;
 import mcpplibs.os.env;
 import mcpplibs.os.process;
+import mcpp.libs.path_identity;
 
 export namespace mcpp::home {
 
@@ -601,8 +602,7 @@ bool write_replacing(const std::filesystem::path& path, std::string_view text) {
     // A link (a config.toml a dotfile manager keeps elsewhere) is written
     // through: the file it names is replaced, and the link stays.
     auto file = path;
-    if (std::filesystem::is_symlink(path, ec))
-        if (auto target = std::filesystem::canonical(path, ec); !ec) file = std::move(target);
+    if (std::filesystem::is_symlink(path, ec)) file = mcpp::libs::path_identity::resolved(path);
     std::filesystem::create_directories(file.parent_path(), ec);
     auto tmp = file;
     tmp += std::format(".{:x}.tmp", std::random_device{}());

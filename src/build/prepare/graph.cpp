@@ -3,6 +3,7 @@
 
 module mcpp.build.prepare;
 import :state;
+import mcpp.libs.path_identity;
 
 import mcpp.build.prepare_inputs;
 
@@ -316,9 +317,7 @@ static std::string sourceRefOf(
             std::filesystem::path p = s.path;
             auto base = resolveRoot.empty() ? *state.root : resolveRoot;
             if (p.is_relative()) p = base / p;
-            std::error_code ec;
-            auto canon = std::filesystem::weakly_canonical(p, ec);
-            return (ec ? p : canon).lexically_normal().generic_string();
+            return mcpp::libs::path_identity::key(mcpp::libs::path_identity::resolved(p));
         }
         // "version": the constraint as authored; empty means unconstrained,
         // matching `addrset::unify`'s treatment of a bare-name claim.
@@ -434,12 +433,10 @@ step4b_resolve_identity(PrepareState& state, WorklistItemCtx& ctx) {
             std::filesystem::path p = spec.path;
             auto base = item.resolveRoot.empty() ? *state.root : item.resolveRoot;
             if (p.is_relative()) p = base / p;
-            std::error_code ec;
-            auto canon = std::filesystem::weakly_canonical(p, ec);
-            if (ec) canon = p.lexically_normal();
             for (auto const& [src, clone] : state.gitCloneBySource) {
-                auto rel = canon.lexically_relative(clone.root).generic_string();
-                if (rel.empty() || rel.starts_with("..")) continue;
+                const auto beneath = mcpp::libs::path_identity::beneath(p, clone.root);
+                if (!beneath) continue;
+                const auto rel = beneath->generic_string();
                 bool mapped = rel == ".";
                 if (!mapped) {
                     if (auto rm = mcpp::manifest::load(clone.root / "mcpp.toml");
@@ -1407,7 +1404,7 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
             dep_root = spec.path;
             auto base = item.resolveRoot.empty() ? *state.root : item.resolveRoot;
             if (dep_root.is_relative()) dep_root = base / dep_root;
-            dep_root = std::filesystem::weakly_canonical(dep_root);
+            dep_root = mcpp::libs::path_identity::given(dep_root);
         } else if (spec.isGit()) {
             // Git-based (M4 #5): clone into ~/.mcpp/git/<hash>/ and treat
             // as a path dep from there.

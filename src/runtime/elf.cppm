@@ -11,6 +11,7 @@ import std;
 import mcpplibs.os.platform;
 import mcpp.toolchain.platform;
 import mcpp.runtime.binding;
+import mcpp.libs.path_identity;
 
 export namespace mcpp::runtime::elf {
 
@@ -502,9 +503,7 @@ void append_path_list(std::vector<std::string>& out, std::string_view value) {
 
 std::filesystem::path comparable_path(const std::filesystem::path& path) {
     if (path.empty()) return {};
-    std::error_code ec;
-    auto canonical = std::filesystem::weakly_canonical(path, ec);
-    return ec ? path.lexically_normal() : canonical;
+    return mcpp::libs::path_identity::resolved(path);
 }
 
 bool same_path(const std::filesystem::path& lhs,
@@ -1682,8 +1681,7 @@ DlopenSurfaceReport inspect_dlopen_surface(
     std::map<std::filesystem::path, std::pair<std::string, std::filesystem::path>>
         libraries;
     for (auto const& [name, path] : entries) {
-        auto real = std::filesystem::weakly_canonical(path, ec);
-        if (ec) { real = path; ec.clear(); }
+        const auto real = mcpp::libs::path_identity::resolved(path);
         auto it = libraries.find(real);
         if (it == libraries.end()) libraries.emplace(real, std::pair{name, path});
         else if (name.size() < it->second.first.size())

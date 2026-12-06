@@ -167,9 +167,7 @@ std::optional<std::filesystem::path> find_libcxx_std_module_source(
                         std::filesystem::path p = *src;
                         if (p.is_relative())
                             p = manifestPath.parent_path() / p;
-                        std::error_code ec;
-                        auto canon = std::filesystem::weakly_canonical(p, ec);
-                        if (!ec) p = canon;
+                        p = mcpp::libs::path_identity::given(p);
                         if (std::filesystem::exists(p) && take(p, "-print-library-module-manifest-path")) return p;
                     }
                 }
@@ -203,9 +201,7 @@ std::optional<std::filesystem::path> find_libcxx_std_module_source(
         !answer.empty()) {
         std::filesystem::path lib(answer);
         if (take(lib, "--print-file-name=libc++.a")) {
-            std::error_code ec;
-            auto dir = std::filesystem::weakly_canonical(lib.parent_path(), ec);
-            if (ec) dir = lib.parent_path();
+            auto dir = mcpp::libs::path_identity::resolved(lib.parent_path());
             for (int up = 0; up < 4 && !dir.empty(); ++up) {
                 auto cand = dir / "share" / "libc++" / "v1" / "std.cppm";
                 if (std::filesystem::exists(cand) && mcpp::toolchain::inside_roots(cand, roots)) return cand;
@@ -228,8 +224,9 @@ std::vector<std::filesystem::path> tree_roots(const Toolchain& tc) {
     std::vector<std::filesystem::path> roots{tree};
     const auto rel = tc.binaryPath.lexically_normal().lexically_relative(tree.lexically_normal());
     if (!rel.empty() && *rel.begin() != "..")
-        if (auto real = mcpp::libs::path_identity::identity(tc.binaryPath))
-            if (auto resolved = real->parent_path().parent_path(); resolved != tree) roots.push_back(resolved);
+        if (auto resolved = mcpp::libs::path_identity::resolved(tc.binaryPath).parent_path().parent_path();
+            resolved != tree)
+            roots.push_back(resolved);
     return roots;
 }
 

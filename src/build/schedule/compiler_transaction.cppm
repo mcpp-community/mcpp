@@ -11,6 +11,7 @@ import mcpp.home;
 import mcpp.buildopt.keep;
 import mcpp.toolchain.fingerprint;
 import mcpp.home.files;   // contention_point (SPEC-017 O12)
+import mcpp.libs.path_identity;
 
 export namespace mcpp::build::schedule::transaction {
 namespace fs = std::filesystem;
@@ -197,11 +198,13 @@ bool send(os::ipc::connection& connection,std::string_view bytes);
 
 class Witnesses {
 public:
-    static std::expected<std::unique_ptr<Witnesses>,std::string> start(const fs::path& generation) {
-        auto runtime=os::dirs::runtime();if(!runtime)return std::unexpected("no local directory for compiler registration");
+    // `runtime` is the local directory the system gives for endpoints (mcpplibs.os
+    // `dirs::runtime`), an address (SPEC-020): the listener, the transport record, a
+    // controller's connection and the stop's wakeup reach it as the system gave it.
+    static std::expected<std::unique_ptr<Witnesses>,std::string> start(const fs::path& generation,
+                                                                     const fs::path& runtime) {
         auto result=std::unique_ptr<Witnesses>(new Witnesses);result->generation_=generation;
-        std::error_code ec;result->directory_=fs::weakly_canonical(*runtime,ec);
-        if(ec)return std::unexpected("cannot identify the compiler registration directory");
+        result->directory_=mcpp::libs::path_identity::given(runtime);
         result->name_="mc-"+mcpp::toolchain::hash_string(spelling(generation));
         auto listener=os::ipc::listener::listen(result->directory_,result->name_);
         if(!listener)return std::unexpected("cannot create a compiler registration endpoint: "+listener.error().message());
@@ -411,11 +414,10 @@ Record read(const fs::path& path, std::string_view tag) {
 
 std::expected<fs::path,std::string> output_identity(const fs::path& path) {
     if(path.empty())return fs::path{};
-    std::error_code ec;const auto absolute=fs::absolute(path,ec).lexically_normal();
-    if(ec)return std::unexpected("cannot resolve a compiler output identity");
-    const auto parent=fs::weakly_canonical(absolute.parent_path(),ec);
-    if(ec)return std::unexpected("cannot resolve a compiler output directory");
-    return parent/absolute.filename();
+    // An object (SPEC-020): a compiler names its output from its working directory, which a
+    // POSIX system reports with its links followed, and mcpp names it from its build directory.
+    const auto absolute=mcpp::libs::path_identity::given(path);
+    return mcpp::libs::path_identity::resolved(absolute.parent_path())/absolute.filename();
 }
 
 std::string spelling(const fs::path& path) { return mcpp::home::spelling(path); }

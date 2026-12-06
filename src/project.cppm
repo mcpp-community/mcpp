@@ -368,6 +368,7 @@ module :private;
 
 import mcpp.ui;
 import mcpp.diag;
+import mcpp.libs.path_identity;
 
 namespace mcpp::project {
 
@@ -430,7 +431,7 @@ void merge_workspace_deps(mcpp::manifest::Manifest& member,
         if (!spec.path.empty() && !wsRoot.empty()) {
             std::filesystem::path p(spec.path);
             if (p.is_relative()) {
-                spec.path = std::filesystem::weakly_canonical(wsRoot / p).string();
+                spec.path = mcpp::libs::path_identity::key(wsRoot / p);
             }
         }
         spec.inheritWorkspace = false;
@@ -475,15 +476,8 @@ bool is_workspace_member(const mcpp::manifest::Manifest& workspace,
                                 const std::filesystem::path& wsRoot,
                                 const std::filesystem::path& candidate) {
     if (!workspace.workspace.present) return false;
-    std::error_code ec;
-    auto want = std::filesystem::weakly_canonical(candidate, ec);
-    if (ec) { ec.clear(); want = candidate.lexically_normal(); }
-    for (auto const& m : workspace.workspace.members) {
-        auto member = std::filesystem::weakly_canonical(wsRoot / m, ec);
-        if (ec) { ec.clear(); member = (wsRoot / m).lexically_normal(); }
-        if (member == want) return true;
-    }
-    return false;
+    return std::ranges::any_of(workspace.workspace.members,
+                               [&](auto const& m) { return mcpp::libs::path_identity::same(wsRoot / m, candidate); });
 }
 
 void inherit_workspace_package(mcpp::manifest::Manifest& member,

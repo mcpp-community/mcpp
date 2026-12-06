@@ -58,6 +58,7 @@ std::string variant_dir_name(std::string_view version, std::string_view digest);
 module :private;
 
 import mcpp.pack.distribution;   // sha256
+import mcpp.libs.path_identity;
 
 namespace mcpp::pm::patch {
 
@@ -335,10 +336,9 @@ std::expected<void, std::string> materialize(const fs::path& source,
     // directory, or files in it, as links into another store; a link copied as
     // a link would have the patch written through it into the source every
     // other build reads. Links are followed, so the variant's tree is its own.
-    const auto real = fs::weakly_canonical(source, ec);
-    if (ec) return std::unexpected(std::format("the source '{}' cannot be resolved: {}",
-                                               source.string(), ec.message()));
-    fs::copy(real, work, fs::copy_options::recursive, ec);
+    if (!fs::exists(source, ec))
+        return std::unexpected(std::format("the source '{}' cannot be resolved: it does not exist", source.string()));
+    fs::copy(mcpp::libs::path_identity::resolved(source), work, fs::copy_options::recursive, ec);
     if (ec) return std::unexpected(std::format("the source '{}' cannot be copied for its variant: {}",
                                                source.string(), ec.message()));
     for (auto const& p : patches) {

@@ -3,6 +3,7 @@
 
 module mcpp.build.prepare;
 import :state;
+import mcpp.libs.path_identity;
 
 import mcpp.build.prepare_inputs;
 
@@ -1537,8 +1538,7 @@ static std::vector<std::string> tool_upstream_keys(PrepareState& state, const st
                                                    const mcpp::manifest::Manifest& manifest) {
     namespace fs = std::filesystem;
     std::vector<std::string> keys;
-    std::error_code ec;
-    std::set<fs::path> seen{fs::weakly_canonical(root, ec)};
+    std::set<fs::path> seen{mcpp::libs::path_identity::resolved(root)};
     std::vector<std::pair<fs::path, mcpp::manifest::Manifest>> work{{root, manifest}};
     while (!work.empty()) {
         auto [dir, m] = std::move(work.back());
@@ -1552,11 +1552,11 @@ static std::vector<std::string> tool_upstream_keys(PrepareState& state, const st
                 keys.push_back(std::format("{}@{}", name, spec.version));
                 continue;
             }
-            const auto at = fs::weakly_canonical(dir / spec.path, ec);
+            const auto at = mcpp::libs::path_identity::given(dir / spec.path);
             auto dm = mcpp::manifest::load(at / "mcpp.toml", {.insideWorkspace = true});
             keys.push_back(std::format("{}@{}+path.{}", name, dm ? dm->package.version : std::string{},
                                        tree_content_digest(state, at).substr(0, 16)));
-            if (dm && seen.insert(at).second) work.emplace_back(at, std::move(*dm));
+            if (dm && seen.insert(mcpp::libs::path_identity::resolved(at)).second) work.emplace_back(at, std::move(*dm));
         }
     }
     std::ranges::sort(keys);
@@ -2035,8 +2035,7 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
             // program runs in the `platform` phase, and states only the
             // platform's build, link and runner fields.
             const bool platformPhase = state.platform.active && state.platformData.plugin.set
-                && std::filesystem::weakly_canonical(pkg.root)
-                       == std::filesystem::weakly_canonical(state.platform.root);
+                && mcpp::libs::path_identity::same(pkg.root, state.platform.root);
             if (platformPhase) bpEnv.phase = "platform";
             bpEnv.languageModules = pkg.manifest.language.modules;
             bpEnv.ruleModules  = pkg.manifest.buildConfig.ruleModules;

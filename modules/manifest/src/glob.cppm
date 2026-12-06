@@ -11,6 +11,7 @@ export module mcpp.modgraph.glob;
 import std;
 import mcpplibs.os.platform;
 import mcpplibs.os.windows;
+import mcpp.libs.path_identity;
 
 export namespace mcpp::modgraph {
 
@@ -144,8 +145,8 @@ std::vector<std::string> take_unnarrowable_paths();
 // cannot hold a file that one sees and the other does not (#766).
 //
 // From `start`, directory symlinks are followed (vendored trees are often
-// symlink farms). A directory whose canonical path is already on the current
-// recursion chain is a link cycle and is not entered; the same real directory
+// symlink farms). A directory that is the same object as one already on the
+// current recursion chain is a link cycle and is not entered; the same real directory
 // reached through a second lexical path still is, because matching is lexical.
 // is_excluded_walk_dir's directories are not entered. `onDir` sees every other
 // directory below `start` and may refuse to enter it; `onFile` sees every
@@ -397,20 +398,19 @@ std::string_view trim_ws(std::string_view s) {
     return s;
 }
 
-// The submodule paths `.gitmodules` registers under `root`, canonical and
-// absolute, read once per root for the process. Glob walks run on several
-// threads at once (a workspace's build programs), hence the lock. An entry is
-// never erased, so the reference stays valid after the lock is released; this
-// runs once per directory entry of a walk, where a copy would be paid each time.
-const std::set<std::filesystem::path>& submodule_paths(const std::filesystem::path& root) {
+// The directories `.gitmodules` registers under `root`, as objects (SPEC-020: a
+// set of objects is a set of identities), read once per root for the process.
+// Glob walks run on several threads at once (a workspace's build programs),
+// hence the lock. An entry is never erased, so the reference stays valid after
+// the lock is released; this runs once per directory entry of a walk, where a
+// copy would be paid each time.
+const std::set<mcpp::libs::path_identity::Object>& submodule_paths(const std::filesystem::path& root) {
     static std::mutex m;
-    static std::map<std::filesystem::path, std::set<std::filesystem::path>> cache;
-    std::error_code kec;
-    auto key = std::filesystem::canonical(root, kec);
-    if (kec) key = root;
+    static std::map<std::string, std::set<mcpp::libs::path_identity::Object>> cache;
+    const auto key = mcpp::libs::path_identity::key(root);
     std::lock_guard lock(m);
     if (auto it = cache.find(key); it != cache.end()) return it->second;
-    std::set<std::filesystem::path> paths;
+    std::set<mcpp::libs::path_identity::Object> paths;
     std::ifstream f(root / ".gitmodules");
     std::string line;
     while (f && std::getline(f, line)) {
@@ -420,9 +420,8 @@ const std::set<std::filesystem::path>& submodule_paths(const std::filesystem::pa
         if (k != "path") continue;
         std::string_view v = trim_ws(std::string_view(line).substr(eq + 1));
         if (v.empty()) continue;
-        std::error_code pec;
-        auto abs = std::filesystem::canonical(root / std::filesystem::path(std::string(v)), pec);
-        paths.insert(pec ? (root / std::filesystem::path(std::string(v))) : abs);
+        if (auto o = mcpp::libs::path_identity::object(root / std::filesystem::path(std::string(v))))
+            paths.insert(*o);
     }
     return cache.emplace(key, std::move(paths)).first->second;
 }
@@ -441,21 +440,17 @@ bool is_excluded_walk_dir(const std::filesystem::path& dir,
     if (name == kMcppDir || name == kGitDir || name == kTargetDir) return true;
     auto const& submodules = submodule_paths(root);
     if (submodules.empty()) return false;
-    std::error_code ec;
-    auto c = std::filesystem::canonical(dir, ec);
-    return submodules.contains(ec ? dir : c);
+    const auto o = mcpp::libs::path_identity::object(dir);
+    return o && submodules.contains(*o);
 }
 
 bool walk_glob_tree(const std::filesystem::path& root, const std::filesystem::path& start,
                     const std::function<bool(const std::filesystem::path&)>& onDir,
                     const std::function<void(const std::filesystem::path&)>& onFile) {
     namespace fs = std::filesystem;
-    std::vector<fs::path> chain;   // canonical directories of the recursion stack
+    // The directories of the recursion stack, as objects: a link back to one of them is a cycle.
+    std::vector<std::optional<mcpp::libs::path_identity::Object>> chain{mcpp::libs::path_identity::object(start)};
     std::error_code ec, eec;       // ec: iteration; eec: per-entry probes
-    {
-        auto c = fs::canonical(start, eec);
-        chain.push_back(eec ? start : c);
-    }
     fs::recursive_directory_iterator it(start, fs::directory_options::follow_directory_symlink, ec);
     for (fs::recursive_directory_iterator end; !ec && it != end; it.increment(ec)) {
         auto& e = *it;
@@ -466,12 +461,12 @@ bool walk_glob_tree(const std::filesystem::path& root, const std::filesystem::pa
             }
             auto depth = static_cast<std::size_t>(it.depth());
             chain.resize(std::min(chain.size(), depth + 1));
-            auto c = fs::canonical(e.path(), eec);
-            if (!eec && std::find(chain.begin(), chain.end(), c) != chain.end()) {
+            auto o = mcpp::libs::path_identity::object(e.path());
+            if (o && std::find(chain.begin(), chain.end(), o) != chain.end()) {
                 it.disable_recursion_pending();   // link cycle
                 continue;
             }
-            chain.push_back(eec ? e.path() : c);
+            chain.push_back(o);
             if (!onDir(e.path())) it.disable_recursion_pending();
             continue;
         }

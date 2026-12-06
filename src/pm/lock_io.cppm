@@ -165,6 +165,7 @@ std::string index_package_digest(std::string_view indexNamespace,
 module :private;
 
 import mcpp.toolchain.fingerprint;   // hash_string — the cross-platform FNV-1a
+import mcpp.libs.path_identity;
 
 namespace mcpp::pm {
 
@@ -392,11 +393,7 @@ std::expected<void, LockError> write(const Lockfile& lock, const std::filesystem
     }
     // A linked lock stays a link: the file it names is the one replaced.
     auto file = path;
-    if (std::filesystem::is_symlink(path, ec)) {
-        auto resolved = std::filesystem::weakly_canonical(path, ec);
-        if (ec) return std::unexpected(LockError{std::format("cannot resolve '{}'", path.string())});
-        file = resolved;
-    }
+    if (std::filesystem::is_symlink(path, ec)) file = mcpp::libs::path_identity::resolved(path);
     // A read-only lock is refused as writing it in place was: the rename below
     // would otherwise replace a file its owner made read-only.
     if (*prior) {

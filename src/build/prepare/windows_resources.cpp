@@ -71,6 +71,7 @@ import mcpp.version_req;
 import mcpp.ui;
 import mcpp.log;
 import mcpp.bmi_cache;
+import mcpp.libs.path_identity;
 
 namespace mcpp::build {
 
@@ -679,12 +680,9 @@ std::string workspace_member_of(const PrepareState& state, const std::filesystem
     // One directory has more than one spelling (`/var` is `/private/var` on
     // macOS; a symlinked home; HOME and USERPROFILE on Windows): a member
     // reached through the other spelling is the same member.
-    if (rel.empty() || rel.starts_with("..")) {
-        std::error_code e1, e2;
-        const auto cr = std::filesystem::weakly_canonical(root, e1);
-        const auto cw = std::filesystem::weakly_canonical(state.runtimeWorkspaceRoot, e2);
-        if (!e1 && !e2) rel = relative(cr, cw);
-    }
+    if (rel.empty() || rel.starts_with(".."))
+        if (const auto beneath = mcpp::libs::path_identity::beneath(root, state.runtimeWorkspaceRoot))
+            rel = beneath->generic_string();
     if (rel.empty() || rel == "." || rel.starts_with("..")) return {};
     for (auto const& m : state.wsManifest->workspace.members) {
         if (m == rel) return rel;

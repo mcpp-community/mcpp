@@ -228,6 +228,8 @@ import mcpp.diag;
 import mcpp.home;
 import mcpp.invocation;
 import mcpp.toolchain.fingerprint;
+import mcpp.libs.path_identity;
+import mcpplibs.os.dirs;
 
 // ---------------------------------------------------------------------------
 
@@ -819,28 +821,25 @@ RunScope::~RunScope() = default;
 
 namespace {
 // Where a configuration's compiler-run state lies:
-// `<work>/.mcpp/compiler-runs/<hash of the canonical output directory>/`.
-// The runs of an output directory, beside the project's target/, named after
-// the directory's canonical spelling.
-std::filesystem::path runs_root(const std::filesystem::path& work, const std::filesystem::path& canonical) {
-    return work / ".mcpp" / "compiler-runs" / mcpp::toolchain::hash_string(mcpp::home::spelling(canonical));
+// `<work>/.mcpp/compiler-runs/<hash of the output directory, its links followed>/`,
+// beside the project's target/ (SPEC-020). The work directory is an address: it is
+// opened as it was given. The output directory is an object: the slots of every
+// spelling of it, and the outputs a compiler reports from its working directory,
+// compare with links followed and the volume's spelling kept.
+std::filesystem::path runs_root(const std::filesystem::path& work, const std::filesystem::path& output) {
+    return work / ".mcpp" / "compiler-runs" / mcpp::toolchain::hash_string(mcpp::home::spelling(output));
 }
 
 struct RunsLocation { std::filesystem::path canonical, work, root; };
 std::expected<RunsLocation, std::string> locate_runs(const std::filesystem::path& outputDir) {
-    std::error_code ec;
-    const auto spelled = std::filesystem::absolute(outputDir, ec).lexically_normal();
-    if (ec) return std::unexpected("cannot identify the compiler-run output directory");
+    const auto spelled = mcpp::libs::path_identity::given(outputDir);
     RunsLocation at;
-    at.canonical = std::filesystem::weakly_canonical(spelled, ec);
-    if (ec) return std::unexpected("cannot identify the compiler-run output directory");
-    // Locate work BEFORE resolving output symlinks: target/<triple> may point
+    at.canonical = mcpp::libs::path_identity::resolved(spelled);
+    // Locate work BEFORE following output symlinks: target/<triple> may point
     // at a disposable cache. Locks remain beside target/, independently of
-    // clean and MCPP_HOME; the canonical output still identifies the slots.
+    // clean and MCPP_HOME; the output, links followed, still identifies the slots.
     const auto target = spelled.parent_path().parent_path();
-    at.work = std::filesystem::weakly_canonical(
-        target.filename() == "target" ? target.parent_path() : spelled.parent_path(), ec);
-    if (ec) return std::unexpected("cannot identify the compiler-run work directory");
+    at.work = target.filename() == "target" ? target.parent_path() : spelled.parent_path();
     at.root = runs_root(at.work, at.canonical);
     return at;
 }
@@ -987,7 +986,9 @@ std::expected<RunScope, std::string> RunScope::begin(const std::filesystem::path
         mcpplibs::os::fs::lock::kind::exclusive, false);
     if (!owner) return std::unexpected("cannot lock the compiler-run owner: " + owner.error().message());
     state->owner.emplace(std::move(*owner));
-    auto witnesses = transactions::Witnesses::start(state->generation);
+    const auto runtime = mcpplibs::os::dirs::runtime();
+    if (!runtime) return std::unexpected("no local directory for compiler registration");
+    auto witnesses = transactions::Witnesses::start(state->generation, *runtime);
     if (!witnesses) return std::unexpected(witnesses.error());
     state->witnesses = std::move(*witnesses);
     const auto record = std::format("mcpp-compiler-run-v1\n{} {} {}\n", self->id, self->started_ns, compilerCap);

@@ -57,6 +57,7 @@ import mcpp.provider.select;
 import mcpp.toolchain.fingerprint;
 import mcpp.toolchain.triple;
 import mcpp.invocation;
+import mcpp.libs.path_identity;
 
 namespace mcpp::build {
 
@@ -160,12 +161,8 @@ std::expected<void, std::string> verify_hermetic_link(
     // 2026-10-16 §8): mcpp passes the link's paths on the command line, but
     // the driver reports its own resource dir (clang_rt.crt*) through the
     // path the link names. That store is allowed too.
-    {
-        std::error_code ec;
-        auto real = std::filesystem::weakly_canonical(tc.binaryPath, ec);
-        if (!ec)
-            if (auto upstream = mcpp::provider::store_of(real)) allowed.push_back(*upstream);
-    }
+    if (auto upstream = mcpp::provider::store_of(mcpp::libs::path_identity::resolved(tc.binaryPath)))
+        allowed.push_back(*upstream);
     if (!tc.base.root.empty()) allowed.push_back(tc.base.root);
     if (!tc.pairedSysroot.empty()) allowed.push_back(tc.pairedSysroot);
 

@@ -245,6 +245,7 @@ import mcpp.pack.polyglot;      // a polyglot file is refused by name (§8)
 import mcpp.toolchain.triple;   // the system of a package's leg (§8)
 import mcpp.libs.toml;          // a generated manifest quotes its keys (mcpp#911 B1)
 import mcpp.diag;                 // emit: a note about a package of two legs for one system
+import mcpp.libs.path_identity;
 
 namespace mcpp::pack::distribution {
 
@@ -904,13 +905,10 @@ std::expected<void, std::string> place(const std::vector<Member>& members, const
             fs::create_symlink(fs::path(m.target), link, ec);
         if (ec) return std::unexpected(std::format("cannot link '{}': {}", link.string(), ec.message()));
     }
-    // And as the file system resolves them: every link ends under the root.
-    const auto root = fs::weakly_canonical(into, ec);
+    // And as objects, links followed: every link ends under the root.
     for (auto const& m : members) {
         if (m.kind != 'l') continue;
-        const auto real = fs::weakly_canonical(into / fs::path(m.path), ec);
-        const auto [r, _] = std::mismatch(root.begin(), root.end(), real.begin(), real.end());
-        if (ec || r != root.end())
+        if (!mcpp::libs::path_identity::within(into / fs::path(m.path), into))
             return std::unexpected(std::format("the link '{}' points to '{}', outside the package", m.path,
                                                m.target));
     }
