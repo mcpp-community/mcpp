@@ -37,6 +37,10 @@ UTest the_given_spelling_keeps_a_link{"PathIdentity/TheGivenSpellingKeepsALink",
     if (!t.links) skip("no privilege for a directory link here");
     const auto viaLink = t.base / "link" / "." / "x";
     expect(eq(pi::given(viaLink), (t.base / "link" / "x").lexically_normal()));
+    // A directory's address carries no trailing separator.
+    expect(eq(pi::given(t.base / "real" / "."), (t.base / "real").lexically_normal()));
+    expect(eq(pi::key(t.base / "real" / ""), pi::key(t.base / "real")));
+    expect(eq(pi::given(t.base / "real" / "x" / ".."), (t.base / "real").lexically_normal()));
     expect(eq(pi::key(viaLink), pi::given(viaLink).generic_string()));
     expect(ne(pi::key(viaLink), pi::key(t.base / "real" / "x")));
 }};

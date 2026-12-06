@@ -27,7 +27,8 @@ import std;
 
 export namespace mcpp::libs::path_identity {
 
-// The address of a given path: absolute, lexically normal, every link and alias kept.
+// The address of a given path: absolute, lexically normal, every link and alias kept; a
+// directory's address carries no trailing separator (`a/b/.` and `a/b` are one address).
 std::filesystem::path given(const std::filesystem::path& p);
 
 // A key built from a path: the UTF-8 text of its address, with `/` separators. Two
@@ -67,8 +68,9 @@ std::optional<Object> object(const std::filesystem::path& p);
 // The physical spelling of a path, for a diagnostic only; the address when it cannot be read.
 std::string describe(const std::filesystem::path& p);
 
-// The report of a question decided by the spellings because an identity could not be read.
-// One handler for the process, installed before any question is asked.
+// The report of a question decided by the spellings because an identity could not be read:
+// the question and the node whose identity was not read, as one sentence. One handler for
+// the process, installed before any question is asked.
 void on_undecided(void (*report)(std::string_view question));
 
 } // namespace mcpp::libs::path_identity
@@ -116,7 +118,12 @@ std::pair<fs::path, fs::path> existing_part(const fs::path& p) {
 fs::path given(const fs::path& p) {
     std::error_code ec;
     auto abs = fs::absolute(p, ec);
-    return (ec ? p : abs).lexically_normal();
+    auto out = (ec ? p : abs).lexically_normal();
+    // `lexically_normal` keeps a trailing separator (`a/b/.` is `a/b/`), which a tool that
+    // reads its own escapes takes for one (llvm-windres: `-IC:\a\b\` is an unterminated
+    // escape, measured on windows-2022).
+    if (out.has_relative_path() && out.filename().empty()) out = out.parent_path();
+    return out;
 }
 
 std::string key(const fs::path& p) { return text(given(p)); }
@@ -160,7 +167,8 @@ bool same(const fs::path& a, const fs::path& b) {
     if (!ofs::same(ta, tb)) return false;
     const auto ia = ofs::identity_of(na), ib = ofs::identity_of(nb);
     if (ia && ib) return *ia == *ib;
-    undecided(std::format("whether {} and {} are one object", text(ga), text(gb)));
+    undecided(std::format("whether {} and {} are one object could not be read: {}", text(ga), text(gb),
+                          ia ? ib.error().message() : ia.error().message()));
     return false;
 }
 
@@ -173,18 +181,21 @@ std::optional<fs::path> beneath(const fs::path& p, const fs::path& dir) {
     if (ofs::within(rp, rd)) return rp.lexically_relative(rd);
     if (!present(rd)) return std::nullopt;
     const auto id = ofs::identity_of(rd);
-    bool unread = !id;
-    if (id) {
-        for (auto at = rp;; at = at.parent_path()) {
-            if (present(at)) {
-                const auto here = ofs::identity_of(at);
-                if (here && *here == *id) return rp.lexically_relative(at);
-                if (!here) unread = true;
-            }
-            if (at.parent_path() == at || at.empty()) break;
+    std::string unread = id ? std::string{} : id.error().message();
+    // The root of the volume `dir` is spelled on is `dir` only when `dir` is that root, which
+    // the spellings answered above; a root spelled otherwise (a drive alias, a mount) may name
+    // `dir`, and only its identity is asked.
+    const auto own_root = [&](const fs::path& at) { return at == at.root_path() && ofs::same(at, rd.root_path()); };
+    for (auto at = rp; id && !at.empty(); at = at.parent_path()) {
+        if (!own_root(at) && present(at)) {
+            const auto here = ofs::identity_of(at);
+            if (here && *here == *id) return rp.lexically_relative(at);
+            if (!here && unread.empty()) unread = here.error().message();
         }
+        if (at.parent_path() == at) break;
     }
-    if (unread) undecided(std::format("whether {} lies within {}", text(gp), text(gd)));
+    if (!unread.empty())
+        undecided(std::format("whether {} lies within {} could not be read: {}", text(gp), text(gd), unread));
     return std::nullopt;
 }
 

@@ -1233,8 +1233,7 @@ int run(int argc, char** argv) {
     // said, for every package that asks one (SPEC-020): the path package imports nothing of
     // mcpp, so the report is installed here.
     mcpp::libs::path_identity::on_undecided(+[](std::string_view question) {
-        mcpp::diag::degraded("path", std::format("{} could not be read", question),
-                             "it was decided by the paths as they are spelled");
+        mcpp::diag::degraded("path", std::string(question), "it was decided by the paths as they are spelled");
     });
 
     // Internal split-schedule executor. Everything after `--` is the
