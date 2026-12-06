@@ -5440,9 +5440,9 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
         std::error_code sec;
         std::filesystem::create_directories(graph_link_sysroot(plan.outputDir), sec);
     }
-    if (auto h = verify_hermetic_link(plan.toolchain, flags.ld, plan.outputDir,
+    if (auto h = verify_hermetic_link(plan.toolchain, flags.ld, plan.roots,
                                       plan.manifest.buildConfig.allowHostLibs,
-                                      flags.graphLinkIsolated, plan.packageRoots); !h) {
+                                      flags.graphLinkIsolated); !h) {
         return std::unexpected(BuildError{h.error(), {}});
     }
     // A workspace member's units link with their group's line (§15), which
@@ -5455,9 +5455,9 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
             const auto gf = compute_flags(view);
             swap_link_group(view, g);
             if (!checked.insert(gf.ld).second) continue;
-            if (auto h = verify_hermetic_link(plan.toolchain, gf.ld, plan.outputDir,
+            if (auto h = verify_hermetic_link(plan.toolchain, gf.ld, plan.roots,
                                               plan.manifest.buildConfig.allowHostLibs,
-                                              gf.graphLinkIsolated, plan.packageRoots); !h)
+                                              gf.graphLinkIsolated); !h)
                 return std::unexpected(BuildError{h.error(), {}});
         }
     }

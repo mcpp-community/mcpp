@@ -22,6 +22,7 @@ export module mcpp.build.hermetic;
 
 import std;
 import mcpp.toolchain.model;
+import mcpp.build.roots;
 
 export namespace mcpp::build {
 
@@ -36,13 +37,14 @@ export namespace mcpp::build {
 // package may add a package-relative `-L`, and a path dependency's root can be
 // anywhere): the C library comes from the graph, so a host library directory
 // would answer a `-l` the graph does not.
+// `roots` is the build's table (SPEC-020 §8): its build directory, its stores
+// and, for an isolated graph link, its packages.
 std::expected<void, std::string> verify_hermetic_link(
     const mcpp::toolchain::Toolchain& tc,
     const std::string& ldflagsNinja,
-    const std::filesystem::path& outputDir,
+    const std::vector<mcpp::build::roots::Root>& roots,
     bool allowHostLibs,
-    bool isolatedGraphLink = false,
-    const std::vector<std::filesystem::path>& graphRoots = {});
+    bool isolatedGraphLink = false);
 
 } // namespace mcpp::build
 
@@ -144,12 +146,15 @@ std::string expand_response_files(const std::string& flags) {
 std::expected<void, std::string> verify_hermetic_link(
     const mcpp::toolchain::Toolchain& tc,
     const std::string& ldflagsNinja,
-    const std::filesystem::path& outputDir,
+    const std::vector<mcpp::build::roots::Root>& roots,
     bool allowHostLibs,
-    bool isolatedGraphLink,
-    const std::vector<std::filesystem::path>& graphRoots)
+    bool isolatedGraphLink)
 {
     if constexpr (!mcpplibs::os::is_linux) return {};
+    namespace rt = mcpp::build::roots;
+    const auto outputs = rt::paths(roots, rt::Kind::output);
+    const auto outputDir = outputs.empty() ? std::filesystem::path{} : outputs.front();
+    const auto graphRoots = rt::paths(roots, rt::Kind::package);
 
     // Provider toolchains only: the compiler must live in a store. A
     // host/system compiler is the user's explicit opt-in to the host world.
@@ -163,6 +168,10 @@ std::expected<void, std::string> verify_hermetic_link(
     // path the link names. That store is allowed too.
     if (auto upstream = mcpp::provider::store_of(mcpp::libs::path_identity::resolved(tc.binaryPath)))
         allowed.push_back(*upstream);
+    // Every store of the build, and its stated base, as the table names them.
+    for (auto const& s : rt::paths(roots, rt::Kind::store)) allowed.push_back(s);
+    for (auto const& b : rt::paths(roots, rt::Kind::base)) allowed.push_back(b);
+    // The toolchain's own facts: a base it carries unstated, the sysroot it is paired with.
     if (!tc.base.root.empty()) allowed.push_back(tc.base.root);
     if (!tc.pairedSysroot.empty()) allowed.push_back(tc.pairedSysroot);
 

@@ -13,6 +13,7 @@ import mcpp.manifest;
 import mcpp.source_kind;
 import mcpp.modgraph.graph;
 import mcpp.modgraph.scanner;
+import mcpp.build.roots;
 import mcpp.toolchain.detect;
 import mcpp.toolchain.fingerprint;
 import mcpp.toolchain.target_rows;   // a row's fixed executable suffix (N48)
@@ -503,6 +504,11 @@ struct BuildPlan {
     // a driver that tries the last-given mapping first takes the longest
     // match. Empty unless the profile trims.
     std::vector<std::pair<std::filesystem::path, std::string>> trimMap;
+    // THE ROOTS OF THE BUILD (SPEC-020 §8): the home, every store, the
+    // toolchain, its stated base, the build directory and every package, each
+    // once with the name an output gives it. `trimMap` and the link's hermetic
+    // check read them; filled by `make_plan`.
+    std::vector<mcpp::build::roots::Root> roots;
     // THE SAME MAP, PER PACKAGE (mcpp#844, design 2026-10-26 part 2 §10.4),
     // by `CompileUnit::packageName`: the fixed roots and the roots of the
     // package and its dependency closure -- every prefix the package's units
@@ -2245,28 +2251,8 @@ trim_map(const std::vector<mcpp::modgraph::PackageRoot>& packages,
          const std::vector<std::filesystem::path>& storeRoots,
          const std::vector<char>& keep) {
     std::vector<std::pair<std::filesystem::path, std::string>> out;
-    auto add = [&](std::filesystem::path from, std::string to) {
-        if (from.empty() || !from.is_absolute()) return;
-        from = from.lexically_normal();
-        while (from.has_relative_path() && from.filename().empty()) from = from.parent_path();
-        if (from == from.root_path()) return;   // never map `/` itself
-        if (std::ranges::any_of(out, [&](auto const& e) { return e.first == from; })) return;
-        out.emplace_back(std::move(from), std::move(to));
-    };
-    add(mcpp::home::root(), "/mcpp/home");
-    for (auto const& s : storeRoots) add(s, "/mcpp/store");
-    add(tc.localRoot.empty() ? tc.binaryPath.parent_path().parent_path()
-                             : std::filesystem::path(tc.localRoot), "/mcpp/toolchain");
-    if (tc.base.stated()) add(tc.base.root, "/mcpp/sysroot");
-    add(outputDir, "/mcpp/build");
-    for (std::size_t i = 0; i < packages.size(); ++i) {
-        auto const& p = packages[i];
-        if (!keep.empty() && (i >= keep.size() || !keep[i])) continue;
-        if (!p.manifest.package.name.empty())
-            add(p.root, std::format("{}@{}", p.manifest.package.name,
-                                    p.manifest.package.version.empty() ? std::string("0")
-                                                                       : p.manifest.package.version));
-    }
+    for (auto& r : mcpp::build::roots::of_build(packages, tc, outputDir, storeRoots, keep))
+        out.emplace_back(std::move(r.path), std::move(r.name));
     std::ranges::stable_sort(out, {}, [](auto const& e) { return e.first.native().size(); });
     return out;
 }
@@ -2301,6 +2287,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             pkg.licenseFiles.value_or(mcpp::manifest::default_license_files()),
             pkg.licenseFiles.has_value()});
     }
+    plan.roots = mcpp::build::roots::of_build(packages, tc, outputDir, storeRoots);
     if (manifest.buildConfig.trimPaths)
         plan.trimMap = trim_map(packages, tc, outputDir, storeRoots);
 

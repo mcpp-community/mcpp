@@ -10,6 +10,7 @@
 import std;
 import mcpplibs.mtest;
 import mcpp.build.hermetic;
+import mcpp.build.roots;
 import mcpplibs.os.platform;
 import mcpp.toolchain.model;
 
@@ -52,14 +53,23 @@ mcpp::toolchain::Toolchain fake_driver(const std::filesystem::path& root,
     return tc;
 }
 
+// The build's table of roots (SPEC-020 §8): its build directory and its packages.
+std::vector<mcpp::build::roots::Root> table(const std::filesystem::path& out,
+                                            const std::vector<std::filesystem::path>& packages = {}) {
+    namespace rt = mcpp::build::roots;
+    std::vector<rt::Root> roots{{rt::Kind::output, out, "/mcpp/build"}};
+    for (auto const& p : packages) roots.push_back({rt::Kind::package, p, "pkg@0"});
+    return roots;
+}
+
 }  // namespace
 
 UTest a_host_search_directory_is_refused_and_named{"HermeticGraphLink/AHostSearchDirectoryIsRefusedAndNamed", [] {
     if constexpr (!mcpplibs::os::is_linux) skip("the check runs on Linux hosts");
     Tmp t;
     auto tc = fake_driver(t.path, {"/usr/lib", (t.path / "xpkgs" / "musl" / "lib").string()});
-    auto r = mcpp::build::verify_hermetic_link(tc, "", t.path / "out", false,
-                                               /*isolatedGraphLink=*/true, {});
+    auto r = mcpp::build::verify_hermetic_link(tc, "", table(t.path / "out"), false,
+                                               /*isolatedGraphLink=*/true);
     expect(fatal(!r.has_value()));
     if (auto&& failed = expect(ne(r.error().find("/usr/lib"), std::string::npos)); !failed) failed << r.error();
     if (auto&& failed = expect(ne(r.error().find("mcpp#696"), std::string::npos)); !failed) failed << r.error();
@@ -70,8 +80,8 @@ UTest allow_host_libs_downgrades_the_refusal{"HermeticGraphLink/AllowHostLibsDow
     if constexpr (!mcpplibs::os::is_linux) skip("the check runs on Linux hosts");
     Tmp t;
     auto tc = fake_driver(t.path, {"/usr/lib"});
-    auto r = mcpp::build::verify_hermetic_link(tc, "", t.path / "out", true,
-                                               /*isolatedGraphLink=*/true, {});
+    auto r = mcpp::build::verify_hermetic_link(tc, "", table(t.path / "out"), true,
+                                               /*isolatedGraphLink=*/true);
     if (auto&& failed = expect(r.has_value()); !failed) failed << (r ? "" : r.error());
 }};
 
@@ -85,8 +95,8 @@ UTest the_build_and_the_graphs_packages_are_allowed{"HermeticGraphLink/TheBuildA
     auto tc = fake_driver(t.path, {(out / "graph-sysroot" / "lib").string(),
                                    (pathDep / "lib" / "empty").string(),
                                    (t.path / "xpkgs" / "musl" / "lib").string()});
-    auto r = mcpp::build::verify_hermetic_link(tc, "", out, false,
-                                               /*isolatedGraphLink=*/true, {pathDep});
+    auto r = mcpp::build::verify_hermetic_link(tc, "", table(out, {pathDep}), false,
+                                               /*isolatedGraphLink=*/true);
     if (auto&& failed = expect(r.has_value()); !failed) failed << (r ? "" : r.error());
 }};
 
@@ -96,7 +106,7 @@ UTest a_payload_link_is_not_held_to_the_graph_rule{"HermeticGraphLink/APayloadLi
     if constexpr (!mcpplibs::os::is_linux) skip("the check runs on Linux hosts");
     Tmp t;
     auto tc = fake_driver(t.path, {"/usr/lib"});
-    auto r = mcpp::build::verify_hermetic_link(tc, "", t.path / "out", false,
-                                               /*isolatedGraphLink=*/false, {});
+    auto r = mcpp::build::verify_hermetic_link(tc, "", table(t.path / "out"), false,
+                                               /*isolatedGraphLink=*/false);
     if (auto&& failed = expect(r.has_value()); !failed) failed << (r ? "" : r.error());
 }};
