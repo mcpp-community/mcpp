@@ -504,8 +504,10 @@ proceeds.
 `--verbose` names every package: `Fresh` for those with nothing to do, and
 `Compiled` with the steps and span of each that did work. It also states each
 build program's compile and run times, and prints every step as ninja reports
-it (`[f/t] <command>` and its output). `--quiet` prints none of this. Machine
-output (`--message-format json`) is unchanged.
+it (`[f/t] <command>` and its output). It applies to every build a command
+runs: `build`, `run`, `test` and `pack` alike. A build program's own inner build
+prints its steps only when `MCPP_TOOL_BUILD_VERBOSE` is set. `--quiet` prints
+none of this. Machine output (`--message-format json`) is unchanged.
 
 ## Output streams
 

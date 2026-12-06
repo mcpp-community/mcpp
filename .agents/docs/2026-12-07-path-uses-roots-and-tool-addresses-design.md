@@ -174,9 +174,6 @@ void on_undecided(void (*report)(std::string_view question));
 `std::filesystem::canonical`、`weakly_canonical` 与 `os::fs::canonical` 只出现在本模块的 `describe`；
 `check_path_identity.sh` 由“只降不升”改为“为零”，基线文件删去。
 
-`std::filesystem::canonical`、`weakly_canonical` 与 `os::fs::canonical` 只允许出现在诊断文本的生成处，经本模块的
-一个 `describe()` 取得；`check_path_identity.sh` 由“只降不升”改为“为零”，基线文件删去。
-
 ### 4.2 迁移
 
 65 处按 P1 归类迁移（附录 A 为最终归类），另有三处经原 `identity()` 的调用者（cps 的使用说明、配置的借用判断、包
@@ -194,67 +191,72 @@ void on_undecided(void (*report)(std::string_view question));
 
 ### 4.4 链接器与驱动
 
-**一项工具链事实。** `Toolchain::linker { path, flavour, source }`，在解析工具链时确定一次：
+**一项工具链事实。** `Toolchain::linker` 是一个路径，在解析 clang 树时确定一次：
 
 1. 声明的 `tools.ld`；
-2. 树或载荷中与目标格式对应的 lld（ELF `ld.lld`，PE `lld-link`，Mach-O `ld64.lld`，wasm `wasm-ld`；格式取自目标行，
-   与 `LinkShape` 同源）；
-3. 否则为空，由驱动的缺省决定，不加任何链接器词。
+2. 树中与链接格式对应的 lld（MSVC ABI `lld-link`，Mach-O `ld64.lld`，wasm `wasm-ld`，其余含 MinGW `ld.lld`；在
+   `<path>/bin` 与驱动所在目录中查找）；
+3. 否则为空，由驱动决定。托管载荷的 lld 位于其驱动旁，驱动以给定的拼写看待自身之后（下文）在该处找到它，不另行
+   指名。
 
-`path` 是给定的拼写（P4）。在规划时检查其存在；缺失沿用现有对 `tools` 程序缺失的拒绝。`mcpp why toolchain` 列出
-它与来源。
+`path` 是给定的拼写（P4）。`mcpp why toolchain` 列出它与来源。
 
-**一个生成函数。** 按路线给出词，项目的 C 与 C++ 链接、构建程序的链接、freestanding 链接三处共用，
-`resolve_lld` 并入：
+**一个生成函数。** `linker_words` 按路线给出词。实测（LLVM 23.1.3，`-###`）：
 
-| 路线 | 词 | 依据 |
+| 路线 | 读取 | 词 |
 |---|---|---|
-| 通用（ELF、Mach-O、wasm） | `-fuse-ld=lld --ld-path=<path>`（lld 形态）；其他链接器 `--ld-path=<path>` | `GetLinkerPath` 读取 `--ld-path` |
-| MSVC ABI | `-B<path 的目录> -fuse-ld=<path 的主名>` | `GetProgramPath` 先查 `-B`，以不含目录的名字查找，避开三元组前缀 |
+| ELF、Mach-O、MinGW | `--ld-path` | `--ld-path=<path>`；文件名是 lld 的名字时前加 `-fuse-ld=lld` |
+| wasm | 绝对路径的 `-fuse-ld`；`--ld-path` 报告为未使用 | `-fuse-ld=<path>` |
+| MSVC ABI | `-fuse-ld`，以 `GetProgramPath` 查找；`--ld-path` 报告为未使用 | `-B<path 的目录> -fuse-ld=<文件名去掉末尾的 .exe>` |
 
-MSVC 路线上 `-B` 目录中的查找经 LLVM 的 `can_execute`，它在 Windows 上依次试 `<名字>` 与 `<名字>.exe`
-（`llvm/lib/Support/Windows/Path.inc:746-749`）。因此该路线上的链接器须为可执行文件（`.exe`），主名即去掉 `.exe` 的
-文件名；`tools.ld` 指向其他形式的文件（如 `.cmd`）时在规划时拒绝，与 gcc 树声明 `ld` 时的拒绝同理：驱动按名字在目录中
-选择程序，以别的形式无法选中。
+此前的 `--ld-path` 在 wasm 与 MSVC 路线上不起作用：声明的链接器进入指纹而不参与链接。MSVC 路线上 `-B` 目录中的
+查找先试 `<名字>` 再试 `<名字>.exe`（`can_execute`），因此任何文件名都可选中，无须限定 `.exe`；只有 `link` 与 `lld`
+两个名字由驱动按自己的规则另找程序（`link` 取 Visual Studio 的 `link.exe`，`lld` 映射为 `lld-link`），声明为这两个
+名字的链接器在规划时拒绝，并提示改名。
 
-MSVC 路线的另两种写法不采用：单独的 `-fuse-ld=<绝对路径>` 得到 `<三元组>-<绝对路径>`（§2.4）；`-B "" -fuse-ld=<绝对路径>`
-在 22.1.8 上成立，但空前缀同时进入驱动的文件查找（相对当前目录），且依赖一个内部细节（决定 D1）。
+词在项目链接行的最终处加入，每种形态一次；构建程序由同一 `compute_flags` 生成链接行，`host_link_tokens` 给出同样
+的词。平台直接运行链接器的链接（`link.driver = "lld"`）由该事实运行。freestanding 链接以 `resolve_lld` 按地址指名
+载荷的 lld，事实的词在其后且指向同一树。
 
-**驱动看待自身的位置。** mcpp 启动的每个 clang 驱动（编译、链接、探测与查询，如 `-print-resource-dir`）都传
-`-no-canonical-prefixes`，驱动的安装目录、资源目录与程序目录都以给定的拼写派生；`hermetic.cppm:165` 为“驱动经物理
-路径报告资源目录”所加的上游 store 例外随之删去（决定 D2）。探测结果因此可能改变，按工具链身份记录的探测在升级后
-重做一次。
+**驱动看待自身的位置。** `driver_self_words` 对 clang 给出 `-no-canonical-prefixes`，自带 sysroot 的工具链（其驱动
+是包装程序）除外。实测：由符号链接组成的树，`-print-resource-dir` 与 `-print-prog-name=ld.lld` 不带该词时回答链接
+所指向的载荷目录，带该词时回答树中的目录。它进入 `host_compile_tokens`（项目、标准库模块、扫描与构建程序的编译词）、
+`host_link_tokens`、项目每条编译与链接行的最终处，以及每个探测：树的能力、标准库模块源、运行时归档、基座测量、
+打包的库目录、压缩调试段、MSVC 协程探测、平台汇编规则（决定 D2）。
+
+`hermetic.cppm` 为上游 store 所加的允许保留：gcc 不带该词，按解析后的路径报告其运行时（`crtbegin.o`），借用上游
+gcc 的 home 中该路径位于上游 store（实测：e2e `layers/201`）。允许集合的比较改为按路径组成部分（`os::fs::within`），
+不再按字符串前缀。
+
+以包装程序作为 `tools.cxx` 时，被包装的驱动以包装程序给出的路径看待自身：读取该路径旁的配置文件，而不是链接所
+指向的目录中的配置文件。
 
 ### 4.5 根目录表
 
-一个模块 `mcpp.build.roots`：一张在规划时建立的表，每项为 `{ kind, name, path }`，`path` 为给定的拼写。
+一个模块 `mcpp.build.roots`：一张在规划时建立的表，每项为 `{ kind, path, name }`，`path` 为给定的拼写。
 
-| kind | 来源 |
-|---|---|
-| `project`、`workspace` | 工程与工作区的根 |
-| `package` | 图中每个包的根 |
-| `home`、`user` | `MCPP_HOME`、用户目录 |
-| `store` | 每个 xpkgs store（含上游） |
-| `toolchain`、`base` | 工具链的根、基座或 sysroot |
-| `output`、`runtime` | 输出目录、运行时目录 |
+| kind | 来源 | 名字 |
+|---|---|---|
+| `home` | `MCPP_HOME` | `/mcpp/home` |
+| `store` | 每个 xpkgs store | `/mcpp/store` |
+| `toolchain` | 树的根或驱动的上两级 | `/mcpp/toolchain` |
+| `base` | 陈述的基座 | `/mcpp/sysroot` |
+| `output` | 构建目录 | `/mcpp/build` |
+| `package` | 图中每个包的根 | `<包名>@<版本>` |
 
-表只回答两个问题：一个路径落在哪个根下（最具体者优先，经 `within`），一个根的给定拼写是什么。§2.6 的四处改为读表：
-
-- 输出中的路径缩短：规则不变（项目内相对、`@mcpp/…`、`~/…`），根取自表；无规划的命令（如 `self env`）建立只含
-  `home`、`user` 的表。
-- `trim_map`：以表中属于该包闭包的根生成 `-ffile-prefix-map`。
-- 构建程序占位符：名字与取值取自表，SPEC-007 的定义不变。
-- 自足性检查的允许集合：表中 `store`、`toolchain`、`base` 与图的根；上游 store 由编译器路径的 `resolved` 得到（D2 之后删去）。
+`trim_map`（`-ffile-prefix-map`）与链接自足性检查的允许集合读这张表，此前二者各有一份枚举且不一致：检查只知道
+编译器所在的 store，映射知道 home 的每个 store。输出中的路径缩短（项目、home、用户目录）与构建程序占位符
+（SPEC-007，输出目录下的名字）不是这一组根的枚举，各自保留。
 
 记录的格式与缓存键不变：键用拼写（docs/25），本设计不引入可迁移的键。
 
 ### 4.6 构建的详细输出
 
-`BuildOptions::verbose` 改为 `std::optional<bool>`；未设置时由 ninja 后端取命令的详细程度（`mcpp::log::is_verbose()`）。
-`build`、`configure`、`pack`、`test` 与其余驱动构建的调用点不写它，`pack` 的 5 处现有的设置删去；只有构建程序的内层
-构建显式设置（`MCPP_TOOL_BUILD_VERBOSE`），在这两处写明理由。`tests/e2e/pack/verbosity.cpp` 的判据移入测试工具集
-（“输出中有一行同时含该源文件名与编译开关”），供 `pack` 与 `test` 的用例共用。一条文档：`--verbose` 作用于命令运行的
-每一次构建。
+`BuildOptions::verbose` 的缺省成员初始化为 `mcpp::log::is_verbose()`：每次驱动构建在构造选项时取命令的详细程度。
+`build`、`configure`、`pack`、`test` 与其余驱动构建的调用点不写它，`pack` 的 5 处现有设置删去；只有构建程序的
+内层构建显式设置（`MCPP_TOOL_BUILD_VERBOSE`），在这两处写明理由。最初的形式 `std::optional<bool>` 使 GCC 16 读
+`mcpp.build.backend` 的 BMI 时报告 `Bad file data`，缺省成员初始化表达同一语义且不改变成员类型。一条文档：
+`--verbose` 作用于命令运行的每一次构建。
 
 ### 4.7 不在本设计内：MSVC ABI 上不带 CRT 的程序
 
@@ -276,8 +278,8 @@ AppContainer 中长授权路径下 IPC 端点建立失败（`invalid argument`�
 ```text
 路径模块（§4.1）── 65 处迁移（§4.2，附录 A）── CI 规则为零
         └── 编译器运行状态与注册（§4.3）
-        └── 根目录表（§4.5）── 路径缩短 / trim_map / 占位符 / 自足性检查
-Toolchain::linker + 生成函数（§4.4）── 三处链接共用 ── -no-canonical-prefixes
+        └── 根目录表（§4.5）── trim_map / 自足性检查
+Toolchain::linker + 生成函数（§4.4）── 项目与构建程序的链接 ── -no-canonical-prefixes
 详细输出（§4.6）
 规范与文档（§8）、CHANGELOG
 ```
@@ -286,8 +288,10 @@ Toolchain::linker + 生成函数（§4.4）── 三处链接共用 ── -no-
 
 - 无别名的路径上，地址与键与此前相同；有别名时，编译器运行目录换键一次（§4.3），`path` 依赖与成员的比较结果不变，
   取不到标识时按拼写并报告降级。
-- 链接器词改变，链接命令改变：每个使用 clang 的工程重新链接一次。
-- `-no-canonical-prefixes` 改变编译命令：使用 clang 的工程重新编译一次（决定 D2 的代价）。
+- 链接器词只在按路径命名的 clang 树上改变，这样的工程重新链接一次；托管载荷的链接器词不变。
+- `-no-canonical-prefixes` 改变 clang 的编译与链接命令：使用 clang 的工程重新编译一次，标准库模块重建一次（决定 D2
+  的代价）。
+- 由符号链接组成的树，其驱动在树中读取配置文件与资源目录，而不再在链接所指向的目录中读取。
 - 记录格式、缓存键、构建程序占位符的名字与值、输出中的路径缩短形式不变。
 - `--verbose` 下 `pack`、`test` 多出 ninja 命令行；缺省输出不变。
 
@@ -295,13 +299,16 @@ Toolchain::linker + 生成函数（§4.4）── 三处链接共用 ── -no-
 
 - 单元（`modules/libs/tests/`）：`given`、`key`、`resolved`、`same`、`beneath`/`within`、`describe` 在符号链接、相对
   链接、链接环、不存在的尾部、目录内指向外部的链接下的回答；`tests/unit/` 中注册经链接给出的运行时目录、输出经链接的同一。
-- 测试工具集新增两项，供各用例复用：以别名运行（Linux 上工程、home、工具链与临时目录经符号链接给出；Windows 上用
-  CI 已有的 `subst` 盘），与一个断言“mcpp 写出的产物中不出现物理前缀”（build.ninja、编译数据库、链接命令、运行目录、
-  传输记录、各记录）。
-- e2e：别名下的 `build`、`test`、`pack`；编译器运行目录与传输记录的拼写；`path` 依赖与成员在两种拼写下的同一。
-- 链接器：Linux 上由符号链接组成、物理目录中有另一 lld 的树，断言用的是树中的；`tools.ld` 为追踪程序（非 lld 的名字）
-  时在 Windows clang 任务的 MSVC 行与 Linux 行都被调用；缺失时被拒绝。
+- 测试工具集新增：`alias_of`（目录的第二种拼写，一个符号链接）、`physical`（物理拼写）与 `shows_compile`（输出中
+  某行是某源文件的编译命令）。POSIX 的 `getcwd` 回答物理路径，工程目录因此由系统报告；别名经 `MCPP_HOME` 与
+  清单中的 `path` 给出。
+- e2e：经别名给出的 home 下 `build`、`test`、`pack` 的图与编译数据库以别名指名 home，不含其物理拼写；以两种拼写
+  指名的 `path` 依赖为同一个包。
+- 链接器：Linux 上由符号链接组成的树，其 `ld.lld` 为记录调用的程序，断言它被调用且以地址指名；`tools.ld` 为追踪
+  程序时在 Linux 被调用；Windows 的 MSVC 行上，`tools.ld` 为 `lld-link` 的另一名字，驱动的 `-v` 输出显示它被启动，
+  名为 `link.exe` 时被拒绝；单元覆盖四条路线。
 - 详细输出：冷构建的 `pack --verbose` 与 `test --verbose` 显示编译命令；缺省不显示。
+- MSVC 行 `-nostdlib` 的提示由 Windows 的一个 C++ 用例触发（面的账本）。
 - CI：`check_path_identity.sh` 为零。
 
 ## 8. 规范与文档的收敛
@@ -312,8 +319,9 @@ Toolchain::linker + 生成函数（§4.4）── 三处链接共用 ── -no-
 |---|---|---|
 | 路径的四种用途、根目录表、降级 | 新 SPEC-020《路径》（规范性条款，RFC 2119） | docs/25 的“home 保留拼写”一段改为用户视角的一段并引用；docs/05 中 `path` 依赖“按规范化后的绝对目录比较”改为“按跟随链接后的绝对目录”并引用；AGENTS.md 的规范编号范围更正为 SPEC-001 至 SPEC-020 |
 | 代码中的判断 | AGENTS.md §4 一行并链接 SPEC-020 | mcpp-contributing skill 写判断步骤与 CI 规则，不重述规则 |
-| 链接器如何到达驱动 | SPEC-006 一条（各路线的词） | docs/20 的表与 `tools.ld` 一段改为用户视角并引用；删去“经 `--ld-path`”这一在 MSVC 路线上不成立的陈述 |
-| 构建程序占位符 | SPEC-007（不变） | 一句：取值来自根目录表 |
+| 链接器如何到达驱动 | SPEC-006 §3.12（各路线的词） | docs/20 的表与 `tools.ld` 一段改为用户视角并引用；删去“经 `--ld-path`”这一在 MSVC 与 wasm 路线上不成立的陈述 |
+| 驱动以给定的拼写看待自身 | SPEC-020 §9 | docs/20 一句 |
+| MSVC ABI 上的 `-nostdlib` | docs/20“On the MSVC runtime”一段 | — |
 | `--verbose` 的范围 | docs/09 一句 | — |
 
 各条在 docs/ 中英文同步，CHANGELOG 每项行为一条。
@@ -322,8 +330,8 @@ Toolchain::linker + 生成函数（§4.4）── 三处链接共用 ── -no-
 
 | 编号 | 问题 | 决定 | 未采用 |
 |---|---|---|---|
-| D1 | MSVC 路线的链接器词 | `-B<目录> -fuse-ld=<主名>`，链接器须为 `.exe`（§4.4） | `-B "" -fuse-ld=<绝对路径>` |
-| D2 | `-no-canonical-prefixes` 的范围 | mcpp 启动的全部 clang 驱动；使用 clang 的工程升级后重编译一次 | 只用于按路径指定的树（`hermetic.cppm:165` 的例外保留） |
+| D1 | MSVC 路线的链接器词 | `-B<目录> -fuse-ld=<文件名去掉 .exe>`；名为 `link` 或 `lld` 时拒绝（§4.4） | `-B "" -fuse-ld=<绝对路径>`；限定 `.exe` |
+| D2 | `-no-canonical-prefixes` 的范围 | mcpp 启动的全部 clang 驱动，自带 sysroot 的包装驱动除外；使用 clang 的工程升级后重编译一次；`hermetic.cppm` 的上游 store 允许为 gcc 保留 | 只用于按路径指定的树 |
 | D3 | 路径规则的所在 | 新 SPEC-020《路径》 | 并入 SPEC-010 |
 | D4 | §4.7 | MSVC ABI 行的 `ldflags` 含 `-nostdlib` 时给出一条提示：CRT 模型的默认库指令仍写入目标文件；不改变行为 | 不提示 |
 | D5 | 路径模块的位置 | 保留 `modules/libs/src/path_identity.cppm` 的薄层 | 调用点直接用 mcpplibs.os |
@@ -335,8 +343,9 @@ Toolchain::linker + 生成函数（§4.4）── 三处链接共用 ── -no-
 - 代价：`same` 至多两次 stat；`within` 每级祖先一次，深度有界；遍历去环由路径集合改为标识集合，次数不变。
 - Windows 的大小写与 8.3 短名：拼写比较由 `os::fs::same` 折叠大小写，短名由对象标识识别。
 - 43 处同一与包含的迁移改变的是判断方式，不改变回答：两种拼写原先经物理路径相等的，现经标识相等。
-- MSVC 路线的链接器词依赖 `GetProgramPath` 先查 `-B` 的行为，该行为在 LLVM 中长期稳定，以 Windows CI 的追踪程序断言
-  守住。
+- MSVC 路线的链接器词依赖 `GetProgramPath` 先查 `-B` 的行为，该行为在 LLVM 中长期稳定，以 Windows CI 的用例（驱动
+  `-v` 输出中的被启动程序）守住。
+- 实测否定了原设想的两处：wasm 路线同样不读 `--ld-path`；gcc 解析自身路径，上游 store 的允许不能删去。
 - 本设计不新造机制：对象标识、词法比较来自 mcpplibs.os；降级报告、CI 守卫、工具链事实、占位符均为现有机制的收敛。
 
 ## 11. 实施任务
@@ -359,13 +368,13 @@ T8  MSVC 行 -nostdlib 的提示 ───────────────�
 | T1 | §4.1：路径模块的 `given`、`key`、`resolved`、`same`、`beneath`、`within`、`object`、`describe`、`on_undecided`，基于 mcpplibs.os 的 `same`、`within`、`read_link`、`identity_of`、`canonical`；删去 `identity()`；入口安装 `on_undecided` | — | 单元：符号链接、相对链接、链接环、不存在的尾部、指向外部的链接；Linux、macOS、Windows 通过 |
 | T2 | §4.2：附录 A 中除 T3 所属 4 处外的 61 处，与原 `identity()` 的 4 个调用者；`check_path_identity.sh` 改为零，删去基线文件；`project.cppm:433` 去掉 `.string()` | T1 | 脚本为零；现有单元与 e2e 通过 |
 | T3 | §4.3：工作目录与注册目录为 `given`，运行目录的键与输出标识为 `resolved`；`Witnesses::start` 由调用者传入运行时目录 | T1 | 单元：注册经链接给出的运行时目录时传输记录为给定拼写，往返、拒绝与停止不变；经链接的输出与经实路径的输出同一 |
-| T4 | §4.5：`mcpp.build.roots`；路径缩短、`trim_map`、构建程序占位符、自足性检查的允许集合改为读表 | T1 | 路径缩短、`-ffile-prefix-map`、占位符的输出与改前逐字节相同；自足性检查结果不变 |
-| T5 | §4.4：`Toolchain::linker` 与生成函数，项目、构建程序、freestanding 三处共用，`resolve_lld` 并入；`mcpp why toolchain` 列出；缺失与 MSVC 路线上的非 `.exe` 在规划时拒绝 | T1 | 单元（toolchain-model）：四条路线 × 声明、树、载荷、无；e2e：Linux 上物理目录另有 lld 的符号链接树用树中的；`tools.ld` 的追踪程序在 Linux 行与 Windows MSVC 行被调用；缺失被拒绝 |
-| T6 | §4.4：mcpp 启动的全部 clang 驱动加 `-no-canonical-prefixes`；删去 `hermetic.cppm:165` 的例外 | T4、T5 | 载荷工具链（含借用上游的链接项）编译、链接与自足性检查通过；e2e 875（符号链接树）与 Windows `subst` 任务通过；资源目录以给定拼写报告 |
-| T7 | §4.6：`verbose` 为 `std::optional<bool>`；删去 `pack` 5 处的设置；判据移入测试工具集；`test --verbose` 的用例 | — | e2e：`pack` 与 `test` 的冷构建在 `--verbose` 下显示编译命令，缺省不显示 |
+| T4 | §4.5：`mcpp.build.roots`；`trim_map` 与自足性检查的允许集合读表 | T1 | `-ffile-prefix-map` 的输出与改前相同；自足性检查结果不变 |
+| T5 | §4.4：`Toolchain::linker` 与 `linker_words`，项目与构建程序的链接共用；`mcpp why toolchain` 列出；MSVC 路线上名为 `link`、`lld` 的链接器在规划时拒绝 | T1 | 单元（toolchain-model）：四条路线 × 声明、树、无；e2e：符号链接树的 `ld.lld` 被调用；`tools.ld` 的追踪程序在 Linux 与 Windows MSVC 行被调用；`link.exe` 被拒绝 |
+| T6 | §4.4：mcpp 启动的全部 clang 驱动加 `-no-canonical-prefixes` | T4、T5 | 载荷工具链（含借用上游的链接项）编译、链接与自足性检查通过；e2e 875（符号链接树）通过 |
+| T7 | §4.6：`verbose` 的缺省成员初始化取命令的详细程度；删去 `pack` 5 处的设置；判据移入测试工具集；`test --verbose` 的用例 | — | e2e：`pack` 与 `test` 的冷构建在 `--verbose` 下显示编译命令，缺省不显示 |
 | T8 | D4：MSVC ABI 行 `ldflags` 含 `-nostdlib` 时的提示，登记为一个 notice | — | 一个 C++ e2e 用例使该 notice 出现（面的账本）；其他行不出现 |
-| T9 | §7：测试工具集的“以别名运行”与“产物中无物理前缀”；别名下的 `build`、`test`、`pack`，运行目录与传输记录，`path` 依赖与成员的同一 | T2、T3、T4 | Linux 符号链接与 Windows `subst` 两种别名下通过 |
-| T10 | §8：SPEC-020；SPEC-006、SPEC-007；docs/05、09、20、25（中英文）；AGENTS.md §4；mcpp-contributing；规范索引 | T1–T8 | 每条规则只在 §8 所列一处陈述；索引生成与文档检查通过 |
+| T9 | §7：测试工具集的 `alias_of`、`physical`；别名下的 `build`、`test`、`pack` 的图与编译数据库，`path` 依赖在两种拼写下的同一 | T2、T3、T4 | Linux 与 macOS 上通过 |
+| T10 | §8：SPEC-020；SPEC-006 §3.12；docs/05、09、20、25（中英文）；AGENTS.md §4；mcpp-contributing；规范索引 | T1–T8 | 每条规则只在 §8 所列一处陈述；索引生成与文档检查通过 |
 | T11 | `mcpp.toml` 与 `modules/versioning/src/version.cppm` 一个提交；CHANGELOG 2026.12.7.1 一节，并入 main 上已有的 `[Unreleased]` 条目；GCC 与 LLVM 23.1.3 本地构建；面的账本增量核对；PR 描述 | T0–T10 | 全部检查通过；生态级自我评审 |
 
 检查点：T1、T2、T3 之后推送一次；T4 至 T8 之后一次；T9 至 T11 之后一次。

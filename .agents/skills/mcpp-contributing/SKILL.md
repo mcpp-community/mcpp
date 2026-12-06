@@ -366,6 +366,23 @@ Windows 上 `std::filesystem::path::string()` 会把 native（宽）名经**进�
 UTF-8 ACP（65001），这类用例会静默变成永远绿的装饰品。参见
 `tests/unit/test_modgraph.cpp` 的 `Scanner.GlobWalkSurvivesNamesTheCodePageCannotSpell`。
 
+## 路径的用途（SPEC-020）
+
+写下一个路径的用法之前，先判定它属于哪一种用途，再用 `mcpp.libs.path_identity` 中对应的函数；规则本身见
+[SPEC-020](../../../docs/specs/paths.md)，此处只列判断的步骤。
+
+1. 打开它、交给程序、写进记录：地址，`given(p)`。
+2. 作为缓存条目或记录中的键：`key(p)`。
+3. 问两个路径是否同一对象、一个对象是否在某目录下：`same`、`within`、`beneath`；问一个**名字**是否在某目录下
+   （不问对象）：`mcpplibs::os::fs::within`。
+4. 遍历时去环、去重：`object(p)` 作集合的键；内存中以路径为键的映射：`resolved(p)`。
+5. 要的是链接指向的文件（soname 链、加载器）：`resolved(p)`。
+6. 只为在诊断中给出物理路径：`describe(p)`。
+
+`canonical` 与 `weakly_canonical`（`std::filesystem` 与 mcpplibs.os）只出现在路径模块中：
+`.github/tools/check_path_identity.sh` 在其他位置为零，没有基线。clang 驱动的每条命令带上
+`driver_self_words(tc)`（`-no-canonical-prefixes`）；新增一处探测时一并加上。
+
 ## 注意事项
 
 - C++23 模块项目，修改模块时注意 import 依赖顺序
