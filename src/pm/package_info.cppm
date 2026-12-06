@@ -41,6 +41,7 @@ int package_sheet(const std::string& spelling, std::optional<std::string> lines)
 
 module :private;
 
+import mcpp.libs.path_identity;   // the sheet is read when its object is inside the package
 import mcpp.config;
 import mcpp.fetcher.progress;
 import mcpp.lockfile;
@@ -267,13 +268,15 @@ Sheet read_sheet(const fs::path& root, const mcpp::manifest::Manifest& m) {
         s.file = readmes.front();
         s.path = s.file.filename().generic_string();
     }
-    const auto realRoot = fs::weakly_canonical(root, ec);
-    const auto real = fs::weakly_canonical(s.file, ec);
-    const auto rel = real.lexically_relative(realRoot);
-    if (ec || rel.empty() || *rel.begin() == ".." || !fs::is_regular_file(real, ec)) {
+    // The objects the root and the file name, links resolved: the file is read when it is inside.
+    const auto realRoot = mcpp::libs::path_identity::identity(root);
+    const auto resolved = mcpp::libs::path_identity::identity(s.file);
+    const auto rel = realRoot && resolved ? resolved->lexically_relative(*realRoot) : fs::path{};
+    if (rel.empty() || *rel.begin() == ".." || !fs::is_regular_file(*resolved, ec)) {
         s.state = "absent";
         return s;
     }
+    const auto& real = *resolved;
     std::ifstream in(real, std::ios::binary);
     std::string bytes(static_cast<std::size_t>(std::min<std::uintmax_t>(fs::file_size(real, ec), kSheetBytes)), '\0');
     in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
@@ -439,8 +442,8 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
     Contents c;
     std::string heldVersion;
     if (tool && o.fetch) {
-        mcpp::ui::note(std::format("{} is a provider's package: its payload holds no file mcpp reads, and "
-                                   "nothing is fetched", p.named.identity));
+        mcpp::diag::note("info", std::format("{} is a provider's package: its payload holds no file mcpp reads, and "
+                                             "nothing is fetched", p.named.identity));
     } else if (!tool) {
         auto dir = held(f, p, version);
         if (!dir && o.fetch && !version.empty()) {

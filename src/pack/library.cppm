@@ -189,8 +189,8 @@ namespace mcpp::pack {
 
 // THE DESCRIPTIONS FOR OTHER BUILD SYSTEMS (design 2026-11-27 §3.3.3, §3.12):
 // each leg's `.pc` and `.cps` as `[pack] descriptions` selects, from the facts
-// the plan holds, and the notes about what they cannot carry. Defined in
-// library/descriptions.cpp, where the formats are; the stage calls it once.
+// the plan holds, and the notes about what they cannot carry. Defined after
+// `module :private;`, where the formats are; the stage calls it once.
 std::expected<void, LibraryPackError> write_descriptions(const LibraryPackPlan& plan);
 
 namespace {

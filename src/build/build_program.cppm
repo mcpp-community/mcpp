@@ -712,8 +712,8 @@ std::string xpkg_ambiguous_var(std::string_view ns, std::string_view name) {
 // A BUILD PROGRAM'S `mcpp::cps_package` DECLARATIONS (design 2026-11-27 §3.12.2
 // two), read into the directives they amount to and accepted into `d`, their
 // slot emptied; `contract` is the program's environment, whose target and
-// profile the reading matches. Defined in build_program/cps_package.cpp, an
-// implementation unit, so the format's modules are no part of this interface.
+// profile the reading matches. Defined after `module :private;`, so the
+// format's modules are no part of this interface.
 namespace mcpp::build::cps_package {
 std::expected<void, std::string> expand(mcpp::build::directives::Directives& d,
                                         const mcpp::toolchain::CommandDialect& dial,

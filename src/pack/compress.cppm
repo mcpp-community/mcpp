@@ -74,8 +74,8 @@ import mcpplibs.mwrap.xz;
 import mcpplibs.mwrap.zlib;
 import mcpplibs.mwrap.zstd;
 
-// The codecs themselves, in compress_codecs.cpp: the only unit that sees the
-// libraries' headers.
+// The codecs themselves, after `module :private;`: the libraries' modules are
+// no importer's.
 namespace mcpp::pack::compress::codec {
 std::expected<std::string, std::string> gzip(std::string_view in, int level);
 std::expected<std::string, std::string> zstd(std::string_view in, int level);

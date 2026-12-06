@@ -192,7 +192,7 @@ bool refresh_for_query(const mcpp::config::GlobalConfig& cfg) {
     const auto status = provider->default_index_status(cfg.searchTtlSeconds);
     if (!status.present) return false;
     if (status.ageSeconds >= 0)
-        mcpp::ui::note(std::format("the local indices, refreshed {}", ago(status.ageSeconds)));
+        mcpp::diag::note("index", std::format("the local indices, refreshed {}", ago(status.ageSeconds)));
     return true;
 }
 
@@ -256,7 +256,8 @@ int search_packages(const std::string& keyword, bool allVersions, bool json) {
                 {"versions", d.versions},
                 {"licenses", d.catalog.licenses},
                 {"repo", d.catalog.repo},
-                {"index", h.source},
+                // A tool's descriptor is in the index its spelling names (`xim:fx`).
+                {"index", named.kind == PackageKind::Tool ? ns : h.source},
             };
             // The features of the newest version, read from what this
             // home holds and never by installing (mcpp#992, SPEC-010 §5).
