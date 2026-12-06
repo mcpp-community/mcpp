@@ -2097,8 +2097,7 @@ int run(int argc, char** argv) {
     // first, in a directory that may not be one.
     for (int i = 1; i < argc; ++i) {
         if (std::string_view(argv[i]) == "--protocol-version") {
-            std::println("{}",
-                mcpp::wire::protocol_document(protocol_commands()).dump(2));
+            mcpp::ui::document(mcpp::wire::protocol_document(protocol_commands()).dump(2) + "\n");
             return 0;
         }
     }

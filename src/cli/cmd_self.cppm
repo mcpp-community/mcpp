@@ -199,9 +199,7 @@ int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
 
 int cmd_explain(std::string_view code) {
     if (const auto* entry = mcpp::explain::find(code)) {
-        std::println("{}: {}", entry->code, entry->title);
-        std::println("");
-        std::println("{}", entry->body);
+        mcpp::ui::document(std::format("{}: {}\n\n{}\n", entry->code, entry->title, entry->body));
         return 0;
     }
     std::vector<std::string_view> known;
@@ -243,7 +241,7 @@ int cmd_self_completion(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
     const auto script = cmp::adapter(*shell, "mcpp", "__complete");
     if (parsed.is_flag_set("print")) {
-        std::print("{}", script);
+        mcpp::ui::document(script);
         return 0;
     }
     const auto ext = *shell == mcpplibs::cmdline::Shell::powershell ? std::string("ps1") : name;

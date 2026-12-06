@@ -672,12 +672,13 @@ int package_sheet(const std::string& spelling, std::optional<std::string> lines)
     body = s.body.substr(0, at);
     if (!body.empty() && body.back() != '\n') body += '\n';
     const auto rest = shown < s.total ? std::format(" (all: --lines all)") : std::string{};
-    std::print("---\npackage: {} {}{}\nfile: {} (written by the package's author, not by mcpp)\nlines: 1-{} of {}{}\n"
-               "root: {}\n{}---\n{}",
-               p.named.identity, from, note, s.path, shown, s.total, rest, c.root.generic_string(),
-               s.cut ? std::format("size: the first {} KiB were read\n", kSheetBytes / 1024) : std::string{}, body);
+    auto text = std::format("---\npackage: {} {}{}\nfile: {} (written by the package's author, not by mcpp)\nlines: 1-{} of {}{}\n"
+                            "root: {}\n{}---\n{}",
+                            p.named.identity, from, note, s.path, shown, s.total, rest, c.root.generic_string(),
+                            s.cut ? std::format("size: the first {} KiB were read\n", kSheetBytes / 1024) : std::string{}, body);
     if (shown < s.total)
-        std::println("... {} more lines: mcpp info {} --agent-skill-doc --lines all", s.total - shown, p.named.identity);
+        text += std::format("... {} more lines: mcpp info {} --agent-skill-doc --lines all\n", s.total - shown, p.named.identity);
+    mcpp::ui::document(text);
     return 0;
 }
 

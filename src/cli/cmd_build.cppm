@@ -541,7 +541,7 @@ int cmd_build(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
     // One line, as every record of the stream is: a reader splits stdout on
     // newlines and parses each line, the last of which is this envelope.
-    std::println("{}", mcpp::wire::text(mcpp::wire::to_json(env)));
+    mcpp::ui::document(mcpp::wire::text(mcpp::wire::to_json(env)) + "\n");
     return rc;
 }
 
@@ -953,7 +953,7 @@ int cmd_emit_build_database(const mcpplibs::cmdline::ParsedArgs& parsed) {
             diagnostics.push_back({n.code(), Severity::Note, std::move(n.what)});
     };
     auto publish = [&](const std::string& text) -> int {
-        if (!outputPath) { std::print("{}", text); return 0; }
+        if (!outputPath) { mcpp::ui::document(text); return 0; }
         const std::filesystem::path out{*outputPath};
         auto tmp = out;
         tmp += std::format(".tmp-{}", std::chrono::steady_clock::now()
@@ -2371,7 +2371,7 @@ int cmd_env_configuration(const mcpplibs::cmdline::ParsedArgs& parsed) {
             env.data = nullptr;
             env.diagnostics.push_back({"MCPP_CONFIGURATION_FAILED", mcpp::wire::Severity::Error,
                                        failure});
-            std::println("{}", mcpp::wire::text(mcpp::wire::to_json(env)));
+            mcpp::ui::document(mcpp::wire::text(mcpp::wire::to_json(env)) + "\n");
         } else {
             mcpp::ui::error(failure);
         }

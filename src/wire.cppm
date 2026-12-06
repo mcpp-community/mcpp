@@ -308,6 +308,7 @@ module :private;
 
 import mcpp.version;
 import mcpp.effects;
+import mcpp.ui;   // an envelope leaves through the one writer of a whole result
 
 namespace mcpp::wire {
 
@@ -414,7 +415,7 @@ nlohmann::json to_json(const Envelope& e) {
 }
 
 void emit(const Envelope& e) {
-    std::println("{}", text(to_json(e), 2));
+    mcpp::ui::document(text(to_json(e), 2) + "\n");
 }
 
 nlohmann::json protocol_document(

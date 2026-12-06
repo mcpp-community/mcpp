@@ -76,8 +76,9 @@ int f{0}() {{
     };
 
     "941 a closed reader ends mcpp and no child inherits the ignore"_test[s::gcc][s::unix_shell][s::python3] = [] {
-        // A: a program `mcpp run` starts begins with SIGPIPE at its default; B: `mcpp --help`
-        // whose standard output has no reader ends by SIGPIPE, not by an exception or an exit.
+        // A: a program `mcpp run` starts begins with SIGPIPE at its default; B: `mcpp --help`, a
+        // sheet, a JSON envelope and the protocol document, whose standard output has no reader,
+        // end by SIGPIPE, not by an exception or an exit.
         // mcpp itself starts with SIGPIPE at its default.
         s::project p({{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
                       {"src/main.cpp", R"(#include <signal.h>
@@ -95,11 +96,19 @@ int main() {
         const int code = run.wait();
         expect(fatal(code == 0 && e2e::contains(run.piped(), "pipe=default")))
             << "A: the program mcpp ran began with SIGPIPE ignored\n" << run.piped() << s::read_file(p.at("run.err"));
-        auto help = start({"--help"}, p.dir(), {.out = s::stream::closed, .err = s::stream::file, .err_file = p.at("pipe.err")});
-        (void)help.wait();
-        const auto err = s::read_file(p.at("pipe.err"));
-        expect(fatal(help.ended_by() == s::sig::pipe && s::lacks(err, "terminate")))
-            << "B: mcpp did not end by SIGPIPE when its reader was gone (signal " << help.ended_by() << ")\n" << err;
+        // Each text over 256 bytes leaves in one write: libstdc++ 16's std::print on musl, the
+        // release's C library, wrote its buffer again after the refused write and ended in
+        // std::terminate (2026.12.6.1, mcpp#1027).
+        for (const std::vector<std::string> args : {std::vector<std::string>{"--help"}, {"--agent-skill-doc"},
+                                                    {"build", "--agent-skill-doc"}, {"self", "env", "--format", "json"},
+                                                    {"--protocol-version"}}) {
+            auto closed = start(args, p.dir(), {.out = s::stream::closed, .err = s::stream::file, .err_file = p.at("pipe.err")});
+            (void)closed.wait();
+            const auto err = s::read_file(p.at("pipe.err"));
+            expect(fatal(closed.ended_by() == s::sig::pipe && s::lacks(err, "terminate")))
+                << "B: mcpp " << args.front() << " did not end by SIGPIPE when its reader was gone (signal "
+                << closed.ended_by() << ")\n" << err;
+        }
     };
 
     "1016 a killed build does not race the next one"_test[s::gcc] = [] {

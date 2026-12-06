@@ -4,6 +4,18 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.6.2] - 2026-12-06
+
+### Fixed
+
+- On Linux, a text over 256 bytes whose reader is gone (`mcpp --help | head -1`, a sheet, a JSON
+  envelope, `--protocol-version`, a generated file's text) ends mcpp by SIGPIPE, 141 to a shell, as a
+  closed reader ends a shorter one; before, mcpp ended in `std::terminate` with
+  `terminate called after throwing an instance of 'std::system_error'`. libstdc++ 16's `std::print`
+  on musl writes its buffer again after a refused write; mcpp writes a whole result in one write,
+  and mcpplibs.cmdline 0.4.1 writes the help, the sheets and a completion so. `--help` reached it in
+  2026.12.6.1, the others before (mcpp#1027).
+
 ## [2026.12.6.1] - 2026-12-06
 
 ### Added

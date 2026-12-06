@@ -643,7 +643,7 @@ int cache_list(bool asJson) {
     if (asJson) {
         // The legacy shape, from the same producer as the enveloped one --
         // two spellings of one answer, never two answers.
-        std::println("{}", cache_list_json().dump(2));
+        mcpp::ui::document(cache_list_json().dump(2) + "\n");
         return 0;
     }
     auto entries = walk_collectable();
@@ -686,7 +686,7 @@ int cache_info(const std::string& needle) {
                      e.complete ? "" : "  (" + e.problem + ")");
         if (auto j = read_json(e.dir / "entry.json"); j && j->contains("inputs")) {
             std::println("inputs       =");
-            std::println("{}", (*j)["inputs"].dump(2));
+            mcpp::ui::document((*j)["inputs"].dump(2) + "\n");
         }
         std::println("");
     }

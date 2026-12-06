@@ -129,6 +129,14 @@ void diagnostic(const Diagnostic& d);
 // summary lines through it.
 void plain(std::string_view message);
 
+// A RESULT WRITTEN WHOLE, on standard output and whatever -q says: a JSON
+// envelope, a sheet, the text of a generated file. Through the one writer, never
+// one std::print: libstdc++ 16 on musl, the C library of the Linux release,
+// writes a print's 256-byte buffer again after a refused write, and the second
+// exception, thrown while the first unwinds, ends mcpp in std::terminate instead
+// of as a closed reader ends it (`mcpp … --format json | head -1`; mcpp#1027).
+void document(std::string_view text);
+
 // Flush both standard streams. Every writing function above already flushes
 // what it wrote, so callers only need it when they wrote directly
 // (std::println) and want that line visible now rather than whenever the libc
@@ -911,6 +919,10 @@ void tip(std::string_view message) {
 void plain(std::string_view message) {
     if (g_quiet) return;
     emit(kResult, std::string(message) + "\n");
+}
+
+void document(std::string_view text) {
+    emit(kResult, text);
 }
 
 void line(std::string_view text) {

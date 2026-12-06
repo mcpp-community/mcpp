@@ -106,7 +106,7 @@ int emit_xpkg_to(std::string version, const std::filesystem::path& output,
     auto lua = mcpp::publish::emit_xpkg(*m, release);
 
     if (output.empty()) {
-        std::print("{}", lua);
+        mcpp::ui::document(lua);
     } else {
         std::ofstream os(output);
         if (!os) { std::println(libc::stderr(), "error: cannot write '{}'", output.string()); return 1; }
@@ -286,7 +286,7 @@ int publish_package(const PublishRequest& req) {
             std::println("");
             if (req.members.empty()) std::println("--- xpkg.lua content ---");
             else                     std::println("--- {} ---", p.descriptorFile);
-            std::print("{}", p.lua);
+            mcpp::ui::document(p.lua);
             std::println("--- end ---");
         }
 
