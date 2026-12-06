@@ -26,8 +26,7 @@
 - `mcpp add xim:<name>[@<version>]` writes a tool or a runtime into `[xlings.workspace]`, with
   `--when <build|run|dev>`; `mcpp remove xim:<name>` takes it out. `mcpp add` without a version
   writes the newest version the index publishes for this system, exactly; `<name>@` without one
-  is a usage error. `mcpp info` and
-  `mcpp search` accept a provider's package.
+  is a usage error. `mcpp info` and `mcpp search` accept a provider's package.
 - `mcpp search` lists libraries and tools in two sections, each by relevance, one line a package
   with the name `mcpp add` takes; the `mcpp.search` envelope gains `identity` and `kind`.
 - Each command's help shows examples, related commands and the line of its sheet; the root sheet's
@@ -47,6 +46,10 @@
   `tip:` with the next command. The repository's initial branch is `init.defaultBranch` of the
   git configuration, else `main` (before: git's default, `master`).
 - `mcpp clean` says what it removed and its size, or `Removed nothing: target/ does not exist`.
+- `mcpp add`, `remove` and `update` report their result in one line
+  (`Added mcpplibs.cmdline 0.4.0 to [dependencies]`, `Removed foo from [dependencies]`,
+  `Updated foo in mcpp.lock`); where a package's template came from is the verbose output of
+  `mcpp new`.
 - `mcpp add` writes the canonical form of a package beside a package of its namespace: the shorter
   key quoted, the longer ones dotted, an existing shorter key quoted when a longer one joins it.
 - The bundled xlings is 2026.12.5.3 (protocol 1.20).
