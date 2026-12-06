@@ -29,6 +29,7 @@ inline constexpr Kind kKinds[] = {
     {"toolchain/tree-holds-two-families", Policy::Once, "docs/20-toolchains.md, \"`{ path = … }`\""},
     {"xlings/package-at-two-versions",    Policy::Once, "docs/23-the-project-environment.md, \"`[xlings]`\""},
     {"bundle-lacks-target",           Policy::Always, "docs/05-dependencies.md, \"Offline builds and mcpp fetch\""},
+    {"build/msvc-nostdlib",           Policy::Once, "docs/20-toolchains.md, \"On the MSVC runtime\""},
 };
 
 // The row of `domain`, or none.

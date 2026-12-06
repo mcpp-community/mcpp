@@ -682,6 +682,17 @@ step11_msvc_crt_word_check(PrepareState& state) {
                 if (auto r = check_words(pkg.manifest.buildConfig.dialectCxxflags,
                                          "[build] dialect_cxxflags", "dialect_cxxflags"); !r)
                     return std::unexpected(r.error());
+            // `-nostdlib` IN THE LINK FLAGS DOES NOT TAKE THE CRT AWAY HERE
+            // (design 2026-12-07 §4.7, D4): it drops the driver's `-defaultlib:`
+            // words, and each object still names the CRT model's default
+            // libraries. The build is unchanged; the reader is told once.
+            if (isRoot && std::ranges::contains(mcpp::manifest::flag_words(pkg.manifest.buildConfig.ldflags),
+                                                std::string("-nostdlib")))
+                mcpp::diag::notice(mcpp::diag::Severity::Note, "build/msvc-nostdlib", pkg.manifest.package.name,
+                    "[build] ldflags states -nostdlib on the MSVC ABI, and each object still names the "
+                    "default libraries of the CRT model",
+                    "a program without the CRT states `-fms-omit-default-lib` (clang) or `/Zl` (cl) in "
+                    "its compile flags as well; docs/20, \"On the MSVC runtime\"");
         }
     }
     return {};

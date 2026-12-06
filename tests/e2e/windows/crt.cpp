@@ -163,6 +163,18 @@ E2E crt{"crt", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << "a dependency's agreeing CRT word was refused: " << s::text(r);
         expect(fatal(!e2e::contains(s::text(r), "agrees with the CRT model"))) << "a dependency's agreeing CRT word was warned: " << s::text(r);
     };
+    "a -nostdlib link on the msvc abi is noted"_test[s::windows] = [] {
+        // Design 2026-12-07 §4.7 (D4): on the MSVC ABI `-nostdlib` in `[build] ldflags` drops the
+        // driver's `-defaultlib:` words, and each object still names the default libraries of the
+        // CRT model; a note says so (`build/msvc-nostdlib`), and nothing else changes.
+        s::project p{{"src/main.cpp", "int main() { return 0; }\n"}, {"mcpp.toml", app_manifest("", false)}};
+        default_build_on_llvm_row(p);
+        p.write("mcpp.toml", app_manifest("ldflags = [\"-nostdlib\"]", false));
+        const auto r = p.mcpp({"build"});
+        expect(e2e::contains(s::text(r), "[build] ldflags states -nostdlib on the MSVC ABI")) << s::text(r);
+        expect(e2e::contains(s::text(r), "-fms-omit-default-lib")) << s::text(r);
+    };
+
     "888 the llvm row in a developer environment"_test[s::windows] = [] {
         // vcvars exports WindowsSdkDir with a trailing backslash; rendered as "...\Windows Kits\10\"
         // the closing quote was escaped under the Windows argv rules and the std module's precompile
