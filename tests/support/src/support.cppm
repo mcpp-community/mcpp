@@ -175,6 +175,21 @@ fs::path another_home(home kind = home::fresh);
 void own_home(home kind = home::inherited);
 // The shared home: `MCPP_HOME`, else `~/.mcpp`.
 fs::path shared_home();
+// A SECOND SPELLING OF A DIRECTORY (design 2026-12-07 §7): a link to `dir` in the case's directory,
+// on a host that makes directory links (`s::symlink`). A path given through it is an address mcpp
+// keeps (SPEC-020 §2); `physical(dir)` is the spelling an artefact must not hold in its place.
+fs::path alias_of(const fs::path& dir);
+// The physical spelling of `dir`, every link along it followed, as text.
+std::string physical(const fs::path& dir);
+// A further home of the case named through an alias from its start: made, then initialized and used
+// through a link to it, so each record it holds is written with the alias, as a home a sandbox
+// grants by one spelling is (a record keeps the address it was written with, SPEC-020 §2). mcpp runs
+// in it with `options::env` setting MCPP_HOME to `alias`.
+struct aliased_home_t {
+    fs::path alias;
+    fs::path dir;
+};
+aliased_home_t aliased_home(home kind = home::inherited);
 
 // The command that runs `program` with `args` through `wine` and returns when every process wine
 // started has ended (`wineserver -w`), with the program's status. Wine starts its services with
@@ -418,6 +433,10 @@ mcpplibs::mtest::comparison lacks(std::string_view text, std::string_view needle
 mcpplibs::mtest::comparison contains_nocase(std::string_view text, std::string_view needle);
 // some line of `text` matches `pattern`, ignoring ASCII case (`grep -iE`).
 mcpplibs::mtest::comparison has_line_nocase(std::string_view text, std::string_view pattern);
+// some line of `text` is the compile command of `source`: it names the file and a compile switch
+// (` -c ` or ` /c `), which tells a command from a path a planning message mentions. A cold build
+// under `--verbose` prints one (design 2026-12-07 §4.6).
+bool shows_compile(std::string_view text, std::string_view source);
 // The last line of `text` that is not empty (`| tail -1` of a program's output).
 std::string last_line(std::string_view text);
 // The last line of `text` that starts with `prefix` (`grep '^<prefix>' | tail -1`), or "".

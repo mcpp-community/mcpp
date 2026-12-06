@@ -594,6 +594,26 @@ std::optional<home> own_home_of_case() {
     return std::nullopt;
 }
 
+fs::path alias_of(const fs::path& dir) {
+    const auto at = case_dir() / std::format("alias-{:08x}", std::random_device{}());
+    fs::create_directory_symlink(dir, at);
+    return at;
+}
+
+std::string physical(const fs::path& dir) { return fs::canonical(dir).generic_string(); }
+
+aliased_home_t aliased_home(home kind) {
+    fs::path h;
+    {
+        auto& all = registry_of_cases();
+        std::scoped_lock lock(all.m);
+        h = all.make("mcpp-e2e-home");
+    }
+    const auto a = alias_of(h);
+    populate_home(a, kind);
+    return {a, h};
+}
+
 fs::path another_home(home kind) {
     auto& all = registry_of_cases();
     std::scoped_lock lock(all.m);
@@ -855,6 +875,11 @@ mcpplibs::mtest::comparison lacks(std::string_view text, std::string_view needle
 mcpplibs::mtest::comparison contains_nocase(std::string_view text, std::string_view needle) {
     return {lower(text).contains(lower(needle)), "contains_nocase",
             std::format("text containing \"{}\" (any case)", needle), tail_of(text)};
+}
+bool shows_compile(std::string_view text, std::string_view source) {
+    for (auto l : split_lines(text))
+        if (l.contains(source) && (l.contains(" -c ") || l.contains(" /c "))) return true;
+    return false;
 }
 mcpplibs::mtest::comparison has_line_nocase(std::string_view text, std::string_view pattern) {
     const std::regex re{std::string(pattern), std::regex::ECMAScript | std::regex::icase};

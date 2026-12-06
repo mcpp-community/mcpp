@@ -11,16 +11,6 @@ namespace s = mcpp::test::support;
 
 namespace {
 
-bool shows_compile(std::string_view text, std::string_view source) {
-    std::istringstream lines{std::string(text)};
-    for (std::string line; std::getline(lines, line);) {
-        if (line.find(source) != std::string::npos
-            && (line.find(" -c ") != std::string::npos || line.find(" /c ") != std::string::npos))
-            return true;
-    }
-    return false;
-}
-
 void cold_pack(bool library, bool verbose) {
     s::own_home();
     const std::string source = library ? "pack_verbose_interface.cppm" : "pack_verbose_translation.cpp";
@@ -36,7 +26,7 @@ void cold_pack(bool library, bool verbose) {
     const auto r = p.mcpp(std::move(args));
     expect(fatal(e2e::succeeded(r))) << s::text(r);
     expect(fatal(e2e::contains(s::text(r), "Packed"))) << s::text(r);
-    expect(eq(shows_compile(s::text(r), source), verbose)) << s::text(r);
+    expect(eq(s::shows_compile(s::text(r), source), verbose)) << s::text(r);
 }
 
 E2E verbosity{"verbosity", s::home_fixture, [] {
