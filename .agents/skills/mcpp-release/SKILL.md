@@ -306,8 +306,8 @@ curl -fsSL https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/pkgs/m
   | grep -n '\["latest"\]'
 
 # 2) 推 pin 之前，指针已经跟上索引 main 的短 SHA
-curl -fsSL https://github.com/xlings-res/xim-index/releases/download/latest/xim-index-latest.json \
-  | grep -E '"(index_version|source_commit)"'
+curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index-pointers.json \
+  | python3 -c 'import json,sys; n=json.load(sys.stdin)["indexes"]["xim"]; print(n["index_version"], n["source_commit"])'
 ```
 
 滞后的量级实测过：2026-09-05 那次，指针资产 17:20:32 就替换完了，CI 17:21:23 才去解析
@@ -337,7 +337,7 @@ gh workflow run bump-formula.yml -R mcpp-community/homebrew-mcpp
 |------|------|------|
 | `mcpp X.Y.Z-1` 但 tag 是 `vX.Y.Z` | `modules/versioning/src/version.cppm` 版本未更新 | 在 PR 中同步版本号；已发布版本使用新 tag |
 | bump PR 里**所有** CI job 都红在 bootstrap，报 `package 'mcpp@X.Y.Z' not found` | 把 `.xlings.json` bootstrap pin 一起 bump 了，CI 去装一个还没发布的版本 | 把 `.xlings.json` 回退到上一个已发布版本；不要修改运行时推导的 `MCPP_PIN` |
-| main 上**所有** workflow 都红在 bootstrap，报 `package 'mcpp@X.Y.Z' not found`，而该版本确实已发布并已合入索引 | pin 推得比索引指针稳定早；客户端读 CDN artifact 不读 git 树 | 等 `xim-index-latest.json` 的 `index_version` 等于索引 main 短 SHA 后重跑；不要改 pin |
+| main 上**所有** workflow 都红在 bootstrap，报 `package 'mcpp@X.Y.Z' not found`，而该版本确实已发布并已合入索引 | pin 推得比索引指针稳定早；客户端读 CDN artifact 不读 git 树 | 等 `xim-index-pointers.json` 中 `xim` 的 `index_version` 等于索引 main 短 SHA 后重跑；不要改 pin |
 | `xlings install mcpp`（不带 `@版本`）装到**上一个**版本，而索引文件里明明有新版本 | 同一平台表里两个 `["latest"]` 键（手写索引 PR 追加而非替换），Lua 后写的赢 | 删掉陈旧的那行，使每个平台表只剩一个 `["latest"]`。**精确 pin 仍可用，所以 mcpp 自己的 CI 不会报这个** |
 | 自查 `--version` 显示旧版本，但源码已改 | `target/<triple>/<指纹>/` 的指纹随版本变，`ls \| head -1` 取到了上一次构建的目录 | 用 `ls -dt … \| head -1` 取最新构建 |
 | Smoke test 输出旧版本 | CI 缓存了旧的 sandbox/target | 删除 GitHub Actions cache 后重跑 |

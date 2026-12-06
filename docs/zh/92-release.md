@@ -246,8 +246,8 @@ artifact，不是 git 树。2026-09-05 那次，pin 的 commit 比索引 PR 的�
 bootstrap，没有一条编译过一行。可观测的条件是指针本身：
 
 ```bash
-curl -fsSL https://github.com/xlings-res/xim-index/releases/download/latest/xim-index-latest.json \
-  | grep -E '"(index_version|source_commit)"'
+curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index-pointers.json \
+  | python3 -c 'import json,sys; n=json.load(sys.stdin)["indexes"]["xim"]; print(n["index_version"], n["source_commit"])'
 ```
 
 推 pin 之前，`index_version` 必须等于 xim-pkgindex `main` 的短 SHA。没有
@@ -312,7 +312,7 @@ curl -fsSL https://github.com/xlings-res/xim-index/releases/download/latest/xim-
 [ ] mirrors serve all four platforms on BOTH hosts, sha256 recomputed
 [ ] merge the xim-pkgindex index PR
 [ ] index `latest` resolves to the new version in all three platform tables
-[ ] xim-index-latest.json's `index_version` equals xim-pkgindex `main`
+[ ] the `xim` `index_version` of xim-index-pointers.json equals xim-pkgindex `main`
 [ ] clean-room XLINGS_HOME: xlings install mcpp@<version> succeeds
 [ ] (optional) bump .xlings.json — only now, never earlier
 ```

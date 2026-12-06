@@ -117,11 +117,19 @@ jobs:
           # — the index's git source of truth, which updates the instant the
           # bump PR merges. But the jobs install from the PUBLISHED ARTIFACT
           # (xlings-res/xim-index → pointer → tarball), and that channel lags
-          # git by however long `Publish Index Artifact` plus release-CDN
+          # git by however long the release train plus release-CDN
           # propagation takes. Measured on the 2026.8.3.5 release: this guard
           # reported ready, and all 11 jobs then failed with
           #     [error] package 'mcpp@2026.8.3.5' not found
           # A guard that measures a channel nobody installs from is not a guard.
+          #
+          # The pointer is the one clients read: `xim-index-pointers.json`, a
+          # repository file of xlings-res/xim-index, which names the artifact
+          # (the release `v<index_version>`). The release asset
+          # `xim-index-latest.json` that this step polled until 2026.12.7.1
+          # serves clients up to 0.4.53 and no longer tracks the index (it
+          # still named 2026.12.5.3 while the pointer named 7595ec7a), so
+          # every release-triggered run ended in this step's timeout.
           #
           # This narrows the window; it cannot close it, because the CDN
           # propagates per edge and the runner that polls is not the runner
@@ -130,18 +138,19 @@ jobs:
           # rarely needed, not so it can be removed.
           echo "released: $VER — waiting for the published index artifact..."
           for i in $(seq 1 40); do
-            ptr=$(curl -fsSL "https://github.com/xlings-res/xim-index/releases/download/latest/xim-index-latest.json" 2>/dev/null || true)
+            ptr=$(curl -fsSL "https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index-pointers.json" 2>/dev/null || true)
             # One line on purpose: an indented heredoc inside a YAML block
             # scalar is a trap — unindented content silently ends the block.
-            name=$(printf '%s' "$ptr" | python3 -c 'import json,sys; d=json.load(sys.stdin); n=d.get("indexes",{}).get("xim",d); print(n.get("artifact",{}).get("name",""))' 2>/dev/null || true)
+            found=$(printf '%s' "$ptr" | python3 -c 'import json,sys; n=json.load(sys.stdin)["indexes"]["xim"]; print("v" + n["index_version"], n["artifact"]["name"])' 2>/dev/null || true)
+            read -r tag name <<<"$found" || true
             if [ -n "$name" ] && curl -fsSL \
-                 "https://github.com/xlings-res/xim-index/releases/download/latest/$name" \
+                 "https://github.com/xlings-res/xim-index/releases/download/$tag/$name" \
                  | tar -xzO --wildcards '*pkgs/m/mcpp.lua' 2>/dev/null | grep -q "\"$VER\""; then
               echo "published index artifact ($name) tracks $VER (after $((i*30))s)"; exit 0
             fi
             sleep 30
           done
-          echo "::error::the published index artifact never tracked $VER within 20min — check that the xim-pkgindex bump PR merged AND that Publish Index Artifact ran"
+          echo "::error::the published index artifact never tracked $VER within 20min — check that the xim-pkgindex bump PR merged AND that the release train published the index"
           exit 1
       - name: No wait needed (manual/cron trigger)
         if: ${{ github.event_name != 'workflow_run' }}
