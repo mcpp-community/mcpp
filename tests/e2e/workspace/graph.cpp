@@ -229,7 +229,10 @@ E2E graph{"graph", s::home_fixture, [] {
 
     "834 a workspace plans once and replays in one check"_test[s::unix_shell][s::python3] = [] {
         // P1 P2: --workspace and -p resolve the toolchain once; P3: an unchanged build replays
-        // without planning, in under a second, for --workspace, -p and from inside a member.
+        // without planning, in under a second, for --workspace, -p and from inside a member. A
+        // replay holds only while nothing else writes the home: in the shared one, an install beside
+        // the case rewrote the runtime environment's description and the replay planned (CI, 2026-12-06).
+        s::own_home();
         s::project ws({{"mcpp.toml", "[workspace]\nmembers = [\"lib1\", \"lib2\", \"lib3\", \"lib4\", \"lib5\", \"app\"]\n"},
                        {"lib1/mcpp.toml", "[package]\nname = \"lib1\"\nversion = \"0.1.0\"\n\n[targets.lib1]\nkind = \"lib\"\n"},
                        {"lib1/src/lib1.cppm", "export module lib1;\nexport int v1() { return 1; }\n"},
