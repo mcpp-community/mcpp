@@ -15,6 +15,9 @@
 > 相关文档：[10 - 打包与发布](10-pack-and-release.md) 说明**应用程序**的打包；
 > [11 - 发布一个库](11-publishing-a-library.md) 是源码分发的路径。
 
+`mcpp pack <library> --verbose` 显示所执行库构建的编译器命令（Unreleased）。未给出
+`--verbose` 时，这些构建保持常规输出。缓存命中且没有编译的构建不显示编译器命令。
+
 ## 概述
 
 `mcpp pack <target>` 构建一个库目标，产出一个**普通的 mcpp 包**——一份正常的

@@ -20,6 +20,10 @@ field of a compatibility tag, which is
 > *application*. [11 - Publishing a Library](11-publishing-a-library.md) is the
 > source route.
 
+`mcpp pack <library> --verbose` displays the compiler commands of the library
+builds it runs (Unreleased). Without `--verbose`, those builds retain their normal
+output. A cached build that compiles nothing has no compiler command to display.
+
 ## Overview
 
 `mcpp pack <target>` builds a library target and writes a directory that is an
