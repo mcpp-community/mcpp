@@ -353,6 +353,29 @@ std::filesystem::path payload_lib_dir_with_loader(
 
 ClangDriverModel resolve_clang_driver(const Toolchain& tc);
 
+// THE NAME lld RUNS UNDER FOR A LINK OF `tc`'s TARGET: `lld-link` on the MSVC
+// ABI, `ld64.lld` for Mach-O, `wasm-ld` for wasm, `ld.lld` otherwise (the MinGW
+// driver runs the ELF name too). Without the host's executable suffix.
+std::string_view lld_name(const Toolchain& tc);
+
+// THE WORDS THAT HAND `tc.linker` TO A CLANG DRIVER, by the route each driver
+// reads it (SPEC-006 §2.10; measured with `-###` on LLVM 23.1.3):
+//   ELF, Mach-O, MinGW  `--ld-path=<path>`, after `-fuse-ld=lld` when the
+//                       program is an lld, which tells the driver so
+//   wasm                `-fuse-ld=<path>`: the wasm linker reads no `--ld-path`
+//   MSVC ABI            `-B<directory> -fuse-ld=<name>`: this route reads no
+//                       `--ld-path`, and prefixes a name that holds a directory
+//                       with the triple; it finds `<name>` or `<name>.exe` in a
+//                       `-B` directory before any other
+// Empty when no linker is named.
+std::vector<std::string> linker_words(const Toolchain& tc, const PathEscape& esc);
+
+// A linker's file name without a trailing `.exe`: the name the MSVC route
+// selects it by, and the name that tells an lld. On that route `link` and `lld`
+// name programs the driver finds by its own rules, so a linker of either name
+// cannot be selected by address.
+std::string linker_name(const std::filesystem::path& linker);
+
 ToolchainLinkModel resolve_link_model(const Toolchain& tc);
 
 } // namespace mcpp::toolchain
@@ -368,6 +391,52 @@ import mcpp.toolchain.target_schema;
 namespace mcpp::toolchain {
 
 std::string no_escape(const std::filesystem::path& p) { return p.string(); }
+
+namespace {
+
+// The target's object format, with the architecture's word for a triple the
+// vocabulary does not parse (`wasm32-wasip1`): the driver chooses its link by it.
+bool links_wasm(const Toolchain& tc) {
+    if (auto t = triple::parse(tc.targetTriple)) return t->is_wasm();
+    return tc.targetTriple.starts_with("wasm");
+}
+bool links_mach_o(const Toolchain& tc) {
+    if (auto t = triple::parse(tc.targetTriple)) return t->is_mach_o();
+    return tc.targetTriple.contains("-apple-");
+}
+
+}  // namespace
+
+std::string_view lld_name(const Toolchain& tc) {
+    if (is_msvc_target(tc)) return "lld-link";
+    if (links_mach_o(tc)) return "ld64.lld";
+    if (links_wasm(tc)) return "wasm-ld";
+    return "ld.lld";
+}
+
+std::string linker_name(const std::filesystem::path& linker) {
+    auto name = linker.filename().string();
+    if (name.size() > 4) {
+        auto ext = name.substr(name.size() - 4);
+        std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".exe") name.resize(name.size() - 4);
+    }
+    return name;
+}
+
+std::vector<std::string> linker_words(const Toolchain& tc, const PathEscape& esc) {
+    if (tc.linker.empty()) return {};
+    if (is_msvc_target(tc))
+        return {"-B" + esc(tc.linker.parent_path()), "-fuse-ld=" + linker_name(tc.linker)};
+    if (links_wasm(tc)) return {"-fuse-ld=" + esc(tc.linker)};
+    // An lld, by the names lld answers to: the driver then passes what only lld takes.
+    const auto name = linker_name(tc.linker);
+    const bool lld = name == "ld.lld" || name == "ld64.lld" || name == "lld-link" || name == "wasm-ld";
+    std::vector<std::string> out;
+    if (lld) out.push_back("-fuse-ld=lld");
+    out.push_back("--ld-path=" + esc(tc.linker));
+    return out;
+}
 
 std::string render_tokens(const std::vector<std::string>& tokens) {
     std::string out;

@@ -2848,26 +2848,31 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     f.ld  += base_link_words(true);
     f.ldC += base_link_words(false);
 
-    // A LINKER STATED BY ROLE (mcpp#755, `tools = { ld = ... }`), AFTER EVERY
-    // SHAPE HAS BUILT ITS LINE.
+    // THE LINKER NAMED BY ITS ADDRESS (SPEC-020 §9; mcpp#755, `tools = { ld =
+    // ... }`), AFTER EVERY SHAPE HAS BUILT ITS LINE.
     //
     // It was appended inside the Linux clang branch, the only one that consumes
     // `link_toolchain_flags`: on macOS the stated linker entered the fingerprint
     // -- the fast path declined when the wrapper changed -- and took no part in
     // the link, with nothing said (measured in the toolchain lab on macos-15,
-    // where `build.ninja` held no `--ld-path`). The flag belongs to the driver,
-    // not to a platform, so it is added once here, for every shape.
+    // where `build.ninja` held no `--ld-path`). The words belong to the driver,
+    // not to a platform, so they are added once here, for every shape, in the
+    // form the target's route reads (`linker_words`): `--ld-path` alone reached
+    // neither the MSVC route nor wasm, which reported it unused.
     //
-    // Clang only: `--ld-path` is clang's. GCC chooses its linker by name inside a
-    // `-B` directory, so a program named anything else could not be selected that
-    // way, and a silent `-B` would be the same defect in the other direction. A
-    // gcc toolchain that states `ld` is refused where the declaration is read.
-    if (plan.toolchain.compiler == mcpp::toolchain::CompilerId::Clang)
-        if (auto* ld = plan.toolchain.tool_override("ld")) {
-            const auto opt = " --ld-path=" + escape_path(*ld);
-            if (f.ld.find("--ld-path=") == std::string::npos)  f.ld  += opt;
-            if (f.ldC.find("--ld-path=") == std::string::npos) f.ldC += opt;
+    // Clang only: the fact is set for a clang tree (a gcc toolchain that states
+    // `ld` is refused where the declaration is read). A line that runs the
+    // linker itself (`ldDriver`, a platform's direct link) is run by it.
+    if (plan.toolchain.compiler == mcpp::toolchain::CompilerId::Clang && !plan.toolchain.linker.empty()) {
+        if (!f.ldDriver.empty()) {
+            f.ldDriver = plan.toolchain.linker;
+        } else {
+            std::string words;
+            for (auto const& w : mcpp::toolchain::linker_words(plan.toolchain, escape_path)) words += " " + w;
+            f.ld  += words;
+            f.ldC += words;
         }
+    }
 
     // THE LINKER'S OWN REPORT (SPEC-004 §8.1, mcpp#931). What the flags name
     // is known when the graph is written; what the linker finds by searching

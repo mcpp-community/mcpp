@@ -294,14 +294,21 @@ struct Toolchain {
     // and none of these is set for it.
     //   treeLinkWords   the clang link words in place of the payload's fixed
     //                   `-fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind`:
-    //                   `-fuse-ld=lld` when the tree has lld and no `tools.ld`
-    //                   is stated, a runtime word when the driver has the library
+    //                   a runtime word when the driver has the library (the
+    //                   linker is `linker`, below)
     //   archiverTakesResponseFiles  false: mcpp expands the response file and
     //                   archives in batches (`mcpp __archive`)
     //   compilesModules false: the driver refused a module unit; the build
     //                   takes the path of a compiler without C++ modules
     //   treeFacts       each fact with its source, for `mcpp why toolchain`
     std::optional<std::vector<std::string>> treeLinkWords;
+    // THE LINKER, NAMED BY ITS ADDRESS (SPEC-020 §9, SPEC-006 §2.10): the
+    // stated `tools.ld`, else the lld of the link's flavour in a clang tree
+    // named by path. A driver that finds lld by name finds it beside its
+    // resolved self, and a tree of links resolves elsewhere. Empty: the
+    // driver's own choice -- a managed payload's lld lies beside its driver.
+    // Every clang link takes it through `linker_words` (linkmodel).
+    std::filesystem::path               linker;
     bool                                archiverTakesResponseFiles = true;
     bool                                compilesModules = true;
     // A named struct for the reason `ToolOverride` is one (below).

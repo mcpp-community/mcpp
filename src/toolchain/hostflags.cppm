@@ -662,11 +662,11 @@ std::vector<std::string> host_link_tokens(const Toolchain& tc,
     // and the SDK's library directories from these, not from the machine.
     for (auto& t : lm.msvc_driver_tokens(esc)) out.push_back(t);
 
-    // A stated linker reaches the build programs' links as it reaches the
-    // project's (flags.cppm): through clang's `--ld-path` (design 2026-11-27
-    // §3.1.2, one rule for both kinds of link).
+    // The linker named by its address reaches the build programs' links as it
+    // reaches the project's (flags.cppm, SPEC-020 §9): one rule for both kinds
+    // of link.
     if (is_clang(tc))
-        if (auto* ld = tc.tool_override("ld")) out.push_back("--ld-path=" + esc(*ld));
+        for (auto& w : linker_words(tc, esc)) out.push_back(std::move(w));
 
     const bool bypassCfg =
         dm.hasCfg && (opt.cfgBypass == HostFlagOptions::CfgBypass::Always
