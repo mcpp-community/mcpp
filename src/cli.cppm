@@ -65,6 +65,7 @@ import mcpp.ui;
 import mcpp.log;
 import mcpp.home;              // --system: the system home
 import mcpp.diag;               // the single sink for the report below
+import mcpp.libs.path_identity;
 import mcpp.modgraph.glob;      // take_unnarrowable_paths()
 
 namespace libc = mcpplibs::mwrap::libc::macros;
@@ -1227,6 +1228,14 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
 
 int run(int argc, char** argv) {
     namespace cl = mcpplibs::cmdline;
+
+    // A question of identity the system could not answer is decided by the spellings, and
+    // said, for every package that asks one (SPEC-020): the path package imports nothing of
+    // mcpp, so the report is installed here.
+    mcpp::libs::path_identity::on_undecided(+[](std::string_view question) {
+        mcpp::diag::degraded("path", std::format("{} could not be read", question),
+                             "it was decided by the paths as they are spelled");
+    });
 
     // Internal split-schedule executor. Everything after `--` is the
     // compiler's argv, including flags with the same names as these options.
