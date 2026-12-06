@@ -243,6 +243,8 @@ std::optional<std::string> orphaned_reference(
 
 module :private;
 
+import mcpp.toolchain.clang_linker_override;
+
 import mcpplibs.os.platform;
 import mcpp.toolchain.platform;
 import mcpp.toolchain.registry;
@@ -662,11 +664,9 @@ std::vector<std::string> host_link_tokens(const Toolchain& tc,
     // and the SDK's library directories from these, not from the machine.
     for (auto& t : lm.msvc_driver_tokens(esc)) out.push_back(t);
 
-    // A stated linker reaches the build programs' links as it reaches the
-    // project's (flags.cppm): through clang's `--ld-path` (design 2026-11-27
-    // §3.1.2, one rule for both kinds of link).
-    if (is_clang(tc))
-        if (auto* ld = tc.tool_override("ld")) out.push_back("--ld-path=" + esc(*ld));
+    // Preserve the empty -B argument in the argv channel as well as the
+    // exact program spelling used by project C and C++ links (mcpp#1053).
+    for (auto& word : clang_linker_override_tokens(tc, esc)) out.push_back(std::move(word));
 
     const bool bypassCfg =
         dm.hasCfg && (opt.cfgBypass == HostFlagOptions::CfgBypass::Always

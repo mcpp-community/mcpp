@@ -4,6 +4,15 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- A Clang tree's explicit `tools.ld` override selects the exact named executable on the MSVC
+  ABI, using a full-path `-fuse-ld` selector with an empty `-B` prefix preserved in both project
+  link commands and build-program argv. Other Clang target ABIs retain `--ld-path`; a missing
+  explicit program is not replaced by an automatically discovered linker (mcpp#1053; SPEC-006 §2.2.1.1).
+
 ## [2026.12.6.2] - 2026-12-06
 
 ### Changed

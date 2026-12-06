@@ -517,8 +517,11 @@ MCPP_TOOLCHAIN=path:/opt/llvm-trunk mcpp build
 得到。旁边的工具按 `<prefix><tool>`、`llvm-<tool>`、`<tool>` 查找；`tools` 点名树里没有的
 那些。
 
-`tools = { ld = … }` 只对 clang 的树成立——被陈述的链接器以 `--ld-path` 进入链接。gcc 的树
-陈述 `ld` 会被拒绝：gcc 按 `-B` 给出的目录里的名字 `ld` 选链接器，叫别的名字的程序无法那样
+`tools = { ld = … }` 对 clang 的树成立。MSVC ABI 以 `-fuse-ld` 和空的 `-B` 前缀选择被陈述的
+确切程序(未发布;mcpp#1053);其他目标 ABI 使用 `--ld-path`。被陈述的程序缺失时拒绝,
+不以驱动的默认链接器代替。
+
+gcc 的树陈述 `ld` 会被拒绝：gcc 按 `-B` 给出的目录里的名字 `ld` 选链接器，叫别的名字的程序无法那样
 被选中，而一个进了声明却不参与构建的工具，正是这套机制要防的事。
 
 **树能做什么，取自陈述或探测（2026.12.4.1+）。** 托管载荷的形状是索引的数据；树的形状从树中读取：
@@ -527,7 +530,7 @@ MCPP_TOOLCHAIN=path:/opt/llvm-trunk mcpp build
 |---|---|
 | 归档器 | `tools.ar`；否则树中的（`<prefix>ar`、`llvm-ar`、`ar`）；否则 `PATH` 上的同名程序，报告为 `build/archiver-from-host`（降级，`--strict` 下拒绝）；处处都没有时以 `[toolchain-has-no-archiver]` 拒绝 |
 | 响应文件 | 向归档器询问一次；把 `@file` 当作成员名的归档器得到展开后的词，超出宿主命令行上限时分批 |
-| 链接器（clang） | `tools.ld`，经 `--ld-path`；否则树中有 lld 时写 `-fuse-ld=lld`；否则用驱动的默认链接器 |
+| 链接器（clang） | `tools.ld`，经目标 ABI 的驱动选择器；否则树中有 lld 时写 `-fuse-ld=lld`；否则用驱动的默认链接器 |
 | 编译器运行库、展开库（clang） | 只在驱动给出该库时写 `--rtlib=compiler-rt` 与 `--unwindlib=libunwind` |
 | C++ 模块（clang） | 编译一次两行的模块单元；拒绝它的驱动构建不用模块的单元，声明或导入模块的单元以 `[compiler-without-modules]` 拒绝，并指出文件 |
 

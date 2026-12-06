@@ -252,6 +252,9 @@ jobs:
       - name: A build restored from main's run rebuilds what changed
         run: python3 tests/scripts/test_source_mtimes.py
 
+      - name: The clang linker override policy stays in its focused leaf
+        run: python3 tests/scripts/test_clang_linker_override_structure.py
+
       - name: The protocol table of SPEC-007 names the engine's protocol
         run: python3 tests/scripts/test_protocol_table.py
 

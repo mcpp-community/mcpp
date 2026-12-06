@@ -598,9 +598,13 @@ whether `import std` is available are read from the driver itself. The tools
 beside them are found as `<prefix><tool>`, then `llvm-<tool>`, then `<tool>`;
 `tools` names any the tree does not have.
 
-`tools = { ld = … }` is read by a clang tree, where the linker reaches the link
-as `--ld-path`. A gcc tree that states `ld` is refused: gcc chooses its linker by
-the name `ld` inside a directory it is given with `-B`, so a program under any
+`tools = { ld = … }` is read by a clang tree. For the MSVC ABI, it selects the
+exact program through `-fuse-ld` and an empty `-B` prefix (unreleased; mcpp#1053);
+other target ABIs use `--ld-path`. A missing stated program is refused rather
+than replaced with the driver's default.
+
+A gcc tree that states `ld` is refused: gcc chooses its linker by the name `ld`
+inside a directory it is given with `-B`, so a program under any
 other name could not be selected, and a stated tool that took no part in the
 build is what this mechanism exists to prevent.
 
@@ -611,7 +615,7 @@ shape is the index's data; a tree's is read from the tree:
 |---|---|
 | archiver | `tools.ar`; else the tree (`<prefix>ar`, `llvm-ar`, `ar`); else the same names on `PATH`, reported as `build/archiver-from-host` (a degradation, refused under `--strict`); none anywhere is refused with `[toolchain-has-no-archiver]` |
 | response files | asked of the archiver once; one that reads `@file` as a member's name is given the expanded words, in batches when they exceed the host's command line |
-| linker (clang) | `tools.ld` through `--ld-path`; else `-fuse-ld=lld` when the tree has lld; else the driver's default |
+| linker (clang) | `tools.ld` through the target ABI's driver selector; else `-fuse-ld=lld` when the tree has lld; else the driver's default |
 | compiler runtime, unwinder (clang) | `--rtlib=compiler-rt` and `--unwindlib=libunwind` only when the driver names the library |
 | C++ modules (clang) | a two-line module unit compiled once; a driver that refuses it builds the units that use no module, and a unit that declares or imports one is refused with `[compiler-without-modules]`, naming the file |
 

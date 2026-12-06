@@ -426,7 +426,7 @@ std::expected<void, std::string> step2_apply_local_toolchain(PrepareState& state
 
 // WHAT A CLANG TREE NAMED BY PATH LINKS WITH, AND WHETHER IT COMPILES MODULES
 // (design 2026-11-27 §3.1.2), asked once the build's target is known and with
-// its words. The linker: `tools.ld` (through `--ld-path`, flags.cppm and
+// its words. The linker: `tools.ld` (through the driver-specific selector, flags.cppm and
 // hostflags.cppm), else lld in the tree, else the driver's default; a runtime
 // word only when the driver has that library. One rule for the project's
 // links and the build programs': both read `Toolchain::treeLinkWords`.
