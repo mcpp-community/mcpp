@@ -166,7 +166,11 @@ void on_undecided(void (*report)(std::string_view question));
 - `resolved`：自根逐个组成部分读链接（mcpplibs.os `read_link`，含 Windows 的目录联接），绝对目标从其根重来，相对目标
   接在链接所在目录之后；不存在的部分原样附加；链接环在 40 跳截断，回答地址本身。
 - `same`：给定拼写相同即真；跟随链接后拼写相同即真；否则比较两侧最深的存在部分的对象标识，且其后的部分拼写相同。
+- `given`：目录的地址不带结尾分隔符（`lexically_normal` 保留 `a/b/..` 的结尾分隔符，`llvm-windres` 把 `-IC:\a\b\`
+  读作未终止的转义，windows-2022 实测）。
 - `beneath`/`within`：跟随链接后按组成部分包含即真；否则取 `dir` 的对象标识，沿 `resolved(p)` 的祖先逐级比较，相等即真。
+  与 `dir` 同一卷拼写的根不读标识：它只在 `dir` 就是该根时与之同一，拼写已回答；Windows 上按名字读盘符根的标识取不到，
+  读它使每个不在目录下的回答都报告为不能判定（windows-2022 实测）。
 - 取不到标识时按拼写决定，并经 `on_undecided` 报告；该处理由 mcpp 在命令入口安装一次，报告为
   `diag::degraded("path", …)`（本包不导入 mcpp）。调用点不各自处理降级。
 - 原 `identity()` 删去：调用者需要的是对象的问题，不是一个物理路径。
