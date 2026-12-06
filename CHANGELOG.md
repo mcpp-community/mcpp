@@ -4,6 +4,14 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- The wait of `ci-fresh-install` for the published index reads `xim-index-pointers.json`, the pointer
+  clients read, and the artifact it names. The release asset it read before serves clients up to 0.4.53
+  and no longer tracks the index, so a run triggered by a release ended in the wait's timeout.
+
 ## [2026.12.7.1] - 2026-12-07
 
 ### Changed

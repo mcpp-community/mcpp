@@ -276,8 +276,8 @@ received the previous artifact. All nine workflows failed at bootstrap, none of
 them having compiled a line. The observable condition is the pointer itself:
 
 ```bash
-curl -fsSL https://github.com/xlings-res/xim-index/releases/download/latest/xim-index-latest.json \
-  | grep -E '"(index_version|source_commit)"'
+curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index-pointers.json \
+  | python3 -c 'import json,sys; n=json.load(sys.stdin)["indexes"]["xim"]; print(n["index_version"], n["source_commit"])'
 ```
 
 `index_version` must equal the short SHA of xim-pkgindex `main` before the pin is
@@ -345,7 +345,7 @@ would again let the index guard and the installed version drift apart.
 [ ] mirrors serve all four platforms on BOTH hosts, sha256 recomputed
 [ ] merge the xim-pkgindex index PR
 [ ] index `latest` resolves to the new version in all three platform tables
-[ ] xim-index-latest.json's `index_version` equals xim-pkgindex `main`
+[ ] the `xim` `index_version` of xim-index-pointers.json equals xim-pkgindex `main`
 [ ] clean-room XLINGS_HOME: xlings install mcpp@<version> succeeds
 [ ] (optional) bump .xlings.json — only now, never earlier
 ```
