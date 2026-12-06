@@ -319,7 +319,11 @@ struct Contents {
     std::string kind;
     std::vector<std::pair<std::string, std::string>> modules;   // name, feature
     std::vector<mcpp::manifest::FeatureInfo> features;
-    std::vector<std::string> dependencies, buildDependencies, templates;
+    // A dependency: its key, and its version (or `path`, `git`); a build dependency: its key and
+    // whether its build program's library reaches the consumer's (`reexport`).
+    std::vector<std::pair<std::string, std::string>> dependencies;
+    std::vector<std::pair<std::string, bool>> buildDependencies;
+    std::vector<std::string> templates;
     Sheet sheet;
     fs::path root;
 };
@@ -335,9 +339,8 @@ std::string module_of(const fs::path& file) {
     return {};
 }
 
-std::string dependency_line(const std::string& key, const mcpp::manifest::DependencySpec& d) {
-    const auto source = !d.version.empty() ? d.version : !d.path.empty() ? std::string("path") : std::string("git");
-    return std::format("{} {}", key, source);
+std::string requirement_of(const mcpp::manifest::DependencySpec& d) {
+    return !d.version.empty() ? d.version : !d.path.empty() ? std::string("path") : std::string("git");
 }
 
 Contents read_contents(const Located& p, const std::string& version, const std::optional<fs::path>& dir) {
@@ -362,9 +365,8 @@ Contents read_contents(const Located& p, const std::string& version, const std::
     }
     c.kind = lib && bin ? "library and program" : bin ? "program" : "library";
     c.features = mcpp::manifest::feature_catalog(mf);
-    for (auto const& [k, d] : mf.dependencies) c.dependencies.push_back(dependency_line(k, d));
-    for (auto const& [k, d] : mf.buildDependencies)
-        c.buildDependencies.push_back(d.reexport ? std::format("{} (re-exported)", k) : k);
+    for (auto const& [k, d] : mf.dependencies) c.dependencies.emplace_back(k, requirement_of(d));
+    for (auto const& [k, d] : mf.buildDependencies) c.buildDependencies.emplace_back(k, d.reexport);
     if (!dir) return c;
     // The payload's files: the modules its sources declare, its templates, its sheet.
     c.files = true;
@@ -412,12 +414,15 @@ fetch_payload(Fetcher& fetcher, std::string_view lua, std::string_view ns, std::
 int package_info(const std::string& spelling, const InfoOptions& o) {
     auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
-    refresh_for_query(*cfg);
+    if (!refresh_for_query(*cfg)) return no_local_index();
     mcpp::fetcher::Fetcher f(*cfg);
     auto found = locate(f, spelling);
     if (!found) return found.error();
     const auto& p = *found;
     const bool tool = p.named.kind == PackageKind::Tool;
+    // The index a tool's descriptor is in is its spelling's prefix (`xim:fx`); a
+    // search hit names the default index for every package.
+    const std::string index = tool ? p.named.identity.substr(0, p.named.identity.find(':')) : p.hit.source;
     const auto here = in_project(p.named);
     const auto version = selected_version(p, here);
     const auto host = mcpp::toolchain::platform::HostPlatform::current();
@@ -471,6 +476,11 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
         for (auto const& [name, feature] : c.modules)
             modules.push_back(feature.empty() ? nlohmann::json{{"name", name}}
                                               : nlohmann::json{{"name", name}, {"feature", feature}});
+        nlohmann::json dependencies = nlohmann::json::array(), buildDependencies = nlohmann::json::array();
+        for (auto const& [name, requirement] : c.dependencies)
+            dependencies.push_back({{"name", name}, {"requirement", requirement}});
+        for (auto const& [name, reexport] : c.buildDependencies)
+            buildDependencies.push_back({{"name", name}, {"reexport", reexport}});
         nlohmann::json sheet = nullptr;
         if (!tool)
             sheet = {{"state", c.files ? c.sheet.state : std::string("not-fetched")},
@@ -480,17 +490,17 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
         FeatureAnswer features{.version = c.version.empty() ? version : c.version,
                                .state = c.state == "read" ? "declared" : c.state == "unreadable" ? "unreadable" : "not-installed",
                                .from = c.from, .list = c.features, .error = c.error};
-        env.data = {{"id", p.named.ns + ":" + p.named.name}, {"identity", p.named.identity},
+        env.data = {{"id", p.named.identity}, {"identity", p.named.identity},
                     {"kind", tool ? "tool" : "package"}, {"namespace", p.named.ns}, {"name", p.named.name},
-                    {"description", printable(p.hit.description)}, {"index", p.hit.source},
+                    {"description", printable(p.hit.description)}, {"index", index},
                     {"versions", p.d.versions}, {"version", version}, {"systems", systems},
                     {"licenses", p.d.catalog.licenses}, {"repo", p.d.catalog.repo}, {"mcppPackage", !tool},
                     {"features", tool ? nlohmann::json(nullptr) : feature_answer_json(features)},
                     {"manifest", tool ? nlohmann::json(nullptr)
                                       : nlohmann::json{{"state", c.state}, {"from", c.from},
                                                        {"version", c.version.empty() ? nlohmann::json(nullptr) : nlohmann::json(c.version)}}},
-                    {"modules", modules}, {"dependencies", c.dependencies},
-                    {"buildDependencies", c.buildDependencies}, {"templates", c.templates},
+                    {"modules", modules}, {"dependencies", dependencies},
+                    {"buildDependencies", buildDependencies}, {"templates", c.templates},
                     {"agentSkillDoc", sheet},
                     {"stated", here.stated.empty() ? nlohmann::json(nullptr) : nlohmann::json{{"table", here.table}, {"version", here.stated}}},
                     {"locked", here.locked.empty() ? nlohmann::json(nullptr) : nlohmann::json(here.locked)},
@@ -524,9 +534,9 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
                                   p.d.versions.size()));
     row("systems", systems.empty() ? std::string("none") : join(systems));
     if (!p.d.catalog.repo.empty()) row("repository", p.d.catalog.repo);
-    row("index", p.hit.source);
+    row("index", index);
     if (tool) {
-        row("kind", "tool or runtime", "the project environment: [xlings.workspace]");
+        row("kind", "tool or runtime", "(the project environment, [xlings.workspace])");
     } else if (c.state != "not-fetched") {
         std::println("");
         if (!heldVersion.empty())
@@ -552,8 +562,13 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
                 if (i == 0) row("features", text, printable(ft.description));
                 else more(text, printable(ft.description));
             }
-            list("dependencies", c.dependencies);
-            list("build deps", c.buildDependencies);
+            std::vector<std::string> lines;
+            for (auto const& [name, requirement] : c.dependencies) lines.push_back(std::format("{} {}", name, requirement));
+            list("dependencies", lines);
+            lines.clear();
+            for (auto const& [name, reexport] : c.buildDependencies)
+                lines.push_back(reexport ? std::format("{} (re-exported)", name) : name);
+            list("build deps", lines);
             if (c.files) {
                 list("templates", c.templates);
                 if (c.sheet.state == "present") {
@@ -598,7 +613,7 @@ int package_sheet(const std::string& spelling, std::optional<std::string> lines)
     }
     auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
-    refresh_for_query(*cfg);
+    if (!refresh_for_query(*cfg)) return no_local_index();
     mcpp::fetcher::Fetcher f(*cfg);
     auto found = locate(f, spelling);
     if (!found) return found.error();

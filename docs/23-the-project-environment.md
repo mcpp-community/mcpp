@@ -275,6 +275,12 @@ xvm target and the scope qualifies the version. Two vocabularies, one entry.
 Writing it on both halves with different values is an error, and so is naming
 one package twice under two spellings.
 
+`mcpp add xim:<name>[@<version>]` writes such an entry *(2026.12.6.1+)*: the
+newest version the index publishes when none is given, and `--when
+<build|run|dev>` as the key `when` below. `mcpp search` lists these packages
+under "Tools and runtimes", and `mcpp remove xim:<name>` takes the entry out. An
+entry for one target or one feature is written by hand.
+
 Platform keys are xlings' own — `linux`, `macosx`, `windows` — plus `default`.
 `macos` and `macosx` are the same platform written in two vocabularies (mcpp's
 triples say one, descriptors and xlings' project file say the other) and both

@@ -48,7 +48,8 @@ Fetches no package. Needs no project.
 
 ## Refusals
 
-None of its own. No match: `help: mcpp index update refreshes the indices`.
+No match: `help: mcpp index update refreshes the indices`. A home with no
+index: exit 5 offline (run once without `--offline`), 1 when the network fails.
 
 ## Waits
 

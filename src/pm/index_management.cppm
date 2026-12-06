@@ -52,7 +52,13 @@ export std::string printable(std::string_view text);
 // The index a query reads (design 2026-12-06 §4.10): refreshed when older than
 // its time to live; when it could not be (offline, unreachable), the answer is
 // the local one, and the line before it says how old that is.
-export void refresh_for_query(const mcpp::config::GlobalConfig& cfg);
+//
+// Returns false when the home holds no index to answer from; the query then
+// ends with `no_local_index()`.
+export bool refresh_for_query(const mcpp::config::GlobalConfig& cfg);
+// A query with no index in the home (design 2026-12-06 §4.10): exit 5 offline,
+// where fetching it is the refused effect, else 1 (the network failed).
+export int no_local_index();
 
 // `mcpp search <keyword> [--all-versions]`.
 //
@@ -117,6 +123,7 @@ module :private;
 import mcpp.fetcher.progress;
 import mcpp.lockfile;
 import mcpp.effects;
+import mcpp.build.refusal;   // offline-download-required: a query whose index the home lacks
 import mcpp.project;
 import mcpp.pm.index_route;
 import mcpp.pm.dependency_selector;   // `mcpp info`: the package named, as `mcpp add` reads it
@@ -173,18 +180,32 @@ std::string ago(std::int64_t seconds) {
     return unit(seconds / 86400, "day");
 }
 
-void refresh_for_query(const mcpp::config::GlobalConfig& cfg) {
+bool refresh_for_query(const mcpp::config::GlobalConfig& cfg) {
     auto xlEnv = mcpp::config::make_xlings_env(cfg);
     const auto provider = mcpp::provider::open(xlEnv);
-    if (provider->index_fresh(cfg.searchTtlSeconds)) return;
+    if (provider->index_fresh(cfg.searchTtlSeconds)) return true;
     if (!mcpp::effects::offline_mode()) {
         mcpp::ui::status("Updating", "package index (auto-refresh)");
         provider->ensure_index_fresh(cfg.searchTtlSeconds, /*quiet=*/true);
-        if (provider->index_fresh(cfg.searchTtlSeconds)) return;
+        if (provider->index_fresh(cfg.searchTtlSeconds)) return true;
     }
     const auto status = provider->default_index_status(cfg.searchTtlSeconds);
-    if (status.present && status.ageSeconds >= 0)
+    if (!status.present) return false;
+    if (status.ageSeconds >= 0)
         mcpp::ui::note(std::format("the local indices, refreshed {}", ago(status.ageSeconds)));
+    return true;
+}
+
+int no_local_index() {
+    if (mcpp::effects::offline_mode()) {
+        mcpp::build::refusal::record(mcpp::build::refusal::Code::OfflineDownloadRequired);
+        mcpp::ui::error("this home holds no package index, and the run uses no network\n"
+                        "  help: run the command once without --offline, which fetches the index");
+        return 5;
+    }
+    mcpp::ui::error("this home holds no package index, and it could not be fetched\n"
+                    "  help: check the network, then `mcpp index update`");
+    return 1;
 }
 
 int search_packages(const std::string& keyword, bool allVersions, bool json) {
@@ -201,7 +222,7 @@ int search_packages(const std::string& keyword, bool allVersions, bool json) {
     // right instrument here — do not "unify" this with mcpp.pm.index_refresh.
     // Offline is still honoured: update_index() returns without touching the
     // network, and search reports whatever the local copy holds.
-    refresh_for_query(*cfg);
+    if (!refresh_for_query(*cfg)) return no_local_index();
 
     mcpp::fetcher::Fetcher f(*cfg);
     auto hits = f.search(keyword);

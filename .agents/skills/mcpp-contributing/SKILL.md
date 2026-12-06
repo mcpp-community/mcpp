@@ -124,6 +124,14 @@ git checkout -b <type>/<short-description>
 - **循环嵌套不超过两层**：第三层改为具名的辅助函数、一次扁平的遍历（例如带深度的
   `recursive_directory_iterator`）或先收集再处理；确有必要保留三层时，在该处注释写明理由
 - 平台相关代码放在 `src/platform/` 目录下
+- **接口在前，其余在私有片段**：一个 `.cppm` 在 `module :private;` 之前只写导出的接口与它所需的导入（导出的
+  模板、`constexpr` 与推导返回类型的函数连同函数体）；非导出的声明、全部实现与只有实现用到的导入写在片段之后。
+  实现单元（`module X;` 的 `.cpp`）并入其 `.cppm` 的片段；按系统选择的 `.cpp`（`src/native/<system>/`）与
+  `build/prepare/*.cpp` 保持独立，它们用到的非导出声明留在片段之前。片段之前不写预处理指令、未命名的命名空间、
+  命名空间作用域的 `static` 与 using 指令（自举版本按原样构建这样的源文件，GCC 不能构建）。片段使 BMI 只含接口：
+  GCC 16 读取 `import mcpp.cli` 的递归随导入图的深度增长，在 8 MiB 的栈上溢出（mcpp#1027 UP-11）。`modules/manifest`、
+  `build/execute` 等仍按原样书写：改动它们的 BMI 触发 GCC 16 读取 BMI 的缺陷（`Bad file data`、隐式析构函数的
+  异常规格），见 mcpp#1027 UP-12
 
 **构建验证**
 

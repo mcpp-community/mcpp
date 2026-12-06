@@ -5,11 +5,11 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.31 |
-| **最后修改** | 2026-12-05 |
+| **版本** | 1.32 |
+| **最后修改** | 2026-12-06 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
 | **作者/维护** | mcpp-community |
-| **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24) |
+| **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
 
 ## 规范用语
@@ -933,8 +933,14 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
    `{LICENSE,LICENCE,COPYING,NOTICE}*`,空列表陈述没有。打包时的放置与报告见 SPEC-014 §4.5.1。描述符在 `mcpp` 段写
    同名的键。
 7. `[pack] include` 只表达本工程其余的发布文件,锚点是工程的根。
+8. `[package] agent_skill_doc` 陈述包的作者写给 agent 的说明,`mcpp info <包> --agent-skill-doc` 输出它(SPEC-010 §5)。
+   值是相对包的根的路径,或表 `{ path = <路径>, lines = <正整数> }`;表的其他键、绝对路径与含 `..` 段的路径**必须**被
+   拒绝。陈述的文件全文输出,表的形式输出前 `lines` 行;未写时取包根的 `README.md`(文件名不分大小写),输出前 100 行。
+   读者以 `--lines <n|all>` 覆盖行数。解析符号链接之后不在包内的文件、不是普通文件的路径不被读取;前言(`---` 之间的
+   `name`、`description`)不输出。描述符在 `mcpp` 段写同名的键,路径相对载荷的根。`mcpp publish` **必须**拒绝陈述的
+   文件不在包中或未被 HEAD 跟踪的发布(`agent-skill-doc-unpublished`),超过 300 行而未给出 `lines` 时给出警告。
 
-**状态:已实现**(mcpp 2026.11.17.1)。
+**状态:已实现**(mcpp 2026.11.17.1;第 8 条 mcpp 2026.12.6.1)。
 
 ## 16. 特性的描述与读取
 
@@ -958,9 +964,16 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 2. `mcpp add` 写入 `[dependencies]`;`--dev` 写入 `[dev-dependencies]`,`--build` 写入 `[build-dependencies]`。
    `mcpp remove` 以同样的旗标选择表,缺省为 `[dependencies]`。条目:表中已有 `[<表>.<命名空间>]` 表头时写为该节中的
    短键;否则写为 `[<表>]` 中的点号键 `<命名空间>.<名>`,缺省命名空间亦然,同一个包的裸键被它取代(2026.12.4.1 起;
-   此前缺省命名空间写裸键)。条目**必须**按键的名字次序放在该节已有的键之间;会使另一个键的路径成为表的键写为带
-   引号的键。
-3. 一个由点号键定义的表又被表头重新打开(或反之)是 TOML 1.0 的错误。mcpp 合并两者读取,并以弃用项
+   此前缺省命名空间写裸键)。条目**必须**按键的名字次序放在该节已有的键之间。
+   **规范形式**(mcpp#1043,2026.12.6.1 起):同一张表中一个键在点号边界上是另一个键的真前缀时,较短的键写为带引号的键,
+   其余的键不加引号;`a.b` 与 `a.b.c`、`a.b.x` 共存时只有 `"a.b"` 加引号。`mcpp add` 写出这一形式,必要时改写表中已有的
+   前缀键;此前写出的、给较长的键加引号的形式照常读取。`mcpp add <索引>:<名>`(提供者的包,如 `xim:fx`)写入
+   `[xlings.workspace]`,`--when <build|run|dev>` 写出该条目的 `when`;`--dev`、`--build` 用于提供者的包,`--when` 用于
+   mcpp 包,都是用法错误。不带版本时写入索引为本系统发布的最新版本的确切版本号。
+3. 清单是 TOML 1.0:同一个键定义两次、点号键或表头伸入内联表、一个键既是值又是另一个键的表,都**必须**作为错误
+   拒绝,消息给出两个键与两处行号(2026.12.6.1 起;此前后一次定义生效,或字段并入表)。依赖表中值与表的冲突只在较短的
+   键处报告一次,并给出给它加引号的写法(`help: quote the shorter key: "<键>" = <值>`)与其后的同类键的数目。mcpp 自己
+   写出的 `mcpp.lock` 按后一次定义读取。一个由点号键定义的表又被表头重新打开(或反之)是 TOML 1.0 的错误。mcpp 合并两者读取,并以弃用项
    `reopened-dotted-table` 报告(docs/51);编辑该表时,表头下的条目改写为点号键,表头移除。编辑**禁止**写出这种
    重复定义。
 4. 发布的清单中,每一种表里离开包目录的 `path` 依赖由其版本代替;工作空间的成员无论目录在何处,都以它的版本发布,
@@ -969,7 +982,8 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
    插件按 §12 的兼容读法(`host-module-in-dependencies`)读作构建依赖,报告给出 `mcpp remove` 与 `mcpp add --build`
    两条命令。
 
-**状态:已实现**(mcpp 2026.11.27.1,mcpp#962、#964、#993;第 2 条的完整身份与名字次序 mcpp 2026.12.4.1)。
+**状态:已实现**(mcpp 2026.11.27.1,mcpp#962、#964、#993;第 2 条的完整身份与名字次序 mcpp 2026.12.4.1;第 2 条的
+规范形式与提供者的包、第 3 条的重复定义 mcpp 2026.12.6.1,mcpp#1043)。
 
 ## 变更记录
 
@@ -1006,4 +1020,5 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.28 | 2026-11-22 | mcpp 2026.11.22.1(设计 2026-11-22 §6.2):§9 第 12 条,生效的 `[indices]` 中一个位置只有一个名字,两项指向同一位置时拒绝(`index-location-named-twice`)。 |
 | 1.30 | 2026-11-27 | mcpp 2026.11.27.1(设计 2026-11-27):§9 第 24 条 profile 的 `cflags`、`cxxflags` 的作用域与 `[profile.<name>] dialect_cxxflags`,未知的 profile 键被报告(mcpp#1025);§11 第 7 条精确的导出名(mcpp#982)与第 8 条依赖包的共享库以限定名命名(mcpp#975);新增 §17 依赖表的单一枚举、`mcpp add --build` 与写法、重新打开的点号键表、发布对成员的改写(mcpp#962、#964、#993)。 |
 | 1.29 | 2026-11-23 | mcpp 2026.11.23.1(设计 2026-11-22 内核接口与派生状态 §3.1、§3.2):`layers.<层>` 的四种值,载荷与目录两种预制形式;平台键在没有平台的行上生效。 |
+| 1.32 | 2026-12-06 | mcpp 2026.12.6.1(设计 2026-12-06):§15 第 8 条 `[package] agent_skill_doc`;§17 第 2 条前缀键的规范形式、提供者的包与不带版本的 `mcpp add`,第 3 条重复定义的键、伸入内联表的键与值和表的冲突为错误(mcpp#1043)。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |

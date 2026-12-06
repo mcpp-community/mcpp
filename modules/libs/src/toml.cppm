@@ -516,6 +516,19 @@ inline Table* dive(Table& root, const std::vector<std::string>& path, bool creat
     return cur;
 }
 
+// A key's path as the checks of mcpp#1043 compare it: a segment that is not a
+// bare key is quoted, so `"a.b" = 1` (one key) and `a.b.c = 1` (a key below
+// `a.b`) are different paths, as TOML has them.
+inline std::string key_segment(std::string_view seg) {
+    const bool bare = !seg.empty() && std::ranges::all_of(seg, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    });
+    return bare ? std::string(seg) : std::format("\"{}\"", seg);
+}
+inline void append_key(std::string& path, std::string_view seg) {
+    path += (path.empty() ? "" : ".") + key_segment(seg);
+}
+
 inline std::string join_path(const std::vector<std::string>& path) {
     return std::accumulate(path.begin(), path.end(), std::string{},
         [](std::string a, const std::string& b){
@@ -644,6 +657,7 @@ std::expected<Document, ParseError> parse(std::string_view src, ParseOptions opt
     // inside an array of tables, whose elements share one path and are each a
     // table of their own. `dottedTables` holds the tables dotted keys defined.
     std::optional<std::string> currentPath = std::string{};
+    std::optional<std::string> currentKey = std::string{};   // currentPath, segments quoted
     std::map<std::string, Position, std::less<>> dottedTables;
     // Every key a `key = value` line assigned, and every inline table, by
     // its path from the root (mcpp#1043).
@@ -690,6 +704,7 @@ std::expected<Document, ParseError> parse(std::string_view src, ParseOptions opt
                 headers.emplace(join_path(*path), headerAt);
                 current_table = *t;
                 currentPath.reset();
+                currentKey.reset();
                 continue;
             }
             auto path = read_dotted_key(L);
@@ -702,11 +717,12 @@ std::expected<Document, ParseError> parse(std::string_view src, ParseOptions opt
             // A header into an inline table, or into a key's value, opens a
             // table that is closed or is not one (mcpp#1043).
             if (options.duplicates == Duplicates::refuse) {
-                std::string prefix;
+                std::string prefix, whole;
+                for (auto const& seg : *path) append_key(whole, seg);
                 for (auto const& seg : *path) {
-                    prefix += (prefix.empty() ? "" : ".") + seg;
+                    append_key(prefix, seg);
                     if (auto in = inlineTables.find(prefix); in != inlineTables.end())
-                        return conflict(prefix, in->second, join_path(*path), headerAt);
+                        return conflict(prefix, in->second, whole, headerAt);
                 }
             }
             auto* t = dive(root, *path);
@@ -718,6 +734,8 @@ std::expected<Document, ParseError> parse(std::string_view src, ParseOptions opt
             headers.emplace(join_path(*path), headerAt);
             current_table = t;
             currentPath = join_path(*path);
+            currentKey = std::string{};
+            for (auto const& seg : *path) append_key(*currentKey, seg);
             if (auto d = dottedTables.find(*currentPath); d != dottedTables.end())
                 redefined(*currentPath, headerAt, d->second);
         } else {
@@ -737,13 +755,13 @@ std::expected<Document, ParseError> parse(std::string_view src, ParseOptions opt
             // The key's path from the root; none inside an array of tables,
             // whose elements are tables of their own.
             std::optional<std::string> full;
-            if (currentPath && options.duplicates == Duplicates::refuse) {
-                full = *currentPath;
-                for (auto const& seg : *path) *full += (full->empty() ? "" : ".") + seg;
+            if (currentKey && options.duplicates == Duplicates::refuse) {
+                full = *currentKey;
+                for (auto const& seg : *path) append_key(*full, seg);
                 // A dotted key into an inline table, or into a key's value.
-                std::string prefix = *currentPath;
+                std::string prefix = *currentKey;
                 for (std::size_t i = 0; i + 1 < path->size(); ++i) {
-                    prefix += (prefix.empty() ? "" : ".") + (*path)[i];
+                    append_key(prefix, (*path)[i]);
                     if (auto in = inlineTables.find(prefix); in != inlineTables.end())
                         return conflict(prefix, in->second, *full, keyAt);
                     if (auto a = assigned.find(prefix); a != assigned.end())

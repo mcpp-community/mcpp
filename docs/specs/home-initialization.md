@@ -4,9 +4,9 @@
 |---|---|
 | 规范编号 | SPEC-010 |
 | 标题 | home 的入口、实际目录、初始化阶段与网络边界 |
-| 状态 | 草案 v0.3 |
-| 最后修改 | 2026-12-05 |
-| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1 |
+| 状态 | 草案 v0.4 |
+| 最后修改 | 2026-12-06 |
+| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1 |
 | 相关设计文档 | `.agents/docs/2026-10-19-first-run-home-and-network-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §9.1、§10.3（D18）、`.agents/docs/2026-11-27-ecosystem-boundary-design.md` §3.13（D28 至 D31） |
 | 相关 issue | mcpp#822；openxlings/xlings#683、openxlings/xlings#707 |
 | 使用文档 | [25 — home、索引与存储](../zh/25-home-indices-and-store.md) |
@@ -120,6 +120,23 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
 提供者缺失或不支持诊断时**必须**报告 unavailable/unsupported，继续本地检查，
 **禁止**为了 doctor 下载提供者。旧提供者不能满足新下载预算时，应按能力握手选择兼容的随附版本。
 
+**查询的联网（mcpp >= 2026.12.6.1）。** 每个命令对网络的使用由四条规则决定：
+
+1. 命令的整个回答所需而 home 没有的内容，缺省从网络取得，标准错误写明在取什么。
+2. 回答可以分级时，命令给出 home 已有的内容所能回答的部分，**禁止**为其余部分联网，并写明取得它们的写法。
+3. `--offline`（`--deny network`、`MCPP_OFFLINE`、`[build] offline`）下**禁止**联网：能回答的部分照常回答，回答不了的部分写明
+   缺什么与取得它的写法；整个回答都缺时以退出码 5 结束（SPEC-003）。
+4. 未写 `--offline` 而网络不可达时，回答与离线相同，另有网络警告与收尾的 `tip:`。
+
+| 命令 | 缺省的联网 | 离线或不可达时 |
+|---|---|---|
+| `-h`、命令的 `--agent-skill-doc`、`explain`、`version` | 无；不读 home | 相同 |
+| `search`、`info`（卡片）、不带版本的 `add` | 索引超过有效期时刷新；不取回载荷 | 读本地的索引，结果之前一行写明它的刷新时间；home 没有索引时离线为退出码 5，不可达为 1 |
+| `info --fetch` | 取回所选版本的一个包，不含依赖，不构建 | 退出码 5 |
+| `info <包> --agent-skill-doc` | 载荷不在 home 时取回一个包 | home 有所选版本或另一个版本时输出它并写明版本；都没有时退出码 5 |
+| `new` | 内置模板无；包的模板取回该包 | 用 home 已有的 |
+| `remove`、`clean`、`self config`、`self env`、`toolchain list`、`index list` | 无 | 相同 |
+
 ## 6. 单次运行的 `--home` 与生态一致性 已实现
 
 1. `mcpp --home <dir> <command>` **必须**与 `MCPP_HOME=<dir> mcpp <command>` 等价：`<dir>`
@@ -140,6 +157,7 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.4 | 2026-12-06 | §5：查询的联网，四条规则与逐命令的表（`search`、`info`、`info --fetch`、包的说明、`add`、`new`） |
 | v0.3 | 2026-11-21 | §5：离线时引导工具取自归档目录；引导工具在用到时检查，构建不要求 patchelf；来自目录的 home（`mcpp fetch --from`，mcpp#990） |
 | v0.2 | 2026-10-26 | 新增 §6：mcpp 与 xlings 的单次运行 `--home`、与 `self init --home` 的组合规则、xlings 的入口文件 |
 | v0.1 | 2026-10-19 | 定义两阶段单跳 home、非删除切换、Windows 选择与初始化网络边界 |

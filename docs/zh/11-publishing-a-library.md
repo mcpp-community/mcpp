@@ -219,6 +219,21 @@ mcpp publish -p mlibs.math -p mlibs.unicode      # 两个成员
 tag 的模板对每个成员求值。tag 相同的成员属于同一 release；tag 不同时各有自己的校验文件
 `SHA256SUMS-<tag>`。`mcpp publish` 写出归档、校验和与描述符，不创建 tag，也不创建 release。
 
+## 写给 agent 的说明 *（mcpp 2026.12.6.1+）*
+
+使用一个库的 agent 读 `mcpp info <包> --agent-skill-doc`。没有陈述时，它读到的是包的 `README.md` 的前 100 行，那通常
+是写给浏览仓库的人看的。为此而写的说明用至多一百行陈述导入的模块、最小的程序、特性与第一次使用所需的接口；清单
+点名它：
+
+```toml
+[package]
+agent_skill_doc = "docs/skill.md"
+```
+
+文件全文输出，前言（Agent Skills 的 `name`、`description`）不输出。`mcpp publish` 拒绝包中没有或 HEAD 未跟踪的陈述
+文件（`agent-skill-doc-unpublished`），超过 300 行时给出警告。较旧的 mcpp 把这个包作为依赖读取时不报告这个键；
+用较旧的 mcpp 构建库自己的工程时，警告该键未知。
+
 ## 需要版本下限的 manifest 键
 
 多数 `[build]` 键在较旧的 mcpp 上会干净地降级：警告该键不受支持、忽略它，构建要么
@@ -243,4 +258,5 @@ tag 的模板对每个成员求值。tag 相同的成员属于同一 release；t
 - [ ] 冷解析（已删掉播种拷贝）能下载并编译
 - [ ] 消费方已升版本
 - [ ] 工作空间成员：已审阅归一化后的 `target/dist/<name>-<version>.mcpp.toml`
+- [ ] `mcpp info <包> --agent-skill-doc` 输出 agent 应读的说明
 </content>

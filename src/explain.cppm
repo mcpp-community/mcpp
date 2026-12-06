@@ -255,6 +255,9 @@ constexpr Entry kEntries[] = {
              "`mcpp publish`: the package's build program reads a file its archive does not carry -- one outside the package's directory, or one HEAD does not track (2026.11.21.1+)",
              "Track the file in git inside the package's directory, or stop reading it\n"
              "from the build program."},
+    {"agent-skill-doc-unpublished", Kind::Reason,
+             "`mcpp publish`: the file `[package] agent_skill_doc` names is not in the package, or HEAD does not track it (2026.12.6.1+)",
+             "Write the sheet at the path stated and commit it, or state the file that is."},
     {"companion-too-old", Kind::Reason,
              "a companion stated beside the toolchain (`companions = { binutils = ... }`) is older than the one the toolchain's payload declares (SPEC-006 section 2.9)",
              "Raise the companion's version to the one the toolchain's payload declares,\n"

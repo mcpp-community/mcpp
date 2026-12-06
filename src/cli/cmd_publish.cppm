@@ -191,9 +191,44 @@ int cmd_emit_xpkg(const mcpplibs::cmdline::ParsedArgs& parsed) {
 //
 // A plan that cannot be made here leaves both to the consumers' builds, and
 // says so.
+// THE SHEET A PACKAGE STATES IS IN ITS ARCHIVE (design 2026-12-06 §4.6.1):
+// `mcpp info <package> --agent-skill-doc` reads it from the payload a
+// consumer fetches, so a stated file the archive does not carry would answer
+// nothing there. A long one is said: an agent pays for every line it reads.
+static int refuse_unpublished_sheet(const std::filesystem::path& root, const mcpp::manifest::Manifest& m) {
+    const auto& stated = m.package.agentSkillDoc;
+    if (stated.empty()) return 0;
+    std::error_code ec;
+    const auto file = root / std::filesystem::path(stated);
+    if (!std::filesystem::is_regular_file(file, ec)) {
+        mcpp::build::refusal::record(mcpp::build::refusal::Code::AgentSkillDocUnpublished);
+        mcpp::ui::error(std::format(
+            "[package] agent_skill_doc names '{}', and the package has no such file\n"
+            "  help: write the sheet there, or state the file that is", stated));
+        return 2;
+    }
+    if (auto archived = mcpp::pm::archived_files(root); archived && !archived->contains(
+            std::filesystem::path(stated).lexically_normal().generic_string())) {
+        mcpp::build::refusal::record(mcpp::build::refusal::Code::AgentSkillDocUnpublished);
+        mcpp::ui::error(std::format(
+            "[package] agent_skill_doc names '{}', which HEAD does not track, so the archive does not carry it\n"
+            "  help: commit it", stated));
+        return 2;
+    }
+    std::ifstream in(file, std::ios::binary);
+    std::size_t lines = 0;
+    for (std::string line; std::getline(in, line);) ++lines;
+    if (lines > 300 && !m.package.agentSkillDocLines)
+        mcpp::diag::warning("publish", std::format(
+            "agent_skill_doc '{}' has {} lines, and an agent reads all of them; a sheet of at most 300 "
+            "lines, or `agent_skill_doc = {{ path = \"{}\", lines = <n> }}`, costs less", stated, lines, stated));
+    return 0;
+}
+
 static int refuse_before_publish(const std::filesystem::path& root) {
     auto m = mcpp::manifest::load(root / "mcpp.toml");
     if (!m) return 0;   // publish_one reports the manifest
+    if (int rc = refuse_unpublished_sheet(root, *m); rc != 0) return rc;
     const bool library = m->targets.empty()
         ? !std::filesystem::exists(root / "src" / "main.cpp")
         : std::ranges::any_of(m->targets, [](auto const& t) {

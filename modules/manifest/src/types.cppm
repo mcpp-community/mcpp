@@ -199,6 +199,19 @@ inline std::string windows_code_page_problem(std::string_view value) {
     return "\"utf-8\", \"legacy\"";
 }
 
+// The path `agent_skill_doc` states (design 2026-12-06 §4.6.1), in a manifest
+// and in an inline descriptor alike: relative to the package's root and inside
+// it. Returns an empty string when it is, and otherwise why not.
+inline std::string agent_skill_doc_problem(std::string_view path) {
+    if (path.empty()) return "the path is empty";
+    const std::filesystem::path p(path);
+    if (p.is_absolute() || p.has_root_name() || path.starts_with('/') || path.starts_with('\\'))
+        return std::format("'{}' is absolute; write it relative to the package's root", path);
+    for (auto const& part : p)
+        if (part == "..") return std::format("'{}' leaves the package; the file is inside the package", path);
+    return {};
+}
+
 struct Target {
     std::string                 name;
     // Where `[targets.<name>]` was written; 0 when the target was inferred.

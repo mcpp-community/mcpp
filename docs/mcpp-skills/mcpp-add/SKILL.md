@@ -57,9 +57,10 @@ docs/23 states the rest. A library takes `--dev` and `--build`, a tool
 
 ## Reads, writes, network
 
-Refreshes a stale index to check the name and to take the newest version
-(network); offline it reads the local index and says how old it is. Writes
-`mcpp.toml`; the next build resolves it and updates `mcpp.lock`.
+Reads the index to check the name. Without a version, refreshes a stale
+index to take the newest version (network); offline it reads the local index
+and says how old it is. Writes `mcpp.toml`; the next build resolves it and
+updates `mcpp.lock`.
 
 ## Refusals
 

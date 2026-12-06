@@ -315,13 +315,7 @@ read_agent_skill_doc(const mcpp::libs::toml::Value& v) {
     } else {
         return std::unexpected(std::string("a path, or a table of `path` and `lines`"));
     }
-    if (path.empty()) return std::unexpected(std::string("the path is empty"));
-    const std::filesystem::path p(path);
-    if (p.is_absolute() || p.has_root_name() || path.starts_with('/') || path.starts_with('\\'))
-        return std::unexpected(std::format("'{}' is absolute; write it relative to the package's root", path));
-    for (auto const& part : p)
-        if (part == "..")
-            return std::unexpected(std::format("'{}' leaves the package; the file is inside the package", path));
+    if (auto problem = agent_skill_doc_problem(path); !problem.empty()) return std::unexpected(problem);
     return std::pair{path, lines};
 }
 

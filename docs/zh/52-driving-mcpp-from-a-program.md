@@ -114,7 +114,14 @@ MCPP_CLIENT=my-agent mcpp build
 工程、home 与网络，描述的就是打印它的那个发布。面向某个具体 agent 的指令可以只有一句
 「运行 `mcpp --agent-skill-doc`」。
 
-`mcpp --help` 按分组列出命令树，末尾一行指向这些说明；`mcpp help <command>` 与
+有一种写法在运行时应答 *（2026.12.6.1+）*：`mcpp info <包> --agent-skill-doc` 输出包的作者写的说明，即
+`[package] agent_skill_doc` 或其 `README.md` 的开头（[04](04-mcpp-toml.md)），前面一段写明包、文件与行的范围。它读
+home，并取回所需的那一个载荷；离线时输出 home 持有的某个版本并写明，一个都没有时以退出码 5 结束。根说明的索引列出
+这种写法。
+
+`mcpp --help` 是一份索引 *（2026.12.6.1+）*：命令按所作用的对象分为五段（Project、Packages、Inspect、Distribute、
+Machine），一行一个；`mcpp <command> --help` 另有该命令的例子、相关的命令与其说明的一行。少用的命令与选项在
+`--help --all` 中。终端上帮助带样式并按终端的宽度折行；管道中是同一段文本，不带样式。`mcpp help <command>` 与
 `mcpp <command> --help` 同义。
 
 用法错误是一行原因加至多两行 `help:`：与未被理解的词最相近的已声明名字，以及列出可用名字的

@@ -52,7 +52,8 @@ Reads the project's `mcpp.toml` and `mcpp.lock` when run in one.
 
 - No index holds the name: `mcpp search <word>` lists those that hold it.
 - The version is not published: the message lists those that are.
-- `--fetch` or the sheet offline with nothing in the home: exit 5.
+- `--fetch` or the sheet offline with nothing in the home, or a home with no
+  index offline: exit 5.
 - A provider's package, or a package with no sheet: exit 1, with its
   repository.
 

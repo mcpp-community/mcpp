@@ -735,6 +735,7 @@ a program classifying the outcome reads `reason`:
 | `static-tls-image` | a shared image whose exact `exports` say a host loads it by `dlopen` asks for the static TLS block (`DF_STATIC_TLS`) with more than the C library serves to such an image (2026.11.27.1+) |
 | `soname-collision` | two shared libraries of one build are loaded by one name, their file name or a stated `soname` (2026.11.27.1+) |
 | `build-program-unpublished-input` | `mcpp publish`: the package's build program reads a file its archive does not carry -- one outside the package's directory, or one HEAD does not track (2026.11.21.1+) |
+| `agent-skill-doc-unpublished` | `mcpp publish`: the file `[package] agent_skill_doc` names is not in the package, or HEAD does not track it (2026.12.6.1+) |
 | `companion-too-old` | a companion stated beside the toolchain (`companions = { binutils = ... }`) is older than the one the toolchain's payload declares (SPEC-006 section 2.9) |
 | `tool-version-conflict` | two declarations name one xlings package at versions that cannot both hold |
 | `shared-library-cxx-runtime` | a dependency's C++ shared library in a graph whose C++ runtime is a package, with no private copy stated |
@@ -1325,9 +1326,12 @@ mcpp search [keyword] --format json
 ```
 
 `data` is `keyword` (`""` when none was given, which lists every package) and
-`packages`: one record per package, with `id` (`namespace:name`), `namespace`,
-`name`, `index`, `description`, `licenses`, `repo` and `versions` (newest
-first). Each index is read once; the command needs no project.
+`packages`: one record per package, with `id` (`namespace:name`), `identity`
+(the name `mcpp add` takes: `namespace.name` for an mcpp package, `index:name`
+for a provider's package, 2026.12.6.1+), `kind` (`package` or `tool`,
+2026.12.6.1+), `namespace`, `name`, `index`, `description`, `licenses`, `repo`
+and `versions` (newest first; an alias such as `latest` is not one). Each index
+is read once; the command needs no project.
 
 A package of an mcpp index carries `features` (2026.11.21.1+): the answer for
 the newest version (the first of `versions`), read from what the home holds; the query installs
@@ -1370,6 +1374,17 @@ not an mcpp package), `stated` (`table` and `version` when the project's
 manifest names the package, else `null`), `locked` (the version `mcpp.lock`
 holds, else `null`) and `add` (the `mcpp add` line for `version`). Nothing is
 installed.
+
+2026.12.6.1 adds `identity` and `kind` (as in `mcpp.search`), accepts a
+provider's package (`xim:fx`: `kind: "tool"`, `features`, `manifest` and
+`agentSkillDoc` are `null`), and adds what the home holds of `version`:
+`manifest` (`state`: `read`, `not-fetched` or `unreadable`; `from`: `index` or
+`payload`; `version`, the version read when the home holds only another),
+`modules` (`name`, and `feature` for a module a feature adds), `dependencies`
+(`name`, `requirement`: the version, `path` or `git`), `buildDependencies` (`name`,
+`reexport`), `templates`, and `agentSkillDoc` (`state`, `path`, `lines`,
+`stated`, `description`). Inside a project, `version` is the one `mcpp.lock`
+holds. `--fetch` downloads the one payload first.
 
 ### `mcpp.index` — the registries and the project's indexes
 

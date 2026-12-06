@@ -63,7 +63,7 @@ E2E commands{"commands", s::home_fixture, [] {
         expect(fatal(out.starts_with("mcpp " + expected))) << "Version mismatch: mcpp.toml=" << expected << ", --version='" << out << "'";
         // The help itself is the command tree's (tests/e2e/cli/usage.cpp).
         r = s::mcpp({"--help"}, here);
-        for (std::string_view w : {"PROJECT COMMANDS:", "    new ", "    build "})
+        for (std::string_view w : {"Project:", "\n  new ", "\n  build ", "Packages:", "Machine:"})
             expect(fatal(e2e::contains(r.out, w))) << "--help missing '" << w << "'";
         e2e::expect_diagnostic("unknown command 'doesnotexist'");
         r = s::mcpp({"doesnotexist"}, here);

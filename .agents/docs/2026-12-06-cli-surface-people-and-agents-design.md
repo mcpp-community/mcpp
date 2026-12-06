@@ -5,7 +5,7 @@ status: active
 
 # 命令行表面的两种读者：帮助与固定输出的版式和样式、包的种类与信息、包自带的 agent 说明
 
-**日期：** 2026-12-06 · **版本：** v3（待评审；v2：包的说明经 cmdline 的主题应答、`mcpp add` 接受提供者的包、`search` 的
+**日期：** 2026-12-06 · **版本：** v4（已实现于 mcpp 2026.12.6.1、mcpplibs.cmdline 0.4.0；实现中的修订与发现见 §11；v2：包的说明经 cmdline 的主题应答、`mcpp add` 接受提供者的包、`search` 的
 信息量、mwrap 只写一句规范、收尾的一行统一为 `tip:`；v3：`info` 的回答分级与取回的规则、`add --when`、无版本的 `add`、
 联网与离线一节；自我评审见 §10） ·
 **基线：** mcpp main `332fea76`（2026.12.4.1）、mcpplibs.cmdline 0.3.0（mcpp 所钉为 0.2.0）、xlings 2026.12.5.3（mcpp 所钉为
@@ -809,3 +809,43 @@ v3 的发现：
 二级命令按同一规则，例：`self init` — Create or repair the home；`self doctor` — Check the home and report problems；
 `self env` — Print the paths and the toolchain in use；`self config` — Show or change the configuration；
 `toolchain default` — Set the default toolchain；`index update` — Refresh the indices；`cache gc` — Collect entries to a budget。
+
+## 11. 实现的修订（v4）
+
+### 11.1 与设计不同之处
+
+| 条目 | 设计 | 实现 | 依据 |
+|---|---|---|---|
+| cmdline 的接口 | `help_text` 与 `example`、`related` | 另有 `help_text_at(path, level)`、`answer_flag` 的 `level` 参数、快照（`snapshot`）的 `group` | 单元测试按路径与级别遍历每一份帮助，核对去掉转义后与无色输出相同；根说明的任务表与帮助的分段按快照比较 |
+| 帮助的 `Arguments` 一段 | 命令的帮助列出参数 | 不单列：参数在 `Usage` 一行，取值在选项的值名里 | 40 字符的一句话与例子已说明参数；单列的一段对每个命令只重复一个词 |
+| #1043 与 `mcpp.lock` | 重复定义一律为错误 | 清单的读取拒绝；`mcpp.lock` 以后一次定义为准 | 锁由 mcpp 写出，较旧的版本可能写出重复的表；下一次解析重写它 |
+| 规范形式的比较 | 按键的文本 | 冲突的检查按带引号的路径比较：`"a.b"`（一个键）与 `a.b.c`（两层之下的键）不同 | TOML 中两者不冲突；按文本比较会把规范形式本身报为冲突 |
+| SPEC-010 §5 的分支 | `mcpp new` 的缺省分支写进 SPEC-010 | 只写进使用文档与说明 | SPEC-010 陈述 home 与网络，分支不属于它 |
+| `remove` 的联网 | 刷新过期的索引 | 不联网 | `remove` 只编辑清单，不读索引 |
+| 版本列表 | 描述符的版本表 | 不含别名（`latest = { ref = … }`） | 别名指向一个已列出的版本，列出它会被读作第二个版本 |
+
+### 11.2 xlings 的清点（§4.9 第 2 条）
+
+| 位置 | 结论 |
+|---|---|
+| 安装失败消息中的「两个以上的工程级索引」 | 删去，单元测试改为断言不再出现 |
+| `provider/xlings` 的逐项特性检查 | 保留：`unmet()` 已是一处判定；逐项检查保护未被选中的、更旧的提供者（`self doctor` 读到的） |
+| CI 注释中的早期版本下限 | 改写为现行下限 |
+| Windows 的跨卷安排、两步的修订重装、`coverage-debt.tsv` 中因 xlings 的条目 | 不存在，无改动 |
+
+### 11.3 实现中的发现
+
+1. **GCC 16.1 读取模块的递归在 8 MiB 的栈上溢出。** 帮助与说明的改动加深了 `mcpp.cli` 的接口所导入的图，
+   `import mcpp.cli` 的翻译单元以段错误终止（mcpp#1027 UP-11）；栈不设上限时同一编译成功。导入图的深度由接口的导入决定，于是本次
+   采用一条代码约定：`.cppm` 在 `module :private;` 之前只写导出的接口与它所需的导入，非导出的声明、实现与只有实现
+   用到的导入写在片段之后，实现单元并入片段（AGENTS.md §4，贡献规范）。233 个接口按此改写，18 个实现单元并入；
+   `mcpp.cli` 的接口只导入 `std` 与 `mcpplibs.cmdline`。
+2. **私有片段的两个单元沿用原文件的边。** 拆分之后接口单元保留片段的导入、实现单元没有边，片段导入一个导入本模块的
+   模块时被报为循环依赖。拆分之后重新连接各单元的边（SPEC-019 §5 第 9 条，e2e 1181）。自举版本仍有此缺陷，因而本仓库
+   按文件计的导入图须无环：`runtime/launch_env.cpp` 保持为独立的实现单元。
+3. **GCC 16.1 读取 BMI 的缺陷。** 改写 `modules/manifest` 的接口之后，导入它的分区与实现单元读 BMI 时报
+   `failed to read compiled module cluster: Bad file data`（同一份特化由多个 BMI 携带时的合并）；`build/execute` 的
+   私有片段读到隐式析构函数未求值的异常规格，视其为已删除（mcpp#1027 UP-12）。这两处按原样书写，其余接口不受影响。
+4. **路径依赖与全局依赖缓存。** cmdline 以路径依赖接入期间，全局依赖缓存给出了一个与本次编译标志不一致的 BMI
+   （`CRC mismatch`），`--cache off` 下构建成立；改为版本依赖之后不再出现。
+

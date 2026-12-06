@@ -118,23 +118,30 @@ mcpp cache gc --older-than 60d
 早于该记录写出的目录以目录自身的时间计。
 移除一个目录，该工程的下一次规划只需重新写出它（mcpp#969）。
 
-## 一个包已发布的版本
+## 找到一个包，读一个包
 
-`mcpp search` 按子串匹配，并在每个命中行后附上该包发布的版本 —— 跨描述符
-的 per-OS 表合并，按 semver 降序：
+`mcpp search <词>` 列出名字或描述含有该词的包，一行一个——可复制的名字、最新版本、描述——分为两段
+*（2026.12.6.1+）*：库，`mcpp add` 写入依赖表、代码导入它；工具与运行时，`mcpp add` 写入 `[xlings.workspace]`
+（[23](23-the-project-environment.md)）：
 
 ```
 $ mcpp search imgui
-  compat:imgui          Dear ImGui immediate-mode GUI library core sources  (1.92.8, 1.92.8-docking)
-  mcpplibs:imgui        C++23 module package for Dear ImGui core and GLFW/OpenGL3 backends  (0.0.6, 0.0.5, 0.0.4, ...)
+Libraries (4):
+  mcpplibs.imgui         1.93.0   C++23 module package for Dear ImGui core and GLFW/OpenGL3 backends
+  compat.imgui           1.93.0   Dear ImGui immediate-mode GUI library core sources
+  mcpplibs.mwrap.imgui   1.93.0   imgui-m upstream-preserving C++23 module wrapper
+  ocornut.imgui          1.93.0   Dear ImGui 1.92.8 core and GLFW/OpenGL3 backend modules for mcpp (import imgui.core;)
+tip: mcpp info <name> shows one package; mcpp add <name> adds it to [dependencies]
 ```
 
-末尾的 `, ...` 标记截断：默认显示三个版本，没有这个标记就说明列表是完整的。
-`--all-versions` 打印全部。一个描述符读不到的包，按两列输出 —— 版本列表是
-尽力而为的展示，从不会让 search 失败。
+每一段中，名字恰为该词的在前，其后是以它开头的、含有它的与描述匹配的。`--all-versions` 加上包发布的全部版本，
+跨描述符的 per-OS 表合并；`latest` 这样的别名不是版本。索引过期而不能刷新时，search 读本地的索引并写明它的时间。
 
-`mcpp info <namespace>.<name>[@<version>]` 展开一个包：全部版本与最新版本（或所指版本）发布于哪些系统、许可证与
-仓库、是否为 mcpp 包及其 feature、工程对它写了什么与锁定了什么，以及 `mcpp add` 的一行（2026.12.4.1+）。
+`mcpp info <名字>[@<版本>]` 以一张卡片展示一个包：版本与系统、许可证与仓库、索引与 `mcpp add` 的一行；库另有
+种类、特性、依赖，载荷在 home 中时还有其源文件声明的模块与说明（2026.12.4.1+；按 home 所持有的分级 2026.12.6.1+）。
+缺省不取回任何内容；末行写明 `--fetch` 会补上什么，`--fetch` 只下载这一个包，不含依赖，不构建。工程之内显示的版本
+是 `mcpp.lock` 所锁的版本。`mcpp info <名字> --agent-skill-doc` 输出包的作者写给 agent 的用法（[04](04-mcpp-toml.md)
+`agent_skill_doc`），home 没有载荷时取回它。
 
 `mcpp add` 在一个名字解析不到时，携带同样的信息。建议里给出该写的命名
 空间，以及它背后的版本：

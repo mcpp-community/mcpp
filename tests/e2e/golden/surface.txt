@@ -16,6 +16,7 @@ command emit surface
 command emit xpkg
 command explain
 command fetch
+command help
 command index
 command index add
 command index list
@@ -69,6 +70,7 @@ flag --system
 flag --verbose
 flag add --build
 flag add --dev
+flag add --when
 flag build --accel
 flag build --cache
 flag build --cap
@@ -148,7 +150,9 @@ flag fetch --to
 flag fetch --toolchain
 flag fetch --workspace
 flag index list --format
+flag info --fetch
 flag info --format
+flag info --lines
 flag new --list-templates
 flag new --template
 flag new --vcs
@@ -360,6 +364,7 @@ key toolchain
 key xlings
 reason accel-backend-undeclared
 reason accel-mismatch
+reason agent-skill-doc-unpublished
 reason ambiguous-request
 reason apple-sdk-absent
 reason artifact-unavailable-offline

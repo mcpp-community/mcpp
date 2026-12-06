@@ -4,6 +4,69 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.6.1] - 2026-12-06
+
+### Added
+
+- `[package] agent_skill_doc` states the usage of a package its author writes for agents: a path,
+  printed whole, or `{ path = "...", lines = N }`; without it, the first 100 lines of the
+  package's `README.md`. `mcpp info <package> --agent-skill-doc` prints it under a header that
+  names the package, the file and the lines, fetching the one payload when the home does not hold
+  it; `--lines <n|all>` changes the count; offline it prints a version the home holds, named, and
+  exits 5 when there is none. A descriptor states the same key in its `mcpp` segment. `mcpp
+  publish` refuses a stated file the package does not carry or HEAD does not track
+  (`agent-skill-doc-unpublished`) and warns of one over 300 lines (SPEC-004 §15, docs/04).
+- `mcpp info` is a card graded by what the home holds: the descriptor's rows always (versions,
+  systems, license, repository, index, the `add` line); the manifest's kind, features,
+  dependencies and build dependencies; once the payload is in the home, the modules its sources
+  declare, its templates and its sheet. `--fetch` downloads the one package, no dependency and no
+  build; the last line says what it adds. Inside a project the version shown is the locked one.
+  The `mcpp.info` envelope gains `identity`, `kind`, `manifest`, `modules`, `dependencies`,
+  `buildDependencies`, `templates` and `agentSkillDoc` (docs/50).
+- `mcpp add xim:<name>[@<version>]` writes a tool or a runtime into `[xlings.workspace]`, with
+  `--when <build|run|dev>`; `mcpp remove xim:<name>` takes it out. `mcpp add` without a version
+  writes the newest version the index publishes for this system, exactly. `mcpp info` and
+  `mcpp search` accept a provider's package.
+- `mcpp search` lists libraries and tools in two sections, each by relevance, one line a package
+  with the name `mcpp add` takes; the `mcpp.search` envelope gains `identity` and `kind`.
+- Each command's help shows examples, related commands and the line of its sheet; the root sheet's
+  index lists the forms answered at run time (mcpplibs.cmdline 0.4.0).
+- A source whose private module fragment imports a module that imports its own builds: the two
+  units of a split source have the edges of their own imports (SPEC-019 §5 item 9).
+
+### Changed
+
+- `mcpp --help` is an index in five sections by what a command acts on (Project, Packages,
+  Inspect, Distribute, Machine), one short line each; rarely used commands and options are under
+  `--help --all`. On a terminal the help and the reports are styled and wrapped to its width; in
+  a pipe the text is the same without escapes (SPEC-012 §3.1).
+- `self config`, `self env`, `self doctor`, `toolchain list` and the `info` card are reports of
+  one layout: section headings and aligned rows, asides in parentheses.
+- `mcpp new` reports one line, `Created ... at ./<dir> (git repository, branch main)`, then a
+  `tip:` with the next command. The repository's initial branch is `init.defaultBranch` of the
+  git configuration, else `main` (before: git's default, `master`).
+- `mcpp clean` says what it removed and its size, or `Removed nothing: target/ does not exist`.
+- `mcpp add` writes the canonical form of a package beside a package of its namespace: the shorter
+  key quoted, the longer ones dotted, an existing shorter key quoted when a longer one joins it.
+- The bundled xlings is 2026.12.5.3 (protocol 1.20).
+- `search`, `info`, and `add` taking the newest version refresh a stale index, or read the local
+  one and say how old it is (SPEC-010 §5).
+- The sheets of `add`, `search`, `info`, `build`, `run`, `test`, `new`, `clean` and `remove`
+  state the two kinds of package and the project environment; the root sheet states the order in
+  which a library is chosen, with `mcpplibs.mwrap` for an established C or C++ library.
+
+### Fixed
+
+- A manifest that defines a key twice, writes a dotted key or a header into an inline table, or
+  makes one key both a value and a table is refused with both keys and both lines; before, the
+  later definition replaced the earlier one or was merged into the table. A dependency key that is
+  a value and the prefix of another is reported once, with the line that quotes it
+  (mcpp#1043). `mcpp.lock` is read with the later definition taking effect.
+- `mcpp info` accepts the name `mcpp search` prints, and `mcpp add` no longer writes a provider's
+  package into `[dependencies]`.
+- The install failure no longer attributes a failure to the resolution gap of two project indices,
+  which the bundled xlings closed (xlings#374).
+
 ## [2026.12.4.1] - 2026-12-05
 
 ### Added

@@ -60,16 +60,31 @@ A quoted key with dots, `"mcpplibs.cmdline" = "0.0.2"`, is one TOML key whose
 name contains dots. mcpp reads it as the selector those dots spell, warns that
 the spelling is deprecated (since 2026.11.8.1, removed from 2027.2; docs/51)
 and names the unquoted key that replaces it: `mcpplibs.cmdline = "0.0.2"`.
-A package and a package of its namespace in one table, `mcpplibs.mtest` and
-`mcpplibs.mtest.gtest`, cannot both be written unquoted -- one name would be a
-value and a table -- so the quoted key of one of them is their spelling and is
-not deprecated:
+A package and a package of its namespace in one table, `mcpplibs.mwrap` and
+`mcpplibs.mwrap.opencv`, cannot both be written unquoted -- one name would be a
+value and a table -- so the quoted shorter key is their spelling and is not
+deprecated. One prefix serves any number of longer keys *(2026.12.6.1+)*:
 
 ```toml
-[dev-dependencies]
-mcpplibs.mtest         = "0.11.3"
-"mcpplibs.mtest.gtest" = "0.11.3"
+[dependencies]
+"mcpplibs.mwrap"      = { version = "0.1.0", features = ["zlib"] }
+mcpplibs.mwrap.opencv = "4.12.0"
+mcpplibs.mwrap.zlib   = "1.3.2"
 ```
+
+Written unquoted, the manifest is refused once, at the shorter key, with the
+line that fixes it:
+
+```
+error: mcpp.toml:7: `mcpplibs.mwrap` is a value here, and a table for `mcpplibs.mwrap.opencv` (line 8) and 1 more key
+  help: quote the shorter key: "mcpplibs.mwrap" = { version = "0.1.0", features = ["zlib"] }
+```
+
+A key written twice, and a dotted key or a header into an inline table
+(`a = { version = "1.0" }`, then `a.features = [...]`), are refused alike: TOML
+defines each once *(2026.12.6.1+; before, the later definition replaced the
+earlier one or was merged into the table)*. The longer key quoted, the form
+mcpp wrote before, is still read.
 
 ```toml
 # Path dependency (local development)
@@ -381,9 +396,13 @@ dotted key, `<ns>.<name>`, in `[dependencies]`, placed in name order among the
 keys there; a package of the default namespace is written so as well
 (`mcpplibs.cmdline = "0.2.0"`), and a bare key of the same package is replaced
 by it. A table the manifest writes as a `[dependencies.<ns>]` header keeps that
-form: the entry is the short key there, in name order. A key that would make
-another key's path a table (`mcpplibs.mtest` beside `mcpplibs.mtest.gtest`) is
-written quoted. Before 2026.12.4.1 a package of the default namespace was a bare
+form: the entry is the short key there, in name order. Of a package and a package
+of its namespace, the shorter key is written quoted and an existing one is
+quoted when a longer key joins it *(2026.12.6.1+; 2026.12.4.1 quoted the key it
+added)*. Without `@<version>`, the newest version the index publishes for this
+system is written, exactly *(2026.12.6.1+; before, a version was required)*.
+`mcpp add xim:<name>` writes a tool or a runtime into `[xlings.workspace]`
+([docs/23](23-the-project-environment.md)). Before 2026.12.4.1 a package of the default namespace was a bare
 key and an entry went first in its table. `--dev`
 writes `[dev-dependencies]` and `--build` writes `[build-dependencies]`;
 `mcpp remove` takes the same flags and removes from `[dependencies]` without

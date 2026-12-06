@@ -267,7 +267,7 @@ main = "src/main.cpp"
         r = p.mcpp({"clean"});
         expect(fatal(e2e::succeeded(r))) << "E: mcpp clean failed\n" << r.err;
         expect(fatal(r.out.empty())) << "E: mcpp clean wrote to standard output\n" << r.out;
-        expect(fatal(e2e::contains(r.err, "Cleaned"))) << "E: mcpp clean does not say on standard error what it cleaned";
+        expect(fatal(e2e::contains(r.err, "Removed"))) << "E: mcpp clean does not say on standard error what it removed";
     };
 
     "866 both streams on one pipe keep their order and json stays clean"_test[s::unix_shell][s::python3] = [] {

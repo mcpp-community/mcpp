@@ -207,7 +207,7 @@ int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
     // The newest version is the index's answer: read it fresh (design
     // 2026-12-06 §4.10), or say how old the local one is.
-    if (version.empty()) mcpp::pm::refresh_for_query(*cfg);
+    if (version.empty() && !mcpp::pm::refresh_for_query(*cfg)) return mcpp::pm::no_local_index();
 
     // Canonical CLI syntax is `[ns.]name@version`. A colon names a provider's
     // package (`xim:fx`), which goes to the project environment; for an mcpp
@@ -449,8 +449,11 @@ int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (!detail::write_manifest(manifestPath, *edited)) return 2;
 
     // The result, then where its usage is (design 2026-12-06 §4.4, §4.6.3).
-    mcpp::ui::status("Added", std::format("{} {} to [{}]", canonicalSelector, version, table));
-    mcpp::diag::closing("add", std::format("mcpp info {} --agent-skill-doc prints its usage", canonicalSelector));
+    // The full identity, as the manifest now states it and as `mcpp info` takes it; the selector
+    // form elides the default namespace.
+    const auto identity = ns.empty() ? shortName : std::format("{}.{}", ns, shortName);
+    mcpp::ui::status("Added", std::format("{} {} to [{}]", identity, version, table));
+    mcpp::diag::closing("add", std::format("mcpp info {} --agent-skill-doc prints its usage", identity));
     return 0;
 }
 
