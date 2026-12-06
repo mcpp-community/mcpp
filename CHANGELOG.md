@@ -4,6 +4,14 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- Compiler-run state retains the supplied workspace spelling for operational paths, while canonical
+  output identity still names its configuration. Owner and gate locks remain enabled when the
+  workspace is reached through an allowed alias (#1048; SPEC-011 §5.2).
+
 ## [2026.12.6.2] - 2026-12-06
 
 ### Changed

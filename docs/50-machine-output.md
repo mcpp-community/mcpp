@@ -1306,6 +1306,12 @@ optimistically: a lock another run wrote while this one resolved is not
 overwritten, and the run stops with `[lockfile-concurrent]`. The contract is
 [docs/specs/concurrency.md](specs/concurrency.md).
 
+Unreleased: compiler-run state remains under the supplied workspace's
+`.mcpp/compiler-runs/` directory. Its operational paths retain the absolute,
+lexically normalized workspace spelling; canonical output identity still names
+the configuration. A redirected `target/<triple>` does not move the owner state
+into that output cache. The exclusive gate and owner locks remain required.
+
 ## 12. The caller's name, colour, and the home of one run *(mcpp 2026.10.26.1+)*
 
 - `MCPP_CLIENT=<name>` names the caller (an IDE's backend, an agent's host) in

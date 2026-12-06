@@ -223,6 +223,7 @@ import mcpp.build.record;       // the compile's measurement (design 2026-11-20 
 import mcpp.build.depfile;
 import mcpp.build.command_line;
 import mcpp.build.stage;
+import mcpp.build.schedule.run_paths;
 import mcpp.buildopt.keep;
 import mcpp.diag;
 import mcpp.home;
@@ -818,39 +819,8 @@ RunScope& RunScope::operator=(RunScope&&) noexcept = default;
 RunScope::~RunScope() = default;
 
 namespace {
-// Where a configuration's compiler-run state lies:
-// `<work>/.mcpp/compiler-runs/<hash of the canonical output directory>/`.
-// The runs of an output directory, beside the project's target/, named after
-// the directory's canonical spelling.
-std::filesystem::path runs_root(const std::filesystem::path& work, const std::filesystem::path& canonical) {
-    return work / ".mcpp" / "compiler-runs" / mcpp::toolchain::hash_string(mcpp::home::spelling(canonical));
-}
-
-struct RunsLocation { std::filesystem::path canonical, work, root; };
-std::expected<RunsLocation, std::string> locate_runs(const std::filesystem::path& outputDir) {
-    std::error_code ec;
-    const auto spelled = std::filesystem::absolute(outputDir, ec).lexically_normal();
-    if (ec) return std::unexpected("cannot identify the compiler-run output directory");
-    RunsLocation at;
-    at.canonical = std::filesystem::weakly_canonical(spelled, ec);
-    if (ec) return std::unexpected("cannot identify the compiler-run output directory");
-    // Locate work BEFORE resolving output symlinks: target/<triple> may point
-    // at a disposable cache. Locks remain beside target/, independently of
-    // clean and MCPP_HOME; the canonical output still identifies the slots.
-    const auto target = spelled.parent_path().parent_path();
-    at.work = std::filesystem::weakly_canonical(
-        target.filename() == "target" ? target.parent_path() : spelled.parent_path(), ec);
-    if (ec) return std::unexpected("cannot identify the compiler-run work directory");
-    at.root = runs_root(at.work, at.canonical);
-    return at;
-}
-
-// The runs of a plan with a directory of its own (design 2026-11-27 §3.7.1),
-// apart from the configuration's: named after the plan's directory as the
-// configuration's are after its own.
-std::filesystem::path plan_runs_root(const RunsLocation& at, const std::filesystem::path& relative) {
-    return runs_root(at.work, (at.canonical / relative).lexically_normal());
-}
+using run_paths::locate_runs;
+using run_paths::plan_runs_root;
 
 std::expected<void, std::string> retire_runs_at(const std::filesystem::path& root,
                                                 const std::filesystem::path& outputDir);
