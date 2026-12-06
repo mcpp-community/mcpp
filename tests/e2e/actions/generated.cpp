@@ -188,6 +188,13 @@ int main() {
         s::project app{tmp / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nproto = { path = \"../proto\" }\n"},
                                      {"src/main.cpp", "#include <cstdio>\nimport proto;\nint main() { std::printf(\"ANSWER=%d\\n\", proto_answer()); }\n"}}};
         expect(fatal(e2e::succeeded(app.mcpp({"build"})))) << "a dependency whose action generates its only header did not build";
+        // The graph is read as the build that compiled the package wrote it. A later command that
+        // does not replay the graph plans again, finds the package's units in the home's cache the
+        // build filled, and stages them: its graph has no compile edge of the package (CI,
+        // 2026-12-06: `mcpp run` planned again in a home other programs of the run write to).
+        const auto nj = ninja_file(app.at("target"));
+        expect(fatal(nj.has_value())) << "no build.ninja";
+        const auto ninja = s::read_file(*nj);
         expect(eq(s::last_line(app.mcpp({"run"}).out), std::string{"ANSWER=42"})) << "expected ANSWER=42 from the generated header";
         // A path dependency's build program runs into the home's output directory (SPEC-004 §9
         // item 18), else into the project's.
@@ -196,9 +203,6 @@ int main() {
         expect(fatal(hdr.has_value())) << "no proto_generated.h anywhere";
         expect(fatal(fs::file_size(*hdr) > 0)) << hdr->string() << " is empty — the placeholder, not the generator's output";
         expect(e2e::contains(s::read_file(*hdr), "PROTO_ANSWER")) << hdr->string() << " is not what gen.sh writes";
-        const auto nj = ninja_file(app.at("target"));
-        expect(fatal(nj.has_value())) << "no build.ninja";
-        const auto ninja = s::read_file(*nj);
         std::smatch m;
         const bool any = std::regex_search(ninja, m, std::regex{R"((^|\n)build (mcpp-actions-[^ ]*proto[^ ]*) : phony)"});
         expect(fatal(any)) << "no action phony was emitted for the dependency";

@@ -2120,8 +2120,12 @@ int run(int argc, char** argv) {
     auto parsed = app.parse(trimmed_argc, trimmed_argp);
     if (!parsed) {
         // `--help` / `--version` come back as a non-error "failure": the
-        // parser handled them and printed. Nothing to add, nothing to report.
-        if (!parsed.error().is_error()) return 0;
+        // parser handled them and printed. Nothing to add; `help <command>`
+        // is a command of the surface and is recorded as one.
+        if (!parsed.error().is_error()) {
+            mcpp::cli::record_answered(app, parsed.error(), trimmed_argc, trimmed_argp);
+            return 0;
+        }
         return usage_error(parsed.error(), std::span(trimmed_argp + 1, trimmed_argp + trimmed_argc));
     }
     // `--agent-skill-doc` is answered here, after the parse and before any
