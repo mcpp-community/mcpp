@@ -172,9 +172,9 @@ int main() {
     };
 
     "1066 a merged version withdraws its requests"_test = [] {
-        // The app asks for mcpplibs.os ^0.4.1 (the newest, over openkal 0.25); a path library pins
-        // 0.4.1 (over openkal 0.24). The merge takes os down to 0.4.1, and the requests the newer
-        // version made leave the graph with it.
+        // The app asks for mcpplibs.os ^0.4.1 (the newest, over a newer openkal; any 0.4.x above
+        // 0.4.1, 0.4.10 included); a path library pins 0.4.1 (over openkal 0.24). The merge takes os
+        // down to 0.4.1, and the requests the newer version made leave the graph with it.
         const auto tmp = s::case_dir();
         s::project{tmp / "anchor", {{"mcpp.toml", "[package]\nname    = \"anchor\"\nversion = \"0.1.0\"\n[targets.anchor]\nkind = \"lib\"\n[dependencies]\nmcpplibs.os = \"0.4.1\"\n"},
                                     {"src/anchor.cppm", "export module anchor;\nexport int anchor_answer() { return 1; }\n"}}};
@@ -183,7 +183,7 @@ int main() {
         auto plan = app.mcpp({"build", "--configure-only"});
         expect(fatal(e2e::succeeded(plan))) << "the merged graph was refused";
         expect(s::lacks(s::text(plan), "irreconcilable")) << "a request of a replaced version was kept";
-        expect(s::has_line(s::text(plan), R"(Merged mcpplibs\.os 0\.4\.[2-9] ⨯ 0\.4\.1 → v0\.4\.1)")) << "os was not merged down to the pinned version";
+        expect(s::has_line(s::text(plan), R"(Merged mcpplibs\.os 0\.4\.(?:[2-9]|[1-9][0-9]+) ⨯ 0\.4\.1 → v0\.4\.1)")) << "os was not merged down to the pinned version";
         // `grep -A2 '^[package."<name>"]' mcpp.lock`: the header and the two lines after it.
         const auto lock = app.read("mcpp.lock");
         auto entry = [&](std::string_view name) {
