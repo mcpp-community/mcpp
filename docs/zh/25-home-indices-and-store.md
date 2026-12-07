@@ -152,7 +152,8 @@ archives = ["/srv/mcpp-archives"]
 `[build] offline`）不询问网络：home 缺少的载荷从缓存或目录安装，所有来源都没有的
 被拒绝（`artifact-unavailable-offline`，05 —— 依赖，「离线构建与 mcpp fetch」）。
 `mcpp.toml` 写明的工程之外的目录提示一次：别的机器没有它，机器的目录应写在
-`config.toml` 中。
+`config.toml` 中。同一条提示（`machine-path-in-manifest`）也用于工程的清单以绝对路径指名的补丁
+（05 —— 依赖，「依赖的补丁」）：清单不能搬到别的机器，补丁应相对声明它的清单来写。
 
 upstream（§3）与归档目录是不同事物的来源，两者并存：upstream 中已安装的载荷按链接
 发布；归档经校验后安装。

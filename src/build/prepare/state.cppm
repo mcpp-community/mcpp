@@ -250,6 +250,10 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         // A variant's patches, as its edge stated them (absolute paths), for
         // the lock (design 2026-11-02 §14.1).
         std::vector<std::string> patches;
+        // How the edge's manifest wrote them and where it lives (DependencySpec): what the lock
+        // needs to write each patch as a document path (SPEC-020 §10).
+        std::vector<std::string> patchesDeclared;
+        std::string              patchesOrigin;
         // `constraint`, by who asked: a request made by a version a merge has
         // since replaced is withdrawn with that version (supersededRequesters).
         std::vector<std::pair<std::string, std::string>> constraintsBy;

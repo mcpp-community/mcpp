@@ -54,7 +54,7 @@ find：tag 的提交与树，以及验证了这棵树的 ci.yml 运行
   → 镜像到 xlings-res/mcpp 的 GitHub 端
   → 以封存的 manifest 向 openxlings/xim-pkgindex 开索引 PR
   → [手动发布且带 `gitcode` 时，镜像到 xlings-res/mcpp 的 GitCode 端]
-  → workflow_run 钩子触发 ci-fresh-install
+  → workflow_run 钩子触发 ci-fresh-install（其 gate 在索引服务该版本后才运行矩阵）
 ```
 
 发布只在带 `gitcode` 启动时镜像 GitCode（`gh workflow run release.yml -f gitcode=true`；2026.11.14.1+）。
@@ -63,8 +63,16 @@ GitHub runner 向 GitCode 的上传约 0.012 MB/s：v2026.11.13.1 在其上用�
 PR（§3）：
 
 ```bash
-GITCODE_TOKEN=... MIRROR_HOSTS=gtc bash .github/tools/mirror_res.sh mcpp <version>   # PATH 上需有 gtc
+MIRROR_GITCODE_ACCOUNT=<账户> MIRROR_HOSTS=gitcode bash .github/tools/mirror_res.sh mcpp <version>   # PATH 上需有 gitany
 ```
+
+GitCode 一支是一份 [gitany](https://github.com/Sunrisepeak/gitany) 计划（2026.12.7.2+；此前用 `gtc`）：确保 release 存在、
+上传每个资产、读回并比对其 sha256。发布工作流以本仓库钉住的 xlings 安装 `GITANY_VERSION` 所指的 gitany
+（2026.12.6.3），并以 `GITANY_TOKEN_GITCODE`（秘密 `GITCODE_TOKEN`）给它账户；本地运行则以 `MIRROR_GITCODE_ACCOUNT`
+指名 gitany 中已配置的账户（`gitany auth list`）。脚本在上传之前以 `gitany auth test` 检查账户，最多运行计划三次
+（已完成的资产第二次为 `unchanged`；同名而字节不同是冲突，退出 8，不覆盖任何东西），最后以匿名 `--verify` 读回计划：
+每个资产从其公开 URL 下载，sha256 与上传字节的摘要比对。该闸门是这次读回，不是 HTTP 状态。运行可重复，
+`MIRROR_HOSTS=gtc` 被拒绝并提示新值。
 
 **提升或构建（2026.11.21.1+）。** 四个构建是 `release-build.yml`，`ci.yml` 的 `full` 档也运行它；在那里
 Linux 的单元与 C++ e2e 分片测试 Linux 归档中的程序。通过的 `full` 运行留下 artifact `verified-<tree>`。
@@ -204,8 +212,20 @@ $(find "$XLINGS_HOME" -name mcpp -type f -path '*/bin/*' | head -1) --version
 **索引传播不是即时的。** `xim-pkgindex` 是以 CDN artifact 而非 git clone
 的形式到达客户端的，所以刚合并的 bump 会有一段时间不可见（2026-07-30 实测
 约 5 分钟，记录在案的上限约 40 分钟）。clean-room 里仍然报旧的 `latest`
-不是失败，是**还没追上**。`ci-fresh-install` 的 `wait-index` job 正是把
-这件事编码成了 15 分钟有界等待。
+不是失败，是**还没追上**。
+
+索引是否服务某个版本由一个脚本回答，`.github/tools/index_serves.py <version> [--latest]`，读的是客户端读的通道：
+`xlings-res/xim-index` 的指针文件 `xim-index-pointers.json` 指名索引 artifact（release `v<index_version>`）；脚本核对
+artifact 的 sha256 与指针所记相同，并要求 `pkgs/m/mcpp.lua` 在每个平台表里都有该版本（带 `--latest` 时，每个表的
+`latest` 也是它）。它输出一个 JSON 对象，退出 0（已服务）、1（落后：release 不足 6 小时）、3（超期）或 2（通道读不到，或
+形状是脚本不认识的；格式变化是故障，不是延迟）。`ci-fresh-install` 与 `ci-bootstrap` 的 `latest` 作业都问它，都不等待。
+
+`ci-fresh-install` 以几秒的 `gate` 作业开始。在发布工作流完成时，以及此后每小时的第 17 分钟，它解析最新 release；
+若 release tag 所指的提交已有提交状态 `ci-fresh-install`（该版本已验证），则结束；否则询问脚本。已服务：运行安装矩阵，
+其 `record` 作业写下提交状态，成功或失败。落后：本次运行以通知结束并保持绿色，下一次每小时运行再问。超期或无法判定：
+运行失败并写明处置（合入 xim-pkgindex 的 PR；检查索引仓库的 release-train 是否已发布）。失败同样被记录，并使该 release 的自动运行
+终止；手动运行（`gh workflow run ci-fresh-install.yml`）不问索引、直接运行矩阵，`-f mode=auto` 则与每小时运行同样判定。
+每日 06:00 的运行是健康检查，同样无条件运行矩阵。
 
 ## 4. 自举 pin 的定义与更新条件
 
@@ -252,7 +272,7 @@ curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index
 
 推 pin 之前，`index_version` 必须等于 xim-pkgindex `main` 的短 SHA。没有
 任何东西强制这一点，而在作业日志里，由此产生的失败与「版本名真的写错了」
-无法区分。
+无法区分。对发布本身，条件是 `python3 .github/tools/index_serves.py <version> --latest`（§3）。
 
 ## 5. `MCPP_PIN` 改为推导，以及由此产生的结果
 
@@ -260,14 +280,14 @@ curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index
 一回事：`MCPP_PIN` 是**被测版本**——永远是最新的已发布版本；而
 `.xlings.json` 是**自举来源**。
 
-现在它由 `wait-index` job 从 releases API 推导一次，所有安装 job 消费
+现在它由 `gate` job 从 releases API 推导一次，所有安装 job 消费
 同一个输出。有两条性质必须成立，而写死的字面量只买到了第一条：
 
 1. **版本必须是显式的。** 裸 `xlings install mcpp` 解析的是「runner 自己
    那份索引副本里的最新」，于是副本落后的 runner 会**悄悄测一个旧二进制
    然后报绿**。写明版本能让落后的索引以 `version not found` 响亮失败。
    推导出来的字符串与字面量一样显式。
-2. **守卫与作业必须名指同一个版本。** 2026-07-21 它们不是：索引守卫报
+2. **门与作业必须名指同一个版本。** 2026-07-21 它们不是：索引守卫报
    「index tracks 0.0.102」，10 秒后 job 装的是 0.0.100，撞上 floor 为
    0.0.101 的索引（#265）。守卫本来就推导出了正确答案，然后把它扔掉了。
    让两者吃同一个值，使这种不一致在结构上不可能发生。
@@ -308,11 +328,13 @@ curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index
 [ ] release.yml green；摘要写 "Promoted"（否则是构建，并写明原因）
 [ ] release.yml green (4 archives + immutable manifest + publish-ecosystem)
 [ ] downloaded mcpp-release.json regenerates byte-identically from public assets
-[ ] GitCode mirrored (release started with `gitcode`, or MIRROR_HOSTS=gtc locally)
+[ ] GitCode mirrored (release started with `gitcode`, or `MIRROR_HOSTS=gitcode mirror_res.sh` locally: it ends with the anonymous digest verification)
 [ ] mirrors serve all four platforms on BOTH hosts, sha256 recomputed
 [ ] merge the xim-pkgindex index PR
 [ ] index `latest` resolves to the new version in all three platform tables
 [ ] the `xim` `index_version` of xim-index-pointers.json equals xim-pkgindex `main`
+[ ] `python3 .github/tools/index_serves.py <version> --latest` exits 0
+[ ] the commit of the release's tag carries the status `ci-fresh-install` (success), written by the hourly run
 [ ] clean-room XLINGS_HOME: xlings install mcpp@<version> succeeds
 [ ] (optional) bump .xlings.json — only now, never earlier
 ```

@@ -154,6 +154,8 @@ bool step4b_apply_root_override(PrepareState& state, WorkItem& item) {
         s.gitRev = o.spec.gitRev;
         s.gitRefKind = o.spec.gitRefKind;
         s.patches = o.spec.patches;
+        s.patchesDeclared = o.spec.patchesDeclared;
+        s.patchesOrigin = o.spec.patchesOrigin;
         s.patchesDigest.clear();
         if (!o.ns.empty()) s.namespace_ = o.ns;
         s.shortName = o.shortName;

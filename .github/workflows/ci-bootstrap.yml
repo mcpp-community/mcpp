@@ -16,7 +16,9 @@ name: ci-bootstrap
 #              shim or project-scope defect, or a cold runner, is only seen here.
 #   latest     the newest release builds the tree with --strict. It runs only
 #              while the pin lags the newest release; when they are equal the
-#              developer job has already answered.
+#              developer job has already answered. It does not wait for the
+#              package index: a release the index does not serve yet is not
+#              built (index_serves.py), and the job ends green with a notice.
 #
 # --strict is the assertion. A mcpp older than the manifest warns about a key it
 # does not know, drops it and exits 0 (2026.9.24.1 against
@@ -115,9 +117,28 @@ jobs:
           if [ "$pin" = "$latest" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "::notice::.xlings.json names the newest release ($latest); the developer job covers it"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          # The release can only be installed once the package index serves it
+          # (a maintainer merges the index pull request, then the index is
+          # published). A tree built before that has nothing to install: it is
+          # not a failure of the tree. The hourly ci-fresh-install run covers
+          # the release once the index serves it; a release the index has not
+          # served for over 6 hours, or a channel this cannot read, fails here.
+          set +e
+          verdict=$(python3 -I .github/tools/index_serves.py "$latest")
+          rc=$?
+          set -e
+          echo "$verdict"
+          [ -n "$verdict" ] || rc=2
+          reason=$(printf '%s' "$verdict" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["reason"])' 2>/dev/null || echo "index_serves.py printed no verdict")
+          case "$rc" in
+            0) echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "run=false" >> "$GITHUB_OUTPUT"
+               echo "::notice::the index does not serve $latest yet ($reason); the newest release is not built here" ;;
+            3) echo "::error::the index has not served $latest for over 6 hours ($reason): merge the xim-pkgindex pull request, or check that the index repository's release train published"; exit 1 ;;
+            *) echo "::error::whether the index serves $latest cannot be determined ($reason); see .github/tools/index_serves.py"; exit 1 ;;
+          esac
 
       - name: Install xlings
         if: steps.cmp.outputs.run == 'true'

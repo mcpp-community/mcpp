@@ -113,11 +113,25 @@ class Publication(unittest.TestCase):
             name = step.splitlines()[0]
             if name == "Mirror the archives to GitCode":
                 self.assertIn("env.WITH_GITCODE == 'true'", step)
-                self.assertIn("MIRROR_HOSTS: gtc", step)
+                self.assertIn("MIRROR_HOSTS: gitcode", step)
+                self.assertIn("GITANY_TOKEN_GITCODE: ${{ secrets.GITCODE_TOKEN }}", step)
             else:
-                self.assertNotIn(".github/tools/gtc", step, name)
+                self.assertNotIn("GITANY_TOKEN_GITCODE", step, name)
                 if "mirror_res.sh" in step:
                     self.assertIn("MIRROR_HOSTS: gh", step, name)
+
+    def test_gitany_is_installed_at_one_version_before_the_gitcode_step(self):
+        names = [s.splitlines()[0] for s in self.steps()]
+        install = names.index("Install gitany")
+        self.assertLess(install, names.index("Mirror the archives to GitCode"))
+        step = self.steps()[install]
+        self.assertIn("env.WITH_GITCODE == 'true'", step)
+        self.assertIn('xlings" install "xim:gitany@${GITANY_VERSION}" -y -g -u', step)
+        self.assertRegex(self.job(), r"\n      GITANY_VERSION: '\d{4}\.\d+\.\d+\.\d+'\n")
+
+    def test_no_vendored_gtc_remains(self):
+        self.assertFalse((ROOT / ".github/tools/gtc").exists())
+        self.assertNotIn("gtc", self.job())
 
     def test_the_index_reads_the_sealed_manifest(self):
         step = next(s for s in self.steps() if s.startswith("Open the index pull request"))

@@ -2908,17 +2908,17 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             if (!it->second.is_array())
                 return std::unexpected(error(origin, std::format(
                     "[{}.\"{}\"] patches must be an array of paths", section, fqName)));
+            std::error_code ec;
+            auto dir = origin.parent_path();
+            if (dir.is_relative()) dir = std::filesystem::absolute(dir, ec);
+            spec.patchesOrigin = dir.lexically_normal().generic_string();
             for (auto& pv : it->second.as_array()) {
                 if (!pv.is_string() || pv.as_string().empty())
                     return std::unexpected(error(origin, std::format(
                         "[{}.\"{}\"] patches must be an array of paths", section, fqName)));
                 std::filesystem::path pp(pv.as_string());
-                if (pp.is_relative()) {
-                    std::error_code ec;
-                    auto dir = origin.parent_path();
-                    if (dir.is_relative()) dir = std::filesystem::absolute(dir, ec);
-                    pp = dir / pp;
-                }
+                spec.patchesDeclared.push_back(pv.as_string());
+                if (pp.is_relative()) pp = dir / pp;
                 spec.patches.push_back(pp.lexically_normal().generic_string());
             }
         }

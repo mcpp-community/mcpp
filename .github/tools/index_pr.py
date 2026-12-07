@@ -134,7 +134,7 @@ def main() -> int:
         cn = ("The release run mirrors GitCode after this pull request: merge once its "
               "`publish-ecosystem` job is green." if a.gitcode == "pending" else
               "The release run did not mirror GitCode (the `gitcode` input): the CN urls are "
-              "served once the archives are uploaded there (`MIRROR_HOSTS=gtc .github/tools/mirror_res.sh`). "
+              "served once the archives are uploaded there (`MIRROR_HOSTS=gitcode .github/tools/mirror_res.sh`, which uses gitany). "
               "Merge after that.")
         body = "\n".join([
             marker(a.project, version),

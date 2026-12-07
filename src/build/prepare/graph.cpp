@@ -1372,6 +1372,8 @@ step4b_adopt_slot(PrepareState& state, WorklistItemCtx& ctx) {
     rec.devOnly = item.devOnly;
     rec.depIndex = depIndex;
     rec.patches = held->patches;
+    rec.patchesDeclared = held->patchesDeclared;
+    rec.patchesOrigin = held->patchesOrigin;
     if (ctx.sourceKind == "version") note_request(state, rec, item);
     state.resolved[key] = std::move(rec);
     if (depIndex + 1 < state.packages.size())
@@ -2007,6 +2009,8 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
             .depIndex          = state.dep_manifests.size() - 1,
             .linkFlagsAdded    = std::move(linkFlagsAdded),
             .patches           = spec.patches,
+            .patchesDeclared   = spec.patchesDeclared,
+            .patchesOrigin     = spec.patchesOrigin,
         };
         if (sourceKind == "version") {
             state.resolved[key].constraint.clear();

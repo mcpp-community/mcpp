@@ -18,7 +18,7 @@ superseded_by: 2026-09-07-....md  # when status is superseded
 ---
 ```
 
-378 records.
+379 records.
 
 ## By subject
 
@@ -62,6 +62,7 @@ Records that declare one. Everything else is listed by date below.
 ### design
 
 - [路径的四种用途、根目录表与工具的地址：受限视图下的一致性](2026-12-07-path-uses-roots-and-tool-addresses-design.md) — active
+- [索引就绪的判定、发布后验证的触发、随文档传播的路径，与 GitCode 镜像的工具](2026-12-07-index-readiness-and-document-paths-design.md) — active
 - [陈述的闭包、单一读者与六项功能:十四项缺陷的收敛设计](2026-11-27-stated-closure-single-reader-and-feature-designs.md) — landed
 - [生态级方案：内核接口的供给与能力，派生状态的核对，存储的引用](2026-11-22-kernel-interface-and-derived-state-ecosystem-design.md) — active
 - [程序起点模型：启动者、两层入口与 `main` 的三种陈述（mcpp#845、mcpp#981）](2026-11-20-program-start-model.md) — landed
@@ -221,6 +222,7 @@ Records that declare one. Everything else is listed by date below.
 ### 2026-12
 
 - [路径的四种用途、根目录表与工具的地址：受限视图下的一致性](2026-12-07-path-uses-roots-and-tool-addresses-design.md) — active
+- [索引就绪的判定、发布后验证的触发、随文档传播的路径，与 GitCode 镜像的工具](2026-12-07-index-readiness-and-document-paths-design.md) — active
 - [命令行表面的两种读者：帮助与固定输出的版式和样式、包的种类与信息、包自带的 agent 说明](2026-12-06-cli-surface-people-and-agents-design.md) — active
 ### 2026-11
 

@@ -249,6 +249,12 @@ jobs:
       - name: The release proposes its index entry from the sealed manifest, GitCode last
         run: python3 tests/scripts/test_index_pr.py
 
+      - name: The index serves a release when clients can install it
+        run: python3 tests/scripts/test_index_serves.py
+
+      - name: The GitCode leg of the mirror is a gitany plan
+        run: python3 tests/scripts/test_mirror_res.py
+
       - name: A build restored from main's run rebuilds what changed
         run: python3 tests/scripts/test_source_mtimes.py
 

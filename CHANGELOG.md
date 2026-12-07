@@ -6,11 +6,47 @@
 
 ## [Unreleased]
 
+## [2026.12.7.2] - 2026-12-07
+
 ### Fixed
 
-- The wait of `ci-fresh-install` for the published index reads `xim-index-pointers.json`, the pointer
-  clients read, and the artifact it names. The release asset it read before serves clients up to 0.4.53
-  and no longer tracks the index, so a run triggered by a release ended in the wait's timeout.
+- `mcpp.lock` holds no absolute path for a patch. A patch that a project's manifest names relative
+  to itself is written as the way from the directory of the lock (`../../patches/p.patch`), a patch
+  that an index or git dependency's own manifest declares by its file name, and a patch that a
+  project's manifest names by an absolute path by its way when it lies inside the lock's directory
+  and by its file name otherwise, with the note `machine-path-in-manifest` once for the manifest
+  that names a path of one machine. Before, a patch outside the lock's directory was written by an
+  absolute path, so a lock committed from one machine named directories of that machine, the bill
+  of materials carried them, and the same tree gave two locks on two machines. The path is not part
+  of a variant's identity, so `--locked` is unchanged, and a lock written before is rewritten once
+  (SPEC-020 §10; mcpp#1063).
+
+### Changed
+
+- The path module gives a fifth use of a path, the document path: the way from the directory a
+  file is written in to the path it names, by names alone, with `/` on every host (`document`).
+  SPEC-020 §2.3 now separates the records of a machine, which hold addresses, from the documents a
+  project carries (SPEC-020 §10).
+- `ci-fresh-install` starts its install matrix when the package index serves the newest release,
+  not after a wait of 20 minutes that began when the release workflow ended. The `gate` job asks
+  `.github/tools/index_serves.py`, which reads what clients read (the pointer
+  `xim-index-pointers.json` of `xlings-res/xim-index`, the artifact it names and its sha256) and
+  requires the version in each platform table of the recipe; the run that finds the index behind
+  ends green with a notice, the hourly run asks again, and a release not served for six hours, or a
+  channel the script cannot read, fails. The result of the matrix is recorded as the commit status
+  `ci-fresh-install` on the commit of the release's tag, which is also what ends the hourly runs. A
+  manual run runs the matrix as before; `-f mode=auto` decides as the hourly run does. The wait it
+  replaces ended in its timeout after every release, since it read a release asset that no longer
+  tracks the index.
+- The `latest` job of `ci-bootstrap` builds the newest release only when the index serves it, so
+  that a main branch built before the index is published is not red.
+- The GitCode leg of the release mirror is one gitany plan (`gitany mirror`): the release is
+  ensured, each asset is uploaded and read back against its sha256, and the leg ends with an
+  anonymous `--verify` of the same plan. The vendored `.github/tools/gtc` is removed;
+  `MIRROR_HOSTS=gitcode` replaces `gtc`, `GITCODE_DST` and `MIRROR_LEG_DEADLINE_GITCODE` replace
+  `GTC_DST` and `MIRROR_LEG_DEADLINE_GTC`, and the account is `GITANY_TOKEN_GITCODE` in CI and
+  `MIRROR_GITCODE_ACCOUNT` locally. The release workflow installs the gitany it names
+  (`GITANY_VERSION`) with the xlings this repository pins.
 
 ## [2026.12.7.1] - 2026-12-07
 

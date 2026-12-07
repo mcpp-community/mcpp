@@ -40,21 +40,20 @@
 #    documents this ("the piece a plain install leaves alone, and the reason CI
 #    could install one version and then run another"); this path never got it.
 #
-# 3. WAIT FOR THE INDEX THE JOB ACTUALLY USES.
+# 3. RETRY FROM THE CONSUMER SIDE.
 #
-#    The workflow's wait-index job polls the index's GIT source
-#    (raw.githubusercontent.com/openxlings/xim-pkgindex). Jobs install from the
-#    PUBLISHED ARTIFACT (xlings-res/xim-index → pointer → tarball), which lags
-#    git by however long Publish Index Artifact plus release-CDN propagation
-#    takes. Measured on the 2026.8.3.5 release: wait-index reported ready and
+#    The workflow's gate job asks .github/tools/index_serves.py whether the
+#    index the jobs install from (xlings-res/xim-index: pointer, then artifact)
+#    serves the version, so a job starts only after the answer is yes. The
+#    answer is one runner's view: the release CDN propagates per edge, and the
+#    runner that asked is not the runner that installs. Measured on the
+#    2026.8.3.5 release, a guard on a different channel reported ready and
 #    every job then failed with
 #
 #        [error] package 'mcpp@2026.8.3.5' not found
 #
-#    A guard that measures a channel nobody installs from is not a guard. The
-#    retry below closes it from the consumer side, which also covers per-edge
-#    CDN skew that no central check can see: the runner that polled is not the
-#    runner that installs.
+#    The retry below closes the residue from the consumer side, where the
+#    per-edge skew is visible.
 #
 # Usage:  bash .github/tools/install_released_mcpp.sh <version> [repo_dir]
 # stdout: the resolved binary path; diagnostics go to stderr.

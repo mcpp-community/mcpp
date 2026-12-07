@@ -43,9 +43,9 @@ mcpp 有 **三个持久化版本位置**，以及 `ci-fresh-install` 的一个�
 `.xlings.json` 必须指向一个**已经发布、镜像并进入索引**的版本。因此它在 bump PR 中
 保持已有的可安装版本，直到发布收尾时才可前移。
 
-`ci-fresh-install.yml` 的 `MCPP_PIN` 不是持久化 pin：`wait-index` 从最新 GitHub
+`ci-fresh-install.yml` 的 `MCPP_PIN` 不是持久化 pin：`gate` 从最新 GitHub
 Release 推导一次，所有安装 job 消费同一个输出。绝不能手工编辑或恢复字面量
-`MCPP_PIN`，否则 index guard 和实际安装版本会再次漂移。
+`MCPP_PIN`，否则 gate 和实际安装版本会再次漂移。
 
 `.github/tools/check_version_pins.sh` 校验版本关系和 xlings pin：
 
@@ -227,7 +227,8 @@ release 规则验证最终资产，不要套用 Linux 的 strip 判断。
 1. **镜像到 `xlings-res/mcpp` 双端**（GitHub + GitCode），由
    `.github/tools/mirror_res.sh` 完成 —— 单 leg 内资产**并发上传**
    （`MIRROR_MAX_PARALLEL`，默认 8），预算是**整条 leg 的 deadline**
-   （`MIRROR_LEG_DEADLINE_GH` 600s / `_GTC` 2400s），不是 per-asset cap。
+   （`MIRROR_LEG_DEADLINE_GH` 600s / `_GITCODE` 2400s），不是 per-asset cap。GitCode 一支是一份 gitany 计划
+   （确保 release、上传、读回比对 sha256），不是逐个探测。
 2. **向 `openxlings/xim-pkgindex` 开 bump PR**（带每平台 sha256）。
 
 **为什么不是 per-asset cap**：实测（探针 PR #301）GitHub US runner 上传到
@@ -238,28 +239,37 @@ per-asset 值都不可能既安全又有用。限速是 **per-connection** 的�
 = 76/80/93s 墙钟），所以并发能叠加；但预签名是 OBS **单次 PUT** 签名，无
 multipart/无断点续传，**单文件拆不开** —— 这正是必须先把载荷 strip 小的原因。
 
-**`gtc` 的退出码两个方向都会撒谎**：PUT 头里的 `x-obs-callback` 让 OBS 存完对象
-再回调 GitCode API，回调失败就返回 `code:400 ... EOF`，而**对象其实已落盘**。
-判定上传成功**只能靠回探下载 URL**，脚本就是这么做的。
+**GitCode 一支用 gitany，不再用 `gtc`**（2026.12.7.2 起）。`gtc` 的退出码两个方向都会撒谎：PUT 头里的
+`x-obs-callback` 让 OBS 存完对象再回调 GitCode API，回调失败就返回 `code:400 ... EOF`，而对象其实已落盘；
+也有失败而报成功。旧脚本因此只能靠回探下载 URL 判定。gitany 的 `mirror --plan` 在一个命令里确保 release、
+上传并读回比对摘要，结果用词（`uploaded`、`unchanged`、`replaced`、`verified`、`failed`）与退出码
+（2 用法，3 认证，4 额度，5 远端或超时，6 摘要不符，7 不存在，8 冲突）由它声明。脚本据此：
+
+- 开始前以 `gitany auth test <账户>` 检查账户（令牌过期在这里就停，不在上传之后）；
+- 最多运行计划三次，轮间隔 `MIRROR_RETRY_PAUSE`（60 s）：gitany 记载 GitCode 在同一次运行的五到九次上传后可能以 401 拒绝，
+  稍后再运行即恢复，完成的步骤是 `unchanged`；退出 2（计划不合法）与 8（同名而字节不同）不重试，也不覆盖；
+- 以匿名 `--verify` 读回同一份计划作为 GitCode 一侧的完整性闸门，比对的是公开下载的字节摘要，不是 HTTP 状态。
+
+CI 的 `publish-ecosystem` 在带 `gitcode` 启动时先用钉住的 xlings 安装 `GITANY_VERSION` 指定的 gitany
+（`xlings install xim:gitany@<版本> -y -g -u`），账户经 `GITANY_TOKEN_GITCODE`（仓库秘密 `GITCODE_TOKEN`）传入，
+只对这一步可见。
 
 ### 本地 GitCode 补齐（2026-11-05 用户指定流程）
 
-每个发布资源在 GitHub 产出后立即下载到本地，以本地已配置的 `gtc` 补齐
-`xlings-res/mcpp` 的同版本 GitCode release，不等待 CI mirror。资源集合取自
-GitHub release 的实际资产清单，包括版本安装包、无版本别名、校验文件、源码、
-安装脚本与发布清单；后续新增资源继续补齐。资源镜像 tag 不带 `v`。
+每个发布资源在 GitHub 产出后立即以本地已配置的 gitany 账户补齐 `xlings-res/mcpp` 的同版本 GitCode release，
+不等待 CI mirror。资源集合取自 GitHub release 的实际资产清单；资源镜像 tag 不带 `v`。同一个脚本：
 
 ```bash
-gtc release upload xlings-res/mcpp <local-verified-asset> --tag <YYYY.M.D.N>
+MIRROR_GITCODE_ACCOUNT=xlings-res MIRROR_HOSTS=gitcode bash .github/tools/mirror_res.sh mcpp <YYYY.M.D.N>
 ```
 
-上传前校验本地文件的来源、大小和 SHA256；GitCode 已存在且下载校验一致的
-资源直接保留。缺失资源可并发上传，上传后实际 GET 下载并复核大小和 SHA256，
-不以 `gtc` 的退出码代替下载回验。同名资源内容不一致时先查明原因，不删除或
-覆盖既有发布字节。记录每项资产的来源、哈希、上传及下载验证结果。
+它下载 GitHub release 的资产、计算 sha256、生成计划、上传、再匿名读回；已存在且摘要相同的资产为 `unchanged`，
+同名而字节不同时退出 8、不删除不覆盖，先查明原因。需要单个文件或其他仓库时直接用 gitany：
+`gitany --account <账户> asset upload <file> --tag <版本> -R gitcode.com/<org>/<repo>`，
+再以 `gitany --anonymous mirror --plan <计划> --verify` 读回。
 
-本地补齐与 CI 构建、mirror 并行进行。索引发布仍要求四个平台构建成功、完整
-发布清单通过以及所有被索引资源实际可下载；这些条件满足后可继续索引收尾。
+本地补齐与 CI 构建、mirror 并行进行。索引发布仍要求四个平台构建成功、完整发布清单通过以及所有被索引资源实际可下载；
+这些条件满足后可继续索引收尾。
 
 ### 发布后的收尾（必须做完，否则用户装不到）
 
@@ -272,7 +282,7 @@ xlings update && xlings install mcpp@$NEW_VERSION -y
 
 # 3) bootstrap pin 收尾 —— 仅 .xlings.json；新版此时已发布、已镜像、已进索引
 sed -i "s/\"mcpp\": \"[^\"]*\"/\"mcpp\": \"$NEW_VERSION\"/" .xlings.json
-# 不编辑 ci-fresh-install.yml 的 MCPP_PIN：它由 wait-index 运行时推导。
+# 不编辑 ci-fresh-install.yml 的 MCPP_PIN：它由 gate 运行时推导。
 bash .github/tools/check_version_pins.sh   # 复核 pin 关系
 git commit -am "ci: workspace mcpp bootstrap pin -> $NEW_VERSION (released, mirrored, indexed)"
 ```
@@ -294,21 +304,26 @@ git commit -am "ci: workspace mcpp bootstrap pin -> $NEW_VERSION (released, mirr
 - 它先落地，bot 那份正确的 PR 变成冲突。解冲突时取 **bot 分支**那一侧的
   `pkgs/m/mcpp.lua` —— 它与手写后的 main 只差那几行陈旧的 `["latest"]`。
 
-**索引传播有滞后**：索引 artifact 发布后，`latest` tag 上的指针文件在 GitHub
-资产 CDN 上可能还要几分钟才更新。紧接着跑的 CI 可能仍拿到旧索引并报
-`package 'mcpp@X.Y.Z' not found` —— 这不是 release 坏了，等指针稳定后重跑即可。
+**索引传播有滞后**：索引 artifact 发布后，`xim-index-pointers.json` 在 raw 主机上可能还要几分钟才更新。
+紧接着跑的 CI 可能仍拿到旧索引并报 `package 'mcpp@X.Y.Z' not found` —— 这不是 release 坏了，
+是还没追上。`ci-fresh-install` 与 `ci-bootstrap` 的 `latest` 因此不等待：它们问
+`.github/tools/index_serves.py`，未服务时本次运行以通知结束（落后），下一次每小时运行再问；
+超过 6 小时仍未服务才失败（超期）。
 
 两个判据（都不是"文件里有这个版本字符串"）：
 
 ```bash
-# 1) 索引 main 上，latest 解析到新版本：恰好三行，每平台一行，都指向新版本
-curl -fsSL https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/pkgs/m/mcpp.lua \
-  | grep -n '\["latest"\]'
+# 1) 客户端读的通道已服务该版本：指针指名的 artifact 的 sha256 相符，
+#    且三个平台表都有该版本、`latest` 都指向它；退出 0 即已服务
+python3 .github/tools/index_serves.py <版本> --latest
 
 # 2) 推 pin 之前，指针已经跟上索引 main 的短 SHA
 curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index-pointers.json \
   | python3 -c 'import json,sys; n=json.load(sys.stdin)["indexes"]["xim"]; print(n["index_version"], n["source_commit"])'
 ```
+
+发布后的验证结果记在 release tag 所指提交的提交状态 `ci-fresh-install` 上（成功或失败）；有记录之后每小时运行不再重复。
+需要重跑：`gh workflow run ci-fresh-install.yml`（无条件运行矩阵）。
 
 滞后的量级实测过：2026-09-05 那次，指针资产 17:20:32 就替换完了，CI 17:21:23 才去解析
 （晚 51 秒），拿到的仍是上一份 artifact。所以"索引 PR 合入了"不足以放行 pin，要看指针。
@@ -345,7 +360,8 @@ gh workflow run bump-formula.yml -R mcpp-community/homebrew-mcpp
 | xlings bootstrap 失败 | xlings 版本不兼容 | 改 `src/provider/xlings/xlings.cppm::kXlingsVersion`（唯一真源），再核对引用它的 workflow 与脚本；当前 pin-check 脚本修复前不能依赖它完成扫描 |
 | macOS/Windows 构建失败 | 需要等 Linux job 先完成 | 检查 Linux job 是否成功 |
 | `slim: FAIL: ... still not stripped` | strip 工具没生效／被 pack 覆盖 | 别绕过断言——它就是为了拦住 34.8MB 的 tarball 再次发出去 |
-| mirror leg 报 `missing/unverified` | 资产没传上去或还没传播 | 先 GET 核验（**必须 GET，`curl -I` 会骗你**），gitcode 用 `gitcode.com` 直链而非 `api.` 主机；确认缺件后本地补传再 `gh run rerun --failed`（脚本幂等，已验证的资产会跳过） |
+| mirror leg 报 `missing/unverified`（GitHub 一支） | 资产没传上去或还没传播 | 先 GET 核验（**必须 GET，`curl -I` 会骗你**）；确认缺件后再 `gh run rerun --failed`（脚本幂等，已验证的资产会跳过） |
+| GitCode 一支报 `does not serve every asset with the uploaded digest` | 资产没传完，或同名资产字节不同（退出 8） | 读上面 gitany 的逐资产结果行；缺件则本地再运行脚本（完成的资产是 `unchanged`）；退出 8 先查明为什么，不删除不覆盖 |
 
 ### 缓存管理
 
@@ -386,12 +402,12 @@ gh workflow run release.yml --ref "v$NEW_VERSION"
 | `mcpp.toml` | `version = "X.Y.Z"` — 项目版本，release.yml 由它推导 tag |
 | `modules/versioning/src/version.cppm` | `MCPP_VERSION = "X.Y.Z"` — 编译期版本常量 |
 | `.xlings.json` | `workspace.mcpp` — CI bootstrap 装哪个 mcpp（发布**后**才 bump） |
-| `.github/workflows/ci-fresh-install.yml` | `MCPP_PIN` — 由 `wait-index` 从最新 release 推导，**从不手工 bump** |
+| `.github/workflows/ci-fresh-install.yml` | `MCPP_PIN` — 由 `gate` 从最新 release 推导，**从不手工 bump** |
+| `.github/tools/index_serves.py` | 索引是否服务某版本的唯一判定（指针、artifact 摘要、三个平台表） |
 | `src/provider/xlings/xlings.cppm` | `kXlingsVersion` — xlings pin 的**唯一真源** |
 | `.github/tools/check_version_pins.sh` | 版本/pin 校验 guard（**用 `bash` 跑，不能用 `sh`**） |
 | `.github/tools/slim_linux_payload.sh` | linux 载荷 strip + 断言 |
-| `.github/tools/mirror_res.sh` | 双端镜像（并发上传 + leg deadline + 完整性 gate） |
-| `.github/tools/gtc` | GitCode CLI（release create/upload、PR） |
+| `.github/tools/mirror_res.sh` | 双端镜像（GitHub 一支并发上传 + leg deadline；GitCode 一支是 gitany 计划 + 匿名读回的完整性 gate） |
 | `.github/workflows/release.yml` | Release workflow 定义（四平台 + publish-ecosystem） |
 | `install.sh` | 安装脚本（随 release 发布） |
 | `CHANGELOG.md` | Release notes 来源（按 `## [X.Y.Z]` 提取）；条目、commit 与 release notes 一律用英文（2026.9.28.3 起） |
