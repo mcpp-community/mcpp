@@ -57,7 +57,7 @@ find: the tag's commit and tree, and the ci.yml run that verified the tree
   → mirror to xlings-res/mcpp on GitHub
   → open the index PR against openxlings/xim-pkgindex from the sealed manifest
   → [mirror to xlings-res/mcpp on GitCode, when started by hand with `gitcode`]
-  → workflow_run hook fires ci-fresh-install
+  → workflow_run hook fires ci-fresh-install (its gate runs the matrix once the index serves the release)
 ```
 
 GitCode is mirrored by the release only when it is started with `gitcode`
@@ -68,8 +68,23 @@ mirrors GitCode from a host with a usable route, with the same script, and
 merges the index PR after that (§3):
 
 ```bash
-GITCODE_TOKEN=... MIRROR_HOSTS=gtc bash .github/tools/mirror_res.sh mcpp <version>   # gtc on PATH
+MIRROR_GITCODE_ACCOUNT=<account> MIRROR_HOSTS=gitcode bash .github/tools/mirror_res.sh mcpp <version>   # gitany on PATH
 ```
+
+The GitCode leg is one [gitany](https://github.com/Sunrisepeak/gitany) plan
+(2026.12.7.2+; before it, `gtc`): ensure the release, upload each asset, read
+it back and compare its sha256. The release workflow installs the gitany named
+by `GITANY_VERSION` (2026.12.6.3) with the xlings this repository pins and gives
+it the account `GITANY_TOKEN_GITCODE` (the secret `GITCODE_TOKEN`); a local run
+names an account configured in gitany, `MIRROR_GITCODE_ACCOUNT`
+(`gitany auth list`). The script checks the account with `gitany auth test`
+before it uploads, runs the plan up to three times (a finished asset is
+`unchanged` the next time; a same-named asset with other bytes is a conflict,
+exit 8, and nothing is overwritten), and ends with an anonymous `--verify` of
+the plan: each asset is downloaded from its public URL and its sha256 compared
+with the digest of the bytes uploaded. That verification, not an HTTP status,
+is the gate. The run is repeatable, and `MIRROR_HOSTS=gtc` is refused with the
+new value.
 
 **Promoted or built (2026.11.21.1+).** The four builds are
 `release-build.yml`, which `ci.yml` also runs in its `full` tier; there its
@@ -227,8 +242,31 @@ $(find "$XLINGS_HOME" -name mcpp -type f -path '*/bin/*' | head -1) --version
 artifact, not a git clone, so a freshly merged bump is invisible for a while
 (measured at ~5 min on 2026-07-30; the documented worst case is ~40 min). A
 clean-room that still reports the old `latest` has not failed — it has not caught
-up. `ci-fresh-install`'s `wait-index` job encodes exactly this with a bounded
-15-minute wait.
+up.
+
+Whether the index serves a version is one script, `.github/tools/index_serves.py
+<version> [--latest]`, read through the channel clients read: the pointer file
+`xim-index-pointers.json` of `xlings-res/xim-index` names the index artifact (the
+release `v<index_version>`); the script checks the artifact's sha256 against the
+pointer's and requires `pkgs/m/mcpp.lua` to carry the version in each platform
+table (with `--latest`, also as each table's `latest`). It prints one JSON object
+and exits 0 (served), 1 (lagging: the release is younger than 6 hours), 3
+(overdue) or 2 (the channel could not be read or has a shape the script does not
+know; a changed format is a fault, not a delay). `ci-fresh-install` and the
+`latest` job of `ci-bootstrap` both ask it; neither waits.
+
+`ci-fresh-install` starts with a `gate` job of a few seconds. On the release
+workflow's completion and then at minute 17 of every hour it resolves the newest
+release, ends if the commit of the release's tag carries a `ci-fresh-install`
+commit status (the version was verified), and otherwise asks the script. Served:
+the install matrix runs, and its `record` job writes the commit status, success
+or failure. Lagging: the run ends green with a notice, and the next hourly run
+asks again. Overdue or undetermined: the run fails and names the remedy (merge
+the xim-pkgindex pull request; check that the index repository's release train
+published). A failure is recorded as well and ends the automatic runs for that
+release; a manual run (`gh workflow run ci-fresh-install.yml`) runs the matrix
+whatever the index says, and `-f mode=auto` decides as the hourly run does. The
+daily 06:00 run is the health check and also runs the matrix unconditionally.
 
 ## 4. The bootstrap pin: its definition and its update conditions
 
@@ -282,7 +320,8 @@ curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index
 
 `index_version` must equal the short SHA of xim-pkgindex `main` before the pin is
 pushed. Nothing enforces this, and in the job log the resulting failure is
-indistinguishable from a genuinely wrong version name.
+indistinguishable from a genuinely wrong version name. For the release itself the
+condition is `python3 .github/tools/index_serves.py <version> --latest` (§3).
 
 ## 5. `MCPP_PIN` is derived, and the consequence
 
@@ -290,7 +329,7 @@ indistinguishable from a genuinely wrong version name.
 never the same thing: `MCPP_PIN` is the version **under test** — always the newest
 published release — while `.xlings.json` is the version **bootstrapped from**.
 
-It is now derived once, by the `wait-index` job, from the releases API, and every
+It is now derived once, by the `gate` job, from the releases API, and every
 install job consumes that single output. Two properties had to hold, and the
 hardcoded literal only bought the first:
 
@@ -299,14 +338,14 @@ hardcoded literal only bought the first:
    binary and reports green. Naming the version makes a lagging index fail loudly
    with `version not found`. A derived string is every bit as explicit as a
    literal one.
-2. **The guard and the jobs must name the same version.** On 2026-07-21 they did
+2. **The gate and the jobs must name the same version.** On 2026-07-21 they did
    not: the index guard reported "index tracks 0.0.102" while the jobs installed
    0.0.100 ten seconds later, meeting an index whose floor was 0.0.101 (#265).
    The guard was already deriving the right answer and throwing it away. Feeding
    both from one value makes that disagreement structurally impossible.
 
 `check_version_pins.sh` rejects a literal `MCPP_PIN:`. Do not reintroduce one: a literal
-would again let the index guard and the installed version drift apart.
+would again let the gate and the installed version drift apart.
 
 > **Correction.** Commit `3b1cb6b` ("bootstrap pin -> 2026.7.29.2") states *"the
 > index no longer serves .1"* and quotes `version '2026.7.29.1' not found`. That
@@ -341,11 +380,13 @@ would again let the index guard and the installed version drift apart.
 [ ] release.yml green; its summary says "Promoted" (else it built, and says why)
 [ ] release.yml green (4 archives + immutable manifest + publish-ecosystem)
 [ ] downloaded mcpp-release.json regenerates byte-identically from public assets
-[ ] GitCode mirrored (release started with `gitcode`, or MIRROR_HOSTS=gtc locally)
+[ ] GitCode mirrored (release started with `gitcode`, or `MIRROR_HOSTS=gitcode mirror_res.sh` locally: it ends with the anonymous digest verification)
 [ ] mirrors serve all four platforms on BOTH hosts, sha256 recomputed
 [ ] merge the xim-pkgindex index PR
 [ ] index `latest` resolves to the new version in all three platform tables
 [ ] the `xim` `index_version` of xim-index-pointers.json equals xim-pkgindex `main`
+[ ] `python3 .github/tools/index_serves.py <version> --latest` exits 0
+[ ] the commit of the release's tag carries the status `ci-fresh-install` (success), written by the hourly run
 [ ] clean-room XLINGS_HOME: xlings install mcpp@<version> succeeds
 [ ] (optional) bump .xlings.json — only now, never earlier
 ```

@@ -53,6 +53,27 @@ std::expected<void, std::string> materialize(const std::filesystem::path& source
 // digest>`. Short, because Windows paths have a length.
 std::string variant_dir_name(std::string_view version, std::string_view digest);
 
+// How the lock names one patch (design 2026-12-07 §4.2; SPEC-020 §10). The lock is a document:
+// it is committed, copied, and read from another directory on another machine, so a patch is
+// named the way its manifest could be moved. `declared` is the path as the manifest that
+// declared it spelled it, `ownManifest` whether that manifest belongs to the user's project (a
+// root, a member, a path dependency) and not to a package of a store or of the home, `lockDir`
+// the directory the lock is written in.
+//
+//   declared relative, own manifest   the way from `lockDir` (`..` where it climbs out);
+//   declared absolute, own manifest   the way when the patch lies inside `lockDir`, else the
+//                                     file name; `machinePath` says the manifest named a path
+//                                     of this machine;
+//   any manifest of a package         the file name: the digest names the bytes, the package's
+//                                     version names where they are;
+//   no way by names (two volumes)     the file name.
+struct LockName {
+    std::string text;
+    bool        machinePath = false;
+};
+LockName lock_name(const std::filesystem::path& patch, std::string_view declared,
+                   bool ownManifest, const std::filesystem::path& lockDir);
+
 } // namespace mcpp::pm::patch
 
 module :private;
@@ -246,6 +267,23 @@ std::expected<std::string, std::string> set_digest(const std::vector<std::string
         acc += '\n';
     }
     return mcpp::pack::distribution::sha256(acc);
+}
+
+LockName lock_name(const fs::path& patch, std::string_view declared,
+                   bool ownManifest, const fs::path& lockDir) {
+    namespace pi = mcpp::libs::path_identity;
+    const auto file = patch.filename().generic_u8string();
+    LockName out{std::string(reinterpret_cast<const char*>(file.data()), file.size()), false};
+    if (declared.empty() || !ownManifest) return out;
+    const auto way = pi::document(patch, lockDir);
+    if (fs::path(std::string(declared)).is_relative()) {
+        if (way) out.text = *way;
+    } else {
+        // `..` or `../x`: the patch lies outside the lock's directory.
+        if (way && *way != ".." && !way->starts_with("../")) out.text = *way;
+        out.machinePath = true;
+    }
+    return out;
 }
 
 std::string variant_dir_name(std::string_view version, std::string_view digest) {

@@ -209,6 +209,10 @@ or a directory, and one no source holds is refused
 (`artifact-unavailable-offline`, 05 — Dependencies, "Offline builds and mcpp
 fetch"). A directory outside the project named in `mcpp.toml` is a note once:
 another machine lacks it, and a machine's directory belongs in `config.toml`.
+The same note (`machine-path-in-manifest`) is given once for a patch that a
+project's manifest names by an absolute path (05 — Dependencies, "A dependency's
+patches"): the manifest cannot move to another machine, and a patch is named
+relative to the manifest that declares it.
 
 An upstream (§3) and an archive directory are sources of different things, and
 both hold: an upstream's installed payloads are published by link; an archive

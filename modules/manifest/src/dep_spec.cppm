@@ -132,6 +132,12 @@ struct DependencySpec {
     // edges only: a `path` dependency is a tree its consumer already owns.
     std::vector<std::string>    patches;
     std::string                 patchesDigest;
+    // How the lock writes a patch (SPEC-020 §10) depends on how its manifest wrote it and on where
+    // that manifest lives: `patchesDeclared` holds each path as the manifest spelled it (relative
+    // or absolute), in the order of `patches`, and `patchesOrigin` the directory of the manifest
+    // that declared them, absolute. Empty when the spec was not read from a manifest.
+    std::vector<std::string>    patchesDeclared;
+    std::string                 patchesOrigin;
     // `patch_root` (mcpp#911 G8): the directory the patches name their files
     // from, relative to the package's root (the directory of its resolved
     // manifest); empty: that root.

@@ -161,6 +161,27 @@ static std::set<std::string> project_reaches(const PrepareState& state) {
     return projectReaches;
 }
 
+// A patch of a variant as the lock writes it, `<path>#sha256:<digest>`: the name is the one
+// `pm::patch::lock_name` gives (SPEC-020 §10), the user's own manifests being the ones outside
+// every store and the home. A manifest that names a path of this machine is told once.
+static std::string lock_patch(const PrepareState& state, const std::string& patchPath,
+                              const std::string& declared, const std::string& origin) {
+    const std::filesystem::path patch(patchPath);
+    const bool own = !origin.empty()
+        && !mcpp::build::path_is_under_any(origin, state.storeRoots)
+        && !mcpp::build::path_is_under_any(origin, {mcpp::home::root()});
+    const auto name = mcpp::pm::patch::lock_name(patch, declared, own, state.workRoot);
+    if (name.machinePath) {
+        const auto manifest = (std::filesystem::path(origin) / "mcpp.toml").generic_u8string();
+        mcpp::diag::notice(mcpp::diag::Severity::Note, "machine-path-in-manifest",
+            std::format("patches\x1f{}", declared),
+            std::format("the patches of a dependency in {} name {}, a path of this machine",
+                        std::string(reinterpret_cast<const char*>(manifest.data()), manifest.size()), declared),
+            "another machine lacks it; name a patch relative to the manifest that declares it");
+    }
+    return std::format("{}#sha256:{}", name.text, mcpp::pm::patch::file_sha256(patch).value_or("unreadable"));
+}
+
 // The lock's version entries: the whole resolved graph, one entry per package
 // and version.
 static void lock_version_entries(PrepareState& state, mcpp::lockfile::Lockfile& lock,
@@ -196,19 +217,15 @@ static void lock_version_entries(PrepareState& state, mcpp::lockfile::Lockfile& 
         lp.version    = rec.version;
         lp.overridden = rec.overridden;
         // A variant is its own entry, and says which patches made it
-        // (design 2026-11-02 §14.1): each by its path, relative to the
-        // project where it is inside it, and its SHA-256.
+        // (design 2026-11-02 §14.1): each by its path, as a document writes it
+        // (`lock_patch`), and its SHA-256.
         if (!key.variant.empty()) {
             lp.name += "+p" + key.variant.substr(0, 12);
             lp.variant = key.variant;
-            for (auto const& p : rec.patches) {
-                std::filesystem::path path(p);
-                auto rel = path.lexically_relative(*state.root);
-                const auto shown = (!rel.empty() && !rel.generic_string().starts_with(".."))
-                    ? rel.generic_string() : path.generic_string();
-                lp.patches.push_back(std::format("{}#sha256:{}", shown,
-                    mcpp::pm::patch::file_sha256(path).value_or("unreadable")));
-            }
+            for (std::size_t i = 0; i < rec.patches.size(); ++i)
+                lp.patches.push_back(lock_patch(state, rec.patches[i],
+                    i < rec.patchesDeclared.size() ? rec.patchesDeclared[i] : std::string{},
+                    rec.patchesOrigin));
         }
         // Use the namespace and resolved version as the source identifier.
         // For custom indices, include the index name for traceability.

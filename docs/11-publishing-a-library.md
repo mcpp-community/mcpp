@@ -58,8 +58,14 @@ renamed. Anything else and the two regions disagree about what a pinned
 `sha256` means.
 
 ```bash
-gtc release publish mcpp-res/<name> --tag 0.0.48 --asset pkg-0.0.48.tar.gz
+gitany --account <account> release create 0.0.48 -R gitcode.com/mcpp-res/<name>
+gitany --account <account> asset upload pkg-0.0.48.tar.gz --tag 0.0.48 -R gitcode.com/mcpp-res/<name>
 ```
+
+`<account>` is a [gitany](https://github.com/Sunrisepeak/gitany) account for GitCode
+(`gitany auth list`; `xlings install gitany` installs the tool). `release create`
+reuses an existing release, and `asset upload` leaves a same-named asset with the
+same digest as it is.
 
 Then verify it, because the upload reporting success is not the same as the
 asset being fetchable:

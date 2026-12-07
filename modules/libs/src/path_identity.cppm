@@ -14,7 +14,9 @@
 // chain, a link a package carries -- is `resolved`: every symbolic link and junction along it
 // is replaced by its target, and the volume's own spelling (a drive alias, a `subst` drive, a
 // mapped drive) is kept. The physical spelling of a path serves none of these uses; a
-// diagnostic prints it (`describe`).
+// diagnostic prints it (`describe`). A path written into a file that is committed, copied or
+// distributed is a DOCUMENT path (`document`): the reader is in another directory, often on
+// another machine, so it is stated relative to the directory the file lives in.
 //
 // When an identity cannot be read, the question is decided by the spellings, and the
 // decision is reported through the handler the program installs (`on_undecided`): this
@@ -67,6 +69,13 @@ std::optional<Object> object(const std::filesystem::path& p);
 
 // The physical spelling of a path, for a diagnostic only; the address when it cannot be read.
 std::string describe(const std::filesystem::path& p);
+
+// A path as a document writes it: the way from the directory `base` to `target`, both taken as
+// addresses (`given`), by spelling alone (`.` for `base` itself, `..` for each level up), with
+// `/` separators on every host. nullopt when there is no way from one to the other by names:
+// two volumes (drives, shares) on Windows. No link is followed: the document names what the
+// reader will find by following the same names from `base`.
+std::optional<std::string> document(const std::filesystem::path& target, const std::filesystem::path& base);
 
 // The report of a question decided by the spellings because an identity could not be read:
 // the question and the node whose identity was not read, as one sentence. One handler for
@@ -222,6 +231,12 @@ std::string describe(const fs::path& p) {
     const auto at = given(p);
     if (!present(at)) return text(at);
     return text(ofs::canonical(at));
+}
+
+std::optional<std::string> document(const fs::path& target, const fs::path& base) {
+    const auto way = given(target).lexically_relative(given(base));
+    if (way.empty()) return std::nullopt;
+    return text(way);
 }
 
 void on_undecided(void (*report)(std::string_view question)) {

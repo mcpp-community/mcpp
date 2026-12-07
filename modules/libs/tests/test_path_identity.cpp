@@ -128,3 +128,33 @@ UTest a_path_outside_is_decided_without_a_report{"PathIdentity/APathOutsideIsDec
     std::error_code ec;
     fs::remove_all(base, ec);
 }};
+
+UTest a_document_path_is_the_way_from_the_directory_it_lives_in{"PathIdentity/ADocumentPathIsTheWayFromTheDirectoryItLivesIn", [] {
+    // By names alone: the paths need not exist and no link is followed.
+    const fs::path root = fs::path("/") / "w";
+    const auto doc = [&](const char* target, const char* base) {
+        return pi::document(root / target, root / base);
+    };
+    expect(eq(doc("a/b/p.patch", "a").value_or("-"), std::string("b/p.patch")));            // below
+    expect(eq(doc("a/p.patch", "a/b").value_or("-"), std::string("../p.patch")));           // one up
+    expect(eq(doc("p.patch", "a/b/c").value_or("-"), std::string("../../../p.patch")));     // several up
+    expect(eq(doc("x/p.patch", "a/b").value_or("-"), std::string("../../x/p.patch")));      // across
+    expect(eq(doc("a", "a").value_or("-"), std::string(".")));                              // the directory itself
+    // The spellings are addresses first: `.`, `..` and a trailing separator do not change the way.
+    expect(eq(pi::document(root / "a" / "." / "b" / ".." / "p.patch", root / "a" / "").value_or("-"),
+              std::string("p.patch")));
+    // The separator is `/` on every host.
+    expect(pi::document(root / "a" / "b" / "p", root).value_or("").find('\\') == std::string::npos);
+    // A link is a name like any other: the way is not the link's target.
+    Tree t;
+    if (t.links)
+        expect(eq(pi::document(t.base / "link" / "x", t.base).value_or("-"), std::string("link/x")));
+}};
+
+UTest no_way_by_names_is_no_document_path{"PathIdentity/NoWayByNamesIsNoDocumentPath", [] {
+    // Two volumes have no common ancestor to go up to; a host with one root has no such pair.
+    const fs::path c = "C:\\a\\p.patch";
+    if (!c.has_root_name()) skip("this host has one root; two volumes are held on Windows");
+    expect(!pi::document(c, fs::path("D:\\b")).has_value());
+    expect(eq(pi::document(c, fs::path("C:\\b")).value_or("-"), std::string("../a/p.patch")));
+}};

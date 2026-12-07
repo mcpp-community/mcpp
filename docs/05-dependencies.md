@@ -888,7 +888,18 @@ verified source.
 - Version and git dependencies may carry patches; a `path` dependency is a tree
   its consumer owns and is refused with them.
 - `mcpp.lock` names the variant and each patch by its path and SHA-256;
-  `mcpp emit sbom` states them as the component's pedigree.
+  `mcpp emit sbom` states them as the component's pedigree. The lock is a
+  document, committed and read on other machines, so it holds no absolute
+  path (SPEC-020 §10): a patch a project's manifest wrote relative is named by
+  its way from the directory of the lock (`../../patches/p.patch`, which may
+  leave the project as the manifest's own path does), a patch a manifest of an
+  index or git dependency declares by its file name, and a patch a project's
+  manifest wrote as an absolute path by its way when it lies inside the lock's
+  directory and by its file name otherwise. The last is a path of one machine
+  in a manifest, and is told once (`machine-path-in-manifest`; 25 — Home,
+  indices and store). The path is not part of the variant's identity, so
+  `--locked` does not compare it, and a lock that an older mcpp wrote with an
+  absolute path is rewritten once.
 - One program holds one variant of a package. Two programs of one
   configuration (members of a workspace) may each use their own; a program
   that reaches two variants of one package, or a variant and the package

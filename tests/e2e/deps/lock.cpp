@@ -64,6 +64,22 @@ std::string widget_descriptor(std::string_view name) {
 )cpp", name);
 }
 
+
+// A patch for the seeded payload of `widgetp` (1189, 1190, 1191): it changes the value the library returns.
+const std::string kWidgetSeed = "export module widgetp;\nexport int widgetp_value() { return 1; }\n";
+const std::string kWidgetPatch =
+    "--- a/src/widgetp.cppm\n+++ b/src/widgetp.cppm\n@@ -1,2 +1,2 @@\n export module widgetp;\n"
+    "-export int widgetp_value() { return 1; }\n+export int widgetp_value() { return 2; }\n";
+// The payload a local index's package is seeded with, under the project that resolves it.
+const std::string kWidgetPayload = ".mcpp/.xlings/data/xpkgs/mcpplibs.widgetp/1.0.0/src/widgetp.cppm";
+
+// How many times `text` holds `what`.
+std::size_t occurrences(std::string_view text, std::string_view what) {
+    std::size_t n = 0;
+    for (auto at = text.find(what); at != std::string_view::npos; at = text.find(what, at + what.size())) ++n;
+    return n;
+}
+
 E2E lock{"lock", s::home_fixture, [] {
     "196 version identity and lock"_test[s::gcc][s::fresh_sandbox] = [] {
         // mcpp#363: a resolved version is an index key (an address re-rendered from parsed
@@ -432,6 +448,151 @@ int main() {
         r = p.mcpp({"emit", "sbom"});
         expect(fatal(failed(r))) << "sbom accepted a lock it cannot read: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "could not be read"))) << s::text(r);
+    };
+
+    "1189 a lock names a patch as its manifest does, and moves with the tree"_test[s::gcc][s::fresh_sandbox] = [] {
+        // mcpp#1063: a package's patch lies beside its manifest, and a consumer two directories
+        // below resolves it. The lock is a document: it names the patch by the way from the
+        // directory it is written in, not by an absolute path of this machine, so the same tree
+        // gives the same lock wherever it lies, and the bill of materials holds no directory of
+        // the machine either. A tree moved elsewhere passes `fetch --locked` with the lock
+        // unchanged; a lock an older mcpp wrote with an absolute path is rewritten once.
+        s::project tree{{{"local-index/pkgs/w/widgetp.lua", widget_descriptor("widgetp")},
+                         {kWidgetPayload, kWidgetSeed},
+                         {"sub/consumer/" + kWidgetPayload, kWidgetSeed},
+                         {"pkgs/own/" + kWidgetPayload, kWidgetSeed},
+                         {"patches/p.patch", kWidgetPatch},
+                         {"mcpp.toml", "[package]\nname = \"parent-lib\"\nversion = \"0.1.0\"\n[indices]\nmcpplibs = { path = \"local-index\" }\n"
+                                       "[dependencies.mcpplibs]\nwidgetp = { version = \"1.0.0\", patches = [\"patches/p.patch\"] }\n[targets.parent-lib]\nkind = \"lib\"\n"},
+                         {"src/parent_lib.cppm", "export module parent_lib;\nimport widgetp;\nexport int parent_value() { return widgetp_value(); }\n"},
+                         {"sub/consumer/mcpp.toml", "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n[indices]\nmcpplibs = { path = \"../../local-index\" }\n"
+                                                    "[dependencies]\nparent-lib = { path = \"../..\" }\n[targets.consumer]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                         {"sub/consumer/src/main.cpp", "import parent_lib;\nint main() { return parent_value() == 2 ? 0 : 1; }\n"},
+                         // A package of the same tree, standalone, naming the patch from its own directory.
+                         {"pkgs/own/mcpp.toml", "[package]\nname = \"own\"\nversion = \"0.1.0\"\n[indices]\nmcpplibs = { path = \"../../local-index\" }\n"
+                                                "[dependencies.mcpplibs]\nwidgetp = { version = \"1.0.0\", patches = [\"../../patches/p.patch\"] }\n[targets.own]\nkind = \"lib\"\n"},
+                         {"pkgs/own/src/own.cppm", "export module own;\nimport widgetp;\nexport int own_value() { return widgetp_value(); }\n"}}};
+        const std::string here = tree.dir().generic_string();
+
+        auto first = tree.mcpp_in("sub/consumer", {"build", "--configure-only"}, inherited);
+        expect(fatal(e2e::succeeded(first))) << "the consumer's configure failed: " << s::text(first);
+        const auto lock = tree.read("sub/consumer/mcpp.lock");
+        expect(s::has_line(lock, R"(^patches = \["\.\./\.\./patches/p\.patch#sha256:[0-9a-f]{64}"\]$)"))
+            << "the lock does not name the patch by its way from the lock's directory\n" << lock;
+        expect(s::lacks(lock, here)) << "the lock holds a directory of this machine\n" << lock;
+        expect(!e2e::contains(s::text(first), "a path of this machine")) << "a relative patch was told as a machine's path";
+
+        auto sbom = tree.mcpp_in("sub/consumer", {"emit", "sbom"}, inherited);
+        expect(fatal(e2e::succeeded(sbom))) << "emit sbom failed: " << s::text(sbom);
+        expect(s::lacks(sbom.out, here)) << "the bill of materials holds a directory of this machine";
+        expect(e2e::contains(sbom.out, "../../patches/p.patch")) << "the bill of materials does not name the patch";
+
+        // The package named from its own directory: the same shared patch, standalone.
+        auto own = tree.mcpp_in("pkgs/own", {"build", "--configure-only"}, inherited);
+        expect(fatal(e2e::succeeded(own))) << "the standalone package's configure failed: " << s::text(own);
+        expect(s::has_line(tree.read("pkgs/own/mcpp.lock"), R"(^patches = \["\.\./\.\./patches/p\.patch#sha256:)"))
+            << "the standalone package's lock does not name the shared patch by its way";
+        expect(!e2e::contains(s::text(own), "a path of this machine")) << "a relative patch was told as a machine's path";
+
+        // The tree moved: the same names resolve, and the lock is the same bytes.
+        const auto moved = tree.dir().parent_path() / "moved";
+        fs::copy(tree.dir(), moved, fs::copy_options::recursive);
+        s::project elsewhere{moved, {}};
+        auto locked = elsewhere.mcpp_in("sub/consumer", {"fetch", "--locked"}, inherited);
+        expect(fatal(e2e::succeeded(locked))) << "the moved tree does not pass --locked: " << s::text(locked);
+        expect(eq(elsewhere.read("sub/consumer/mcpp.lock"), lock)) << "the moved tree changed the lock";
+
+        // A lock an older mcpp wrote: the patch by an absolute path. `--locked` does not read the
+        // text of a patch; the next resolution rewrites it, once.
+        std::string old = lock;
+        const auto at = old.find("../../patches/p.patch");
+        expect(fatal(at != std::string::npos));
+        old.replace(at, std::string("../../patches/p.patch").size(), here + "/patches/p.patch");
+        tree.write("sub/consumer/mcpp.lock", old);
+        auto kept = tree.mcpp_in("sub/consumer", {"fetch", "--locked"}, inherited);
+        expect(fatal(e2e::succeeded(kept))) << "--locked refused an old lock: " << s::text(kept);
+        auto rewrite = tree.mcpp_in("sub/consumer", {"build", "--configure-only"}, inherited);
+        expect(fatal(e2e::succeeded(rewrite))) << "the rewrite failed: " << s::text(rewrite);
+        expect(eq(tree.read("sub/consumer/mcpp.lock"), lock)) << "the old lock was not rewritten to the document form";
+        auto stable = tree.mcpp_in("sub/consumer", {"build", "--configure-only"}, inherited);
+        expect(fatal(e2e::succeeded(stable)));
+        expect(eq(tree.read("sub/consumer/mcpp.lock"), lock)) << "the lock changed on the second resolution";
+    };
+
+    "1190 a patch a manifest names by an absolute path is told, and named by its file outside the lock's directory"_test[s::gcc][s::fresh_sandbox] = [] {
+        // An absolute path in a manifest is a path of this machine: the manifest cannot move, and
+        // saying so (once) is what the user can act on. The lock names a patch inside its own
+        // directory by its way, any other by its file name: no absolute path reaches the file.
+        const auto here = s::case_dir() / "project";
+        const auto outside = s::case_dir() / "elsewhere";
+        const std::string inside = (here / "patches/q.patch").generic_string();
+        const std::string far = (outside / "r.patch").generic_string();
+        const std::string seedq = "export module widgetq;\nexport int widgetq_value() { return 1; }\n";
+        const std::string seedr = "export module widgetr;\nexport int widgetr_value() { return 1; }\n";
+        auto patch_for = [](std::string_view name) {
+            return std::format("--- a/src/{0}.cppm\n+++ b/src/{0}.cppm\n@@ -1,2 +1,2 @@\n export module {0};\n"
+                               "-export int {0}_value() {{ return 1; }}\n+export int {0}_value() {{ return 2; }}\n", name);
+        };
+        s::project other{outside, {{"r.patch", patch_for("widgetr")}}};
+        s::project app{{{"local-index/pkgs/w/widgetq.lua", widget_descriptor("widgetq")},
+                        {"local-index/pkgs/w/widgetr.lua", widget_descriptor("widgetr")},
+                        {".mcpp/.xlings/data/xpkgs/mcpplibs.widgetq/1.0.0/src/widgetq.cppm", seedq},
+                        {".mcpp/.xlings/data/xpkgs/mcpplibs.widgetr/1.0.0/src/widgetr.cppm", seedr},
+                        {"patches/q.patch", patch_for("widgetq")},
+                        {"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[indices]\nmcpplibs = { path = \"local-index\" }\n"
+                                      "[dependencies.mcpplibs]\nwidgetq = { version = \"1.0.0\", patches = [\"" + inside + "\"] }\n"
+                                      "widgetr = { version = \"1.0.0\", patches = [\"" + far + "\"] }\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                        {"src/main.cpp", "import widgetq;\nimport widgetr;\nint main() { return widgetq_value() + widgetr_value() == 4 ? 0 : 1; }\n"}}};
+        auto first = app.mcpp({"build", "--configure-only"}, inherited);
+        expect(fatal(e2e::succeeded(first))) << "the configure failed: " << s::text(first);
+        const auto lock = app.read("mcpp.lock");
+        expect(s::has_line(lock, R"(^patches = \["patches/q\.patch#sha256:[0-9a-f]{64}"\]$)")) << "the inside patch is not named by its way\n" << lock;
+        expect(s::has_line(lock, R"(^patches = \["r\.patch#sha256:[0-9a-f]{64}"\]$)")) << "the outside patch is not named by its file\n" << lock;
+        expect(s::lacks(lock, here.generic_string()) && s::lacks(lock, outside.generic_string())) << "the lock holds a directory of this machine\n" << lock;
+        const auto said = s::text(first);
+        expect(eq(occurrences(said, "a path of this machine"), 2u)) << "each absolute declaration is told once\n" << said;
+        expect(e2e::contains(said, inside) && e2e::contains(said, far)) << "the notice does not name the paths\n" << said;
+        auto again = app.mcpp({"build", "--configure-only"}, inherited);
+        expect(fatal(e2e::succeeded(again)));
+        expect(eq(occurrences(s::text(again), "a path of this machine"), 0u)) << "a notice is told once per project\n" << s::text(again);
+        expect(eq(app.read("mcpp.lock"), lock)) << "the second resolution changed the lock";
+    };
+
+    "1191 a patch a package's own manifest declares is named by its file and told to no one"_test[s::gcc][s::fresh_sandbox] = [] {
+        // The manifest of a git dependency is not the user's: where its patch lies follows from
+        // the checkout the package's revision names, and the digest names its bytes. The lock
+        // names the file; nothing is told, since the user can change nothing there.
+        const auto git = [](const fs::path& dir, std::vector<std::string> args) {
+            const auto program = s::on_path("git");
+            if (!program) skip("git is not installed");
+            args.insert(args.begin(), {"-C", dir.string(), "-c", "user.name=test", "-c", "user.email=test@local"});
+            expect(fatal(e2e::succeeded(s::run(*program, args)))) << "git failed";
+        };
+        const auto repo = s::case_dir() / "outer-repo";
+        s::project outer{repo, {{"mcpp.toml", "[package]\nname = \"outer\"\nversion = \"0.1.0\"\n[dependencies.mcpplibs]\n"
+                                              "widgetp = { version = \"1.0.0\", patches = [\"patches/p.patch\"] }\n[targets.outer]\nkind = \"lib\"\n"},
+                                {"patches/p.patch", kWidgetPatch},
+                                {"src/outer.cppm", "export module outer;\nimport widgetp;\nexport int outer_value() { return widgetp_value(); }\n"}}};
+        git(repo, {"init", "-q", "-b", "main", "."});
+        git(repo, {"add", "-A"});
+        git(repo, {"commit", "-qm", "init"});
+        s::project app{{{"local-index/pkgs/w/widgetp.lua", widget_descriptor("widgetp")},
+                        {kWidgetPayload, kWidgetSeed},
+                        {"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[indices]\nmcpplibs = { path = \"local-index\" }\n"
+                                      "[dependencies]\nouter = { git = \"file://" + repo.generic_string() + "\", branch = \"main\" }\n"
+                                      "[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                        {"src/main.cpp", "import outer;\nint main() { return outer_value() == 2 ? 0 : 1; }\n"}}};
+        auto first = app.mcpp({"build", "--configure-only"}, inherited);
+        expect(fatal(e2e::succeeded(first))) << "the configure failed: " << s::text(first);
+        const auto lock = app.read("mcpp.lock");
+        expect(s::has_line(lock, R"(^patches = \["p\.patch#sha256:[0-9a-f]{64}"\]$)")) << "the package's patch is not named by its file\n" << lock;
+        // (The git source of the package is a directory of this machine here, since the
+        // repository is local; the patch's own line is what is asked.)
+        std::istringstream lines{lock};
+        for (std::string line; std::getline(lines, line);)
+            if (line.starts_with("patches = "))
+                expect(s::lacks(line, s::case_dir().generic_string())) << "a patch is named by a directory of this machine: " << line;
+        expect(!e2e::contains(s::text(first), "a path of this machine")) << "a package's manifest was told to the user\n" << s::text(first);
     };
 }};
 

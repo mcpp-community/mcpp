@@ -52,8 +52,12 @@ CN 条目必须是 GitHub tarball 的**逐字节拷贝**，只改文件名。否
 `sha256` 的理解就不一致。
 
 ```bash
-gtc release publish mcpp-res/<name> --tag 0.0.48 --asset pkg-0.0.48.tar.gz
+gitany --account <账户> release create 0.0.48 -R gitcode.com/mcpp-res/<name>
+gitany --account <账户> asset upload pkg-0.0.48.tar.gz --tag 0.0.48 -R gitcode.com/mcpp-res/<name>
 ```
+
+`<账户>` 是 [gitany](https://github.com/Sunrisepeak/gitany) 中 GitCode 的账户（`gitany auth list`；
+`xlings install gitany` 安装该工具）。`release create` 复用已存在的 release，`asset upload` 对同名且摘要相同的资产不做改动。
 
 随后验证它，因为上传报告成功，与资源真的能取到，不是同一回事：
 

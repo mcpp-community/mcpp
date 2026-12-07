@@ -356,12 +356,13 @@ jobs:
   #   1. mirror the archives to xlings-res/mcpp on GitHub (about a minute);
   #   2. open the index pull request on openxlings/xim-pkgindex from the sealed
   #      manifest (`index_pr.py`; seconds, no other repository's workflow);
-  #   3. mirror GitCode, only when the run is dispatched with `gitcode`. A
+  #   3. mirror GitCode with gitany, only when the run is dispatched with `gitcode`. A
   #      GitHub runner uploads there at about 0.012 MB/s: v2026.11.13.1 spent
   #      713 s on it, 604 s per archive. Without it the owner mirrors GitCode
   #      locally and merges the index pull request after that (docs/92-release.md).
   # A failed step keeps the workflow red; the steps before it stand.
-  # Shared vendored scripts live in .github/tools/ (kept in sync with xlings).
+  # The scripts live in .github/tools/. mirror_res.sh is this repository's own since
+  # 2026.12.7.2 (xlings keeps a copy of its own, with its own GitCode tool).
   publish-ecosystem:
     needs: release-manifest
     if: ${{ !cancelled() && needs.release-manifest.result == 'success' }}
@@ -369,7 +370,9 @@ jobs:
     timeout-minutes: 60
     env:
       XLINGS_RES_TOKEN: ${{ secrets.XLINGS_RES_TOKEN }}
-      GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+      # The gitany that mirrors GitCode; installed by the step below, with the
+      # xlings this repository pins (check_version_pins.sh).
+      GITANY_VERSION: '2026.12.6.3'
       XIM_PKGINDEX_TOKEN: ${{ secrets.XIM_PKGINDEX_TOKEN }}
       # A tag push has no inputs: `inputs.gitcode` is empty and GitCode is not mirrored.
       WITH_GITCODE: ${{ github.event_name == 'workflow_dispatch' && inputs.gitcode }}
@@ -406,18 +409,29 @@ jobs:
           python3 .github/tools/index_pr.py --manifest sealed/mcpp-release.json \
             --gitcode "${{ env.WITH_GITCODE == 'true' && 'pending' || 'absent' }}"
 
+      - name: Install gitany
+        if: ${{ env.XLINGS_RES_TOKEN != '' && env.WITH_GITCODE == 'true' }}
+        timeout-minutes: 10
+        env:
+          XLINGS_NON_INTERACTIVE: '1'
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.3
+          echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
+          "$HOME/.xlings/subos/current/bin/xlings" install "xim:gitany@${GITANY_VERSION}" -y -g -u
+          "$HOME/.xlings/subos/current/bin/gitany" --version
+
       - name: Mirror the archives to GitCode
         if: ${{ env.XLINGS_RES_TOKEN != '' && env.WITH_GITCODE == 'true' }}
-        # Longer than the script's own GitCode deadline (MIRROR_LEG_DEADLINE_GTC,
+        # Longer than the script's own GitCode deadline (MIRROR_LEG_DEADLINE_GITCODE,
         # 2400 s), so the script reaches it and names what it abandoned.
         timeout-minutes: 45
         env:
           GH_TOKEN: ${{ secrets.XLINGS_RES_TOKEN }}
-          MIRROR_HOSTS: gtc
-        run: |
-          chmod +x .github/tools/gtc .github/tools/mirror_res.sh
-          export PATH="$PWD/.github/tools:$PATH"
-          bash .github/tools/mirror_res.sh mcpp "${{ steps.version.outputs.version }}"
+          # gitany reads a GitCode account from this name (`GITANY_TOKEN_<PLATFORM>`);
+          # the secret keeps its name, and only this step sees it.
+          GITANY_TOKEN_GITCODE: ${{ secrets.GITCODE_TOKEN }}
+          MIRROR_HOSTS: gitcode
+        run: bash .github/tools/mirror_res.sh mcpp "${{ steps.version.outputs.version }}"
 
       # Post-release verification (ci-fresh-install) is triggered via its
       # `workflow_run: [release]` hook — a platform-generated event that is
