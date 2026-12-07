@@ -184,10 +184,14 @@ UTest a_patch_names_files_from_the_package_root{"Patch/APatchNamesFilesFromThePa
     fs::remove_all(base);
 }};
 
+// The root of the working directory's volume: `/` on a POSIX host, a drive on Windows, where a
+// path that starts with `/` alone is not absolute.
+fs::path host_root() { return fs::current_path().root_path(); }
+
 // How the lock names a patch (design 2026-12-07 §4.2; SPEC-020 §10): the way its manifest could
 // be moved, from the directory the lock is written in. The paths need not exist.
 UTest a_relative_patch_of_the_users_manifest_is_named_by_its_way{"Patch/ARelativePatchOfTheUsersManifestIsNamedByItsWay", [] {
-    const auto top = fs::path("/") / "w" / "proj";
+    const auto top = host_root() / "w" / "proj";
     const auto patch = top / "patches" / "p.patch";
     // The reported layout: the manifest at the top, the lock written two levels below it.
     auto n = pt::lock_name(patch, "patches/p.patch", true, top / "a" / "b");
@@ -196,20 +200,20 @@ UTest a_relative_patch_of_the_users_manifest_is_named_by_its_way{"Patch/ARelativ
     // The lock beside the manifest: no climb.
     expect(eq(pt::lock_name(patch, "patches/p.patch", true, top).text, std::string("patches/p.patch")));
     // A shared directory above the project: as many `..` as it takes, and nothing is told.
-    n = pt::lock_name(fs::path("/") / "w" / "shared" / "x.patch", "../../shared/x.patch", true, top / "pkg");
+    n = pt::lock_name(host_root() / "w" / "shared" / "x.patch", "../../shared/x.patch", true, top / "pkg");
     expect(eq(n.text, std::string("../../shared/x.patch")));
     expect(!n.machinePath);
 }};
 
 UTest an_absolute_patch_of_the_users_manifest_is_told_and_kept_only_inside{"Patch/AnAbsolutePatchOfTheUsersManifestIsToldAndKeptOnlyInside", [] {
-    const auto top = fs::path("/") / "w" / "proj";
+    const auto top = host_root() / "w" / "proj";
     const auto abs = (top / "patches" / "p.patch").generic_string();
     // Inside the lock's directory: the way, and the manifest is told.
     auto n = pt::lock_name(top / "patches" / "p.patch", abs, true, top);
     expect(eq(n.text, std::string("patches/p.patch")));
     expect(n.machinePath);
     // Outside it: the file name, and the manifest is told.
-    n = pt::lock_name(fs::path("/") / "opt" / "q.patch", "/opt/q.patch", true, top);
+    n = pt::lock_name(host_root() / "opt" / "q.patch", (host_root() / "opt" / "q.patch").generic_string(), true, top);
     expect(eq(n.text, std::string("q.patch")));
     expect(n.machinePath);
     // The lock's directory itself named by `..`: outside.
@@ -218,12 +222,12 @@ UTest an_absolute_patch_of_the_users_manifest_is_told_and_kept_only_inside{"Patc
 }};
 
 UTest a_patch_of_a_packages_manifest_is_named_by_its_file{"Patch/APatchOfAPackagesManifestIsNamedByItsFile", [] {
-    const auto top = fs::path("/") / "w" / "proj";
+    const auto top = host_root() / "w" / "proj";
     // A manifest of the store or of the home: relative or absolute, nothing is told.
-    auto n = pt::lock_name(fs::path("/") / "h" / "pkg" / "patches" / "p.patch", "patches/p.patch", false, top);
+    auto n = pt::lock_name(host_root() / "h" / "pkg" / "patches" / "p.patch", "patches/p.patch", false, top);
     expect(eq(n.text, std::string("p.patch")));
     expect(!n.machinePath);
-    n = pt::lock_name(fs::path("/") / "h" / "pkg" / "p.patch", "/h/pkg/p.patch", false, top);
+    n = pt::lock_name(host_root() / "h" / "pkg" / "p.patch", (host_root() / "h" / "pkg" / "p.patch").generic_string(), false, top);
     expect(eq(n.text, std::string("p.patch")));
     expect(!n.machinePath);
     // A declaration that was not read from a manifest states nothing: the file name.
