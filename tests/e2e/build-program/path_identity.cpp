@@ -1,0 +1,183 @@
+// The inherited PATH is visible to a build program and is not part of the home
+// output directory's identity (design 2026-12-08, mcpp#1065). Naming PATH with
+// `mcpp:rerun-if-env-changed` makes that value part of the identity.
+import std;
+import mcpplibs.mtest;
+import mcpp.test.support;
+
+using namespace mcpplibs::mtest;
+namespace s = mcpp::test::support;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr std::string_view ran_again = R"(^ *build\.mcpp .* ran [0-9])";
+
+struct OutHome {
+    int dirs = 0;
+    int runs = 0;
+    std::string names;
+};
+
+// Digest directories under the home output of one named program. `rerun-env`
+// sits beside them and is not one of them.
+OutHome out_home(std::string_view label) {
+    OutHome h;
+    const auto base = s::case_home() / "build-cache" / "v1" / "out" / std::string(label);
+    std::error_code ec;
+    if (!fs::is_directory(base, ec)) {
+        h.names = "missing";
+        return h;
+    }
+    for (const auto& entry : fs::directory_iterator(base, ec)) {
+        if (ec || !entry.is_directory()) continue;
+        ++h.dirs;
+        h.names += entry.path().filename().generic_string();
+        h.names += ' ';
+        const auto runs = entry.path() / "out" / "runs.txt";
+        if (!fs::is_regular_file(runs, ec)) continue;
+        h.runs += static_cast<int>(std::ranges::count(s::read_file(runs), '\n'));
+    }
+    return h;
+}
+
+// A path library beside the app, so its sources are named and its program
+// runs in the home. `program` is the text of build.mcpp.
+s::project make_app(const fs::path& root, std::string_view name, std::string_view program) {
+    s::project{root / name, {{"mcpp.toml", std::format(R"([package]
+name    = "{0}"
+version = "0.1.0"
+
+[targets.{0}]
+kind = "lib"
+)", name)},
+                            {"src/lib.cppm", std::format(
+                                 "export module {};\nexport int {}_anchor() {{ return 1; }}\n", name, name)},
+                            {"build.mcpp", program}}};
+    return s::project{root / "app", {{"mcpp.toml", std::format(R"([package]
+name    = "app"
+version = "0.1.0"
+
+[dependencies]
+{0} = {{ path = "../{0}" }}
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)", name)},
+                                 {"src/main.cpp", std::format(
+                                      "import {};\nint main() {{ return {}_anchor() == 1 ? 0 : 1; }}\n",
+                                      name, name)}}};
+}
+
+std::string prefixed(const fs::path& dir, std::string_view path) {
+    const char sep = s::on_windows() ? ';' : ':';
+    return dir.string() + sep + std::string(path);
+}
+
+E2E path_identity{"path-identity", s::home_fixture, [] {
+    "an unnamed PATH does not split the output directory"_test = [] {
+        s::own_home(s::home::inherited);
+        (void)s::case_home(s::home::inherited);
+        const auto tmp = s::case_dir();
+        const auto empty_a = tmp / "empty-a";
+        const auto empty_b = tmp / "empty-b";
+        fs::create_directories(empty_a);
+        fs::create_directories(empty_b);
+        const char* path = std::getenv("PATH");
+        expect(fatal(path != nullptr && *path != '\0')) << "PATH is unset";
+        constexpr std::string_view program = R"(#include <cstdlib>
+#include <fstream>
+#include <string>
+int main() {
+    const char* out = std::getenv("MCPP_OUT_DIR");
+    if (!out || !*out) return 2;
+    std::ofstream(std::string(out) + "/runs.txt", std::ios::app) << "ran\n";
+    return 0;
+}
+)";
+        auto app = make_app(tmp, "pathid", program);
+        auto first = app.mcpp({"build"}, {.env = {{"PATH", prefixed(empty_a, path)}}});
+        expect(fatal(e2e::succeeded(first))) << s::text(first);
+        auto once = out_home("pathid@0.1.0");
+        expect(eq(once.dirs, 1)) << once.names;
+        expect(eq(once.runs, 1)) << once.names;
+
+        // A newer source declines the fast path, so preparation runs again and
+        // the program's own record is what answers. The output directory does not.
+        std::ofstream(app.at("src/main.cpp"), std::ios::app) << '\n';
+        auto second = app.mcpp({"build", "-v"}, {.env = {{"PATH", prefixed(empty_b, path)}}});
+        expect(fatal(e2e::succeeded(second))) << s::text(second);
+        expect(s::has_line_nocase(s::text(second), R"(build\.mcpp.*cached)")) << s::text(second);
+        expect(s::no_line(s::text(second), ran_again)) << s::text(second);
+        auto still = out_home("pathid@0.1.0");
+        expect(eq(still.dirs, 1)) << still.names;
+        expect(eq(still.runs, 1)) << still.names;
+    };
+
+    "a named PATH is part of the output directory"_test = [] {
+        // The first run has no name on record, so it stays in the directory of
+        // the unnamed contract. The name is recorded after that run. The next
+        // run of the same PATH is a second directory; the one after it is
+        // cached there; a different PATH is a third directory.
+        s::own_home(s::home::inherited);
+        (void)s::case_home(s::home::inherited);
+        const auto tmp = s::case_dir();
+        const auto empty_a = tmp / "empty-a";
+        const auto empty_b = tmp / "empty-b";
+        fs::create_directories(empty_a);
+        fs::create_directories(empty_b);
+        const char* path = std::getenv("PATH");
+        expect(fatal(path != nullptr && *path != '\0')) << "PATH is unset";
+        constexpr std::string_view program = R"(#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <string>
+int main() {
+    const char* out = std::getenv("MCPP_OUT_DIR");
+    if (!out || !*out) return 2;
+    std::ofstream(std::string(out) + "/runs.txt", std::ios::app) << "ran\n";
+    std::puts("mcpp:rerun-if-env-changed=PATH");
+    return 0;
+}
+)";
+        auto app = make_app(tmp, "pathnamed", program);
+        const auto path_a = prefixed(empty_a, path);
+        const auto path_b = prefixed(empty_b, path);
+        auto build = [&](std::string path_value, bool verbose) {
+            std::vector<std::string> args{"build"};
+            if (verbose) args.push_back("-v");
+            return app.mcpp(std::move(args), {.env = {{"PATH", std::move(path_value)}}});
+        };
+
+        auto first = build(path_a, false);
+        expect(fatal(e2e::succeeded(first))) << s::text(first);
+        auto at = out_home("pathnamed@0.1.0");
+        expect(eq(at.dirs, 1)) << at.names;
+        expect(eq(at.runs, 1)) << at.names;
+
+        auto second = build(path_a, true);
+        expect(fatal(e2e::succeeded(second))) << s::text(second);
+        at = out_home("pathnamed@0.1.0");
+        expect(eq(at.dirs, 2)) << at.names;
+        expect(eq(at.runs, 2)) << at.names;
+
+        // The name is in the digest now. A newer source re-enters preparation,
+        // and the program's record in that directory is a hit.
+        std::ofstream(app.at("src/main.cpp"), std::ios::app) << '\n';
+        auto third = build(path_a, true);
+        expect(fatal(e2e::succeeded(third))) << s::text(third);
+        expect(s::has_line_nocase(s::text(third), R"(build\.mcpp.*cached)")) << s::text(third);
+        at = out_home("pathnamed@0.1.0");
+        expect(eq(at.dirs, 2)) << at.names;
+        expect(eq(at.runs, 2)) << at.names;
+
+        auto fourth = build(path_b, false);
+        expect(fatal(e2e::succeeded(fourth))) << s::text(fourth);
+        at = out_home("pathnamed@0.1.0");
+        expect(eq(at.dirs, 3)) << at.names;
+        expect(eq(at.runs, 3)) << at.names;
+    };
+}};
+
+}  // namespace

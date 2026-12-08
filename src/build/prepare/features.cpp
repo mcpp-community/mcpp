@@ -2081,7 +2081,7 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
             // does not hold, and two
             // projects packing through one provider read each other's archive
             // (measured: e2e 868 found its provider's package in the home).
-            std::optional<mcpp::home::FileLock> outLock;
+            std::optional<mcpp::build::HeldProgramOut> heldOut;
             std::string homeLabel;
             if (program && sources_named(state, i) && !state.overrides.describes() && bpEnv.packFormat.empty()
                 && bpEnv.packStageDir.empty()) {
@@ -2090,7 +2090,7 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
                     if (c == '/' || c == '\\' || c == ':') c = '_';
                 auto held = mcpp::build::hold_named_program_out(homeLabel, pkg.root, bpEnv);
                 if (!held) return std::unexpected(held.error());
-                outLock = std::move(held->lock);
+                heldOut = std::move(*held);
                 state.programOutDirs[i] = bpEnv.outDir;
             }
             auto& bcDep = pkg.manifest.buildConfig;
@@ -2136,8 +2136,8 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
                 return std::unexpected(std::format(
                     "dependency '{}': {}", pkg.manifest.package.name, r.error()));
             }
-            if (outLock)
-                mcpp::build::note_program_rerun_names(homeLabel, bpEnv.artifactsDir);
+            if (heldOut)
+                mcpp::build::note_program_rerun_names(homeLabel, bpEnv.artifactsDir, *heldOut);
             // Cargo scope wiring: compile-visible tail → privateBuild (the
             // shared fold above; the dep's TUs read privateBuild, not bc —
             // its consumers read publicUsage, which the fold never touches;

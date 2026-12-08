@@ -475,13 +475,21 @@ std::string program_contract_digest(const std::filesystem::path& root, const Bui
 // values once the name list exists (design 2026-12-08, mcpp#1065).
 struct HeldProgramOut {
     std::optional<mcpp::home::FileLock> lock;
+    // The project directory the fast path already scans, and the names this
+    // run's directory digest includes. A name the program adds beyond `named`
+    // is not in the digest yet (design 2026-12-08 §7.3).
+    std::filesystem::path    projectRecord;
+    std::vector<std::string> named;
 };
 std::expected<HeldProgramOut, std::string>
 hold_named_program_out(const std::string& label, const std::filesystem::path& root,
                        BuildProgramEnv& env);
 // After a run that wrote its cache: union the variables that run named into
-// the package's list. The list only grows.
-void note_program_rerun_names(const std::string& label, const std::filesystem::path& artifactsDir);
+// the package's list. The list only grows. `held.projectRecord` receives the
+// same names, so a build that skips preparation still notices a new name or a
+// new value.
+void note_program_rerun_names(const std::string& label, const std::filesystem::path& artifactsDir,
+                              const HeldProgramOut& held);
 
 // Runs the build program of the package at `root` -- `env.programBinary`, as
 // the build programs' graph compiled it -- or replays its cached directives
@@ -1824,6 +1832,7 @@ lock_program_dir(const fs::path& dir, std::string_view name, const std::string& 
 
 std::expected<HeldProgramOut, std::string>
 hold_named_program_out(const std::string& label, const fs::path& root, BuildProgramEnv& env) {
+    const auto projectRecord = env.artifactsDir;
     const auto base = program_out_root() / label;
     const auto d0 = digest_with(root, env, {});
     auto lock = lock_program_dir(base / d0, "run.lock", label);
@@ -1839,6 +1848,7 @@ hold_named_program_out(const std::string& label, const fs::path& root, BuildProg
             if (!line.empty()) names.push_back(std::move(line));
     }
     auto dir = base / d0;
+    bool folded = false;
     if (!names.empty()) {
         std::ranges::sort(names);
         names.erase(std::unique(names.begin(), names.end()), names.end());
@@ -1854,16 +1864,42 @@ hold_named_program_out(const std::string& label, const fs::path& root, BuildProg
             lock = std::move(next);
             dir = base / d1;
         }
+        folded = true;
     }
     env.outDir = dir / "out";
     env.genBase = env.outDir;
     env.artifactsDir = dir / "run";
     HeldProgramOut held;
     held.lock = std::move(*lock);
+    held.projectRecord = projectRecord;
+    if (folded) held.named = std::move(names);
     return held;
 }
 
-void note_program_rerun_names(const std::string& label, const fs::path& artifactsDir) {
+// The fast path skips preparation, which is where the next build leaves the
+// directory that did not yet include a name (design 2026-12-08 §7.3). The
+// project directory is one `program_inputs_stale` already reads. A name the
+// digest did not include is stored under a hash no value has, so that one
+// build re-enters preparation; the build that includes the name stores the
+// real hash, and a later change of the value does the same.
+void record_named_env(const fs::path& projectRecord, const std::set<std::string>& names,
+                      const std::vector<std::string>& folded) {
+    if (projectRecord.empty() || names.empty()) return;
+    std::error_code ec;
+    fs::create_directories(projectRecord, ec);
+    std::ofstream os(projectRecord / "build.mcpp.cache", std::ios::trunc);
+    if (!os) return;
+    os << "root .\n";
+    for (auto const& name : names) {
+        const bool included = std::ranges::find(folded, name) != folded.end();
+        os << "env "
+           << (included ? mcpp::toolchain::hash_string(env_value(name)) : "pending")
+           << ' ' << name << '\n';
+    }
+}
+
+void note_program_rerun_names(const std::string& label, const fs::path& artifactsDir,
+                              const HeldProgramOut& held) {
     std::ifstream cache(artifactsDir / "build.mcpp.cache");
     if (!cache) return;
     std::set<std::string> names;
@@ -1875,6 +1911,7 @@ void note_program_rerun_names(const std::string& label, const fs::path& artifact
         if (!name.empty()) names.insert(std::move(name));
     }
     if (names.empty()) return;
+    record_named_env(held.projectRecord, names, held.named);
     const auto base = program_out_root() / label;
     auto list = lock_program_dir(base, "rerun-env.lock", label);
     if (!list) {
