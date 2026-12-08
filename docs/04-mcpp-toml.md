@@ -831,7 +831,7 @@ When a dependency's compile reports a missing header that exists in the
 consumer's include directories, mcpp names that directory after the compiler's
 message.
 
-#### Assignable macros *(mcpp 2026.12.8.1+)*
+#### Assignable macros *(mcpp 2026.12.9.1+)*
 
 A library declares a macro a dependent may set, as a table whose key is the
 macro name. `type` is `integer`, `string`, or `enum`. `default` is required.
@@ -869,7 +869,7 @@ contains whitespace is `define-value`.
 
 `mcpp why defines` prints each resolved word and whether it came from the
 default, a decision, or a request. A package that declares `[defines]` states
-`[package] mcpp = ">=2026.12.8.1"`.
+`[package] mcpp = ">=2026.12.9.1"`.
 
 #### `c_standard` applies to the package that declares it *(mcpp 2026.9.26.1+)*
 

@@ -279,7 +279,7 @@ enum class Code {
     CpsComponentsUnstated,
     CpsComponentNotFound,
     CpsDescriptionInvalid,
-    // Assignable macros (design 2026-12-08, mcpp 2026.12.8.1).
+    // Assignable macros (design 2026-12-08, mcpp 2026.12.9.1).
     DefineConflict,
     DefineDecision,
     DefineUnknown,

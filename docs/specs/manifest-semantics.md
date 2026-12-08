@@ -6,9 +6,9 @@
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
 | **版本** | 1.34 |
-| **最后修改** | 2026-12-08 |
+| **最后修改** | 2026-12-09 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.8.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -623,9 +623,9 @@ mcpp 2026.9.26.2,#703)。**
 
 发布时,不相等的决定拒绝发布(`define-decision`);边上的值不合法拒绝发布(`define-value`)。已经相等的决定,只在成员自己的边的文本与工作空间不同时写到成员的边上。
 
-声明了 `[defines]` 的包**应当**写出 `[package] mcpp = ">=2026.12.8.1"`。引擎不插入这一下限。
+声明了 `[defines]` 的包**应当**写出 `[package] mcpp = ">=2026.12.9.1"`。引擎不插入这一下限。
 
-**状态:已实现(mcpp 2026.12.8.1,mcpp#1066)。**
+**状态:已实现(mcpp 2026.12.9.1,mcpp#1066)。**
 
 ## 9. 工作空间继承与构建需求的作用域
 
@@ -1072,5 +1072,5 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.29 | 2026-11-23 | mcpp 2026.11.23.1(设计 2026-11-22 内核接口与派生状态 §3.1、§3.2):`layers.<层>` 的四种值,载荷与目录两种预制形式;平台键在没有平台的行上生效。 |
 | 1.32 | 2026-12-06 | mcpp 2026.12.6.1(设计 2026-12-06):§15 第 8 条 `[package] agent_skill_doc`;§17 第 2 条前缀键的规范形式、提供者的包与不带版本的 `mcpp add`,第 3 条重复定义的键、伸入内联表的键与值和表的冲突为错误,`config.toml` 按后一次定义读取并报告(mcpp#1043)。 |
 | 1.33 | 2026-12-06 | mcpp 2026.12.6.2(mcpp#1045):§12 第 3 条根的 `override = true` 包括本次构建选中的成员的依赖表,两处不同的覆盖拒绝。 |
-| 1.34 | 2026-12-08 | mcpp 2026.12.8.1(mcpp#1066、#1065):新增 §8.2 可赋值宏;§9 第 15 条 `defines` 被继承;第 17 条解析后的词进入实例摘要;第 18 条继承的 `PATH` 后缀不进入 home 输出目录的键,点名的变量进入。§7 补第 24、25 条判据。 |
+| 1.34 | 2026-12-09 | mcpp 2026.12.9.1(mcpp#1066、#1065):新增 §8.2 可赋值宏;§9 第 15 条 `defines` 被继承;第 17 条解析后的词进入实例摘要;第 18 条继承的 `PATH` 后缀不进入 home 输出目录的键,点名的变量进入。§7 补第 24、25 条判据。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |

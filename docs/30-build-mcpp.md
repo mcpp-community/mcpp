@@ -1623,7 +1623,7 @@ against, delivered to one more consumer. See
 [chapter 17](23-the-project-environment.md) for what a declared environment is
 and when to want one; `examples/07-project-subos/` is a working project.
 
-### The inherited `PATH` *(mcpp 2026.12.8.1+)*
+### The inherited `PATH` *(mcpp 2026.12.9.1+)*
 
 The `PATH` suffix a build program inherits — the `PATH` mcpp itself was started
 with, including that suffix on the `PATH` line inside `MCPP_TOOL_ENV` — is

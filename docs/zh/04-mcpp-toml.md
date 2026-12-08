@@ -749,7 +749,7 @@ defines = ["LEVEL=2", "!TRACE"]       # Windows 上：-DLEVEL=2，且不定义 T
 编译报告缺少某个头文件、而该文件存在于消费者的头文件目录中时，mcpp 会在编译器的
 报错之后指出那个目录。
 
-#### 可赋值宏 *(mcpp 2026.12.8.1+)*
+#### 可赋值宏 *(mcpp 2026.12.9.1+)*
 
 库以宏名为键的表声明一个依赖可以赋值的宏。`type` 是 `integer`、`string` 或
 `enum`。表写出 `default`。整数可以写出 `suffix`、`min` 与 `max`。`scope` 是
@@ -779,7 +779,7 @@ max     = 256
 `[target.<selector>.defines.<MACRO>]` 可以改写 `default`、`min` 与 `max`。
 
 `mcpp why defines` 打印每个解析后的词，以及它来自缺省、决定还是请求。声明了
-`[defines]` 的包写出 `[package] mcpp = ">=2026.12.8.1"`。
+`[defines]` 的包写出 `[package] mcpp = ">=2026.12.9.1"`。
 
 #### `c_standard` 作用于声明它的包 *(mcpp 2026.9.26.1+)*
 

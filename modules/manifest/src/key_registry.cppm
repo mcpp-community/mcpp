@@ -127,7 +127,7 @@ inline constexpr KeyClass kKeyRegistry[] = {
     {"dev-dependencies",     "",         KeyScope::Package,       KeyMerge::Table,   false, false},
     {"build-dependencies",   "",         KeyScope::Package,       KeyMerge::Table,   false, false},
     {"features",             "",         KeyScope::Package,       KeyMerge::Table,   false, false},
-    // `[defines.<MACRO>]` and `[target.<sel>.defines.<MACRO>]` (2026.12.8.1).
+    // `[defines.<MACRO>]` and `[target.<sel>.defines.<MACRO>]` (2026.12.9.1).
     {"defines.<name>",       "",         KeyScope::Package,       KeyMerge::Table,   false, true },
     {"target.<sel>.defines.<name>", "",  KeyScope::Package,       KeyMerge::Table,   false, true },
     {"resources",            "",         KeyScope::Package,       KeyMerge::Table,   false, false},

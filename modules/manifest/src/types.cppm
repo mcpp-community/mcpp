@@ -2480,7 +2480,7 @@ struct Manifest {
 
     Toolchain                   toolchain;     // optional; empty == fallback
     BuildConfig                 buildConfig;
-    // `[defines.<MACRO>]` (design 2026-12-08, mcpp 2026.12.8.1): a finite set
+    // `[defines.<MACRO>]` (design 2026-12-08, mcpp 2026.12.9.1): a finite set
     // of macros a consumer may assign. The key is the macro name. Fixed
     // macros stay in `[build] defines`. `defineOwnerErrors` are declarations
     // the owner wrote that this engine refuses; the build records

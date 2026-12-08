@@ -1365,7 +1365,7 @@ shim，而可用的那份就在项目自己的环境里，根本不在 `PATH` �
 它，见[第 17 章](23-the-project-environment.md)；`examples/07-project-subos/` 是
 一个可运行的工程。
 
-### 继承的 `PATH` *(mcpp 2026.12.8.1+)*
+### 继承的 `PATH` *(mcpp 2026.12.9.1+)*
 
 构建程序继承的 `PATH` 后缀——mcpp 自身启动时的 `PATH`，包括 `MCPP_TOOL_ENV`
 里 `PATH` 行上的同一后缀——程序可以读到，它不是 home 输出目录身份的一部分。
