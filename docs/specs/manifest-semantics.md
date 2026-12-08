@@ -5,11 +5,12 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.33 |
-| **最后修改** | 2026-12-06 |
+| **版本** | 1.34 |
+| **最后修改** | 2026-12-08 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.8.1 |
 | **作者/维护** | mcpp-community |
-| **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8) |
+| **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
 
 ## 规范用语
@@ -33,7 +34,7 @@
 一个条目按什么解析、键怎么命名。它不列举字段——字段在 docs/04。
 
 它回答的是一个新字段或新 section 该长什么样,以及一份 manifest 为什么这样组织。
-§8 另陈述编译 flag 列表中一个元素代表哪些参数，§9 陈述工作空间继承与构建需求的作用域。
+§8 另陈述编译 flag 列表中一个元素代表哪些参数，§8.2 陈述可赋值宏，§9 陈述工作空间继承与构建需求的作用域。
 
 **边界。** 本规范不覆盖字段的准入条件,那由 docs/90「新增一个 manifest 字段:准入标准」
 规定,本规范不重复它,只在 §6 引用并补充一条。
@@ -519,6 +520,8 @@ feature-deps          feature-xlings         ← 限定词是门
 23. §11 的判据(`tests/e2e/windows/msvc.cpp` 的用例 `887 msvc lto and export discovery`,需要 cl.exe):cl.exe 上
     `lto = true` 以 `/GL` 编译、以 `/LTCG` 链接;省略 `windows_auto_export` 的 DLL 所链接的包以
     `/GL-` 编译并报告一次;陈述 `true` 与写入 `/GL` 被拒绝;陈述 `false` 时完整使用 `/GL`。
+24. §8.2 的判据(`tests/e2e/defines/assignable.cpp`):无人赋值时库的编译含缺省词、消费者不含;一条边赋值后库与消费者含同一词且程序返回该值;`private` 不到达消费者;两处不同的请求以 `define-conflict` 拒绝并点名两处与两个值;根的决定生效并记一条 note;工作空间与成员的不同决定以 `define-decision` 拒绝;`mcpp why defines` 写出来源;未知宏、越界值与不能拥有的类型分别是 `define-unknown`、`define-value`、`define-owner`;只有固定宏的包仍编译该宏,`why` 报告没有可赋值宏。
+25. §9 第 18 条的判据(`tests/e2e/build-program/path_identity.cpp`):未点名的 `PATH` 在两个前缀下共用一个 home 输出目录,第二次构建命中构建程序的记录;点名 `PATH` 之后,同一值再占一个目录并在其后命中,另一个值再占一个目录。
 
 ## 8. flag 列表的元素
 
@@ -587,6 +590,42 @@ mcpp 2026.9.26.2,#703)。**
 改写一个输入使携带它的链接重新运行;没有输入变化的构建不运行链接。
 
 **状态:已实现(整词 mcpp 2026.10.31.1,#869;响应文件 mcpp 2026.11.2.2,#883;其余 mcpp 2026.11.19.1,#931)。**
+
+### 8.2 可赋值宏
+
+`[defines.<MACRO>]` 声明一个可赋值宏。`MACRO` **必须**是 C 标识符。表的键是 `type`、`default`、`suffix`、`min`、`max`、`scope`、`values`。`type` **必须**是 `integer`、`string` 或 `enum`。`default` **必须**写出。`suffix` 只用于 `integer`,**必须**匹配 `[A-Za-z][A-Za-z0-9]*`。`min` 与 `max` 是闭区间,只用于 `integer`,`min` **禁止**大于 `max`。`scope` 是 `interface`(缺省)或 `private`。`enum` **必须**写出 `values`,`default` **必须**是其中之一。
+
+`[build] defines`、feature 的 `defines` 与 `[target.<selector>.build] defines` 仍是 §8 的固定宏数组。可赋值宏的名字与这些条目的宏名相同是 `define-owner`。
+
+依赖边上的 `defines` 是宏名到值的表。值是 TOML 整数或字符串。未写出的宏不参加合并。包未声明该宏是 `define-unknown`。类型不符、超出 `min` 或 `max`、渲染后的词含空格、制表符或换行,是 `define-value`。字符串内的 `=` 保留。
+
+`[target.<selector>.defines.<MACRO>]` **可以**改写 `default`、`min`、`max`,**禁止**改写其余键;改写其余键是 `define-owner`。未命中的条件不参加合并。多个命中的补丁以后一个为准。声明本身不成立(类型、缺省、`suffix`、`scope`、`min` 与 `max`)是 `define-owner`,即使该宏没有进入声明表。
+
+一次构建对每个宏合并一次,相等是唯一的合并。缺省不是请求。
+
+1. 两处决定的值不同:`define-decision`。消息点名宏、两个值与两处。工作空间与成员是同一种错误,成员不覆盖工作空间,保留工作空间的值。
+2. 决定相等:采用该值。与之不同的请求是一条 note,域 `define/decision`,构建继续。相同的请求不报告。
+3. 没有决定也没有请求:采用声明的缺省,不诊断。
+4. 没有决定且请求相等:采用该值。
+5. 没有决定且请求有两个或更多值:`define-conflict`。消息点名宏、每个值与写下它的包。
+
+决定来自构建之根的依赖表、本次构建选中的成员的依赖表,以及 `[workspace.dependencies]`。一条边是决定,当且仅当它的消费者是根或选中的成员。其余边是请求。`[dependencies]` 与 `[dev-dependencies]` 参加;`[build-dependencies]` 不参加。只在构建期出现的包不参加。一次构建把一个库编译一次。两次互不链接的程序是两次构建,各自合并。
+
+`[workspace.dependencies]` 的 `defines` 在没有成员边抄写它时也是决定。`workspace = true` 的成员边抄写工作空间的值,工作空间在前;成员同时写出的 `defines` 仍被读取。两处相等则合并为一处。
+
+整数渲染为十进制数字与 `suffix` 的拼接。字符串与枚举渲染为声明的文本。诊断里的整数不带 `suffix`,字符串加引号;`mcpp why` 打印渲染后的词。
+
+解析在目标侧阶段结束时完成,在模块扫描与实例摘要之前。每个宏以一个词 `-DNAME=text` 进入该包自己的 C 与 C++ 编译,包括缺省。同一宏名上已有的单词 `-D` 或 `/D` 被替换。`scope` 为 `interface` 且渲染结果不同于缺省时,同一词进入使用需求;缺省或 `private` 不进入。然后使用需求按既有规则重算一次。
+
+锁文件不增加字段。`--locked` 仍核对解析,不核对这张表。
+
+`mcpp why defines` 是文本:每个已解析的宏一行,写包的限定名、宏、渲染后的词与来源(`default`、`decision`、`request`);没有可赋值宏时写 `(no assignable macro)`。它不进入 `all`。JSON 仍没有这张表的形状。
+
+发布时,不相等的决定拒绝发布(`define-decision`);边上的值不合法拒绝发布(`define-value`)。已经相等的决定,只在成员自己的边的文本与工作空间不同时写到成员的边上。
+
+声明了 `[defines]` 的包**应当**写出 `[package] mcpp = ">=2026.12.8.1"`。引擎不插入这一下限。
+
+**状态:已实现(mcpp 2026.12.8.1,mcpp#1066)。**
 
 ## 9. 工作空间继承与构建需求的作用域
 
@@ -684,6 +723,8 @@ mcpp 2026.9.26.2,#703)。**
     `features`(工作空间的在前,成员的追加);`default-features` 在成员写出时以成员为准。边上的其余
     请求(`host-module`、`tools`、`artifacts`、`reexport`、`visibility`、`linkage`)属于成员自己的边,
     写在 `[workspace.dependencies]` 中时实现**必须**给出警告,`--strict` 下**必须**拒绝。
+    `defines` 不在该列表中:它被继承,工作空间的值是决定,成员边上不同的值是 `define-decision`,
+    保留工作空间的值(§8.2)。
 16. **虚拟根旁的 `build.mcpp`。** 不带 `[package]` 的工作空间根旁的 `build.mcpp` 不属于任何包,
     不运行;实现**必须**给出警告,`--strict` 下**必须**拒绝。
 17. **包实例的目录。** 一个配置的构建目录中,根以外的每个包按实例存放:对象在
@@ -691,6 +732,7 @@ mcpp 2026.9.26.2,#703)。**
     标志与宏、展开后的包含目录、按 glob 的规则(以规则本身,而不以它匹配到的单元)、生效的特性、
     语言标准,以及它所导入模块的各包的摘要;单元的集合与单元的输出路径**禁止**进入,版本与编译器
     的构建号**禁止**进入。实例目录的摘要与缓存键的配置部分由同一个函数产生(2026.11.21.1,mcpp#986)。
+    可赋值宏解析后的词是这些标志之一,在采样之前折入(§8.2)。
     因此不同命令或选择对同一个包请求的不同 feature 各自占有一个实例,交替执行时不重新编译;特性
     相同时 `mcpp build` 与 `mcpp test` 共用一个实例。实现以 `instances.tsv` 记录每个实例最近被
     构建使用的时间;`mcpp clean --stale` 删除窗口内未被使用的实例,写出该配置构建图的规划所用的
@@ -699,7 +741,10 @@ mcpp 2026.9.26.2,#703)。**
     `<pkg>`(包的根)、`<out>`(构建程序的输出目录);绝对路径**禁止**进入键。来源被命名的包
     (索引的版本、git 的提交、路径依赖的内容摘要)的构建程序,其输出目录**必须**位于
     `<home>/build-cache/v1/out/<包>@<版本>/<键>/out`,键为该包不含输出目录一项的配置键;同一
-    身份的输出由所有工程共用,运行时持有该目录的文件锁。构建程序收到 `MCPP_OUT_DIR` 并可以把它
+    身份的输出由所有工程共用,运行时持有该目录的文件锁。进程继承的 `PATH` 后缀,包括 MSVC ABI 上
+    `MCPP_TOOL_ENV` 里 `PATH` 行末尾的同一后缀,不进入该键;程序以 `mcpp:rerun-if-env-changed` 点名的
+    变量进入该键。第一次点名的运行留在不含这些名字的目录,其后每次构建按名单中的当前值选择目录,
+    每个值一个目录,名单只增不减。构建程序收到 `MCPP_OUT_DIR` 并可以把它
     写进生成的文件,因此位置是内容的一部分,由身份决定。打包的一遍(`mcpp pack` 的 `--pkg-format`)中运行的
     构建程序**不**在其中:它写出的是打包请求与成员的暂存树的函数,二者不在键中,其输出目录在工程中。
 19. **`[build] memory_threshold`。** 编译执行器启动编译器之前读取系统的可用内存:低于该值时等待
@@ -1027,4 +1072,5 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.29 | 2026-11-23 | mcpp 2026.11.23.1(设计 2026-11-22 内核接口与派生状态 §3.1、§3.2):`layers.<层>` 的四种值,载荷与目录两种预制形式;平台键在没有平台的行上生效。 |
 | 1.32 | 2026-12-06 | mcpp 2026.12.6.1(设计 2026-12-06):§15 第 8 条 `[package] agent_skill_doc`;§17 第 2 条前缀键的规范形式、提供者的包与不带版本的 `mcpp add`,第 3 条重复定义的键、伸入内联表的键与值和表的冲突为错误,`config.toml` 按后一次定义读取并报告(mcpp#1043)。 |
 | 1.33 | 2026-12-06 | mcpp 2026.12.6.2(mcpp#1045):§12 第 3 条根的 `override = true` 包括本次构建选中的成员的依赖表,两处不同的覆盖拒绝。 |
+| 1.34 | 2026-12-08 | mcpp 2026.12.8.1(mcpp#1066、#1065):新增 §8.2 可赋值宏;§9 第 15 条 `defines` 被继承;第 17 条解析后的词进入实例摘要;第 18 条继承的 `PATH` 后缀不进入 home 输出目录的键,点名的变量进入。§7 补第 24、25 条判据。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |

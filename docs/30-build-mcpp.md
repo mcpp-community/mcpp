@@ -1623,6 +1623,22 @@ against, delivered to one more consumer. See
 [chapter 17](23-the-project-environment.md) for what a declared environment is
 and when to want one; `examples/07-project-subos/` is a working project.
 
+### The inherited `PATH` *(mcpp 2026.12.8.1+)*
+
+The `PATH` suffix a build program inherits — the `PATH` mcpp itself was started
+with, including that suffix on the `PATH` line inside `MCPP_TOOL_ENV` — is
+visible to the program and is not part of the home output directory's identity.
+Two values of that suffix share one directory when the program's outputs are
+otherwise the same. A program that names the variable makes the value part of
+the identity, and each value has its own directory:
+
+```
+mcpp:rerun-if-env-changed=PATH
+```
+
+The first run that names it stays in the directory of the unnamed contract.
+The next run of the same value uses the directory that includes the name.
+
 ## Writing a rule package
 
 A rule — "run protoc over these `.proto` files", "run clang-tidy over these

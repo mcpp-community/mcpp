@@ -179,6 +179,16 @@ sdk = { version = "1.0", visibility = "private" }
 要显式写出 `private`，而不是依赖一个恰好能用、直到有消费方加入才会露馅的
 默认值。
 
+### 依赖边上的可赋值宏 *(mcpp 2026.12.8.1+)*
+
+依赖边以 `defines = { NAME = value }` 给依赖所声明的宏赋值。一次构建里这个库
+只有一个值。写在根上、选中的成员上或 `[workspace.dependencies]` 里的值是决定；
+其余的边是请求。两处决定，或没有决定时的两处请求，都会被拒绝。声明、渲染后的
+词与 `mcpp why defines` 见
+[第 4 章](04-mcpp-toml.md#可赋值宏-mcpp-20261281)。
+`[workspace.dependencies]` 把 `defines` 带到成员上，成员边上不同的值是
+`define-decision`。
+
 ### 同一依赖两条声明冲突的处理
 
 依赖图里的两条边可能指向同一个身份 —— 同一个 `(namespace, name)` 二元组 ——

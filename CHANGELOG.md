@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [2026.12.8.1] - 2026-12-08
+
+### Added
+
+- A library declares an assignable macro with `[defines.<MACRO>]` (`type` is `integer`, `string`,
+  or `enum`; `default` is required; an integer may state `suffix`, `min`, and `max`; `scope` is
+  `interface` or `private`). A dependency edge sets it with `defines = { MACRO = value }`. One build
+  compiles the library once. Equality is the only merge: the root, a selected member, and
+  `[workspace.dependencies]` decide, other edges request, and two decisions or two unresolved
+  requests are refused (`define-decision`, `define-conflict`). `mcpp why defines` prints the resolved
+  word (SPEC-004 §8.2; mcpp#1066).
+
+### Changed
+
+- The PATH suffix a build program inherits, including that suffix on the PATH line inside
+  `MCPP_TOOL_ENV`, is not part of the home output directory. A variable the program names with
+  `rerun-if-env-changed` is. The first such run stays in the unnamed directory; the next run of the
+  same value uses the directory that includes the name (SPEC-004 §9 item 18; mcpp#1065).
+
 ## [2026.12.7.2] - 2026-12-07
 
 ### Fixed
