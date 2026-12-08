@@ -5,6 +5,8 @@ import mcpplibs.os.stdio;
 import mcpp.manifest;
 import mcpp.project;
 import mcpp.build.prepare;
+import mcpp.publish.normalize;
+import mcpp.build.refusal;
 
 using namespace mcpplibs::mtest;
 
@@ -465,4 +467,69 @@ UTest an_unresolved_conditional_entry_is_named{"WorkspaceInheritance/AnUnresolve
     auto err = mcpp::project::unresolved_workspace_dependency_error(*m, "/m");
     expect(fatal(err.has_value()));
     if (auto&& failed = expect(ne(err->find("dependencies] lib"), std::string::npos)); !failed) failed << *err;
+}};
+
+// A member's published edge carries the assignable macros the workspace
+// decided (design 2026-12-08 §5, SPEC-004 §8.2). The workspace's value is
+// written where the member wrote none, and left where the member wrote the same
+// one. A different member value, and a value of the wrong type, refuse the
+// publication.
+UTest a_published_edge_carries_the_workspace_decisions{"WorkspaceInheritance/APublishedEdgeCarriesTheWorkspaceDecisions", [] {
+    namespace fs = std::filesystem;
+    const auto ws = fs::temp_directory_path()
+        / std::format("mcpp-ws-published-defines-{}", std::random_device{}());
+    fs::create_directories(ws / "m");
+    // What `mcpp publish` makes of the member, once its two manifests are written.
+    auto publish = [&](std::string_view workspaceDefines, std::string_view memberDefines) {
+        std::ofstream(ws / "mcpp.toml")
+            << "[workspace]\nmembers = [\"m\"]\n\n[workspace.package]\nversion = \"0.1.0\"\n\n"
+               "[workspace.dependencies]\nbuf = { version = \"1.0.0\", defines = "
+            << workspaceDefines << " }\n";
+        std::ofstream(ws / "m" / "mcpp.toml")
+            << "[package]\nname = \"m\"\n\n[dependencies]\nbuf = { workspace = true"
+            << memberDefines << " }\n";
+        auto effective = mcpp::project::load_effective_manifest(ws / "m");
+        if (auto&& failed = expect(fatal(effective.has_value())); !failed) failed << effective.error();
+        return mcpp::publish::normalize_for_publish(ws / "m", *effective);
+    };
+    auto buf_of = [](const mcpp::manifest::Manifest& m) -> const mcpp::manifest::DependencySpec* {
+        for (auto const& [key, spec] : m.dependencies)
+            if (spec.shortName == "buf") return &spec;
+        return static_cast<const mcpp::manifest::DependencySpec*>(nullptr);
+    };
+
+    auto written = publish("{ BUF = 8, MODE = \"wide\" }", "");
+    if (auto&& failed = expect(fatal(written.has_value())); !failed) failed << written.error();
+    if (!written) { fs::remove_all(ws); return; }
+    auto const* buf = buf_of(written->manifest);
+    expect(fatal(ne(buf, nullptr)));
+    expect(eq(buf->version, std::string("1.0.0")));
+    expect(!buf->inheritWorkspace);
+    expect(eq(buf->defines.at("BUF").integerValue, std::int64_t{8}));
+    expect(eq(buf->defines.at("MODE").text, std::string("wide")));
+    expect(ne(written->text.find("defines"), std::string::npos)) << written->text;
+    expect(written->changed);
+
+    auto same = publish("{ BUF = 8 }", ", defines = { BUF = 8 }");
+    if (auto&& failed = expect(fatal(same.has_value())); !failed) failed << same.error();
+    if (!same) { fs::remove_all(ws); return; }
+    buf = buf_of(same->manifest);
+    expect(fatal(ne(buf, nullptr)));
+    expect(eq(buf->defines.at("BUF").integerValue, std::int64_t{8}));
+
+    auto differs = publish("{ BUF = 8 }", ", defines = { BUF = 16 }");
+    expect(!differs.has_value());
+    expect(ne(differs.error().find(
+                  "[define-decision] BUF is decided as 8 by [workspace.dependencies] and 16 by m"),
+              std::string::npos)) << differs.error();
+    expect(mcpp::build::refusal::take() == mcpp::build::refusal::Code::DefineDecision);
+
+    auto untyped = publish("{ BUF = true }", "");
+    expect(!untyped.has_value());
+    expect(ne(untyped.error().find("is an integer or a string [define-value]"), std::string::npos))
+        << untyped.error();
+    expect(mcpp::build::refusal::take() == mcpp::build::refusal::Code::DefineValue);
+
+    std::error_code ec;
+    fs::remove_all(ws, ec);
 }};

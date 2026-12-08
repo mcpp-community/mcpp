@@ -143,6 +143,60 @@ int main() { return buf_value() == 64 ? 0 : 1; }
         expect(e2e::succeeded(run_built(app))) << "the library did not observe the private assignment";
     };
 
+    "an enum and a string value reach the compile line"_test = [] {
+        // A string and an enum value are rendered as their text, and the enum
+        // accepts a declared value only. The library and the consumer are
+        // compiled with both words, and the program prints them.
+        const auto tmp = s::case_dir();
+        s::project buf{tmp / "buf", {{"src/buf.cppm",
+                         "export module buf;\nexport int mode() { return MODE; }\n"
+                         "export int limit() { return LIMIT; }\n"}}};
+        buf.write("mcpp.toml", R"([package]
+name    = "buf"
+version = "0.1.0"
+
+[defines.MODE]
+type    = "enum"
+default = "1"
+values  = ["1", "2", "4"]
+
+[defines.LIMIT]
+type    = "string"
+default = "1000"
+
+[targets.buf]
+kind = "lib"
+)");
+        s::project app{tmp / "app",
+                       {{"mcpp.toml", app_manifest(
+                             "buf = { path = \"../buf\", defines = { MODE = \"2\", LIMIT = \"4096\" } }\n")},
+                        {"src/main.cpp", R"(import std;
+import buf;
+int main() {
+    std::println("{} {} {} {}", MODE, LIMIT, mode(), limit());
+    return 0;
+}
+)"}}};
+        auto built = app.mcpp({"build"}, cdb);
+        expect(fatal(e2e::succeeded(built))) << s::text(built);
+        expect(has_word(command_of(app, "buf.cppm"), "MODE=2")) << "the library was not compiled with MODE=2";
+        expect(has_word(command_of(app, "buf.cppm"), "LIMIT=4096")) << "the library was not compiled with LIMIT=4096";
+        expect(has_word(command_of(app, "main.cpp"), "MODE=2")) << "the enum value was not published to the consumer";
+        expect(has_word(command_of(app, "main.cpp"), "LIMIT=4096")) << "the string value was not published to the consumer";
+        auto ran = run_built(app);
+        expect(fatal(e2e::succeeded(ran))) << s::text(ran);
+        expect(eq(s::last_line(ran.out), "2 4096 2 4096")) << ran.out;
+
+        app.write("mcpp.toml", app_manifest(
+                     "buf = { path = \"../buf\", defines = { MODE = \"3\" } }\n"));
+        e2e::expect_diagnostic("\\[define-value\\]");
+        auto value = app.mcpp({"build"});
+        expect(fatal(failed(value))) << s::text(value);
+        expect(e2e::contains(s::text(value),
+                             "[define-value] app writes MODE = \"3\" for mcpplibs.buf, and it is not one of the declared values"))
+            << s::text(value);
+    };
+
     "two requests without a decision are refused"_test = [] {
         // Two packages between the root and the library ask for different
         // values. Neither is a decision. The refusal names both.
