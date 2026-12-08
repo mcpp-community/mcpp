@@ -419,6 +419,31 @@ constexpr Entry kEntries[] = {
              "a file a `mcpp::cps_package` reads is not a CPS description, or its prefix cannot be found from it",
              "The message names the file and what is wrong with it; reinstall the\n"
              "package, or correct its `cps_path` or `prefix`."},
+    {"define-conflict", Kind::Reason,
+             "two dependency edges request different values of one assignable macro, and the root did not decide",
+             "The message names the macro, each value and the package that wrote it.\n"
+             "The root writes one value, on its dependency edge or in\n"
+             "[workspace.dependencies]."},
+    {"define-decision", Kind::Reason,
+             "two decisions of one assignable macro differ",
+             "The message names both sites and both values. A decision is an edge\n"
+             "of the root, of a selected member, or of [workspace.dependencies].\n"
+             "The two decisions are one value."},
+    {"define-unknown", Kind::Reason,
+             "a dependency edge names an assignable macro the package does not declare",
+             "The name is a [defines.<MACRO>] table in the package that owns the\n"
+             "macro. An edge writes that name."},
+    {"define-value", Kind::Reason,
+             "an assignable macro's value is not of its declared type or outside its range",
+             "The message names the macro, the value and what the declaration\n"
+             "accepts. An integer is a TOML integer; a string or an enum value is\n"
+             "a TOML string, and the rendered word contains no whitespace."},
+    {"define-owner", Kind::Reason,
+             "an assignable macro's declaration is not a finite assignment the package can own",
+             "The message names the table. type is integer, string or enum; default\n"
+             "is required; suffix is an integer suffix; scope is interface or\n"
+             "private. A condition rewrites default, min and max only, and the\n"
+             "name is not also a fixed [build] defines entry."},
     {"other", Kind::Reason,
              "a refusal whose branch has not been given a token yet",
              "Read the message: it names the cause and the remedy. Report the case so\n"

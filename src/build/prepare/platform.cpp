@@ -1399,6 +1399,9 @@ void step4b_platform_member_edges(PrepareState& state) {
             e.dependencyPackageIndex = l;
             e.requestedFeatures = spec.features;
             e.defaultFeatures = spec.defaultFeatures;
+            e.requestedDefines = spec.defines;
+            e.defineDisagreements = spec.defineDisagreements;
+            e.defineValueErrors = spec.defineValueErrors;
             state.dependencyEdges.push_back(std::move(e));
         }
     };

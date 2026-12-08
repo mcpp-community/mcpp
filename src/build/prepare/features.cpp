@@ -10,11 +10,11 @@ import mcpp.build.prepare_inputs;
 import std;
 import mcpp.platform;
 import mcpp.diag;
-import mcpp.build.dirlock;   // refused: a lock not taken, as a refusal
 import mcpp.log;
 import mcpp.build.refusal;
 import mcpp.build.version_floor;
 import mcpp.home;
+import mcpp.home.files;  // FileLock held while a named build program runs
 import mcpplibs.os.platform;
 import mcpp.manifest;
 import mcpp.source_kind;
@@ -2082,23 +2082,15 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
             // projects packing through one provider read each other's archive
             // (measured: e2e 868 found its provider's package in the home).
             std::optional<mcpp::home::FileLock> outLock;
+            std::string homeLabel;
             if (program && sources_named(state, i) && !state.overrides.describes() && bpEnv.packFormat.empty()
                 && bpEnv.packStageDir.empty()) {
-                auto label = std::format("{}@{}", pkg.manifest.package.name, pkg.manifest.package.version);
-                for (auto& c : label)
+                homeLabel = std::format("{}@{}", pkg.manifest.package.name, pkg.manifest.package.version);
+                for (auto& c : homeLabel)
                     if (c == '/' || c == '\\' || c == ':') c = '_';
-                const auto dir = mcpp::build::program_out_root() / label
-                               / mcpp::build::program_contract_digest(pkg.root, bpEnv);
-                bpEnv.outDir = dir / "out";
-                bpEnv.genBase = bpEnv.outDir;
-                bpEnv.artifactsDir = dir / "run";
-                auto held = mcpp::home::FileLock::acquire(
-                    dir, "run.lock", {.resource = std::format("the output of {}'s build program", label),
-                                      .doing = std::format("running {}'s build program", label)});
-                if (!held) return std::unexpected(mcpp::build::dirlock::refused(held.error()));
-                outLock = std::move(*held);
-                // Its last use, which `mcpp cache gc` collects by.
-                std::ofstream(dir / ".mcpp-used", std::ios::binary | std::ios::trunc);
+                auto held = mcpp::build::hold_named_program_out(homeLabel, pkg.root, bpEnv);
+                if (!held) return std::unexpected(held.error());
+                outLock = std::move(held->lock);
                 state.programOutDirs[i] = bpEnv.outDir;
             }
             auto& bcDep = pkg.manifest.buildConfig;
@@ -2144,6 +2136,8 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
                 return std::unexpected(std::format(
                     "dependency '{}': {}", pkg.manifest.package.name, r.error()));
             }
+            if (outLock)
+                mcpp::build::note_program_rerun_names(homeLabel, bpEnv.artifactsDir);
             // Cargo scope wiring: compile-visible tail → privateBuild (the
             // shared fold above; the dep's TUs read privateBuild, not bc —
             // its consumers read publicUsage, which the fold never touches;

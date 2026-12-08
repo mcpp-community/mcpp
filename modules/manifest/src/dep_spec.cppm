@@ -22,6 +22,30 @@ struct DependencyCoordinate {
     auto operator<=>(const DependencyCoordinate&) const = default;
 };
 
+// One value written for an assignable macro (design 2026-12-08): a TOML
+// integer, or a TOML string. Equality is the merge. A boolean is a feature;
+// a floating literal is a string the author writes.
+struct DefineValue {
+    bool         integer = false;
+    std::int64_t integerValue = 0;
+    std::string  text;
+    bool operator==(const DefineValue&) const = default;
+};
+
+// The workspace and a member both wrote one macro, and the values differ.
+// Reported when the edge is a decision; the member does not replace the
+// workspace.
+struct DefineDisagreement {
+    std::string macro;
+    DefineValue workspace;
+    DefineValue member;
+    // A decision disagreement is `define-decision`. Two requests of one
+    // library edge are `define-conflict`.
+    bool        decision = true;
+    std::string firstSite;
+    std::string secondSite;
+};
+
 // One declared dependency. Path-based deps refer to a sibling mcpp package
 // on disk; version-based deps come from a registry; git-based deps clone
 // a remote at a fixed ref.
@@ -52,6 +76,15 @@ struct DependencySpec {
     // (`kind = "shared"`), which is a constraint rather than a request.
     std::string                 linkage;
     std::vector<std::string>    features;       // requested feature set (long-form dep spec)
+    // Assignable macros this edge writes (design 2026-12-08). A table of
+    // macro name to one integer or one string. An edge of the root, of a
+    // selected member, or of `[workspace.dependencies]` is a decision; any
+    // other edge is a request. Unwritten names do not join the merge.
+    std::map<std::string, DefineValue> defines;
+    std::vector<DefineDisagreement>    defineDisagreements;
+    // A `defines` entry that is not an integer and not a string. The build
+    // records `define-value` from these; the manifest still loads.
+    std::vector<std::string>           defineValueErrors;
     // #355: HOST tools this consumer wants from the dependency — the names of
     // its `kind = "bin"` targets. Requesting one makes mcpp build that target
     // for the BUILD MACHINE (never the --target triple) and hand its path to

@@ -33,6 +33,7 @@
 //   scan.cpp           P11, P12 -- the module scan, validation, fingerprint.
 //   plan.cpp           P13 -- the BuildContext.
 //   records.cpp        P13 -- mcpp.lock and resolution.json.
+//   defines.cpp       assignable macros: bound patches and the closure's merge.
 //   config.cpp, options.cpp, toolchain_env.cpp, fetch.cpp
 //                      the helpers the phases share: manifest merges and
 //                      feature requests; invocation options; target rows,
@@ -510,6 +511,15 @@ export struct TargetSelection {
     std::vector<TargetCandidate> candidates;
 };
 
+// One assignable macro of one package, after the closure's merge
+// (design 2026-12-08). `source` is `default`, `request` or `decision`.
+export struct DefineResolution {
+    std::string package;
+    std::string macro;
+    std::string value;
+    std::string source;
+};
+
 export struct BuildContext {
     // The build programs' graphs this prepare planned to describe them
     // (`PrepareIntent::Describe`; empty otherwise).
@@ -545,6 +555,9 @@ export struct BuildContext {
     // single place that settles the policy is run_build_plan (execute.cppm).
     bool                            strict = false;
     mcpp::manifest::Manifest        manifest;
+    // Assignable macros resolved for this build. Empty when no package
+    // declares one. `mcpp why defines` prints them.
+    std::vector<DefineResolution>   defineResolutions;
     mcpp::toolchain::Toolchain      tc;
     mcpp::toolchain::Fingerprint    fp;
     mcpp::provider::runtime::RuntimeSelection runtimeSelection;

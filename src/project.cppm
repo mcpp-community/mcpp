@@ -369,6 +369,7 @@ module :private;
 import mcpp.ui;
 import mcpp.diag;
 import mcpp.libs.path_identity;
+import mcpp.pm.dep_spec;   // DefineDisagreement, recorded when workspace and member differ
 
 namespace mcpp::project {
 
@@ -428,6 +429,28 @@ void merge_workspace_deps(mcpp::manifest::Manifest& member,
             spec.defaultFeatures = wsSpec.defaultFeatures;
             spec.defaultFeaturesDeclared = true;
         }
+        // Assignable macros travel with the source. The workspace's value is
+        // kept when both wrote the macro; a different member value is a
+        // disagreement, and the member does not replace the workspace.
+        auto defines = wsSpec.defines;
+        for (auto const& [name, value] : spec.defines) {
+            auto have = defines.find(name);
+            if (have == defines.end()) defines.emplace(name, value);
+            else if (have->second != value) {
+                mcpp::pm::DefineDisagreement d;
+                d.macro = name;
+                d.workspace = have->second;
+                d.member = value;
+                d.decision = true;
+                d.firstSite = "[workspace.dependencies]";
+                spec.defineDisagreements.push_back(std::move(d));
+            }
+        }
+        spec.defines = std::move(defines);
+        for (auto const& d : wsSpec.defineDisagreements)
+            spec.defineDisagreements.push_back(d);
+        for (auto const& e : wsSpec.defineValueErrors)
+            spec.defineValueErrors.push_back(e);
         if (!spec.path.empty() && !wsRoot.empty()) {
             std::filesystem::path p(spec.path);
             if (p.is_relative()) {

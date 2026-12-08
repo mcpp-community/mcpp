@@ -279,6 +279,12 @@ enum class Code {
     CpsComponentsUnstated,
     CpsComponentNotFound,
     CpsDescriptionInvalid,
+    // Assignable macros (design 2026-12-08, mcpp 2026.12.8.1).
+    DefineConflict,
+    DefineDecision,
+    DefineUnknown,
+    DefineValue,
+    DefineOwner,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -368,6 +374,11 @@ constexpr std::string_view name(Code c) {
         case Code::CpsComponentsUnstated: return "cps-components-unstated";
         case Code::CpsComponentNotFound: return "cps-component-not-found";
         case Code::CpsDescriptionInvalid: return "cps-description-invalid";
+        case Code::DefineConflict:       return "define-conflict";
+        case Code::DefineDecision:       return "define-decision";
+        case Code::DefineUnknown:        return "define-unknown";
+        case Code::DefineValue:          return "define-value";
+        case Code::DefineOwner:          return "define-owner";
         case Code::Other:                return "other";
     }
     return "other";

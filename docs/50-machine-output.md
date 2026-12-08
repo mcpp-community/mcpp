@@ -775,6 +775,11 @@ a program classifying the outcome reads `reason`:
 | `cps-components-unstated` | a build program's `mcpp::cps_package` names no component, and the package states no default components *(2026.12.4.1+)* |
 | `cps-component-not-found` | a component a `mcpp::cps_package` names, or one of them requires, is not in its package *(2026.12.4.1+)* |
 | `cps-description-invalid` | a file a `mcpp::cps_package` reads is not a CPS description, or its prefix cannot be found from it *(2026.12.4.1+)* |
+| `define-conflict` | two dependency edges request different values of one assignable macro, and the root did not decide *(2026.12.8.1+)* |
+| `define-decision` | two decisions of one assignable macro differ *(2026.12.8.1+)* |
+| `define-unknown` | a dependency edge names an assignable macro the package does not declare *(2026.12.8.1+)* |
+| `define-value` | an assignable macro's value is not of its declared type or outside its range *(2026.12.8.1+)* |
+| `define-owner` | an assignable macro's declaration is not a finite assignment the package can own *(2026.12.8.1+)* |
 | `other` | a refusal whose branch has not been given a token yet |
 
 **One token is also printed by `mcpp build` itself.**

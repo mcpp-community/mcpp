@@ -23,6 +23,7 @@ export namespace mcpp::manifest {
 // refactor PR will migrate call sites to reference `mcpp::pm::` directly
 // and these aliases can disappear.
 using DependencySpec = mcpp::pm::DependencySpec;
+using DefineValue = mcpp::pm::DefineValue;
 inline constexpr auto kDefaultNamespace = mcpp::pm::kDefaultNamespace;
 inline constexpr auto kCompatNamespace  = mcpp::pm::kCompatNamespace;
 
@@ -1992,6 +1993,19 @@ struct ConditionalConfig {
     // declaration turns an unsupported platform into a hard error raised from
     // inside the LIBRARY's manifest, which its user cannot work around.
     std::map<std::string, std::map<std::string, DependencySpec>> featureDeps;
+    // `[target.<sel>.defines.<MACRO>]` rewrites `default`, `min` and `max`
+    // of an assignable macro (design 2026-12-08). `type`, `suffix`, `scope`
+    // and `values` belong to the declaration and are refused when a condition
+    // writes them. Applied with the other rows of this selector.
+    struct DefineBoundPatch {
+        bool         hasDefault = false;
+        DefineValue  defaultValue;
+        bool         hasMin = false;
+        bool         hasMax = false;
+        std::int64_t min = 0;
+        std::int64_t max = 0;
+    };
+    std::map<std::string, DefineBoundPatch> definePatches;
     // `[target.<sel>.targets.<name>] kind` -- the per-row form of
     // `[targets.<name>] kind`, for a library target the package declares
     // unconditionally and only between the two library forms (`Library`,
@@ -2061,7 +2075,9 @@ inline bool is_empty(const ConditionalConfig& c) {
         // before it is ever evaluated, the same failure #296 was filed for.
         && c.dialectCxxflags.empty()
         // mcpp#942: a section that only selects test programs.
-        && c.testDiscover.empty() && c.testFiles.empty();
+        && c.testDiscover.empty() && c.testFiles.empty()
+        // A condition that only rewrites an assignable macro's bounds.
+        && c.definePatches.empty();
 }
 
 // `[lib]` — library "root" interface convention.
@@ -2464,6 +2480,24 @@ struct Manifest {
 
     Toolchain                   toolchain;     // optional; empty == fallback
     BuildConfig                 buildConfig;
+    // `[defines.<MACRO>]` (design 2026-12-08, mcpp 2026.12.8.1): a finite set
+    // of macros a consumer may assign. The key is the macro name. Fixed
+    // macros stay in `[build] defines`. `defineOwnerErrors` are declarations
+    // the owner wrote that this engine refuses; the build records
+    // `define-owner` from them.
+    struct AssignableDefine {
+        std::string              type;                 // integer | string | enum
+        std::string              scope = "interface";  // interface | private
+        std::string              suffix;
+        std::vector<std::string> values;
+        DefineValue              defaultValue;
+        bool                     hasMin = false;
+        bool                     hasMax = false;
+        std::int64_t             min = 0;
+        std::int64_t             max = 0;
+    };
+    std::map<std::string, AssignableDefine> assignableDefines;
+    std::vector<std::string>                defineOwnerErrors;
     Resources                   resources;          // [resources] (mcpp#365)
     RuntimeConfig               runtimeConfig;
     XlingsConfig                xlings;             // [xlings] build environment (L-1)

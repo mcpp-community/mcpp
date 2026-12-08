@@ -54,6 +54,8 @@ normalize_for_publish(const std::filesystem::path&           packageDir,
 module :private;
 
 import mcpp.libs.toml;
+import mcpp.build.refusal;
+import mcpp.pm.dep_spec;   // DefineValue, the literal a published edge writes
 
 namespace mcpp::publish {
 
@@ -212,6 +214,48 @@ struct Walk {
             if (!s.gitRev.empty())
                 spec[s.gitRefKind.empty() ? std::string("rev") : s.gitRefKind] =
                     t::Value{s.gitRev};
+        }
+        if (!s.defineValueErrors.empty()) {
+            mcpp::build::refusal::record(mcpp::build::refusal::Code::DefineValue);
+            return std::unexpected(s.defineValueErrors.front());
+        }
+        if (!s.defineDisagreements.empty()) {
+            auto const& d = s.defineDisagreements.front();
+            auto show = [](const mcpp::pm::DefineValue& v) {
+                return v.integer ? std::to_string(v.integerValue)
+                                 : std::format("\"{}\"", v.text);
+            };
+            mcpp::build::refusal::record(mcpp::build::refusal::Code::DefineDecision);
+            return std::unexpected(std::format(
+                "[define-decision] {} is decided as {} by {} and {} by the member\n"
+                "       the two decisions are one value",
+                d.macro, show(d.workspace),
+                d.firstSite.empty() ? std::string("[workspace.dependencies]") : d.firstSite,
+                show(d.member)));
+        }
+        if (!s.defines.empty()) {
+            t::Table defs;
+            if (auto cur = spec.find("defines"); cur != spec.end() && cur->second.is_table())
+                defs = cur->second.as_table();
+            bool write = false;
+            for (auto const& [name, value] : s.defines) {
+                t::Value want = value.integer ? t::Value{value.integerValue}
+                                              : t::Value{value.text};
+                auto have = defs.find(name);
+                const bool same = have != defs.end()
+                    && ((value.integer && have->second.is_int()
+                         && have->second.as_int() == value.integerValue)
+                        || (!value.integer && have->second.is_string()
+                            && have->second.as_string() == value.text));
+                if (!same) {
+                    defs[name] = std::move(want);
+                    write = true;
+                }
+            }
+            if (write) {
+                spec["defines"] = t::Value{std::move(defs)};
+                changed = true;
+            }
         }
         changed = true;
         return {};
