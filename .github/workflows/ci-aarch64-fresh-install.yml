@@ -189,7 +189,14 @@ jobs:
           # this resolves a version nothing installed, MCPP_HOME comes back
           # empty, and the step dies on the guard below instead of on the real
           # cause. /tmp/mcpp-src has had its pin removed above, so ask from here.
-          export MCPP_HOME=$(mcpp self env | awk -F'= *' '/^MCPP_HOME/{print $2; exit}')
+          # The machine form. `mcpp` here is whichever release the index
+          # serves, and its text is laid out for people: from 2026.12.6.1 the
+          # report is in sections with indented rows, and the `^MCPP_HOME=`
+          # line this read until then is gone — the leg failed on every run
+          # from the first that installed that release. `originalHome` is that
+          # row: the home a later process is given, before a locator redirects.
+          export MCPP_HOME=$(mcpp self env --format json | python3 -c \
+            'import json,sys; print(json.load(sys.stdin)["data"]["originalHome"])')
           echo "reusing MCPP_HOME=$MCPP_HOME"
           test -d "$MCPP_HOME" || { echo "could not determine MCPP_HOME"; exit 1; }
           # Same inline retry as the index clone above, and for the same
