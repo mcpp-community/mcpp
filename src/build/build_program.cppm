@@ -1828,51 +1828,68 @@ lock_program_dir(const fs::path& dir, std::string_view name, const std::string& 
     return std::move(*held);
 }
 
+// The variables the program of `label` named so far, sorted and once each,
+// read under the list's own lock (design 2026-12-08 §7.3).
+std::expected<std::vector<std::string>, std::string>
+read_program_env_names(const std::string& label) {
+    const auto base = program_out_root() / label;
+    auto list = lock_program_dir(base, "rerun-env.lock", label);
+    if (!list) return std::unexpected(list.error());
+    std::vector<std::string> names;
+    std::ifstream in(base / "rerun-env");
+    for (std::string line; std::getline(in, line);)
+        if (!line.empty()) names.push_back(std::move(line));
+    std::ranges::sort(names);
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
 }  // namespace
 
+// The directory is chosen before it is marked used (§7.4): a build that has
+// the name list never enters the unnamed directory, so nothing refreshes that
+// tree's last use and the cache collects it.
 std::expected<HeldProgramOut, std::string>
 hold_named_program_out(const std::string& label, const fs::path& root, BuildProgramEnv& env) {
     const auto projectRecord = env.artifactsDir;
     const auto base = program_out_root() / label;
     const auto d0 = digest_with(root, env, {});
-    auto lock = lock_program_dir(base / d0, "run.lock", label);
-    if (!lock) return std::unexpected(lock.error());
-    std::ofstream(base / d0 / ".mcpp-used", std::ios::binary | std::ios::trunc);
-
-    std::vector<std::string> names;
-    {
-        auto list = lock_program_dir(base, "rerun-env.lock", label);
-        if (!list) return std::unexpected(list.error());
-        std::ifstream in(base / "rerun-env");
-        for (std::string line; std::getline(in, line);)
-            if (!line.empty()) names.push_back(std::move(line));
-    }
-    auto dir = base / d0;
-    bool folded = false;
-    if (!names.empty()) {
-        std::ranges::sort(names);
-        names.erase(std::unique(names.begin(), names.end()), names.end());
-        std::vector<std::pair<std::string, std::string>> pairs;
-        for (auto const& name : names)
-            pairs.emplace_back(name, mcpp::invocation::get(name).value_or(std::string{}));
-        const auto d1 = digest_with(root, env, pairs);
-        if (d1 != d0) {
-            lock = std::unexpected(std::string{});
-            auto next = lock_program_dir(base / d1, "run.lock", label);
-            if (!next) return std::unexpected(next.error());
-            std::ofstream(base / d1 / ".mcpp-used", std::ios::binary | std::ios::trunc);
-            lock = std::move(next);
-            dir = base / d1;
+    auto names = read_program_env_names(label);
+    if (!names) return std::unexpected(names.error());
+    if (names->empty()) {
+        // No run has named a variable, or the first one that does holds the
+        // unnamed directory and writes its names before releasing it: the list
+        // is read again under that lock before the directory is taken.
+        auto first = lock_program_dir(base / d0, "run.lock", label);
+        if (!first) return std::unexpected(first.error());
+        auto again = read_program_env_names(label);
+        if (!again) return std::unexpected(again.error());
+        if (again->empty()) {
+            std::ofstream(base / d0 / ".mcpp-used", std::ios::binary | std::ios::trunc);
+            env.outDir = base / d0 / "out";
+            env.genBase = env.outDir;
+            env.artifactsDir = base / d0 / "run";
+            HeldProgramOut held;
+            held.lock = std::move(*first);
+            held.projectRecord = projectRecord;
+            return held;
         }
-        folded = true;
+        names = std::move(*again);
     }
-    env.outDir = dir / "out";
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (auto const& name : *names)
+        pairs.emplace_back(name, mcpp::invocation::get(name).value_or(std::string{}));
+    const auto d1 = digest_with(root, env, pairs);
+    auto lock = lock_program_dir(base / d1, "run.lock", label);
+    if (!lock) return std::unexpected(lock.error());
+    std::ofstream(base / d1 / ".mcpp-used", std::ios::binary | std::ios::trunc);
+    env.outDir = base / d1 / "out";
     env.genBase = env.outDir;
-    env.artifactsDir = dir / "run";
+    env.artifactsDir = base / d1 / "run";
     HeldProgramOut held;
     held.lock = std::move(*lock);
     held.projectRecord = projectRecord;
-    if (folded) held.named = std::move(names);
+    held.named = std::move(*names);
     return held;
 }
 

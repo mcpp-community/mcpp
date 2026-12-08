@@ -23,7 +23,8 @@
 - The PATH suffix a build program inherits, including that suffix on the PATH line inside
   `MCPP_TOOL_ENV`, is not part of the home output directory. A variable the program names with
   `rerun-if-env-changed` is. The first such run stays in the unnamed directory; the next run of the
-  same value uses the directory that includes the name (SPEC-004 §9 item 18; mcpp#1065).
+  same value uses the directory that includes the name, and no later build marks the unnamed one
+  used, so the cache collects it (SPEC-004 §9 item 18; mcpp#1065).
 
 ## [2026.12.7.2] - 2026-12-07
 

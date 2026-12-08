@@ -17,6 +17,8 @@ struct OutHome {
     int dirs = 0;
     int runs = 0;
     std::string names;
+    // The first digest directory the walk meets: the only one after a first run.
+    fs::path first;
 };
 
 // Digest directories under the home output of one named program. `rerun-env`
@@ -31,6 +33,7 @@ OutHome out_home(std::string_view label) {
     }
     for (const auto& entry : fs::directory_iterator(base, ec)) {
         if (ec || !entry.is_directory()) continue;
+        if (h.dirs == 0) h.first = entry.path();
         ++h.dirs;
         h.names += entry.path().filename().generic_string();
         h.names += ' ';
@@ -155,12 +158,20 @@ int main() {
         auto at = out_home("pathnamed@0.1.0");
         expect(eq(at.dirs, 1)) << at.names;
         expect(eq(at.runs, 1)) << at.names;
+        const auto unnamed = at.first;
 
         auto second = build(path_a, true);
         expect(fatal(e2e::succeeded(second))) << s::text(second);
         at = out_home("pathnamed@0.1.0");
         expect(eq(at.dirs, 2)) << at.names;
         expect(eq(at.runs, 2)) << at.names;
+
+        // A build that has the name on record does not enter the unnamed
+        // directory. Removed here, its marker of last use is not written back,
+        // so the cache collects that tree (design 2026-12-08 §7.4).
+        const auto used = unnamed / ".mcpp-used";
+        std::error_code ec;
+        expect(fatal(fs::remove(used, ec) && !ec)) << "the unnamed directory carries no marker of last use";
 
         // The name is in the digest now. A newer source re-enters preparation,
         // and the program's record in that directory is a hit.
@@ -171,6 +182,7 @@ int main() {
         at = out_home("pathnamed@0.1.0");
         expect(eq(at.dirs, 2)) << at.names;
         expect(eq(at.runs, 2)) << at.names;
+        expect(!fs::exists(used)) << "a build that had the name on record marked the unnamed directory used";
 
         auto fourth = build(path_b, false);
         expect(fatal(e2e::succeeded(fourth))) << s::text(fourth);
