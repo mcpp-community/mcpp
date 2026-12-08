@@ -214,7 +214,10 @@ Two decisions, or two requests and no decision, are refused. The declaration,
 the rendered word, and `mcpp why defines` are in
 [chapter 4](04-mcpp-toml.md#assignable-macros-mcpp-20261291).
 `[workspace.dependencies]` carries `defines` onto the member, and a different
-value on the member's edge is `define-decision`.
+value on the member's edge is `define-decision`. A `defines` table on a
+`[build-dependencies]` edge takes no part: the library a build program imports
+is compiled with its declared defaults, and mcpp warns that the table has no
+effect.
 
 ### When two declarations of one dependency disagree
 

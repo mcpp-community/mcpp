@@ -16,7 +16,8 @@
   compiles the library once. Equality is the only merge: the root, a selected member, and
   `[workspace.dependencies]` decide, other edges request, and two decisions or two unresolved
   requests are refused (`define-decision`, `define-conflict`). `mcpp why defines` prints the resolved
-  word (SPEC-004 §8.2; mcpp#1066).
+  word. A `defines` table on a `[build-dependencies]` edge takes no part and is reported
+  (SPEC-004 §8.2; mcpp#1066).
 
 ### Changed
 

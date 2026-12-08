@@ -187,7 +187,8 @@ sdk = { version = "1.0", visibility = "private" }
 词与 `mcpp why defines` 见
 [第 4 章](04-mcpp-toml.md#可赋值宏-mcpp-20261291)。
 `[workspace.dependencies]` 把 `defines` 带到成员上，成员边上不同的值是
-`define-decision`。
+`define-decision`。写在 `[build-dependencies]` 边上的 `defines` 不参加归并：
+构建程序导入的库按声明的缺省编译，mcpp 会警告这张表不生效。
 
 ### 同一依赖两条声明冲突的处理
 

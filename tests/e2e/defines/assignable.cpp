@@ -197,6 +197,54 @@ int main() {
             << s::text(value);
     };
 
+    "defines on a build-dependency edge take no part and are said"_test[s::elf] = [] {
+        // A library a build program imports is compiled with its declared
+        // defaults: the edge of a build table takes no part in the merge. The
+        // table is checked as any edge's is, and the build says it has no effect.
+        const auto tmp = s::case_dir();
+        write_buf(tmp / "buf", "interface");
+        const auto manifest = [](std::string_view defines) {
+            return std::format(R"([package]
+name    = "app"
+version = "0.1.0"
+
+[build-dependencies]
+buf = {{ path = "../buf", defines = {{ {} }} }}
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)", defines);
+        };
+        s::project app{tmp / "app",
+                       {{"mcpp.toml", manifest("BUF = 64")},
+                        {"src/main.cpp", "#include <cstdio>\nint main() { std::printf(\"V=%d\\n\", V); }\n"},
+                        {"build.mcpp", R"cpp(import std;
+import mcpp;
+import buf;
+int main() {
+    mcpp::cxxflag(std::format("-DV={}", buf_value()).c_str());
+    return 0;
+}
+)cpp"}}};
+        e2e::expect_diagnostic("takes no part in the merge");
+        auto built = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(built))) << s::text(built);
+        expect(e2e::contains(s::text(built),
+                             "app writes defines for mcpplibs.buf on an edge of a build table, "
+                             "and that edge takes no part")) << s::text(built);
+        auto ran = run_built(app);
+        expect(fatal(e2e::succeeded(ran))) << s::text(ran);
+        expect(eq(s::last_line(ran.out), "V=16")) << ran.out;
+
+        app.write("mcpp.toml", manifest("NOPE = 1"));
+        e2e::expect_diagnostic("\\[define-unknown\\]");
+        auto unknown = app.mcpp({"build"});
+        expect(fatal(failed(unknown))) << s::text(unknown);
+        expect(e2e::contains(s::text(unknown), "[define-unknown] app writes NOPE for mcpplibs.buf"))
+            << s::text(unknown);
+    };
+
     "two requests without a decision are refused"_test = [] {
         // Two packages between the root and the library ask for different
         // values. Neither is a decision. The refusal names both.

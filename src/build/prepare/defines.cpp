@@ -131,6 +131,25 @@ report_disagreement(const PrepareState& state, const DependencyEdge& edge,
         d.member, d.secondSite.empty() ? std::string_view(site) : std::string_view(d.secondSite)));
 }
 
+// `site` writes `name = value` for the package `owner` declares: the refusal
+// when the declaration does not know the name, or does not accept the value.
+std::expected<void, std::string>
+check_write(std::string_view site, std::string_view owner, const std::string& name,
+            const Value& value, const std::map<std::string, Define>& declared) {
+    auto known = declared.find(name);
+    if (known == declared.end())
+        return refuse(refusal::Code::DefineUnknown, std::format(
+            "[define-unknown] {} writes {} for {}, which does not declare it\n"
+            "       an assignable macro is a [defines.{}] table of the package that owns it",
+            site, name, owner, name));
+    if (auto why = value_problem(known->second, value); !why.empty())
+        return refuse(refusal::Code::DefineValue, std::format(
+            "[define-value] {} writes {} = {} for {}, and {}\n"
+            "       the value is the declared type, inside min and max, and one word",
+            site, name, pm::shown(value), owner, why));
+    return {};
+}
+
 void erase_define(std::vector<std::string>& flags, std::string_view name) {
     std::erase_if(flags, [&](const std::string& element) {
         auto words = mcpp::manifest::flag_words(element);
@@ -193,20 +212,10 @@ std::expected<void, std::string> resolve_one(PrepareState& state, std::size_t in
     const auto owner = package_label(state, index);
     std::map<std::string, std::vector<Vote>> votes;
 
-    auto add = [&](std::string site, std::string name, const Value& value, bool decision)
+    auto add = [&](std::string site, const std::string& name, const Value& value, bool decision)
         -> std::expected<void, std::string>
     {
-        auto known = declared.find(name);
-        if (known == declared.end())
-            return refuse(refusal::Code::DefineUnknown, std::format(
-                "[define-unknown] {} writes {} for {}, which does not declare it\n"
-                "       an assignable macro is a [defines.{}] table of the package that owns it",
-                site, name, owner, name));
-        if (auto why = value_problem(known->second, value); !why.empty())
-            return refuse(refusal::Code::DefineValue, std::format(
-                "[define-value] {} writes {} = {} for {}, and {}\n"
-                "       the value is the declared type, inside min and max, and one word",
-                site, name, pm::shown(value), owner, why));
+        if (auto r = check_write(site, owner, name, value, declared); !r) return r;
         votes[name].push_back(Vote{std::move(site), value, decision});
         return {};
     };
@@ -308,6 +317,26 @@ std::expected<void, std::string> resolve_assignable_defines(PrepareState& state)
         if (auto r = report_disagreement(state, edge, edge.defineDisagreements.front()); !r)
             return r;
     }
+
+    // An edge of a build table takes no part in the merge (SPEC-004 §8.2): the
+    // library a build program imports is compiled with its declared defaults.
+    // Its table is checked as any edge's is, and then said, in the build's own
+    // graph and not again in the graph of the build programs.
+    if (!state.overrides.build_program_graph)
+        for (auto const& edge : state.dependencyEdges) {
+            if (!edge.buildTable || edge.requestedDefines.empty()) continue;
+            if (edge.dependencyPackageIndex >= state.packages.size()) continue;
+            const auto site  = package_label(state, edge.consumerPackageIndex);
+            const auto owner = package_label(state, edge.dependencyPackageIndex);
+            for (auto const& [name, value] : edge.requestedDefines)
+                if (auto r = check_write(site, owner, name, value,
+                        state.packages[edge.dependencyPackageIndex].manifest.assignableDefines); !r)
+                    return r;
+            mcpp::diag::warning("defines", std::format(
+                "{} writes defines for {} on an edge of a build table, and that edge takes no part "
+                "in the merge of assignable macros: the library a build program imports is compiled "
+                "with its declared defaults", site, owner));
+        }
 
     bool any = false;
     for (std::size_t i = 0; i < state.packages.size(); ++i) {
