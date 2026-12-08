@@ -46,6 +46,24 @@ struct DefineDisagreement {
     std::string secondSite;
 };
 
+// How a value is written in a diagnostic (SPEC-004 §8.2): an integer bare, a
+// string quoted. The compile line carries the rendered word, suffix included.
+std::string shown(const DefineValue& v) {
+    return v.integer ? std::to_string(v.integerValue) : std::format("\"{}\"", v.text);
+}
+
+// The one sentence of two decisions that differ (`define-decision`), said by
+// the build and by publishing. A site the record leaves empty is `site`: the
+// consumer of the edge in a build, the member being published.
+std::string decision_refusal(const DefineDisagreement& d, std::string_view site) {
+    const auto first  = d.firstSite.empty()  ? std::string(site) : d.firstSite;
+    const auto second = d.secondSite.empty() ? std::string(site) : d.secondSite;
+    return std::format(
+        "[define-decision] {} is decided as {} by {} and {} by {}\n"
+        "       the two decisions are one value",
+        d.macro, shown(d.workspace), first, shown(d.member), second);
+}
+
 // One declared dependency. Path-based deps refer to a sibling mcpp package
 // on disk; version-based deps come from a registry; git-based deps clone
 // a remote at a fixed ref.

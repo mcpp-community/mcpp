@@ -64,8 +64,7 @@ std::string prepend_path_list(std::string_view key, std::span<const std::filesys
 }
 
 std::string child_path(std::span<const std::filesystem::path> statedTools,
-                       const std::filesystem::path& environmentBin,
-                       bool inherit) {
+                       const std::filesystem::path& environmentBin) {
     std::vector<std::filesystem::path> dirs;
     for (auto const& d : statedTools)
         if (!d.empty() && std::ranges::find(dirs, d) == dirs.end()) dirs.push_back(d);
@@ -73,11 +72,10 @@ std::string child_path(std::span<const std::filesystem::path> statedTools,
         dirs.push_back(environmentBin);
     if (dirs.empty()) return "";
     std::string value = os::env::join_list(dirs);
-    if (inherit)
-        if (auto const& inherited = inherited_path(); !inherited.empty()) {
-            value += path_list_separator();
-            value += inherited;
-        }
+    if (auto const& inherited = inherited_path(); !inherited.empty()) {
+        value += path_list_separator();
+        value += inherited;
+    }
     return value;
 }
 

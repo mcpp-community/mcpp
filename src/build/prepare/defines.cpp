@@ -24,9 +24,7 @@ namespace {
 using Define = mcpp::manifest::Manifest::AssignableDefine;
 using Value  = mcpp::pm::DefineValue;
 
-std::string show_value(const Value& v) {
-    return v.integer ? std::to_string(v.integerValue) : std::format("\"{}\"", v.text);
-}
+namespace pm = mcpp::pm;
 
 bool whitespace(std::string_view s) {
     return s.find_first_of(" \t\r\n") != std::string_view::npos;
@@ -106,6 +104,17 @@ std::string package_label(const PrepareState& state, std::size_t index) {
     return name.empty() ? std::string("the root") : name;
 }
 
+// `define-conflict`: nobody decided and two requests differ (design
+// 2026-12-08 §4). `define-decision` is `pm::decision_refusal`, the sentence
+// publishing refuses by too.
+std::string conflict_refusal(std::string_view macro, const Value& first, std::string_view firstSite,
+                             const Value& second, std::string_view secondSite) {
+    return std::format(
+        "[define-conflict] {} is requested as {} by {} and {} by {}, and the root did not decide\n"
+        "       the root writes one value on its dependency edge or in [workspace.dependencies]",
+        macro, pm::shown(first), firstSite, pm::shown(second), secondSite);
+}
+
 std::expected<void, std::string> refuse(refusal::Code code, std::string message) {
     refusal::record(code);
     return std::unexpected(std::move(message));
@@ -114,18 +123,12 @@ std::expected<void, std::string> refuse(refusal::Code code, std::string message)
 std::expected<void, std::string>
 report_disagreement(const PrepareState& state, const DependencyEdge& edge,
                     const mcpp::pm::DefineDisagreement& d) {
-    const auto consumer = package_label(state, edge.consumerPackageIndex);
-    const auto first = d.firstSite.empty() ? consumer : d.firstSite;
-    const auto second = d.secondSite.empty() ? consumer : d.secondSite;
+    const auto site = package_label(state, edge.consumerPackageIndex);
     if (d.decision || root_speaker(state, edge.consumerPackageIndex))
-        return refuse(refusal::Code::DefineDecision, std::format(
-            "[define-decision] {} is decided as {} by {} and {} by {}\n"
-            "       the two decisions are one value",
-            d.macro, show_value(d.workspace), first, show_value(d.member), second));
-    return refuse(refusal::Code::DefineConflict, std::format(
-        "[define-conflict] {} is requested as {} by {} and {} by {}, and the root did not decide\n"
-        "       the root writes one value on its dependency edge or in [workspace.dependencies]",
-        d.macro, show_value(d.workspace), first, show_value(d.member), second));
+        return refuse(refusal::Code::DefineDecision, pm::decision_refusal(d, site));
+    return refuse(refusal::Code::DefineConflict, conflict_refusal(
+        d.macro, d.workspace, d.firstSite.empty() ? std::string_view(site) : std::string_view(d.firstSite),
+        d.member, d.secondSite.empty() ? std::string_view(site) : std::string_view(d.secondSite)));
 }
 
 void erase_define(std::vector<std::string>& flags, std::string_view name) {
@@ -203,7 +206,7 @@ std::expected<void, std::string> resolve_one(PrepareState& state, std::size_t in
             return refuse(refusal::Code::DefineValue, std::format(
                 "[define-value] {} writes {} = {} for {}, and {}\n"
                 "       the value is the declared type, inside min and max, and one word",
-                site, name, show_value(value), owner, why));
+                site, name, pm::shown(value), owner, why));
         votes[name].push_back(Vote{std::move(site), value, decision});
         return {};
     };
@@ -232,11 +235,10 @@ std::expected<void, std::string> resolve_one(PrepareState& state, std::size_t in
         Value chosen = def.defaultValue;
         std::string source = "default";
         if (decisions.size() > 1) {
-            return refuse(refusal::Code::DefineDecision, std::format(
-                "[define-decision] {} is decided as {} by {} and {} by {}\n"
-                "       the two decisions are one value",
-                name, show_value(decisions[0]), sites_of(got, true, decisions[0]),
-                show_value(decisions[1]), sites_of(got, true, decisions[1])));
+            return refuse(refusal::Code::DefineDecision, pm::decision_refusal(
+                {.macro = name, .workspace = decisions[0], .member = decisions[1],
+                 .firstSite = sites_of(got, true, decisions[0]),
+                 .secondSite = sites_of(got, true, decisions[1])}, owner));
         }
         if (decisions.size() == 1) {
             chosen = decisions[0];
@@ -246,14 +248,12 @@ std::expected<void, std::string> resolve_one(PrepareState& state, std::size_t in
                 if (v.decision || v.value == chosen) continue;
                 mcpp::diag::note("define/decision", std::format(
                     "{} requests {} = {}, and {} decides {}",
-                    v.site, name, show_value(v.value), decider, show_value(chosen)));
+                    v.site, name, pm::shown(v.value), decider, pm::shown(chosen)));
             }
         } else if (requests.size() > 1) {
-            return refuse(refusal::Code::DefineConflict, std::format(
-                "[define-conflict] {} is requested as {} by {} and {} by {}, and the root did not decide\n"
-                "       the root writes one value on its dependency edge or in [workspace.dependencies]",
-                name, show_value(requests[0]), sites_of(got, false, requests[0]),
-                show_value(requests[1]), sites_of(got, false, requests[1])));
+            return refuse(refusal::Code::DefineConflict, conflict_refusal(
+                name, requests[0], sites_of(got, false, requests[0]),
+                requests[1], sites_of(got, false, requests[1])));
         } else if (requests.size() == 1) {
             chosen = requests[0];
             source = "request";

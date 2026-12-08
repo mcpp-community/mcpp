@@ -220,18 +220,9 @@ struct Walk {
             return std::unexpected(s.defineValueErrors.front());
         }
         if (!s.defineDisagreements.empty()) {
-            auto const& d = s.defineDisagreements.front();
-            auto show = [](const mcpp::pm::DefineValue& v) {
-                return v.integer ? std::to_string(v.integerValue)
-                                 : std::format("\"{}\"", v.text);
-            };
             mcpp::build::refusal::record(mcpp::build::refusal::Code::DefineDecision);
-            return std::unexpected(std::format(
-                "[define-decision] {} is decided as {} by {} and {} by the member\n"
-                "       the two decisions are one value",
-                d.macro, show(d.workspace),
-                d.firstSite.empty() ? std::string("[workspace.dependencies]") : d.firstSite,
-                show(d.member)));
+            return std::unexpected(mcpp::pm::decision_refusal(
+                s.defineDisagreements.front(), effective.manifest.package.name));
         }
         if (!s.defines.empty()) {
             t::Table defs;

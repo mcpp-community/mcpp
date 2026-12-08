@@ -49,11 +49,7 @@ std::string prepend_path_list(std::string_view key,
 // started with. A child that asks for a tool by its bare name gets the one the
 // build stated before the one the machine happens to have. "" when the first
 // two are empty: the child's PATH is then the one mcpp received.
-// `inherit` appends the PATH this invocation was started with. The child
-// that looks a tool up wants that tail. A digest of the contract does not:
-// the tail is the machine's, and it is absent from the hashed copy.
 std::string child_path(std::span<const std::filesystem::path> statedTools,
-                       const std::filesystem::path& environmentBin,
-                       bool inherit = true);
+                       const std::filesystem::path& environmentBin);
 
 }  // namespace mcpp::runtime::launch_env
