@@ -395,7 +395,6 @@ E2E binding_own_home{"binding-own-home", s::home_fixture, [] {
         // each taken as they are; a SubOS that cannot answer the contract is refused.
         const auto default_manifest = s::shared_home() / "registry/subos/default/.xlings.json";
         expect(fatal(fs::is_regular_file(default_manifest))) << "FAIL: mcpp default SubOS is missing";
-        const auto default_subos = default_manifest.parent_path();
         std::string runtime;
         static const std::regex runtime_re{R"re(.*"runtime"[[:space:]]*:[[:space:]]*"([^"]*)".*)re"};
         for (const auto& line : split(s::read_file(default_manifest), '\n')) {
@@ -409,7 +408,12 @@ E2E binding_own_home{"binding-own-home", s::home_fixture, [] {
         const auto subos = p.dir() / ".mcpp/.xlings/subos/probe";
         const auto subos_text = subos.generic_string();
         fs::create_directories(subos / "usr/lib/dri");
-        fs::create_directory_symlink(default_subos / "lib", subos / "lib");
+        // The probe's lib is the default SubOS's of the home the case builds in. The case's home
+        // takes its glibc from the index when the user's packaging is older than the index's
+        // (measured on Linux CI, 2026-12-08: revision 5 beside 6): the artifact then loads from
+        // the case's home, and a loader named by the user's home is refused (rule B).
+        const auto own = s::case_home(s::home::inherited);
+        fs::create_directory_symlink(own / "registry/subos/default/lib", subos / "lib");
         auto write_contract = [&](std::string_view suffix) {
             s::project(subos, {{".xlings.json", std::format(R"({{ "workspace": {{}},
   "subos_info": {{ "schema_version": 1, "runtime": "{}",
