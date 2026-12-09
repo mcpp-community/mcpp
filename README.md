@@ -89,12 +89,12 @@ then install mcpp for me, create a C++23 module project, build and run it.
 
 #### With an Agent
 
-mcpp's CLI carries machine-readable usage sheets: `mcpp --agent-skill-doc` covers the command surface, `mcpp <command> --agent-skill-doc` covers a command's options, `mcpp search` finds packages, and `mcpp info <package> --agent-skill-doc` prints the usage its author wrote. An agent can discover the command surface, manifest keys and library ecosystem without guessing.
+mcpp treats humans and agents as first-class users. Its built-in agent semantics — `--agent-skill-doc` command sheets and machine-readable output — let an agent discover the command surface, manifest keys and library ecosystem without guessing.
 
 ```text
-Read .agents/skills/mcpp-usage/SKILL.md, run `mcpp --agent-skill-doc`,
-then create a C++23 module project named hello with one module-library dependency,
-build it, run it, and show me the commands and manifest you used.
+Read https://github.com/mcpp-community/mcpp and .agents/skills/mcpp-usage/SKILL.md,
+run `mcpp --agent-skill-doc`, then create a C++23 module project, build and run it,
+report what you did, and assess how well mcpp's agent semantics support agent-driven development.
 ```
 
 #### Step by step
@@ -115,6 +115,8 @@ $ mcpp run
 Hello from hello!
 Built with import std + std::println on modular C++23.
 ```
+
+> Note: when a build needs more than `mcpp.toml` — code generation, preprocessing or an existing toolchain — write [`build.mcpp`](docs/30-build-mcpp.md). It declares work as `mcpp::action`, so the step joins the incremental graph; [mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) packages common rules as reusable [plugins](docs/31-authoring-a-rule-package.md), and a `build.mcpp` can drive CMake, vcpkg, Meson or make and feed the result back into the build.
 
 ### Package
 
@@ -214,5 +216,3 @@ then follow the guide to help me submit a contribution to mcpp.
 ### Credits
 
 Built on [xlings](https://github.com/openxlings/xlings), [ninja](https://github.com/ninja-build/ninja) and [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline); inspired by [xmake](https://github.com/xmake-io/xmake) and [cargo](https://github.com/rust-lang/cargo).
-
-> Note: when a build needs more than `mcpp.toml` — code generation, preprocessing or an existing toolchain — write [`build.mcpp`](docs/30-build-mcpp.md). It declares work as `mcpp::action`, so the step joins the incremental graph; [mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) packages common rules as reusable [plugins](docs/31-authoring-a-rule-package.md), and a `build.mcpp` can drive CMake, vcpkg, Meson or make and feed the result back into the build.

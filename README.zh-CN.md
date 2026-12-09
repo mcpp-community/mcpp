@@ -89,12 +89,12 @@ then install mcpp for me, create a C++23 module project, build and run it.
 
 #### 使用 Agent 创建
 
-mcpp 的命令行自带机器可读的用法说明：`mcpp --agent-skill-doc` 覆盖命令面，`mcpp <command> --agent-skill-doc` 覆盖单个命令的选项，`mcpp search` 查找包，`mcpp info <package> --agent-skill-doc` 打印包作者写的用法。Agent 可以自行发现命令、清单键与相关库生态，不需要猜。
+mcpp 把 Human 与 Agent 都作为第一用户。内置的 agent 语义——`--agent-skill-doc` 命令说明与机器可读输出——让 Agent 不必猜测就能发现命令面、清单键与相关库生态。
 
 ```text
-Read .agents/skills/mcpp-usage/SKILL.md, run `mcpp --agent-skill-doc`,
-then create a C++23 module project named hello with one module-library dependency,
-build it, run it, and show me the commands and manifest you used.
+Read https://github.com/mcpp-community/mcpp and .agents/skills/mcpp-usage/SKILL.md,
+run `mcpp --agent-skill-doc`, then create a C++23 module project, build and run it,
+report what you did, and assess how well mcpp's agent semantics support agent-driven development.
 ```
 
 #### 动手创建
@@ -115,6 +115,8 @@ $ mcpp run
 Hello from hello!
 Built with import std + std::println on modular C++23.
 ```
+
+> 注：当构建超出 `mcpp.toml` 的表达——代码生成、代码预处理或接入现有工具链——写 [`build.mcpp`](docs/zh/30-build-mcpp.md)。它用 `mcpp::action` 声明工作，步骤因此进入增量图；[mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) 把常用规则打包成可复用的[插件](docs/zh/31-authoring-a-rule-package.md)，`build.mcpp` 也可以驱动 CMake、vcpkg、Meson 或 make，并把结果接回构建。
 
 ### 打包
 
@@ -214,5 +216,3 @@ then follow the guide to help me submit a contribution to mcpp.
 ### 致谢
 
 基于 [xlings](https://github.com/openxlings/xlings)、[ninja](https://github.com/ninja-build/ninja) 与 [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline)；灵感来自 [xmake](https://github.com/xmake-io/xmake) 与 [cargo](https://github.com/rust-lang/cargo)。
-
-> 注：当构建超出 `mcpp.toml` 的表达——代码生成、代码预处理或接入现有工具链——写 [`build.mcpp`](docs/zh/30-build-mcpp.md)。它用 `mcpp::action` 声明工作，步骤因此进入增量图；[mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) 把常用规则打包成可复用的[插件](docs/zh/31-authoring-a-rule-package.md)，`build.mcpp` 也可以驱动 CMake、vcpkg、Meson 或 make，并把结果接回构建。
