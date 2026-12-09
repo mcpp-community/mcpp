@@ -1,12 +1,16 @@
 # mcpp
 
-> 一个以模块为先的 C++23 构建工具与包管理器，由 C++23 写成并自举。
+> 面向现代 C++ 的模块优先构建系统 —— 用纯 C++23/26 编写并自举
 
-[English](README.md) | [简体中文](README.zh-CN.md) · [文档](docs/zh/) · [快速开始](docs/zh/01-getting-started.md) · [示例](docs/zh/03-examples.md) · [包索引](https://mcpplibs.github.io/mcpp-index/) · [语言服务器](https://github.com/Sunrisepeak/mcpp-language-server) · [社区](https://forum.d2learn.org/category/20)
+[English](README.md) | [简体中文](README.zh-CN.md) · [文档](docs/zh/) · [包索引](https://mcpplibs.github.io/mcpp-index/) · [mcpplibs](https://github.com/mcpplibs) · [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) · [xim-pkgindex](https://index.xlings.org/packages/mcpp)
 
 [![Release](https://img.shields.io/github/v/release/mcpp-community/mcpp)](https://github.com/mcpp-community/mcpp/releases)
 [![ci](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/6c85896e-9a37-4f62-acfb-d37a4eae2363" alt="mcpp demo" width="720">
+</p>
 
 > 早期版本：接口与行为可能变化；issue 与 PR 均受欢迎。
 
@@ -18,18 +22,32 @@
 xlings install mcpp -y
 ```
 
-未安装 xlings：[Linux/macOS 安装脚本](https://d2learn.org/xlings-install.sh) · [Windows PowerShell](https://d2learn.org/xlings-install.ps1.txt)。
+<details>
+<summary>尚未安装 xlings？点击查看安装命令</summary>
+
+**Linux / macOS**
+
+```bash
+curl -fsSL https://d2learn.org/xlings-install.sh | bash
+```
+
+**Windows — PowerShell**
+
+```powershell
+irm https://d2learn.org/xlings-install.ps1.txt | iex
+```
+
+</details>
 
 <details>
 <summary>其他安装方式</summary>
 
-- **独立脚本**（Linux x86_64/aarch64、macOS ARM64）：`curl -fsSL https://github.com/mcpp-community/mcpp/releases/latest/download/install.sh | bash`。安装到 `~/.mcpp/` 并加入 `PATH`，不支持 Windows；删除 `~/.mcpp` 即完成卸载。
-- **Homebrew**（macOS 14+ 的 Apple 芯片、Linux）：`brew install mcpp-community/mcpp/mcpp-m`。formula 名为 `mcpp-m`，因为 Homebrew 中的 `mcpp` 是一个无关的 C 预处理器；它安装的命令仍是 `mcpp`。Homebrew 6 在信任该 tap 前会拒绝其他写法：`brew trust mcpp-community/mcpp`。
-- **Arch Linux**：`yay -S mcpp-bin` 安装 release 二进制；`yay -S mcpp-m` 从源码构建。稳定版 release 的自动同步只管理 `mcpp-bin`；`mcpp-m` 与 `mcpp-git` 仍由人工维护，版本可能滞后。
-- **pip**：`pip install mcpp-bin`；`pipx install mcpp-bin` 为它创建独立环境。wheel 携带的 release 二进制支持 Linux x86_64/aarch64、Apple 芯片上的 macOS 14+ 与 Windows x86_64；用户数据仍在 `~/.mcpp/`。
-- **Nix**：`nix run github:mcpp-community/nix-mcpp -- --version`；Nix 2.30 起用 `nix profile add github:mcpp-community/nix-mcpp` 安装，早期版本用 `nix profile install`。flake 跟随每个稳定版，其 overlay 提供 `pkgs.mcpp-bin`。
-
-Homebrew、AUR 与 nixpkgs 中的 `mcpp` 名字属于一个无关的 C 预处理器；PyPI 中的 `mcpp` 属于一个无关的项目。上述包名用于避开它。快速开始见 [01 —— 快速开始](docs/zh/01-getting-started.md#安装)。
+1. `curl -fsSL https://github.com/mcpp-community/mcpp/releases/latest/download/install.sh | bash`
+2. `brew install mcpp-community/mcpp/mcpp-m`
+3. `yay -S mcpp-bin`
+4. `pip install mcpp-bin`
+5. `nix profile add github:mcpp-community/nix-mcpp`
+6. AI 助手：`Read .agents/skills/mcpp-usage/SKILL.md, install mcpp, then create, build and run a C++23 module project.`
 
 </details>
 
@@ -61,35 +79,25 @@ cmdline = "0.0.2"
 
 下一次构建后即可 `import mcpplibs.cmdline;`。更多依赖写法见 [05 —— 依赖与解析](docs/zh/05-dependencies.md)。
 
-## 定位
+## 选择 mcpp 的理由
 
-一个 C++ 工程需要构建描述、依赖、编译器与运行环境。mcpp 把这四项放进一个程序。下表列出每一部分最接近的工具；每个工具在自己的领域内都比 mcpp 做得更多。
+一个 C++ 工程通常从多套工具中拼出构建系统、包管理器、编译器与运行环境。mcpp 把它们合成一个程序：
 
-| mcpp | 最接近的工具 |
-|---|---|
-| 构建系统 | CMake + Ninja |
-| 构建插件 | Zig 的 `build.zig`、xmake rules |
-| 包管理器 | vcpkg、Conan |
-| 工具链管理 | rustup、nvm |
-| 环境与运行时 | conda、Nix |
+```text
+mcpp = toolchain management
+     + module build system
+     + package manager
+     + packaging and distribution
+     + engineering quality
+     + agent-facing contracts
+```
 
-## 能力
-
-同一套模型覆盖 C++ 模块、依赖、工具链、交叉编译、设备与打包。每一行给出拥有该主题的章节。
-
-<details>
-<summary>按领域划分的能力</summary>
-
-| 领域 | 提供的内容 | 文档 |
-|---|---|---|
-| 构建 | C++20/23/26 模块、`import std`、增量 BMI、`compile_commands.json` | [01](docs/zh/01-getting-started.md)、[26](docs/zh/26-build-optimizations.md) |
-| 依赖 | SemVer 约束、`mcpp.lock`、命名空间、工作空间 | [05](docs/zh/05-dependencies.md)、[07](docs/zh/07-workspace.md) |
-| 工具链与目标 | 按宿主安装默认工具链、`--target`、交叉与裸机 | [20](docs/zh/20-toolchains.md)、[21](docs/zh/21-the-target-triple.md)、[40](docs/zh/40-baremetal.md) |
-| 设备 | CUDA、HIP、SYCL、Vulkan/SPIR-V 与 Ascend C 规则包；runner | [41](docs/zh/41-devices.md)、[42](docs/zh/42-heterogeneous-builds.md) |
-| 分发 | `mcpp pack`、静态 musl、`mcpp publish`、SBOM | [10](docs/zh/10-pack-and-release.md)、[11](docs/zh/11-publishing-a-library.md)、[12](docs/zh/12-binary-distribution.md) |
-| 扩展 | `build.mcpp`、规则包、板级支持包 | [30](docs/zh/30-build-mcpp.md)、[31](docs/zh/31-authoring-a-rule-package.md)、[34](docs/zh/34-authoring-a-bsp.md) |
-
-</details>
+- **工具链管理** — 宿主默认工具链（`gcc@16.2.0` 或 `llvm@23.1.3`）按需安装；`--target` 把同一次构建应用到另一套系统。[20](docs/zh/20-toolchains.md)、[21](docs/zh/21-the-target-triple.md)
+- **模块** — `import std`、模块接口单元与分区都是构建输入；依赖扫描与 BMI 缓存自动完成。[01](docs/zh/01-getting-started.md)、[26](docs/zh/26-build-optimizations.md)
+- **打包** — `mcpp pack` 生成可分发产物；在 musl 目标上配合静态链接，产物是单个文件，`mcpp publish` 写入索引条目。[10](docs/zh/10-pack-and-release.md)、[11](docs/zh/11-publishing-a-library.md)
+- **工程化质量** — `mcpp test`、`mcpp why`、`compile_commands.json`、`mcpp emit sbom` 与 `mcpp emit build-database` 记录并解释一次构建。[08](docs/zh/08-testing.md)、[50](docs/zh/50-machine-output.md)
+- **新手友好** — `mcpp new` 写出四个文件，清单五行，首次构建会安装编译器；从其他语言生态转来的开发者不必先组装 C++ 工具链。[01](docs/zh/01-getting-started.md)
+- **Agent 可读** — 稳定的退出码、JSON 记录与有文档的机器契约，让 Agent 读取构建结果，而不是解析散文。[50](docs/zh/50-machine-output.md)、[52](docs/zh/52-driving-mcpp-from-a-program.md)
 
 ## 基准测试
 
