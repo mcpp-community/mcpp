@@ -12,7 +12,32 @@
   <img src="https://github.com/user-attachments/assets/6c85896e-9a37-4f62-acfb-d37a4eae2363" alt="mcpp demo" width="720">
 </p>
 
-> 早期版本：接口与行为可能变化；issue 与 PR 均受欢迎。
+## 为什么是 mcpp？
+
+一个 C++ 工程通常从多套工具中拼出构建系统、包管理器、编译器与运行环境。mcpp 把它们合成一个程序：
+
+```text
+mcpp = toolchain management
+     + module build system
+     + build plugins
+     + package manager
+     + packaging and distribution
+     + runtime and environment
+     + engineering quality
+     + agent-facing contracts
+```
+
+- **工具链管理** — 宿主默认工具链（`gcc@16.2.0` 或 `llvm@23.1.3`）按需安装；`--target` 把同一次构建应用到另一套系统。[20](docs/zh/20-toolchains.md)、[21](docs/zh/21-the-target-triple.md) | 类似 rustup、nvm
+- **模块构建** — `import std`、模块接口单元与分区都是构建输入；依赖扫描与 BMI 缓存自动完成。[01](docs/zh/01-getting-started.md)、[26](docs/zh/26-build-optimizations.md) | 类似 CMake + Ninja
+- **构建插件** — `build.mcpp` 与规则包扩展构建；CUDA、HIP、SYCL、Vulkan/SPIR-V 与 Ascend C 都是规则包。[30](docs/zh/30-build-mcpp.md)、[31](docs/zh/31-authoring-a-rule-package.md)、[42](docs/zh/42-heterogeneous-builds.md) | 类似 Zig build、xmake rules
+- **包管理器** — SemVer 约束、`mcpp.lock`、命名空间与工作空间。[05](docs/zh/05-dependencies.md)、[07](docs/zh/07-workspace.md) | 类似 vcpkg、Conan
+- **打包与分发** — `mcpp pack` 生成可分发产物；在 musl 目标上配合静态链接，产物是单个文件，`mcpp publish` 写入索引条目。[10](docs/zh/10-pack-and-release.md)、[11](docs/zh/11-publishing-a-library.md) | 类似 cargo-dist、Conan packages
+- **运行时与环境** — xlings 把工具链与依赖留在隔离的用户态环境中；runner 把产物送到开发板或模拟器。[23](docs/zh/23-the-project-environment.md)、[41](docs/zh/41-devices.md) | 类似 conda、Nix
+- **工程化质量** — `mcpp test`、`mcpp why` 与 `compile_commands.json` 记录并解释一次构建。[08](docs/zh/08-testing.md)、[09](docs/zh/09-commands-by-scenario.md) | 类似 CTest、cargo test
+- **新手友好** — `mcpp new` 写出四个文件，清单五行，首次构建会安装编译器；从其他语言生态转来的开发者不必先组装 C++ 工具链。[01](docs/zh/01-getting-started.md) | 类似 cargo new
+- **Agent 可读** — `mcpp emit sbom`、`mcpp emit build-database`、稳定的退出码与 JSON 记录，让 Agent 读取构建结果，而不是解析散文。[50](docs/zh/50-machine-output.md)、[52](docs/zh/52-driving-mcpp-from-a-program.md) | 类似 cargo metadata
+
+`|` 后的名字只是帮助定位的类比；每个工具在自己的领域内都比 mcpp 做得更多。
 
 ## 快速开始
 
@@ -79,44 +104,20 @@ cmdline = "0.0.2"
 
 下一次构建后即可 `import mcpplibs.cmdline;`。更多依赖写法见 [05 —— 依赖与解析](docs/zh/05-dependencies.md)。
 
-## 选择 mcpp 的理由
+## 使用 mcpp 的项目
 
-一个 C++ 工程通常从多套工具中拼出构建系统、包管理器、编译器与运行环境。mcpp 把它们合成一个程序：
+下表中的项目都带有 `mcpp.toml`，由 mcpp 构建。表格从复杂度说明它们对构建系统的要求。
 
-```text
-mcpp = toolchain management
-     + module build system
-     + package manager
-     + packaging and distribution
-     + engineering quality
-     + agent-facing contracts
-```
-
-- **工具链管理** — 宿主默认工具链（`gcc@16.2.0` 或 `llvm@23.1.3`）按需安装；`--target` 把同一次构建应用到另一套系统。[20](docs/zh/20-toolchains.md)、[21](docs/zh/21-the-target-triple.md)
-- **模块** — `import std`、模块接口单元与分区都是构建输入；依赖扫描与 BMI 缓存自动完成。[01](docs/zh/01-getting-started.md)、[26](docs/zh/26-build-optimizations.md)
-- **打包** — `mcpp pack` 生成可分发产物；在 musl 目标上配合静态链接，产物是单个文件，`mcpp publish` 写入索引条目。[10](docs/zh/10-pack-and-release.md)、[11](docs/zh/11-publishing-a-library.md)
-- **工程化质量** — `mcpp test`、`mcpp why`、`compile_commands.json`、`mcpp emit sbom` 与 `mcpp emit build-database` 记录并解释一次构建。[08](docs/zh/08-testing.md)、[50](docs/zh/50-machine-output.md)
-- **新手友好** — `mcpp new` 写出四个文件，清单五行，首次构建会安装编译器；从其他语言生态转来的开发者不必先组装 C++ 工具链。[01](docs/zh/01-getting-started.md)
-- **Agent 可读** — 稳定的退出码、JSON 记录与有文档的机器契约，让 Agent 读取构建结果，而不是解析散文。[50](docs/zh/50-machine-output.md)、[52](docs/zh/52-driving-mcpp-from-a-program.md)
-
-## 基准测试
-
-在 2026-08-14 的标准运行中，对 hub 接口做一次仅注释修改耗时 0.40 s，cmake 为 83.21 s，xmake 为 82.15 s。默认构建在接口 BMI 未变时跳过模块级联。
-
-<details>
-<summary>基准数据与方法</summary>
-
-| 场景 | `mcpp` | `cmake` | `xmake` |
-|---|---|---|---|
-| `cold` | 86.69s | 91.74s | 90.54s |
-| `noop` | 0.16s | 0.32s | 0.38s |
-| `touch-hub` | 0.42s | 83.21s | 82.48s |
-| `edit-body` | 80.87s | 85.30s | 84.33s |
-| `edit-comment` | 0.40s | 83.21s | 82.15s |
-
-测量于 2026-08-14，`mcpp@2026.8.13.1`，Linux x86_64，gcc 16.1.0；`mcpp` 为默认构建（`bmi_schedule` 关闭）。固定工作负载为 `mcpp-2026.8.11.3`（137 个模块、57k 行）。方法与原始数据见 [`bench/README.zh-CN.md`](bench/README.zh-CN.md)。
-
-</details>
+| 项目 | 复杂度 |
+|---|---|
+| [xlings](https://github.com/openxlings/xlings) | 带 SubOS 隔离、多版本解析与去中心化索引的包基础设施 |
+| [mcpp](https://github.com/mcpp-community/mcpp) | 构建工具自身；由自己构建，每次发布都会走完整的模块图 |
+| [HuxerUI](https://github.com/HuxerUI/HuxerUI) | 跨平台声明式 UI 框架，包含共享状态、布局、渲染与原生平台后端 |
+| [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) | 模块语言服务器；在 GCC、Clang、MSVC 与 MinGW 上维持同一套模块语义，服务编辑器、Agent 与 CI |
+| [GalTranslPP](https://github.com/julixian/GalTranslPP) | 带 CLI 与 Fluent GUI 的 Galgame 翻译应用，支持多种 AI 协议、翻译缓存与脚本扩展 |
+| [mcpplibs.os](https://github.com/mcpplibs/os) | 基于 openkal 的操作系统库：进程、文件、环境、终端、目录与本地 IPC，并提供编译期平台常量 |
+| [Hermes](https://github.com/MrOz59/Hermes) | Linux 游戏串流宿主，包含 Hermes-KMS 虚拟显示驱动、DMA-BUF 采集与 Sunshine/Moonlight 兼容 |
+| [cmdline](https://github.com/mcpplibs/cmdline) | mcpp 自身 CLI 使用的命令行解析框架 |
 
 ## 平台支持
 
@@ -157,25 +158,10 @@ mcpp = toolchain management
 
 [社区论坛](https://forum.d2learn.org/category/20) · [包索引](https://mcpplibs.github.io/mcpp-index/) · [模块化库](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
 
-<details>
-<summary>使用 mcpp 的项目、贡献与致谢</summary>
-
-**使用 mcpp 的项目**
-
-| 项目 | 说明 |
-|---|---|
-| [mcpp](https://github.com/mcpp-community/mcpp) | mcpp 自身，由 C++23 模块写成并自举 |
-| [tinyhttps](https://github.com/mcpplibs/tinyhttps) | 支持 SSE 流式传输的 C++23 HTTP/HTTPS 客户端 |
-| [llmapi](https://github.com/mcpplibs/llmapi) | 兼容 OpenAI 的 C++ LLM 客户端 |
-| [imgui-m](https://github.com/mcpplibs/imgui-m) | 以 C++23 模块包形式提供的 Dear ImGui |
-| [cmdline](https://github.com/mcpplibs/cmdline) | mcpp 使用的命令行解析库 |
-
-**参与贡献**
+## 参与贡献
 
 先在 [issues](https://github.com/mcpp-community/mcpp/issues) 中发起讨论；在分支上实现改动；提交 PR 并确保 CI 通过。提交信息使用 `feat:`、`fix:`、`test:`、`docs:`、`refactor:` 前缀。Agent 贡献流程与完整指南见 [`.agents/skills/mcpp-contributing/SKILL.md`](.agents/skills/mcpp-contributing/SKILL.md) 与 [90 —— 从源码构建与参与贡献](docs/zh/90-build-from-source.md)。
 
-**致谢**
+## 致谢
 
 基于 [xlings](https://github.com/openxlings/xlings)、[ninja](https://github.com/ninja-build/ninja) 与 [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline)；灵感来自 [xmake](https://github.com/xmake-io/xmake) 与 [cargo](https://github.com/rust-lang/cargo)。
-
-</details>

@@ -1324,7 +1324,7 @@ through CI on every platform.
 
 **What it does not help.** Where mcpp already skips the cascade — `touch-hub`,
 `edit-comment` — there is no owed work to move off the critical path, and the
-key buys nothing. See the [benchmark](../README.md#benchmark).
+key buys nothing. See the [benchmark](../bench/README.md).
 
 **The mechanism** differs per compiler and is selected automatically: gcc publishes its
 BMI with `rename()`, so code generation is detached and the edge returns at
