@@ -1,6 +1,6 @@
 # mcpp
 
-> 为现代 C++ 设计的模块优先构建系统，用纯 C++23/26 写成，已自举，并原生支持 Agent 语义
+> 专为现代 C++ 模块设计的构建系统，使用纯 C++23/26 实现，已自举，并原生支持 Agent 语义
 
 [![Release](https://img.shields.io/github/v/release/mcpp-community/mcpp)](https://github.com/mcpp-community/mcpp/releases) [![ci](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
 [![C++ Modules](https://img.shields.io/badge/C%2B%2B-Modules-blue.svg)](https://en.cppreference.com/w/cpp/language/modules) [![xlings](https://img.shields.io/badge/xlings-runtime-blue.svg)](https://github.com/openxlings/xlings) [![Agent-ready](https://img.shields.io/badge/agent-ready-blueviolet.svg)](docs/zh/52-driving-mcpp-from-a-program.md)
