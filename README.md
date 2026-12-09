@@ -42,12 +42,15 @@ mcpp = toolchain management             | analogous: rustup, nvm
 
 ### Install
 
-**Install with an AI Agent**
+<details open>
+<summary>Install with an AI Agent</summary>
 
 ```text
 Read https://github.com/mcpp-community/mcpp README and .agents/skills/mcpp-usage/SKILL.md,
 then install mcpp for me, create a C++23 module project, build and run it.
 ```
+
+</details>
 
 **Install with xlings**
 
@@ -86,7 +89,8 @@ irm https://d2learn.org/xlings-install.ps1.txt | iex
 
 ### Create your first module project
 
-#### With an Agent
+<details>
+<summary>With an Agent</summary>
 
 mcpp treats humans and agents as first-class users. Its built-in agent semantics — `--agent-skill-doc` command sheets and machine-readable output — let an agent discover the command surface, manifest keys and library ecosystem without guessing.
 
@@ -96,15 +100,24 @@ run `mcpp --agent-skill-doc`, then create a C++23 module project, build and run 
 report what you did, and assess how well mcpp's agent semantics support agent-driven development.
 ```
 
-#### Step by step
+</details>
+
+#### Create
 
 ```bash
 mcpp new hello && cd hello
+```
+
+The scaffold is four files: `mcpp.toml`, `src/main.cpp`, `tests/test_smoke.cpp` and `.gitignore`. `src/main.cpp` infers the binary target, `import std` works as written, and `mcpp test` discovers the test.
+
+#### Build
+
+```bash
 mcpp build
 mcpp run
 ```
 
-The first build installs a toolchain into `~/.mcpp/`; later builds reuse it. The scaffold is four files: `mcpp.toml`, `src/main.cpp`, `tests/test_smoke.cpp` and `.gitignore`. `src/main.cpp` infers the binary target, `import std` works as written, and `mcpp test` discovers the test.
+The first build installs a toolchain into `~/.mcpp/`; later builds reuse it.
 
 ```console
 $ mcpp run
@@ -115,9 +128,7 @@ Hello from hello!
 Built with import std + std::println on modular C++23.
 ```
 
-> Note: when a build needs more than `mcpp.toml` — code generation, preprocessing or an existing toolchain — write [`build.mcpp`](docs/30-build-mcpp.md). It declares work as `mcpp::action`, so the step joins the incremental graph; [mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) packages common rules as reusable [plugins](docs/31-authoring-a-rule-package.md), and a `build.mcpp` can drive CMake, vcpkg, Meson or make and feed the result back into the build.
-
-### Package
+#### Package
 
 ```bash
 mcpp pack
@@ -126,6 +137,8 @@ mcpp pack --pkg-format tar --compress zstd
 ```
 
 `mcpp pack` defaults to `vendored`. `--mode` selects `system`, `vendored` or `self-contained`; `--pkg-format` selects `tar`, `zip`, `dir`, `single-file`, `polyglot` or a format a package provides. On a musl target, `--mode self-contained --linkage static` produces one static file.
+
+> Note: when a build needs more than `mcpp.toml` — code generation, preprocessing or an existing toolchain — write [`build.mcpp`](docs/30-build-mcpp.md). It declares work as `mcpp::action`, so the step joins the incremental graph; [mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) packages common rules as reusable [plugins](docs/31-authoring-a-rule-package.md), and a `build.mcpp` can drive CMake, vcpkg, Meson or make and feed the result back into the build.
 
 ### Module library
 

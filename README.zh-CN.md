@@ -42,12 +42,15 @@ mcpp = toolchain management             | analogous: rustup, nvm
 
 ### 安装
 
-**使用 AI Agent 安装**
+<details open>
+<summary>使用 AI Agent 安装</summary>
 
 ```text
 Read https://github.com/mcpp-community/mcpp README and .agents/skills/mcpp-usage/SKILL.md,
 then install mcpp for me, create a C++23 module project, build and run it.
 ```
+
+</details>
 
 **使用 xlings 安装**
 
@@ -86,7 +89,8 @@ irm https://d2learn.org/xlings-install.ps1.txt | iex
 
 ### 创建你的第一个模块项目
 
-#### 使用 Agent 创建
+<details>
+<summary>使用 Agent 创建</summary>
 
 mcpp 把 Human 与 Agent 都作为第一用户。内置的 agent 语义——`--agent-skill-doc` 命令说明与机器可读输出——让 Agent 不必猜测就能发现命令面、清单键与相关库生态。
 
@@ -96,15 +100,24 @@ run `mcpp --agent-skill-doc`, then create a C++23 module project, build and run 
 report what you did, and assess how well mcpp's agent semantics support agent-driven development.
 ```
 
-#### 动手创建
+</details>
+
+#### 创建
 
 ```bash
 mcpp new hello && cd hello
+```
+
+脚手架包含四个文件：`mcpp.toml`、`src/main.cpp`、`tests/test_smoke.cpp` 与 `.gitignore`。`src/main.cpp` 推断出二进制目标，`import std` 直接可用，`mcpp test` 自动发现测试。
+
+#### 构建
+
+```bash
 mcpp build
 mcpp run
 ```
 
-首次构建会把工具链安装到 `~/.mcpp/`，后续构建复用。脚手架包含四个文件：`mcpp.toml`、`src/main.cpp`、`tests/test_smoke.cpp` 与 `.gitignore`。`src/main.cpp` 推断出二进制目标，`import std` 直接可用，`mcpp test` 自动发现测试。
+首次构建会把工具链安装到 `~/.mcpp/`，后续构建复用。
 
 ```console
 $ mcpp run
@@ -115,9 +128,7 @@ Hello from hello!
 Built with import std + std::println on modular C++23.
 ```
 
-> 注：当构建超出 `mcpp.toml` 的表达——代码生成、代码预处理或接入现有工具链——写 [`build.mcpp`](docs/zh/30-build-mcpp.md)。它用 `mcpp::action` 声明工作，步骤因此进入增量图；[mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) 把常用规则打包成可复用的[插件](docs/zh/31-authoring-a-rule-package.md)，`build.mcpp` 也可以驱动 CMake、vcpkg、Meson 或 make，并把结果接回构建。
-
-### 打包
+#### 打包
 
 ```bash
 mcpp pack
@@ -126,6 +137,8 @@ mcpp pack --pkg-format tar --compress zstd
 ```
 
 `mcpp pack` 默认使用 `vendored`。`--mode` 可选 `system`、`vendored` 或 `self-contained`；`--pkg-format` 可选 `tar`、`zip`、`dir`、`single-file`、`polyglot`，或包提供的格式。在 musl 目标上，`--mode self-contained --linkage static` 产出单个静态文件。
+
+> 注：当构建超出 `mcpp.toml` 的表达——代码生成、代码预处理或接入现有工具链——写 [`build.mcpp`](docs/zh/30-build-mcpp.md)。它用 `mcpp::action` 声明工作，步骤因此进入增量图；[mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) 把常用规则打包成可复用的[插件](docs/zh/31-authoring-a-rule-package.md)，`build.mcpp` 也可以驱动 CMake、vcpkg、Meson 或 make，并把结果接回构建。
 
 ### 模块库
 
