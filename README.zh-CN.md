@@ -171,17 +171,48 @@ cmdline = "0.0.2"
 <details>
 <summary>目标矩阵与档位</summary>
 
-| 目标 | 档位 | 说明 |
-|---|---|---|
-| `x86_64-linux-gnu` | verified | Linux 宿主默认 |
-| `x86_64-linux-musl` | verified | 全静态 Linux |
-| `x86_64-windows-gnu` | verified | MinGW-w64，不需要 Visual Studio |
-| `aarch64-macos` | verified | macOS 宿主默认 |
-| `riscv64-none-elf` | verified | RISC-V 裸机 |
-| `thumbv7em-none-eabihf` | verified | Cortex-M4F / M7F 硬浮点 |
-| `wasm32-emscripten` | verified | 使用 Emscripten 自带 sysroot 的 wasm |
-| `aarch64-linux-android` | verified | Android NDK |
-| `aarch64-ios-sim` | verified | iOS 模拟器 |
+| 目标 | 档位 |
+|---|---|
+| `x86_64-linux-gnu` | verified |
+| `aarch64-linux-gnu` | preview |
+| `x86_64-linux-musl` | verified |
+| `aarch64-linux-musl` | verified |
+| `riscv64-linux-musl` | preview |
+| `i686-linux-musl`, `i686-linux-gnu` | planned |
+| `x86_64-windows-gnu` | verified |
+| `aarch64-windows-gnu` | preview |
+| `x86_64-windows-musl` | preview |
+| `x86_64-windows-msvc` | verified |
+| `i686-windows-msvc` | preview |
+| `aarch64-macos` | verified |
+| `x86_64-macos` | planned |
+| `aarch64-macos-musl` | preview |
+| `x86_64-macos-musl` | preview |
+| `x86_64-freebsd`, `aarch64-freebsd` | preview |
+| `x86_64-freebsd-musl`, `aarch64-freebsd-musl` | preview |
+| `riscv64-none-elf` | verified |
+| `riscv32-none-elf` | verified |
+| `aarch64-none-elf` | preview |
+| `x86_64-none-elf` | preview |
+| `i686-none-elf` | preview |
+| `thumbv6m-none-eabi` | verified |
+| `thumbv7m-none-eabi` | verified |
+| `thumbv7em-none-eabi` | preview |
+| `thumbv7em-none-eabihf` | verified |
+| `thumbv8m.base-none-eabi` | preview |
+| `thumbv8m.main-none-eabi` | verified |
+| `thumbv8m.main-none-eabihf` | preview |
+| `armv7a-none-eabi` | verified |
+| `armv7a-none-eabihf` | verified |
+| `aarch64-linux-android` | verified |
+| `x86_64-linux-android` | verified |
+| `aarch64-ios` | preview |
+| `aarch64-ios-sim` | verified |
+| `x86_64-ios-sim` | verified |
+| `wasm32-emscripten` | verified |
+| `x86_64-openkal` | verified |
+| `aarch64-openkal` | verified |
+| `i686-openkal` | planned |
 
 `verified` 表示这一行已经构建并运行；`preview` 表示能构建和链接；`planned` 表示已登记，构建会被拒绝。完整矩阵、宿主覆盖和每行固定的工具链版本见 [21 —— 目标三元组](docs/zh/21-the-target-triple.md)。
 

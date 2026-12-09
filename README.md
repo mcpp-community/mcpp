@@ -171,17 +171,48 @@ Hosts: Linux x86_64 / aarch64, macOS arm64, Windows x86_64.
 <details>
 <summary>Target matrix and tiers</summary>
 
-| target | tier | what it is |
-|---|---|---|
-| `x86_64-linux-gnu` | verified | Linux host default |
-| `x86_64-linux-musl` | verified | fully static Linux |
-| `x86_64-windows-gnu` | verified | MinGW-w64, no Visual Studio required |
-| `aarch64-macos` | verified | macOS host default |
-| `riscv64-none-elf` | verified | RISC-V bare metal |
-| `thumbv7em-none-eabihf` | verified | Cortex-M4F / M7F hard float |
-| `wasm32-emscripten` | verified | wasm with Emscripten's own sysroot |
-| `aarch64-linux-android` | verified | Android NDK |
-| `aarch64-ios-sim` | verified | iOS simulator |
+| target | tier |
+|---|---|
+| `x86_64-linux-gnu` | verified |
+| `aarch64-linux-gnu` | preview |
+| `x86_64-linux-musl` | verified |
+| `aarch64-linux-musl` | verified |
+| `riscv64-linux-musl` | preview |
+| `i686-linux-musl`, `i686-linux-gnu` | planned |
+| `x86_64-windows-gnu` | verified |
+| `aarch64-windows-gnu` | preview |
+| `x86_64-windows-musl` | preview |
+| `x86_64-windows-msvc` | verified |
+| `i686-windows-msvc` | preview |
+| `aarch64-macos` | verified |
+| `x86_64-macos` | planned |
+| `aarch64-macos-musl` | preview |
+| `x86_64-macos-musl` | preview |
+| `x86_64-freebsd`, `aarch64-freebsd` | preview |
+| `x86_64-freebsd-musl`, `aarch64-freebsd-musl` | preview |
+| `riscv64-none-elf` | verified |
+| `riscv32-none-elf` | verified |
+| `aarch64-none-elf` | preview |
+| `x86_64-none-elf` | preview |
+| `i686-none-elf` | preview |
+| `thumbv6m-none-eabi` | verified |
+| `thumbv7m-none-eabi` | verified |
+| `thumbv7em-none-eabi` | preview |
+| `thumbv7em-none-eabihf` | verified |
+| `thumbv8m.base-none-eabi` | preview |
+| `thumbv8m.main-none-eabi` | verified |
+| `thumbv8m.main-none-eabihf` | preview |
+| `armv7a-none-eabi` | verified |
+| `armv7a-none-eabihf` | verified |
+| `aarch64-linux-android` | verified |
+| `x86_64-linux-android` | verified |
+| `aarch64-ios` | preview |
+| `aarch64-ios-sim` | verified |
+| `x86_64-ios-sim` | verified |
+| `wasm32-emscripten` | verified |
+| `x86_64-openkal` | verified |
+| `aarch64-openkal` | verified |
+| `i686-openkal` | planned |
 
 `verified` builds and runs the row; `preview` builds and links it; `planned` is registered and refused. The full matrix, host coverage and per-row toolchain pins are in [21 — The Target Triple](docs/21-the-target-triple.md).
 
