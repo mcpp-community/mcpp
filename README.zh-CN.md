@@ -1,6 +1,6 @@
 # mcpp
 
-> 为现代 C++ 设计的模块优先构建系统，用纯 C++23/26 写成，并已自举
+> 为现代 C++ 设计的模块优先构建系统，用纯 C++23/26 写成，已自举，并原生支持 Agent 语义
 
 [![Release](https://img.shields.io/github/v/release/mcpp-community/mcpp)](https://github.com/mcpp-community/mcpp/releases) [![ci](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
 [![C++ Modules](https://img.shields.io/badge/C%2B%2B-Modules-blue.svg)](https://en.cppreference.com/w/cpp/language/modules) [![xlings](https://img.shields.io/badge/xlings-runtime-blue.svg)](https://github.com/openxlings/xlings) [![Agent-ready](https://img.shields.io/badge/agent-ready-blueviolet.svg)](docs/zh/52-driving-mcpp-from-a-program.md)
@@ -13,7 +13,7 @@
 
 ## 为什么用 mcpp？
 
-C++ 项目通常要分别准备编译器、构建描述、依赖和运行环境。Agent 还没开始编译，就得先花上下文和 token 处理这套环境。mcpp 用统一的架构把这些功能放进一个工具。工具链和依赖由 mcpp 自己管理：机器上不需要预先安装 C++ 环境，同一个项目在另一台机器上也能复现同一套工具链和依赖。模块图、打包和诊断也由同一个工具负责，新工程的结构更整洁，配置文件也更少。核心模块如下：
+多数 C++ 项目一开始要把编译器、构建描述、依赖和运行环境分别接起来。Agent 还没开始编译，就得先花上下文和 token 处理这套环境。mcpp 用统一的架构把这些功能放进一个工具，并自己管理工具链和依赖：机器上不需要预先安装编译器或包管理器；项目锁定工具链并提交锁文件后，在另一台机器上也能解析出同一套工具链和依赖。模块图、打包和诊断由同一个工具负责，脚手架也就四个文件、一个清单。核心模块如下：
 
 ```text
 mcpp = toolchain management             | analogous: rustup, nvm

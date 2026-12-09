@@ -1,6 +1,6 @@
 # mcpp
 
-> A module-first build system for modern C++ — written in pure C++23/26 and self-hosting
+> A module-first build system for modern C++ — written in pure C++23/26, self-hosting, and agent-native
 
 [![Release](https://img.shields.io/github/v/release/mcpp-community/mcpp)](https://github.com/mcpp-community/mcpp/releases) [![ci](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
 [![C++ Modules](https://img.shields.io/badge/C%2B%2B-Modules-blue.svg)](https://en.cppreference.com/w/cpp/language/modules) [![xlings](https://img.shields.io/badge/xlings-runtime-blue.svg)](https://github.com/openxlings/xlings) [![Agent-ready](https://img.shields.io/badge/agent-ready-blueviolet.svg)](docs/52-driving-mcpp-from-a-program.md)
@@ -13,7 +13,7 @@
 
 ## Why mcpp ?
 
-C++ projects usually begin by preparing a compiler, a build description, dependencies and an environment separately. An agent spends context and tokens on that setup before it starts compiling. mcpp uses a unified architecture to put these functions into one tool. It manages the toolchain and dependencies itself: a machine does not need a preinstalled C++ environment, and the same project can reproduce the same toolchain and dependency set on another machine. The module graph, packaging and diagnostics come from the same tool, so a project starts with a cleaner structure and fewer configuration files. The core modules are:
+Most C++ projects start by wiring together a compiler, a build description, dependencies and an environment. An agent spends context and tokens on that setup before it can compile. mcpp uses a unified architecture to put these functions in one tool and manages the toolchain and dependencies itself: the machine needs no preinstalled compiler or package manager, and a project that pins its toolchain and commits its lockfile resolves the same set on another machine. The module graph, packaging and diagnostics are handled by the same tool, so the scaffold stays small: four files and one manifest. The core modules are:
 
 ```text
 mcpp = toolchain management             | analogous: rustup, nvm
