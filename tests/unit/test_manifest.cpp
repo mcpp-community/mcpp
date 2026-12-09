@@ -4302,7 +4302,7 @@ name = "depspeckeys"
 version = "0.1.0"
 
 [dependencies.compat]
-everything = { version = "1.0.0", features = ["x"], default-features = false, visibility = "private", backend = "openblas", tools = ["t"], artifacts = ["a"], host-module = true, reexport = true, linkage = "shared", patches = ["p/one.patch"], embed = true, exclude = ["src/prim.c"], override = true }
+everything = { version = "1.0.0", features = ["x"], default-features = false, visibility = "private", backend = "openblas", tools = ["t"], artifacts = ["a"], host-module = true, reexport = true, linkage = "shared", patches = ["p/one.patch"], embed = true, exclude = ["src/prim.c"], override = true, defines = { BUF = 64 } }
 bygit      = { git = "https://example.invalid/x.git", tag = "v1", visibility = "interface" }
 bypath     = { path = "../sibling" }
 )";
@@ -4334,6 +4334,91 @@ bypath     = { path = "../sibling" }
     expect(bool(all->embed));
     expect(fatal(eq(all->exclude.size(), 1u)));
     expect(eq(all->exclude[0], "src/prim.c"));
+    expect(fatal(eq(all->defines.size(), 1u)));
+    expect(all->defines.at("BUF").integer);
+    expect(eq(all->defines.at("BUF").integerValue, std::int64_t{64}));
+}};
+
+// `[defines.<MACRO>]` is the macro's own name. An edge writes a value of the
+// declared type. A declaration that is not a finite assignment is kept, and
+// the build records `define-owner` from it.
+UTest assignable_define_declares_its_macro{"Manifest/AssignableDefineDeclaresItsMacro", [] {
+    auto m = mcpp::manifest::parse_string(R"(
+[package]
+name = "buf"
+version = "0.1.0"
+
+[defines.PRINTF_NTOA_BUFFER_SIZE]
+type = "integer"
+default = 32
+suffix = "U"
+min = 1
+max = 128
+
+[defines.PRINTF_MODE]
+type = "enum"
+default = "wide"
+values = ["wide", "narrow"]
+scope = "private"
+
+[dependencies]
+left = { version = "1.0.0", defines = { PRINTF_NTOA_BUFFER_SIZE = 64, PRINTF_MODE = "narrow" } }
+)");
+    expect(fatal(bool(m))) << (m ? "" : m.error().message);
+    auto it = m->assignableDefines.find("PRINTF_NTOA_BUFFER_SIZE");
+    expect(fatal(it != m->assignableDefines.end()));
+    expect(eq(it->second.type, "integer"));
+    expect(eq(it->second.suffix, "U"));
+    expect(eq(it->second.scope, "interface"));
+    expect(it->second.defaultValue.integer);
+    expect(eq(it->second.defaultValue.integerValue, std::int64_t{32}));
+    expect(it->second.hasMin);
+    expect(eq(it->second.min, std::int64_t{1}));
+    expect(eq(it->second.max, std::int64_t{128}));
+    auto mode = m->assignableDefines.find("PRINTF_MODE");
+    expect(fatal(mode != m->assignableDefines.end()));
+    expect(eq(mode->second.scope, "private"));
+    expect(!mode->second.defaultValue.integer);
+    expect(eq(mode->second.defaultValue.text, "wide"));
+    const mcpp::pm::DependencySpec* left = nullptr;
+    for (auto const& [k, spec] : m->dependencies)
+        if (spec.shortName == "left") left = &spec;
+    expect(fatal(ne(left, nullptr)));
+    expect(eq(left->defines.at("PRINTF_NTOA_BUFFER_SIZE").integerValue, std::int64_t{64}));
+    expect(eq(left->defines.at("PRINTF_MODE").text, "narrow"));
+}};
+
+UTest assignable_define_owner_errors_are_kept{"Manifest/AssignableDefineOwnerErrorsAreKept", [] {
+    auto m = mcpp::manifest::parse_string(R"(
+[package]
+name = "buf"
+version = "0.1.0"
+
+[defines.NOT_A_TYPE]
+type = "bool"
+default = 1
+
+[build]
+defines = ["PRINTF_NTOA_BUFFER_SIZE=32"]
+
+[defines.PRINTF_NTOA_BUFFER_SIZE]
+type = "integer"
+default = 32
+
+[target.'cfg(windows)'.defines.PRINTF_NTOA_BUFFER_SIZE]
+type = "string"
+)");
+    expect(fatal(bool(m))) << (m ? "" : m.error().message);
+    expect(!m->defineOwnerErrors.empty());
+    expect(ne(m->defineOwnerErrors[0].find("[define-owner]"), std::string::npos));
+    bool collision = false;
+    bool rewrite = false;
+    for (auto const& e : m->defineOwnerErrors) {
+        if (e.find("also written") != std::string::npos) collision = true;
+        if (e.find("rewrites type") != std::string::npos) rewrite = true;
+    }
+    expect(collision);
+    expect(rewrite);
 }};
 
 // design 2026-11-02 §14.1: `exclude` without `embed` would change what a

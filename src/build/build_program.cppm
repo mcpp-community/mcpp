@@ -14,6 +14,7 @@ export module mcpp.build.build_program;
 
 import std;
 import mcpp.home;      // cache_root — the global home of the engine's compiled module (#748)
+import mcpp.home.files;  // FileLock, held across a named program's run (mcpp#1065)
 import mcpp.manifest;
 import mcpp.build.refusal;           // the machine-readable identity of a refusal
 import mcpp.toolchain.model;         // Toolchain, PayloadPaths, is_clang/is_musl_target/is_mingw_target
@@ -468,6 +469,28 @@ std::string synthesised_rule_program(const std::vector<std::string>& modules);
 std::filesystem::path program_out_root();
 std::string program_contract_digest(const std::filesystem::path& root, const BuildProgramEnv& env);
 
+// The home directory of one named package's build program, locked for the
+// run. The digest omits the inherited PATH tail. A program that named
+// variables with `rerun_if_env_changed` is held in the directory of those
+// values once the name list exists (design 2026-12-08, mcpp#1065).
+struct HeldProgramOut {
+    std::optional<mcpp::home::FileLock> lock;
+    // The project directory the fast path already scans, and the names this
+    // run's directory digest includes. A name the program adds beyond `named`
+    // is not in the digest yet (design 2026-12-08 §7.3).
+    std::filesystem::path    projectRecord;
+    std::vector<std::string> named;
+};
+std::expected<HeldProgramOut, std::string>
+hold_named_program_out(const std::string& label, const std::filesystem::path& root,
+                       BuildProgramEnv& env);
+// After a run that wrote its cache: union the variables that run named into
+// the package's list. The list only grows. `held.projectRecord` receives the
+// same names, so a build that skips preparation still notices a new name or a
+// new value.
+void note_program_rerun_names(const std::string& label, const std::filesystem::path& artifactsDir,
+                              const HeldProgramOut& held);
+
 // Runs the build program of the package at `root` -- `env.programBinary`, as
 // the build programs' graph compiled it -- or replays its cached directives
 // when nothing it depends on changed, and applies them to `m`.
@@ -539,6 +562,7 @@ import mcpp.diag;   // structured diagnostics of build programs (#734 E11)
 import mcpp.log;       // the compile of a build program is timestamped in the verbose log
 import mcpp.effects;
 import mcpp.runtime.launch_env;
+import mcpp.build.dirlock;
 import mcpp.run;
 import mcpp.pm.mangle;        // imported_module_names -- what build.mcpp asks for
 import mcpp.pm.compat.registry;   // a deprecated reading a typed reader applied
@@ -947,6 +971,62 @@ contract_env(const fs::path& root, const fs::path& outDir, const BuildProgramEnv
     return e;
 }
 
+// The inherited PATH tail is the machine the process was started on. It stays
+// in the environment the child runs with, and it is not part of the contract's
+// identity: two values of it are one build (design 2026-12-08, mcpp#1065).
+// A suffix that is not the inherited value is kept; that is a broken join,
+// not a second parser.
+std::optional<std::string> path_without_inherited(std::string_view value) {
+    const auto& inherited = mcpp::runtime::launch_env::inherited_path();
+    if (inherited.empty()) return std::string(value);
+    if (value == inherited) return std::nullopt;
+    const auto suffix = mcpp::runtime::launch_env::path_list_separator() + inherited;
+    if (value.size() >= suffix.size() && value.substr(value.size() - suffix.size()) == suffix) {
+        auto rest = std::string(value.substr(0, value.size() - suffix.size()));
+        if (rest.empty()) return std::nullopt;
+        return rest;
+    }
+    return std::string(value);
+}
+
+std::string tool_env_identity(std::string_view env) {
+    std::string out;
+    std::size_t at = 0;
+    while (at <= env.size()) {
+        auto end = env.find('\n', at);
+        if (end == std::string_view::npos) end = env.size();
+        auto line = env.substr(at, end - at);
+        const bool last = end == env.size();
+        at = end + 1;
+        if (line.starts_with("PATH=")) {
+            auto stripped = path_without_inherited(line.substr(5));
+            if (!stripped) {
+                if (last) break;
+                continue;
+            }
+            line = std::string("PATH=") + *stripped;
+        }
+        if (!out.empty()) out += '\n';
+        out += line;
+        if (last) break;
+    }
+    return out;
+}
+
+std::vector<std::pair<std::string, std::string>>
+contract_identity(std::vector<std::pair<std::string, std::string>> e) {
+    for (auto& [key, value] : e) {
+        if (key == "PATH") {
+            if (auto stripped = path_without_inherited(value)) value = std::move(*stripped);
+            else value.clear();
+        } else if (key == "MCPP_TOOL_ENV") {
+            value = tool_env_identity(value);
+        }
+    }
+    std::erase_if(e, [](const auto& kv) { return kv.first == "PATH" && kv.second.empty(); });
+    return e;
+}
+
 // The contract values are part of the re-run key UNCONDITIONALLY — a target /
 // profile / feature change must re-run the program; that correctness cannot
 // depend on the author remembering rerun-if-env-changed.
@@ -1343,9 +1423,12 @@ std::expected<void, std::string> run_build_program_impl(
     fs::path bdir = build_dir(root, env);
     fs::path outDir = env.outDir.empty() ? bdir / "out" : env.outDir;
     auto childEnv = contract_env(root, outDir, env);
-    std::string ctxHash = contract_hash(childEnv);
+    // The child keeps the inherited PATH. The digest and the recorded keys
+    // see the identity copy, which does not (design 2026-12-08).
+    auto identity = contract_identity(childEnv);
+    std::string ctxHash = contract_hash(identity);
     // What ctxHash is the digest of: the environment and the graph document.
-    auto contractEnv = childEnv;
+    auto contractEnv = std::move(identity);
     contractEnv.emplace_back("(graph document)", env.graphDigest);
     // THE GRAPH DOCUMENT'S CONTENT, NOT ITS PATH. The path is the same on
     // every run; what the document says is what the program's answer depends
@@ -1719,10 +1802,155 @@ std::string synthesised_rule_program(const std::vector<std::string>& modules) {
 fs::path program_out_root() { return mcpp::home::cache_root() / "out"; }
 
 std::string program_contract_digest(const fs::path& root, const BuildProgramEnv& env) {
-    auto e = contract_env(root, "<out>", env);
+    auto e = contract_identity(contract_env(root, "<out>", env));
     e.emplace_back("(program)", env.programIdentity);
     e.emplace_back("(graph document)", env.graphDigest);
     return contract_hash(e).substr(0, 16);
+}
+
+namespace {
+
+std::string digest_with(const fs::path& root, const BuildProgramEnv& env,
+                        const std::vector<std::pair<std::string, std::string>>& named) {
+    auto e = contract_identity(contract_env(root, "<out>", env));
+    for (auto const& pair : named) e.push_back(pair);
+    e.emplace_back("(program)", env.programIdentity);
+    e.emplace_back("(graph document)", env.graphDigest);
+    return contract_hash(e).substr(0, 16);
+}
+
+std::expected<mcpp::home::FileLock, std::string>
+lock_program_dir(const fs::path& dir, std::string_view name, const std::string& label) {
+    auto held = mcpp::home::FileLock::acquire(
+        dir, name, {.resource = std::format("the output of {}'s build program", label),
+                    .doing = std::format("running {}'s build program", label)});
+    if (!held) return std::unexpected(mcpp::build::dirlock::refused(held.error()));
+    return std::move(*held);
+}
+
+// The variables the program of `label` named so far, sorted and once each,
+// read under the list's own lock (design 2026-12-08 §7.3).
+std::expected<std::vector<std::string>, std::string>
+read_program_env_names(const std::string& label) {
+    const auto base = program_out_root() / label;
+    auto list = lock_program_dir(base, "rerun-env.lock", label);
+    if (!list) return std::unexpected(list.error());
+    std::vector<std::string> names;
+    std::ifstream in(base / "rerun-env");
+    for (std::string line; std::getline(in, line);)
+        if (!line.empty()) names.push_back(std::move(line));
+    std::ranges::sort(names);
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
+}  // namespace
+
+// The directory is chosen before it is marked used (§7.4): a build that has
+// the name list never enters the unnamed directory, so nothing refreshes that
+// tree's last use and the cache collects it.
+std::expected<HeldProgramOut, std::string>
+hold_named_program_out(const std::string& label, const fs::path& root, BuildProgramEnv& env) {
+    const auto projectRecord = env.artifactsDir;
+    const auto base = program_out_root() / label;
+    const auto d0 = digest_with(root, env, {});
+    auto names = read_program_env_names(label);
+    if (!names) return std::unexpected(names.error());
+    if (names->empty()) {
+        // No run has named a variable, or the first one that does holds the
+        // unnamed directory and writes its names before releasing it: the list
+        // is read again under that lock before the directory is taken.
+        auto first = lock_program_dir(base / d0, "run.lock", label);
+        if (!first) return std::unexpected(first.error());
+        auto again = read_program_env_names(label);
+        if (!again) return std::unexpected(again.error());
+        if (again->empty()) {
+            std::ofstream(base / d0 / ".mcpp-used", std::ios::binary | std::ios::trunc);
+            env.outDir = base / d0 / "out";
+            env.genBase = env.outDir;
+            env.artifactsDir = base / d0 / "run";
+            HeldProgramOut held;
+            held.lock = std::move(*first);
+            held.projectRecord = projectRecord;
+            return held;
+        }
+        names = std::move(*again);
+    }
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (auto const& name : *names)
+        pairs.emplace_back(name, mcpp::invocation::get(name).value_or(std::string{}));
+    const auto d1 = digest_with(root, env, pairs);
+    auto lock = lock_program_dir(base / d1, "run.lock", label);
+    if (!lock) return std::unexpected(lock.error());
+    std::ofstream(base / d1 / ".mcpp-used", std::ios::binary | std::ios::trunc);
+    env.outDir = base / d1 / "out";
+    env.genBase = env.outDir;
+    env.artifactsDir = base / d1 / "run";
+    HeldProgramOut held;
+    held.lock = std::move(*lock);
+    held.projectRecord = projectRecord;
+    held.named = std::move(*names);
+    return held;
+}
+
+// The fast path skips preparation, which is where the next build leaves the
+// directory that did not yet include a name (design 2026-12-08 §7.3). The
+// project directory is one `program_inputs_stale` already reads. A name the
+// digest did not include is stored under a hash no value has, so that one
+// build re-enters preparation; the build that includes the name stores the
+// real hash, and a later change of the value does the same.
+void record_named_env(const fs::path& projectRecord, const std::set<std::string>& names,
+                      const std::vector<std::string>& folded) {
+    if (projectRecord.empty() || names.empty()) return;
+    std::error_code ec;
+    fs::create_directories(projectRecord, ec);
+    std::ofstream os(projectRecord / "build.mcpp.cache", std::ios::trunc);
+    if (!os) return;
+    os << "root .\n";
+    for (auto const& name : names) {
+        const bool included = std::ranges::find(folded, name) != folded.end();
+        os << "env "
+           << (included ? mcpp::toolchain::hash_string(env_value(name)) : "pending")
+           << ' ' << name << '\n';
+    }
+}
+
+void note_program_rerun_names(const std::string& label, const fs::path& artifactsDir,
+                              const HeldProgramOut& held) {
+    std::ifstream cache(artifactsDir / "build.mcpp.cache");
+    if (!cache) return;
+    std::set<std::string> names;
+    for (std::string line; std::getline(cache, line);) {
+        if (!line.starts_with("env ")) continue;
+        const auto sp = line.find(' ', 4);
+        if (sp == std::string::npos) continue;
+        auto name = line.substr(sp + 1);
+        if (!name.empty()) names.insert(std::move(name));
+    }
+    if (names.empty()) return;
+    record_named_env(held.projectRecord, names, held.named);
+    const auto base = program_out_root() / label;
+    auto list = lock_program_dir(base, "rerun-env.lock", label);
+    if (!list) {
+        mcpp::diag::warning("build-program", std::format(
+            "{}: the named environment could not be recorded ({})", label, list.error()));
+        return;
+    }
+    {
+        std::ifstream in(base / "rerun-env");
+        for (std::string line; std::getline(in, line);)
+            if (!line.empty()) names.insert(std::move(line));
+    }
+    const auto tmp = base / "rerun-env.tmp";
+    {
+        std::ofstream os(tmp, std::ios::trunc);
+        if (!os) return;
+        for (auto const& name : names) os << name << '\n';
+    }
+    std::error_code ec;
+    if (!mcpp::home::replace_file(tmp, base / "rerun-env", ec))
+        mcpp::diag::warning("build-program", std::format(
+            "{}: the named environment could not be recorded", label));
 }
 
 std::expected<void, std::string> run_build_program(

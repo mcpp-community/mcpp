@@ -2169,6 +2169,9 @@ std::expected<void, std::string> phase9_target_side(PrepareState& state) {
     }
     if (auto r = step9_device_sources_reach_an_action(state); !r) return std::unexpected(r.error());
     if (auto r = step9_rerun_input_prepare_dir(state); !r) return std::unexpected(r.error());
+    // After every condition that can rewrite a macro's bounds, and before the
+    // scan and the package key read the compile line.
+    if (auto r = resolve_assignable_defines(state); !r) return std::unexpected(r.error());
 
     return {};
 }

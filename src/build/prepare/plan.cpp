@@ -1852,6 +1852,7 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
     ctx.buildProgramGraphs = state.buildProgramGraphs;
     ctx.strict      = state.overrides.strict;
     ctx.manifest    = *state.m;
+    ctx.defineResolutions = state.defineResolutions;
     ctx.tc          = *state.tc;
     ctx.fp          = state.fp;
     ctx.runtimeSelection = state.runtimeSelection;

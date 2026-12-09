@@ -136,6 +136,32 @@ void recordDependencyEdge(
             // The target's resolution makes the edge as well: it is no longer
             // one program's alone (§21 A1).
             if (scope.empty()) it->scope.clear();
+            const bool rootSpeaker = consumerPackageIndex == 0
+                || (consumerPackageIndex < state.packages.size()
+                    && state.packages[consumerPackageIndex].selectedMember);
+            const auto site = consumerPackageIndex < state.packages.size()
+                ? state.packages[consumerPackageIndex].manifest.package.name
+                : std::string{};
+            for (auto const& [name, value] : spec.defines) {
+                auto have = it->requestedDefines.find(name);
+                if (have == it->requestedDefines.end())
+                    it->requestedDefines.emplace(name, value);
+                else if (have->second != value) {
+                    mcpp::pm::DefineDisagreement d;
+                    d.macro = name;
+                    d.workspace = have->second;
+                    d.member = value;
+                    d.decision = rootSpeaker;
+                    d.firstSite = site;
+                    d.secondSite = site;
+                    it->defineDisagreements.push_back(std::move(d));
+                }
+            }
+            for (auto const& d : spec.defineDisagreements)
+                it->defineDisagreements.push_back(d);
+            for (auto const& e : spec.defineValueErrors)
+                if (std::ranges::find(it->defineValueErrors, e) == it->defineValueErrors.end())
+                    it->defineValueErrors.push_back(e);
             return;
         }
         state.dependencyEdges.push_back(DependencyEdge{
@@ -152,6 +178,9 @@ void recordDependencyEdge(
             .reexport = spec.reexport,
             .embed = spec.embed,
             .exclude = spec.exclude,
+            .requestedDefines = spec.defines,
+            .defineDisagreements = spec.defineDisagreements,
+            .defineValueErrors = spec.defineValueErrors,
         });
         state.dependencyEdges.back().targetRowOnly = targetRowOnly;
         state.dependencyEdges.back().scope = scope;

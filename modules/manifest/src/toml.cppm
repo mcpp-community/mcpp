@@ -1252,6 +1252,201 @@ std::vector<std::string> reopened_dotted_tables(std::string_view text) {
 }
 
 namespace {
+
+bool c_identifier(std::string_view s) {
+    if (s.empty()) return false;
+    const auto first = static_cast<unsigned char>(s.front());
+    if (!(std::isalpha(first) || first == '_')) return false;
+    for (unsigned char c : s)
+        if (!(std::isalnum(c) || c == '_')) return false;
+    return true;
+}
+
+// An integer suffix is a C identifier suffix without '_': `U`, `LL`, `u`.
+bool define_suffix_ok(std::string_view s) {
+    if (s.empty()) return true;
+    const auto first = static_cast<unsigned char>(s.front());
+    if (!std::isalpha(first)) return false;
+    for (unsigned char c : s)
+        if (!std::isalnum(c)) return false;
+    return true;
+}
+
+std::optional<mcpp::pm::DefineValue> define_literal(const t::Value& v) {
+    if (v.is_int()) return mcpp::pm::DefineValue{.integer = true, .integerValue = v.as_int()};
+    if (v.is_string()) return mcpp::pm::DefineValue{.text = v.as_string()};
+    return std::nullopt;
+}
+
+// One `[defines.<MACRO>]` table. A bad declaration is an owner error the
+// build records as `define-owner`; the manifest still loads so the refusal
+// is the build's.
+std::expected<Manifest::AssignableDefine, std::string>
+parse_assignable_define(std::string_view name, const t::Table& table) {
+    Manifest::AssignableDefine out;
+    if (!c_identifier(name))
+        return std::unexpected(std::format(
+            "[defines.{}] is not a C identifier [define-owner]", name));
+    static constexpr std::string_view kKeys[] = {
+        "type", "default", "suffix", "min", "max", "scope", "values",
+    };
+    for (auto const& [k, v] : table) {
+        if (std::ranges::find(kKeys, k) != std::end(kKeys)) continue;
+        return std::unexpected(std::format(
+            "[defines.{}] has no key '{}' [define-owner]", name, k));
+    }
+    auto type = table.find("type");
+    if (type == table.end() || !type->second.is_string()
+        || (type->second.as_string() != "integer" && type->second.as_string() != "string"
+            && type->second.as_string() != "enum"))
+        return std::unexpected(std::format(
+            "[defines.{}] type is integer, string or enum [define-owner]", name));
+    out.type = type->second.as_string();
+    if (auto s = table.find("scope"); s != table.end()) {
+        if (!s->second.is_string()
+            || (s->second.as_string() != "interface" && s->second.as_string() != "private"))
+            return std::unexpected(std::format(
+                "[defines.{}] scope is interface or private [define-owner]", name));
+        out.scope = s->second.as_string();
+    }
+    if (auto s = table.find("suffix"); s != table.end()) {
+        if (out.type != "integer" || !s->second.is_string() || !define_suffix_ok(s->second.as_string())
+            || s->second.as_string().empty())
+            return std::unexpected(std::format(
+                "[defines.{}] suffix is an integer suffix such as U [define-owner]", name));
+        out.suffix = s->second.as_string();
+    }
+    if (auto v = table.find("values"); v != table.end()) {
+        if (out.type != "enum" || !v->second.is_array())
+            return std::unexpected(std::format(
+                "[defines.{}] values is the list an enum accepts [define-owner]", name));
+        for (auto const& e : v->second.as_array()) {
+            if (!e.is_string() || e.as_string().empty())
+                return std::unexpected(std::format(
+                    "[defines.{}] values are strings [define-owner]", name));
+            out.values.push_back(e.as_string());
+        }
+        if (out.values.empty())
+            return std::unexpected(std::format(
+                "[defines.{}] names no value [define-owner]", name));
+    } else if (out.type == "enum") {
+        return std::unexpected(std::format(
+            "[defines.{}] names the values it accepts [define-owner]", name));
+    }
+    auto def = table.find("default");
+    if (def == table.end())
+        return std::unexpected(std::format(
+            "[defines.{}] states a default [define-owner]", name));
+    auto literal = define_literal(def->second);
+    if (!literal)
+        return std::unexpected(std::format(
+            "[defines.{}] default is an integer or a string [define-owner]", name));
+    if (out.type == "integer") {
+        if (!literal->integer)
+            return std::unexpected(std::format(
+                "[defines.{}] default is an integer [define-owner]", name));
+    } else if (literal->integer) {
+        return std::unexpected(std::format(
+            "[defines.{}] default is a string [define-owner]", name));
+    }
+    if (out.type == "enum"
+        && std::ranges::find(out.values, literal->text) == out.values.end())
+        return std::unexpected(std::format(
+            "[defines.{}] default is one of its values [define-owner]", name));
+    out.defaultValue = *literal;
+    auto bound = [&](const char* key, bool& has, std::int64_t& n) -> std::optional<std::string> {
+        auto it = table.find(key);
+        if (it == table.end()) return std::nullopt;
+        if (out.type != "integer" || !it->second.is_int())
+            return std::format("[defines.{}] {} is an integer bound [define-owner]", name, key);
+        has = true;
+        n = it->second.as_int();
+        return std::nullopt;
+    };
+    if (auto e = bound("min", out.hasMin, out.min)) return std::unexpected(*e);
+    if (auto e = bound("max", out.hasMax, out.max)) return std::unexpected(*e);
+    if (out.hasMin && out.hasMax && out.min > out.max)
+        return std::unexpected(std::format(
+            "[defines.{}] min is greater than max [define-owner]", name));
+    if (out.type == "integer") {
+        if (out.hasMin && out.defaultValue.integerValue < out.min)
+            return std::unexpected(std::format(
+                "[defines.{}] default is below min [define-owner]", name));
+        if (out.hasMax && out.defaultValue.integerValue > out.max)
+            return std::unexpected(std::format(
+                "[defines.{}] default is above max [define-owner]", name));
+    }
+    if (out.defaultValue.text.find_first_of(" \t\r\n") != std::string::npos)
+        return std::unexpected(std::format(
+            "[defines.{}] default is one word [define-owner]", name));
+    return out;
+}
+
+// A condition may rewrite default, min and max. Rewriting the declaration
+// itself is an owner error.
+std::expected<ConditionalConfig::DefineBoundPatch, std::string>
+parse_define_patch(std::string_view where, const t::Table& table, std::string_view type) {
+    ConditionalConfig::DefineBoundPatch out;
+    static constexpr std::string_view kBound[] = {"default", "min", "max"};
+    static constexpr std::string_view kOwner[] = {"type", "suffix", "scope", "values"};
+    for (auto const& [k, v] : table) {
+        if (std::ranges::find(kOwner, k) != std::end(kOwner))
+            return std::unexpected(std::format(
+                "{} rewrites {}, which the declaration states [define-owner]", where, k));
+        if (std::ranges::find(kBound, k) == std::end(kBound))
+            return std::unexpected(std::format(
+                "{} has no key '{}' [define-owner]", where, k));
+        (void)v;
+    }
+    if (auto it = table.find("default"); it != table.end()) {
+        auto literal = define_literal(it->second);
+        if (!literal)
+            return std::unexpected(std::format(
+                "{} default is an integer or a string [define-owner]", where));
+        if (type == "integer" && !literal->integer)
+            return std::unexpected(std::format("{} default is an integer [define-owner]", where));
+        if (type != "integer" && literal->integer)
+            return std::unexpected(std::format("{} default is a string [define-owner]", where));
+        out.hasDefault = true;
+        out.defaultValue = *literal;
+    }
+    auto bound = [&](const char* key, bool& has, std::int64_t& n) -> std::optional<std::string> {
+        auto it = table.find(key);
+        if (it == table.end()) return std::nullopt;
+        if (type != "integer" || !it->second.is_int())
+            return std::format("{} {} is an integer bound [define-owner]", where, key);
+        has = true;
+        n = it->second.as_int();
+        return std::nullopt;
+    };
+    if (auto e = bound("min", out.hasMin, out.min)) return std::unexpected(*e);
+    if (auto e = bound("max", out.hasMax, out.max)) return std::unexpected(*e);
+    return out;
+}
+
+std::string_view macro_name_of(std::string_view entry) {
+    if (entry.starts_with('!')) entry.remove_prefix(1);
+    return entry.substr(0, entry.find('='));
+}
+
+void note_define_collisions(Manifest& m) {
+    if (m.assignableDefines.empty()) return;
+    auto clash = [&](std::string_view where, std::string_view entry) {
+        const auto name = std::string(macro_name_of(entry));
+        if (!m.assignableDefines.contains(name)) return;
+        m.defineOwnerErrors.push_back(std::format(
+            "[defines.{}] is also written in {} [define-owner]", name, where));
+    };
+    for (auto const& d : m.buildConfig.defines) clash("[build] defines", d);
+    for (auto const& [feature, defs] : m.buildConfig.featureDefines)
+        for (auto const& d : defs) clash(std::format("[features.{}] defines", feature), d);
+    for (auto const& t : m.targets)
+        for (auto const& d : t.defines) clash(std::format("[targets.{}] defines", t.name), d);
+    for (auto const& cc : m.conditionalConfigs)
+        for (auto const& d : cc.inputs.defines)
+            clash(std::format("[target.{}] defines", cc.predicate), d);
+}
+
 // The reader of one manifest document. `parse_string` gives it the text's
 // document; the workspace layer gives it the document under `workspace.`
 // (`[workspace.toolchain]` read as `[toolchain]`, ...), whose values keep
@@ -2698,7 +2893,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             || k == "workspace" || k == "visibility"
             || k == "backend"  || k == "tools" || k == "artifacts"
             || k == "host-module" || k == "reexport"
-            || k == "linkage"
+            || k == "linkage" || k == "defines"
             || k == "patches" || k == "patch_root" || k == "embed" || k == "exclude"
             || k == "override";
     };
@@ -2861,6 +3056,26 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         if (auto it = sub.find("features"); it != sub.end() && it->second.is_array()) {
             for (auto& fv : it->second.as_array())
                 if (fv.is_string()) spec.features.push_back(fv.as_string());
+        }
+        // Assignable macros (design 2026-12-08). A table of macro name to one
+        // integer or one string. A value of another type is stored and the
+        // build records `define-value`; whether the name is one the package
+        // declares is known only once that package is loaded.
+        if (auto it = sub.find("defines"); it != sub.end()) {
+            if (!it->second.is_table()) {
+                spec.defineValueErrors.push_back(std::format(
+                    "[{}.\"{}\"] defines is a table of macro names to integers "
+                    "or strings [define-value]", section, fqName));
+            } else {
+                for (auto const& [name, val] : it->second.as_table()) {
+                    if (auto literal = define_literal(val))
+                        spec.defines.emplace(name, *literal);
+                    else
+                        spec.defineValueErrors.push_back(std::format(
+                            "[{}.\"{}\"] defines.{} is an integer or a string [define-value]",
+                            section, fqName, name));
+                }
+            }
         }
         // `default-features = false` — consumer opts out of the dependency's
         // own `[features].default` seed (Cargo parity). Explicitly requested
@@ -3066,7 +3281,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                     "[{}.{}] must be a version string, or a table naming a "
                     "source (one of path/version/git/workspace) alongside any "
                     "of rev/tag/branch/features/default-features/visibility/"
-                    "backend/tools/host-module/reexport",
+                    "backend/tools/host-module/reexport/defines",
                     section, key)));
             }
             if (auto r = fill_inline_spec(spec, section, key, sub); !r) return r;
@@ -3385,6 +3600,20 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     if (auto v = doc->get_string_array("build.cflags"))   m.buildConfig.cflags   = *v;
     if (auto v = doc->get_string_array("build.cxxflags")) m.buildConfig.cxxflags = *v;
     if (auto v = doc->get_string_array("build.defines"))  m.buildConfig.defines  = *v;
+    // `[defines.<MACRO>]` — a finite assignment a consumer may write on an
+    // edge. A bad declaration is kept and the build records `define-owner`.
+    if (auto* defines = doc->get_table("defines")) {
+        for (auto const& [name, val] : *defines) {
+            if (!val.is_table()) {
+                m.defineOwnerErrors.push_back(std::format(
+                    "[defines.{}] is a table [define-owner]", name));
+                continue;
+            }
+            auto parsed = parse_assignable_define(name, val.as_table());
+            if (!parsed) m.defineOwnerErrors.push_back(std::move(parsed.error()));
+            else m.assignableDefines.emplace(name, std::move(*parsed));
+        }
+    }
     // Module-graph-global dialect flags (issue #210) — see types.cppm
     // dialect_flags(); this key is the explicit escape hatch for flags the
     // known-list doesn't recognize yet.
@@ -4793,7 +5022,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             static constexpr std::string_view kKnownTargetArrays[] = { "requires", "run_under", "runner" };
             static constexpr std::string_view kKnownTargetTables[] = {
                 "abi", "build", "build-dependencies", "carrier", "dependencies",
-                "dev-dependencies", "feature-deps", "feature-requires-abi",
+                "defines", "dev-dependencies", "feature-deps", "feature-requires-abi",
                 "feature-xlings", "layers", "link", "priority", "requires_abi", "runners", "runtime",
                 "targets", "test", "tools", "xlings",
             };
@@ -5256,6 +5485,29 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                             "[target.<triple>].cxx_runtime, beside `linkage`.",
                             triple, key, supported));
                     }
+                }
+            }
+            // `[target.<sel>.defines.<MACRO>]` rewrites default, min and max.
+            // The declaration's type, suffix, scope and values stay where
+            // they were written.
+            if (auto dit = body.find("defines"); dit != body.end() && dit->second.is_table()) {
+                for (auto const& [name, val] : dit->second.as_table()) {
+                    const auto where = std::format("[target.{}.defines.{}]",
+                                                   toml_header_key(triple), name);
+                    if (!val.is_table()) {
+                        m.defineOwnerErrors.push_back(std::format(
+                            "{} is a table [define-owner]", where));
+                        continue;
+                    }
+                    auto declared = m.assignableDefines.find(name);
+                    if (declared == m.assignableDefines.end()) {
+                        m.defineOwnerErrors.push_back(std::format(
+                            "{} names no [defines.{}] [define-owner]", where, name));
+                        continue;
+                    }
+                    auto patch = parse_define_patch(where, val.as_table(), declared->second.type);
+                    if (!patch) m.defineOwnerErrors.push_back(std::move(patch.error()));
+                    else cc.definePatches.emplace(name, std::move(*patch));
                 }
             }
             // [target.<predicate>.{dependencies,dev-dependencies,build-dependencies}]
@@ -5918,6 +6170,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         }
     }
 
+    note_define_collisions(m);
     return m;
 }
 }  // namespace

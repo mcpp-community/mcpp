@@ -133,6 +133,7 @@
 | `[target.<sel>.targets.<n>] kind` | [22](22-target-side.md) | `config.toml` 中的 `[index.repos.<name>]` | [32](32-authoring-a-payload.md) |
 | `[test] discover` | [04](04-mcpp-toml.md)、[08](08-testing.md) | `MCPP_RUNTIME_FILES` | [41](41-devices.md) |
 | `[platform]`、`[host]`、`cfg(platform = …)` | [35](35-platforms.md) | `[target.<sel>] platform`、`layers`、`tools`、`link`、`carrier` | [35](35-platforms.md) |
+| `[defines.<MACRO>]` | [04](04-mcpp-toml.md) | 依赖边上的 `defines` | [05](05-dependencies.md) |
 
 **命令**
 

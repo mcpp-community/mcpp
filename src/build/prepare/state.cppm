@@ -169,6 +169,14 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         // dependency's sources are compiled into the consumer.
         bool embed = false;
         std::vector<std::string> exclude;
+        // Assignable macros this edge writes (design 2026-12-08). An edge of
+        // the root or of a selected member is a decision; any other edge is a
+        // request. `defineDisagreements` are two values of one macro written
+        // for this edge. `defineValueErrors` are entries that are not an
+        // integer and not a string.
+        std::map<std::string, mcpp::pm::DefineValue> requestedDefines;
+        std::vector<mcpp::pm::DefineDisagreement> defineDisagreements;
+        std::vector<std::string> defineValueErrors;
         // The build program whose resolution first made the edge (§21 A1);
         // empty once the target's resolution makes it too. A program whose
         // record moves to another slot moves the edges it alone made.
@@ -814,6 +822,9 @@ struct PrepareState {
         std::pair<std::vector<std::string>, std::vector<std::string>>,
         std::string>()> graph_xlings_split;
     std::function<void()> computeUsageRequirements;
+    // The assignable macros this build resolved, one row per package that
+    // declares them. `mcpp why defines` prints the rows.
+    std::vector<DefineResolution> defineResolutions;
     std::function<void(mcpp::manifest::Manifest&, const std::filesystem::path&,
                         std::size_t)> adoptActionOutputs;
     // A package's build-program output directory (`mcpp::out_dir()`,
@@ -1257,6 +1268,11 @@ std::vector<std::pair<std::string, std::string>>& pending_flag_words_notes();
 void report_flag_words_changes(const mcpp::manifest::Manifest& m);
 bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
                                     const cfgpred::Ctx& ctx);
+// defines.cpp: a matching condition rewrites an assignable macro's bounds,
+// and the program's closure resolves each declared macro once.
+void apply_define_bound_patches(mcpp::manifest::Manifest& m,
+                                const mcpp::manifest::ConditionalConfig& cc);
+std::expected<void, std::string> resolve_assignable_defines(PrepareState& state);
 // The `requires` of the layer-predicated tables `ctx` matches
 // (`[target.'cfg(compiler = "llvm")'] requires = [...]`): answerable only once
 // the layers are resolved, and checked then.

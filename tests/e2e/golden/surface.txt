@@ -330,6 +330,7 @@ key build.std-module
 key build.std-module-flags
 key build.target
 key build.target_budget
+key defines.<name>
 key dependencies
 key dev-dependencies
 key features
@@ -344,6 +345,7 @@ key runtime
 key target.<sel>.abi
 key target.<sel>.carrier
 key target.<sel>.cxx_runtime
+key target.<sel>.defines.<name>
 key target.<sel>.dependencies
 key target.<sel>.layers
 key target.<sel>.link
@@ -382,6 +384,11 @@ reason cps-components-unstated
 reason cps-description-invalid
 reason cps-no-matching-package
 reason crt-declared-under-host-coupled
+reason define-conflict
+reason define-decision
+reason define-owner
+reason define-unknown
+reason define-value
 reason device-source-unconsumed
 reason emit-inside-a-package
 reason exclusive-capability

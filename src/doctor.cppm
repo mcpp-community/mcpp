@@ -1715,12 +1715,13 @@ int why_report(const std::string& topic, const std::string& features,
     const bool all = topic.empty() || topic == "all";
     static constexpr std::string_view kTopics[] = {
         "all", "target", "toolchain", "sysroot", "runtime", "deps", "runners", "sources", "tool",
-        "payload", "build-programs", "compat", "flags", "platform", "features",
+        "payload", "build-programs", "compat", "flags", "platform", "features", "defines",
     };
     if (!topic.empty() && std::ranges::find(kTopics, std::string_view(topic)) == std::end(kTopics)) {
         std::println(libc::stderr(), "error: '{}' is not a topic of `mcpp why`; the topics are "
                      "target, toolchain, sysroot, runtime, deps, runners, sources, tool <name>, "
-                     "payload <ns:name>, build-programs, compat, flags [<unit>], platform and features", topic);
+                     "payload <ns:name>, build-programs, compat, flags [<unit>], platform, "
+                     "features and defines", topic);
         return 2;
     }
 
@@ -1809,6 +1810,14 @@ int why_report(const std::string& topic, const std::string& features,
                     std::println("      {}", d);
             }
         }
+        return 0;
+    }
+    // Assignable macros of this build: the resolved word and where it came from.
+    if (topic == "defines") {
+        std::println("defines:");
+        if (ctx->defineResolutions.empty()) std::println("  (no assignable macro)");
+        for (auto const& r : ctx->defineResolutions)
+            std::println("  {} {} = {}  ({})", r.package, r.macro, r.value, r.source);
         return 0;
     }
     // EVERY WORD OF A UNIT'S COMMAND LINE AND WHO GAVE IT (mcpp#911 G2).

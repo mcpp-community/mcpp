@@ -205,6 +205,20 @@ mode, and why `[feature-deps.<feature>]` (§06, "A platform SDK dependency
 stays private") states `private` explicitly rather than relying on a default
 that happens to work until a consumer is added.
 
+### Assignable macros on a dependency edge *(mcpp 2026.12.9.1+)*
+
+An edge sets a macro the dependency declares with `defines = { NAME = value }`.
+One build gives the library one value. A decision is a value on the root, on a
+selected member, or in `[workspace.dependencies]`; any other edge is a request.
+Two decisions, or two requests and no decision, are refused. The declaration,
+the rendered word, and `mcpp why defines` are in
+[chapter 4](04-mcpp-toml.md#assignable-macros-mcpp-20261291).
+`[workspace.dependencies]` carries `defines` onto the member, and a different
+value on the member's edge is `define-decision`. A `defines` table on a
+`[build-dependencies]` edge takes no part: the library a build program imports
+is compiled with its declared defaults, and mcpp warns that the table has no
+effect.
+
 ### When two declarations of one dependency disagree
 
 Two edges in the dependency graph can name the same identity — the same

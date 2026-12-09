@@ -749,6 +749,38 @@ defines = ["LEVEL=2", "!TRACE"]       # Windows 上：-DLEVEL=2，且不定义 T
 编译报告缺少某个头文件、而该文件存在于消费者的头文件目录中时，mcpp 会在编译器的
 报错之后指出那个目录。
 
+#### 可赋值宏 *(mcpp 2026.12.9.1+)*
+
+库以宏名为键的表声明一个依赖可以赋值的宏。`type` 是 `integer`、`string` 或
+`enum`。表写出 `default`。整数可以写出 `suffix`、`min` 与 `max`。`scope` 是
+`interface`（缺省）或 `private`。枚举写出 `values`。
+
+```toml
+[defines.BUF]
+type    = "integer"
+default = 16
+suffix  = "U"
+min     = 1
+max     = 256
+```
+
+依赖边用同名的表赋值。没有写出的名字保持声明的缺省。渲染后的词是一个编译参数，
+上例的缺省是 `-DBUF=16U`。库以此编译。`interface` 且词不是缺省时，每个消费者的
+编译也带这个词。`private` 只留在库上。上面一节的 `[build] defines` 仍是固定宏的
+列表；一个名字不能兼作两者。
+
+一次构建把这个库编译一次，因此这次构建里该宏只有一个值。写在根的依赖边上、选中
+的工作空间成员的边上，或 `[workspace.dependencies]` 里的值是决定。其余的边是
+请求。相等的值就是该值。两处决定不同则拒绝（`define-decision`），消息点名两处
+与两个值；成员不覆盖工作空间。没有决定时，相等的请求就是该值，两处请求不同则
+拒绝（`define-conflict`），直到根写下唯一的值。缺省不是请求。与决定不同的请求
+是一条 note。包没有声明的名字是 `define-unknown`。类型不符、超出 `min` 与
+`max`，或渲染后的词含空白，是 `define-value`。
+`[target.<selector>.defines.<MACRO>]` 可以改写 `default`、`min` 与 `max`。
+
+`mcpp why defines` 打印每个解析后的词，以及它来自缺省、决定还是请求。声明了
+`[defines]` 的包写出 `[package] mcpp = ">=2026.12.9.1"`。
+
 #### `c_standard` 作用于声明它的包 *(mcpp 2026.9.26.1+)*
 
 `c_standard` 设定声明它的那个包自己的 C 编译单元所用的 C 标准。没有声明的包

@@ -831,6 +831,46 @@ When a dependency's compile reports a missing header that exists in the
 consumer's include directories, mcpp names that directory after the compiler's
 message.
 
+#### Assignable macros *(mcpp 2026.12.9.1+)*
+
+A library declares a macro a dependent may set, as a table whose key is the
+macro name. `type` is `integer`, `string`, or `enum`. `default` is required.
+An integer may state `suffix`, `min`, and `max`. `scope` is `interface` (the
+default) or `private`. An enum states `values`.
+
+```toml
+[defines.BUF]
+type    = "integer"
+default = 16
+suffix  = "U"
+min     = 1
+max     = 256
+```
+
+A dependency edge sets a value with a table of the same names. An unwritten
+name keeps the declared default. The rendered word is one compiler argument;
+the default above is `-DBUF=16U`. The library is compiled with it. An
+`interface` macro whose word is not the default is also on each consumer's
+compile. A `private` macro stays on the library. `[build] defines` in the
+section above remains the list of fixed macros; a name is not both.
+
+One build compiles the library once, so the macro has one value in that build.
+A value on the root's dependency edge, on a selected workspace member's edge,
+or in `[workspace.dependencies]` is a decision. Any other edge is a request.
+Equal values are that value. Two decisions that differ are refused
+(`define-decision`), and the message names both sites and both values; a
+member does not override the workspace. With no decision, equal requests are
+that value, and two request values are refused (`define-conflict`) until the
+root writes one. The default is not a request. A request that differs from the
+decision is a note. A name the package does not declare is `define-unknown`.
+A value of the wrong type, outside `min` and `max`, or whose rendered word
+contains whitespace is `define-value`.
+`[target.<selector>.defines.<MACRO>]` may restate `default`, `min`, and `max`.
+
+`mcpp why defines` prints each resolved word and whether it came from the
+default, a decision, or a request. A package that declares `[defines]` states
+`[package] mcpp = ">=2026.12.9.1"`.
+
 #### `c_standard` applies to the package that declares it *(mcpp 2026.9.26.1+)*
 
 `c_standard` sets the C standard of the declaring package's own C units. A
