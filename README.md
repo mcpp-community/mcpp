@@ -13,7 +13,7 @@
 
 ## Why mcpp ?
 
-C++ projects usually begin by preparing a compiler, a build description, dependencies and an environment separately. An agent spends context and tokens on that setup before it compiles a line. mcpp uses a unified architecture to put these functions into one tool. It installs and manages the toolchain itself — GCC and LLVM, or the MSVC the machine provides — so a project does not need to assemble a C++ environment first. The same tool covers the module graph, dependency resolution, packaging and diagnostics, so a project starts with fewer moving parts and a smaller manifest. The core modules are:
+C++ projects usually begin by preparing a compiler, a build description, dependencies and an environment separately. An agent spends context and tokens on that setup before it starts compiling. mcpp uses a unified architecture to put these functions into one tool. It manages the toolchain and dependencies itself: a machine does not need a preinstalled C++ environment, and the same project can reproduce the same toolchain and dependency set on another machine. The module graph, packaging and diagnostics come from the same tool, so a project starts with fewer moving parts and a smaller manifest. The core modules are:
 
 ```text
 mcpp = toolchain management             | analogous: rustup, nvm
