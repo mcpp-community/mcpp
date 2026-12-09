@@ -39,8 +39,6 @@ mcpp = toolchain management             | analogous: rustup, nvm
 - **新手友好** — 四个文件、五行清单、一条命令。[01](docs/zh/01-getting-started.md)
 - **Human 与 AI Agent** — 两者都是第一用户；`--agent-skill-doc`、JSON 与稳定退出码让 Agent 驱动的 C++ 开发可用。[50](docs/zh/50-machine-output.md)、[52](docs/zh/52-driving-mcpp-from-a-program.md)
 
-代码块中 `|` 后的名字只是类比，不是 mcpp 所基于的实现；每个工具在自己的领域内都比 mcpp 做得更多。
-
 ## 快速开始
 
 ### 安装
@@ -78,7 +76,29 @@ irm https://d2learn.org/xlings-install.ps1.txt | iex
 
 </details>
 
-### 第一个 C++ Modules 项目
+<details>
+<summary>使用 AI Agent 安装</summary>
+
+```text
+Read https://github.com/mcpp-community/mcpp README and .agents/skills/mcpp-usage/SKILL.md,
+then install mcpp for me, create a C++23 module project, build and run it.
+```
+
+</details>
+
+### 创建你的第一个模块项目
+
+#### 使用 Agent 创建
+
+mcpp 的命令行自带机器可读的用法说明：`mcpp --agent-skill-doc` 覆盖命令面，`mcpp <command> --agent-skill-doc` 覆盖单个命令的选项，`mcpp search` 查找包，`mcpp info <package> --agent-skill-doc` 打印包作者写的用法。Agent 可以自行发现命令、清单键与相关库生态，不需要猜。
+
+```text
+Read .agents/skills/mcpp-usage/SKILL.md, run `mcpp --agent-skill-doc`,
+then create a C++23 module project named hello with one module-library dependency,
+build it, run it, and show me the commands and manifest you used.
+```
+
+#### 动手创建
 
 ```bash
 mcpp new hello && cd hello
@@ -166,6 +186,16 @@ cmdline = "0.0.2"
 
 完整索引与反查表：[`docs/zh/`](docs/zh/README.md)。
 
+### 通过 Agent 了解 mcpp 的用法或机制
+
+`mcpp --agent-skill-doc`、`mcpp <command> --agent-skill-doc` 与 `mcpp info <package> --agent-skill-doc` 打印二进制自带的用法说明。发送以下提示词：
+
+```text
+Read .agents/skills/mcpp-usage/SKILL.md and the docs/ directory of the
+https://github.com/mcpp-community/mcpp repository,
+then explain how to use mcpp for my task, or how a mechanism works, with the exact commands, keys and module libraries.
+```
+
 ## 社区
 
 [社区论坛](https://forum.d2learn.org/category/20) · [包索引](https://mcpplibs.github.io/mcpp-index/) · [模块化库](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
@@ -185,3 +215,5 @@ then follow the guide to help me submit a contribution to mcpp.
 ### 致谢
 
 基于 [xlings](https://github.com/openxlings/xlings)、[ninja](https://github.com/ninja-build/ninja) 与 [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline)；灵感来自 [xmake](https://github.com/xmake-io/xmake) 与 [cargo](https://github.com/rust-lang/cargo)。
+
+> 注：当构建超出 `mcpp.toml` 的表达——代码生成、代码预处理或接入现有工具链——写 [`build.mcpp`](docs/zh/30-build-mcpp.md)。它用 `mcpp::action` 声明工作，步骤因此进入增量图；[mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) 把常用规则打包成可复用的[插件](docs/zh/31-authoring-a-rule-package.md)，`build.mcpp` 也可以驱动 CMake、vcpkg、Meson 或 make，并把结果接回构建。

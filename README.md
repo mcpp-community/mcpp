@@ -39,8 +39,6 @@ mcpp = toolchain management             | analogous: rustup, nvm
 - **Newcomer-friendly** — four files, a five-line manifest and one command. [01](docs/01-getting-started.md)
 - **Human and AI Agent** — both are first-class users; `--agent-skill-doc`, JSON and stable exit codes make agent-driven C++ practical. [50](docs/50-machine-output.md), [52](docs/52-driving-mcpp-from-a-program.md)
 
-The names after `|` in the block are analogies, not components mcpp is built on; each tool does more in its own area.
-
 ## Quick start
 
 ### Install
@@ -78,7 +76,29 @@ irm https://d2learn.org/xlings-install.ps1.txt | iex
 
 </details>
 
-### First C++ Modules project
+<details>
+<summary>Install with an AI agent</summary>
+
+```text
+Read https://github.com/mcpp-community/mcpp README and .agents/skills/mcpp-usage/SKILL.md,
+then install mcpp for me, create a C++23 module project, build and run it.
+```
+
+</details>
+
+### Create your first module project
+
+#### With an Agent
+
+mcpp's CLI carries machine-readable usage sheets: `mcpp --agent-skill-doc` covers the command surface, `mcpp <command> --agent-skill-doc` covers a command's options, `mcpp search` finds packages, and `mcpp info <package> --agent-skill-doc` prints the usage its author wrote. An agent can discover the command surface, manifest keys and library ecosystem without guessing.
+
+```text
+Read .agents/skills/mcpp-usage/SKILL.md, run `mcpp --agent-skill-doc`,
+then create a C++23 module project named hello with one module-library dependency,
+build it, run it, and show me the commands and manifest you used.
+```
+
+#### Step by step
 
 ```bash
 mcpp new hello && cd hello
@@ -166,6 +186,16 @@ Hosts: Linux x86_64 / aarch64, macOS arm64, Windows x86_64.
 
 The full index and reverse lookup: [`docs/`](docs/README.md).
 
+### Learn mcpp through an Agent
+
+`mcpp --agent-skill-doc`, `mcpp <command> --agent-skill-doc` and `mcpp info <package> --agent-skill-doc` print the usage sheets the binary carries. Send this prompt:
+
+```text
+Read .agents/skills/mcpp-usage/SKILL.md and the docs/ directory of the
+https://github.com/mcpp-community/mcpp repository,
+then explain how to use mcpp for my task, or how a mechanism works, with the exact commands, keys and module libraries.
+```
+
 ## Community
 
 [Forum](https://forum.d2learn.org/category/20) · [Package index](https://mcpplibs.github.io/mcpp-index/) · [Module libraries](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
@@ -185,3 +215,5 @@ then follow the guide to help me submit a contribution to mcpp.
 ### Credits
 
 Built on [xlings](https://github.com/openxlings/xlings), [ninja](https://github.com/ninja-build/ninja) and [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline); inspired by [xmake](https://github.com/xmake-io/xmake) and [cargo](https://github.com/rust-lang/cargo).
+
+> Note: when a build needs more than `mcpp.toml` — code generation, preprocessing or an existing toolchain — write [`build.mcpp`](docs/30-build-mcpp.md). It declares work as `mcpp::action`, so the step joins the incremental graph; [mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) packages common rules as reusable [plugins](docs/31-authoring-a-rule-package.md), and a `build.mcpp` can drive CMake, vcpkg, Meson or make and feed the result back into the build.
