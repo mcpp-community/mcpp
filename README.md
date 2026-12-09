@@ -209,7 +209,7 @@ then explain how to use mcpp for my task, or how a mechanism works, with the exa
 
 ## Community
 
-[Forum](https://forum.d2learn.org/category/20) · [Package index](https://mcpplibs.github.io/mcpp-index/) · [Module libraries](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
+[Forum](https://forum.d2learn.org/category/20) · [QQ](https://qm.qq.com/q/qgjKdvERri) · [Package index](https://mcpplibs.github.io/mcpp-index/) · [Module libraries](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
 
 ### Contribution
 
