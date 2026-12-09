@@ -227,4 +227,4 @@ then follow the guide to help me submit a contribution to mcpp.
 
 ### Credits
 
-Built on [xlings](https://github.com/openxlings/xlings), [ninja](https://github.com/ninja-build/ninja) and [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline); inspired by [xmake](https://github.com/xmake-io/xmake) and [cargo](https://github.com/rust-lang/cargo).
+Built on [xlings](https://github.com/openxlings/xlings), [ninja](https://github.com/ninja-build/ninja) and [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline); partly inspired by [xmake](https://github.com/xmake-io/xmake) and [cargo](https://github.com/rust-lang/cargo).

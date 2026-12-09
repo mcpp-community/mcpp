@@ -227,4 +227,4 @@ then follow the guide to help me submit a contribution to mcpp.
 
 ### 致谢
 
-基于 [xlings](https://github.com/openxlings/xlings)、[ninja](https://github.com/ninja-build/ninja) 和 [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline)；灵感来自 [xmake](https://github.com/xmake-io/xmake) 和 [cargo](https://github.com/rust-lang/cargo)。
+基于 [xlings](https://github.com/openxlings/xlings)、[ninja](https://github.com/ninja-build/ninja) 和 [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline)；部分灵感来自 [xmake](https://github.com/xmake-io/xmake) 和 [cargo](https://github.com/rust-lang/cargo)。
