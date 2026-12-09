@@ -13,7 +13,7 @@
 
 ## 为什么用 mcpp？
 
-C++ 项目通常要分别准备编译器、构建描述、依赖和运行环境。Agent 还没编译第一行，就得先花上下文和 token 处理这套环境。mcpp 用统一的架构把这些功能放进一个工具：默认路径覆盖编译器、模块图、依赖解析、打包和诊断，新工程的部件更少，清单也更短。核心模块如下：
+C++ 项目通常要分别准备编译器、构建描述、依赖和运行环境。Agent 还没编译第一行，就得先花上下文和 token 处理这套环境。mcpp 用统一的架构把这些功能放进一个工具。工具链由 mcpp 自己安装和管理——GCC、LLVM，或机器上的 MSVC——项目不需要先搭一套 C++ 环境。模块图、依赖解析、打包和诊断也由同一个工具负责，新工程的部件更少，清单也更短。核心模块如下：
 
 ```text
 mcpp = toolchain management             | analogous: rustup, nvm
@@ -240,7 +240,7 @@ then explain how to use mcpp for my task, or how a mechanism works, with the exa
 
 ## 社区
 
-[QQ 群](https://qm.qq.com/q/qgjKdvERri) `1067245099` · [包索引](https://mcpplibs.github.io/mcpp-index/) · [模块化库](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
+[QQ: `1067245099`](https://qm.qq.com/q/qgjKdvERri) · [包索引](https://mcpplibs.github.io/mcpp-index/) · [模块化库](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
 
 ### 参与贡献
 

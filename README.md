@@ -13,7 +13,7 @@
 
 ## Why mcpp ?
 
-C++ projects usually begin by preparing a compiler, a build description, dependencies and an environment separately. An agent spends context and tokens on that setup before it compiles a line. mcpp uses a unified architecture to put these functions into one tool: the default path covers the compiler, module graph, dependency resolution, packaging and diagnostics, so a project starts with fewer moving parts and a smaller manifest. The core modules are:
+C++ projects usually begin by preparing a compiler, a build description, dependencies and an environment separately. An agent spends context and tokens on that setup before it compiles a line. mcpp uses a unified architecture to put these functions into one tool. It installs and manages the toolchain itself — GCC and LLVM, or the MSVC the machine provides — so a project does not need to assemble a C++ environment first. The same tool covers the module graph, dependency resolution, packaging and diagnostics, so a project starts with fewer moving parts and a smaller manifest. The core modules are:
 
 ```text
 mcpp = toolchain management             | analogous: rustup, nvm
@@ -240,7 +240,7 @@ then explain how to use mcpp for my task, or how a mechanism works, with the exa
 
 ## Community
 
-[QQ](https://qm.qq.com/q/qgjKdvERri) `1067245099` · [Package index](https://mcpplibs.github.io/mcpp-index/) · [Module libraries](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
+[QQ: `1067245099`](https://qm.qq.com/q/qgjKdvERri) · [Package index](https://mcpplibs.github.io/mcpp-index/) · [Module libraries](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
 
 ### Contribution
 
