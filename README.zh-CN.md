@@ -191,9 +191,9 @@ cmdline = "0.0.2"
 
 - 写一个程序：[01 —— 快速开始](docs/zh/01-getting-started.md)、[04 —— mcpp.toml 工程文件](docs/zh/04-mcpp-toml.md)、[示例](docs/zh/03-examples.md)
 - 发布一个库：[11 —— 发布一个库](docs/zh/11-publishing-a-library.md)、[12 —— 分发预编译库](docs/zh/12-binary-distribution.md)
-- 为另一台机器构建：[21 —— 目标三元组](docs/zh/21-the-target-triple.md)、[40 —— 裸机目标](docs/zh/40-baremetal.md)
-- 使用 GPU：[42 —— 异构构建](docs/zh/42-heterogeneous-builds.md)
-- 扩展构建：[30 —— 构建程序](docs/zh/30-build-mcpp.md)、[31 —— 规则包](docs/zh/31-authoring-a-rule-package.md)
+- 为另一台机器构建：[21 —— 目标三元组](docs/zh/21-the-target-triple.md)、[40 —— 裸机与 freestanding 目标](docs/zh/40-baremetal.md)
+- 使用 GPU：[42 —— 异构硬件构建](docs/zh/42-heterogeneous-builds.md)
+- 扩展构建：[30 —— 构建程序](docs/zh/30-build-mcpp.md)、[31 —— 编写规则包](docs/zh/31-authoring-a-rule-package.md)
 
 完整索引和反查表：[`docs/zh/`](docs/zh/README.md)。
 
@@ -209,7 +209,7 @@ then explain how to use mcpp for my task, or how a mechanism works, with the exa
 
 ## 社区
 
-[社区论坛](https://forum.d2learn.org/category/20) · [QQ 群](https://qm.qq.com/q/qgjKdvERri) · [包索引](https://mcpplibs.github.io/mcpp-index/) · [模块化库](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
+[QQ 群](https://qm.qq.com/q/qgjKdvERri) `1067245099` · [包索引](https://mcpplibs.github.io/mcpp-index/) · [模块化库](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
 
 ### 参与贡献
 

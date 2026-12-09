@@ -190,10 +190,10 @@ Hosts: Linux x86_64 / aarch64, macOS arm64, Windows x86_64.
 ## Documentation
 
 - Write a program: [01 — Getting Started](docs/01-getting-started.md), [04 — The mcpp.toml Manifest](docs/04-mcpp-toml.md), [Examples](docs/03-examples.md)
-- Publish a library: [11 — Publishing a Library](docs/11-publishing-a-library.md), [12 — Binary Distribution](docs/12-binary-distribution.md)
+- Publish a library: [11 — Publishing a Library](docs/11-publishing-a-library.md), [12 — Distributing a Prebuilt Library](docs/12-binary-distribution.md)
 - Build for another machine: [21 — The Target Triple](docs/21-the-target-triple.md), [40 — Bare-Metal](docs/40-baremetal.md)
 - Use a GPU: [42 — Heterogeneous Builds](docs/42-heterogeneous-builds.md)
-- Extend the build: [30 — Build Programs](docs/30-build-mcpp.md), [31 — Rule Packages](docs/31-authoring-a-rule-package.md)
+- Extend the build: [30 — Build Programs](docs/30-build-mcpp.md), [31 — Authoring a Rule Package](docs/31-authoring-a-rule-package.md)
 
 The full index and reverse lookup: [`docs/`](docs/README.md).
 
@@ -209,7 +209,7 @@ then explain how to use mcpp for my task, or how a mechanism works, with the exa
 
 ## Community
 
-[Forum](https://forum.d2learn.org/category/20) · [QQ](https://qm.qq.com/q/qgjKdvERri) · [Package index](https://mcpplibs.github.io/mcpp-index/) · [Module libraries](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
+[QQ](https://qm.qq.com/q/qgjKdvERri) `1067245099` · [Package index](https://mcpplibs.github.io/mcpp-index/) · [Module libraries](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
 
 ### Contribution
 
