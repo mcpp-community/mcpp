@@ -17,27 +17,27 @@
 一个 C++ 工程通常从多套工具中拼出构建系统、包管理器、编译器与运行环境。mcpp 把它们合成一个程序：
 
 ```text
-mcpp = toolchain management
-     + module build system
-     + build plugins
-     + package manager
-     + packaging and distribution
-     + runtime and environment
-     + engineering quality
-     + agent-facing contracts
+mcpp = toolchain management        | closest to rustup, nvm
+     + module build system          | closest to CMake + Ninja
+     + build plugins                | closest to Zig build, xmake rules
+     + package manager              | closest to vcpkg, Conan
+     + packaging and distribution   | closest to cargo-dist, Conan packages
+     + runtime and environment      | closest to conda, Nix
+     + engineering quality          | closest to CTest, cargo test
+     + agent-facing contracts       | closest to cargo metadata
 ```
 
-- **工具链管理** — 宿主默认工具链（`gcc@16.2.0` 或 `llvm@23.1.3`）按需安装；`--target` 把同一次构建应用到另一套系统。[20](docs/zh/20-toolchains.md)、[21](docs/zh/21-the-target-triple.md) | 类似 rustup、nvm
-- **模块构建** — `import std`、模块接口单元与分区都是构建输入；依赖扫描与 BMI 缓存自动完成。[01](docs/zh/01-getting-started.md)、[26](docs/zh/26-build-optimizations.md) | 类似 CMake + Ninja
-- **构建插件** — `build.mcpp` 与规则包扩展构建；CUDA、HIP、SYCL、Vulkan/SPIR-V 与 Ascend C 都是规则包。[30](docs/zh/30-build-mcpp.md)、[31](docs/zh/31-authoring-a-rule-package.md)、[42](docs/zh/42-heterogeneous-builds.md) | 类似 Zig build、xmake rules
-- **包管理器** — SemVer 约束、`mcpp.lock`、命名空间与工作空间。[05](docs/zh/05-dependencies.md)、[07](docs/zh/07-workspace.md) | 类似 vcpkg、Conan
-- **打包与分发** — `mcpp pack` 生成可分发产物；在 musl 目标上配合静态链接，产物是单个文件，`mcpp publish` 写入索引条目。[10](docs/zh/10-pack-and-release.md)、[11](docs/zh/11-publishing-a-library.md) | 类似 cargo-dist、Conan packages
-- **运行时与环境** — xlings 把工具链与依赖留在隔离的用户态环境中；runner 把产物送到开发板或模拟器。[23](docs/zh/23-the-project-environment.md)、[41](docs/zh/41-devices.md) | 类似 conda、Nix
-- **工程化质量** — `mcpp test`、`mcpp why` 与 `compile_commands.json` 记录并解释一次构建。[08](docs/zh/08-testing.md)、[09](docs/zh/09-commands-by-scenario.md) | 类似 CTest、cargo test
-- **新手友好** — `mcpp new` 写出四个文件，清单五行，首次构建会安装编译器；从其他语言生态转来的开发者不必先组装 C++ 工具链。[01](docs/zh/01-getting-started.md) | 类似 cargo new
-- **Agent 可读** — `mcpp emit sbom`、`mcpp emit build-database`、稳定的退出码与 JSON 记录，让 Agent 读取构建结果，而不是解析散文。[50](docs/zh/50-machine-output.md)、[52](docs/zh/52-driving-mcpp-from-a-program.md) | 类似 cargo metadata
+- **工具链管理** — 编译器按需安装；`--target` 切换目标系统。[20](docs/zh/20-toolchains.md)、[21](docs/zh/21-the-target-triple.md)
+- **模块构建** — `import std`、模块、依赖扫描与 BMI 缓存。[01](docs/zh/01-getting-started.md)、[26](docs/zh/26-build-optimizations.md)
+- **构建插件** — `build.mcpp` 与 CUDA、HIP、SYCL、Vulkan/SPIR-V、Ascend C 规则包。[30](docs/zh/30-build-mcpp.md)、[31](docs/zh/31-authoring-a-rule-package.md)、[42](docs/zh/42-heterogeneous-builds.md)
+- **包管理器** — SemVer、`mcpp.lock`、命名空间与工作空间。[05](docs/zh/05-dependencies.md)、[07](docs/zh/07-workspace.md)
+- **打包与分发** — `mcpp pack` 生成可分发产物；`mcpp publish` 写入索引条目。[10](docs/zh/10-pack-and-release.md)、[11](docs/zh/11-publishing-a-library.md)
+- **运行时与环境** — xlings 隔离；runner 把产物送到开发板或模拟器。[23](docs/zh/23-the-project-environment.md)、[41](docs/zh/41-devices.md)
+- **工程化质量** — `mcpp test`、`mcpp why` 与 `compile_commands.json`。[08](docs/zh/08-testing.md)、[09](docs/zh/09-commands-by-scenario.md)
+- **新手友好** — 从其他语言生态转来的开发者从四个文件、五行清单和一条命令开始。[01](docs/zh/01-getting-started.md)
+- **Agent 可读** — 稳定的退出码、JSON 记录与机器契约。[50](docs/zh/50-machine-output.md)、[52](docs/zh/52-driving-mcpp-from-a-program.md)
 
-`|` 后的名字只是帮助定位的类比；每个工具在自己的领域内都比 mcpp 做得更多。
+代码块中 `|` 后的名字只是帮助定位的类比；每个工具在自己的领域内都比 mcpp 做得更多。
 
 ## 快速开始
 
@@ -76,7 +76,7 @@ irm https://d2learn.org/xlings-install.ps1.txt | iex
 
 </details>
 
-### 第一个项目
+### 第一个 C++ Modules 项目
 
 ```bash
 mcpp new hello && cd hello
@@ -104,20 +104,20 @@ cmdline = "0.0.2"
 
 下一次构建后即可 `import mcpplibs.cmdline;`。更多依赖写法见 [05 —— 依赖与解析](docs/zh/05-dependencies.md)。
 
-## 使用 mcpp 的项目
+## 使用 mcpp 的真实项目
 
-下表中的项目都带有 `mcpp.toml`，由 mcpp 构建。表格从复杂度说明它们对构建系统的要求。
+下表中的项目都带有 `mcpp.toml`，由 mcpp 构建。表格从技术栈说明它们对构建系统的要求。
 
-| 项目 | 复杂度 |
+| 项目 | 技术栈 |
 |---|---|
-| [xlings](https://github.com/openxlings/xlings) | 带 SubOS 隔离、多版本解析与去中心化索引的包基础设施 |
-| [mcpp](https://github.com/mcpp-community/mcpp) | 构建工具自身；由自己构建，每次发布都会走完整的模块图 |
-| [HuxerUI](https://github.com/HuxerUI/HuxerUI) | 跨平台声明式 UI 框架，包含共享状态、布局、渲染与原生平台后端 |
-| [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) | 模块语言服务器；在 GCC、Clang、MSVC 与 MinGW 上维持同一套模块语义，服务编辑器、Agent 与 CI |
-| [GalTranslPP](https://github.com/julixian/GalTranslPP) | 带 CLI 与 Fluent GUI 的 Galgame 翻译应用，支持多种 AI 协议、翻译缓存与脚本扩展 |
-| [mcpplibs.os](https://github.com/mcpplibs/os) | 基于 openkal 的操作系统库：进程、文件、环境、终端、目录与本地 IPC，并提供编译期平台常量 |
-| [Hermes](https://github.com/MrOz59/Hermes) | Linux 游戏串流宿主，包含 Hermes-KMS 虚拟显示驱动、DMA-BUF 采集与 Sunshine/Moonlight 兼容 |
-| [cmdline](https://github.com/mcpplibs/cmdline) | mcpp 自身 CLI 使用的命令行解析框架 |
+| [xlings](https://github.com/openxlings/xlings) | 带 SubOS 隔离、多版本解析与去中心化索引的包基础设施。 |
+| [mcpp](https://github.com/mcpp-community/mcpp) | 自举的构建系统；由自己构建，每次发布都会走完整的模块图。 |
+| [HuxerUI](https://github.com/HuxerUI/HuxerUI) | 跨平台声明式 UI 框架，包含共享状态、布局、渲染与原生平台后端。 |
+| [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) | 覆盖 GCC、Clang、MSVC 与 MinGW 的模块语言服务器，服务编辑器、Agent 与 CI。 |
+| [GalTranslPP](https://github.com/julixian/GalTranslPP) | 带 CLI 与 Fluent GUI 的 Galgame 翻译应用，支持多种 AI 协议与脚本扩展。 |
+| [mcpplibs.os](https://github.com/mcpplibs/os) | 基于 openkal 的操作系统库：进程、文件、环境、终端、目录与本地 IPC。 |
+| [Hermes](https://github.com/MrOz59/Hermes) | Linux 游戏串流宿主，包含 Hermes-KMS 虚拟显示驱动、DMA-BUF 采集与 Moonlight 兼容。 |
+| [cmdline](https://github.com/mcpplibs/cmdline) | mcpp 自身 CLI 使用的命令行解析框架。 |
 
 ## 平台支持
 
@@ -158,10 +158,18 @@ cmdline = "0.0.2"
 
 [社区论坛](https://forum.d2learn.org/category/20) · [包索引](https://mcpplibs.github.io/mcpp-index/) · [模块化库](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
 
-## 参与贡献
+### 参与贡献
 
-先在 [issues](https://github.com/mcpp-community/mcpp/issues) 中发起讨论；在分支上实现改动；提交 PR 并确保 CI 通过。提交信息使用 `feat:`、`fix:`、`test:`、`docs:`、`refactor:` 前缀。Agent 贡献流程与完整指南见 [`.agents/skills/mcpp-contributing/SKILL.md`](.agents/skills/mcpp-contributing/SKILL.md) 与 [90 —— 从源码构建与参与贡献](docs/zh/90-build-from-source.md)。
+先在 [issues](https://github.com/mcpp-community/mcpp/issues) 中发起讨论；在分支上实现改动；提交 PR 并确保 CI 通过。提交信息使用 `feat:`、`fix:`、`test:`、`docs:`、`refactor:` 前缀。完整指南见 [90 —— 从源码构建与参与贡献](docs/zh/90-build-from-source.md)。
 
-## 致谢
+Agent 贡献遵循同一流程。发送以下提示词：
+
+```text
+Read .agents/skills/mcpp-contributing/SKILL.md of the
+https://github.com/mcpp-community/mcpp repository,
+then follow the guide to help me submit a contribution to mcpp.
+```
+
+### 致谢
 
 基于 [xlings](https://github.com/openxlings/xlings)、[ninja](https://github.com/ninja-build/ninja) 与 [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline)；灵感来自 [xmake](https://github.com/xmake-io/xmake) 与 [cargo](https://github.com/rust-lang/cargo)。

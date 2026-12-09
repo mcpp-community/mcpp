@@ -17,27 +17,27 @@
 A C++ project normally assembles a build system, a package manager, a compiler and an environment from separate tools. mcpp makes them one program:
 
 ```text
-mcpp = toolchain management
-     + module build system
-     + build plugins
-     + package manager
-     + packaging and distribution
-     + runtime and environment
-     + engineering quality
-     + agent-facing contracts
+mcpp = toolchain management        | closest to rustup, nvm
+     + module build system          | closest to CMake + Ninja
+     + build plugins                | closest to Zig build, xmake rules
+     + package manager              | closest to vcpkg, Conan
+     + packaging and distribution   | closest to cargo-dist, Conan packages
+     + runtime and environment      | closest to conda, Nix
+     + engineering quality          | closest to CTest, cargo test
+     + agent-facing contracts       | closest to cargo metadata
 ```
 
-- **Toolchain management** — the host default (`gcc@16.2.0` or `llvm@23.1.3`) is installed on demand; `--target` applies the same build to another system. [20](docs/20-toolchains.md), [21](docs/21-the-target-triple.md) | closest to rustup, nvm
-- **Module build system** — `import std`, module interface units and partitions are build inputs; dependency scanning and the BMI cache are automatic. [01](docs/01-getting-started.md), [26](docs/26-build-optimizations.md) | closest to CMake + Ninja
-- **Build plugins** — `build.mcpp` and rule packages extend the build; CUDA, HIP, SYCL, Vulkan/SPIR-V and Ascend C are rule packages. [30](docs/30-build-mcpp.md), [31](docs/31-authoring-a-rule-package.md), [42](docs/42-heterogeneous-builds.md) | closest to Zig build, xmake rules
-- **Package manager** — SemVer constraints, `mcpp.lock`, namespaces and workspaces. [05](docs/05-dependencies.md), [07](docs/07-workspace.md) | closest to vcpkg, Conan
-- **Packaging and distribution** — `mcpp pack` writes a distributable; on a musl target with static linkage it is one file, and `mcpp publish` writes the index entry. [10](docs/10-pack-and-release.md), [11](docs/11-publishing-a-library.md) | closest to cargo-dist, Conan packages
-- **Runtime and environment** — xlings keeps toolchains and dependencies in an isolated user-space environment; runners reach a board or an emulator. [23](docs/23-the-project-environment.md), [41](docs/41-devices.md) | closest to conda, Nix
-- **Engineering quality** — `mcpp test`, `mcpp why` and `compile_commands.json` record and explain a build. [08](docs/08-testing.md), [09](docs/09-commands-by-scenario.md) | closest to CTest, cargo test
-- **Newcomer-friendly** — `mcpp new` writes four files, the manifest is five lines, and the first build installs the compiler; a developer arriving from another ecosystem does not assemble a C++ toolchain first. [01](docs/01-getting-started.md) | closest to cargo new
-- **Agent-ready** — `mcpp emit sbom`, `mcpp emit build-database`, stable exit codes and JSON records let an agent read a build result instead of parsing prose. [50](docs/50-machine-output.md), [52](docs/52-driving-mcpp-from-a-program.md) | closest to cargo metadata
+- **Toolchain management** — compilers installed on demand; `--target` switches the system. [20](docs/20-toolchains.md), [21](docs/21-the-target-triple.md)
+- **Module build system** — `import std`, modules, dependency scanning and the BMI cache. [01](docs/01-getting-started.md), [26](docs/26-build-optimizations.md)
+- **Build plugins** — `build.mcpp` and rule packages for CUDA, HIP, SYCL, Vulkan/SPIR-V and Ascend C. [30](docs/30-build-mcpp.md), [31](docs/31-authoring-a-rule-package.md), [42](docs/42-heterogeneous-builds.md)
+- **Package manager** — SemVer, `mcpp.lock`, namespaces and workspaces. [05](docs/05-dependencies.md), [07](docs/07-workspace.md)
+- **Packaging and distribution** — `mcpp pack` writes a distributable; `mcpp publish` writes the index entry. [10](docs/10-pack-and-release.md), [11](docs/11-publishing-a-library.md)
+- **Runtime and environment** — xlings isolation; runners reach a board or an emulator. [23](docs/23-the-project-environment.md), [41](docs/41-devices.md)
+- **Engineering quality** — `mcpp test`, `mcpp why` and `compile_commands.json`. [08](docs/08-testing.md), [09](docs/09-commands-by-scenario.md)
+- **Newcomer-friendly** — a developer from another ecosystem starts with four files, a five-line manifest and one command. [01](docs/01-getting-started.md)
+- **Agent-ready** — stable exit codes, JSON records and machine contracts. [50](docs/50-machine-output.md), [52](docs/52-driving-mcpp-from-a-program.md)
 
-The names after `|` are analogies for orientation; each tool does more in its own area.
+The names after `|` in the block are analogies for orientation; each tool does more in its own area.
 
 ## Quick start
 
@@ -76,7 +76,7 @@ irm https://d2learn.org/xlings-install.ps1.txt | iex
 
 </details>
 
-### First project
+### First C++ Modules project
 
 ```bash
 mcpp new hello && cd hello
@@ -104,20 +104,20 @@ cmdline = "0.0.2"
 
 After the next build, `import mcpplibs.cmdline;` is available. More dependency forms: [05 — Dependencies and Resolution](docs/05-dependencies.md).
 
-## Projects using mcpp
+## Real projects using mcpp
 
 Each project has an `mcpp.toml` and builds with mcpp. The table samples what the build is asked to handle.
 
-| Project | Complexity |
+| Project | Stack |
 |---|---|
-| [xlings](https://github.com/openxlings/xlings) | package infrastructure with SubOS isolation, multi-version resolution and a decentralized index |
-| [mcpp](https://github.com/mcpp-community/mcpp) | the build tool itself; it builds itself, so each release exercises the full module graph |
-| [HuxerUI](https://github.com/HuxerUI/HuxerUI) | a cross-platform declarative UI framework with shared state, layout, rendering and native platform backends |
-| [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) | a modules language server that keeps one set of module semantics across GCC, Clang, MSVC and MinGW for editors, agents and CI |
-| [GalTranslPP](https://github.com/julixian/GalTranslPP) | a Galgame translation application with a CLI and a Fluent GUI, multiple AI protocols, translation caches and script extensions |
-| [mcpplibs.os](https://github.com/mcpplibs/os) | an OS library over openkal: processes, files, environment, terminals, directories and local IPC, with compile-time platform constants |
-| [Hermes](https://github.com/MrOz59/Hermes) | a Linux game-streaming host with a Hermes-KMS virtual display driver, DMA-BUF capture and Sunshine/Moonlight compatibility |
-| [cmdline](https://github.com/mcpplibs/cmdline) | the command-line parsing framework used by mcpp's own CLI |
+| [xlings](https://github.com/openxlings/xlings) | Package infrastructure with SubOS isolation, multi-version resolution and a decentralized index. |
+| [mcpp](https://github.com/mcpp-community/mcpp) | A self-hosted build system that builds itself, exercising the full module graph on every release. |
+| [HuxerUI](https://github.com/HuxerUI/HuxerUI) | A cross-platform declarative UI framework with shared state, layout, rendering and native backends. |
+| [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) | A modules language server spanning GCC, Clang, MSVC and MinGW for editors, agents and CI. |
+| [GalTranslPP](https://github.com/julixian/GalTranslPP) | A Galgame translation application with a CLI, a Fluent GUI, multiple AI protocols and script extensions. |
+| [mcpplibs.os](https://github.com/mcpplibs/os) | An OS library over openkal: processes, files, environment, terminals, directories and local IPC. |
+| [Hermes](https://github.com/MrOz59/Hermes) | A Linux game-streaming host with a Hermes-KMS virtual display driver, DMA-BUF capture and Moonlight compatibility. |
+| [cmdline](https://github.com/mcpplibs/cmdline) | The command-line parsing framework used by mcpp's own CLI. |
 
 ## Platform support
 
@@ -158,10 +158,18 @@ The full index and reverse lookup: [`docs/`](docs/README.md).
 
 [Forum](https://forum.d2learn.org/category/20) · [Package index](https://mcpplibs.github.io/mcpp-index/) · [Module libraries](https://github.com/mcpplibs) · [Issues](https://github.com/mcpp-community/mcpp/issues) · [Releases](https://github.com/mcpp-community/mcpp/releases)
 
-## Contribution
+### Contribution
 
-Open an issue first; implement the change on a branch; open a pull request and make CI pass. Commit prefixes: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`. The agent workflow and the full contributor guide are in [`.agents/skills/mcpp-contributing/SKILL.md`](.agents/skills/mcpp-contributing/SKILL.md) and [90 — Building from Source and Contributing](docs/90-build-from-source.md).
+Open an issue first; implement the change on a branch; open a pull request and make CI pass. Commit prefixes: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`. The full guide is [90 — Building from Source and Contributing](docs/90-build-from-source.md).
 
-## Credits
+Agent-driven contributions follow the same rules. Send this prompt:
+
+```text
+Read .agents/skills/mcpp-contributing/SKILL.md of the
+https://github.com/mcpp-community/mcpp repository,
+then follow the guide to help me submit a contribution to mcpp.
+```
+
+### Credits
 
 Built on [xlings](https://github.com/openxlings/xlings), [ninja](https://github.com/ninja-build/ninja) and [mcpplibs.cmdline](https://github.com/mcpplibs/cmdline); inspired by [xmake](https://github.com/xmake-io/xmake) and [cargo](https://github.com/rust-lang/cargo).
