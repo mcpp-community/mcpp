@@ -13,9 +13,7 @@
 
 ## Why mcpp ?
 
-C++ projects usually begin by assembling a compiler, a build description, dependencies and an environment from separate tools. An agent spends context and tokens on that setup before it can compile a line. mcpp makes it one program.
-
-The default path covers the compiler, module graph, dependency resolution, packaging and diagnostics, so a project starts with fewer moving parts and a smaller manifest. The composition is:
+C++ projects usually begin by preparing a compiler, a build description, dependencies and an environment separately. An agent spends context and tokens on that setup before it compiles a line. mcpp uses a unified architecture to put these functions into one tool: the default path covers the compiler, module graph, dependency resolution, packaging and diagnostics, so a project starts with fewer moving parts and a smaller manifest. The core modules are:
 
 ```text
 mcpp = toolchain management             | analogous: rustup, nvm
