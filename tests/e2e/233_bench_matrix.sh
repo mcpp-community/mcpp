@@ -429,7 +429,7 @@ if fail:
 print("axes agree with the harness (scenarios via scenario_from, engines via the registry)")
 PY
 
-# ── 5: every number in the root README exists in the published data ────────
+# ── 5: every number a root README publishes exists in the published data ───
 #
 # The tables are generated (`bench/tools/report.py --headline`) precisely so
 # nobody types them, but a human still pastes the output — and a pasted number
@@ -437,20 +437,52 @@ PY
 # test. The numbers still print, they are just of something else, which is this
 # suite's entire failure mode in miniature.
 #
+# A MISSING TABLE IS NOT A PARSE FAILURE. The root READMEs are landing pages;
+# #1068 replaced the Benchmark section with the real-projects table and the data
+# moved to bench/README.md, whose timings get their own check below. The check
+# therefore accepts "neither language publishes a table" WITH A LINE SAYING SO,
+# verifies every cell when a table is present, and still fails when only one
+# language publishes it: a table in one README and not the other is two claims.
+#
 # ONE RUN, ONE FILE. This used to stitch three separate runs together and
 # name each column with the file it came from, because no single run measured
 # every column. The standard set now measures all of them, so the check reads
 # ONE report — and a table that cannot be reproduced from one run is a table
 # that should not be published.
 #
-# BOTH LANGUAGES. The two READMEs must quote the same numbers: a benchmark table
-# that says different things in two languages is two claims, and only one of
-# them can be checked against the data.
+# BOTH LANGUAGES. When the two READMEs quote numbers they must quote the same
+# numbers.
 python3 - "$ROOT" <<'PYREADME' || exit 1
 import json, os, re, sys
 
 root = sys.argv[1]
 SOURCE = "bench/results/standard-20260814-linux-x86_64/gcc-mcpp-2026.8.11.3.json"
+
+# Anchored on the FIRST column only. The header used to be matched in full
+# (`| scenario | what changed |`), so narrowing the table by dropping a column
+# made this report "the table did not parse" — which is true but useless: the
+# table was fine, the pattern was describing a shape nobody promised to keep.
+found = []
+for doc, header in (("README.md", r"\| scenario \|"),
+                    ("README.zh-CN.md", r"\| 场景 \|")):
+    text = open(os.path.join(root, doc), encoding="utf-8").read()
+    m = re.search(header + r".*?(?=\n\n)", text, re.S)
+    if m:
+        found.append((doc, text, m))
+
+# THE ABSENCE IS REPORTED, NOT ASSUMED. An empty `found` means the landing pages
+# publish no timings, which is their current shape; printing it keeps the check
+# from looking like it verified numbers it never saw. One table without the
+# other is a real inconsistency and still fails.
+if not found:
+    print("root READMEs publish no benchmark table (bench/README.md carries the data; "
+          "its tables are checked below)")
+    raise SystemExit(0)
+if len(found) != 2:
+    absent = "README.zh-CN.md" if found[0][0] == "README.md" else "README.md"
+    print(f"FAIL: {absent} publishes no benchmark table while the other README does — "
+          "the two languages must make the same claim")
+    raise SystemExit(1)
 
 path = os.path.join(root, SOURCE)
 if not os.path.isfile(path):
@@ -463,17 +495,7 @@ for c in json.load(open(path, encoding="utf-8"))["cells"]:
         truth.setdefault(c["engine"], {})[c["scenario"]] = round(c["median_s"], 2)
 
 checked = 0
-# Anchored on the FIRST column only. The header used to be matched in full
-# (`| scenario | what changed |`), so narrowing the table by dropping a column
-# made this report "the table did not parse" — which is true but useless: the
-# table was fine, the pattern was describing a shape nobody promised to keep.
-for doc, header in (("README.md", r"\| scenario \|"),
-                    ("README.zh-CN.md", r"\| 场景 \|")):
-    text = open(os.path.join(root, doc), encoding="utf-8").read()
-    m = re.search(header + r".*?(?=\n\n)", text, re.S)
-    if not m:
-        print(f"FAIL: {doc}'s benchmark table did not parse — has its shape changed?")
-        raise SystemExit(1)
+for doc, text, m in found:
 
     # BOLD IS NOT PART OF THE GRAMMAR. This once required `**Ns**` in a fixed
     # column, and silently stopped matching when the bolding moved to whichever
