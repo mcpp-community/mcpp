@@ -42,16 +42,6 @@ mcpp = toolchain management             | analogous: rustup, nvm
 
 ### Install
 
-<details open>
-<summary>Install with an AI Agent</summary>
-
-```text
-Read https://github.com/mcpp-community/mcpp README and .agents/skills/mcpp-usage/SKILL.md,
-then install mcpp for me, create a C++23 module project, build and run it.
-```
-
-</details>
-
 **Install with xlings**
 
 ```bash
@@ -84,6 +74,16 @@ irm https://d2learn.org/xlings-install.ps1.txt | iex
 4. `pip install mcpp-bin`
 5. `nix profile add github:mcpp-community/nix-mcpp`
 6. AI assistant: `Read .agents/skills/mcpp-usage/SKILL.md, install mcpp, then create, build and run a C++23 module project.`
+
+</details>
+
+<details open>
+<summary>Install with an AI Agent</summary>
+
+```text
+Read https://github.com/mcpp-community/mcpp README and .agents/skills/mcpp-usage/SKILL.md,
+then install mcpp for me, create a C++23 module project, build and run it.
+```
 
 </details>
 
