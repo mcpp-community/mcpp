@@ -2,11 +2,10 @@
 
 > A module-first build system for modern C++ — written in pure C++23/26 and self-hosting
 
-[English](README.md) | [简体中文](README.zh-CN.md) · [Docs](docs/) · [Package Index](https://mcpplibs.github.io/mcpp-index/) · [mcpplibs](https://github.com/mcpplibs) · [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) · [mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) · [mtest](https://github.com/mcpp-community/mtest) · [xim-pkgindex](https://index.xlings.org/packages/mcpp)
+[![Release](https://img.shields.io/github/v/release/mcpp-community/mcpp)](https://github.com/mcpp-community/mcpp/releases) [![ci](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
+[![C++ Modules](https://img.shields.io/badge/C%2B%2B-Modules-blue.svg)](https://en.cppreference.com/w/cpp/language/modules) [![xlings](https://img.shields.io/badge/xlings-runtime-blue.svg)](https://github.com/openxlings/xlings) [![Agent-ready](https://img.shields.io/badge/agent-ready-blueviolet.svg)](docs/52-driving-mcpp-from-a-program.md)
 
-[![Release](https://img.shields.io/github/v/release/mcpp-community/mcpp)](https://github.com/mcpp-community/mcpp/releases)
-[![ci](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
+[English](README.md) | [简体中文](README.zh-CN.md) · [Docs](docs/) · [Package Index](https://mcpplibs.github.io/mcpp-index/) · [mcpplibs](https://github.com/mcpplibs) · [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) · [mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) · [mtest](https://github.com/mcpp-community/mtest) · [xim-pkgindex](https://index.xlings.org/packages/mcpp)
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/3778c1d6-9341-43b0-b344-1d0943ec7d2a" alt="mcpp demo" width="720">
