@@ -2,7 +2,7 @@
 
 > 面向现代 C++ 的模块优先构建系统 —— 用纯 C++23/26 编写并自举
 
-[English](README.md) | [简体中文](README.zh-CN.md) · [文档](docs/zh/) · [包索引](https://mcpplibs.github.io/mcpp-index/) · [mcpplibs](https://github.com/mcpplibs) · [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) · [xim-pkgindex](https://index.xlings.org/packages/mcpp)
+[English](README.md) | [简体中文](README.zh-CN.md) · [文档](docs/zh/) · [包索引](https://mcpplibs.github.io/mcpp-index/) · [mcpplibs](https://github.com/mcpplibs) · [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) · [mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) · [mtest](https://github.com/mcpp-community/mtest) · [xim-pkgindex](https://index.xlings.org/packages/mcpp)
 
 [![Release](https://img.shields.io/github/v/release/mcpp-community/mcpp)](https://github.com/mcpp-community/mcpp/releases)
 [![ci](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml)
@@ -14,30 +14,32 @@
 
 ## 为什么是 mcpp？
 
-一个 C++ 工程通常从多套工具中拼出构建系统、包管理器、编译器与运行环境。mcpp 把它们合成一个程序：
+C++ 工程通常先从多套工具中拼出编译器、构建描述、依赖与运行环境。Agent 在编译第一行之前，会把上下文与 token 花在这套环境准备上。mcpp 把它合成一个程序。
+
+默认路径覆盖编译器、模块图、依赖解析、打包与诊断，因此新工程的部件更少，清单也更短。组合如下：
 
 ```text
-mcpp = toolchain management        | closest to rustup, nvm
-     + module build system          | closest to CMake + Ninja
-     + build plugins                | closest to Zig build, xmake rules
-     + package manager              | closest to vcpkg, Conan
-     + packaging and distribution   | closest to cargo-dist, Conan packages
-     + runtime and environment      | closest to conda, Nix
-     + engineering quality          | closest to CTest, cargo test
-     + agent-facing contracts       | closest to cargo metadata
+mcpp = toolchain management             | analogous: rustup, nvm
+     + module build system              | analogous: CMake + Ninja
+     + build plugins                    | analogous: Zig build, xmake rules
+     + package manager                  | analogous: vcpkg, Conan
+     + packaging and distribution       | analogous: cargo-dist, Conan packages
+     + runtime and environment          | analogous: conda, Nix
+     + engineering quality              | analogous: CTest, cargo test
+     + Human x Agent first-class users  | TUI x agent semantics; built-in --agent-skill-doc
 ```
 
 - **工具链管理** — 编译器按需安装；`--target` 切换目标系统。[20](docs/zh/20-toolchains.md)、[21](docs/zh/21-the-target-triple.md)
 - **模块构建** — `import std`、模块、依赖扫描与 BMI 缓存。[01](docs/zh/01-getting-started.md)、[26](docs/zh/26-build-optimizations.md)
-- **构建插件** — `build.mcpp` 与 CUDA、HIP、SYCL、Vulkan/SPIR-V、Ascend C 规则包。[30](docs/zh/30-build-mcpp.md)、[31](docs/zh/31-authoring-a-rule-package.md)、[42](docs/zh/42-heterogeneous-builds.md)
+- **构建插件** — `build.mcpp`；CUDA/HIP/SYCL/Vulkan/Ascend C。[30](docs/zh/30-build-mcpp.md)、[31](docs/zh/31-authoring-a-rule-package.md)、[42](docs/zh/42-heterogeneous-builds.md)
 - **包管理器** — SemVer、`mcpp.lock`、命名空间与工作空间。[05](docs/zh/05-dependencies.md)、[07](docs/zh/07-workspace.md)
-- **打包与分发** — `mcpp pack` 生成可分发产物；`mcpp publish` 写入索引条目。[10](docs/zh/10-pack-and-release.md)、[11](docs/zh/11-publishing-a-library.md)
-- **运行时与环境** — xlings 隔离；runner 把产物送到开发板或模拟器。[23](docs/zh/23-the-project-environment.md)、[41](docs/zh/41-devices.md)
-- **工程化质量** — `mcpp test`、`mcpp why` 与 `compile_commands.json`。[08](docs/zh/08-testing.md)、[09](docs/zh/09-commands-by-scenario.md)
-- **新手友好** — 从其他语言生态转来的开发者从四个文件、五行清单和一条命令开始。[01](docs/zh/01-getting-started.md)
-- **Agent 可读** — 稳定的退出码、JSON 记录与机器契约。[50](docs/zh/50-machine-output.md)、[52](docs/zh/52-driving-mcpp-from-a-program.md)
+- **打包与分发** — `mcpp pack` 与 `mcpp publish`。[10](docs/zh/10-pack-and-release.md)、[11](docs/zh/11-publishing-a-library.md)
+- **运行时与环境** — xlings 隔离；runner 送到开发板或模拟器。[23](docs/zh/23-the-project-environment.md)、[41](docs/zh/41-devices.md)
+- **工程化质量** — `mcpp test`、`mcpp why`、`compile_commands.json`。[08](docs/zh/08-testing.md)、[09](docs/zh/09-commands-by-scenario.md)
+- **新手友好** — 四个文件、五行清单、一条命令。[01](docs/zh/01-getting-started.md)
+- **Human 与 AI Agent** — 两者都是第一用户；`--agent-skill-doc`、JSON 与稳定退出码让 Agent 驱动的 C++ 开发可用。[50](docs/zh/50-machine-output.md)、[52](docs/zh/52-driving-mcpp-from-a-program.md)
 
-代码块中 `|` 后的名字只是帮助定位的类比；每个工具在自己的领域内都比 mcpp 做得更多。
+代码块中 `|` 后的名字只是类比，不是 mcpp 所基于的实现；每个工具在自己的领域内都比 mcpp 做得更多。
 
 ## 快速开始
 
@@ -94,6 +96,16 @@ $ mcpp run
 Hello from hello!
 Built with import std + std::println on modular C++23.
 ```
+
+### 打包
+
+```bash
+mcpp pack
+mcpp pack --pkg-format single-file
+mcpp pack --pkg-format tar --compress zstd
+```
+
+`mcpp pack` 默认使用 `vendored`。`--mode` 可选 `system`、`vendored` 或 `self-contained`；`--pkg-format` 可选 `tar`、`zip`、`dir`、`single-file`、`polyglot`，或包提供的格式。在 musl 目标上，`--mode self-contained --linkage static` 产出单个静态文件。
 
 ### 模块库
 

@@ -2,7 +2,7 @@
 
 > A module-first build system for modern C++ — written in pure C++23/26 and self-hosting
 
-[English](README.md) | [简体中文](README.zh-CN.md) · [Docs](docs/) · [Package Index](https://mcpplibs.github.io/mcpp-index/) · [mcpplibs](https://github.com/mcpplibs) · [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) · [xim-pkgindex](https://index.xlings.org/packages/mcpp)
+[English](README.md) | [简体中文](README.zh-CN.md) · [Docs](docs/) · [Package Index](https://mcpplibs.github.io/mcpp-index/) · [mcpplibs](https://github.com/mcpplibs) · [mcppls](https://github.com/Sunrisepeak/mcpp-language-server) · [mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) · [mtest](https://github.com/mcpp-community/mtest) · [xim-pkgindex](https://index.xlings.org/packages/mcpp)
 
 [![Release](https://img.shields.io/github/v/release/mcpp-community/mcpp)](https://github.com/mcpp-community/mcpp/releases)
 [![ci](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mcpp-community/mcpp/actions/workflows/ci.yml)
@@ -14,30 +14,32 @@
 
 ## Why mcpp ?
 
-A C++ project normally assembles a build system, a package manager, a compiler and an environment from separate tools. mcpp makes them one program:
+C++ projects usually begin by assembling a compiler, a build description, dependencies and an environment from separate tools. An agent spends context and tokens on that setup before it can compile a line. mcpp makes it one program.
+
+The default path covers the compiler, module graph, dependency resolution, packaging and diagnostics, so a project starts with fewer moving parts and a smaller manifest. The composition is:
 
 ```text
-mcpp = toolchain management        | closest to rustup, nvm
-     + module build system          | closest to CMake + Ninja
-     + build plugins                | closest to Zig build, xmake rules
-     + package manager              | closest to vcpkg, Conan
-     + packaging and distribution   | closest to cargo-dist, Conan packages
-     + runtime and environment      | closest to conda, Nix
-     + engineering quality          | closest to CTest, cargo test
-     + agent-facing contracts       | closest to cargo metadata
+mcpp = toolchain management             | analogous: rustup, nvm
+     + module build system              | analogous: CMake + Ninja
+     + build plugins                    | analogous: Zig build, xmake rules
+     + package manager                  | analogous: vcpkg, Conan
+     + packaging and distribution       | analogous: cargo-dist, Conan packages
+     + runtime and environment          | analogous: conda, Nix
+     + engineering quality              | analogous: CTest, cargo test
+     + Human x Agent first-class users  | TUI x agent semantics; built-in --agent-skill-doc
 ```
 
 - **Toolchain management** — compilers installed on demand; `--target` switches the system. [20](docs/20-toolchains.md), [21](docs/21-the-target-triple.md)
-- **Module build system** — `import std`, modules, dependency scanning and the BMI cache. [01](docs/01-getting-started.md), [26](docs/26-build-optimizations.md)
-- **Build plugins** — `build.mcpp` and rule packages for CUDA, HIP, SYCL, Vulkan/SPIR-V and Ascend C. [30](docs/30-build-mcpp.md), [31](docs/31-authoring-a-rule-package.md), [42](docs/42-heterogeneous-builds.md)
+- **Module build system** — `import std`, modules, dependency scan and BMI cache. [01](docs/01-getting-started.md), [26](docs/26-build-optimizations.md)
+- **Build plugins** — `build.mcpp`; CUDA/HIP/SYCL/Vulkan/Ascend C. [30](docs/30-build-mcpp.md), [31](docs/31-authoring-a-rule-package.md), [42](docs/42-heterogeneous-builds.md)
 - **Package manager** — SemVer, `mcpp.lock`, namespaces and workspaces. [05](docs/05-dependencies.md), [07](docs/07-workspace.md)
-- **Packaging and distribution** — `mcpp pack` writes a distributable; `mcpp publish` writes the index entry. [10](docs/10-pack-and-release.md), [11](docs/11-publishing-a-library.md)
-- **Runtime and environment** — xlings isolation; runners reach a board or an emulator. [23](docs/23-the-project-environment.md), [41](docs/41-devices.md)
-- **Engineering quality** — `mcpp test`, `mcpp why` and `compile_commands.json`. [08](docs/08-testing.md), [09](docs/09-commands-by-scenario.md)
-- **Newcomer-friendly** — a developer from another ecosystem starts with four files, a five-line manifest and one command. [01](docs/01-getting-started.md)
-- **Agent-ready** — stable exit codes, JSON records and machine contracts. [50](docs/50-machine-output.md), [52](docs/52-driving-mcpp-from-a-program.md)
+- **Packaging and distribution** — `mcpp pack` and `mcpp publish`. [10](docs/10-pack-and-release.md), [11](docs/11-publishing-a-library.md)
+- **Runtime and environment** — xlings isolation; runners reach a board or emulator. [23](docs/23-the-project-environment.md), [41](docs/41-devices.md)
+- **Engineering quality** — `mcpp test`, `mcpp why`, `compile_commands.json`. [08](docs/08-testing.md), [09](docs/09-commands-by-scenario.md)
+- **Newcomer-friendly** — four files, a five-line manifest and one command. [01](docs/01-getting-started.md)
+- **Human and AI Agent** — both are first-class users; `--agent-skill-doc`, JSON and stable exit codes make agent-driven C++ practical. [50](docs/50-machine-output.md), [52](docs/52-driving-mcpp-from-a-program.md)
 
-The names after `|` in the block are analogies for orientation; each tool does more in its own area.
+The names after `|` in the block are analogies, not components mcpp is built on; each tool does more in its own area.
 
 ## Quick start
 
@@ -94,6 +96,16 @@ $ mcpp run
 Hello from hello!
 Built with import std + std::println on modular C++23.
 ```
+
+### Package
+
+```bash
+mcpp pack
+mcpp pack --pkg-format single-file
+mcpp pack --pkg-format tar --compress zstd
+```
+
+`mcpp pack` defaults to `vendored`. `--mode` selects `system`, `vendored` or `self-contained`; `--pkg-format` selects `tar`, `zip`, `dir`, `single-file`, `polyglot` or a format a package provides. On a musl target, `--mode self-contained --linkage static` produces one static file.
 
 ### Module library
 
