@@ -58,7 +58,7 @@ linkage = "static"
 
 # `agent-skills` answers `--agent-skill-doc` from docs/mcpp-skills, which build.mcpp renders.
 [dependencies]
-mcpplibs.cmdline = { version = "0.4.1", features = ["agent-skills"] }
+mcpplibs.cmdline = { git = "https://github.com/mcpplibs/cmdline.git", branch = "eco/split", features = ["agent-skills"] }   # 0.5.0 (U5); a version again once it is published
 nlohmann.json = "3.12.0"
 # The C library's macros (`stdout`, `errno`, ...) as C++ names: `import std` carries none.
 mcpplibs.mwrap.libc = "17.0.0"
