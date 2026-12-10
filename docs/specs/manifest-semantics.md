@@ -522,7 +522,7 @@ feature-deps          feature-xlings         ← 限定词是门
     `/GL-` 编译并报告一次;陈述 `true` 与写入 `/GL` 被拒绝;陈述 `false` 时完整使用 `/GL`。
 24. §8.2 的判据(`tests/e2e/defines/assignable.cpp`):无人赋值时库的编译含缺省词、消费者不含;一条边赋值后库与消费者含同一词且程序返回该值;`private` 不到达消费者;两处不同的请求以 `define-conflict` 拒绝并点名两处与两个值;根的决定生效并记一条 note;工作空间与成员的不同决定以 `define-decision` 拒绝;`mcpp why defines` 写出来源;未知宏、越界值与不能拥有的类型分别是 `define-unknown`、`define-value`、`define-owner`;只有固定宏的包仍编译该宏,`why` 报告没有可赋值宏。
 25. §9 第 18 条的判据(`tests/e2e/build-program/path_identity.cpp`):未点名的 `PATH` 在两个前缀下共用一个 home 输出目录,第二次构建命中构建程序的记录;点名 `PATH` 之后,同一值再占一个目录并在其后命中,另一个值再占一个目录;点名契约变量 `MCPP_TARGET` 的程序在调用者环境中该变量取两个值的两个工程下共用一个目录,`rerun-env` 不记录它,第二个工程命中构建程序的记录。键中绝对路径的判据(`tests/unit/test_cache_key.cpp`):构建程序以 `generated` 追加到 `sources` 的输出目录下的绝对路径,在键中以 `<out>` 写出,两个 home 的键相同。
-26. §8.3 的判据(`tests/e2e/features/mutex_groups.cpp`):缺省成员开箱即用,单一请求无冲突替换缺省且不拉取未选中成员的 `[feature-deps]`;菱形冲突以 `feature-mutex-group/conflict` 拒绝并按组输出请求表与组合 `override` 修复行;根 `override = true`、`[workspace.dependencies]` 与 `[decisions]` 裁决生效并输出 `feature-mutex-group/decision` note,相互矛盾的决定以 `feature-mutex-group/decision` 拒绝;依赖库中的 `override = true` 与 `[decisions]` 被忽略并警告;`required = true` 无选择以 `feature-mutex-group/unset` 拒绝,optional 组零成员激活合法且 `mcpp why features` 报告 `none active (optional; no request, no default)`;门控组在 gate 未激活时休眠,无 gate 请求组成员以 `feature-mutex-group/gate` 拒绝;目标条件行只改写 `default`,违反所有权规则以 `feature-mutex-group/owner` 拒绝;目标实例与构建程序实例相互隔离。
+26. §8.3 的判据(`tests/e2e/features/mutex_groups.cpp`):缺省成员开箱即用,单一请求无冲突替换缺省且不拉取未选中成员的 `[feature-deps]`;菱形冲突以 `feature-mutex-group-conflict` 拒绝并按组输出请求表与组合 `override` 修复行;根 `override = true`、`[workspace.dependencies]` 与 `[decisions]` 裁决生效并输出 `feature-mutex-group/decision` note,相互矛盾的决定以 `feature-mutex-group-decision` 拒绝;依赖库中的 `override = true` 与 `[decisions]` 被忽略并警告;`required = true` 无选择以 `feature-mutex-group-unset` 拒绝,optional 组零成员激活合法且 `mcpp why features` 报告 `none active (optional; no request, no default)`;门控组在 gate 未激活时休眠,无 gate 请求组成员以 `feature-mutex-group-gate` 拒绝;目标条件行只改写 `default`,违反所有权规则以 `feature-mutex-group-owner` 拒绝;目标实例与构建程序实例相互隔离。
 
 ## 8. flag 列表的元素
 
@@ -637,17 +637,17 @@ mcpp 2026.9.26.2,#703)。**
 3. 组成员**禁止**出现在本包的 `[features] default` 或任何 `[features.<f>]` 的 `implies` 中。
 4. `default`(可选)为字符串,**必须**在 `members` 中;`required`(可选)为布尔值。`default` 与 `required = true` **禁止**同时出现(包括经由目标条件行改写后)。
 5. 门控组的 `<gate>` **必须**是本包已声明的 feature,且**禁止**出现在该组的 `members` 中。
-6. `[target.<selector>.feature-mutex-groups.<group>]`(及门控形式 `[target.<selector>.feature-mutex-groups.<gate>.<group>]`)**只允许**改写已声明组的 `default`,**禁止**改写 `members`、`required` 或其它键,且**禁止**为 `required = true` 的组设置 `default`。违反上述任一声明规则是 `feature-mutex-group/owner`。
+6. `[target.<selector>.feature-mutex-groups.<group>]`(及门控形式 `[target.<selector>.feature-mutex-groups.<gate>.<group>]`)**只允许**改写已声明组的 `default`,**禁止**改写 `members`、`required` 或其它键,且**禁止**为 `required = true` 的组设置 `default`。违反上述任一声明规则是 `feature-mutex-group-owner`。
 
-门控组先判定 `<gate>`:当 `<gate>` 在当前包实例中未激活时,该组处于休眠(`dormant`),不应用 `default` 也不触发 `required = true`;若任何请求或决定在 `<gate>` 未激活时点名组成员,拒绝为 `feature-mutex-group/gate`。当组无门控或 `<gate>` 已激活时,按下列唯一规则求值(`default` 只作回落,不参与冲突裁决):
+门控组先判定 `<gate>`:当 `<gate>` 在当前包实例中未激活时,该组处于休眠(`dormant`),不应用 `default` 也不触发 `required = true`;若任何请求或决定在 `<gate>` 未激活时点名组成员,拒绝为 `feature-mutex-group-gate`。当组无门控或 `<gate>` 已激活时,按下列唯一规则求值(`default` 只作回落,不参与冲突裁决):
 
-1. 两处决定选择不同成员:`feature-mutex-group/decision`。
+1. 两处决定选择不同成员:`feature-mutex-group-decision`。
 2. 存在决定且全部相等:采用该成员;与胜出成员不同的请求输出 `feature-mutex-group/decision` 域 note,列出全部被覆盖的请求。
 3. 无决定且所有请求恰有一个不同成员:采用该请求成员(单一请求直接替换 `default`)。
 4. 无决定、无请求且声明了 `default`:采用当前目标行生效的 `default`。
-5. 无决定、无请求、无 `default` 且 `required = true`:拒绝为 `feature-mutex-group/unset`,列出 `members` 与修复行。
+5. 无决定、无请求、无 `default` 且 `required = true`:拒绝为 `feature-mutex-group-unset`,列出 `members` 与修复行。
 6. 无决定、无请求、无 `default` 且非 `required`(optional 组):零成员激活,合法。
-7. 无决定且存在两个及以上不同请求成员:拒绝为 `feature-mutex-group/conflict`,按组列出该节点的全部请求(`member`、`requester`、`table`、`role`)、组状态及一条可同时修复多个组的 `override` 行。
+7. 无决定且存在两个及以上不同请求成员:拒绝为 `feature-mutex-group-conflict`,按组列出该节点的全部请求(`member`、`requester`、`table`、`role`)、组状态及一条可同时修复多个组的 `override` 行。
 
 决定来自根包、本次构建选中工作空间成员与 `[workspace.dependencies]` 中带有 `override = true` 的依赖声明的 `features`,以及单包根或选中成员的 `[decisions."<pkg>"]` 表(仅含 `features`,不建立直接编译或链接边)。一条决定只决定它点名的组,未点名的组仍按请求或 `default` 求值;决定中的普通 feature 仍保持可加性。依赖库中的 `override = true` 与 `[decisions]` 均被忽略并给出警告。目标实例与构建程序实例分别求值,目标侧决定不影响构建程序实例。
 

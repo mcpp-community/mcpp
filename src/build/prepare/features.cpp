@@ -464,22 +464,18 @@ static void step6_check_version_floors_closure(PrepareState& state) {
     };
 }
 
-static std::expected<void, std::string> step6_activate_features(PrepareState& state) {
+static void apply_package_features(PrepareState& state,
+                                   std::size_t packageIndex,
+                                   mcpp::modgraph::PackageRoot& pkg,
+                                   const std::vector<std::string>& requested,
+                                   bool seedDefault = true) {
         auto sanitize = [](std::string f) {
             for (auto& c : f)
                 c = std::isalnum(static_cast<unsigned char>(c))
                   ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : '_';
             return f;
         };
-        auto activate = [](const mcpp::manifest::Manifest& pm,
-                           const std::vector<std::string>& requested,
-                           bool seedDefault = true) {
-            return feature_closure(pm, requested, seedDefault); // single shared implementation
-        };
-        auto apply = [&](std::size_t packageIndex, mcpp::modgraph::PackageRoot& pkg,
-                         const std::vector<std::string>& requested,
-                         bool seedDefault = true) {
-            auto active = activate(pkg.manifest, requested, seedDefault);
+        auto active = feature_closure(pkg.manifest, requested, seedDefault);
             // Capability accumulation: package-level provides always count;
             // feature-scoped provides/requires count only when the feature is
             // active. Requirements are bound after all packages are processed.
@@ -795,32 +791,9 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
                 }
                 mcpp::manifest::append(bc, contribution);
             }
-        };
-        auto apply_mutex_selection = [&](const mcpp::manifest::Manifest& pm,
-                                         std::size_t pkgIndex,
-                                         bool buildProgramInstance,
-                                         std::vector<std::string> requested) {
-            std::erase_if(requested, [&](const std::string& f) {
-                return is_mutex_group_member(pm, f);
-            });
-            const auto& winners = buildProgramInstance
-                ? state.buildProgramMutexGroupWinnersByPackage
-                : state.mutexGroupWinnersByPackage;
-            const auto& additive = buildProgramInstance
-                ? state.buildProgramMutexGroupAdditiveByPackage
-                : state.mutexGroupAdditiveByPackage;
-            if (pkgIndex < winners.size()) {
-                for (auto const& w : winners[pkgIndex])
-                    if (std::ranges::find(requested, w) == requested.end())
-                        requested.push_back(w);
-            }
-            if (pkgIndex < additive.size()) {
-                for (auto const& a : additive[pkgIndex])
-                    if (std::ranges::find(requested, a) == requested.end())
-                        requested.push_back(a);
-            }
-            return requested;
-        };
+}
+
+static std::expected<void, std::string> step6_activate_features(PrepareState& state) {
         if (!state.packages.empty()) {
             auto rootReq = parse_feature_request(state.overrides.features);
             // Strict schema check: a requested feature must exist in the
@@ -842,10 +815,10 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
                 mcpp::diag::warning("features/request", msg);
             }
             auto resolvedRootReq = apply_mutex_selection(
-                state.packages[0].manifest, 0, /*buildProgramInstance=*/false, rootReq);
-            apply(0, state.packages[0], resolvedRootReq);
-            for (auto& f : activate(*state.m, resolvedRootReq)) state.activeRootFeatures.insert(f);
-            state.activeFeaturesByPackage[0] = activate(state.packages[0].manifest, resolvedRootReq, true);
+                state, state.packages[0].manifest, 0, /*buildProgramInstance=*/false, rootReq);
+            apply_package_features(state, 0, state.packages[0], resolvedRootReq);
+            for (auto& f : feature_closure(*state.m, resolvedRootReq)) state.activeRootFeatures.insert(f);
+            state.activeFeaturesByPackage[0] = feature_closure(state.packages[0].manifest, resolvedRootReq, true);
         }
         // #242/#243: the feature request for a dependency PACKAGE, aggregated
         // over ALL its incoming edges (a package may be depended on by several
@@ -862,7 +835,7 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
             if (state.packages[i].hostInstance) {
                 auto [hreq, hdef] = aggregatedRequest(state, i, Instance::BuildProgram);
                 auto resolvedHreq = apply_mutex_selection(
-                    state.packages[i].manifest, i, /*buildProgramInstance=*/true, std::move(hreq));
+                    state, state.packages[i].manifest, i, /*buildProgramInstance=*/true, std::move(hreq));
                 state.buildProgramFeaturesByPackage[i] =
                     feature_closure(state.packages[i].manifest, resolvedHreq, hdef);
             }
@@ -870,7 +843,7 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
             auto [req, depDefaultFeatures] = aggregatedRequest(
                 state, i, isBuildOnly ? Instance::BuildProgram : Instance::Target);
             auto resolvedReq = apply_mutex_selection(
-                state.packages[i].manifest, i, isBuildOnly, std::move(req));
+                state, state.packages[i].manifest, i, isBuildOnly, std::move(req));
             if (!resolvedReq.empty() && !state.packages[i].manifest.featuresMap.empty()) {
                 for (auto& f : resolvedReq) {
                     if (state.packages[i].manifest.featuresMap.contains(f)) continue;
@@ -885,7 +858,7 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
             // feature-gated sources must have those sources dropped by default.
             // depDefaultFeatures carries the consumer's `default-features = false`
             // (#242): when opted out, the dep's [features].default is not seeded.
-            apply(i, state.packages[i], resolvedReq, depDefaultFeatures);
+            apply_package_features(state, i, state.packages[i], resolvedReq, depDefaultFeatures);
             if (state.activeFeaturesByPackage.size() <= i)
                 state.activeFeaturesByPackage.resize(i + 1);
             state.activeFeaturesByPackage[i] =

@@ -13,7 +13,7 @@
   optionally `default` or `required = true` (mutually exclusive). Target rows override `default`
   only via `[target.<selector>.feature-mutex-groups.*]`. A single consumer request cleanly replaces
   `default` without pulling unused `[feature-deps]`; conflicting requests are refused with
-  `feature-mutex-group/conflict` and a grouped table plus override fix line. The root, a selected
+  `feature-mutex-group-conflict` and a grouped table plus override fix line. The root, a selected
   workspace member, or `[workspace.dependencies]` arbitrates via `override = true` with
   `features = [...]` (or root-only `[decisions."<pkg>"]` for deep transitive packages), with
   separate resolution for target and build-program instances. `mcpp why features` and

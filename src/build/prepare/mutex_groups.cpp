@@ -597,20 +597,20 @@ void apply_mutex_group_patches(mcpp::manifest::Manifest& m,
         if (it == m.featureMutexGroups.end()) {
             m.featureMutexGroupOwnerErrors.push_back(std::format(
                 "[feature-mutex-groups.{}] is rewritten by [target.{}] and is not declared "
-                "[feature-mutex-group/owner]", groupKey, cc.predicate));
+                "[feature-mutex-group-owner]", groupKey, cc.predicate));
             continue;
         }
         if (!patch.hasDefault) continue;
         if (it->second.required) {
             m.featureMutexGroupOwnerErrors.push_back(std::format(
                 "[target.{}.feature-mutex-groups.{}] sets `default` on a `required = true` group "
-                "[feature-mutex-group/owner]", cc.predicate, groupKey));
+                "[feature-mutex-group-owner]", cc.predicate, groupKey));
             continue;
         }
         if (std::ranges::find(it->second.members, patch.defaultMember) == it->second.members.end()) {
             m.featureMutexGroupOwnerErrors.push_back(std::format(
                 "[target.{}.feature-mutex-groups.{}] default '{}' is not in members "
-                "[feature-mutex-group/owner]", cc.predicate, groupKey, patch.defaultMember));
+                "[feature-mutex-group-owner]", cc.predicate, groupKey, patch.defaultMember));
             continue;
         }
         it->second.hasDefault    = true;
@@ -712,6 +712,33 @@ resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool 
         record_mutex_group_report(state.mutexGroupResolutions);
     }
     return pushedAny;
+}
+
+std::vector<std::string> apply_mutex_selection(const PrepareState& state,
+                                               const mcpp::manifest::Manifest& pm,
+                                               std::size_t pkgIndex,
+                                               bool buildProgramInstance,
+                                               std::vector<std::string> requested) {
+    std::erase_if(requested, [&](const std::string& f) {
+        return is_mutex_group_member(pm, f);
+    });
+    const auto& winners = buildProgramInstance
+        ? state.buildProgramMutexGroupWinnersByPackage
+        : state.mutexGroupWinnersByPackage;
+    const auto& additive = buildProgramInstance
+        ? state.buildProgramMutexGroupAdditiveByPackage
+        : state.mutexGroupAdditiveByPackage;
+    if (pkgIndex < winners.size()) {
+        for (auto const& w : winners[pkgIndex])
+            if (std::ranges::find(requested, w) == requested.end())
+                requested.push_back(w);
+    }
+    if (pkgIndex < additive.size()) {
+        for (auto const& a : additive[pkgIndex])
+            if (std::ranges::find(requested, a) == requested.end())
+                requested.push_back(a);
+    }
+    return requested;
 }
 
 }  // namespace mcpp::build

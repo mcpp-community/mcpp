@@ -225,11 +225,11 @@ int main() { return (lib_a_tls() == 20 && lib_b_tls() == 20) ? 0 : 1; }
 )"},
         }};
 
-        e2e::expect_diagnostic("\\[feature-mutex-group/conflict\\]");
+        e2e::expect_diagnostic("\\[feature-mutex-group-conflict\\]");
         auto bad = app.mcpp({"build"});
         expect(fatal(failed(bad))) << "diamond conflict should be refused";
         const auto msg = s::text(bad);
-        expect(e2e::contains(msg, "feature-mutex-group/conflict")) << msg;
+        expect(e2e::contains(msg, "feature-mutex-group-conflict")) << msg;
         expect(e2e::contains(msg, "group tls")) << msg;
         expect(e2e::contains(msg, "group codec")) << msg;
         expect(e2e::contains(msg, "lib_a")) << msg;
@@ -241,7 +241,7 @@ int main() { return (lib_a_tls() == 20 && lib_b_tls() == 20) ? 0 : 1; }
         expect(fatal(failed(whyJson))) << s::text(whyJson);
         const auto doc = nlohmann::json::parse(whyJson.out);
         expect(eq(doc["data"]["status"].get<std::string>(), "refused"));
-        expect(eq(doc["data"]["reason"].get<std::string>(), "feature-mutex-group/conflict"));
+        expect(eq(doc["data"]["reason"].get<std::string>(), "feature-mutex-group-conflict"));
         expect(fatal(doc["data"]["groups"].size() >= 2u));
         for (auto const& g : doc["data"]["groups"]) {
             expect(eq(g["status"].get<std::string>(), "conflict"));
@@ -360,10 +360,10 @@ http  = { path = "../http", override = true, features = ["tls-openssl"] }
 kind = "bin"
 main = "src/main.cpp"
 )");
-        e2e::expect_diagnostic("\\[feature-mutex-group/decision\\]");
+        e2e::expect_diagnostic("\\[feature-mutex-group-decision\\]");
         auto bad = ws.mcpp({"build", "-p", "app"});
         expect(fatal(failed(bad))) << "conflicting decisions should fail";
-        expect(e2e::contains(s::text(bad), "feature-mutex-group/decision")) << s::text(bad);
+        expect(e2e::contains(s::text(bad), "feature-mutex-group-decision")) << s::text(bad);
     };
 
     "library override and [decisions] are ignored with warning"_test = [] {
@@ -390,17 +390,17 @@ main = "src/main.cpp"
             {"src/main.cpp", "import lib_a;\nimport lib_b;\nint main() { return 0; }\n"},
         }};
         e2e::expect_diagnostic("`override` on 'http' is ignored");
-        e2e::expect_diagnostic("\\[feature-mutex-group/conflict\\]");
+        e2e::expect_diagnostic("\\[feature-mutex-group-conflict\\]");
         auto bad = app.mcpp({"build"});
         expect(fatal(failed(bad))) << "library override must not decide";
         const auto out = s::text(bad);
-        expect(e2e::contains(out, "feature-mutex-group/conflict")) << out;
+        expect(e2e::contains(out, "feature-mutex-group-conflict")) << out;
         expect(e2e::contains(out, "is ignored")) << out;
     };
 
     "three policies: required unset, optional none active, and explicit none override"_test = [] {
         const auto tmp = s::case_dir();
-        // Required group with no request -> feature-mutex-group/unset.
+        // Required group with no request -> feature-mutex-group-unset.
         s::project reqLib{tmp / "req_lib", {
             {"mcpp.toml", R"([package]
 name = "req_lib"
@@ -433,10 +433,10 @@ main = "src/main.cpp"
 )"},
             {"src/main.cpp", "import req_lib;\nint main() { return req_val() - 1; }\n"},
         }};
-        e2e::expect_diagnostic("\\[feature-mutex-group/unset\\]");
+        e2e::expect_diagnostic("\\[feature-mutex-group-unset\\]");
         auto unset = reqApp.mcpp({"build"});
         expect(fatal(failed(unset))) << "required group without selection must fail";
-        expect(e2e::contains(s::text(unset), "feature-mutex-group/unset")) << s::text(unset);
+        expect(e2e::contains(s::text(unset), "feature-mutex-group-unset")) << s::text(unset);
 
         // Optional group (no default, no required) -> 0 active members is legal.
         s::project optLib{tmp / "opt_lib", {
@@ -571,7 +571,7 @@ main = "src/main.cpp"
         expect(fatal(e2e::succeeded(app.mcpp({"build"}))));
         expect(e2e::succeeded(run_built(app)));
 
-        // 2. Request member without gate -> feature-mutex-group/gate error.
+        // 2. Request member without gate -> feature-mutex-group-gate error.
         app.write("mcpp.toml", R"([package]
 name = "app"
 version = "0.1.0"
@@ -583,10 +583,10 @@ boost_mini = { path = "../boost_mini", features = ["locale-std"] }
 kind = "bin"
 main = "src/main.cpp"
 )");
-        e2e::expect_diagnostic("\\[feature-mutex-group/gate\\]");
+        e2e::expect_diagnostic("\\[feature-mutex-group-gate\\]");
         auto gateErr = app.mcpp({"build"});
         expect(fatal(failed(gateErr))) << "requesting gated member without gate must fail";
-        expect(e2e::contains(s::text(gateErr), "feature-mutex-group/gate")) << s::text(gateErr);
+        expect(e2e::contains(s::text(gateErr), "feature-mutex-group-gate")) << s::text(gateErr);
 
         // 3. Gate on + locale-std -> activates locale-std without pulling dep_icu.
         app.write("mcpp.toml", R"([package]
@@ -670,10 +670,10 @@ default = "be-a"
 [targets.tlib]
 kind = "lib"
 )");
-        e2e::expect_diagnostic("\\[feature-mutex-group/owner\\]");
+        e2e::expect_diagnostic("\\[feature-mutex-group-owner\\]");
         auto ownerErr = app.mcpp({"build"});
         expect(fatal(failed(ownerErr))) << "owner error must be refused";
-        expect(e2e::contains(s::text(ownerErr), "feature-mutex-group/owner")) << s::text(ownerErr);
+        expect(e2e::contains(s::text(ownerErr), "feature-mutex-group-owner")) << s::text(ownerErr);
     };
 
     "target and build instances are isolated"_test = [] {

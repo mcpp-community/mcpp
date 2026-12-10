@@ -562,7 +562,7 @@ default = "tls-mbedtls"
 | 组声明 | 无请求且无裁决时的行为 |
 |---|---|
 | `default = "<member>"` | 激活默认成员 |
-| `required = true` | 以 `feature-mutex-group/unset` 拒绝 |
+| `required = true` | 以 `feature-mutex-group-unset` 拒绝 |
 | 两者都不写 | 可选组；零成员激活 |
 
 由父特性门控的互斥组以路径形式写在同一张表下
@@ -575,13 +575,13 @@ default = "locale-icu"
 ```
 
 `locale` 未激活时，该组保持休眠且不拉取任何 `[feature-deps]`。在 gate 未激活时
-请求组成员会以 `feature-mutex-group/gate` 拒绝。
+请求组成员会以 `feature-mutex-group-gate` 拒绝。
 
 ### 根裁决与诊断
 
 单一消费方请求会直接替换 `default`，未选中默认成员的 `[feature-deps]` 不会被
 拉取。当不同消费方请求了两个及以上不同成员时，构建以
-`feature-mutex-group/conflict` 拒绝，按组输出全部请求（`member`、`requester`、
+`feature-mutex-group-conflict` 拒绝，按组输出全部请求（`member`、`requester`、
 `table`、`role`）以及一条可同时修复多个组的 `override = true` 建议行。
 
 根 manifest、选中的工作空间成员或 `[workspace.dependencies]` 通过

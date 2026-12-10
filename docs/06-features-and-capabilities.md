@@ -623,7 +623,7 @@ A group uses one of three policies:
 | Group declaration | Behaviour with no request or decision |
 |---|---|
 | `default = "<member>"` | activates the default member |
-| `required = true` | fails with `feature-mutex-group/unset` |
+| `required = true` | fails with `feature-mutex-group-unset` |
 | neither `default` nor `required` | optional; activates no member |
 
 A group gated by a parent feature is written as a subtable path
@@ -636,13 +636,13 @@ default = "locale-icu"
 ```
 
 While `locale` is inactive, the group stays dormant and pulls no `[feature-deps]`.
-Requesting a member while the gate is inactive fails with `feature-mutex-group/gate`.
+Requesting a member while the gate is inactive fails with `feature-mutex-group-gate`.
 
 ### Root arbitration and diagnostics
 
 A single distinct consumer request replaces `default` without pulling the unused
 default member's `[feature-deps]`. When consumers request two or more different
-members, the build fails with `feature-mutex-group/conflict`, listing every request
+members, the build fails with `feature-mutex-group-conflict`, listing every request
 by group (`member`, `requester`, `table`, `role`) and a combined `override = true`
 line.
 

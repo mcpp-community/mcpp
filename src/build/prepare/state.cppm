@@ -1317,6 +1317,11 @@ resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool 
                            bool finalPass);
 void warn_non_root_decisions(PrepareState& state);
 void record_mutex_group_report(std::vector<MutexGroupResolution> report);
+std::vector<std::string> apply_mutex_selection(const PrepareState& state,
+                                               const mcpp::manifest::Manifest& pm,
+                                               std::size_t pkgIndex,
+                                               bool buildProgramInstance,
+                                               std::vector<std::string> requested);
 // The `requires` of the layer-predicated tables `ctx` matches
 // (`[target.'cfg(compiler = "llvm")'] requires = [...]`): answerable only once
 // the layers are resolved, and checked then.
