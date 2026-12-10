@@ -1069,9 +1069,14 @@ shared leg its run-time lower bounds (`deps`); its entry is described in
 `mcpp emit xpkg --package <archive> [--package …] --url <prefix> [-o <file>]`
 writes the xim-pkgindex entry (spec 2) of packages this command wrote, from
 their `mcpp-package.json`. A tree is one asset; each system's block names the
-architectures its `runs_on` covers, with the runner as a dependency
-(`deps = { "xim:okrun" }`) unless the package carries it, and a tree whose
-`runs_on` is empty is refused; packages of one system
+architectures its `runs_on` covers, and a tree whose `runs_on` is empty is
+refused. A tree registers its image by its file and format, `xvm.add("<name>",
+{ file = "lib/${arch}/<name>.oke", format = "ok" })` (xpkg 0.0.70, design
+openxlings/xlings 2026-12-11 §7): the host's format table starts it, so the
+entry names no runner and no runner dependency (2026.12.x+; before, it wrote
+`deps = { "xim:okrun" }` and registered the launcher under `bin/`). An index
+that publishes such entries raises its `requires.xlings.min` to the first xlings
+that reads `format`. Packages of one system
 and architecture each make that system's entry, one URL with `${arch}` and a
 sha256 per architecture. The install moves the archive's top directory into
 place and registers the program with xvm (`bin/<name>.exe` on Windows),
