@@ -1447,6 +1447,187 @@ void note_define_collisions(Manifest& m) {
             clash(std::format("[target.{}] defines", cc.predicate), d);
 }
 
+std::expected<Manifest::FeatureMutexGroup, std::string>
+parse_feature_mutex_group(std::string_view where, std::string_view name, std::string_view gate,
+                          const t::Table& table) {
+    Manifest::FeatureMutexGroup out;
+    out.name = std::string(name);
+    out.gate = std::string(gate);
+    static constexpr std::string_view kAllowed[] = {"members", "default", "required"};
+    for (auto const& [k, v] : table) {
+        if (std::ranges::find(kAllowed, k) == std::end(kAllowed))
+            return std::unexpected(std::format(
+                "{} has no key '{}' [feature-mutex-group/owner]", where, k));
+        (void)v;
+    }
+    auto mit = table.find("members");
+    if (mit == table.end() || !mit->second.is_array())
+        return std::unexpected(std::format(
+            "{} requires a non-empty string array `members` [feature-mutex-group/owner]", where));
+    for (auto const& elem : mit->second.as_array()) {
+        if (!elem.is_string() || elem.as_string().empty())
+            return std::unexpected(std::format(
+                "{} members must be non-empty feature names [feature-mutex-group/owner]", where));
+        const auto& s = elem.as_string();
+        if (std::ranges::find(out.members, s) != out.members.end())
+            return std::unexpected(std::format(
+                "{} lists member '{}' more than once [feature-mutex-group/owner]", where, s));
+        out.members.push_back(s);
+    }
+    if (out.members.empty())
+        return std::unexpected(std::format(
+            "{} members must not be empty [feature-mutex-group/owner]", where));
+    if (auto dit = table.find("default"); dit != table.end()) {
+        if (!dit->second.is_string() || dit->second.as_string().empty())
+            return std::unexpected(std::format(
+                "{} default must be a non-empty feature name [feature-mutex-group/owner]", where));
+        out.hasDefault = true;
+        out.defaultMember = dit->second.as_string();
+        if (std::ranges::find(out.members, out.defaultMember) == out.members.end())
+            return std::unexpected(std::format(
+                "{} default '{}' is not in members [feature-mutex-group/owner]",
+                where, out.defaultMember));
+    }
+    if (auto rit = table.find("required"); rit != table.end()) {
+        if (!rit->second.is_bool())
+            return std::unexpected(std::format(
+                "{} required must be true or false [feature-mutex-group/owner]", where));
+        out.required = rit->second.as_bool();
+    }
+    if (out.hasDefault && out.required)
+        return std::unexpected(std::format(
+            "{} cannot declare both `default` and `required = true` [feature-mutex-group/owner]",
+            where));
+    return out;
+}
+
+std::expected<ConditionalConfig::FeatureMutexGroupPatch, std::string>
+parse_feature_mutex_group_patch(std::string_view where, const t::Table& table) {
+    ConditionalConfig::FeatureMutexGroupPatch out;
+    for (auto const& [k, v] : table) {
+        if (k != "default")
+            return std::unexpected(std::format(
+                "{} may only override `default`, not '{}' [feature-mutex-group/owner]", where, k));
+        if (!v.is_string() || v.as_string().empty())
+            return std::unexpected(std::format(
+                "{} default must be a non-empty feature name [feature-mutex-group/owner]", where));
+        out.hasDefault = true;
+        out.defaultMember = v.as_string();
+    }
+    return out;
+}
+
+void parse_decisions_table(const t::Table& table, std::string_view prefix, Manifest& m) {
+    for (auto const& [k, v] : table) {
+        if (!v.is_table()) {
+            m.schemaWarnings.push_back(std::format(
+                "[decisions] entry '{}' must be a table (ignored)", k));
+            continue;
+        }
+        const auto& sub = v.as_table();
+        const std::string fullKey = prefix.empty() ? k : std::format("{}.{}", prefix, k);
+        const bool isLeaf = sub.empty() || std::ranges::any_of(sub, [](const auto& kv) {
+            return !kv.second.is_table();
+        });
+        if (!isLeaf) {
+            parse_decisions_table(sub, fullKey, m);
+            continue;
+        }
+        Manifest::PackageDecision dec;
+        if (auto dot = fullKey.rfind('.'); dot != std::string::npos) {
+            dec.namespace_ = fullKey.substr(0, dot);
+            dec.shortName  = fullKey.substr(dot + 1);
+        } else {
+            dec.shortName = fullKey;
+        }
+        dec.declaredIn = std::format("[decisions.\"{}\"]", fullKey);
+        for (auto const& [dk, dv] : sub) {
+            if (dk == "features") {
+                if (!dv.is_array()) {
+                    m.schemaWarnings.push_back(std::format(
+                        "{} features must be an array of strings (ignored)", dec.declaredIn));
+                    continue;
+                }
+                for (auto const& elem : dv.as_array()) {
+                    if (elem.is_string() && !elem.as_string().empty())
+                        dec.features.push_back(elem.as_string());
+                }
+            } else {
+                m.schemaWarnings.push_back(std::format(
+                    "{} has no key '{}' (ignored)", dec.declaredIn, dk));
+            }
+        }
+        m.decisions[fullKey] = std::move(dec);
+    }
+}
+
+void validate_feature_mutex_groups(Manifest& m) {
+    if (m.featureMutexGroups.empty()) return;
+    std::set<std::string> declared;
+    for (auto const& [f, _] : m.featuresMap) if (f != "default") declared.insert(f);
+    for (auto const& [f, _] : m.featureForwards) if (f != "default") declared.insert(f);
+    for (auto const& [f, _] : m.featureDeps) declared.insert(f);
+    for (auto const& [f, _] : m.buildConfig.featureDefines) declared.insert(f);
+    for (auto const& [f, _] : m.buildConfig.featureSources) declared.insert(f);
+    for (auto const& [f, _] : m.buildConfig.featureFlags) declared.insert(f);
+    for (auto const& [f, _] : m.featureProvides) declared.insert(f);
+    for (auto const& [f, _] : m.featureRequires) declared.insert(f);
+    for (auto const& [f, _] : m.featureTools) declared.insert(f);
+    for (auto const& [f, _] : m.featureRuleModule) declared.insert(f);
+    for (auto const& [f, _] : m.featureDeviceExtensions) declared.insert(f);
+    for (auto const& [f, _] : m.featureRequiresAbiThreads) declared.insert(f);
+    for (auto const& [f, _] : m.featureRequiresAbiExceptions) declared.insert(f);
+    for (auto const& cc : m.conditionalConfigs) {
+        for (auto const& [f, _] : cc.featureDeps) declared.insert(f);
+        for (auto const& [f, _] : cc.featureRequiresAbiThreads) declared.insert(f);
+        for (auto const& [f, _] : cc.featureRequiresAbiExceptions) declared.insert(f);
+    }
+
+    std::map<std::string, std::string> memberOwner;
+    for (auto const& [groupKey, g] : m.featureMutexGroups) {
+        if (!g.gate.empty()) {
+            if (!declared.contains(g.gate))
+                m.featureMutexGroupOwnerErrors.push_back(std::format(
+                    "[feature-mutex-groups.{}] gate feature '{}' is not declared in [features] "
+                    "[feature-mutex-group/owner]", groupKey, g.gate));
+            if (std::ranges::find(g.members, g.gate) != g.members.end())
+                m.featureMutexGroupOwnerErrors.push_back(std::format(
+                    "[feature-mutex-groups.{}] gate feature '{}' cannot also be a member of its own group "
+                    "[feature-mutex-group/owner]", groupKey, g.gate));
+        }
+        for (auto const& mem : g.members) {
+            if (!declared.contains(mem)) {
+                m.featureMutexGroupOwnerErrors.push_back(std::format(
+                    "[feature-mutex-groups.{}] member '{}' is not a declared feature "
+                    "[feature-mutex-group/owner]", groupKey, mem));
+                continue;
+            }
+            auto [it, inserted] = memberOwner.try_emplace(mem, groupKey);
+            if (!inserted) {
+                m.featureMutexGroupOwnerErrors.push_back(std::format(
+                    "feature '{}' belongs to both [feature-mutex-groups.{}] and [feature-mutex-groups.{}] "
+                    "[feature-mutex-group/owner]", mem, it->second, groupKey));
+            }
+        }
+    }
+    for (auto const& [fname, implied] : m.featuresMap) {
+        for (auto const& imp : implied) {
+            auto it = memberOwner.find(imp);
+            if (it == memberOwner.end()) continue;
+            if (fname == "default") {
+                m.featureMutexGroupOwnerErrors.push_back(std::format(
+                    "member '{}' of [feature-mutex-groups.{}] cannot appear in [features] default; "
+                    "declare `default = \"{}\"` on the group instead [feature-mutex-group/owner]",
+                    imp, it->second, imp));
+            } else {
+                m.featureMutexGroupOwnerErrors.push_back(std::format(
+                    "member '{}' of [feature-mutex-groups.{}] cannot appear in [features.{}] implies "
+                    "[feature-mutex-group/owner]", imp, it->second, fname));
+            }
+        }
+    }
+}
+
 // The reader of one manifest document. `parse_string` gives it the text's
 // document; the workspace layer gives it the document under `workspace.`
 // (`[workspace.toolchain]` read as `[toolchain]`, ...), whose values keep
@@ -3634,6 +3815,48 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             else m.assignableDefines.emplace(name, std::move(*parsed));
         }
     }
+    // `[feature-mutex-groups.<group>]` and `[feature-mutex-groups.<gate>.<group>]`:
+    // mutually exclusive feature groups. Owner errors are collected and refused
+    // as `feature-mutex-group/owner`.
+    if (auto* fmg = doc->get_table("feature-mutex-groups")) {
+        for (auto const& [k, val] : *fmg) {
+            if (!val.is_table()) {
+                m.featureMutexGroupOwnerErrors.push_back(std::format(
+                    "[feature-mutex-groups.{}] must be a table [feature-mutex-group/owner]", k));
+                continue;
+            }
+            const auto& tbl = val.as_table();
+            const bool anySubtable = std::ranges::any_of(tbl, [](const auto& kv) {
+                return kv.second.is_table();
+            });
+            const bool anyNonTable = std::ranges::any_of(tbl, [](const auto& kv) {
+                return !kv.second.is_table();
+            });
+            if (anySubtable && anyNonTable) {
+                m.featureMutexGroupOwnerErrors.push_back(std::format(
+                    "[feature-mutex-groups.{}] mixes group keys with gated subtables "
+                    "[feature-mutex-group/owner]", k));
+                continue;
+            }
+            if (anySubtable) {
+                for (auto const& [subName, subVal] : tbl) {
+                    const auto groupKey = std::format("{}.{}", k, subName);
+                    const auto where = std::format("[feature-mutex-groups.{}]", groupKey);
+                    auto parsed = parse_feature_mutex_group(where, subName, k, subVal.as_table());
+                    if (!parsed) m.featureMutexGroupOwnerErrors.push_back(std::move(parsed.error()));
+                    else m.featureMutexGroups.emplace(groupKey, std::move(*parsed));
+                }
+            } else {
+                const auto where = std::format("[feature-mutex-groups.{}]", k);
+                auto parsed = parse_feature_mutex_group(where, k, "", tbl);
+                if (!parsed) m.featureMutexGroupOwnerErrors.push_back(std::move(parsed.error()));
+                else m.featureMutexGroups.emplace(k, std::move(*parsed));
+            }
+        }
+    }
+    if (auto* decs = doc->get_table("decisions")) {
+        parse_decisions_table(*decs, "", m);
+    }
     // Module-graph-global dialect flags (issue #210) — see types.cppm
     // dialect_flags(); this key is the explicit escape hatch for flags the
     // known-list doesn't recognize yet.
@@ -5042,9 +5265,9 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             static constexpr std::string_view kKnownTargetArrays[] = { "requires", "run_under", "runner" };
             static constexpr std::string_view kKnownTargetTables[] = {
                 "abi", "build", "build-dependencies", "carrier", "dependencies",
-                "defines", "dev-dependencies", "feature-deps", "feature-requires-abi",
-                "feature-xlings", "layers", "link", "priority", "requires_abi", "runners", "runtime",
-                "targets", "test", "tools", "xlings",
+                "defines", "dev-dependencies", "feature-deps", "feature-mutex-groups",
+                "feature-requires-abi", "feature-xlings", "layers", "link", "priority",
+                "requires_abi", "runners", "runtime", "targets", "test", "tools", "xlings",
             };
             for (auto& [key, value] : body) {
                 if (value.is_table()) {
@@ -5530,6 +5753,71 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                     else cc.definePatches.emplace(name, std::move(*patch));
                 }
             }
+            // `[target.<sel>.feature-mutex-groups.<group>]` (or `.<gate>.<group>`)
+            // rewrites `default` only, and cannot conflict with `required = true`.
+            if (auto fmit = body.find("feature-mutex-groups");
+                fmit != body.end() && fmit->second.is_table()) {
+                auto apply_one_patch = [&](const std::string& groupKey, const t::Table& ptbl) {
+                    const auto where = std::format("[target.{}.feature-mutex-groups.{}]",
+                                                   toml_header_key(triple), groupKey);
+                    auto declared = m.featureMutexGroups.find(groupKey);
+                    if (declared == m.featureMutexGroups.end()) {
+                        m.featureMutexGroupOwnerErrors.push_back(std::format(
+                            "{} names no [feature-mutex-groups.{}] [feature-mutex-group/owner]",
+                            where, groupKey));
+                        return;
+                    }
+                    auto patch = parse_feature_mutex_group_patch(where, ptbl);
+                    if (!patch) {
+                        m.featureMutexGroupOwnerErrors.push_back(std::move(patch.error()));
+                        return;
+                    }
+                    if (patch->hasDefault) {
+                        if (declared->second.required) {
+                            m.featureMutexGroupOwnerErrors.push_back(std::format(
+                                "{} sets `default` on a `required = true` group "
+                                "[feature-mutex-group/owner]", where));
+                            return;
+                        }
+                        if (std::ranges::find(declared->second.members, patch->defaultMember)
+                            == declared->second.members.end()) {
+                            m.featureMutexGroupOwnerErrors.push_back(std::format(
+                                "{} default '{}' is not in members [feature-mutex-group/owner]",
+                                where, patch->defaultMember));
+                            return;
+                        }
+                    }
+                    cc.featureMutexGroupPatches[groupKey] = std::move(*patch);
+                };
+                for (auto const& [k, val] : fmit->second.as_table()) {
+                    const auto where = std::format("[target.{}.feature-mutex-groups.{}]",
+                                                   toml_header_key(triple), k);
+                    if (!val.is_table()) {
+                        m.featureMutexGroupOwnerErrors.push_back(std::format(
+                            "{} must be a table [feature-mutex-group/owner]", where));
+                        continue;
+                    }
+                    const auto& tbl = val.as_table();
+                    const bool anySubtable = std::ranges::any_of(tbl, [](const auto& kv) {
+                        return kv.second.is_table();
+                    });
+                    const bool anyNonTable = std::ranges::any_of(tbl, [](const auto& kv) {
+                        return !kv.second.is_table();
+                    });
+                    if (anySubtable && anyNonTable) {
+                        m.featureMutexGroupOwnerErrors.push_back(std::format(
+                            "{} mixes group keys with gated subtables [feature-mutex-group/owner]",
+                            where));
+                        continue;
+                    }
+                    if (anySubtable) {
+                        for (auto const& [subName, subVal] : tbl)
+                            apply_one_patch(std::format("{}.{}", k, subName), subVal.as_table());
+                    } else {
+                        apply_one_patch(k, tbl);
+                    }
+                }
+            }
             // [target.<predicate>.{dependencies,dev-dependencies,build-dependencies}]
             // parsed via the shared table-based loader (same selectors/namespaces
             // as the global [dependencies]) into the deferred config, under the
@@ -5981,7 +6269,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 if (auto it = layerRoot.find("target"); it != layerRoot.end() && it->second.is_table()) {
                     static constexpr std::string_view kPackageOnly[] = {
                         "targets", "dependencies", "dev-dependencies", "build-dependencies",
-                        "requires_abi", "feature-requires-abi",
+                        "feature-mutex-groups", "requires_abi", "feature-requires-abi",
                     };
                     for (auto const& [sel, row] : it->second.as_table()) {
                         if (!row.is_table()) continue;
@@ -6191,6 +6479,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     }
 
     note_define_collisions(m);
+    validate_feature_mutex_groups(m);
     return m;
 }
 }  // namespace

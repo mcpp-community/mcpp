@@ -1679,6 +1679,40 @@ int why_target_or_flags_json(std::string_view topic, std::string_view target,
     return ctx ? 0 : 2;
 }
 
+nlohmann::json mutex_groups_json(const std::vector<mcpp::build::MutexGroupResolution>& groups) {
+    nlohmann::json arr = nlohmann::json::array();
+    for (auto const& g : groups) {
+        nlohmann::json reqs = nlohmann::json::array();
+        for (auto const& r : g.requests)
+            reqs.push_back({
+                {"member", r.member},
+                {"requester", r.requester},
+                {"table", r.table},
+                {"role", r.role},
+            });
+        nlohmann::json entry = {
+            {"package", g.package},
+            {"group", g.group},
+            {"name", g.name},
+            {"gate", g.gate.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.gate)},
+            {"gate_active", g.gateActive},
+            {"instance", g.instance},
+            {"members", g.members},
+            {"default", g.hasDefault ? nlohmann::json(g.defaultMember) : nlohmann::json(nullptr)},
+            {"required", g.required},
+            {"decision", g.decision.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.decision)},
+            {"active", g.active.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.active)},
+            {"source", g.source},
+            {"status", g.status},
+            {"requests", std::move(reqs)},
+            {"fix", g.fix.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.fix)},
+            {"alternatives", g.alternatives},
+        };
+        arr.push_back(std::move(entry));
+    }
+    return arr;
+}
+
 int why_records_json(std::string_view topic, const std::string& features) {
     const bool wasQuiet = mcpp::ui::is_quiet();
     mcpp::ui::set_quiet(true);
@@ -1693,13 +1727,25 @@ int why_records_json(std::string_view topic, const std::string& features) {
     nlohmann::json data;
     std::vector<mcpp::wire::Diagnostic> diags;
     data["status"] = ctx ? "ok" : "refused";
-    if (!ctx)
-        diags.push_back({.code = "prepare.failed", .severity = mcpp::wire::Severity::Error,
+    if (!ctx) {
+        const auto code = mcpp::build::refusal::take();
+        std::string diagCode = "prepare.failed";
+        if (code != mcpp::build::refusal::Code::None) {
+            const auto reasonName = std::string(mcpp::build::refusal::name(code));
+            data["reason"] = reasonName;
+            diagCode = std::format("prepare.{}", reasonName);
+        }
+        diags.push_back({.code = std::move(diagCode), .severity = mcpp::wire::Severity::Error,
                          .message = ctx.error()});
+    }
     if (topic == "compat") data["uses"] = compat_uses_json();
-    else if (topic == "features")
+    else if (topic == "features") {
         data["packages"] = ctx ? graph_features_json(ctx->plan.resolution_record())
                                : nlohmann::json::array();
+        const auto groups = ctx ? ctx->mutexGroupResolutions
+                                : mcpp::build::take_mutex_group_report();
+        data["groups"] = mutex_groups_json(groups);
+    }
     else data["graphs"] = ctx ? build_programs_json(ctx->projectRoot) : nlohmann::json::array();
     mcpp::wire::emit({
         .kind        = std::format("mcpp.why.{}", topic),
@@ -1808,6 +1854,23 @@ int why_report(const std::string& topic, const std::string& features,
                 std::println("{}", line);
                 if (auto d = e.value("description", std::string{}); !d.empty())
                     std::println("      {}", d);
+            }
+            const auto pkgName = p["package"].value("name", std::string{});
+            const auto pkgNs   = p["package"].value("namespace", std::string{});
+            const auto qualified = pkgNs.empty() ? pkgName : std::format("{}.{}", pkgNs, pkgName);
+            for (auto const& g : ctx->mutexGroupResolutions) {
+                if (g.package != qualified && g.package != pkgName) continue;
+                const std::string instSuffix = g.instance == "build" ? " [build]" : "";
+                if (g.status == "dormant") {
+                    std::println("    group {}: dormant (gate '{}' inactive){}",
+                                 g.group, g.gate, instSuffix);
+                } else if (g.source == "none") {
+                    std::println("    group {}: none active (optional; no request, no default){}",
+                                 g.group, instSuffix);
+                } else {
+                    std::println("    group {}: {} ({}){}",
+                                 g.group, g.active, g.source, instSuffix);
+                }
             }
         }
         return 0;

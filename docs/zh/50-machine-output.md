@@ -695,6 +695,11 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `define-unknown` | 依赖边点名了包没有声明的可赋值宏 *(2026.12.9.1+)* |
 | `define-value` | 可赋值宏的值不是它声明的类型，或不在它的范围内 *(2026.12.9.1+)* |
 | `define-owner` | 可赋值宏的声明不是包所能拥有的有限赋值 *(2026.12.9.1+)* |
+| `feature-mutex-group/conflict` | 两个消费方对同一个互斥特性组请求了不同成员，且没有根裁决 |
+| `feature-mutex-group/decision` | 同一个互斥特性组的两处根裁决选择了不同成员 |
+| `feature-mutex-group/unset` | 声明了 `required = true` 的互斥特性组既无请求也无裁决 |
+| `feature-mutex-group/gate` | 门控互斥特性组的 gate 特性未激活时，消费方请求了该组成员 |
+| `feature-mutex-group/owner` | `[feature-mutex-groups.*]` 的声明违反了所有权或结构规则 |
 | `other` | 一个尚未被赋予记号的拒绝分支 |
 
 **其中一个记号也由 `mcpp build` 自己打印。** `interface-not-provided` 会

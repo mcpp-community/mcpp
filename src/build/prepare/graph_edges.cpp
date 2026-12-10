@@ -121,10 +121,25 @@ void recordDependencyEdge(
                 if (std::ranges::find(it->requestedArtifacts, a)
                     == it->requestedArtifacts.end())
                     it->requestedArtifacts.push_back(a);
-            for (auto const& f : spec.features)
+            const bool rootSpeaker = consumerPackageIndex == 0
+                || (consumerPackageIndex < state.packages.size()
+                    && state.packages[consumerPackageIndex].selectedMember);
+            const bool isDecision = spec.override_ && rootSpeaker;
+            const std::string tableName = spec.declaredIn.empty()
+                ? (buildTable ? std::string("[build-dependencies]")
+                              : (devTable ? std::string("[dev-dependencies]")
+                                          : std::string("[dependencies]")))
+                : spec.declaredIn;
+            for (auto const& f : spec.features) {
                 if (std::ranges::find(it->requestedFeatures, f)
                     == it->requestedFeatures.end())
                     it->requestedFeatures.push_back(f);
+                const bool haveSite = std::ranges::any_of(it->featureRequestSites, [&](const auto& s) {
+                    return s.feature == f && s.table == tableName && s.isDecision == isDecision;
+                });
+                if (!haveSite)
+                    it->featureRequestSites.push_back({f, tableName, isDecision});
+            }
             it->defaultFeatures = it->defaultFeatures || spec.defaultFeatures;
             it->wantsLibrary = it->wantsLibrary || wantsLibrary;
             // Of the target's reading alone only while every declaration is.
@@ -136,9 +151,6 @@ void recordDependencyEdge(
             // The target's resolution makes the edge as well: it is no longer
             // one program's alone (§21 A1).
             if (scope.empty()) it->scope.clear();
-            const bool rootSpeaker = consumerPackageIndex == 0
-                || (consumerPackageIndex < state.packages.size()
-                    && state.packages[consumerPackageIndex].selectedMember);
             const auto site = consumerPackageIndex < state.packages.size()
                 ? state.packages[consumerPackageIndex].manifest.package.name
                 : std::string{};
@@ -182,6 +194,20 @@ void recordDependencyEdge(
             .defineDisagreements = spec.defineDisagreements,
             .defineValueErrors = spec.defineValueErrors,
         });
+        {
+            const bool rootSpeaker = consumerPackageIndex == 0
+                || (consumerPackageIndex < state.packages.size()
+                    && state.packages[consumerPackageIndex].selectedMember);
+            const bool isDecision = spec.override_ && rootSpeaker;
+            const std::string tableName = spec.declaredIn.empty()
+                ? (buildTable ? std::string("[build-dependencies]")
+                              : (devTable ? std::string("[dev-dependencies]")
+                                          : std::string("[dependencies]")))
+                : spec.declaredIn;
+            auto& sites = state.dependencyEdges.back().featureRequestSites;
+            for (auto const& f : spec.features)
+                sites.push_back({f, tableName, isDecision});
+        }
         state.dependencyEdges.back().targetRowOnly = targetRowOnly;
         state.dependencyEdges.back().scope = scope;
 }

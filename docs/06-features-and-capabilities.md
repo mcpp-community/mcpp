@@ -584,6 +584,92 @@ its kernel-abi implementation and nothing else." Declaring `provides =
 statement: private keeps the headers off a consumer's search path, and
 `platform-sdk` keeps the fact off nobody's report.
 
+## Feature mutex groups
+
+Ordinary `[features]` entries are additive across the dependency graph. A library
+with mutually exclusive backend features declares them under
+`[feature-mutex-groups.<group>]` (SPEC-004 §8.3):
+
+```toml
+[features]
+default     = []
+tls-openssl = { sources = ["src/tls_openssl.cpp"], defines = ["HTTP_TLS_OPENSSL"] }
+tls-mbedtls = { sources = ["src/tls_mbedtls.cpp"], defines = ["HTTP_TLS_MBEDTLS"] }
+tls-none    = { sources = ["src/tls_none.cpp"],    defines = ["HTTP_TLS_NONE"] }
+
+[feature-deps.tls-openssl]
+compat.openssl = { version = "^3.1.0", visibility = "private" }
+
+[feature-deps.tls-mbedtls]
+compat.mbedtls = { version = "^3.6.0", visibility = "private" }
+
+[feature-mutex-groups.tls]
+members = ["tls-openssl", "tls-mbedtls", "tls-none"]
+default = "tls-openssl"
+
+[target.windows.feature-mutex-groups.tls]
+default = "tls-mbedtls"
+```
+
+A member remains an ordinary feature with `sources`, `defines`, `flags`, and
+`[feature-deps]`. Members belong to at most one group and are excluded from
+`[features] default` and `implies`. A `[target.<selector>.feature-mutex-groups.*]`
+table overrides `default` only.
+
+### Group policies and gated groups
+
+A group uses one of three policies:
+
+| Group declaration | Behaviour with no request or decision |
+|---|---|
+| `default = "<member>"` | activates the default member |
+| `required = true` | fails with `feature-mutex-group/unset` |
+| neither `default` nor `required` | optional; activates no member |
+
+A group gated by a parent feature is written as a subtable path
+`[feature-mutex-groups.<gate>.<group>]`:
+
+```toml
+[feature-mutex-groups.locale.locale_backend]
+members = ["locale-icu", "locale-std"]
+default = "locale-icu"
+```
+
+While `locale` is inactive, the group stays dormant and pulls no `[feature-deps]`.
+Requesting a member while the gate is inactive fails with `feature-mutex-group/gate`.
+
+### Root arbitration and diagnostics
+
+A single distinct consumer request replaces `default` without pulling the unused
+default member's `[feature-deps]`. When consumers request two or more different
+members, the build fails with `feature-mutex-group/conflict`, listing every request
+by group (`member`, `requester`, `table`, `role`) and a combined `override = true`
+line.
+
+The root manifest, a selected workspace member, or `[workspace.dependencies]`
+arbitrates with `override = true` and `features = [...]`:
+
+```toml
+[dependencies]
+acme.http = { version = "^1", override = true, features = ["tls-mbedtls", "zstd"] }
+```
+
+An `override = true` entry decides only the mutex groups whose members it names;
+ordinary features in `features` remain additive. For a deep transitive dependency
+in a single-package root, `[decisions."<pkg>"]` sets `features = [...]` without
+adding a direct dependency edge:
+
+```toml
+[decisions."acme.http"]
+features = ["tls-mbedtls"]
+```
+
+`override = true` and `[decisions]` in a non-root library are ignored with a
+warning. Target and build-program instances resolve separately; target decisions do
+not affect build-program instances. `mcpp why features` and
+`mcpp why features --format json` report each group's active member, source,
+requests, and refusal details.
+
 ## Current limitations
 
 **The root's default features are changed in its manifest.** There is no
@@ -599,6 +685,10 @@ widget = { version = "1.2.3", default-features = false, features = ["metrics"] }
 
 Explicit features still activate. Requests unify across dependency edges: an
 edge opting out does not cancel defaults or features another edge requests.
+
+**`--locked` does not verify feature or mutex-group selection.** `mcpp.lock` pins
+resolved package versions and sources; mutex-group defaults reside in the owning
+package manifest and root decisions reside in the root manifest.
 
 **A dependency cannot be conditioned on the accelerator.** `accelerator` is
 resolved from the dependency graph, so a dependency chosen by it would decide

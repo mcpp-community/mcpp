@@ -444,6 +444,29 @@ constexpr Entry kEntries[] = {
              "is required; suffix is an integer suffix; scope is interface or\n"
              "private. A condition rewrites default, min and max only, and the\n"
              "name is not also a fixed [build] defines entry."},
+    {"feature-mutex-group/conflict", Kind::Reason,
+             "two consumers request different members of one feature mutex group and no root override decides",
+             "The message lists every request grouped by mutex group and suggests\n"
+             "an override line. The root, a selected member or [workspace.dependencies]\n"
+             "decides with `override = true` and `features = [...]`, or `[decisions.\"<pkg>\"]`."},
+    {"feature-mutex-group/decision", Kind::Reason,
+             "two root-level decisions select different members of one feature mutex group",
+             "The message names both decisions. Write one consistent member across\n"
+             "root `override = true` edges, `[workspace.dependencies]` and `[decisions]`."},
+    {"feature-mutex-group/unset", Kind::Reason,
+             "a `required = true` feature mutex group has no request and no decision",
+             "The message lists the group's members and a fix line. Request one\n"
+             "member on a dependency edge or decide it with `override = true`."},
+    {"feature-mutex-group/gate", Kind::Reason,
+             "a member of a gated feature mutex group was requested while its gate feature is inactive",
+             "Enable the gate feature together with the group member, or remove\n"
+             "the member request."},
+    {"feature-mutex-group/owner", Kind::Reason,
+             "a `[feature-mutex-groups.*]` declaration violates its ownership or schema rules",
+             "Members must be declared features, belong to at most one group, and\n"
+             "must not appear in `[features] default` or `implies`. `default` and\n"
+             "`required = true` are mutually exclusive, and target rows may only\n"
+             "override `default`."},
     {"other", Kind::Reason,
              "a refusal whose branch has not been given a token yet",
              "Read the message: it names the cause and the remedy. Report the case so\n"

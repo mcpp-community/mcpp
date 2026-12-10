@@ -525,6 +525,86 @@ provides = ["platform-sdk"]
 的陈述：private 让头文件不出现在消费方的搜索路径上，`platform-sdk` 让这项事实
 不从任何人的报告里消失。
 
+## 互斥特性组
+
+普通 `[features]` 条目在依赖图上取并集。带有互斥后端特性的库在
+`[feature-mutex-groups.<group>]` 下声明互斥特性组（SPEC-004 §8.3）：
+
+```toml
+[features]
+default     = []
+tls-openssl = { sources = ["src/tls_openssl.cpp"], defines = ["HTTP_TLS_OPENSSL"] }
+tls-mbedtls = { sources = ["src/tls_mbedtls.cpp"], defines = ["HTTP_TLS_MBEDTLS"] }
+tls-none    = { sources = ["src/tls_none.cpp"],    defines = ["HTTP_TLS_NONE"] }
+
+[feature-deps.tls-openssl]
+compat.openssl = { version = "^3.1.0", visibility = "private" }
+
+[feature-deps.tls-mbedtls]
+compat.mbedtls = { version = "^3.6.0", visibility = "private" }
+
+[feature-mutex-groups.tls]
+members = ["tls-openssl", "tls-mbedtls", "tls-none"]
+default = "tls-openssl"
+
+[target.windows.feature-mutex-groups.tls]
+default = "tls-mbedtls"
+```
+
+组成员仍是普通 feature，继续使用 `sources`、`defines`、`flags` 与
+`[feature-deps]`。一个特性至多属于一个互斥组，且不得写入 `[features] default`
+或 `implies`。`[target.<selector>.feature-mutex-groups.*]` 仅允许改写 `default`。
+
+### 组策略与门控组
+
+互斥组采用以下三种策略之一：
+
+| 组声明 | 无请求且无裁决时的行为 |
+|---|---|
+| `default = "<member>"` | 激活默认成员 |
+| `required = true` | 以 `feature-mutex-group/unset` 拒绝 |
+| 两者都不写 | 可选组；零成员激活 |
+
+由父特性门控的互斥组以路径形式写在同一张表下
+`[feature-mutex-groups.<gate>.<group>]`：
+
+```toml
+[feature-mutex-groups.locale.locale_backend]
+members = ["locale-icu", "locale-std"]
+default = "locale-icu"
+```
+
+`locale` 未激活时，该组保持休眠且不拉取任何 `[feature-deps]`。在 gate 未激活时
+请求组成员会以 `feature-mutex-group/gate` 拒绝。
+
+### 根裁决与诊断
+
+单一消费方请求会直接替换 `default`，未选中默认成员的 `[feature-deps]` 不会被
+拉取。当不同消费方请求了两个及以上不同成员时，构建以
+`feature-mutex-group/conflict` 拒绝，按组输出全部请求（`member`、`requester`、
+`table`、`role`）以及一条可同时修复多个组的 `override = true` 建议行。
+
+根 manifest、选中的工作空间成员或 `[workspace.dependencies]` 通过
+`override = true` 与 `features = [...]` 进行裁决：
+
+```toml
+[dependencies]
+acme.http = { version = "^1", override = true, features = ["tls-mbedtls", "zstd"] }
+```
+
+一条 `override = true` 声明只决定它点名的互斥组，`features` 中的普通特性仍保持
+可加性。对于单包根工程中的深层传递依赖，可用 `[decisions."<pkg>"]` 写出
+`features = [...]`，而不建立直接依赖边：
+
+```toml
+[decisions."acme.http"]
+features = ["tls-mbedtls"]
+```
+
+非根库中的 `override = true` 与 `[decisions]` 均被忽略并给出警告。目标实例与
+构建程序实例分别求值，目标侧裁决不影响构建程序实例。`mcpp why features` 与
+`mcpp why features --format json` 输出每个组的激活成员、来源、请求与拒绝详情。
+
 ## 当前边界
 
 **根项目的默认 feature 在 manifest 中修改。** 没有 `--no-default-features`
@@ -539,6 +619,9 @@ widget = { version = "1.2.3", default-features = false, features = ["metrics"] }
 
 显式指定的 feature 仍会激活。不同依赖边的请求取并集：某条边关闭默认项，不会取消
 另一条边要求的默认项或 feature。
+
+**`--locked` 不校验特性或互斥组选择。** `mcpp.lock` 锁定已解析的包版本与来源；
+互斥组的默认策略位于包自身的 manifest 中，根裁决位于根 manifest 中。
 
 **依赖不能以加速器为条件。** `accelerator` 是从依赖图中解析出来的，因此由它
 选择的依赖会决定它自己所问的那个答案。mcpp 会报告该谓词并忽略它。包要么无

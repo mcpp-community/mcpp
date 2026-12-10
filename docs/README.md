@@ -138,6 +138,7 @@ token in front of a reader to the chapter that owns it.
 | `[test] discover` | [04](04-mcpp-toml.md), [08](08-testing.md) | `MCPP_RUNTIME_FILES` | [41](41-devices.md) |
 | `[platform]`, `[host]`, `cfg(platform = …)` | [35](35-platforms.md) | `[target.<sel>] platform`, `layers`, `tools`, `link`, `carrier` | [35](35-platforms.md) |
 | `[defines.<MACRO>]` | [04](04-mcpp-toml.md) | dependency-edge `defines` | [05](05-dependencies.md) |
+| `[feature-mutex-groups.*]` | [06](06-features-and-capabilities.md) | `[decisions."<pkg>"]` | [06](06-features-and-capabilities.md) |
 
 **Commands**
 

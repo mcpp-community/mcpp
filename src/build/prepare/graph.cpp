@@ -167,9 +167,11 @@ static std::string dependencySourceKey(const mcpp::manifest::DependencySpec& s) 
 static std::expected<void, std::string> mergeActiveFeatureDeps(
         mcpp::manifest::Manifest& pm,
         const std::vector<std::string>& requested,
-        bool seedDefault = true) {
+        bool seedDefault = true,
+        bool skipMutexMembers = true) {
         if (pm.featureDeps.empty()) return {};
         for (auto& f : activateFeatures(pm, requested, seedDefault)) {
+            if (skipMutexMembers && is_mutex_group_member(pm, f)) continue;
             auto it = pm.featureDeps.find(f);
             if (it == pm.featureDeps.end()) continue;
             for (auto& [k, spec] : it->second) {
@@ -231,9 +233,11 @@ static void injectForwards(
         const mcpp::manifest::Manifest& parent,
         const std::vector<std::string>& parentActive,
         const std::string& childKey,
-        mcpp::manifest::DependencySpec& childSpec) {
+        mcpp::manifest::DependencySpec& childSpec,
+        bool skipMutexMembers = false) {
         if (parent.featureForwards.empty()) return;
         for (auto const& f : parentActive) {
+            if (skipMutexMembers && is_mutex_group_member(parent, f)) continue;
             auto it = parent.featureForwards.find(f);
             if (it == parent.featureForwards.end()) continue;
             for (auto const& [depKey, depFeat] : it->second) {
@@ -583,7 +587,7 @@ step4b_walk_slot(PrepareState& state, const WorkItem& item, std::size_t selfIdx,
     // `--features <dependency>/<feature>` for a selected member: a forward
     // of that member, applied to its edges as the root's are.
     auto forwarded = [&](const std::string& childKey, mcpp::manifest::DependencySpec childSpec) {
-        injectForwards(dm, depActive, childKey, childSpec);
+        injectForwards(dm, depActive, childKey, childSpec, /*skipMutexMembers=*/true);
         if (!selectedMember) return childSpec;
         auto fw = state.memberCliForwards.find(*selectedMember);
         if (fw == state.memberCliForwards.end()) return childSpec;
@@ -1125,8 +1129,8 @@ step4b_widen_features(PrepareState& state, std::size_t depIndex, const WorkItem&
         auto was = previous.find(childName);
         auto now = childSpec;
         auto then = was == previous.end() ? childSpec : was->second;
-        injectForwards(dm, after, childName, now);
-        injectForwards(dm, before, childName, then);
+        injectForwards(dm, after, childName, now, /*skipMutexMembers=*/true);
+        injectForwards(dm, before, childName, then, /*skipMutexMembers=*/true);
         if (was != previous.end() && now.features == then.features && now.tools == then.tools)
             continue;
         state.worklist.push_back({childName, now, label, now.version, depIndex, root,
@@ -2126,10 +2130,13 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
     // Pull the root package's active feature-deps into its dependency set before
     // seeding, so `mcpp build --features X` resolves X's optional deps.
     state.rootReq = parse_feature_request(state.overrides.features);
-    if (auto fm = mergeActiveFeatureDeps(*state.m, state.rootReq); !fm)
+    auto rootResolved = resolve_root_mutex_groups(state, state.rootReq);
+    if (!rootResolved) return std::unexpected(rootResolved.error());
+    std::vector<std::string> rootActive = std::move(*rootResolved);
+    if (auto fm = mergeActiveFeatureDeps(*state.m, rootActive, /*seedDefault=*/true,
+                                         /*skipMutexMembers=*/false); !fm)
         return std::unexpected(fm.error());
     // #243: the root's active features may forward features to its direct deps.
-    std::vector<std::string> rootActive = feature_closure(*state.m, state.rootReq, true);
     if (auto fe = validateForwards(state, *state.m, rootActive, state.m->package.name); !fe)
         return std::unexpected(fe.error());
     state.activeFeaturesByPackage.assign(1, rootActive);
@@ -2272,6 +2279,35 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
         return {};
     };
     if (auto r = drain(); !r) return r;
+    // Deferred feature-mutex-group resolution for the target instance
+    // (mcpp#1071): explicit decisions/requests expand their `[feature-deps]`
+    // before default-only groups fall back, so unused default dependencies are
+    // never pulled into the graph or lockfile.
+    auto resolve_mutex_fixed_point = [&](bool buildProgramInstance)
+        -> std::expected<void, std::string> {
+        for (int round = 0; round < 8; ++round) {
+            auto pushedExplicit = resolve_mutex_groups_round(
+                state, buildProgramInstance, /*allowDefaults=*/false, /*finalPass=*/false);
+            if (!pushedExplicit) return std::unexpected(pushedExplicit.error());
+            if (*pushedExplicit) {
+                if (auto dr = drain(); !dr) return dr;
+                continue;
+            }
+            auto pushedDefault = resolve_mutex_groups_round(
+                state, buildProgramInstance, /*allowDefaults=*/true, /*finalPass=*/false);
+            if (!pushedDefault) return std::unexpected(pushedDefault.error());
+            if (*pushedDefault) {
+                if (auto dr = drain(); !dr) return dr;
+                continue;
+            }
+            break;
+        }
+        auto finalRes = resolve_mutex_groups_round(
+            state, buildProgramInstance, /*allowDefaults=*/true, /*finalPass=*/true);
+        if (!finalRes) return std::unexpected(finalRes.error());
+        return {};
+    };
+    if (auto r = resolve_mutex_fixed_point(/*buildProgramInstance=*/false); !r) return r;
     // THE PLATFORM COMPLETES THE GRAPH (SPEC-013 §4.3, §4.4): the layers no
     // package of the graph provides and the tools it does not build are added
     // as the platform's, and walked like any request. A few rounds at most: the
@@ -2300,6 +2336,7 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
     state.programsOpen = true;
     if (auto r = drain(); !r) return r;
     step4b_drop_program_edges_from_target(state);
+    if (auto r = resolve_mutex_fixed_point(/*buildProgramInstance=*/true); !r) return r;
 
     if (auto r = step4b_cycle_check(state); !r) return std::unexpected(r.error());
 

@@ -177,6 +177,15 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         std::map<std::string, mcpp::pm::DefineValue> requestedDefines;
         std::vector<mcpp::pm::DefineDisagreement> defineDisagreements;
         std::vector<std::string> defineValueErrors;
+        // Feature request provenance for mutex-group diagnostics (mcpp#1071):
+        // preserves which table and role (request vs decision) each requested
+        // feature came from even when multiple declarations merge into one edge.
+        struct FeatureRequestSite {
+            std::string feature;
+            std::string table;
+            bool        isDecision = false;
+        };
+        std::vector<FeatureRequestSite> featureRequestSites;
         // The build program whose resolution first made the edge (§21 A1);
         // empty once the target's resolution makes it too. A program whose
         // record moves to another slot moves the edges it alone made.
@@ -833,6 +842,21 @@ struct PrepareState {
     // The assignable macros this build resolved, one row per package that
     // declares them. `mcpp why defines` prints the rows.
     std::vector<DefineResolution> defineResolutions;
+    // Feature mutex groups resolved for this build (mcpp#1071).
+    std::vector<MutexGroupResolution> mutexGroupResolutions;
+    // Per-package winning mutex-group members and additive features from
+    // root overrides / `[decisions]`, separated by instance (target vs build).
+    std::vector<std::vector<std::string>> mutexGroupWinnersByPackage;
+    std::vector<std::vector<std::string>> buildProgramMutexGroupWinnersByPackage;
+    std::vector<std::vector<std::string>> mutexGroupAdditiveByPackage;
+    std::vector<std::vector<std::string>> buildProgramMutexGroupAdditiveByPackage;
+    // Track which winning mutex-group members have already had their
+    // `[feature-deps]` expanded in the dependency worklist, per package & instance.
+    std::map<std::size_t, std::set<std::string>> mutexGroupExpandedTarget;
+    std::map<std::size_t, std::set<std::string>> mutexGroupExpandedBuild;
+    // CLI `--features <dep>/<feat>` forwards captured in phase4b so mutex-group
+    // resolution can attribute them to the root.
+    std::vector<std::pair<std::string, std::string>> cliForwards;
     std::function<void(mcpp::manifest::Manifest&, const std::filesystem::path&,
                         std::size_t)> adoptActionOutputs;
     // A package's build-program output directory (`mcpp::out_dir()`,
@@ -1281,6 +1305,18 @@ bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
 void apply_define_bound_patches(mcpp::manifest::Manifest& m,
                                 const mcpp::manifest::ConditionalConfig& cc);
 std::expected<void, std::string> resolve_assignable_defines(PrepareState& state);
+// mutex_groups.cpp: `[feature-mutex-groups.*]` resolution, deferred
+// `[feature-deps]` expansion, and structured diagnostics (mcpp#1071).
+void apply_mutex_group_patches(mcpp::manifest::Manifest& m,
+                               const mcpp::manifest::ConditionalConfig& cc);
+bool is_mutex_group_member(const mcpp::manifest::Manifest& pm, std::string_view feat);
+std::expected<std::vector<std::string>, std::string>
+resolve_root_mutex_groups(PrepareState& state, const std::vector<std::string>& rootReq);
+std::expected<bool, std::string>
+resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool allowDefaults,
+                           bool finalPass);
+void warn_non_root_decisions(PrepareState& state);
+void record_mutex_group_report(std::vector<MutexGroupResolution> report);
 // The `requires` of the layer-predicated tables `ctx` matches
 // (`[target.'cfg(compiler = "llvm")'] requires = [...]`): answerable only once
 // the layers are resolved, and checked then.

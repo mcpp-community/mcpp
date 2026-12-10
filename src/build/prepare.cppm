@@ -520,6 +520,39 @@ export struct DefineResolution {
     std::string source;
 };
 
+// One request or decision targeting a member of a feature mutex group (mcpp#1071).
+export struct MutexGroupRequestRecord {
+    std::string member;
+    std::string requester;
+    std::string table;
+    std::string role;   // "request" | "decision"
+};
+
+// Resolved (or refused) state of one feature mutex group on one package instance.
+export struct MutexGroupResolution {
+    std::string                          package;
+    std::string                          group;        // canonical id (<group> or <gate>.<group>)
+    std::string                          name;         // short group name
+    std::string                          gate;         // empty if ungated
+    bool                                 gateActive = true;
+    std::string                          instance;     // "target" | "build"
+    std::vector<std::string>             members;
+    std::string                          defaultMember;
+    bool                                 hasDefault = false;
+    bool                                 required = false;
+    std::string                          decision;     // winning decision member, if any
+    std::string                          active;       // winning active member, or empty
+    std::string                          source;       // "decision" | "request" | "default" | "none" | "dormant"
+    std::string                          status;       // "ok" | "dormant" | "conflict" | "decision" | "unset" | "gate" | "owner"
+    std::vector<MutexGroupRequestRecord> requests;
+    std::string                          fix;
+    std::vector<std::string>             alternatives;
+};
+
+// Returns and clears the structured mutex-group report recorded by the last
+// `prepare_build` call (populated on both success and mutex-group refusal).
+export std::vector<MutexGroupResolution> take_mutex_group_report();
+
 export struct BuildContext {
     // The build programs' graphs this prepare planned to describe them
     // (`PrepareIntent::Describe`; empty otherwise).
@@ -558,6 +591,8 @@ export struct BuildContext {
     // Assignable macros resolved for this build. Empty when no package
     // declares one. `mcpp why defines` prints them.
     std::vector<DefineResolution>   defineResolutions;
+    // Feature mutex groups resolved for this build. `mcpp why features` prints them.
+    std::vector<MutexGroupResolution> mutexGroupResolutions;
     mcpp::toolchain::Toolchain      tc;
     mcpp::toolchain::Fingerprint    fp;
     mcpp::provider::runtime::RuntimeSelection runtimeSelection;

@@ -796,6 +796,31 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
                 mcpp::manifest::append(bc, contribution);
             }
         };
+        auto apply_mutex_selection = [&](const mcpp::manifest::Manifest& pm,
+                                         std::size_t pkgIndex,
+                                         bool buildProgramInstance,
+                                         std::vector<std::string> requested) {
+            std::erase_if(requested, [&](const std::string& f) {
+                return is_mutex_group_member(pm, f);
+            });
+            const auto& winners = buildProgramInstance
+                ? state.buildProgramMutexGroupWinnersByPackage
+                : state.mutexGroupWinnersByPackage;
+            const auto& additive = buildProgramInstance
+                ? state.buildProgramMutexGroupAdditiveByPackage
+                : state.mutexGroupAdditiveByPackage;
+            if (pkgIndex < winners.size()) {
+                for (auto const& w : winners[pkgIndex])
+                    if (std::ranges::find(requested, w) == requested.end())
+                        requested.push_back(w);
+            }
+            if (pkgIndex < additive.size()) {
+                for (auto const& a : additive[pkgIndex])
+                    if (std::ranges::find(requested, a) == requested.end())
+                        requested.push_back(a);
+            }
+            return requested;
+        };
         if (!state.packages.empty()) {
             auto rootReq = parse_feature_request(state.overrides.features);
             // Strict schema check: a requested feature must exist in the
@@ -816,8 +841,11 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
                 if (state.overrides.strict) return std::unexpected(msg);
                 mcpp::diag::warning("features/request", msg);
             }
-            apply(0, state.packages[0], rootReq);
-            for (auto& f : activate(*state.m, rootReq)) state.activeRootFeatures.insert(f);
+            auto resolvedRootReq = apply_mutex_selection(
+                state.packages[0].manifest, 0, /*buildProgramInstance=*/false, rootReq);
+            apply(0, state.packages[0], resolvedRootReq);
+            for (auto& f : activate(*state.m, resolvedRootReq)) state.activeRootFeatures.insert(f);
+            state.activeFeaturesByPackage[0] = activate(state.packages[0].manifest, resolvedRootReq, true);
         }
         // #242/#243: the feature request for a dependency PACKAGE, aggregated
         // over ALL its incoming edges (a package may be depended on by several
@@ -833,14 +861,18 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
             auto& pname = state.packages[i].manifest.package.name;
             if (state.packages[i].hostInstance) {
                 auto [hreq, hdef] = aggregatedRequest(state, i, Instance::BuildProgram);
+                auto resolvedHreq = apply_mutex_selection(
+                    state.packages[i].manifest, i, /*buildProgramInstance=*/true, std::move(hreq));
                 state.buildProgramFeaturesByPackage[i] =
-                    feature_closure(state.packages[i].manifest, hreq, hdef);
+                    feature_closure(state.packages[i].manifest, resolvedHreq, hdef);
             }
+            const bool isBuildOnly = state.packages[i].buildTimeOnly;
             auto [req, depDefaultFeatures] = aggregatedRequest(
-                state, i, state.packages[i].buildTimeOnly ? Instance::BuildProgram
-                                                          : Instance::Target);
-            if (!req.empty() && !state.packages[i].manifest.featuresMap.empty()) {
-                for (auto& f : req) {
+                state, i, isBuildOnly ? Instance::BuildProgram : Instance::Target);
+            auto resolvedReq = apply_mutex_selection(
+                state.packages[i].manifest, i, isBuildOnly, std::move(req));
+            if (!resolvedReq.empty() && !state.packages[i].manifest.featuresMap.empty()) {
+                for (auto& f : resolvedReq) {
                     if (state.packages[i].manifest.featuresMap.contains(f)) continue;
                     auto msg = std::format(
                         "dependency '{}' does not declare requested feature '{}' "
@@ -853,11 +885,11 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
             // feature-gated sources must have those sources dropped by default.
             // depDefaultFeatures carries the consumer's `default-features = false`
             // (#242): when opted out, the dep's [features].default is not seeded.
-            apply(i, state.packages[i], req, depDefaultFeatures);
+            apply(i, state.packages[i], resolvedReq, depDefaultFeatures);
             if (state.activeFeaturesByPackage.size() <= i)
                 state.activeFeaturesByPackage.resize(i + 1);
             state.activeFeaturesByPackage[i] =
-                feature_closure(state.packages[i].manifest, req, depDefaultFeatures);
+                feature_closure(state.packages[i].manifest, resolvedReq, depDefaultFeatures);
         }
 
     return {};

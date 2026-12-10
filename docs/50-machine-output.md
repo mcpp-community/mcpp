@@ -780,6 +780,11 @@ a program classifying the outcome reads `reason`:
 | `define-unknown` | a dependency edge names an assignable macro the package does not declare *(2026.12.9.1+)* |
 | `define-value` | an assignable macro's value is not of its declared type or outside its range *(2026.12.9.1+)* |
 | `define-owner` | an assignable macro's declaration is not a finite assignment the package can own *(2026.12.9.1+)* |
+| `feature-mutex-group/conflict` | two consumers request different members of one feature mutex group and no root override decides |
+| `feature-mutex-group/decision` | two root-level decisions select different members of one feature mutex group |
+| `feature-mutex-group/unset` | a `required = true` feature mutex group has no request and no decision |
+| `feature-mutex-group/gate` | a member of a gated feature mutex group was requested while its gate feature is inactive |
+| `feature-mutex-group/owner` | a `[feature-mutex-groups.*]` declaration violates its ownership or schema rules |
 | `other` | a refusal whose branch has not been given a token yet |
 
 **One token is also printed by `mcpp build` itself.**

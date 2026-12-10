@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- A library declares mutually exclusive feature groups with `[feature-mutex-groups.<group>]`
+  (and gated groups with `[feature-mutex-groups.<gate>.<group>]`), specifying `members` and
+  optionally `default` or `required = true` (mutually exclusive). Target rows override `default`
+  only via `[target.<selector>.feature-mutex-groups.*]`. A single consumer request cleanly replaces
+  `default` without pulling unused `[feature-deps]`; conflicting requests are refused with
+  `feature-mutex-group/conflict` and a grouped table plus override fix line. The root, a selected
+  workspace member, or `[workspace.dependencies]` arbitrates via `override = true` with
+  `features = [...]` (or root-only `[decisions."<pkg>"]` for deep transitive packages), with
+  separate resolution for target and build-program instances. `mcpp why features` and
+  `mcpp why features --format json` report group states, sources, and structured refusal details
+  (SPEC-004 §8.3; mcpp#1071).
+
 ### Fixed
 
 - A build program that names a variable of the environment contract (`MCPP_TARGET`,
