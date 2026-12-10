@@ -405,10 +405,10 @@ E2E trees{"trees", s::home_fixture, timeout{std::chrono::minutes{40}}, [] {
                 expect(fatal(found)) << "C: no block for " << system << ": " << text;
                 const auto b = block[1].str();
                 expect(fatal(e2e::contains(b, "https://example.org/v0.1.0/mrg-0.1.0-openkal.zip") && e2e::contains(b, sha))) << "C: " << system << ": " << b;
-                expect(fatal(e2e::contains(b, R"(deps = { "xim:okrun" })"))) << "C: " << system << ": " << b;
+                expect(fatal(!e2e::contains(b, "deps ="))) << "C: an image names no runner in deps (xpkg 0.0.70): " << system << ": " << b;
                 for (const auto& a : archs) expect(fatal(e2e::contains(b, std::format("[\"{}\"]", a)))) << "C: " << system << " lacks " << a << ": " << b;
             }
-            expect(fatal(e2e::contains(text, R"(xvm.add("mrg")"))) << "C: " << text;
+            expect(fatal(e2e::contains(text, R"(xvm.add("mrg", { file = "lib/${arch}/mrg.oke", format = "ok" }))"))) << "C: the image by its file and format: " << text;
             expect(fatal(e2e::contains(text, "local top = pkginfo.install_file()") && e2e::contains(text, R"({ ".zip" })"))) << "C: " << text;
         }
         r = app.mcpp({"emit", "xpkg", "--package", "target/dist/mrg-0.1.0-openkal.zip", "target/dist/mrg-0.1.0-openkal.zip", "--url", "https://example.org/v0.1.0"});
@@ -477,7 +477,7 @@ E2E trees{"trees", s::home_fixture, timeout{std::chrono::minutes{40}}, [] {
         if (!bare["runs_on"]["with"].contains("okrun") || bare["runs_on"]["with"]["okrun"].empty())
             expect(fatal(emitted.started && emitted.status != 0 && e2e::contains(emitted.err, "runs_on is empty"))) << "C: " << emitted.err;
         else
-            expect(fatal(e2e::succeeded(emitted) && e2e::contains(emitted.out, R"(deps = { "xim:okrun" })"))) << "C: " << emitted.err << emitted.out;
+            expect(fatal(e2e::succeeded(emitted) && e2e::contains(emitted.out, R"(format = "ok")") && !e2e::contains(emitted.out, "deps ="))) << "C: " << emitted.err << emitted.out;
     };
 
     "962 a webassembly package is neither an xlings entry nor a single file"_test[s::unix_shell] = [] {
