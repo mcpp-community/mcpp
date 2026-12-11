@@ -1,0 +1,36 @@
+name: probe-macos-queue
+# Temporary: does a macOS job wait for a runner because the pool is empty, or because of how the CI is written?
+# Every job starts at the same moment; the wait is created_at -> started_at of each job.
+on:
+  push:
+    branches: [probe/macos-queue]
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/probe-macos-*.yml']
+concurrency:
+  group: probe-macos-queue-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  direct-macos-15:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; uname -m; date -u
+  direct-macos-14:
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; uname -m; date -u
+  direct-macos-latest:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; uname -m; date -u
+  direct-ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: date -u
+  called-macos-15:
+    uses: ./.github/workflows/probe-macos-called.yml
+    with:
+      label: macos-15

@@ -1,0 +1,14 @@
+name: probe-macos-called
+on:
+  workflow_call:
+    inputs:
+      label:
+        type: string
+        required: true
+jobs:
+  run:
+    name: called ${{ inputs.label }}
+    runs-on: ${{ inputs.label }}
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; uname -m; date -u
