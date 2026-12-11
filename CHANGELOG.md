@@ -6,16 +6,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- A host tool of a package the platform's version group names (`[platform.tools]`, a build
-  dependency's `tools`) is built under that group, as the target's graph is, and the group is part
-  of the tool's store key. The tool's sub-build resolved its requests alone, so a member's patch
-  released after the group entered a tool of an earlier group: once openkal 0.26.3 was published,
-  `okld` of openkal-platform 0.32.4 (and of the default platform of 2026.12.9.1 and 2026.12.12.1, 0.32.3) built over it and failed,
-  and every ok image of those groups failed on a machine without the tool in its store
-  (SPEC-013 §7.5).
-
 ## [2026.12.12.1] - 2026-12-12
 
 ### Changed
@@ -34,6 +24,16 @@
   `xim:libX11`, against the `libX11` a GLFW or imgui program links from compat.x11) no longer
   answers the loader with another file than the one the link read, which `[runtime-closure]`
   refused (SPEC-004; mcpp#537).
+
+### Fixed
+
+- A host tool of a package the platform's version group names (`[platform.tools]`, a build
+  dependency's `tools`) is built under that group, as the target's graph is, and the group is part
+  of the tool's store key. The tool's sub-build resolved its requests alone, so a member's patch
+  released after the group entered a tool of an earlier group: once openkal 0.26.3 was published,
+  `okld` of openkal-platform 0.32.4 (and of the default platform of 2026.12.9.1, 0.32.3) built over it and failed,
+  and every ok image of those groups failed on a machine without the tool in its store
+  (SPEC-013 §7.5).
 
 ## [2026.12.9.1] - 2026-12-09
 

@@ -129,7 +129,7 @@ jobs:
           ZIPNAME="${{ steps.package.outputs.zipname }}"
           WRAPPER="${ZIPNAME%.zip}"
           SMOKE=$(mktemp -d)
-          (cd "$SMOKE" && unzip -q "$GITHUB_WORKSPACE/dist/$ZIPNAME")
+          bash "$GITHUB_WORKSPACE/.github/tools/unzip.sh" "$GITHUB_WORKSPACE/dist/$ZIPNAME" "$SMOKE"
           "$SMOKE/$WRAPPER/bin/mcpp.exe" --version
           test -f "$SMOKE/$WRAPPER/registry/bin/xlings.exe"
           test -f "$SMOKE/$WRAPPER/mcpp.bat"
@@ -182,7 +182,7 @@ jobs:
         run: |
           ZIP=$(ls dist/*.zip | head -1)
           test -n "$ZIP" || { echo "FAIL: no zip artifact"; exit 1; }
-          unzip -q "$ZIP" -d unpacked
+          bash "$GITHUB_WORKSPACE/.github/tools/unzip.sh" "$ZIP" unpacked
           MCPP_SELF=$(find unpacked -name "mcpp.exe" | head -1)
           test -n "$MCPP_SELF" || { echo "FAIL: no mcpp.exe in $ZIP"; exit 1; }
           MCPP_SELF=$(cd "$(dirname "$MCPP_SELF")" && pwd)/$(basename "$MCPP_SELF")
