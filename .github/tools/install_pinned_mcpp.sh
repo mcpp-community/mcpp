@@ -96,7 +96,7 @@ if [ "$installed" = no ]; then
     mkdir -p "$prefix"
     bash "$REPO_DIR/.github/tools/fetch_release.sh" \
       "https://github.com/mcpp-community/mcpp/releases/download/v$PIN/$zip" "$prefix/$zip" >&2
-    (cd "$prefix" && unzip -qo "$zip" && rm -f "$zip")
+    bash "$REPO_DIR/.github/tools/unzip.sh" "$prefix/$zip" "$prefix" && rm -f "$prefix/$zip"
     MCPP=$(find "$prefix" -type f -name "mcpp.exe" -path '*/bin/*' | head -1)
   else
     MCPP_VERSION="$PIN" MCPP_PREFIX="$prefix" MCPP_NO_PATH=1 bash "$REPO_DIR/install.sh" >&2

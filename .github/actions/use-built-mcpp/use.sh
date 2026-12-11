@@ -25,7 +25,7 @@ if [ "$form" = release ]; then
     unpacked="$RUNNER_TEMP/mcpp-release-root"
     mkdir -p "$unpacked" "$dir"
     case "$archive" in
-        *.zip) (cd "$unpacked" && unzip -q "$archive") ;;
+        *.zip) bash "$(dirname "${BASH_SOURCE[0]}")/../../tools/unzip.sh" "$archive" "$unpacked" ;;
         *)     tar -xzf "$archive" -C "$unpacked" ;;
     esac
     wrapper="$(basename "$archive")"; wrapper="${wrapper%.tar.gz}"; wrapper="${wrapper%.zip}"

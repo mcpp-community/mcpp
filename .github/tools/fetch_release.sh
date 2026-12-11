@@ -38,7 +38,7 @@ attempts="${FETCH_ATTEMPTS:-5}"
 verify() {
     case "$dest" in
         *.tar.gz|*.tgz) tar -tzf "$dest"  >/dev/null 2>&1 ;;
-        *.zip)          unzip -tqq "$dest" >/dev/null 2>&1 ;;
+        *.zip)          bash "$(dirname "${BASH_SOURCE[0]}")/unzip.sh" -t "$dest" >/dev/null 2>&1 ;;
         # Nothing to open: fall back to "it is not empty", which still catches
         # the zero-byte result an interrupted transfer leaves behind.
         *)              [ -s "$dest" ] ;;
@@ -88,10 +88,10 @@ for i in $(seq 1 "$attempts"); do
         echo "fetch_release: attempt $i downloaded $(wc -c < "$dest" 2>/dev/null || echo 0)" \
              "bytes but the archive does not open" >&2
         # Why, once: verify() hides the opener's own words, and "does not open" has been a missing
-        # `unzip` as often as a truncated file.
+        # `unzip` (the Windows images' Git has none since 2.56) as often as a truncated file.
         if [ "$i" -eq 1 ]; then
             case "$dest" in
-                *.zip)         { command -v unzip || echo "unzip: not on PATH"; unzip -tqq "$dest" 2>&1 | head -3; } >&2 || true ;;
+                *.zip)          bash "$(dirname "${BASH_SOURCE[0]}")/unzip.sh" -t "$dest" 2>&1 | head -3 >&2 || true ;;
                 *.tar.gz|*.tgz) tar -tzf "$dest" 2>&1 >/dev/null | head -3 >&2 || true ;;
             esac
         fi
