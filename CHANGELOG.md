@@ -6,8 +6,17 @@
 
 ## [Unreleased]
 
+## [2026.12.12.1] - 2026-12-12
+
 ### Changed
 
+- `mcpp emit xpkg` registers a tree of images by its file and format, `xvm.add("<name>", { file =
+  "lib/${arch}/<name>.oke", format = "ok" })` (xpkg 0.0.70): the host's format table starts it, so
+  the entry names no runner in `deps` and registers no launcher under `bin/`. An index that publishes
+  such entries raises its `requires.xlings.min` to the first xlings that reads `format`.
+- `-j4`, `-vj4`, `-j N` and `--jobs=N` are read by the command-line parser (mcpplibs.cmdline 0.5.0),
+  as POSIX does for short options written together; `MCPP_JOBS` comes from the parsed `jobs` option of
+  whichever command took it, and the pre-scan no longer splits the word itself.
 - On an ELF link, the run-time search directories packages publish (`runtime_search_dirs`, and
   the `library_dirs` that maps to it) follow the artifact's own directory (`$ORIGIN`) in `DT_RPATH`
   instead of preceding it, and still precede the SubOS library view. A farm that carries a SONAME

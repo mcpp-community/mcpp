@@ -2280,7 +2280,7 @@ consent, and a difference is reported as inconclusive rather than refused.
 Before, an image linked against a host copy of a library ran against the
 store's copy without a diagnostic (mcpp#537).
 
-**The order of the run-time search on ELF** *(the next release)*: the artifact's
+**The order of the run-time search on ELF** *(2026.12.12.1+)*: the artifact's
 own directory (`$ORIGIN`, where a dependency built as a shared library is
 deployed beside the program), then the directories packages publish in
 `runtime_search_dirs`, then the SubOS library view. A farm that carries the

@@ -1073,7 +1073,7 @@ architectures its `runs_on` covers, and a tree whose `runs_on` is empty is
 refused. A tree registers its image by its file and format, `xvm.add("<name>",
 { file = "lib/${arch}/<name>.oke", format = "ok" })` (xpkg 0.0.70, design
 openxlings/xlings 2026-12-11 §7): the host's format table starts it, so the
-entry names no runner and no runner dependency (2026.12.x+; before, it wrote
+entry names no runner and no runner dependency (2026.12.12.1+; before, it wrote
 `deps = { "xim:okrun" }` and registered the launcher under `bin/`). An index
 that publishes such entries raises its `requires.xlings.min` to the first xlings
 that reads `format`. Packages of one system

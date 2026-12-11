@@ -1972,7 +1972,7 @@ error: libz.so.1 is linked from one file and loaded from another
        help: state the package that provides it rather than a directory that holds a copy, or remove the directory from the link
 ```
 
-ELF 上运行时搜索的顺序 *（下一个版本）*：先是产物自己的目录（`$ORIGIN`，作为共享库构建的依赖部署在程序旁），
+ELF 上运行时搜索的顺序 *（2026.12.12.1+）*：先是产物自己的目录（`$ORIGIN`，作为共享库构建的依赖部署在程序旁），
 再是各包在 `runtime_search_dirs` 中发布的目录，最后是 SubOS 库视图。因此，一个 farm 即使带有与程序旁部署的库同名的
 SONAME（例如 GL farm 为自己的成员保存的 `libX11.so.6`，而 GLFW 程序链接的是另一份 `libX11`），也不会替它回答加载器，
 链接读取的文件就是加载器加载的文件。
