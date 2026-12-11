@@ -87,6 +87,14 @@ for i in $(seq 1 "$attempts"); do
         fi
         echo "fetch_release: attempt $i downloaded $(wc -c < "$dest" 2>/dev/null || echo 0)" \
              "bytes but the archive does not open" >&2
+        # Why, once: verify() hides the opener's own words, and "does not open" has been a missing
+        # `unzip` as often as a truncated file.
+        if [ "$i" -eq 1 ]; then
+            case "$dest" in
+                *.zip)         { command -v unzip || echo "unzip: not on PATH"; unzip -tqq "$dest" 2>&1 | head -3; } >&2 || true ;;
+                *.tar.gz|*.tgz) tar -tzf "$dest" 2>&1 >/dev/null | head -3 >&2 || true ;;
+            esac
+        fi
     else
         echo "fetch_release: attempt $i failed to download" >&2
     fi
