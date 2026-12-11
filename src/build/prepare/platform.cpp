@@ -1193,7 +1193,8 @@ std::expected<void, std::string> step4b_pin_to_platform_group(PrepareState& stat
                                                               mcpp::manifest::DependencySpec& spec) {
     if (!state.platformGroup.empty() && !spec.isPath() && !spec.isGit() && !item.buildOnly) {
         const auto shortName = spec.shortName.empty() ? name : spec.shortName;
-        const auto platformNs = state.platform.selection.ref.spec.namespace_;
+        const auto platformNs = state.overrides.version_group.empty() ? state.platform.selection.ref.spec.namespace_
+                                                                      : state.overrides.version_group_ns;
         const bool sameNs = spec.namespace_.empty() || platformNs.empty()
                          || spec.namespace_ == platformNs;
         if (auto g = state.platformGroup.find(shortName); sameNs && g != state.platformGroup.end()) {
@@ -1804,6 +1805,28 @@ std::string host_platform_choice(const PrepareState& state) {
     return std::format("{}.{}@{}", r.spec.namespace_.empty() ? std::string(mcpp::pm::kDefaultNamespace)
                                                              : r.spec.namespace_,
                        r.spec.shortName, r.spec.version);
+}
+
+// A TOOL OF THE FAMILY IS BUILT WITH THE FAMILY (SPEC-013 §7.5). A package the
+// platform's version group names is released and tested with the group's other
+// members, its tools among them; the tool's own build resolved its requests
+// alone, so a member released after the group (a patch its ranges admit) entered
+// a tool of an earlier group that was never built with it. Measured: openkal
+// 0.26.3, once published, entered `okld` of openkal-tools 0.7.4 under
+// openkal-platform 0.32.4, whose openkal-run computes a perfect hash of the
+// surface and found none for 0.26.3's names; every ok image of that group, and
+// of mcpp's default platform, then failed on a machine without the tool in its
+// store. The tool's build is bound by the group as the target's is, and the
+// group is part of the tool's store key. A tool of any other package is not
+// linked with the target's and is not bound.
+bool tool_of_group_member(const PrepareState& state, const std::string& depShort) {
+    return !state.platformGroup.empty() && state.platformGroup.contains(depShort);
+}
+
+void inherit_version_group(const PrepareState& state, BuildOverrides& sub) {
+    sub.version_group      = state.platformGroup;
+    sub.version_group_from = state.platformGroupFrom;
+    sub.version_group_ns   = state.platform.selection.ref.spec.namespace_;
 }
 
 } // namespace mcpp::build

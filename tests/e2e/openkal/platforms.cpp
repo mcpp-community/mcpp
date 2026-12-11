@@ -195,6 +195,58 @@ int main() {
         expect(fatal(e2e::succeeded(r))) << "C: a development tree was bound by the group: " << s::text(r);
     };
 
+    "a tool of a version group's member is built with the group"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {
+        // SPEC-013 §7.5. A package the group names is released with the group's other members,
+        // its tools among them, so a tool of a member is built at the group's versions, though
+        // the index holds a newer release its ranges admit (measured: openkal 0.26.3 entered
+        // okld of an earlier group and its build failed). A a member's tool takes the group's
+        // version of the library it uses; B a tool of a package the group does not name takes
+        // the newest its range admits, as before.
+        const auto tmp = s::case_dir();
+        s::project(tmp / "plat", {{"mcpp.toml", "[package]\nname    = \"group-platform\"\nversion = \"0.1.0\"\n\n[platform]\ntargets = [\"x86_64-linux-gnu\", \"aarch64-linux-gnu\", \"aarch64-macos\", \"x86_64-macos\"]\n\n[platform.versions]\nfam = \"1.1.0\"\nfamtool = \"0.1.0\"\n"}});
+        const std::string index = R"(package = {
+    spec = "1", namespace = "acme", name = "acme.fam",
+    description = "version-group fixture", licenses = {"MIT"}, type = "package",
+    xpm = {
+        linux  = { ["1.2.0"] = { url = "u", sha256 = "0" }, ["1.1.0"] = { url = "u", sha256 = "0" } },
+        macosx = { ["1.2.0"] = { url = "u", sha256 = "0" }, ["1.1.0"] = { url = "u", sha256 = "0" } },
+    },
+    mcpp = { language = "c++23", import_std = false, sources = { "src/fam.cppm" },
+             targets = { ["fam"] = { kind = "lib" } }, deps = {} },
+}
+)";
+        s::project(tmp / "local-index", {{"pkgs/a/acme.fam.lua", index}});
+        // The tool answers 0 over the group's version and 2 over the newer one.
+        const auto tool = [&](std::string_view name) {
+            s::project(tmp / name, {{"mcpp.toml", std::format("[package]\nname    = \"{0}\"\nversion = \"0.1.0\"\n\n[indices]\nacme = {{ path = \"../local-index\" }}\n\n[dependencies.acme]\nfam = \"^1.0.0\"\n\n[targets.{0}]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", name)},
+                                    {"src/main.cpp", "import fam;\nint main() { return fam_value() == 110 ? 0 : 2; }\n"},
+                                    {".mcpp/.xlings/data/xpkgs/acme.fam/1.1.0/src/fam.cppm", "export module fam;\nexport int fam_value() { return 110; }\n"},
+                                    {".mcpp/.xlings/data/xpkgs/acme.fam/1.2.0/src/fam.cppm", "export module fam;\nexport int fam_value() { return 120; }\n"}});
+        };
+        tool("famtool");
+        tool("othertool");
+        // The tool is run by a library's build program, which runs once the graph, and the
+        // platform with it, is walked (the root's runs before).
+        s::project proj(tmp / "proj", {{"src/main.cpp", "int main() { return 0; }\n"},
+                                       {"mcpp.toml", "[package]\nname    = \"proj\"\nversion = \"0.1.0\"\n\n[target.'cfg(any(linux, macos))']\nplatform = { path = \"../plat\" }\n\n[dependencies]\nuser = { path = \"../user\" }\n\n[targets.proj]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}});
+        s::project user(tmp / "user", {{"src/user.cppm", "export module user;\nexport int user_value() { return 1; }\n"}});
+        const auto use = [&](std::string_view name) {
+            user.write("mcpp.toml", std::format("[package]\nname    = \"user\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/user.cppm\"]\n\n[targets.user]\nkind = \"lib\"\n\n[dependencies]\n{0} = {{ path = \"../{0}\", tools = [\"{0}\"] }}\n", name));
+            user.write("build.mcpp", std::format("import std;\nimport mcpp;\nint main() {{\n    const char* tool = mcpp::dep_bin(\"{0}\", \"{0}\");\n    if (!tool || !*tool) return 1;\n    const int rc = std::system(tool);\n    mcpp::warning(std::format(\"TOOL-ANSWERED={{}}\", rc == 0 ? 0 : 2).c_str());\n}}\n", name));
+            fs::remove(proj.at("mcpp.lock"));
+            fs::remove_all(proj.at("target"));
+            return proj.mcpp({"build"}, inherited);
+        };
+        // A
+        auto r = use("famtool");
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "TOOL-ANSWERED=0"))) << "A: the member's tool was not built at the group's version: " << s::text(r);
+        // B
+        r = use("othertool");
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "TOOL-ANSWERED=2"))) << "B: a tool the group does not name was bound by it: " << s::text(r);
+    };
+
     "1188 a root's override of a group member is the project's choice"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {
         // mcpp#1045, SPEC-013 §7.5. A root's `override = true` of a package the version group
         // lists answers every request of it, a dependency's too, and the check after the walk

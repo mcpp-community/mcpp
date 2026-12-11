@@ -1375,6 +1375,7 @@ step6_tool_requests(PrepareState& state) {
 // provisioning.
 struct HostToolCtx {
     std::size_t depIdx = 0;
+    bool groupBound = false;   // a group member's tool (`tool_of_group_member`)
     std::string toolName;
     std::string depName;
     std::string depShort;
@@ -1645,6 +1646,11 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
     // with it, and every action that ran the tool ran again.
     ctx.key.upstreamKeys = tool_upstream_keys(state, state.packages[ctx.depIdx].root,
                                               state.packages[ctx.depIdx].manifest);
+    ctx.groupBound = tool_of_group_member(state, ctx.depShort);
+    if (ctx.groupBound)
+        for (auto const& [name, version] : state.platformGroup)
+            ctx.key.upstreamKeys.push_back(std::format("{}@={} (the version group of {})", name, version,
+                                                       state.platformGroupFrom));
     std::ranges::sort(ctx.key.upstreamKeys);
 
     ctx.cacheRoot = mcpp::home::cache_root();
@@ -1751,6 +1757,7 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
             ? dep.beforeConditionalMerge
             : std::make_shared<const mcpp::manifest::Manifest>(dep);
     }
+    if (ctx.groupBound) inherit_version_group(state, sub);
     sub.inherited_runtime_selection = std::make_shared<
         const mcpp::provider::runtime::RuntimeSelection>(
             state.runtimeSelection);
