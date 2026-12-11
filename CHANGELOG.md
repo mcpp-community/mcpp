@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- On an ELF link, the run-time search directories packages publish (`runtime_search_dirs`, and
+  the `library_dirs` that maps to it) follow the artifact's own directory (`$ORIGIN`) in `DT_RPATH`
+  instead of preceding it, and still precede the SubOS library view. A farm that carries a SONAME
+  a dependency was built beside the program with (compat.glx-runtime's `libX11.so.6`, filled from
+  `xim:libX11`, against the `libX11` a GLFW or imgui program links from compat.x11) no longer
+  answers the loader with another file than the one the link read, which `[runtime-closure]`
+  refused (SPEC-004; mcpp#537).
+
 ## [2026.12.9.1] - 2026-12-09
 
 ### Added

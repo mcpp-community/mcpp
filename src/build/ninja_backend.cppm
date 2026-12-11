@@ -4314,8 +4314,10 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             // An archive has no run-time search path of its own: `ar` never
             // reads `$unit_ldflags`, so rpath flags there would be dead bytes
             // in every graph that builds a static library.
-            if (lu.kind != LinkUnit::StaticLibrary)
-                tail.runtimeFallback = uflags.ldRuntimeFallback;
+            if (lu.kind != LinkUnit::StaticLibrary) {
+                tail.runtimeProviders = uflags.ldRuntimeProviders;
+                tail.runtimeFallback  = uflags.ldRuntimeFallback;
+            }
             // NOT ON A DIRECT LINK. The tag selects between `DT_RPATH`
             // and `DT_RUNPATH`, entries of a dynamic section; an image with no
             // loader has neither, and `ld.lld` rejects the flag's `-Wl,` form

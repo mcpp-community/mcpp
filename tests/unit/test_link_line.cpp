@@ -49,6 +49,22 @@ UTest artifact_directory_precedes_the_runtime_fallback{"LinkLine/ArtifactDirecto
     expect(lt(pos_of(line, "$ORIGIN"), pos_of(line, "subos/default/lib"))) << line;
 }};
 
+// The run-time search directories a package publishes (a farm a `dlopen` reads) are a second
+// source of the same SONAMEs. compat.glx-runtime's farm carries `libX11.so.6` from xim:libX11 to
+// close its members' needs, while a GLFW link reads compat.x11's, deployed beside the program: the
+// farm ahead of `$ORIGIN` made the loader answer with a file other than the one the link read
+// (`[runtime-closure]`). They follow `$ORIGIN` and still precede the SubOS view, the last resort.
+UTest runtime_providers_follow_the_artifact_directory_and_precede_the_fallback{"LinkLine/RuntimeProvidersFollowTheArtifactDirectoryAndPrecedeTheFallback", [] {
+    auto t = full_tail();
+    t.runtimeProviders = " -Wl,-rpath,/home/u/.mcpp/xpkgs/compat-x-glx-runtime/lib";
+    auto line = t.render();
+    expect(lt(pos_of(line, "$ORIGIN"), pos_of(line, "compat-x-glx-runtime"))) << line;
+    expect(lt(pos_of(line, "compat-x-glx-runtime"), pos_of(line, "subos/default/lib"))) << line;
+    expect(lt(pos_of(line, "-static-libstdc++"), pos_of(line, "compat-x-glx-runtime"))) << line;
+    expect(line.ends_with("-Wl,--disable-new-dtags")) << line;
+    expect(!ll::UnitTail{.runtimeProviders = " -Wl,-rpath,/farm"}.empty());
+}};
+
 // ld honours the LAST `--enable/--disable-new-dtags` it sees, and both gcc
 // specs and clang config files supply the opposite of what mcpp wants. A slot
 // appended after this one silently changes RPATH into RUNPATH (or back), which

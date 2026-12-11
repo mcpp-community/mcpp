@@ -1972,6 +1972,11 @@ error: libz.so.1 is linked from one file and loaded from another
        help: state the package that provides it rather than a directory that holds a copy, or remove the directory from the link
 ```
 
+ELF 上运行时搜索的顺序 *（下一个版本）*：先是产物自己的目录（`$ORIGIN`，作为共享库构建的依赖部署在程序旁），
+再是各包在 `runtime_search_dirs` 中发布的目录，最后是 SubOS 库视图。因此，一个 farm 即使带有与程序旁部署的库同名的
+SONAME（例如 GL farm 为自己的成员保存的 `libX11.so.6`，而 GLFW 程序链接的是另一份 `libX11`），也不会替它回答加载器，
+链接读取的文件就是加载器加载的文件。
+
 没有任何文件回答的名字以同一个标记拒绝。这项核对适用于构建所校验的每个镜像——程序、共享库、测试与宿主工具——构建
 所绑定的 C 库自己的库除外；判定随镜像的判定一起保存，没有变化的镜像不再比较。在 `MCPP_ALLOW_HOST_LIBS` 下，链接
 经同意读取宿主目录，差异报告为无法判定而不是拒绝。此前一个以宿主的库副本链接的镜像，在运行时加载的是 store 中的
