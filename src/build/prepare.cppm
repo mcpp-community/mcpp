@@ -980,6 +980,14 @@ export struct BuildOverrides {
     // not apply to them.
     std::map<std::string, std::string> resolution_pins;
     bool build_program_graph = false;
+    // THE VERSION GROUP OF THE BUILD THAT ASKED (SPEC-013 §7.5). Set on the
+    // sub-build of a host tool whose package the platform's group names
+    // (prepare/features.cpp): the group binds the tool's requests as it binds
+    // the target's. `version_group_from` names it (`openkal-platform 0.32.4`)
+    // and `version_group_ns` is the platform's namespace, empty for any.
+    std::map<std::string, std::string> version_group;
+    std::string version_group_from;
+    std::string version_group_ns;
     // Where the build programs of this chain live: the host directory of the
     // build that started it. Empty = this build's own. A build programs' graph
     // whose libraries have build programs of their own builds them beside its

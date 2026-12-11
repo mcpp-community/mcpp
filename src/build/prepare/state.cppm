@@ -387,7 +387,15 @@ struct PrepareState {
           // provisioning passes cannot disagree — a `mcpp build` that
           // installed the run tier and a `mcpp run` that did not would be the
           // same defect twice.
-          toolPurpose(overrides.will_run ? ToolPurpose::Run : ToolPurpose::Build) {}
+          toolPurpose(overrides.will_run ? ToolPurpose::Run : ToolPurpose::Build) {
+        // A host tool of a group member is built under the group of the build
+        // that asked (BuildOverrides::version_group).
+        if (!overrides.version_group.empty()) {
+            platformGroup     = overrides.version_group;
+            platformGroupFrom = overrides.version_group_from;
+            platformGroupRead = true;
+        }
+    }
 
     PrepareState(const PrepareState&) = delete;
     PrepareState& operator=(const PrepareState&) = delete;
@@ -1549,6 +1557,9 @@ bool prebuilt_layer(const mcpp::manifest::platform::LayerEntry& e);
 // added to the walk.
 std::expected<bool, std::string> step4b_capability_defaults(PrepareState& state);
 std::expected<void, std::string> step4b_check_platform_versions(PrepareState& state);
+// A host tool of a package the version group names is built under the group.
+bool tool_of_group_member(const PrepareState& state, const std::string& depShort);
+void inherit_version_group(const PrepareState& state, BuildOverrides& sub);
 // graph_requests.cpp: what a request is bound by (the range as written and the
 // platform's version group), the requests a resolution record answers, and
 // the requests each side of the build makes of a package's dependency tables
