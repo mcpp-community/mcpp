@@ -609,7 +609,10 @@ jobs:
 
   build-windows:
     name: build (Windows / x86_64)
-    runs-on: windows-latest
+    # `windows-latest` is the windows-2025-vs2026 image since 2026-12: on it fetch_release.sh could not open
+    # the xlings zip it had downloaded whole (v2026.12.12.1, five attempts of 25424354 bytes, the same
+    # bytes `unzip -t` accepts elsewhere). The image this leg ran on until then is `windows-2025`.
+    runs-on: windows-2025
     permissions:
       contents: read
     timeout-minutes: 45
