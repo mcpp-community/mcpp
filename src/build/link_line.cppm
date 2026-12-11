@@ -82,6 +82,14 @@ struct UnitTail {
     //     (mcpp#838).
     std::string foreignCxxRuntime;
 
+    // 2c. The run-time search directories PACKAGES publish (`runtime.runtime_search_dirs`: a farm
+    //    of symlinks a `dlopen` reads, such as compat.glx-runtime's). After slot (1), for the
+    //    reason that slot states: a directory a dependency was BUILT INTO, `$ORIGIN`, is where
+    //    this link read its libraries, and a farm that carries the same SONAME (the GL farm
+    //    closes its members' needs with xim's `libX11.so.6`) must not outrank it. Before the
+    //    SubOS view (3), which stays last.
+    std::string runtimeProviders;
+
     // 3. LAST-RESORT run-time search — today the SubOS library view ("the
     //    farm"), a flat symlink tree that `xlings install` rewrites.
     //
@@ -106,7 +114,8 @@ struct UnitTail {
     std::string render() const {
         std::string out;
         for (const std::string* slot :
-             {&dependencies, &cxxRuntime, &foreignCxxRuntime, &runtimeFallback, &loaderTag}) {
+             {&dependencies, &cxxRuntime, &foreignCxxRuntime, &runtimeProviders,
+              &runtimeFallback, &loaderTag}) {
             if (slot->empty()) continue;
             if (!slot->starts_with(' ')) out += ' ';
             out += *slot;
@@ -116,7 +125,7 @@ struct UnitTail {
 
     bool empty() const {
         return dependencies.empty() && cxxRuntime.empty() && foreignCxxRuntime.empty()
-            && runtimeFallback.empty() && loaderTag.empty();
+            && runtimeProviders.empty() && runtimeFallback.empty() && loaderTag.empty();
     }
 };
 

@@ -50,6 +50,12 @@ struct CompileFlags {
     // artifact loaded a different build of a library than it linked against.
     // It reaches the line through `link_line::UnitTail::runtimeFallback`.
     std::string ldRuntimeFallback;
+    // The run-time search directories packages publish (`runtime_search_dirs`), ELF. Not part of
+    // `ld` for the reason `ldRuntimeFallback` is not: `ld` precedes the per-unit flags, where
+    // `$ORIGIN` lives, and a farm that carries a SONAME the artifact was linked against from
+    // `$ORIGIN` (compat.glx-runtime's `libX11.so.6`) outranked it. It reaches the line through
+    // `link_line::UnitTail::runtimeProviders`, after `$ORIGIN` and before the SubOS view.
+    std::string ldRuntimeProviders;
     // The link words that name the island's C++ runtime (design 2026-10-26
     // §6.3), placed after the build's own runtime in each C++ unit's tail.
     std::string ldForeignRuntime;
@@ -172,7 +178,16 @@ enum class LinkIntentFlavor { Elf, MachO, PeGnu, PeMsvc, Wasm };
 // Spell a provider-neutral LinkIntent for one output format.  Kept pure so
 // every platform contract can be asserted on every CI host.  deployFiles are
 // intentionally absent: the backend emits copy edges, never linker flags.
+//
+// `withRuntimeSearch = false` leaves out the `-Wl,-rpath` of `runtimeSearchDirs` for the
+// caller that places them itself (ELF: after `$ORIGIN`, see `render_runtime_search_dirs`).
 std::string render_link_intent_flags(
+    const mcpp::manifest::LinkIntent& intent,
+    LinkIntentFlavor flavor,
+    bool withRuntimeSearch = true);
+
+// The `-Wl,-rpath` words of `intent.runtimeSearchDirs` alone, for an ELF or Mach-O link.
+std::string render_runtime_search_dirs(
     const mcpp::manifest::LinkIntent& intent,
     LinkIntentFlavor flavor);
 
@@ -705,9 +720,22 @@ std::string ninja_flag_list(const std::vector<std::string>& elements) {
     return out;
 }
 
-std::string render_link_intent_flags(
+std::string render_runtime_search_dirs(
     const mcpp::manifest::LinkIntent& intent,
     LinkIntentFlavor flavor) {
+    std::string out;
+    if (flavor != LinkIntentFlavor::Elf && flavor != LinkIntentFlavor::MachO) return out;
+    for (auto const& dir : intent.runtimeSearchDirs) {
+        out += ' ';
+        out += shell_quote_arg(escape_ninja_chars(std::string("-Wl,-rpath,") + dir.string()));
+    }
+    return out;
+}
+
+std::string render_link_intent_flags(
+    const mcpp::manifest::LinkIntent& intent,
+    LinkIntentFlavor flavor,
+    bool withRuntimeSearch) {
     std::string out;
     auto token = [](std::string value) {
         return shell_quote_arg(escape_ninja_chars(value));
@@ -728,12 +756,9 @@ std::string render_link_intent_flags(
             out += path_token("-Wl,-rpath-link,", dir);
         }
     }
-    if (flavor == LinkIntentFlavor::Elf
-        || flavor == LinkIntentFlavor::MachO) {
-        for (auto const& dir : intent.runtimeSearchDirs) {
-            out += ' ';
-            out += path_token("-Wl,-rpath,", dir);
-        }
+    if (withRuntimeSearch
+        && (flavor == LinkIntentFlavor::Elf || flavor == LinkIntentFlavor::MachO)) {
+        out += render_runtime_search_dirs(intent, flavor);
     }
 
     for (auto const& library : intent.libraries) {
@@ -1275,8 +1300,16 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         }
         return LinkIntentFlavor::Elf;
     }();
+    // ELF: the directories packages publish for run-time search leave `$ldflags`, which precedes the
+    // per-unit flags where `$ORIGIN` is, and go to the unit tail after it (see
+    // `link_line::UnitTail::runtimeProviders`). A farm that carries a SONAME the artifact was linked
+    // against from its own directory (compat.glx-runtime fills `libX11.so.6` from xim:libX11, the
+    // GLFW/imgui link reads compat.x11's) must not be the one the loader answers with: the file a
+    // link reads is the file the loader loads (SPEC-004; `[runtime-closure]`). Mach-O keeps its
+    // order: `@loader_path` is not a per-unit tail there.
+    const bool providersAfterOrigin = linkIntentFlavor == LinkIntentFlavor::Elf;
     const std::string link_intent_ld =
-        render_link_intent_flags(plan.linkIntent, linkIntentFlavor);
+        render_link_intent_flags(plan.linkIntent, linkIntentFlavor, !providersAfterOrigin);
 
     // The SubOS farm tail — the only origin in `plan.runtimeSearch` with no
     // other producer, and the one that must be LAST in the artifact's
@@ -1311,6 +1344,8 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // Filling the slot at its point of definition makes that a fact rather
     // than something the reader has to re-derive from the return paths.
     f.ldRuntimeFallback = farm_ld;
+    if (providersAfterOrigin)
+        f.ldRuntimeProviders = render_runtime_search_dirs(plan.linkIntent, linkIntentFlavor);
 
     // THE BINUTILS GCC IS POINTED AT (`-B`) IS ONE ANSWER, the std module's
     // compile's too: `gcc::binutils_prefix_dir`. A self-contained payload --
@@ -2652,6 +2687,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         // a search path belongs to whoever supplies the libraries, and here
         // that is the dependency graph.
         f.ldRuntimeFallback.clear();
+        f.ldRuntimeProviders.clear();
     }
 
     // ── Freestanding: the target has no OS, so most of the above is wrong ──
@@ -2750,6 +2786,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             f.sysroot.clear();
             f.bFlag.clear();
             f.ldRuntimeFallback.clear();
+            f.ldRuntimeProviders.clear();
             f.linkage = "static";
             // WHEN THE LINKER IS DRIVEN DIRECTLY, EVERY REMAINING DRIVER
             // FLAG IS AN ERROR RATHER THAN A NO-OP. Measured on the first
@@ -2828,6 +2865,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             f.sysroot.clear();
             f.bFlag.clear();
             f.ldRuntimeFallback.clear();
+            f.ldRuntimeProviders.clear();
             f.linkage = "static";
             for (auto& r : f.ldStdlibByRole)  r.clear();
             for (auto& r : f.ldStdlibCByRole) r.clear();
