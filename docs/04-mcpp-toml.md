@@ -2280,6 +2280,15 @@ consent, and a difference is reported as inconclusive rather than refused.
 Before, an image linked against a host copy of a library ran against the
 store's copy without a diagnostic (mcpp#537).
 
+**The order of the run-time search on ELF** *(2026.12.12.1+)*: the artifact's
+own directory (`$ORIGIN`, where a dependency built as a shared library is
+deployed beside the program), then the directories packages publish in
+`runtime_search_dirs`, then the SubOS library view. A farm that carries the
+SONAME of a library deployed beside the program (a GL farm that holds
+`libX11.so.6` for its members, beside the `libX11` a GLFW program was linked
+against) therefore does not answer the loader for it, and the file the link
+read is the file the loader loads.
+
 `deploy` lists the runtime files of a package: the files a program reads from
 its own directory when it runs. A loader that reads a fixed subdirectory needs
 them there: the Vulkan loader on macOS reads driver manifests from

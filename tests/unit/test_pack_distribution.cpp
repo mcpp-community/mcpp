@@ -699,7 +699,9 @@ UTest xpkg_descriptor_writes_metadata_as_strings{"PackDistribution/XpkgDescripto
     if (auto&& failed = expect(fatal(bool(text))); !failed) failed << text.error();
     if (auto&& failed = expect(ne(text->find("description = \"ev\\\"il\\010os.exit() 1.0"), std::string::npos)); !failed) failed << *text;
     if (auto&& failed = expect(eq(text->find("\nos.exit()"), std::string::npos)); !failed) failed << *text;
-    if (auto&& failed = expect(ne(text->find("deps = { \"xim:okrun\" }"), std::string::npos)); !failed) failed << *text;
+    // A tree of images names no runner (xpkg 0.0.70): the host's format table starts the image.
+    if (auto&& failed = expect(eq(text->find("deps = {"), std::string::npos)); !failed) failed << *text;
+    if (auto&& failed = expect(ne(text->find("{ file = \"lib/${arch}/evil.oke\", format = \"ok\" }"), std::string::npos)); !failed) failed << *text;
 }};
 
 // The compression fits the container the merge writes and the name it is
@@ -763,7 +765,9 @@ UTest an_entry_names_where_the_package_runs{"PackDistribution/AnEntryNamesWhereT
     expect(eq(a.pkg.runsOnWith.at("okrun").size(), hosts.size()));
     auto v = d::xpkg_descriptor({ a }, "https://example.org/v0.1.1");
     if (auto&& failed = expect(fatal(bool(v))); !failed) failed << v.error();
-    if (auto&& failed = expect(ne(v->find("deps = { \"xim:okrun\" }"), std::string::npos)); !failed) failed << *v;
+    // Where it needs the machine's runner it still names no runner: the host's format table
+    // starts an ok image wherever it lists the platform (xpkg 0.0.70).
+    if (auto&& failed = expect(eq(v->find("deps = {"), std::string::npos)); !failed) failed << *v;
 
     // A platform that states no hosts for its runner is read as every system
     // of each architecture, as before runs_on existed.
@@ -789,8 +793,9 @@ UTest xpkg_descriptor_names_the_command_and_the_archive_top{"PackDistribution/Xp
     auto u = d::xpkg_descriptor({ uni }, "https://example.org/v0.0.18");
     if (auto&& failed = expect(fatal(bool(u))); !failed) failed << u.error();
     if (auto&& failed = expect(ne(u->find("name = \"mcppls\""), std::string::npos)); !failed) failed << *u;
-    if (auto&& failed = expect(ne(u->find("xvm.add(\"mcppls\", opts)"), std::string::npos)); !failed) failed << *u;
-    if (auto&& failed = expect(ne(u->find("opts.alias = \"mcppls.exe\""), std::string::npos)); !failed) failed << *u;
+    // Registered by its image, one template over the architectures; no launcher, no alias.
+    if (auto&& failed = expect(ne(u->find("xvm.add(\"mcppls\", { file = \"lib/${arch}/mcppls.oke\", format = \"ok\" })"), std::string::npos)); !failed) failed << *u;
+    if (auto&& failed = expect(eq(u->find("opts.alias"), std::string::npos)); !failed) failed << *u;
     if (auto&& failed = expect(ne(u->find("for _, ext in ipairs({ \".zip\" }) do"), std::string::npos)); !failed) failed << *u;
     if (auto&& failed = expect(ne(u->find("local top = pkginfo.install_file()"), std::string::npos)); !failed) failed << *u;
     if (auto&& failed = expect(ne(u->find("os.mv(top, pkginfo.install_dir())"), std::string::npos)); !failed) failed << *u;

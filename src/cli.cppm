@@ -1550,14 +1550,6 @@ int run(int argc, char** argv) {
         // prepares, and the fast paths that would skip that record.
         else if (a == "--managed-only")
             mcpp::invocation::set("MCPP_MANAGED_ONLY", "1");
-        // --jobs rides the same side channel as --offline, for the same reason
-        // recorded there: its consumer is deep in mcpp.build.execute and
-        // threading a parameter down would touch every caller in between.
-        // Accepts `--jobs N`, `--jobs=N`, `-j N` and `-jN`.
-        else if (a == "--jobs" || a == "-j") {
-            if (i + 1 < argc) mcpp::invocation::set("MCPP_JOBS", argv[++i]);
-        }
-        else if (a.starts_with("--jobs=")) mcpp::invocation::set("MCPP_JOBS", std::string(a.substr(7)));
         // --toolchain rides the same channel, for the same reason: its consumer
         // is deep inside prepare's resolution and threading a parameter down
         // would touch every caller in between.
@@ -1586,8 +1578,6 @@ int run(int argc, char** argv) {
         }
         else if (a.starts_with("--host-platform="))
             mcpp::invocation::set("MCPP_HOST_PLATFORM", std::string(a.substr(16)));
-        else if (a.starts_with("-j") && a.size() > 2)
-            mcpp::invocation::set("MCPP_JOBS", std::string(a.substr(2)));
         // --play-game rides the same channel: its value is optional
         // (`--play-game` chooses a game, `--play-game=snake` names one), which
         // the parser's options do not express, and its consumer is the build's
@@ -2140,6 +2130,13 @@ int run(int argc, char** argv) {
     // action: the sheet needs no project, no home and no network.
     if (auto answered = app.answer_flags(*parsed)) return *answered;
     mcpp::cli::record_invocation(app, *parsed);
+    // --jobs rides the same side channel as --offline, for the same reason
+    // recorded there: its consumer is deep in mcpp.build.execute and threading
+    // a parameter down would touch every caller in between. It is taken from
+    // the parse: cmdline 0.5.0 reads `-j4` and `-vj4` as POSIX does, so no
+    // word is split here a second time (mcpplibs/cmdline#21).
+    for (const auto* m = &*parsed; m; m = m->subcommand_matches.get())
+        if (auto jobs = m->value("jobs")) mcpp::invocation::set("MCPP_JOBS", std::string(*jobs));
     const int action_rc = app.run(*parsed);
     // The run's closing notices come last, after everything the command
     // printed, whatever its exit status (see mcpp::diag::closing).

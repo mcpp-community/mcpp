@@ -1981,13 +1981,11 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
         std::vector<std::string> pairs = carried ? pkg.runsOnSelf : std::vector<std::string>{};
         if (!carried)
             for (auto const& [r, hosts] : pkg.runsOnWith) pairs.insert(pairs.end(), hosts.begin(), hosts.end());
-        // The runner is a package of the index's own namespace; a bare name
-        // turns ambiguous as soon as a second index the home lists has one
-        // (xim-pkgindex refuses it: check-dep-namespace).
-        std::string deps;
-        if (!carried)
-            deps = std::format("            deps = {{ \"xim:{}\" }},\n",
-                               lua_text(std::filesystem::path(first.runner.front()).stem().string()));
+        // No runner in deps (xpkg 0.0.70, design 2026-12-11 §7.7): the entry
+        // registers its image with `format = "ok"`, and the host's format table
+        // starts it -- by default xlings' own entry. A recipe names a runner
+        // (`runner = ...`, then in deps too) only to require a version of one.
+        const std::string deps;
         for (auto [system, key] : { std::pair{"linux", "linux"}, std::pair{"macos", "macosx"},
                                     std::pair{"windows", "windows"} }) {
             std::vector<std::string> systemArchs;
@@ -2067,10 +2065,18 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
     // systems may place it apart (a Windows program at the root, a POSIX one
     // under bin/ beside the root's convenience script); the entry then names
     // each system's directory.
-    std::string bindir = "\"bin\"", alias, bindirs;
+    std::string bindir = "\"bin\"", alias, bindirs, image;
     if (tree) {
-        alias = std::format("if os.host() == \"windows\" then opts.alias = \"{}.exe\" end\n    ",
-                            lua_text(command));
+        // The image by its file, one template over the architectures
+        // (`lib/${arch}/<name>.oke`): the host expands `${arch}`.
+        for (auto const& [arch, path] : first.entry) {
+            auto t = std::filesystem::path(path).generic_string();
+            if (auto at = t.find(arch); at != std::string::npos) t.replace(at, arch.size(), "${arch}");
+            if (!image.empty() && image != t)
+                return std::unexpected(std::format("the images' paths differ beyond the architecture ({} and {})",
+                                                   image, t));
+            image = t;
+        }
     } else {
         std::map<std::string, std::string> dirOf;   // system -> the program's directory
         for (auto const& a : assets) {
@@ -2114,8 +2120,7 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
         "{5}\n"
         "function config()\n"
         "{9}"
-        "    local opts = {{ bindir = path.join(pkginfo.install_dir(), {6}) }}\n"
-        "    {7}xvm.add(\"{0}\", opts)\n"
+        "{10}"
         "    return true\n"
         "end\n\n"
         "function uninstall()\n"
@@ -2124,7 +2129,10 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
         "end\n",
         lua_text(command), lua_text(first.version),
         tree ? std::format(", one package for every system ({})", lua_text(first.platform)) : std::string(),
-        lua_list(archs), xpm, install_lua(*exts), bindir, alias, lua_text(first.name), bindirs);
+        lua_list(archs), xpm, install_lua(*exts), bindir, alias, lua_text(first.name), bindirs,
+        tree ? std::format("    xvm.add(\"{}\", {{ file = \"{}\", format = \"ok\" }})\n", lua_text(command), lua_text(image))
+             : std::format("    local opts = {{ bindir = path.join(pkginfo.install_dir(), {}) }}\n    {}xvm.add(\"{}\", opts)\n",
+                           bindir, alias, lua_text(command)));
 }
 
 // ─── --merge ──────────────────────────────────────────────────────────────

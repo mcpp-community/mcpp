@@ -139,6 +139,16 @@ UTest keeps_link_search_transitive_search_and_runtime_search_separate{"LinkInten
     expect(eq(elf.find("-L/contract/run"), std::string::npos)) << elf;
     expect(eq(elf.find("widget.dll"), std::string::npos)) << elf;
 
+    // The caller that places the run-time search itself (ELF: after `$ORIGIN`) asks for the rest.
+    auto elfWithout = mcpp::build::render_link_intent_flags(
+        intent, mcpp::build::LinkIntentFlavor::Elf, false);
+    expect(ne(elfWithout.find("-L/contract/link"), std::string::npos)) << elfWithout;
+    expect(eq(elfWithout.find("/contract/run"), std::string::npos)) << elfWithout;
+    expect(eq(mcpp::build::render_runtime_search_dirs(intent, mcpp::build::LinkIntentFlavor::Elf),
+              " -Wl,-rpath,/contract/run"));
+    expect(eq(mcpp::build::render_runtime_search_dirs(intent, mcpp::build::LinkIntentFlavor::PeMsvc),
+              ""));
+
     auto macho = mcpp::build::render_link_intent_flags(
         intent, mcpp::build::LinkIntentFlavor::MachO);
     expect(ne(macho.find("-Wl,-rpath,/contract/run"), std::string::npos))

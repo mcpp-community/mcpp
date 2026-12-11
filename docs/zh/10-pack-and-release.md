@@ -878,7 +878,10 @@ Authenticode 可以签名它。Linux 与 macOS 经 shell 启动它：`sh pg-0.1.
 
 `mcpp emit xpkg --package <归档> [--package …] --url <前缀> [-o <文件>]` 由本命令写出的包的
 `mcpp-package.json` 生成 xim-pkgindex 条目（spec 2）。树是一个资产，每个系统一项只写 `runs_on` 覆盖到的架构，
-包不携带运行器时以运行器为依赖（`deps = { "xim:okrun" }`），`runs_on` 为空的树被拒绝；各系统各架构一个的包，每个系统一项，一个带 `${arch}` 的
+`runs_on` 为空的树被拒绝。树以文件与格式注册它的映像，`xvm.add("<name>", { file = "lib/${arch}/<name>.oke", format = "ok" })`
+（xpkg 0.0.70，设计 openxlings/xlings 2026-12-11 §7）：由宿主的格式表启动它，所以条目不再写运行器，也不再有运行器依赖
+（2026.12.12.1+；此前写 `deps = { "xim:okrun" }`，并在 `bin/` 下注册启动器）。发布这种条目的索引把 `requires.xlings.min` 提到第一个读
+`format` 的 xlings。各系统各架构一个的包，每个系统一项，一个带 `${arch}` 的
 URL 与每个架构的 sha256。安装把归档的顶层目录移到位，并向 xvm 注册程序（Windows 上为 `bin/<name>.exe`）；各系统的包
 把程序放在不同目录时（Windows 的程序在包根，POSIX 的程序在 `bin/`），按系统注册各自的目录。每个归档各以一个
 `--package` 给出。Linux、macOS 或 Windows 目标的单腿包按三元组的系统与架构描述。程序不是任何系统的程序的包被
