@@ -1723,6 +1723,7 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
     sub.inherited_runtime_binding = std::make_shared<
         const mcpp::runtime::RuntimeBinding>(
             state.runtimeBindingSnapshot);
+    sub.inherited_lock = state.lockReadPath.empty() ? state.overrides.inherited_lock : state.lockReadPath;
     sub.tool_chain    = state.overrides.tool_chain.empty()
         ? std::format("root → {}:{}", ctx.depName, ctx.toolName)
         : std::format("{} → {}:{}", state.overrides.tool_chain, ctx.depName,

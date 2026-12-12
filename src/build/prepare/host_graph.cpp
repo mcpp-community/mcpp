@@ -933,6 +933,7 @@ build_group(PrepareState& state, const fs::path& dir, const std::vector<Program>
     sub.build_program_graph = true;
     sub.host_programs_root = host_root(state);
     sub.project_index_root = state.projectIndexRoot();
+    sub.inherited_lock = state.lockReadPath.empty() ? state.overrides.inherited_lock : state.lockReadPath;
     for (auto const& p : all) sub.workspace_members.push_back(p.member);
 
     auto reproduce = [&] {

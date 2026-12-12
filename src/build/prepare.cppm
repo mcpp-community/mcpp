@@ -1003,6 +1003,12 @@ export struct BuildOverrides {
     // build that asked, whose indices it shares and whose store already holds
     // what they installed.
     std::filesystem::path project_index_root;
+    // The lock of the build that asked. A sub-build plans in a directory of its own (under
+    // `target/.build-mcpp/host/`, or under the cache when the plan is described), whose lock
+    // may not exist yet; the asking build's lock answers which commit a git branch was at, so
+    // an offline plan of the build programs resolves what the project already resolved. Its
+    // own lock, where it has one, wins.
+    std::filesystem::path inherited_lock;
     // Nested source/tool builds inherit the consumer root's local development
     // OS. A dependency's own [xlings].subos is never consulted or propagated.
     std::shared_ptr<const mcpp::provider::runtime::RuntimeSelection>

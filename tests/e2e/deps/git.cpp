@@ -374,6 +374,35 @@ int main() {
         expect(e2e::contains(s::text(run2), "value 2")) << "C: the build after mcpp update did not take the branch's tip";
     };
 
+    "1084 a build program's git branch is described at the project's locked commit"_test[s::gcc] = [] {
+        // A build program reaching a git branch is planned, when the project is described, in a
+        // directory of its own under the cache, which has no lock: the project's lock answers
+        // which commit the branch was at, as it does for the build. Measured in mcpp-plugins'
+        // editor lane, where the description is offline and a branch two edges away was refused
+        // for want of `git ls-remote`; observed here as the commit the description builds with.
+        const auto tmp = s::case_dir();
+        s::project leaf{tmp / "leaf", {{"mcpp.toml", "[package]\nname    = \"leaf\"\nversion = \"0.1.0\"\n[targets.leaf]\nkind = \"lib\"\n"},
+                                       {"src/leaf.cppm", "export module leaf;\nexport int leaf_value() { return 1; }\n"}}};
+        git(leaf.dir(), {"init", "--quiet", "-b", "main"});
+        git(leaf.dir(), {"add", "-A"});
+        git(leaf.dir(), {"commit", "--quiet", "-m", "one"});
+        // The program's library reaches the branch, as mcpp-plugins reaches mcpplibs.os.
+        s::project mid{tmp / "mid", {{"src/mid.cppm", "export module mid;\nimport leaf;\nexport int mid_value() { return leaf_value(); }\n"}}};
+        mid.write("mcpp.toml", std::format("[package]\nname    = \"mid\"\nversion = \"0.1.0\"\n[targets.mid]\nkind = \"lib\"\n[dependencies]\nleaf = {{ git = \"file://{}\", branch = \"main\" }}\n", leaf.dir().generic_string()));
+        s::project app{tmp / "app", {{"src/main.cpp", "int main() { return 0; }\n"},
+                                     {"build.mcpp", "import mcpp;\nimport mid;\nimport std;\nint main() { mcpp::cxxflag(std::format(\"-DLEAF_VALUE={}\", mid_value()).c_str()); }\n"}}};
+        app.write("mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n[build-dependencies]\nmid = {{ path = \"{}\", host-module = true }}\n", mid.dir().generic_string()));
+        expect(fatal(e2e::succeeded(app.mcpp({"build"})))) << "the first build";
+        const auto one = git(leaf.dir(), {"rev-parse", "HEAD"});
+        expect(fatal(e2e::contains(app.read("mcpp.lock"), "branch=main@" + one))) << "A: mcpp.lock does not hold the build program's branch";
+        leaf.write("src/leaf.cppm", "export module leaf;\nexport int leaf_value() { return 2; }\n");
+        git(leaf.dir(), {"commit", "--quiet", "-am", "two"});
+        const auto described = app.mcpp({"emit", "build-database", "--format", "json"});
+        expect(fatal(e2e::succeeded(described))) << "B: emit build-database: " << described.err;
+        expect(e2e::contains(described.out, "-DLEAF_VALUE=1")) << "B: the description did not build the program at the locked commit";
+        expect(s::lacks(described.out, "-DLEAF_VALUE=2")) << "B: the description moved to the branch's new tip";
+    };
+
     "944 a root checkout answers a version the index lacks"_test[s::gcc] = [] {
         // A dependency's request by version is answered by the root's path or git checkout of
         // the package, whether or not the index carries it; an unsatisfied requirement is still

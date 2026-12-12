@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+## [2026.12.13.2] - 2026-12-13
+
+### Fixed
+
+- A project described (`mcpp emit build-database`, what an editor asks offline) plans its build programs
+  in a directory under the cache that has no lock; a git branch a build program's library reaches was then
+  resolved again --- refused offline for want of `git ls-remote`, or taken at the branch's new tip. The
+  build programs' plan now reads the project's lock beneath its own, so the description uses the commit
+  the build used. Measured in mcpp-plugins' editor lane, whose rules reach `mcpplibs.os` by branch.
+
 ## [2026.12.13.1] - 2026-12-13
 
 ### Added

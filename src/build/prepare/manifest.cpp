@@ -721,6 +721,16 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
             state.lockReadPath = lockPath;
             state.lockReadText = std::move(*text);
         }
+        // The asking build's git anchors, beneath this plan's own (BuildOverrides::inherited_lock).
+        // Read after this plan's lock below, so an entry of its own is kept.
+        const auto inherit_git_anchors = [&] {
+            auto const& from = state.overrides.inherited_lock;
+            if (from.empty() || from == lockPath || !std::filesystem::exists(from)) return;
+            if (auto lock = mcpp::pm::load(from); lock)
+                for (auto const& p : lock->packages)
+                    if (auto parsed = mcpp::pm::parse_git_source(p.source); parsed)
+                        state.gitLockAnchors.try_emplace(p.name, std::move(*parsed));
+        };
         if (std::filesystem::exists(lockPath)) {
             if (auto lock = mcpp::pm::load(lockPath); lock) {
                 for (auto const& p : lock->packages) {
@@ -748,6 +758,7 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
                     "delete mcpp.lock and rebuild to regenerate it");
             }
         }
+        inherit_git_anchors();
     }
 
     // Global-cache mode: --cache > MCPP_BUILD_CACHE > [build] cache > global.
