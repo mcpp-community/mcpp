@@ -397,6 +397,26 @@ anything is compiled (mcpp 2026.11.3.1; an older engine does not check it):
 requires = ["mcpp:compiler-runtime=compiler-rt"]
 ```
 
+### observes: told of a layer, requiring nothing (mcpp 2026.12.13.1+)
+
+A package whose build program describes the build it is part of, and which is
+also built where nothing provides the layer, observes it instead of requiring it:
+
+```toml
+[package]
+observes = ["mcpp:kernel-abi"]
+```
+
+Its build program reads what a requiring package's reads ([30](30-build-mcpp.md)):
+`MCPP_KERNEL_ABI` (the implementation, `openkal`), `MCPP_KERNEL_ABI_PROVIDER` (the
+package, `openkal-linux@0.28.0`) and `MCPP_KERNEL_ABI_INTERFACES`, each empty where
+nothing in the build supplies them. Nothing is checked or added: no default
+provider joins the graph, and a build without a provider is not refused. openkal
+observes the layer for `openkal.buildinfo`, the constants of the implementation a
+program was built over; a library built from the specification alone reads empty
+values. The entry is the layer's name alone, and `mcpp:kernel-abi` is the one a
+build program is told of; anything else is refused where the manifest is read.
+
 ### One C++ runtime per process (mcpp 2026.10.26.1+)
 
 Two Itanium C++ runtimes — libstdc++, and libc++ with libc++abi — define the

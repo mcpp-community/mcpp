@@ -257,7 +257,9 @@
   （根包是平台包时为其自身，否则为目标所选的平台）。
 - 构建记录与 `plan` 事件的 `configuration.target` 为 `{request, identity, provider, priority, fallback}`；本机构建为 `null`。
 - 构建程序读 `MCPP_TARGET_PROVIDER`（`mcpp::target_provider()`）。
-- 声明 `requires = ["mcpp:kernel-abi=…"]` 的包，其构建程序读 `MCPP_KERNEL_ABI_INTERFACES`（`mcpp::kernel_abi_interfaces()`）：
+- 声明 `requires = ["mcpp:kernel-abi=…"]` 或 `observes = ["mcpp:kernel-abi"]`（v1.11，观察不构成需求）的包，其构建程序读
+  `MCPP_KERNEL_ABI`（所解析到的实现名）、`MCPP_KERNEL_ABI_PROVIDER`（提供该层的包 `<name>@<version>`，系统或加载器提供时为空）与
+  `MCPP_KERNEL_ABI_INTERFACES`（`mcpp::kernel_abi_interfaces()`）：
   所解析的 kernel-abi 提供者的 `provides-interfaces`，该层是系统自身时为系统表的 `interfaces`，以 `;` 连接；总是设置，
   空为未知（v1.1；系统表 v1.9）。
 - `mcpp.lock` 以 `[target."<request>"] identity, provider` 记录每个请求得到的身份；`--locked` 下选择另一身份的构建被拒绝，
@@ -287,3 +289,4 @@
 | 1.8 | 2026-11-22 | mcpp 2026.11.22.1（设计 2026-11-22 §4）：`i686-windows-msvc` 为 preview 行；执行关系表中 `windows-x86_64` 执行 `i686`（§2.4）。 |
 | 1.10 | 2026-11-27 | mcpp 2026.11.27.1（mcpp#907）：行的 `dlopen-static-tls`；内置 glibc 行为 512 |
 | 1.9 | 2026-11-23 | mcpp 2026.11.23.1（设计 2026-11-22 §3.4、§3.17）：系统表的 `kernel-abi`（测量、载荷布局、包）与 `interfaces`；`MCPP_KERNEL_ABI_INTERFACES` 在系统供给该层时取系统表的 `interfaces`；裸机行的 `--target` 取 `clang-triple`，平台定义的裸机行不写机器描述时也给出目标（mcpp#1006）；平台定义的行取其提供者的 `linkage` |
+| 1.11 | 2026-12-13 | `[package] observes = ["mcpp:kernel-abi"]`：构建程序被告知该层而不需求它；`MCPP_KERNEL_ABI` 与 `MCPP_KERNEL_ABI_PROVIDER` |

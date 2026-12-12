@@ -2018,6 +2018,26 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             if (auto cap = mcpp::targetside::parse_capability(entry); !cap)
                 m.unknownCapabilities.push_back(entry);
     }
+    // [package] observes -- see Manifest::observes. A layer name alone, and only a
+    // layer whose facts a build program is given: an entry that cannot be read is
+    // refused rather than read as nothing, which would be indistinguishable from
+    // a layer nothing provides.
+    if (doc->get("package.observes")) {
+        auto v = doc->get_string_array("package.observes");
+        if (!v)
+            return std::unexpected(error(origin,
+                "[package] observes must be an array of layer names such as [\"mcpp:kernel-abi\"]"));
+        for (auto const& entry : *v) {
+            auto cap = mcpp::targetside::parse_capability(entry);
+            if (!cap) return std::unexpected(error(origin, std::format("[package] observes: {}", cap.error())));
+            if (!*cap || (*cap)->layer != mcpp::targetside::CapLayer::KernelAbi || !(*cap)->interfaceName.empty())
+                return std::unexpected(error(origin, std::format(
+                    "[package] observes: `{}` is not a layer a build program is told of.\n"
+                    "       The one it is told of is `mcpp:kernel-abi` (no `=<implementation>`: "
+                    "observing requires nothing).", entry)));
+        }
+        m.observes = *v;
+    }
     // [package] requires_abi -- see Manifest::requiresAbiThreads /
     // Manifest::requiresAbiExceptions.
     if (auto* ra = doc->get("package.requires_abi")) {
@@ -2326,7 +2346,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // MUST stay in sync with the `doc->get_*("package.<key>")` reads above.
     static constexpr std::string_view kKnownPackageKeys[] = {
         "accelerators", "agent_skill_doc", "authors", "c-environment", "description", "exclusive",
-        "license", "license_files", "mcpp", "metadata", "name", "namespace", "platforms", "provides",
+        "license", "license_files", "mcpp", "metadata", "name", "namespace", "observes", "platforms", "provides",
         "repo", "requires", "requires_abi", "standard", "std-compat-module",
         "std-module", "std-module-flags", "version",
     };

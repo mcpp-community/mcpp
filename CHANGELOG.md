@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- `[package] observes = ["mcpp:kernel-abi"]`: the package's build program is told what provides the
+  kernel-abi layer, with nothing required of it. A specification that describes the build it is part
+  of (openkal's `openkal.buildinfo`) is also built alone, where `requires` would refuse the build. An
+  entry other than `mcpp:kernel-abi` (an implementation name, another layer) is refused where the
+  manifest is read.
+- `MCPP_KERNEL_ABI` (`mcpp::kernel_abi()`) and `MCPP_KERNEL_ABI_PROVIDER`
+  (`mcpp::kernel_abi_provider()`): for a package that requires or observes the layer, the
+  implementation it resolved to (`openkal`) and the package that supplies it (`openkal-linux@0.28.0`),
+  beside `MCPP_KERNEL_ABI_INTERFACES`.
+
 ## [2026.12.12.1] - 2026-12-12
 
 ### Changed

@@ -1275,7 +1275,9 @@ mcpp 会把它自己构建时用的**同一份** std 模块暂存过来，缓存
 | `MCPP_TARGET_ARCH` *(0.0.100+)* | `mcpp::target_arch()` | 目标的 arch 段（GNU 拼写：`x86_64`、`aarch64`…） |
 | `MCPP_TARGET_ENV` *(0.0.100+)* | `mcpp::target_env()` | 目标的 env 段（`gnu`/`musl`/`msvc`）；三元组无 env 段（macOS）时为空串 |
 | `MCPP_TARGET_PROVIDER` *(2026.11.9.1+)* | `mcpp::target_provider()` | 选择为目标身份给出的提供者（`openkal`、`musl-gcc`、`msvc` 等；SPEC-016 §4）；宿主自身的构建为空串 |
-| `MCPP_KERNEL_ABI_INTERFACES` *(2026.11.10.1+)* | `mcpp::kernel_abi_interfaces()` | 声明 `requires = ["mcpp:kernel-abi=..."]` 的包：所解析的 kernel-abi 提供者的 `provides-interfaces`，以 `;` 连接（`openkal.fs;openkal.process;...`）。总是设置；提供者未声明清单或包没有该需求时为空，程序把空读作「未知」，按全部接口绑定 |
+| `MCPP_KERNEL_ABI_INTERFACES` *(2026.11.10.1+)* | `mcpp::kernel_abi_interfaces()` | 声明 `requires = ["mcpp:kernel-abi=..."]` 或 `observes = ["mcpp:kernel-abi"]`（2026.12.13.1）的包：所解析的 kernel-abi 提供者的 `provides-interfaces`，以 `;` 连接（`openkal.fs;openkal.process;...`）。总是设置；提供者未声明清单，或包既不需求也不观察该层时为空，程序把空读作「未知」，按全部接口绑定 |
+| `MCPP_KERNEL_ABI` *(2026.12.13.1+)* | `mcpp::kernel_abi()` | 同上的包：该层所解析到的实现，按提供它的包所写的名字（openkal 的实现为 `openkal`）；其他情况为空，由系统提供该层时也可能为空 |
+| `MCPP_KERNEL_ABI_PROVIDER` *(2026.12.13.1+)* | `mcpp::kernel_abi_provider()` | 同上的包：提供该层的包，`<name>@<version>`（`openkal-linux@0.28.0`）；由系统或镜像的加载器提供时为空 |
 | `MCPP_HOST` | `mcpp::host()` | 宿主三元组 |
 | `MCPP_PROFILE` | `mcpp::profile()` | 生效 profile 名（`dev`/`release`/…） |
 | `MCPP_TARGET_SDK` *(2026.11.14.1+)* | `mcpp::target_sdk()` | 链接以 `-isysroot` 指名的 SDK（macOS 主机上的 Mach-O 链接）；不指名时为空串。提供某个系统库存根的包只在它为空时提供：不为空时链接中已有 SDK 的完整库 |

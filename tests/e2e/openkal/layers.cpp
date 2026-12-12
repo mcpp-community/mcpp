@@ -203,28 +203,54 @@ E2E layers{"layers", s::home_fixture, [] {
     };
 
     "1056 a runner reads the interfaces its implementation provides"_test[s::gcc] = [] {
-        // The build program of a package that requires the kernel-abi layer reads the provider's
-        // `provides-interfaces` (`mcpp::kernel_abi_interfaces()`, ';'-joined); a package that
-        // does not require it reads nothing; a provider stating no list gives nothing.
+        // The build program of a package that requires the kernel-abi layer, or observes it
+        // (`observes = ["mcpp:kernel-abi"]`, which requires nothing), reads the implementation the
+        // layer resolved to (`mcpp::kernel_abi()`), the package that supplies it
+        // (`mcpp::kernel_abi_provider()`, `<name>@<version>`) and its `provides-interfaces`
+        // (`mcpp::kernel_abi_interfaces()`, ';'-joined); a package that does neither reads nothing;
+        // a provider stating no list gives no interfaces.
         const auto program = [](std::string_view name, std::string_view requires_line) -> std::vector<std::pair<std::string, std::string>> {
             return {{std::format("{}/mcpp.toml", name), std::format("[package]\nname     = \"{0}\"\nversion  = \"0.1.0\"\n{1}\n\n[targets.{0}]\nkind = \"lib\"\n", name, requires_line)},
                     {std::format("{0}/src/{0}.c", name), std::format("int {}_fn(void) {{ return 2; }}\n", name)},
-                    {std::format("{}/build.mcpp", name), std::format("import std;\nimport mcpp;\nint main() {{ std::println(\"mcpp:warning={} sees [{{}}]\", mcpp::kernel_abi_interfaces()); }}\n", name)}};
+                    {std::format("{}/build.mcpp", name), std::format("import std;\nimport mcpp;\nint main() {{ std::println(\"mcpp:warning={} sees [{{}}] [{{}}] [{{}}]\", mcpp::kernel_abi(), mcpp::kernel_abi_provider(), mcpp::kernel_abi_interfaces()); }}\n", name)}};
         };
         const auto impl = "[package]\nname     = \"impl\"\nversion  = \"0.1.0\"\nprovides = [\"mcpp:kernel-abi=toykernel\"]\n\n[kernel-abi]\nprovides-interfaces = [\"openkal.abort\", \"openkal.fs\"]\n\n[targets.impl]\nkind = \"lib\"\n";
         s::project p({{"impl/mcpp.toml", impl},
                       {"impl/src/k.c", "int toy_kernel(void) { return 1; }\n"},
-                      {"app/mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nimpl   = { path = \"../impl\" }\nrunner = { path = \"../runner\" }\nother  = { path = \"../other\" }\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n"},
+                      {"app/mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nimpl    = { path = \"../impl\" }\nrunner  = { path = \"../runner\" }\nwatcher = { path = \"../watcher\" }\nother   = { path = \"../other\" }\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n"},
                       {"app/src/main.c", "int main(void) { return 0; }\n"}});
         for (const auto& [file, content] : program("runner", "requires = [\"mcpp:kernel-abi=toykernel\"]")) p.write(file, content);
+        for (const auto& [file, content] : program("watcher", "observes = [\"mcpp:kernel-abi\"]")) p.write(file, content);
         for (const auto& [file, content] : program("other", "")) p.write(file, content);
         auto out = s::text(p.mcpp_in("app", {"build"}));
-        expect(fatal(e2e::contains(out, "runner sees [openkal.abort;openkal.fs]"))) << "the requiring package did not read the list: " << out;
-        expect(fatal(e2e::contains(out, "other sees []"))) << "a package that does not require the layer read something: " << out;
+        expect(fatal(e2e::contains(out, "runner sees [toykernel] [impl@0.1.0] [openkal.abort;openkal.fs]"))) << "the requiring package did not read the layer: " << out;
+        expect(fatal(e2e::contains(out, "watcher sees [toykernel] [impl@0.1.0] [openkal.abort;openkal.fs]"))) << "the observing package did not read the layer: " << out;
+        expect(fatal(e2e::contains(out, "other sees [] [] []"))) << "a package that neither requires nor observes the layer read something: " << out;
         // `sed -i '/^\[kernel-abi\]$/,/^provides-interfaces/d'`
         p.write("impl/mcpp.toml", "[package]\nname     = \"impl\"\nversion  = \"0.1.0\"\nprovides = [\"mcpp:kernel-abi=toykernel\"]\n\n\n[targets.impl]\nkind = \"lib\"\n");
         out = s::text(p.mcpp_in("app", {"build"}));
-        expect(fatal(e2e::contains(out, "runner sees []"))) << "an unstated list was not empty: " << out;
+        expect(fatal(e2e::contains(out, "runner sees [toykernel] [impl@0.1.0] []"))) << "an unstated list was not empty: " << out;
+        // Observing requires nothing: without a provider the observing package builds and reads
+        // no provider.
+        p.write("app/mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nwatcher = { path = \"../watcher\" }\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n");
+        auto alone = p.mcpp_in("app", {"build"});
+        out = s::text(alone);
+        expect(fatal(e2e::succeeded(alone))) << "an observing package without a provider was refused: " << out;
+        expect(fatal(e2e::contains(out, "watcher sees ["))) << "the observing package's program did not run: " << out;
+        expect(fatal(!e2e::contains(out, "@0.1.0]"))) << "a provider was named where none is in the graph: " << out;
+    };
+
+    "1056b observes names a layer alone"_test[s::gcc] = [] {
+        // `observes` takes `mcpp:kernel-abi` and nothing else: an implementation name or another
+        // layer is refused where the manifest is read.
+        for (const auto& [entry, why] : {std::pair{"mcpp:kernel-abi=openkal", "an implementation name"},
+                                         std::pair{"mcpp:c-abi", "another layer"}}) {
+            s::project p({{"mcpp.toml", std::format("[package]\nname     = \"w\"\nversion  = \"0.1.0\"\nobserves = [\"{}\"]\n\n[targets.w]\nkind = \"lib\"\n", entry)},
+                          {"src/w.c", "int w(void) { return 0; }\n"}});
+            auto r = p.mcpp({"build"});
+            expect(fatal(!e2e::succeeded(r))) << why << " was accepted: " << s::text(r);
+            expect(fatal(e2e::contains(s::text(r), "is not a layer a build program is told of"))) << s::text(r);
+        }
     };
 
     "1059 a base package states the layers beside its c library"_test[s::llvm] = [] {

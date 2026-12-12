@@ -656,9 +656,18 @@ inline const char* target_env()                   { return env_or("MCPP_TARGET_E
 inline const char* target_provider()              { return env_or("MCPP_TARGET_PROVIDER"); }
 // The interfaces the kernel-abi layer's provider states it provides
 // (`[kernel-abi] provides-interfaces`), joined by ';', for a package that
-// requires the layer; "" when unknown -- the provider states no list, or the
-// package does not require the layer. A runner of images binds exactly these.
+// requires or observes the layer; "" when unknown -- the provider states no
+// list, or the package neither requires nor observes the layer. A runner of
+// images binds exactly these.
 inline const char* kernel_abi_interfaces()        { return env_or("MCPP_KERNEL_ABI_INTERFACES"); }
+// The implementation the kernel-abi layer resolved to, as the package supplying
+// it names it (`openkal` for an implementation of openkal), for a package that
+// requires or observes the layer (2026.12.13.1); "" otherwise, and it may be ""
+// where the system supplies the layer.
+inline const char* kernel_abi()                   { return env_or("MCPP_KERNEL_ABI"); }
+// The package that supplies the layer, `<name>@<version>`; "" when the system or
+// an image's loader supplies it, or the package neither requires nor observes it.
+inline const char* kernel_abi_provider()          { return env_or("MCPP_KERNEL_ABI_PROVIDER"); }
 inline const char* host()                         { return env_or("MCPP_HOST"); }
 inline const char* profile()                      { return env_or("MCPP_PROFILE"); }
 // The device axis of this build: `cuda12.9+{sm_89} ptx>=89`, or "" when the

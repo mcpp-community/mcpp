@@ -339,6 +339,20 @@ requires = [{ layer = "mcpp:c++-abi=libstdc++", visibility = "private" }]
 requires = ["mcpp:compiler-runtime=compiler-rt"]
 ```
 
+### observes：知道一个层，不需求它（mcpp 2026.12.13.1+）
+
+一个包的构建程序描述它所在的构建，而它也会在没有任何东西提供该层的地方单独构建，它观察这个层而不是需求它：
+
+```toml
+[package]
+observes = ["mcpp:kernel-abi"]
+```
+
+它的构建程序读到需求该层的包所读到的（[30](30-build-mcpp.md)）：`MCPP_KERNEL_ABI`（实现，`openkal`）、
+`MCPP_KERNEL_ABI_PROVIDER`（包，`openkal-linux@0.28.0`）与 `MCPP_KERNEL_ABI_INTERFACES`，构建中没有供给者时各为空。
+不检查也不添加任何东西：缺省提供者不进入依赖图，没有提供者的构建不被拒绝。openkal 为 `openkal.buildinfo`（程序所基于的实现的常量）
+观察该层；只从规范构建的库读到空值。条目只写层名，`mcpp:kernel-abi` 是构建程序被告知的那一个；其他写法在读取清单时被拒绝。
+
 ### 一个进程一套 C++ 运行时（mcpp 2026.10.26.1+）
 
 两套 Itanium C++ 运行时 —— libstdc++，以及 libc++ 加 libc++abi —— 定义同样的 ABI
