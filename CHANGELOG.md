@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [2026.12.13.1] - 2026-12-13
+
 ### Added
 
 - `[package] observes = ["mcpp:kernel-abi"]`: the package's build program is told what provides the
@@ -16,7 +18,13 @@
 - `MCPP_KERNEL_ABI` (`mcpp::kernel_abi()`) and `MCPP_KERNEL_ABI_PROVIDER`
   (`mcpp::kernel_abi_provider()`): for a package that requires or observes the layer, the
   implementation it resolved to (`openkal`) and the package that supplies it (`openkal-linux@0.28.0`),
-  beside `MCPP_KERNEL_ABI_INTERFACES`.
+  beside `MCPP_KERNEL_ABI_INTERFACES`. The three are part of the build program's re-run key: a change of
+  the implementation re-runs the programs of exactly the packages that require or observe the layer.
+
+### Changed
+
+- What a build program is told of the kernel-abi layer is computed in its own unit
+  (`src/build/prepare/kernel_abi.cpp`).
 
 ## [2026.12.12.1] - 2026-12-12
 

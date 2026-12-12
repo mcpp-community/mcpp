@@ -230,6 +230,9 @@ E2E layers{"layers", s::home_fixture, [] {
         p.write("impl/mcpp.toml", "[package]\nname     = \"impl\"\nversion  = \"0.1.0\"\nprovides = [\"mcpp:kernel-abi=toykernel\"]\n\n\n[targets.impl]\nkind = \"lib\"\n");
         out = s::text(p.mcpp_in("app", {"build"}));
         expect(fatal(e2e::contains(out, "runner sees [toykernel] [impl@0.1.0] []"))) << "an unstated list was not empty: " << out;
+        // The values are part of the build program's re-run key: a change of what the implementation
+        // states re-runs the program of a package that observes the layer as well.
+        expect(fatal(e2e::contains(out, "watcher sees [toykernel] [impl@0.1.0] []"))) << "the observing package was not re-run: " << out;
         // Observing requires nothing: without a provider the observing package builds and reads
         // no provider.
         p.write("app/mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nwatcher = { path = \"../watcher\" }\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n");
