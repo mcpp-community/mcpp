@@ -2611,6 +2611,14 @@ struct Manifest {
     // alone: one image has one C library (openkal's boundary). Unioned from
     // `[package]` and every matching `[target.<sel>]`, as `requires_` is.
     std::vector<std::string>                        privateRequires;
+    // `[package] observes = ["mcpp:kernel-abi"]` (2026.12.13.1): the layers whose
+    // provider this package's build program is told of, with nothing required of
+    // it. A specification describes the build it is part of (openkal's
+    // `openkal.buildinfo`) and is built alone as well, where a requirement would
+    // refuse the build: observing reads what `requires` would read, and an
+    // unresolved layer reads as empty. A layer without an implementation name;
+    // `mcpp:kernel-abi` is the one whose facts a build program is given.
+    std::vector<std::string>                        observes;
     // `[defaults."<capability>"] <selector> = <package>` (mcpp#911 G7; SPEC-002
     // §3.6): the provider of a capability this package requires when neither
     // the graph nor the platform provides it, per target selector. The layer

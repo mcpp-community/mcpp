@@ -75,6 +75,10 @@ struct BuildProgramEnv {
     // (unknown -- every implementation provides the core interfaces, so an
     // empty value never means "none").
     std::string kernelAbiInterfaces;
+    // The rest of what kernel_abi_for tells the same package (2026.12.13.1): the
+    // implementation the layer resolved to and the package that supplies it.
+    std::string kernelAbi;
+    std::string kernelAbiProvider;
     // The resolved toolchain's payload root and the target's own C library
     // root. Both exist so a package can ASK instead of DECLARE — see
     // hostprogram::toolchain_dir / sysroot_dir for why declaring was wrong.
@@ -849,6 +853,8 @@ contract_env(const fs::path& root, const fs::path& outDir, const BuildProgramEnv
     // 2026-11-14).
     e.emplace_back("MCPP_TARGET_REQUESTED", env.targetTriple);
     e.emplace_back("MCPP_TARGET_PROVIDER", env.targetProvider);
+    e.emplace_back("MCPP_KERNEL_ABI", env.kernelAbi);
+    e.emplace_back("MCPP_KERNEL_ABI_PROVIDER", env.kernelAbiProvider);
     e.emplace_back("MCPP_KERNEL_ABI_INTERFACES", env.kernelAbiInterfaces);
     // Convenience splits of the resolved target (Cargo CARGO_CFG_TARGET_*
     // parity): parsed ONCE, in install_hook_env, through the canonical triple parser so every

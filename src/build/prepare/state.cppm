@@ -1483,9 +1483,19 @@ struct PackageInstances {
     std::vector<bool> host;
 };
 PackageInstances package_instances(const PrepareState& state);
-// The kernel-abi provider's stated interfaces for the build program of package
-// `i`, ';'-joined (E13): empty unless the package requires the layer and the
-// provider of the same instance (target or build program) states a list.
+// What the build program of package `i` is told of the kernel-abi layer (E13;
+// `observes`, 2026.12.13.1): nothing unless the package requires or observes the
+// layer. `implementation` is the name the layer resolved to (`openkal`, `linux`),
+// `provider` the package that supplies it (`<name>@<version>`, empty when the
+// system or a loader does), `interfaces` its stated `provides-interfaces`,
+// ';'-joined (empty: not stated).
+struct KernelAbiFacts {
+    std::string implementation;
+    std::string provider;
+    std::string interfaces;
+};
+KernelAbiFacts kernel_abi_for(const PrepareState& state, std::size_t i);
+// The `interfaces` of kernel_abi_for.
 std::string kernel_abi_interfaces_for(const PrepareState& state, std::size_t i);
 // Whether the dependency graph supplies the target's system: a C library on
 // any target, a kernel interface where the target has no system of its own.

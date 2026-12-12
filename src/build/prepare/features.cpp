@@ -231,48 +231,7 @@ bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
     return a.lexically_normal() == b.lexically_normal();
 }
 
-bool names_layer(const std::vector<std::string>& entries, std::string_view layer) {
-    for (auto const& e : entries) {
-        std::string_view v = e;
-        if (v.starts_with(layer) && (v.size() == layer.size() || v[layer.size()] == '=')) return true;
-    }
-    return false;
-}
 } // namespace
-
-std::string kernel_abi_interfaces_for(const PrepareState& state, std::size_t i) {
-    constexpr std::string_view layer = "mcpp:kernel-abi";
-    if (i >= state.packages.size()) return {};
-    const auto& m = state.packages[i].manifest;
-    if (!names_layer(m.requires_, layer) && !names_layer(m.privateRequires, layer)) return {};
-    // The provider of the instance the requiring package is built in: a graph
-    // may hold the target's implementation and the build programs' one.
-    const auto inst = package_instances(state);
-    const bool target = i < inst.target.size() && inst.target[i];
-    for (std::size_t p = 0; p < state.packages.size(); ++p) {
-        const auto& pm = state.packages[p].manifest;
-        if (!names_layer(pm.provides, layer)) continue;
-        const bool same = target ? (p < inst.target.size() && inst.target[p])
-                                 : (p < inst.host.size() && inst.host[p]);
-        if (!same) continue;
-        std::string joined;
-        for (auto const& name : pm.kernelAbiProvidesInterfaces) {
-            if (!joined.empty()) joined += ';';
-            joined += name;
-        }
-        return joined;
-    }
-    // No package supplies the layer to the target: the system does, and its
-    // row states the interfaces (design 2026-11-22 §3.17).
-    auto const& l = state.resolvedTargetSide.kernelAbi;
-    if (!target || !state.targetSideResolved || l.fromGraph() || !l.interfacesStated) return {};
-    std::string joined;
-    for (auto const& name : l.interfaces) {
-        if (!joined.empty()) joined += ';';
-        joined += name;
-    }
-    return joined;
-}
 
 PackageInstances package_instances(const PrepareState& state) {
     const auto n = state.packages.size();
@@ -2013,7 +1972,12 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
             mcpp::build::BuildProgramEnv bpEnv;
             bpEnv.targetTriple = state.resolvedTargetCanonical;
             bpEnv.targetProvider = state.targetChoice.provider;
-            bpEnv.kernelAbiInterfaces = kernel_abi_interfaces_for(state, i);
+            {
+                auto kernelAbi = kernel_abi_for(state, i);
+                bpEnv.kernelAbi = std::move(kernelAbi.implementation);
+                bpEnv.kernelAbiProvider = std::move(kernelAbi.provider);
+                bpEnv.kernelAbiInterfaces = std::move(kernelAbi.interfaces);
+            }
             // Everything the engine already knows and a build program would
             // otherwise hardcode: the payload ROOT (not the driver), the
             // target's C library, which compiler and which C++ standard
