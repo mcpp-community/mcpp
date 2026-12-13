@@ -5273,20 +5273,43 @@ static std::string part_label(const std::filesystem::path& root, const std::file
     return file.stem().generic_string();
 }
 
+// A pattern beginning with `!` leaves out what the rest of it names, as a `!` glob of
+// `[test] discover` does: a test is selected when no such pattern is a substring of its name and
+// one of the others is, or there is no other.
+static bool excludes(std::string_view filter, std::string_view name) {
+    return filter.starts_with('!') && name.find(filter.substr(1)) != std::string_view::npos;
+}
+
+static bool selects(std::string_view filter, std::string_view name) {
+    return !filter.starts_with('!') && name.find(filter) != std::string_view::npos;
+}
+
+static bool excluded_by(const std::vector<std::string>& filters, std::string_view name) {
+    return std::ranges::any_of(filters, [&](const std::string& f) { return excludes(f, name); });
+}
+
+static bool only_exclusions(const std::vector<std::string>& filters) {
+    return std::ranges::all_of(filters, [](const std::string& f) { return f.starts_with('!'); });
+}
+
 static bool test_matches(const LinkUnit& lu, const std::vector<std::string>& filters) {
     if (filters.empty()) return true;
+    if (excluded_by(filters, lu.targetName)) return false;
+    if (only_exclusions(filters)) return true;
     const auto root = part_root(lu.ownSources);
     return std::ranges::any_of(filters, [&](const std::string& filter) {
-        if (lu.targetName.find(filter) != std::string::npos) return true;
+        if (selects(filter, lu.targetName)) return true;
         return std::ranges::any_of(lu.ownSources, [&](const std::filesystem::path& f) {
-            return std::format("{}/{}", lu.targetName, part_label(root, f)).find(filter) != std::string::npos;
+            return selects(filter, std::format("{}/{}", lu.targetName, part_label(root, f)));
         });
     });
 }
 
-// Whether `name` is selected: one of the patterns is a substring of it, or there is none.
+// Whether `name` is selected: no `!` pattern is a substring of it, and one of the other patterns
+// is, or there is none.
 static bool selected_by(const std::vector<std::string>& filters, std::string_view name) {
-    return filters.empty() || std::ranges::any_of(filters, [&](const std::string& f) { return name.find(f) != std::string_view::npos; });
+    if (excluded_by(filters, name)) return false;
+    return only_exclusions(filters) || std::ranges::any_of(filters, [&](const std::string& f) { return selects(f, name); });
 }
 
 // The patterns as a command line wrote them, for a message and the store's record.
@@ -6946,7 +6969,8 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                 // The largest first; the run orders them again by measured duration.
                 std::ranges::stable_sort(parts, std::greater{}, [](auto const& p) { return p.ids.size(); });
                 std::size_t n = 0;
-                // A pattern that named a part, not its program, keeps that part.
+                // A pattern that named a part, not its program, keeps that part; a `!` pattern
+                // that names a part leaves it out.
                 const bool whole = selected_by(testOpts.filters, r.name);
                 for (auto& [where, machine, ids, index, of, within] : parts) {
                     Runnable part = r;
@@ -6965,7 +6989,8 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                         const std::vector<std::string> whose{within};
                         part.declaredSecs = declared(within.empty() ? &ids : &whose);
                     }
-                    if (!whole && !selected_by(testOpts.filters, part.name)) continue;
+                    if (excluded_by(testOpts.filters, part.name)
+                        || (!whole && !selected_by(testOpts.filters, part.name))) continue;
                     part.protocolDir = r.protocolDir / "split" / std::to_string(n++);
                     std::error_code ec;
                     std::filesystem::create_directories(part.protocolDir, ec);

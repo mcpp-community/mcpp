@@ -221,9 +221,15 @@ GoogleTest 的为起点。依赖中定义 `main` 的源文件（`gtest_main.cc`�
 mcpp test                 # build and run every test
 mcpp test parse           # only those whose name matches
 mcpp test parse lex       # those whose name matches either
+mcpp test '!slow/'        # all but those whose name contains slow/
 mcpp test --list          # what would run, without building or running it
 mcpp test -- --verbose    # everything after `--` goes to each test binary
 ```
+
+模式是测试名的子串；以 `!` 开头的模式排除名字包含其余部分的测试，如同 `[test] discover`
+中 `!` 开头的 glob 排除文件（`mcpp test 'unit/' '!slow/'`：`unit/` 所选的、去掉
+`slow/` 所指的；`mcpp test '!slow/'`：其余全部）。被排除的测试既不构建也不运行；
+什么也不剩的选择与不匹配任何测试的模式一样被拒绝（2026.12.13.3+）。
 
 测试的构建轴与 `mcpp build` 相同，因此测试跑在它要检查的那个配置上，而不是默认
 配置上：

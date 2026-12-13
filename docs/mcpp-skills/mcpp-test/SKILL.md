@@ -14,6 +14,7 @@ Builds every `tests/**/*.cpp` as a test program and runs it. Arguments after
 mcpp test
 mcpp test unit/math
 mcpp test unit/math -- --gtest_filter=Math.Adds
+mcpp test --no-run '!slow/'
 mcpp test --list
 mcpp test --failed
 mcpp test --case "parser/*"
@@ -24,7 +25,8 @@ mcpp test --target aarch64-linux-musl --no-run --archive tests.tar
 ```
 
 Tests find the project environment's tools (`[xlings.workspace]`, `mcpp add
-xim:<name>`) on `PATH`. A pattern selects test programs by path. `--case` selects the cases of a
+xim:<name>`) on `PATH`. A pattern selects test programs by path (a substring of
+the name); `!<text>` leaves out those whose name contains it, unbuilt. `--case` selects the cases of a
 program that speaks the test protocol (mtest); other frameworks take their
 own filter after `--`.
 

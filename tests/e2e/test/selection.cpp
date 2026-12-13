@@ -95,6 +95,37 @@ E2E selection{"selection", s::home_fixture, [] {
         expect(e2e::contains(s::text(none), "no tests match 'nope-1 nope-2'")) << s::text(none);
     };
 
+    "pattern exclusion leaves out what a ! pattern names"_test = [] {
+        // `mcpp test '!<text>'`: a test whose name contains the text is neither built nor run,
+        // alone or beside a pattern that selects; the list leaves it out too; an exclusion that
+        // leaves nothing is refused as a pattern that matches nothing is.
+        s::project p{{"mcpp.toml", manifest("excluding")},
+                     {"tests/unit/0.cpp", "int main() { return 0; }\n"},
+                     {"tests/side/unit/0.cpp", "this does not even parse\n"},
+                     {"tests/other/0.cpp", "int main() { return 0; }\n"}};
+        auto r = p.mcpp({"test", "!side/"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        auto out = s::text(r);
+        expect(e2e::contains(out, "unit/0 ... ok"));
+        expect(e2e::contains(out, "other/0 ... ok"));
+        expect(s::lacks(out, "side/unit/0")) << "an excluded test was built or ran: " << out;
+        expect(e2e::contains(out, "2 passed"));
+        auto both = p.mcpp({"test", "unit/", "!side/"});
+        expect(fatal(e2e::succeeded(both))) << s::text(both);
+        out = s::text(both);
+        expect(e2e::contains(out, "unit/0 ... ok"));
+        expect(s::lacks(out, "other/0")) << "a test no pattern selects ran: " << out;
+        expect(s::lacks(out, "side/unit/0")) << "the exclusion lost to the pattern that selects: " << out;
+        expect(e2e::contains(out, "1 passed"));
+        auto l = p.mcpp({"test", "--list", "!side/"});
+        expect(fatal(e2e::succeeded(l)));
+        expect(s::no_line(s::text(l), "^side/unit/0$")) << s::text(l);
+        expect(s::has_line(s::text(l), "^other/0$")) << s::text(l);
+        auto none = p.mcpp({"test", "!0"});
+        expect(e2e::exited(none, 2)) << s::text(none);
+        expect(e2e::contains(s::text(none), "no tests match '!0'")) << s::text(none);
+    };
+
     "159 test list"_test = [] {
         // `mcpp test --list` names the (selected) tests and builds nothing; a file that does not
         // parse is listed too.

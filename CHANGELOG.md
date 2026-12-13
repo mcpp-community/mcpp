@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+## [2026.12.13.3] - 2026-12-13
+
+### Added
+
+- `mcpp test '!<text>'`: a pattern beginning with `!` leaves out the tests (and parts of tests) whose name
+  contains the rest of it, as a `!` glob of `[test] discover` leaves out files; beside other patterns it
+  narrows what they select, alone it selects everything else. A program left out is not built
+  (`mcpp test --no-run '!luban/'` builds the others only). A selection that leaves nothing is refused as a
+  pattern that matches nothing is.
+
 ## [2026.12.13.2] - 2026-12-13
 
 ### Fixed

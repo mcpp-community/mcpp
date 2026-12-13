@@ -305,9 +305,17 @@ for one test, the build is refused, naming them, and `[test] main` chooses.
 mcpp test                 # build and run every test
 mcpp test parse           # only those whose name matches
 mcpp test parse lex       # those whose name matches either
+mcpp test '!slow/'        # all but those whose name contains slow/
 mcpp test --list          # what would run, without building or running it
 mcpp test -- --verbose    # everything after `--` goes to each test binary
 ```
+
+A pattern is a substring of a test's name; one that begins with `!` leaves out
+the tests whose name contains the rest of it, as a `!` glob of `[test] discover`
+leaves out files (`mcpp test 'unit/' '!slow/'`: what `unit/` names, without
+what `slow/` names; `mcpp test '!slow/'`: everything else). A test left out
+is neither built nor run, and a selection that leaves nothing is refused as a
+pattern that matches nothing is (2026.12.13.3+).
 
 Tests build with the same axes as `mcpp build`, so a test runs against the
 configuration it is meant to check rather than against the default one:

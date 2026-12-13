@@ -494,7 +494,7 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .example("mcpp test --list")
             .related({"build", "run"})
             .arg(cl::Arg("pattern")
-                .help("Run only the tests whose name contains it"))
+                .help("Run only the tests whose name contains it; !<text> leaves out those whose name does"))
             .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().multiple().value_name("triple")
                 .help("A target triple or set; repeatable"))
             .option(cl::Option("accel").level(cl::Level::more).takes_value().value_name("spec")
