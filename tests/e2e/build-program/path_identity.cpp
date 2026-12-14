@@ -190,6 +190,59 @@ int main() {
         expect(eq(at.dirs, 3)) << at.names;
         expect(eq(at.runs, 3)) << at.names;
     };
+
+    "a contract variable named with rerun-if-env-changed does not split the output directory"_test = [] {
+        // A variable already hashed verbatim in the environment contract (such as MCPP_TARGET) is
+        // part of d0 and overrides the caller's environment for the child. Naming it with
+        // `mcpp:rerun-if-env-changed` must not write it to `rerun-env`, split the home output
+        // directory on the second project, or miss the global package cache.
+        s::own_home(s::home::inherited);
+        (void)s::case_home(s::home::inherited);
+        const auto tmp = s::case_dir();
+        constexpr std::string_view program = R"(#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <string>
+int main() {
+    const char* out = std::getenv("MCPP_OUT_DIR");
+    if (!out || !*out) return 2;
+    std::ofstream(std::string(out) + "/runs.txt", std::ios::app) << "ran\n";
+    const std::string gen = std::string(out) + "/gen.cppm";
+    std::ofstream(gen) << "export module contractnamed.gen;\nexport int gen_value() { return 7; }\n";
+    std::puts("mcpp:rerun-if-env-changed=MCPP_TARGET");
+    std::printf("mcpp:generated=%s\n", gen.c_str());
+    return 0;
+}
+)";
+        auto one = make_app(tmp, "contractnamed", program);
+        auto first = one.mcpp({"build"}, {.env = {{"MCPP_TARGET", "ambient-one"}}});
+        expect(fatal(e2e::succeeded(first))) << s::text(first);
+        auto at = out_home("contractnamed@0.1.0");
+        expect(eq(at.dirs, 1)) << at.names;
+        expect(eq(at.runs, 1)) << at.names;
+        expect(!fs::exists(s::case_home() / "build-cache" / "v1" / "out" / "contractnamed@0.1.0" / "rerun-env"))
+            << "a verbatim contract variable was recorded in rerun-env";
+
+        s::project two{tmp / "app-two", {{"mcpp.toml", R"([package]
+name    = "app-two"
+version = "0.1.0"
+
+[dependencies]
+contractnamed = { path = "../contractnamed" }
+
+[targets.app-two]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+                                         {"src/main.cpp", "import contractnamed;\nint main() { return contractnamed_anchor() == 1 ? 0 : 1; }\n"}}};
+        auto second = two.mcpp({"build", "-v"}, {.env = {{"MCPP_TARGET", "ambient-two"}}});
+        expect(fatal(e2e::succeeded(second))) << s::text(second);
+        expect(s::no_line(s::text(second), ran_again)) << s::text(second);
+        expect(s::has_line(s::text(second), R"(Cached +contractnamed )")) << s::text(second);
+        at = out_home("contractnamed@0.1.0");
+        expect(eq(at.dirs, 1)) << at.names;
+        expect(eq(at.runs, 1)) << at.names;
+    };
 }};
 
 }  // namespace

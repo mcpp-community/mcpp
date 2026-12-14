@@ -757,3 +757,25 @@ UTest a_package_named_by_its_tree_has_the_key_of_its_own_units{"CacheKey/APackag
     expect(eq(j["package"]["units"], "own"));
     expect(!(ck::to_json(axes(), pkg())["package"].contains("units")));
 }};
+
+UTest generated_source_globs_under_out_root_are_relativized{"CacheKey/GeneratedSourceGlobsUnderOutRootAreRelativized", [] {
+    auto key_for = [&](const std::filesystem::path& home) {
+        const auto store = home / "xpkgs";
+        const auto outRoot = home / "build-cache/v1/out";
+        auto r = rootAt(store / "mcpplibs-x-openkal/0.27.1/openkal-0.27.1");
+        r.manifest.buildConfig.sources = {
+            "src/**/*.cppm",
+            (outRoot / "openkal@0.27.1/f1c53da3af9ceb41/out/buildinfo.cppm").generic_string(),
+        };
+        auto p = pkg();
+        ck::fill_package_config(p, r, {store}, outRoot);
+        return std::pair{p.sourceGlobs, ck::key_hex(axes(), p)};
+    };
+    auto [globsA, keyA] = key_for("/home/alice/.mcpp");
+    auto [globsB, keyB] = key_for("/home/bob/.mcpp");
+    expect(eq(globsA, globsB));
+    expect(eq(keyA, keyB));
+    expect(eq(globsA.size(), std::size_t{2}));
+    expect(eq(globsA[0], "src/**/*.cppm"));
+    expect(eq(globsA[1], "<out>/openkal@0.27.1/f1c53da3af9ceb41/out/buildinfo.cppm"));
+}};

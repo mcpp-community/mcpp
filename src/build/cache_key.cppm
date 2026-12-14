@@ -728,6 +728,15 @@ void fill_package_config(PackageAxes&                              out,
     }
     add_dirs(bc.includeDirs,      "decl");
     add_dirs(bc.includeDirsAfter, "decl_after");
+
+    // A dependency build program's `generated=` directive appends an absolute
+    // path under `outRoot` to `bc.sources`. Relativize rooted entries with the
+    // same `<out>`/`<store>`/`<pkg>` prefixes as `includeDirs` so the key does
+    // not encode this machine's MCPP_HOME; relative globs stay verbatim.
+    for (auto& g : out.sourceGlobs) {
+        std::filesystem::path gp(g);
+        if (gp.has_root_directory() || gp.has_root_name()) g = relativize(gp);
+    }
 }
 
 } // namespace mcpp::build::cache_key

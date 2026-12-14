@@ -276,7 +276,17 @@ int main() {
         expect(fatal(e2e::succeeded(r))) << "A: two programs that request two versions were refused\n" << s::text(r);
         for (std::string_view p : {"app", "tooling"})
             expect(fatal(s::has_line(s::text(r), std::format(R"(^ *build\.mcpp ([a-z]+\.)?{} .* ran )", p)))) << "A: the program of " << p << " did not run\n" << s::text(r);
-        const auto graphs = s::glob(app.at("target/.build-mcpp/host"), "*/programs.json");
+        // A build dependency that has a build program of its own (mcpplibs.openkal from 0.27.1)
+        // builds in a depth-suffixed sibling directory (`<group>.<depth>`, host_graph.cpp); this
+        // case counts the project's own top-level build-program graphs.
+        auto top_level_graphs = [](const fs::path& hostDir) {
+            auto all = s::glob(hostDir, "*/programs.json");
+            std::erase_if(all, [](const fs::path& p) {
+                return p.parent_path().filename().generic_string().contains('.');
+            });
+            return all;
+        };
+        const auto graphs = top_level_graphs(app.at("target/.build-mcpp/host"));
         expect(fatal(graphs.size() == 2u)) << "A: " << graphs.size() << " build programs' graphs for two programs that disagree (want 2)\n" << s::text(r);
         std::set<std::string> pinned;
         for (const auto& g : graphs) {
@@ -317,11 +327,11 @@ int main() {
                                        {"tests/test_answer.cpp", "import devtool;\nint main() { return devtool_answer() == 1 ? 0 : 1; }\n"}}};
         r = solo.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "D: build\n" << s::text(r);
-        const auto built = s::glob(solo.at("target/.build-mcpp/host"), "*/programs.json");
+        const auto built = top_level_graphs(solo.at("target/.build-mcpp/host"));
         expect(fatal(built.size() == 1u)) << "D: " << built.size() << " build programs' graphs for one program\n" << s::text(r);
         r = solo.mcpp({"test"});
         expect(fatal(e2e::succeeded(r))) << "D: test\n" << s::text(r);
-        expect(fatal(s::glob(solo.at("target/.build-mcpp/host"), "*/programs.json").size() == 2u)) << "D: the development dependency's program does not have a graph of its own\n" << s::text(r);
+        expect(fatal(top_level_graphs(solo.at("target/.build-mcpp/host")).size() == 2u)) << "D: the development dependency's program does not have a graph of its own\n" << s::text(r);
         expect(fatal(s::read_file(built.front()).contains("solo"))) << "D: the project's program left the graph `mcpp build` put it in\n" << s::read_file(built.front());
         expect(fatal(s::no_line(s::text(r), R"(^ *build\.mcpp solo .* (compiling|compiled))"))) << "D: the project's program was compiled again under `mcpp test`\n" << s::text(r);
     };
