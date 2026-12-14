@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A build program that names a variable of the environment contract (`MCPP_TARGET`,
+  `MCPP_KERNEL_ABI*`) with `rerun-if-env-changed` no longer splits its package's home output
+  directory by the caller's own value of that variable. The contract's value is already part of the
+  re-run key, so the name is not recorded, and a second project is served from the first one's
+  directory and package cache. `mcpplibs.openkal` from 0.27.1 names these variables; the cache
+  invariants and a build-program graph count in the test suite failed against the live index.
+- The path of an output a build program adds to `sources` with `generated` is written as `<out>/...`
+  in the package's cache key, as the include directories already are, so the key does not carry the
+  home's location (SPEC-004 §9 item 18).
+
 ## [2026.12.13.2] - 2026-12-13
 
 ### Fixed

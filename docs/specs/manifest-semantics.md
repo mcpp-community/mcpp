@@ -521,7 +521,7 @@ feature-deps          feature-xlings         ← 限定词是门
     `lto = true` 以 `/GL` 编译、以 `/LTCG` 链接;省略 `windows_auto_export` 的 DLL 所链接的包以
     `/GL-` 编译并报告一次;陈述 `true` 与写入 `/GL` 被拒绝;陈述 `false` 时完整使用 `/GL`。
 24. §8.2 的判据(`tests/e2e/defines/assignable.cpp`):无人赋值时库的编译含缺省词、消费者不含;一条边赋值后库与消费者含同一词且程序返回该值;`private` 不到达消费者;两处不同的请求以 `define-conflict` 拒绝并点名两处与两个值;根的决定生效并记一条 note;工作空间与成员的不同决定以 `define-decision` 拒绝;`mcpp why defines` 写出来源;未知宏、越界值与不能拥有的类型分别是 `define-unknown`、`define-value`、`define-owner`;只有固定宏的包仍编译该宏,`why` 报告没有可赋值宏。
-25. §9 第 18 条的判据(`tests/e2e/build-program/path_identity.cpp`):未点名的 `PATH` 在两个前缀下共用一个 home 输出目录,第二次构建命中构建程序的记录;点名 `PATH` 之后,同一值再占一个目录并在其后命中,另一个值再占一个目录。
+25. §9 第 18 条的判据(`tests/e2e/build-program/path_identity.cpp`):未点名的 `PATH` 在两个前缀下共用一个 home 输出目录,第二次构建命中构建程序的记录;点名 `PATH` 之后,同一值再占一个目录并在其后命中,另一个值再占一个目录;点名契约变量 `MCPP_TARGET` 的程序在调用者环境中该变量取两个值的两个工程下共用一个目录,`rerun-env` 不记录它,第二个工程命中构建程序的记录。键中绝对路径的判据(`tests/unit/test_cache_key.cpp`):构建程序以 `generated` 追加到 `sources` 的输出目录下的绝对路径,在键中以 `<out>` 写出,两个 home 的键相同。
 
 ## 8. flag 列表的元素
 
@@ -743,7 +743,9 @@ mcpp 2026.9.26.2,#703)。**
     `<home>/build-cache/v1/out/<包>@<版本>/<键>/out`,键为该包不含输出目录一项的配置键;同一
     身份的输出由所有工程共用,运行时持有该目录的文件锁。进程继承的 `PATH` 后缀,包括 MSVC ABI 上
     `MCPP_TOOL_ENV` 里 `PATH` 行末尾的同一后缀,不进入该键;程序以 `mcpp:rerun-if-env-changed` 点名的
-    变量进入该键。第一次点名的运行留在不含这些名字的目录,其后每次构建按名单中的当前值选择目录,
+    变量进入该键,契约变量除外:`PATH` 与 `MCPP_TOOL_ENV` 之外,契约的每个变量(如 `MCPP_TARGET`、
+    `MCPP_KERNEL_ABI*`)已以引擎给出的值逐字进入该键,子进程收到的也是该值,点名它们不改变键,
+    也不进入名单。第一次点名的运行留在不含这些名字的目录,其后每次构建按名单中的当前值选择目录,
     每个值一个目录,名单只增不减。构建程序收到 `MCPP_OUT_DIR` 并可以把它
     写进生成的文件,因此位置是内容的一部分,由身份决定。打包的一遍(`mcpp pack` 的 `--pkg-format`)中运行的
     构建程序**不**在其中:它写出的是打包请求与成员的暂存树的函数,二者不在键中,其输出目录在工程中。
