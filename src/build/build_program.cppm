@@ -1033,6 +1033,21 @@ contract_identity(std::vector<std::pair<std::string, std::string>> e) {
     return e;
 }
 
+// Whether `name` is already hashed verbatim inside `contractEnv` (the identity
+// copy of `contract_env`). Every contract key except `PATH` and `MCPP_TOOL_ENV`
+// (whose inherited `PATH` tail `contract_identity` strips) reaches the child
+// under the engine's own value and is already part of `ctxHash` and `d0`.
+// Treating such a key as an ambient `rerun-if-env-changed` variable hashes the
+// caller's process environment instead, splitting a named package's home output
+// directory `d0 -> d1` on the second project and missing the package cache.
+bool verbatim_contract_key(const std::vector<std::pair<std::string, std::string>>& contractEnv,
+                           std::string_view name) {
+    if (name == "PATH" || name == "MCPP_TOOL_ENV") return false;
+    for (auto const& [k, _] : contractEnv)
+        if (k == name) return true;
+    return false;
+}
+
 // The contract values are part of the re-run key UNCONDITIONALLY — a target /
 // profile / feature change must re-run the program; that correctness cannot
 // depend on the author remembering rerun-if-env-changed.
@@ -1054,6 +1069,19 @@ void write_contract_keys(const fs::path& bdir,
                          const std::vector<std::pair<std::string, std::string>>& e) {
     std::ofstream os(contract_keys_path(bdir), std::ios::trunc);
     for (auto const& [k, v] : e) os << k << '\t' << mcpp::toolchain::hash_string(v) << '\n';
+}
+
+std::set<std::string> read_verbatim_contract_keys(const fs::path& bdir) {
+    std::set<std::string> out;
+    std::ifstream in(contract_keys_path(bdir));
+    for (std::string line; std::getline(in, line);) {
+        const auto tab = line.find('\t');
+        if (tab == std::string::npos) continue;
+        auto key = line.substr(0, tab);
+        if (!key.empty() && key != "PATH" && key != "MCPP_TOOL_ENV")
+            out.insert(std::move(key));
+    }
+    return out;
 }
 
 std::string changed_contract_keys(const fs::path& bdir,
@@ -1098,6 +1126,7 @@ std::string input_line(const mcpp::build::unit_cache::Stamp& st, std::string_vie
 void write_cache(const fs::path& bdir, const fs::path& root,
                  const std::string& programHash,
                  const std::string& compilerHash, const std::string& ctxHash,
+                 const std::vector<std::pair<std::string, std::string>>& contractEnv,
                  const Directives& d) {
     std::ofstream os(cache_path(bdir), std::ios::trunc);
     if (!os) return;  // best-effort: a failed cache write only loses the optimization
@@ -1120,7 +1149,8 @@ void write_cache(const fs::path& bdir, const fs::path& root,
         os << "in " << input_line(st, f) << '\n';
     }
     for (auto const& e : d.at(Slot::RerunEnv))
-        os << "env " << mcpp::toolchain::hash_string(env_value(e)) << ' ' << e << '\n';
+        if (!verbatim_contract_key(contractEnv, e))
+            os << "env " << mcpp::toolchain::hash_string(env_value(e)) << ' ' << e << '\n';
     // #359: a glob input's fingerprint is the SET of matching paths. Same
     // record shape as `in`/`env`; the value is computed by the table's owner.
     {
@@ -1795,7 +1825,7 @@ std::expected<void, std::string> run_build_program_impl(
     // A run kept although it asked for a payload (`PrepareIntent::Describe`) is never
     // cached: replaying it would keep the build from ever asking again.
     if (cacheThisRun) {
-        write_cache(bdir, root, programHash, compilerHash, ctxHash, d);
+        write_cache(bdir, root, programHash, compilerHash, ctxHash, contractEnv, d);
         write_contract_keys(bdir, contractEnv);
     }
     return {};
@@ -1816,9 +1846,10 @@ std::string program_contract_digest(const fs::path& root, const BuildProgramEnv&
 
 namespace {
 
-std::string digest_with(const fs::path& root, const BuildProgramEnv& env,
+std::string digest_from(const std::vector<std::pair<std::string, std::string>>& baseEnv,
+                        const BuildProgramEnv& env,
                         const std::vector<std::pair<std::string, std::string>>& named) {
-    auto e = contract_identity(contract_env(root, "<out>", env));
+    auto e = baseEnv;
     for (auto const& pair : named) e.push_back(pair);
     e.emplace_back("(program)", env.programIdentity);
     e.emplace_back("(graph document)", env.graphDigest);
@@ -1859,9 +1890,14 @@ std::expected<HeldProgramOut, std::string>
 hold_named_program_out(const std::string& label, const fs::path& root, BuildProgramEnv& env) {
     const auto projectRecord = env.artifactsDir;
     const auto base = program_out_root() / label;
-    const auto d0 = digest_with(root, env, {});
+    const auto baseEnv = contract_identity(contract_env(root, "<out>", env));
+    const auto d0 = digest_from(baseEnv, env, {});
+    auto drop_contract = [&](std::vector<std::string>& list) {
+        std::erase_if(list, [&](const std::string& n) { return verbatim_contract_key(baseEnv, n); });
+    };
     auto names = read_program_env_names(label);
     if (!names) return std::unexpected(names.error());
+    drop_contract(*names);
     if (names->empty()) {
         // No run has named a variable, or the first one that does holds the
         // unnamed directory and writes its names before releasing it: the list
@@ -1870,6 +1906,7 @@ hold_named_program_out(const std::string& label, const fs::path& root, BuildProg
         if (!first) return std::unexpected(first.error());
         auto again = read_program_env_names(label);
         if (!again) return std::unexpected(again.error());
+        drop_contract(*again);
         if (again->empty()) {
             std::ofstream(base / d0 / ".mcpp-used", std::ios::binary | std::ios::trunc);
             env.outDir = base / d0 / "out";
@@ -1885,7 +1922,7 @@ hold_named_program_out(const std::string& label, const fs::path& root, BuildProg
     std::vector<std::pair<std::string, std::string>> pairs;
     for (auto const& name : *names)
         pairs.emplace_back(name, mcpp::invocation::get(name).value_or(std::string{}));
-    const auto d1 = digest_with(root, env, pairs);
+    const auto d1 = digest_from(baseEnv, env, pairs);
     auto lock = lock_program_dir(base / d1, "run.lock", label);
     if (!lock) return std::unexpected(lock.error());
     std::ofstream(base / d1 / ".mcpp-used", std::ios::binary | std::ios::trunc);
@@ -1925,13 +1962,14 @@ void note_program_rerun_names(const std::string& label, const fs::path& artifact
                               const HeldProgramOut& held) {
     std::ifstream cache(artifactsDir / "build.mcpp.cache");
     if (!cache) return;
+    const auto contractKeys = read_verbatim_contract_keys(artifactsDir);
     std::set<std::string> names;
     for (std::string line; std::getline(cache, line);) {
         if (!line.starts_with("env ")) continue;
         const auto sp = line.find(' ', 4);
         if (sp == std::string::npos) continue;
         auto name = line.substr(sp + 1);
-        if (!name.empty()) names.insert(std::move(name));
+        if (!name.empty() && !contractKeys.contains(name)) names.insert(std::move(name));
     }
     if (names.empty()) return;
     record_named_env(held.projectRecord, names, held.named);
@@ -1945,7 +1983,7 @@ void note_program_rerun_names(const std::string& label, const fs::path& artifact
     {
         std::ifstream in(base / "rerun-env");
         for (std::string line; std::getline(in, line);)
-            if (!line.empty()) names.insert(std::move(line));
+            if (!line.empty() && !contractKeys.contains(line)) names.insert(std::move(line));
     }
     const auto tmp = base / "rerun-env.tmp";
     {

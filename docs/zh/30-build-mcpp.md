@@ -1381,6 +1381,11 @@ mcpp:rerun-if-env-changed=PATH
 第一次点名的运行留在未点名契约的目录里。同一值的下一次运行使用计入该名字的
 目录。
 
+契约自身的变量是例外。除 `PATH` 与 `MCPP_TOOL_ENV` 外，契约的每个变量
+（`MCPP_TARGET`、`MCPP_KERNEL_ABI*` 等）以 mcpp 给出的值到达程序，该值已经是重跑键
+与目录身份的一部分。用 `rerun-if-env-changed` 点名它们既不改变二者，名字也不被
+记录：调用者自己环境里该变量的值不会进入身份。
+
 ## 写一个规则包
 
 一条规则 ——「对这些 `.proto` 跑 protoc」「对这些源码跑 clang-tidy」—— 属于一个包，

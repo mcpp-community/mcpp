@@ -1641,6 +1641,13 @@ mcpp:rerun-if-env-changed=PATH
 The first run that names it stays in the directory of the unnamed contract.
 The next run of the same value uses the directory that includes the name.
 
+A variable of the contract itself is the exception. Apart from `PATH` and
+`MCPP_TOOL_ENV`, every contract variable (`MCPP_TARGET`,
+`MCPP_KERNEL_ABI*`, ...) reaches the program under the value mcpp gives it, and
+that value is already part of the re-run key and of the directory's identity.
+Naming one with `rerun-if-env-changed` changes neither, and the name is not
+recorded: the caller's own value of that variable never reaches the identity.
+
 ## Writing a rule package
 
 A rule — "run protoc over these `.proto` files", "run clang-tidy over these
