@@ -549,7 +549,9 @@ std::expected<void, std::string> step6_toolchain_phase(PrepareState& state) {
     // one program with two contracts, and one record would make each
     // invalidate the other on every build.
     bpEnv.artifactsDir = state.workRoot / "target" / ".build-mcpp" / "toolchain-phase";
-    bpEnv.features = feature_closure(*state.m, parse_feature_request(state.overrides.features));
+    bpEnv.features = !state.activeFeaturesByPackage.empty()
+        ? state.activeFeaturesByPackage[0]
+        : feature_closure(*state.m, parse_feature_request(state.overrides.features));
     state.fillDepDirs(bpEnv, 0, nullptr);
     // The program, compiled by the build programs' graph with the bootstrap
     // toolchain (mcpp#797).

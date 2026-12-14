@@ -745,6 +745,170 @@ int main() {
         expect(fatal(e2e::succeeded(ok))) << s::text(ok);
         expect(e2e::succeeded(run_built(app)));
     };
+
+    "dependency build.mcpp receives resolved mutex winners without overridden losers"_test = [] {
+        const auto tmp = s::case_dir();
+        s::project plug{tmp / "pluglib", {
+            {"mcpp.toml", R"([package]
+name = "pluglib"
+version = "0.1.0"
+
+[features]
+mode-a = { defines = ["PLUG_MODE_A"] }
+mode-b = { defines = ["PLUG_MODE_B"] }
+
+[feature-mutex-groups.mode]
+members = ["mode-a", "mode-b"]
+default = "mode-a"
+
+[targets.pluglib]
+kind = "lib"
+)"},
+            {"build.mcpp", R"(import std;
+import mcpp;
+int main() {
+    const bool a = mcpp::has_feature("mode-a");
+    const bool b = mcpp::has_feature("mode-b");
+    if (a && b) return 1;
+    if (a) mcpp::define("BP_SAW_MODE_A");
+    if (b) mcpp::define("BP_SAW_MODE_B");
+    return 0;
+}
+)"},
+            {"src/pluglib.cppm", R"(export module pluglib;
+export int plug_bp_mode() {
+#if defined(BP_SAW_MODE_A) && defined(BP_SAW_MODE_B)
+    return 99;
+#elif defined(BP_SAW_MODE_A)
+    return 1;
+#elif defined(BP_SAW_MODE_B)
+    return 2;
+#else
+    return 0;
+#endif
+}
+)"},
+        }};
+
+        // 1. Default member must be visible to dependency build.mcpp.
+        s::project defApp{tmp / "def_app", {
+            {"mcpp.toml", R"([package]
+name = "def_app"
+version = "0.1.0"
+
+[dependencies]
+pluglib = { path = "../pluglib" }
+
+[targets.def_app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"src/main.cpp", R"(import pluglib;
+int main() { return plug_bp_mode() == 1 ? 0 : 1; }
+)"},
+        }};
+        auto defOk = defApp.mcpp({"build"});
+        expect(fatal(e2e::succeeded(defOk))) << s::text(defOk);
+        expect(e2e::succeeded(run_built(defApp, "def_app")));
+
+        // 2. Arbitrated diamond via [decisions]: loser mode-b must NOT leak into build.mcpp.
+        s::project midA{tmp / "mid_a", {
+            {"mcpp.toml", R"([package]
+name = "mid_a"
+version = "0.1.0"
+[dependencies]
+pluglib = { path = "../pluglib", features = ["mode-a"] }
+[targets.mid_a]
+kind = "lib"
+)"},
+            {"src/mid_a.cppm", "export module mid_a;\nimport pluglib;\nexport int mid_a_v() { return plug_bp_mode(); }\n"},
+        }};
+        s::project midB{tmp / "mid_b", {
+            {"mcpp.toml", R"([package]
+name = "mid_b"
+version = "0.1.0"
+[dependencies]
+pluglib = { path = "../pluglib", features = ["mode-b"] }
+[targets.mid_b]
+kind = "lib"
+)"},
+            {"src/mid_b.cppm", "export module mid_b;\nimport pluglib;\nexport int mid_b_v() { return plug_bp_mode(); }\n"},
+        }};
+        s::project arbApp{tmp / "arb_app", {
+            {"mcpp.toml", R"([package]
+name = "arb_app"
+version = "0.1.0"
+
+[dependencies]
+mid_a = { path = "../mid_a" }
+mid_b = { path = "../mid_b" }
+
+[decisions."pluglib"]
+features = ["mode-a"]
+
+[targets.arb_app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"src/main.cpp", R"(import mid_a;
+import mid_b;
+int main() { return (mid_a_v() == 1 && mid_b_v() == 1) ? 0 : 1; }
+)"},
+        }};
+        auto arbOk = arbApp.mcpp({"build"});
+        expect(fatal(e2e::succeeded(arbOk))) << s::text(arbOk);
+        expect(e2e::succeeded(run_built(arbApp, "arb_app")));
+    };
+
+    "root build.mcpp receives mutex group default and cli override"_test = [] {
+        const auto tmp = s::case_dir();
+        s::project app{tmp / "root_app", {
+            {"mcpp.toml", R"([package]
+name = "root_app"
+version = "0.1.0"
+
+[features]
+mode-a = []
+mode-b = []
+
+[feature-mutex-groups.mode]
+members = ["mode-a", "mode-b"]
+default = "mode-a"
+
+[targets.root_app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"build.mcpp", R"(import std;
+import mcpp;
+int main() {
+    const bool a = mcpp::has_feature("mode-a");
+    const bool b = mcpp::has_feature("mode-b");
+    if (a && b) return 1;
+    if (a) mcpp::define("ROOT_BP_MODE=1");
+    if (b) mcpp::define("ROOT_BP_MODE=2");
+    return 0;
+}
+)"},
+            {"src/main.cpp", R"(int main() {
+#ifndef ROOT_BP_MODE
+    return 99;
+#else
+    return ROOT_BP_MODE;
+#endif
+}
+)"},
+        }};
+        auto defOk = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(defOk))) << s::text(defOk);
+        auto defRun = run_built(app, "root_app");
+        expect(defRun.started && defRun.status == 1) << "expected default mode-a (1), got " << defRun.status;
+
+        auto ovrOk = app.mcpp({"build", "--features", "mode-b"});
+        expect(fatal(e2e::succeeded(ovrOk))) << s::text(ovrOk);
+        auto ovrRun = run_built(app, "root_app");
+        expect(ovrRun.started && ovrRun.status == 2) << "expected override mode-b (2), got " << ovrRun.status;
+    };
 }};
 
 }  // namespace

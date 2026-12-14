@@ -1311,6 +1311,9 @@ void apply_mutex_group_patches(mcpp::manifest::Manifest& m,
                                const mcpp::manifest::ConditionalConfig& cc);
 bool is_mutex_group_member(const mcpp::manifest::Manifest& pm, std::string_view feat);
 std::expected<std::vector<std::string>, std::string>
+resolve_manifest_mutex_groups(const mcpp::manifest::Manifest& pm,
+                              const std::vector<std::string>& requested);
+std::expected<std::vector<std::string>, std::string>
 resolve_root_mutex_groups(PrepareState& state, const std::vector<std::string>& rootReq);
 std::expected<bool, std::string>
 resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool allowDefaults,

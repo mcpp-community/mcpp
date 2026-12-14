@@ -1971,10 +1971,10 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
                 && pkg.manifest.buildConfig.ruleModules.empty()) continue;
             auto host = state.host_tc_for_build_program();
             if (!host) return std::unexpected(host.error());
-            // Same edge-graph aggregation as feature activation above, so a
-            // dep build.mcpp sees the SAME active feature set the dep is built
-            // with (incl. transitive requests / default-features opt-out).
-            auto [req, depDefaultFeatures] = aggregatedRequest(state, i, Instance::Target);
+            // Same resolved active feature set step6_activate_features computed
+            // for this dependency (including mutex-group defaults and root
+            // arbitration), so build.mcpp sees the exact features this package
+            // is compiled with.
             mcpp::build::BuildProgramEnv bpEnv;
             bpEnv.targetTriple = state.resolvedTargetCanonical;
             bpEnv.targetProvider = state.targetChoice.provider;
@@ -2019,7 +2019,9 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
             bpEnv.ruleModules  = pkg.manifest.buildConfig.ruleModules;
             if (auto dit = state.deviceSourcesByPackage.find(pkg.root.string()); dit != state.deviceSourcesByPackage.end())
                 bpEnv.deviceSources = dit->second;
-            bpEnv.features     = feature_closure(pkg.manifest, req, depDefaultFeatures);
+            bpEnv.features     = i < state.activeFeaturesByPackage.size()
+                ? state.activeFeaturesByPackage[i]
+                : std::vector<std::string>{};
             bpEnv.artifactsDir = build_program_dir(state, i);
             bpEnv.outDir       = state.programOutDir(state.workRoot, pkg.manifest, bpEnv.features);
             bpEnv.genBase      = bpEnv.outDir;
