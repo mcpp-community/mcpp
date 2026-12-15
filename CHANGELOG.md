@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `mcpp pack <library> --pkg-format <name>` hands a library package's staged tree (including
+  `mcpp-package.json`, its interface, headers, per-triple libraries and sibling stage manifest)
+  to a package format provider in a second pass, as a program's pack does. The package declaring
+  the format submits a `role = "artifact"` action consuming `${mcpp.stage_dir}`; its terminal
+  outputs are reported as the package, `-o <directory>/` copies them, and `--message-format json`
+  lists every artifact. A `--pkg-format` list and `--pkg-format single-file` remain refused for a
+  library target.
+
 ### Fixed
 
 - A build program that names a variable of the environment contract (`MCPP_TARGET`,

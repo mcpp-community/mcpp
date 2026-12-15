@@ -130,8 +130,8 @@ glibc 专有行为（NSS 查询、`dlopen` 宿主插件）时的首选。
 | `mcpp run --pkg-format tar`、`zip` 或 `dir` | `--pkg-format single-file` 或 `polyglot`，或某个包提供的格式 |
 | 映像的 `--mode self-contained` 而格式只有 `okb` | `--pkg-format tar,okb`：okb 只含映像，运行器会被丢弃 |
 | 在任何地方都不能运行的树（`runs_on` 为空） | `--mode self-contained --systems <本 mcpp 构建的系统>` |
-| 对 `lib` 或 `shared` 目标使用被分派的格式 | 库的路线，[12](12-binary-distribution.md) |
-| 对 `lib` 或 `shared` 目标使用 `--pkg-format single-file` | `tar`、`zip` 或 `dir` |
+| 对 `lib` 或 `shared` 目标使用 `--pkg-format` 列表 | 一个格式，或 `--pkg-format tar`、`zip`、`dir` 或某个包提供的格式 |
+| 对 `lib` 或 `shared` 目标使用 `--pkg-format single-file` | `tar`、`zip`、`dir`，或某个包提供的格式 |
 
 与容器不相容的 `[pack] compress`（目录，或 zip 的 `zstd`）在这次打包中被搁置；只有选项被拒绝。
 
@@ -329,9 +329,10 @@ error: unknown --pkg-format 'bogus'.
 —— 「与格式无关」正是判断某样东西该不该进引擎的判据。
 
 被分派的格式作用于一个**程序** target —— `kind = "app"` 也不例外，无论这一行
-把它链接成什么文件（见 [04 §2.2](04-mcpp-toml.md)）。库包发布的是一份接口
-加上按三元组给出的预构建产物，没有单独一棵暂存树，所以
-`mcpp pack <库> --pkg-format <name>` 会被拒绝，而不是被忽略。
+把它链接成什么文件（见 [04 §2.2](04-mcpp-toml.md)）——也适用于**库**目标：
+`mcpp pack <库> --pkg-format <name>` 暂存库包的树（连同兄弟 `.stage-manifest` 与
+`mcpp-package.json`），在第二遍中交给声明 `<name>` 的包。库包一次写一个格式，
+`--pkg-format single-file` 仍只适用于程序。
 
 **产物是共享目标文件的 `kind = "app"` target 可以接受一个以上的 `--target`**
 （mcpp 2026.9.13.2+）：在每一行 Android 上，应用*就是*平台加载的那个共享库，

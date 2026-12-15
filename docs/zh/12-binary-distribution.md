@@ -211,6 +211,24 @@ mathkit = "0.1.0"
 
 消费方的 manifest 里没有任何一处写着「这个是预编译的」。
 
+## 分发格式
+
+库包可以与程序的暂存树一样交给包格式提供者：
+
+```bash
+mcpp pack mathkit --pkg-format deb -o target/packages/
+```
+
+库包暂存在 `target/dist/<name>-<version>-<tag>/`（所有腿共用一棵树），含 `mcpp.toml`、
+`mcpp-package.json`、`interface/`、`include/` 与 `lib/<三元组>/`，以及兄弟文件 `.stage-manifest`。
+第二遍准备把这棵树作为被打包的暂存树，声明该格式的包提交它的 `role = "artifact"` action，
+action 的终端输出即产物。安装进发行版目录的提供者从 `${mcpp.stage_dir}` 读取 `interface/`、
+`include/`、`lib/<三元组>/` 与 `mcpp-package.json`，由它决定安装布局（`/usr/lib/<multiarch>`、
+`/usr/include` 等）与包的架构；单架构的发行版格式拒绝携带多条腿的树。
+
+库目标的 `--pkg-format` 一次只取一个格式：容器列表与 `--pkg-format single-file` 被拒绝。
+`--output <目录>/` 把每个终端输出以自身名字写在该目录下，`--message-format json` 报告每个产物与格式名。
+
 ### 索引条目由命令写出（2026.12.4.1+）
 
 库包与程序包一样带 `mcpp-package.json`：每条腿的三元组，每个文件的角色（`library`、`interface`、`metadata`）

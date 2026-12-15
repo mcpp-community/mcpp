@@ -37,7 +37,10 @@ namespace mcpp::pack {
 // `report`, when given, receives what `mcpp pack --message-format json` states
 // (#649 E9): the package produced and the canonical triple of each leg.
 export struct LibraryPackReport {
+    // The first artifact, kept for callers written before a provider could
+    // submit several. Every artifact is in `artifacts`.
     std::filesystem::path    artifact;
+    std::vector<std::filesystem::path> artifacts;
     std::vector<std::string> targets;
 };
 
@@ -65,6 +68,7 @@ import mcpp.pack.interface;
 import mcpp.pack.library;
 import mcpp.pack.compress;
 import mcpp.pack.strip;
+import mcpp.pack.stage_tree;
 import mcpp.toolchain.model;
 import mcpp.toolchain.dialect;
 import mcpp.toolchain.registry;
@@ -131,6 +135,31 @@ std::vector<std::filesystem::path> extras_of(const mcpp::manifest::Manifest& m,
     return out;
 }
 
+// Copy a provider's distributable `product` into `dir` under its own name,
+// with those of `beside` (outputs the product consumed) below the product's
+// own directory, at their places relative to it. Returns why it failed, or
+// nothing. The same rule `mcpp.pack.pipeline` applies to a program's pack.
+std::string copy_distributable(const std::filesystem::path& product,
+                               const std::vector<std::filesystem::path>& beside,
+                               const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    const auto base = product.parent_path().lexically_normal();
+    std::vector<std::pair<fs::path, fs::path>> copies{{product, dir / product.filename()}};
+    for (auto const& b : beside) {
+        const auto rel = b.lexically_normal().lexically_relative(base);
+        if (rel.empty() || *rel.begin() == "..") continue;
+        copies.emplace_back(b, dir / rel);
+    }
+    std::error_code ec;
+    for (auto const& [from, to] : copies) {
+        fs::remove_all(to, ec);
+        if (to.has_parent_path()) fs::create_directories(to.parent_path(), ec);
+        fs::copy(from, to, fs::copy_options::recursive, ec);
+        if (ec) return std::format("cannot write {}: {}", to.string(), ec.message());
+    }
+    return {};
+}
+
 } // namespace
 
 int build_and_pack_library(const std::string& targetName,
@@ -146,13 +175,22 @@ int build_and_pack_library(const std::string& targetName,
     // the legs together, after the last of them.
     const bool reporting = mcpp::build::progress::is_open();
 
-    // A library's package is a tree, a tar or a zip; a single file runs a
-    // program, and a library has none.
+    // A library's package is a tree, a tar, a zip, or a format a package
+    // provides; a single file runs a program, and a library has none.
     if (opts.format == mcpp::pack::Format::SingleFile) {
         mcpp::ui::error(std::format(
             "--pkg-format single-file packs a program, and '{}' is a library.\n"
-            "  use: --pkg-format tar | zip | dir", targetName));
+            "  use: --pkg-format tar | zip | dir, or a format a package provides", targetName));
         return 2;
+    }
+    const bool dispatched = opts.format == mcpp::pack::Format::Dispatched;
+    // `-o <directory>/`: a dispatched format's products are the provider's,
+    // and each lands below this directory under its own name, as a program's.
+    std::filesystem::path outputDir;
+    if (dispatched && !opts.output.empty() && mcpp::pack::output_names_directory(opts.output)) {
+        outputDir = std::filesystem::path(opts.output);
+        std::error_code dec;
+        std::filesystem::create_directories(outputDir, dec);
     }
     LibraryPackPlan plan;
     plan.builtBy      = std::string(mcpp::MCPP_VERSION);
@@ -185,8 +223,38 @@ int build_and_pack_library(const std::string& targetName,
         ov.features         = opts.features;
         specs.push_back(std::move(spec));
     }
+    // The overrides of the first leg, kept for the dispatch pass: that pass
+    // prepares the same graph again, with only the pack fields added, so no
+    // value it needs is derived a second time.
+    auto dispatchBase = specs.front().overrides;
     auto planned = mcpp::build::legs::plan(std::move(specs));
     if (!planned) { mcpp::ui::error(planned.error()); return 2; }
+    // A dispatched format is checked against what the resolved graph declares
+    // before anything is compiled, the same refusal `mcpp pack` gives a program.
+    if (dispatched) {
+        auto const& ctx = planned->legs.front().ctx;
+        auto const& provided = ctx.plan.providedPackFormats;
+        if (std::ranges::find(provided, opts.formatName) == provided.end()) {
+            std::string avail;
+            for (auto b : mcpp::pack::kBuiltinPackFormats)
+                avail += (avail.empty() ? "" : ", ") + std::string(b);
+            for (auto const& f : provided) {
+                if (mcpp::pack::is_builtin_pack_format(f)) continue;
+                avail += ", " + f;
+            }
+            mcpp::ui::error(std::format(
+                "unknown --pkg-format '{}'.\n"
+                "  available in this build: {}\n"
+                "  A format past the built-in ones comes from a package in the "
+                "resolved graph, which declares\n"
+                "  it with `mcpp::provides_pack_format(\"<name>\")` in its build "
+                "program. Add the package\n"
+                "  that provides '{}' to [build-dependencies] and activate its "
+                "feature.",
+                opts.formatName, avail, opts.formatName));
+            return 2;
+        }
+    }
     // P5 (mcpp#797): a build plugin is distributed as source; its BMIs
     // are the build program's toolchain's and travel nowhere.
     if (auto const& first = planned->legs.front().ctx; first.buildPluginRoot) {
@@ -637,7 +705,7 @@ int build_and_pack_library(const std::string& targetName,
                      / (dirName + (zip ? std::string(".zip")
                                        : std::string(mcpp::pack::compress::tar_extension(
                                              plan.compression.algorithm))));
-    if (!opts.output.empty()) {
+    if (!opts.output.empty() && outputDir.empty()) {
         auto o = std::filesystem::path(opts.output);
         plan.archivePath = o.has_parent_path() ? o
                          : plan.projectRoot / "target" / "dist" / o;
@@ -663,15 +731,139 @@ int build_and_pack_library(const std::string& targetName,
 
     auto out = run_library_pack(plan);
     if (!out) { mcpp::ui::error(out.error().message); return 1; }
-    mcpp::ui::status("Packed", out->string());
-    // What the binary holds for: a tree named by path is the consumer's too.
+    std::error_code ec;
+    if (!dispatched) {
+        mcpp::ui::status("Packed", out->string());
+        // What the binary holds for: a tree named by path is the consumer's too.
+        if (!plan.builtWithTree.empty())
+            mcpp::diag::note("pack/built-with-a-tree", std::format(
+                "{} was built with the toolchain at {}: it holds for consumers that build with the same "
+                "toolchain, and `mcpp emit xpkg` describes no such package", plan.packageName, plan.builtWithTree));
+        if (report) {
+            report->artifact = std::filesystem::absolute(*out, ec).lexically_normal();
+            report->artifacts.push_back(report->artifact);
+            for (auto const& leg : plan.legs) report->targets.push_back(leg.triple);
+        }
+        return 0;
+    }
+
+    // ── the dispatch pass ────────────────────────────────────────────
+    //
+    // The tree is staged and described above. The provider's action is
+    // planned only now, because it consumes `${mcpp.stage_dir}`, and the
+    // graph is prepared a second time with the packed stage stated -- the
+    // same two-pass shape a program's pack uses.
+    std::set<std::pair<std::string, std::string>> preexistingArtifacts;
+    for (auto const& a : planned->legs.front().ctx.plan.actions)
+        if (a.role == mcpp::manifest::BuildAction::Role::Artifact)
+            preexistingArtifacts.emplace(a.packageName, a.id);
+
+    auto dispatchOv = std::move(dispatchBase);
+    dispatchOv.pack_format = opts.formatName;
+    dispatchOv.pack_stages.clear();
+    mcpp::build::BuildOverrides::PackStage stage;
+    stage.dir = plan.stagingRoot;
+    stage.strip = plan.strip ? "1" : "0";
+    stage.debugSymbolsDir = plan.debugDir;
+    if (opts.compression.stated) {
+        stage.compress = std::string(mcpp::pack::compress::name(opts.compression.algorithm));
+        if (opts.compression.level >= 0) stage.compress += std::format(":{}", opts.compression.level);
+    }
+    dispatchOv.pack_stages[mcpp::build::qualified_package_name(
+        planned->legs.front().ctx.manifest)] = std::move(stage);
+
+    if (reporting) mcpp::build::progress::open(mcpp::log::is_verbose());
+    struct CloseReport {
+        bool on;
+        ~CloseReport() { if (on) mcpp::build::progress::close(); }
+    } closeReport{reporting};
+
+    auto distCtx = mcpp::build::prepare_build(false, false, {}, std::move(dispatchOv));
+    if (!distCtx) { mcpp::ui::error(distCtx.error()); return 2; }
+
+    struct Submitted {
+        std::vector<std::string> outputs;
+        std::vector<std::string> inputs;
+    };
+    Submitted submitted;
+    for (auto const& a : distCtx->plan.actions) {
+        if (a.role != mcpp::manifest::BuildAction::Role::Artifact) continue;
+        if (preexistingArtifacts.contains({a.packageName, a.id})) continue;
+        for (auto const& o : a.outputs) submitted.outputs.push_back(o);
+        for (auto const& i : a.inputs)  submitted.inputs.push_back(i);
+    }
+    if (submitted.outputs.empty()) {
+        std::string said;
+        if (auto it = distCtx->packFormatProviders.find(opts.formatName);
+            it != distCtx->packFormatProviders.end())
+            for (auto const& p : it->second)
+                if (auto r = distCtx->packReasons.find(p); r != distCtx->packReasons.end())
+                    for (auto const& reason : r->second) said += std::format("\n  {} said: {}", p, reason);
+        mcpp::ui::error(said.empty() ? std::format(
+            "no action claimed --pkg-format '{}'.\n"
+            "  A package declared it provides this format, and no build "
+            "program submitted a new\n"
+            "  `role = \"artifact\"` action when it was asked for.\n"
+            "  The provider must gate on the request and not on anything else:\n"
+            "      mcpp::provides_pack_format(\"{}\");                     // always\n"
+            "      if (std::string_view(mcpp::pack_format()) == \"{}\") ...   // then submit",
+            opts.formatName, opts.formatName, opts.formatName)
+            : std::format("no action claimed --pkg-format '{}'.{}", opts.formatName, said));
+        return 1;
+    }
+    mcpp::ui::info("Distributing", std::format("{} v{} (--pkg-format {})",
+        plan.packageName, plan.packageVersion, opts.formatName));
+    auto absolute_of = [&](std::string const& p) {
+        auto q = std::filesystem::path(p).is_absolute()
+               ? std::filesystem::path(p) : distCtx->plan.outputDir / p;
+        return q.lexically_normal();
+    };
+    mcpp::build::progress::programs_done();
+    auto be = mcpp::build::make_ninja_backend();
+    mcpp::build::BuildOptions dbo;
+    auto dr = be->build(distCtx->plan, dbo);
+    if (reporting) mcpp::build::progress::close();
+    if (!dr) { mcpp::build::report_failed_drive(dr.error()); return 1; }
+
+    std::set<std::filesystem::path> consumed;
+    for (auto const& i : submitted.inputs) consumed.insert(absolute_of(i));
+    std::vector<std::filesystem::path> reported;
+    std::vector<std::filesystem::path> intermediate;
+    for (auto const& o : submitted.outputs) {
+        auto abs = absolute_of(o);
+        std::error_code fec;
+        if (!std::filesystem::is_regular_file(abs, fec)
+            && !std::filesystem::is_directory(abs, fec)) {
+            mcpp::ui::error(std::format(
+                "--pkg-format {} reported success and produced nothing at {}",
+                opts.formatName, abs.string()));
+            return 1;
+        }
+        if (consumed.contains(abs)) intermediate.push_back(std::move(abs));
+        else reported.push_back(std::move(abs));
+    }
+    if (reported.empty()) reported = std::move(intermediate);
+    if (!outputDir.empty()) {
+        for (auto& r : reported) {
+            const auto into = std::filesystem::absolute(outputDir / r.filename(), ec).lexically_normal();
+            if (into == r.lexically_normal()) continue;
+            if (auto why = copy_distributable(r, intermediate, into.parent_path()); !why.empty()) {
+                mcpp::ui::error(why);
+                return 1;
+            }
+            r = into;
+        }
+    }
+    for (auto const& r : reported)
+        mcpp::ui::status("Packed", r.string());
     if (!plan.builtWithTree.empty())
         mcpp::diag::note("pack/built-with-a-tree", std::format(
             "{} was built with the toolchain at {}: it holds for consumers that build with the same "
             "toolchain, and `mcpp emit xpkg` describes no such package", plan.packageName, plan.builtWithTree));
     if (report) {
-        std::error_code ec;
-        report->artifact = std::filesystem::absolute(*out, ec).lexically_normal();
+        for (auto const& r : reported)
+            report->artifacts.push_back(std::filesystem::absolute(r, ec).lexically_normal());
+        if (!report->artifacts.empty()) report->artifact = report->artifacts.front();
         for (auto const& leg : plan.legs) report->targets.push_back(leg.triple);
     }
     return 0;

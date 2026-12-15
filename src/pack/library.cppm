@@ -35,6 +35,7 @@ export module mcpp.pack.library;
 import std;
 import mcpp.pack.strip;
 import mcpp.pack.compress;
+import mcpp.pack.stage_tree;
 import mcpplibs.os.platform;
 
 export namespace mcpp::pack {
@@ -567,6 +568,10 @@ run_library_pack(const LibraryPackPlan& plan)
         if (auto r = d::describe(plan.stagingRoot, pkg, stated); !r)
             return std::unexpected(LibraryPackError{ r.error() });
     }
+    // The sibling manifest every staged tree carries: a dispatched format's
+    // artifact action names `${mcpp.stage_dir}`, and the engine makes that
+    // manifest its implicit input so the edge is dirty when the staged set is.
+    mcpp::pack::write_stage_manifest(plan.stagingRoot);
 
     if (!plan.writeArchive) return plan.stagingRoot;
 

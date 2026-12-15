@@ -136,7 +136,7 @@ openkal 目标上 `static` 为一个 `.oke`、无 `.okso`,`shared` 为 `.oke` �
 | 树的 `runs_on` 为空(`self` 与 `with` 都空,§4.7) | 拒绝 |
 | `--merge` 的输入缺少 `mcpp-package.json`,或名字、版本、平台、链接、模式不同 | 拒绝,写出不一致的字段 |
 | `--merge` 的两个输入在同一路径上有摘要不同的文件 | 拒绝,写出该路径、两个摘要与两个输入 |
-| 库目标(`lib`、`shared`)与提供者格式 | 拒绝:库包没有单一暂存树 |
+| 库目标(`lib`、`shared`)与逗号分隔的 `--pkg-format` 列表 | 拒绝:库包一次写一个格式;出路 `--pkg-format tar`、`zip`、`dir` 或一个提供者的格式 |
 
 `[pack] compress` 是项目的缺省值:与所选容器不相容时在这次打包中被搁置,只有 `--compress` 选项被拒绝。
 
@@ -437,6 +437,14 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 陈述的程序不在本次构建中时拒绝,消息指名提供者。提供者在第二遍中没有提交 `role = "artifact"` 的 action 时,
 拒绝消息列出它在这一遍中陈述的警告与降级(`mcpp::warning`、`mcpp::report`),作为它不提交的原因。
 
+库目标(`lib`、`shared`)的暂存树同样交给提供者(mcpp 2026.12.13.2 之后):`mcpp pack <lib> --pkg-format <name>`
+把库包暂存到 `target/dist/<name>-<version>-<tag>`(单腿)或 `<name>-<version>`(多腿),写出其中的
+`mcpp-package.json`,并在同名的兄弟文件 `<目录>.stage-manifest` 中写出它的暂存清单;第二遍准备把该树作为
+`pack_stages` 中该包的树交给声明 `<name>` 的提供者,提供者以 `${mcpp.stage_dir}` 或 `mcpp::pack_stage_dir()`
+读取它。`-o <目录>/` 与列表、`single-file` 的拒绝规则与程序相同:库包一次写一个格式,且 `single-file` 打包程序。
+库目标没有启动器,提供者读取的是库包的 `interface/`、`include/`、`lib/<三元组>/` 与 `mcpp-package.json`,
+由自身决定安装布局(例如 Debian 与 RPM 库包的文件位置)。
+
 平台插件(SPEC-013 §12)**可以**在平台阶段声明包格式与 artifact action;平台阶段的指令表因此包含 `pack-format`
 与 `role = "artifact"` 的 action(其他角色的 action 仍被拒绝)。该平台的目标打包时,这些格式与引擎的格式并列。
 
@@ -535,6 +543,10 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
     `.mcpp-complete`,之后不再放置;损坏的文件与作为链接的缓存目录以 127 拒绝;不含 Windows 时为可直接执行的脚本;
     `mcpp run --pkg-format polyglot` 经 `sh` 运行;列表中的 `polyglot`、原生目标、`mcpp run --pkg-format tar`、
     `mcpp emit xpkg` 被拒绝;有 wine 时同一文件作为 Windows 程序运行(e2e 992)。
+15. 库目标交给提供者的格式:未知名字在任何编译之前被拒绝并列出图中格式,`--pkg-format` 列表与 `single-file`
+    被拒绝;第二遍的准备把库包暂存树(含 `mcpp-package.json`、`interface/`、`include/`、`lib/<三元组>/` 与兄弟
+    暂存清单)交给提供者,提供者提交的 `role = "artifact"` action 的报告终端输出即产物,`-o <目录>/` 写出产物,
+    机器输出列出产物与格式(e2e 242 套件)。
 
 ## 变更记录
 
@@ -555,3 +567,4 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 | 2.8 | 2026-11-24 | mcpp 2026.11.24.1:§6 `-o <目录>/` 写入提供者的产物及其在产物目录下消费的输出。 |
 | 2.9 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27 §3.3、§3.12):§2.2 增加 `descriptions`;新增 §8.1 库包的描述:`mcpp-package.json`、每条腿的 `.pc` 与 `.cps`、条目对环境的一面。 |
 | 2.10 | 2026-12-06 | Unreleased(mcpp#1052):§2.1 打包管线向其构建传递 `--verbose`,不改变分发构建的继续策略。 |
+| 2.11 | 2026-12-15 | 库目标交给包格式提供者:库包暂存树、`mcpp-package.json` 与兄弟暂存清单在第二遍准备中交给提供者;§1.5 删除库目标拒绝提供者格式的条目,改为拒绝列表;§6 库目标规则;判据 15。 |

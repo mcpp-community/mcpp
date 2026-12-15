@@ -230,6 +230,32 @@ mathkit = "0.1.0"
 
 Nothing about the consumer's manifest says "this one is prebuilt".
 
+## Distribution packages
+
+A library package can be handed to a package format provider the same way a
+program's staged tree is:
+
+```bash
+mcpp pack mathkit --pkg-format deb -o target/packages/
+```
+
+The library package is staged at `target/dist/<name>-<version>-<tag>/` (one
+tree for all its legs) with `mcpp.toml`, `mcpp-package.json`, `interface/`,
+`include/` and `lib/<triple>/`, and a sibling `.stage-manifest`. In a second
+pass the graph is prepared with that tree stated as the packed stage, the
+package declaring the format submits its `role = "artifact"` action, and the
+action's terminal outputs are the package. A provider that installs into
+distribution directories reads `interface/`, `include/`, `lib/<triple>/` and
+`mcpp-package.json` from `${mcpp.stage_dir}` — it decides the installation
+layout (`/usr/lib/<multiarch>`, `/usr/include`, ...) and the package's
+architecture; a single-architecture distribution format refuses a tree that
+carries more than one leg.
+
+`--pkg-format` takes one format for a library target: a list of containers and
+`--pkg-format single-file` are refused. `--output <directory>/` writes each
+terminal output below it under its own name, and `--message-format json`
+reports every reported artifact with the format's name.
+
 ### The index entry is written by a command (2026.12.4.1+)
 
 A library package carries `mcpp-package.json`, as a program's package does:

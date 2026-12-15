@@ -939,6 +939,86 @@ version = "0.1.0"
         r = s::mcpp({"emit", "xpkg"}, *pkg);
         expect(failed(r)) << "emit xpkg in a library package's directory was not refused: " << s::text(r);
     };
+
+    "a library's staged tree is handed to a format a package provides"_test[s::gcc] = [] {
+        // A library package has one staged tree, and a provider format consumes it in the same
+        // two passes a program's pack uses: the action is introduced only by the pass that asks
+        // for the format, names `${mcpp.stage_dir}`, and the tree carries mcpp-package.json and
+        // its stage manifest. Unknown formats are refused before a compile; a list is refused;
+        // `-o <directory>/` copies the provider's output.
+        const auto tmp = s::case_dir();
+        s::project lib{tmp / "mathkit", {
+            {"src/mathkit.cppm", "export module mathkit;\nexport int add(int a, int b);\n"},
+            {"src/impl.cpp", "module mathkit;\nint add(int a, int b) { return a + b; }\n"},
+            {"include/mathkit.h", "int add_c(int a, int b);\n"},
+            {"src/capi.c", "int add_c(int a, int b) { return a + b; }\n"},
+            {"mcpp.toml", "[package]\nname = \"mathkit\"\nversion = \"0.1.0\"\n"
+                          "[build]\nsources = [\"src/*.cppm\", \"src/*.cpp\", \"src/*.c\"]\n"
+                          "include_dirs = [\"include\"]\n"
+                          "[targets.mathkit]\nkind = \"shared\"\nsoname = \"libmathkit.so.1\"\n"},
+            {"build.mcpp", R"cpp(import mcpp;
+import std;
+int main() {
+    mcpp::provides_pack_format("zap");
+    if (std::string_view(mcpp::pack_format()) != "zap") return 0;
+    const std::string root = mcpp::manifest_dir();
+    const std::string out = std::string(mcpp::out_dir()) + "/mathkit.zap";
+    mcpp::action a;
+    a.id = "zap";
+    a.role = "artifact";
+    a.description = "ZAP";
+    a.arg((root + "/dist.sh").c_str())
+     .arg(mcpp::package_version())
+     .arg("${mcpp.stage_dir}")
+     .arg(out.c_str())
+     .input("${mcpp.stage_dir}")
+     .output(out.c_str())
+     .submit();
+    return 0;
+}
+)cpp"}}};
+        s::write_executable(lib.at("dist.sh"), R"cpp(#!/bin/sh
+set -e
+version="$1"; stage="$2"; out="$3"
+{
+  echo "version=$version"
+  test -f "$stage/mcpp-package.json" && echo "package-json=yes"
+  test -f "$stage/interface/mathkit.cppm" && echo "interface=yes"
+  test -f "$stage/include/mathkit.h" && echo "header=yes"
+  echo "libs:"
+  find "$stage/lib" -type f -o -type l | sed "s|$stage/||" | sort
+} > "$out"
+)cpp");
+        auto r = lib.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "plain build failed\n" << s::text(r);
+        expect(fatal(!s::find_file(lib.at("target"), "mathkit.zap").has_value())) << "a plain build produced the package";
+        r = lib.mcpp({"pack", "mathkit", "--pkg-format", "bogus"});
+        expect(fatal(failed(r) && r.status == 2)) << "unknown format was accepted\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "unknown --pkg-format 'bogus'"))) << "the refusal does not name the value\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "available in this build: tar, zip, dir, single-file, polyglot, zap"))) << "the refusal does not list zap\n" << s::text(r);
+        expect(fatal(s::lacks(s::text(r), "Compiling mathkit"))) << "the refusal arrived after a compile";
+        r = lib.mcpp({"pack", "mathkit", "--pkg-format", "zap,tar"});
+        expect(fatal(failed(r) && r.status == 2)) << "a format list was accepted for a library\n" << s::text(r);
+        r = lib.mcpp({"pack", "mathkit", "--pkg-format", "zap"});
+        expect(fatal(e2e::succeeded(r))) << "pack --pkg-format zap failed\n" << s::text(r);
+        const auto zap = s::find_file(lib.at("target"), "mathkit.zap");
+        expect(fatal(zap.has_value())) << "no artifact was produced\n" << s::text(r);
+        const auto content = s::read_file(*zap);
+        for (std::string_view line : {"version=0.1.0", "package-json=yes", "interface=yes", "header=yes"})
+            expect(e2e::contains(content, line)) << "the provider did not see '" << line << "':\n" << content;
+        expect(e2e::contains(content, "lib/x86_64-linux-gnu/libmathkit.so.1"))
+            << "the library is not in the staged tree:\n" << content;
+        expect(fatal(!s::find_files(lib.at("target/dist"), R"(.*\.stage-manifest)").empty()))
+            << "the library staged no stage manifest";
+        r = lib.mcpp({"pack", "mathkit", "--pkg-format", "zap", "--output", (tmp / "out").string() + "/"});
+        expect(fatal(e2e::succeeded(r))) << "pack -o <dir>/ failed\n" << s::text(r);
+        expect(fatal(fs::is_regular_file(tmp / "out" / "mathkit.zap")))
+            << "the provider's output was not copied into the output directory\n" << s::text(r);
+        r = lib.mcpp({"pack", "mathkit", "--pkg-format", "zap", "--message-format", "json"});
+        expect(fatal(e2e::succeeded(r))) << "pack json failed\n" << s::text(r);
+        expect(e2e::contains(r.out, "\"format\": \"zap\"")) << "the JSON report does not name the format\n" << r.out;
+        expect(e2e::contains(r.out, "mathkit.zap")) << "the JSON report does not list the artifact\n" << r.out;
+    };
 }};
 
 }  // namespace
