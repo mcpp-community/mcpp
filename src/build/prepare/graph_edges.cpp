@@ -36,7 +36,8 @@ void recordDependencyEdge(
         bool buildTable,
         const std::string& writtenKey,
         bool targetRowOnly,
-        const std::string& scope)
+        const std::string& scope,
+        std::optional<MutexGroupInstance> mutexGroupInstance)
 {
         const auto consumerPackageIndex = packageIndexForConsumer(consumerDepIndex);
         if (consumerPackageIndex >= state.packages.size()
@@ -105,7 +106,8 @@ void recordDependencyEdge(
                 && edge.dependencyPackageIndex == dependencyPackageIndex
                 && edge.visibility == visibility
                 && edge.buildTable == buildTable
-                && edge.devTable == devTable;
+                && edge.devTable == devTable
+                && edge.mutexGroupInstance == mutexGroupInstance;
         };
         const bool rootSpeaker = consumerPackageIndex == 0
             || (consumerPackageIndex < state.packages.size()
@@ -193,6 +195,7 @@ void recordDependencyEdge(
             .requestedDefines = spec.defines,
             .defineDisagreements = spec.defineDisagreements,
             .defineValueErrors = spec.defineValueErrors,
+            .mutexGroupInstance = mutexGroupInstance,
         });
         auto& sites = state.dependencyEdges.back().featureRequestSites;
         for (auto const& f : spec.features)
@@ -214,7 +217,7 @@ bool names_the_root(PrepareState& state, const WorkItem& item, const ResolvedKey
         || key.shortName != root.name || key.ns != root.namespace_)
         return false;
     recordDependencyEdge(state, item.consumerDepIndex, 0, item.spec, item.fromBuildTable, item.name,
-                         /*targetRowOnly=*/false, item.scope);
+                         /*targetRowOnly=*/false, item.scope, item.mutexGroupInstance);
     if (!item.originalConstraint.empty() && item.originalConstraint != root.version
         && item.originalConstraint != "*")
         mcpp::diag::note("build", std::format(
@@ -280,7 +283,10 @@ void define_usage_requirements(PrepareState& state) {
                 // A build dependency serves the build program, which is planned
                 // in its own graph: its include directories and interface
                 // defines do not reach this consumer's target compile (mcpp#797).
-                if (edge.buildTable) continue;
+                // A deferred feature-dep edge of the build-program instance is
+                // the same: it is not part of the target instance (mcpp#1071).
+                if (edge.buildTable
+                    || !edge.matches_mutex_instance(MutexGroupInstance::Target)) continue;
                 // A package of programs publishes no usage requirements to its
                 // consumers (#649 E6): nothing of it is compiled or linked here.
                 if (edge.dependencyPackageIndex > 0

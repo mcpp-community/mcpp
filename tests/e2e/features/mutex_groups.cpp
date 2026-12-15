@@ -1248,6 +1248,274 @@ int main() {
         expect(e2e::contains(s::text(why), "group banner.gated: dormant (gate 'banner' inactive)"))
             << s::text(why);
     };
+
+    "deferred mutex member feature-deps restatement validates as ordinary activation"_test = [] {
+        const auto tmp = s::case_dir();
+        write_dep_lib(tmp / "dep_old", "dep_old", 10);
+        write_dep_lib(tmp / "dep_other", "dep_other", 20);
+        s::project badLib{tmp / "bad_lib", {
+            {"mcpp.toml", R"([package]
+name = "bad_lib"
+version = "0.1.0"
+
+[features]
+m1 = {}
+m2 = {}
+
+[feature-mutex-groups.mode]
+members = ["m1", "m2"]
+default = "m1"
+
+[dependencies]
+dep_old = { path = "../dep_old" }
+
+[feature-deps.m1]
+dep_old = { path = "../dep_other" }
+
+[targets.bad_lib]
+kind = "lib"
+)"},
+            {"src/bad_lib.cppm", "export module bad_lib;\nexport int bad_id() { return 0; }\n"},
+        }};
+        s::project badApp{tmp / "bad_app", {
+            {"mcpp.toml", R"([package]
+name = "bad_app"
+version = "0.1.0"
+
+[dependencies]
+bad_lib = { path = "../bad_lib" }
+
+[targets.bad_app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"src/main.cpp", "import bad_lib;\nint main() { return bad_id(); }\n"},
+        }};
+        e2e::expect_diagnostic("restates the dependency");
+        auto bad = badApp.mcpp({"build"});
+        expect(fatal(failed(bad))) << "a feature-deps restatement of another source must be refused";
+        expect(e2e::contains(s::text(bad), "restates the dependency 'dep_old'"))
+            << s::text(bad);
+        expect(e2e::contains(s::text(bad), "[feature-deps.m1]")) << s::text(bad);
+
+        // Same source, additive request: the deferred merge still combines features.
+        s::project goodLib{tmp / "good_lib", {
+            {"mcpp.toml", R"([package]
+name = "good_lib"
+version = "0.1.0"
+
+[features]
+m1 = {}
+m2 = {}
+
+[feature-mutex-groups.mode]
+members = ["m1", "m2"]
+default = "m1"
+
+[dependencies]
+dep_old = { path = "../dep_old" }
+
+[feature-deps.m1]
+dep_old = { path = "../dep_old", features = ["extra"] }
+
+[targets.good_lib]
+kind = "lib"
+)"},
+            {"src/good_lib.cppm", "export module good_lib;\nexport int good_id() { return 0; }\n"},
+        }};
+        s::project goodApp{tmp / "good_app", {
+            {"mcpp.toml", R"([package]
+name = "good_app"
+version = "0.1.0"
+
+[dependencies]
+good_lib = { path = "../good_lib" }
+
+[targets.good_app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"src/main.cpp", "import good_lib;\nint main() { return good_id(); }\n"},
+        }};
+        auto good = goodApp.mcpp({"build"});
+        expect(fatal(e2e::succeeded(good))) << s::text(good);
+    };
+
+    "target and build instances isolate mutex member feature-deps"_test = [] {
+        const auto tmp = s::case_dir();
+        write_dep_lib(tmp / "dep_build", "dep_build", 11);
+        write_dep_lib(tmp / "dep_target", "dep_target", 21);
+        s::project shared{tmp / "shared_lib", {
+            {"mcpp.toml", R"([package]
+name = "shared_lib"
+version = "0.1.0"
+
+[features]
+mode-a = { sources = ["src/mode_a.cpp"] }
+mode-b = { sources = ["src/mode_b.cpp"] }
+
+[feature-deps.mode-a]
+dep_build = { path = "../dep_build" }
+
+[feature-deps.mode-b]
+dep_target = { path = "../dep_target" }
+
+[feature-mutex-groups.mode]
+members = ["mode-a", "mode-b"]
+default = "mode-a"
+
+[targets.shared_lib]
+kind = "lib"
+)"},
+            {"src/shared_lib.cppm", "export module shared_lib;\nexport int mode_id();\n"},
+            {"src/mode_a.cpp", "module shared_lib;\nimport dep_build;\nint mode_id() { return dep_build_id(); }\n"},
+            {"src/mode_b.cpp", "module shared_lib;\nimport dep_target;\nint mode_id() { return dep_target_id(); }\n"},
+        }};
+        s::project app{tmp / "app", {
+            {"mcpp.toml", R"([package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+shared_lib = { path = "../shared_lib", override = true, features = ["mode-b"] }
+
+[build-dependencies]
+shared_lib = { path = "../shared_lib" }
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"build.mcpp", R"(import std;
+import mcpp;
+import shared_lib;
+int main() {
+    if (mode_id() == 11) mcpp::define("BUILD_SAW_DEP_BUILD");
+    return 0;
+}
+)"},
+            {"src/main.cpp", R"(import shared_lib;
+int main() {
+    if (mode_id() != 21) return 1;
+#ifdef BUILD_SAW_DEP_BUILD
+    return 0;
+#else
+    return 2;
+#endif
+}
+)"},
+        }};
+        auto ok = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(ok))) << s::text(ok);
+        const auto run = run_built(app);
+        expect(run.started && run.status == 0)
+            << "target/build winners' feature-deps crossed instances (status " << run.status << ")";
+
+        const auto jsons = s::glob(app.at("target"), "*/*/resolution.json");
+        expect(fatal(!jsons.empty())) << "no target resolution.json";
+        const auto doc = s::json_file(jsons.front());
+        bool sawTarget = false, sawBuild = false;
+        for (const auto& pkg : doc["graph"]["packages"]) {
+            const auto name = pkg["package"]["name"].get<std::string>();
+            if (name == "dep_target") {
+                sawTarget = true;
+                for (const auto& inst : pkg["instances"])
+                    expect(inst.get<std::string>() == "target")
+                        << "dep_target must be target-only: " << pkg.dump();
+            } else if (name == "dep_build") {
+                sawBuild = true;
+                for (const auto& inst : pkg["instances"])
+                    expect(inst.get<std::string>() == "build-program")
+                        << "dep_build must be build-program-only: " << pkg.dump();
+            }
+        }
+        expect(fatal(sawTarget && sawBuild)) << doc.dump();
+    };
+
+    "decisions in a build-only dependency warn once as ignored"_test = [] {
+        const auto tmp = s::case_dir();
+        s::project tool{tmp / "plugin_tool", {
+            {"mcpp.toml", R"([package]
+name = "plugin_tool"
+version = "0.1.0"
+
+[decisions."whatever"]
+features = ["x"]
+
+[targets.plugin_tool]
+kind = "lib"
+)"},
+            {"src/plugin_tool.cppm", "export module plugin_tool;\nexport int plugin_tool_id() { return 1; }\n"},
+        }};
+        s::project app{tmp / "app", {
+            {"mcpp.toml", R"([package]
+name = "app"
+version = "0.1.0"
+
+[build-dependencies]
+plugin_tool = { path = "../plugin_tool" }
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"src/main.cpp", "int main() { return 0; }\n"},
+        }};
+        e2e::expect_diagnostic("ignored in a dependency");
+        auto ok = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(ok))) << s::text(ok);
+        const auto text = s::text(ok);
+        const auto first = text.find("ignored in a dependency");
+        expect(fatal(first != std::string::npos)) << text;
+        expect(text.find("ignored in a dependency", first + 1) == std::string::npos)
+            << "the ignored [decisions] warning was printed more than once:\n" << text;
+        expect(e2e::contains(text, "plugin_tool")) << text;
+    };
+
+    "default member feature forward is validated when the member activates"_test = [] {
+        const auto tmp = s::case_dir();
+        s::project fw{tmp / "fw_lib", {
+            {"mcpp.toml", R"([package]
+name = "fw_lib"
+version = "0.1.0"
+
+[features]
+m1 = { forward = ["ghost/x"] }
+m2 = {}
+
+[feature-mutex-groups.mode]
+members = ["m1", "m2"]
+default = "m1"
+
+[targets.fw_lib]
+kind = "lib"
+)"},
+            {"src/fw_lib.cppm", "export module fw_lib;\nexport int fw_id() { return 1; }\n"},
+        }};
+        s::project app{tmp / "app", {
+            {"mcpp.toml", R"([package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+fw_lib = { path = "../fw_lib" }
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"src/main.cpp", "import fw_lib;\nint main() { return fw_id(); }\n"},
+        }};
+        e2e::expect_diagnostic("forwards to dependency 'ghost'");
+        auto warn = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(warn))) << s::text(warn);
+        expect(e2e::contains(s::text(warn), "forwards to dependency 'ghost'"))
+            << s::text(warn);
+        auto strict = app.mcpp({"build", "--strict"});
+        expect(fatal(failed(strict))) << "--strict accepted a default member's undeclared forward";
+        expect(e2e::contains(s::text(strict), "forwards to dependency 'ghost'"))
+            << s::text(strict);
+    };
 }};
 
 }  // namespace

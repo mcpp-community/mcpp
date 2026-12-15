@@ -86,8 +86,12 @@ static std::pair<std::vector<std::string>, bool>
 aggregatedRequest(PrepareState& state, std::size_t depPkgIndex, Instance instance) {
             std::vector<std::string> feats;
             bool anyEdge = false, anyDefault = false;
+            const auto wanted = instance == Instance::BuildProgram
+                ? MutexGroupInstance::Build : MutexGroupInstance::Target;
             for (auto const& edge : state.dependencyEdges) {
                 if (edge.dependencyPackageIndex != depPkgIndex) continue;
+                if (!edge.matches_mutex_instance(wanted)) continue;
+                if (instance == Instance::BuildProgram && edge.targetRowOnly) continue;
                 const auto c = edge.consumerPackageIndex;
                 const bool consumerTarget = c == 0 || (c < state.packages.size()
                                                        && !state.packages[c].buildTimeOnly);
@@ -245,7 +249,8 @@ PackageInstances package_instances(const PrepareState& state) {
         const auto p = stack.back();
         stack.pop_back();
         for (auto const& e : state.dependencyEdges) {
-            if (e.consumerPackageIndex != p || e.buildTable) continue;
+            if (e.consumerPackageIndex != p || e.buildTable
+                || !e.matches_mutex_instance(MutexGroupInstance::Target)) continue;
             const auto d = e.dependencyPackageIndex;
             if (d >= n || target[d]) continue;
             target[d] = true;
@@ -253,7 +258,8 @@ PackageInstances package_instances(const PrepareState& state) {
         }
     }
     for (auto const& e : state.dependencyEdges)
-        if (e.buildTable && e.dependencyPackageIndex < n && !host[e.dependencyPackageIndex]) {
+        if (e.buildTable && e.matches_mutex_instance(MutexGroupInstance::Build)
+            && e.dependencyPackageIndex < n && !host[e.dependencyPackageIndex]) {
             host[e.dependencyPackageIndex] = true;
             stack.push_back(e.dependencyPackageIndex);
         }
@@ -262,8 +268,10 @@ PackageInstances package_instances(const PrepareState& state) {
         stack.pop_back();
         for (auto const& e : state.dependencyEdges) {
             // An edge of the target's reading of the consumer's table is not
-            // the build program's (SPEC-004 §4.8).
-            if (e.consumerPackageIndex != p || e.targetRowOnly) continue;
+            // the build program's (SPEC-004 §4.8); a deferred feature-dep of
+            // the target instance is not either (mcpp#1071).
+            if (e.consumerPackageIndex != p || e.targetRowOnly
+                || !e.matches_mutex_instance(MutexGroupInstance::Build)) continue;
             const auto d = e.dependencyPackageIndex;
             if (d >= n || host[d]) continue;
             host[d] = true;
@@ -300,7 +308,8 @@ static std::vector<bool> shipped_packages(const PrepareState& state) {
         const auto p = stack.back();
         stack.pop_back();
         for (auto const& e : state.dependencyEdges) {
-            if (e.consumerPackageIndex != p || e.buildTable || e.devTable) continue;
+            if (e.consumerPackageIndex != p || e.buildTable || e.devTable
+                || !e.matches_mutex_instance(MutexGroupInstance::Target)) continue;
             const auto d = e.dependencyPackageIndex;
             if (d >= n || shipped[d]) continue;
             shipped[d] = true;
@@ -909,9 +918,13 @@ static std::expected<void, std::string> step6_device_extensions_and_rules(Prepar
                 if (edge.dependencyPackageIndex >= state.packages.size()) continue;
                 auto const& dep = state.packages[edge.dependencyPackageIndex];
                 // The features of the instance this edge reaches: a rule is
-                // requested through `[build-dependencies]` (mcpp#797).
-                const auto& byInstance = edge.buildTable ? state.buildProgramFeaturesByPackage
-                                                         : state.activeFeaturesByPackage;
+                // requested through `[build-dependencies]` (mcpp#797), or the
+                // deferred feature-deps of that instance (mcpp#1071).
+                const bool buildInstance = edge.mutexGroupInstance
+                    ? *edge.mutexGroupInstance == MutexGroupInstance::Build
+                    : edge.buildTable;
+                const auto& byInstance = buildInstance ? state.buildProgramFeaturesByPackage
+                                                       : state.activeFeaturesByPackage;
                 const auto& depFeatures =
                     edge.dependencyPackageIndex < byInstance.size()
                         ? byInstance[edge.dependencyPackageIndex]
@@ -1274,8 +1287,11 @@ step6_tool_requests(PrepareState& state) {
             for (auto& edge : state.dependencyEdges) {
                 const auto d = edge.dependencyPackageIndex;
                 // The features of the instance this edge reaches (mcpp#797).
-                const auto& byInstance = edge.buildTable ? state.buildProgramFeaturesByPackage
-                                                         : state.activeFeaturesByPackage;
+                const bool buildInstance = edge.mutexGroupInstance
+                    ? *edge.mutexGroupInstance == MutexGroupInstance::Build
+                    : edge.buildTable;
+                const auto& byInstance = buildInstance ? state.buildProgramFeaturesByPackage
+                                                       : state.activeFeaturesByPackage;
                 if (d >= state.packages.size() || d >= byInstance.size()) continue;
                 auto const& ft = state.packages[d].manifest.featureTools;
                 if (ft.empty()) continue;
@@ -1296,7 +1312,12 @@ step6_tool_requests(PrepareState& state) {
             // and conflating them is what made a re-exported tool impossible:
             // the tool was built, but its path was recorded against the library
             // that asked for it rather than the project that needs it.
-            state.provisionGraph = prov::propagate(state.dependencyEdges, state.packages.size());
+            std::vector<DependencyEdge> provisionEdges;
+            provisionEdges.reserve(state.dependencyEdges.size());
+            for (auto const& e : state.dependencyEdges)
+                if (e.matches_mutex_instance(MutexGroupInstance::Build))
+                    provisionEdges.push_back(e);
+            state.provisionGraph = prov::propagate(provisionEdges, state.packages.size());
 
             // Each consumer's build program's graph: the libraries it uses and
             // everything they reach (mcpp#797).
@@ -1312,6 +1333,7 @@ step6_tool_requests(PrepareState& state) {
                     work.pop_back();
                     for (auto const& e : state.dependencyEdges)
                         if (e.consumerPackageIndex == p
+                            && e.matches_mutex_instance(MutexGroupInstance::Build)
                             && e.dependencyPackageIndex < state.packages.size()
                             && seen.insert(e.dependencyPackageIndex).second)
                             work.push_back(e.dependencyPackageIndex);
@@ -2236,7 +2258,8 @@ static std::string capability_package_name(const PrepareState& state, std::size_
 static std::vector<CapabilityContext> capability_contexts(const PrepareState& state) {
     std::vector<std::vector<std::size_t>> dependencies(state.packages.size());
     for (const auto& edge : state.dependencyEdges) {
-        if (edge.buildTable || state.packages[edge.dependencyPackageIndex].buildTimeOnly)
+        if (edge.buildTable || state.packages[edge.dependencyPackageIndex].buildTimeOnly
+            || !edge.matches_mutex_instance(MutexGroupInstance::Target))
             continue;
         dependencies[edge.consumerPackageIndex].push_back(edge.dependencyPackageIndex);
     }

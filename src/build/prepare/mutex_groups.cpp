@@ -87,7 +87,7 @@ InstanceReachability compute_instance_reachability(const PrepareState& state,
         tstack.pop_back();
         for (const auto ei : edgeIdx.outgoingByConsumer[cur]) {
             const auto& e = state.dependencyEdges[ei];
-            if (e.buildTable) continue;
+            if (e.buildTable || !e.matches_mutex_instance(MutexGroupInstance::Target)) continue;
             const auto d = e.dependencyPackageIndex;
             if (d < n && !out.target[d] && !state.withdrawnSlots.contains(d)) {
                 out.target[d] = true;
@@ -97,7 +97,7 @@ InstanceReachability compute_instance_reachability(const PrepareState& state,
     }
     std::vector<std::size_t> hstack;
     for (auto const& e : state.dependencyEdges) {
-        if (!e.buildTable) continue;
+        if (!e.buildTable || !e.matches_mutex_instance(MutexGroupInstance::Build)) continue;
         const auto d = e.dependencyPackageIndex;
         if (d < n && !out.host[d] && !state.withdrawnSlots.contains(d)) {
             out.host[d] = true;
@@ -109,6 +109,7 @@ InstanceReachability compute_instance_reachability(const PrepareState& state,
         hstack.pop_back();
         for (const auto ei : edgeIdx.outgoingByConsumer[cur]) {
             const auto& e = state.dependencyEdges[ei];
+            if (e.targetRowOnly || !e.matches_mutex_instance(MutexGroupInstance::Build)) continue;
             const auto d = e.dependencyPackageIndex;
             if (d < n && !out.host[d] && !state.withdrawnSlots.contains(d)) {
                 out.host[d] = true;
@@ -121,6 +122,10 @@ InstanceReachability compute_instance_reachability(const PrepareState& state,
 
 bool edge_serves_instance(const InstanceReachability& reach, const DependencyEdge& edge,
                           bool buildProgramInstance) {
+    const auto wanted = buildProgramInstance ? MutexGroupInstance::Build
+                                             : MutexGroupInstance::Target;
+    if (!edge.matches_mutex_instance(wanted)) return false;
+    if (buildProgramInstance && edge.targetRowOnly) return false;
     const auto c = edge.consumerPackageIndex;
     const bool consumerTarget = c < reach.target.size() && reach.target[c];
     const bool consumerHost   = c < reach.host.size() && reach.host[c];
@@ -559,16 +564,26 @@ resolve_package_groups(PrepareState& state,
                                    std::move(outcome));
 }
 
-void merge_feature_dep_spec(mcpp::manifest::DependencySpec& dst,
-                            const mcpp::manifest::DependencySpec& spec) {
-    for (auto const& t : spec.tools)
-        if (std::ranges::find(dst.tools, t) == dst.tools.end()) dst.tools.push_back(t);
-    for (auto const& f2 : spec.features)
-        if (std::ranges::find(dst.features, f2) == dst.features.end())
-            dst.features.push_back(f2);
-    dst.hostModule = dst.hostModule || spec.hostModule;
-    dst.hostModuleDeclared = dst.hostModuleDeclared || spec.hostModuleDeclared;
-    dst.reexport = dst.reexport || spec.reexport;
+bool same_deferred_spec(const mcpp::manifest::DependencySpec& a,
+                        const mcpp::manifest::DependencySpec& b) {
+    return a.version == b.version && a.path == b.path && a.git == b.git
+        && a.gitRev == b.gitRev && a.gitRefKind == b.gitRefKind
+        && a.visibility == b.visibility && a.linkage == b.linkage
+        && a.features == b.features && a.tools == b.tools
+        && a.artifacts == b.artifacts && a.hostModule == b.hostModule
+        && a.hostModuleDeclared == b.hostModuleDeclared
+        && a.reexport == b.reexport && a.embed == b.embed && a.exclude == b.exclude
+        && a.defaultFeatures == b.defaultFeatures;
+}
+
+std::expected<std::map<std::string, mcpp::manifest::DependencySpec>, std::string>
+effective_mutex_deps(const mcpp::manifest::Manifest& dm,
+                     const std::vector<std::string>& expandedFeatures) {
+    auto effective = dm.dependencies;
+    const auto closure = feature_closure(dm, expandedFeatures, /*seedDefault=*/false);
+    if (auto r = merge_feature_deps_into(dm, effective, closure, /*skipMutexMembers=*/false); !r)
+        return std::unexpected(r.error());
+    return effective;
 }
 
 std::expected<bool, std::string>
@@ -583,6 +598,7 @@ expand_feature_deps_for_package(PrepareState& state, std::size_t pkgIndex,
     auto& expanded = buildProgramInstance
         ? state.mutexGroupExpandedBuild[pkgIndex]
         : state.mutexGroupExpandedTarget[pkgIndex];
+    const auto previousExpanded = expanded;
 
     std::vector<std::string> newlyActive;
     for (auto const& f : featuresToExpand) {
@@ -591,24 +607,46 @@ expand_feature_deps_for_package(PrepareState& state, std::size_t pkgIndex,
     }
     if (newlyActive.empty()) return false;
 
-    // Expand transitive non-group implies of the newly active features too.
-    const auto closure = feature_closure(dm, newlyActive, /*seedDefault=*/false);
-    bool pushedAny = false;
-    const auto previous = dm.dependencies;
+    const std::vector<std::string> previousFeatures(previousExpanded.begin(),
+                                                    previousExpanded.end());
+    const auto previousClosure = feature_closure(dm, previousFeatures, /*seedDefault=*/false);
+    const auto newClosure = feature_closure(dm, newlyActive, /*seedDefault=*/false);
+    std::vector<std::string> newlyActivated;
+    for (auto const& f : newClosure)
+        if (std::ranges::find(previousClosure, f) == previousClosure.end())
+            newlyActivated.push_back(f);
+    if (newlyActivated.empty()) return false;
 
-    for (auto const& f : closure) {
-        auto it = dm.featureDeps.find(f);
-        if (it == dm.featureDeps.end()) continue;
-        for (auto const& [k, spec] : it->second) {
-            auto [pos, fresh] = dm.dependencies.try_emplace(k, spec);
-            if (!fresh) merge_feature_dep_spec(pos->second, spec);
-        }
+    // A default or decided member was not among the edges' original requests,
+    // so its forwards are validated here, when the member actually activates.
+    if (auto fe = validateForwards(state, dm, newlyActivated, dm.package.name); !fe)
+        return std::unexpected(fe.error());
+
+    // The effective dependency view of this instance starts from the shared
+    // manifest and its own earlier expansions, never from the other instance's.
+    auto previous = dm.dependencies;
+    if (!previousFeatures.empty()) {
+        if (auto pr = merge_feature_deps_into(dm, previous, previousClosure,
+                                              /*skipMutexMembers=*/false); !pr)
+            return std::unexpected(pr.error());
     }
-    state.packages[pkgIndex].manifest.dependencies = dm.dependencies;
+    auto effective = previous;
+    if (auto er = merge_feature_deps_into(dm, effective, newlyActivated,
+                                          /*skipMutexMembers=*/false); !er)
+        return std::unexpected(er.error());
 
-    // Resolve label and scope for work items.
+    const auto instance = buildProgramInstance ? MutexGroupInstance::Build
+                                               : MutexGroupInstance::Target;
+    // The target instance's manifest is the view the plan reads; the
+    // build-program instance compiles from its own graph, so it never writes
+    // the shared manifest (mcpp#1071: dual-instance packages stay isolated).
+    if (!buildProgramInstance)
+        state.packages[pkgIndex].manifest.dependencies = effective;
+
+    // Resolve label, scope and dev-only provenance of this package instance.
     std::string label = dm.package.name;
     std::string scope;
+    bool devOnly = false;
     for (auto const& [k, r] : state.resolved) {
         if (r.depIndex != depIndex) continue;
         if (buildProgramInstance && k.scope.empty()) continue;
@@ -616,20 +654,28 @@ expand_feature_deps_for_package(PrepareState& state, std::size_t pkgIndex,
         label = std::format("{}{}{}@{}", k.ns, k.ns.empty() ? "" : ".", k.shortName,
                             r.source == "version" ? r.version : r.source);
         scope = k.scope;
+        devOnly = r.devOnly;
         break;
     }
     const auto root = state.packages[pkgIndex].root;
+    WorkItem parent;
+    parent.devOnly = devOnly;
+    parent.buildOnly = buildProgramInstance;
+    parent.scope = scope;
+    auto side = side_requests(state, dm, buildProgramInstance);
+    if (!side) return std::unexpected(side.error());
 
-    // Collect forwards from newly active features.
+    // Collect forwards from features newly activated by this expansion.
     std::map<std::string, std::vector<std::string>> addedForwards;
-    for (auto const& f : closure) {
+    for (auto const& f : newlyActivated) {
         auto fit = dm.featureForwards.find(f);
         if (fit == dm.featureForwards.end()) continue;
         for (auto const& [depKey, depFeat] : fit->second)
             addedForwards[depKey].push_back(depFeat);
     }
 
-    for (auto const& [childName, childSpec] : dm.dependencies) {
+    bool pushedAny = false;
+    for (auto const& [childName, childSpec] : effective) {
         auto was = previous.find(childName);
         auto now = childSpec;
         if (auto fit = addedForwards.find(childName); fit != addedForwards.end()) {
@@ -637,12 +683,11 @@ expand_feature_deps_for_package(PrepareState& state, std::size_t pkgIndex,
                 if (std::ranges::find(now.features, df) == now.features.end())
                     now.features.push_back(df);
         }
-        if (was != previous.end() && now.features == was->second.features
-            && now.tools == was->second.tools)
+        if (was != previous.end() && same_deferred_spec(now, was->second))
             continue;
-        state.worklist.push_back({childName, now, label, now.version, depIndex, root,
-                                  /*devOnly=*/false, /*buildOnly=*/buildProgramInstance});
-        state.worklist.back().scope = scope;
+        auto item = side_item(*side, childName, now, label, depIndex, root, parent);
+        item.mutexGroupInstance = instance;
+        state.worklist.push_back(std::move(item));
         pushedAny = true;
     }
     return pushedAny;
@@ -701,6 +746,21 @@ check_root_decision_targets(const PrepareState& state, const InstanceReachabilit
 
 }  // namespace
 
+std::expected<void, std::string>
+sync_mutex_group_target_manifest(PrepareState& state, std::size_t pkgIndex) {
+    if (pkgIndex == 0 || pkgIndex >= state.packages.size()) return {};
+    auto it = state.mutexGroupExpandedTarget.find(pkgIndex);
+    if (it == state.mutexGroupExpandedTarget.end() || it->second.empty()) return {};
+    const std::size_t depIndex = pkgIndex - 1;
+    if (depIndex >= state.dep_manifests.size() || !state.dep_manifests[depIndex]) return {};
+    const auto& dm = *state.dep_manifests[depIndex];
+    const std::vector<std::string> features(it->second.begin(), it->second.end());
+    auto effective = effective_mutex_deps(dm, features);
+    if (!effective) return std::unexpected(effective.error());
+    state.packages[pkgIndex].manifest.dependencies = std::move(*effective);
+    return {};
+}
+
 void record_mutex_group_report(std::vector<MutexGroupResolution> report) {
     g_lastMutexGroupReport = std::move(report);
 }
@@ -750,6 +810,7 @@ void warn_non_root_decisions(PrepareState& state) {
     for (std::size_t i = 1; i < state.packages.size(); ++i) {
         if (state.packages[i].selectedMember) continue;
         if (state.packages[i].manifest.decisions.empty()) continue;
+        if (!state.warnedNonRootDecisionPackages.insert(i).second) continue;
         const auto name = package_label(state, i);
         mcpp::diag::warning("feature-mutex-group/decisions", std::format(
             "{}: `[decisions]` is ignored in a dependency: only the root manifest "
@@ -817,11 +878,15 @@ resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool 
     const auto edgeIdx = build_edge_index(state);
     const auto reach = compute_instance_reachability(state, edgeIdx);
 
-    if (finalPass && !buildProgramInstance) {
-        state.mutexGroupResolutions.clear();
+    if (finalPass) {
+        if (!buildProgramInstance) {
+            state.mutexGroupResolutions.clear();
+            if (auto r = check_root_decision_targets(state, reach); !r)
+                return std::unexpected(r.error());
+        }
+        // Every dependency of either instance is reported once as it enters
+        // the graph: build-only packages arrive after the target's final pass.
         warn_non_root_decisions(state);
-        if (auto r = check_root_decision_targets(state, reach); !r)
-            return std::unexpected(r.error());
     }
     auto& winnersVec = buildProgramInstance
         ? state.buildProgramMutexGroupWinnersByPackage

@@ -164,18 +164,18 @@ static std::string dependencySourceKey(const mcpp::manifest::DependencySpec& s) 
     // `">= 1.2.0"` and `">=1.2.0"` are one constraint and the manifest that
     // spells them differently built on 2026.9.15.2. A gate added for #647 E4.2
     // must refuse a restatement that names another source, and nothing else.
-static std::expected<void, std::string> mergeActiveFeatureDeps(
-        mcpp::manifest::Manifest& pm,
-        const std::vector<std::string>& requested,
-        bool seedDefault = true,
-        bool skipMutexMembers = true) {
+std::expected<void, std::string> merge_feature_deps_into(
+        const mcpp::manifest::Manifest& pm,
+        std::map<std::string, mcpp::manifest::DependencySpec>& dependencies,
+        const std::vector<std::string>& features,
+        bool skipMutexMembers) {
         if (pm.featureDeps.empty()) return {};
-        for (auto& f : activateFeatures(pm, requested, seedDefault)) {
+        for (auto const& f : features) {
             if (skipMutexMembers && is_mutex_group_member(pm, f)) continue;
             auto it = pm.featureDeps.find(f);
             if (it == pm.featureDeps.end()) continue;
-            for (auto& [k, spec] : it->second) {
-                auto [pos, fresh] = pm.dependencies.try_emplace(k, spec);
+            for (auto const& [k, spec] : it->second) {
+                auto [pos, fresh] = dependencies.try_emplace(k, spec);
                 if (fresh) continue;
                 if (!pos->second.inheritWorkspace && !spec.inheritWorkspace) {
                     const auto inEffect = dependencySourceOf(pos->second);
@@ -219,6 +219,17 @@ static std::expected<void, std::string> mergeActiveFeatureDeps(
             }
         }
         return {};
+}
+
+static std::expected<void, std::string> mergeActiveFeatureDeps(
+        mcpp::manifest::Manifest& pm,
+        const std::vector<std::string>& requested,
+        bool seedDefault = true,
+        bool skipMutexMembers = true) {
+        if (pm.featureDeps.empty()) return {};
+        return merge_feature_deps_into(pm, pm.dependencies,
+                                      activateFeatures(pm, requested, seedDefault),
+                                      skipMutexMembers);
 }
 
     // #243: dep/feat forwarding. When a resolved package's feature F is active,
@@ -281,7 +292,7 @@ static bool declaresDependencyKey(const mcpp::manifest::Manifest& pm,
     // whose forward had worked. A key declared only for another row, or only
     // under an inactive feature, is declared: on this row the forward reaches
     // no edge and does nothing, which is what a portable manifest means by it.
-static std::expected<void, std::string> validateForwards(
+std::expected<void, std::string> validateForwards(
         PrepareState& state,
         const mcpp::manifest::Manifest& parent,
         const std::vector<std::string>& parentActive,
@@ -724,9 +735,12 @@ step4b_replace_slot_version(PrepareState& state, WorklistItemCtx& ctx,
         makePackageRoot(state, newRoot, *state.dep_manifests[it->second.depIndex]);
     if (!mergedPackage) return std::unexpected(mergedPackage.error());
     state.packages[it->second.depIndex + 1] = std::move(*mergedPackage);
+    if (auto sm = sync_mutex_group_target_manifest(state, it->second.depIndex + 1); !sm)
+        return std::unexpected(sm.error());
     recordDependencyEdge(state, item.consumerDepIndex,
                          it->second.depIndex + 1,
-                         spec, item.fromBuildTable, name, item.targetRowOnly, item.scope);
+                         spec, item.fromBuildTable, name, item.targetRowOnly, item.scope,
+                         item.mutexGroupInstance);
 
     it->second.version            = merged;
     it->second.linkFlagsAdded     = std::move(linkFlagsAdded);
@@ -987,7 +1001,8 @@ step4b_identity_version_merge(PrepareState& state, WorklistItemCtx& ctx,
                     if (!secPackage) return std::unexpected(secPackage.error());
                     state.packages.push_back(std::move(*secPackage));
                     recordDependencyEdge(state, item.consumerDepIndex, depPackageIndex,
-                                         spec, item.fromBuildTable, name, item.targetRowOnly, item.scope);
+                                         spec, item.fromBuildTable, name, item.targetRowOnly, item.scope,
+                                         item.mutexGroupInstance);
                     auto linkFlagsAdded = propagateLinkFlags(state, secStage, *state.dep_manifests.back());
 
                     ResolvedKey mangledKey{key.ns, mangledPackage};
@@ -1024,7 +1039,8 @@ step4b_identity_version_merge(PrepareState& state, WorklistItemCtx& ctx,
                     // no re-fetch needed; just record this consumer edge.
                     recordDependencyEdge(state, item.consumerDepIndex,
                                          it->second.depIndex + 1,
-                                         spec, item.fromBuildTable, name, item.targetRowOnly, item.scope);
+                                         spec, item.fromBuildTable, name, item.targetRowOnly, item.scope,
+                                         item.mutexGroupInstance);
                     return {};
                 }
 
@@ -1114,8 +1130,11 @@ step4b_widen_features(PrepareState& state, std::size_t depIndex, const WorkItem&
     const auto previous = dm.dependencies;
     if (auto fm = mergeActiveFeatureDeps(dm, features, seeded); !fm)
         return std::unexpected(fm.error());
-    if (depIndex + 1 < state.packages.size())
+    if (depIndex + 1 < state.packages.size()) {
         state.packages[depIndex + 1].manifest.dependencies = dm.dependencies;
+        if (auto sm = sync_mutex_group_target_manifest(state, depIndex + 1); !sm)
+            return std::unexpected(sm.error());
+    }
     std::string label = dm.package.name;
     for (auto const& [k, r] : state.resolved)
         if (r.depIndex == depIndex) {
@@ -1259,7 +1278,8 @@ step4b_handle_already_resolved(PrepareState& state, WorklistItemCtx& ctx,
                 if (it->second.depIndex + 1 < state.packages.size()) {
                     recordDependencyEdge(state, item.consumerDepIndex,
                                          it->second.depIndex + 1,
-                                         spec, item.fromBuildTable, name, item.targetRowOnly, item.scope);
+                                         spec, item.fromBuildTable, name, item.targetRowOnly, item.scope,
+                                         item.mutexGroupInstance);
                 }
                 return step4b_widen_features(state, it->second.depIndex, item, spec);
             }
@@ -1335,7 +1355,8 @@ step4b_handle_already_resolved(PrepareState& state, WorklistItemCtx& ctx,
             if (it->second.depIndex + 1 < state.packages.size()) {
                 recordDependencyEdge(state, item.consumerDepIndex,
                                      it->second.depIndex + 1,
-                                     spec, item.fromBuildTable, name, item.targetRowOnly, item.scope);
+                                     spec, item.fromBuildTable, name, item.targetRowOnly, item.scope,
+                                     item.mutexGroupInstance);
             }
             return step4b_widen_features(state, it->second.depIndex, item, spec);
     return {};
@@ -1382,7 +1403,7 @@ step4b_adopt_slot(PrepareState& state, WorklistItemCtx& ctx) {
     state.resolved[key] = std::move(rec);
     if (depIndex + 1 < state.packages.size())
         recordDependencyEdge(state, item.consumerDepIndex, depIndex + 1, spec, item.fromBuildTable,
-                             item.name, item.targetRowOnly, item.scope);
+                             item.name, item.targetRowOnly, item.scope, item.mutexGroupInstance);
     finish_scope_move(state, key, depIndex + 1);
     if (ctx.sourceKind == "version" && depIndex < state.dep_manifests.size() && state.dep_manifests[depIndex])
         step4b_note_exact_pin(state, item, *state.dep_manifests[depIndex]);
@@ -1988,7 +2009,8 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
         }
         state.packages.push_back(std::move(*depPackage));
         recordDependencyEdge(state, item.consumerDepIndex, depPackageIndex, spec,
-                             item.fromBuildTable, name, item.targetRowOnly, item.scope);
+                             item.fromBuildTable, name, item.targetRowOnly, item.scope,
+                             item.mutexGroupInstance);
 
         // Record this dep as resolved so future encounters of the same
         // (ns, name) hit the fast path (skip / merge / conflict).

@@ -190,6 +190,13 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         // empty once the target's resolution makes it too. A program whose
         // record moves to another slot moves the edges it alone made.
         std::string scope;
+        // Set on an edge a deferred `[feature-deps]` expansion introduced for
+        // one mutex-group instance (mcpp#1071); unset means the edge belongs to
+        // both instances, as an ordinary dependency table entry does.
+        std::optional<MutexGroupInstance> mutexGroupInstance;
+        bool matches_mutex_instance(MutexGroupInstance instance) const {
+            return !mutexGroupInstance || *mutexGroupInstance == instance;
+        }
     };
 
     struct GraphRequest {
@@ -315,6 +322,9 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         // scope): set where a package's `[build-dependencies]` are seeded, and
         // inherited by every request below them.
         std::string                          scope;
+        // Deferred `[feature-deps]` expansion of one mutex-group instance
+        // (mcpp#1071): unset for an ordinary request.
+        std::optional<MutexGroupInstance>    mutexGroupInstance;
     };
 
     struct DeclaringManifest {
@@ -854,6 +864,10 @@ struct PrepareState {
     // `[feature-deps]` expanded in the dependency worklist, per package & instance.
     std::map<std::size_t, std::set<std::string>> mutexGroupExpandedTarget;
     std::map<std::size_t, std::set<std::string>> mutexGroupExpandedBuild;
+    // Dependency packages whose ignored `[decisions]` has already been
+    // reported, so the target and build final passes do not warn twice for
+    // one package.
+    std::set<std::size_t> warnedNonRootDecisionPackages;
     std::function<void(mcpp::manifest::Manifest&, const std::filesystem::path&,
                         std::size_t)> adoptActionOutputs;
     // A package's build-program output directory (`mcpp::out_dir()`,
@@ -1203,7 +1217,8 @@ void recordDependencyEdge(PrepareState& state, std::size_t consumerDepIndex,
                           std::size_t dependencyPackageIndex,
                           const mcpp::manifest::DependencySpec& spec, bool buildTable,
                           const std::string& writtenKey, bool targetRowOnly = false,
-                          const std::string& scope = {});
+                          const std::string& scope = {},
+                          std::optional<MutexGroupInstance> mutexGroupInstance = std::nullopt);
 // graph_edges.cpp: the package being built stands for itself in its tests'
 // graph -- an edge reached through its `[dev-dependencies]` naming it is its
 // own, recorded here; true when the request is so answered.
@@ -1323,6 +1338,23 @@ std::vector<std::string> apply_mutex_selection(const PrepareState& state,
                                                std::size_t pkgIndex,
                                                bool buildProgramInstance,
                                                std::vector<std::string> requested);
+// Recomputes a target package's dependency view after its deferred mutex
+// `[feature-deps]` were expanded (mcpp#1071), so later manifest readers see
+// the winning members' dependencies; the build-program instance is isolated
+// and does not write the shared manifest.
+std::expected<void, std::string> sync_mutex_group_target_manifest(
+    PrepareState& state, std::size_t pkgIndex);
+// graph.cpp: merge the `[feature-deps]` of `features` into `dependencies`,
+// refusing a restatement that names another source (#647 E4.2).
+std::expected<void, std::string> merge_feature_deps_into(
+    const mcpp::manifest::Manifest& pm,
+    std::map<std::string, mcpp::manifest::DependencySpec>& dependencies,
+    const std::vector<std::string>& features,
+    bool skipMutexMembers);
+// graph.cpp: what a forward names that no dependency table declares.
+std::expected<void, std::string> validateForwards(
+    PrepareState& state, const mcpp::manifest::Manifest& parent,
+    const std::vector<std::string>& parentActive, std::string_view parentName);
 // The `requires` of the layer-predicated tables `ctx` matches
 // (`[target.'cfg(compiler = "llvm")'] requires = [...]`): answerable only once
 // the layers are resolved, and checked then.
