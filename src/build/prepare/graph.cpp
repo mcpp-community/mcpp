@@ -1969,9 +1969,13 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
         if (!depPackage) return std::unexpected(depPackage.error());
         if (selectedMember) {
             // P3 (mcpp#797): a selected member that is a build plugin.
+            auto memberFeats = resolve_manifest_mutex_groups(
+                *state.dep_manifests.back(), spec.features, /*recordFailureReport=*/false);
+            const auto pluginFeats = memberFeats
+                ? std::move(*memberFeats)
+                : feature_closure(*state.dep_manifests.back(), spec.features);
             if (auto r = configure_build_plugin_root(
-                    state, *state.dep_manifests.back(), ctx.dep_root,
-                    feature_closure(*state.dep_manifests.back(), {}));
+                    state, *state.dep_manifests.back(), ctx.dep_root, pluginFeats);
                 !r)
                 return std::unexpected(r.error());
             depPackage->selectedMember = true;
@@ -2279,13 +2283,15 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
         return {};
     };
     if (auto r = drain(); !r) return r;
-    // Deferred feature-mutex-group resolution for the target instance
-    // (mcpp#1071): explicit decisions/requests expand their `[feature-deps]`
-    // before default-only groups fall back, so unused default dependencies are
-    // never pulled into the graph or lockfile.
-    auto resolve_mutex_fixed_point = [&](bool buildProgramInstance)
+    // Deferred feature-mutex-group resolution (mcpp#1071): explicit
+    // decisions/requests expand their `[feature-deps]` before default-only
+    // groups fall back, so unused default dependencies are never pulled into
+    // the graph or lockfile.
+    auto resolve_mutex_fixed_point = [&](bool buildProgramInstance, bool finalPass)
         -> std::expected<void, std::string> {
-        for (int round = 0; round < 8; ++round) {
+        constexpr int kMaxRounds = 16;
+        bool converged = false;
+        for (int round = 0; round < kMaxRounds; ++round) {
             auto pushedExplicit = resolve_mutex_groups_round(
                 state, buildProgramInstance, /*allowDefaults=*/false, /*finalPass=*/false);
             if (!pushedExplicit) return std::unexpected(pushedExplicit.error());
@@ -2300,14 +2306,24 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
                 if (auto dr = drain(); !dr) return dr;
                 continue;
             }
+            converged = true;
             break;
         }
-        auto finalRes = resolve_mutex_groups_round(
-            state, buildProgramInstance, /*allowDefaults=*/true, /*finalPass=*/true);
-        if (!finalRes) return std::unexpected(finalRes.error());
+        if (!converged) {
+            return std::unexpected(std::format(
+                "feature mutex group resolution ({} instance) did not converge within {} rounds; "
+                "check for cyclic or overly deep deferred [feature-deps] chains",
+                buildProgramInstance ? "build" : "target", kMaxRounds));
+        }
+        if (finalPass) {
+            auto finalRes = resolve_mutex_groups_round(
+                state, buildProgramInstance, /*allowDefaults=*/true, /*finalPass=*/true);
+            if (!finalRes) return std::unexpected(finalRes.error());
+        }
         return {};
     };
-    if (auto r = resolve_mutex_fixed_point(/*buildProgramInstance=*/false); !r) return r;
+    if (auto r = resolve_mutex_fixed_point(/*buildProgramInstance=*/false, /*finalPass=*/false); !r)
+        return r;
     // THE PLATFORM COMPLETES THE GRAPH (SPEC-013 §4.3, §4.4): the layers no
     // package of the graph provides and the tools it does not build are added
     // as the platform's, and walked like any request. A few rounds at most: the
@@ -2326,9 +2342,13 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
         if (!defaulted) return std::unexpected(defaulted.error());
         if (!*pushed && !*defaulted) break;
         if (auto r = drain(); !r) return r;
+        if (auto r = resolve_mutex_fixed_point(/*buildProgramInstance=*/false, /*finalPass=*/false); !r)
+            return r;
     }
     if (auto r = step4b_check_platform_versions(state); !r) return r;
     step4b_platform_member_edges(state);
+    if (auto r = resolve_mutex_fixed_point(/*buildProgramInstance=*/false, /*finalPass=*/true); !r)
+        return r;
     // THE BUILD PROGRAMS RESOLVE AFTER THE TARGET IS COMPLETE (§21 A1): its
     // layers and capability defaults included, which the platform adds in the
     // rounds above. The host row's layers and defaults are the build
@@ -2336,7 +2356,8 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
     state.programsOpen = true;
     if (auto r = drain(); !r) return r;
     step4b_drop_program_edges_from_target(state);
-    if (auto r = resolve_mutex_fixed_point(/*buildProgramInstance=*/true); !r) return r;
+    if (auto r = resolve_mutex_fixed_point(/*buildProgramInstance=*/true, /*finalPass=*/true); !r)
+        return r;
 
     if (auto r = step4b_cycle_check(state); !r) return std::unexpected(r.error());
 

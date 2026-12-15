@@ -520,12 +520,84 @@ export struct DefineResolution {
     std::string source;
 };
 
+// Role of a vote targeting a member of a feature mutex group (mcpp#1071).
+export enum class MutexGroupRequestRole {
+    Decision,
+    Request,
+};
+
+export constexpr std::string_view mutex_group_role_name(MutexGroupRequestRole r) {
+    switch (r) {
+        case MutexGroupRequestRole::Decision: return "decision";
+        case MutexGroupRequestRole::Request:  return "request";
+    }
+    return "request";
+}
+
+// Which package instance a mutex-group resolution belongs to.
+export enum class MutexGroupInstance {
+    Build,
+    Target,
+};
+
+export constexpr std::string_view mutex_group_instance_name(MutexGroupInstance i) {
+    switch (i) {
+        case MutexGroupInstance::Build:  return "build";
+        case MutexGroupInstance::Target: return "target";
+    }
+    return "target";
+}
+
+// How the winning member (or absence of one) of a mutex group was determined.
+export enum class MutexGroupSource {
+    None,
+    Decision,
+    Request,
+    Default,
+    Dormant,
+};
+
+export constexpr std::string_view mutex_group_source_name(MutexGroupSource s) {
+    switch (s) {
+        case MutexGroupSource::None:     return "none";
+        case MutexGroupSource::Decision: return "decision";
+        case MutexGroupSource::Request:  return "request";
+        case MutexGroupSource::Default:  return "default";
+        case MutexGroupSource::Dormant:  return "dormant";
+    }
+    return "none";
+}
+
+// Resolution or refusal status of a feature mutex group.
+export enum class MutexGroupStatus {
+    Ok,
+    Dormant,
+    Conflict,
+    Decision,
+    Unset,
+    Gate,
+    Owner,
+};
+
+export constexpr std::string_view mutex_group_status_name(MutexGroupStatus s) {
+    switch (s) {
+        case MutexGroupStatus::Ok:       return "ok";
+        case MutexGroupStatus::Dormant:  return "dormant";
+        case MutexGroupStatus::Conflict: return "conflict";
+        case MutexGroupStatus::Decision: return "decision";
+        case MutexGroupStatus::Unset:    return "unset";
+        case MutexGroupStatus::Gate:     return "gate";
+        case MutexGroupStatus::Owner:    return "owner";
+    }
+    return "ok";
+}
+
 // One request or decision targeting a member of a feature mutex group (mcpp#1071).
 export struct MutexGroupRequestRecord {
-    std::string member;
-    std::string requester;
-    std::string table;
-    std::string role;   // "request" | "decision"
+    std::string           member;
+    std::string           requester;
+    std::string           table;
+    MutexGroupRequestRole role = MutexGroupRequestRole::Request;
 };
 
 // Resolved (or refused) state of one feature mutex group on one package instance.
@@ -535,15 +607,15 @@ export struct MutexGroupResolution {
     std::string                          name;         // short group name
     std::string                          gate;         // empty if ungated
     bool                                 gateActive = true;
-    std::string                          instance;     // "target" | "build"
+    MutexGroupInstance                   instance = MutexGroupInstance::Target;
     std::vector<std::string>             members;
     std::string                          defaultMember;
     bool                                 hasDefault = false;
     bool                                 required = false;
     std::string                          decision;     // winning decision member, if any
     std::string                          active;       // winning active member, or empty
-    std::string                          source;       // "decision" | "request" | "default" | "none" | "dormant"
-    std::string                          status;       // "ok" | "dormant" | "conflict" | "decision" | "unset" | "gate" | "owner"
+    MutexGroupSource                     source = MutexGroupSource::None;
+    MutexGroupStatus                     status = MutexGroupStatus::Ok;
     std::vector<MutexGroupRequestRecord> requests;
     std::string                          fix;
     std::vector<std::string>             alternatives;

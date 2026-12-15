@@ -48,12 +48,33 @@ std::pair<std::string, std::string> split_override_origin(std::string_view decla
     return {std::string(declaredIn.substr(pos + 4)), std::string(declaredIn.substr(0, pos))};
 }
 
+struct GraphEdgeIndex {
+    std::vector<std::vector<std::size_t>> outgoingByConsumer;
+    std::vector<std::vector<std::size_t>> incomingByDependency;
+};
+
+GraphEdgeIndex build_edge_index(const PrepareState& state) {
+    const std::size_t n = state.packages.size();
+    GraphEdgeIndex idx;
+    idx.outgoingByConsumer.resize(n);
+    idx.incomingByDependency.resize(n);
+    for (std::size_t ei = 0; ei < state.dependencyEdges.size(); ++ei) {
+        const auto& e = state.dependencyEdges[ei];
+        if (e.consumerPackageIndex < n)
+            idx.outgoingByConsumer[e.consumerPackageIndex].push_back(ei);
+        if (e.dependencyPackageIndex < n)
+            idx.incomingByDependency[e.dependencyPackageIndex].push_back(ei);
+    }
+    return idx;
+}
+
 struct InstanceReachability {
     std::vector<bool> target;
     std::vector<bool> host;
 };
 
-InstanceReachability compute_instance_reachability(const PrepareState& state) {
+InstanceReachability compute_instance_reachability(const PrepareState& state,
+                                                   const GraphEdgeIndex& edgeIdx) {
     const std::size_t n = state.packages.size();
     InstanceReachability out;
     out.target.assign(n, false);
@@ -64,8 +85,9 @@ InstanceReachability compute_instance_reachability(const PrepareState& state) {
     while (!tstack.empty()) {
         const auto cur = tstack.back();
         tstack.pop_back();
-        for (auto const& e : state.dependencyEdges) {
-            if (e.consumerPackageIndex != cur || e.buildTable) continue;
+        for (const auto ei : edgeIdx.outgoingByConsumer[cur]) {
+            const auto& e = state.dependencyEdges[ei];
+            if (e.buildTable) continue;
             const auto d = e.dependencyPackageIndex;
             if (d < n && !out.target[d] && !state.withdrawnSlots.contains(d)) {
                 out.target[d] = true;
@@ -85,8 +107,8 @@ InstanceReachability compute_instance_reachability(const PrepareState& state) {
     while (!hstack.empty()) {
         const auto cur = hstack.back();
         hstack.pop_back();
-        for (auto const& e : state.dependencyEdges) {
-            if (e.consumerPackageIndex != cur) continue;
+        for (const auto ei : edgeIdx.outgoingByConsumer[cur]) {
+            const auto& e = state.dependencyEdges[ei];
             const auto d = e.dependencyPackageIndex;
             if (d < n && !out.host[d] && !state.withdrawnSlots.contains(d)) {
                 out.host[d] = true;
@@ -132,23 +154,32 @@ std::string join_quoted(const std::vector<std::string>& items) {
     return out;
 }
 
-refusal::Code code_for_status(std::string_view status) {
-    if (status == "owner")    return refusal::Code::FeatureMutexGroupOwner;
-    if (status == "gate")     return refusal::Code::FeatureMutexGroupGate;
-    if (status == "decision") return refusal::Code::FeatureMutexGroupDecision;
-    if (status == "unset")    return refusal::Code::FeatureMutexGroupUnset;
+refusal::Code code_for_status(MutexGroupStatus status) {
+    switch (status) {
+        case MutexGroupStatus::Owner:    return refusal::Code::FeatureMutexGroupOwner;
+        case MutexGroupStatus::Gate:     return refusal::Code::FeatureMutexGroupGate;
+        case MutexGroupStatus::Decision: return refusal::Code::FeatureMutexGroupDecision;
+        case MutexGroupStatus::Unset:    return refusal::Code::FeatureMutexGroupUnset;
+        case MutexGroupStatus::Conflict: return refusal::Code::FeatureMutexGroupConflict;
+        case MutexGroupStatus::Ok:
+        case MutexGroupStatus::Dormant:  break;
+    }
     return refusal::Code::FeatureMutexGroupConflict;
+}
+
+bool is_failing_status(MutexGroupStatus status) {
+    return status != MutexGroupStatus::Ok && status != MutexGroupStatus::Dormant;
 }
 
 std::string format_failure_report(const mcpp::manifest::Manifest& pm,
                                   const std::string& owner,
-                                  const std::string& instanceName,
+                                  MutexGroupInstance instance,
                                   const std::vector<MutexGroupResolution>& failing,
                                   const std::string& combinedFix) {
     const auto primaryCode = code_for_status(failing.front().status);
     std::string out = std::format(
         "[{}] {} ({} instance): feature mutex group resolution failed\n",
-        refusal::name(primaryCode), owner, instanceName);
+        refusal::name(primaryCode), owner, mutex_group_instance_name(instance));
     for (auto const& g : failing) {
         const std::string gateStr = g.gate.empty()
             ? std::string("none")
@@ -157,13 +188,16 @@ std::string format_failure_report(const mcpp::manifest::Manifest& pm,
         out += std::format(
             "\n  group {} (status: {}, instance: {}, default: {}, required: {}, gate: {})\n"
             "    members: [{}]\n",
-            g.group, g.status, g.instance, defStr, g.required ? "true" : "false", gateStr,
+            g.group, mutex_group_status_name(g.status),
+            mutex_group_instance_name(g.instance), defStr,
+            g.required ? "true" : "false", gateStr,
             join_quoted(g.members));
         if (!g.requests.empty()) {
             out += "    member               requester            table                          role\n";
             for (auto const& r : g.requests) {
                 out += std::format("    {:<20} {:<20} {:<30} {}\n",
-                                   r.member, r.requester, r.table, r.role);
+                                   r.member, r.requester, r.table,
+                                   mutex_group_role_name(r.role));
             }
         }
     }
@@ -197,14 +231,82 @@ struct PackageResolutionOutcome {
     std::vector<MutexGroupResolution> failing;
 };
 
+MutexGroupResolution evaluate_single_group(
+    const std::string& owner,
+    MutexGroupInstance instance,
+    const std::string& groupKey,
+    const Group& g,
+    const std::map<std::string, std::vector<MutexGroupRequestRecord>>& groupVotes,
+    const std::set<std::string>& activeSet) {
+    const bool gateActive = g.gate.empty() || activeSet.contains(g.gate);
+    MutexGroupResolution res;
+    res.package       = owner;
+    res.group         = groupKey;
+    res.name          = g.name;
+    res.gate          = g.gate;
+    res.gateActive    = gateActive;
+    res.instance      = instance;
+    res.members       = g.members;
+    res.defaultMember = g.defaultMember;
+    res.hasDefault    = g.hasDefault;
+    res.required      = g.required;
+    res.alternatives  = g.members;
+    if (auto vit = groupVotes.find(groupKey); vit != groupVotes.end())
+        res.requests = vit->second;
+
+    std::vector<std::string> decisions;
+    std::vector<std::string> requests;
+    for (auto const& r : res.requests) {
+        auto& dst = (r.role == MutexGroupRequestRole::Decision) ? decisions : requests;
+        if (std::ranges::find(dst, r.member) == dst.end()) dst.push_back(r.member);
+    }
+    std::ranges::sort(decisions);
+    std::ranges::sort(requests);
+
+    if (!gateActive) {
+        if (!decisions.empty() || !requests.empty()) {
+            res.status = MutexGroupStatus::Gate;
+            res.source = MutexGroupSource::Dormant;
+        } else {
+            res.status = MutexGroupStatus::Dormant;
+            res.source = MutexGroupSource::Dormant;
+        }
+    } else if (decisions.size() > 1) {
+        res.status = MutexGroupStatus::Decision;
+    } else if (decisions.size() == 1) {
+        res.decision = decisions[0];
+        res.active   = decisions[0];
+        res.source   = MutexGroupSource::Decision;
+        res.status   = MutexGroupStatus::Ok;
+    } else if (requests.size() > 1) {
+        res.status = MutexGroupStatus::Conflict;
+    } else if (requests.size() == 1) {
+        res.active = requests[0];
+        res.source = MutexGroupSource::Request;
+        res.status = MutexGroupStatus::Ok;
+    } else if (g.hasDefault) {
+        res.active = g.defaultMember;
+        res.source = MutexGroupSource::Default;
+        res.status = MutexGroupStatus::Ok;
+    } else if (g.required) {
+        res.status = MutexGroupStatus::Unset;
+    } else {
+        res.active.clear();
+        res.source = MutexGroupSource::None;
+        res.status = MutexGroupStatus::Ok;
+    }
+    return res;
+}
+
 std::expected<PackageResolutionOutcome, std::string>
 evaluate_package_groups(const mcpp::manifest::Manifest& pm,
                         const std::string& owner,
-                        const std::string& instanceName,
+                        MutexGroupInstance instance,
                         std::map<std::string, std::vector<MutexGroupRequestRecord>>& groupVotes,
                         const std::vector<std::string>& nonGroupRequested,
                         bool seedDefault,
                         bool finalPass,
+                        bool recordFailureReport,
                         PackageResolutionOutcome outcome) {
     // Deterministic ordering of requests inside every group.
     for (auto& [_, vec] : groupVotes) {
@@ -226,64 +328,7 @@ evaluate_package_groups(const mcpp::manifest::Manifest& pm,
         bool grew = false;
         resolvedByGroup.clear();
         for (auto const& [groupKey, g] : pm.featureMutexGroups) {
-            const bool gateActive = g.gate.empty() || activeSet.contains(g.gate);
-            MutexGroupResolution res;
-            res.package       = owner;
-            res.group         = groupKey;
-            res.name          = g.name;
-            res.gate          = g.gate;
-            res.gateActive    = gateActive;
-            res.instance      = instanceName;
-            res.members       = g.members;
-            res.defaultMember = g.defaultMember;
-            res.hasDefault    = g.hasDefault;
-            res.required      = g.required;
-            res.alternatives  = g.members;
-            if (auto vit = groupVotes.find(groupKey); vit != groupVotes.end())
-                res.requests = vit->second;
-
-            std::vector<std::string> decisions;
-            std::vector<std::string> requests;
-            for (auto const& r : res.requests) {
-                auto& dst = (r.role == "decision") ? decisions : requests;
-                if (std::ranges::find(dst, r.member) == dst.end()) dst.push_back(r.member);
-            }
-            std::ranges::sort(decisions);
-            std::ranges::sort(requests);
-
-            if (!gateActive) {
-                if (!decisions.empty() || !requests.empty()) {
-                    res.status = "gate";
-                    res.source = "dormant";
-                } else {
-                    res.status = "dormant";
-                    res.source = "dormant";
-                }
-            } else if (decisions.size() > 1) {
-                res.status = "decision";
-            } else if (decisions.size() == 1) {
-                res.decision = decisions[0];
-                res.active   = decisions[0];
-                res.source   = "decision";
-                res.status   = "ok";
-            } else if (requests.size() > 1) {
-                res.status = "conflict";
-            } else if (requests.size() == 1) {
-                res.active = requests[0];
-                res.source = "request";
-                res.status = "ok";
-            } else if (g.hasDefault) {
-                res.active = g.defaultMember;
-                res.source = "default";
-                res.status = "ok";
-            } else if (g.required) {
-                res.status = "unset";
-            } else {
-                res.active.clear();
-                res.source = "none";
-                res.status = "ok";
-            }
-
+            auto res = evaluate_single_group(owner, instance, groupKey, g, groupVotes, activeSet);
             if (!res.active.empty() && activeSet.insert(res.active).second)
                 grew = true;
             resolvedByGroup.emplace(groupKey, std::move(res));
@@ -294,7 +339,7 @@ evaluate_package_groups(const mcpp::manifest::Manifest& pm,
     // Collect failing groups and build per-group + combined fix lines.
     std::vector<std::string> combinedFixFeats;
     for (auto& [_, res] : resolvedByGroup) {
-        if (res.status != "ok" && res.status != "dormant") {
+        if (is_failing_status(res.status)) {
             std::vector<std::string> singleFeats;
             if (!res.gate.empty() && !res.gateActive) {
                 singleFeats.push_back(res.gate);
@@ -313,23 +358,24 @@ evaluate_package_groups(const mcpp::manifest::Manifest& pm,
             outcome.failing.push_back(res);
         } else {
             if (!res.active.empty()) outcome.winners.push_back(res.active);
-            if (finalPass && res.source == "decision") {
+            if (finalPass && res.source == MutexGroupSource::Decision) {
                 std::string overridden;
                 for (auto const& r : res.requests) {
-                    if (r.role != "request" || r.member == res.active) continue;
+                    if (r.role != MutexGroupRequestRole::Request || r.member == res.active) continue;
                     if (!overridden.empty()) overridden += ", ";
                     overridden += std::format("{} ({} in {})", r.member, r.requester, r.table);
                 }
                 if (!overridden.empty()) {
                     std::string deciders;
                     for (auto const& r : res.requests) {
-                        if (r.role != "decision" || r.member != res.active) continue;
+                        if (r.role != MutexGroupRequestRole::Decision || r.member != res.active) continue;
                         if (!deciders.empty()) deciders += ", ";
                         deciders += std::format("{} ({})", r.requester, r.table);
                     }
                     mcpp::diag::note("feature-mutex-group/decision", std::format(
                         "{} group '{}' ({}): decided '{}' by {}; overrides request(s): {}",
-                        owner, res.group, res.instance, res.active, deciders, overridden));
+                        owner, res.group, mutex_group_instance_name(res.instance),
+                        res.active, deciders, overridden));
                 }
             }
         }
@@ -339,171 +385,190 @@ evaluate_package_groups(const mcpp::manifest::Manifest& pm,
     if (!outcome.failing.empty()) {
         const auto combinedFix = format_override_snippet(pm, combinedFixFeats);
         for (auto& res : outcome.resolutions)
-            if (res.status != "ok" && res.status != "dormant")
+            if (is_failing_status(res.status))
                 res.fix = combinedFix;
-        record_mutex_group_report(outcome.resolutions);
-        refusal::record(code_for_status(outcome.failing.front().status));
+        if (recordFailureReport) {
+            record_mutex_group_report(outcome.resolutions);
+            refusal::record(code_for_status(outcome.failing.front().status));
+        }
         return std::unexpected(format_failure_report(
-            pm, owner, instanceName, outcome.failing, combinedFix));
+            pm, owner, instance, outcome.failing, combinedFix));
     }
 
     return outcome;
 }
 
-std::expected<PackageResolutionOutcome, std::string>
-resolve_package_groups(PrepareState& state, const InstanceReachability& reach,
-                       std::size_t pkgIndex, bool buildProgramInstance,
-                       bool finalPass, const std::vector<std::string>& extraRootReq = {}) {
-    auto& pkg = state.packages[pkgIndex];
-    auto& pm  = pkg.manifest;
-    const auto owner = package_label(state, pkgIndex);
-    const std::string instanceName = buildProgramInstance ? "build" : "target";
-
-    if (!pm.featureMutexGroupOwnerErrors.empty()) {
-        MutexGroupResolution errRes;
-        errRes.package  = owner;
-        errRes.instance = instanceName;
-        errRes.status   = "owner";
-        record_mutex_group_report({errRes});
-        refusal::record(refusal::Code::FeatureMutexGroupOwner);
-        return std::unexpected(pm.featureMutexGroupOwnerErrors.front());
-    }
-
-    PackageResolutionOutcome outcome;
-    if (pm.featureMutexGroups.empty()) {
-        // Still collect additive features from root overrides / [decisions]
-        // for packages without mutex groups (e.g. override = true adding a normal feature).
-        for (auto const& o : state.rootOverrides) {
-            if (o.buildSide != buildProgramInstance) continue;
-            if (!names_package_id(o.ns, o.shortName, pm)) continue;
-            for (auto const& f : o.spec.features)
-                if (std::ranges::find(outcome.additiveFromDecisions, f)
-                    == outcome.additiveFromDecisions.end())
-                    outcome.additiveFromDecisions.push_back(f);
-        }
-        if (!buildProgramInstance && state.m) {
-            for (auto const& [_, dec] : state.m->decisions) {
-                if (!names_package_id(dec.namespace_, dec.shortName, pm)) continue;
-                for (auto const& f : dec.features)
-                    if (std::ranges::find(outcome.additiveFromDecisions, f)
-                        == outcome.additiveFromDecisions.end())
-                        outcome.additiveFromDecisions.push_back(f);
-            }
-        }
-        return outcome;
-    }
-
-    std::map<std::string, std::string> memberToGroup;
-    for (auto const& [groupKey, g] : pm.featureMutexGroups)
-        for (auto const& mem : g.members)
-            memberToGroup.emplace(mem, groupKey);
-
+struct VoteAccumulator {
+    const std::map<std::string, std::string>&                   memberToGroup;
     std::map<std::string, std::vector<MutexGroupRequestRecord>> groupVotes;
-    std::vector<std::string> nonGroupRequested;
-    bool anyEdge = false;
-    bool seedDefault = false;
+    std::vector<std::string>                                    nonGroupRequested;
+    std::vector<std::string>                                    additiveFromDecisions;
 
-    auto add_non_group = [&](const std::string& f) {
+    void add_non_group(const std::string& f) {
         if (std::ranges::find(nonGroupRequested, f) == nonGroupRequested.end())
             nonGroupRequested.push_back(f);
-    };
-    auto add_additive = [&](const std::string& f) {
-        if (std::ranges::find(outcome.additiveFromDecisions, f)
-            == outcome.additiveFromDecisions.end())
-            outcome.additiveFromDecisions.push_back(f);
+    }
+
+    void add_additive(const std::string& f) {
+        if (std::ranges::find(additiveFromDecisions, f) == additiveFromDecisions.end())
+            additiveFromDecisions.push_back(f);
         add_non_group(f);
-    };
-    auto add_vote = [&](const std::string& groupKey, MutexGroupRequestRecord rec) {
+    }
+
+    void add_vote(const std::string& groupKey, MutexGroupRequestRecord rec) {
         auto& vec = groupVotes[groupKey];
         const bool dup = std::ranges::any_of(vec, [&](const MutexGroupRequestRecord& e) {
             return e.member == rec.member && e.requester == rec.requester
                 && e.table == rec.table && e.role == rec.role;
         });
         if (!dup) vec.push_back(std::move(rec));
-    };
+    }
+
+    void add_decision_feature(const std::string& f, const std::string& requester,
+                              const std::string& table) {
+        if (auto it = memberToGroup.find(f); it != memberToGroup.end())
+            add_vote(it->second, {f, requester, table, MutexGroupRequestRole::Decision});
+        else
+            add_additive(f);
+    }
+};
+
+void collect_edge_votes(const PrepareState& state,
+                        const InstanceReachability& reach,
+                        const GraphEdgeIndex& edgeIdx,
+                        std::size_t pkgIndex,
+                        bool buildProgramInstance,
+                        VoteAccumulator& acc,
+                        bool& anyEdge,
+                        bool& seedDefault) {
+    for (const auto ei : edgeIdx.incomingByDependency[pkgIndex]) {
+        const auto& edge = state.dependencyEdges[ei];
+        if (!edge_serves_instance(reach, edge, buildProgramInstance)) continue;
+        anyEdge = true;
+        if (edge.defaultFeatures) seedDefault = true;
+        const auto requester = package_label(state, edge.consumerPackageIndex);
+        if (!edge.featureRequestSites.empty()) {
+            for (auto const& site : edge.featureRequestSites) {
+                if (auto it = acc.memberToGroup.find(site.feature); it != acc.memberToGroup.end()) {
+                    acc.add_vote(it->second, {
+                        site.feature, requester, site.table,
+                        site.isDecision ? MutexGroupRequestRole::Decision
+                                        : MutexGroupRequestRole::Request
+                    });
+                } else {
+                    acc.add_non_group(site.feature);
+                }
+            }
+        } else {
+            const std::string tbl = edge.buildTable ? "[build-dependencies]"
+                : (edge.devTable ? "[dev-dependencies]" : "[dependencies]");
+            for (auto const& f : edge.requestedFeatures) {
+                if (auto it = acc.memberToGroup.find(f); it != acc.memberToGroup.end())
+                    acc.add_vote(it->second, {f, requester, tbl, MutexGroupRequestRole::Request});
+                else
+                    acc.add_non_group(f);
+            }
+        }
+    }
+}
+
+void collect_manifest_decisions(const mcpp::manifest::Manifest& srcManifest,
+                                const std::string& requester,
+                                const mcpp::manifest::Manifest& targetManifest,
+                                VoteAccumulator& acc) {
+    for (auto const& [_, dec] : srcManifest.decisions) {
+        if (!names_package_id(dec.namespace_, dec.shortName, targetManifest)) continue;
+        for (auto const& f : dec.features)
+            acc.add_decision_feature(f, requester, dec.declaredIn);
+    }
+}
+
+std::expected<PackageResolutionOutcome, std::string>
+resolve_package_groups(PrepareState& state,
+                       const InstanceReachability& reach,
+                       const GraphEdgeIndex& edgeIdx,
+                       std::size_t pkgIndex,
+                       bool buildProgramInstance,
+                       bool finalPass,
+                       const std::vector<std::string>& extraRootReq = {}) {
+    auto& pkg = state.packages[pkgIndex];
+    auto& pm  = pkg.manifest;
+    const auto owner = package_label(state, pkgIndex);
+    const auto instance = buildProgramInstance
+        ? MutexGroupInstance::Build : MutexGroupInstance::Target;
+
+    if (!pm.featureMutexGroupOwnerErrors.empty()) {
+        MutexGroupResolution errRes;
+        errRes.package  = owner;
+        errRes.instance = instance;
+        errRes.status   = MutexGroupStatus::Owner;
+        record_mutex_group_report({errRes});
+        refusal::record(refusal::Code::FeatureMutexGroupOwner);
+        return std::unexpected(pm.featureMutexGroupOwnerErrors.front());
+    }
+
+    if (pm.featureMutexGroups.empty())
+        return PackageResolutionOutcome{};
+
+    std::map<std::string, std::string> memberToGroup;
+    for (auto const& [groupKey, g] : pm.featureMutexGroups)
+        for (auto const& mem : g.members)
+            memberToGroup.emplace(mem, groupKey);
+
+    VoteAccumulator acc{memberToGroup, {}, {}, {}};
+    bool anyEdge = false;
+    bool seedDefault = false;
 
     if (pkgIndex == 0 && !buildProgramInstance) {
         seedDefault = true;
         const auto& rootFeats = extraRootReq.empty() ? state.rootReq : extraRootReq;
         for (auto const& f : rootFeats) {
             if (auto it = memberToGroup.find(f); it != memberToGroup.end())
-                add_vote(it->second, {f, owner, "--features", "decision"});
+                acc.add_vote(it->second, {f, owner, "--features", MutexGroupRequestRole::Decision});
             else
-                add_non_group(f);
+                acc.add_non_group(f);
         }
     } else {
-        for (auto const& edge : state.dependencyEdges) {
-            if (edge.dependencyPackageIndex != pkgIndex) continue;
-            if (!edge_serves_instance(reach, edge, buildProgramInstance)) continue;
-            anyEdge = true;
-            if (edge.defaultFeatures) seedDefault = true;
-            const auto requester = package_label(state, edge.consumerPackageIndex);
-            if (!edge.featureRequestSites.empty()) {
-                for (auto const& site : edge.featureRequestSites) {
-                    if (auto it = memberToGroup.find(site.feature); it != memberToGroup.end()) {
-                        add_vote(it->second, {
-                            site.feature, requester, site.table,
-                            site.isDecision ? "decision" : "request"
-                        });
-                    } else {
-                        add_non_group(site.feature);
-                    }
-                }
-            } else {
-                const std::string tbl = edge.buildTable ? "[build-dependencies]"
-                    : (edge.devTable ? "[dev-dependencies]" : "[dependencies]");
-                for (auto const& f : edge.requestedFeatures) {
-                    if (auto it = memberToGroup.find(f); it != memberToGroup.end())
-                        add_vote(it->second, {f, requester, tbl, "request"});
-                    else
-                        add_non_group(f);
-                }
-            }
-        }
+        collect_edge_votes(state, reach, edgeIdx, pkgIndex, buildProgramInstance,
+                           acc, anyEdge, seedDefault);
         if (!anyEdge) seedDefault = true;
 
         for (auto const& o : state.rootOverrides) {
             if (o.buildSide != buildProgramInstance) continue;
             if (!names_package_id(o.ns, o.shortName, pm)) continue;
             auto [requester, table] = split_override_origin(o.declaredIn);
-            for (auto const& f : o.spec.features) {
-                if (auto it = memberToGroup.find(f); it != memberToGroup.end())
-                    add_vote(it->second, {f, requester, table, "decision"});
-                else
-                    add_additive(f);
-            }
+            for (auto const& f : o.spec.features)
+                acc.add_decision_feature(f, requester, table);
         }
 
         if (!buildProgramInstance && state.m) {
-            for (auto const& [_, dec] : state.m->decisions) {
-                if (!names_package_id(dec.namespace_, dec.shortName, pm)) continue;
-                const auto requester = package_label(state, 0);
-                for (auto const& f : dec.features) {
-                    if (auto it = memberToGroup.find(f); it != memberToGroup.end())
-                        add_vote(it->second, {f, requester, dec.declaredIn, "decision"});
-                    else
-                        add_additive(f);
-                }
-            }
+            collect_manifest_decisions(*state.m, package_label(state, 0), pm, acc);
             for (std::size_t mi = 1; mi < state.packages.size(); ++mi) {
                 if (!state.packages[mi].selectedMember) continue;
-                for (auto const& [_, dec] : state.packages[mi].manifest.decisions) {
-                    if (!names_package_id(dec.namespace_, dec.shortName, pm)) continue;
-                    const auto requester = package_label(state, mi);
-                    for (auto const& f : dec.features) {
-                        if (auto it = memberToGroup.find(f); it != memberToGroup.end())
-                            add_vote(it->second, {f, requester, dec.declaredIn, "decision"});
-                        else
-                            add_additive(f);
-                    }
-                }
+                collect_manifest_decisions(
+                    state.packages[mi].manifest, package_label(state, mi), pm, acc);
             }
         }
     }
 
-    return evaluate_package_groups(pm, owner, instanceName, groupVotes,
-                                   nonGroupRequested, seedDefault, finalPass,
+    PackageResolutionOutcome outcome;
+    outcome.additiveFromDecisions = std::move(acc.additiveFromDecisions);
+    return evaluate_package_groups(pm, owner, instance, acc.groupVotes,
+                                   acc.nonGroupRequested, seedDefault, finalPass,
+                                   /*recordFailureReport=*/true,
                                    std::move(outcome));
+}
+
+void merge_feature_dep_spec(mcpp::manifest::DependencySpec& dst,
+                            const mcpp::manifest::DependencySpec& spec) {
+    for (auto const& t : spec.tools)
+        if (std::ranges::find(dst.tools, t) == dst.tools.end()) dst.tools.push_back(t);
+    for (auto const& f2 : spec.features)
+        if (std::ranges::find(dst.features, f2) == dst.features.end())
+            dst.features.push_back(f2);
+    dst.hostModule = dst.hostModule || spec.hostModule;
+    dst.hostModuleDeclared = dst.hostModuleDeclared || spec.hostModuleDeclared;
+    dst.reexport = dst.reexport || spec.reexport;
 }
 
 std::expected<bool, std::string>
@@ -536,16 +601,7 @@ expand_feature_deps_for_package(PrepareState& state, std::size_t pkgIndex,
         if (it == dm.featureDeps.end()) continue;
         for (auto const& [k, spec] : it->second) {
             auto [pos, fresh] = dm.dependencies.try_emplace(k, spec);
-            if (fresh) continue;
-            auto& dst = pos->second;
-            for (auto const& t : spec.tools)
-                if (std::ranges::find(dst.tools, t) == dst.tools.end()) dst.tools.push_back(t);
-            for (auto const& f2 : spec.features)
-                if (std::ranges::find(dst.features, f2) == dst.features.end())
-                    dst.features.push_back(f2);
-            dst.hostModule = dst.hostModule || spec.hostModule;
-            dst.hostModuleDeclared = dst.hostModuleDeclared || spec.hostModuleDeclared;
-            dst.reexport = dst.reexport || spec.reexport;
+            if (!fresh) merge_feature_dep_spec(pos->second, spec);
         }
     }
     state.packages[pkgIndex].manifest.dependencies = dm.dependencies;
@@ -590,6 +646,57 @@ expand_feature_deps_for_package(PrepareState& state, std::size_t pkgIndex,
         pushedAny = true;
     }
     return pushedAny;
+}
+
+std::expected<void, std::string>
+check_manifest_decision_targets(const PrepareState& state,
+                                const InstanceReachability& reach,
+                                const mcpp::manifest::Manifest& srcManifest,
+                                const std::string& ownerLabel) {
+    for (auto const& [key, dec] : srcManifest.decisions) {
+        bool foundInGraph = false;
+        bool hasMutexGroups = false;
+        for (std::size_t p = 1; p < state.packages.size(); ++p) {
+            if (!reach.target[p]) continue;
+            if (!names_package_id(dec.namespace_, dec.shortName, state.packages[p].manifest))
+                continue;
+            foundInGraph = true;
+            if (!state.packages[p].manifest.featureMutexGroups.empty())
+                hasMutexGroups = true;
+        }
+        if (!foundInGraph) {
+            const auto msg = std::format(
+                "{}: {} names package '{}', which is not in this build's target dependency graph",
+                ownerLabel, dec.declaredIn, key);
+            if (state.overrides.strict) return std::unexpected(msg);
+            mcpp::diag::warning("feature-mutex-group/decisions", msg);
+            continue;
+        }
+        if (!hasMutexGroups) {
+            const auto msg = std::format(
+                "{}: {} targets package '{}', which declares no [feature-mutex-groups]",
+                ownerLabel, dec.declaredIn, key);
+            if (state.overrides.strict) return std::unexpected(msg);
+            mcpp::diag::warning("feature-mutex-group/decisions", msg);
+        }
+    }
+    return {};
+}
+
+std::expected<void, std::string>
+check_root_decision_targets(const PrepareState& state, const InstanceReachability& reach) {
+    if (state.m) {
+        if (auto r = check_manifest_decision_targets(
+                state, reach, *state.m, package_label(state, 0)); !r)
+            return r;
+    }
+    for (std::size_t mi = 1; mi < state.packages.size(); ++mi) {
+        if (!state.packages[mi].selectedMember) continue;
+        if (auto r = check_manifest_decision_targets(
+                state, reach, state.packages[mi].manifest, package_label(state, mi)); !r)
+            return r;
+    }
+    return {};
 }
 
 }  // namespace
@@ -652,16 +759,19 @@ void warn_non_root_decisions(PrepareState& state) {
 
 std::expected<std::vector<std::string>, std::string>
 resolve_manifest_mutex_groups(const mcpp::manifest::Manifest& pm,
-                              const std::vector<std::string>& requested) {
+                              const std::vector<std::string>& requested,
+                              bool recordFailureReport) {
     const auto owner = qualified_package_name(pm).empty()
         ? std::string("the root") : qualified_package_name(pm);
     if (!pm.featureMutexGroupOwnerErrors.empty()) {
-        MutexGroupResolution errRes;
-        errRes.package  = owner;
-        errRes.instance = "target";
-        errRes.status   = "owner";
-        record_mutex_group_report({errRes});
-        refusal::record(refusal::Code::FeatureMutexGroupOwner);
+        if (recordFailureReport) {
+            MutexGroupResolution errRes;
+            errRes.package  = owner;
+            errRes.instance = MutexGroupInstance::Target;
+            errRes.status   = MutexGroupStatus::Owner;
+            record_mutex_group_report({errRes});
+            refusal::record(refusal::Code::FeatureMutexGroupOwner);
+        }
         return std::unexpected(pm.featureMutexGroupOwnerErrors.front());
     }
     if (pm.featureMutexGroups.empty())
@@ -679,16 +789,17 @@ resolve_manifest_mutex_groups(const mcpp::manifest::Manifest& pm,
             auto& vec = groupVotes[it->second];
             const bool dup = std::ranges::any_of(vec, [&](const MutexGroupRequestRecord& e) {
                 return e.member == f && e.requester == owner
-                    && e.table == "--features" && e.role == "decision";
+                    && e.table == "--features" && e.role == MutexGroupRequestRole::Decision;
             });
-            if (!dup) vec.push_back({f, owner, "--features", "decision"});
+            if (!dup) vec.push_back({f, owner, "--features", MutexGroupRequestRole::Decision});
         } else if (std::ranges::find(nonGroup, f) == nonGroup.end()) {
             nonGroup.push_back(f);
         }
     }
 
-    auto r = evaluate_package_groups(pm, owner, "target", groupVotes, nonGroup,
-                                     /*seedDefault=*/true, /*finalPass=*/false, {});
+    auto r = evaluate_package_groups(pm, owner, MutexGroupInstance::Target, groupVotes, nonGroup,
+                                     /*seedDefault=*/true, /*finalPass=*/false,
+                                     recordFailureReport, {});
     if (!r) return std::unexpected(r.error());
     for (auto const& w : r->winners) nonGroup.push_back(w);
     return feature_closure(pm, nonGroup, /*seedDefault=*/true);
@@ -703,9 +814,14 @@ resolve_root_mutex_groups(PrepareState& state, const std::vector<std::string>& r
 std::expected<bool, std::string>
 resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool allowDefaults,
                            bool finalPass) {
+    const auto edgeIdx = build_edge_index(state);
+    const auto reach = compute_instance_reachability(state, edgeIdx);
+
     if (finalPass && !buildProgramInstance) {
         state.mutexGroupResolutions.clear();
         warn_non_root_decisions(state);
+        if (auto r = check_root_decision_targets(state, reach); !r)
+            return std::unexpected(r.error());
     }
     auto& winnersVec = buildProgramInstance
         ? state.buildProgramMutexGroupWinnersByPackage
@@ -716,7 +832,6 @@ resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool 
     if (winnersVec.size() < state.packages.size()) winnersVec.resize(state.packages.size());
     if (additiveVec.size() < state.packages.size()) additiveVec.resize(state.packages.size());
 
-    const auto reach = compute_instance_reachability(state);
     bool pushedAny = false;
     for (std::size_t i = 0; i < state.packages.size(); ++i) {
         if (buildProgramInstance) {
@@ -724,7 +839,7 @@ resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool 
         } else {
             if (!reach.target[i]) continue;
         }
-        auto outcome = resolve_package_groups(state, reach, i, buildProgramInstance, finalPass);
+        auto outcome = resolve_package_groups(state, reach, edgeIdx, i, buildProgramInstance, finalPass);
         if (!outcome) return std::unexpected(outcome.error());
 
         winnersVec[i]  = outcome->winners;
@@ -742,7 +857,7 @@ resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool 
         std::vector<std::string> toExpand = outcome->additiveFromDecisions;
         for (auto const& res : outcome->resolutions) {
             if (res.active.empty()) continue;
-            if (!allowDefaults && res.source == "default") continue;
+            if (!allowDefaults && res.source == MutexGroupSource::Default) continue;
             toExpand.push_back(res.active);
         }
         if (!toExpand.empty()) {

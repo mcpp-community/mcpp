@@ -854,9 +854,6 @@ struct PrepareState {
     // `[feature-deps]` expanded in the dependency worklist, per package & instance.
     std::map<std::size_t, std::set<std::string>> mutexGroupExpandedTarget;
     std::map<std::size_t, std::set<std::string>> mutexGroupExpandedBuild;
-    // CLI `--features <dep>/<feat>` forwards captured in phase4b so mutex-group
-    // resolution can attribute them to the root.
-    std::vector<std::pair<std::string, std::string>> cliForwards;
     std::function<void(mcpp::manifest::Manifest&, const std::filesystem::path&,
                         std::size_t)> adoptActionOutputs;
     // A package's build-program output directory (`mcpp::out_dir()`,
@@ -1312,7 +1309,8 @@ void apply_mutex_group_patches(mcpp::manifest::Manifest& m,
 bool is_mutex_group_member(const mcpp::manifest::Manifest& pm, std::string_view feat);
 std::expected<std::vector<std::string>, std::string>
 resolve_manifest_mutex_groups(const mcpp::manifest::Manifest& pm,
-                              const std::vector<std::string>& requested);
+                              const std::vector<std::string>& requested,
+                              bool recordFailureReport = true);
 std::expected<std::vector<std::string>, std::string>
 resolve_root_mutex_groups(PrepareState& state, const std::vector<std::string>& rootReq);
 std::expected<bool, std::string>

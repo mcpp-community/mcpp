@@ -909,6 +909,345 @@ int main() {
         auto ovrRun = run_built(app, "root_app");
         expect(ovrRun.started && ovrRun.status == 2) << "expected override mode-b (2), got " << ovrRun.status;
     };
+
+    "capability-default provider resolves mutex groups and accepts root [decisions]"_test = [] {
+        const auto tmp = s::case_dir();
+        s::project greetA{tmp / "greet-a", {
+            {"mcpp.toml", R"([package]
+name = "greet-a"
+version = "0.1.0"
+provides = ["acme:greeter"]
+
+[features]
+m1 = { defines = ["GREET_VAL=1"] }
+m2 = { defines = ["GREET_VAL=2"] }
+
+[feature-mutex-groups.mode]
+members = ["m1", "m2"]
+default = "m1"
+
+[targets.greet-a]
+kind = "lib"
+)"},
+            {"src/greet_a.cppm", R"(export module greet_a;
+export int greet_val() {
+#ifndef GREET_VAL
+    return -1;
+#else
+    return GREET_VAL;
+#endif
+}
+)"},
+        }};
+        s::project lib{tmp / "lib", {
+            {"mcpp.toml", R"([package]
+name = "lib"
+version = "0.1.0"
+requires = ["acme:greeter"]
+
+[defaults."acme:greeter"]
+"*" = { path = "../greet-a" }
+
+[targets.lib]
+kind = "lib"
+)"},
+            {"src/lib.cppm", R"(export module lib;
+import greet_a;
+export int lib_greet() { return greet_val(); }
+)"},
+        }};
+        s::project app{tmp / "app", {
+            {"mcpp.toml", R"([package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+lib = { path = "../lib" }
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"src/main.cpp", R"(import lib;
+int main() { return lib_greet(); }
+)"},
+        }};
+
+        auto defBuild = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(defBuild))) << s::text(defBuild);
+        auto defRun = run_built(app);
+        expect(defRun.started && defRun.status == 1) << "expected default GREET_VAL=1, got " << defRun.status;
+
+        auto defWhy = app.mcpp({"why", "features"});
+        expect(fatal(e2e::succeeded(defWhy))) << s::text(defWhy);
+        expect(e2e::contains(s::text(defWhy), "group mode: m1 (default)")) << s::text(defWhy);
+
+        // Root [decisions] can also arbitrate a capability-default provider's mutex group.
+        app.write("mcpp.toml", R"([package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+lib = { path = "../lib" }
+
+[decisions."greet-a"]
+features = ["m2"]
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)");
+        auto decBuild = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(decBuild))) << s::text(decBuild);
+        auto decRun = run_built(app);
+        expect(decRun.started && decRun.status == 2) << "expected decided GREET_VAL=2, got " << decRun.status;
+
+        auto decWhy = app.mcpp({"why", "features"});
+        expect(fatal(e2e::succeeded(decWhy))) << s::text(decWhy);
+        expect(e2e::contains(s::text(decWhy), "group mode: m2 (decision)")) << s::text(decWhy);
+    };
+
+    "root [decisions] targeting unknown or non-mutex package warns and fails under --strict"_test = [] {
+        const auto tmp = s::case_dir();
+        s::project plainDep{tmp / "plain_dep", {
+            {"mcpp.toml", R"([package]
+name = "plain_dep"
+version = "0.1.0"
+
+[features]
+extra = { defines = ["PLAIN_EXTRA=1"] }
+
+[targets.plain_dep]
+kind = "lib"
+)"},
+            {"src/plain_dep.cppm", R"(export module plain_dep;
+export int plain_has_extra() {
+#ifdef PLAIN_EXTRA
+    return 1;
+#else
+    return 0;
+#endif
+}
+)"},
+        }};
+        s::project app{tmp / "app", {
+            {"mcpp.toml", R"([package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+plain_dep = { path = "../plain_dep" }
+
+[decisions."no_such_pkg"]
+features = ["m1"]
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"src/main.cpp", R"(import plain_dep;
+int main() { return plain_has_extra(); }
+)"},
+        }};
+
+        e2e::expect_diagnostic("not in this build's target dependency graph");
+        auto warnUnknown = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(warnUnknown))) << s::text(warnUnknown);
+        expect(e2e::contains(s::text(warnUnknown), "no_such_pkg")) << s::text(warnUnknown);
+        expect(e2e::contains(s::text(warnUnknown), "not in this build's target dependency graph"))
+            << s::text(warnUnknown);
+
+        auto strictUnknown = app.mcpp({"build", "--strict"});
+        expect(fatal(failed(strictUnknown))) << "expected --strict to refuse unknown [decisions] target";
+        expect(e2e::contains(s::text(strictUnknown), "no_such_pkg")) << s::text(strictUnknown);
+
+        // Targeting an existing package with no [feature-mutex-groups] also warns / fails under --strict.
+        app.write("mcpp.toml", R"([package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+plain_dep = { path = "../plain_dep" }
+
+[decisions."plain_dep"]
+features = ["extra"]
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)");
+        e2e::expect_diagnostic("declares no \\[feature-mutex-groups\\]");
+        auto warnNoGroup = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(warnNoGroup))) << s::text(warnNoGroup);
+        expect(e2e::contains(s::text(warnNoGroup), "declares no [feature-mutex-groups]"))
+            << s::text(warnNoGroup);
+        expect(e2e::succeeded(run_built(app)));
+
+        auto strictNoGroup = app.mcpp({"build", "--strict"});
+        expect(fatal(failed(strictNoGroup))) << "expected --strict to refuse non-mutex [decisions] target";
+    };
+
+    "workspace override = true does not inject features into packages without mutex groups"_test = [] {
+        const auto tmp = s::case_dir();
+        s::project ws{tmp / "ws", {
+            {"mcpp.toml", R"([workspace]
+members = ["app"]
+
+[workspace.dependencies]
+plain_lib = { path = "plain_lib", override = true, features = ["extra"] }
+)"},
+            {"plain_lib/mcpp.toml", R"([package]
+name = "plain_lib"
+version = "0.1.0"
+
+[features]
+extra = { defines = ["PLAIN_EXTRA=1"] }
+
+[targets.plain_lib]
+kind = "lib"
+)"},
+            {"plain_lib/src/plain_lib.cppm", R"(export module plain_lib;
+export int plain_extra_active() {
+#ifdef PLAIN_EXTRA
+    return 1;
+#else
+    return 0;
+#endif
+}
+)"},
+            {"mid/mcpp.toml", R"([package]
+name = "mid"
+version = "0.1.0"
+
+[dependencies]
+plain_lib = { path = "../plain_lib" }
+
+[targets.mid]
+kind = "lib"
+)"},
+            {"mid/src/mid.cppm", R"(export module mid;
+import plain_lib;
+export int mid_extra() { return plain_extra_active(); }
+)"},
+            {"app/mcpp.toml", R"([package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+mid = { path = "../mid" }
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"app/src/main.cpp", R"(import mid;
+int main() { return mid_extra(); }
+)"},
+        }};
+
+        auto r = ws.mcpp({"build", "-p", "app"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        auto bin = ws.artifact(s::exe("app"));
+        expect(fatal(bin.has_value()));
+        auto run = s::run(*bin);
+        expect(run.started && run.status == 0) << "expected PLAIN_EXTRA not active (0), got " << run.status;
+
+        auto why = ws.mcpp({"why", "features", "--format", "json"});
+        expect(fatal(e2e::succeeded(why))) << s::text(why);
+        const auto doc = nlohmann::json::parse(why.out);
+        bool sawPlain = false;
+        for (auto const& pkg : doc["data"]["packages"]) {
+            if (pkg["package"]["name"] != "plain_lib") continue;
+            sawPlain = true;
+            for (auto const& activeFeat : pkg["features"]["active"])
+                expect(activeFeat.get<std::string>() != "extra")
+                    << "extra must remain inactive on non-mutex package";
+        }
+        expect(sawPlain);
+    };
+
+    "default-features = false suppresses [features] default without suppressing active mutex group default"_test = [] {
+        const auto tmp = s::case_dir();
+        s::project dfLib{tmp / "df_lib", {
+            {"mcpp.toml", R"([package]
+name = "df_lib"
+version = "0.1.0"
+
+[features]
+default = ["banner"]
+banner  = { defines = ["DF_BANNER=1"] }
+m1      = { defines = ["DF_MODE=10"] }
+m2      = { defines = ["DF_MODE=20"] }
+g1      = { defines = ["DF_GATED=1"] }
+g2      = { defines = ["DF_GATED=2"] }
+
+[feature-mutex-groups.mode]
+members = ["m1", "m2"]
+default = "m1"
+
+[feature-mutex-groups.banner.gated]
+members = ["g1", "g2"]
+default = "g1"
+
+[targets.df_lib]
+kind = "lib"
+)"},
+            {"src/df_lib.cppm", R"(export module df_lib;
+export int df_banner() {
+#ifdef DF_BANNER
+    return DF_BANNER;
+#else
+    return 0;
+#endif
+}
+export int df_mode() {
+#ifdef DF_MODE
+    return DF_MODE;
+#else
+    return 0;
+#endif
+}
+export int df_gated() {
+#ifdef DF_GATED
+    return DF_GATED;
+#else
+    return 0;
+#endif
+}
+)"},
+        }};
+        s::project app{tmp / "app", {
+            {"mcpp.toml", R"([package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+df_lib = { path = "../df_lib", default-features = false }
+
+[targets.app]
+kind = "bin"
+main = "src/main.cpp"
+)"},
+            {"src/main.cpp", R"(import df_lib;
+int main() {
+    if (df_banner() != 0) return 1;
+    if (df_mode() != 10) return 2;
+    if (df_gated() != 0) return 3;
+    return 0;
+}
+)"},
+        }};
+
+        auto ok = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(ok))) << s::text(ok);
+        expect(e2e::succeeded(run_built(app)));
+
+        auto why = app.mcpp({"why", "features"});
+        expect(fatal(e2e::succeeded(why))) << s::text(why);
+        expect(e2e::contains(s::text(why), "group mode: m1 (default)")) << s::text(why);
+        expect(e2e::contains(s::text(why), "group banner.gated: dormant (gate 'banner' inactive)"))
+            << s::text(why);
+    };
 }};
 
 }  // namespace

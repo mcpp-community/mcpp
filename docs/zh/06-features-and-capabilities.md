@@ -565,6 +565,10 @@ default = "tls-mbedtls"
 | `required = true` | 以 `feature-mutex-group-unset` 拒绝 |
 | 两者都不写 | 可选组；零成员激活 |
 
+依赖边上的 `default-features = false` 仅抑制包的 `[features] default`，不抑制
+已激活互斥组的 `default` 成员（若门控组的 gate 仅来自 `[features] default`，
+该组保持休眠）。按约定，组内表示无后端的成员使用 `none` 后缀（例如 `tls-none`）。
+
 由父特性门控的互斥组以路径形式写在同一张表下
 `[feature-mutex-groups.<gate>.<group>]`：
 
@@ -592,8 +596,10 @@ default = "locale-icu"
 acme.http = { version = "^1", override = true, features = ["tls-mbedtls", "zstd"] }
 ```
 
-一条 `override = true` 声明只决定它点名的互斥组，`features` 中的普通特性仍保持
-可加性。对于单包根工程中的深层传递依赖，可用 `[decisions."<pkg>"]` 写出
+一条 `override = true` 声明只决定它点名的互斥组，在声明了
+`[feature-mutex-groups.*]` 的包上，`features` 中的普通特性仍保持可加性；对于未
+声明互斥组的包，`[workspace.dependencies]` 中的 `override = true` 仅覆盖版本或
+来源。对于单包根工程中的深层传递依赖，可用 `[decisions."<pkg>"]` 写出
 `features = [...]`，而不建立直接依赖边：
 
 ```toml
@@ -601,8 +607,10 @@ acme.http = { version = "^1", override = true, features = ["tls-mbedtls", "zstd"
 features = ["tls-mbedtls"]
 ```
 
-非根库中的 `override = true` 与 `[decisions]` 均被忽略并给出警告。目标实例与
-构建程序实例分别求值，目标侧裁决不影响构建程序实例。`mcpp why features` 与
+`[decisions."<pkg>"]` 指向目标依赖图中不存在的包或未声明
+`[feature-mutex-groups.*]` 的包时会发出警告（`--strict` 下为错误）。非根库中的
+`override = true` 与 `[decisions]` 均被忽略并给出警告。目标实例与构建程序实例
+分别求值，目标侧裁决不影响构建程序实例。`mcpp why features` 与
 `mcpp why features --format json` 输出每个组的激活成员、来源、请求与拒绝详情。
 
 ## 当前边界

@@ -1688,7 +1688,7 @@ nlohmann::json mutex_groups_json(const std::vector<mcpp::build::MutexGroupResolu
                 {"member", r.member},
                 {"requester", r.requester},
                 {"table", r.table},
-                {"role", r.role},
+                {"role", std::string(mcpp::build::mutex_group_role_name(r.role))},
             });
         nlohmann::json entry = {
             {"package", g.package},
@@ -1696,14 +1696,14 @@ nlohmann::json mutex_groups_json(const std::vector<mcpp::build::MutexGroupResolu
             {"name", g.name},
             {"gate", g.gate.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.gate)},
             {"gate_active", g.gateActive},
-            {"instance", g.instance},
+            {"instance", std::string(mcpp::build::mutex_group_instance_name(g.instance))},
             {"members", g.members},
             {"default", g.hasDefault ? nlohmann::json(g.defaultMember) : nlohmann::json(nullptr)},
             {"required", g.required},
             {"decision", g.decision.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.decision)},
             {"active", g.active.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.active)},
-            {"source", g.source},
-            {"status", g.status},
+            {"source", std::string(mcpp::build::mutex_group_source_name(g.source))},
+            {"status", std::string(mcpp::build::mutex_group_status_name(g.status))},
             {"requests", std::move(reqs)},
             {"fix", g.fix.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.fix)},
             {"alternatives", g.alternatives},
@@ -1860,16 +1860,18 @@ int why_report(const std::string& topic, const std::string& features,
             const auto qualified = pkgNs.empty() ? pkgName : std::format("{}.{}", pkgNs, pkgName);
             for (auto const& g : ctx->mutexGroupResolutions) {
                 if (g.package != qualified && g.package != pkgName) continue;
-                const std::string instSuffix = g.instance == "build" ? " [build]" : "";
-                if (g.status == "dormant") {
+                const std::string instSuffix =
+                    g.instance == mcpp::build::MutexGroupInstance::Build ? " [build]" : "";
+                if (g.status == mcpp::build::MutexGroupStatus::Dormant) {
                     std::println("    group {}: dormant (gate '{}' inactive){}",
                                  g.group, g.gate, instSuffix);
-                } else if (g.source == "none") {
+                } else if (g.source == mcpp::build::MutexGroupSource::None) {
                     std::println("    group {}: none active (optional; no request, no default){}",
                                  g.group, instSuffix);
                 } else {
                     std::println("    group {}: {} ({}){}",
-                                 g.group, g.active, g.source, instSuffix);
+                                 g.group, g.active,
+                                 mcpp::build::mutex_group_source_name(g.source), instSuffix);
                 }
             }
         }

@@ -1614,12 +1614,16 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
 std::expected<void, std::string> phase1_toolchain_spec_and_axes(PrepareState& state) {
     // P3 (mcpp#797): a build plugin built as the root is planned for this
     // machine with the engine interface, decided before the toolchain is.
-    if (!state.m->package.virtualRoot)
-        if (auto r = configure_build_plugin_root(
-                state, *state.m, *state.root,
-                feature_closure(*state.m, parse_feature_request(state.overrides.features)));
-            !r)
+    if (!state.m->package.virtualRoot) {
+        const auto rootReq = parse_feature_request(state.overrides.features);
+        auto resolvedRoot = resolve_manifest_mutex_groups(
+            *state.m, rootReq, /*recordFailureReport=*/false);
+        const auto pluginFeats = resolvedRoot
+            ? std::move(*resolvedRoot)
+            : feature_closure(*state.m, rootReq);
+        if (auto r = configure_build_plugin_root(state, *state.m, *state.root, pluginFeats); !r)
             return std::unexpected(r.error());
+    }
     if (auto r = step1_define_early_toolchain_closures(state); !r) return std::unexpected(r.error());
     step1_define_host_default_closures(state);
     if (auto r = step1_target_and_static_overrides(state); !r) return std::unexpected(r.error());

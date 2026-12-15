@@ -626,6 +626,12 @@ A group uses one of three policies:
 | `required = true` | fails with `feature-mutex-group-unset` |
 | neither `default` nor `required` | optional; activates no member |
 
+`default-features = false` on a dependency edge suppresses `[features] default`
+only and does not suppress an active mutex group's `default` member (a gated
+group whose gate comes only from `[features] default` remains dormant). By
+convention, a group member representing no backend uses a `none` suffix (for
+example, `tls-none`).
+
 A group gated by a parent feature is written as a subtable path
 `[feature-mutex-groups.<gate>.<group>]`:
 
@@ -655,18 +661,22 @@ acme.http = { version = "^1", override = true, features = ["tls-mbedtls", "zstd"
 ```
 
 An `override = true` entry decides only the mutex groups whose members it names;
-ordinary features in `features` remain additive. For a deep transitive dependency
-in a single-package root, `[decisions."<pkg>"]` sets `features = [...]` without
-adding a direct dependency edge:
+ordinary features in `features` remain additive on packages that declare
+`[feature-mutex-groups.*]`. For packages without mutex groups, `override = true`
+in `[workspace.dependencies]` overrides only the package version or source. For
+a deep transitive dependency in a single-package root, `[decisions."<pkg>"]` sets
+`features = [...]` without adding a direct dependency edge:
 
 ```toml
 [decisions."acme.http"]
 features = ["tls-mbedtls"]
 ```
 
-`override = true` and `[decisions]` in a non-root library are ignored with a
-warning. Target and build-program instances resolve separately; target decisions do
-not affect build-program instances. `mcpp why features` and
+`[decisions."<pkg>"]` naming a package absent from the target dependency graph or
+declaring no `[feature-mutex-groups.*]` emits a warning (an error under
+`--strict`). `override = true` and `[decisions]` in a non-root library are
+ignored with a warning. Target and build-program instances resolve separately;
+target decisions do not affect build-program instances. `mcpp why features` and
 `mcpp why features --format json` report each group's active member, source,
 requests, and refusal details.
 

@@ -107,6 +107,15 @@ void recordDependencyEdge(
                 && edge.buildTable == buildTable
                 && edge.devTable == devTable;
         };
+        const bool rootSpeaker = consumerPackageIndex == 0
+            || (consumerPackageIndex < state.packages.size()
+                && state.packages[consumerPackageIndex].selectedMember);
+        const bool isDecision = spec.override_ && rootSpeaker;
+        const std::string tableName = spec.declaredIn.empty()
+            ? (buildTable ? std::string("[build-dependencies]")
+                          : (devTable ? std::string("[dev-dependencies]")
+                                      : std::string("[dependencies]")))
+            : spec.declaredIn;
         auto it = std::find_if(state.dependencyEdges.begin(), state.dependencyEdges.end(), same);
         if (it != state.dependencyEdges.end()) {
             // One consumer restating one dependency in one table (an
@@ -121,15 +130,6 @@ void recordDependencyEdge(
                 if (std::ranges::find(it->requestedArtifacts, a)
                     == it->requestedArtifacts.end())
                     it->requestedArtifacts.push_back(a);
-            const bool rootSpeaker = consumerPackageIndex == 0
-                || (consumerPackageIndex < state.packages.size()
-                    && state.packages[consumerPackageIndex].selectedMember);
-            const bool isDecision = spec.override_ && rootSpeaker;
-            const std::string tableName = spec.declaredIn.empty()
-                ? (buildTable ? std::string("[build-dependencies]")
-                              : (devTable ? std::string("[dev-dependencies]")
-                                          : std::string("[dependencies]")))
-                : spec.declaredIn;
             for (auto const& f : spec.features) {
                 if (std::ranges::find(it->requestedFeatures, f)
                     == it->requestedFeatures.end())
@@ -194,20 +194,9 @@ void recordDependencyEdge(
             .defineDisagreements = spec.defineDisagreements,
             .defineValueErrors = spec.defineValueErrors,
         });
-        {
-            const bool rootSpeaker = consumerPackageIndex == 0
-                || (consumerPackageIndex < state.packages.size()
-                    && state.packages[consumerPackageIndex].selectedMember);
-            const bool isDecision = spec.override_ && rootSpeaker;
-            const std::string tableName = spec.declaredIn.empty()
-                ? (buildTable ? std::string("[build-dependencies]")
-                              : (devTable ? std::string("[dev-dependencies]")
-                                          : std::string("[dependencies]")))
-                : spec.declaredIn;
-            auto& sites = state.dependencyEdges.back().featureRequestSites;
-            for (auto const& f : spec.features)
-                sites.push_back({f, tableName, isDecision});
-        }
+        auto& sites = state.dependencyEdges.back().featureRequestSites;
+        for (auto const& f : spec.features)
+            sites.push_back({f, tableName, isDecision});
         state.dependencyEdges.back().targetRowOnly = targetRowOnly;
         state.dependencyEdges.back().scope = scope;
 }

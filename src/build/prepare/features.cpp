@@ -469,328 +469,328 @@ static void apply_package_features(PrepareState& state,
                                    mcpp::modgraph::PackageRoot& pkg,
                                    const std::vector<std::string>& requested,
                                    bool seedDefault = true) {
-        auto sanitize = [](std::string f) {
-            for (auto& c : f)
-                c = std::isalnum(static_cast<unsigned char>(c))
-                  ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : '_';
-            return f;
-        };
-        auto active = feature_closure(pkg.manifest, requested, seedDefault);
-            // Capability accumulation: package-level provides always count;
-            // feature-scoped provides/requires count only when the feature is
-            // active. Requirements are bound after all packages are processed.
-            const auto& pcap = pkg.manifest.package.name;
-            for (auto& cap : pkg.manifest.provides) state.capProviders[cap].push_back(packageIndex);
-            for (auto& cap : pkg.manifest.exclusive) state.capExclusive[cap].push_back(packageIndex);
-            for (auto& f : active) {
-                if (auto it = pkg.manifest.featureProvides.find(f);
-                    it != pkg.manifest.featureProvides.end())
-                    for (auto& cap : it->second) state.capProviders[cap].push_back(packageIndex);
-                if (auto it = pkg.manifest.featureRequires.find(f);
-                    it != pkg.manifest.featureRequires.end())
-                    for (auto& cap : it->second) state.capRequires.emplace_back(cap, packageIndex);
-                if (auto it = pkg.manifest.featureRequiresAbiThreads.find(f);
-                    it != pkg.manifest.featureRequiresAbiThreads.end() && it->second)
-                    state.abiRequires.emplace_back(std::format("feature `{}`", f), pcap);
-                if (auto it = pkg.manifest.featureRequiresAbiExceptions.find(f);
-                    it != pkg.manifest.featureRequiresAbiExceptions.end() && it->second)
-                    state.abiRequiresExceptions.emplace_back(std::format("feature `{}`", f), pcap);
-                // The TARGET-AXIS per-feature form (A6):
-                // `[target.<sel>.feature-requires-abi] <f>`, already reduced
-                // by merge_conditional_config to the selectors that matched
-                // and asked. Named by the selector, as written, not "feature
-                // `f`" -- the feature only decided whether the section counts;
-                // the selector is what asked for the switch.
-                if (auto it = pkg.manifest.targetFeatureRequiresAbiThreads.find(f);
-                    it != pkg.manifest.targetFeatureRequiresAbiThreads.end() && !it->second.empty())
-                    state.abiRequires.emplace_back(
-                        std::format("[target.'{}']", it->second.front()), pcap);
-                if (auto it = pkg.manifest.targetFeatureRequiresAbiExceptions.find(f);
-                    it != pkg.manifest.targetFeatureRequiresAbiExceptions.end() && !it->second.empty())
-                    state.abiRequiresExceptions.emplace_back(
-                        std::format("[target.'{}']", it->second.front()), pcap);
-            }
-            if (pkg.manifest.requiresAbiThreads)
-                state.abiRequires.emplace_back("the package", pcap);
-            if (pkg.manifest.requiresAbiExceptions)
-                state.abiRequiresExceptions.emplace_back("the package", pcap);
-            // `[target.<sel>] requires_abi` (A6): the package-wide form of the
-            // same target-axis requirement, one entry per matching selector
-            // that asked.
-            for (auto const& sel : pkg.manifest.targetRequiresAbiThreads)
-                state.abiRequires.emplace_back(std::format("[target.'{}']", sel), pcap);
-            for (auto const& sel : pkg.manifest.targetRequiresAbiExceptions)
-                state.abiRequiresExceptions.emplace_back(std::format("[target.'{}']", sel), pcap);
-            // A DEPENDENCY'S OWN `[target.<selector>.abi]` DOES NOT CHANGE THE
-            // BUILD. The switch belongs to the artefact, which the root decides;
-            // a table written in a dependency is reported rather than silently
-            // ignored, and points at the key a dependency does have. Covers
-            // BOTH members: a dependency that declares only `exceptions` must
-            // be reported exactly as one that declares only `threads`.
-            // A row the package inherits from this build's workspace
-            // (`[workspace.target.<sel>.abi]`) is the root's statement, and is
-            // not reported for each member that receives it (mcpp#954: 262
-            // warnings for one table). Another workspace's row is not this
-            // build's root, and is reported as the package's own is.
-            const auto& abi = pkg.manifest.buildConfig;
-            const auto statedIn = abi.abiDeclaredByPackage ? pkg.manifest.sourcePath : abi.abiInheritedFrom;
-            const bool rootStated = !abi.abiDeclaredByPackage && !abi.abiInheritedFrom.empty()
-                && state.wsManifest && same_file(abi.abiInheritedFrom, state.wsManifest->sourcePath);
-            if (pcap != state.m->package.name && !rootStated
-                && (abi.abiDeclaredByPackage || !abi.abiInheritedFrom.empty()))
-                mcpp::diag::warning("abi/dependency-table", std::format(
-                    "`{}` declares [target.<selector>.abi], which only the root manifest "
-                    "decides ({}); a dependency states what it needs with "
-                    "`requires_abi = {{ threads = true }}` or "
-                    "`requires_abi = {{ exceptions = true }}`, and a workspace states the "
-                    "build's abi in [workspace.target.<selector>.abi]", pcap,
-                    statedIn.empty() ? std::string("its manifest") : statedIn.generic_string()));
-            // `[targets.*] required_features` on a DEPENDENCY.
-            //
-            // THIS GATE EXISTED ONLY FOR THE ROOT. The root's targets are
-            // filtered further down against the root's own active features;
-            // a dependency's were never filtered at all, so a descriptor that
-            // wrote `required_features` on a target got the opposite of what
-            // it asked for: the target was built for EVERY consumer, whether
-            // or not the feature was active. For a `kind = "shared"` target
-            // that is not a cosmetic difference — its mere presence changes
-            // how the whole package is linked into every consumer.
-            //
-            // Gated against THIS package's active set, not the root's. A
-            // feature name is package-scoped, so the root's set is a different
-            // vocabulary that happens to share a type.
-            //
-            // LIBRARY TARGETS ONLY, and the exclusion is load-bearing.
-            //
-            // A target requested as a HOST TOOL is what was ASKED FOR, so its
-            // `required_features` become that sub-build's INPUTS instead of a
-            // gate — docs/05 §2.2 says so in as many words. An earlier
-            // revision of this gate erased every kind, with a comment claiming
-            // the tool path "re-enters prepare_build with the dependency as
-            // the ROOT, so it never reaches this code". That was written from
-            // memory rather than read: the tool LOOKUP runs several hundred
-            // lines BELOW this point, against this very manifest, and it found
-            // an empty target list. `187_dep_host_tool.sh` caught it.
-            //
-            // Restricting the gate to libraries is not a workaround, it is the
-            // rule: a dependency's `bin` target produces no link unit in this
-            // build (make_plan only walks the ROOT's targets), so leaving it in
-            // place costs nothing. What the gate exists for is the shape where
-            // a target's mere presence changes how the package is linked into
-            // every consumer — and that is exactly a `shared` or `lib` target.
-            // A selected workspace member builds every target, so every one
-            // of its targets is gated, as a root's are (§15).
-            for (auto& t : pkg.manifest.targets) {
-                if (t.kind != mcpp::manifest::Target::Entry) continue;
-                t.inactiveFeatures.clear();
-                for (auto const& rf : t.requiredFeatures)
-                    if (std::find(active.begin(), active.end(), rf) == active.end())
-                        t.inactiveFeatures.push_back(rf);
-            }
-            std::erase_if(pkg.manifest.targets,
-                          [&](const mcpp::manifest::Target& t) {
-                if (t.kind == mcpp::manifest::Target::Entry) return false;
-                if (!pkg.selectedMember
-                    && t.kind != mcpp::manifest::Target::Library
-                    && t.kind != mcpp::manifest::Target::SharedLibrary)
-                    return false;
-                for (auto const& rf : t.requiredFeatures)
-                    if (std::find(active.begin(), active.end(), rf) == active.end())
-                        return true;
-                return false;
-            });
+    auto sanitize = [](std::string f) {
+        for (auto& c : f)
+            c = std::isalnum(static_cast<unsigned char>(c))
+              ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : '_';
+        return f;
+    };
+    auto active = feature_closure(pkg.manifest, requested, seedDefault);
+    // Capability accumulation: package-level provides always count;
+    // feature-scoped provides/requires count only when the feature is
+    // active. Requirements are bound after all packages are processed.
+    const auto& pcap = pkg.manifest.package.name;
+    for (auto& cap : pkg.manifest.provides) state.capProviders[cap].push_back(packageIndex);
+    for (auto& cap : pkg.manifest.exclusive) state.capExclusive[cap].push_back(packageIndex);
+    for (auto& f : active) {
+        if (auto it = pkg.manifest.featureProvides.find(f);
+            it != pkg.manifest.featureProvides.end())
+            for (auto& cap : it->second) state.capProviders[cap].push_back(packageIndex);
+        if (auto it = pkg.manifest.featureRequires.find(f);
+            it != pkg.manifest.featureRequires.end())
+            for (auto& cap : it->second) state.capRequires.emplace_back(cap, packageIndex);
+        if (auto it = pkg.manifest.featureRequiresAbiThreads.find(f);
+            it != pkg.manifest.featureRequiresAbiThreads.end() && it->second)
+            state.abiRequires.emplace_back(std::format("feature `{}`", f), pcap);
+        if (auto it = pkg.manifest.featureRequiresAbiExceptions.find(f);
+            it != pkg.manifest.featureRequiresAbiExceptions.end() && it->second)
+            state.abiRequiresExceptions.emplace_back(std::format("feature `{}`", f), pcap);
+        // The TARGET-AXIS per-feature form (A6):
+        // `[target.<sel>.feature-requires-abi] <f>`, already reduced
+        // by merge_conditional_config to the selectors that matched
+        // and asked. Named by the selector, as written, not "feature
+        // `f`" -- the feature only decided whether the section counts;
+        // the selector is what asked for the switch.
+        if (auto it = pkg.manifest.targetFeatureRequiresAbiThreads.find(f);
+            it != pkg.manifest.targetFeatureRequiresAbiThreads.end() && !it->second.empty())
+            state.abiRequires.emplace_back(
+                std::format("[target.'{}']", it->second.front()), pcap);
+        if (auto it = pkg.manifest.targetFeatureRequiresAbiExceptions.find(f);
+            it != pkg.manifest.targetFeatureRequiresAbiExceptions.end() && !it->second.empty())
+            state.abiRequiresExceptions.emplace_back(
+                std::format("[target.'{}']", it->second.front()), pcap);
+    }
+    if (pkg.manifest.requiresAbiThreads)
+        state.abiRequires.emplace_back("the package", pcap);
+    if (pkg.manifest.requiresAbiExceptions)
+        state.abiRequiresExceptions.emplace_back("the package", pcap);
+    // `[target.<sel>] requires_abi` (A6): the package-wide form of the
+    // same target-axis requirement, one entry per matching selector
+    // that asked.
+    for (auto const& sel : pkg.manifest.targetRequiresAbiThreads)
+        state.abiRequires.emplace_back(std::format("[target.'{}']", sel), pcap);
+    for (auto const& sel : pkg.manifest.targetRequiresAbiExceptions)
+        state.abiRequiresExceptions.emplace_back(std::format("[target.'{}']", sel), pcap);
+    // A DEPENDENCY'S OWN `[target.<selector>.abi]` DOES NOT CHANGE THE
+    // BUILD. The switch belongs to the artefact, which the root decides;
+    // a table written in a dependency is reported rather than silently
+    // ignored, and points at the key a dependency does have. Covers
+    // BOTH members: a dependency that declares only `exceptions` must
+    // be reported exactly as one that declares only `threads`.
+    // A row the package inherits from this build's workspace
+    // (`[workspace.target.<sel>.abi]`) is the root's statement, and is
+    // not reported for each member that receives it (mcpp#954: 262
+    // warnings for one table). Another workspace's row is not this
+    // build's root, and is reported as the package's own is.
+    const auto& abi = pkg.manifest.buildConfig;
+    const auto statedIn = abi.abiDeclaredByPackage ? pkg.manifest.sourcePath : abi.abiInheritedFrom;
+    const bool rootStated = !abi.abiDeclaredByPackage && !abi.abiInheritedFrom.empty()
+        && state.wsManifest && same_file(abi.abiInheritedFrom, state.wsManifest->sourcePath);
+    if (pcap != state.m->package.name && !rootStated
+        && (abi.abiDeclaredByPackage || !abi.abiInheritedFrom.empty()))
+        mcpp::diag::warning("abi/dependency-table", std::format(
+            "`{}` declares [target.<selector>.abi], which only the root manifest "
+            "decides ({}); a dependency states what it needs with "
+            "`requires_abi = {{ threads = true }}` or "
+            "`requires_abi = {{ exceptions = true }}`, and a workspace states the "
+            "build's abi in [workspace.target.<selector>.abi]", pcap,
+            statedIn.empty() ? std::string("its manifest") : statedIn.generic_string()));
+    // `[targets.*] required_features` on a DEPENDENCY.
+    //
+    // THIS GATE EXISTED ONLY FOR THE ROOT. The root's targets are
+    // filtered further down against the root's own active features;
+    // a dependency's were never filtered at all, so a descriptor that
+    // wrote `required_features` on a target got the opposite of what
+    // it asked for: the target was built for EVERY consumer, whether
+    // or not the feature was active. For a `kind = "shared"` target
+    // that is not a cosmetic difference — its mere presence changes
+    // how the whole package is linked into every consumer.
+    //
+    // Gated against THIS package's active set, not the root's. A
+    // feature name is package-scoped, so the root's set is a different
+    // vocabulary that happens to share a type.
+    //
+    // LIBRARY TARGETS ONLY, and the exclusion is load-bearing.
+    //
+    // A target requested as a HOST TOOL is what was ASKED FOR, so its
+    // `required_features` become that sub-build's INPUTS instead of a
+    // gate — docs/05 §2.2 says so in as many words. An earlier
+    // revision of this gate erased every kind, with a comment claiming
+    // the tool path "re-enters prepare_build with the dependency as
+    // the ROOT, so it never reaches this code". That was written from
+    // memory rather than read: the tool LOOKUP runs several hundred
+    // lines BELOW this point, against this very manifest, and it found
+    // an empty target list. `187_dep_host_tool.sh` caught it.
+    //
+    // Restricting the gate to libraries is not a workaround, it is the
+    // rule: a dependency's `bin` target produces no link unit in this
+    // build (make_plan only walks the ROOT's targets), so leaving it in
+    // place costs nothing. What the gate exists for is the shape where
+    // a target's mere presence changes how the package is linked into
+    // every consumer — and that is exactly a `shared` or `lib` target.
+    // A selected workspace member builds every target, so every one
+    // of its targets is gated, as a root's are (§15).
+    for (auto& t : pkg.manifest.targets) {
+        if (t.kind != mcpp::manifest::Target::Entry) continue;
+        t.inactiveFeatures.clear();
+        for (auto const& rf : t.requiredFeatures)
+            if (std::find(active.begin(), active.end(), rf) == active.end())
+                t.inactiveFeatures.push_back(rf);
+    }
+    std::erase_if(pkg.manifest.targets,
+                  [&](const mcpp::manifest::Target& t) {
+        if (t.kind == mcpp::manifest::Target::Entry) return false;
+        if (!pkg.selectedMember
+            && t.kind != mcpp::manifest::Target::Library
+            && t.kind != mcpp::manifest::Target::SharedLibrary)
+            return false;
+        for (auto const& rf : t.requiredFeatures)
+            if (std::find(active.begin(), active.end(), rf) == active.end())
+                return true;
+        return false;
+    });
 
-            // IN THE ORDER OF THEIR NAMES, NOT OF THEIR ACTIVATION. `active`
-            // holds a package's features in the order the root's graph turned
-            // them on, so the same set gave one command line under one root and
-            // another under the next; members of a workspace share a build
-            // directory, and every unit of the package was compiled again for
-            // an order (mcpp#945: `-DMCPP_FEATURE_ENGINE -DMCPP_FEATURE_PROGRAM`
-            // against `-DMCPP_FEATURE_OBJECT -DMCPP_FEATURE_ENGINE`, 34 edges).
-            auto named = active;
-            std::ranges::sort(named);
-            for (auto& f : named) {
-                auto def = "-DMCPP_FEATURE_" + sanitize(f);
-                pkg.manifest.buildConfig.cflags.push_back(def);
-                pkg.manifest.buildConfig.cxxflags.push_back(def);
-                pkg.privateBuild.cflags.push_back(def);
-                pkg.privateBuild.cxxflags.push_back(def);
-                // Feature System v2 Stage 1: package-owned `defines` declared on
-                // this feature ride alongside the automatic MCPP_FEATURE_ macro.
-                // Bare names desugar to -D<x>, matching [targets.*] `defines`.
-                if (auto it = pkg.manifest.buildConfig.featureDefines.find(f);
-                    it != pkg.manifest.buildConfig.featureDefines.end())
-                    for (auto& d : it->second) {
-                        auto fdef = mcpp::manifest::flag_element("-D" + d);
-                        pkg.manifest.buildConfig.cflags.push_back(fdef);
-                        pkg.manifest.buildConfig.cxxflags.push_back(fdef);
-                        pkg.privateBuild.cflags.push_back(fdef);
-                        pkg.privateBuild.cxxflags.push_back(fdef);
-                        // Interface-propagate the user-declared feature define:
-                        // a header-only dependency's switch (e.g. EIGEN_USE_BLAS)
-                        // only takes effect in the TU that includes its headers,
-                        // so consumers that enable the feature must see it too.
-                        // computeUsageRequirements() flows publicUsage flags into
-                        // each consumer's privateBuild along Public/Interface
-                        // edges, mirroring include_dirs. The automatic
-                        // MCPP_FEATURE_<NAME> macro stays private to the owning
-                        // package (it is a build signal, not a public contract).
-                        pkg.publicUsage.cflags.push_back(fdef);
-                        pkg.publicUsage.cxxflags.push_back(fdef);
-                    }
+    // IN THE ORDER OF THEIR NAMES, NOT OF THEIR ACTIVATION. `active`
+    // holds a package's features in the order the root's graph turned
+    // them on, so the same set gave one command line under one root and
+    // another under the next; members of a workspace share a build
+    // directory, and every unit of the package was compiled again for
+    // an order (mcpp#945: `-DMCPP_FEATURE_ENGINE -DMCPP_FEATURE_PROGRAM`
+    // against `-DMCPP_FEATURE_OBJECT -DMCPP_FEATURE_ENGINE`, 34 edges).
+    auto named = active;
+    std::ranges::sort(named);
+    for (auto& f : named) {
+        auto def = "-DMCPP_FEATURE_" + sanitize(f);
+        pkg.manifest.buildConfig.cflags.push_back(def);
+        pkg.manifest.buildConfig.cxxflags.push_back(def);
+        pkg.privateBuild.cflags.push_back(def);
+        pkg.privateBuild.cxxflags.push_back(def);
+        // Feature System v2 Stage 1: package-owned `defines` declared on
+        // this feature ride alongside the automatic MCPP_FEATURE_ macro.
+        // Bare names desugar to -D<x>, matching [targets.*] `defines`.
+        if (auto it = pkg.manifest.buildConfig.featureDefines.find(f);
+            it != pkg.manifest.buildConfig.featureDefines.end())
+            for (auto& d : it->second) {
+                auto fdef = mcpp::manifest::flag_element("-D" + d);
+                pkg.manifest.buildConfig.cflags.push_back(fdef);
+                pkg.manifest.buildConfig.cxxflags.push_back(fdef);
+                pkg.privateBuild.cflags.push_back(fdef);
+                pkg.privateBuild.cxxflags.push_back(fdef);
+                // Interface-propagate the user-declared feature define:
+                // a header-only dependency's switch (e.g. EIGEN_USE_BLAS)
+                // only takes effect in the TU that includes its headers,
+                // so consumers that enable the feature must see it too.
+                // computeUsageRequirements() flows publicUsage flags into
+                // each consumer's privateBuild along Public/Interface
+                // edges, mirroring include_dirs. The automatic
+                // MCPP_FEATURE_<NAME> macro stays private to the owning
+                // package (it is a build signal, not a public contract).
+                pkg.publicUsage.cflags.push_back(fdef);
+                pkg.publicUsage.cxxflags.push_back(fdef);
             }
-            // Feature-gated sources (e.g. gtest's gtest_main.cc behind "main"):
-            // drop EVERY feature-listed glob from the default build, then add
-            // back only the ones whose feature is active. Runs even when no
-            // feature is active, so a gated source is excluded by default.
-            //
-            // The DROP is build-mode only (!state.includeDevDeps). `mcpp test`
-            // (state.includeDevDeps) keeps the full surface so the dev-dependency
-            // track's per-test main detection (run_tests / make_plan) still sees
-            // gtest_main.cc and prunes it per test — the two tracks stay
-            // decoupled; gtest's descriptor keeps gtest_main.cc in base `sources`
-            // too, so skipping the drop leaves it visible.
-            //
-            // The ADD runs in BOTH modes. A descriptor may list a glob ONLY under
-            // `features` and never in base `sources` (xpkg's `features.X.sources`
-            // lands in featureSources alone — compat.spdlog's `compiled`,
-            // compat.cjson's `utils`, compat.eigen's `eigen_blas`). Gating the add
-            // on !state.includeDevDeps meant those sources were never compiled under
-            // `mcpp test` → link-time `undefined reference` (the eigen_blas
-            // `dgemm_` failure, long misread as a linking follow-up: it was
-            // source-set resolution, not linking). Add is dedup'd so gtest's
-            // doubly-listed gtest_main.cc cannot land twice.
-            auto& bc = pkg.manifest.buildConfig;
-            if (!bc.featureSources.empty()) {
-                // WHETHER A FEATURE *GATES* A SOURCE OR *PROVIDES* IT, AND
-                // THE ANSWER IS WRITTEN IN THE MANIFEST ALREADY.
-                //
-                // Two families of package reach this code and they want
-                // opposite things under `mcpp test`:
-                //
-                //   gtest         lists `*/googletest/src/gtest_main.cc` in
-                //                 base `sources` AND under `features.main`.
-                //                 The package provides the file unconditionally;
-                //                 the feature is a gate over it. The
-                //                 dev-dependency track's per-test main detection
-                //                 must still SEE it in order to prune it per
-                //                 test, so an inactive gate must not make it
-                //                 vanish.
-                //
-                //   riscv-virt-rt names `src/kal/**` under `features.openkal`
-                //                 and nowhere else. The package does not provide
-                //                 those files at all without the feature — the
-                //                 headers they include arrive through that
-                //                 feature's `[feature-deps]` — so compiling them
-                //                 fails on `'openkal/abort.h' file not found`.
-                //
-                // The discriminator is membership in base `sources`, evaluated
-                // BEFORE the drop below removes it. A glob in both places is a
-                // gate; a glob in one place is a provider.
-                //
-                // THIS IS THE FOURTH ATTEMPT, AND THE THIRD WAS ABANDONED ON
-                // A MISTAKEN READING. It was recorded as failing because
-                // "gtest's base entry is a glob that MATCHES the file rather
-                // than the same string". Measured against the descriptor the
-                // index actually carries, the two entries are byte-identical
-                // (`compat.gtest.lua` lines 71 and 90). The criterion was
-                // sound; what it was applied to was not — the earlier attempt
-                // compared against `bc.sources` AFTER `drop()` had already
-                // removed the entry, so the membership test could only ever be
-                // false.
-                std::set<std::string> baseGlobs(bc.sources.begin(), bc.sources.end());
-                baseGlobs.insert(pkg.manifest.modules.sources.begin(),
-                                 pkg.manifest.modules.sources.end());
-                if (!state.includeDevDeps) {
-                    // glob → owned by at least one ACTIVE feature?
-                    std::set<std::string> activeNow(active.begin(), active.end());
-                    std::map<std::string, bool> gated;
-                    for (auto& [f, globs] : bc.featureSources)
-                        for (auto& g : globs)
-                            gated[g] = gated[g] || activeNow.contains(f);
-                    auto drop = [&](std::vector<std::string>& v) {
-                        std::erase_if(v, [&](const std::string& s) { return gated.contains(s); });
-                    };
-                    drop(bc.sources);
-                    drop(pkg.manifest.modules.sources);
-                    // Dropping the glob STRING is not enough: files it matches
-                    // may still be covered by a broader base glob (the default
-                    // src/** — the mcpp.toml G5 case). An inactive gate becomes
-                    // a `!` exclusion so the gate actually gates; active gates
-                    // are re-added below.
-                    for (auto& [g, isActive] : gated) {
-                        if (isActive || g.starts_with("!")) continue;
-                        bc.sources.push_back("!" + g);
-                        pkg.manifest.modules.sources.push_back("!" + g);
-                    }
-                }
-                else {
-                    // `mcpp test`. The gate that build mode applies wholesale is
-                    // applied here only to the globs the package provides
-                    // NOWHERE ELSE, which leaves gtest's doubly-listed source
-                    // visible and stops riscv-virt-rt's feature-only sources
-                    // from being compiled without their feature.
-                    //
-                    // THE `!` EXCLUSION IS THE WHOLE MECHANISM, NOT THE GLOB
-                    // REMOVAL. `src/kal/**` is never IN `bc.sources` — the
-                    // package declares no `sources` at all and its files are
-                    // matched by the inferred `src/**`. Erasing the string
-                    // erases nothing; only an exclusion gates.
-                    std::set<std::string> activeNow(active.begin(), active.end());
-                    std::map<std::string, bool> gated;
-                    for (auto& [f, globs] : bc.featureSources)
-                        for (auto& g : globs)
-                            gated[g] = gated[g] || activeNow.contains(f);
-                    for (auto& [g, isActive] : gated) {
-                        if (isActive || g.starts_with("!")) continue;
-                        if (baseGlobs.contains(g)) continue;   // a gate, not a provider
-                        bc.sources.push_back("!" + g);
-                        pkg.manifest.modules.sources.push_back("!" + g);
-                    }
-                }
-                std::set<std::string> activeSet(active.begin(), active.end());
-                auto add = [](std::vector<std::string>& v, const std::string& g) {
-                    if (std::ranges::find(v, g) == v.end()) v.push_back(g);
-                };
-                for (auto& [f, globs] : bc.featureSources) {
-                    if (!activeSet.contains(f)) continue;
-                    for (auto& g : globs) {
-                        add(bc.sources, g);
-                        add(pkg.manifest.modules.sources, g);
-                    }
-                }
+    }
+    // Feature-gated sources (e.g. gtest's gtest_main.cc behind "main"):
+    // drop EVERY feature-listed glob from the default build, then add
+    // back only the ones whose feature is active. Runs even when no
+    // feature is active, so a gated source is excluded by default.
+    //
+    // The DROP is build-mode only (!state.includeDevDeps). `mcpp test`
+    // (state.includeDevDeps) keeps the full surface so the dev-dependency
+    // track's per-test main detection (run_tests / make_plan) still sees
+    // gtest_main.cc and prunes it per test — the two tracks stay
+    // decoupled; gtest's descriptor keeps gtest_main.cc in base `sources`
+    // too, so skipping the drop leaves it visible.
+    //
+    // The ADD runs in BOTH modes. A descriptor may list a glob ONLY under
+    // `features` and never in base `sources` (xpkg's `features.X.sources`
+    // lands in featureSources alone — compat.spdlog's `compiled`,
+    // compat.cjson's `utils`, compat.eigen's `eigen_blas`). Gating the add
+    // on !state.includeDevDeps meant those sources were never compiled under
+    // `mcpp test` → link-time `undefined reference` (the eigen_blas
+    // `dgemm_` failure, long misread as a linking follow-up: it was
+    // source-set resolution, not linking). Add is dedup'd so gtest's
+    // doubly-listed gtest_main.cc cannot land twice.
+    auto& bc = pkg.manifest.buildConfig;
+    if (!bc.featureSources.empty()) {
+        // WHETHER A FEATURE *GATES* A SOURCE OR *PROVIDES* IT, AND
+        // THE ANSWER IS WRITTEN IN THE MANIFEST ALREADY.
+        //
+        // Two families of package reach this code and they want
+        // opposite things under `mcpp test`:
+        //
+        //   gtest         lists `*/googletest/src/gtest_main.cc` in
+        //                 base `sources` AND under `features.main`.
+        //                 The package provides the file unconditionally;
+        //                 the feature is a gate over it. The
+        //                 dev-dependency track's per-test main detection
+        //                 must still SEE it in order to prune it per
+        //                 test, so an inactive gate must not make it
+        //                 vanish.
+        //
+        //   riscv-virt-rt names `src/kal/**` under `features.openkal`
+        //                 and nowhere else. The package does not provide
+        //                 those files at all without the feature — the
+        //                 headers they include arrive through that
+        //                 feature's `[feature-deps]` — so compiling them
+        //                 fails on `'openkal/abort.h' file not found`.
+        //
+        // The discriminator is membership in base `sources`, evaluated
+        // BEFORE the drop below removes it. A glob in both places is a
+        // gate; a glob in one place is a provider.
+        //
+        // THIS IS THE FOURTH ATTEMPT, AND THE THIRD WAS ABANDONED ON
+        // A MISTAKEN READING. It was recorded as failing because
+        // "gtest's base entry is a glob that MATCHES the file rather
+        // than the same string". Measured against the descriptor the
+        // index actually carries, the two entries are byte-identical
+        // (`compat.gtest.lua` lines 71 and 90). The criterion was
+        // sound; what it was applied to was not — the earlier attempt
+        // compared against `bc.sources` AFTER `drop()` had already
+        // removed the entry, so the membership test could only ever be
+        // false.
+        std::set<std::string> baseGlobs(bc.sources.begin(), bc.sources.end());
+        baseGlobs.insert(pkg.manifest.modules.sources.begin(),
+                         pkg.manifest.modules.sources.end());
+        if (!state.includeDevDeps) {
+            // glob → owned by at least one ACTIVE feature?
+            std::set<std::string> activeNow(active.begin(), active.end());
+            std::map<std::string, bool> gated;
+            for (auto& [f, globs] : bc.featureSources)
+                for (auto& g : globs)
+                    gated[g] = gated[g] || activeNow.contains(f);
+            auto drop = [&](std::vector<std::string>& v) {
+                std::erase_if(v, [&](const std::string& s) { return gated.contains(s); });
+            };
+            drop(bc.sources);
+            drop(pkg.manifest.modules.sources);
+            // Dropping the glob STRING is not enough: files it matches
+            // may still be covered by a broader base glob (the default
+            // src/** — the mcpp.toml G5 case). An inactive gate becomes
+            // a `!` exclusion so the gate actually gates; active gates
+            // are re-added below.
+            for (auto& [g, isActive] : gated) {
+                if (isActive || g.starts_with("!")) continue;
+                bc.sources.push_back("!" + g);
+                pkg.manifest.modules.sources.push_back("!" + g);
             }
-            // #253: per-feature per-glob flags — fold each ACTIVE feature's
-            // entries into the base globFlags funnel. Everything downstream
-            // (scanner glob match, per-TU flag landing, zero-hit warning,
-            // fingerprint serialization) consumes the ONE vector unchanged.
-            // Appended AFTER base entries, features in map (= name) order, so
-            // application order is deterministic and a feature rule wins over
-            // a broader base rule via "last flag wins". An inactive feature
-            // contributes nothing — its dead globs no longer exist to warn
-            // about. Deliberately OUTSIDE any state.includeDevDeps gate: like the
-            // sources ADD above, `mcpp build` and `mcpp test` must agree
-            // (0.0.94 dual-path invariant). featureOrigin tags the entry so
-            // the scanner's zero-hit warning can name the owning feature.
+        }
+        else {
+            // `mcpp test`. The gate that build mode applies wholesale is
+            // applied here only to the globs the package provides
+            // NOWHERE ELSE, which leaves gtest's doubly-listed source
+            // visible and stops riscv-virt-rt's feature-only sources
+            // from being compiled without their feature.
             //
-            // Routed through the SAME append(BuildInputs&) the cfg axis uses
-            // (#258): both axes are contributing additive build inputs, so
-            // "how does a contribution combine with the base" must have one
-            // answer. Only the flags half of the feature axis is expressible
-            // that way — feature `sources` above carry DROP-then-ADD
-            // semantics, and feature `defines` are interface contributions
-            // that propagate along Public edges, so neither is a plain
-            // append and neither belongs in BuildInputs.
-            for (auto& [f, entries] : bc.featureFlags) {
-                if (std::ranges::find(active, f) == active.end()) continue;
-                mcpp::manifest::BuildInputs contribution;
-                for (auto const& gf : entries) {
-                    auto tagged = gf;
-                    tagged.featureOrigin = f;
-                    contribution.globFlags.push_back(std::move(tagged));
-                }
-                mcpp::manifest::append(bc, contribution);
+            // THE `!` EXCLUSION IS THE WHOLE MECHANISM, NOT THE GLOB
+            // REMOVAL. `src/kal/**` is never IN `bc.sources` — the
+            // package declares no `sources` at all and its files are
+            // matched by the inferred `src/**`. Erasing the string
+            // erases nothing; only an exclusion gates.
+            std::set<std::string> activeNow(active.begin(), active.end());
+            std::map<std::string, bool> gated;
+            for (auto& [f, globs] : bc.featureSources)
+                for (auto& g : globs)
+                    gated[g] = gated[g] || activeNow.contains(f);
+            for (auto& [g, isActive] : gated) {
+                if (isActive || g.starts_with("!")) continue;
+                if (baseGlobs.contains(g)) continue;   // a gate, not a provider
+                bc.sources.push_back("!" + g);
+                pkg.manifest.modules.sources.push_back("!" + g);
             }
+        }
+        std::set<std::string> activeSet(active.begin(), active.end());
+        auto add = [](std::vector<std::string>& v, const std::string& g) {
+            if (std::ranges::find(v, g) == v.end()) v.push_back(g);
+        };
+        for (auto& [f, globs] : bc.featureSources) {
+            if (!activeSet.contains(f)) continue;
+            for (auto& g : globs) {
+                add(bc.sources, g);
+                add(pkg.manifest.modules.sources, g);
+            }
+        }
+    }
+    // #253: per-feature per-glob flags — fold each ACTIVE feature's
+    // entries into the base globFlags funnel. Everything downstream
+    // (scanner glob match, per-TU flag landing, zero-hit warning,
+    // fingerprint serialization) consumes the ONE vector unchanged.
+    // Appended AFTER base entries, features in map (= name) order, so
+    // application order is deterministic and a feature rule wins over
+    // a broader base rule via "last flag wins". An inactive feature
+    // contributes nothing — its dead globs no longer exist to warn
+    // about. Deliberately OUTSIDE any state.includeDevDeps gate: like the
+    // sources ADD above, `mcpp build` and `mcpp test` must agree
+    // (0.0.94 dual-path invariant). featureOrigin tags the entry so
+    // the scanner's zero-hit warning can name the owning feature.
+    //
+    // Routed through the SAME append(BuildInputs&) the cfg axis uses
+    // (#258): both axes are contributing additive build inputs, so
+    // "how does a contribution combine with the base" must have one
+    // answer. Only the flags half of the feature axis is expressible
+    // that way — feature `sources` above carry DROP-then-ADD
+    // semantics, and feature `defines` are interface contributions
+    // that propagate along Public edges, so neither is a plain
+    // append and neither belongs in BuildInputs.
+    for (auto& [f, entries] : bc.featureFlags) {
+        if (std::ranges::find(active, f) == active.end()) continue;
+        mcpp::manifest::BuildInputs contribution;
+        for (auto const& gf : entries) {
+            auto tagged = gf;
+            tagged.featureOrigin = f;
+            contribution.globFlags.push_back(std::move(tagged));
+        }
+        mcpp::manifest::append(bc, contribution);
+    }
 }
 
 static std::expected<void, std::string> step6_activate_features(PrepareState& state) {
@@ -1540,7 +1540,9 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
     // requirements are inputs rather than a gate. (Same field,
     // opposite resolution direction; docs/05 says so.)
     std::vector<std::string> feats = ctx.tgt->requiredFeatures;
-    ctx.closure = feature_closure(depPkg.manifest, feats, true);
+    auto resolved = resolve_manifest_mutex_groups(depPkg.manifest, feats);
+    if (!resolved) return std::unexpected(resolved.error());
+    ctx.closure = std::move(*resolved);
 
     // WHICH COMPILER BUILDS THE TOOL IS DECIDED HERE, ONCE
     // (#710). The key used to record this build's host
