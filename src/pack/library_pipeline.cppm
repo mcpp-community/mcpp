@@ -121,17 +121,25 @@ std::vector<std::filesystem::path> extras_of(const mcpp::manifest::Manifest& m,
                                              const std::filesystem::path& root)
 {
     std::vector<std::filesystem::path> out;
+    std::set<std::filesystem::path> seen;
     std::error_code ec;
-    for (auto const* name : { "README.md", "README", "LICENSE", "LICENSE.txt", "COPYING" })
-        if (std::filesystem::is_regular_file(root / name, ec)) out.push_back(root / name);
+    auto add = [&](const std::filesystem::path& file) {
+        const auto normal = file.lexically_normal();
+        if (std::filesystem::is_regular_file(normal, ec) && seen.insert(normal).second) out.push_back(normal);
+    };
+    for (auto const* name : { "README.md", "README" }) add(root / name);
+    // The default license set of SPEC-014 §4.5.1: a license or notice file is
+    // part of what a library stages, not only the three exact names.
+    for (auto const& pattern : mcpp::manifest::default_license_files())
+        for (auto const& hit : mcpp::modgraph::expand_glob(root, pattern)) add(hit);
     // `[pack].include` keeps the meaning it has for an application bundle:
     // EXTRA files to ship. It has never reached the interface or the headers,
     // and it must not start to — those two sets are computed, and letting a
     // glob trim them would give the same library a different public surface
     // depending on how it was delivered.
     for (auto const& glob : m.packConfig.include)
-        for (auto const& hit : mcpp::modgraph::expand_glob(root, glob))
-            if (std::filesystem::is_regular_file(hit, ec)) out.push_back(hit);
+        for (auto const& hit : mcpp::modgraph::expand_glob(root, glob)) add(hit);
+    std::ranges::sort(out);
     return out;
 }
 

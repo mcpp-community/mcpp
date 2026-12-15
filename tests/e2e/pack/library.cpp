@@ -846,6 +846,8 @@ version = "0.1.0"
             {"src/impl.cpp", "module mathkit;\nnamespace mk { int add(int a, int b) { return a + b; } }\n"},
             {"src/capi.c", "int mathkit_add(int a, int b) { return a + b; }\n"},
             {"include/mathkit_c.h", "int mathkit_add(int a, int b);\n"},
+            {"LICENCE", "MIT\n"},
+            {"NOTICE", "Fixture notice\n"},
             {"mcpp.toml", "[package]\nname    = \"mathkit\"\nversion = \"0.1.0\"\n[build]\n"
                           "sources      = [\"src/*.cppm\", \"src/*.cpp\", \"src/*.c\"]\ninclude_dirs = [\"include\"]\n"
                           "ldflags      = [\"-lm\"]\n[targets.mathkit]\nkind = \"lib\"\n"}}};
@@ -857,11 +859,24 @@ version = "0.1.0"
         const auto pcs = s::find_files(*pkg / "lib", R"(mathkit\.pc)");
         expect(fatal(pcs.size() == 1)) << "one .pc per leg, under lib/<triple>/pkgconfig/";
         const auto pc = s::read_file(pcs.front());
+        const std::string leg = pcs.front().parent_path().parent_path().filename().string();
         for (std::string_view line : {"prefix=${pcfiledir}/../../..", "Libs: -L${libdir} -lmathkit", "Libs.private: -lm",
                                       "mcpp_abi="})
             expect(e2e::contains(pc, line)) << "the .pc lacks '" << line << "':\n" << pc;
+        // The description's staged shape is the contract a distribution
+        // format's rewriter validates: the prefix is relative to the file and
+        // libdir names the leg's directory under lib/.
+        expect(e2e::contains(pc, "prefix=${pcfiledir}/../../..\n"))
+            << "the .pc prefix line is not the staged shape:\n" << pc;
+        expect(e2e::contains(pc, "libdir=${prefix}/lib/" + leg + "\n"))
+            << "the .pc libdir line is not the staged leg path ('" << leg << "'):\n" << pc;
         const auto description = s::read_file(*pkg / "mcpp-package.json");
         expect(e2e::contains(description, R"("kind": "library")")) << description;
+        // The default license set of SPEC-014 §4.5.1 stages LICENCE and NOTICE
+        // as well as LICENSE and COPYING.
+        expect(s::find_files(*pkg, R"(^LICENCE$)").size() == 1
+               && s::find_files(*pkg, R"(^NOTICE$)").size() == 1)
+            << "the library package did not stage the default LICENCE and NOTICE extras";
         // Design 2026-11-27 §3.12.2 one: beside each leg's `.pc`, its `.cps` under
         // lib/<triple>/cps/<identity>/, the same facts in CPS's words.
         const auto cpss = s::find_files(*pkg / "lib", R"(.*mathkit\.cps)");
@@ -875,6 +890,12 @@ version = "0.1.0"
                                       R"("link_libraries": [)", R"("link_languages": [)", R"("x_mcpp_abi": )",
                                       R"("default_components": [)"})
             expect(e2e::contains(cps, word)) << "the .cps lacks '" << word << "':\n" << cps;
+        // The staged CPS paths carry the same leg directory the rewriter
+        // validates and replaces: `@prefix@/lib/<triple>/`.
+        expect(e2e::contains(cps, std::format(R"("cps_path": "@prefix@/lib/{}/cps/)", leg)))
+            << "the .cps cps_path is not the staged leg path ('" << leg << "'):\n" << cps;
+        expect(e2e::contains(cps, std::format(R"("location": "@prefix@/lib/{}/)", leg)))
+            << "the .cps component location is not the staged leg path ('" << leg << "'):\n" << cps;
         expect(e2e::contains(description, "/cps/") && e2e::contains(description, R"("metadata")")) << description;
         // CMake 4.3 and later reads it: the leg's directory is the prefix it searches.
         if (auto cmake = s::on_path("cmake")) {

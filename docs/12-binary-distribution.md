@@ -308,6 +308,12 @@ Libs.private: -lm
 Requires.private: <the package's dependencies, by identity>
 ```
 
+The staged shape is a contract for distribution formats that reinstall the
+tree: the `.pc` carries the exact lines `prefix=${pcfiledir}/../../..` and
+`libdir=${prefix}/lib/<triple>`, and the `.cps` carries paths beginning
+`@prefix@/lib/<triple>/`; a provider rewriting those paths validates the shape
+and refuses a description that lacks it rather than installing staging paths.
+
 `Libs.private` holds the `-l` words of the package's `ldflags`. The prefix is
 relative to the file, so a consumer that uses the package by path reads it as
 it is. The entry places the `.pc` into the environment's pkg-config view with
