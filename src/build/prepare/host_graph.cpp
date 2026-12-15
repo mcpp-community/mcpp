@@ -164,6 +164,8 @@ std::vector<std::size_t> closure_of(const PrepareState& state, std::vector<std::
         roots.pop_back();
         for (auto const& e : state.dependencyEdges)
             if (e.consumerPackageIndex == p && e.dependencyPackageIndex < state.packages.size()
+                && !e.targetRowOnly
+                && e.matches_mutex_instance(MutexGroupInstance::Build)
                 && seen.insert(e.dependencyPackageIndex).second)
                 roots.push_back(e.dependencyPackageIndex);
     }
@@ -396,7 +398,8 @@ std::expected<void, std::string> check_program_imports(PrepareState& state, std:
     // as a `[build-dependencies]` entry it re-exports is (provisions).
     for (std::size_t k = 0; k < libs.size(); ++k)
         for (auto const& e : state.dependencyEdges)
-            if (e.consumerPackageIndex == libs[k] && !e.buildTable && e.reexport
+            if (e.consumerPackageIndex == libs[k] && !e.buildTable
+                && e.matches_mutex_instance(MutexGroupInstance::Build) && e.reexport
                 && e.dependencyPackageIndex < state.packages.size()
                 && std::ranges::find(libs, e.dependencyPackageIndex) == libs.end())
                 libs.push_back(e.dependencyPackageIndex);
@@ -1177,6 +1180,7 @@ std::expected<void, std::string> refuse_plugin_units_in_target(PrepareState& sta
             work.pop_back();
             for (auto const& e : state.dependencyEdges)
                 if (e.consumerPackageIndex == c && !e.buildTable
+                    && e.matches_mutex_instance(MutexGroupInstance::Target)
                     && e.dependencyPackageIndex < seen.size() && !seen[e.dependencyPackageIndex]) {
                     seen[e.dependencyPackageIndex] = true;
                     parent[e.dependencyPackageIndex] = c;

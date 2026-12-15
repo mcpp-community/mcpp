@@ -295,6 +295,7 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
         if (cfgpred::uses_layer(cc.predicate)) continue;
         if (!cfgpred::matches(cc.predicate, ctx)) continue;
         apply_define_bound_patches(m, cc);
+        apply_mutex_group_patches(m, cc);
         const bool neutralWins = generatedPackage
                               && (!cc.linkLibraryDirs.empty() || !cc.libraries.empty()
                                   || !cc.frameworks.empty());
@@ -701,6 +702,7 @@ bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
         if (!cfgpred::uses_layer(cc.predicate)) continue;
         if (!cfgpred::matches(cc.predicate, ctx)) continue;
         apply_define_bound_patches(m, cc);
+        apply_mutex_group_patches(m, cc);
         any = true;
         mcpp::manifest::append(m.buildConfig, cc.inputs);
         // Same mirror the first pass does: `modules.sources` is the scanner's

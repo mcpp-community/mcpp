@@ -177,10 +177,26 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         std::map<std::string, mcpp::pm::DefineValue> requestedDefines;
         std::vector<mcpp::pm::DefineDisagreement> defineDisagreements;
         std::vector<std::string> defineValueErrors;
+        // Feature request provenance for mutex-group diagnostics (mcpp#1071):
+        // preserves which table and role (request vs decision) each requested
+        // feature came from even when multiple declarations merge into one edge.
+        struct FeatureRequestSite {
+            std::string feature;
+            std::string table;
+            bool        isDecision = false;
+        };
+        std::vector<FeatureRequestSite> featureRequestSites;
         // The build program whose resolution first made the edge (§21 A1);
         // empty once the target's resolution makes it too. A program whose
         // record moves to another slot moves the edges it alone made.
         std::string scope;
+        // Set on an edge a deferred `[feature-deps]` expansion introduced for
+        // one mutex-group instance (mcpp#1071); unset means the edge belongs to
+        // both instances, as an ordinary dependency table entry does.
+        std::optional<MutexGroupInstance> mutexGroupInstance;
+        bool matches_mutex_instance(MutexGroupInstance instance) const {
+            return !mutexGroupInstance || *mutexGroupInstance == instance;
+        }
     };
 
     struct GraphRequest {
@@ -306,6 +322,9 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         // scope): set where a package's `[build-dependencies]` are seeded, and
         // inherited by every request below them.
         std::string                          scope;
+        // Deferred `[feature-deps]` expansion of one mutex-group instance
+        // (mcpp#1071): unset for an ordinary request.
+        std::optional<MutexGroupInstance>    mutexGroupInstance;
     };
 
     struct DeclaringManifest {
@@ -833,6 +852,22 @@ struct PrepareState {
     // The assignable macros this build resolved, one row per package that
     // declares them. `mcpp why defines` prints the rows.
     std::vector<DefineResolution> defineResolutions;
+    // Feature mutex groups resolved for this build (mcpp#1071).
+    std::vector<MutexGroupResolution> mutexGroupResolutions;
+    // Per-package winning mutex-group members and additive features from
+    // root overrides / `[decisions]`, separated by instance (target vs build).
+    std::vector<std::vector<std::string>> mutexGroupWinnersByPackage;
+    std::vector<std::vector<std::string>> buildProgramMutexGroupWinnersByPackage;
+    std::vector<std::vector<std::string>> mutexGroupAdditiveByPackage;
+    std::vector<std::vector<std::string>> buildProgramMutexGroupAdditiveByPackage;
+    // Track which winning mutex-group members have already had their
+    // `[feature-deps]` expanded in the dependency worklist, per package & instance.
+    std::map<std::size_t, std::set<std::string>> mutexGroupExpandedTarget;
+    std::map<std::size_t, std::set<std::string>> mutexGroupExpandedBuild;
+    // Dependency packages whose ignored `[decisions]` has already been
+    // reported, so the target and build final passes do not warn twice for
+    // one package.
+    std::set<std::size_t> warnedNonRootDecisionPackages;
     std::function<void(mcpp::manifest::Manifest&, const std::filesystem::path&,
                         std::size_t)> adoptActionOutputs;
     // A package's build-program output directory (`mcpp::out_dir()`,
@@ -1182,7 +1217,8 @@ void recordDependencyEdge(PrepareState& state, std::size_t consumerDepIndex,
                           std::size_t dependencyPackageIndex,
                           const mcpp::manifest::DependencySpec& spec, bool buildTable,
                           const std::string& writtenKey, bool targetRowOnly = false,
-                          const std::string& scope = {});
+                          const std::string& scope = {},
+                          std::optional<MutexGroupInstance> mutexGroupInstance = std::nullopt);
 // graph_edges.cpp: the package being built stands for itself in its tests'
 // graph -- an edge reached through its `[dev-dependencies]` naming it is its
 // own, recorded here; true when the request is so answered.
@@ -1281,6 +1317,44 @@ bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
 void apply_define_bound_patches(mcpp::manifest::Manifest& m,
                                 const mcpp::manifest::ConditionalConfig& cc);
 std::expected<void, std::string> resolve_assignable_defines(PrepareState& state);
+// mutex_groups.cpp: `[feature-mutex-groups.*]` resolution, deferred
+// `[feature-deps]` expansion, and structured diagnostics (mcpp#1071).
+void apply_mutex_group_patches(mcpp::manifest::Manifest& m,
+                               const mcpp::manifest::ConditionalConfig& cc);
+bool is_mutex_group_member(const mcpp::manifest::Manifest& pm, std::string_view feat);
+std::expected<std::vector<std::string>, std::string>
+resolve_manifest_mutex_groups(const mcpp::manifest::Manifest& pm,
+                              const std::vector<std::string>& requested,
+                              bool recordFailureReport = true);
+std::expected<std::vector<std::string>, std::string>
+resolve_root_mutex_groups(PrepareState& state, const std::vector<std::string>& rootReq);
+std::expected<bool, std::string>
+resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool allowDefaults,
+                           bool finalPass);
+void warn_non_root_decisions(PrepareState& state);
+void record_mutex_group_report(std::vector<MutexGroupResolution> report);
+std::vector<std::string> apply_mutex_selection(const PrepareState& state,
+                                               const mcpp::manifest::Manifest& pm,
+                                               std::size_t pkgIndex,
+                                               bool buildProgramInstance,
+                                               std::vector<std::string> requested);
+// Recomputes a target package's dependency view after its deferred mutex
+// `[feature-deps]` were expanded (mcpp#1071), so later manifest readers see
+// the winning members' dependencies; the build-program instance is isolated
+// and does not write the shared manifest.
+std::expected<void, std::string> sync_mutex_group_target_manifest(
+    PrepareState& state, std::size_t pkgIndex);
+// graph.cpp: merge the `[feature-deps]` of `features` into `dependencies`,
+// refusing a restatement that names another source (#647 E4.2).
+std::expected<void, std::string> merge_feature_deps_into(
+    const mcpp::manifest::Manifest& pm,
+    std::map<std::string, mcpp::manifest::DependencySpec>& dependencies,
+    const std::vector<std::string>& features,
+    bool skipMutexMembers);
+// graph.cpp: what a forward names that no dependency table declares.
+std::expected<void, std::string> validateForwards(
+    PrepareState& state, const mcpp::manifest::Manifest& parent,
+    const std::vector<std::string>& parentActive, std::string_view parentName);
 // The `requires` of the layer-predicated tables `ctx` matches
 // (`[target.'cfg(compiler = "llvm")'] requires = [...]`): answerable only once
 // the layers are resolved, and checked then.

@@ -130,7 +130,9 @@ std::expected<void, std::string> step9_root_build_program(PrepareState& state) {
         // Same expression as the pre-move call site (and same order), so the
         // contract hash — and therefore the build.mcpp cache — is unchanged
         // across the move for feature-identical builds.
-        bpEnv.features     = feature_closure(*state.m, parse_feature_request(state.overrides.features));
+        bpEnv.features     = !state.activeFeaturesByPackage.empty()
+            ? state.activeFeaturesByPackage[0]
+            : feature_closure(*state.m, parse_feature_request(state.overrides.features));
         bpEnv.outDir       = state.programOutDir(state.workRoot, *state.m, bpEnv.features);
         // mcpp#241 (root): consumer index 0, same owner as the dep loop.
         //

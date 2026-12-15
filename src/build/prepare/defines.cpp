@@ -92,7 +92,8 @@ bool root_speaker(const PrepareState& state, std::size_t consumer) {
 }
 
 bool serves_target(const PrepareState& state, const DependencyEdge& edge) {
-    if (edge.buildTable) return false;
+    if (edge.buildTable || !edge.matches_mutex_instance(MutexGroupInstance::Target))
+        return false;
     const auto c = edge.consumerPackageIndex;
     if (c == 0) return true;
     return c < state.packages.size() && !state.packages[c].buildTimeOnly;

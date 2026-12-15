@@ -130,6 +130,11 @@ inline constexpr KeyClass kKeyRegistry[] = {
     // `[defines.<MACRO>]` and `[target.<sel>.defines.<MACRO>]` (2026.12.9.1).
     {"defines.<name>",       "",         KeyScope::Package,       KeyMerge::Table,   false, true },
     {"target.<sel>.defines.<name>", "",  KeyScope::Package,       KeyMerge::Table,   false, true },
+    // `[feature-mutex-groups.<name>]`, `[target.<sel>.feature-mutex-groups.<name>]`,
+    // and `[decisions.<package>]`.
+    {"feature-mutex-groups.<name>", "",  KeyScope::Package,       KeyMerge::Table,   false, true },
+    {"target.<sel>.feature-mutex-groups.<name>", "", KeyScope::Package, KeyMerge::Table, false, true },
+    {"decisions.<package>",  "",         KeyScope::Package,       KeyMerge::Table,   false, false},
     {"resources",            "",         KeyScope::Package,       KeyMerge::Table,   false, false},
     {"test",                 "",         KeyScope::Package,       KeyMerge::Table,   false, false},
     {"hooks",                "",         KeyScope::Package,       KeyMerge::Table,   false, false},
