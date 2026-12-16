@@ -330,7 +330,7 @@ error: unknown --pkg-format 'bogus'.
 —— 「与格式无关」正是判断某样东西该不该进引擎的判据。
 
 被分派的格式作用于一个**程序** target —— `kind = "app"` 也不例外，无论这一行
-把它链接成什么文件（见 [04 §2.2](04-mcpp-toml.md)）——也适用于**库**目标：
+把它链接成什么文件（见 [04 §2.2](04-mcpp-toml.md)）——也适用于**库**目标（Unreleased）：
 `mcpp pack <库> --pkg-format <name>` 暂存库包的树（连同兄弟 `.stage-manifest`——库树
 记为 `closure = not-walked`——与 `mcpp-package.json`），在第二遍中交给声明 `<name>` 的包。
 库包一次写一个格式；`--pkg-format single-file` 与 `polyglot` 只适用于程序；多于一条腿的库

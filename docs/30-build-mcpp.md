@@ -1188,6 +1188,20 @@ strip policy, the debug-symbol split and `include`/`exclude`. An AppImage, a
 (`.deb`, `.rpm`) owns the re-layout, because which directory a file belongs in
 is that format's knowledge and not the engine's.
 
+**A library is staged as its package tree (Unreleased).** `mcpp pack <lib>
+--pkg-format <name>` hands the provider one leg's `mcpp.toml`,
+`mcpp-package.json`, `interface/`, `include/`, `lib/<triple>/` (with its
+`pkgconfig/` and `cps/` descriptions), `share/licenses/<package>/` and the root
+release files; the sibling `.stage-manifest` says `closure = not-walked` with
+the library reason and carries no `needs` lines. `mcpp-package.json` lists each
+staged file with its `role` and `leg`; the provider decides the distribution
+layout, and the staged shape contract is
+[12 — Distribution packages](12-binary-distribution.md) and SPEC-014 §6, §8.1.
+A library with more than one leg is refused a provided format before
+compilation, so a provider always receives a single-architecture tree.
+`${mcpp.stage_dir}` and `mcpp::pack_stage_dir()` name that tree in the second
+pass, as they do for a program.
+
 `mcpp pack --pkg-format dir` writes the same tree to a path and stops, which is how
 a person inspects what a member will be handed.
 

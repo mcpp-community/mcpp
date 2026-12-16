@@ -810,7 +810,7 @@ mcpp pack [target] [--pkg-format <f>] [--target <triple>...] --message-format js
 
 | 字段 | |
 |---|---|
-| `artifacts` | 每个产出的产物一条记录：`path`（绝对路径）、`type`（`file` 或 `directory`）、`format`（本次打包解析后的容器：命令行 `--pkg-format` 的取值，否则 `[pack] format` 的取值，否则 Windows 程序为 `zip`，其余为 `tar`）、`targets`（进入该产物的每条腿的规范三元组），以及 `sha256`（文件的摘要；目录为 `null`；2026.10.27.1+）。被分派的格式报告本次请求引入的那些 action 的终端输出；一个多 `--target` 的 Android 打包报告一个产物，其 `targets` 列出每一条腿；每腿一个包的打包（2026.10.30.1+）报告每个包及其自己的腿。库包的打包以相同字段报告产物：多腿的内置容器列出全部腿，提供者的格式（只允许单腿）列出该腿 |
+| `artifacts` | 每个产出的产物一条记录：`path`（绝对路径）、`type`（`file` 或 `directory`）、`format`（本次打包解析后的容器：命令行 `--pkg-format` 的取值，否则 `[pack] format` 的取值，否则 Windows 程序为 `zip`，其余为 `tar`）、`targets`（进入该产物的每条腿的规范三元组），以及 `sha256`（文件的摘要；目录为 `null`；2026.10.27.1+）。被分派的格式报告本次请求引入的那些 action 的终端输出；一个多 `--target` 的 Android 打包报告一个产物，其 `targets` 列出每一条腿；每腿一个包的打包（2026.10.30.1+）报告每个包及其自己的腿。库包的打包（Unreleased）以相同字段报告产物：多腿的内置容器列出全部腿，提供者的格式（只允许单腿）列出该腿 |
 | `stage` | 该产物所来自的那棵树：`dir`、`manifest`（即下文的暂存清单）与 `closure`（`walked` 或 `not-walked`）；库包、没有暂存任何树的情形，以及对多个成员的打包，此字段为 `null` |
 | `linkage`、`mode`、`pkgFormat` *（2026.10.27.1+）* | 本次打包的三个选择（[10](10-pack-and-release.md)）：`linkage` 为 `static`、`shared` 或 `declared`；`pkgFormat` 为产物的 `format`（`tar`、`zip`、`dir`、`single-file` 或提供者的格式） |
 | `legs`、`systems` *（2026.10.27.1+）* | 命令命名的每条腿的规范三元组（目标集合已展开；2026.10.30.1+），以及自带运行器的映像树所携带的每个运行器的 `<os>-<arch>` |
@@ -822,7 +822,7 @@ mcpp pack [target] [--pkg-format <f>] [--target <triple>...] --message-format js
 `member`，即它所属成员的限定包名。对一个成员的打包既没有 `stages` 也没有 `member`：
 信封与以往完全一样。
 
-库包的打包的 `data` 不带 `linkage`、`mode`、`pkgFormat`、`pkgFormats`、`legs`、`systems`
+库包的打包（Unreleased）的 `data` 不带 `linkage`、`mode`、`pkgFormat`、`pkgFormats`、`legs`、`systems`
 与 `runsOn`；`stage` 与 `stages` 为 `null`。其 `artifacts` 记录仍然带 `path`、`type`、
 `format`、`targets` 与 `sha256`。
 

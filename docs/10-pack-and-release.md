@@ -386,7 +386,7 @@ at all.
 
 A dispatched format applies to a **program** target — `kind = "app"` included,
 on every row, whatever file that row links it to (see
-[04 §2.2](04-mcpp-toml.md)) — and to a **library** target: `mcpp pack <lib>
+[04 §2.2](04-mcpp-toml.md)) — and to a **library** target (Unreleased): `mcpp pack <lib>
 --pkg-format <name>` stages the library package's tree (with its sibling
 `.stage-manifest`, which says `closure = not-walked` for a library tree, and
 `mcpp-package.json`) and hands it to the package that declares `<name>` in a

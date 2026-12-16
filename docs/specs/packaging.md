@@ -19,8 +19,8 @@
 
 本规范规定 `mcpp pack` 为一个**程序**目标产出可分发物的模型、管线、暂存树、包元数据、容器与接口,以及
 `mcpp run --pkg-format` 与 `mcpp emit xpkg` 读取的部分。它也规定库目标(`lib`、`shared`)的打包:暂存树(§4.5.1、§6)、
-交给包格式提供者的规则(§6)、分发描述(§8.1)与机器输出(§9)。消费与安装库的分发方式(docs/12、`dist-*` 插件)不在
-本规范内,但库暂存树是其输入契约。
+交给包格式提供者的规则(§6)、分发描述(§8.1)与机器输出(§9)。消费与安装库的具体布局(docs/12、`dist-*` 插件)不在
+本规范内,但库暂存树及提供者重装它的义务(§6、§8.1)是其输入契约。
 
 ok 映像是 x86_64 与 aarch64 上位置无关的 ELF,只导入 `kal_*`,运行时需要加载器发布的可执行内存(SPEC-013 §14);
 平台的树(§4.2)、okb 与映像的单文件只装 ok 映像。Web 经 `wasm32-emscripten` 目标到达,其包为 WebAssembly 的同名文件族
@@ -443,23 +443,25 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 陈述的程序不在本次构建中时拒绝,消息指名提供者。提供者在第二遍中没有提交 `role = "artifact"` 的 action 时,
 拒绝消息列出它在这一遍中陈述的警告与降级(`mcpp::warning`、`mcpp::report`),作为它不提交的原因。
 
-库目标(`lib`、`shared`)的暂存树同样交给提供者(SPEC-014 v2.11,Unreleased):`mcpp pack <lib> --pkg-format <name>`
+库目标(`lib`、`shared`)的打包复用库包暂存树(SPEC-014 v2.11,Unreleased):`mcpp pack <lib> --pkg-format <name>`
 把库包暂存到 `target/dist/<name>-<version>-<tag>`(单腿)或 `<name>-<version>`(多腿);一棵树携带该次打包的全部腿,
 每条腿的库在 `lib/<三元组>/` 下。树含 `mcpp.toml`、`mcpp-package.json`、`interface/`、`include/`(有头文件接口时)、
 `lib/<三元组>/`(库及其 `.pc`/`.cps` 描述)、`share/licenses/<包>/`(许可证文件 §4.5.1)与树根的 README 及
 `[pack] include` 文件;同名的兄弟文件 `<目录>.stage-manifest` 写出它的暂存清单,其中 `closure = not-walked` 并给出
-理由为库树不解析依赖闭包。第二遍准备把该树作为 `pack_stages` 中该包的树交给声明 `<name>` 的提供者,提供者以
-`${mcpp.stage_dir}` 或 `mcpp::pack_stage_dir()` 读取它。库包暂存的 `mcpp-package.json` 的 `files` 以 `role` 与 `leg`
+理由为库树不解析依赖闭包。提供者的格式只消费单腿库树:第二遍准备把该树作为 `pack_stages` 中该包的树交给声明
+`<name>` 的提供者,提供者以 `${mcpp.stage_dir}` 或 `mcpp::pack_stage_dir()` 读取它;多腿库包的树只由内置容器写出,
+不交给提供者(见下文)。库包暂存的 `mcpp-package.json` 的 `files` 以 `role` 与 `leg`
 陈述每个文件;提供者**必须**按 `mcpp-package.json` 的 `files` 放置文件,把 `role = "interface"` 的
 `interface/<单元>` 文件安装到分发目录(例如 `/usr/include/<name>/`),并**禁止**安装 `mcpp.toml` 与
 `mcpp-package.json`,由自身决定其余文件的安装布局(例如 Debian 与 RPM 库包的文件位置)。
 
 可提供的格式集合取规划所得各腿依赖图声明格式的并集:在任一腿的图中声明的提供者格式都是已知格式,未知格式
 在编译前被拒绝并列出并集。库目标的多腿打包**必须**拒绝提供者的格式,因为提供者消费的是一棵单架构的暂存树;拒绝消息
-**必须**给出出路 `--target <三元组>` 或内置容器 `tar`、`zip`、`dir`。库目标与容器列表、`single-file`、`polyglot`
-的拒绝规则与程序相同:库包一次写一个格式,且 `single-file` 与 `polyglot` 打包程序。`-o <目录>/` 时,产物放在终端
-输出存在性校验之后、以其名字写入该目录,失败的打包不创建该目录;同一规则与程序打包共用一份实现(制品 action 的识别、
-存在性与中间/终端分类、`-o` 复制与报告)。
+**必须**给出出路 `--target <三元组>` 或内置容器 `tar`、`zip`、`dir`,且拒绝发生在编译之前。库目标与容器列表、
+`single-file`、`polyglot` 的拒绝规则与程序相同:库包一次写一个格式,且 `single-file` 与 `polyglot` 打包程序;列表的
+拒绝消息写出格式列表及其来源(`--pkg-format` 或 `[pack] format`)。提供者的格式用 `-o <目录>/` 时,产物放在终端
+输出存在性校验之后、以其名字写入该目录;目录在写入产物时才创建,因此写入之前失败的打包不创建该目录。产物 action 的识别、
+存在性与中间/终端分类、`-o` 复制与报告与程序打包共用一份实现。
 
 平台插件(SPEC-013 §12)**可以**在平台阶段声明包格式与 artifact action;平台阶段的指令表因此包含 `pack-format`
 与 `role = "artifact"` 的 action(其他角色的 action 仍被拒绝)。该平台的目标打包时,这些格式与引擎的格式并列。
@@ -571,12 +573,12 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
     `mcpp run --pkg-format polyglot` 经 `sh` 运行;列表中的 `polyglot`、原生目标、`mcpp run --pkg-format tar`、
     `mcpp emit xpkg` 被拒绝;有 wine 时同一文件作为 Windows 程序运行(e2e 992)。
 15. 库目标交给提供者的格式:未知名字在任何编译之前被拒绝并列出各腿图声明格式的并集(只在第二腿声明的提供者也
-    算 declared),`--pkg-format` 列表、`single-file` 与 `polyglot` 被拒绝且消息写出程序格式与出路,多腿库包与
-    提供者的格式在编译前被拒绝并写出 `--target <三元组>` 或内置容器的出路;第二遍的准备把库包暂存树(含
-    `mcpp-package.json`、`interface/`、`include/`、`lib/<三元组>/`、`share/licenses/<包>/`、树根 README 与
-    兄弟暂存清单,清单为 `closure = not-walked` 并带理由)交给提供者,提供者提交的 `role = "artifact"` action 的
-    报告终端输出即产物,`-o <目录>/` 写出产物且失败的打包不创建该目录,机器输出列出产物与解析后的格式
-    (命令行或 `[pack] format` 的取值)(e2e 242 套件)。
+    算 declared),`--pkg-format` 列表、`single-file` 与 `polyglot` 被拒绝且消息写出程序格式与出路,列表的拒绝
+    消息写出完整列表与来源,多腿库包与提供者的格式在编译前被拒绝并写出 `--target <三元组>` 或内置容器的出路;
+    单腿库树的第二遍准备把库包暂存树(含 `mcpp-package.json`、`interface/`、`include/`、`lib/<三元组>/`、
+    `share/licenses/<包>/`、树根 README 与兄弟暂存清单,清单为 `closure = not-walked` 并带理由)交给提供者,
+    提供者提交的 `role = "artifact"` action 的报告终端输出即产物,`-o <目录>/` 写出产物且写入之前失败的打包
+    不创建该目录,机器输出列出产物与解析后的格式(命令行或 `[pack] format` 的取值)(e2e 242 套件)。
 16. 库包 `[package] license_files` 生效:声明的文件放在 `share/licenses/<包>/`,未声明取缺省值,缺失在打包报告中
     列出;树根的 README 与 `[pack] include` 留在树根;暂存树与其兄弟 `.stage-manifest` 在每次打包开始时一并清理
     (e2e 242 套件)。
