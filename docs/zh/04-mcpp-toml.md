@@ -94,8 +94,8 @@ repo        = "https://github.com/user/myapp"  # Repository URL (optional)
 `license_files` *（2026.11.17.1+）* 列出包的许可证与声明文件，是相对包根的通配符（方言同 `sources`）。每次 `mcpp pack`
 在每种方式下，都把程序依赖图中每个包——工程自身、它的静态库与共享库、它携带其运行时文件的包——的许可证文件放到
 `share/licenses/<包>/`，角色为 `metadata`。未写这个键的包取引擎的缺省值：包根下的 `{LICENSE,LICENCE,COPYING,NOTICE}*`，
-所以多数包不必写；许可证文件在别处的包写明它们。两者都找不到文件的包在打包报告中列出，声明的通配符没有匹配时给出警告。
-描述符在 `mcpp` 段写同名的键。
+所以多数包不必写；许可证文件在别处的包写明它们。库目标的打包（Unreleased）同样把库包自身的文件放到 `share/licenses/<包>/`。两者都找不到文件的包在打包报告中列出，声明的通配符
+没有匹配时给出警告。描述符在 `mcpp` 段写同名的键。
 
 `agent_skill_doc` *（2026.12.6.1+）* 陈述 `mcpp info <包> --agent-skill-doc` 输出的文件：包的作者写给 agent 的用法——
 导入哪个模块、最小的程序、有哪些特性。路径的形式输出全文；`{ path = "README.md", lines = 150 }` 输出前 `lines` 行；

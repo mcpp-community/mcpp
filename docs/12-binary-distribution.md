@@ -230,6 +230,41 @@ mathkit = "0.1.0"
 
 Nothing about the consumer's manifest says "this one is prebuilt".
 
+## Distribution packages (Unreleased)
+
+A library package can be handed to a package format provider the same way a
+program's staged tree is:
+
+```bash
+mcpp pack mathkit --pkg-format deb -o target/packages/
+```
+
+One leg is staged at `target/dist/<name>-<version>-<tag>/` with `mcpp.toml`,
+`mcpp-package.json`, `interface/`, `include/`, `lib/<triple>/`, the package's
+license files under `share/licenses/<package>/`, the root `README`/`README.md`
+and `[pack] include` files, and a sibling `.stage-manifest` recorded as
+`closure = not-walked` with the library reason. In a second pass the graph is
+prepared with that tree stated as the packed stage, the package declaring the
+format submits its `role = "artifact"` action, and the action's terminal outputs
+are the package. A provider that installs into distribution directories reads
+those paths from `${mcpp.stage_dir}` — it decides the installation layout
+(`/usr/lib/<multiarch>`, `/usr/include`, ...) and the package's architecture.
+Several legs are staged as one tree at `target/dist/<name>-<version>/` for the
+built-in containers; a provided format is refused for them.
+
+`--pkg-format` takes one format for a library target: a list of containers,
+`--pkg-format single-file` and `--pkg-format polyglot` are refused, since those
+pack a program. A provided format is also refused for a library with more than
+one leg before compilation, because a provider consumes one single-architecture
+staged tree; the message gives the way out, either
+`--target <triple> --pkg-format <name>` or a built-in container (`tar`, `zip`,
+`dir`). The provided format set is the union of what every leg's graph
+declares, so a format declared only on a second leg is found as well.
+`--output <directory>/` writes each terminal output below it under its own name,
+and `--message-format json` reports every reported artifact with the resolved
+format — the command line's `--pkg-format`, else `[pack] format`, else the
+built-in default.
+
 ### The index entry is written by a command (2026.12.4.1+)
 
 A library package carries `mcpp-package.json`, as a program's package does:
@@ -281,6 +316,20 @@ Libs: -L${libdir} -lmathkit
 Libs.private: -lm
 Requires.private: <the package's dependencies, by identity>
 ```
+
+The staged shape is the contract a distribution format that reinstalls the
+tree reads (SPEC-014 §6, §8.1): the tree's directories are `interface/`,
+`include/`, `lib/<triple>/` (with `pkgconfig/` and `cps/`),
+`share/licenses/<package>/`, the root release files, `mcpp.toml` and
+`mcpp-package.json`; the `.pc` places `prefix=${pcfiledir}/../../..` and
+`libdir=${prefix}/lib/<triple>`, and the `.cps` paths begin
+`@prefix@/lib/<triple>/`. A provider rewriting those paths validates the shape
+and refuses a description that lacks it rather than installing staging paths.
+It installs `interface/<unit>` files from the metadata's `role = "interface"`
+entries into the distribution's module directory (for `dist-deb` and
+`dist-rpm`, `/usr/include/<name>/`) and installs none of the package's own
+`mcpp.toml` or `mcpp-package.json`. The normative form of the contract is
+SPEC-014 §6 and §8.1.
 
 `Libs.private` holds the `-l` words of the package's `ldflags`. The prefix is
 relative to the file, so a consumer that uses the package by path reads it as

@@ -626,8 +626,13 @@ int cmd_pack(const mcpplibs::cmdline::ParsedArgs& parsed) {
     nlohmann::json stage = nullptr;
     nlohmann::json stages = nullptr;
     if (libraryRoute) {
-        const auto fmt = pack_format_option(parsed).value_or("tar");
-        artifacts.push_back(artifact_json(library.artifact, fmt, library.targets));
+        // The report carries the format the pass resolved: `--pkg-format` /
+        // `[pack] format`, or the built-in default. Never re-read from flags.
+        const auto fmt = library.format.empty() ? std::string("tar") : library.format;
+        if (library.artifacts.empty() && !library.artifact.empty())
+            library.artifacts.push_back(library.artifact);
+        for (auto const& a : library.artifacts)
+            artifacts.push_back(artifact_json(a, fmt, library.targets));
     } else if (outcome.members.size() > 1) {
         // Several members (member selection design 2026-09-30, K1). Fields are
         // added and none is redefined (docs/50 §7): every member's artifacts
@@ -895,7 +900,9 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
     // containers of one staged tree (design 2026-10-29 §4.6) -- `tar`, `zip`
     // and a provider's format -- each written from the one build.
     std::vector<std::string> formatList;
+    bool formatFromFlag = false;
     if (auto v = pack_format_option(parsed)) {
+        formatFromFlag = true;
         if (v->empty()) {
             mcpp::ui::error("--pkg-format needs a value: tar | zip | dir | single-file | polyglot | a "
                             "format the resolved graph provides, or a list of containers (tar,okb)");
@@ -1176,21 +1183,18 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
         route = std::move(*r);
     }
     if (route && route->library) {
-        // A DISPATCHED FORMAT IS AN APPLICATION-BUNDLE OUTPUT, and a library
-        // package has no bundle: `mcpp pack <lib>` produces an interface plus
-        // prebuilt binaries for one or more triples, and there is no single
-        // staged tree for a member to turn into an installer. Refused rather
-        // than ignored, because ignoring it would report `Packed` and hand back
-        // a library package while the user asked for an installer.
-        if (opts.format == mcpp::pack::Format::Dispatched || !opts.formats.empty()) {
+        // A library package has one staged tree, so a single provider format
+        // consumes it the way a program's does; a list of containers is a
+        // program's pack shape and stays refused.
+        if (!opts.formats.empty()) {
+            std::string listed;
+            for (auto const& f : opts.formats) listed += (listed.empty() ? "" : ",") + f;
+            const std::string source = formatFromFlag ? "--pkg-format" : "[pack] format";
             mcpp::ui::error(std::format(
-                "--pkg-format {} is a distributable produced from a program's staged "
-                "bundle, and '{}' is a library target.\n"
-                "  A library package ships an interface plus prebuilt binaries "
-                "per triple; there is no\n"
-                "  single staged tree to hand a distribution format.\n"
-                "  use: --pkg-format tar | dir, or name a program target",
-                opts.formats.empty() ? opts.formatName : formatText, route->targetName));
+                "{} '{}' names several containers, and '{}' is a library target.\n"
+                "  A library package is written as one format at a time.\n"
+                "  use: --pkg-format tar | zip | dir, or one format a package provides",
+                source, listed, route->targetName));
             return 2;
         }
         if (modeFromUser) {

@@ -21,7 +21,9 @@ mcpp pack --message-format json
 
 `--mode` states what the machine provides: `system`, `vendored` (default),
 `self-contained`, `static`. `--pkg-format` is `tar`, `zip`, `dir`,
-`single-file`, `polyglot`, or a format the resolved graph provides.
+`single-file`, `polyglot`, or a format the resolved graph provides. A library
+takes one format at a time; `single-file`, `polyglot` and a provided format for
+a multi-leg library are refused (use `--target <triple> --pkg-format <name>`).
 `mcpp pack --help` lists the options in two groups.
 
 ## Reads, writes, network
@@ -34,6 +36,8 @@ What `mcpp build` reads and writes, then `target/dist/`.
   the message names it and the file the link read.
 - `[soname-collision]`, `[static-package-in-two-images]`: two images of one
   package; the message names both.
+- `--pkg-format` unknown or a list: the message lists the available formats or
+  gives the single-format route.
 - Everything `mcpp build` refuses.
 
 ## Waits

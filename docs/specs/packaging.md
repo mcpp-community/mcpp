@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-014 |
 | 标题 | 打包与分发:链接、闭包、容器三个维度与构建腿,腿的合并,暂存树与包元数据,运行覆盖、单文件、容器列表、签名、压缩、合并与分发描述 |
-| 状态 | 评审中 v2.10 |
-| 版本 | 2.10 |
-| 最后修改 | 2026-12-06 |
-| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)Unreleased |
+| 状态 | 评审中 v2.11 |
+| 版本 | 2.11 |
+| 最后修改 | 2026-12-16 |
+| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)Unreleased;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)Unreleased |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`(§5)、`.agents/docs/2026-10-30-ecosystem-part2-ide-and-language-service-design.md`(§19.6)、`.agents/docs/2026-10-29-ecosystem-target-sets-packaging-and-editors-design.md`(§4、§13)、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`(§2–§7、§14)、`.agents/docs/2026-10-28-platforms-design.md`(§4.7)、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md`(§2.2、§2.6) |
 | 相关 issue | mcpp#847、mcpp#849、mcpp#860 |
 | 相关规范 | [SPEC-007](build-plugins.md)(包格式提供者、artifact action)、[SPEC-011](concurrency.md)(原子发布)、[SPEC-013](platforms.md)(平台、运行器、载体)、[SPEC-015](target-sets.md)(目标集合与腿) |
@@ -18,7 +18,9 @@
 ## 0. 范围
 
 本规范规定 `mcpp pack` 为一个**程序**目标产出可分发物的模型、管线、暂存树、包元数据、容器与接口,以及
-`mcpp run --pkg-format` 与 `mcpp emit xpkg` 读取的部分。库的预编译包(docs/12)不在本规范内。
+`mcpp run --pkg-format` 与 `mcpp emit xpkg` 读取的部分。它也规定库目标(`lib`、`shared`)的打包:暂存树(§4.5.1、§6)、
+交给包格式提供者的规则(§6)、分发描述(§8.1)与机器输出(§9)。消费与安装库的具体布局(docs/12、`dist-*` 插件)不在
+本规范内,但库暂存树及提供者重装它的义务(§6、§8.1)是其输入契约。
 
 ok 映像是 x86_64 与 aarch64 上位置无关的 ELF,只导入 `kal_*`,运行时需要加载器发布的可执行内存(SPEC-013 §14);
 平台的树(§4.2)、okb 与映像的单文件只装 ok 映像。Web 经 `wasm32-emscripten` 目标到达,其包为 WebAssembly 的同名文件族
@@ -136,7 +138,9 @@ openkal 目标上 `static` 为一个 `.oke`、无 `.okso`,`shared` 为 `.oke` �
 | 树的 `runs_on` 为空(`self` 与 `with` 都空,§4.7) | 拒绝 |
 | `--merge` 的输入缺少 `mcpp-package.json`,或名字、版本、平台、链接、模式不同 | 拒绝,写出不一致的字段 |
 | `--merge` 的两个输入在同一路径上有摘要不同的文件 | 拒绝,写出该路径、两个摘要与两个输入 |
-| 库目标(`lib`、`shared`)与提供者格式 | 拒绝:库包没有单一暂存树 |
+| 库目标(`lib`、`shared`)与逗号分隔的 `--pkg-format` 列表 | 拒绝:库包一次写一个格式;出路 `--pkg-format tar`、`zip`、`dir` 或一个提供者的格式 |
+| 库目标与 `--pkg-format single-file` 或 `polyglot` | 拒绝:该格式打包程序,库没有可执行文件;出路 `--pkg-format tar`、`zip`、`dir` 或一个提供者的格式 |
+| 多于一条腿的库目标与提供者的格式 | 拒绝:提供者消费一棵单架构的暂存树;出路 `--target <三元组> --pkg-format <格式>` 或 `--pkg-format tar`、`zip`、`dir` |
 
 `[pack] compress` 是项目的缺省值:与所选容器不相容时在这次打包中被搁置,只有 `--compress` 选项被拒绝。
 
@@ -306,7 +310,9 @@ openkal 目标上 `static` 为一个 `.oke`、无 `.okso`,`shared` 为 `.oke` �
 引擎的缺省值 `{LICENSE,LICENCE,COPYING,NOTICE}*`;文件名相同的两个文件保留各自相对包根的路径。没有找到文件的包**必须**
 在打包报告中列出;声明的通配符没有匹配**必须**给出警告;二者都不使打包失败。`self-contained` 方式另为不属于图中任何
 包的捆绑共享对象,在其所在目录及向上三层查找缺省值的文件,放到 `share/licenses/<soname>/`,找不到的**必须**列出。
-许可证文件不进入运行器的文件通道(SPEC-002 §6.2)。
+许可证文件不进入运行器的文件通道(SPEC-002 §6.2)。库目标的打包同样把该库包自身的许可证文件按同样的
+`[package] license_files`(或缺省值)放到 `share/licenses/<包>/`,并同样报告缺失与空选择;`README`、`README.md`
+与 `[pack] include` 的文件留在暂存树根,不属于许可证集合。
 
 ### 4.6 合并
 
@@ -437,6 +443,26 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 陈述的程序不在本次构建中时拒绝,消息指名提供者。提供者在第二遍中没有提交 `role = "artifact"` 的 action 时,
 拒绝消息列出它在这一遍中陈述的警告与降级(`mcpp::warning`、`mcpp::report`),作为它不提交的原因。
 
+库目标(`lib`、`shared`)的打包复用库包暂存树(SPEC-014 v2.11,Unreleased):`mcpp pack <lib> --pkg-format <name>`
+把库包暂存到 `target/dist/<name>-<version>-<tag>`(单腿)或 `<name>-<version>`(多腿);一棵树携带该次打包的全部腿,
+每条腿的库在 `lib/<三元组>/` 下。树含 `mcpp.toml`、`mcpp-package.json`、`interface/`、`include/`(有头文件接口时)、
+`lib/<三元组>/`(库及其 `.pc`/`.cps` 描述)、`share/licenses/<包>/`(许可证文件 §4.5.1)与树根的 README 及
+`[pack] include` 文件;同名的兄弟文件 `<目录>.stage-manifest` 写出它的暂存清单,其中 `closure = not-walked` 并给出
+理由为库树不解析依赖闭包。提供者的格式只消费单腿库树:第二遍准备把该树作为 `pack_stages` 中该包的树交给声明
+`<name>` 的提供者,提供者以 `${mcpp.stage_dir}` 或 `mcpp::pack_stage_dir()` 读取它;多腿库包的树只由内置容器写出,
+不交给提供者(见下文)。库包暂存的 `mcpp-package.json` 的 `files` 以 `role` 与 `leg`
+陈述每个文件;提供者**必须**按 `mcpp-package.json` 的 `files` 放置文件,把 `role = "interface"` 的
+`interface/<单元>` 文件安装到分发目录(例如 `/usr/include/<name>/`),并**禁止**安装 `mcpp.toml` 与
+`mcpp-package.json`,由自身决定其余文件的安装布局(例如 Debian 与 RPM 库包的文件位置)。
+
+可提供的格式集合取规划所得各腿依赖图声明格式的并集:在任一腿的图中声明的提供者格式都是已知格式,未知格式
+在编译前被拒绝并列出并集。库目标的多腿打包**必须**拒绝提供者的格式,因为提供者消费的是一棵单架构的暂存树;拒绝消息
+**必须**给出出路 `--target <三元组>` 或内置容器 `tar`、`zip`、`dir`,且拒绝发生在编译之前。库目标与容器列表、
+`single-file`、`polyglot` 的拒绝规则与程序相同:库包一次写一个格式,且 `single-file` 与 `polyglot` 打包程序;列表的
+拒绝消息写出格式列表及其来源(`--pkg-format` 或 `[pack] format`)。提供者的格式用 `-o <目录>/` 时,产物放在终端
+输出存在性校验之后、以其名字写入该目录;目录在写入产物时才创建,因此写入之前失败的打包不创建该目录。产物 action 的识别、
+存在性与中间/终端分类、`-o` 复制与报告与程序打包共用一份实现。
+
 平台插件(SPEC-013 §12)**可以**在平台阶段声明包格式与 artifact action;平台阶段的指令表因此包含 `pack-format`
 与 `role = "artifact"` 的 action(其他角色的 action 仍被拒绝)。该平台的目标打包时,这些格式与引擎的格式并列。
 
@@ -481,6 +507,11 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 
 - `mcpp pack` 为库目标写出的包**必须**带 `mcpp-package.json`(`kind = "library"`,§4.5),它是 mcpp 对该包的权威
   描述。`.pc` 与 `.cps` 是由同一组事实生成的、写给其他构建系统的写法,mcpp 不读回它们。
+- 暂存树的形状是发行版包格式提供者重装该树时的契约:目录分为 `interface/`、`include/`、`lib/<三元组>/`(含
+  `pkgconfig/` 与 `cps/`)、`share/licenses/<包>/`、树根的 README 与 `[pack] include`、`mcpp.toml` 与
+  `mcpp-package.json`。重写路径的提供者**必须**验证描述的形状并拒绝缺少该形状的描述。带头文件接口的包每条腿的
+  `.pc` **必须**带 `prefix=${pcfiledir}/../../..` 与 `libdir=${prefix}/lib/<三元组>` 两行,`.cps` **必须**带
+  `@prefix@/lib/<三元组>` 开头的前缀路径;不符合这些行的描述**必须**被拒绝,而不是携带暂存路径安装。
 - 带头文件接口的包每条腿写出 `lib/<三元组>/pkgconfig/<身份>.pc` 与 `lib/<三元组>/cps/<身份>/<身份>.cps`
   (`[pack] descriptions` 所选的那些),在 `mcpp-package.json` 中角色为 `metadata`。`.cps` 合乎 CPS 0.15.0:`cps_path`
   为 `@prefix@/lib/<三元组>/cps/<身份>`,`compat_version` 按语义化版本,`platform` 取自该腿的三元组与 C++ 标准库,一个
@@ -507,7 +538,13 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 | `runsOn` | `{ "self": [...], "with": { "<runner>": [...] } }`,同 §4.7(2026.10.30.1) |
 | `artifacts[].sha256` | 每个文件产物的 sha256;目录产物为 `null` |
 
-`artifacts[].format` 保留,与 `pkgFormat` 相同。新字段只增加,不改变已有字段的含义。库目标的打包不带这些字段。
+`artifacts[].format` 保留,与 `pkgFormat` 相同。新字段只增加,不改变已有字段的含义。
+
+库目标的打包的 `data` **不**带程序维度字段 `linkage`、`mode`、`pkgFormat`、`pkgFormats`、`legs`、`systems` 与
+`runsOn`,`stage` 与 `stages` 为 `null`;`artifacts[]` 仍然写出每个产物,每项带 `path`、`type`、`format`、`targets` 与
+`sha256`。`artifacts[].format` 是本次打包解析后的格式:命令行 `--pkg-format` 的取值,否则 `[pack] format` 的取值,
+否则内置缺省值;它不是命令行的缺省猜测。`artifacts[].targets` 为包所携带腿的规范三元组:多腿的内置容器为全部腿,
+单腿提供者格式为该腿。
 
 ## 10. 判据
 
@@ -535,6 +572,16 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
     `.mcpp-complete`,之后不再放置;损坏的文件与作为链接的缓存目录以 127 拒绝;不含 Windows 时为可直接执行的脚本;
     `mcpp run --pkg-format polyglot` 经 `sh` 运行;列表中的 `polyglot`、原生目标、`mcpp run --pkg-format tar`、
     `mcpp emit xpkg` 被拒绝;有 wine 时同一文件作为 Windows 程序运行(e2e 992)。
+15. 库目标交给提供者的格式:未知名字在任何编译之前被拒绝并列出各腿图声明格式的并集(只在第二腿声明的提供者也
+    算 declared),`--pkg-format` 列表、`single-file` 与 `polyglot` 被拒绝且消息写出程序格式与出路,列表的拒绝
+    消息写出完整列表与来源,多腿库包与提供者的格式在编译前被拒绝并写出 `--target <三元组>` 或内置容器的出路;
+    单腿库树的第二遍准备把库包暂存树(含 `mcpp-package.json`、`interface/`、`include/`、`lib/<三元组>/`、
+    `share/licenses/<包>/`、树根 README 与兄弟暂存清单,清单为 `closure = not-walked` 并带理由)交给提供者,
+    提供者提交的 `role = "artifact"` action 的报告终端输出即产物,`-o <目录>/` 写出产物且写入之前失败的打包
+    不创建该目录,机器输出列出产物与解析后的格式(命令行或 `[pack] format` 的取值)(e2e 242 套件)。
+16. 库包 `[package] license_files` 生效:声明的文件放在 `share/licenses/<包>/`,未声明取缺省值,缺失在打包报告中
+    列出;树根的 README 与 `[pack] include` 留在树根;暂存树与其兄弟 `.stage-manifest` 在每次打包开始时一并清理
+    (e2e 242 套件)。
 
 ## 变更记录
 
@@ -555,3 +602,4 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 | 2.8 | 2026-11-24 | mcpp 2026.11.24.1:§6 `-o <目录>/` 写入提供者的产物及其在产物目录下消费的输出。 |
 | 2.9 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27 §3.3、§3.12):§2.2 增加 `descriptions`;新增 §8.1 库包的描述:`mcpp-package.json`、每条腿的 `.pc` 与 `.cps`、条目对环境的一面。 |
 | 2.10 | 2026-12-06 | Unreleased(mcpp#1052):§2.1 打包管线向其构建传递 `--verbose`,不改变分发构建的继续策略。 |
+| 2.11 | 2026-12-16 | 库目标交给包格式提供者:库包暂存树、`mcpp-package.json` 与兄弟暂存清单在第二遍准备中交给提供者;§1.5 拒绝库目标与 `single-file`/`polyglot` 及多腿库包的提供者格式;§4.5.1 库包许可证放在 `share/licenses/<包>/`;§6 库目标规则、各腿格式并集与提供者安装契约;§8.1 暂存树与描述形状为规范契约;§9 库包机器输出字段与解析后的格式;判据 15、16。 |

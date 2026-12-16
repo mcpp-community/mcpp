@@ -997,6 +997,15 @@ pass 和那次暂存已经回答过的。
 而要一棵 FHS 树的格式（`.deb`、`.rpm`）自己负责重排布局，因为一个文件该落在哪个目录是
 那个格式的知识，不是引擎的。
 
+**库包按其包树暂存（Unreleased）。** `mcpp pack <库> --pkg-format <name>` 交给提供方
+单腿的 `mcpp.toml`、`mcpp-package.json`、`interface/`、`include/`、`lib/<三元组>/`
+（含 `pkgconfig/` 与 `cps/` 描述）、`share/licenses/<包>/` 与树根发布文件；兄弟
+`.stage-manifest` 记为 `closure = not-walked` 并给库树理由，不带 `needs` 行。
+`mcpp-package.json` 列出暂存的每个文件及其 `role` 与 `leg`；提供方决定分发布局，形状
+契约见 [12 —— 分发格式](12-binary-distribution.md) 与 SPEC-014 §6、§8.1。多于一条腿的
+库包使用提供者的格式时在编译前被拒绝，因此提供方总是拿到单架构的树。第二遍中
+`${mcpp.stage_dir}` 与 `mcpp::pack_stage_dir()` 指向这棵树，与程序包相同。
+
 `mcpp pack --pkg-format dir` 把同一棵树写到一个路径上就停下，这是人去查看一个成员将会拿到
 什么的方式。
 

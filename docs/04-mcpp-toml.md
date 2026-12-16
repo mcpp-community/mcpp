@@ -87,8 +87,9 @@ each package of the program's graph -- the project, its static and shared librar
 whose runtime files it carries -- under `share/licenses/<package>/`, with the role `metadata`. A
 package that states none uses the engine's default, `{LICENSE,LICENCE,COPYING,NOTICE}*` at its root,
 so most packages need not write the key; a package whose license files lie elsewhere states them.
-A package for which neither finds a file is named in the pack's report, and a declared glob that
-selects nothing is warned about. A descriptor writes the same key in its `mcpp` segment.
+A library target's pack (Unreleased) stages the library package's own files the same way. A package for which
+neither finds a file is named in the pack's report, and a declared glob that selects nothing is
+warned about. A descriptor writes the same key in its `mcpp` segment.
 
 `agent_skill_doc` *(2026.12.6.1+)* names the file `mcpp info <package> --agent-skill-doc` prints:
 the usage of the package written by its author for an agent -- the module to import, the smallest

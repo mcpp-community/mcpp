@@ -74,9 +74,10 @@ std::filesystem::path stage_manifest_path(const std::filesystem::path& stagingRo
 //
 // The default (`walked = true`, empty `reason`) is what every archive format
 // and every successful ELF/PE pack reports. `walked = false` reaches a
-// manifest only for a DISPATCHED format -- `pack::closure_unavailable_outcome`
-// turns the same condition into a hard failure for `--format tar` and
-// `--format dir`, so those two never write a `not-walked` manifest.
+// manifest for a DISPATCHED format whose closure this host cannot read --
+// `pack::closure_unavailable_outcome` turns the same condition into a hard
+// failure for `--format tar` and `--format dir` -- and for a LIBRARY tree,
+// which is assembled rather than resolved and has no closure to walk.
 // One name the staged program or a staged library needs, and what satisfies
 // it. See the `needs` lines in the header comment.
 struct ClosureNeed {

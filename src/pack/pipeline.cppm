@@ -172,6 +172,8 @@ import mcpp.config;
 import mcpp.fetcher.progress;
 import mcpp.manifest;
 import mcpp.pack.stage_tree;
+import mcpp.pack.license;
+import mcpp.pack.dispatch;
 import mcpp.pack.strip;
 import mcpp.runtime.launch_env;
 import mcpp.toolchain.model;
@@ -332,48 +334,6 @@ build_extra_android_legs(const std::string& targetName,
         out.push_back(std::move(leg));
     }
     return out;
-}
-
-// The human report of what a dispatched format produced. A format may submit
-// one output per file of a distribution tree (1,309 for one program of the
-// validation project), and a line per file then buries the rest of the pass.
-// Up to `kListedOutputs` outputs are named one per line; more are named by the
-// entry each lies in below their common parent, with a count, and --verbose
-// names every one. `--message-format json` lists every output in either case.
-constexpr std::size_t kListedOutputs = 8;
-
-void report_packed(const std::vector<std::filesystem::path>& outputs,
-                   const mcpp::ui::PathContext& pathCtx) {
-    if (outputs.size() <= kListedOutputs || mcpp::log::is_verbose()) {
-        for (auto const& o : outputs)
-            mcpp::ui::status("Packed", mcpp::ui::shorten_path(o, pathCtx));
-        return;
-    }
-    auto parent = outputs.front().parent_path();
-    for (auto const& o : outputs) {
-        auto a = parent.begin(), b = o.begin();
-        std::filesystem::path common;
-        for (; a != parent.end() && b != o.end() && *a == *b; ++a, ++b) common /= *a;
-        parent = common;
-    }
-    // Each entry, in the order first reached, with the outputs below it and
-    // whether it is itself an output (then named alone).
-    struct Entry { std::filesystem::path path; std::size_t outputs = 0; bool isOutput = false; };
-    std::vector<Entry> entries;
-    for (auto const& o : outputs) {
-        // Outputs with no common parent (two drives) are named one by one.
-        const auto rel = parent.empty() ? std::filesystem::path{} : o.lexically_relative(parent);
-        const auto path = rel.empty() || rel == "." ? o : parent / *rel.begin();
-        auto it = std::ranges::find(entries, path, &Entry::path);
-        if (it == entries.end()) it = entries.insert(entries.end(), Entry{path});
-        ++it->outputs;
-        it->isOutput = it->isOutput || path == o;
-    }
-    for (auto const& e : entries)
-        mcpp::ui::status("Packed", e.outputs == 1 && e.isOutput
-            ? mcpp::ui::shorten_path(e.path, pathCtx)
-            : std::format("{} ({} {})", mcpp::ui::shorten_path(e.path, pathCtx), e.outputs,
-                          e.outputs == 1 ? "file" : "files"));
 }
 
 // One member of a pack, and what each step learned of it. A project that is not
@@ -1400,31 +1360,6 @@ std::optional<Refusal> stage_member(PackRun& run, GroupJob& g, MemberJob& m) {
     return std::nullopt;
 }
 
-// Copy a provider's distributable `product` into `dir` under its own name, with
-// those of `beside` (outputs the product consumed) below the product's own
-// directory, at their places relative to it. Each destination is replaced, and
-// nothing else in `dir` is touched. Returns why it failed, or nothing.
-std::string copy_distributable(const std::filesystem::path& product,
-                               const std::vector<std::filesystem::path>& beside,
-                               const std::filesystem::path& dir) {
-    namespace fs = std::filesystem;
-    const auto base = product.parent_path().lexically_normal();
-    std::vector<std::pair<fs::path, fs::path>> copies{{product, dir / product.filename()}};
-    for (auto const& b : beside) {
-        const auto rel = b.lexically_normal().lexically_relative(base);
-        if (rel.empty() || *rel.begin() == "..") continue;
-        copies.emplace_back(b, dir / rel);
-    }
-    std::error_code ec;
-    for (auto const& [from, to] : copies) {
-        fs::remove_all(to, ec);
-        if (to.has_parent_path()) fs::create_directories(to.parent_path(), ec);
-        fs::copy(from, to, fs::copy_options::recursive, ec);
-        if (ec) return std::format("cannot write {}: {}", to.string(), ec.message());
-    }
-    return {};
-}
-
 // ─── The dispatch pass ───────────────────────────────────────────────
 //
 // A `role = "artifact"` action is a ninja edge, and the staged tree is
@@ -1451,10 +1386,7 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
     // WHICH ARTIFACT ACTIONS THIS BUILD ALREADY HAD, before a format was
     // requested. The dispatch below reports what the REQUEST introduced,
     // and this is the other half of that subtraction.
-    std::set<std::pair<std::string, std::string>> preexistingArtifacts;
-    for (auto const& a : g.ctx->plan.actions)
-        if (a.role == mcpp::manifest::BuildAction::Role::Artifact)
-            preexistingArtifacts.emplace(a.packageName, a.id);
+    const auto preexistingArtifacts = artifact_identities(g.ctx->plan.actions);
 
     // Nothing was staged, so there is nothing to hand a provider.
     if (std::ranges::none_of(g.members, [](const MemberJob& m) { return m.result.rc == 0; }))
@@ -1541,22 +1473,10 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
     // the member whose own build program submitted it, or the one member whose
     // closure reaches the package (`pack_owner`). A plan of one member has no
     // other to belong to.
-    struct Submitted {
-        std::vector<std::string> outputs;
-        // THE DISTRIBUTABLE IS THE TERMINAL ARTIFACT. A provider may submit a
-        // chain (`dist-apk`: link, add libraries, align, sign); every output
-        // is verified below, but the thing a user installs, and the operand
-        // `mcpp run --format` hands the runner, is an output no other
-        // introduced action consumes. Measured 2026-09-12: with the first
-        // output taken as the operand, `adb-run` received the unsigned
-        // `base.apk` and `adb install` refused it.
-        std::vector<std::string> inputs;
-    };
-    std::map<std::string, Submitted> submitted;
+    std::map<std::string, SubmittedProducts> submitted;
     const bool sharedPlan = distCtx->workspaceMembers.size() > 1;
     for (auto const& a : distCtx->plan.actions) {
-        if (a.role != mcpp::manifest::BuildAction::Role::Artifact) continue;
-        if (preexistingArtifacts.contains({a.packageName, a.id})) continue;
+        if (!introduced_artifact(a, preexistingArtifacts)) continue;
         std::string member = g.members.front().name;
         if (sharedPlan) {
             auto reach = distCtx->packReach.find(a.packageName);
@@ -1564,14 +1484,10 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
                    : mcpp::build::pack_owner(a.packageName, reach->second);
         }
         if (member.empty()) continue;
-        auto& s = submitted[member];
-        for (auto const& o : a.outputs) s.outputs.push_back(o);
-        for (auto const& i : a.inputs)  s.inputs.push_back(i);
+        add_submitted(submitted[member], a);
     }
     auto absolute_of = [&](std::string const& p) {
-        auto q = std::filesystem::path(p).is_absolute()
-               ? std::filesystem::path(p) : distCtx->plan.outputDir / p;
-        return q.lexically_normal();
+        return absolute_output(distCtx->plan.outputDir, p);
     };
     // Two members' providers writing one file are refused, naming both: one
     // edge declares an output once, and the second declaration would be ninja's
@@ -1621,19 +1537,7 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
                 if (auto r = distCtx->packReasons.find(p); r != distCtx->packReasons.end())
                     for (auto const& reason : r->second) said += std::format("\n  {} said: {}", p, reason);
             }
-        mcpp::ui::error(about(run, m, said.empty() ? std::format(
-            "no action claimed --pkg-format '{}'.\n"
-            "  A package declared it provides this format, and no build "
-            "program submitted a new\n"
-            "  `role = \"artifact\"` action when it was asked for.\n"
-            "  The provider must gate on the request and not on anything "
-            "else:\n"
-            "      mcpp::provides_pack_format(\"{}\");                     "
-            "// always\n"
-            "      if (std::string_view(mcpp::pack_format()) == \"{}\") ..."
-            "   // then submit",
-            run.opts.formatName, run.opts.formatName, run.opts.formatName)
-            : std::format("no action claimed --pkg-format '{}'.{}", run.opts.formatName, said)));
+        mcpp::ui::error(about(run, m, no_action_claimed(run.opts.formatName, said)));
         m.result.rc = 1;
     }
     if (!any) return std::nullopt;
@@ -1657,11 +1561,9 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
     // failed, and a file a previous pack left in place would then read as this
     // pack's product. So the members' declared products are removed before the
     // drive, and a file present after it is one this drive made.
-    if (run.several) {
-        std::error_code rmEc;
+    if (run.several)
         for (auto const& [name, s] : submitted)
-            for (auto const& o : s.outputs) std::filesystem::remove_all(absolute_of(o), rmEc);
-    }
+            clear_declared_outputs(s.outputs, absolute_of);
     mcpp::build::progress::programs_done();
     mcpp::build::BuildOptions dbo;
     dbo.keepGoing = run.several;
@@ -1680,57 +1582,16 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
     // nothing.
     for (auto& m : g.members) {
         if (m.result.rc != 0) continue;
-        const auto& s = submitted.at(m.name);
-        std::set<std::filesystem::path> consumed;
-        for (auto const& i : s.inputs) consumed.insert(absolute_of(i));
-        std::error_code ec;
-        std::vector<std::filesystem::path> reported;
-        std::vector<std::filesystem::path> intermediate;
-        bool produced = true;
-        for (auto const& o : s.outputs) {
-            auto abs = absolute_of(o);
-            if (!std::filesystem::is_regular_file(abs, ec)
-                && !std::filesystem::is_directory(abs, ec)) {
-                // A drive that failed says why above; its missing file is
-                // the member's failure, not a success that carried nothing.
-                mcpp::ui::error(about(run, m, driveFailed
-                    ? std::format("--pkg-format {} did not produce {}: its step failed",
-                                  run.opts.formatName, abs.string())
-                    : std::format("--pkg-format {} reported success and produced nothing at {}",
-                                  run.opts.formatName, abs.string())));
-                m.result.rc = 1;
-                produced = false;
-                break;
-            }
-            if (consumed.contains(abs)) { intermediate.push_back(std::move(abs)); continue; }
-            reported.push_back(std::move(abs));
+        auto prepared = collect_products(run.opts.formatName, submitted.at(m.name),
+                                         absolute_of, driveFailed, run.opts.outputDir);
+        if (!prepared) {
+            mcpp::ui::error(about(run, m, prepared.error()));
+            m.result.rc = 1;
+            continue;
         }
-        if (!produced) continue;
-        // `-o <directory>/`: the distributable below it, under its own name,
-        // with the outputs it consumed that lie in its own directory, at their
-        // places relative to it. A page reads its script and module from beside
-        // it (dist-web's index.html, web-consumer.js, web-consumer.wasm); copied
-        // alone it loads nothing (2026.11.23.1 wrote dist/pack/index.html only).
-        if (!run.opts.outputDir.empty())
-            for (auto& r : reported) {
-                const auto into = std::filesystem::absolute(run.opts.outputDir / r.filename(), ec).lexically_normal();
-                // A provider may have written it there already (the okb is
-                // written beside the staged tree, in target/dist/): removing
-                // the destination would remove the product.
-                if (into == r.lexically_normal()) continue;
-                if (auto why = copy_distributable(r, intermediate, into.parent_path()); !why.empty()) {
-                    mcpp::ui::error(about(run, m, why));
-                    m.result.rc = 1;
-                    break;
-                }
-                r = into;
-            }
-        if (m.result.rc != 0) continue;
-        report_packed(reported, m.pathCtx);
-        // Every output consumed by another: a cycle a provider should not
-        // write, reported as all outputs rather than as nothing.
-        if (reported.empty()) reported = std::move(intermediate);
-        m.result.artifacts.insert(m.result.artifacts.end(), reported.begin(), reported.end());
+        report_packed(prepared->reported, m.pathCtx);
+        m.result.artifacts.insert(m.result.artifacts.end(),
+                                  prepared->reported.begin(), prepared->reported.end());
     }
     return std::nullopt;
 }
@@ -2048,8 +1909,8 @@ PackOutcome build_and_pack(Options opts, bool modeFromUser,
     if (opts.format != mcpp::pack::Format::Dir && mcpp::pack::output_names_directory(opts.output)) {
         opts.outputDir = opts.output;
         opts.output.clear();
-        std::error_code dec;
-        std::filesystem::create_directories(opts.outputDir, dec);
+        // The directory is created when the pack writes its products, not here:
+        // a pack refused before writing creates nothing (SPEC-014 §6).
     }
     run.opts         = std::move(opts);
     run.modeFromUser = modeFromUser;
