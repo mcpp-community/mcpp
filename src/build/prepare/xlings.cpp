@@ -480,6 +480,18 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
     if (!state.m->indices.empty() || materializeRootRuntime) {
         auto cfg2 = state.get_cfg(true);
         if (cfg2) {
+            std::vector<std::string> ownerFeatures;
+            if (!state.m->package.virtualRoot) {
+                auto resolved = resolve_manifest_mutex_groups(
+                    *state.runtimeOwnerManifest,
+                    parse_feature_request(state.overrides.features));
+                if (!resolved) return std::unexpected(resolved.error());
+                ownerFeatures = std::move(*resolved);
+            } else {
+                ownerFeatures = feature_closure(
+                    *state.runtimeOwnerManifest,
+                    parse_feature_request(state.overrides.features));
+            }
             mcpp::provider::ProjectEnv penv;
             if (materializeRootRuntime) {
                 penv.deps  = state.runtimeOwnerManifest->xlings.deps;
@@ -500,9 +512,7 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
                 // the same two fields, because from xlings' side there is no
                 // such thing as a feature: the file states what this project
                 // uses, and the feature decided that.
-                for (auto const& f :
-                         feature_closure(*state.runtimeOwnerManifest,
-                                         parse_feature_request(state.overrides.features)))
+                for (auto const& f : ownerFeatures)
                     if (auto it = state.runtimeOwnerManifest->xlings.featureDeps.find(f);
                         it != state.runtimeOwnerManifest->xlings.featureDeps.end())
                         for (auto const& address : it->second) {
@@ -524,8 +534,7 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
             std::vector<char> rootOnRequest;
             for (auto const& spec : applicable_xlings_addresses(
                      *state.runtimeOwnerManifest,
-                     feature_closure(*state.runtimeOwnerManifest,
-                                     parse_feature_request(state.overrides.features)),
+                     ownerFeatures,
                      state.toolPurpose, /*isRoot=*/true)) {
                 rootClaims.push_back({spec, "this project", 0});
                 rootOnRequest.push_back(state.runtimeOwnerManifest->xlings.on_request(spec));

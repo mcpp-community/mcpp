@@ -316,7 +316,8 @@ void finish_scope_move(PrepareState& state, const ResolvedKey& key, std::size_t 
         const bool seen = std::ranges::any_of(kept, [&](const DependencyEdge& k) {
             return k.consumerPackageIndex == e.consumerPackageIndex
                 && k.dependencyPackageIndex == e.dependencyPackageIndex && k.visibility == e.visibility
-                && k.buildTable == e.buildTable && k.devTable == e.devTable;
+                && k.buildTable == e.buildTable && k.devTable == e.devTable
+                && k.mutexGroupInstance == e.mutexGroupInstance;
         });
         if (!seen) kept.push_back(std::move(e));
     }

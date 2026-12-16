@@ -25,6 +25,22 @@
   library stage manifest records `closure = not-walked` with the reason that a library tree is
   assembled rather than resolved, and a pack clears both the stale staging tree and its sibling
   manifest first.
+- A library declares mutually exclusive feature groups with `[feature-mutex-groups.<group>]`
+  (and gated groups with `[feature-mutex-groups.<gate>.<group>]`), specifying `members` and
+  optionally `default` or `required = true` (mutually exclusive). Target rows override `default`
+  only via `[target.<selector>.feature-mutex-groups.*]`. A single consumer request cleanly replaces
+  `default` without pulling unused `[feature-deps]`; `default-features = false` suppresses only
+  `[features] default` and not active group defaults. Conflicting requests are refused with
+  `feature-mutex-group-conflict` and a grouped table plus override fix line. The root, a selected
+  workspace member, or `[workspace.dependencies]` arbitrates via `override = true` with
+  `features = [...]` (or root-only `[decisions."<pkg>"]` for deep transitive packages, warning or
+  failing under `--strict` when `<pkg>` is absent from the target graph or declares no mutex
+  groups), with separate resolution for target and build-program instances and coverage for
+  platform and capability-default packages. Relative `path` values in root `override = true`
+  declarations are anchored to their declaring manifest directory, and same-source root overrides
+  with distinct `features` are retained for decision conflict detection (SPEC-004 §8.3, §12 item 3;
+  mcpp#1071). `mcpp why features` and `mcpp why features --format json` report group states,
+  sources, and structured refusal details.
 
 ### Changed
 

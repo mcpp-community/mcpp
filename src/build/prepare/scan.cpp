@@ -236,7 +236,8 @@ static std::expected<bool, std::string> step11_scan_sources(PrepareState& state)
     // say whether a program that reaches the dependency holds its supplier.
     std::map<std::size_t, std::vector<std::size_t>> embeddersOf;
     for (auto const& e : state.dependencyEdges) {
-        if (!e.embed || e.buildTable) continue;
+        if (!e.embed || e.buildTable
+            || !e.matches_mutex_instance(MutexGroupInstance::Target)) continue;
         auto& who = embeddersOf[e.dependencyPackageIndex];
         if (std::ranges::find(who, e.consumerPackageIndex) == who.end())
             who.push_back(e.consumerPackageIndex);
@@ -320,7 +321,8 @@ static std::expected<bool, std::string> step11_scan_sources(PrepareState& state)
         };
         std::map<std::size_t, std::vector<std::size_t>> codeEdges;
         for (auto const& e : state.dependencyEdges) {
-            if (!e.requestedArtifacts.empty() || e.buildTable) continue;
+            if (!e.requestedArtifacts.empty() || e.buildTable
+                || !e.matches_mutex_instance(MutexGroupInstance::Target)) continue;
             codeEdges[e.consumerPackageIndex].push_back(e.dependencyPackageIndex);
         }
         for (std::size_t i = 0; i < state.packages.size(); ++i) {

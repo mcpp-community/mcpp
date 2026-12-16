@@ -2006,6 +2006,13 @@ struct ConditionalConfig {
         std::int64_t max = 0;
     };
     std::map<std::string, DefineBoundPatch> definePatches;
+    // `[target.<sel>.feature-mutex-groups.<group>]` (or `.<gate>.<group>`)
+    // rewrites `default` of a declared feature mutex group only.
+    struct FeatureMutexGroupPatch {
+        bool        hasDefault = false;
+        std::string defaultMember;
+    };
+    std::map<std::string, FeatureMutexGroupPatch> featureMutexGroupPatches;
     // `[target.<sel>.targets.<name>] kind` -- the per-row form of
     // `[targets.<name>] kind`, for a library target the package declares
     // unconditionally and only between the two library forms (`Library`,
@@ -2076,8 +2083,10 @@ inline bool is_empty(const ConditionalConfig& c) {
         && c.dialectCxxflags.empty()
         // mcpp#942: a section that only selects test programs.
         && c.testDiscover.empty() && c.testFiles.empty()
-        // A condition that only rewrites an assignable macro's bounds.
-        && c.definePatches.empty();
+        // A condition that only rewrites an assignable macro's bounds or a
+        // feature mutex group's default.
+        && c.definePatches.empty()
+        && c.featureMutexGroupPatches.empty();
 }
 
 // `[lib]` — library "root" interface convention.
@@ -2498,6 +2507,27 @@ struct Manifest {
     };
     std::map<std::string, AssignableDefine> assignableDefines;
     std::vector<std::string>                defineOwnerErrors;
+    // `[feature-mutex-groups.<group>]` and `[feature-mutex-groups.<gate>.<group>]`:
+    // mutually exclusive feature groups owned by this package. Keyed by
+    // canonical group id (`<group>` or `<gate>.<group>`).
+    struct FeatureMutexGroup {
+        std::string              name;
+        std::string              gate;           // empty if ungated
+        std::vector<std::string> members;
+        std::string              defaultMember;
+        bool                     hasDefault = false;
+        bool                     required   = false;
+    };
+    std::map<std::string, FeatureMutexGroup> featureMutexGroups;
+    std::vector<std::string>                 featureMutexGroupOwnerErrors;
+    // Root-only `[decisions."<pkg>"]` fallback for deep transitive packages.
+    struct PackageDecision {
+        std::string              namespace_;
+        std::string              shortName;
+        std::vector<std::string> features;
+        std::string              declaredIn;
+    };
+    std::map<std::string, PackageDecision>   decisions;
     Resources                   resources;          // [resources] (mcpp#365)
     RuntimeConfig               runtimeConfig;
     XlingsConfig                xlings;             // [xlings] build environment (L-1)

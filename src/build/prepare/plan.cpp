@@ -542,7 +542,8 @@ static std::expected<void, std::string> step13_make_plan(PrepareState& state, Bu
         // keep their paths, so the package's own map is the one `mcpp build`
         // gives it and its commands are the same under `mcpp test`.
         for (auto const& e : state.dependencyEdges)
-            if (e.consumerPackageIndex < n && e.dependencyPackageIndex < n && !e.devTable)
+            if (e.consumerPackageIndex < n && e.dependencyPackageIndex < n && !e.devTable
+                && e.matches_mutex_instance(MutexGroupInstance::Target))
                 deps[e.consumerPackageIndex].push_back(e.dependencyPackageIndex);
         for (std::size_t i = 0; i < n; ++i) {
             std::vector<char> closure(n, 0);
@@ -1853,6 +1854,7 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
     ctx.strict      = state.overrides.strict;
     ctx.manifest    = *state.m;
     ctx.defineResolutions = state.defineResolutions;
+    ctx.mutexGroupResolutions = state.mutexGroupResolutions;
     ctx.tc          = *state.tc;
     ctx.fp          = state.fp;
     ctx.runtimeSelection = state.runtimeSelection;

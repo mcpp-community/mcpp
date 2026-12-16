@@ -285,6 +285,12 @@ enum class Code {
     DefineUnknown,
     DefineValue,
     DefineOwner,
+    // Feature mutex groups (mcpp#1071).
+    FeatureMutexGroupConflict,
+    FeatureMutexGroupDecision,
+    FeatureMutexGroupUnset,
+    FeatureMutexGroupGate,
+    FeatureMutexGroupOwner,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -379,6 +385,11 @@ constexpr std::string_view name(Code c) {
         case Code::DefineUnknown:        return "define-unknown";
         case Code::DefineValue:          return "define-value";
         case Code::DefineOwner:          return "define-owner";
+        case Code::FeatureMutexGroupConflict: return "feature-mutex-group-conflict";
+        case Code::FeatureMutexGroupDecision: return "feature-mutex-group-decision";
+        case Code::FeatureMutexGroupUnset:    return "feature-mutex-group-unset";
+        case Code::FeatureMutexGroupGate:     return "feature-mutex-group-gate";
+        case Code::FeatureMutexGroupOwner:    return "feature-mutex-group-owner";
         case Code::Other:                return "other";
     }
     return "other";

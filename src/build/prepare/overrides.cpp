@@ -15,6 +15,7 @@ import std;
 import mcpp.diag;
 import mcpp.ui;
 import mcpp.manifest;
+import mcpp.libs.path_identity;
 import mcpp.pm.compat;
 import mcpp.pm.resolver;   // is_version_constraint: a literal version is exact
 import mcpp.version_req;
@@ -59,12 +60,18 @@ namespace {
 // the first one read would decide by the order of the walk.
 std::expected<void, std::string> add_overrides(PrepareState& state,
                                                const std::map<std::string, mcpp::manifest::DependencySpec>& table,
-                                               std::string_view tableName, std::string_view owner, bool buildSide) {
+                                               std::string_view tableName, std::string_view owner,
+                                               const std::filesystem::path& originDir, bool buildSide) {
     for (auto const& [key, spec] : table) {
         if (!spec.override_) continue;
         PrepareState::RootOverride o;
         o.key = key;
         o.spec = spec;
+        if (o.spec.isPath() && !originDir.empty()) {
+            std::filesystem::path p(o.spec.path);
+            if (p.is_relative())
+                o.spec.path = mcpp::libs::path_identity::key(originDir / p);
+        }
         o.ns = spec.namespace_;
         o.shortName = spec.shortName.empty() ? key : spec.shortName;
         bool legacy = spec.legacyDottedKey;
@@ -76,7 +83,15 @@ std::expected<void, std::string> add_overrides(PrepareState& state,
                 && (e.ns.empty() || o.ns.empty() || e.ns == o.ns);
         };
         if (auto e = std::ranges::find_if(state.rootOverrides, same); e != state.rootOverrides.end()) {
-            if (source_of(e->spec) == source_of(o.spec)) continue;
+            const bool sameSource = source_of(e->spec) == source_of(o.spec)
+                || (e->spec.isPath() && o.spec.isPath()
+                    && mcpp::libs::path_identity::same(e->spec.path, o.spec.path));
+            if (sameSource) {
+                if (e->spec.features == o.spec.features && e->declaredIn == o.declaredIn)
+                    continue;
+                state.rootOverrides.push_back(std::move(o));
+                continue;
+            }
             const auto name = o.ns.empty() ? o.shortName : o.ns + "." + o.shortName;
             return std::unexpected(std::format(
                 "{} is overridden as {} in {} and as {} in {}.\n"
@@ -91,10 +106,11 @@ std::expected<void, std::string> add_overrides(PrepareState& state,
 
 std::expected<void, std::string> add_tables(PrepareState& state, const mcpp::manifest::Manifest& m,
                                              std::string_view owner) {
-    if (auto r = add_overrides(state, m.dependencies, "dependencies", owner, false); !r) return r;
+    const auto originDir = m.sourcePath.empty() ? std::filesystem::path{} : m.sourcePath.parent_path();
+    if (auto r = add_overrides(state, m.dependencies, "dependencies", owner, originDir, false); !r) return r;
     if (state.includeDevDeps)
-        if (auto r = add_overrides(state, m.devDependencies, "dev-dependencies", owner, false); !r) return r;
-    return add_overrides(state, m.buildDependencies, "build-dependencies", owner, true);
+        if (auto r = add_overrides(state, m.devDependencies, "dev-dependencies", owner, originDir, false); !r) return r;
+    return add_overrides(state, m.buildDependencies, "build-dependencies", owner, originDir, true);
 }
 
 } // namespace
@@ -105,9 +121,12 @@ std::expected<void, std::string> step4b_read_root_overrides(PrepareState& state)
     if (auto r = add_tables(state, *state.m, state.m->package.name); !r) return r;
     // The workspace's: they govern every plan of its members, and declaring one
     // there does not make a member depend on the package.
-    if (state.wsManifest && state.wsManifest->workspace.present)
+    if (state.wsManifest && state.wsManifest->workspace.present) {
+        const auto wsDir = state.wsManifest->sourcePath.empty()
+            ? std::filesystem::path{} : state.wsManifest->sourcePath.parent_path();
         return add_overrides(state, state.wsManifest->workspace.dependencies, "workspace.dependencies",
-                             "the workspace", false);
+                             "the workspace", wsDir, false);
+    }
     return {};
 }
 

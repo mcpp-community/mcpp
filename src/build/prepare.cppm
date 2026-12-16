@@ -520,6 +520,111 @@ export struct DefineResolution {
     std::string source;
 };
 
+// Role of a vote targeting a member of a feature mutex group (mcpp#1071).
+export enum class MutexGroupRequestRole {
+    Decision,
+    Request,
+};
+
+export constexpr std::string_view mutex_group_role_name(MutexGroupRequestRole r) {
+    switch (r) {
+        case MutexGroupRequestRole::Decision: return "decision";
+        case MutexGroupRequestRole::Request:  return "request";
+    }
+    return "request";
+}
+
+// Which package instance a mutex-group resolution belongs to.
+export enum class MutexGroupInstance {
+    Build,
+    Target,
+};
+
+export constexpr std::string_view mutex_group_instance_name(MutexGroupInstance i) {
+    switch (i) {
+        case MutexGroupInstance::Build:  return "build";
+        case MutexGroupInstance::Target: return "target";
+    }
+    return "target";
+}
+
+// How the winning member (or absence of one) of a mutex group was determined.
+export enum class MutexGroupSource {
+    None,
+    Decision,
+    Request,
+    Default,
+    Dormant,
+};
+
+export constexpr std::string_view mutex_group_source_name(MutexGroupSource s) {
+    switch (s) {
+        case MutexGroupSource::None:     return "none";
+        case MutexGroupSource::Decision: return "decision";
+        case MutexGroupSource::Request:  return "request";
+        case MutexGroupSource::Default:  return "default";
+        case MutexGroupSource::Dormant:  return "dormant";
+    }
+    return "none";
+}
+
+// Resolution or refusal status of a feature mutex group.
+export enum class MutexGroupStatus {
+    Ok,
+    Dormant,
+    Conflict,
+    Decision,
+    Unset,
+    Gate,
+    Owner,
+};
+
+export constexpr std::string_view mutex_group_status_name(MutexGroupStatus s) {
+    switch (s) {
+        case MutexGroupStatus::Ok:       return "ok";
+        case MutexGroupStatus::Dormant:  return "dormant";
+        case MutexGroupStatus::Conflict: return "conflict";
+        case MutexGroupStatus::Decision: return "decision";
+        case MutexGroupStatus::Unset:    return "unset";
+        case MutexGroupStatus::Gate:     return "gate";
+        case MutexGroupStatus::Owner:    return "owner";
+    }
+    return "ok";
+}
+
+// One request or decision targeting a member of a feature mutex group (mcpp#1071).
+export struct MutexGroupRequestRecord {
+    std::string           member;
+    std::string           requester;
+    std::string           table;
+    MutexGroupRequestRole role = MutexGroupRequestRole::Request;
+};
+
+// Resolved (or refused) state of one feature mutex group on one package instance.
+export struct MutexGroupResolution {
+    std::string                          package;
+    std::string                          group;        // canonical id (<group> or <gate>.<group>)
+    std::string                          name;         // short group name
+    std::string                          gate;         // empty if ungated
+    bool                                 gateActive = true;
+    MutexGroupInstance                   instance = MutexGroupInstance::Target;
+    std::vector<std::string>             members;
+    std::string                          defaultMember;
+    bool                                 hasDefault = false;
+    bool                                 required = false;
+    std::string                          decision;     // winning decision member, if any
+    std::string                          active;       // winning active member, or empty
+    MutexGroupSource                     source = MutexGroupSource::None;
+    MutexGroupStatus                     status = MutexGroupStatus::Ok;
+    std::vector<MutexGroupRequestRecord> requests;
+    std::string                          fix;
+    std::vector<std::string>             alternatives;
+};
+
+// Returns and clears the structured mutex-group report recorded by the last
+// `prepare_build` call (populated on both success and mutex-group refusal).
+export std::vector<MutexGroupResolution> take_mutex_group_report();
+
 export struct BuildContext {
     // The build programs' graphs this prepare planned to describe them
     // (`PrepareIntent::Describe`; empty otherwise).
@@ -558,6 +663,8 @@ export struct BuildContext {
     // Assignable macros resolved for this build. Empty when no package
     // declares one. `mcpp why defines` prints them.
     std::vector<DefineResolution>   defineResolutions;
+    // Feature mutex groups resolved for this build. `mcpp why features` prints them.
+    std::vector<MutexGroupResolution> mutexGroupResolutions;
     mcpp::toolchain::Toolchain      tc;
     mcpp::toolchain::Fingerprint    fp;
     mcpp::provider::runtime::RuntimeSelection runtimeSelection;

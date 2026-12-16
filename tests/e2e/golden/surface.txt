@@ -330,9 +330,11 @@ key build.std-module
 key build.std-module-flags
 key build.target
 key build.target_budget
+key decisions.<package>
 key defines.<name>
 key dependencies
 key dev-dependencies
+key feature-mutex-groups.<name>
 key features
 key hooks
 key host
@@ -347,6 +349,7 @@ key target.<sel>.carrier
 key target.<sel>.cxx_runtime
 key target.<sel>.defines.<name>
 key target.<sel>.dependencies
+key target.<sel>.feature-mutex-groups.<name>
 key target.<sel>.layers
 key target.<sel>.link
 key target.<sel>.linkage
@@ -392,6 +395,11 @@ reason define-value
 reason device-source-unconsumed
 reason emit-inside-a-package
 reason exclusive-capability
+reason feature-mutex-group-conflict
+reason feature-mutex-group-decision
+reason feature-mutex-group-gate
+reason feature-mutex-group-owner
+reason feature-mutex-group-unset
 reason host-cannot-serve
 reason host-module-missing
 reason host-tool-toolchain
