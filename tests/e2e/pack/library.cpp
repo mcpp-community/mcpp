@@ -1013,6 +1013,18 @@ version = "0.1.0"
         expect(fatal(e2e::contains(manifest, "\nreason = ")))
             << "a library stage manifest must state why the closure was not walked:\n" << manifest;
 
+        // A declared glob that selects nothing warns and stages no license file.
+        auto emptyDecl = lib.read("mcpp.toml");
+        const std::string declared = "license_files = [\"LEGAL/THIRD-PARTY.md\"]";
+        emptyDecl.replace(emptyDecl.find(declared), declared.size(), "license_files = [\"NO-SUCH*\"]");
+        lib.write("mcpp.toml", emptyDecl);
+        r = lib.mcpp({"pack", "mathkit", "--pkg-format", "tar"});
+        expect(fatal(e2e::succeeded(r))) << "pack with an empty license glob failed\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "license_files selects no file")))
+            << "a declared glob selecting nothing was not warned about\n" << s::text(r);
+        expect(!fs::exists(*pkg / "share/licenses/mathkit/THIRD-PARTY.md"))
+            << "the previous license selection survived the new pack";
+
         // A failing pack clears the tree and its sibling manifest from the last one.
         lib.write("src/mathkit.cppm",
                   "export module mathkit;\nexport import Alpha;\nexport import Beta;\n");
@@ -1140,6 +1152,14 @@ inline bool generate() {
         const auto m = s::read_file(staged.front());
         expect(fatal(m.starts_with("closure = not-walked\n") && e2e::contains(m, "\nreason = ")))
             << "the library stage manifest must be not-walked with a reason:\n" << m;
+        auto manifestText = lib.read("mcpp.toml");
+        const std::string oldList = "format = [\"zap\"]";
+        manifestText.replace(manifestText.find(oldList), oldList.size(), "format = [\"zap\", \"tar\"]");
+        lib.write("mcpp.toml", manifestText);
+        r = lib.mcpp({"pack", "mathkit"});
+        expect(fatal(failed(r) && r.status == 2)) << "a [pack] format list was accepted for a library\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "[pack] format 'zap,tar' names several containers")))
+            << "the refusal does not name the manifest list\n" << s::text(r);
     };
     "a library's staged tree is handed to a format a package provides"_test[s::gcc] = [] {
         // A library package has one staged tree, and a provider format consumes it in the same
@@ -1200,8 +1220,16 @@ version="$1"; stage="$2"; out="$3"
         expect(fatal(e2e::contains(s::text(r), "unknown --pkg-format 'bogus'"))) << "the refusal does not name the value\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "available in this build: tar, zip, dir, single-file, polyglot, zap"))) << "the refusal does not list zap\n" << s::text(r);
         expect(fatal(s::lacks(s::text(r), "Compiling mathkit"))) << "the refusal arrived after a compile";
+        const auto absent = tmp / "absent";
+        r = lib.mcpp({"pack", "mathkit", "--pkg-format", "bogus",
+                      "--output", absent.string() + "/"});
+        expect(fatal(failed(r) && r.status == 2)) << "unknown format with -o was accepted\n" << s::text(r);
+        expect(fatal(!fs::exists(absent)))
+            << "a pack refused before writing created the -o directory";
         r = lib.mcpp({"pack", "mathkit", "--pkg-format", "zap,tar"});
         expect(fatal(failed(r) && r.status == 2)) << "a format list was accepted for a library\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "--pkg-format 'zap,tar' names several containers")))
+            << "the refusal does not name the whole list\n" << s::text(r);
         r = lib.mcpp({"pack", "mathkit", "--pkg-format", "zap"});
         expect(fatal(e2e::succeeded(r))) << "pack --pkg-format zap failed\n" << s::text(r);
         const auto zap = s::find_file(lib.at("target"), "mathkit.zap");
@@ -1228,6 +1256,17 @@ version="$1"; stage="$2"; out="$3"
         const auto& arts = env["data"]["artifacts"];
         expect(fatal(arts.size() == 1u && arts[0]["targets"].is_array() && arts[0]["targets"].size() == 1u))
             << "the library artifact does not carry its leg's targets\n" << r.out;
+        // A provider that exits 0 and writes nothing fails before placement and
+        // creates no -o directory.
+        s::write_executable(lib.at("dist.sh"), "#!/bin/sh\nexit 0\n");
+        const auto noout = tmp / "noout";
+        r = lib.mcpp({"pack", "mathkit", "--pkg-format", "zap",
+                      "--output", noout.string() + "/"});
+        expect(fatal(failed(r))) << "a provider that produced nothing was accepted\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "reported success and produced nothing")))
+            << "the failure does not say the provider wrote nothing\n" << s::text(r);
+        expect(fatal(!fs::exists(noout)))
+            << "a failed pack created the -o directory";
     };
 }};
 

@@ -35,7 +35,6 @@ export module mcpp.pack.library;
 import std;
 import mcpp.pack.strip;
 import mcpp.pack.compress;
-import mcpp.pack.stage_tree;
 import mcpplibs.os.platform;
 
 export namespace mcpp::pack {
@@ -180,6 +179,7 @@ module :private;
 
 import mcpp.pack.digest;
 import mcpp.pack.license;
+import mcpp.pack.stage_tree;
 import mcpp.pack.manifest_emit;
 import mcpp.pack.relocate;
 import mcpp.source_kind;   // builtin_extension_table — what needs no declaring

@@ -153,6 +153,11 @@ version="$1"; stage="$2"; out="$3"; minplat="$4"
         expect(fatal(r.out.empty())) << "the refusal wrote to stdout: " << r.out;
         expect(fatal(!r.err.empty())) << "the refusal said nothing on stderr";
         expect(fatal(r.status == 2)) << "the refusal exited " << r.status << ", expected 2";
+        const auto absent = tmp / "absent";
+        r = app.mcpp({"pack", "--pkg-format", "bogus", "--output", absent.string() + "/"});
+        expect(fatal(r.status == 2)) << "the refusal exited " << r.status << ", expected 2";
+        expect(fatal(!fs::exists(absent)))
+            << "a pack refused before writing created the -o directory";
         r = app.mcpp({"pack", "--pkg-format", "zap"});
         expect(fatal(e2e::succeeded(r))) << "pack --pkg-format zap failed\n" << s::text(r);
         const auto z = s::find_file(app.at("target"), "app.zap");

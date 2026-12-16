@@ -900,7 +900,9 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
     // containers of one staged tree (design 2026-10-29 §4.6) -- `tar`, `zip`
     // and a provider's format -- each written from the one build.
     std::vector<std::string> formatList;
+    bool formatFromFlag = false;
     if (auto v = pack_format_option(parsed)) {
+        formatFromFlag = true;
         if (v->empty()) {
             mcpp::ui::error("--pkg-format needs a value: tar | zip | dir | single-file | polyglot | a "
                             "format the resolved graph provides, or a list of containers (tar,okb)");
@@ -1185,11 +1187,14 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
         // consumes it the way a program's does; a list of containers is a
         // program's pack shape and stays refused.
         if (!opts.formats.empty()) {
+            std::string listed;
+            for (auto const& f : opts.formats) listed += (listed.empty() ? "" : ",") + f;
+            const std::string source = formatFromFlag ? "--pkg-format" : "[pack] format";
             mcpp::ui::error(std::format(
-                "--pkg-format {} names several containers, and '{}' is a library target.\n"
+                "{} '{}' names several containers, and '{}' is a library target.\n"
                 "  A library package is written as one format at a time.\n"
                 "  use: --pkg-format tar | zip | dir, or one format a package provides",
-                formatText, route->targetName));
+                source, listed, route->targetName));
             return 2;
         }
         if (modeFromUser) {

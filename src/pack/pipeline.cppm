@@ -172,6 +172,7 @@ import mcpp.config;
 import mcpp.fetcher.progress;
 import mcpp.manifest;
 import mcpp.pack.stage_tree;
+import mcpp.pack.license;
 import mcpp.pack.dispatch;
 import mcpp.pack.strip;
 import mcpp.runtime.launch_env;
@@ -1475,8 +1476,7 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
     std::map<std::string, SubmittedProducts> submitted;
     const bool sharedPlan = distCtx->workspaceMembers.size() > 1;
     for (auto const& a : distCtx->plan.actions) {
-        if (a.role != mcpp::manifest::BuildAction::Role::Artifact) continue;
-        if (preexistingArtifacts.contains({a.packageName, a.id})) continue;
+        if (!introduced_artifact(a, preexistingArtifacts)) continue;
         std::string member = g.members.front().name;
         if (sharedPlan) {
             auto reach = distCtx->packReach.find(a.packageName);
@@ -1909,8 +1909,8 @@ PackOutcome build_and_pack(Options opts, bool modeFromUser,
     if (opts.format != mcpp::pack::Format::Dir && mcpp::pack::output_names_directory(opts.output)) {
         opts.outputDir = opts.output;
         opts.output.clear();
-        std::error_code dec;
-        std::filesystem::create_directories(opts.outputDir, dec);
+        // The directory is created when the pack writes its products, not here:
+        // a pack refused before writing creates nothing (SPEC-014 §6).
     }
     run.opts         = std::move(opts);
     run.modeFromUser = modeFromUser;

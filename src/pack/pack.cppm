@@ -300,12 +300,6 @@ struct Plan {
     // 2026-11-16 §4.3), set by the caller from the build plan: each package's
     // `license_files`, or the engine's default, staged under
     // `share/licenses/<package>/` by every mode.
-    struct LicenseSource {
-        std::string                package;
-        std::filesystem::path      root;
-        std::vector<std::string>   patterns;
-        bool                       declared = false;
-    };
     std::vector<LicenseSource>           licenseSources;
     std::vector<std::string>             alsoSkipLibs;
     std::vector<std::string>             hostProvidedLibs;   // Options::hostProvidedLibs
@@ -1837,8 +1831,7 @@ std::expected<void, Error> stage_licenses(const Plan& plan) {
     std::set<std::string> done;
     for (auto const& src : plan.licenseSources) {
         if (!done.insert(src.package).second) continue;
-        LicenseSource source{src.package, src.root, src.patterns, src.declared};
-        if (auto r = stage_license_files(source, plan.stagingRoot, silent); !r)
+        if (auto r = stage_license_files(src, plan.stagingRoot, silent); !r)
             return std::unexpected(Error{r.error()});
     }
     report_missing_licenses(silent);

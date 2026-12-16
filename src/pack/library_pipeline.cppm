@@ -253,7 +253,7 @@ int build_and_pack_library(const std::string& targetName,
                 "--pkg-format {} cannot package library '{}' for {} targets.\n"
                 "  A package format provider consumes one staged tree of one architecture.\n"
                 "  use: mcpp pack {} --target <triple> --pkg-format {}\n"
-                "  or : mcpp pack {} --pkg-format tar | zip | dir",
+                "   or: mcpp pack {} --pkg-format tar | zip | dir",
                 opts.formatName, targetName, planned->legs.size(),
                 targetName, opts.formatName, targetName));
             return 2;
@@ -796,11 +796,8 @@ int build_and_pack_library(const std::string& targetName,
     if (!distCtx) { mcpp::ui::error(distCtx.error()); return 2; }
 
     SubmittedProducts submitted;
-    for (auto const& a : distCtx->plan.actions) {
-        if (a.role != mcpp::manifest::BuildAction::Role::Artifact) continue;
-        if (preexistingArtifacts.contains({a.packageName, a.id})) continue;
-        add_submitted(submitted, a);
-    }
+    for (auto const& a : distCtx->plan.actions)
+        if (introduced_artifact(a, preexistingArtifacts)) add_submitted(submitted, a);
     if (submitted.outputs.empty()) {
         std::string said;
         if (auto it = distCtx->packFormatProviders.find(opts.formatName);
@@ -826,6 +823,8 @@ int build_and_pack_library(const std::string& targetName,
     if (reporting) mcpp::build::progress::close();
     if (!dr) { mcpp::build::report_failed_drive(dr.error()); return 1; }
 
+    // A failed drive returned above; reaching here means the pass succeeded, so
+    // a missing output is a provider that wrote nothing.
     auto prepared = collect_products(opts.formatName, submitted, absolute_of,
                                      /*driveFailed=*/false, outputDir);
     if (!prepared) { mcpp::ui::error(prepared.error()); return 1; }

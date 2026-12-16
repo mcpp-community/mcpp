@@ -8,7 +8,6 @@ export module mcpp.pack.dispatch;
 
 import std;
 import mcpp.manifest;
-import mcpp.log;
 import mcpp.ui;
 
 export namespace mcpp::pack {
@@ -22,6 +21,11 @@ using ArtifactIdentities = std::set<std::pair<std::string, std::string>>;
 // subtraction.
 ArtifactIdentities artifact_identities(
     std::span<const mcpp::manifest::BuildAction> actions);
+
+// Whether `action` is an artifact action this request introduced: an artifact
+// action whose identity was absent before the format was requested.
+bool introduced_artifact(const mcpp::manifest::BuildAction& action,
+                         const ArtifactIdentities& preexisting);
 
 // What an artifact action submits: its outputs and the inputs they consume.
 struct SubmittedProducts {
@@ -87,6 +91,8 @@ void report_packed(const std::vector<std::filesystem::path>& outputs,
 
 module :private;
 
+import mcpp.log;
+
 namespace mcpp::pack {
 
 namespace detail {
@@ -111,6 +117,13 @@ ArtifactIdentities artifact_identities(
         if (a.role == mcpp::manifest::BuildAction::Role::Artifact)
             out.emplace(a.packageName, a.id);
     return out;
+}
+
+bool introduced_artifact(const mcpp::manifest::BuildAction& action,
+                         const ArtifactIdentities& preexisting)
+{
+    return action.role == mcpp::manifest::BuildAction::Role::Artifact
+        && !preexisting.contains({action.packageName, action.id});
 }
 
 void add_submitted(SubmittedProducts& into,
