@@ -131,7 +131,8 @@ glibc 专有行为（NSS 查询、`dlopen` 宿主插件）时的首选。
 | 映像的 `--mode self-contained` 而格式只有 `okb` | `--pkg-format tar,okb`：okb 只含映像，运行器会被丢弃 |
 | 在任何地方都不能运行的树（`runs_on` 为空） | `--mode self-contained --systems <本 mcpp 构建的系统>` |
 | 对 `lib` 或 `shared` 目标使用 `--pkg-format` 列表 | 一个格式，或 `--pkg-format tar`、`zip`、`dir` 或某个包提供的格式 |
-| 对 `lib` 或 `shared` 目标使用 `--pkg-format single-file` | `tar`、`zip`、`dir`，或某个包提供的格式 |
+| 对 `lib` 或 `shared` 目标使用 `--pkg-format single-file` 或 `polyglot` | `tar`、`zip`、`dir`，或某个包提供的格式：两者打包程序 |
+| 多于一条腿的 `lib` 或 `shared` 目标使用提供者的格式 | `--target <三元组> --pkg-format <格式>`，或 `tar`、`zip`、`dir`：提供者消费一棵单架构暂存树 |
 
 与容器不相容的 `[pack] compress`（目录，或 zip 的 `zstd`）在这次打包中被搁置；只有选项被拒绝。
 
@@ -330,9 +331,13 @@ error: unknown --pkg-format 'bogus'.
 
 被分派的格式作用于一个**程序** target —— `kind = "app"` 也不例外，无论这一行
 把它链接成什么文件（见 [04 §2.2](04-mcpp-toml.md)）——也适用于**库**目标：
-`mcpp pack <库> --pkg-format <name>` 暂存库包的树（连同兄弟 `.stage-manifest` 与
-`mcpp-package.json`），在第二遍中交给声明 `<name>` 的包。库包一次写一个格式，
-`--pkg-format single-file` 仍只适用于程序。
+`mcpp pack <库> --pkg-format <name>` 暂存库包的树（连同兄弟 `.stage-manifest`——库树
+记为 `closure = not-walked`——与 `mcpp-package.json`），在第二遍中交给声明 `<name>` 的包。
+库包一次写一个格式；`--pkg-format single-file` 与 `polyglot` 只适用于程序；多于一条腿的库
+目标使用提供者的格式会被拒绝，拒绝消息给出出路（`--target <三元组> --pkg-format <格式>`，
+或 `tar`、`zip` 或 `dir`）。未知 `<name>` 所对照的格式集合取每条腿依赖图声明格式的并集，
+因此只在第二腿激活的提供者也能被找到。`--message-format json` 报告解析后的格式；命令行没有
+给出 `--pkg-format` 时它就是 `[pack] format`。
 
 **产物是共享目标文件的 `kind = "app"` target 可以接受一个以上的 `--target`**
 （mcpp 2026.9.13.2+）：在每一行 Android 上，应用*就是*平台加载的那个共享库，
@@ -384,14 +389,14 @@ mcpp run --target aarch64-ios-sim      --pkg-format app
 拒绝，点名该 flag 与同一个格式集合。`mcpp test` 不受影响：测试二进制在每一行
 上都是一个程序。
 
-### 程序所携带各包的许可证文件（2026.11.17.1+）
+### 打包所携带各包的许可证文件（2026.11.17.1+）
 
 每次打包都把程序依赖图中每个包的许可证与声明文件放到 `share/licenses/<包>/`：工程自身的、静态库的（链入程序后与共享库
-有同样的义务）与共享库的。包的 `[package] license_files` 给出这些文件；未写时取包根下引擎的缺省值
-`{LICENSE,LICENCE,COPYING,NOTICE}*`。这些文件在 `mcpp-package.json` 中的角色为 `metadata`。找不到文件的包在报告中列出
-（`Licenses none found for ...`）。`self-contained` 打包还为它捆绑的、不属于任何包的共享对象（工具链的 C 库）在旁边查找
-缺省的文件，放到 `share/licenses/<soname>/`，并列出找不到的对象。`[pack] include` 的角色不变：工程其余的发布文件
-（README、图标、手册页）。
+有同样的义务）与共享库的。库目标的打包同样把库包自身的这些文件放到 `share/licenses/<包>/`。包的 `[package] license_files`
+给出这些文件；未写时取包根下引擎的缺省值 `{LICENSE,LICENCE,COPYING,NOTICE}*`。这些文件在 `mcpp-package.json` 中的角色为
+`metadata`。找不到文件的包在报告中列出（`Licenses none found for ...`），声明的通配符没有匹配时给出警告。`self-contained`
+打包还为它捆绑的、不属于任何包的共享对象（工具链的 C 库）在旁边查找缺省的文件，放到 `share/licenses/<soname>/`，并列出
+找不到的对象。`[pack] include` 的角色不变：工程其余的发布文件（README、图标、手册页），库树把它们留在树根。
 
 ### 打包产物的构建输入，以及随包内容
 

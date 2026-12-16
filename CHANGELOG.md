@@ -9,12 +9,29 @@
 ### Added
 
 - `mcpp pack <library> --pkg-format <name>` hands a library package's staged tree (including
-  `mcpp-package.json`, its interface, headers, per-triple libraries and sibling stage manifest)
-  to a package format provider in a second pass, as a program's pack does. The package declaring
-  the format submits a `role = "artifact"` action consuming `${mcpp.stage_dir}`; its terminal
-  outputs are reported as the package, `-o <directory>/` copies them, and `--message-format json`
-  lists every artifact. A `--pkg-format` list and `--pkg-format single-file` remain refused for a
-  library target.
+  `mcpp-package.json`, its interface, headers, per-triple libraries, `share/licenses/<package>/`
+  license files, root release files and sibling stage manifest) to a package format provider in a
+  second pass, as a program's pack does. The package declaring the format submits a
+  `role = "artifact"` action consuming `${mcpp.stage_dir}`; its terminal outputs are reported as
+  the package, `-o <directory>/` copies them after verifying they exist, and `--message-format json`
+  lists every artifact with the resolved format (the command line's `--pkg-format` or `[pack]
+  format`, never a CLI-only default). A `--pkg-format` list, `single-file` and `polyglot` remain
+  refused for a library target; a provided format is refused for a multi-leg library before
+  compilation, naming `--target <triple> --pkg-format <name>` or a built-in container, while the
+  known format set is the union over every leg's graph.
+- A library package stages its own `[package] license_files` (or the default set) under
+  `share/licenses/<package>/`, as SPEC-014 §4.5.1 states, instead of leaving the default license
+  names at the tree root; `README`/`README.md` and `[pack] include` files stay at the root. The
+  library stage manifest records `closure = not-walked` with the reason that a library tree is
+  assembled rather than resolved, and a pack clears both the stale staging tree and its sibling
+  manifest first.
+
+### Changed
+
+- Library dispatch shares one implementation with program dispatch: artifact identity, output
+  validation and terminal/intermediate classification, `-o <directory>/` copying and path-shortened
+  reporting have one rule for both. A multi-leg library pack still refuses a provided format,
+  because a provider consumes one single-architecture staged tree.
 
 ### Fixed
 

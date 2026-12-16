@@ -219,15 +219,21 @@ mathkit = "0.1.0"
 mcpp pack mathkit --pkg-format deb -o target/packages/
 ```
 
-库包暂存在 `target/dist/<name>-<version>-<tag>/`（所有腿共用一棵树），含 `mcpp.toml`、
-`mcpp-package.json`、`interface/`、`include/` 与 `lib/<三元组>/`，以及兄弟文件 `.stage-manifest`。
-第二遍准备把这棵树作为被打包的暂存树，声明该格式的包提交它的 `role = "artifact"` action，
-action 的终端输出即产物。安装进发行版目录的提供者从 `${mcpp.stage_dir}` 读取 `interface/`、
-`include/`、`lib/<三元组>/` 与 `mcpp-package.json`，由它决定安装布局（`/usr/lib/<multiarch>`、
-`/usr/include` 等）与包的架构；单架构的发行版格式拒绝携带多条腿的树。
+库包单腿暂存在 `target/dist/<name>-<version>-<tag>/`，多腿暂存在
+`target/dist/<name>-<version>/`（一棵树携带全部腿），含 `mcpp.toml`、`mcpp-package.json`、
+`interface/`、`include/`、`lib/<三元组>/`、`share/licenses/<包>/` 下的许可证文件、树根的
+`README`/`README.md` 与 `[pack] include` 文件，以及兄弟文件 `.stage-manifest`（记为
+`closure = not-walked` 并给库树理由）。第二遍准备把这棵树作为被打包的暂存树，声明该格式的包提交它的
+`role = "artifact"` action，action 的终端输出即产物。安装进发行版目录的提供者从 `${mcpp.stage_dir}`
+读取这些路径，由它决定安装布局（`/usr/lib/<multiarch>`、`/usr/include` 等）与包的架构；单架构的发行版
+格式拒绝携带多条腿的树。
 
-库目标的 `--pkg-format` 一次只取一个格式：容器列表与 `--pkg-format single-file` 被拒绝。
-`--output <目录>/` 把每个终端输出以自身名字写在该目录下，`--message-format json` 报告每个产物与格式名。
+库目标的 `--pkg-format` 一次只取一个格式：容器列表、`--pkg-format single-file` 与
+`--pkg-format polyglot` 被拒绝，因为后两者打包程序。多于一条腿的库目标也不接受提供者的格式，因为提供者
+消费的是一棵单架构暂存树；拒绝消息给出出路：`--target <三元组> --pkg-format <格式>`，或内置容器
+`tar`、`zip`、`dir`。可提供的格式集合取每条腿的依赖图声明格式的并集，因此只在第二腿声明的格式也能被找到。
+`--output <目录>/` 把每个终端输出以自身名字写在该目录下，`--message-format json` 报告每个产物与解析后的
+格式（命令行 `--pkg-format`，否则 `[pack] format`，否则内置缺省值）。
 
 ### 索引条目由命令写出（2026.12.4.1+）
 
@@ -277,6 +283,14 @@ Requires.private: <包的依赖，以其身份为名>
 自带的两个函数（`xim.pkgindex.sysroot` 的 `relocate_pkgconfig`、`declare_pkgconfig`）把 `.pc` 放进环境的
 pkg-config 视图；索引中没有这两个函数时，安装写出 `.pc` 所在的目录并成功。同一系统与架构有两条腿（两个 C 库）
 的包不向环境给出 `.pc` 与 `.cps`，`emit xpkg` 说明这一点（`emit/two-legs-for-one-system`）。
+
+暂存树的形状是重装该树的发行版格式提供者的契约（SPEC-014 §6、§8.1）：树的目录为 `interface/`、`include/`、
+`lib/<三元组>/`（含 `pkgconfig/` 与 `cps/`）、`share/licenses/<包>/`、树根的发布文件、`mcpp.toml` 与
+`mcpp-package.json`；`.pc` 必须带 `prefix=${pcfiledir}/../../..` 与 `libdir=${prefix}/lib/<三元组>` 两行，
+`.cps` 的路径必须以 `@prefix@/lib/<三元组>/` 开头；重写这些路径的提供者验证该形状，拒绝缺少该形状的描述，
+而不是把暂存路径安装出去。提供者还必须把元数据中 `role = "interface"` 的 `interface/<单元>` 文件安装到分发
+的模块目录（`dist-deb` 与 `dist-rpm` 为 `/usr/include/<name>/`），且不安装包自身的 `mcpp.toml` 与
+`mcpp-package.json`。
 
 每条腿在其旁另有一份 CPS 描述 `lib/<triple>/cps/<identity>/<identity>.cps`，取自同一组事实：一个以包名为名的组件
 （`archive` 或 `dylib`，PE 上导入库为 `link_location`）、`@prefix@/include`、`-l` 词作 `link_libraries`、依赖作对其

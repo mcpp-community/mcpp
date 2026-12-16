@@ -147,7 +147,8 @@ choices:
 | `--mode self-contained` of an image with `okb` as the only format | `--pkg-format tar,okb`: okb holds the images alone, and the runner would be dropped |
 | a tree that runs nowhere (`runs_on` empty) | `--mode self-contained --systems <a system this mcpp builds for>` |
 | a `--pkg-format` list for a `lib` or `shared` target | one format, or `--pkg-format tar`, `zip`, `dir` or a format a package provides |
-| `--pkg-format single-file` for a `lib` or `shared` target | `tar`, `zip`, `dir`, or a format a package provides |
+| `--pkg-format single-file` or `polyglot` for a `lib` or `shared` target | `tar`, `zip`, `dir`, or a format a package provides: those two pack a program |
+| a provided format for a `lib` or `shared` target with more than one leg | `--target <triple> --pkg-format <name>`, or `tar`, `zip`, `dir`: a provider consumes one single-architecture staged tree |
 
 A `[pack] compress` that does not fit the container (a directory, `zstd` for a
 zip) is left aside for that pack; only the flag is refused.
@@ -387,9 +388,16 @@ A dispatched format applies to a **program** target — `kind = "app"` included,
 on every row, whatever file that row links it to (see
 [04 §2.2](04-mcpp-toml.md)) — and to a **library** target: `mcpp pack <lib>
 --pkg-format <name>` stages the library package's tree (with its sibling
-`.stage-manifest` and `mcpp-package.json`) and hands it to the package that
-declares `<name>` in a second pass. A library package is written as one format
-at a time, and `--pkg-format single-file` still applies to programs alone.
+`.stage-manifest`, which says `closure = not-walked` for a library tree, and
+`mcpp-package.json`) and hands it to the package that declares `<name>` in a
+second pass. A library package is written as one format at a time;
+`--pkg-format single-file` and `polyglot` apply to programs alone; and a
+provided format is refused for a library with more than one leg, naming the
+way out (`--target <triple> --pkg-format <name>`, or `tar`, `zip` or `dir`).
+The format set that an unknown `<name>` is checked against is the union over
+every leg's graph, so a provider activated only on a second leg is found.
+`--message-format json` reports the resolved format, which is `[pack] format`
+when the command line names none.
 
 **A `kind = "app"` target whose artifact is a shared object accepts more than
 one `--target`** (mcpp 2026.9.13.2+): on every Android row an application
@@ -450,21 +458,24 @@ a library, with no `--pkg-format`, is refused naming the flag and that same
 format set. `mcpp test` is unaffected: a test binary is a program on every
 row.
 
-### The license files of the packages a program carries (2026.11.17.1+)
+### The license files of the packages a pack carries (2026.11.17.1+)
 
 Every pack stages the license and notice files of each package of the
 program's graph under `share/licenses/<package>/`: the project's own, its
 static libraries' (linked into the program, they carry the same obligation as
-a shared one) and its shared libraries'. A package's `[package] license_files`
-names them; where it states none, the engine's default
-`{LICENSE,LICENCE,COPYING,NOTICE}*` at the package root applies. The files have
-the role `metadata` in `mcpp-package.json`. A package for which no file is
-found is named in the report (`Licenses none found for ...`). A
-`self-contained` pack also looks for the default files beside each shared
-object it bundles that no package declares (a toolchain's C library), under
-`share/licenses/<soname>/`, and names the objects for which it finds none.
-`[pack] include` keeps its role: the project's other release files (a README,
-an icon, a manual page).
+a shared one) and its shared libraries'. A library target's pack stages the
+library package's own files the same way, under
+`share/licenses/<package>/`. A package's `[package] license_files` names them;
+where it states none, the engine's default `{LICENSE,LICENCE,COPYING,NOTICE}*`
+at the package root applies. The files have the role `metadata` in
+`mcpp-package.json`. A package for which no file is found is named in the
+report (`Licenses none found for ...`), and a declared glob that selects
+nothing is warned about. A `self-contained` pack also looks for the default
+files beside each shared object it bundles that no package declares (a
+toolchain's C library), under `share/licenses/<soname>/`, and names the objects
+for which it finds none. `[pack] include` keeps its role: the project's other
+release files (a README, an icon, a manual page), which a library tree keeps at
+its root.
 
 ### The build inputs of a packed artifact, and its contents
 

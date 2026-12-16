@@ -626,7 +626,9 @@ int cmd_pack(const mcpplibs::cmdline::ParsedArgs& parsed) {
     nlohmann::json stage = nullptr;
     nlohmann::json stages = nullptr;
     if (libraryRoute) {
-        const auto fmt = pack_format_option(parsed).value_or("tar");
+        // The report carries the format the pass resolved: `--pkg-format` /
+        // `[pack] format`, or the built-in default. Never re-read from flags.
+        const auto fmt = library.format.empty() ? std::string("tar") : library.format;
         if (library.artifacts.empty() && !library.artifact.empty())
             library.artifacts.push_back(library.artifact);
         for (auto const& a : library.artifacts)

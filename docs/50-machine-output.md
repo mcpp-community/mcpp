@@ -907,7 +907,7 @@ to stderr, including what the build programs and tools the pack starts print.
 
 | field | |
 |---|---|
-| `artifacts` | one record per produced artifact: `path` (absolute), `type` (`file` or `directory`), `format` (the container: the `--pkg-format` value; when none is given, `zip` for a Windows program and `tar` otherwise), `targets` (the canonical triple of each leg that went into it) and `sha256` (a file's digest; `null` for a directory; 2026.10.27.1+). A dispatched format reports the terminal outputs of the actions the request introduced; a several-`--target` Android pack reports one artifact whose `targets` lists every leg; a pack of a package per leg (2026.10.30.1+) reports each package with its own leg |
+| `artifacts` | one record per produced artifact: `path` (absolute), `type` (`file` or `directory`), `format` (the container resolved for this pack: the command line's `--pkg-format`, else `[pack] format`, else `zip` for a Windows program and `tar` otherwise), `targets` (the canonical triple of each leg that went into it) and `sha256` (a file's digest; `null` for a directory; 2026.10.27.1+). A dispatched format reports the terminal outputs of the actions the request introduced; a several-`--target` Android pack reports one artifact whose `targets` lists every leg; a pack of a package per leg (2026.10.30.1+) reports each package with its own leg. A library pack reports its artifacts with the same fields: a multi-leg built-in container lists every leg, and a provided format (single-leg only) lists that leg |
 | `stage` | the tree the artifact was made from: `dir`, `manifest` (the stage manifest below) and `closure` (`walked` or `not-walked`); `null` for a library package, when no tree was staged, and for a pack of several members |
 | `linkage`, `mode`, `pkgFormat` *(2026.10.27.1+)* | the three choices of the pack ([10](10-pack-and-release.md)): `linkage` is `static`, `shared` or `declared`; `pkgFormat` is the `format` of the artifacts (`tar`, `zip`, `dir`, `single-file`, or a provided format) |
 | `legs`, `systems` *(2026.10.27.1+)* | the canonical triple of each leg the command named (a target set expanded; 2026.10.30.1+), and the `<os>-<arch>` of each runner a self-contained tree of images carries |
@@ -919,6 +919,10 @@ For a pack of several members `artifacts` lists every member's artifacts, in the
 same member order, and each record gains `member`, the qualified package name of
 the member it belongs to. A pack of one member has neither `stages` nor
 `member`: the envelope is the one it always was.
+
+A library pack's `data` carries no `linkage`, `mode`, `pkgFormat`, `pkgFormats`,
+`legs`, `systems` or `runsOn`; `stage` and `stages` are `null`. Its `artifacts`
+records still carry `path`, `type`, `format`, `targets` and `sha256`.
 
 A failure omits `data`, exits with the command's exit status and carries the
 diagnostic code `MCPP_PACK_FAILED`; the reason is on stderr. A pack of several
@@ -1075,7 +1079,9 @@ separated by TAB characters, because a name and a path may each contain a space.
 A tree staged by a mode that bundles nothing (`system`, `static`) carries no
 `needs` lines, and neither does a tree staged by an earlier mcpp; a reader that
 places libraries itself reads these lines rather than inferring the closure from
-the files under `lib/`.
+the files under `lib/`. A library package's tree also carries `closure =
+not-walked` and a single-line `reason` stating that a library tree is assembled
+rather than resolved, with no `needs` lines.
 
 `mcpp test --guide --message-format json` *(2026.11.8.1+)* prints one object,
 `{"guide": {...}}`: `frameworks` (each `package`, `version`, `entry`, `protocol`

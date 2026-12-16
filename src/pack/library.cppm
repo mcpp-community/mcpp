@@ -101,7 +101,13 @@ struct LibraryPackPlan {
 
     std::filesystem::path includeDir;     // absolute, or empty
     std::vector<std::pair<std::string, std::string>> dependencies;
-    std::vector<std::filesystem::path> extras;   // README / LICENSE / [pack].include hits
+    std::vector<std::filesystem::path> extras;   // README / [pack].include hits
+    // `[package] license_files` or the default set (SPEC-014 §4.5.1), staged
+    // under `share/licenses/<package>/`. `licenseFilesDeclared` says whether
+    // the manifest stated them, so an empty selection is warned about or
+    // reported respectively.
+    std::vector<std::string> licensePatterns;
+    bool                     licenseFilesDeclared = false;
 
     // Remove debug information from the shipped artifacts (mcpp.pack.resolve_strip).
     bool                  strip = true;
@@ -173,6 +179,7 @@ std::vector<std::string> archive_remove_command(const std::filesystem::path& too
 module :private;
 
 import mcpp.pack.digest;
+import mcpp.pack.license;
 import mcpp.pack.manifest_emit;
 import mcpp.pack.relocate;
 import mcpp.source_kind;   // builtin_extension_table — what needs no declaring
@@ -259,7 +266,16 @@ std::expected<std::filesystem::path, LibraryPackError>
 run_library_pack(const LibraryPackPlan& plan)
 {
     std::error_code ec;
+    // The staging root and its sibling manifest are one staged set. A pack
+    // that fails midway leaves neither the previous tree nor a manifest that
+    // describes files no longer on disk.
     std::filesystem::remove_all(plan.stagingRoot, ec);
+    if (ec) return std::unexpected(LibraryPackError{ std::format(
+        "cannot remove stale staging dir '{}': {}", plan.stagingRoot.string(), ec.message()) });
+    const auto manifestPath = mcpp::pack::stage_manifest_path(plan.stagingRoot);
+    std::filesystem::remove(manifestPath, ec);
+    if (ec) return std::unexpected(LibraryPackError{ std::format(
+        "cannot remove stale stage manifest '{}': {}", manifestPath.string(), ec.message()) });
     std::filesystem::create_directories(plan.stagingRoot, ec);
     if (ec) return std::unexpected(LibraryPackError{ std::format(
         "cannot create staging dir '{}': {}", plan.stagingRoot.string(), ec.message()) });
@@ -486,6 +502,23 @@ run_library_pack(const LibraryPackPlan& plan)
         if (auto r = copy_into(x, plan.stagingRoot / rel); !r) return std::unexpected(r.error());
     }
 
+    // ── licenses ──────────────────────────────────────────────────────
+    // SPEC-014 §4.5.1: a package stages its own license files (its
+    // `license_files`, or the default set) under `share/licenses/<package>/`,
+    // not at the tree root.
+    {
+        std::vector<std::string> silent;
+        LicenseSource source{
+            .package  = package_identity(plan.namespace_, plan.packageName),
+            .root     = plan.projectRoot,
+            .patterns = plan.licensePatterns,
+            .declared = plan.licenseFilesDeclared,
+        };
+        if (auto r = stage_license_files(source, plan.stagingRoot, silent); !r)
+            return std::unexpected(LibraryPackError{ r.error() });
+        report_missing_licenses(silent);
+    }
+
     // ── mcpp.toml ─────────────────────────────────────────────────────
     {
         PackageDoc doc;
@@ -571,7 +604,12 @@ run_library_pack(const LibraryPackPlan& plan)
     // The sibling manifest every staged tree carries: a dispatched format's
     // artifact action names `${mcpp.stage_dir}`, and the engine makes that
     // manifest its implicit input so the edge is dirty when the staged set is.
-    mcpp::pack::write_stage_manifest(plan.stagingRoot);
+    // A library tree is assembled, not resolved: no dependency closure is
+    // walked for it, and the manifest says so rather than claiming it is empty.
+    mcpp::pack::write_stage_manifest(plan.stagingRoot, ClosureStatus{
+        .walked = false,
+        .reason = "a library tree is assembled from the built library, its interface and metadata; mcpp pack walks no dependency closure for it",
+    });
 
     if (!plan.writeArchive) return plan.stagingRoot;
 

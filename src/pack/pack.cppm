@@ -41,6 +41,7 @@ import mcpp.config;
 import mcpp.pack.binfmt;
 import mcpp.pack.host_requirements;
 import mcpp.pack.stage_tree;
+import mcpp.pack.license;
 import mcpp.pack.strip;
 import mcpp.pack.compress;
 import mcpplibs.os.platform;
@@ -1503,24 +1504,6 @@ std::string find_loader_soname(const std::vector<ResolvedDep>& deps) {
     return {};
 }
 
-// The files `patterns` (license_files globs) select under `root`, each with
-// the name it takes in its package's license directory: its own file name, or
-// its path below `root` where two selected files share a name.
-std::vector<std::pair<std::filesystem::path, std::filesystem::path>>
-license_files_of(const std::filesystem::path& root, const std::vector<std::string>& patterns) {
-    std::vector<std::filesystem::path> files;
-    std::set<std::filesystem::path> seen;
-    for (auto const& g : patterns)
-        for (auto const& f : mcpp::modgraph::expand_glob(root, g))
-            if (seen.insert(f.lexically_normal()).second) files.push_back(f.lexically_normal());
-    std::map<std::string, int> names;
-    for (auto const& f : files) ++names[f.filename().string()];
-    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> out;
-    for (auto const& f : files)
-        out.push_back({f, names[f.filename().string()] > 1 ? f.lexically_relative(root) : f.filename()});
-    return out;
-}
-
 // THE LICENSES OF THE SHARED OBJECTS A SELF-CONTAINED PACK BUNDLES THAT NO
 // PACKAGE OF THE GRAPH DECLARES (a toolchain's C library, its C++ runtime):
 // the engine's default license files in the object's directory or up to three
@@ -1850,35 +1833,15 @@ std::expected<std::vector<std::string>, Error> stage_included(const Plan& plan) 
 // globs select nothing is warned about; packages with no declaration whose
 // default finds nothing are listed in one line. Neither stops the pack.
 std::expected<void, Error> stage_licenses(const Plan& plan) {
-    namespace fs = std::filesystem;
     std::vector<std::string> silent;
     std::set<std::string> done;
     for (auto const& src : plan.licenseSources) {
         if (!done.insert(src.package).second) continue;
-        const auto files = license_files_of(src.root, src.patterns);
-        if (files.empty()) {
-            if (src.declared)
-                mcpp::diag::warning("pack", std::format("{}: license_files selects no file under {}", src.package,
-                                              src.root.generic_string()));
-            else
-                silent.push_back(src.package);
-            continue;
-        }
-        std::error_code ec;
-        for (auto const& [from, name] : files) {
-            const auto to = plan.stagingRoot / "share" / "licenses" / src.package / name;
-            fs::create_directories(to.parent_path(), ec);
-            fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
-            if (ec) return std::unexpected(Error{std::format("cannot stage the license file {}: {}",
-                                                             from.string(), ec.message())});
-        }
+        LicenseSource source{src.package, src.root, src.patterns, src.declared};
+        if (auto r = stage_license_files(source, plan.stagingRoot, silent); !r)
+            return std::unexpected(Error{r.error()});
     }
-    if (!silent.empty()) {
-        std::string names;
-        for (auto const& n : silent) names += (names.empty() ? "" : ", ") + n;
-        mcpp::ui::info("Licenses", std::format("none found for {} (no license_files, and no {} at the root)",
-                                               names, mcpp::manifest::default_license_files().front()));
-    }
+    report_missing_licenses(silent);
     return {};
 }
 

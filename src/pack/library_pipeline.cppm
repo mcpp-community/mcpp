@@ -41,6 +41,10 @@ export struct LibraryPackReport {
     // submit several. Every artifact is in `artifacts`.
     std::filesystem::path    artifact;
     std::vector<std::filesystem::path> artifacts;
+    // The resolved container name: the built-in (`tar`, `zip`, `dir`) or the
+    // provided format `--pkg-format` / `[pack] format` selected. Carried from
+    // the pass that resolved it rather than re-read from the command line.
+    std::string              format;
     std::vector<std::string> targets;
 };
 
@@ -69,6 +73,8 @@ import mcpp.pack.library;
 import mcpp.pack.compress;
 import mcpp.pack.strip;
 import mcpp.pack.stage_tree;
+import mcpp.pack.dispatch;
+import mcpp.fetcher.progress;
 import mcpp.toolchain.model;
 import mcpp.toolchain.dialect;
 import mcpp.toolchain.registry;
@@ -128,10 +134,6 @@ std::vector<std::filesystem::path> extras_of(const mcpp::manifest::Manifest& m,
         if (std::filesystem::is_regular_file(normal, ec) && seen.insert(normal).second) out.push_back(normal);
     };
     for (auto const* name : { "README.md", "README" }) add(root / name);
-    // The default license set of SPEC-014 §4.5.1: a license or notice file is
-    // part of what a library stages, not only the three exact names.
-    for (auto const& pattern : mcpp::manifest::default_license_files())
-        for (auto const& hit : mcpp::modgraph::expand_glob(root, pattern)) add(hit);
     // `[pack].include` keeps the meaning it has for an application bundle:
     // EXTRA files to ship. It has never reached the interface or the headers,
     // and it must not start to — those two sets are computed, and letting a
@@ -141,31 +143,6 @@ std::vector<std::filesystem::path> extras_of(const mcpp::manifest::Manifest& m,
         for (auto const& hit : mcpp::modgraph::expand_glob(root, glob)) add(hit);
     std::ranges::sort(out);
     return out;
-}
-
-// Copy a provider's distributable `product` into `dir` under its own name,
-// with those of `beside` (outputs the product consumed) below the product's
-// own directory, at their places relative to it. Returns why it failed, or
-// nothing. The same rule `mcpp.pack.pipeline` applies to a program's pack.
-std::string copy_distributable(const std::filesystem::path& product,
-                               const std::vector<std::filesystem::path>& beside,
-                               const std::filesystem::path& dir) {
-    namespace fs = std::filesystem;
-    const auto base = product.parent_path().lexically_normal();
-    std::vector<std::pair<fs::path, fs::path>> copies{{product, dir / product.filename()}};
-    for (auto const& b : beside) {
-        const auto rel = b.lexically_normal().lexically_relative(base);
-        if (rel.empty() || *rel.begin() == "..") continue;
-        copies.emplace_back(b, dir / rel);
-    }
-    std::error_code ec;
-    for (auto const& [from, to] : copies) {
-        fs::remove_all(to, ec);
-        if (to.has_parent_path()) fs::create_directories(to.parent_path(), ec);
-        fs::copy(from, to, fs::copy_options::recursive, ec);
-        if (ec) return std::format("cannot write {}: {}", to.string(), ec.message());
-    }
-    return {};
 }
 
 } // namespace
@@ -184,22 +161,23 @@ int build_and_pack_library(const std::string& targetName,
     const bool reporting = mcpp::build::progress::is_open();
 
     // A library's package is a tree, a tar, a zip, or a format a package
-    // provides; a single file runs a program, and a library has none.
+    // provides; a single file or a polyglot runs a program, and a library has
+    // none.
     if (opts.format == mcpp::pack::Format::SingleFile) {
+        const std::string_view flag = opts.polyglot ? "polyglot" : "single-file";
         mcpp::ui::error(std::format(
-            "--pkg-format single-file packs a program, and '{}' is a library.\n"
-            "  use: --pkg-format tar | zip | dir, or a format a package provides", targetName));
+            "--pkg-format {} packs a program, and '{}' is a library.\n"
+            "  use: --pkg-format tar | zip | dir, or a format a package provides", flag, targetName));
         return 2;
     }
     const bool dispatched = opts.format == mcpp::pack::Format::Dispatched;
     // `-o <directory>/`: a dispatched format's products are the provider's,
     // and each lands below this directory under its own name, as a program's.
+    // The directory is created when the products are placed, after their
+    // existence is verified; a failed pass creates nothing.
     std::filesystem::path outputDir;
-    if (dispatched && !opts.output.empty() && mcpp::pack::output_names_directory(opts.output)) {
+    if (dispatched && !opts.output.empty() && mcpp::pack::output_names_directory(opts.output))
         outputDir = std::filesystem::path(opts.output);
-        std::error_code dec;
-        std::filesystem::create_directories(outputDir, dec);
-    }
     LibraryPackPlan plan;
     plan.builtBy      = std::string(mcpp::MCPP_VERSION);
     plan.writeArchive = opts.format == mcpp::pack::Format::Tar
@@ -231,18 +209,23 @@ int build_and_pack_library(const std::string& targetName,
         ov.features         = opts.features;
         specs.push_back(std::move(spec));
     }
-    // The overrides of the first leg, kept for the dispatch pass: that pass
-    // prepares the same graph again, with only the pack fields added, so no
-    // value it needs is derived a second time.
+    // The overrides of the single leg a dispatch pass runs for: a multi-leg
+    // library with a provided format was refused above, so that pass prepares
+    // the same graph again with only the pack fields added, and no value it
+    // needs is derived a second time.
     auto dispatchBase = specs.front().overrides;
     auto planned = mcpp::build::legs::plan(std::move(specs));
     if (!planned) { mcpp::ui::error(planned.error()); return 2; }
     // A dispatched format is checked against what the resolved graph declares
     // before anything is compiled, the same refusal `mcpp pack` gives a program.
+    // The format set is the union over every leg's graph: a provider activated
+    // only on the second leg still declares the format for the multi-leg plan.
     if (dispatched) {
-        auto const& ctx = planned->legs.front().ctx;
-        auto const& provided = ctx.plan.providedPackFormats;
-        if (std::ranges::find(provided, opts.formatName) == provided.end()) {
+        std::set<std::string> provided;
+        for (auto const& leg : planned->legs)
+            for (auto const& f : leg.ctx.plan.providedPackFormats)
+                provided.insert(f);
+        if (!provided.contains(opts.formatName)) {
             std::string avail;
             for (auto b : mcpp::pack::kBuiltinPackFormats)
                 avail += (avail.empty() ? "" : ", ") + std::string(b);
@@ -260,6 +243,19 @@ int build_and_pack_library(const std::string& targetName,
                 "  that provides '{}' to [build-dependencies] and activate its "
                 "feature.",
                 opts.formatName, avail, opts.formatName));
+            return 2;
+        }
+        // A provider receives ONE staged tree for ONE architecture. A multi-leg
+        // library package stays available through the built-in containers, and
+        // a provider format through one leg selected by `--target`.
+        if (planned->legs.size() > 1) {
+            mcpp::ui::error(std::format(
+                "--pkg-format {} cannot package library '{}' for {} targets.\n"
+                "  A package format provider consumes one staged tree of one architecture.\n"
+                "  use: mcpp pack {} --target <triple> --pkg-format {}\n"
+                "  or : mcpp pack {} --pkg-format tar | zip | dir",
+                opts.formatName, targetName, planned->legs.size(),
+                targetName, opts.formatName, targetName));
             return 2;
         }
     }
@@ -526,6 +522,12 @@ int build_and_pack_library(const std::string& targetName,
             if (!ctx->tc.localRoot.empty())
                 plan.builtWithTree = std::format("{} ({})", ctx->tc.localRoot.generic_string(), ctx->tc.label());
             plan.extras       = extras_of(ctx->manifest, ctx->projectRoot);
+            // The package's license files follow SPEC-014 §4.5.1: its own
+            // `[package] license_files` (or the default set) under
+            // `share/licenses/<package>/`, with the same missing report.
+            plan.licensePatterns = ctx->manifest.package.licenseFiles.value_or(
+                mcpp::manifest::default_license_files());
+            plan.licenseFilesDeclared = ctx->manifest.package.licenseFiles.has_value();
             // Read from the FIRST leg's manifest, like every other package-wide
             // fact here: one package, one answer. A `[pack] strip` that differed
             // per target would describe two packages.
@@ -694,6 +696,11 @@ int build_and_pack_library(const std::string& targetName,
         ? std::format("{}-{}-{}", plan.packageName, plan.packageVersion, plan.legs[0].abiTag)
         : std::format("{}-{}", plan.packageName, plan.packageVersion);
     plan.zip         = zip;
+    const std::string packedFormat =
+        opts.format == mcpp::pack::Format::Dispatched ? opts.formatName
+        : opts.format == mcpp::pack::Format::Dir ? std::string("dir")
+        : opts.format == mcpp::pack::Format::Zip ? std::string("zip")
+        : zip ? std::string("zip") : std::string("tar");
     // A zip deflates or stores, as a program's does (SPEC-014 §5.1): a zstd or
     // xz the command stated is refused, the project's default left aside.
     if (zip && (plan.compression.algorithm == mcpp::pack::compress::Algorithm::Zstd
@@ -740,8 +747,9 @@ int build_and_pack_library(const std::string& targetName,
     auto out = run_library_pack(plan);
     if (!out) { mcpp::ui::error(out.error().message); return 1; }
     std::error_code ec;
+    const auto pathCtx = mcpp::fetcher::make_path_ctx(nullptr, plan.projectRoot);
     if (!dispatched) {
-        mcpp::ui::status("Packed", out->string());
+        mcpp::ui::status("Packed", mcpp::ui::shorten_path(*out, pathCtx));
         // What the binary holds for: a tree named by path is the consumer's too.
         if (!plan.builtWithTree.empty())
             mcpp::diag::note("pack/built-with-a-tree", std::format(
@@ -750,6 +758,7 @@ int build_and_pack_library(const std::string& targetName,
         if (report) {
             report->artifact = std::filesystem::absolute(*out, ec).lexically_normal();
             report->artifacts.push_back(report->artifact);
+            report->format = packedFormat;
             for (auto const& leg : plan.legs) report->targets.push_back(leg.triple);
         }
         return 0;
@@ -761,10 +770,7 @@ int build_and_pack_library(const std::string& targetName,
     // planned only now, because it consumes `${mcpp.stage_dir}`, and the
     // graph is prepared a second time with the packed stage stated -- the
     // same two-pass shape a program's pack uses.
-    std::set<std::pair<std::string, std::string>> preexistingArtifacts;
-    for (auto const& a : planned->legs.front().ctx.plan.actions)
-        if (a.role == mcpp::manifest::BuildAction::Role::Artifact)
-            preexistingArtifacts.emplace(a.packageName, a.id);
+    const auto preexistingArtifacts = artifact_identities(planned->legs.front().ctx.plan.actions);
 
     auto dispatchOv = std::move(dispatchBase);
     dispatchOv.pack_format = opts.formatName;
@@ -789,16 +795,11 @@ int build_and_pack_library(const std::string& targetName,
     auto distCtx = mcpp::build::prepare_build(false, false, {}, std::move(dispatchOv));
     if (!distCtx) { mcpp::ui::error(distCtx.error()); return 2; }
 
-    struct Submitted {
-        std::vector<std::string> outputs;
-        std::vector<std::string> inputs;
-    };
-    Submitted submitted;
+    SubmittedProducts submitted;
     for (auto const& a : distCtx->plan.actions) {
         if (a.role != mcpp::manifest::BuildAction::Role::Artifact) continue;
         if (preexistingArtifacts.contains({a.packageName, a.id})) continue;
-        for (auto const& o : a.outputs) submitted.outputs.push_back(o);
-        for (auto const& i : a.inputs)  submitted.inputs.push_back(i);
+        add_submitted(submitted, a);
     }
     if (submitted.outputs.empty()) {
         std::string said;
@@ -807,25 +808,17 @@ int build_and_pack_library(const std::string& targetName,
             for (auto const& p : it->second)
                 if (auto r = distCtx->packReasons.find(p); r != distCtx->packReasons.end())
                     for (auto const& reason : r->second) said += std::format("\n  {} said: {}", p, reason);
-        mcpp::ui::error(said.empty() ? std::format(
-            "no action claimed --pkg-format '{}'.\n"
-            "  A package declared it provides this format, and no build "
-            "program submitted a new\n"
-            "  `role = \"artifact\"` action when it was asked for.\n"
-            "  The provider must gate on the request and not on anything else:\n"
-            "      mcpp::provides_pack_format(\"{}\");                     // always\n"
-            "      if (std::string_view(mcpp::pack_format()) == \"{}\") ...   // then submit",
-            opts.formatName, opts.formatName, opts.formatName)
-            : std::format("no action claimed --pkg-format '{}'.{}", opts.formatName, said));
+        mcpp::ui::error(no_action_claimed(opts.formatName, said));
         return 1;
     }
     mcpp::ui::info("Distributing", std::format("{} v{} (--pkg-format {})",
         plan.packageName, plan.packageVersion, opts.formatName));
     auto absolute_of = [&](std::string const& p) {
-        auto q = std::filesystem::path(p).is_absolute()
-               ? std::filesystem::path(p) : distCtx->plan.outputDir / p;
-        return q.lexically_normal();
+        return absolute_output(distCtx->plan.outputDir, p);
     };
+    // Remove the declared outputs before the drive, so a failed or silent step
+    // cannot leave a previous pass's file to read as this pass's product.
+    clear_declared_outputs(submitted.outputs, absolute_of);
     mcpp::build::progress::programs_done();
     auto be = mcpp::build::make_ninja_backend();
     mcpp::build::BuildOptions dbo;
@@ -833,43 +826,17 @@ int build_and_pack_library(const std::string& targetName,
     if (reporting) mcpp::build::progress::close();
     if (!dr) { mcpp::build::report_failed_drive(dr.error()); return 1; }
 
-    std::set<std::filesystem::path> consumed;
-    for (auto const& i : submitted.inputs) consumed.insert(absolute_of(i));
-    std::vector<std::filesystem::path> reported;
-    std::vector<std::filesystem::path> intermediate;
-    for (auto const& o : submitted.outputs) {
-        auto abs = absolute_of(o);
-        std::error_code fec;
-        if (!std::filesystem::is_regular_file(abs, fec)
-            && !std::filesystem::is_directory(abs, fec)) {
-            mcpp::ui::error(std::format(
-                "--pkg-format {} reported success and produced nothing at {}",
-                opts.formatName, abs.string()));
-            return 1;
-        }
-        if (consumed.contains(abs)) intermediate.push_back(std::move(abs));
-        else reported.push_back(std::move(abs));
-    }
-    if (reported.empty()) reported = std::move(intermediate);
-    if (!outputDir.empty()) {
-        for (auto& r : reported) {
-            const auto into = std::filesystem::absolute(outputDir / r.filename(), ec).lexically_normal();
-            if (into == r.lexically_normal()) continue;
-            if (auto why = copy_distributable(r, intermediate, into.parent_path()); !why.empty()) {
-                mcpp::ui::error(why);
-                return 1;
-            }
-            r = into;
-        }
-    }
-    for (auto const& r : reported)
-        mcpp::ui::status("Packed", r.string());
+    auto prepared = collect_products(opts.formatName, submitted, absolute_of,
+                                     /*driveFailed=*/false, outputDir);
+    if (!prepared) { mcpp::ui::error(prepared.error()); return 1; }
+    report_packed(prepared->reported, pathCtx);
     if (!plan.builtWithTree.empty())
         mcpp::diag::note("pack/built-with-a-tree", std::format(
             "{} was built with the toolchain at {}: it holds for consumers that build with the same "
             "toolchain, and `mcpp emit xpkg` describes no such package", plan.packageName, plan.builtWithTree));
     if (report) {
-        for (auto const& r : reported)
+        report->format = packedFormat;
+        for (auto const& r : prepared->reported)
             report->artifacts.push_back(std::filesystem::absolute(r, ec).lexically_normal());
         if (!report->artifacts.empty()) report->artifact = report->artifacts.front();
         for (auto const& leg : plan.legs) report->targets.push_back(leg.triple);
