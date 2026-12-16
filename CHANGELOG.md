@@ -51,6 +51,8 @@
 
 ### Fixed
 
+- A pack refused before it writes its products no longer creates the `-o <directory>/`
+  directory; the directory is created when the first product is written (SPEC-014 §6).
 - A build program that names a variable of the environment contract (`MCPP_TARGET`,
   `MCPP_KERNEL_ABI*`) with `rerun-if-env-changed` no longer splits its package's home output
   directory by the caller's own value of that variable. The contract's value is already part of the

@@ -417,6 +417,8 @@ different mechanism (`lipo`'s universal binary) that this does not provide.
 
 When `-o` is given a bare filename, the output is placed under `target/dist/`;
 when it includes a directory (relative or absolute), the literal path is used.
+When `-o` names a directory, the directory is created when the pack writes its
+first product; a pack refused before writing creates nothing.
 
 For the full set of options, see `mcpp pack --help`.
 
