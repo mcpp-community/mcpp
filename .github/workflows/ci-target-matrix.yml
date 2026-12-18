@@ -23,8 +23,9 @@ jobs:
       matrix:
         include:
           # THE BUILD-HOST AXIS IS THE SET mcpp SHIPS FOR, NOT THE SET THAT
-          # WAS CONVENIENT. `release.yml` publishes four: linux-x86_64,
-          # linux-aarch64, macosx-arm64, windows-x86_64. A host mcpp is
+          # WAS CONVENIENT. The release's bundle runs on linux-x86_64,
+          # linux-aarch64, macos-arm64, macos-x86_64 (verified by the
+          # release's candidate run, not scanned) and windows-x86_64. A host mcpp is
           # distributed for and never scanned is a host whose target table is
           # a claim nobody checked.
           #
@@ -220,8 +221,9 @@ jobs:
       matrix:
         include:
           # THE BUILD-HOST AXIS IS THE SET mcpp SHIPS FOR, NOT THE SET THAT
-          # WAS CONVENIENT. `release.yml` publishes four: linux-x86_64,
-          # linux-aarch64, macosx-arm64, windows-x86_64. A host mcpp is
+          # WAS CONVENIENT. The release's bundle runs on linux-x86_64,
+          # linux-aarch64, macos-arm64, macos-x86_64 (verified by the
+          # release's candidate run, not scanned) and windows-x86_64. A host mcpp is
           # distributed for and never scanned is a host whose target table is
           # a claim nobody checked.
           #
@@ -463,13 +465,17 @@ jobs:
           # a claim nobody checked; a host that is scanned and never shipped is
           # coverage spent on a machine no user has.
           #
-          # Derived from release-build.yml's asset names rather than restated here, so
-          # adding a fifth host to the release fails this step until the matrix
-          # covers it.
-          ship=$(grep -oE 'mcpp-\$\{?[A-Za-z_{}. ]*\}?-(linux|macosx|windows)-(x86_64|aarch64|arm64)' \
+          # Derived from release-build.yml rather than restated here: the hosts
+          # the openkal bundle carries a runner for (its check of the bundle's
+          # files, `libexec/okrun/<os>-<arch>/okrun`), so a runner added to the
+          # release fails this step until the matrix covers it. macOS x86_64 is
+          # carried and verified by the release's candidate run on an Intel
+          # runner, and not scanned here: the matrix has no Intel macOS row.
+          UNSCANNED="macos-x86_64"
+          ship=$(grep -oE 'libexec/okrun/(linux|macos|windows)-(x86_64|aarch64)/okrun' \
                    .github/workflows/release-build.yml \
-                 | sed -E 's/.*-(linux|macosx|windows)-/\1-/' \
-                 | sed 's/^macosx-/macos-/' | sort -u)
+                 | sed -E 's#libexec/okrun/##; s#/okrun##; s/^macos-aarch64$/macos-arm64/' \
+                 | grep -vxF "$UNSCANNED" | sort -u)
           scanned=$(awk -F'\t' 'NF>=11 {print $2}' tests/matrix/expected.tsv | sort -u)
           echo "release publishes: $(echo $ship)"
           echo "matrix declares:   $(echo $scanned)"

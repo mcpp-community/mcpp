@@ -1067,7 +1067,7 @@ mcpp build --managed-only          # 或 MCPP_MANAGED_ONLY=1
 
 | 项 | 到达方式 | 不在生态里的理由 |
 |---|---|---|
-| **机器上的 xlings** | 仅当一个 home 的提供者是它时（`[xlings] provider = "xlings"`，在 home 初始化时决定一次；[25](25-home-indices-and-store.md) §5）。否则 registry 由 mcpp 链入的 libxlings 写，没有 xlings 程序参与 *（Unreleased）*。 | 用户自己的 xlings home 被复用，而不是再建一份。这个决定被记录，程序在每次运行时按 mcpp 的需求表核对。 |
+| **机器上的 xlings** | 仅当一个 home 的提供者是它时（`[xlings] provider = "xlings"`，在 home 初始化时决定一次；[25](25-home-indices-and-store.md) §5）。否则 registry 由 mcpp 链入的 libxlings 写，没有 xlings 程序参与 *（2026.12.19.1 起）*。 | 用户自己的 xlings home 被复用，而不是再建一份。这个决定被记录，程序在每次运行时按 mcpp 的需求表核对。 |
 | **一个 Apple SDK** | 经 `xcrun` 定位，从不安装 | 不可再分发。没有东西可以打包，而拒绝会在解析任何载荷之前就点名它。 |
 | **iOS 模拟器运行时** | `simctl`，经由 `xim:apple-simulator-tools` | 同上。 |
 | **一个汇编器（`nasm`）** | 先取被钉住的 `xim:nasm`；只有那条路服务不了时才取宿主的，且**在构建报告里点名**用到的是哪一个 | 一台离线、但本来就装了可用汇编器的机器仍然能构建。它此前是反过来的——见下文。 |

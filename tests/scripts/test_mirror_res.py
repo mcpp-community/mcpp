@@ -17,9 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github/tools/mirror_res.sh"
 VER = "2026.1.2.3"
-ASSETS = [f"mcpp-{VER}-{p}{s}" for p in ("linux-x86_64.tar.gz", "linux-aarch64.tar.gz",
-                                         "macosx-arm64.tar.gz", "windows-x86_64.zip")
-          for s in ("", ".sha256")]
+ASSETS = [f"mcpp-{VER}{p}{s}" for p in ("-openkal-bundle.tar.gz", ".okb") for s in ("", ".sha256")]
 
 GH = r"""#!/usr/bin/env bash
 # gh release download v<ver> -R <repo> -D <dir> -p <name>

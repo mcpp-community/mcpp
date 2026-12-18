@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Render the mcpp-bin AUR package from an immutable release manifest."""
+"""Render the mcpp-bin AUR package from an immutable release manifest.
+
+The package installs mcpp from the release's openkal bundle (manifest schema 2,
+design 2026-12-18 §5.6): the image of the machine's architecture and the Linux
+runner beside it, started by the bundle's launcher.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +22,8 @@ VERSION_RE = re.compile(r"[0-9][0-9A-Za-z.+-]*\Z")
 COMMIT_RE = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
 TOKEN_RE = re.compile(r"[A-Za-z0-9_]+\Z")
 SHA256_RE = re.compile(r"[0-9a-fA-F]{64}\Z")
+# The package's architectures (PKGBUILD `arch`), each a Linux host of the bundle.
+ARCHES = ("x86_64", "aarch64")
 
 
 class RenderError(RuntimeError):
@@ -29,10 +36,10 @@ def fail(message: str) -> NoReturn:
 
 @dataclass(frozen=True)
 class ReleaseAsset:
-    platform: str
-    arch: str
+    form: str
     name: str
     sha256: str
+    hosts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -48,17 +55,10 @@ class DesiredState:
     def package_version(self) -> str:
         return f"{self.version}-1"
 
-    def asset(self, platform: str, arch: str) -> ReleaseAsset:
-        matches = [
-            asset
-            for asset in self.assets
-            if asset.platform == platform and asset.arch == arch
-        ]
+    def asset(self, form: str) -> ReleaseAsset:
+        matches = [asset for asset in self.assets if asset.form == form]
         if len(matches) != 1:
-            fail(
-                f"manifest requires exactly one {platform}/{arch} asset, "
-                f"found {len(matches)}"
-            )
+            fail(f"manifest requires exactly one {form} asset, found {len(matches)}")
         return matches[0]
 
 
@@ -77,7 +77,7 @@ def load_desired_state(path: Path) -> DesiredState:
     if not isinstance(manifest, dict):
         fail("release manifest root must be an object")
     schema = manifest.get("schema")
-    if type(schema) is not int or schema != 1:
+    if type(schema) is not int or schema != 2:
         fail(f"unsupported release manifest schema: {schema!r}")
 
     version = _string_field(manifest.get("version"), "version")
@@ -94,29 +94,30 @@ def load_desired_state(path: Path) -> DesiredState:
     if not isinstance(raw_assets, list):
         fail("manifest assets must be an array")
     assets: list[ReleaseAsset] = []
-    identities: set[tuple[str, str]] = set()
+    forms: set[str] = set()
     names: set[str] = set()
     for index, row in enumerate(raw_assets):
         if not isinstance(row, dict):
             fail(f"manifest asset #{index} must be an object")
-        platform = _string_field(row.get("platform"), f"assets[{index}].platform")
-        arch = _string_field(row.get("arch"), f"assets[{index}].arch")
+        form = _string_field(row.get("form"), f"assets[{index}].form")
         name = _string_field(row.get("name"), f"assets[{index}].name")
         digest = _string_field(row.get("sha256"), f"assets[{index}].sha256")
-        if TOKEN_RE.fullmatch(platform) is None or TOKEN_RE.fullmatch(arch) is None:
-            fail(f"invalid platform/arch token in manifest asset #{index}")
+        hosts = row.get("hosts", [])
+        if TOKEN_RE.fullmatch(form) is None:
+            fail(f"invalid form token in manifest asset #{index}")
+        if not isinstance(hosts, list) or not all(isinstance(h, str) for h in hosts):
+            fail(f"manifest asset #{index} hosts must be an array of strings")
         if Path(name).name != name:
             fail(f"manifest asset name must be a basename: {name!r}")
         if SHA256_RE.fullmatch(digest) is None:
             fail(f"invalid SHA256 in manifest asset #{index}")
-        identity = (platform, arch)
-        if identity in identities:
-            fail(f"duplicate manifest platform/arch: {platform}/{arch}")
+        if form in forms:
+            fail(f"duplicate manifest form: {form}")
         if name in names:
             fail(f"duplicate manifest asset name: {name}")
-        identities.add(identity)
+        forms.add(form)
         names.add(name)
-        assets.append(ReleaseAsset(platform, arch, name, digest.lower()))
+        assets.append(ReleaseAsset(form, name, digest.lower(), tuple(hosts)))
 
     desired = DesiredState(
         schema=schema,
@@ -126,14 +127,13 @@ def load_desired_state(path: Path) -> DesiredState:
         assets=tuple(assets),
         manifest_sha256=hashlib.sha256(raw_bytes).hexdigest(),
     )
-    for arch in ("x86_64", "aarch64"):
-        asset = desired.asset("linux", arch)
-        expected_name = f"mcpp-{version}-linux-{arch}.tar.gz"
-        if asset.name != expected_name:
-            fail(
-                f"manifest Linux {arch} asset must be {expected_name!r}, "
-                f"got {asset.name!r}"
-            )
+    bundle = desired.asset("bundle")
+    expected_name = f"mcpp-{version}-openkal-bundle.tar.gz"
+    if bundle.name != expected_name:
+        fail(f"manifest bundle must be {expected_name!r}, got {bundle.name!r}")
+    for arch in ARCHES:
+        if f"linux-{arch}" not in bundle.hosts:
+            fail(f"the bundle carries no runner for linux-{arch}")
     return desired
 
 
@@ -145,23 +145,17 @@ def _replace_once(text: str, pattern: str, replacement: str, label: str) -> str:
 
 
 def render_pkgbuild(template: str, desired: DesiredState) -> str:
-    x86 = desired.asset("linux", "x86_64")
-    arm = desired.asset("linux", "aarch64")
+    bundle = desired.asset("bundle")
     rendered = _replace_once(
         template, r"^pkgver=.*$", f"pkgver={desired.version}", "pkgver"
     )
     rendered = _replace_once(rendered, r"^pkgrel=.*$", "pkgrel=1", "pkgrel")
+    # source=(bundle, mcpp.sh): the bundle's digest, and the local launcher's SKIP.
     rendered = _replace_once(
         rendered,
-        r"^sha256sums_x86_64=.*$",
-        f"sha256sums_x86_64=('{x86.sha256}')",
-        "sha256sums_x86_64",
-    )
-    rendered = _replace_once(
-        rendered,
-        r"^sha256sums_aarch64=.*$",
-        f"sha256sums_aarch64=('{arm.sha256}')",
-        "sha256sums_aarch64",
+        r"^sha256sums=.*$",
+        f"sha256sums=('{bundle.sha256}' 'SKIP')",
+        "sha256sums",
     )
     return rendered
 

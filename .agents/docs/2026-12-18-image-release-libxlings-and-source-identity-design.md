@@ -5,10 +5,10 @@ status: active
 
 # 生态架构升级：镜像发布、libxlings 与来源身份
 
-**日期：** 2026-12-18 · **状态：** 实施中（修订 9，含七次自审） ·
+**日期：** 2026-12-18 · **状态：** 实施中（修订 13，含七次自审） ·
 **相关规范：** SPEC-001（包身份与 Form A）、SPEC-004（§8.2 可赋值宏、§9.10 索引与工作空间层、§12 依赖）、SPEC-010（home 初始化）、SPEC-013（平台、运行器与载体）、SPEC-014（打包、启动器、`--systems`）、SPEC-016（目标的行与层级）、SPEC-017（测试的选择）、SPEC-020（路径与对象）；xlings 的 `docs/specs/libxlings.md`、`xlings-toml.md`、`upgrade-and-compatibility.md`、`interface-ndjson-v1.md`、`store-roots.md` ·
 **相关用法：** docs/01、05、06、07、08、10、12、20、21、23、25、30、35、41、50、51、90、92 及其中文对照 ·
-**相关 issue：** xlings#780；mcpp#1080、#1081、#1083、#1085、#1087、#1088、#1089、#1090、#1091、#1094、#1095、#1096、#1098、#1099、#1100、#1101、#1102、#1008、#1041；xlings#741（UP-C2 至 UP-C6）、#775、#776 ·
+**相关 issue：** xlings#780、#782；mcpp#1080、#1081、#1083、#1085、#1087、#1088、#1089、#1090、#1091、#1094、#1095、#1096、#1098、#1099、#1100、#1101、#1102、#1008、#1041；xlings#741（UP-C2 至 UP-C6）、#775、#776 ·
 **对照：** xlings 2026.12.18.1 的发布形态；xlings 设计 2026-12-14 §5.16（mcpp 作为 libxlings 的使用者）与 2026-12-15（`xlings.toml` 第二版）；2026-10-16 provider 端口；2026-12-08 实例身份；HuxerUI 在 macOS 上以 Xcode 外壳集成 mcpp 的 iOS 构建
 
 ## 修订记录
@@ -26,6 +26,7 @@ status: active
 | 9 | 2026-12-18 | 实施中的测量写回：§10 的已有结果（V3 前半、V6、V7 本地部分、V8）；§5.8 编译用的副本改为先到达者，理由写明；§5.14 增加第 8 项（托管的安装脚本与发布校验）；§16 的状态 |
 | 10 | 2026-12-19 | M7 的实施与测量写回（§10）：文件给出的环境需要 libxlings 的 `install::declared`（声明与锁只读）与由 bundle 建立 home 的选项，两者并入 xlings 的 PR（协议 1.24）；文件给出的环境的运行时取默认环境；bundle 导入的运行时与离线泄漏的修复；M7 完成 |
 | 11 | 2026-12-19 | M9 的实施与测量写回：registry 的入口是钉版的 okrun，较早的 registry 的名字随入口改指（xlings 一侧）；陈述只在变化时把已建立的 registry 带到陈述，上游先读后写；冷 home 的只读查询不建立 registry；内置 registry 经实测不放进机器级的作用域（§5.13），§5.7 的表、§7 的兼容项与 V19 随之改写 |
+| 13 | 2026-12-19 | M13 的实施与测量写回（§5.6）：发布的渠道多出两个本仓库之外的读者（Homebrew 的 tap、Nix 的 flake），各一个 PR，在新旧两种形态下都成立；`mcpp-release.json` 的模式 2 与它的六个读者；候选增加 Intel macOS 一行，bundle 的宿主由它自己的运行器给出；发布之前的读者对模式 1 的发布写明不做什么。D9 的链接在 Windows 上带上引擎旁的库（§10）；xlings#782 并入 xlings 的 PR（§5.14 第 9 项）；版本定为 2026.12.19.1 |
 | 12 | 2026-12-19 | D28 的实施与测量：整文件锁只取 `flock` 会破坏 openkal 的契约，改为 Linux 上先取 OFD、再取 `flock`，修订 11 否定它的 NFS 理由不成立；macOS 经 CI 实测是一族锁，不改；mcpp 的锁与命令行上限经 `mcpplibs.os`，`src/native` 删除。§11 的次序改回先 xlings 后 mcpp：扫描的修正已随 mcpp 2026.12.18.1 发布 |
 
 ## 1. 范围
@@ -286,17 +287,23 @@ mcpplibs.os      = "0.4.14"
 
 | 渠道 | 今天 | 本轮之后 |
 |---|---|---|
-| xim-pkgindex 的 `mcpp` | 每个平台一个归档 | okb；条目由 `mcpp emit xpkg` 生成；索引的 `requires.xlings.min` 为第一个读这种条目的 xlings |
-| 安装脚本 | 按宿主取归档，内含 xlings | 取 bundle，校验 sidecar，展开到 `~/.mcpp`；Linux 与 macOS |
+| xim-pkgindex 的 `mcpp` | 每个平台一个归档 | okb；每个平台表一个条目，GLOBAL 与 CN 两个地址，bundle 在该系统上运行的每个架构同一份摘要（xlings 的发布为 `xim:xlings` 写的形状），由发布的 `index_pr.py` 从封存的清单写出；recipe 把它存为 `mcpp.okb`，以 `format = "ok"` 登记，读不了这种条目的客户端得到一句「先更新 xlings」；索引的客户端下限（xlings 2026.12.18.1）读得了它 |
+| 安装脚本 | 按宿主取归档，内含 xlings | 取 bundle（版本名或无版本的别名），校验 sidecar，展开到 `~/.mcpp`；Linux 与 macOS 的两种架构；此前的版本仍取它的归档 |
 | Windows | 经 xlings | 经 xlings；bundle 可手工展开（`bin/mcpp.exe` 是启动器） |
-| PyPI | 每个平台一个 wheel | 每个平台一个 wheel，由 bundle 裁出：该宿主的 okrun 与该架构的镜像 |
-| AUR `mcpp-bin` | 取 Linux 归档 | 取 bundle，装入该架构的 okrun 与镜像 |
-| 镜像站 | 四个归档 | bundle 与 okb |
-| 自举与 CI | 按宿主取归档与 xlings | 六处改为取 bundle；`check_version_pins.sh` 的 xlings 模式删除 |
+| PyPI | 每个平台一个 wheel | 每个 bundle 宿主一个 wheel，由 bundle 裁出：该宿主的 okrun、该架构的镜像与启动 okrun 的 Python 启动器；macOS 的标记取运行器自己写的最低版本 |
+| AUR `mcpp-bin` | 取 Linux 归档 | 取 bundle，装入启动器、该架构的镜像与 Linux 的 okrun；`mcpp-git` 不再随包带 xlings；`mcpp-m` 按发布的源码包构建，它的版本与摘要随 Z2 前移 |
+| Homebrew（`mcpp-community/homebrew-mcpp`） | 三个平台归档 | 取 bundle，只装本机运行的三样；更新脚本按发布的形态写出 formula 的发布块，`install` 两种树都接受 |
+| Nix（`mcpp-community/nix-mcpp`） | 读清单模式 1 的三个归档 | 读模式 1 与 2；模式 2 装 bundle 中本系统的三样，flake 的系统由 bundle 的宿主给出（增加 x86_64-darwin） |
+| 镜像站 | 四个归档 | bundle 与 okb，各带 sidecar |
+| 自举与 CI | 按宿主取归档与 xlings | 取发布物的各处先取 bundle、没有时取归档（`install_pinned_mcpp.sh`、升级车道、Termux 车道）；全新安装车道用 xlings 2026.12.19.1（索引的客户端下限之上）并增加 `install.sh` 一条；`check_version_pins.sh` 的 xlings 模式已删除 |
 
 经 xlings 安装的 mcpp 在初始化时复用安装它的那个 home（§5.13）；索引的下限同时不低于满足 mcpp 需求表的第一个 xlings，所以这条渠道上不会出现「xlings 太旧」。经 bundle 安装的 mcpp 在机器上有满足需求的 xlings 时同样复用，否则用内置的 registry。
 
-`mcpp-release.json` 的模式版本加一。读旧模式的只有本仓库的三个工具，随 PR 一起改。
+**`mcpp-release.json` 的模式 2。** 每个资产一行，`form` 为 `bundle` 或 `okb`，两者都必需；bundle 一行另有 `hosts`（它带运行器的 `<os>-<arch>`）与 `arches`（它带镜像的架构），由生成器从归档本身读出。读者以此为准而不各自写死宿主：PyPI 的 wheel、Nix 的系统、AUR 的架构检查、索引的条目都由 `hosts` 推出。模式 1 的读者有六个，不是三个：本仓库的生成器、`notify_packages.py`、`index_pr.py`、PyPI 的构建器、AUR 的渲染器，与 Nix 的 flake；Homebrew 读 sidecar，不读清单。本仓库的五个随本 PR 改为只读模式 2；两个下游仓库各一个 PR，两种模式都读，在本次发布之前合入，发布后的自动更新把它们推到新形态。
+
+**发布之前的读者。** 本 PR 合入后、下一个发布之前，最新的发布仍是模式 1。PyPI 的拉取请求检查此时只跑构建器的契约测试，并以一条说明写明不构建 wheel；AUR 的定时对账把它报告为「最新的发布早于 bundle，已发布的包不变」的无操作。两者在发布事件上对模式 1 都是错误，不是退路。
+
+**宿主。** bundle 带五个宿主的运行器：Linux 与 macOS 的两种架构、Windows 的 x86_64；Intel macOS 的运行器是平台服务的 planned 行所构建的（docs/10）。候选因此在五个宿主上运行，Intel macOS 用 `macos-15-intel`；它与 Windows 没有此前发布可升级。目标矩阵不扫描 Intel macOS，它的检查以 `UNSCANNED` 写明这一例外，其余宿主仍要求「发布的与扫描的是同一组」。
 
 ### 5.7 `mcpp.toml` 的 `[xlings]`
 
@@ -571,6 +578,7 @@ xlings 的 PR 一并处理 xlings#780 列出的七项与验证中发现的第 8 
 | 5 | 没有 `etc/ssl/certs` 的裸根里每次下载都失败，有的失败约 18 分钟才结束 | 找不到系统的信任根时退回 home 里 `ca-certificates` 载荷的证书（与沙箱的代码同一个查找），仍没有则立即失败并写出 `xlings install ca-certificates` 与 `SSL_CERT_FILE`。证书校验失败不重试：重试不改变结果，18 分钟来自对每个镜像源与每次重试都等到超时 | e2e：裸根里有 `ca-certificates` 载荷时下载成功；没有时一次失败，在数秒内结束并写出命令 |
 | 6 | 验收中 `SubosPerf.RootEntryWithACheckedPayloadClosure…` 一次以 139 结束，未留下现场 | 验收的运行在进程因信号结束时保留核心转储并以调试器取出各线程的栈，随运行的报告一起上传；该用例在每个阶段写一行进度 | 下一次复现时报告里有栈；在此之前该项保持打开，写明缺什么 |
 | 7 | 2026.12.18.1 的 `payload_door` 给 door 设可执行位，没有回归测试 | 单元：放置后的 door 的权限位是 `owner_all`、组与其他人的读和执行 | 该单元测试 |
+| 9 | xlings#782：`quick_install.ps1` 在 Windows PowerShell 5.1 上装不了任何版本。探测以 `Invoke-WebRequest -Headers @{ Range = ... }` 设置区间，而 5.1 的 `HttpWebRequest` 把 `Range` 列为受限头，请求发出之前就抛出；外层把一切异常写成「release not found」 | 探测改用 `HttpWebRequest.AddRange(0, 0)`，两种运行时都接受；只有 404 写作找不到，其余失败写出所访问的地址与请求自己的错误；`XLINGS_BASE_URL` 给出的来源同样探测，于是已在 `powershell.exe` 下运行的安装测试覆盖探测 | 安装测试在 5.1 与 7 下各装一次；版本不存在时报告 404，来源不应答时写出地址且不说找不到；本地以 pwsh 对本地服务器实测三种情形 |
 | 8 | 2026.12.18.1 只发布 bundle 与 okb，而网站托管的一行安装脚本是更早的副本，只认按平台的归档：Windows 与 Unix 的一行安装都以「找不到资产」失败（一个依赖仓库的 Windows CI 实测） | 托管的副本换成仓库 `tools/other/` 的两个脚本（已在网站仓库合入）；发布的校验增加一步：取托管的两个脚本，核对它们与发布提交里的脚本逐字节相同，不同则发布失败并写出要同步的文件 | 发布校验的那一步；对上一个发布手动运行一次 |
 
 ## 6. 诊断
@@ -737,6 +745,8 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | 锁的互斥（D28） | 本机实测：一个进程持有 `flock` 时另一个进程对同一文件取 OFD 写锁成功，反过来也成功；同一个打开的文件描述可以同时持有两者。openkal-linux 0.28.1 的 `kal_fs_lock` 只取 OFD。macOS 15（openkal-macos 的 CI）：OFD 的整文件锁排斥 `flock`，两个次序都是，区间锁也排斥 | openkal-linux 0.28.2：整文件锁先取 OFD、再取 `flock`（`tests/a_whole_file_lock_excludes_the_kernels_flock`，在 0.28.1 上失败、在 0.28.2 上通过）；openkal-macos 只加测试；mcpp 的锁改为 `mcpplibs.os` 的 `fs::lock`，`src/native` 删除 |
 | 镜像形态的自构建（M10） | 以本轮的 mcpp 构建 `x86_64-openkal`：宿主事实改为运行期之后通过编译；封装（okld check）拒绝 `mcpplibs.os` 在镜像里不定义的名字：`posix::set_creation_mask` 与 `windows::` 的代码页、长路径、注册表、可写的盘符（os 的设计：镜像不调用 Win32，这些是 okrun 或原生构建的事）。镜像经 okrun 运行，`self env` 与原生逐字相同；构建一个工程时，规则启动的 `engine/epoch-4/mcpp` 是镜像文件本身，不能执行；改为运行器加启动记录之后，运行器的副本没有可执行位（镜像里的 `copy_file` 不带权限） | 这五个 Win32 事实保留为原生 Windows 构建的编译期分支，镜像取旁边已有的退路，`self doctor` 说明长路径在镜像里不可知；`--system` 在镜像里报告不能设置创建掩码；引擎链接按 D9；复制之后以 `mcpplibs::os::fs::set_executable` 标记。镜像构建并运行一个工程通过 |
 | V1（本地） | 引擎经构建目录的链接启动 30 次（`--version`）：镜像形态（运行器加启动记录）中位 1.4 ms、p90 1.6 ms；原生 1.1 ms、1.2 ms | 每步多 0.3 ms，每个编译步骤启动引擎一至三次，相对编译本身可以忽略：在预算内，不需要 `mcpp-step` |
+| D9 的链接在 Windows 上（CI） | 测量 Windows 工具运行时的工作流（`measure-windows-tool-crt`）隐藏系统目录里的 VC++ 运行库后，经图运行 moc 与 lrelease 的两步以 0xC0000135（找不到 DLL）结束：候选是旁边放着自己的 C++ 运行库的原生 mcpp.exe，图启动的是 `engine/epoch-N/mcpp.exe`，那里只有程序。此前经图启动的是引擎自己的路径，所以未暴露；`$mcpp` 规则一直经链接，同样受影响，只是这一测量不运行它们 | 原生引擎所在的宿主没有记录的库路径（没有 rpath）时，链接旁边放入引擎目录里的每个 `.dll`（硬链接，做不到时复制），条件取自工具链模型的宿主事实而不点名系统；镜像形态不需要，运行器是静态的 |
+| 发布的形态（M13，本地） | 以本轮的 bundle（五个宿主的运行器、两个架构的镜像）生成模式 2 的清单：`hosts` 与 `arches` 从归档读出；由它裁出五个 wheel，Linux x86_64 的装进一个 venv 后 `mcpp --version` 回答版本，`self env` 的 home 是用户的 `~/.mcpp`；macOS 两个运行器的 `LC_BUILD_VERSION` 都是 14.0 | wheel 的 macOS 标记取运行器写的最低版本；候选与各渠道的实机安装由发布的候选与发布后的全新安装车道验证 |
 
 ## 11. 发布顺序
 
@@ -1010,7 +1020,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | X8 | 作用域的原子操作（位置作为值、安装而不激活、`[[index]]` 的目录与 store、回答 home）与只读体检的接口能力 | xlings | X4、P1 | P1 列出的缺项全部有能力与用例 | 完成（M7 补入按声明与锁安装的 `install::declared`、由 bundle 建立 home，协议 1.24）：`Home::project`（声明与状态目录分别给出，home 的已知项目记录状态目录）；安装而不激活与按路径查询沿用既有的选项；`[[index]]` 按 `index_repos` 的形状读，`dir` 与 `store` 已在其中；只读体检沿用 `self_doctor` 能力 |
 | X9 | 库与接口同词表：缺的接口能力、两种方式的一致性测试 | xlings | X4、X8 | 一致性测试通过并进 CI | 完成：七个读操作两种方式的记录一致；新增能力十三个，协议 1.22 |
 | X11 | xlings#780 的第 1、2、3、5、6、7、8 项（§5.14） | xlings | — | §5.14 每项的验证 | 完成：各项的测试本地通过；第 6 项在下一次复现之前保持打开（报告里会有栈）；第 8 项的校验对上一个发布不成立，见 §10 |
-| X10 | 规范、接口清单；合入并发布 | xlings | X2 至 X9、X11、I2 | CI 全绿、自审、发布 | 未开始 |
+| X10 | 规范、接口清单；合入并发布 | xlings | X2 至 X9、X11、I2 | CI 全绿、自审、发布 | 进行中：版本 2026.12.19.1，xlings#782 并入（§5.14 第 9 项），CI 运行中 |
 | M0 | 依赖对齐：集合 `mcpplibs.mwrap`、`cmdline` 0.6.0、`os` 0.4.14、默认平台 0.33.x、自举 2026.12.13.2 | mcpp | — | 全量构建 | 完成：GCC `--strict` 构建通过 |
 | M1 | 来源身份（D12 至 D15）与六个 issue 的用例 | mcpp | — | 各 issue 的复现成为通过的用例 | 完成：#1089、#1098、#1099、#1088、#1101 各有用例；#1008 不再复现（V8） |
 | M2 | 头目录的系统属性 | mcpp | M1 | V7 | 完成：系统属性按来源；层的供给者编译自己时保持 `-I`；本地 e2e 通过（V7 的本地部分） |
@@ -1024,12 +1034,14 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | M10 | openkal 目标、`self_command()`、默认平台、启动器的启动名、宿主事实改为运行期（§10「镜像形态的宿主判断」）、锁的互斥（D28） | mcpp、openkal-linux、openkal-macos | I3、P3 | 镜像形态的 mcpp 自构建；V1 的预算 | 进行中：默认平台与启动名已在前面的提交完成；D28 完成（openkal-linux 0.28.2，mcpp 的锁与命令行上限经 `mcpplibs.os`，`src/native` 删除）；宿主事实改为运行期、D9 与 V1 完成，镜像在 Linux 上构建并运行一个工程（本地）；V2、V4 与其他宿主上的镜像由 M12 的车道验证 |
 | M11 | iOS：宿主图的环境、真机的脚本与层级 | mcpp | P5 | `ci-macos-ios` 的新断言；真机的脚本是 SKIP | 未开始 |
 | M12 | CI 的车道：一致性测试、复用与版本差、故障注入、镜像车道、升级的两个方向、Luban 系统里的复用 | mcpp | M6 至 M10 | 各车道通过；V20 | 未开始 |
-| M13 | 发布的四段、全部取包的 workflow、渠道的工具 | mcpp | M9、M10 | 候选在四个宿主上通过 bundle 与 okb 两条入口 | 未开始 |
-| M14 | 规范、两种语言的文档、CHANGELOG、版本；libxlings 换成标签；合入并发布 | mcpp | 以上全部、X10 | CI 全绿、自审、发布；发布开出索引的 PR | 未开始 |
+| M13 | 发布的四段、全部取包的 workflow、渠道的工具 | mcpp | M9、M10 | 候选在五个宿主上通过 bundle 与 okb 两条入口 | 实现完成（§5.6）：打包与候选、清单模式 2 与本仓库的五个读者、install.sh、镜像、取发布物的各处、全新安装车道；候选的实机结果待 CI |
+| H1 | Homebrew 的 formula 取 bundle，更新脚本按形态写发布块 | homebrew-mcpp | M13 | tap 的 CI；发布后的更新写出 bundle 形态，`macos-brew-fresh` 车道通过 | 进行中：mcpp-community/homebrew-mcpp#1 |
+| N1 | Nix 的 flake 读清单模式 1 与 2 | nix-mcpp | M13 | flake 的 CI；发布后的 bump 构建并运行 | 进行中：mcpp-community/nix-mcpp#1 |
+| M14 | 规范、两种语言的文档、CHANGELOG、版本；libxlings 换成标签；合入并发布 | mcpp | 以上全部、X10、H1、N1 | CI 全绿、自审、发布；发布开出索引的 PR | 进行中：版本 2026.12.19.1，文档与规范中的 Unreleased 换成版本 |
 | G1 | §5.11 第 5 至 8 条；`dist-apple` 的文档 | mcpp-plugins | 开发无依赖；合入在 M14 之后 | 以发布的 mcpp 验证 | 未开始 |
-| K1 | `mcpp` 条目改为 okb | xim-pkgindex | M14 | 从索引安装到新版本，初始化时复用安装它的 home | 未开始 |
+| K1 | `mcpp` 条目改为 okb | xim-pkgindex | M13（recipe）、M14（条目） | 从索引安装到新版本，初始化时复用安装它的 home | 进行中：recipe 的 install 与 config 接受 okb，autoupdate 指向 okb；版本条目由发布写出 |
 | Z1 | 生态核对：mcpp-plugins、mcpp-index 的矩阵、从上一个发布升级、国内镜像的全新安装 | 各仓库 | K1、G1 | 全部通过 | 未开始 |
-| Z2 | 两次钉版：mcpp 的自举钉版；xlings 对 mcpp 的钉版，并删除它改写启动器的脚本 | mcpp、xlings | Z1 | 两个仓库的 CI | 未开始 |
+| Z2 | 两次钉版：mcpp 的自举钉版（CI 自举用的 xlings 一同前移到索引下限之上）；xlings 对 mcpp 的钉版，并删除它改写启动器的脚本；AUR `mcpp-m` 前移到本次发布的源码包与摘要 | mcpp、xlings | Z1 | 两个仓库的 CI | 未开始 |
 
 ### 依赖
 
@@ -1059,7 +1071,8 @@ flowchart LR
   P5[P5 定因] --> M11
   M7 & M9 & M10 --> M12
   M9 & M10 --> M13
-  M12 & M13 & X10 --> M14[M14 mcpp 发布]
+  M13 --> H1[H1 Homebrew] & N1[N1 Nix]
+  M12 & M13 & X10 & H1 & N1 --> M14[M14 mcpp 发布]
   M14 --> K1 --> Z1 --> Z2
   G1 --> Z1
 ```

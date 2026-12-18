@@ -138,7 +138,7 @@ and not for one that has never been built.
 ## Default versions (2026.11.21.1+)
 
 A default — the toolchain a first run installs, the bootstrap tools (ninja,
-patchelf, and okrun, the entry of mcpp's registry *(Unreleased)*) — is the newest release of its upstream when mcpp is released,
+patchelf, and okrun, the entry of mcpp's registry *(2026.12.19.1+)*) — is the newest release of its upstream when mcpp is released,
 verified by mcpp's CI and canaries. A newer or an experimental version is
 stated by the user (`[toolchain]`, an xlings package); mcpp does not default to
 one. The defaults are the `[[default]]` entries of the built-in table

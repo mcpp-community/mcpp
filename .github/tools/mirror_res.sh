@@ -6,8 +6,7 @@
 #
 # Generic over <project> — currently `xlings` and `mcpp`. Tag scheme on
 # xlings-res/<project> is the BARE version (e.g. 0.4.63 / 0.0.82); the upstream
-# source tag is v<version>. Asset filenames are identical on both ends (the
-# xlings-res convention `<project>-<ver>-<platform>.<ext>` matches upstream).
+# source tag is v<version>. Asset filenames are identical on both ends.
 #
 # Usage: tools/mirror_res.sh <project> <version>      # e.g. mcpp 0.0.82
 # Auth:  GitHub  XLINGS_RES_TOKEN (write to xlings-res), or a `gh` login.
@@ -32,18 +31,19 @@ set -euo pipefail
 PROJ="${1:?usage: mirror_res.sh <project> <version>}"
 VER="${2:?usage: mirror_res.sh <project> <version>}"
 
-# ── Per-project defaults (source repo + platform asset list) ──────
+# ── Per-project defaults (source repo + asset list) ──────
+# Both projects release the two forms of their ok images (mcpp design 2026-12-18
+# §5.6): the openkal bundle, which the install scripts fetch, and the okb, which
+# the index names; each with the .sha256 sidecar the installers check, so the
+# xlings-res release stays byte-for-byte equivalent to upstream.
 case "$PROJ" in
-  xlings)
-    : "${SRC_REPO:=openxlings/xlings}"
-    DEFAULT_ASSETS="xlings-${VER}-linux-x86_64.tar.gz xlings-${VER}-linux-aarch64.tar.gz xlings-${VER}-macosx-arm64.tar.gz xlings-${VER}-windows-x86_64.zip"
-    ;;
-  mcpp)
-    : "${SRC_REPO:=mcpp-community/mcpp}"
-    # mcpp ships a .sha256 sidecar next to each archive; mirror both so the
-    # xlings-res/mcpp release stays byte-for-byte equivalent to upstream.
-    p="mcpp-${VER}"
-    DEFAULT_ASSETS="${p}-linux-x86_64.tar.gz ${p}-linux-x86_64.tar.gz.sha256 ${p}-linux-aarch64.tar.gz ${p}-linux-aarch64.tar.gz.sha256 ${p}-macosx-arm64.tar.gz ${p}-macosx-arm64.tar.gz.sha256 ${p}-windows-x86_64.zip ${p}-windows-x86_64.zip.sha256"
+  xlings|mcpp)
+    case "$PROJ" in
+      xlings) : "${SRC_REPO:=openxlings/xlings}" ;;
+      mcpp)   : "${SRC_REPO:=mcpp-community/mcpp}" ;;
+    esac
+    p="${PROJ}-${VER}"
+    DEFAULT_ASSETS="${p}-openkal-bundle.tar.gz ${p}-openkal-bundle.tar.gz.sha256 ${p}.okb ${p}.okb.sha256"
     ;;
   *)
     echo "[mirror] unknown project '$PROJ' (expected xlings|mcpp)" >&2

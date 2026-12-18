@@ -1230,7 +1230,7 @@ reason it cannot.
 
 | item | route | the reason it is not the ecosystem's |
 |---|---|---|
-| **the machine's xlings** | only where a home's provider is it (`[xlings] provider = "xlings"`, decided once when the home is initialized; [25](25-home-indices-and-store.md) §5). Otherwise the registry is written by the libxlings mcpp links, and no xlings program takes part *(Unreleased)*. | A person's own xlings home is reused rather than duplicated. The decision is recorded, and the program is checked against mcpp's requirement table on every run. |
+| **the machine's xlings** | only where a home's provider is it (`[xlings] provider = "xlings"`, decided once when the home is initialized; [25](25-home-indices-and-store.md) §5). Otherwise the registry is written by the libxlings mcpp links, and no xlings program takes part *(2026.12.19.1+)*. | A person's own xlings home is reused rather than duplicated. The decision is recorded, and the program is checked against mcpp's requirement table on every run. |
 | **an Apple SDK** | located through `xcrun`, never installed | Not redistributable. There is nothing to package, and the refusal says so before any payload is resolved. |
 | **the iOS simulator runtime** | `simctl`, through `xim:apple-simulator-tools` | The same. |
 | **an assembler (`nasm`)** | the pinned `xim:nasm` first; the host's only when that route could not serve, and **named in the build report** when it is used | An offline machine that already has a usable assembler can still build. It used to be the other way round -- see below. |

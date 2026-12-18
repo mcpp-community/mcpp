@@ -244,29 +244,26 @@ def _sidecar_digest(path: Path, primary_name: str) -> str:
 def validate_release_assets(
     desired: DesiredState, assets_dir: Path
 ) -> dict[str, str]:
-    validated: dict[str, str] = {}
-    for arch in ("x86_64", "aarch64"):
-        asset = desired.asset("linux", arch)
-        payload = assets_dir / asset.name
-        sidecar = assets_dir / f"{asset.name}.sha256"
-        if not payload.is_file():
-            permanent(f"missing release payload: {asset.name}")
-        if not sidecar.is_file():
-            permanent(f"missing release sidecar: {sidecar.name}")
-        sidecar_digest = _sidecar_digest(sidecar, asset.name)
-        actual_digest = _sha256_file(payload)
-        if sidecar_digest != asset.sha256:
-            permanent(
-                f"sidecar/manifest SHA256 mismatch for {asset.name}: "
-                f"{sidecar_digest} != {asset.sha256}"
-            )
-        if actual_digest != asset.sha256:
-            permanent(
-                f"payload/manifest SHA256 mismatch for {asset.name}: "
-                f"{actual_digest} != {asset.sha256}"
-            )
-        validated[arch] = actual_digest
-    return validated
+    asset = desired.asset("bundle")
+    payload = assets_dir / asset.name
+    sidecar = assets_dir / f"{asset.name}.sha256"
+    if not payload.is_file():
+        permanent(f"missing release payload: {asset.name}")
+    if not sidecar.is_file():
+        permanent(f"missing release sidecar: {sidecar.name}")
+    sidecar_digest = _sidecar_digest(sidecar, asset.name)
+    actual_digest = _sha256_file(payload)
+    if sidecar_digest != asset.sha256:
+        permanent(
+            f"sidecar/manifest SHA256 mismatch for {asset.name}: "
+            f"{sidecar_digest} != {asset.sha256}"
+        )
+    if actual_digest != asset.sha256:
+        permanent(
+            f"payload/manifest SHA256 mismatch for {asset.name}: "
+            f"{actual_digest} != {asset.sha256}"
+        )
+    return {"bundle": actual_digest}
 
 
 def select_complete_release(
@@ -291,6 +288,20 @@ def select_complete_release(
         if "mcpp-release.json" in names:
             selected = release
             break
+    # The package is cut from the openkal bundle (manifest schema 2). The newest
+    # release before the bundle is one this reconciler cannot render, and the
+    # package the previous reconciler published for it stays: nothing to do, said.
+    if selected is not None and not any(
+        isinstance(name, str) and name.endswith("-openkal-bundle.tar.gz")
+        for name in (
+            item.get("name") for item in selected["assets"] if isinstance(item, dict)
+        )
+    ):
+        raise ReconcileFailure(
+            f"the newest complete release {selected.get('tag_name')!r} predates the "
+            "openkal bundle this package is cut from; the published package stays",
+            Classification.NOOP,
+        )
     if selected is None:
         raise ReconcileFailure(
             "no complete stable release with mcpp-release.json is available",
@@ -520,18 +531,17 @@ def acquire_desired_snapshot(
     else:
         assets_dir = work_dir / "assets"
         release_names = _release_asset_names(release) if release is not None else None
-        for arch in ("x86_64", "aarch64"):
-            asset = desired.asset("linux", arch)
-            for name in (asset.name, f"{asset.name}.sha256"):
-                if release_names is not None and name not in release_names:
-                    permanent(f"selected GitHub release inventory is missing {name}")
-                _download_release_asset(
-                    runner,
-                    repository=repository,
-                    tag=desired.tag,
-                    name=name,
-                    destination=assets_dir,
-                )
+        asset = desired.asset("bundle")
+        for name in (asset.name, f"{asset.name}.sha256"):
+            if release_names is not None and name not in release_names:
+                permanent(f"selected GitHub release inventory is missing {name}")
+            _download_release_asset(
+                runner,
+                repository=repository,
+                tag=desired.tag,
+                name=name,
+                destination=assets_dir,
+            )
     validate_release_assets(desired, assets_dir)
     return DesiredSnapshot(desired, manifest_path, assets_dir, release)
 
@@ -838,8 +848,7 @@ def write_report(report: dict[str, Any], json_path: Path | None, summary: Path |
             ("observed RPC", report.get("observed_rpc_version")),
             ("observed git", report.get("observed_git_version")),
             ("manifest SHA256", report.get("manifest_sha256")),
-            ("x86_64 SHA256", report.get("asset_sha256", {}).get("x86_64")),
-            ("aarch64 SHA256", report.get("asset_sha256", {}).get("aarch64")),
+            ("bundle SHA256", report.get("asset_sha256", {}).get("bundle")),
             ("remote commit", report.get("remote_commit")),
             ("push retries", report.get("push_retries")),
             ("RPC polls", report.get("rpc_polls")),

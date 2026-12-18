@@ -4,7 +4,7 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [Unreleased]
+## [2026.12.19.1] - 2026-12-19
 
 ### Added
 
@@ -107,6 +107,16 @@
   entry on its first run: okrun is installed, the names follow it, and `registry/bin/xlings` is
   removed. A made registry is brought to config.toml's statement when the statement changes, not on
   every run, so a build no longer waits for an install in the same home to state an unchanged list.
+- A release is mcpp's ok images in two forms, packed on one Linux machine: the openkal bundle
+  `mcpp-<version>-openkal-bundle.tar.gz` (the images of x86_64 and aarch64, the runner of Linux and
+  macOS on both architectures and of Windows on x86_64, and the launchers), also under the
+  versionless name `mcpp-openkal-bundle.tar.gz`, and the okb `mcpp-<version>.okb`. The per-platform
+  archives are no longer published. The candidate is installed and run on those five hosts before
+  the release is created. `install.sh` installs the bundle (and an earlier version's archive), also
+  on Intel Macs; Homebrew, the AUR `mcpp-bin`, Nix and PyPI install it, the wheels cut one per host;
+  the xim index's entry is the okb, which the client starts with its runner. `mcpp-release.json` is
+  schema 2: each asset has a `form`, and the bundle lists the hosts it has a runner for and the
+  architectures it has an image of (docs/92).
 
 ### Deprecated
 
@@ -120,6 +130,9 @@
 
 ### Fixed
 
+- The build directory's link to a native engine on Windows carries the libraries beside the engine:
+  a graph whose steps start the link failed with 0xC0000135 where the engine's own C++ runtime sat
+  beside it and the system held none.
 - `mcpp fetch --from <bundle>` on a new home makes mcpp's registry from the bundle's index snapshots:
   the default environment binds to the runtime the snapshots name. Made at the first adoption
   instead, its runtime was the built-in one where there was no network, which the bundle does not

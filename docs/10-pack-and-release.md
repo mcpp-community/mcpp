@@ -904,7 +904,7 @@ The other legs are planned one after another and built at once
 directory, picks the architecture directory from `uname -m` (`x86_64`, `amd64`
 → `x86_64`; `aarch64`, `arm64` → `aarch64`), hands a Git Bash, MSYS or Cygwin
 shell to `bin/<name>.exe`, and starts the runner on the image there with its
-own arguments. Where the platform's runner states `argv0` (Unreleased; docs/35),
+own arguments. Where the platform's runner states `argv0` (2026.12.19.1; docs/35),
 the launchers tell the image the name they were started under -- the POSIX
 script its `$0`, which is a link's name when a link was started, the Windows
 launcher its own `argv[0]` -- so a program that dispatches by its name runs
@@ -931,13 +931,20 @@ first argument names, as `okrun` does — into `libexec/<runner>/<os>-<arch>/`.
 Each runner is built on its row (`<arch>-linux-musl`, `<arch>-macos`,
 `<arch>-windows-gnu`) over the platform's hosted arrangement, so the same
 program results whichever machine packs, with no SDK or C run-time of that
-system; a Linux runner is static. A row this mcpp builds no program for
-(`x86_64-macos`, planned), or a system the platform's carrier does not exist for,
-is left out with a warning: a carrier that names no `hosts` is the runner's
+system; a Linux runner is static. A planned row the platform serves
+(`x86_64-macos`) is built for it. A row this mcpp builds no program for, or a
+system the platform's carrier does not exist for, is left out with a warning: a carrier that names no `hosts` is the runner's
 program and exists where the runner does (`runner.hosts`; openkal-platform's
 names no `windows-aarch64`, so `aarch64-windows-gnu`, a row this mcpp builds,
 gets no runner from it). An image built on a Windows host is not the bytes of one built
 elsewhere (#850): pack trees on Linux or macOS.
+
+mcpp's own release is this form (2026.12.19.1+; [92](92-release.md)):
+`mcpp pack --target x86_64-openkal --target aarch64-openkal --mode self-contained
+--systems linux,macos,windows` on one Linux machine gives
+`mcpp-<version>-openkal-bundle.tar.gz`, the tree `install.sh`, Homebrew, the AUR,
+Nix and PyPI install, and `--pkg-format okb` gives `mcpp-<version>.okb`, the
+package the xim index names.
 
 **What `all` names is the system table (mcpp 2026.11.12.1+).** Every system
 the table states (`[[platform.system]]`, built-in or a platform's) and every
@@ -955,8 +962,7 @@ has the runner (the legs' architectures × the platform's `runner.hosts`).
 
 ```
       Packed target/dist/hello-0.1.0-openkal-bundle-all
-     Runs on linux-aarch64, linux-x86_64, macos-aarch64, windows-x86_64
- Not covered macos-x86_64 (no runner row: this mcpp builds no program for x86_64-macos)
+     Runs on linux-aarch64, linux-x86_64, macos-aarch64, macos-x86_64, windows-x86_64
 ```
 
 A platform that states no `runner.hosts` is read as every system of each

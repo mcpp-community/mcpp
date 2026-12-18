@@ -61,31 +61,29 @@ class Fixture:
         self.assets = root / "assets"
         self.assets.mkdir()
         self.manifest_path = root / "mcpp-release.json"
-        self.rows: list[dict[str, str]] = []
-        self.add_asset("linux", "x86_64")
-        self.add_asset("linux", "aarch64")
-        self.add_asset("macos", "arm64", token="macosx")
+        self.rows: list[dict] = []
+        hosts = ["linux-aarch64", "linux-x86_64", "macos-aarch64", "macos-x86_64", "windows-x86_64"]
+        self.add_asset("bundle", f"mcpp-{VERSION}-openkal-bundle.tar.gz", hosts=hosts)
+        self.add_asset("okb", f"mcpp-{VERSION}.okb")
         self.write_manifest()
 
-    def add_asset(self, platform: str, arch: str, *, token: str | None = None) -> None:
-        token = token or platform
-        suffix = "zip" if platform == "windows" else "tar.gz"
-        name = f"mcpp-{VERSION}-{token}-{arch}.{suffix}"
+    def add_asset(self, form: str, name: str, *, hosts: list[str] | None = None) -> None:
         payload = f"real bytes for {name}\n".encode()
         digest = hashlib.sha256(payload).hexdigest()
         (self.assets / name).write_bytes(payload)
         (self.assets / f"{name}.sha256").write_text(
             f"{digest}  {name}\n", encoding="utf-8"
         )
-        self.rows.append(
-            {"platform": platform, "arch": arch, "name": name, "sha256": digest}
-        )
+        row: dict = {"form": form, "name": name, "sha256": digest}
+        if hosts is not None:
+            row["hosts"], row["arches"] = hosts, ["aarch64", "x86_64"]
+        self.rows.append(row)
 
     def write_manifest(self) -> None:
         self.manifest_path.write_text(
             json.dumps(
                 {
-                    "schema": 1,
+                    "schema": 2,
                     "version": VERSION,
                     "tag": TAG,
                     "commit": COMMIT,
@@ -149,8 +147,10 @@ class AurReconcileTests(unittest.TestCase):
             "# Maintainer: mcpp-community <speak-agent@users.noreply.github.com>",
             pkgbuild,
         )
-        self.assertIn(self.desired.asset("linux", "x86_64").sha256, pkgbuild)
-        self.assertIn(self.desired.asset("linux", "aarch64").sha256, pkgbuild)
+        self.assertIn(
+            f"sha256sums=('{self.desired.asset('bundle').sha256}' 'SKIP')", pkgbuild
+        )
+        self.assertIn("openkal-bundle.tar.gz", pkgbuild)
         self.assertEqual(
             (output / "mcpp.sh").read_bytes(),
             (AUR_DIR / "mcpp-bin" / "mcpp.sh").read_bytes(),
@@ -158,25 +158,35 @@ class AurReconcileTests(unittest.TestCase):
         self.assertFalse((output / ".SRCINFO").exists())
         self.assertEqual(before, tree_digest(protected))
 
-    def test_both_linux_payloads_and_sidecars_are_recomputed(self) -> None:
+    def test_the_bundle_and_its_sidecar_are_recomputed(self) -> None:
         hashes = reconcile.validate_release_assets(self.desired, self.fixture.assets)
-        self.assertEqual(set(hashes), {"x86_64", "aarch64"})
-        for arch, digest in hashes.items():
-            self.assertEqual(digest, self.desired.asset("linux", arch).sha256)
+        self.assertEqual(hashes, {"bundle": self.desired.asset("bundle").sha256})
 
     def test_missing_and_hash_mismatched_asset_are_permanent(self) -> None:
-        x86 = self.desired.asset("linux", "x86_64")
-        (self.fixture.assets / f"{x86.name}.sha256").unlink()
+        bundle = self.desired.asset("bundle")
+        (self.fixture.assets / f"{bundle.name}.sha256").unlink()
         with self.assertRaises(reconcile.ReconcileFailure) as missing:
             reconcile.validate_release_assets(self.desired, self.fixture.assets)
         self.assertEqual(missing.exception.classification.value, "permanent")
 
-        (self.fixture.assets / f"{x86.name}.sha256").write_text(
-            f"{'0' * 64}  {x86.name}\n", encoding="utf-8"
+        (self.fixture.assets / f"{bundle.name}.sha256").write_text(
+            f"{'0' * 64}  {bundle.name}\n", encoding="utf-8"
         )
         with self.assertRaises(reconcile.ReconcileFailure) as mismatch:
             reconcile.validate_release_assets(self.desired, self.fixture.assets)
         self.assertEqual(mismatch.exception.classification.value, "permanent")
+
+    def test_a_schema_1_manifest_and_a_bundle_without_linux_runners_are_refused(self) -> None:
+        data = json.loads(self.fixture.manifest_path.read_text(encoding="utf-8"))
+        data["schema"] = 1
+        self.fixture.manifest_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(render.RenderError):
+            render.load_desired_state(self.fixture.manifest_path)
+        data["schema"] = 2
+        data["assets"][0]["hosts"] = ["macos-aarch64"]
+        self.fixture.manifest_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(render.RenderError):
+            render.load_desired_state(self.fixture.manifest_path)
 
     def test_noop_upgrade_repair_wait_and_late_event_refusal_plans(self) -> None:
         desired = self.desired.package_version
@@ -289,19 +299,34 @@ class AurReconcileTests(unittest.TestCase):
                 "tag_name": TAG,
                 "draft": False,
                 "prerelease": False,
-                "assets": [{"name": "mcpp-release.json"}],
+                "assets": [{"name": "mcpp-release.json"},
+                           {"name": f"mcpp-{VERSION}-openkal-bundle.tar.gz"}],
             },
             {
                 "tag_name": "v2026.8.8.9",
                 "draft": False,
                 "prerelease": False,
-                "assets": [{"name": "mcpp-release.json"}],
+                "assets": [{"name": "mcpp-release.json"},
+                           {"name": "mcpp-2026.8.8.9-openkal-bundle.tar.gz"}],
             },
         ]
         self.assertEqual(reconcile.select_complete_release(releases)["tag_name"], TAG)
         with self.assertRaises(reconcile.ReconcileFailure) as old:
             reconcile.select_complete_release(releases, requested_tag="v2026.8.8.9")
         self.assertEqual(old.exception.classification.value, "refused-downgrade")
+
+    def test_the_newest_release_before_the_bundle_is_a_stated_noop(self) -> None:
+        releases = [{
+            "tag_name": TAG,
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "mcpp-release.json"},
+                       {"name": f"mcpp-{VERSION}-linux-x86_64.tar.gz"}],
+        }]
+        with self.assertRaises(reconcile.ReconcileFailure) as before:
+            reconcile.select_complete_release(releases)
+        self.assertEqual(before.exception.classification.value, "noop")
+        self.assertIn("predates the openkal bundle", str(before.exception))
 
     def test_executable_automation_has_no_mcpp_m_path_or_publish_leg(self) -> None:
         paths = (

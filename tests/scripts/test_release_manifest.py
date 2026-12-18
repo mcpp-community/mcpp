@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import random
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,12 +19,28 @@ SCRIPT = REPO_ROOT / "tools" / "release" / "generate_manifest.py"
 VERSION = "2026.8.10.1"
 TAG = f"v{VERSION}"
 COMMIT = "a" * 40
-PRIMARY_ASSETS = (
-    f"mcpp-{VERSION}-linux-x86_64.tar.gz",
-    f"mcpp-{VERSION}-linux-aarch64.tar.gz",
-    f"mcpp-{VERSION}-macosx-arm64.tar.gz",
-    f"mcpp-{VERSION}-windows-x86_64.zip",
-)
+BUNDLE = f"mcpp-{VERSION}-openkal-bundle.tar.gz"
+OKB = f"mcpp-{VERSION}.okb"
+PRIMARY_ASSETS = (BUNDLE, OKB)
+HOSTS = ["linux-aarch64", "linux-x86_64", "macos-aarch64", "macos-x86_64", "windows-x86_64"]
+ARCHES = ["aarch64", "x86_64"]
+
+
+def bundle_bytes(hosts: list[str] = HOSTS, arches: list[str] = ARCHES) -> bytes:
+    """A bundle of the release's layout: launchers, an image per architecture, a runner per host."""
+    wrapper = f"mcpp-{VERSION}-openkal-bundle"
+    files = ["bin/mcpp", "bin/mcpp.exe", "LICENSE"]
+    files += [f"lib/{arch}/mcpp.oke" for arch in arches]
+    files += [f"libexec/okrun/{host}/okrun" + (".exe" if host.startswith("windows") else "") for host in hosts]
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as archive:
+        for rel in files:
+            data = f"{rel}\n".encode()
+            info = tarfile.TarInfo(f"{wrapper}/{rel}")
+            info.size = len(data)
+            info.mtime = 0
+            archive.addfile(info, io.BytesIO(data))
+    return out.getvalue()
 
 
 class ReleaseFixture:
@@ -38,8 +56,8 @@ class ReleaseFixture:
             "prerelease": False,
             "assets": [],
         }
-        for name in PRIMARY_ASSETS:
-            self.add_primary(name)
+        self.add_primary(BUNDLE, bundle_bytes())
+        self.add_primary(OKB)
         self.write_release()
 
     def add_primary(self, name: str, payload: bytes | None = None) -> str:
@@ -100,7 +118,7 @@ class ReleaseManifestTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn(text, result.stderr.lower())
 
-    def test_complete_manifest_is_deterministic_and_sorted(self) -> None:
+    def test_complete_manifest_is_deterministic_and_ordered_by_form(self) -> None:
         first = self.fixture.run()
         self.assertEqual(first.returncode, 0, first.stderr)
         first_bytes = self.fixture.output.read_bytes()
@@ -113,44 +131,40 @@ class ReleaseManifestTests(unittest.TestCase):
         self.assertEqual(first_bytes, second_output.read_bytes())
 
         manifest = json.loads(first_bytes)
-        self.assertEqual(manifest["schema"], 1)
+        self.assertEqual(manifest["schema"], 2)
         self.assertEqual(manifest["version"], VERSION)
         self.assertEqual(manifest["tag"], TAG)
         self.assertEqual(manifest["commit"], COMMIT)
-        self.assertEqual(
-            [(item["platform"], item["arch"]) for item in manifest["assets"]],
-            [
-                ("linux", "aarch64"),
-                ("linux", "x86_64"),
-                ("macos", "arm64"),
-                ("windows", "x86_64"),
-            ],
-        )
+        self.assertEqual([item["form"] for item in manifest["assets"]], ["bundle", "okb"])
+        self.assertEqual([item["name"] for item in manifest["assets"]], [BUNDLE, OKB])
         for item in manifest["assets"]:
             payload = self.fixture.assets_dir / item["name"]
             self.assertEqual(item["sha256"], hashlib.sha256(payload.read_bytes()).hexdigest())
 
-    def test_duplicate_normalized_platform_arch_is_rejected(self) -> None:
-        self.fixture.add_primary(f"mcpp-{VERSION}-macos-arm64.tar.gz")
-        self.fixture.write_release()
-        self.assert_failed(self.fixture.run(), "duplicate platform/arch")
+    def test_the_bundle_states_its_hosts_and_architectures_as_it_holds_them(self) -> None:
+        result = self.fixture.run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bundle = json.loads(self.fixture.output.read_text(encoding="utf-8"))["assets"][0]
+        self.assertEqual(bundle["hosts"], HOSTS)
+        self.assertEqual(bundle["arches"], ARCHES)
+        self.assertNotIn("hosts", json.loads(self.fixture.output.read_text(encoding="utf-8"))["assets"][1])
 
-    def test_every_additional_versioned_platform_asset_is_included(self) -> None:
-        name = f"mcpp-{VERSION}-freebsd-riscv64.tar.gz"
-        digest = self.fixture.add_primary(name)
+    def test_a_bundle_without_a_runner_is_rejected(self) -> None:
+        payload = bundle_bytes(hosts=[])
+        (self.fixture.assets_dir / BUNDLE).write_bytes(payload)
+        (self.fixture.assets_dir / f"{BUNDLE}.sha256").write_text(
+            f"{hashlib.sha256(payload).hexdigest()}  {BUNDLE}\n", encoding="utf-8"
+        )
+        self.assert_failed(self.fixture.run(), "holds no runner")
+
+    def test_the_versionless_alias_and_the_source_archive_are_not_primary(self) -> None:
+        self.fixture.add_primary("mcpp-openkal-bundle.tar.gz", bundle_bytes())
+        self.fixture.add_primary(f"mcpp-{VERSION}.tar.gz")
         self.fixture.write_release()
         result = self.fixture.run()
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = json.loads(self.fixture.output.read_text(encoding="utf-8"))
-        self.assertIn(
-            {
-                "platform": "freebsd",
-                "arch": "riscv64",
-                "name": name,
-                "sha256": digest,
-            },
-            manifest["assets"],
-        )
+        self.assertEqual([item["name"] for item in manifest["assets"]], [BUNDLE, OKB])
 
     def test_missing_sidecar_is_rejected(self) -> None:
         primary = PRIMARY_ASSETS[0]

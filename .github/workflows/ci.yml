@@ -391,9 +391,10 @@ jobs:
       # The Windows cases the MinGW cross job runs (the run stage's `cases`).
       tests: e2e/windows
 
-  # THE ARCHIVES A RELEASE OF THIS TREE WOULD SHIP (design 2026-11-20 §5.22, CI2), in the `full`
-  # tier: release.yml's own builds. The Linux shards test the program of the Linux archive, and a
-  # release of a tree this run verifies promotes the four archives instead of building them.
+  # THE ASSETS A RELEASE OF THIS TREE WOULD SHIP (design 2026-11-20 §5.22, CI2; 2026-12-18 §5.6),
+  # in the `full` tier: release.yml's own pack and candidates. The Linux shards test the bundle's
+  # launcher, mcpp as the ok image a release ships, and a release of a tree this run verifies
+  # promotes the bundle and the okb instead of packing them.
   release-form:
     needs: changes
     if: ${{ needs.changes.outputs.code == 'true' && needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}

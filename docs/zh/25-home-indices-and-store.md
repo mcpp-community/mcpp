@@ -42,14 +42,14 @@ mcpp 经由其包提供者 xlings 安装工具链与包。payload（一个包的
 `registry/` 下。本地路径索引（`path = "…"`）在原处读取。
 
 工程的 `[indices] <命名空间> = { path = "…" }` 以该目录提供整个命名空间，不再为它读取已发布的索引。
-写 `overlay = true` 时 *（Unreleased）*，该目录只提供它所含的包，命名空间的其余部分仍从没有这一项时的来源取得，
+写 `overlay = true` 时 *（2026.12.19.1 起）*，该目录只提供它所含的包，命名空间的其余部分仍从没有这一项时的来源取得，
 因此一个仓库可以在索引发布某个描述符之前先在本地放置它。两处都提供的包被拒绝，并点名该覆盖索引：覆盖索引
 增加包，不替换包。`[workspace.indices]` 接受同一个键。`overlay` 属于 `path` 索引，与 `url` 同写时被拒绝。
 索引条目没有的键会被报告。更早的 mcpp 不读 `overlay`，只以该目录提供整个命名空间；依赖它的清单在
 `[package] mcpp` 中写明下限。
 
 工程自己的索引中的包经工程的环境安装，它运行时需要的包（描述符的 `deps.runtime`）也装在那里。该环境的库视图
-排在机器的之后，进入链接写出与链接后校验读取的运行期搜索路径 *（Unreleased）*；此前装在那里的库被报告为
+排在机器的之后，进入链接写出与链接后校验读取的运行期搜索路径 *（2026.12.19.1 起）*；此前装在那里的库被报告为
 不可达，程序运行时也找不到它。
 
 早期 mcpp 建立的 home 继续可用。其索引数据在第一次运行时移动到 `indices/<name>`，只移动一次；已安装在
@@ -315,7 +315,7 @@ sysroot = { path = "/opt/acme/sysroot" }    # 团队约定的路径,用于仓库
 
 ## 5. 提供者
 
-一个 home 的提供者是两者之一，在 home 初始化时决定一次 *(Unreleased)*：
+一个 home 的提供者是两者之一，在 home 初始化时决定一次 *(2026.12.19.1 起)*：
 
 | `[xlings] provider` | 提供者的 home | 写入者 |
 |---|---|---|
@@ -332,7 +332,7 @@ home 记为 `provider = "builtin"`，行为不变。
 [--xlings-home <路径>]` 改变它们。`--provider builtin` 不询问本机的 xlings，所以那个 home 处于什么状态都能切换；工具链随之
 再下载一次，把原来的 home 写成上游可以避免（§3）。
 
-**registry 的入口** *(Unreleased)*。内置 registry 的入口是 okrun，版本由内置表钉定（`[[default]] of = "okrun"`），
+**registry 的入口** *(2026.12.19.1 起)*。内置 registry 的入口是 okrun，版本由内置表钉定（`[[default]] of = "okrun"`），
 随 registry 安装：registry 的环境以名字提供的每个程序都是指向 okrun 的链接，旁边有一条启动记录（`<名字>.okrun`），okrun
 以那个名字被启动时读它。registry 里没有 xlings 程序。较早的 mcpp 建立的 registry 在第一次运行时取得入口：安装 okrun，名字随之
 指向它，`registry/bin/xlings` 被删除。okrun 没有为之发布的宿主上，registry 没有入口，说明一次（`provider/runner`）：它的环境
@@ -360,7 +360,7 @@ home 本身的操作属于它的 xlings：
 安装是 `provider-home-problem`，安装之后仍不完整的载荷是 `provider-payload-unusable`。`mcpp self env` 显示提供者与作用域；
 `mcpp self doctor` 核对程序、握手、home 的信任与作用域。
 
-`[xlings] binary` 与 `MCPP_VENDORED_XLINGS` 已弃用并被忽略 *(Unreleased)*：registry 由 mcpp 链入的库写入
+`[xlings] binary` 与 `MCPP_VENDORED_XLINGS` 已弃用并被忽略 *(2026.12.19.1 起)*：registry 由 mcpp 链入的库写入
 （[51](51-supported-versions.md)）。
 
 提供者在本机拒绝的包（没有本机的产物、配方新于提供者）以提供者给出的原因安装失败，不重试。包的安装钩子对用户说的话在安装之后
