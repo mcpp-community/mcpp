@@ -80,7 +80,7 @@ int main(int argc, char* argv[]) {
     // guards against. A CLI tool needs no destructor-based cleanup; skip
     // static dtors entirely. _Exit bypasses atexit handlers too, so flush
     // the standard streams explicitly first.
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::macos)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::macos) {
         std::cout.flush();
         std::cerr.flush();
         std::_Exit(rc);

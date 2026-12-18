@@ -3377,7 +3377,7 @@ run(const Plan& plan, const mcpp::config::GlobalConfig& cfg)
         return ClosureResult{true, {}, std::move(needs)};
     }
 
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // STEP 4, second mechanism: a NON-PE artifact on a Windows host — a cross
         // build to Linux or macOS. The closure would be resolved by running the
         // binary under its own dynamic linker, which this machine cannot do — so

@@ -702,7 +702,7 @@ std::vector<std::string> host_link_tokens(const Toolchain& tc,
         //
         // lld ships with the very toolchain doing the compile, so it cannot
         // be diverted to a libc++ it was not built against.
-        if ((mcpplibs::os::host() == mcpplibs::os::platform::macos))
+        if (mcpplibs::os::host() == mcpplibs::os::platform::macos)
             if (std::ranges::contains(dm.linkWords, std::string("-fuse-ld=lld"))) out.push_back("-fuse-ld=lld");
         // AND DELIBERATELY NOT THE TOOLCHAIN'S RUNTIME DIRECTORIES. THIS WAS
         // TRIED, AND WHAT IT COSTS IS RECORDED HERE RATHER THAN REDISCOVERED.

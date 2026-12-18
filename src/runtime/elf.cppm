@@ -1417,7 +1417,7 @@ RuntimeVerdict validate_runtime_artifact(
     // this validator has no rules for.
     const bool isGlibc =
         mcpp::runtime::runtime_provider(binding.runtimeId) == "glibc";
-    if (!(mcpplibs::os::host() == mcpplibs::os::platform::linux)) {
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) {
         verdict.diagnostics.push_back(
             "runtime physics: non-Linux platform; ELF/glibc rules are not applicable");
         return verdict;

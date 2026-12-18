@@ -488,7 +488,7 @@ resolve_runtime_binding(
 
     // libc/ELF are Linux concepts.  macOS and Windows still carry the same
     // provider/environment contract without inventing a glibc field.
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::linux)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
         out.libc = info.runtime;
         if (!info.hostGlibc.empty()) out.hostLibc = info.hostGlibc;
 

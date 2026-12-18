@@ -144,7 +144,7 @@ namespace mcpp::build::runner_lookup::detail {
 bool executable_file(const std::filesystem::path& p) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(p, ec)) return false;
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) return true;
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) return true;
     auto perms = std::filesystem::status(p, ec).permissions();
     using P = std::filesystem::perms;
     return (perms & (P::owner_exec | P::group_exec | P::others_exec)) != P::none;
@@ -177,7 +177,7 @@ Lookup locate(std::string_view argv0,
     // format error`, 2026-11-14). A name with a directory follows the same
     // rule (design 2026-11-15 R2, A3): `../tools/x` could not be started.
     auto program_at = [&](const std::filesystem::path& c) -> std::optional<std::filesystem::path> {
-        if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             if (!c.has_extension()) {
                 for (auto ext : { ".exe", ".cmd", ".bat" })
                     if (auto s = std::filesystem::path(c.string() + ext); detail::executable_file(s)) return s;

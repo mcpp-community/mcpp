@@ -596,7 +596,7 @@ static void step1_define_host_default_closures(PrepareState& state) {
     };
 
     state.windowsGnuFirstRun = false;
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (!state.tcSpec.has_value() && state.overrides.target_triple.empty()
             && state.m->buildConfig.target.empty()
             && !state.msvc_usable_either_origin()) {

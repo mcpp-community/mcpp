@@ -22,14 +22,14 @@ const std::string& inherited_path() {
 }
 
 std::string runtime_library_path_key() {
-    if ((os::host() == os::platform::windows)) return "PATH";
-    else if ((os::host() == os::platform::linux)) return "LD_LIBRARY_PATH";
+    if (os::host() == os::platform::windows) return "PATH";
+    else if (os::host() == os::platform::linux) return "LD_LIBRARY_PATH";
     else return "";
 }
 
 std::string host_tool_runtime_library_path_key() {
-    if ((os::host() == os::platform::macos)) return "DYLD_LIBRARY_PATH";
-    else if ((os::host() == os::platform::linux)) return "LD_LIBRARY_PATH";
+    if (os::host() == os::platform::macos) return "DYLD_LIBRARY_PATH";
+    else if (os::host() == os::platform::linux) return "LD_LIBRARY_PATH";
     else return "";
 }
 

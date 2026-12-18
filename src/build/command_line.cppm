@@ -192,11 +192,11 @@ std::string quote_windows(std::string_view s) {
 }
 
 std::string paste_arg(std::string_view s) {
-    const bool is_windows = (mcpplibs::os::host() == mcpplibs::os::platform::windows);
-    const bool plain = !s.empty() && std::ranges::all_of(s, [is_windows](unsigned char c) {
+    const bool windows_host = (mcpplibs::os::host() == mcpplibs::os::platform::windows);
+    const bool plain = !s.empty() && std::ranges::all_of(s, [windows_host](unsigned char c) {
         return std::isalnum(c) || c == '/' || c == '.' || c == '_' || c == '-' || c == ':'
             || c == '@' || c == '+' || c == '=' || c == ',' || c == '%' || c == '~'
-            || (c == '\\' && is_windows) || c >= 0x80;
+            || (c == '\\' && windows_host) || c >= 0x80;
     });
     return plain ? std::string(s) : quote(s);
 }
@@ -241,12 +241,12 @@ std::string quote_windows_through_cmd(std::string_view s) {
 }
 
 std::string quote(std::string_view s) {
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) return quote_windows(s);
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) return quote_windows(s);
     else return quote_posix(s);
 }
 
 std::string quote_through_shell(std::string_view s) {
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) return quote_windows_through_cmd(s);
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) return quote_windows_through_cmd(s);
     else return quote_posix(s);
 }
 
@@ -355,7 +355,7 @@ std::string windows_shell_command_line(std::string_view command) {
 }
 
 std::string clean_ld_library_path_prefix(const std::vector<std::filesystem::path>& dirs) {
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::linux)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
         if (dirs.empty()) return "";
         std::string joined;
         for (auto& d : dirs) {

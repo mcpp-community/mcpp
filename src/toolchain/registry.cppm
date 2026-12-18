@@ -732,8 +732,8 @@ void print_compat_hint(const ToolchainSpec& spec) {
 // `windows-x86_64`. Not the target -- a Linux x86_64 machine building for
 // aarch64 still reads `linux-x86_64`.
 std::string ndk_host_tag() {
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) return "windows-x86_64";
-    else if ((mcpplibs::os::host() == mcpplibs::os::platform::macos)) return "darwin-x86_64";
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) return "windows-x86_64";
+    else if (mcpplibs::os::host() == mcpplibs::os::platform::macos) return "darwin-x86_64";
     else return "linux-x86_64";
 }
 
@@ -1253,7 +1253,7 @@ std::filesystem::path binutils_tool(const Toolchain& tc, std::string_view name) 
         if (r->gccTriple.empty() || (r->gccTriple != tc.targetTriple && r->triple != tc.targetTriple))
             continue;
         const auto base = std::string(r->gccTriple) + "-" + std::string(name);
-        if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             if (auto exe = dir / (base + ".exe"); std::filesystem::exists(exe, ec)) return exe;
         }
         if (auto p = dir / base; std::filesystem::exists(p, ec)) return p;
@@ -1288,7 +1288,7 @@ std::filesystem::path binutils_tool(const Toolchain& tc, std::string_view name) 
     // Same `.exe` reasoning as the frontend candidates above: a windows-hosted
     // musl cross payload ships `<triple>-ar.exe`. Try it first, then the bare
     // name (which is what every ELF host has).
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         auto muslExe = dir / (crossName + ".exe");
         if (std::filesystem::exists(muslExe, ec)) return muslExe;
     }

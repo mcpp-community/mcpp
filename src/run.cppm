@@ -752,7 +752,7 @@ void remove_cleanup(int handle) {
 }
 
 void end_for_closed_output() {
-    if ((os::host() == os::platform::windows)) return;   // the write is refused and mcpp goes on
+    if (os::host() == os::platform::windows) return;   // the write is refused and mcpp goes on
     finish();
     os::interrupt::end_as_output_closed();
 }
@@ -905,7 +905,7 @@ RunResult execute(const std::vector<std::string>& argv, const Options& opt) {
 // ─── A command for the command interpreter ───────────────────────────────
 
 Shell shell(std::string_view command) {
-    if ((os::host() == os::platform::windows)) {
+    if (os::host() == os::platform::windows) {
         Shell sh{ { "cmd.exe" }, true };
         for (auto& a : mcpp::build::command_line::windows_shell_arguments(command)) sh.argv.push_back(std::move(a));
         return sh;

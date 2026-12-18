@@ -751,7 +751,7 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
                             && defSpec->family == mcpp::toolchain::Family::Msvc},
                 {"source",  "system"},
             });
-    } else if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+    } else if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (auto inst = mcpp::toolchain::msvc::detect_installation()) {
             bool isDefault = defSpec
                 && defSpec->family == mcpp::toolchain::Family::Msvc;
@@ -1074,7 +1074,7 @@ std::expected<bool, std::string>
 ensure_declared_runtime(const mcpp::config::GlobalConfig& cfg,
                         mcpp::runtime::RuntimeBinding& binding) {
     namespace rt = mcpp::runtime;
-    if (!(mcpplibs::os::host() == mcpplibs::os::platform::linux)) return false;
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) return false;
     if (rt::runtime_provider(binding.runtimeId) != "glibc") return false;
     // The toolchains the provider installs run on this runtime (design
     // 2026-10-16 §7.2), not on whatever it installs newest; pinned once its
@@ -1139,7 +1139,7 @@ int toolchain_install(const mcpp::config::GlobalConfig& cfg,
         // (msvc@<toolset> is NOT a system spec and falls through to the xim
         // package path below, like every other family.)
         if (mcpp::toolchain::is_system_toolchain(*spec)) {
-            if (!(mcpplibs::os::host() == mcpplibs::os::platform::windows)) return msvc_wrong_host();
+            if (mcpplibs::os::host() != mcpplibs::os::platform::windows) return msvc_wrong_host();
             if (auto inst = mcpp::toolchain::msvc::detect_installation()) {
                 msvc_print_detected(*inst);
                 mcpp::ui::line("");
@@ -1321,7 +1321,7 @@ int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
         // stable spec (never a concrete version — config survives VS
         // updates). A versioned msvc spec is a payload and falls through.
         if (mcpp::toolchain::is_system_toolchain(*spec)) {
-            if (!(mcpplibs::os::host() == mcpplibs::os::platform::windows)) return msvc_wrong_host();
+            if (mcpplibs::os::host() != mcpplibs::os::platform::windows) return msvc_wrong_host();
             auto inst = mcpp::toolchain::msvc::detect_installation();
             if (!inst) {
                 mcpp::ui::error(mcpp::toolchain::msvc::install_guidance());

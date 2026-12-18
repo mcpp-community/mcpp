@@ -2233,7 +2233,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // `env` prefix. macOS keeps no such path at all
     // (`runtime_library_path_key`), Windows keeps its PATH.
     const std::string toolEnv = [&]() -> std::string {
-        if (!(mcpplibs::os::host() == mcpplibs::os::platform::linux) || plan.toolchain.compilerRuntimeDirs.empty()) return {};
+        if ((mcpplibs::os::host() != mcpplibs::os::platform::linux) || plan.toolchain.compilerRuntimeDirs.empty()) return {};
         if (auto facts = mcpp::runtime::elf::inspect_elf_runtime(flags.cxxBinary);
             facts && facts->searchPathTag != mcpp::runtime::elf::SearchPathTag::None)
             return {};
@@ -2517,7 +2517,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                                            : std::format("$mmd -MF $out.d{} ", traits.moduleFileDepsFlag))
                    : std::string{};
     const std::string mmd_filter =
-        (needsGnuModuleFilter && !(mcpplibs::os::host() == mcpplibs::os::platform::windows))
+        (needsGnuModuleFilter && (mcpplibs::os::host() != mcpplibs::os::platform::windows))
         ? " && awk 'NR==1{print;next} /^[^ ]/{exit} {print}' "
           "\"$out.d.raw\" > \"$out.d\" && rm -f \"$out.d.raw\""
         : "";
@@ -2621,7 +2621,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     const std::string module_output_flag = traits.needsExplicitModuleOutput
         ? std::string(traits.moduleOutputPrefix) + "$bmi_out" : "";
     append("rule cxx_module\n");
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         const std::string payload = " $local_includes";
         append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags"
                            " $module_output $module_lang {}{}\n",
@@ -2715,7 +2715,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // ninja's `restat` compares the output's MTIME, and a compiler that
         // rewrites an equivalent BMI still moves it. What ends the rebuild
         // here is putting the old file back.
-        if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             const std::string payload = " $local_includes";
             append(std::format(
                 "  command = {}{}$cxx{} $cxxflags $unit_cxxflags{}{} {}$in {}$out\n",
@@ -2739,7 +2739,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // write one file. Identical to cxx_object except for the language flag
         // that tells the driver this source is a module interface.
         append("rule cxx_module_object\n");
-        if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             const std::string payload = " $local_includes";
             append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags{} {}{}\n",
                                win_depfile_filter, objectPrefix, rsp_ref(payload), module_src_flags,
@@ -2757,7 +2757,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     }
 
     append("rule cxx_object\n");
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         const std::string payload = " $local_includes";
         append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags {}{}\n",
                            win_depfile_filter, objectPrefix, rsp_ref(payload), mmd_flag,
@@ -2930,7 +2930,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // expands the words.
     const std::string expandWord = flags.archiverTakesResponseFiles ? std::string{} : std::string(" --expand");
     auto publish_link = [&](std::string cmd, bool archive) {
-        if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             if (archive)
                 return textWord.empty() && expandWord.empty()
                     ? cmd : "$mcpp link-output --output $out" + textWord + expandWord + " -- " + cmd;
@@ -3158,7 +3158,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     }
 
     append("rule runtime_alias\n");
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // PE has no soname symlink, so the alias is a copy — and a copy of a
         // just-rebuilt DLL is exactly the hazard #311 is about (a program still
         // running from a previous `mcpp run` holds the old one). Route it
@@ -3170,7 +3170,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         append("  command = mkdir -p $$(dirname $out) && rm -f $out && ln -s $$(basename $in) $out\n");
     }
     append("  description = ALIAS $out\n");
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         append("  restat = 1\n");
     }
     append("\n");
@@ -5114,7 +5114,7 @@ std::optional<std::string> check_inline_command_lengths(const std::string& manif
         if (auto lit = literalCommand.find(rule); lit != literalCommand.end())
             measured = lit->second;
         auto over = mcpp::build::cmdlimits::check_inline(
-            measured, (mcpplibs::os::host() == mcpplibs::os::platform::windows), /*needsShell=*/!(mcpplibs::os::host() == mcpplibs::os::platform::windows));
+            measured, (mcpplibs::os::host() == mcpplibs::os::platform::windows), /*needsShell=*/(mcpplibs::os::host() != mcpplibs::os::platform::windows));
         if (!over) continue;
 
         // The edge is named by its FIRST output and the count of the rest:
@@ -5548,7 +5548,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
             if (!joined.empty()) joined += '\x1f';
             joined += k; joined += '='; joined += v;
         };
-        if (!(mcpplibs::os::host() == mcpplibs::os::platform::linux))
+        if (mcpplibs::os::host() != mcpplibs::os::platform::linux)
             if (auto runtimeEnv = runtime_env_for_dirs(plan.toolchain.compilerRuntimeDirs))
                 add(runtimeEnv->first, runtimeEnv->second);
         for (auto& ev : plan.toolchain.envOverrides) add(ev.key, ev.value);
@@ -5612,7 +5612,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     std::vector<std::pair<std::string, std::string>> nenv;
     // On Linux the toolchain's library path prefixes its tools (`$cxx`, ...),
     // never ninja's environment (D29).
-    if (!(mcpplibs::os::host() == mcpplibs::os::platform::linux))
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux)
         if (auto runtimeEnv = runtime_env_for_dirs(plan.toolchain.compilerRuntimeDirs))
             nenv.emplace_back(runtimeEnv->first, runtimeEnv->second);
     for (auto& ev : plan.toolchain.envOverrides)

@@ -579,7 +579,6 @@ std::optional<ToolsetChoice> default_system_choice() {
 } // namespace
 
 std::optional<std::filesystem::path> find_vs_install_path() {
-    if constexpr (mcpplibs::os::can_run_on(mcpplibs::os::platform::windows))
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (auto c = default_system_choice()) return c->vsRoot;
     }
@@ -587,7 +586,6 @@ std::optional<std::filesystem::path> find_vs_install_path() {
 }
 
 std::optional<std::filesystem::path> find_msvc_tools_dir() {
-    if constexpr (mcpplibs::os::can_run_on(mcpplibs::os::platform::windows))
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (auto c = default_system_choice()) return c->toolsDir;
     }
@@ -595,7 +593,6 @@ std::optional<std::filesystem::path> find_msvc_tools_dir() {
 }
 
 std::optional<std::filesystem::path> find_std_module_source() {
-    if constexpr (mcpplibs::os::can_run_on(mcpplibs::os::platform::windows))
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         auto tools = find_msvc_tools_dir();
         if (!tools) return std::nullopt;
@@ -608,7 +605,6 @@ std::optional<std::filesystem::path> find_std_module_source() {
 }
 
 std::optional<std::filesystem::path> find_cl() {
-    if constexpr (mcpplibs::os::can_run_on(mcpplibs::os::platform::windows))
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         auto tools = find_msvc_tools_dir();
         if (!tools) return std::nullopt;
@@ -1094,7 +1090,6 @@ std::vector<VsInstance> parse_vswhere_text(std::string_view text) {
 
 std::vector<VsInstance> enumerate_vs_instances() {
     std::vector<VsInstance> out;
-    if constexpr (mcpplibs::os::can_run_on(mcpplibs::os::platform::windows))
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         auto add = [&](VsInstance inst) {
             for (auto const& e : out)
@@ -1135,7 +1130,6 @@ std::vector<VsInstance> enumerate_vs_instances() {
 
 MsvcEnvSnapshot msvc_env_snapshot() {
     MsvcEnvSnapshot env;
-    if constexpr (mcpplibs::os::can_run_on(mcpplibs::os::platform::windows))
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (auto v = mcpp::invocation::get("VCToolsInstallDir")) env.vcToolsInstallDir = *v;
         if (auto v = mcpp::invocation::get("VSINSTALLDIR")) {
@@ -1172,7 +1166,6 @@ system_installation_matching(std::string_view version, const ToolsetNeeds& needs
 }
 
 std::optional<MsvcInstallation> detect_installation() {
-    if constexpr (mcpplibs::os::can_run_on(mcpplibs::os::platform::windows))
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         auto choice = select_system_toolset(enumerate_vs_instances(), msvc_env_snapshot(),
                                             "system", ToolsetNeeds{});
@@ -1369,7 +1362,6 @@ std::vector<std::filesystem::path> machine_sdk_roots() {
 
 MsvcProbe probe_msvc() {
     MsvcProbe p;
-    if constexpr (mcpplibs::os::can_run_on(mcpplibs::os::platform::windows))
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         for (auto const& inst : enumerate_vs_instances()) p.visualStudio.push_back(inst.root);
         p.stl = find_std_module_source().has_value();
@@ -1470,7 +1462,6 @@ SdkChoice resolve_sdk_for(const std::filesystem::path& clPath) {
 }
 
 bool has_usable_msvc() {
-    if constexpr (mcpplibs::os::can_run_on(mcpplibs::os::platform::windows))
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // Both, deliberately — see the declaration for why either half alone is
         // a trap. Order matters only for cost: the STL probe short-circuits the
@@ -1481,7 +1472,6 @@ bool has_usable_msvc() {
 }
 
 bool msvc_available_here([[maybe_unused]] const std::filesystem::path& pkgsDir) {
-    if constexpr (mcpplibs::os::can_run_on(mcpplibs::os::platform::windows))
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (has_usable_msvc()) return true;
         // A managed toolset is just as usable, and asking the machine about it

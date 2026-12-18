@@ -650,7 +650,7 @@ std::string shell_quote_arg(std::string_view arg) {
     if (arg.find_first_of(kNeedsQuote) == std::string_view::npos)
         return std::string(arg);
 
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // MSVCRT argument rules: inside double quotes a run of backslashes is
         // literal unless a `"` follows it, in which case every backslash of
         // the run is doubled and the quote is escaped. The closing quote is
@@ -1293,7 +1293,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             || triple.find("mingw") != std::string::npos)
             return LinkIntentFlavor::PeGnu;
         if (triple.empty()) {
-            if ((mcpplibs::os::host() == mcpplibs::os::platform::windows))
+            if (mcpplibs::os::host() == mcpplibs::os::platform::windows)
                 return LinkIntentFlavor::PeGnu;
             if (mcpp::toolchain::platform::needs_explicit_libcxx())
                 return LinkIntentFlavor::MachO;

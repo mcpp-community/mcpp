@@ -252,7 +252,7 @@ step3_define_host_tc_closures_and_refresh_index(PrepareState& state) {
         // index (design 2026-11-07 §4.1.3). The build program is located the
         // way a native build locates the same spec.
         if (mcpp::toolchain::origin_of(*spec) == mcpp::toolchain::Origin::SystemMsvc) {
-            if (!(mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+            if (mcpplibs::os::host() != mcpplibs::os::platform::windows) {
                 return std::unexpected(std::format(
                     "host toolchain for build.mcpp ('{}') is only available on Windows hosts", hostSpecText));
             }

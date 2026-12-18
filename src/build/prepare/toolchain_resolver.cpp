@@ -112,7 +112,7 @@ step2_parse_toolchain_spec(PrepareState& state, ToolchainResolveCtx& ctx) {
       // of that version unpacks the same installer payloads Visual Studio does,
       // so an installed copy is the same toolset without a download. `xim:`
       // opts out: it asks for the package, whose SDK is pinned with it.
-      if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+      if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
           if (ctx.parsedSpec && !state.tcSpecIsMsvc
               && ctx.parsedSpec->family == mcpp::toolchain::Family::Msvc
               && !ctx.parsedSpec->ecosystemOnly && !ctx.parsedSpec->version.empty())
@@ -134,7 +134,7 @@ step2_use_installed_pin(PrepareState& state, ToolchainResolveCtx& ctx) {
 
 static std::expected<void, std::string>
 step2_use_system_msvc(PrepareState& state) {
-        if (!(mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+        if (mcpplibs::os::host() != mcpplibs::os::platform::windows) {
             return std::unexpected(std::format(
                 "toolchain '{}' is only available on Windows hosts", *state.tcSpec));
         }

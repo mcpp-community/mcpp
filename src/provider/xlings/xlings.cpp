@@ -1291,7 +1291,7 @@ std::string windows_command_prefix(const Env& env) {
 
 std::string build_command_prefix(const Env& env) {
     auto xvmBin = paths::sandbox_bin(env).string();
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         return windows_command_prefix(env);
     } else {
         // `env` takes its `-u` operands before its assignments.

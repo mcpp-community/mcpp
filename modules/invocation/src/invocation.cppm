@@ -85,7 +85,7 @@ namespace os = mcpplibs::os;
 // Names compare without case on Windows, as the system compares them.
 std::string key_of(std::string_view name) {
     std::string k(name);
-    if ((os::host() == os::platform::windows))
+    if (os::host() == os::platform::windows)
         for (auto& c : k) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     return k;
 }

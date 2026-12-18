@@ -1203,7 +1203,7 @@ enum class Child { Test, Run };
 std::vector<std::filesystem::path> child_path_dirs(const mcpp::build::BuildContext& ctx, Child child) {
     auto dirs = ctx.xlingsDepBinDirs;
     auto environmentBin = ctx.statedEnvironmentBin;
-    if (!(mcpplibs::os::host() == mcpplibs::os::platform::windows))
+    if (mcpplibs::os::host() != mcpplibs::os::platform::windows)
         if (environmentBin.empty() && child == Child::Test)
             if (auto environment = mcpp::provider::environment_of(ctx.tc.binaryPath))
                 if (std::error_code ec; std::filesystem::exists(*environment / "bin", ec))
@@ -4506,7 +4506,7 @@ export int build_run_target(const std::optional<std::string>& targetName,
         }
         const auto file = outcome.artifacts.front();
         std::vector<std::string> argv;
-        if (format == "polyglot" && !(mcpplibs::os::host() == mcpplibs::os::platform::windows)) argv.push_back("sh");
+        if (format == "polyglot" && (mcpplibs::os::host() != mcpplibs::os::platform::windows)) argv.push_back("sh");
         argv.push_back(file.string());
         for (auto const& a : passthrough) argv.push_back(a);
         yield_terminal();
@@ -5883,7 +5883,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
     // test needing `[runtime] library_dirs` passes on Linux/Windows and fails
     // here with a dyld error that names neither the cause nor the platform —
     // so say it out loud rather than leaving the difference silent.
-    if ((mcpplibs::os::host() == mcpplibs::os::platform::macos)) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::macos) {
         if (runtimeEnvKey.empty() && hasRuntimeDirs) {
             mcpp::diag::warning("test/runtime-path",
                 "macOS does not inject a runtime library path for test binaries "
