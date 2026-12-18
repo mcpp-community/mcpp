@@ -696,11 +696,11 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `define-unknown` | 依赖边点名了包没有声明的可赋值宏 *(2026.12.9.1+)* |
 | `define-value` | 可赋值宏的值不是它声明的类型，或不在它的范围内 *(2026.12.9.1+)* |
 | `define-owner` | 可赋值宏的声明不是包所能拥有的有限赋值 *(2026.12.9.1+)* |
-| `feature-mutex-group-conflict` | 两个消费方对同一个互斥特性组请求了不同成员，且没有根裁决 *(2026.12.16.1+)* |
-| `feature-mutex-group-decision` | 同一个互斥特性组的两处根裁决选择了不同成员 *(2026.12.16.1+)* |
-| `feature-mutex-group-unset` | 声明了 `required = true` 的互斥特性组既无请求也无裁决 *(2026.12.16.1+)* |
-| `feature-mutex-group-gate` | 门控互斥特性组的 gate 特性未激活时，消费方请求了该组成员 *(2026.12.16.1+)* |
-| `feature-mutex-group-owner` | `[feature-mutex-groups.*]` 的声明违反了所有权或结构规则 *(2026.12.16.1+)* |
+| `feature-mutex-group-conflict` | 两个消费方对同一个互斥特性组请求了不同成员，且没有根裁决 *(2026.12.18.1+)* |
+| `feature-mutex-group-decision` | 同一个互斥特性组的两处根裁决选择了不同成员 *(2026.12.18.1+)* |
+| `feature-mutex-group-unset` | 声明了 `required = true` 的互斥特性组既无请求也无裁决 *(2026.12.18.1+)* |
+| `feature-mutex-group-gate` | 门控互斥特性组的 gate 特性未激活时，消费方请求了该组成员 *(2026.12.18.1+)* |
+| `feature-mutex-group-owner` | `[feature-mutex-groups.*]` 的声明违反了所有权或结构规则 *(2026.12.18.1+)* |
 | `dependency-key-identity` | 依赖的键所指的身份与它到达的清单声明的不同，而图中另有一个同名的包 *(Unreleased)* |
 | `provider-unavailable` | 这个 home 的提供者是本机的 xlings，而它的程序、它的握手对需求表的满足或它的 home 不在；消息写明是哪一项与两条出路 *(Unreleased)* |
 | `provider-home-problem` | 本机的 xlings 在它自己的 home 中安装失败；随后是它的回答、`mcpp self doctor` 与 `mcpp self init --provider builtin` *(Unreleased)* |
@@ -816,7 +816,7 @@ mcpp pack [target] [--pkg-format <f>] [--target <triple>...] --message-format js
 
 | 字段 | |
 |---|---|
-| `artifacts` | 每个产出的产物一条记录：`path`（绝对路径）、`type`（`file` 或 `directory`）、`format`（本次打包解析后的容器：命令行 `--pkg-format` 的取值，否则 `[pack] format` 的取值，否则 Windows 程序为 `zip`，其余为 `tar`）、`targets`（进入该产物的每条腿的规范三元组），以及 `sha256`（文件的摘要；目录为 `null`；2026.10.27.1+）。被分派的格式报告本次请求引入的那些 action 的终端输出；一个多 `--target` 的 Android 打包报告一个产物，其 `targets` 列出每一条腿；每腿一个包的打包（2026.10.30.1+）报告每个包及其自己的腿。库包的打包（Unreleased）以相同字段报告产物：多腿的内置容器列出全部腿，提供者的格式（只允许单腿）列出该腿 |
+| `artifacts` | 每个产出的产物一条记录：`path`（绝对路径）、`type`（`file` 或 `directory`）、`format`（本次打包解析后的容器：命令行 `--pkg-format` 的取值，否则 `[pack] format` 的取值，否则 Windows 程序为 `zip`，其余为 `tar`）、`targets`（进入该产物的每条腿的规范三元组），以及 `sha256`（文件的摘要；目录为 `null`；2026.10.27.1+）。被分派的格式报告本次请求引入的那些 action 的终端输出；一个多 `--target` 的 Android 打包报告一个产物，其 `targets` 列出每一条腿；每腿一个包的打包（2026.10.30.1+）报告每个包及其自己的腿。库包的打包（2026.12.18.1+）以相同字段报告产物：多腿的内置容器列出全部腿，提供者的格式（只允许单腿）列出该腿 |
 | `stage` | 该产物所来自的那棵树：`dir`、`manifest`（即下文的暂存清单）与 `closure`（`walked` 或 `not-walked`）；库包、没有暂存任何树的情形，以及对多个成员的打包，此字段为 `null` |
 | `linkage`、`mode`、`pkgFormat` *（2026.10.27.1+）* | 本次打包的三个选择（[10](10-pack-and-release.md)）：`linkage` 为 `static`、`shared` 或 `declared`；`pkgFormat` 为产物的 `format`（`tar`、`zip`、`dir`、`single-file` 或提供者的格式） |
 | `legs`、`systems` *（2026.10.27.1+）* | 命令命名的每条腿的规范三元组（目标集合已展开；2026.10.30.1+），以及自带运行器的映像树所携带的每个运行器的 `<os>-<arch>` |
@@ -828,7 +828,7 @@ mcpp pack [target] [--pkg-format <f>] [--target <triple>...] --message-format js
 `member`，即它所属成员的限定包名。对一个成员的打包既没有 `stages` 也没有 `member`：
 信封与以往完全一样。
 
-库包的打包（Unreleased）的 `data` 不带 `linkage`、`mode`、`pkgFormat`、`pkgFormats`、`legs`、`systems`
+库包的打包（自 2026.12.18.1 起）的 `data` 不带 `linkage`、`mode`、`pkgFormat`、`pkgFormats`、`legs`、`systems`
 与 `runsOn`；`stage` 与 `stages` 为 `null`。其 `artifacts` 记录仍然带 `path`、`type`、
 `format`、`targets` 与 `sha256`。
 

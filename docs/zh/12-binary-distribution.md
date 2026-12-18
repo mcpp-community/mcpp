@@ -15,7 +15,7 @@
 > 相关文档：[10 - 打包与发布](10-pack-and-release.md) 说明**应用程序**的打包；
 > [11 - 发布一个库](11-publishing-a-library.md) 是源码分发的路径。
 
-`mcpp pack <library> --verbose` 显示所执行库构建的编译器命令（Unreleased）。未给出
+`mcpp pack <library> --verbose` 显示所执行库构建的编译器命令（自 2026.12.7.1 起）。未给出
 `--verbose` 时，这些构建保持常规输出。缓存命中且没有编译的构建不显示编译器命令。
 
 ## 概述
@@ -211,7 +211,7 @@ mathkit = "0.1.0"
 
 消费方的 manifest 里没有任何一处写着「这个是预编译的」。
 
-## 分发格式（Unreleased）
+## 分发格式
 
 库包可以与程序的暂存树一样交给包格式提供者：
 

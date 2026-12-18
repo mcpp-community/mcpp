@@ -1192,7 +1192,7 @@ strip policy, the debug-symbol split and `include`/`exclude`. An AppImage, a
 (`.deb`, `.rpm`) owns the re-layout, because which directory a file belongs in
 is that format's knowledge and not the engine's.
 
-**A library is staged as its package tree (Unreleased).** `mcpp pack <lib>
+**A library is staged as its package tree (since 2026.12.18.1).** `mcpp pack <lib>
 --pkg-format <name>` hands the provider one leg's `mcpp.toml`,
 `mcpp-package.json`, `interface/`, `include/`, `lib/<triple>/` (with its
 `pkgconfig/` and `cps/` descriptions), `share/licenses/<package>/` and the root

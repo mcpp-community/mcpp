@@ -998,7 +998,7 @@ pass 和那次暂存已经回答过的。
 而要一棵 FHS 树的格式（`.deb`、`.rpm`）自己负责重排布局，因为一个文件该落在哪个目录是
 那个格式的知识，不是引擎的。
 
-**库包按其包树暂存（Unreleased）。** `mcpp pack <库> --pkg-format <name>` 交给提供方
+**库包按其包树暂存（自 2026.12.18.1 起）。** `mcpp pack <库> --pkg-format <name>` 交给提供方
 单腿的 `mcpp.toml`、`mcpp-package.json`、`interface/`、`include/`、`lib/<三元组>/`
 （含 `pkgconfig/` 与 `cps/` 描述）、`share/licenses/<包>/` 与树根发布文件；兄弟
 `.stage-manifest` 记为 `closure = not-walked` 并给库树理由，不带 `needs` 行。

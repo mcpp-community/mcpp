@@ -8,39 +8,6 @@
 
 ### Added
 
-- `mcpp pack <library> --pkg-format <name>` hands a library package's staged tree (including
-  `mcpp-package.json`, its interface, headers, per-triple libraries, `share/licenses/<package>/`
-  license files, root release files and sibling stage manifest) to a package format provider in a
-  second pass, as a program's pack does. The package declaring the format submits a
-  `role = "artifact"` action consuming `${mcpp.stage_dir}`; its terminal outputs are reported as
-  the package, `-o <directory>/` copies them after verifying they exist, and `--message-format json`
-  lists every artifact with the resolved format (the command line's `--pkg-format` or `[pack]
-  format`, never a CLI-only default). A `--pkg-format` list, `single-file` and `polyglot` remain
-  refused for a library target; a provided format is refused for a multi-leg library before
-  compilation, naming `--target <triple> --pkg-format <name>` or a built-in container, while the
-  known format set is the union over every leg's graph.
-- A library package stages its own `[package] license_files` (or the default set) under
-  `share/licenses/<package>/`, as SPEC-014 §4.5.1 states, instead of leaving the default license
-  names at the tree root; `README`/`README.md` and `[pack] include` files stay at the root. The
-  library stage manifest records `closure = not-walked` with the reason that a library tree is
-  assembled rather than resolved, and a pack clears both the stale staging tree and its sibling
-  manifest first.
-- A library declares mutually exclusive feature groups with `[feature-mutex-groups.<group>]`
-  (and gated groups with `[feature-mutex-groups.<gate>.<group>]`), specifying `members` and
-  optionally `default` or `required = true` (mutually exclusive). Target rows override `default`
-  only via `[target.<selector>.feature-mutex-groups.*]`. A single consumer request cleanly replaces
-  `default` without pulling unused `[feature-deps]`; `default-features = false` suppresses only
-  `[features] default` and not active group defaults. Conflicting requests are refused with
-  `feature-mutex-group-conflict` and a grouped table plus override fix line. The root, a selected
-  workspace member, or `[workspace.dependencies]` arbitrates via `override = true` with
-  `features = [...]` (or root-only `[decisions."<pkg>"]` for deep transitive packages, warning or
-  failing under `--strict` when `<pkg>` is absent from the target graph or declares no mutex
-  groups), with separate resolution for target and build-program instances and coverage for
-  platform and capability-default packages. Relative `path` values in root `override = true`
-  declarations are anchored to their declaring manifest directory, and same-source root overrides
-  with distinct `features` are retained for decision conflict detection (SPEC-004 §8.3, §12 item 3;
-  mcpp#1071). `mcpp why features` and `mcpp why features --format json` report group states,
-  sources, and structured refusal details.
 - `mcpp test '!<text>'` leaves out the tests and parts whose name contains `<text>`: beside other
   patterns it narrows them, alone it selects every other test. A program whose own name is left out is
   not built, and a selection that leaves nothing is refused as a pattern that matches nothing is
@@ -92,10 +59,6 @@
 
 ### Changed
 
-- Library dispatch shares one implementation with program dispatch: artifact identity, output
-  validation and terminal/intermediate classification, `-o <directory>/` copying and path-shortened
-  reporting have one rule for both. A multi-leg library pack still refuses a provided format,
-  because a provider consumes one single-architecture staged tree.
 - mcpp's module wrappers are the `mcpplibs.mwrap` collection's features (`libc`, `zlib`, `zstd`,
   `xz`) instead of the four archived per-library packages; `mcpplibs.cmdline` is 0.6.0 and
   `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.3`, the
@@ -160,10 +123,6 @@
   the miss was taken for a failure of the provider and the index was neither refreshed nor said to
   predate the version. Such a record is the interface's `E_NOT_FOUND` on either transport, and the
   linked library's observer hears it as the interface writes it.
-- The compiler's scan of a unit whose import stands in a preprocessor condition is the compile's,
-  target included: for a cross target (`aarch64-openkal`) its words were read for the host's target
-  and refused (`unsupported option '-ffixed-x18'`), which stopped any cross build of a package that
-  imports the `mcpplibs.mwrap` collection's umbrella module.
 - A test archive carries two files a test reads above its own directory under one name: the first
   beside the test, as a shared library must be, the second under its path below the test's
   directory; `mcpp test --archive` refused the archive (`LICENSE.txt is in the archive twice`).
@@ -209,6 +168,57 @@
   `<system>-<arch>`; an i686 image leg on x86_64 Windows over a platform whose runner exists for
   `linux-i686` alone is built, not run, as before 2026.11.22.1, instead of failing the leg. A carrier
   that cannot be built names the runner's stated hosts before the unbuilt row (mcpp#1085).
+## [2026.12.18.1] - 2026-12-18
+
+### Added
+
+- `mcpp pack <library> --pkg-format <name>` hands a library package's staged tree (including
+  `mcpp-package.json`, its interface, headers, per-triple libraries, `share/licenses/<package>/`
+  license files, root release files and sibling stage manifest) to a package format provider in a
+  second pass, as a program's pack does. The package declaring the format submits a
+  `role = "artifact"` action consuming `${mcpp.stage_dir}`; its terminal outputs are reported as
+  the package, `-o <directory>/` copies them after verifying they exist, and `--message-format json`
+  lists every artifact with the resolved format (the command line's `--pkg-format` or `[pack]
+  format`, never a CLI-only default). A `--pkg-format` list, `single-file` and `polyglot` remain
+  refused for a library target; a provided format is refused for a multi-leg library before
+  compilation, naming `--target <triple> --pkg-format <name>` or a built-in container, while the
+  known format set is the union over every leg's graph.
+- A library package stages its own `[package] license_files` (or the default set) under
+  `share/licenses/<package>/`, as SPEC-014 §4.5.1 states, instead of leaving the default license
+  names at the tree root; `README`/`README.md` and `[pack] include` files stay at the root. The
+  library stage manifest records `closure = not-walked` with the reason that a library tree is
+  assembled rather than resolved, and a pack clears both the stale staging tree and its sibling
+  manifest first.
+- A library declares mutually exclusive feature groups with `[feature-mutex-groups.<group>]`
+  (and gated groups with `[feature-mutex-groups.<gate>.<group>]`), specifying `members` and
+  optionally `default` or `required = true` (mutually exclusive). Target rows override `default`
+  only via `[target.<selector>.feature-mutex-groups.*]`. A single consumer request cleanly replaces
+  `default` without pulling unused `[feature-deps]`; `default-features = false` suppresses only
+  `[features] default` and not active group defaults. Conflicting requests are refused with
+  `feature-mutex-group-conflict` and a grouped table plus override fix line. The root, a selected
+  workspace member, or `[workspace.dependencies]` arbitrates via `override = true` with
+  `features = [...]` (or root-only `[decisions."<pkg>"]` for deep transitive packages, warning or
+  failing under `--strict` when `<pkg>` is absent from the target graph or declares no mutex
+  groups), with separate resolution for target and build-program instances and coverage for
+  platform and capability-default packages. Relative `path` values in root `override = true`
+  declarations are anchored to their declaring manifest directory, and same-source root overrides
+  with distinct `features` are retained for decision conflict detection (SPEC-004 §8.3, §12 item 3;
+  mcpp#1071). `mcpp why features` and `mcpp why features --format json` report group states,
+  sources, and structured refusal details.
+
+### Changed
+
+- Library dispatch shares one implementation with program dispatch: artifact identity, output
+  validation and terminal/intermediate classification, `-o <directory>/` copying and path-shortened
+  reporting have one rule for both. A multi-leg library pack still refuses a provided format,
+  because a provider consumes one single-architecture staged tree.
+
+### Fixed
+
+- The compiler's scan of a unit whose import stands in a preprocessor condition is the compile's,
+  target included: for a cross target (`aarch64-openkal`) its words were read for the host's target
+  and refused (`unsupported option '-ffixed-x18'`), which stopped a cross build of any package that
+  imports the `mcpplibs.mwrap` collection's umbrella module.
 - A pack refused before it writes its products no longer creates the `-o <directory>/`
   directory; the directory is created when the first product is written (SPEC-014 §6).
 - A build program that names a variable of the environment contract (`MCPP_TARGET`,

@@ -781,11 +781,11 @@ a program classifying the outcome reads `reason`:
 | `define-unknown` | a dependency edge names an assignable macro the package does not declare *(2026.12.9.1+)* |
 | `define-value` | an assignable macro's value is not of its declared type or outside its range *(2026.12.9.1+)* |
 | `define-owner` | an assignable macro's declaration is not a finite assignment the package can own *(2026.12.9.1+)* |
-| `feature-mutex-group-conflict` | two consumers request different members of one feature mutex group and no root override decides *(2026.12.16.1+)* |
-| `feature-mutex-group-decision` | two root-level decisions select different members of one feature mutex group *(2026.12.16.1+)* |
-| `feature-mutex-group-unset` | a `required = true` feature mutex group has no request and no decision *(2026.12.16.1+)* |
-| `feature-mutex-group-gate` | a member of a gated feature mutex group was requested while its gate feature is inactive *(2026.12.16.1+)* |
-| `feature-mutex-group-owner` | a `[feature-mutex-groups.*]` declaration violates its ownership or schema rules *(2026.12.16.1+)* |
+| `feature-mutex-group-conflict` | two consumers request different members of one feature mutex group and no root override decides *(2026.12.18.1+)* |
+| `feature-mutex-group-decision` | two root-level decisions select different members of one feature mutex group *(2026.12.18.1+)* |
+| `feature-mutex-group-unset` | a `required = true` feature mutex group has no request and no decision *(2026.12.18.1+)* |
+| `feature-mutex-group-gate` | a member of a gated feature mutex group was requested while its gate feature is inactive *(2026.12.18.1+)* |
+| `feature-mutex-group-owner` | a `[feature-mutex-groups.*]` declaration violates its ownership or schema rules *(2026.12.18.1+)* |
 | `dependency-key-identity` | a dependency key names another identity than the manifest it reaches declares, and the graph holds a second package of that name *(Unreleased)* |
 | `provider-unavailable` | the provider of this home is the machine's xlings, and its program, its handshake against the requirement table, or its home is not there; the message names which and the two ways out *(Unreleased)* |
 | `provider-home-problem` | the machine's xlings failed an install in its own home; what it said, `mcpp self doctor` and `mcpp self init --provider builtin` follow *(Unreleased)* |
@@ -918,7 +918,7 @@ to stderr, including what the build programs and tools the pack starts print.
 
 | field | |
 |---|---|
-| `artifacts` | one record per produced artifact: `path` (absolute), `type` (`file` or `directory`), `format` (the container resolved for this pack: the command line's `--pkg-format`, else `[pack] format`, else `zip` for a Windows program and `tar` otherwise), `targets` (the canonical triple of each leg that went into it) and `sha256` (a file's digest; `null` for a directory; 2026.10.27.1+). A dispatched format reports the terminal outputs of the actions the request introduced; a several-`--target` Android pack reports one artifact whose `targets` lists every leg; a pack of a package per leg (2026.10.30.1+) reports each package with its own leg. A library pack (Unreleased) reports its artifacts with the same fields: a multi-leg built-in container lists every leg, and a provided format (single-leg only) lists that leg |
+| `artifacts` | one record per produced artifact: `path` (absolute), `type` (`file` or `directory`), `format` (the container resolved for this pack: the command line's `--pkg-format`, else `[pack] format`, else `zip` for a Windows program and `tar` otherwise), `targets` (the canonical triple of each leg that went into it) and `sha256` (a file's digest; `null` for a directory; 2026.10.27.1+). A dispatched format reports the terminal outputs of the actions the request introduced; a several-`--target` Android pack reports one artifact whose `targets` lists every leg; a pack of a package per leg (2026.10.30.1+) reports each package with its own leg. A library pack (2026.12.18.1+) reports its artifacts with the same fields: a multi-leg built-in container lists every leg, and a provided format (single-leg only) lists that leg |
 | `stage` | the tree the artifact was made from: `dir`, `manifest` (the stage manifest below) and `closure` (`walked` or `not-walked`); `null` for a library package, when no tree was staged, and for a pack of several members |
 | `linkage`, `mode`, `pkgFormat` *(2026.10.27.1+)* | the three choices of the pack ([10](10-pack-and-release.md)): `linkage` is `static`, `shared` or `declared`; `pkgFormat` is the `format` of the artifacts (`tar`, `zip`, `dir`, `single-file`, or a provided format) |
 | `legs`, `systems` *(2026.10.27.1+)* | the canonical triple of each leg the command named (a target set expanded; 2026.10.30.1+), and the `<os>-<arch>` of each runner a self-contained tree of images carries |
@@ -931,7 +931,7 @@ same member order, and each record gains `member`, the qualified package name of
 the member it belongs to. A pack of one member has neither `stages` nor
 `member`: the envelope is the one it always was.
 
-A library pack's `data` (Unreleased) carries no `linkage`, `mode`, `pkgFormat`, `pkgFormats`,
+A library pack's `data` (since 2026.12.18.1) carries no `linkage`, `mode`, `pkgFormat`, `pkgFormats`,
 `legs`, `systems` or `runsOn`; `stage` and `stages` are `null`. Its `artifacts`
 records still carry `path`, `type`, `format`, `targets` and `sha256`.
 
