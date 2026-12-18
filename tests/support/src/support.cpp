@@ -329,7 +329,8 @@ mcpplibs::mtest::run_fixture shared_home_fixture{"home", [](mcpplibs::mtest::ser
     std::error_code ec;
     fs::create_directories(scratch, ec);
     std::vector<std::pair<std::string, std::optional<std::string>>> env{{"MCPP_HOME", home.string()},
-                                                                        {"MCPP_VERBOSE", std::nullopt}};
+                                                                        {"MCPP_VERBOSE", std::nullopt},
+                                                                        {"MCPP_XLINGS_PROVIDER", "builtin"}};
     auto made = e2e::run({.argv = {mcpp_path(), "new", "filling"}, .cwd = scratch, .env = env,
                           .timeout = std::chrono::minutes{10}});
     auto built = made ? e2e::run({.argv = {mcpp_path(), "build"}, .cwd = scratch / "filling", .env = env,
@@ -394,6 +395,9 @@ e2e::command mcpp_command(std::vector<std::string> args, const fs::path& cwd, co
     // A case reads mcpp's default output: the runner's MCPP_VERBOSE (a CI job sets it for its other
     // steps) is not the case's, which states its own.
     c.env.emplace_back("MCPP_VERBOSE", std::nullopt);
+    // A case's home uses mcpp's own registry (design 2026-12-18 D22): its outcome does not depend on
+    // whether the machine has an xlings. A case that verifies reuse states the provider itself.
+    c.env.emplace_back("MCPP_XLINGS_PROVIDER", "builtin");
     for (const auto& kv : o.env) c.env.push_back(kv);
     c.input = o.input;
     // A COMMAND HAS THE TIME ITS CASE HAS LEFT (design 2026-11-20 §5.8, K1). The kit also held each
@@ -486,7 +490,8 @@ void inherit(const fs::path& h, bool whole) {
     // Measured: under a second, and the user's homes unwritten.
     std::vector<std::pair<std::string, std::optional<std::string>>> env{{"MCPP_HOME", h.string()},
                                                                         {"MCPP_VERBOSE", std::nullopt},
-                                                                        {"MCPP_OFFLINE", std::nullopt}};
+                                                                        {"MCPP_OFFLINE", std::nullopt},
+                                                                        {"MCPP_XLINGS_PROVIDER", "builtin"}};
     const auto init = e2e::run({.argv = {mcpp_path(), "self", "init"}, .cwd = h, .env = env,
                                 .timeout = std::chrono::minutes{5}});
     if (!init)

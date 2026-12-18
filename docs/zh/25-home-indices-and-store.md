@@ -17,8 +17,9 @@ mcpp 经由其包提供者 xlings 安装工具链与包。payload（一个包的
   config.toml
   indices/<name>/           mcpp 所服务的每个索引的数据（mcpplibs、[index.repos.<name>]）
   xpkgs/                    这些索引所服务的 payload
-  registry/                 提供者自己的 home：其索引（xim）、运行环境与 store
+  registry/                 内置提供者的 home：其索引（xim）、运行环境与 store
     data/xpkgs/             工具链与工具；条目可以是指向上游 payload 的链接
+  scope/                    mcpp 在复用的 xlings home 中的作用域（§5）：xlings.toml 与其状态
   build-cache/  cache/  provisioned/ …
 
 <project>/.mcpp/
@@ -307,18 +308,54 @@ sysroot = { path = "/opt/acme/sysroot" }    # 团队约定的路径,用于仓库
 该表只接受 `sysroot` 与 `run_under`:目标的其余属性都属于工程。见 [20 —— 工具链管理](20-toolchains.md)
 与 [04 —— mcpp.toml](04-mcpp-toml.md)。
 
-## 5. 提供者程序
+## 5. 提供者
 
-`[xlings] binary` 选择 mcpp 运行的 xlings：`"bundled"`（mcpp 随附的，默认）、`"system"`（`PATH` 上的）或一个路径。
-无论哪一个，mcpp 都会询问它是什么（`xlings interface --version`）：版本、协议以及 mcpp 依赖的特性。不能服务当前 mcpp
-的，让位于随附的 xlings，并以一条 note 说明原因。
+一个 home 的提供者是两者之一，在 home 初始化时决定一次 *(Unreleased)*：
 
-随附的 xlings 为 2026.12.5.3（协议 1.20），低于它的提供者不被使用：索引的快照要求 2026.12.5.2，而 2026.12.5.3 以带记录的复制放置链接到达不了的文件（工程与 home 不在同一卷时）。提供者在本机
-拒绝的包（没有本机的产物、配方新于提供者）以提供者给出的原因安装失败，不重试。包的安装钩子对用户说的话在安装之后
+| `[xlings] provider` | 提供者的 home | 写入者 |
+|---|---|---|
+| `"builtin"` | mcpp home 的 `registry/`，或 `[xlings] home` 指向的目录 | mcpp 链入的 xlings 库，在 mcpp 自己的进程中 |
+| `"xlings"` | 本机 xlings 的 home，即 `[xlings] home` | 那个 xlings，经 `xlings interface` 询问 |
+
+初始化时 mcpp 寻找一个 xlings：store 中装有正在运行的 mcpp 的那个 home 的；否则 `PATH` 上的 `xlings`；否则
+`~/.xlings` 的。它的握手（`xlings interface --version`）满足 mcpp 的需求表、它说出为当前用户使用的 home（`xlings
+interface env`）、那个 home 属于当前用户或系统且他人不可写、当前用户能在其中安装时，它被复用。否则这个 home 使用内置的
+registry，并以一条说明写一次找到了什么、缺什么（`provider-not-adopted`）。决定写入 `config.toml`。在这个键存在之前初始化的
+home 记为 `provider = "builtin"`，行为不变。
+
+`MCPP_XLINGS_PROVIDER` 与 `MCPP_XLINGS_HOME` 为一次运行陈述这两个键；`mcpp self init --provider builtin|xlings
+[--xlings-home <路径>]` 改变它们。`--provider builtin` 不询问本机的 xlings，所以那个 home 处于什么状态都能切换；工具链随之
+再下载一次，把原来的 home 写成上游可以避免（§3）。
+
+**复用。** 每次运行核对记录的 xlings：它的入口 `<home>/bin/xlings`、它的握手对需求表的满足（按程序文件的身份保存）以及它的
+home。不在时是错误 `provider-unavailable`，写明是哪一项，并给出两条出路：更新或重装 xlings，或 `mcpp self init --provider
+builtin`（一次运行用 `MCPP_XLINGS_PROVIDER=builtin`）。mcpp 不自行退回：那会让每个载荷换一个位置而没有人决定。
+
+mcpp 为这台机器安装的东西进入它的作用域 `<MCPP_HOME>/scope/`：生成的 `xlings.toml` 声明 mcpp 的索引，其数据与载荷在 mcpp
+的 home 中，作用域的状态在它旁边。那里的安装不选择任何版本，因为 mcpp 按路径使用载荷，所以复用的 home 中各环境的命令都不变。
+mcpp 写入那个 home 的只有载荷及其版本记录（经 xlings）与它的 root（`data/roots/mcpp/`）。
+
+home 本身的操作属于它的 xlings：
+
+| | builtin | xlings |
+|---|---|---|
+| 创建与升级 home | mcpp，经库 | xlings |
+| 镜像 | `mcpp self config --mirror` | 拒绝（`provider-not-owned`），写出 `xlings config --mirror` |
+| 回收 store | `mcpp cache gc` | `mcpp cache gc` 写出 `xlings self clean` |
+| `[xlings] upstream`、`[index.repos.<提供者的索引>]` | 使用 | 不使用，每次运行说明（`upstream-not-applicable`） |
+
+复用的 xlings 的失败以 xlings 的回答、`mcpp self doctor` 与 `mcpp self init --provider builtin` 结尾：它在自己 home 中失败的
+安装是 `provider-home-problem`，安装之后仍不完整的载荷是 `provider-payload-unusable`。`mcpp self env` 显示提供者与作用域；
+`mcpp self doctor` 核对程序、握手、home 的信任与作用域。
+
+`[xlings] binary` 与 `MCPP_VENDORED_XLINGS` 已弃用并被忽略 *(Unreleased)*：registry 由 mcpp 链入的库写入
+（[51](51-supported-versions.md)）。
+
+提供者在本机拒绝的包（没有本机的产物、配方新于提供者）以提供者给出的原因安装失败，不重试。包的安装钩子对用户说的话在安装之后
 陈述为 `note: <包>: <文本> (its <钩子> hook)`，每个包至多八行；其余在钩子的日志中，最后一行写出日志的位置。
 
-`[xlings] home` 移动 registry，它指向的必须是 mcpp 建立的 home。不是 mcpp 建立的 home（例如 `~/.xlings`）在这里被拒绝：
-复用它的包应使用 `upstream`（§3）。
+内置的提供者下，`[xlings] home` 移动 registry，它指向的必须是 mcpp 建立的 home。不是 mcpp 建立的 home（例如 `~/.xlings`）在这里被拒绝：
+复用它的包应使用 `provider = "xlings"` 与 `upstream`（§3）。
 已经存在的 registry 保留建立它的 home 所记录的索引位置：指向它的另一个 home 读取这些索引和存储，不在其中记录自己的位置（2026.11.10.1）。`registry` 是指向另一个 home 的 registry 的链接时，该 home 同样是借用者（2026.11.13.1）：索引的位置、上游以及其 `[index.repos]` 表的位置都不写入其中。
 
 ## 6. 文件系统与长路径

@@ -90,7 +90,11 @@ export int why_report(const std::string& topic, const std::string& features,
 // can share `cmd_doctor` / `cmd_env` between top-level and `mcpp self`.
 
 // `mcpp self init [--force]`.
-export int self_init(bool force, std::string_view target = {});
+// `provider` ("builtin" or "xlings") and `xlingsHome` change the home's provider (design
+// 2026-12-18 D22): stated for this run and recorded in config.toml. "builtin" asks nothing of the
+// machine's xlings; "xlings" without a home reuses the one the decision at initialization finds.
+export int self_init(bool force, std::string_view target = {}, std::string_view provider = {},
+                     std::string_view xlingsHome = {});
 
 // `mcpp self store dedupe [--apply]` (design 2026-10-16 §8.5): the payloads
 // this home installed itself that an upstream has the same of -- namespace,
@@ -129,6 +133,8 @@ import mcpplibs.os.platform;
 import mcpplibs.os.windows;
 import mcpp.toolchain.platform;
 import mcpp.invocation;
+import mcpp.libs.toml;
+import mcpp.provider.decision;
 import mcpp.run;
 import mcpp.home.files;
 import mcpp.runtime.elf;
@@ -594,11 +600,25 @@ int doctor_report() {
             const auto info = mcpp::provider::describe({});
             ok(std::format("provider: builtin registry at {} (libxlings {}, linked)",
                            (*cfg).xlingsHome().string(), info.version));
-        } else if (std::filesystem::exists((*cfg).xlingsBinary)) {
-            ok(std::format("provider: xlings at {}, home {}", (*cfg).xlingsBinary.string(),
-                           (*cfg).xlingsHome().string()));
+        } else if (auto why = mcpp::provider::decision::unavailable((*cfg).xlingsHome()); why.empty()) {
+            // The machine's xlings, item by item (design 2026-12-18 §5.13): its program and handshake
+            // against the requirement table, its home reached and trusted, mcpp's scope and roots.
+            const auto info = mcpp::provider::describe((*cfg).xlingsBinary);
+            ok(std::format("provider: the machine's xlings {} at {} (protocol {}; the requirement table is met)",
+                           info.version, (*cfg).xlingsBinary.string(), info.protocol));
+            if (auto untrusted = mcpp::home::untrusted_because((*cfg).xlingsHome()); untrusted.empty())
+                ok(std::format("provider home {} (trusted)", (*cfg).xlingsHome().string()));
+            else
+                err(std::format("provider home {}: {}", (*cfg).xlingsHome().string(), untrusted));
+            const auto scope = mcpp::config::machine_scope(*cfg);
+            if (std::filesystem::is_regular_file(scope / "xlings.toml"))
+                ok(std::format("mcpp's scope {} (declared)", scope.string()));
+            else
+                warn(std::format("mcpp's scope {} has no declaration yet (any command that installs writes it)",
+                                 scope.string()));
         } else {
-            warn(std::format("the provider's xlings is missing at '{}'", (*cfg).xlingsBinary.string()));
+            err(std::format("{} [provider-unavailable]: update or reinstall xlings, or use mcpp's own registry: "
+                            "mcpp self init --provider builtin", why));
         }
         ok(std::format("default index = '{}'", (*cfg).defaultIndex));
 
@@ -2122,7 +2142,48 @@ int why_report(const std::string& topic, const std::string& features,
     return 0;
 }
 
-int self_init(bool force, std::string_view target) {
+int self_init(bool force, std::string_view target, std::string_view provider, std::string_view xlingsHome) {
+    namespace decision = mcpp::provider::decision;
+    std::filesystem::path chosenHome;
+    if (!provider.empty()) {
+        if (provider != decision::kBuiltin && provider != decision::kXlings) {
+            mcpp::ui::error(std::format("--provider {}: expected builtin or xlings", provider));
+            return 2;
+        }
+        if (provider == decision::kXlings) {
+            if (!xlingsHome.empty()) {
+                chosenHome = mcpp::home::from_utf8(xlingsHome);
+            } else {
+                const auto found = decision::decide();
+                if (found.provider != decision::kXlings) {
+                    mcpp::ui::error(found.why.empty()
+                        ? std::string("no xlings was found (its home, PATH, ~/.xlings); name its home: --xlings-home <path>")
+                        : std::format("{}; name another home: --xlings-home <path>", found.why));
+                    return 1;
+                }
+                chosenHome = found.home;
+            }
+            if (auto why = mcpp::home::untrusted_because(chosenHome); !why.empty()) {
+                mcpp::ui::error(std::format("--xlings-home {}: {}", mcpp::home::spelling(chosenHome), why));
+                return 1;
+            }
+            if (auto why = decision::unavailable(chosenHome); !why.empty()) {
+                mcpp::build::refusal::record(mcpp::build::refusal::Code::ProviderUnavailable);
+                mcpp::ui::error(std::format("{} [provider-unavailable]", why));
+                return 1;
+            }
+        } else if (!xlingsHome.empty()) {
+            mcpp::ui::error("--xlings-home names the home of the machine's xlings: use it with --provider xlings");
+            return 2;
+        }
+        // Stated for this run, so that a home initialized now records it, and the load below uses it.
+        mcpp::invocation::set("MCPP_XLINGS_PROVIDER", std::string(provider));
+        if (provider == decision::kXlings) mcpp::invocation::set("MCPP_XLINGS_HOME", chosenHome.string());
+        else mcpp::invocation::unset("MCPP_XLINGS_HOME");
+    } else if (!xlingsHome.empty()) {
+        mcpp::ui::error("--xlings-home is given with --provider xlings");
+        return 2;
+    }
     if (!target.empty()) {
         // Hold the original home's lock from conflict inspection through
         // local initialization and atomic publication, never through a download.
@@ -2178,6 +2239,18 @@ int self_init(bool force, std::string_view target) {
     if (!cfg) {
         mcpp::ui::error(cfg.error().message);
         return 1;
+    }
+    if (!provider.empty()) {
+        for (auto const& [key, value] : {std::pair{"provider", std::string(provider)},
+                                         std::pair{"home", chosenHome.generic_string()}}) {
+            if (auto w = mcpp::config::write_config_value(*cfg, "xlings", key, mcpp::libs::toml::escape_string(value)); !w) {
+                mcpp::ui::error(w.error().message);
+                return 1;
+            }
+        }
+        mcpp::ui::status("Provider", provider == decision::kXlings
+            ? std::format("the machine's xlings, home {}", mcpp::home::spelling(chosenHome))
+            : std::string("mcpp's own registry"));
     }
 
     // Verify result.
@@ -2294,6 +2367,15 @@ int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
         return 0;
     }
 
+    // The mirror of a reused home is that xlings' (design 2026-12-18 §5.13): mcpp reads it and
+    // writes the command that changes it.
+    if (cfg->reused) {
+        mcpp::build::refusal::record(mcpp::build::refusal::Code::ProviderNotOwned);
+        mcpp::ui::error(std::format(
+            "the mirror is the machine's xlings', whose home {} is this home's provider [provider-not-owned]\n"
+            "       Set it there: xlings config --mirror {}", mcpp::home::spelling(cfg->xlingsHome()), mirror));
+        return 2;
+    }
     auto rc = mcpp::provider::open(env)->set_mirror(mirror, /*quiet=*/true);
     if (rc != 0) {
         mcpp::ui::error(std::format("failed to set xlings mirror to {}", mirror));

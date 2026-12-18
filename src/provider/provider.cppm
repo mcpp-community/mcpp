@@ -28,6 +28,10 @@ struct Location {
     std::filesystem::path binary;
     std::filesystem::path home;
     std::filesystem::path projectDir;
+    // What is installed here is used by its path, never through a selection (mcpp's scope in a
+    // reused home, design 2026-12-18 §5.13): an install selects no version, so no command of that
+    // home's environments changes.
+    bool byPath = false;
 };
 
 // ─── A package address ──────────────────────────────────────────────

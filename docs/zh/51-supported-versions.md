@@ -76,6 +76,8 @@ schema，那是 [50 —— 机器可读输出](50-machine-output.md)。
 | `implicit-default-environment`：未陈述环境的工程使用机器缺省环境中已安装内容的并集：其库进入运行期搜索路径与链接期的 `--sysroot`，其 `bin` 进入测试子进程的 PATH（Windows 除外） | 2026.11.27.1 | 2027.3 | 依赖提供该库或工具的包，或写 `[xlings] subos = "default"` 陈述使用共享环境 |
 | `unmatched-exact-export`：`exports` 中不含通配符、却指名共享镜像未定义之符号的条目，被无声地从发布集合中去掉 | 2026.11.27.1 | 2027.3 | 镜像所定义的名字（C++ 名字写修饰后的形式，或以 `extern "C"` 声明该函数），或把该条目写到定义它的 `[target.<selector>]` 下 |
 | `path-dependency-by-name`：裸依赖键（`i18n = { path = ... }`），其 `path` 或 `git` 的清单声明缺省命名空间之外的命名空间，按它与声明身份共有的名字取包 | 2026.12.19.1 | 2027.3 | 以清单声明的身份为键，`<namespace>.<name> = { path = ... }` |
+| `config-xlings-binary`：config.toml 的 `[xlings] binary`，对 mcpp 的 registry 运行的 xlings 程序（registry 由 mcpp 链入的 libxlings 写入）；忽略，并给出警告 | 2026.12.19.1 | 2027.3 | `[xlings] provider = "xlings"` 与 `[xlings] home = "<它的 home>"`，或 `mcpp self init --provider xlings` |
+| `vendored-xlings-env`：环境变量 `MCPP_VENDORED_XLINGS`，代替 mcpp 自己的而运行的 xlings 程序；忽略，并给出警告 | 2026.12.19.1 | 2027.3 | `MCPP_XLINGS_PROVIDER=xlings` 与 `MCPP_XLINGS_HOME=<它的 home>` |
 
 ## 复现一次构建
 

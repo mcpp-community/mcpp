@@ -1141,6 +1141,18 @@ std::string install_failure_hint(const std::optional<mcpp::provider::ErrorEvent>
            "installation); retry, or `mcpp self init --force`";
 }
 
+// A failure of the machine's xlings ends the same way (design 2026-12-18 §5.13, D25): what xlings
+// said, as it said it (`said`: its command, when it gave one); then how to check, and the way out that
+// depends on no part of that home. `code` is the refusal the failure is.
+std::string reused_failure(mcpp::build::refusal::Code code, std::string_view said) {
+    mcpp::build::refusal::record(code);
+    return std::format(" [{}]\n{}  check: mcpp self doctor\n"
+                       "  or use mcpp's own registry: mcpp self init --provider builtin "
+                       "(for one run: MCPP_XLINGS_PROVIDER=builtin)",
+                       mcpp::build::refusal::name(code),
+                       said.empty() ? std::string{} : std::format("  help: {}\n", said));
+}
+
 } // namespace
 
 std::expected<Fetcher::XpkgPayload, CallError>
@@ -1291,6 +1303,11 @@ Fetcher::resolve_xpkg_path(std::string_view target,
         if (auto dir = satisfied()) return make_payload(*dir);
         // Reported a success and left nothing complete (mcpp#533's shape):
         // said, not stamped over.
+        if (cfg_.reused)
+            return std::unexpected(CallError{std::format(
+                "'{}' reported a successful install, but its payload is not complete{}", targets[0],
+                reused_failure(mcpp::build::refusal::Code::ProviderPayloadUnusable,
+                               inst->error ? inst->error->hint : std::string{}))});
         return std::unexpected(CallError{std::format(
             "'{}' reported a successful install, but its payload is not complete\n"
             "  help: {}", targets[0], install_failure_hint(inst->error, cfg_.xlingsHome(), provider->mirror()))});
@@ -1337,6 +1354,13 @@ Fetcher::resolve_xpkg_path(std::string_view target,
                 "{}\n  packaging revision {} is still installed and in use\n  help: {}",
                 installError, after.installed, install_failure_hint(inst->error, cfg_.xlingsHome(), provider->mirror()))});
     }
+    // The machine's xlings refused or failed the change in its own home: a download that failed, a
+    // full disk or a damaged archive is the install's, the rest is that home's to answer for.
+    const bool homesOwn = code != "E_NETWORK" && code != "E_DISK_FULL" && code != "E_INVALID_INPUT"
+                       && code != "E_NOT_FOUND";
+    if (cfg_.reused && homesOwn)
+        return std::unexpected(CallError{installError + reused_failure(
+            mcpp::build::refusal::Code::ProviderHomeProblem, inst->error ? inst->error->hint : std::string{})});
     return std::unexpected(CallError{std::format(
         "{}\n  help: {}", installError,
         install_failure_hint(inst->error, cfg_.xlingsHome(), provider->mirror()))});

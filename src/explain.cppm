@@ -291,6 +291,23 @@ constexpr Entry kEntries[] = {
              "key is the identity the reached manifest declares,\n"
              "`<namespace>.<name> = { path = ... }`; with no second package of the\n"
              "name, a bare key is read as before and warned about."},
+    {"provider-unavailable", Kind::Reason,
+             "the provider of this home is the machine's xlings, and its program, its handshake against the requirement table, or its home is not there; the message names which and the two ways out",
+             "Update or reinstall xlings, or use mcpp's own registry:\n"
+             "`mcpp self init --provider builtin` (for one run:\n"
+             "MCPP_XLINGS_PROVIDER=builtin). mcpp does not fall back by itself:\n"
+             "that would move every payload without anyone deciding."},
+    {"provider-home-problem", Kind::Reason,
+             "the machine's xlings failed an install in its own home; what it said, `mcpp self doctor` and `mcpp self init --provider builtin` follow",
+             "Run the command xlings gave. `mcpp self doctor` checks the provider;\n"
+             "`mcpp self init --provider builtin` uses mcpp's own registry."},
+    {"provider-payload-unusable", Kind::Reason,
+             "a payload of the machine's xlings is still incomplete after its install",
+             "Run the repair xlings gave. `mcpp self doctor` checks the provider;\n"
+             "`mcpp self init --provider builtin` uses mcpp's own registry."},
+    {"provider-not-owned", Kind::Reason,
+             "an operation on the provider's home (its mirror) was asked while that home is the machine's xlings'; the message names the xlings command",
+             "Run the xlings command the message gives, in that home."},
     {"package-cycle", Kind::Reason,
              "the dependency graph contains a cycle of packages; the message names its edges",
              "Remove one of the edges the message names."},

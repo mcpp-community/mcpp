@@ -62,6 +62,18 @@
   repository stages a descriptor before the index publishes it; a package both serve is refused. A
   path index without the key still serves the whole namespace. A key an index entry does not have is
   reported (docs/25; mcpp#1080).
+- A home's provider is decided once, at its initialization: the builtin registry, written by the
+  xlings library mcpp links, or this machine's xlings and its home, reused (`[xlings] provider` and
+  `[xlings] home`; `MCPP_XLINGS_PROVIDER`, `MCPP_XLINGS_HOME`; `mcpp self init --provider
+  builtin|xlings [--xlings-home <path>]`). An xlings is reused when its handshake meets mcpp's
+  requirement table, it names the home it uses, that home is trusted and the person can install into
+  it; otherwise a note says once what it lacks (`provider-not-adopted`). A home initialized before
+  records `builtin`. A reused xlings is checked on every run (`provider-unavailable`, with the two
+  ways out); mcpp installs into its scope `<MCPP_HOME>/scope/` without selecting a version, so no
+  command of that home changes; the home's mirror and collection are that xlings' (`provider-not-owned`,
+  `xlings self clean`); a failure of it ends with `mcpp self doctor` and `mcpp self init --provider
+  builtin` (`provider-home-problem`, `provider-payload-unusable`). A reused xlings needs
+  `install_keep_selection` (xlings protocol 1.23) (docs/25 §5).
 
 ### Changed
 
@@ -88,6 +100,14 @@
   on a third-party header. Path dependencies and workspace members stay `-I`. A unit whose system
   headers include the project's own tree (a layer supplier read by path) records them in its depfile
   (`-MD`) and is compiled again when they change (SPEC-004 §9 item 25; mcpp#1095).
+- The builtin registry is written by the libxlings mcpp links, in mcpp's own process: mcpp no
+  longer acquires an xlings program, and its pinned version is replaced by a requirement table the
+  linked library meets by construction. A call states the variables of the programs it starts
+  (libxlings' `Call::variables`): an install hook reads `MCPP_*` (#613) and the run's `XLINGS_*`
+  sources and limits as the out-of-process provider's program did. mcpp writes none of the
+  provider's state files: the registry's indexes are recorded in `registry/.mcpp-registry.json`, a
+  project's environment is declared in a generated `.mcpp/xlings.toml` with its state in
+  `.mcpp/.xlings/`, and an earlier `.mcpp/.xlings.json` is removed once.
 
 ### Deprecated
 
@@ -95,6 +115,9 @@
   other than the default one (`fw = { path = "../fw" }` over `huxdemo.fw`) is warned where the manifest
   can be edited, with the key to write, `huxdemo.fw = { path = "../fw" }`; it is removed from 2027.3
   (docs/51).
+- `config-xlings-binary` and `vendored-xlings-env`: `[xlings] binary` in config.toml and
+  `MCPP_VENDORED_XLINGS` are ignored with a warning, naming `[xlings] provider = "xlings"` with its
+  home; they are removed from 2027.3 (docs/51).
 
 ### Fixed
 

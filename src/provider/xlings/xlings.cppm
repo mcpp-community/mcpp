@@ -55,10 +55,10 @@ namespace pinned {
 // reuses, in the handshake's words. A version is never compared: the interface only grows within
 // 1.x, an entry is added only where mcpp comes to need it, and each addition is a line of the
 // CHANGELOG. The linked libxlings meets it by construction.
-inline constexpr std::array<std::string_view, 17> kRequiredFeatures{
+inline constexpr std::array<std::string_view, 18> kRequiredFeatures{
     "index_dir", "index_store", "payload_status", "sync_index", "payload_currency", "binding_state",
     "network_diagnostics", "download_socket_budgets", "read_only_queries", "store_roots", "step_outcomes",
-    "hook_notices", "capability_records", "environment_info", "index_status", "index_mirror", "store_bundle"};
+    "hook_notices", "capability_records", "environment_info", "index_status", "index_mirror", "store_bundle", "install_keep_selection"};
 inline constexpr std::array<std::string_view, 9> kRequiredCapabilities{
     "install_packages", "payload_status", "sync_index", "environment_info", "index_status", "index_mirror",
     "system_status", "network_endpoints", "probe_url"};
@@ -221,6 +221,11 @@ namespace paths {
     // inherited/symlinked compiler resolves into its owner home, while the
     // active home may own (or have just installed) the sysroot payloads.
     std::optional<std::filesystem::path> active_home_xpkgs();
+
+    // The provider's home of this process, once the configuration has decided it (design
+    // 2026-12-18 D22): the reused xlings home, or a registry `[xlings] home` names. Unset, the
+    // registry of the mcpp home.
+    void use_home(const std::filesystem::path& home);
 
     // Like find_sibling_tool, but anchored at the active home's xpkgs.
     // Searches across index prefixes (xim-x-, scode-x-, …) with the same
@@ -665,5 +670,10 @@ mcpp::provider::ProviderInfo describe(const std::filesystem::path& binary,
 // Why that xlings cannot serve this mcpp (design 2026-10-16 §12): empty when
 // it can. The pinned version, and every feature mcpp relies on.
 std::string unmet(const mcpp::provider::ProviderInfo& info);
+
+// The home the xlings at `binary` uses for the person running mcpp, as it
+// answers (`interface env`) in this process's environment; nothing when it
+// does not answer (design 2026-12-18 D22: mcpp does not infer a layering).
+std::optional<std::filesystem::path> home_answered(const std::filesystem::path& binary);
 
 } // namespace mcpp::provider::xlings

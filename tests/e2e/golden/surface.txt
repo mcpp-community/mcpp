@@ -229,6 +229,8 @@ flag self env --platform
 flag self env --target
 flag self init --force
 flag self init --home
+flag self init --provider
+flag self init --xlings-home
 flag self store dedupe --apply
 flag stage --list
 flag stage --output
@@ -432,6 +434,10 @@ reason platform-target-unserved
 reason platform-tool-absent
 reason platform-version-group
 reason program-cxx-runtime-split
+reason provider-home-problem
+reason provider-not-owned
+reason provider-payload-unusable
+reason provider-unavailable
 reason runtime-closure
 reason shared-library-cxx-runtime
 reason soname-collision

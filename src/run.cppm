@@ -173,6 +173,12 @@ struct Options {
 };
 RunResult execute(const std::vector<std::string>& argv, const Options& options = {});
 
+// The environment `execute` gives a program started with `options`, over mcpp's own: this
+// invocation's statements, the inherited loader search paths made safe, and the options' additions
+// and removals. For work that is not a started program -- a library mcpp links, which states it
+// for the programs it starts.
+std::vector<std::pair<std::string, std::optional<std::string>>> started_environment(const Options& options);
+
 // ─── A command for the command interpreter ───────────────────────────────
 
 // The argument vector that runs `command` through the host's interpreter:
@@ -849,6 +855,10 @@ int stream_exec(const std::vector<std::string>& argv, const Env& extraEnv,
 }
 
 // ─── Any program, as the caller states ───────────────────────────────────
+
+std::vector<std::pair<std::string, std::optional<std::string>>> started_environment(const Options& options) {
+    return child_env(options.env, options.host_tool, options.unset);
+}
 
 RunResult execute(const std::vector<std::string>& argv, const Options& opt) {
     // A program whose text is not UTF-8 is read as UTF-8 from here on.

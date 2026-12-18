@@ -65,6 +65,11 @@ resolve_env(const runtime_info::Info& info, const std::filesystem::path& environ
 // empty `binary` is the linked library, whose answer is known when mcpp is built.
 ProviderInfo describe(const std::filesystem::path& binary);
 std::string unmet(const ProviderInfo& info);
+// The home the machine's xlings at `binary` uses for the person running mcpp, as it answers.
+std::optional<std::filesystem::path> home_answered(const std::filesystem::path& binary);
+// The provider's home of this process, as the configuration decided it (design 2026-12-18 D22):
+// what `home_store` and the payload lookups read.
+void use_home(const std::filesystem::path& home);
 
 // The provider's name, as a reader is told it.
 inline constexpr std::string_view kName = "xlings";
@@ -189,6 +194,12 @@ ProviderInfo describe(const std::filesystem::path& binary) {
 }
 
 std::string unmet(const ProviderInfo& info) { return mcpp::provider::xlings::unmet(info); }
+
+std::optional<std::filesystem::path> home_answered(const std::filesystem::path& binary) {
+    return mcpp::provider::xlings::home_answered(binary);
+}
+
+void use_home(const std::filesystem::path& home) { mcpp::provider::xlings::paths::use_home(home); }
 
 std::vector<std::string> error_tail(std::string_view text, std::size_t limit) {
     return mcpp::provider::xlings::stderr_error_tail(text, limit);

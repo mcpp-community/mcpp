@@ -295,6 +295,15 @@ enum class Code {
     // reaches declares, where the graph holds a second package of that name
     // (design 2026-12-18 D14, mcpp#1088).
     DependencyKeyIdentity,
+    // The provider is the machine's xlings (design 2026-12-18 §5.13, D25):
+    // its program, its handshake or its home is not there for this run; it
+    // answered with a problem of its own home; a payload stays incomplete or
+    // unusable after it was installed again; a home-level operation that is
+    // that xlings' to do (its mirror, its collection) was asked of mcpp.
+    ProviderUnavailable,
+    ProviderHomeProblem,
+    ProviderPayloadUnusable,
+    ProviderNotOwned,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -395,6 +404,10 @@ constexpr std::string_view name(Code c) {
         case Code::FeatureMutexGroupGate:     return "feature-mutex-group-gate";
         case Code::FeatureMutexGroupOwner:    return "feature-mutex-group-owner";
         case Code::DependencyKeyIdentity:     return "dependency-key-identity";
+        case Code::ProviderUnavailable:       return "provider-unavailable";
+        case Code::ProviderHomeProblem:       return "provider-home-problem";
+        case Code::ProviderPayloadUnusable:   return "provider-payload-unusable";
+        case Code::ProviderNotOwned:          return "provider-not-owned";
         case Code::Other:                return "other";
     }
     return "other";

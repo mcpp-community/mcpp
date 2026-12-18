@@ -24,8 +24,9 @@ stated on the build's own command lines.
   config.toml
   indices/<name>/           the data of each index mcpp serves (mcpplibs, [index.repos.<name>])
   xpkgs/                    the payloads those indices serve
-  registry/                 the provider's own home: its index (xim), its runtime environments, its store
+  registry/                 the builtin provider's home: its index (xim), its runtime environments, its store
     data/xpkgs/             toolchains and tools; an entry may be a link to an upstream's payload
+  scope/                    mcpp's scope in a reused xlings home (§5): xlings.toml and its state
   build-cache/  cache/  provisioned/ …
 
 <project>/.mcpp/
@@ -410,27 +411,76 @@ The table takes `sysroot` and `run_under` and nothing else: everything else
 about a target belongs to the project. See [20 — Toolchains](20-toolchains.md)
 and [04 — mcpp.toml](04-mcpp-toml.md).
 
-## 5. The provider program
+## 5. The provider
 
-`[xlings] binary` chooses the xlings mcpp runs: `"bundled"` (the one mcpp
-ships, the default), `"system"` (the one on `PATH`) or a path. Whichever it is,
-mcpp asks it what it is (`xlings interface --version`): its version, its
-protocol and the features mcpp relies on. One that cannot serve this mcpp gives
-way to the bundled one, with a note naming why.
+A home's provider is one of two, decided once, when the home is initialized
+*(Unreleased)*:
 
-The bundled xlings is 2026.12.5.3 (protocol 1.20), and a provider below it is
-not used: the index's snapshots require 2026.12.5.2, and 2026.12.5.3 places a
-file no link can reach (a project on another volume than the home) as a copy
-it records. A package the
-provider refuses on this machine (no artifact for it, a recipe newer than the
-provider) fails its install with the provider's reason and is not retried.
-What a package's install hooks say to the user is stated after the install, as
-`note: <package>: <text> (its <hook> hook)`, at most eight lines a package; the
-rest is in the hook's log, which the last line names.
+| `[xlings] provider` | The provider's home | Its writer |
+|---|---|---|
+| `"builtin"` | `registry/` of the mcpp home, or the directory `[xlings] home` names | the xlings library mcpp links, in mcpp's own process |
+| `"xlings"` | the home of this machine's xlings, `[xlings] home` | that xlings, asked through `xlings interface` |
 
-`[xlings] home` moves the registry; it names a home mcpp made. A home mcpp did
-not make (an `~/.xlings`) is refused there: reusing its packages is what
-`upstream` is for (§3).
+At initialization mcpp looks for an xlings: the one of the home whose store holds
+the running mcpp, else `xlings` on `PATH`, else the one of `~/.xlings`. It is
+reused when its handshake (`xlings interface --version`) meets mcpp's
+requirement table, it names the home it uses for the person (`xlings interface
+env`), that home belongs to the person or to the system and nobody else can
+write it, and the person can install into it. Otherwise the home uses the
+builtin registry, and a note says once what was found and what it lacks
+(`provider-not-adopted`). The decision is written into `config.toml`. A home
+initialized before the key existed records `provider = "builtin"` and behaves as
+before.
+
+`MCPP_XLINGS_PROVIDER` and `MCPP_XLINGS_HOME` state the two keys for a run;
+`mcpp self init --provider builtin|xlings [--xlings-home <path>]` changes them.
+`--provider builtin` asks nothing of the machine's xlings, so it works whatever
+state that home is in; toolchains are then downloaded once more, which naming
+the earlier home as an upstream avoids (§3).
+
+**Reuse.** Every run checks the recorded xlings: its entry `<home>/bin/xlings`,
+its handshake against the requirement table (kept by the program's identity)
+and its home. One that is not there is the error `provider-unavailable`, naming
+which and the two ways out: update or reinstall xlings, or `mcpp self init
+--provider builtin` (`MCPP_XLINGS_PROVIDER=builtin` for one run). mcpp does not
+fall back by itself: that would move every payload without anyone deciding.
+
+What mcpp installs for the machine goes into its scope, `<MCPP_HOME>/scope/`: a
+generated `xlings.toml` declares mcpp's indexes, their data and payloads in the
+mcpp home, and the scope's state is beside it. An install there selects no
+version, since mcpp uses a payload by its path, so no command of the reused
+home's environments changes. Into that home mcpp writes payloads and their
+version records, through xlings, and its roots (`data/roots/mcpp/`).
+
+The operations on the home itself are its xlings':
+
+| | builtin | xlings |
+|---|---|---|
+| creating and upgrading the home | mcpp, through the library | xlings |
+| the mirror | `mcpp self config --mirror` | refused (`provider-not-owned`), naming `xlings config --mirror` |
+| collecting the store | `mcpp cache gc` | `mcpp cache gc` names `xlings self clean` |
+| `[xlings] upstream`, `[index.repos.<a provider index>]` | used | not used, said each run (`upstream-not-applicable`) |
+
+A failure of the reused xlings ends with what xlings said, `mcpp self doctor`,
+and `mcpp self init --provider builtin`: an install it failed in its home is
+`provider-home-problem`, a payload still incomplete after its install
+`provider-payload-unusable`. `mcpp self env` shows the provider and the scope;
+`mcpp self doctor` checks the program, the handshake, the home's trust and the
+scope.
+
+`[xlings] binary` and `MCPP_VENDORED_XLINGS` are deprecated and ignored
+*(Unreleased)*: the registry is written by the library mcpp links
+([51](51-supported-versions.md)).
+
+A package the provider refuses on this machine (no artifact for it, a recipe
+newer than the provider) fails its install with the provider's reason and is not
+retried. What a package's install hooks say to the user is stated after the
+install, as `note: <package>: <text> (its <hook> hook)`, at most eight lines a
+package; the rest is in the hook's log, which the last line names.
+
+With the builtin provider, `[xlings] home` moves the registry; it names a home
+mcpp made. A home mcpp did not make (an `~/.xlings`) is refused there: reusing
+its packages is what `provider = "xlings"` and `upstream` are for (§3).
 A registry that already exists keeps the places of its indices as the home that
 made it recorded them: a second home that names it reads those indices and
 stores and records none of its own there (2026.11.10.1). A home whose

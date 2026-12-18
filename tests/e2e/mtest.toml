@@ -20,6 +20,9 @@ skip_exit      = 77
 timeout        = "10m"
 tags_from      = { "# requires:" = "requires:" }
 resources_from = ["# resources:"]
+# A home a script makes uses mcpp's own registry (design 2026-12-18 D22): a case's outcome does not
+# depend on whether this machine has an xlings. A script that verifies reuse states its own home.
+env            = { MCPP_XLINGS_PROVIDER = "builtin" }
 
 # A CASE'S OWN TIME LIMIT comes before the run's (`run --timeout`, run_all.sh's bound for a hang,
 # 600 s). 992 packs one file for every system, so it compiles the openkal stack once per leg: on the

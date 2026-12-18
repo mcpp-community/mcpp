@@ -701,6 +701,10 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `feature-mutex-group-gate` | 门控互斥特性组的 gate 特性未激活时，消费方请求了该组成员 *(2026.12.16.1+)* |
 | `feature-mutex-group-owner` | `[feature-mutex-groups.*]` 的声明违反了所有权或结构规则 *(2026.12.16.1+)* |
 | `dependency-key-identity` | 依赖的键所指的身份与它到达的清单声明的不同，而图中另有一个同名的包 *(Unreleased)* |
+| `provider-unavailable` | 这个 home 的提供者是本机的 xlings，而它的程序、它的握手对需求表的满足或它的 home 不在；消息写明是哪一项与两条出路 *(Unreleased)* |
+| `provider-home-problem` | 本机的 xlings 在它自己的 home 中安装失败；随后是它的回答、`mcpp self doctor` 与 `mcpp self init --provider builtin` *(Unreleased)* |
+| `provider-payload-unusable` | 本机 xlings 的一个载荷在安装之后仍不完整 *(Unreleased)* |
+| `provider-not-owned` | 提供者的 home 属于本机的 xlings 时，请求了这个 home 上的操作（它的镜像）；消息写出 xlings 的命令 *(Unreleased)* |
 | `other` | 一个尚未被赋予记号的拒绝分支 |
 
 **其中一个记号也由 `mcpp build` 自己打印。** `interface-not-provided` 会

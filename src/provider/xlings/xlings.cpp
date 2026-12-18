@@ -444,6 +444,25 @@ mcpp::provider::ProviderInfo describe(const std::filesystem::path& binary,
     return info;
 }
 
+std::optional<std::filesystem::path> home_answered(const std::filesystem::path& binary) {
+    mcpp::run::Options options;
+    options.streams = mcpp::run::Streams::output;
+    options.total = std::chrono::seconds(10);
+    options.report_spawn_failure = false;
+    const auto out = mcpp::run::execute({mcpp::home::spelling(binary), "interface", "env"}, options);
+    if (out.timed_out || out.exit_code != 0) return std::nullopt;
+    std::istringstream lines(out.output);
+    for (std::string line; std::getline(lines, line);) {
+        const auto j = nlohmann::json::parse(line, nullptr, false);
+        if (!j.is_object() || j.value("kind", std::string{}) != "data" || j.value("dataKind", std::string{}) != "env")
+            continue;
+        const auto payload = j.contains("payload") ? j["payload"] : nlohmann::json{};
+        const auto home = payload.is_object() ? payload.value("xlingsHome", std::string{}) : std::string{};
+        if (!home.empty()) return std::filesystem::path(home);
+    }
+    return std::nullopt;
+}
+
 std::string unmet(const mcpp::provider::ProviderInfo& info) {
     if (!info.answered) return "answers no handshake (an xlings before 2026.10.16.1)";
     // The linked library is the version mcpp was built with: it meets the table by construction.
@@ -686,6 +705,16 @@ declared_dependency(const std::filesystem::path& compilerBin, std::string_view p
     return r;
 }
 
+namespace {
+std::mutex& used_home_lock() { static std::mutex m; return m; }
+std::filesystem::path& used_home() { static std::filesystem::path h; return h; }
+}  // namespace
+
+void use_home(const std::filesystem::path& home) {
+    std::lock_guard g(used_home_lock());
+    used_home() = home;
+}
+
 std::optional<std::filesystem::path> active_home_xpkgs() {
     // `mcpp::home::root()`, NOT A FOURTH DERIVATION OF IT.
     //
@@ -702,7 +731,12 @@ std::optional<std::filesystem::path> active_home_xpkgs() {
     // home must be derived from here. Before #311 this logic existed in three
     // places … the copies drifted." This was the fourth copy, and it drifted
     // the same way.
-    auto xpkgs = mcpp::home::root() / "registry" / "data" / "xpkgs";
+    std::filesystem::path home;
+    {
+        std::lock_guard g(used_home_lock());
+        home = used_home();
+    }
+    auto xpkgs = (home.empty() ? mcpp::home::root() / "registry" : home) / "data" / "xpkgs";
     std::error_code ec;
     if (!std::filesystem::exists(xpkgs, ec)) return std::nullopt;
     return xpkgs;
@@ -1126,6 +1160,13 @@ std::vector<InvocationVar> invocation_env(const Env& env) {
 }
 
 Invocation invocation(const Env& env, std::vector<std::string> args) {
+    // What mcpp installs in its scope it uses by path (design 2026-12-18 §5.13): the install selects
+    // nothing there (`keepSelection`, a requirement of reuse).
+    if (env.byPath && args.size() >= 4 && args[0] == "interface" && args[1] == "install_packages" && args[2] == "--args")
+        if (auto j = nlohmann::json::parse(args[3], nullptr, false); j.is_object()) {
+            j["keepSelection"] = true;
+            args[3] = j.dump();
+        }
     Invocation inv;
     inv.argv.reserve(args.size() + 1);
     inv.argv.push_back(env.binary.string());
@@ -1169,7 +1210,10 @@ mcpp::run::RunResult execute_(const Env& env, const Invocation& inv) {
         if (inv.options.should_stop && inv.options.should_stop()) stopped = true;
         return stopped;
     };
-    out.exit_code = inprocess::call_lines(Location{env.binary, env.home, env.projectDir}, capability, args, onLine, shouldStop);
+    // What the out-of-process transport's program would receive, the library's programs and hooks
+    // receive (#613: an install hook's MCPP_*; the run's sources and limits as XLINGS_*).
+    out.exit_code = inprocess::call_lines(Location{env.binary, env.home, env.projectDir}, capability, args,
+                                          mcpp::run::started_environment(inv.options), onLine, shouldStop);
     out.timed_out = stopped;
     return out;
 }
@@ -1966,22 +2010,7 @@ std::string adopt_index_snapshot(const Env& env, std::string_view name, const st
 
 namespace {
 // A TOML string: basic, with the escapes TOML defines.
-std::string toml_string(std::string_view s) {
-    std::string out = "\"";
-    for (const char c : s) {
-        switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\t': out += "\\t"; break;
-            case '\r': out += "\\r"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) out += std::format("\\u{:04x}", static_cast<unsigned>(c));
-                else out += c;
-        }
-    }
-    return out + "\"";
-}
+std::string toml_string(std::string_view s) { return mcpp::libs::toml::escape_string(s); }
 
 // A package's key in `[dependencies]` (XT-14): bare for the default index, else `"index:name"`.
 std::string dependency_key(std::string_view target) {

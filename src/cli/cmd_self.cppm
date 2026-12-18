@@ -312,7 +312,9 @@ int cmd_self_init(const mcpplibs::cmdline::ParsedArgs& parsed) {
             }
         }
     }
-    return mcpp::doctor::self_init(parsed.is_flag_set("force"), target);
+    return mcpp::doctor::self_init(parsed.is_flag_set("force"), target,
+                                   parsed.option_or_empty("provider").value(),
+                                   parsed.option_or_empty("xlings-home").value());
 }
 
 int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {

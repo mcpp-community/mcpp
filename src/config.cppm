@@ -89,6 +89,9 @@ struct GlobalConfig {
     // and its home, reused); decided once at initialization (design 2026-12-18 D22, §5.13).
     std::string                     xlingsProvider = "builtin";
     std::filesystem::path           xlingsHomeOverride;  // empty = use registryDir
+    // The provider is the machine's xlings: its home is that xlings', whose configuration, mirror,
+    // indexes and upstreams are its own; mcpp acts in its scope, `<MCPP_HOME>/scope` (§5.13).
+    bool                            reused = false;
     // THE REGISTRY IS ANOTHER HOME'S. Its configuration -- the places of its
     // indices, its upstreams -- is its owner's, and this home writes none of
     // it. Decided once, where the configuration is loaded: a registry that
@@ -210,6 +213,11 @@ struct GlobalConfig {
 
 // Create an xlings::Env from the resolved GlobalConfig.
 mcpp::provider::Location make_xlings_env(const GlobalConfig& cfg);
+
+// mcpp's scope in the provider's home (design 2026-12-18 §5.13): the declaration of what mcpp
+// installs for the machine, beside its state. Not the home's root: a directory with a declaration
+// is a project, and every working directory under the home would be read as that project.
+std::filesystem::path machine_scope(const GlobalConfig& cfg);
 
 // Create an xlings::Env that targets the project-level .mcpp/ directory.
 // Used when custom (non-builtin) indices are configured in mcpp.toml.
@@ -397,13 +405,22 @@ import mcpp.toolchain.triple;   // pins: the host's first run, named in a hint
 import mcpp.compat.config_migration;
 import mcpp.compat.project_environment;
 import mcpp.pm.compat.registry;
+import mcpp.provider.decision;
+import mcpp.build.refusal;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::config {
 
 mcpp::provider::Location make_xlings_env(const GlobalConfig& cfg) {
+    // A reused home is acted on in mcpp's scope (design 2026-12-18 §5.13): what mcpp installs is
+    // installed there without activation, and no environment of that home changes.
+    if (cfg.reused) return { cfg.xlingsBinary, cfg.xlingsHome(), machine_scope(cfg), /*byPath=*/true };
     return { cfg.xlingsBinary, cfg.xlingsHome() };
+}
+
+std::filesystem::path machine_scope(const GlobalConfig& cfg) {
+    return cfg.mcppHome / "scope";
 }
 
 mcpp::provider::Location make_project_xlings_env(const GlobalConfig& cfg,
@@ -638,14 +655,16 @@ bool write_file(const std::filesystem::path& p, std::string_view content) {
     return mcpp::home::write_replacing(p, content);
 }
 
-std::string_view default_config_toml() {
-    return R"(# mcpp global config — auto-generated; safe to edit.
+std::string default_config_toml(std::string_view provider, const std::filesystem::path& home) {
+    std::string text = R"(# mcpp global config — auto-generated; safe to edit.
 
 [xlings]
-# binary: "bundled" (use $MCPP_HOME/registry/bin/xlings) | "system" | absolute path
-binary = "bundled"
-# home:   empty = use $MCPP_HOME/registry; can override
-home   = ""
+# provider: "builtin" (mcpp's registry, written by the xlings library mcpp links) or "xlings" (this
+# machine's xlings and its home, reused). Decided when this home was initialized;
+# MCPP_XLINGS_PROVIDER overrides it for a run, `mcpp self init --provider` changes it.
+provider = @PROVIDER@
+# home: the provider's home. "xlings": the home that xlings uses; "builtin": empty, $MCPP_HOME/registry.
+home     = @HOME@
 # archives: directories of archives (a `mcpp fetch --to` directory, a mirror
 # on a shared volume), taken by sha256 before the network and in its place
 # offline. Unset: the project's [xlings] archives, else none.
@@ -707,10 +726,12 @@ keep_days       = 3
 # another project or repository gets one only with `mcpp new --vcs git`.
 # vcs = "git"
 )";
-}
-
-bool write_default_config_toml(const std::filesystem::path& path) {
-    return write_file(path, default_config_toml());
+    const auto put = [&](std::string_view marker, std::string_view value) {
+        if (const auto at = text.find(marker); at != std::string::npos) text.replace(at, marker.size(), value);
+    };
+    put("@PROVIDER@", mcpp::libs::toml::escape_string(provider));
+    put("@HOME@", mcpp::libs::toml::escape_string(home.generic_string()));
+    return text;
 }
 
 // ── What config.toml states reaches the registry (#634, C4; design 2026-12-18 D24) ──────────
@@ -765,6 +786,26 @@ nlohmann::json stated_tables(const std::filesystem::path& registry) {
 }
 
 } // namespace
+
+// mcpp's scope in a reused home (design 2026-12-18 §5.13): its declaration states mcpp's own
+// indexes with their places in mcpp's home; a table of config.toml that redirects one of the
+// provider's indexes is that home's to state, and is said not to apply.
+void state_scope(const GlobalConfig& cfg) {
+    std::vector<mcpp::provider::SeedRepo> repos;
+    for (auto& r : cfg.indexRepos) {
+        if (mcpp::provider::layout().is_provider_index(r.name)) {
+            if (r.fromConfig)
+                mcpp::diag::warning("upstream-not-applicable", std::format(
+                    "[index.repos.{}] in config.toml is not used: the provider is the machine's xlings, whose "
+                    "home states its own index {}", r.name, r.name),
+                    "state it in that home (xlings config), or use mcpp's own registry: "
+                    "mcpp self init --provider builtin");
+            continue;
+        }
+        repos.push_back({ r.name, r.url, r.artifact, r.source, r.artifactCn, r.dir, r.store });
+    }
+    mcpp::provider::open(make_xlings_env(cfg))->seed(repos, {});
+}
 
 void state_registry(const GlobalConfig& cfg, std::string_view initialMirror, bool quiet) {
     const auto registry = cfg.xlingsHome();
@@ -855,6 +896,8 @@ void state_machine_keys(const GlobalConfig& cfg) {
 }
 
 void ensure_sandbox_init(const GlobalConfig& cfg, bool quiet) noexcept {
+    // A reused home is made and upgraded by its xlings, never by mcpp (design 2026-12-18 §5.13).
+    if (cfg.reused) return;
     mcpp::provider::open(make_xlings_env(cfg))->ensure_initialized(quiet);
 }
 
@@ -1133,16 +1176,36 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
         mcpp::log::init(logCfg);
     }
 
-    // 3. Seed config.toml if missing
+    // 3. Seed config.toml if missing, with the provider decided once (design 2026-12-18 D22): the one
+    // the run states (MCPP_XLINGS_PROVIDER), else the machine's xlings when it can be reused, else
+    // the builtin registry. An xlings that was found and is not reused is said once, with why.
     bool fresh_config = !std::filesystem::exists(cfg.configFile);
+    std::string seededProvider(mcpp::provider::decision::kBuiltin);
+    std::filesystem::path seededHome;
+    if (fresh_config) {
+        const auto stated = mcpp::invocation::get("MCPP_XLINGS_PROVIDER");
+        if (stated && (*stated == mcpp::provider::decision::kBuiltin || *stated == mcpp::provider::decision::kXlings)) {
+            seededProvider = *stated;
+            if (*stated == mcpp::provider::decision::kXlings)
+                seededHome = mcpp::invocation::get("MCPP_XLINGS_HOME").value_or("");
+        } else if (!stated && initialization != Initialization::ReadOnly) {
+            auto decided = mcpp::provider::decision::decide();
+            seededProvider = decided.provider;
+            seededHome = decided.home;
+            if (!decided.why.empty())
+                mcpp::diag::note("provider-not-adopted", std::format(
+                    "{}; this home uses mcpp's own registry. To reuse that xlings once it can be: "
+                    "mcpp self init --provider xlings", decided.why));
+        }
+    }
     if (initialization != Initialization::ReadOnly) {
-        if (fresh_config) write_default_config_toml(cfg.configFile);
+        if (fresh_config) write_file(cfg.configFile, default_config_toml(seededProvider, seededHome));
         else mcpp::compat::migrate_config_toml_index_names(cfg.configFile);
     }
 
     // 4. Load config.toml
     // Read as a writer leaves it (read_whole): another mcpp may be replacing it.
-    const auto configText = fresh_config ? std::optional<std::string>(default_config_toml())
+    const auto configText = fresh_config ? std::optional<std::string>(default_config_toml(seededProvider, seededHome))
                                          : mcpp::home::read_whole(cfg.configFile);
     if (!configText)
         return std::unexpected(ConfigError{std::format("invalid config.toml: cannot open '{}'", cfg.configFile.string())});
@@ -1171,8 +1234,38 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
             "MCPP_VENDORED_XLINGS is {} and is ignored. To use this machine's xlings and its home: {}",
             mcpp::pm::compat::deprecation_clause(*row), row->canonical));
     }
-    if (auto h = doc->get_string("xlings.home"); h && !h->empty()) {
-        cfg.xlingsHomeOverride = *h;
+    // [xlings] provider (design 2026-12-18 D22, §5.13): the run's statement, then this file. A home
+    // initialized before the key existed is the builtin registry's, and records it.
+    const auto providerInFile = doc->get_string("xlings.provider");
+    if (auto stated = mcpp::invocation::get("MCPP_XLINGS_PROVIDER")) cfg.xlingsProvider = *stated;
+    else if (providerInFile) cfg.xlingsProvider = *providerInFile;
+    if (cfg.xlingsProvider != mcpp::provider::decision::kBuiltin && cfg.xlingsProvider != mcpp::provider::decision::kXlings)
+        return std::unexpected(ConfigError{std::format(
+            "[xlings] provider = \"{}\" is neither \"builtin\" nor \"xlings\" ({})",
+            cfg.xlingsProvider, mcpp::invocation::get("MCPP_XLINGS_PROVIDER") ? "MCPP_XLINGS_PROVIDER" : cfg.configFile.string())});
+    if (!providerInFile && !fresh_config && initialization != Initialization::ReadOnly)
+        (void)write_config_value(cfg, "xlings", "provider", "\"builtin\"");
+    cfg.reused = cfg.xlingsProvider == mcpp::provider::decision::kXlings;
+    std::string statedHome = mcpp::invocation::get("MCPP_XLINGS_HOME").value_or(doc->get_string("xlings.home").value_or(""));
+    if (cfg.reused) {
+        // THE MACHINE'S XLINGS, CHECKED ON EVERY RUN (D22, D25): its program, its handshake against
+        // the requirement table (cached by the program's identity), its home. Not available is an
+        // error: falling back to the registry would move every payload without anyone deciding.
+        const std::filesystem::path home = statedHome;
+        if (auto why = mcpp::provider::decision::unavailable(home); !why.empty()) {
+            mcpp::build::refusal::record(mcpp::build::refusal::Code::ProviderUnavailable);
+            return std::unexpected(ConfigError{std::format(
+                "the provider of this home is the machine's xlings, and it cannot serve mcpp: {} "
+                "[provider-unavailable]\n"
+                "       Update or reinstall xlings, or use mcpp's own registry: mcpp self init --provider builtin "
+                "(for one run: MCPP_XLINGS_PROVIDER=builtin)", why)});
+        }
+        cfg.xlingsHomeOverride = home;
+        cfg.xlingsBinary = mcpp::provider::decision::program_of(home);
+        statedHome.clear();
+    }
+    if (!statedHome.empty()) {
+        cfg.xlingsHomeOverride = statedHome;
         // The registry is mcpp's (design 2026-10-16 §12, D10): a provider
         // home mcpp did not make -- one whose configuration names none of
         // mcpp's indices -- is somebody else's, and reusing it is what an
@@ -1239,6 +1332,15 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     {
         auto declared = doc->get_string_array("xlings.upstream");
         if (!declared && systemDoc) declared = systemDoc->get_string_array("xlings.upstream");
+        // A reused home's layering is its own, and xlings states that a home with upstreams has no
+        // system layer (design 2026-12-18 §5.13): an upstream of mcpp's is the registry's only.
+        if (cfg.reused && declared && !declared->empty()) {
+            mcpp::diag::warning("upstream-not-applicable", std::format(
+                "[xlings] upstream is not used: the provider is the machine's xlings, whose home {} has "
+                "its own layering", cfg.xlingsHome().string()),
+                "remove [xlings] upstream, or use mcpp's own registry: mcpp self init --provider builtin");
+            declared.reset();
+        }
         for (auto entry : declared.value_or(std::vector<std::string>{})) {
             std::filesystem::path dir = entry;
             if (entry == "~" || entry.starts_with("~/"))
@@ -1381,13 +1483,16 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     // case had removed it ("install path missing after fetch", 2026-11-14).
     cfg.registryBorrowed = [&] {
         std::error_code ec;
+        if (cfg.reused) return true;
         if (!std::filesystem::exists(mcpp::provider::open(make_xlings_env(cfg))->config_file(), ec)) return false;
         if (!cfg.xlingsHomeOverride.empty())
             return !std::filesystem::equivalent(cfg.xlingsHomeOverride, cfg.registryDir, ec);
         return !mcpp::libs::path_identity::within(cfg.registryDir, cfg.mcppHome);
     }();
     for (auto& r : cfg.indexRepos) {
-        if (cfg.registryBorrowed || mcpp::provider::layout().is_provider_index(r.name)) continue;
+        // A reused home's configuration is its own, and mcpp's indexes are stated in mcpp's scope,
+        // with their places in mcpp's home.
+        if ((cfg.registryBorrowed && !cfg.reused) || mcpp::provider::layout().is_provider_index(r.name)) continue;
         r.dir = cfg.mcppHome / "indices" / r.name;
         r.store = mcpp::provider::layout().own_store(cfg.mcppHome);
     }
@@ -1405,6 +1510,9 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
                 "enable long paths (LongPathsEnabled = 1, `mcpp self doctor` shows it) or use a shorter MCPP_HOME");
     }
 
+    // The provider's home of this process: the store payloads are looked up in.
+    mcpp::provider::use_home(cfg.xlingsHome());
+
     // THE MACHINE'S TIER OF THE KEYS OF THE WHOLE RUN (SPEC-004 §2), stated
     // before anything reads them, whatever the initialization: the bootstrap
     // below is the first reader. A project's statement takes precedence.
@@ -1415,6 +1523,8 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     // 5. The registry states what config.toml says (design 2026-12-18 D4, D24): its indexes, mcpp's
     // own keeping their data and payloads in mcpp's home, and for a new registry the mirror, chosen
     // once. The linked libxlings writes it; a registry another home made is that home's to state.
+    // A reused home is the machine's xlings': mcpp's indexes are stated in mcpp's scope.
+    if (cfg.reused) state_scope(cfg);
     if (!cfg.registryBorrowed) {
         // Before the library reads it: the names an mcpp before the index rename wrote.
         mcpp::compat::migrate_xlings_json_index_names(mcpp::provider::open(make_xlings_env(cfg))->config_file());
@@ -1492,6 +1602,13 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
 }
 
 int collect_store(const GlobalConfig& cfg, bool dryRun) {
+    // A reused home's store is that xlings' to collect (design 2026-12-18 §5.13): mcpp's roots that
+    // expired are gone already, and what they held is collected by its command.
+    if (cfg.reused) {
+        print_status("Collect", std::format("the store of {} is collected by its xlings: xlings self clean",
+                                            mcpp::home::spelling(cfg.xlingsHome())));
+        return 0;
+    }
     auto provider = mcpp::provider::open(make_xlings_env(cfg));
     if (!provider->initialized()) return 0;   // no store yet: nothing to collect
     return provider->collect_store(dryRun);
@@ -1511,8 +1628,9 @@ void print_env(const GlobalConfig& cfg) {
     const auto info = mcpp::provider::describe(cfg.xlingsBinary);
     row("provider", cfg.xlingsBinary.empty()
                         ? std::format("builtin (libxlings {}, linked)", info.version)
-                        : std::format("xlings {} at {}", info.version, cfg.xlingsBinary.string()));
+                        : std::format("xlings {} at {} (the machine's, reused)", info.version, cfg.xlingsBinary.string()));
     row("xlings home", cfg.xlingsHome().string());
+    if (cfg.reused) row("mcpp scope", machine_scope(cfg).string());
     mcpp::ui::report_heading("Indices:");
     for (auto& r : cfg.indexRepos)
         row(r.name, std::format("{}{}", r.url, r.name == cfg.defaultIndex ? " (default)"
@@ -1545,6 +1663,7 @@ nlohmann::json configuration(const GlobalConfig& cfg) {
                      {"binaryMode", linked ? "bundled" : "system"},
                      {"home", spelling(cfg.xlingsHome())},
                      {"borrowed", cfg.registryBorrowed},
+                     {"scope", cfg.reused ? spelling(machine_scope(cfg)) : std::string{}},
                      {"upstreams", nlohmann::json::array()},
                      {"archives", nlohmann::json::array()},
                      {"state", spelling(provider->config_file())}};

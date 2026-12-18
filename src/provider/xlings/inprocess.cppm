@@ -20,23 +20,24 @@ std::expected<void, std::string> open(const std::filesystem::path& home);
 // Whether the path holds a home the library opens.
 bool holds_home(const std::filesystem::path& home);
 
-// A capability of the machine interface, run in this process on the registry at `at.home` (a
-// project's scope when `at.projectDir` holds a declaration): its events reach `handler` as the
-// interface's NDJSON would, and the result is the one `call` of the out-of-process transport
-// returns. A capability the library does not offer is an error naming it.
-std::expected<CallResult, std::string> call(const Location& at, std::string_view capability,
-                                            std::string_view argsJson, EventHandler* handler);
+// A variable of a call: a value sets it, none removes it.
+using Variable = std::pair<std::string, std::optional<std::string>>;
 
-// `call` for a consumer that reads the interface's NDJSON: each event as the line `xlings
-// interface` writes for it (`progress`, `log`, `data` with `dataKind` and `payload`, `error`,
-// `result`), in order. `should_stop`, asked as each event is heard, stops the operation between
-// its steps (`libxlings.cancelled`). Returns the exit code.
+// A capability of the machine interface, run in this process on the registry at `at.home` (a
+// project's scope when `at.projectDir` holds a declaration): each event reaches `onLine` as the
+// line `xlings interface` writes for it (`progress`, `log`, `data` with `dataKind` and `payload`,
+// `error`, `result`), in order, and the exit code is returned. `variables` are what the programs
+// the operation starts and its recipes' hooks receive, as the out-of-process transport's program
+// would (libxlings' Call::variables); mcpp's own environment is not changed. `shouldStop`, asked as
+// each event is heard, stops the operation between its steps (`libxlings.cancelled`). A capability
+// the library does not offer is an error naming it.
 int call_lines(const Location& at, std::string_view capability, std::string_view argsJson,
+               const std::vector<Variable>& variables,
                const std::function<void(std::string_view line)>& onLine,
                const std::function<bool()>& shouldStop = {});
 
-// The handshake, from the library's constants: its release, the capabilities `call` serves and
-// the library's features.
+// The handshake, from the library's constants: its release, the capabilities `call_lines` serves
+// and the library's features.
 ProviderInfo info();
 
 // The mirror of the registry at `home`, as the library last answered or set it: read once when the
@@ -73,11 +74,13 @@ std::optional<std::string>& mirror_() {
 struct Bridge {
     EventHandler* handler{nullptr};
     std::function<bool()> shouldStop{};
+    std::vector<Variable> variables{};
     libxlings::Cancel cancel{};
     CallResult result;
 
     libxlings::Call call() {
-        return libxlings::Call{.observer = [this](const libxlings::Event& e) { hear_(e); }, .cancel = &cancel};
+        return libxlings::Call{.observer = [this](const libxlings::Event& e) { hear_(e); }, .cancel = &cancel,
+                               .variables = variables};
     }
 
     void hear_(const libxlings::Event& e) {
@@ -171,6 +174,7 @@ const std::map<std::string, Operation, std::less<>>& operations_() {
         {"install_packages", [](const libxlings::Scope& s, const json& a, Bridge& b) {
              libxlings::install::Options o{.activate = a.value("useAfterInstall", false),
                                            .reconfigure = a.value("reconfig", false),
+                                           .keep_selection = a.value("keepSelection", false),
                                            .bundle = a.value("bundle", std::string{})};
              const auto refs = refs_(a);
              auto plan = libxlings::install::plan(s, refs, o, b.call());
@@ -301,20 +305,6 @@ std::string mirror(const std::filesystem::path& home) {
     return mirror_().value_or(std::string{});
 }
 
-std::expected<CallResult, std::string> call(const Location& at, std::string_view capability,
-                                            std::string_view argsJson, EventHandler* handler) {
-    const auto& table = operations_();
-    const auto op = table.find(capability);
-    if (op == table.end())
-        return std::unexpected(std::format("the in-process provider has no operation '{}'", capability));
-    auto scope = scope_(at);
-    if (!scope) return std::unexpected(scope.error());
-    auto args = json::parse(argsJson.empty() ? std::string_view("{}") : argsJson, nullptr, false);
-    if (!args.is_object()) args = json::object();
-    Bridge bridge{.handler = handler};
-    return op->second(*scope, args, bridge);
-}
-
 namespace {
 // An EventHandler that writes each event as the interface's NDJSON line.
 struct Lines final : EventHandler {
@@ -337,6 +327,7 @@ struct Lines final : EventHandler {
 }  // namespace
 
 int call_lines(const Location& at, std::string_view capability, std::string_view argsJson,
+               const std::vector<Variable>& variables,
                const std::function<void(std::string_view line)>& onLine, const std::function<bool()>& shouldStop) {
     Lines lines{onLine};
     const auto& table = operations_();
@@ -354,7 +345,7 @@ int call_lines(const Location& at, std::string_view capability, std::string_view
     }
     auto args = json::parse(argsJson.empty() ? std::string_view("{}") : argsJson, nullptr, false);
     if (!args.is_object()) args = json::object();
-    Bridge bridge{.handler = &lines, .shouldStop = shouldStop};
+    Bridge bridge{.handler = &lines, .shouldStop = shouldStop, .variables = variables};
     return op->second(*scope, args, bridge).exitCode;
 }
 

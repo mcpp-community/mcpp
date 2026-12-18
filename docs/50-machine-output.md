@@ -786,6 +786,10 @@ a program classifying the outcome reads `reason`:
 | `feature-mutex-group-gate` | a member of a gated feature mutex group was requested while its gate feature is inactive *(2026.12.16.1+)* |
 | `feature-mutex-group-owner` | a `[feature-mutex-groups.*]` declaration violates its ownership or schema rules *(2026.12.16.1+)* |
 | `dependency-key-identity` | a dependency key names another identity than the manifest it reaches declares, and the graph holds a second package of that name *(Unreleased)* |
+| `provider-unavailable` | the provider of this home is the machine's xlings, and its program, its handshake against the requirement table, or its home is not there; the message names which and the two ways out *(Unreleased)* |
+| `provider-home-problem` | the machine's xlings failed an install in its own home; what it said, `mcpp self doctor` and `mcpp self init --provider builtin` follow *(Unreleased)* |
+| `provider-payload-unusable` | a payload of the machine's xlings is still incomplete after its install *(Unreleased)* |
+| `provider-not-owned` | an operation on the provider's home (its mirror) was asked while that home is the machine's xlings'; the message names the xlings command *(Unreleased)* |
 | `other` | a refusal whose branch has not been given a token yet |
 
 **One token is also printed by `mcpp build` itself.**
