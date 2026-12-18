@@ -5,10 +5,10 @@ status: active
 
 # 生态架构升级：镜像发布、libxlings 与来源身份
 
-**日期：** 2026-12-18 · **状态：** 待评审（修订 7，含六次自审；未实现） ·
+**日期：** 2026-12-18 · **状态：** 实施中（修订 8，含七次自审） ·
 **相关规范：** SPEC-001（包身份与 Form A）、SPEC-004（§8.2 可赋值宏、§9.10 索引与工作空间层、§12 依赖）、SPEC-010（home 初始化）、SPEC-013（平台、运行器与载体）、SPEC-014（打包、启动器、`--systems`）、SPEC-016（目标的行与层级）、SPEC-017（测试的选择）、SPEC-020（路径与对象）；xlings 的 `docs/specs/libxlings.md`、`xlings-toml.md`、`upgrade-and-compatibility.md`、`interface-ndjson-v1.md`、`store-roots.md` ·
 **相关用法：** docs/01、05、06、07、08、10、12、20、21、23、25、30、35、41、50、51、90、92 及其中文对照 ·
-**相关 issue：** mcpp#1080、#1081、#1083、#1085、#1087、#1088、#1089、#1090、#1091、#1094、#1095、#1096、#1098、#1099、#1100、#1101、#1102、#1008、#1041；xlings#741（UP-C2 至 UP-C6）、#775、#776 ·
+**相关 issue：** xlings#780；mcpp#1080、#1081、#1083、#1085、#1087、#1088、#1089、#1090、#1091、#1094、#1095、#1096、#1098、#1099、#1100、#1101、#1102、#1008、#1041；xlings#741（UP-C2 至 UP-C6）、#775、#776 ·
 **对照：** xlings 2026.12.18.1 的发布形态；xlings 设计 2026-12-14 §5.16（mcpp 作为 libxlings 的使用者）与 2026-12-15（`xlings.toml` 第二版）；2026-10-16 provider 端口；2026-12-08 实例身份；HuxerUI 在 macOS 上以 Xcode 外壳集成 mcpp 的 iOS 构建
 
 ## 修订记录
@@ -22,6 +22,7 @@ status: active
 | 5 | 2026-12-18 | 评审后的改动与第四次自审（§15）：检测到用户自己的 xlings home 时默认作为上游，载荷按链接复用（§5.13）；声明了 `[policy]` 的环境由拒绝改为不强制并报告；自审发现并改正「工程的状态与 xlings 命令共用」 |
 | 6 | 2026-12-18 | 评审后的改动与第五次自审（§15）：provider home 成为一个在初始化时决定的值，机器上有 xlings 时复用它的 home，没有时用内置的 registry；复用的 home 由它自己的 xlings 经接口 A 写，链入的 libxlings 只写 mcpp 自己的 registry；适配器保留为一个，传输两种；mcpp 的环境统一为作用域，状态的位置随 provider；修订 5 的缺省上游与 `MCPP_UPSTREAM` 撤销（§5.4、§5.7、§5.13） |
 | 7 | 2026-12-18 | 评审后的改动与第六次自审（§15）：复用的 home 出问题时的规则（缺失自动补，损坏点名并给出命令，兜底是切到独立的 home；D25、§5.13）；实施计划与任务依赖（§16） |
+| 8 | 2026-12-18 | 实施开始后的改动与第七次自审（§15）：模块包装改用集合 `mcpplibs.mwrap` 的 feature，base 因此进入本轮（D26、§5.3）；xlings#780 的七项并入 xlings 的 PR（§5.14、X11）；启动记录的位置与查找由原型定下（O1、§5.2）；启动名由平台运行器的 `argv0` 陈述，引擎不写 okrun 的选项（D27、§5.6）；`[xlings] home` 是既有的键（O8）；自举钉版与默认平台随 `mcpplibs.os` 0.4.14 前移（§5.3）；V3 的前半已在 Linux 上运行 |
 
 ## 1. 范围
 
@@ -36,6 +37,7 @@ status: active
 | E | iOS 真机：引擎与插件里的功能 | §5.11 |
 | 兼容 | 每一处旧读法与旧布局的去处 | §5.12 |
 | F | provider home 的选择、mcpp 的作用域、版本差的规则 | §5.13 |
+| G | xlings#780：2026.12.18.1 发布中发现的七项，随 xlings 的 PR | §5.14 |
 
 不在本文内：LLVM 工具链自身作为 ok 镜像（mcpp#880）；镜像文件区的共享可执行映射，只在 V1 不达标时进入本轮；IDE 轨道；包自带索引（mcpp#1080 的 B，§14）。
 
@@ -145,6 +147,8 @@ mcpp（ok 镜像）
 | D23 | **mcpp 的环境是 provider home 之外的作用域**，形状是 xlings 的项目作用域：机器级的一个在 mcpp 的 home 里，工程级的在工程里。mcpp 不使用 provider home 的 home SubOS，不改变其中任何一个的选择。状态属于写它的 home：`xlings.toml` 给出的环境在复用时与 xlings 的命令共用 `<工程>/.xlings/`，内置时在 `<工程>/.mcpp/` 下（§5.7、§5.13） | 在用户的 home 里建一个名为 mcpp 的 home SubOS：home SubOS 不能有自己的索引，`remove --all-subos` 会把它的登记一并摘掉，多个 mcpp home 落进同一个；状态一律放在 `.mcpp` 下（修订 5）：复用时同一个环境有两份状态 | 已定 |
 | D24 | **一个 home 只由它的拥有者的那个版本写**。用户的 xlings home 由它自己的 xlings 写，registry 由链入的 libxlings 写，两者不交叉。mcpp 对复用的 xlings 的要求是一张能力表（接口的能力、`features`、认识的布局），按握手核对，不比较版本；mcpp 不读也不写 xlings 的状态文件（§5.13） | 链入的 libxlings 直接写用户的 home：按 xlings 自己的规则，较新的库会升级那个 home，较旧的库只能读；权限、域与围栏在客户端与 door 里，链入的库没有 | 已定 |
 | D25 | **复用的 home 出问题时：缺失的自动补，损坏的点名并给出命令，任何时候都能切到独立的 home**。mcpp 自动修复的只有两类：一次普通的安装请求能补上的，与 mcpp 自己拥有的派生状态。它不替用户修那个 home，只把 xlings 给的修复命令原样写出。兜底的 `provider = "builtin"` 不读机器上的 xlings 的任何东西（§5.13） | 由 mcpp 运行 `xlings self doctor --fix`：改写一个它不拥有的 home 的环境状态；出问题时自动切到内置：见 D22 | 已定 |
+| D26 | **模块包装只取集合 `mcpplibs.mwrap`**，每个库一个 feature：mcpp 的 `libc`、`zlib`、`zstd`、`xz`，libxlings 的 `libc`、`libarchive`，base 的 `luban.archive` 的 `libarchive`。同一个图不能同时含集合的模块与同名的旧包，所以链入 libxlings 的图里三处一起迁；base 因此有一个 PR | 只迁 mcpp 自己：链入 libxlings 时 `mcpplibs.mwrap.libc` 有两个包，加载被拒（集合的文档 §The simple official repositories moved in）；保留旧包：它们已归档，新的修正只进集合 | 已定 |
+| D27 | **启动名由平台的运行器陈述**：运行器表的键 `argv0`（`["--argv0={}"]`，`{}` 是名字）随 `cmd` 一起替换；包的启动器把它放在运行器的程序之后，POSIX 的以 `"$0"`，Windows 的以自己的 `argv[0]`；`mcpp-package.json` 的 `launch.argv0` 记下它，合并时重建启动器 | 引擎写出 `--argv0`（修订 7）：引擎指名了 okrun 的选项；`cmd` 里的占位符 `{argv0}`：旧引擎读到新平台时把它原样交给运行器，镜像被告知的名字是 `{argv0}`，而未知键只是一行警告 | 已定 |
 
 ## 5. 设计
 
@@ -199,6 +203,7 @@ door 是「运行器加三样东西」。逐项看哪一样是通用的，通用
 - 名字是链接，或在做不了链接的地方是副本（Windows 上不提权时）：两种都认。
 - 没有记录、记录读不了或目标不在：拒绝，写出记录的路径与缺什么。以自己的名字被启动时，行为与今天完全相同。
 - 记录的格式属于 openkal-image，写进它的文档；它不含 xlings 或 mcpp 的词。
+- **原型定下的（openkal-image 0.8.1，docs/names.md）。** 记录是名字所在目录里的 `<名字>.okrun`，每个名字一个文件，写入者替换一个名字的记录不读写别的；名字去掉系统给程序的后缀（Windows 的 `.exe`）。名字所在的目录：参数零带目录时是那个目录；Windows 上是被启动的文件（`kal_env_image` 就是副本本身）；其余系统上实现给出的是链接解析到的文件，即运行器自己，所以按 `PATH` 的先后找第一个含该名字的目录，与启动者的查找相同。记录是逐行的词与值：`image`、`program`、`arg`、`set`、`prepend`；不认识的词拒绝整条记录。带 `set` 或 `prepend` 的镜像由重新启动的运行器带着这些值进入（openkal 的环境是程序启动时的那一份），其余镜像在本进程里运行。**只有存在记录时才按名字启动**：没有记录的名字就是 okrun 自己的命令行，xlings 的 door 只在名字是 `okrun` 或带 okrun 的选项时调用 `okrun_main`，不受影响。理由：一处规则对链接与副本都成立，而以「名字与运行器自己的文件名不同」判定在 Windows 的副本上不成立。
 
 这项能力放在「运行器的函数」里，所以平台的载体与建在运行器之上的程序都得到它。
 
@@ -218,7 +223,17 @@ door 是「运行器加三样东西」。逐项看哪一样是通用的，通用
 xlings.libxlings = { git = "https://github.com/openxlings/xlings", tag = "v<版本>" }
 ```
 
-随之对齐三处钉版（§2 第 18 条）：`mcpplibs.cmdline` 0.6.0、`mcpplibs.mwrap.libc` 17.0.0.1、`mcpplibs.os` 0.4.14（`modules/` 下四个清单与启动器的 `kLauncherOs` 同步）。
+随之对齐依赖（§2 第 18 条，D26）：
+
+```toml
+mcpplibs.cmdline = { version = "0.6.0", features = ["agent-skills"] }
+mcpplibs.mwrap   = { version = "<集合的版本>", features = ["libc", "zlib", "zstd", "xz"] }
+mcpplibs.os      = "0.4.14"
+```
+
+`modules/` 下的清单与启动器的 `kLauncherOs` 同步；`modules/log` 只取 `libc`。集合的 `libc` 迁自 `libc-m` 的 17.0.0.1，所以 §2 第 18 条测到的 17.0.0 与 17.0.0.1 之争随旧包一起消失。libxlings 的 `mwrap.libc` 与 `mwrap.libarchive`、base 的 `luban.archive` 的 `mwrap.libarchive` 同时改为集合的 feature（X1、B1），否则链入 libxlings 的图里同名模块来自两个包。`mcpplibs.xpkg` 0.0.77 依赖旧的 `mwrap.lua`：集合的 `lua` 不在这个图里打开，两者不冲突；它随 libxpkg 下一次发布迁移，不挡本轮。
+
+`mcpplibs.os` 0.4.14 建在 openkal 0.27 上，启动器建在 mcpp 默认的 openkal 平台上，所以默认平台同时升到 openkal 0.27 的一组（0.33.x，I3 发布后是带按名字启动的那一版）；openkal 0.27.1 要求 mcpp ≥ 2026.12.13.1，`.xlings.json` 的自举钉版因此从 2026.12.12.1 升到 2026.12.13.2（已发布、已入索引）。实测：GCC `--strict` 全量构建通过。
 
 代价有两条，都写进 docs/90。从源码构建 mcpp 需要能访问 xlings 与 base 两个仓库，国内的自举车道要确认可达（V11）。mcpp 的编译单元增加约一千一百个，CI 时间的变化在探测 PR 里测。
 
@@ -260,7 +275,7 @@ xlings.libxlings = { git = "https://github.com/openxlings/xlings", tag = "v<版�
 
 **流水线。** 四段：版本；`mcpp pack --target openkal --mode self-contained --systems linux,macos,windows --pkg-format tar,okb`（一台 Linux 机器）；四个宿主上的候选验证（bundle 的安装脚本、okb 经 xlings 的安装、从上一个发布升级，各跑冒烟与自构建）；上传、镜像站与索引的 PR。今天四个宿主各自的完整构建与注入不再存在。
 
-启动器的启动名（mcpp#1090）在引擎里写出：POSIX 启动器以 `--argv0="$0"`，Windows 启动器以自己的 `argv[0]`。
+启动器的启动名（mcpp#1090，D27）：平台的运行器陈述 `argv0 = ["--argv0={}"]`，包的启动器把它放在运行器的程序之后，POSIX 的以 `"$0"`（经链接启动时是链接的名字），Windows 的以自己的 `argv[0]`；`mcpp run` 与 `mcpp test` 按路径启动产物，不用它。openkal-platform 在 I3 的版本里陈述它；旧版 mcpp 读到这个键时写一行「不是运行器的键（忽略）」，启动器照旧，不会把占位符交给运行器。
 
 **渠道。**
 
@@ -536,6 +551,20 @@ home     = "~/.xlings"       # provider = "xlings" 时：复用的 home
 
 **可观察。** `mcpp self env` 写出 provider 的种类、home、xlings 的版本与握手、机器级作用域的位置、root 的数目；`mcpp self doctor` 逐项核对需求表与 root 目录是否可写。初始化时的决定与原因写一次，并留在配置里。
 
+### 5.14 xlings#780：2026.12.18.1 发布中的七项（xlings 的 PR）
+
+xlings 的 PR 一并处理 xlings#780 列出的七项。每项给出做法与它的验证；第 4 项就是 §5.1 第 6 条的 #776。
+
+| 项 | 现象 | 做法 | 验证 |
+|---|---|---|---|
+| 1 | `xlings remove xim:xlings@<运行中客户端的版本>` 删掉了客户端的镜像，之后每个命令都是 `no xlings image found` | 拒绝删除支撑运行中镜像的那个版本：本进程的发布版本，或 home 的入口解析到的版本，与已安装版本的个数无关（今天只在「只装了一个版本」时拒绝，而 bundle 装出的 home 没有这条版本记录）。退出码 2，写出 `xlings self uninstall`，以及先 `xlings use xlings <另一个版本>` 再删除 | e2e：bundle 装出的 home 里删除自身版本被拒，`xlings --version` 仍可用；装有两个版本时删除非当前版本照旧成功 |
+| 2 | `self doctor` 对一个链接到载荷外文件的载荷文件报 `xvm-sysroot-drift`，而放置的链接正是 xlings 做的 | 归属按第一跳判断：放置的链接自身的目标（只读一层），其目录部分规范化后在载荷根之下即属于 xlings；链之后的部分是载荷自己的事。规范化目录部分保留了改用规范路径的理由（经另一条路径到达的 home） | 单元：载荷文件链接到载荷外时不报；放置处被换成别的链接时仍报；home 经符号链接到达时不报 |
+| 3 | 2026.12.17.1 的 `self update` 与 `use xlings` 退出 0 而入口仍是旧版本，`self doctor` 的提示是刚刚无效的那条命令 | 后置条件：`self update` 结束时入口报告的版本必须是目标版本，否则以非零退出并写出恢复命令（安装脚本覆盖 home）；`self doctor` 在入口与选择不一致、且选择的载荷里有 door 时给出放置 door 的命令，不再只写 `use`。已发布的 2026.12.17.1 改不了，写进 `upgrade-and-compatibility.md` 的升级路径 | e2e：把入口换成旧版本的 door 后 `self update` 以非零结束并写出恢复命令 |
+| 4 | #776 | §5.1 第 6 条（X6）。附带的一处：声明 `clice = "1.2.0"` 时 `xlings use clice 1.2` 被拒，而反方向接受前缀；改为同一条规则：前缀唯一地解析到声明的版本时接受 | 同 X6 的 e2e，加前缀的两个方向 |
+| 5 | 没有 `etc/ssl/certs` 的裸根里每次下载都失败，有的失败约 18 分钟才结束 | 找不到系统的信任根时退回 home 里 `ca-certificates` 载荷的证书（与沙箱的代码同一个查找），仍没有则立即失败并写出 `xlings install ca-certificates` 与 `SSL_CERT_FILE`。证书校验失败不重试：重试不改变结果，18 分钟来自对每个镜像源与每次重试都等到超时 | e2e：裸根里有 `ca-certificates` 载荷时下载成功；没有时一次失败，在数秒内结束并写出命令 |
+| 6 | 验收中 `SubosPerf.RootEntryWithACheckedPayloadClosure…` 一次以 139 结束，未留下现场 | 验收的运行在进程因信号结束时保留核心转储并以调试器取出各线程的栈，随运行的报告一起上传；该用例在每个阶段写一行进度 | 下一次复现时报告里有栈；在此之前该项保持打开，写明缺什么 |
+| 7 | 2026.12.18.1 的 `payload_door` 给 door 设可执行位，没有回归测试 | 单元：放置后的 door 的权限位是 `owner_all`、组与其他人的读和执行 | 该单元测试 |
+
 ## 6. 诊断
 
 | 情形 | 级别 | 理由标记 |
@@ -594,7 +623,7 @@ home     = "~/.xlings"       # provider = "xlings" 时：复用的 home
 | docs/90、92 | 从源码构建需要的两个仓库；四段流水线 |
 | CHANGELOG | 一个版本一节 |
 
-每份的中文对照同步。openkal-image 一侧：设计说明里按名字启动一节与记录的格式；openkal-platform 的变更记录。xlings 一侧：`docs/specs/libxlings.md` 的模块表、保留名与使用者一节（含「库与接口同词表」这一条与它的检查），`interface-ndjson-v1.md` 的新能力，`xlings-toml.md` 里 `[[index]]` 的两项与项目位置作为值，`store-roots.md` 里 `remove` 与 root 的关系照实写明，生成的接口清单，`upgrade-and-compatibility.md` 里由库升级 home 的一条，#776 的条款。mcpp-plugins：`dist-apple` 文档里「未测」一段随 V14 的结果改写。
+每份的中文对照同步。openkal-image 一侧：设计说明里按名字启动一节与记录的格式；openkal-platform 的变更记录。xlings 一侧：`docs/specs/libxlings.md` 的模块表、保留名与使用者一节（含「库与接口同词表」这一条与它的检查），`interface-ndjson-v1.md` 的新能力，`xlings-toml.md` 里 `[[index]]` 的两项与项目位置作为值，`store-roots.md` 里 `remove` 与 root 的关系照实写明，生成的接口清单，`upgrade-and-compatibility.md` 里由库升级 home 的一条与 2026.12.17.1 的入口不随 `self update` 移动时的恢复，#776 与 #780 各项的条款。base 一侧：清单的依赖说明。mcpp-plugins：`dist-apple` 文档里「未测」一段随 V14 的结果改写。
 
 ## 8. CI
 
@@ -622,9 +651,10 @@ home     = "~/.xlings"       # provider = "xlings" 时：复用的 home
 | openkal-platform | 一个 | 工具与载体升到带这项能力的版本 |
 | xim-pkgindex | 由发布开出 | `okrun` 的新版本（openkal-image 的发布）；`mcpp` 条目改为 okb（mcpp 的发布） |
 | mcpp-plugins | 一个 | §16 的 G1：§5.11 第 5 至 8 条；`dist-apple` 的文档 |
+| luban-os/base | 一个 | §16 的 B1：`luban.archive`、`testkit` 与根清单的模块包装改用集合的 feature（D26） |
 | openkal 的各实现 | 视 V2、V13 | 只在测量指出缺陷时 |
 
-mcpp-index 与 base 没有改动。检查点就是 §16 的任务，先后与依赖在那里。每个检查点在本地通过构建与受影响的测试后提交；完整的 CI 在 §16 标出的边界上跑。mcpp 的 PR 在 xlings 发布之前以分支依赖 libxlings，之后换成标签。
+mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的任务，先后与依赖在那里。每个检查点在本地通过构建与受影响的测试后提交；完整的 CI 在 §16 标出的边界上跑。mcpp 的 PR 在 xlings 发布之前以分支依赖 libxlings，之后换成标签。
 
 ## 10. 验证项
 
@@ -634,7 +664,7 @@ mcpp-index 与 base 没有改动。检查点就是 §16 的任务，先后与依
 |---|---|---|---|---|
 | V1 | 镜像形态的每步开销 | 四个宿主上：空启动 1000 次；mcpp 自构建，镜像与原生各三次；`-j16` 下的常驻内存 | 空启动 p95 ≤ 15 ms；自构建总时间 ≤ 原生的 1.05 倍；常驻内存 ≤ 原生的 1.2 倍 | `mcpp-step`；仍不成立则把共享映射纳入本轮 |
 | V2 | Windows 上经向量传递的命令行 | 带空格、引号、响应文件与 `cmd /c` 的四个用例，MSVC 与 clang 各一遍 | 全部通过 | openkal-windows 修正 |
-| V3 | 按名字启动，与以运行器为入口的 home | 先做一个原型：okrun 读记录启动镜像与原生程序；然后是使用者测试的全流程，镜像形态下由 okrun 运行：创建 home、安装一个工具链、经名字运行一个程序、一个需要 worker 的 hook 被报告为不可用 | 全部通过 | 回到修订 3 的做法：入口是索引里的 door |
+| V3 | 按名字启动，与以运行器为入口的 home（前半已运行：§5.2） | 先做一个原型：okrun 读记录启动镜像与原生程序；然后是使用者测试的全流程，镜像形态下由 okrun 运行：创建 home、安装一个工具链、经名字运行一个程序、一个需要 worker 的 hook 被报告为不可用 | 全部通过 | 回到修订 3 的做法：入口是索引里的 door |
 | V4 | 镜像里的终端与中断 | 进度界面在三种终端下的对比；Ctrl-C 后无残留子进程 | 与原生一致 | `mcpplibs.os` 补接口 |
 | V5 | 公开操作不写终端 | 使用者测试在关闭标准输出与标准错误的条件下跑完整流程 | 无写入失败，无输出 | 逐处改为事件 |
 | V6 | #1094 的成因 | 在提出者的仓库上以相同的工具链复现，取进程树与栈 | 得到一个可重复的最小例 | 只交付停止阶段的可观察性，issue 保持打开并写明缺什么 |
@@ -656,7 +686,7 @@ mcpp-index 与 base 没有改动。检查点就是 §16 的任务，先后与依
 
 ## 11. 发布顺序
 
-1. openkal-image 发布，随后 openkal-platform 发布（家族既有的顺序：先实现，进索引，再平台）。
+1. openkal-image 发布，随后 openkal-platform 发布（家族既有的顺序：先实现，进索引，再平台）。base 的 B1 合入（base 以提交被钉，不发布）。
 2. xlings 的 PR 合入并发布，由它现在钉的 mcpp 构建。
 3. mcpp 的 PR 把 libxlings 换成那个标签，默认平台换成新的平台版本，CI 全绿，自审，合入并发布；发布开出 xim-pkgindex 的 PR。mcpp-plugins 的 PR 以这个 mcpp 验证后合入。
 4. 生态核对：mcpp-plugins、mcpp-index 的矩阵、从上一个发布升级、国内镜像的全新安装。
@@ -668,14 +698,14 @@ mcpp-index 与 base 没有改动。检查点就是 §16 的任务，先后与依
 
 | 编号 | 问题 | 倾向 |
 |---|---|---|
-| O1 | 启动记录放在名字旁边，还是放在一个目录的一张表里 | 由 openkal-image 的 PR 定；mcpp 与 xlings 都只经运行器与库使用它 |
+| O1 | 启动记录放在名字旁边，还是放在一个目录的一张表里 | 已定：名字旁边的 `<名字>.okrun`，每个名字一个文件（§5.2） |
 | O2 | PyPI 的 wheel 是否带两个架构的镜像 | 否：wheel 本来就按平台标记 |
 | O3 | bundle 是否提供 `.zip` | 否：一个归档名；Windows 自带 `tar` |
 | O4 | mcpp-index 根清单里依赖位置读法的 `[indices]`（2027.1 移除）与覆盖索引的关系 | 本轮不动；覆盖索引不解决成员退出工作空间索引的问题 |
 | O5 | 路径依赖里放的是第三方代码（仓库里的 `vendor/`）时，它的头是否也该是系统头 | 否：理由见 §5.9 的 `-MMD`；这类代码进索引或以 git 取得即得到系统头的属性 |
 | O6 | 签名身份与描述文件由谁陈述 | 环境与机器配置优先于清单；先核对插件的现状 |
 | O7 | `devicectl-run` 的源码在哪个仓库 | 实现前核对；§5.11 第 7、8 条落在那里，不一定在 mcpp-plugins |
-| O8 | 配置键与环境变量的名字（`provider`、`home`、`MCPP_XLINGS_PROVIDER`、`MCPP_XLINGS_HOME`） | 如文；实现前对照既有的 `[xlings]` 键与环境变量再核一次 |
+| O8 | 配置键与环境变量的名字（`provider`、`home`、`MCPP_XLINGS_PROVIDER`、`MCPP_XLINGS_HOME`） | 已核：`[xlings] home` 是既有的键（空即 `<MCPP_HOME>/registry`，可覆盖），语义扩为 provider home 的位置，不新造；`binary` 按 §5.12 登记弃用 |
 | O9 | 机器级作用域的目录名 | `scope/` |
 | O10 | 「为当前用户使用哪个 home」由接口的哪个能力回答 | 由 xlings 的 PR 定；既有的能力若已含它则不新增 |
 
@@ -711,6 +741,19 @@ mcpp-index 与 base 没有改动。检查点就是 §16 的任务，先后与依
 - **先发一个只含小修的版本。** 小修进同一个 PR 的检查点 ③。
 
 ## 15. 自审
+
+### 第七次（修订 8）
+
+**实施中定下的，以及为什么。**
+
+- 启动记录在名字旁边、每个名字一个文件：写入者只替换一个名字的记录；查找的规则在三个系统上都由启动本身给出，Linux 与 macOS 上裸名按 `PATH` 找是唯一不猜测运行器自身路径的办法（实现给出的是链接解析到的运行器）。「有记录才按名字启动」使没有记录的地方行为逐字不变，door 不受影响。
+- 启动名由平台陈述（D27）：引擎写出 `--argv0` 是引擎指名了一个实现的选项；`cmd` 里的占位符对旧引擎不安全。运行器表的新键对旧引擎只是一行警告。
+- 集合 `mcpplibs.mwrap`（D26）按评审意见采用；核对集合的规则后发现迁移必须覆盖整个链入 libxlings 的图，base 因此进入本轮。这是修订 7 写下「base 没有改动」之后唯一扩大范围的一处。
+- `mcpplibs.os` 0.4.14 带来两处连锁：默认平台到 openkal 0.27 的一组，自举钉版到 2026.12.13.2。两者都是已发布的版本，没有新的依赖方向。
+
+**xlings#780。** 七项都有做法与验证（§5.14）；第 6 项没有现场，做法是让下一次复现留下栈，issue 在那之前保持打开并写明缺什么，不写成已解决。第 1 项的拒绝条件改为「支撑运行中镜像的版本」，覆盖了 bundle 装出的、没有版本记录的 home。
+
+**没有做到的。** 第 5 项的 18 分钟由「每个镜像源、每次重试都等到超时」推出，没有在本机复现；X11 的 e2e 以计时断言它在数秒内结束。
 
 ### 第六次（修订 7）
 
@@ -893,14 +936,15 @@ mcpp-index 与 base 没有改动。检查点就是 §16 的任务，先后与依
 | 编号 | 任务 | 仓库 | 依赖 | 完成的判据 | 状态 |
 |---|---|---|---|---|---|
 | P1 | 复用的原型：现有适配器对一个已发布的 xlings 的 home 走完 mcpp 的流程，作用域在 home 之外；列出接口缺的操作 | mcpp（草稿） | — | V16 中今天能测的各项有结果；缺的操作成表，交给 X8 | 未开始 |
-| P2 | 按名字启动的原型：okrun 读记录启动镜像与原生程序 | openkal-image（草稿） | — | V3 的前半 | 未开始 |
+| P2 | 按名字启动的原型：okrun 读记录启动镜像与原生程序 | openkal-image（草稿） | — | V3 的前半 | 完成：原型即 I1 的实现，Linux x86_64 上 11 个用例通过，请求结束的传递实测 |
 | P3 | 镜像形态的 mcpp 的测量 | mcpp（草稿） | — | V1、V2、V4、V12 | 未开始 |
 | P4 | git 依赖与构建成本 | mcpp（草稿） | X1 的分支 | V11、V15 | 未开始 |
 | P5 | 待定因的各项 | mcpp（草稿） | — | V6、V8、V10、V13 | 未开始 |
-| I1 | okrun 按名字启动、记录的格式、三个系统上的用例 | openkal-image | P2 | 该仓库的 CI | 未开始 |
+| I1 | okrun 按名字启动、记录的格式、三个系统上的用例 | openkal-image | P2 | 该仓库的 CI | 进行中：openkal-org/openkal-image#5（0.8.1） |
 | I2 | openkal-image 发布；索引收录 okrun 的新版本 | openkal-image、xim-pkgindex | I1 | 从索引安装到的 okrun 带这项能力 | 未开始 |
 | I3 | 平台升到该版本并发布 | openkal-platform | I2 | 平台的 CI；mcpp 能以它为默认平台 | 未开始 |
-| X1 | libxlings 成为工作空间成员；清单里的完整身份 | xlings | — | §2 第 17 条的规划通过 | 未开始 |
+| B1 | base 的模块包装改用集合的 feature（D26） | luban-os/base | — | base 的 CI | 未开始 |
+| X1 | libxlings 成为工作空间成员；清单里的完整身份；模块包装改用集合的 feature，base 钉到 B1 | xlings | B1 | §2 第 17 条的规划通过 | 未开始 |
 | X2 | 不改使用者的进程环境 | xlings | X1 | 使用者测试断言环境不变 | 未开始 |
 | X3 | `libxlings.worker`；door 是打开 home 时的值 | xlings | X1 | xlings 的 `main` 改用它，行为不变 | 未开始 |
 | X4 | 七组操作（§5.1 的表），每组一个提交 | xlings | X1 | 各组使用者测试的一段 | 未开始 |
@@ -909,10 +953,12 @@ mcpp-index 与 base 没有改动。检查点就是 §16 的任务，先后与依
 | X7 | 入口是运行器的 home：启动记录的写出 | xlings | X4、I1 | V3 的后半 | 未开始 |
 | X8 | 作用域的原子操作（位置作为值、安装而不激活、`[[index]]` 的目录与 store、回答 home）与只读体检的接口能力 | xlings | X4、P1 | P1 列出的缺项全部有能力与用例 | 未开始 |
 | X9 | 库与接口同词表：缺的接口能力、两种方式的一致性测试 | xlings | X4、X8 | 一致性测试通过并进 CI | 未开始 |
-| X10 | 规范、接口清单；合入并发布 | xlings | X2 至 X9、I2 | CI 全绿、自审、发布 | 未开始 |
+| X11 | xlings#780 的第 1、2、3、5、6、7 项（§5.14） | xlings | — | §5.14 每项的验证 | 未开始 |
+| X10 | 规范、接口清单；合入并发布 | xlings | X2 至 X9、X11、I2 | CI 全绿、自审、发布 | 未开始 |
+| M0 | 依赖对齐：集合 `mcpplibs.mwrap`、`cmdline` 0.6.0、`os` 0.4.14、默认平台 0.33.x、自举 2026.12.13.2 | mcpp | — | 全量构建 | 完成：GCC `--strict` 构建通过 |
 | M1 | 来源身份（D12 至 D15）与六个 issue 的用例 | mcpp | — | 各 issue 的复现成为通过的用例 | 未开始 |
 | M2 | 头目录的系统属性 | mcpp | M1 | V7 | 未开始 |
-| M3 | §5.10 的小项，一条一个提交 | mcpp | — | 各自的用例 | 未开始 |
+| M3 | §5.10 的小项，一条一个提交 | mcpp | — | 各自的用例 | 进行中：#1100、#1087、#1085、#1090（D27）已实现，单元与 e2e 通过 |
 | M4 | `src/compat/` 与登记、基线 | mcpp | — | `check_compat_registry.py` | 未开始 |
 | M5 | 适配器分层：映射、需求表、进程外的传输；不读写 xlings 的状态文件；布局按握手 | mcpp | P1 | 现有的全部用例在今天的布局上（registry 里的 xlings 二进制）不变地通过；适配器里没有对 `.xlings.json` 的读写 | 未开始 |
 | M6 | provider 的决定：两个配置键、初始化时的检测、每次运行的核对、机器级的作用域、home 级操作的归属、出问题时的规则、`self env` 与 `self doctor` | mcpp | M4、M5、X8 的分支 | V16、V18、V21 | 未开始 |
@@ -937,10 +983,12 @@ flowchart LR
   P1 --> M5
   P2[P2 按名字启动的原型] --> I1 --> I2 --> I3
   I1 --> X7
+  B1 --> X1
   X1 --> X2 & X3 & X4 & X5
   X1 --> P4[P4 git 依赖]
   X4 --> X7 & X8
   X8 --> X9 --> X10[X10 xlings 发布]
+  X11 --> X10
   I2 --> X10
   M1 --> M2
   M5 --> M6 --> M7
@@ -960,7 +1008,7 @@ flowchart LR
   G1 --> Z1
 ```
 
-- **立即可以开始、互不相干的**：P1、P2、P3、P5、X1、X6、M1、M3、M4、G1。
+- **立即可以开始、互不相干的**：P1、P2、P3、P5、B1、X6、X11、M0、M1、M3、M4、G1。
 - **关键路径**：P2 → I1 → I2 → I3 → M10 → M13 → M14 → K1 → Z1 → Z2。它经过 openkal 家族的一次发布，所以 P2 与 I1 最先做。第二长的一条是 P1 → X8 → X9 → X10 → M14。
 - **在等待中并行的**：xlings 的 PR 进行时，mcpp 一侧的 M1 至 M7 不依赖它的发布，M5 至 M7（复用的一侧）只需要一个已发布的 xlings 加 X8 的分支构建；openkal 家族发布时，X1 至 X6、X8、X9 与 mcpp 的 M1 至 M8 都不被挡住。
 - **mcpp 对未发布的 xlings 的依赖** 在 M8、M9 里是分支，M14 里换成标签（§9）。
