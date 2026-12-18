@@ -12,6 +12,10 @@ drift from it, so each is checked here:
   2. docs/51 (English and Chinese) lists every row with its `since` and its
      `floor`.
   3. Each row's fields are present.
+  4. Engine-internal compatibility lives in src/compat/ (design 2026-12-18 D20).
+     A `COMPAT(internal:<topic>)` marker elsewhere is listed, by file and
+     topic, in .github/tools/compat_internal_baseline.txt, which only shrinks:
+     an unlisted marker and a line whose marker is gone both fail.
 
 The removal itself -- that no reading outlives its floor -- is the unit test
 modules/manifest/tests/test_compat_registry.cpp.
@@ -23,6 +27,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 REGISTRY = ROOT / "modules/manifest/src/compat/registry.cppm"
 DOCS = [ROOT / "docs/51-supported-versions.md", ROOT / "docs/zh/51-supported-versions.md"]
+BASELINE = ROOT / ".github/tools/compat_internal_baseline.txt"
 
 
 def rows():
@@ -62,19 +67,38 @@ def main() -> int:
         registered[r[0]] = (r[1], r[2])
 
     markers = {}
+    internal = set()
     for path in list(ROOT.glob("src/**/*.cpp*")) + list(ROOT.glob("modules/**/*.cpp*")):
         text = path.read_text(encoding="utf-8", errors="replace")
-        for m in re.finditer(r"COMPAT\(([a-z0-9:<>-]+)\)", text):
+        rel = path.relative_to(ROOT).as_posix()
+        for m in re.finditer(r"COMPAT\(([a-z0-9.:<>-]+)\)", text):
             ident = m.group(1)
-            if ident.startswith("internal:") or ident.startswith("<"):
+            if ident.startswith("internal:"):
+                # `internal:<topic>` is the form named in a comment, not a marker.
+                if not rel.startswith("src/compat/") and "<" not in ident:
+                    internal.add((rel, ident))
                 continue
-            markers.setdefault(ident, []).append(str(path.relative_to(ROOT)))
+            if ident.startswith("<"):
+                continue
+            markers.setdefault(ident, []).append(rel)
     for ident, where in sorted(markers.items()):
         if ident not in registered:
             failures.append(f"COMPAT({ident}) in {where[0]} names no row of {REGISTRY.relative_to(ROOT)}")
     for ident in sorted(registered):
         if ident not in markers:
             failures.append(f"the row '{ident}' has no COMPAT({ident}) marker in the code")
+
+    baseline = set()
+    for line in BASELINE.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            rel, topic = line.split()
+            baseline.add((rel, topic))
+    for rel, topic in sorted(internal - baseline):
+        failures.append(f"COMPAT({topic}) in {rel}: engine-internal compatibility belongs in src/compat/ "
+                        f"({BASELINE.relative_to(ROOT)} only shrinks)")
+    for rel, topic in sorted(baseline - internal):
+        failures.append(f"{BASELINE.relative_to(ROOT)} lists {rel} {topic}, which has no marker any more: "
+                        f"remove the line")
 
     for doc in DOCS:
         text = doc.read_text(encoding="utf-8")
@@ -90,7 +114,8 @@ def main() -> int:
         print(f"FAIL: {f}")
     if failures:
         return 1
-    print(f"ok: {len(registered)} deprecations, their markers and docs/51 agree")
+    print(f"ok: {len(registered)} deprecations, their markers and docs/51 agree; "
+          f"{len(baseline)} internal markers outside src/compat/, as the baseline lists")
     return 0
 
 

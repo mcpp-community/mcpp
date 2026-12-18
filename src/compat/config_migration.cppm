@@ -1,4 +1,7 @@
-// mcpp.fallback.config_migration — legacy index config migration.
+// mcpp.compat.config_migration — legacy index config migration.
+//
+// Engine-internal compatibility (src/compat/): since v0.0.25 (2026-05), for a home whose
+// config.toml or .xlings.json an mcpp before the index rename wrote; removed from 2027.3.
 //
 // Older mcpp sandboxes used "mcpp-index" as the default index name and the
 // pre-migration mcpp-community org URL. These helpers rename the index to
@@ -8,11 +11,11 @@
 // version bindings) that a regeneration would destroy. This is a LEAF
 // module (no mcpp.config import), so the URL literals are repeated here.
 
-export module mcpp.fallback.config_migration;
+export module mcpp.compat.config_migration;
 
 import std;
 
-export namespace mcpp::fallback {
+export namespace mcpp::compat {
 
 // Migrate config.toml: rename "mcpp-index" to "mcpplibs".
 // Returns true if the file was modified.
@@ -22,13 +25,13 @@ bool migrate_config_toml_index_names(const std::filesystem::path& path);
 // Returns true if the file was modified.
 bool migrate_xlings_json_index_names(const std::filesystem::path& path);
 
-} // namespace mcpp::fallback
+} // namespace mcpp::compat
 
 module :private;
 
 import mcpp.home.files;
 
-namespace mcpp::fallback {
+namespace mcpp::compat {
 
 namespace {
 
@@ -121,4 +124,4 @@ bool migrate_xlings_json_index_names(const std::filesystem::path& path) {
     return write_text_if_changed(path, original, updated);
 }
 
-} // namespace mcpp::fallback
+} // namespace mcpp::compat

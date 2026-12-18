@@ -323,6 +323,9 @@ src/
 ├── modgraph/             ← 模块图扫描验证
 ├── pack/                 ← 打包发布
 ├── runtime/              ← 运行时契约（binding、ELF 事实）
+├── compat/               ← 引擎内部的兼容（`COMPAT(internal:<topic>)`）：每个模块写明读起的版本与
+│                            移除的版本；在别处的标注是只减不增的基线
+│                            （`.github/tools/compat_internal_baseline.txt`）
 └── xlings/               ← xlings 集成
 tests/unit/                ← 跨层单测（`mcpp test`）
 modules/<x>/tests/         ← 子系统单测（`mcpp test -p <x>`，CI 逐个跑）

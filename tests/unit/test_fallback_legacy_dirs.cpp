@@ -1,7 +1,7 @@
 
 import std;
 import mcpplibs.mtest;
-import mcpp.provider.xlings.legacy_dirs;
+import mcpp.compat.legacy_dirs;
 
 using namespace mcpplibs::mtest;
 
@@ -37,7 +37,7 @@ UTest does_not_return_another_namespaces_directory{"FallbackLegacyDirs/DoesNotRe
     auto base = make_xpkgs({"compat-x-imgui"});
     // Asking for ocornut:imgui. Only compat's directory exists, and it is NOT
     // an answer to this question.
-    auto hit = mcpp::provider::xlings::scan_legacy_install_dirs(
+    auto hit = mcpp::compat::scan_legacy_install_dirs(
         base, "ocornut.imgui", "imgui", {"ocornut", "mcpplibs"});
     expect(!hit.has_value())
         << "returned '" << hit.value_or("") << "' for ocornut:imgui";
@@ -46,7 +46,7 @@ UTest does_not_return_another_namespaces_directory{"FallbackLegacyDirs/DoesNotRe
 
 UTest still_finds_own_namespace_short_name_layout{"FallbackLegacyDirs/StillFindsOwnNamespaceShortNameLayout", [] {
     auto base = make_xpkgs({"compat-x-imgui", "ocornut-x-imgui"});
-    auto hit = mcpp::provider::xlings::scan_legacy_install_dirs(
+    auto hit = mcpp::compat::scan_legacy_install_dirs(
         base, "ocornut.imgui", "imgui", {"ocornut", "mcpplibs"});
     expect(fatal(hit.has_value()));
     expect(eq(*hit, "ocornut-x-imgui"));
@@ -56,7 +56,7 @@ UTest still_finds_own_namespace_short_name_layout{"FallbackLegacyDirs/StillFinds
 UTest still_finds_index_prefixed_legacy_layout{"FallbackLegacyDirs/StillFindsIndexPrefixedLegacyLayout", [] {
     // The old layout this arm exists for: <index>-x-<shortName>.
     auto base = make_xpkgs({"mcpplibs-x-tinyhttps"});
-    auto hit = mcpp::provider::xlings::scan_legacy_install_dirs(
+    auto hit = mcpp::compat::scan_legacy_install_dirs(
         base, "mcpplibs.tinyhttps", "tinyhttps", {"mcpplibs", "mcpplibs"});
     expect(fatal(hit.has_value()));
     expect(eq(*hit, "mcpplibs-x-tinyhttps"));
@@ -67,7 +67,7 @@ UTest qualified_suffix_needs_no_prefix_allowance{"FallbackLegacyDirs/QualifiedSu
     // `-x-<ns>.<name>` carries the namespace in the suffix itself, so it is
     // accepted whatever the prefix is — that is the legacy FQN layout.
     auto base = make_xpkgs({"someindex-x-ocornut.imgui"});
-    auto hit = mcpp::provider::xlings::scan_legacy_install_dirs(
+    auto hit = mcpp::compat::scan_legacy_install_dirs(
         base, "ocornut.imgui", "imgui", {"ocornut"});
     expect(fatal(hit.has_value()));
     expect(eq(*hit, "someindex-x-ocornut.imgui"));

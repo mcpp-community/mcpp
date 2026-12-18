@@ -393,7 +393,7 @@ import mcpp.home.files;
 import mcpp.log;
 import mcpp.toolchain.triple;   // pins: the host's first run, named in a hint
 import mcpp.fallback.xlings_binary;
-import mcpp.fallback.config_migration;
+import mcpp.compat.config_migration;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
@@ -900,7 +900,7 @@ void reconcile_index_repos(const std::filesystem::path& xjson,
     }
 }
 
-// Migration helpers delegated to mcpp.fallback.config_migration.
+// Migration helpers delegated to mcpp.compat.config_migration.
 // canonicalize_legacy_index_names is exported (declared above, defined after
 // this helper namespace) so its ordering rules stay under unit test.
 
@@ -1231,7 +1231,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     bool fresh_config = !std::filesystem::exists(cfg.configFile);
     if (initialization != Initialization::ReadOnly) {
         if (fresh_config) write_default_config_toml(cfg.configFile);
-        else mcpp::fallback::migrate_config_toml_index_names(cfg.configFile);
+        else mcpp::compat::migrate_config_toml_index_names(cfg.configFile);
     }
 
     // 4. Load config.toml
@@ -1505,7 +1505,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
         write_default_xlings_json(xjson, cfg.indexRepos, initial_mirror);
         record_seeded_index_repos(xjson, cfg.indexRepos, quiet);
     } else {
-        mcpp::fallback::migrate_xlings_json_index_names(xjson);
+        mcpp::compat::migrate_xlings_json_index_names(xjson);
         reconcile_index_repos(xjson, cfg.indexRepos, quiet, cfg.registryBorrowed);
         // A home from before 2026.12.4.1 states `auto`, which xlings reads as
         // no region (GitHub first): it is inferred as a new home's is, once.

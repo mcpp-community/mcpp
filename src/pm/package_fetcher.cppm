@@ -1507,7 +1507,7 @@ Fetcher::install_path(std::string_view ns, std::string_view shortName,
         // with a matching short name -- `ocornut:imgui` resolving to
         // `compat-x-imgui` -- and install_path's contract is "the verdir for
         // THIS package", so the install was skipped and another package's
-        // tree read in its place. See the header of mcpp.fallback.legacy_dirs
+        // tree read in its place. See the header of mcpp.compat.legacy_dirs
         // for why version alignment is what made it reachable.
         if (auto legacy = mcpp::provider::layout().legacy_install_dir(base, qname, shortName, acceptedPrefixes);
             !legacy.empty())

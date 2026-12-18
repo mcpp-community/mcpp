@@ -8,7 +8,7 @@ import std;
 import mcpp.provider;
 import mcpp.provider.xlings;
 import mcpp.provider.xlings.subos_info;
-import mcpp.provider.xlings.legacy_dirs;
+import mcpp.compat.legacy_dirs;
 import nlohmann.json;
 import mcpplibs.os.fs;
 
@@ -49,7 +49,7 @@ public:
     std::string legacy_install_dir(const std::filesystem::path& store, std::string_view qualifiedName,
                                    std::string_view shortName,
                                    const std::vector<std::string>& prefixes) const override {
-        return scan_legacy_install_dirs(store, qualifiedName, shortName, prefixes).value_or(std::string{});
+        return mcpp::compat::scan_legacy_install_dirs(store, qualifiedName, shortName, prefixes).value_or(std::string{});
     }
     std::filesystem::path store_of_home(const std::filesystem::path& home) const override {
         return home / "data" / "xpkgs";

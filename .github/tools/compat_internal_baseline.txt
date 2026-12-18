@@ -1,0 +1,11 @@
+# Engine-internal compatibility outside src/compat/ (design 2026-12-18 D20): one line per file and
+# topic, `<path> internal:<topic>`. New internal compatibility goes into src/compat/; this list only
+# shrinks. .github/tools/check_compat_registry.py fails on a marker outside src/compat/ that is not
+# listed, and on a line whose marker is gone.
+modules/manifest/src/compat.cppm internal:xpkg-fallback-candidates
+src/config.cppm internal:legacy-index-name
+src/pm/package_fetcher.cppm internal:legacy-fetcher-api
+src/pm/package_fetcher.cppm internal:legacy-registry-store
+src/pm/resolver.cppm internal:legacy-resolver-api
+src/provider/xlings/provider.cppm internal:provider-protocol-1.10
+src/provider/xlings/xlings.cppm internal:legacy-registry-store

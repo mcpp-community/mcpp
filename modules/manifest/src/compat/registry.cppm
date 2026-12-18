@@ -20,7 +20,10 @@
 //
 // A COMPAT marker of the form `COMPAT(internal:<topic>)` names engine-internal
 // compatibility that no manifest can spell (legacy index file names, older
-// call signatures). It is not a promise to anyone and has no row.
+// call signatures). It is not a promise to anyone and has no row. It lives in
+// src/compat/, each module stating the release it reads since and the one it
+// goes with; the markers elsewhere are a baseline that only shrinks
+// (.github/tools/compat_internal_baseline.txt, checked by the same tool).
 
 export module mcpp.pm.compat.registry;
 

@@ -7,7 +7,7 @@ import mcpplibs.mtest;
 import mcpp.config;
 import mcpp.home.files;
 import mcpplibs.os.fs;
-import mcpp.fallback.config_migration;
+import mcpp.compat.config_migration;
 import mcpp.pm.index_spec;
 
 using namespace mcpplibs::mtest;
@@ -238,11 +238,11 @@ UTest migrate_config_toml_rewrites_org_url_idempotently{"ConfigIndexMigration/Mi
         os << "[index]\ndefault = \"mcpplibs\"\n\n[index.repos.\"mcpplibs\"]\n"
               "url = \"https://github.com/mcpp-community/mcpp-index.git\"\n";
     }
-    expect(bool(mcpp::fallback::migrate_config_toml_index_names(p)));
+    expect(bool(mcpp::compat::migrate_config_toml_index_names(p)));
     auto text = read_all(p);
     expect(ne(text.find("github.com/mcpplibs/mcpp-index.git"), std::string::npos));
     expect(eq(text.find("mcpp-community/mcpp-index"), std::string::npos));
-    expect(!mcpp::fallback::migrate_config_toml_index_names(p));  // idempotent
+    expect(!mcpp::compat::migrate_config_toml_index_names(p));  // idempotent
     expect(eq(read_all(p), text));
     std::filesystem::remove_all(dir);
 }};
@@ -284,7 +284,7 @@ UTest xlings_json_heals_pretty_legacy_entry{"ConfigIndexMigration/XlingsJsonHeal
               "\"https://github.com/mcpp-community/mcpp-index.git\" }\n"
               "  ],\n  \"subos\": \"default\",\n  \"mirror\": \"auto\"\n}\n";
     }
-    expect(bool(mcpp::fallback::migrate_xlings_json_index_names(p)));
+    expect(bool(mcpp::compat::migrate_xlings_json_index_names(p)));
     auto text = read_all(p);
     expect(ne(text.find(
         "\"url\": \"https://github.com/mcpplibs/mcpp-index.git\", "
@@ -292,7 +292,7 @@ UTest xlings_json_heals_pretty_legacy_entry{"ConfigIndexMigration/XlingsJsonHeal
         "\"CN\": \"https://gitcode.com/xlings-res/mcpp-index\" }"), std::string::npos)) << text;
     expect(ne(text.find("\"subos\": \"default\""), std::string::npos));
     expect(eq(text.find("mcpp-community/mcpp-index"), std::string::npos));
-    expect(!mcpp::fallback::migrate_xlings_json_index_names(p));  // idempotent
+    expect(!mcpp::compat::migrate_xlings_json_index_names(p));  // idempotent
     expect(eq(read_all(p), text));
     std::filesystem::remove_all(dir);
 }};
@@ -306,14 +306,14 @@ UTest xlings_json_heals_compact_legacy_name_and_url{"ConfigIndexMigration/Xlings
               "\"url\":\"https://github.com/mcpp-community/mcpp-index.git\"}],"
               "\"mirror\":\"auto\"}";
     }
-    expect(bool(mcpp::fallback::migrate_xlings_json_index_names(p)));
+    expect(bool(mcpp::compat::migrate_xlings_json_index_names(p)));
     auto text = read_all(p);
     expect(ne(text.find("\"name\":\"mcpplibs\""), std::string::npos));
     expect(ne(text.find(
         "\"url\":\"https://github.com/mcpplibs/mcpp-index.git\", "
         "\"artifact\": { \"GLOBAL\": \"https://github.com/xlings-res/mcpp-index\", "
         "\"CN\": \"https://gitcode.com/xlings-res/mcpp-index\" }"), std::string::npos)) << text;
-    expect(!mcpp::fallback::migrate_xlings_json_index_names(p));
+    expect(!mcpp::compat::migrate_xlings_json_index_names(p));
     std::filesystem::remove_all(dir);
 }};
 
@@ -330,11 +330,11 @@ UTest xlings_json_upgrades_the_flat_default_artifact_to_the_region_object{"Confi
               "\"artifact\": \"https://github.com/xlings-res/mcpp-index\" }\n"
               "  ]\n}\n";
     }
-    expect(bool(mcpp::fallback::migrate_xlings_json_index_names(p)));
+    expect(bool(mcpp::compat::migrate_xlings_json_index_names(p)));
     auto text = read_all(p);
     expect(ne(text.find("\"artifact\": { \"GLOBAL\": \"https://github.com/xlings-res/mcpp-index\", "
         "\"CN\": \"https://gitcode.com/xlings-res/mcpp-index\" }"), std::string::npos)) << text;
-    expect(!mcpp::fallback::migrate_xlings_json_index_names(p));
+    expect(!mcpp::compat::migrate_xlings_json_index_names(p));
     expect(eq(read_all(p), text));
     std::filesystem::remove_all(dir);
 }};
@@ -353,7 +353,7 @@ UTest xlings_json_leaves_a_user_artifact_base_alone{"ConfigIndexMigration/Xlings
         std::ofstream os(p);
         os << body;
     }
-    expect(!mcpp::fallback::migrate_xlings_json_index_names(p));
+    expect(!mcpp::compat::migrate_xlings_json_index_names(p));
     expect(eq(read_all(p), body));
     std::filesystem::remove_all(dir);
 }};
