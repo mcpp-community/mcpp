@@ -526,7 +526,7 @@ UTest a_published_edge_carries_the_workspace_decisions{"WorkspaceInheritance/APu
 
     auto untyped = publish("{ BUF = true }", "");
     expect(!untyped.has_value());
-    expect(ne(untyped.error().find("is an integer or a string [define-value]"), std::string::npos))
+    expect(ne(untyped.error().find("is an integer, a string or false [define-value]"), std::string::npos))
         << untyped.error();
     expect(mcpp::build::refusal::take() == mcpp::build::refusal::Code::DefineValue);
 

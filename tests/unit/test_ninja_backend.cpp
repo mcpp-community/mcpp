@@ -344,8 +344,10 @@ UTest cxx_module_and_cxx_object_rules_track_header_deps_via_gcc_depfile{"NinjaBa
     auto module_rule = ninja.substr(module_rule_start, object_rule_start - module_rule_start);
     auto object_rule = ninja.substr(object_rule_start);
 
+    // `$mmd` is `-MMD` for the file; an edge whose system headers are tracked sets `-MD` (§5.9).
+    expect(ne(ninja.find("mmd = -MMD\n"), std::string::npos)) << ninja;
     for (auto const& rule : {module_rule, object_rule}) {
-        expect(ne(rule.find("-MMD -MF $out.d.raw"), std::string::npos)) << ninja;
+        expect(ne(rule.find("$mmd -MF $out.d.raw"), std::string::npos)) << ninja;
         expect(ne(rule.find("deps = gcc"), std::string::npos)) << ninja;
         expect(ne(rule.find("depfile = $out.d\n"), std::string::npos)) << ninja;
         // The raw compiler depfile (with GCC's module-specific reversed
@@ -1139,7 +1141,7 @@ UTest clang_gets_depfile_without_the_gcc_module_rule_filter{"NinjaBackend/ClangG
     auto module_rule = ninja.substr(module_rule_start,
                                     object_rule_start - module_rule_start);
 
-    expect(ne(module_rule.find("-MMD -MF $out.d"), std::string::npos)) << ninja;
+    expect(ne(module_rule.find("$mmd -MF $out.d"), std::string::npos)) << ninja;
     expect(ne(module_rule.find("deps = gcc"), std::string::npos)) << ninja;
     expect(ne(module_rule.find("depfile = $out.d\n"), std::string::npos)) << ninja;
     // No scratch file and no filter: there is nothing to strip.
@@ -1175,7 +1177,7 @@ UTest c_and_asm_rules_also_track_header_deps{"NinjaBackend/CAndAsmRulesAlsoTrack
         auto end = ninja.find("\n\n", start);
         expect(fatal(ne(end, std::string::npos))) << ninja;
         auto body = ninja.substr(start, end - start);
-        expect(ne(body.find("-MMD -MF $out.d"), std::string::npos)) << body;
+        expect(ne(body.find("$mmd -MF $out.d"), std::string::npos)) << body;
         expect(ne(body.find("deps = gcc"), std::string::npos)) << body;
         expect(ne(body.find("depfile = $out.d"), std::string::npos)) << body;
         // C/GAS units never carry module reversed-rules — no filter, and so
@@ -1218,7 +1220,7 @@ UTest lowercase_asm_has_no_depfile_and_its_own_rule{"NinjaBackend/LowercaseAsmHa
     };
 
     auto upper = body_of("rule asm_object\n");
-    expect(ne(upper.find("-MMD -MF $out.d"), std::string::npos)) << upper;
+    expect(ne(upper.find("$mmd -MF $out.d"), std::string::npos)) << upper;
     expect(ne(upper.find("depfile = $out.d"), std::string::npos)) << upper;
 
     auto lower = body_of("rule asm_object_raw\n");

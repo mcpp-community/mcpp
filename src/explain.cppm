@@ -285,6 +285,12 @@ constexpr Entry kEntries[] = {
              "two entries of the effective `[indices]` (a manifest's, or a member's beside its workspace's) name one directory, or one repository at one pin; the message names both and the location",
              "Remove one of the two entries the message names; a member reads its\n"
              "workspace's indexes without restating them."},
+    {"dependency-key-identity", Kind::Reason,
+             "a dependency key names another identity than the manifest it reaches declares, and the graph holds a second package of that name",
+             "The message names both identities and the key to write. A dependency\n"
+             "key is the identity the reached manifest declares,\n"
+             "`<namespace>.<name> = { path = ... }`; with no second package of the\n"
+             "name, a bare key is read as before and warned about."},
     {"package-cycle", Kind::Reason,
              "the dependency graph contains a cycle of packages; the message names its edges",
              "Remove one of the edges the message names."},
