@@ -81,7 +81,7 @@ namespace mcpp::build {
 // so it lives at file scope rather than in PrepareState: nothing about it
 // depends on any phase's state, and every phase that reads it (P1's
 // `tcSpecSource` included) can just name it.
-constexpr std::string_view kCurrentPlatform = mcpp::toolchain::platform::name;
+const std::string_view kCurrentPlatform = mcpp::toolchain::platform::name();
 
 // Namespace aliases used across several phases (P4's own declarations and
 // P7/P9's reuse of its helpers); hoisted here so every phase function sees

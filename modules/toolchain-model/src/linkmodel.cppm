@@ -752,7 +752,7 @@ ToolchainLinkModel resolve_link_model(const Toolchain& tc) {
             lm.mode = CLibMode::Sysroot;
             lm.sysroot = tc.base.root;
         }
-        else if (auto sdk = mcpplibs::os::is_macos && !names_another_system
+        else if (auto sdk = (mcpplibs::os::host() == mcpplibs::os::platform::macos) && !names_another_system
                                 ? mcpp::toolchain::apple::sdk_path() : std::nullopt) {
             // `macosx@system`: the SDK `xcrun` answers on an Apple host. Only
             // there -- `sdk_path` reads `SDKROOT` on every host now, and an

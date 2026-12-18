@@ -105,7 +105,7 @@ namespace {
 
 std::filesystem::path default_home() {
     // Windows: %USERPROFILE%\.mcpp   POSIX: $HOME/.mcpp
-    if constexpr (mcpplibs::os::is_windows) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
         if (auto e = mcpp::invocation::get("USERPROFILE"))
             return std::filesystem::path(*e) / ".mcpp";
     }
@@ -207,7 +207,7 @@ std::expected<std::filesystem::path, std::string> absolute_home(const std::files
 bool contains_path(const std::filesystem::path& parent, const std::filesystem::path& child) {
     // Case folding matters even for a not-yet-created Windows destination.
     auto p = spelling(parent), c = spelling(child);
-    if constexpr (mcpplibs::os::is_windows) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
         // Existing ancestors use filesystem identity, including Unicode case
         // and directory aliases; ASCII folding alone does not cover those.
         for (auto ancestor = child; !ancestor.empty();) {
@@ -287,7 +287,7 @@ std::expected<Selection, std::string> choose(const std::filesystem::path& target
     if (target.empty()) return std::unexpected("--home requires a non-empty directory");
     if (original_source() == "user") {
         auto user = mcpp::invocation::get("HOME");
-        if constexpr (mcpplibs::os::is_windows) {
+        if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
             if (auto profile = mcpp::invocation::get("USERPROFILE")) user = profile;
         }
         if (!user)
@@ -344,7 +344,7 @@ std::expected<void, std::string> save(const Selection& selected) {
 
 std::filesystem::path system_config_file() {
     if (auto e = mcpp::invocation::get("MCPP_SYSTEM_CONFIG")) return std::filesystem::path(*e);
-    if constexpr (mcpplibs::os::is_windows) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
         return std::filesystem::path(mcpp::invocation::get("ProgramData").value_or("C:\\ProgramData")) / "mcpp" / "config.toml";
     }
     return "/etc/mcpp/config.toml";
@@ -379,10 +379,10 @@ std::string toml_string(const std::filesystem::path& file, std::string_view tabl
 
 std::filesystem::path system_root() {
     if (auto h = toml_string(system_config_file(), "system", "home"); !h.empty()) return std::filesystem::path(h);
-    if constexpr (mcpplibs::os::is_windows) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
         return std::filesystem::path(mcpp::invocation::get("ProgramData").value_or("C:\\ProgramData")) / "mcpp";
     }
-    if constexpr (mcpplibs::os::is_macos) return "/Library/Application Support/mcpp";
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::macos)) return "/Library/Application Support/mcpp";
     return "/var/lib/mcpp";
 }
 

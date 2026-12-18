@@ -439,7 +439,7 @@ int doctor_report() {
     // Windows: report the system MSVC (msvc@system). Absence is a warning,
     // not an error — mcpp works with LLVM/Clang without it, and mcpp never
     // installs MSVC itself.
-    if (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         mcpp::ui::status("Checking", "msvc (system)");
         if (auto inst = mcpp::toolchain::msvc::detect_installation()) {
             ok(std::format("msvc {}{} (VC tools {})",
@@ -663,10 +663,15 @@ int doctor_report() {
                            caps.rename_no_replace ? "" : "publishes by hard link or a rename to a free name; ",
                            caps.exchange ? "" : "exchanges by moving aside; ",
                            caps.symbolic_links ? "" : "no symbolic links (no reuse from an upstream)"));
+        // Native Windows only: an ok image reaches no Win32 function, and mcpplibs.os leaves the
+        // code pages, long paths, the registry and the drives undefined there (okrun's affair).
         if constexpr (mcpplibs::os::is_windows)
             ok(std::format("Windows long paths: {}", mcpplibs::os::windows::long_paths_enabled()
                                ? "on (LongPathsEnabled = 1)"
                                : "off (LongPathsEnabled = 0; mcpp does not change it)"));
+        else if (mcpplibs::os::host() == mcpplibs::os::platform::windows)
+            warn("Windows long paths: not known to an ok image; a native mcpp reports them, and the path "
+                 "budget of MCPP_HOME is not checked");
     }
 
     mcpp::ui::status("Checking", "cache health");
@@ -783,7 +788,7 @@ int doctor_report() {
         }
     }
 
-    if constexpr (!mcpplibs::os::is_macos && !mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
         // ─── Toolchain runtime dependencies (Linux/ELF only) ────────────────
         //
         // Installed xim toolchains bake absolute RUNPATH entries into their

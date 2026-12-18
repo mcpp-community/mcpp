@@ -765,14 +765,33 @@ int main() {
                                                    "[targets.{0}]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", m));
             ws.write(m + "/src/main.cpp", "import plan1179.c;\nint main() { return c_value() == 40 ? 0 : 1; }\n");
         }
-        // Holds `file` with flock(2), the primitive mcpp takes (`shared` or alone), until the case ends.
-        ws.write("hold.py", "import fcntl, sys, time\nf = open(sys.argv[1], 'a')\n"
+        // Holds `file` with flock(2) (`shared` or alone): the lock earlier releases of mcpp take,
+        // which mcpp's lock over the whole file excludes (design 2026-12-18 D28). The holder gives it
+        // back when its scope ends, asked by a file and waited for: `python3` may be a launcher whose
+        // end leaves the interpreter holding the lock, and whose interpreter reads another input.
+        ws.write("hold.py", "import fcntl, os, sys, time\nf = open(sys.argv[1], 'a')\n"
                             "fcntl.flock(f, fcntl.LOCK_SH if sys.argv[2] == 'shared' else fcntl.LOCK_EX)\n"
-                            "print('held', flush=True)\ntime.sleep(600)\n");
+                            "print('held', flush=True)\nend = time.time() + 600\n"
+                            "while not os.path.exists(sys.argv[3]) and time.time() < end: time.sleep(0.02)\n"
+                            "f.close()\nprint('released', flush=True)\n");
+        struct holder {
+            s::process p;
+            fs::path release;
+            holder(s::process q, fs::path r) : p(std::move(q)), release(std::move(r)) {}
+            holder(holder&&) = default;
+            ~holder() {
+                if (p.pid() <= 0 || p.poll()) return;
+                std::ofstream{release} << "";
+                expect(p.wait_for("released", std::chrono::seconds{30})) << "a held lock was not given back";
+            }
+        };
+        int holders = 0;
         auto hold = [&](const fs::path& file, std::string_view how) {
-            auto h = s::process::start({.argv = {"python3", ws.at("hold.py").string(), file.string(), std::string(how)}, .cwd = ws.dir()});
+            const auto release = ws.at(std::format("release-{}", holders++));
+            auto h = s::process::start({.argv = {"python3", ws.at("hold.py").string(), file.string(), std::string(how),
+                                                 release.string()}, .cwd = ws.dir()});
             expect(fatal(h.wait_for("held", std::chrono::seconds{30}))) << "the lock " << file << " could not be held";
-            return h;
+            return holder{std::move(h), release};
         };
         const s::options noWait{.env = {{"MCPP_LOCK_WAIT", "0"}}};
         auto r = ws.mcpp({"build", "-p", "a"});
@@ -872,7 +891,7 @@ int main() {
         r = ws.mcpp({"build", "-p", "a"});
         expect(fatal(e2e::succeeded(r))) << "H: a did not build with its own [build] lock_wait: " << s::text(r);
         {
-            std::vector<s::process> held;
+            std::vector<holder> held;
             for (const auto& d : graph_dirs(ws.dir())) held.push_back(hold(d / ".mcpp-build.lock", "alone"));
             ws.write("a/src/main.cpp", ws.read("a/src/main.cpp") + "// edit\n");
             r = ws.mcpp({"build", "-p", "a"});

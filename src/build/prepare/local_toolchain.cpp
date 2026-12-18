@@ -311,11 +311,11 @@ step2_use_local_toolchain(PrepareState& state, const mcpp::toolchain::ToolchainS
     for (auto const& [role, p] : lt.tools) if (role == "cxx") driver = p;
     if (driver.empty()) {
         driver = root / "bin" / (lt.prefix + (family == "llvm" ? "clang++" : "g++")
-                                 + std::string(mcpplibs::os::exe_suffix));
+                                 + std::string(mcpplibs::os::conventions().exe_suffix));
         // A TREE THAT HOLDS BOTH FAMILIES (`/usr`): the one taken is said once,
         // with the key that takes the other (design 2026-11-27 §10.2).
         const auto other = root / "bin" / (lt.prefix + (family == "llvm" ? "g++" : "clang++")
-                                           + std::string(mcpplibs::os::exe_suffix));
+                                           + std::string(mcpplibs::os::conventions().exe_suffix));
         if (lt.family.empty() && fs::exists(driver, ec) && fs::exists(other, ec)) {
             auto version = [](const fs::path& d) {
                 auto r = mcpp::toolchain::run_capture({d.string(), "-dumpversion"});
@@ -464,7 +464,7 @@ std::expected<void, std::string> step2_tree_capabilities(PrepareState& state) {
         tc.linker = *ld;
         tc.treeFacts.push_back(Fact{"linker", std::format("{} (stated)", ld->generic_string())});
     } else {
-        const auto name = std::string(mcpp::toolchain::lld_name(tc)) + std::string(mcpplibs::os::exe_suffix);
+        const auto name = std::string(mcpp::toolchain::lld_name(tc)) + std::string(mcpplibs::os::conventions().exe_suffix);
         for (auto const& dir : {tc.localRoot / "bin", tc.binaryPath.parent_path()})
             if (tc.linker.empty() && fs::exists(dir / name, ec)) tc.linker = dir / name;
         tc.treeFacts.push_back(Fact{"linker", tc.linker.empty()

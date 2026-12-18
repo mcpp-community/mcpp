@@ -98,7 +98,7 @@ Decision judge(const std::filesystem::path& program) {
 }  // namespace
 
 std::filesystem::path program_of(const std::filesystem::path& home) {
-    return home / "bin" / (std::string("xlings") + std::string(mcpplibs::os::exe_suffix));
+    return home / "bin" / (std::string("xlings") + std::string(mcpplibs::os::conventions().exe_suffix));
 }
 
 std::string unavailable(const std::filesystem::path& home) {
@@ -123,7 +123,7 @@ Decision decide() {
             return judge(program_of(home));
     }
     if (const auto onPath = mcpp::invocation::which("xlings")) return judge(*onPath);
-    if (const auto user = mcpp::invocation::get(mcpplibs::os::is_windows ? "USERPROFILE" : "HOME")) {
+    if (const auto user = mcpp::invocation::get((mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "USERPROFILE" : "HOME")) {
         const auto program = program_of(std::filesystem::path(*user) / ".xlings");
         if (std::filesystem::is_regular_file(program, ec)) return judge(program);
     }

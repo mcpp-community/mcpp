@@ -236,7 +236,7 @@ std::vector<std::string> missing_from(const Bundle& m, const fs::path& projectRo
 } // namespace
 
 std::string this_host() {
-    return std::format("{}-{}", mcpp::toolchain::platform::xpkg_platform, mcpp::toolchain::platform::host_arch);
+    return std::format("{}-{}", mcpp::toolchain::platform::xpkg_platform(), mcpp::toolchain::platform::host_arch);
 }
 
 std::expected<Written, std::string>

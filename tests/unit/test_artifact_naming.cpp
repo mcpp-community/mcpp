@@ -267,16 +267,16 @@ UTest emscripten_shared_is_unsupported{"ArtifactNaming/EmscriptenSharedIsUnsuppo
 UTest real_host_constants_round_trip{"ArtifactNaming/RealHostConstantsRoundTrip", [] {
     const tr::ArtifactNaming host{
         .exeSuffix = mcpplibs::os::exe_suffix,
-        .libPrefix = mcpp::toolchain::platform::lib_prefix,
-        .staticLibExt = mcpp::toolchain::platform::static_lib_ext,
-        .sharedLibExt = mcpp::toolchain::platform::shared_lib_ext,
+        .libPrefix = mcpp::toolchain::platform::lib_prefix(),
+        .staticLibExt = mcpp::toolchain::platform::static_lib_ext(),
+        .sharedLibExt = mcpp::toolchain::platform::shared_lib_ext(),
         .sharedNeedsImportLib = mcpplibs::os::is_windows,
     };
     auto n = tr::artifact_naming(tr::Triple{}, host);
     expect(eq(n.exeSuffix, mcpplibs::os::exe_suffix));
-    expect(eq(n.libPrefix, mcpp::toolchain::platform::lib_prefix));
-    expect(eq(n.staticLibExt, mcpp::toolchain::platform::static_lib_ext));
-    expect(eq(n.sharedLibExt, mcpp::toolchain::platform::shared_lib_ext));
+    expect(eq(n.libPrefix, mcpp::toolchain::platform::lib_prefix()));
+    expect(eq(n.staticLibExt, mcpp::toolchain::platform::static_lib_ext()));
+    expect(eq(n.sharedLibExt, mcpp::toolchain::platform::shared_lib_ext()));
 }};
 
 // ── #622 A3: the link form of `kind = "app"` is a property of the row ───────

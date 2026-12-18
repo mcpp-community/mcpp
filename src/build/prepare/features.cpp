@@ -1643,7 +1643,7 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
 
     ctx.cacheRoot = mcpp::home::cache_root();
     ctx.entry     = mcpp::build::tool_store::entry_dir(ctx.cacheRoot, ctx.key);
-    const auto exeSuffix = std::string(mcpplibs::os::exe_suffix);
+    const auto exeSuffix = std::string(mcpplibs::os::conventions().exe_suffix);
     ctx.binOut    = mcpp::build::tool_store::bin_path(
         ctx.entry, ctx.toolName, exeSuffix);
 

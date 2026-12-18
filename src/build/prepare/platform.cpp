@@ -1499,7 +1499,7 @@ mp::Statement platform_statement(const PrepareState& state, std::vector<std::str
     // on the hosts the provider names for it.
     mp::Statement s;
     if (auto const* p = chosen_provider(state); p && !p->runner.empty()) {
-        const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name,
+        const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(),
                                                              mcpp::toolchain::platform::host_arch);
         const bool here = p->runnerHosts.empty()
             || std::ranges::any_of(p->runnerHosts, [&](std::string_view h) {

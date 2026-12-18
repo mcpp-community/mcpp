@@ -37,19 +37,19 @@ using Env = mcpp::provider::Location;
 namespace pinned {
     // The bootstrap tools' versions are data: `[[default]]` of the built-in
     // table (modules/toolchain-model/data/builtin.toml; design 2026-11-21 §3.7).
-    inline constexpr std::string_view kPatchelfVersion =
+    inline const std::string_view kPatchelfVersion =
         mcpp::toolchain::triple::pins::tool_version("patchelf");
     // ninja with the correction of ninja-build/ninja#2662 (mcpp#945): loading
     // a dyndep file while an edge finishes invalidated the iterators of the
     // loops that finish it. A version key of its own in xim-pkgindex, not
     // `latest`; `ninja --version` answers this string.
-    inline constexpr std::string_view kNinjaVersion =
+    inline const std::string_view kNinjaVersion =
         mcpp::toolchain::triple::pins::tool_version("ninja");
     // The upstream version an mcpp revision (`<upstream>-mcpp.<n>`) corrects:
     // what a home takes where the index it reads does not list the pin.
-    inline constexpr std::string_view kNinjaBaseVersion = kNinjaVersion.substr(0, kNinjaVersion.find("-mcpp."));
+    inline const std::string_view kNinjaBaseVersion = kNinjaVersion.substr(0, kNinjaVersion.find("-mcpp."));
     // The builtin registry's entry (design 2026-12-18 D3).
-    inline constexpr std::string_view kOkrunVersion =
+    inline const std::string_view kOkrunVersion =
         mcpp::toolchain::triple::pins::tool_version("okrun");
     inline constexpr std::string_view kNasmVersion     = "3.02";
 }

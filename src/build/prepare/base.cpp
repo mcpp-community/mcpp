@@ -331,7 +331,7 @@ std::expected<fs::path, std::string> package_root(const std::string& ref, bool i
 
 const mcpp::toolchain::target::Provider* chosen_provider(const PrepareState& state) {
     if (state.targetChoice.provider.empty()) return nullptr;
-    const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name,
+    const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(),
                                                          mcpp::toolchain::platform::host_arch);
     const mcpp::toolchain::target::Provider* named = nullptr;
     for (auto const* p : mcpp::toolchain::target::providers()) {
@@ -515,7 +515,7 @@ std::expected<void, std::string> step2_resolve_base(PrepareState& state) {
                                            basePackage.error()));
     }
     const bool native = tt->os == "linux" && tt->arch == mcpp::toolchain::platform::host_arch
-                        && mcpplibs::os::is_linux;
+                        && (mcpplibs::os::host() == mcpplibs::os::platform::linux);
     const bool staticLink = state.m->buildConfig.linkage == "static";
     const auto probeDir = state.workRoot / "target" / ".mcpp-base";
 

@@ -275,6 +275,8 @@ int cmd_self_init(const mcpplibs::cmdline::ParsedArgs& parsed) {
         std::println(libc::stderr(), "error: --home requires a non-empty directory");
         return 2;
     }
+    // Native Windows only: an ok image reaches no Win32 function, and mcpplibs.os leaves the
+    // code pages, long paths, the registry and the drives undefined there (okrun's affair).
     if constexpr (mcpplibs::os::is_windows) {
         const auto origin = mcpp::home::original_root();
         std::error_code ec;

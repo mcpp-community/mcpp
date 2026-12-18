@@ -36,17 +36,30 @@ export namespace mcpp::toolchain::platform {
 // THE MACHINE mcpp RUNS ON, in the toolchain model's vocabulary. Each is a fact
 // of the host, read where a HOST answer is the right one (a host tool, a
 // payload for this machine); an artifact for a target asks the target's triple.
-inline constexpr std::string_view name      = mcpplibs::os::name(mcpplibs::os::PLATFORM);
+//
+// The system is asked of `mcpplibs::os::host()`: a constant expression in a
+// build for a system, known when an ok image is loaded (design 2026-12-18 M10),
+// so these are functions, constant where the build is native. The architecture
+// is the build's in both: an image runs on a machine of its own architecture.
+constexpr std::string_view name() { return mcpplibs::os::name(mcpplibs::os::host()); }
 inline constexpr std::string_view host_arch = mcpplibs::os::name(mcpplibs::os::ARCH);
-inline constexpr std::string_view xpkg_platform = mcpplibs::os::is_windows ? "windows"
-                                                : mcpplibs::os::is_macos   ? "macosx" : "linux";
-inline constexpr std::string_view static_lib_ext = mcpplibs::os::is_windows ? ".lib" : ".a";
-inline constexpr std::string_view shared_lib_ext = mcpplibs::os::is_windows ? ".dll"
-                                                 : mcpplibs::os::is_macos   ? ".dylib" : ".so";
-inline constexpr std::string_view lib_prefix     = mcpplibs::os::is_windows ? "" : "lib";
-inline constexpr bool supports_full_static  = mcpplibs::os::is_linux;     // macOS and Windows cannot
-inline constexpr bool supports_rpath        = !mcpplibs::os::is_windows;  // ELF and Mach-O
-inline constexpr bool needs_explicit_libcxx = mcpplibs::os::is_macos;     // macOS: -lc++
+constexpr bool host_is(mcpplibs::os::platform p) { return mcpplibs::os::host() == p; }
+constexpr std::string_view xpkg_platform() {
+    return host_is(mcpplibs::os::platform::windows) ? "windows"
+         : host_is(mcpplibs::os::platform::macos)   ? "macosx" : "linux";
+}
+constexpr std::string_view static_lib_ext() { return host_is(mcpplibs::os::platform::windows) ? ".lib" : ".a"; }
+constexpr std::string_view shared_lib_ext() {
+    return host_is(mcpplibs::os::platform::windows) ? ".dll"
+         : host_is(mcpplibs::os::platform::macos)   ? ".dylib" : ".so";
+}
+constexpr std::string_view lib_prefix() { return host_is(mcpplibs::os::platform::windows) ? "" : "lib"; }
+// macOS and Windows cannot link fully static.
+constexpr bool supports_full_static() { return host_is(mcpplibs::os::platform::linux); }
+// ELF and Mach-O.
+constexpr bool supports_rpath() { return !host_is(mcpplibs::os::platform::windows); }
+// macOS: -lc++.
+constexpr bool needs_explicit_libcxx() { return host_is(mcpplibs::os::platform::macos); }
 
 // Is this Linux an Android (D21)? `ANDROID_ROOT` and `ANDROID_DATA` are set in
 // every Android process environment (Termux included), and
@@ -97,7 +110,7 @@ private:
 class HostPlatform : public PlatformKey {
 public:
     static HostPlatform current() {
-        return HostPlatform({std::string(xpkg_platform)});
+        return HostPlatform({std::string(xpkg_platform())});
     }
 
 private:
@@ -174,7 +187,7 @@ std::vector<std::string> descriptor_keys_for_os(std::string_view os) {
 namespace mcpp::toolchain::platform {
 
 bool is_android_host() {
-    if constexpr (mcpplibs::os::is_linux) {
+    if (host_is(mcpplibs::os::platform::linux)) {
         static const bool android = [] {
             if (mcpp::invocation::get("ANDROID_ROOT") && mcpp::invocation::get("ANDROID_DATA")) return true;
             std::error_code ec;

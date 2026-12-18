@@ -43,7 +43,7 @@ std::string origin_place(const SourceDecision& d, const fs::path& relativeTo) {
         if (!ec && !rel.empty() && !rel.generic_string().starts_with(".."))
             shown = rel.generic_string();
     }
-    if (auto home = mcpp::invocation::get(mcpplibs::os::is_windows ? "USERPROFILE" : "HOME")) {
+    if (auto home = mcpp::invocation::get((mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "USERPROFILE" : "HOME")) {
         const auto h = fs::path(*home).generic_string();
         if (shown.starts_with(h + "/")) shown = "~" + shown.substr(h.size());
     }

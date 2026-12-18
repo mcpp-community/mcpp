@@ -62,8 +62,8 @@ namespace of its own.
 
 mcpp is a **workspace**. `modules/` holds ten packages that the engine imports;
 `src/` is the engine itself. The operating system is reached through
-[mcpplibs.os](https://github.com/mcpplibs/os); the one primitive mcpp keeps
-per system, the lock every release of mcpp takes, is in `src/native/`.
+[mcpplibs.os](https://github.com/mcpplibs/os); mcpp keeps no source of its own
+per system.
 
 ```
 modules/                  workspace members, imported by src/

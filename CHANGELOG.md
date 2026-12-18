@@ -59,6 +59,21 @@
 
 ### Changed
 
+- mcpp builds as an ok image (`x86_64-openkal`, `aarch64-openkal`) from the same sources as the
+  native program: every fact of the host (its system, the executable suffix, the list separator,
+  the library names) is asked of `mcpplibs.os` when the program runs, and `src/native/` is gone.
+  The facts a native Windows program reads from Win32 (code pages, long paths, the registry, the
+  drives a user writes to) are the native build's; an image takes the fallback beside each, and
+  `mcpp self doctor` says that long paths are not known to it. `--system` in an image says that it
+  cannot set the creation mask (`home/creation-mask`).
+- An engine that is an ok image starts its own steps through the build directory's link: the link
+  is the runner, the image is beside it, and the runner's launch record (`mcpp.okrun`) names it,
+  so a graph's commands are the same in both forms. Measured: the engine starts in 1.4 ms as an
+  image and 1.1 ms natively (median of 30). `${mcpp.self}` is that link.
+- mcpp's file locks are `mcpplibs.os`'s lock over the whole file on every target, so a native mcpp
+  and an image exclude each other and both exclude earlier releases (`flock` on Linux and macOS,
+  the first byte on Windows). On Linux this needs openkal-linux 0.28.2, whose lock over the whole
+  file also takes `flock`.
 - mcpp's module wrappers are the `mcpplibs.mwrap` collection's features (`libc`, `zlib`, `zstd`,
   `xz`) instead of the four archived per-library packages; `mcpplibs.cmdline` is 0.6.0 and
   `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.3`, the

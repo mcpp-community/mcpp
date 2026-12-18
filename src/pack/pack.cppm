@@ -1889,7 +1889,7 @@ std::expected<void, Error> finalize_tree(const Plan& plan) {
         pkg.program = plan.targetIsPe ? plan.binaryName : "bin/" + plan.binaryName;
         if (plan.targetIsLoaded && plan.opts.mode == Mode::BundleAll)
             pkg.program = "bin/" + fs::path(plan.binaryName).stem().string()
-                        + std::string(mcpplibs::os::exe_suffix);
+                        + std::string(mcpplibs::os::conventions().exe_suffix);
         stated.role[pkg.program] = "program";
         // The carrier that is the program says which system it is a program
         // of; an index entry reads it there (SPEC-014 §8).
@@ -2558,7 +2558,7 @@ std::string dependency_entry(const mcpp::manifest::platform::PackageRef& r) {
 }
 
 // The system names a package speaks of, and this machine's.
-constexpr std::string_view host_system() { return mcpp::toolchain::platform::name; }
+constexpr std::string_view host_system() { return mcpp::toolchain::platform::name(); }
 
 // The triple a program of `system` on `arch` is built for, and the mode it
 // is packed in: a Linux program is static (musl), the one form that runs on
@@ -2729,10 +2729,12 @@ pack_generated_program(const std::filesystem::path& dir, const ProgramRow& row) 
     std::error_code ec;
     const auto out = packed_tree(dir);
     fs::remove_all(out, ec);
-    std::vector<std::string> argv{ mcpp::invocation::self_exe_path().string(), "pack",
-                                   "--pkg-format", "dir", "-o", "packed",
-                                   "--platform", row.platform.empty() ? std::string("none") : row.platform,
-                                   "--mode", row.mode };
+    // This mcpp again: its program, or the runner and the image (design 2026-12-18 D9).
+    std::vector<std::string> argv;
+    for (const auto& word : mcpp::invocation::self_command()) argv.push_back(word.string());
+    argv.insert(argv.end(), { "pack", "--pkg-format", "dir", "-o", "packed",
+                              "--platform", row.platform.empty() ? std::string("none") : row.platform,
+                              "--mode", row.mode });
     if (!row.triple.empty()) argv.insert(argv.end(), { "--target", row.triple });
     int spawnError = 0;
     auto built = mcpp::run::capture_exec(argv, {}, dir.string(), &spawnError);
@@ -2994,7 +2996,7 @@ run_loaded(const Plan& plan)
             fs::copy(*packed, plan.stagingRoot / "bin",
                      fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
             staged = plan.stagingRoot / "bin"
-                   / (fs::path(plan.binaryName).stem().string() + std::string(mcpplibs::os::exe_suffix));
+                   / (fs::path(plan.binaryName).stem().string() + std::string(mcpplibs::os::conventions().exe_suffix));
         } else {
             staged = plan.stagingRoot / "bin" / plan.binaryName;
             if (auto r = copy(plan.builtBinary, staged); !r) return r;
@@ -3375,7 +3377,7 @@ run(const Plan& plan, const mcpp::config::GlobalConfig& cfg)
         return ClosureResult{true, {}, std::move(needs)};
     }
 
-    if constexpr (mcpplibs::os::is_windows) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
         // STEP 4, second mechanism: a NON-PE artifact on a Windows host — a cross
         // build to Linux or macOS. The closure would be resolved by running the
         // binary under its own dynamic linker, which this machine cannot do — so

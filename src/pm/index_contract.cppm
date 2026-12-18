@@ -190,7 +190,7 @@ std::string e0006_message(std::string violation, bool distroManaged)
 // installs keep the binary inside $MCPP_HOME (~/.mcpp) instead.
 bool distro_managed_install()
 {
-    if constexpr (mcpplibs::os::is_windows || mcpplibs::os::is_macos) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows) || (mcpplibs::os::host() == mcpplibs::os::platform::macos)) {
         return false;
     } else {
         std::error_code ec;

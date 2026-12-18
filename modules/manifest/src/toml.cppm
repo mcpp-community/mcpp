@@ -239,7 +239,7 @@ struct LoadContext {
 // draft of this section hand-rolled both, which is the second copy of a rule
 // this file exists to avoid.
 inline std::string_view host_platform_key() {
-    return mcpp::toolchain::platform::xpkg_platform;
+    return mcpp::toolchain::platform::xpkg_platform();
 }
 
 // Split `<scope>:<rest>` on the FIRST colon. xlings writes a namespace this
@@ -1129,7 +1129,7 @@ std::filesystem::path absolute_sysroot_path(const std::filesystem::path& origin,
                                             const std::string& written) {
     std::filesystem::path p(written);
     if (written == "~" || written.starts_with("~/")) {
-        if (auto h = mcpp::invocation::get(mcpplibs::os::is_windows ? "USERPROFILE" : "HOME"))
+        if (auto h = mcpp::invocation::get((mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "USERPROFILE" : "HOME"))
             p = std::filesystem::path(*h) / (written.size() > 2 ? written.substr(2) : std::string{});
     }
     if (p.is_relative()) {

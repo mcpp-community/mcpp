@@ -85,8 +85,8 @@ runs:
         echo "history of main's run $RUN: $(ls "$RUNNER_TEMP/e2e-stores" | wc -l) store(s)"
     # The coverage map of the last nightly measurement (e2e-coverage.yml), on
     # the host it was measured on: the sources each test's run executed there.
-    # Another host's own sources (src/native/windows/...) run on no Linux test,
-    # so its suite has no map and every test of it is affected.
+    # What only another host runs (a Windows branch) runs on no Linux test, so
+    # its suite has no map and every test of it is affected.
     - name: The coverage map
       id: coverage
       if: inputs.host == 'linux' || inputs.host == '*'

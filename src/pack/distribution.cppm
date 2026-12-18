@@ -340,7 +340,7 @@ bool spit(const fs::path& p, std::string_view bytes) {
 // (`#!`), which are the files a POSIX host's linkers and launcher writer leave
 // executable; the tree's bytes are then the same on every host.
 bool executable_file(const fs::path& p) {
-    if constexpr (mcpplibs::os::is_windows) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
         std::ifstream in(p, std::ios::binary);
         char head[4]{};
         in.read(head, sizeof head);
@@ -1649,7 +1649,7 @@ std::optional<std::string> extract(const fs::path& into) {
 bool own(const fs::path& dir) {
     std::error_code ec;
     if (!fs::is_directory(fs::symlink_status(dir, ec))) return false;
-    if constexpr (os::is_posix) return os::fs::owner_of(dir) == os::fs::owner::this_user;
+    if ((os::host() != os::platform::windows)) return os::fs::owner_of(dir) == os::fs::owner::this_user;
     else return true;
 }
 
@@ -1669,7 +1669,7 @@ int main(int argc, char** argv) {
     if (!own(base.parent_path())) return foreign(base.parent_path());
     if (!own(base)) return foreign(base);
     if (!fs::exists(root / ".mcpp-complete", ec)) {
-        if constexpr (os::is_posix)
+        if ((os::host() != os::platform::windows))
             fs::permissions(base, fs::perms::owner_all, fs::perm_options::replace, ec);
         const auto self = os::process::self();
         const fs::path tmp = base / std::format(".{}-{}", kDigest,

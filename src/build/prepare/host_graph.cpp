@@ -653,7 +653,7 @@ std::string program_scope_of(const PrepareState& state, std::size_t i);
 static void place_program_copy(const PrepareState& state, std::size_t i, const fs::path& bin) {
     if (state.overrides.describes()) return;   // a planning pass writes nothing in the project
     const auto dest = build_program_dir(state, i)
-        / (mcpplibs::os::is_windows ? "build.mcpp.exe" : "build.mcpp.bin");
+        / ((mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "build.mcpp.exe" : "build.mcpp.bin");
     std::error_code ec;
     const auto src = fs::last_write_time(bin, ec);
     if (ec) return;

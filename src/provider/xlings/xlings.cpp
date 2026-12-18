@@ -1291,7 +1291,7 @@ std::string windows_command_prefix(const Env& env) {
 
 std::string build_command_prefix(const Env& env) {
     auto xvmBin = paths::sandbox_bin(env).string();
-    if constexpr (mcpplibs::os::is_windows) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
         return windows_command_prefix(env);
     } else {
         // `env` takes its `-u` operands before its assignments.
@@ -2429,7 +2429,7 @@ void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& 
     const auto program = [&] {
         for (const auto* place : {"bin/okrun", "okrun"}) {
             std::error_code ec;
-            if (auto p = dir / (std::string(place) + std::string(mcpplibs::os::exe_suffix));
+            if (auto p = dir / (std::string(place) + std::string(mcpplibs::os::conventions().exe_suffix));
                 std::filesystem::is_regular_file(p, ec))
                 return p;
         }
@@ -2474,7 +2474,7 @@ void ensure_ninja(const Env& env, bool quiet,
                   const BootstrapProgressCallback& cb)
 {
     auto root = paths::xim_tool_root(env, "ninja");
-    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::exe_suffix);
+    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::conventions().exe_suffix);
     // THE PINNED VERSION, NOT ANY VERSION (mcpp#945). A home that holds
     // another ninja installs the pinned one beside it: the pin is what carries
     // a correction, and "some ninja exists" kept every home made before the
@@ -2562,7 +2562,7 @@ bool nasm_version_ok(const std::filesystem::path& bin) {
 
 std::optional<std::filesystem::path> find_sandbox_nasm(const Env& env) {
     auto root = paths::xim_tool_root(env, "nasm");
-    auto nasm_name = std::string("nasm") + std::string(mcpplibs::os::exe_suffix);
+    auto nasm_name = std::string("nasm") + std::string(mcpplibs::os::conventions().exe_suffix);
     std::error_code ec;
     if (!std::filesystem::exists(root, ec)) return std::nullopt;
     for (auto& v : std::filesystem::directory_iterator(root, ec)) {
@@ -2591,7 +2591,7 @@ std::optional<std::filesystem::path> find_sandbox_nasm(const Env& env) {
 // below is how the caller tells the two apart.
 std::optional<std::filesystem::path> find_usable_nasm(const Env& env) {
     if (auto sandboxed = find_sandbox_nasm(env)) return sandboxed;
-    auto nasm_name = std::string("nasm") + std::string(mcpplibs::os::exe_suffix);
+    auto nasm_name = std::string("nasm") + std::string(mcpplibs::os::conventions().exe_suffix);
     if (auto sys = mcpp::invocation::which(nasm_name);
         sys && nasm_version_ok(*sys)) {
         return sys;

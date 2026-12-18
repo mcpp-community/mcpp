@@ -40,7 +40,7 @@ export namespace mcpp::pm {
 // xpkg.lua's `xpm.<key>` uses these names. (Distinct from
 // `kCurrentPlatform` in cli.cppm, which is the [toolchain] table key —
 // "macos" vs "macosx".)
-inline constexpr std::string_view kXpkgPlatform = mcpp::toolchain::platform::xpkg_platform;
+inline const std::string_view kXpkgPlatform = mcpp::toolchain::platform::xpkg_platform();
 
 // Returns true if `v` is a SemVer constraint (caret, tilde, range, glob,
 // `*`, or empty) rather than a literal exact version. Empty counts as

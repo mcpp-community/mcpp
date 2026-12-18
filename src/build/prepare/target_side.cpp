@@ -1722,7 +1722,7 @@ static std::expected<void, std::string> step9_dependency_link_forms(PrepareState
         targetFacts.fullStaticLibc =
             state.m->buildConfig.linkage == "static"
             && mcpp::toolchain::target_supports_full_static(
-                   state.tc->targetTriple, mcpp::toolchain::platform::supports_full_static);
+                   state.tc->targetTriple, mcpp::toolchain::platform::supports_full_static());
 
         for (std::size_t i = 1; i < state.packages.size(); ++i) {
             auto const& pkg = state.packages[i].manifest;

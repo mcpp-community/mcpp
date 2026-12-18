@@ -609,7 +609,7 @@ UTest the_runner_reaches_the_artifacts_architecture{"PlatformRun/TheRunnerReache
     // N23: an x86_64 Linux machine executes i686, and so does an x86_64 Windows machine (WOW64);
     // the execution table states both, so a same-arch runner is built for i686 and started here.
     // Elsewhere the table states nothing and it is refused.
-    const std::string_view system = mcpp::toolchain::platform::name;
+    const std::string_view system = mcpp::toolchain::platform::name();
     const bool executesI686 = system == "linux" || system == "windows";
     expect(eq(pf::runner_reach(same, "i686", "x86_64", false, false),
               executesI686 ? R::TargetArchitecture : R::Refused));

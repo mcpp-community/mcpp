@@ -589,14 +589,14 @@ static void step1_define_host_default_closures(PrepareState& state) {
     // mirrors the windows-gnu seed below, which this function's other caller
     // runs after.
     state.native_first_run_spec = [&]() -> std::string {
-        const bool msvcUsable = mcpplibs::os::is_windows
+        const bool msvcUsable = (mcpplibs::os::host() == mcpplibs::os::platform::windows)
                              && state.msvc_usable_either_origin();
         return std::string(
             mcpp::toolchain::triple::pins::host_default_toolchain(msvcUsable));
     };
 
     state.windowsGnuFirstRun = false;
-    if constexpr (mcpplibs::os::is_windows) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
         if (!state.tcSpec.has_value() && state.overrides.target_triple.empty()
             && state.m->buildConfig.target.empty()
             && !state.msvc_usable_either_origin()) {
@@ -1735,7 +1735,7 @@ static void resolve_host_tools(PrepareState& state) {
     if (origin.tier == mcpp::effects::Tier::None) return;
     for (std::string_view tool : {"ninja", "patchelf"}) {
         if (!mcpp::effects::host_tool_allowed(tool)) continue;
-        const auto name = std::string(tool) + std::string(mcpplibs::os::exe_suffix);
+        const auto name = std::string(tool) + std::string(mcpplibs::os::conventions().exe_suffix);
         const auto path = mcpp::invocation::which(name);
         if (!path) continue;
         auto out = mcpp::run::capture_stdout({path->string(), "--version"});

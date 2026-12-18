@@ -74,8 +74,8 @@ void use_home(const std::filesystem::path& home);
 // The provider's name, as a reader is told it.
 inline constexpr std::string_view kName = "xlings";
 // The pinned tools mcpp provisions through the provider.
-inline constexpr std::string_view kPatchelfVersion = mcpp::provider::xlings::pinned::kPatchelfVersion;
-inline constexpr std::string_view kNinjaVersion    = mcpp::provider::xlings::pinned::kNinjaVersion;
+inline const std::string_view kPatchelfVersion = mcpp::provider::xlings::pinned::kPatchelfVersion;
+inline const std::string_view kNinjaVersion    = mcpp::provider::xlings::pinned::kNinjaVersion;
 inline constexpr std::string_view kNasmVersion     = mcpp::provider::xlings::pinned::kNasmVersion;
 
 // The provider's error lines of a failed run, the last `limit`.

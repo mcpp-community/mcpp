@@ -28,7 +28,7 @@ std::string package_name() {
 }
 
 std::vector<std::string> frontend_candidates() {
-    return {std::format("clang++{}", mcpplibs::os::exe_suffix)};
+    return {std::format("clang++{}", mcpplibs::os::conventions().exe_suffix)};
 }
 
 std::vector<std::string> list_aliases() {

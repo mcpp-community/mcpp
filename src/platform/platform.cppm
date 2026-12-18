@@ -678,10 +678,10 @@ RunnerReach runner_reach(const mp::Runner& runner, std::string_view targetArch,
     // (WOW64), and a platform whose runner is stated for `linux-i686` and not
     // `windows-i686` has no program to start here: the artifact is built, not
     // run, as before the execution table.
-    const auto pair = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name, targetArch);
+    const auto pair = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(), targetArch);
     const bool stated = !runner.hostsSet || runner.hosts.empty() || std::ranges::contains(runner.hosts, pair);
     if (stated && mcpp::toolchain::target::executes(
-            mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name, hostArch), targetArch))
+            mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(), hostArch), targetArch))
         return RunnerReach::TargetArchitecture;
     return executionHostNamed ? RunnerReach::TargetArchitecture : RunnerReach::Refused;
 }

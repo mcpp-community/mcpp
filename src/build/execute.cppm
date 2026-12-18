@@ -1203,7 +1203,7 @@ enum class Child { Test, Run };
 std::vector<std::filesystem::path> child_path_dirs(const mcpp::build::BuildContext& ctx, Child child) {
     auto dirs = ctx.xlingsDepBinDirs;
     auto environmentBin = ctx.statedEnvironmentBin;
-    if constexpr (!mcpplibs::os::is_windows)
+    if (!(mcpplibs::os::host() == mcpplibs::os::platform::windows))
         if (environmentBin.empty() && child == Child::Test)
             if (auto environment = mcpp::provider::environment_of(ctx.tc.binaryPath))
                 if (std::error_code ec; std::filesystem::exists(*environment / "bin", ec))
@@ -1581,7 +1581,7 @@ bool runner_exists_here(const mcpp::manifest::platform::Runner& r) {
     if (!r.hostsSet || r.origin.tier == T::Manifest || r.origin.tier == T::Config
         || r.origin.tier == T::Env)
         return true;
-    const auto here = std::format("{}-{}", mcpp::toolchain::platform::name,
+    const auto here = std::format("{}-{}", mcpp::toolchain::platform::name(),
                                                          mcpp::toolchain::platform::host_arch);
     return std::ranges::contains(r.hosts, here) || std::ranges::contains(r.hosts, std::string("*"));
 }
@@ -1864,7 +1864,7 @@ std::string other_hosts_note(const RunnerChoice& c) {
     for (auto const& h : c.otherHosts) hosts += (hosts.empty() ? "" : ", ") + h;
     return std::format("\n       The runner stated for {} exists for {}, not for this {} host (runner.hosts).",
                        c.tripleKey, hosts,
-                       std::format("{}-{}", mcpp::toolchain::platform::name,
+                       std::format("{}-{}", mcpp::toolchain::platform::name(),
                                                           mcpp::toolchain::platform::host_arch));
 }
 std::optional<std::string> unreachable_execution(const mcpp::build::BuildContext& ctx,
@@ -4506,7 +4506,7 @@ export int build_run_target(const std::optional<std::string>& targetName,
         }
         const auto file = outcome.artifacts.front();
         std::vector<std::string> argv;
-        if (format == "polyglot" && !mcpplibs::os::is_windows) argv.push_back("sh");
+        if (format == "polyglot" && !(mcpplibs::os::host() == mcpplibs::os::platform::windows)) argv.push_back("sh");
         argv.push_back(file.string());
         for (auto const& a : passthrough) argv.push_back(a);
         yield_terminal();
@@ -5072,7 +5072,7 @@ void write_mtest_store(const std::filesystem::path& dir, const std::vector<TestR
     }
     json run{{"schema", "mtest.run/1"}, {"id", id}, {"started", iso(started)}, {"finished", iso(finished)},
              {"status", failed ? "fail" : "pass"},
-             {"system", std::string(mcpplibs::os::name(mcpplibs::os::PLATFORM))},
+             {"system", std::string(mcpplibs::os::name(mcpplibs::os::host()))},
              {"arch", std::string(mcpplibs::os::name(mcpplibs::os::ARCH))}, {"machine", machine_class()},
              {"processors", mcpplibs::os::machine::processors().logical},
              {"memory", mcpplibs::os::machine::memory().value_or(0)}, {"budget", jobs},
@@ -5883,7 +5883,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
     // test needing `[runtime] library_dirs` passes on Linux/Windows and fails
     // here with a dyld error that names neither the cause nor the platform —
     // so say it out loud rather than leaving the difference silent.
-    if constexpr (mcpplibs::os::is_macos) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::macos)) {
         if (runtimeEnvKey.empty() && hasRuntimeDirs) {
             mcpp::diag::warning("test/runtime-path",
                 "macOS does not inject a runtime library path for test binaries "

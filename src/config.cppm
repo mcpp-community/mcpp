@@ -513,7 +513,7 @@ std::string check_base_init(const GlobalConfig& cfg) {
     struct Check { std::string_view name; std::filesystem::path path; };
 
     auto ninjaRoot = mcpp::provider::open(xlEnv)->versions("ninja");
-    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::exe_suffix);
+    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::conventions().exe_suffix);
 
     // The machine's xlings, when it is the provider.
     if (!cfg.xlingsBinary.empty() && !std::filesystem::exists(cfg.xlingsBinary))
@@ -1042,7 +1042,7 @@ parse_target_defaults(const mcpp::libs::toml::Document& doc,
                             "{} [target.{}].sysroot is a table without `path`", file.string(), triple));
                     std::filesystem::path p(path);
                     if (path == "~" || path.starts_with("~/"))
-                        if (auto h = mcpp::invocation::get(mcpplibs::os::is_windows ? "USERPROFILE" : "HOME"))
+                        if (auto h = mcpp::invocation::get((mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "USERPROFILE" : "HOME"))
                             p = std::filesystem::path(*h) / (path.size() > 2 ? path.substr(2) : std::string{});
                     if (p.is_relative()) p = file.parent_path() / p;
                     text = "path:" + p.lexically_normal().generic_string();
@@ -1364,7 +1364,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
         for (auto entry : declared.value_or(std::vector<std::string>{})) {
             std::filesystem::path dir = entry;
             if (entry == "~" || entry.starts_with("~/"))
-                if (auto h = mcpp::invocation::get(mcpplibs::os::is_windows ? "USERPROFILE" : "HOME"))
+                if (auto h = mcpp::invocation::get((mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "USERPROFILE" : "HOME"))
                     dir = std::filesystem::path(*h) / (entry.size() > 2 ? entry.substr(2) : std::string{});
             dir = dir.lexically_normal();
             std::error_code ec;
@@ -1520,6 +1520,8 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     // The path budget (design 2026-10-16 §11): with Windows' long paths off,
     // a payload whose deepest file (gcc's libstdc++ headers: 140 characters
     // below <MCPP_HOME>, measured) would pass MAX_PATH cannot be installed.
+    // Native Windows only: an ok image reaches no Win32 function, and mcpplibs.os leaves the
+    // code pages, long paths, the registry and the drives undefined there (okrun's affair).
     if constexpr (mcpplibs::os::is_windows) {
         constexpr std::size_t kDeepestPayloadSuffix = 140;
         const auto length = cfg.mcppHome.native().size();
@@ -1608,7 +1610,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
         }
     }
     {
-    if constexpr (!mcpplibs::os::is_macos && !mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
             // patchelf is ELF-only; macOS uses Mach-O and Windows uses PE.
             if (bootstrapAllowed)
                 ensure_sandbox_patchelf(cfg, quiet, onBootstrapProgress);

@@ -198,8 +198,19 @@ int enter_system_home(int argc, char** argv) {
     std::filesystem::remove(probe, ec);
     // Every file a home shared by the machine's users holds is readable by
     // everyone and writable by its owner (umask 022); on Windows the ACL
-    // inherited from the directory decides.
-    if constexpr (mcpplibs::os::is_posix) mcpplibs::os::posix::set_creation_mask(022);
+    // inherited from the directory decides. An ok image cannot set the mask:
+    // openkal states no creation mask (mcpplibs.os leaves it undefined there),
+    // so the inherited one stands, and is said.
+    if constexpr (mcpplibs::os::is_openkal) {
+        if (mcpplibs::os::host() != mcpplibs::os::platform::windows)
+            mcpp::diag::degraded("home/creation-mask",
+                "this mcpp is an ok image, which cannot set the process's creation mask (umask)",
+                "the system home's files take the mask this command inherited; one that denies more than 022 "
+                "leaves them unreadable to the machine's other users",
+                "run `umask 022` before the command, or maintain the system home with a native mcpp");
+    } else if constexpr (mcpplibs::os::is_posix) {
+        mcpplibs::os::posix::set_creation_mask(022);
+    }
     mcpp::invocation::set("MCPP_HOME", home.string());
     static std::optional<mcpp::home::FileLock> held;
     auto lock = mcpp::home::FileLock::acquire(home, ".lock",
@@ -1850,9 +1861,9 @@ int run(int argc, char** argv) {
         // the inherited one when it does not. On Windows the name is compared
         // without case, as the environment compares it.
         if (!pathPrepend.empty()) {
-            constexpr char sep = mcpplibs::os::is_windows ? ';' : ':';
+            const char sep = mcpplibs::os::conventions().path_list_separator;
             auto is_path = [](std::string_view k) {
-                if (!mcpplibs::os::is_windows) return k == "PATH";
+                if (mcpplibs::os::host() != mcpplibs::os::platform::windows) return k == "PATH";
                 return k.size() == 4
                     && std::ranges::equal(k, std::string_view("path"), [](char x, char y) {
                            return std::tolower(static_cast<unsigned char>(x)) == y; });

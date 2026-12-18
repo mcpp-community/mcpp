@@ -22,7 +22,7 @@ std::string quote(std::string_view s);
 
 // The length of a command line this host starts a program with, leaving room
 // for the environment: what one batch of an archiver's members may take when
-// the archiver reads no response file (src/native/<system>/command_line.cpp).
+// the archiver reads no response file.
 std::size_t host_line_limit();
 
 // The two halves of `quote`, callable regardless of host. Exposed so the
@@ -115,8 +115,8 @@ std::vector<std::string> windows_response_file_words(std::string_view text);
 
 // Silent redirect — stdout + stderr → /dev/null (or NUL on Windows), and the
 // error stream alone, for a command a shell reads.
-constexpr std::string_view silent_redirect = mcpplibs::os::is_windows ? ">nul 2>&1" : ">/dev/null 2>&1";
-constexpr std::string_view null_redirect   = mcpplibs::os::is_windows ? "2>nul" : "2>/dev/null";
+const std::string_view silent_redirect = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? ">nul 2>&1" : ">/dev/null 2>&1";
+const std::string_view null_redirect   = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "2>nul" : "2>/dev/null";
 
 // ─── The command interpreter of Windows (host-independent, for testing) ────
 //
@@ -149,6 +149,14 @@ module :private;
 // that its instantiations are not carried by every module that imports it.
 
 namespace mcpp::build::command_line {
+
+// CreateProcess and cmd.exe take 32 767 characters, the program's name included, and the rest is
+// room for what the caller adds before the words; elsewhere one argument may hold 128 KiB
+// (MAX_ARG_STRLEN on Linux) and the list as a whole far more. The host answers at run time, so an
+// ok image takes the limit of the system it runs upon.
+std::size_t host_line_limit() {
+    return mcpplibs::os::host() == mcpplibs::os::platform::windows ? 30000 : 131072;
+}
 
 // THE ARGV RULES OF CommandLineToArgvW AND THE MSVC RUNTIME, NOT ONLY `\"`.
 //
@@ -184,8 +192,8 @@ std::string quote_windows(std::string_view s) {
 }
 
 std::string paste_arg(std::string_view s) {
-    constexpr bool is_windows = mcpplibs::os::is_windows;
-    const bool plain = !s.empty() && std::ranges::all_of(s, [](unsigned char c) {
+    const bool is_windows = (mcpplibs::os::host() == mcpplibs::os::platform::windows);
+    const bool plain = !s.empty() && std::ranges::all_of(s, [is_windows](unsigned char c) {
         return std::isalnum(c) || c == '/' || c == '.' || c == '_' || c == '-' || c == ':'
             || c == '@' || c == '+' || c == '=' || c == ',' || c == '%' || c == '~'
             || (c == '\\' && is_windows) || c >= 0x80;
@@ -233,12 +241,12 @@ std::string quote_windows_through_cmd(std::string_view s) {
 }
 
 std::string quote(std::string_view s) {
-    if constexpr (mcpplibs::os::is_windows) return quote_windows(s);
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) return quote_windows(s);
     else return quote_posix(s);
 }
 
 std::string quote_through_shell(std::string_view s) {
-    if constexpr (mcpplibs::os::is_windows) return quote_windows_through_cmd(s);
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)) return quote_windows_through_cmd(s);
     else return quote_posix(s);
 }
 
@@ -329,7 +337,7 @@ std::string display(const std::vector<std::string>& argv) {
         const bool plain = !a.empty() && std::ranges::all_of(a, [](char c) {
             return std::isalnum(static_cast<unsigned char>(c))
                 || std::string_view("_-./:=+@%,").contains(c)
-                || (mcpplibs::os::is_windows && c == '\\');
+                || ((mcpplibs::os::host() == mcpplibs::os::platform::windows) && c == '\\');
         });
         out += plain ? a : quote(a);
     }
@@ -347,7 +355,7 @@ std::string windows_shell_command_line(std::string_view command) {
 }
 
 std::string clean_ld_library_path_prefix(const std::vector<std::filesystem::path>& dirs) {
-    if constexpr (mcpplibs::os::is_linux) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::linux)) {
         if (dirs.empty()) return "";
         std::string joined;
         for (auto& d : dirs) {

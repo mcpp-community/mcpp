@@ -508,7 +508,7 @@ std::vector<std::string> previous_release_words(std::string element, bool define
         }
         i = j;
     }
-    return mcpp::manifest::host_command_words(line, mcpplibs::os::is_windows);
+    return mcpp::manifest::host_command_words(line, (mcpplibs::os::host() == mcpplibs::os::platform::windows));
 }
 
 void report_flag_words_changes(const mcpp::manifest::Manifest& m) {
@@ -553,7 +553,7 @@ void report_flag_words_changes(const mcpp::manifest::Manifest& m) {
         for (auto const& e : list) {
             auto now = mcpp::manifest::flag_words(e);
             auto before = e.starts_with("-L") || e.starts_with("-Wl,-rpath,")
-                ? mcpp::manifest::host_command_words(e, mcpplibs::os::is_windows)
+                ? mcpp::manifest::host_command_words(e, (mcpplibs::os::host() == mcpplibs::os::platform::windows))
                 : previous_release_words(e, false);
             if (now == before) continue;
             note_change(std::format(

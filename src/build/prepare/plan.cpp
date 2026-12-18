@@ -51,6 +51,7 @@ import mcpp.build.distribution;   // dist::Role / dist::Contract to_string
 import mcpp.build.graph_shape;  // #407: the graph says which mode wrote it
 import mcpp.build.runtime_validation;  // declared artifact -> identity verdict
 import mcpp.build.cache_key;
+import mcpp.build.graph_engine;
 import mcpp.pack.abi_tag;      // the tag a prebuilt dependency is checked against
 import mcpp.pack.prebuilt;     // …and the check itself
 import mcpp.pack.stage_tree;   // where `${mcpp.stage_dir}` points, and its manifest
@@ -622,7 +623,7 @@ static std::expected<void, std::string> step13_make_plan(PrepareState& state, Bu
             if (source.empty() || commands.empty()) return;
             auto inv = mcpp::build::recover_invocation(
                 commands, source, state.tc->binaryPath, sm.cacheDir,
-                mcpplibs::os::is_windows);
+                (mcpplibs::os::host() == mcpplibs::os::platform::windows));
             if (!inv) {
                 state.planNotes.push_back({"MCPP_BUILD_DATABASE_STD_UNIT_UNDESCRIBED",
                     std::format("no command that builds the {} module names its "
@@ -782,8 +783,8 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
         auto const& bc = ctx.plan.manifest.buildConfig;
         const auto format = dist::format_for(
             state.tc->targetTriple,
-            mcpplibs::os::is_windows ? dist::Format::Pe
-            : mcpplibs::os::is_macos ? dist::Format::MachO
+            (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? dist::Format::Pe
+            : (mcpplibs::os::host() == mcpplibs::os::platform::macos) ? dist::Format::MachO
                                        : dist::Format::Elf);
         const bool privateCopy =
             dist::stated_shared_library_contract(bc.cxxRuntime, bc.cxxRuntimeShared,
@@ -869,8 +870,8 @@ static std::expected<void, std::string> step13_cxx_process_runtime(PrepareState&
         auto const& bc = ctx.plan.manifest.buildConfig;
         const auto format = dist::format_for(
             state.tc->targetTriple,
-            mcpplibs::os::is_windows ? dist::Format::Pe
-            : mcpplibs::os::is_macos ? dist::Format::MachO
+            (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? dist::Format::Pe
+            : (mcpplibs::os::host() == mcpplibs::os::platform::macos) ? dist::Format::MachO
                                        : dist::Format::Elf);
         const dist::CxxSharedLoad load{
             .program = mcpp::build::image_loads_cxx_shared_library(
@@ -1320,7 +1321,9 @@ static std::expected<void, std::string> step13_build_graph_actions(PrepareState&
             // The build's contract (design 2026-10-29 §8.1), beside the
             // configuration's compile database; see `write_build_contract`.
             rep("${mcpp.contract}",   (ctx.plan.outputDir / "mcpp-contract.json").generic_string());
-            // The engine's own executable, absolute (2026.9.13.1+). An action
+            // The engine, absolute (2026.9.13.1+): the build directory's link to
+            // it (mcpp.build.graph_engine), a program whether mcpp is one or an
+            // ok image a runner starts (design 2026-12-18 D9). An action
             // whose command is an argv with no shell has no portable way to
             // copy, touch or compare a file, and the engine is the one
             // program present wherever a build runs -- the reason a `check`
@@ -1331,7 +1334,8 @@ static std::expected<void, std::string> step13_build_graph_actions(PrepareState&
             // wrapper's: a version change regenerates build.ninja, and a
             // binary moved under an unchanged version leaves a stale path,
             // exactly as it would for the compiler.
-            rep("${mcpp.self}",       mcpp::invocation::self_exe_path().generic_string());
+            rep("${mcpp.self}",       mcpp::build::graph_engine::link(ctx.plan.outputDir,
+                                          mcpp::build::cache_key::kCacheEpoch).generic_string());
             // ABSOLUTE, unlike `${mcpp.target_file:}` and for the same reason
             // stated the other way round: the staged tree lives outside the
             // build directory and no ninja edge produces it, so there is no

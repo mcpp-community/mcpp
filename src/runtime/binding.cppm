@@ -478,7 +478,7 @@ resolve_runtime_binding(
 
     out.schema = info.schema;
     out.providerId = "xlings";
-    out.platform = std::string(mcpp::toolchain::platform::name);
+    out.platform = std::string(mcpp::toolchain::platform::name());
     out.arch = std::string(mcpp::toolchain::platform::host_arch);
     out.runtimeId = info.runtime;
     out.provenance = selection.mode
@@ -488,7 +488,7 @@ resolve_runtime_binding(
 
     // libc/ELF are Linux concepts.  macOS and Windows still carry the same
     // provider/environment contract without inventing a glibc field.
-    if constexpr (mcpplibs::os::is_linux) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::linux)) {
         out.libc = info.runtime;
         if (!info.hostGlibc.empty()) out.hostLibc = info.hostGlibc;
 

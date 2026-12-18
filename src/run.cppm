@@ -473,7 +473,7 @@ std::optional<std::filesystem::path> program_of(const std::string& name) {
 // syntax: the refusal, or empty. Decided before the start, so the argument is
 // neither rewritten nor run as a command (design 2026-11-15 R2, A3).
 std::string command_script_refusal(const std::filesystem::path& program, std::span<const std::string> args) {
-    auto const* sys = mcpp::toolchain::target::find_system(mcpp::toolchain::platform::name);
+    auto const* sys = mcpp::toolchain::target::find_system(mcpp::toolchain::platform::name());
     if (!sys || sys->commandScripts.empty()) return {};
     auto ext = program.extension().string();
     for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -752,7 +752,7 @@ void remove_cleanup(int handle) {
 }
 
 void end_for_closed_output() {
-    if constexpr (os::is_windows) return;   // the write is refused and mcpp goes on
+    if ((os::host() == os::platform::windows)) return;   // the write is refused and mcpp goes on
     finish();
     os::interrupt::end_as_output_closed();
 }
@@ -905,7 +905,7 @@ RunResult execute(const std::vector<std::string>& argv, const Options& opt) {
 // ─── A command for the command interpreter ───────────────────────────────
 
 Shell shell(std::string_view command) {
-    if constexpr (os::is_windows) {
+    if ((os::host() == os::platform::windows)) {
         Shell sh{ { "cmd.exe" }, true };
         for (auto& a : mcpp::build::command_line::windows_shell_arguments(command)) sh.argv.push_back(std::move(a));
         return sh;

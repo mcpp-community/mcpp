@@ -5,16 +5,16 @@
 #
 # mcpp imports the standard library (`import std`), its dependencies as modules
 # (nlohmann.json, mcpplibs.os, the mwrap wrappers of zlib, zstd, xz and of the
-# C library's macros), and nothing else. The only `#include` directives of
-# `src/` and `modules/` are the operating system's headers of the file lock,
-# each in the source file of its system (src/native/<system>/lock.cpp). A
-# directive anywhere else is a header a module should provide: depend on the
-# package that wraps it, or wrap it (mcpp-index docs/mwrap.md).
+# C library's macros), and nothing else. `src/` and `modules/` hold no
+# `#include` directive: a header is one a module should provide; depend on the
+# package that wraps it, or wrap it (mcpp-index docs/mwrap.md). The file lock,
+# the last region that included the operating system's headers, is
+# mcpplibs.os's since design 2026-12-18 D28.
 #
 # The same holds for a conditional directive (`#if`, `#ifdef`, `#ifndef`,
 # `#elif`) and a macro definition (`#define`): a platform is chosen by
-# `if constexpr` over mcpplibs.os and by the per-system sources of mcpp.toml,
-# never by the preprocessor.
+# `if constexpr` over mcpplibs.os, or at run time by its `host()`, never by the
+# preprocessor.
 #
 # Text that only looks like a directive is not one: a raw string (the source
 # mcpp writes for a launcher or a template) and a comment are skipped. Tests
@@ -25,7 +25,6 @@ python3 - <<'PY'
 import re, sys
 from pathlib import Path
 
-ALLOWED = {Path("src/native/posix/lock.cpp"), Path("src/native/windows/lock.cpp")}
 DIRECTIVE = re.compile(r'#\s*(include|if|ifdef|ifndef|elif|elifdef|elifndef|define)\b')
 RAW = re.compile(r'(?:u8|u|U|L)?R"([^()\\ ]{0,16})\(')
 
@@ -60,15 +59,11 @@ def directives(text):
 
 bad = 0
 for path in sorted(list(Path("src").rglob("*.cpp*")) + list(Path("modules").rglob("*.cpp*"))):
-    if "tests" in path.parts or "test" in path.parts or path in ALLOWED:
+    if "tests" in path.parts or "test" in path.parts:
         continue
     for line, d in directives(path.read_text(encoding="utf-8", errors="replace")):
-        hint = "import a module instead" if d == "include" else "choose with if constexpr or a per-system source"
-        print(f"{path}:{line}: #{d} outside the system lock files; {hint}")
-        bad += 1
-for path in ALLOWED:
-    if not path.exists():
-        print(f"{path}: the allowed region is gone; update this check")
+        hint = "import a module instead" if d == "include" else "choose with if constexpr or the host at run time"
+        print(f"{path}:{line}: #{d}; {hint}")
         bad += 1
 print(f"check_include_regions: {bad} problem(s)")
 sys.exit(1 if bad else 0)

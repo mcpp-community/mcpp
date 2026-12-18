@@ -156,8 +156,8 @@ std::optional<std::string> capture(std::string_view pattern, std::string_view na
 } // namespace
 
 Host this_host() {
-    return { std::string(mcpp::toolchain::platform::name), std::string(mcpp::toolchain::platform::host_arch),
-             std::string(mcpplibs::os::exe_suffix) };
+    return { std::string(mcpp::toolchain::platform::name()), std::string(mcpp::toolchain::platform::host_arch),
+             std::string(mcpplibs::os::conventions().exe_suffix) };
 }
 
 std::optional<Resolved> choose(std::string_view family, std::string_view named, const triple::Triple& target,

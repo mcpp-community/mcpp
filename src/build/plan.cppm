@@ -1276,11 +1276,11 @@ std::vector<std::string> dependency_name_candidates(
 // triple, and never consulted directly when a target triple is present.
 mcpp::toolchain::triple::ArtifactNaming host_artifact_naming() {
     return {
-        .exeSuffix            = mcpplibs::os::exe_suffix,
-        .libPrefix            = mcpp::toolchain::platform::lib_prefix,
-        .staticLibExt         = mcpp::toolchain::platform::static_lib_ext,
-        .sharedLibExt         = mcpp::toolchain::platform::shared_lib_ext,
-        .sharedNeedsImportLib = mcpplibs::os::is_windows,
+        .exeSuffix            = mcpplibs::os::conventions().exe_suffix,
+        .libPrefix            = mcpp::toolchain::platform::lib_prefix(),
+        .staticLibExt         = mcpp::toolchain::platform::static_lib_ext(),
+        .sharedLibExt         = mcpp::toolchain::platform::shared_lib_ext(),
+        .sharedNeedsImportLib = (mcpplibs::os::host() == mcpplibs::os::platform::windows),
     };
 }
 
@@ -1436,7 +1436,7 @@ std::vector<std::string> shared_library_link_flags(
     // used to answer this and missed iOS, which links with the same ld64 and
     // wants the same `@loader_path` -- `os == "ios"` would otherwise take the
     // ELF branch below and hand `$ORIGIN` to a linker that has no such token.
-    const bool macho = target.empty() ? bool(mcpplibs::os::is_macos)
+    const bool macho = target.empty() ? (mcpplibs::os::host() == mcpplibs::os::platform::macos)
                                       : target.is_mach_o();
     if (pe) {
         flags.push_back(import_library_for(t, n).generic_string());
@@ -1827,7 +1827,7 @@ std::vector<mcpp::runtime::search::Dir> runtime_search_closure(
     // mechanism neither format has. Asked of `object_format()` directly, the
     // single derivation, instead.
     const bool elfTarget = triple.empty()
-        ? bool(mcpplibs::os::is_linux)
+        ? (mcpplibs::os::host() == mcpplibs::os::platform::linux)
         : (triple.object_format() == mcpp::toolchain::triple::ObjectFormat::Elf);
 
     // THE ARTIFACT'S OWN DIRECTORY — `$ORIGIN` (#415).
@@ -2370,7 +2370,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // does not name, which is wrong the same way for iOS and for
     // wasm32-emscripten — see the sibling derivation earlier in this file.
     const bool elfTarget = targetTriple.empty()
-        ? bool(mcpplibs::os::is_linux)
+        ? (mcpplibs::os::host() == mcpplibs::os::platform::linux)
         : (targetTriple.object_format() == mcpp::toolchain::triple::ObjectFormat::Elf);
     auto loader_tag_flag = [&](LinkUnit::Kind kind) -> std::string {
         if (!elfTarget) return {};
@@ -2411,8 +2411,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // the same mechanism, and the answer to both is annotation.
     const bool msvcTarget = [&] {
         const std::string targetOs = targetTriple.empty()
-            ? (mcpplibs::os::is_macos   ? "macos"
-             : mcpplibs::os::is_windows ? "windows" : "linux")
+            ? ((mcpplibs::os::host() == mcpplibs::os::platform::macos)   ? "macos"
+             : (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "windows" : "linux")
             : targetTriple.os;
         // The ABI, from the toolchain rather than from `naming`: on a native
         // Windows build the host naming constants are the MSVC ones whatever the
@@ -2437,7 +2437,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         // (an ok image collects its sections there already).
         if (platform && platform->active && platform->fields.link.driver.value == "lld") return;
         if (!targetTriple.empty() && targetTriple.str().starts_with("wasm")) return;
-        const bool macho = targetTriple.empty() ? bool(mcpplibs::os::is_macos) : targetTriple.is_mach_o();
+        const bool macho = targetTriple.empty() ? (mcpplibs::os::host() == mcpplibs::os::platform::macos) : targetTriple.is_mach_o();
         lu.linkFlags.push_back(macho ? "-Wl,-dead_strip" : "-Wl,--gc-sections");
     };
 
@@ -2515,7 +2515,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         // same file reached through two graph edges) is not duplicated.
         // On a PE target a destination is compared without case
         // (DeployFile::is_destination).
-        const bool peTarget = targetTriple.empty() ? bool(mcpplibs::os::is_windows)
+        const bool peTarget = targetTriple.empty() ? (mcpplibs::os::host() == mcpplibs::os::platform::windows)
                                                    : targetTriple.is_pe();
         auto add_deploy = [&](const std::filesystem::path& source,
                               std::string_view toDir = {}, std::string_view name = {}) {
@@ -3440,7 +3440,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 const auto unitDir = lu.output.parent_path().lexically_normal();
                 if (!naming.sharedNeedsImportLib && !unitDir.empty() && libDir != unitDir) {
                     const auto rel = libDir.lexically_relative(unitDir).generic_string();
-                    const bool macho = targetTriple.empty() ? bool(mcpplibs::os::is_macos)
+                    const bool macho = targetTriple.empty() ? (mcpplibs::os::host() == mcpplibs::os::platform::macos)
                                                             : targetTriple.is_mach_o();
                     if (!rel.empty() && rel != ".")
                         lu.linkFlags.push_back(macho
