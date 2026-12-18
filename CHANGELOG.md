@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [2026.12.18.1] - 2026-12-18
+
 ### Added
 
 - `mcpp pack <library> --pkg-format <name>` hands a library package's staged tree (including
@@ -51,6 +53,10 @@
 
 ### Fixed
 
+- The compiler's scan of a unit whose import stands in a preprocessor condition is the compile's,
+  target included: for a cross target (`aarch64-openkal`) its words were read for the host's target
+  and refused (`unsupported option '-ffixed-x18'`), which stopped a cross build of any package that
+  imports the `mcpplibs.mwrap` collection's umbrella module.
 - A pack refused before it writes its products no longer creates the `-o <directory>/`
   directory; the directory is created when the first product is written (SPEC-014 §6).
 - A build program that names a variable of the environment contract (`MCPP_TARGET`,

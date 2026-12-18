@@ -427,8 +427,12 @@ scan_file(const std::filesystem::path&        source,
     auto obj = base; obj += ".o";
 
     std::vector<std::string> words;
+    // The target the compile is for: a cross leg's words (`-ffixed-x18` on aarch64-openkal) were
+    // read for the host's target without it, and refused (xlings' aarch64 image, mcpp#1026's scan).
+    if (!tc.crossTargetFlag.empty()) words.push_back(tc.crossTargetFlag);
+    for (auto& word : mcpp::toolchain::driver_self_words(tc)) words.push_back(std::move(word));
     if (stdWords.empty()) words.emplace_back("-std=c++23");
-    else words.assign(stdWords.begin(), stdWords.end());
+    else words.insert(words.end(), stdWords.begin(), stdWords.end());
     if (tc.base.stated()) {
         // A stated target base: the compile side the link model renders for
         // it (its sysroot, multiarch, or payload headers), as every compile

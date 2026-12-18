@@ -335,6 +335,21 @@ sources = ["src/target/unix/target.cppm"]
         expect(fatal(!e2e::succeeded(r))) << "a header unit in a conditional block was accepted";
         expect(e2e::contains(s::text(r), "header units")) << s::text(r);
     };
+
+    "1103 a conditional import is scanned for the target it is built for"_test[s::llvm] = [] {
+        // The compiler's scan of a unit whose import stands in an `#ifdef` block (mcpp#1026) is the
+        // compile's, target included: aarch64-openkal's words (`-ffixed-x18`) were read for the
+        // host's target and refused, which stopped xlings' aarch64 image at the mwrap collection's
+        // umbrella module.
+        s::project p({{"src/main.cpp", "#ifdef USE_LIB\nimport lib;\n#endif\nint main() {\n#ifdef USE_LIB\n    return lib_value() == 42 ? 0 : 1;\n#else\n    return 0;\n#endif\n}\n"},
+                      {"src/lib.cppm", "export module lib;\nexport int lib_value() { return 42; }\n"},
+                      {"mcpp.toml", "[package]\nname    = \"condimp\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/*.cpp\", \"src/*.cppm\"]\n"
+                                    "defines = [\"USE_LIB\"]\n\n[targets.condimp]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}});
+        auto r = p.mcpp({"build", "--target", "aarch64-openkal"});
+        if (!e2e::succeeded(r) && e2e::contains(s::text(r), "not reachable")) skip("the openkal packages are not reachable from here");
+        expect(fatal(e2e::succeeded(r))) << "the aarch64 build of a conditional import failed\n" << s::text(r);
+        expect(!e2e::contains(s::text(r), "for target 'x86_64")) << s::text(r);
+    };
 }};
 
 }  // namespace

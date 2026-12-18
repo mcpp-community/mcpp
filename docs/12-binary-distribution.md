@@ -21,7 +21,7 @@ field of a compatibility tag, which is
 > source route.
 
 `mcpp pack <library> --verbose` displays the compiler commands of the library
-builds it runs (Unreleased). Without `--verbose`, those builds retain their normal
+builds it runs (since 2026.12.7.1). Without `--verbose`, those builds retain their normal
 output. A cached build that compiles nothing has no compiler command to display.
 
 ## Overview
@@ -230,7 +230,7 @@ mathkit = "0.1.0"
 
 Nothing about the consumer's manifest says "this one is prebuilt".
 
-## Distribution packages (Unreleased)
+## Distribution packages
 
 A library package can be handed to a package format provider the same way a
 program's staged tree is:
