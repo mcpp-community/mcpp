@@ -697,6 +697,9 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | xlings#780 第 3 项 | 新 e2e：入口是不随切换移动的旧 door 时，修复前 `self update` 以 0 结束（实测），修复后以非零结束并写出安装脚本 | X11 合入 xlings 的 PR |
 | xlings#776 | 新 e2e：已安装的版本来回安装五次，每次运行的都是声明的版本；修复前第四次停在旧版本（按 issue 的分析，与实测一致） | X6 合入 xlings 的 PR |
 | D7 | 使用者测试在 `Home::open` 与每个写操作之后核对进程环境：修复前 `XLINGS_HOME`、`PATH`、`XLINGS_ACTIVE_SUBOS` 被写入；改为库模式下经 base 的子进程环境层陈述之后不变，xlings 的单元测试 1799 项通过 | X2 合入 xlings 的 PR，base 的子进程环境层合入 base |
+| V3 后半 | 以运行器为入口的 home：使用者的测试程序以 `Home::create` 给出运行器并安装一个包，环境的 `bin` 里该名字是指向运行器的链接，旁边的 `<名字>.okrun` 由 shim 记录导出（`program`、按目录的 `prepend PATH=`、`set`），home 里没有 `xlings`；以 okrun 0.8.1 的发布物实测：这种形状的记录启动它的程序，参数、取值与 `PATH` 的先后都对 | X7 合入 xlings 的 PR；镜像形态下的全流程随 M9 在 mcpp 的车道上跑 |
+| V5 | 使用者测试从打开 home 到最后一个操作捕获本进程的标准输出与标准错误：两者为空。修复前回收把每个载荷的删除写到标准输出（`profile::gc` 直接打印），改为经核心的日志，库的观察者听到 | X5 合入 xlings 的 PR |
+| X9 | 使用者测试对库提供的每个读操作两种方式各跑一遍（进程内；`xlings interface <能力>`），同一个 home 上记录的种类与字段相同（七项）；新增的操作各有同名能力，接口协议 1.22 | X9 合入 xlings 的 PR |
 | V7 | 本地的 e2e：构建、模块、目标行（含 openkal 的图供给的 libc++ 与 musl）与依赖各组通过；层的供给者编译自己时保持自己的目录为 `-I`、在前，否则 libc++ 的 `<cstring>` 找不到它自己的 `<string.h>`（实测）；嵌入到消费方编译的包的目录仍为 `-I`，否则 musl 的私有 `features.h` 先于公开的被找到（实测） | 全矩阵在 mcpp-index 的 CI 上跑 |
 
 ## 11. 发布顺序
@@ -960,14 +963,14 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | I3 | 平台升到该版本并发布 | openkal-platform | I2 | 平台的 CI；mcpp 能以它为默认平台 | 完成：openkal-org/openkal-platform#4 合入，0.33.3 打标签并镜像，mcpp-index#1074；mcpp 的默认平台随之改为 0.33.3 |
 | B1 | base 的模块包装改用集合的 feature（D26） | luban-os/base | — | base 的 CI | 完成：luban-os/base#5 合入（附带：CI 的 Windows 安装改用仓库里的脚本） |
 | X1 | libxlings 成为工作空间成员；清单里的完整身份；模块包装改用集合的 feature，base 钉到 B1 | xlings | B1 | §2 第 17 条的规划通过 | 完成：提交在 xlings 的分支上，base 钉到 B1 的合入提交 |
-| X2 | 不改使用者的进程环境 | xlings | X1 | 使用者测试断言环境不变 | 进行中：base 的子进程环境层（luban-os/base#6），libxlings 的库模式，使用者测试的核对 |
-| X3 | `libxlings.worker`；door 是打开 home 时的值 | xlings | X1 | xlings 的 `main` 改用它，行为不变 | 未开始 |
-| X4 | 七组操作（§5.1 的表），每组一个提交 | xlings | X1 | 各组使用者测试的一段 | 未开始 |
-| X5 | 公开操作不打印；库不依赖渲染 | xlings | X1 | V5 | 未开始 |
+| X2 | 不改使用者的进程环境 | xlings | X1 | 使用者测试断言环境不变 | 完成：base 的子进程环境层（luban-os/base#6 合入），libxlings 的库模式；使用者测试在每个操作之后核对二十六个名字 |
+| X3 | `libxlings.worker`；door 是打开 home 时的值 | xlings | X1 | xlings 的 `main` 改用它，行为不变 | 完成：`claims`、`run`；`OpenOptions::door`；没有设置者的 `XLINGS_DOOR` 读取删除，worker 是本程序的再次启动 |
+| X4 | 七组操作（§5.1 的表），每组一个提交 | xlings | X1 | 各组使用者测试的一段 | 完成：network、index（adopt、mirror、status）、store（collect、upstreams、duplicates、link、download 与 bundle 安装）、environment（info、pin_runtime）、home（`Home::create`）；载荷状态沿用 `resolve::payloads`；作用域见 X8 |
+| X5 | 公开操作不打印；库不依赖渲染 | xlings | X1 | V5 | 完成：V5 成立；终端的叶子拆为 `modules/terminal`，库的清单不再有 `ui` 与 ftxui |
 | X6 | xlings#776 | xlings | — | 两个已装版本间来回安装的 e2e | 完成：选择按存下的选择比较，声明点名的版本被选中；`self doctor` 报告声明与选择不一致；前缀的两个方向 |
-| X7 | 入口是运行器的 home：启动记录的写出 | xlings | X4、I1 | V3 的后半 | 未开始 |
-| X8 | 作用域的原子操作（位置作为值、安装而不激活、`[[index]]` 的目录与 store、回答 home）与只读体检的接口能力 | xlings | X4、P1 | P1 列出的缺项全部有能力与用例 | 未开始 |
-| X9 | 库与接口同词表：缺的接口能力、两种方式的一致性测试 | xlings | X4、X8 | 一致性测试通过并进 CI | 未开始 |
+| X7 | 入口是运行器的 home：启动记录的写出 | xlings | X4、I1 | V3 的后半 | 完成：`CreateOptions::runner`，`runner_entry`，启动记录由 shim 记录导出；V3 后半的本地部分成立 |
+| X8 | 作用域的原子操作（位置作为值、安装而不激活、`[[index]]` 的目录与 store、回答 home）与只读体检的接口能力 | xlings | X4、P1 | P1 列出的缺项全部有能力与用例 | 完成：`Home::project`（声明与状态目录分别给出，home 的已知项目记录状态目录）；安装而不激活与按路径查询沿用既有的选项；`[[index]]` 按 `index_repos` 的形状读，`dir` 与 `store` 已在其中；只读体检沿用 `self_doctor` 能力 |
+| X9 | 库与接口同词表：缺的接口能力、两种方式的一致性测试 | xlings | X4、X8 | 一致性测试通过并进 CI | 完成：七个读操作两种方式的记录一致；新增能力十三个，协议 1.22 |
 | X11 | xlings#780 的第 1、2、3、5、6、7、8 项（§5.14） | xlings | — | §5.14 每项的验证 | 完成：各项的测试本地通过；第 6 项在下一次复现之前保持打开（报告里会有栈）；第 8 项的校验对上一个发布不成立，见 §10 |
 | X10 | 规范、接口清单；合入并发布 | xlings | X2 至 X9、X11、I2 | CI 全绿、自审、发布 | 未开始 |
 | M0 | 依赖对齐：集合 `mcpplibs.mwrap`、`cmdline` 0.6.0、`os` 0.4.14、默认平台 0.33.x、自举 2026.12.13.2 | mcpp | — | 全量构建 | 完成：GCC `--strict` 构建通过 |
