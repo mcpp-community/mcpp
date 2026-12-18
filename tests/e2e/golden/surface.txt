@@ -392,6 +392,7 @@ reason define-decision
 reason define-owner
 reason define-unknown
 reason define-value
+reason dependency-key-identity
 reason device-source-unconsumed
 reason emit-inside-a-package
 reason exclusive-capability
