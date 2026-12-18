@@ -152,6 +152,7 @@ mcpp（ok 镜像）
 | D25 | **复用的 home 出问题时：缺失的自动补，损坏的点名并给出命令，任何时候都能切到独立的 home**。mcpp 自动修复的只有两类：一次普通的安装请求能补上的，与 mcpp 自己拥有的派生状态。它不替用户修那个 home，只把 xlings 给的修复命令原样写出。兜底的 `provider = "builtin"` 不读机器上的 xlings 的任何东西（§5.13） | 由 mcpp 运行 `xlings self doctor --fix`：改写一个它不拥有的 home 的环境状态；出问题时自动切到内置：见 D22 | 已定 |
 | D26 | **模块包装只取集合 `mcpplibs.mwrap`**，每个库一个 feature：mcpp 的 `libc`、`zlib`、`zstd`、`xz`，libxlings 的 `libc`、`libarchive`，base 的 `luban.archive` 的 `libarchive`。同一个图不能同时含集合的模块与同名的旧包，所以链入 libxlings 的图里三处一起迁；base 因此有一个 PR | 只迁 mcpp 自己：链入 libxlings 时 `mcpplibs.mwrap.libc` 有两个包，加载被拒（集合的文档 §The simple official repositories moved in）；保留旧包：它们已归档，新的修正只进集合 | 已定 |
 | D27 | **启动名由平台的运行器陈述**：运行器表的键 `argv0`（`["--argv0={}"]`，`{}` 是名字）随 `cmd` 一起替换；包的启动器把它放在运行器的程序之后，POSIX 的以 `"$0"`，Windows 的以自己的 `argv[0]`；`mcpp-package.json` 的 `launch.argv0` 记下它，合并时重建启动器 | 引擎写出 `--argv0`（修订 7）：引擎指名了 okrun 的选项；`cmd` 里的占位符 `{argv0}`：旧引擎读到新平台时把它原样交给运行器，镜像被告知的名字是 `{argv0}`，而未知键只是一行警告 | 已定 |
+| D28 | **整文件锁遵循宿主的约定**：openkal-linux 与 openkal-macos 的 `kal_fs_lock` 在起点与长度为零（整个文件）时用 `flock`，区间锁仍用 OFD/fcntl；Windows 上两边本来都是 `LockFileEx`。mcpp 的锁在每个目标上都经 `mcpplibs.os` 的 `fs::lock`，`src/native/*/lock.cpp` 删除。原因（实施 M10 时实测）：Linux 上 `flock` 与 OFD 锁互不排斥，openkal-linux 用 OFD，于是镜像形态的程序与宿主上用 `flock` 的程序同时写一个锁文件时没有互斥；这不只是 mcpp 的问题，xlings 已发布的原生（base 的 `FileLock` 在 POSIX 上用 `flock`）与 okb 两种形态之间也是如此。镜像的锁由运行它的 okrun 里的 openkal 实现提供，原生程序经 `mcpplibs.os` 的版本范围取到同一实现，所以修正落在实现里，经 okrun 与平台的一次补丁发布到达所有镜像与原生程序。整文件只取 `flock` 而不是「`flock` 加 OFD」：NFS 上 Linux 以 POSIX 记录锁模拟 `flock`，它与 OFD 锁即使在同一进程里也冲突，两把一起取会自己锁住自己。性能：每次取锁仍是一个系统调用 | 只改 mcpp：镜像里拿不到 `flock`（openkal-musl 的 `flock` 也落在 kal 的锁上），已发布的旧版本与镜像之间仍不互斥，xlings 的缺口不变；同时取 `flock` 与 OFD：NFS 上自锁 | 已定 |
 
 ## 5. 设计
 
@@ -731,6 +732,8 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | V19（本地） | 以已发布的 2026.12.13.2 建立 home（以用户的 registry 为上游）并构建一个工程，再以本轮的 mcpp 构建：记为内置；入口换成 okrun（自上游链接，没有下载），`registry/bin/xlings` 删除；构建目录沿用，没有重新编译。第一次测量时出现「the base changed」的整体重建：运行时契约的文本为文件给出的环境加了两个字段，对其他选择也写成空字段 | 两个字段只在文件给出的环境的契约里出现，其他选择的契约与此前逐字相同；复测沿用构建目录 |
 | V9（本地） | 同一个 home 上新旧交替：新版之后以 2026.12.13.2 构建，它重新取得 `registry/bin/xlings` 并构建通过，名字仍是指向 okrun 的链接（它把这些链接当作别人的文件，不动），okrun 以记录启动；再以新版构建，陈述未变，不再改动 home | 反向成立，home 的格式标记不必加一；旧版重新放回的 `bin/xlings` 留在原处，只在入口切换的那一次删除 |
 | 借用的 registry 的入口 | e2e 的 xlings/1067：`registry` 是另一个 home 的 registry 的链接时，入口的陈述经链接写进了那个 registry，`runner_entry` 换成了借用者的路径拼写 | 入口与陈述一样，只由 registry 的拥有者写：借用的 registry 不取得、不陈述入口 |
+| 镜像形态的宿主判断（P3 的一项） | 以本轮的 mcpp 构建 `x86_64-openkal` 的 mcpp：清单缺 openkal 行时被拒（gcc 不能产出该目标）；补上行与 `src/native/openkal` 之后，第一处错误是 `mcpplibs.os` 的 `exe_suffix`、`path_list_separator` 只在原生目标上是常量（24 处）。更大的一类是编译期的宿主判断：`mcpplibs::os::is_windows/is_macos/is_linux` 的分支 189 处、分布在 51 个文件，`mcpp::toolchain::platform` 的宿主常量（`name`、`host_arch`、库的前后缀等）67 处；在镜像里它们都取 openkal 的值，镜像在 Windows 上会按非 Windows 行事。§2 第 16a 条「其余经 `mcpplibs.os`」只对系统调用成立 | 宿主的事实改为运行期回答：`mcpp.toolchain.platform` 的宿主常量改为函数（原生目标上仍是常量表达式，镜像里问 `mcpplibs::os::host()`），约定取 `mcpplibs::os::conventions()`；按宿主分支的代码改为运行期的分支，需要某个系统的模块时用 `mcpplibs.os` 的各系统模块（镜像里同样提供）。这是 M10 的主体 |
+| 锁的互斥（D28） | 本机实测：一个进程持有文件的 `flock` 时，另一个进程对同一文件的 OFD 写锁成功（Linux 上两者互不排斥）；openkal-linux 的 `kal_fs_lock` 用 OFD 锁 | D28：openkal 的整文件锁在 Linux 与 macOS 上同时取 `flock` |
 
 ## 11. 发布顺序
 
@@ -1015,7 +1018,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | M7 | `[xlings]` 的两张表名、`subos = { path }`、第二版的声明、状态的位置 | mcpp | M6 | §5.7 的每条规则一个用例，两种 provider 各一遍 | 完成：两张表名与一份清单一个名字（加载错误，目标选择器同）、`mcpp add` 写进已有的表；`subos = { path }` 由 provider 以 `install_declared` 做成，状态按 provider（registry 在 `.mcpp/.xlings/`，复用在文件旁的 `.xlings/` 并给子进程 `XLINGS_PROJECT_DIR`、`XLINGS_PROJECT_SUBOS`）；拒绝 `environment-declaration`、提示 `xlings-toml-unused`；e2e 各规则的用例，内置一遍、复用（替身）一遍；SPEC-004 §4.9、docs/23 |
 | M8 | 进程内的传输（libxlings）；三处钉版；`main` 的 worker；取得 xlings 二进制的链路删除 | mcpp | M5、X2 至 X5、X9 的分支、P4 | V17；边界检查 | 进行中：内置 registry 经进程内的传输；端口的 home 级操作改为能力；钉版与取得二进制的代码删除；`main` 的 worker；边界检查管住 `libxlings` 的导入 |
 | M9 | 内置 registry 的入口是 okrun；旧入口的替换（默认环境不迁到机器级的作用域，修订 11） | mcpp | M8、X7 的分支、I3 | V9、V19 | 已完成（本地）：入口、旧入口的替换（含 xlings 一侧旧入口链接的改指）、陈述只在变化时带到 registry、借用的 registry 不陈述入口；V9、V19 本地通过，CI 的升级车道在 M12 |
-| M10 | openkal 目标、`self_command()`、默认平台、启动器的启动名 | mcpp | I3、P3 | 镜像形态的 mcpp 自构建；V1 的预算 | 未开始 |
+| M10 | openkal 目标、`self_command()`、默认平台、启动器的启动名、宿主事实改为运行期（§10「镜像形态的宿主判断」）、锁的互斥（D28） | mcpp、openkal-linux、openkal-macos | I3、P3 | 镜像形态的 mcpp 自构建；V1 的预算 | 进行中：默认平台与启动名已在前面的提交完成；openkal 的清单行与 `src/native/openkal` 已加 |
 | M11 | iOS：宿主图的环境、真机的脚本与层级 | mcpp | P5 | `ci-macos-ios` 的新断言；真机的脚本是 SKIP | 未开始 |
 | M12 | CI 的车道：一致性测试、复用与版本差、故障注入、镜像车道、升级的两个方向、Luban 系统里的复用 | mcpp | M6 至 M10 | 各车道通过；V20 | 未开始 |
 | M13 | 发布的四段、全部取包的 workflow、渠道的工具 | mcpp | M9、M10 | 候选在四个宿主上通过 bundle 与 okb 两条入口 | 未开始 |
