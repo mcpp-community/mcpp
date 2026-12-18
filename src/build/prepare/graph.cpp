@@ -319,24 +319,44 @@ std::expected<void, std::string> validateForwards(
     // trip: a `branch` reference is compared by name here, and the two
     // clones it may eventually resolve to are a question `resolveSemver`-style
     // ANSWERING code, not this IDENTITY code, would have to ask.
+// An archive's member as a source (D12): the archive by its sha256 and the
+// member's directory relative to the copy's root, so the copies of one archive
+// that several entries unpack apart name one source.
+static std::string archive_member_ref(const PrepareState::SourceArchive& a, const std::filesystem::path& rel) {
+    return std::format("archive:{}/{}", a.sha256, rel.lexically_normal().generic_string());
+}
+
+// The archive member the package in `slot` is, when it was read from an archive.
+static std::optional<std::string> slot_archive_ref(const PrepareState& state, std::size_t slot) {
+    const auto a = state.archiveOfSlot.find(slot);
+    if (a == state.archiveOfSlot.end() || slot + 1 >= state.packages.size()) return std::nullopt;
+    const auto rel = mcpp::libs::path_identity::beneath(state.packages[slot + 1].root, a->second.root);
+    if (!rel) return std::nullopt;
+    return archive_member_ref(a->second, *rel);
+}
+
 static std::string sourceRefOf(
         PrepareState& state,
         const std::string& kind,
         const mcpp::manifest::DependencySpec& s,
-        const std::filesystem::path& resolveRoot,
-        const std::string& originalConstraint) {
+        const WorkItem& item) {
         if (kind == "git") {
             return std::format("{}#{}={}", s.git, s.gitRefKind, s.gitRev);
         }
         if (kind == "path") {
             std::filesystem::path p = s.path;
-            auto base = resolveRoot.empty() ? *state.root : resolveRoot;
+            auto base = item.resolveRoot.empty() ? *state.root : item.resolveRoot;
             if (p.is_relative()) p = base / p;
+            // Inside the archive its consumer was read from, a path names the
+            // archive's member (D12), not the copy's directory.
+            if (auto a = state.archiveOfSlot.find(item.consumerDepIndex); a != state.archiveOfSlot.end())
+                if (auto rel = mcpp::libs::path_identity::beneath(p, a->second.root))
+                    return archive_member_ref(a->second, *rel);
             return mcpp::libs::path_identity::key(mcpp::libs::path_identity::resolved(p));
         }
         // "version": the constraint as authored; empty means unconstrained,
         // matching `addrset::unify`'s treatment of a bare-name claim.
-        return originalConstraint.empty() ? std::string("*") : originalConstraint;
+        return item.originalConstraint.empty() ? std::string("*") : item.originalConstraint;
 }
 
 // The worklist's per-item locals that cross a step boundary within one
@@ -527,8 +547,7 @@ step4b_resolve_identity(PrepareState& state, WorklistItemCtx& ctx) {
         // A second key over a source that is already resolved takes the
         // identity resolved there; its manifest is not loaded again.
         if (sourceKind != "version") {
-            const auto source = sourceRefOf(state, sourceKind, spec, item.resolveRoot,
-                                            item.originalConstraint);
+            const auto source = sourceRefOf(state, sourceKind, spec, item);
             // A key naming another package of the same repository is that
             // member, not a second key over the root's identity (#649 E7).
             bool namesMember = false;
@@ -735,6 +754,11 @@ step4b_replace_slot_version(PrepareState& state, WorklistItemCtx& ctx,
         makePackageRoot(state, newRoot, *state.dep_manifests[it->second.depIndex]);
     if (!mergedPackage) return std::unexpected(mergedPackage.error());
     state.packages[it->second.depIndex + 1] = std::move(*mergedPackage);
+    // The version merged to is read from its own archive (D12).
+    if (auto a = state.archiveOfRoot.find(newRoot.lexically_normal()); a != state.archiveOfRoot.end())
+        state.archiveOfSlot.insert_or_assign(it->second.depIndex, a->second);
+    else
+        state.archiveOfSlot.erase(it->second.depIndex);
     if (auto sm = sync_mutex_group_target_manifest(state, it->second.depIndex + 1); !sm)
         return std::unexpected(sm.error());
     recordDependencyEdge(state, item.consumerDepIndex,
@@ -1159,6 +1183,37 @@ step4b_widen_features(PrepareState& state, std::size_t depIndex, const WorkItem&
     return {};
 }
 
+// Whether a request of one kind names the archive member the record of the
+// other kind holds (D12): a path edge inside an index archive and the record of
+// a version whose payload is that member, or a request by version whose
+// constraint admits the version of a path record's member and whose entry for
+// that version is the same archive.
+static bool archive_member_answers(PrepareState& state, const WorklistItemCtx& ctx,
+                                   const ResolvedRecord& rec) {
+    const auto& item = ctx.item;
+    if (ctx.sourceKind == "path" && rec.source == "version") {
+        const auto held = slot_archive_ref(state, rec.depIndex);
+        return held && *held == sourceRefOf(state, "path", item.spec, item);
+    }
+    constexpr std::string_view kArchive = "archive:";
+    if (ctx.sourceKind != "version" || rec.source != "path" || !rec.sourceRef.starts_with(kArchive)
+        || rec.depIndex >= state.dep_manifests.size() || !state.dep_manifests[rec.depIndex])
+        return false;
+    const auto& version = state.dep_manifests[rec.depIndex]->package.version;
+    if (!item.originalConstraint.empty()) {
+        const auto req = mcpp::version_req::parse_req(item.originalConstraint);
+        const auto ver = mcpp::version_req::parse_version(version);
+        if (!req || !ver || !mcpp::version_req::matches(*req, *ver)) return false;
+    }
+    const auto sha = rec.sourceRef.substr(kArchive.size(), rec.sourceRef.find('/') - kArchive.size());
+    const auto lua = state.readStrictLuaForCandidate({
+        .namespace_ = ctx.key.ns.empty() ? std::string(mcpp::pm::kDefaultNamespace) : ctx.key.ns,
+        .shortName = ctx.key.shortName });
+    if (!lua) return false;
+    return std::ranges::any_of(mcpp::manifest::list_xpkg_version_entries(*lua, *state.targetPlatform),
+        [&](const auto& e) { return e.version == version && e.sha256 == sha; });
+}
+
 static std::expected<void, std::string>
 step4b_handle_already_resolved(PrepareState& state, WorklistItemCtx& ctx,
                                 std::map<ResolvedKey, ResolvedRecord>::iterator it) {
@@ -1175,6 +1230,17 @@ step4b_handle_already_resolved(PrepareState& state, WorklistItemCtx& ctx,
             // A package is dev-only until some non-dev consumer wants it. Order
             // of arrival must not decide, so this is an AND over every request.
             it->second.devOnly = it->second.devOnly && item.devOnly;
+            // ONE ARCHIVE MEMBER BY VERSION AND BY PATH (D12, mcpp#1098): a
+            // path edge inside an index archive and a request by version whose
+            // entry is that archive name one source; the slot that holds it
+            // answers both, as for two requests of one kind.
+            if (it->second.source != sourceKind && archive_member_answers(state, ctx, it->second)) {
+                if (it->second.depIndex + 1 < state.packages.size())
+                    recordDependencyEdge(state, item.consumerDepIndex, it->second.depIndex + 1,
+                                         spec, item.fromBuildTable, name, item.targetRowOnly, item.scope,
+                                         item.mutexGroupInstance);
+                return step4b_widen_features(state, it->second.depIndex, item, spec);
+            }
             // Conflict detection: a KIND clash (`path`/`git`/`version` differ).
             // Rows 4 and 5 of the decision table in the 2026-09-13-630 record
             // §2.2. Two non-root requesters keep the outright refusal (row
@@ -1270,8 +1336,7 @@ step4b_handle_already_resolved(PrepareState& state, WorklistItemCtx& ctx,
                     sourceKind, item.requestedBy,
                     sourceKind == "version" ? item.originalConstraint
                                             : sourceRefOf(state, sourceKind, spec,
-                                                          item.resolveRoot,
-                                                          item.originalConstraint)),
+                                                          item)),
                     std::format("declare '{}{}{}' in the root to choose the other.",
                         key.ns, key.ns.empty() ? "" : ".", key.shortName));
 
@@ -1299,7 +1364,7 @@ step4b_handle_already_resolved(PrepareState& state, WorklistItemCtx& ctx,
             // order").
             if (sourceKind != "version") {
                 const std::string incomingRef =
-                    sourceRefOf(state, sourceKind, spec, item.resolveRoot, item.originalConstraint);
+                    sourceRefOf(state, sourceKind, spec, item);
                 if (incomingRef != it->second.sourceRef) {
                     const bool existingIsRoot = it->second.fromRoot;
                     const bool incomingIsRoot = state.declaredByRoot(item.consumerDepIndex);
@@ -1374,7 +1439,7 @@ step4b_adopt_slot(PrepareState& state, WorklistItemCtx& ctx) {
     const auto& key = ctx.key;
     const auto& spec = item.spec;
     const std::string source = ctx.sourceKind == "version" ? std::string{}
-        : sourceRefOf(state, ctx.sourceKind, spec, item.resolveRoot, item.originalConstraint);
+        : sourceRefOf(state, ctx.sourceKind, spec, item);
     const ResolvedRecord* held = nullptr;
     for (auto const& [k, r] : state.resolved) {
         if (k.scope == key.scope || k.ns != key.ns || k.shortName != key.shortName
@@ -1511,14 +1576,34 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
                                                            name, spec.git, spec.gitRev));
                 }
             }
+            // A branch is answered once per resolution (mcpp#1089): by the
+            // lock's entry of this package, else by the lock's entry of any
+            // package of the same branch, else by the remote; every later
+            // package of the branch takes that commit. Answered per package,
+            // a lock that held one package of a repository and not another,
+            // or a branch that moved between two `ls-remote`s, put two
+            // checkouts of one repository in one graph, and a path edge inside
+            // one of them no longer reached the git dependency on its target.
+            const std::string branchKey = std::format("{}#branch={}", spec.git, spec.gitRev);
+            const auto lockedFor = [&](const mcpp::pm::LockedGitSource& a) {
+                return a.url == spec.git && a.refKind == spec.gitRefKind
+                    && a.ref == spec.gitRev && a.resolvedCommit;
+            };
+            const mcpp::pm::LockedGitSource* locked = nullptr;
+            if (spec.gitRefKind == "branch" && !state.gitBranchCommits.contains(branchKey)) {
+                if (auto it = state.gitLockAnchors.find(lockKey);
+                    it != state.gitLockAnchors.end() && lockedFor(it->second))
+                    locked = &it->second;
+                for (auto const& [_, anchor] : state.gitLockAnchors)
+                    if (!locked && lockedFor(anchor)) locked = &anchor;
+            }
             if (spec.gitRefKind == "branch") {
-                auto it = state.gitLockAnchors.find(lockKey);
-                if (it != state.gitLockAnchors.end()
-                    && it->second.url     == spec.git
-                    && it->second.refKind == spec.gitRefKind
-                    && it->second.ref     == spec.gitRev
-                    && it->second.resolvedCommit) {
-                    resolvedGitRev = *it->second.resolvedCommit;
+                if (auto held = state.gitBranchCommits.find(branchKey);
+                    held != state.gitBranchCommits.end()) {
+                    resolvedGitRev = held->second.commit;
+                    fromLock = held->second.fromLock;
+                } else if (locked) {
+                    resolvedGitRev = *locked->resolvedCommit;
                     fromLock = true;
                 } else {
                     if (offline)
@@ -1545,6 +1630,8 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
                             "git branch '{}' not found in '{}'",
                             spec.gitRev, spec.git));
                 }
+                state.gitBranchCommits.try_emplace(branchKey,
+                    PrepareState::BranchCommit{ resolvedGitRev, fromLock });
             }
 
             // ── 2. is it on disk ──
@@ -1670,7 +1757,7 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
             // A clone this run used (`mcpp fetch --to` carries it).
             mcpp::effects::note_git_used({spec.git, resolvedGitRev, gitRoot});
             state.gitCloneBySource.try_emplace(
-                sourceRefOf(state, "git", spec, item.resolveRoot, item.originalConstraint),
+                sourceRefOf(state, "git", spec, item),
                 GitClone{ gitRoot, spec.git, spec.gitRefKind, spec.gitRev });
             if (auto member = state.gitMemberDeclaring(gitRoot, key)) {
                 gitMember = *member;
@@ -1958,6 +2045,16 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
         // by depIndex (the SemVer merger needs to overwrite the slot).
         state.dep_manifests.push_back(
             std::make_unique<mcpp::manifest::Manifest>(std::move(*ctx.dep_manifest)));
+        // The archive the package was read from (D12): a version dependency's
+        // own, or its consumer's when a path edge stays inside that archive.
+        if (sourceKind == "version") {
+            if (auto a = state.archiveOfRoot.find(ctx.dep_root.lexically_normal()); a != state.archiveOfRoot.end())
+                state.archiveOfSlot.insert_or_assign(state.dep_manifests.size() - 1, a->second);
+        } else if (sourceKind == "path") {
+            if (auto a = state.archiveOfSlot.find(item.consumerDepIndex);
+                a != state.archiveOfSlot.end() && mcpp::libs::path_identity::beneath(ctx.dep_root, a->second.root))
+                state.archiveOfSlot.insert_or_assign(state.dep_manifests.size() - 1, a->second);
+        }
         state.dep_cache_identities.push_back({
             .indexName   = state.cache_index_name(key.ns),
             .packageName = name,
@@ -2019,7 +2116,7 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
             auto identity = key;
             identity.scope.clear();
             state.identityBySource.emplace(
-                sourceRefOf(state, sourceKind, spec, item.resolveRoot, item.originalConstraint)
+                sourceRefOf(state, sourceKind, spec, item)
                     + (gitMember.empty() ? std::string{} : "#member=" + gitMember),
                 identity);
             state.declaringManifest[identity] = DeclaringManifest{ manifestPath, namespaceDeclared };
@@ -2029,8 +2126,7 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
             .constraint        = sourceKind == "version" ? item.originalConstraint : "",
             .requestedBy       = item.requestedBy,
             .source            = sourceKind,
-            .sourceRef         = sourceRefOf(state, sourceKind, spec, item.resolveRoot,
-                                             item.originalConstraint),
+            .sourceRef         = sourceRefOf(state, sourceKind, spec, item),
             .fromRoot          = state.declaredByRoot(item.consumerDepIndex),
             .fromSelectedMember = item.consumerDepIndex != kMainConsumer
                                   && state.declaredByRoot(item.consumerDepIndex),

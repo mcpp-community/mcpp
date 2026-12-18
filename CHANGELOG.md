@@ -81,6 +81,17 @@
   provider C++ runtime was refused as if nothing were written), and the published member states
   it. A key of `[build]` or `[workspace.build]` written with a value of the wrong type is a load
   error, not a key read as absent (mcpp#1091).
+- A branch of a git repository is one commit in a resolution: the lock's commit of any package of
+  that branch, else the commit the first package read from the remote, for every package of it. A
+  lock written by a selection (`-p`) held one package of a repository; after the branch moved, a
+  second package of it was resolved at the new tip, and a path edge inside its checkout was refused
+  as a second source of the first. `mcpp update <package>` drops the entries of the package's branch
+  together, so the branch advances for all of them (SPEC-001 §5.6; mcpp#1089).
+- A package read from an index archive is that archive's member at a relative path, whichever copy
+  it was read from: two entries of one repository name one archive and each is unpacked apart, and
+  a path edge between two members reached two directories, reported as a source override per
+  member. A request by version and a path edge inside the archive name one package when the entry
+  of that version is the same archive (SPEC-001 §5.6; mcpp#1098).
 - A graph-supplied C++ runtime on a PE row of the MSVC ABI no longer compiles with
   `-fdwarf-exceptions` and `-femulated-tls`: clang refused the first for `x86_64-pc-windows-msvc`, and
   the MSVC runtime defines no `__emutls_get_address`. The two flags are the MinGW-style PE rows' only

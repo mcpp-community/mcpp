@@ -40,6 +40,13 @@ void library_repository(const fs::path& dir, std::string_view name, std::string_
 
 bool failed(const e2e::outcome& r) { return r.started && r.status != 0; }
 
+// How many times `text` holds `what`.
+std::size_t occurrences(std::string_view text, std::string_view what) {
+    std::size_t n = 0;
+    for (auto at = text.find(what); at != std::string_view::npos; at = text.find(what, at + what.size())) ++n;
+    return n;
+}
+
 E2E git_deps{"git", s::home_fixture, [] {
     "24 git dependency"_test[s::fresh_sandbox] = [] {
         // A git dependency is cloned to $MCPP_HOME/git/<hash>/ and treated as a path dependency;
@@ -372,6 +379,48 @@ int main() {
         auto run2 = app.mcpp({"run"});
         expect(fatal(e2e::succeeded(run2))) << "C: the program did not run after the update";
         expect(e2e::contains(s::text(run2), "value 2")) << "C: the build after mcpp update did not take the branch's tip";
+    };
+
+    "1089 one branch of a repository is one commit in a resolution"_test[s::gcc] = [] {
+        // mcpp#1089: a workspace reaches two packages of one repository by one branch, and one of
+        // them reaches the other by path. A lock written by a selection holds only the first; after
+        // the branch moved, the second was resolved at the new tip, so one graph held two commits
+        // of one branch. Every package of the branch now takes the lock's commit, and `mcpp
+        // update` of one of them advances the branch for all.
+        const auto tmp = s::case_dir();
+        s::project repo{tmp / "repo", {{"mcpp.toml", "[workspace]\nmembers = [\"p\", \"q\"]\n"},
+                                       {"p/mcpp.toml", "[package]\nname      = \"p\"\nnamespace = \"r1089\"\nversion   = \"0.1.0\"\n[targets.p]\nkind = \"lib\"\n"},
+                                       {"p/src/p.cppm", "export module r1089.p;\nexport int p_value() { return 1; }\n"},
+                                       {"q/mcpp.toml", "[package]\nname      = \"q\"\nnamespace = \"r1089\"\nversion   = \"0.1.0\"\n[targets.q]\nkind = \"lib\"\n[dependencies]\nr1089.p = { path = \"../p\" }\n"},
+                                       {"q/src/q.cppm", "export module r1089.q;\nimport r1089.p;\nexport int q_value() { return p_value() + 1; }\n"}}};
+        git(repo.dir(), {"init", "--quiet", "-b", "main"});
+        git(repo.dir(), {"add", "-A"});
+        git(repo.dir(), {"commit", "--quiet", "-m", "one"});
+        const auto url = "file://" + repo.dir().generic_string();
+        auto member = [&](std::string_view name, std::string_view dep) {
+            return std::format("[package]\nname    = \"{0}\"\nversion = \"0.1.0\"\n[targets.{0}]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n[dependencies]\n{1} = {{ git = \"{2}\", branch = \"main\" }}\n", name, dep, url);
+        };
+        s::project ws{tmp / "ws", {{"mcpp.toml", "[workspace]\nmembers = [\"m1\", \"m2\"]\n"},
+                                   {"m1/mcpp.toml", member("m1", "r1089.p")},
+                                   {"m1/src/main.cpp", "import r1089.p;\nint main() { return p_value() == 1 ? 0 : 1; }\n"},
+                                   {"m2/mcpp.toml", member("m2", "r1089.q")},
+                                   {"m2/src/main.cpp", "import r1089.q;\nint main() { return q_value() == 2 ? 0 : 1; }\n"}}};
+        expect(fatal(e2e::succeeded(ws.mcpp({"build", "-p", "m1"})))) << "the selection's build";
+        const auto one = git(repo.dir(), {"rev-parse", "HEAD"});
+        repo.write("NOTES", "a commit that changes no package\n");
+        git(repo.dir(), {"add", "-A"});
+        git(repo.dir(), {"commit", "--quiet", "-m", "two"});
+        const auto two = git(repo.dir(), {"rev-parse", "HEAD"});
+        auto whole = ws.mcpp({"build"});
+        expect(fatal(e2e::succeeded(whole))) << "A: the whole workspace after the branch moved";
+        expect(s::lacks(s::text(whole), "declared as")) << "A: a source override was reported";
+        const auto lock = ws.read("mcpp.lock");
+        expect(eq(occurrences(lock, "branch=main@" + one), std::size_t{2})) << "A: the lock does not hold both packages at the locked commit\n" << lock;
+        expect(s::lacks(lock, two)) << "A: a package of the branch moved to the new tip\n" << lock;
+        expect(fatal(e2e::succeeded(ws.mcpp({"update", "r1089.q"})))) << "B: mcpp update of one package";
+        expect(fatal(e2e::succeeded(ws.mcpp({"build"})))) << "B: the build after the update";
+        const auto updated = ws.read("mcpp.lock");
+        expect(eq(occurrences(updated, "branch=main@" + two), std::size_t{2})) << "B: the update did not advance the branch for both packages\n" << updated;
     };
 
     "1084 a build program's git branch is described at the project's locked commit"_test[s::gcc] = [] {

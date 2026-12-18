@@ -1322,6 +1322,12 @@ step4a_load_version_dep_read_manifest(PrepareState& state, LoadVersionDepCtx& ct
         if (loaded->inlineForm) warn_unknown_xpkg_keys(loaded->manifest, depName);
         std::optional<mcpp::manifest::Manifest> manifest = std::move(loaded->manifest);
         std::filesystem::path effRoot = loaded->root;
+        // The archive this payload unpacks (D12): a path edge inside it names
+        // the archive's member, whichever entry's copy it was read from.
+        for (auto const& e : mcpp::manifest::list_xpkg_version_entries(*ctx.luaContent, *state.targetPlatform))
+            if (e.version == version && !e.alias && !e.sha256.empty())
+                state.archiveOfRoot.insert_or_assign(effRoot.lexically_normal(),
+                                                     PrepareState::SourceArchive{ e.sha256, verRoot });
 
         if (auto r = materialize_generated_files(effRoot, *manifest); !r) {
             return std::unexpected(std::format(

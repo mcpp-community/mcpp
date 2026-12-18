@@ -657,6 +657,34 @@ struct PrepareState {
     }
     std::vector<PlanNote> planNotes;
     std::map<std::string, mcpp::pm::LockedGitSource> gitLockAnchors;
+    // ONE COMMIT FOR ONE BRANCH OF A REPOSITORY IN ONE RESOLUTION (mcpp#1089):
+    // `<url>#branch=<name>` to the commit the first package of that branch
+    // resolved, and whether mcpp.lock gave it. Every later package of the same
+    // branch takes it, so a path dependency inside one checkout and a git
+    // dependency on the same member name one commit and one source.
+    struct BranchCommit {
+        std::string commit;
+        bool        fromLock = false;
+    };
+    std::map<std::string, BranchCommit> gitBranchCommits;
+    // THE ARCHIVE A PACKAGE WAS READ FROM (design 2026-12-18 D12, mcpp#1098).
+    // An index entry's payload is one archive unpacked, the archive named by
+    // the sha256 its descriptor states; a package inside it is that archive's
+    // member at a relative path, whichever copy of the archive it was read
+    // from. Several entries of one repository name one archive and each is
+    // unpacked apart, so a path edge between two members reached two
+    // directories and was taken for two sources. `root` is the copy's
+    // directory. A package read from the project's tree has none, and a
+    // checkout is named by its commit already.
+    struct SourceArchive {
+        std::string           sha256;
+        std::filesystem::path root;
+    };
+    // By dependency slot, for the packages read from an archive.
+    std::map<std::size_t, SourceArchive> archiveOfSlot;
+    // By the package root a version dependency was loaded at, as the loader
+    // read it from the descriptor; the slot takes it when it is filled.
+    std::map<std::filesystem::path, SourceArchive> archiveOfRoot;
     // The versions mcpp.lock records for the packages the platform put in the
     // graph (`origin = "platform"`), by qualified name: a platform selected by a
     // series (`^0.24`) is taken at the recorded release while it satisfies the

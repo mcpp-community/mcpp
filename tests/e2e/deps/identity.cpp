@@ -120,6 +120,67 @@ E2E identity{"identity", s::home_fixture, [] {
         expect(eq(fw.size(), std::size_t{1})) << "B: demo.fw@0.1.0 recorded " << fw.size() << " times";
         expect(!fw.empty() && fw[0]["package"]["source"].get<std::string>().starts_with("path+")) << "B: the path dependency's source is not path+";
     };
+
+    "1098 the members of one index archive are one source in every copy"_test[s::gcc][s::fresh_sandbox] = [] {
+        // mcpp#1098, design 2026-12-18 D12. Two index entries name one archive (Form A, one
+        // repository) and each is unpacked apart. Inside it, `a` and `b` reach `common` by path,
+        // and `b` reaches `a` by path while the application asks for `a` by version. The member is
+        // the archive's at a relative path, whichever copy it was read from: no source override is
+        // reported, `common` is compiled once, and the request by version and the path edge name
+        // one package because the entry of that version is the same archive.
+        const auto tmp = s::case_dir();
+        (void)s::case_home(s::home::inherited);
+        const std::string sha(64, 'a');
+        auto descriptor = [&](std::string_view name) {
+            return std::format(R"(package = {{
+    spec = "1",
+    namespace = "r1098",
+    name = "{0}",
+    description = "a member of one repository's archive",
+    licenses = {{"MIT"}},
+    type = "package",
+    xpm = {{
+        linux   = {{ ["1.0.0"] = {{ url = "https://example.invalid/repo-1.0.0.tar.gz", sha256 = "{1}" }} }},
+        macosx  = {{ ["1.0.0"] = {{ url = "https://example.invalid/repo-1.0.0.tar.gz", sha256 = "{1}" }} }},
+        windows = {{ ["1.0.0"] = {{ url = "https://example.invalid/repo-1.0.0.tar.gz", sha256 = "{1}" }} }},
+    }},
+    mcpp = "repo-1.0.0/{0}/mcpp.toml",
+}}
+)", name, sha);
+        };
+        s::project index(tmp / "index", {{"pkgs/a/r1098.a.lua", descriptor("a")}, {"pkgs/b/r1098.b.lua", descriptor("b")}});
+        auto member = [](std::string_view name, std::string_view deps) {
+            return std::format("[package]\nnamespace = \"r1098\"\nname      = \"{0}\"\nversion   = \"1.0.0\"\n[targets.{0}]\nkind = \"lib\"\n[dependencies]\n{1}", name, deps);
+        };
+        s::project app(tmp / "app", {
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\nr1098 = {{ path = \"{}\" }}\n\n[dependencies]\nr1098.a = \"1.0.0\"\nr1098.b = \"1.0.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", index.dir().generic_string())},
+            {"src/main.cpp", "import r1098.a;\nimport r1098.b;\nint main() { return a_value() == 41 && b_value() == 42 ? 0 : 1; }\n"}});
+        // The archive, unpacked once for each entry.
+        for (std::string_view entry : {"r1098.a", "r1098.b"}) {
+            const auto copy = std::format(".mcpp/.xlings/data/xpkgs/{}/1.0.0/repo-1.0.0", entry);
+            app.write(copy + "/common/mcpp.toml", member("common", ""));
+            app.write(copy + "/common/src/common.cppm", "export module r1098.common;\nexport int common_value() { return 40; }\n");
+            app.write(copy + "/a/mcpp.toml", member("a", "r1098.common = { path = \"../common\" }\n"));
+            app.write(copy + "/a/src/a.cppm", "export module r1098.a;\nimport r1098.common;\nexport int a_value() { return common_value() + 1; }\n");
+            app.write(copy + "/b/mcpp.toml", member("b", "r1098.common = { path = \"../common\" }\nr1098.a = { path = \"../a\" }\n"));
+            app.write(copy + "/b/src/b.cppm", "export module r1098.b;\nimport r1098.a;\nexport int b_value() { return a_value() + 1; }\n");
+        }
+        auto r = app.mcpp({"run"}, {.where = s::home::inherited});
+        expect(fatal(e2e::succeeded(r))) << "the application over two copies of one archive: " << s::text(r);
+        expect(s::lacks(s::text(r), "is declared as")) << "a source override was reported: " << s::text(r);
+        expect(eq(s::lines_with(s::text(r), "Compiling common v1.0.0").size(), std::size_t{1})) << "common was not compiled once: " << s::text(r);
+
+        // The entry of the version is another archive: the path edge is another source.
+        index.write("pkgs/a/r1098.a.lua", [&] {
+            auto other = descriptor("a");
+            for (auto at = other.find(sha); at != std::string::npos; at = other.find(sha, at)) other.replace(at, sha.size(), std::string(64, 'b'));
+            return other;
+        }());
+        app.remove("target");
+        auto o = app.mcpp({"build"}, {.where = s::home::inherited});
+        expect(fatal(e2e::succeeded(o))) << "the build over two archives: " << s::text(o);
+        expect(e2e::contains(s::text(o), "'r1098.a' is declared as a version dep")) << "a version whose entry is another archive was taken for the path's member: " << s::text(o);
+    };
 }};
 
 }  // namespace

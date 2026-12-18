@@ -31,6 +31,7 @@ import mcpp.config;
 import mcpp.fetcher.progress;      // bootstrap progress for load_or_init
 import mcpp.manifest;             // kDefaultNamespace alias
 import mcpp.lockfile;             // load / write (still via shim)
+import mcpp.pm.lock_io;           // parse_git_source: the branch an entry names
 import mcpp.toolchain.platform;
 import mcpp.pm.dep_spec;          // DependencyCoordinate
 import mcpp.pm.dependency_selector; // same candidates the manifest parser derives
@@ -626,8 +627,20 @@ int cmd_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
         if (std::filesystem::exists(lockPath)) {
             auto lock = mcpp::lockfile::load(lockPath);
             if (lock) {
-                std::erase_if(lock->packages,
-                    [&](const auto& p) { return p.name == *only; });
+                // A branch is one commit for every package of its repository in
+                // a resolution (mcpp#1089), so the entries of the same branch
+                // are dropped with the one named, and the branch advances for all.
+                std::optional<mcpp::pm::LockedGitSource> branch;
+                for (auto const& p : lock->packages)
+                    if (p.name == *only)
+                        if (auto g = mcpp::pm::parse_git_source(p.source); g && g->refKind == "branch")
+                            branch = std::move(*g);
+                std::erase_if(lock->packages, [&](const auto& p) {
+                    if (p.name == *only) return true;
+                    if (!branch) return false;
+                    auto g = mcpp::pm::parse_git_source(p.source);
+                    return g && g->url == branch->url && g->refKind == "branch" && g->ref == branch->ref;
+                });
                 // A toolchain by its request (`xim:gcc@16`) or its package
                 // (`gcc`): the next build resolves it again.
                 std::erase_if(lock->toolchains, [&](const auto& t) {
