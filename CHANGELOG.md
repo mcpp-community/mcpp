@@ -53,6 +53,11 @@
   program that dispatches by its name runs through a link to its launcher (SPEC-013 §10, SPEC-014
   §4.3; mcpp#1090). An older mcpp reading the key warns that it is not a runner's key and starts the
   runner as before.
+- `[defines.<MACRO>] default = false` puts "undefined" in a macro's domain: nobody writes it, and
+  no `-D` reaches any compile; an edge writes a value, or `false` to keep it undefined, and `false` is
+  a value like any other in the merge (`define-conflict`, `define-decision`, the root's decision). A
+  macro whose default is a value is always defined, and `false` for it is `define-value` (SPEC-004
+  §8.2; mcpp#1096).
 
 ### Changed
 
@@ -65,6 +70,7 @@
   `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.2`, the
   openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, and a package's launchers are built
   over that release of `mcpplibs.os`. mcpp is built from source by 2026.12.13.2 or later.
+
 
 ### Fixed
 

@@ -835,7 +835,10 @@ message.
 #### Assignable macros *(mcpp 2026.12.9.1+)*
 
 A library declares a macro a dependent may set, as a table whose key is the
-macro name. `type` is `integer`, `string`, or `enum`. `default` is required.
+macro name. `type` is `integer`, `string`, or `enum`. `default` is required:
+a value of the type, or `false`, which leaves the macro undefined until an edge
+writes a value (Unreleased) -- the shape of a library that tests `#ifdef
+USER_CONFIG` and reads the value only when it is defined.
 An integer may state `suffix`, `min`, and `max`. `scope` is `interface` (the
 default) or `private`. An enum states `values`.
 
@@ -865,7 +868,11 @@ that value, and two request values are refused (`define-conflict`) until the
 root writes one. The default is not a request. A request that differs from the
 decision is a note. A name the package does not declare is `define-unknown`.
 A value of the wrong type, outside `min` and `max`, or whose rendered word
-contains whitespace is `define-value`.
+contains whitespace is `define-value`. An edge writes `false` to leave a macro
+undefined; that is a value like any other in the merge, accepted only where the
+declaration's default is `false` (a macro whose default is a value is always
+defined, and `false` for it is `define-value`). An undefined macro puts no `-D`
+on any compile, and a `-D` of the same name already there is removed.
 `[target.<selector>.defines.<MACRO>]` may restate `default`, `min`, and `max`.
 
 `mcpp why defines` prints each resolved word and whether it came from the

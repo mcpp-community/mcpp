@@ -752,7 +752,8 @@ defines = ["LEVEL=2", "!TRACE"]       # Windows 上：-DLEVEL=2，且不定义 T
 #### 可赋值宏 *(mcpp 2026.12.9.1+)*
 
 库以宏名为键的表声明一个依赖可以赋值的宏。`type` 是 `integer`、`string` 或
-`enum`。表写出 `default`。整数可以写出 `suffix`、`min` 与 `max`。`scope` 是
+`enum`。表写出 `default`：该类型的一个值，或 `false`，即在有边赋值之前宏不被定义（Unreleased），
+对应以 `#ifdef USER_CONFIG` 判断、定义时才读取其值的库。整数可以写出 `suffix`、`min` 与 `max`。`scope` 是
 `interface`（缺省）或 `private`。枚举写出 `values`。
 
 ```toml
@@ -775,7 +776,9 @@ max     = 256
 与两个值；成员不覆盖工作空间。没有决定时，相等的请求就是该值，两处请求不同则
 拒绝（`define-conflict`），直到根写下唯一的值。缺省不是请求。与决定不同的请求
 是一条 note。包没有声明的名字是 `define-unknown`。类型不符、超出 `min` 与
-`max`，或渲染后的词含空白，是 `define-value`。
+`max`，或渲染后的词含空白，是 `define-value`。边写 `false` 表示不定义该宏；它与其它值一样
+参加合并，只对缺省为 `false` 的宏成立（缺省是一个值的宏总被定义，对它写 `false` 是 `define-value`）。
+未定义的宏不在任何编译上写 `-D`，同名已有的 `-D` 被移除。
 `[target.<selector>.defines.<MACRO>]` 可以改写 `default`、`min` 与 `max`。
 
 `mcpp why defines` 打印每个解析后的词，以及它来自缺省、决定还是请求。声明了

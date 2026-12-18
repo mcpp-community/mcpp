@@ -31,6 +31,7 @@ bool whitespace(std::string_view s) {
 }
 
 std::string render(const Define& def, const Value& v) {
+    if (v.undefined) return {};
     if (def.type == "integer" && v.integer)
         return std::format("{}{}", v.integerValue, def.suffix);
     return v.text;
@@ -39,6 +40,11 @@ std::string render(const Define& def, const Value& v) {
 // What is wrong with `v` for `def`, or empty when the value is one the
 // declaration accepts. The rendered word is one preprocessor token.
 std::string value_problem(const Define& def, const Value& v) {
+    // UNDEFINED ONLY WHERE THE OWNER SAID SO (mcpp#1096): a macro whose
+    // default is a value is one the owner's code reads, defined.
+    if (v.undefined)
+        return def.defaultValue.undefined ? std::string{}
+                                          : "its default is a value, so it is always defined";
     if (def.type == "integer") {
         if (!v.integer) return "the type is integer";
         if (def.hasMin && v.integerValue < def.min) return "it is below min";
@@ -61,6 +67,7 @@ void revalidate(mcpp::manifest::Manifest& m) {
         };
         if (def.hasMin && def.hasMax && def.min > def.max)
             bad("min is greater than max");
+        if (def.defaultValue.undefined) continue;
         if (def.type == "integer" && def.defaultValue.integer) {
             if (def.hasMin && def.defaultValue.integerValue < def.min)
                 bad("default is below min");
@@ -162,8 +169,12 @@ void erase_define(std::vector<std::string>& flags, std::string_view name) {
     });
 }
 
-void put_define(std::vector<std::string>& flags, std::string_view name, std::string_view word) {
+// The macro's one `-D` (any earlier one of the name removed); none where it
+// is undefined.
+void put_define(std::vector<std::string>& flags, std::string_view name, const Value& value,
+                std::string_view word) {
     erase_define(flags, name);
+    if (value.undefined) return;
     flags.push_back(mcpp::manifest::flag_element(std::format("-D{}={}", name, word)));
 }
 
@@ -270,21 +281,24 @@ std::expected<void, std::string> resolve_one(PrepareState& state, std::size_t in
         }
 
         const auto word = render(def, chosen);
-        const bool publish = def.scope == "interface" && word != render(def, def.defaultValue);
-        put_define(pkg.manifest.buildConfig.cflags, name, word);
-        put_define(pkg.manifest.buildConfig.cxxflags, name, word);
-        put_define(pkg.privateBuild.cflags, name, word);
-        put_define(pkg.privateBuild.cxxflags, name, word);
+        // An interface macro reaches consumers when it is not its default: a
+        // value where the default is undefined, never `-D` for an undefined one.
+        const bool publish = def.scope == "interface" && !chosen.undefined && chosen != def.defaultValue;
+        put_define(pkg.manifest.buildConfig.cflags, name, chosen, word);
+        put_define(pkg.manifest.buildConfig.cxxflags, name, chosen, word);
+        put_define(pkg.privateBuild.cflags, name, chosen, word);
+        put_define(pkg.privateBuild.cxxflags, name, chosen, word);
         if (index == 0) {
-            put_define(state.m->buildConfig.cflags, name, word);
-            put_define(state.m->buildConfig.cxxflags, name, word);
+            put_define(state.m->buildConfig.cflags, name, chosen, word);
+            put_define(state.m->buildConfig.cxxflags, name, chosen, word);
         }
         if (publish) {
-            put_define(pkg.publicUsage.cflags, name, word);
-            put_define(pkg.publicUsage.cxxflags, name, word);
+            put_define(pkg.publicUsage.cflags, name, chosen, word);
+            put_define(pkg.publicUsage.cxxflags, name, chosen, word);
         }
         state.defineResolutions.push_back(DefineResolution{
-            .package = owner, .macro = name, .value = word, .source = source,
+            .package = owner, .macro = name, .value = chosen.undefined ? std::string("false") : word,
+            .source = source,
         });
     }
     return {};

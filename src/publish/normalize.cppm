@@ -230,13 +230,15 @@ struct Walk {
                 defs = cur->second.as_table();
             bool write = false;
             for (auto const& [name, value] : s.defines) {
-                t::Value want = value.integer ? t::Value{value.integerValue}
+                t::Value want = value.undefined ? t::Value{false}
+                              : value.integer ? t::Value{value.integerValue}
                                               : t::Value{value.text};
                 auto have = defs.find(name);
                 const bool same = have != defs.end()
-                    && ((value.integer && have->second.is_int()
-                         && have->second.as_int() == value.integerValue)
-                        || (!value.integer && have->second.is_string()
+                    && ((value.undefined && have->second.is_bool() && !have->second.as_bool())
+                        || (!value.undefined && value.integer && have->second.is_int()
+                            && have->second.as_int() == value.integerValue)
+                        || (!value.undefined && !value.integer && have->second.is_string()
                             && have->second.as_string() == value.text));
                 if (!same) {
                     defs[name] = std::move(want);

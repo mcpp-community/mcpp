@@ -5,10 +5,10 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.35 |
-| **最后修改** | 2026-12-16 |
+| **版本** | 1.36 |
+| **最后修改** | 2026-12-18 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.16.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.16.1;v1.36 条款 Unreleased |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -594,11 +594,11 @@ mcpp 2026.9.26.2,#703)。**
 
 ### 8.2 可赋值宏
 
-`[defines.<MACRO>]` 声明一个可赋值宏。`MACRO` **必须**是 C 标识符。表的键是 `type`、`default`、`suffix`、`min`、`max`、`scope`、`values`。`type` **必须**是 `integer`、`string` 或 `enum`。`default` **必须**写出。`suffix` 只用于 `integer`,**必须**匹配 `[A-Za-z][A-Za-z0-9]*`。`min` 与 `max` 是闭区间,只用于 `integer`,`min` **禁止**大于 `max`。`scope` 是 `interface`(缺省)或 `private`。`enum` **必须**写出 `values`,`default` **必须**是其中之一。
+`[defines.<MACRO>]` 声明一个可赋值宏。`MACRO` **必须**是 C 标识符。表的键是 `type`、`default`、`suffix`、`min`、`max`、`scope`、`values`。`type` **必须**是 `integer`、`string` 或 `enum`。`default` **必须**写出;它是该类型的值,或 `false`:宏的值域含「未定义」,无人赋值时不定义(Unreleased,mcpp#1096)。`suffix` 只用于 `integer`,**必须**匹配 `[A-Za-z][A-Za-z0-9]*`。`min` 与 `max` 是闭区间,只用于 `integer`,`min` **禁止**大于 `max`。`scope` 是 `interface`(缺省)或 `private`。`enum` **必须**写出 `values`,`default` **必须**是其中之一。
 
 `[build] defines`、feature 的 `defines` 与 `[target.<selector>.build] defines` 仍是 §8 的固定宏数组。可赋值宏的名字与这些条目的宏名相同是 `define-owner`。
 
-依赖边上的 `defines` 是宏名到值的表。值是 TOML 整数或字符串。未写出的宏不参加合并。包未声明该宏是 `define-unknown`。类型不符、超出 `min` 或 `max`、渲染后的词含空格、制表符或换行,是 `define-value`。字符串内的 `=` 保留。
+依赖边上的 `defines` 是宏名到值的表。值是 TOML 整数、字符串或 `false`(不定义该宏)。`false` 只对缺省为 `false` 的宏成立;缺省是一个值的宏总被定义,对它写 `false` 是 `define-value`(Unreleased)。「未定义」与其它值一样参加相等的合并。未写出的宏不参加合并。包未声明该宏是 `define-unknown`。类型不符、超出 `min` 或 `max`、渲染后的词含空格、制表符或换行,是 `define-value`。字符串内的 `=` 保留。
 
 `[target.<selector>.defines.<MACRO>]` **可以**改写 `default`、`min`、`max`,**禁止**改写其余键;改写其余键是 `define-owner`。未命中的条件不参加合并。多个命中的补丁以后一个为准。声明本身不成立(类型、缺省、`suffix`、`scope`、`min` 与 `max`)是 `define-owner`,即使该宏没有进入声明表。
 
@@ -616,11 +616,11 @@ mcpp 2026.9.26.2,#703)。**
 
 整数渲染为十进制数字与 `suffix` 的拼接。字符串与枚举渲染为声明的文本。诊断里的整数不带 `suffix`,字符串加引号;`mcpp why` 打印渲染后的词。
 
-解析在目标侧阶段结束时完成,在模块扫描与实例摘要之前。每个宏以一个词 `-DNAME=text` 进入该包自己的 C 与 C++ 编译,包括缺省。同一宏名上已有的单词 `-D` 或 `/D` 被替换。`scope` 为 `interface` 且渲染结果不同于缺省时,同一词进入使用需求;缺省或 `private` 不进入。然后使用需求按既有规则重算一次。
+解析在目标侧阶段结束时完成,在模块扫描与实例摘要之前。每个宏以一个词 `-DNAME=text` 进入该包自己的 C 与 C++ 编译,包括缺省。同一宏名上已有的单词 `-D` 或 `/D` 被替换。解析为未定义的宏不写 `-D`,同名已有的 `-D` 或 `/D` 被移除(Unreleased)。`scope` 为 `interface` 且解析结果不同于缺省时,同一词进入使用需求;缺省、未定义或 `private` 不进入。然后使用需求按既有规则重算一次。
 
 锁文件不增加字段。`--locked` 仍核对解析,不核对这张表。
 
-`mcpp why defines` 是文本:每个已解析的宏一行,写包的限定名、宏、渲染后的词与来源(`default`、`decision`、`request`);没有可赋值宏时写 `(no assignable macro)`。它不进入 `all`。JSON 仍没有这张表的形状。
+`mcpp why defines` 是文本:每个已解析的宏一行,写包的限定名、宏、渲染后的词(未定义写作 `false`)与来源(`default`、`decision`、`request`);没有可赋值宏时写 `(no assignable macro)`。它不进入 `all`。JSON 仍没有这张表的形状。
 
 发布时,不相等的决定拒绝发布(`define-decision`);边上的值不合法拒绝发布(`define-value`)。已经相等的决定,只在成员自己的边的文本与工作空间不同时写到成员的边上。
 
@@ -1104,4 +1104,5 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.33 | 2026-12-06 | mcpp 2026.12.6.2(mcpp#1045):§12 第 3 条根的 `override = true` 包括本次构建选中的成员的依赖表,两处不同的覆盖拒绝。 |
 | 1.34 | 2026-12-09 | mcpp 2026.12.9.1(mcpp#1066、#1065):新增 §8.2 可赋值宏;§9 第 15 条 `defines` 被继承;第 17 条解析后的词进入实例摘要;第 18 条继承的 `PATH` 后缀不进入 home 输出目录的键,点名的变量进入。§7 补第 24、25 条判据。 |
 | 1.35 | 2026-12-16 | mcpp 2026.12.16.1(mcpp#1071):新增 §8.3 互斥特性组(`[feature-mutex-groups.*]`、`[target.<selector>.feature-mutex-groups.*]`、`override = true` 裁决与 `[decisions]`,延迟 `[feature-deps]` 展开与五类拒绝记号);§12 第 3 条补充根级 `override = true` 的相对 `path` 锚点与同源不同 `features` 条目保留规则;§7 补第 26 条判据。 |
+| 1.36 | 2026-12-18 | Unreleased:§8.2 的值域可以含「未定义」,写作 `false`;未定义的宏不写 `-D`,对缺省为值的宏写 `false` 是 `define-value`(mcpp#1096)。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |

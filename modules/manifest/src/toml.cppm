@@ -1275,6 +1275,8 @@ bool define_suffix_ok(std::string_view s) {
 std::optional<mcpp::pm::DefineValue> define_literal(const t::Value& v) {
     if (v.is_int()) return mcpp::pm::DefineValue{.integer = true, .integerValue = v.as_int()};
     if (v.is_string()) return mcpp::pm::DefineValue{.text = v.as_string()};
+    // `false`: the macro is not defined (mcpp#1096). TOML has no null.
+    if (v.is_bool() && !v.as_bool()) return mcpp::pm::DefineValue{.undefined = true};
     return std::nullopt;
 }
 
@@ -1340,8 +1342,11 @@ parse_assignable_define(std::string_view name, const t::Table& table) {
     auto literal = define_literal(def->second);
     if (!literal)
         return std::unexpected(std::format(
-            "[defines.{}] default is an integer or a string [define-owner]", name));
-    if (out.type == "integer") {
+            "[defines.{}] default is an integer, a string, or false (not defined) [define-owner]", name));
+    if (literal->undefined) {
+        // Undefined unless an edge writes a value: the declaration's domain
+        // holds `false`, and the type states what a value is.
+    } else if (out.type == "integer") {
         if (!literal->integer)
             return std::unexpected(std::format(
                 "[defines.{}] default is an integer [define-owner]", name));
@@ -1349,7 +1354,7 @@ parse_assignable_define(std::string_view name, const t::Table& table) {
         return std::unexpected(std::format(
             "[defines.{}] default is a string [define-owner]", name));
     }
-    if (out.type == "enum"
+    if (out.type == "enum" && !literal->undefined
         && std::ranges::find(out.values, literal->text) == out.values.end())
         return std::unexpected(std::format(
             "[defines.{}] default is one of its values [define-owner]", name));
@@ -1368,7 +1373,7 @@ parse_assignable_define(std::string_view name, const t::Table& table) {
     if (out.hasMin && out.hasMax && out.min > out.max)
         return std::unexpected(std::format(
             "[defines.{}] min is greater than max [define-owner]", name));
-    if (out.type == "integer") {
+    if (out.type == "integer" && !out.defaultValue.undefined) {
         if (out.hasMin && out.defaultValue.integerValue < out.min)
             return std::unexpected(std::format(
                 "[defines.{}] default is below min [define-owner]", name));
@@ -1400,9 +1405,10 @@ parse_define_patch(std::string_view where, const t::Table& table, std::string_vi
     }
     if (auto it = table.find("default"); it != table.end()) {
         auto literal = define_literal(it->second);
-        if (!literal)
+        if (!literal || literal->undefined)
             return std::unexpected(std::format(
-                "{} default is an integer or a string [define-owner]", where));
+                "{} default is an integer or a string; whether the macro may be undefined is the "
+                "declaration's [define-owner]", where));
         if (type == "integer" && !literal->integer)
             return std::unexpected(std::format("{} default is an integer [define-owner]", where));
         if (type != "integer" && literal->integer)
@@ -3265,15 +3271,15 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         if (auto it = sub.find("defines"); it != sub.end()) {
             if (!it->second.is_table()) {
                 spec.defineValueErrors.push_back(std::format(
-                    "[{}.\"{}\"] defines is a table of macro names to integers "
-                    "or strings [define-value]", section, fqName));
+                    "[{}.\"{}\"] defines is a table of macro names to integers, "
+                    "strings or false [define-value]", section, fqName));
             } else {
                 for (auto const& [name, val] : it->second.as_table()) {
                     if (auto literal = define_literal(val))
                         spec.defines.emplace(name, *literal);
                     else
                         spec.defineValueErrors.push_back(std::format(
-                            "[{}.\"{}\"] defines.{} is an integer or a string [define-value]",
+                            "[{}.\"{}\"] defines.{} is an integer, a string or false [define-value]",
                             section, fqName, name));
                 }
             }
