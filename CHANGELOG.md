@@ -42,15 +42,41 @@
   mcpp#1071). `mcpp why features` and `mcpp why features --format json` report group states,
   sources, and structured refusal details.
 
+- `mcpp test '!<text>'` leaves out the tests and parts whose name contains `<text>`: beside other
+  patterns it narrows them, alone it selects every other test. A program whose own name is left out is
+  not built, and a selection that leaves nothing is refused as a pattern that matches nothing is
+  (SPEC-017 P4.4; mcpp#1087).
+- A platform's runner states `argv0 = ["--argv0={}"]`, the words that tell the artifact the name it
+  was started under. A package's launcher places them after the runner's program with the name it was
+  itself started under -- the POSIX launcher's `$0`, a link's name when a link was started, and the
+  Windows launcher's own `argv[0]` -- and `mcpp-package.json` records them as `launch.argv0`, so a
+  program that dispatches by its name runs through a link to its launcher (SPEC-013 §10, SPEC-014
+  §4.3; mcpp#1090). An older mcpp reading the key warns that it is not a runner's key and starts the
+  runner as before.
+
 ### Changed
 
 - Library dispatch shares one implementation with program dispatch: artifact identity, output
   validation and terminal/intermediate classification, `-o <directory>/` copying and path-shortened
   reporting have one rule for both. A multi-leg library pack still refuses a provided format,
   because a provider consumes one single-architecture staged tree.
+- mcpp's module wrappers are the `mcpplibs.mwrap` collection's features (`libc`, `zlib`, `zstd`,
+  `xz`) instead of the four archived per-library packages; `mcpplibs.cmdline` is 0.6.0 and
+  `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.2`, the
+  openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, and a package's launchers are built
+  over that release of `mcpplibs.os`. mcpp is built from source by 2026.12.13.2 or later.
 
 ### Fixed
 
+- A graph-supplied C++ runtime on a PE row of the MSVC ABI no longer compiles with
+  `-fdwarf-exceptions` and `-femulated-tls`: clang refused the first for `x86_64-pc-windows-msvc`, and
+  the MSVC runtime defines no `__emutls_get_address`. The two flags are the MinGW-style PE rows' only
+  (mcpp#1100).
+- A host that executes the artifact's architecture (`windows-x86_64` executes `i686`) runs it through
+  the platform's runner for that architecture only where the runner's `hosts` state
+  `<system>-<arch>`; an i686 image leg on x86_64 Windows over a platform whose runner exists for
+  `linux-i686` alone is built, not run, as before 2026.11.22.1, instead of failing the leg. A carrier
+  that cannot be built names the runner's stated hosts before the unbuilt row (mcpp#1085).
 - A pack refused before it writes its products no longer creates the `-o <directory>/`
   directory; the directory is created when the first product is written (SPEC-014 §6).
 - A build program that names a variable of the environment contract (`MCPP_TARGET`,
