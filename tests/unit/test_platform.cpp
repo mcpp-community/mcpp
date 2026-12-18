@@ -579,6 +579,18 @@ UTest the_runner_reaches_the_artifacts_architecture{"PlatformRun/TheRunnerReache
     const bool executesI686 = system == "linux" || system == "windows";
     expect(eq(pf::runner_reach(same, "i686", "x86_64", false, false),
               executesI686 ? R::TargetArchitecture : R::Refused));
+    // mcpp#1085: only where the platform states the runner for `<system>-i686`. A runner stated
+    // for other pairs only is refused here (built, not run), unless an execution host is named.
+    mp::Runner stated = same;
+    stated.hostsSet = true;
+    stated.hosts = {std::format("{}-i686", system), "linux-x86_64"};
+    mp::Runner elsewhere = same;
+    elsewhere.hostsSet = true;
+    elsewhere.hosts = {"freebsd-i686", "linux-x86_64", "windows-x86_64"};
+    expect(eq(pf::runner_reach(stated, "i686", "x86_64", false, false),
+              executesI686 ? R::TargetArchitecture : R::Refused));
+    expect(eq(pf::runner_reach(elsewhere, "i686", "x86_64", false, false), R::Refused));
+    expect(eq(pf::runner_reach(elsewhere, "i686", "x86_64", true, false), R::TargetArchitecture));
 }};
 
 UTest the_execution_table_states_measured_relations{"PlatformRun/TheExecutionTableStatesMeasuredRelations", [] {

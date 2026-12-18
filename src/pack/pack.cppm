@@ -2824,15 +2824,12 @@ struct CarrierBuild {
 std::optional<std::string> unbuilt_carrier(const mcpp::platform::Resolved& platform,
                                            std::string_view system, std::string_view arch,
                                            bool single) {
-    const auto row = program_row(system, arch, single, &platform);
-    if (!row_is_built(row, &platform))
-        return std::format("{}'s carrier is built as a program of {}-{} ({}), and this mcpp builds "
-                           "no program for that row", platform.display(), system, arch, row.triple);
     // A CARRIER THAT NAMES NO HOSTS EXISTS WHERE THE PLATFORM'S RUNNER DOES: it is
     // the runner's program with an image inside, and `runner.hosts` states where
     // the platform's programs exist. A row this mcpp builds is not thereby a
     // system the platform implements (aarch64-windows-gnu builds; openkal-windows
-    // is an x86_64 implementation).
+    // is an x86_64 implementation). Asked first, since it is the reason where
+    // both hold (mcpp#1085: an i686 leg on Windows named the unbuilt row).
     const auto pair = std::format("{}-{}", system, arch);
     auto const* c = platform.active ? mcpp::manifest::platform::carrier_for(platform.fields, pair) : nullptr;
     auto const& run = platform.fields.runner;
@@ -2842,6 +2839,10 @@ std::optional<std::string> unbuilt_carrier(const mcpp::platform::Resolved& platf
         return std::format("{}'s carrier states no hosts, and its runner exists for {}, not {} "
                            "(runner.hosts)", platform.display(), hosts, pair);
     }
+    const auto row = program_row(system, arch, single, &platform);
+    if (!row_is_built(row, &platform))
+        return std::format("{}'s carrier is built as a program of {}-{} ({}), and this mcpp builds "
+                           "no program for that row", platform.display(), system, arch, row.triple);
     return std::nullopt;
 }
 
