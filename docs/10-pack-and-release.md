@@ -904,7 +904,11 @@ The other legs are planned one after another and built at once
 directory, picks the architecture directory from `uname -m` (`x86_64`, `amd64`
 → `x86_64`; `aarch64`, `arm64` → `aarch64`), hands a Git Bash, MSYS or Cygwin
 shell to `bin/<name>.exe`, and starts the runner on the image there with its
-own arguments. A package that carries its runner starts the one in
+own arguments. Where the platform's runner states `argv0` (Unreleased; docs/35),
+the launchers tell the image the name they were started under -- the POSIX
+script its `$0`, which is a link's name when a link was started, the Windows
+launcher its own `argv[0]` -- so a program that dispatches by its name runs
+through a link to its launcher. A package that carries its runner starts the one in
 `libexec/<runner>/<os>-<arch>/`, and on a machine it holds none for exits with
 status 126, naming the machine and the systems it holds; a package that carries
 none finds the runner on `PATH`. `<os>` is the system whose `uname -s` word the
