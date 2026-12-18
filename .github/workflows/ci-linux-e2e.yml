@@ -479,9 +479,13 @@ jobs:
           restore-keys: |
             mcpp-hermetic-
 
-      - name: Bootstrap xlings + released mcpp
+      # The newest xlings: the index serves a client only at or above its floor, which never
+      # exceeds the newest release.
+      - name: Install xlings
+        uses: openxlings/setup-xlings@v1
+
+      - name: Bootstrap the released mcpp
         run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.3
           export PATH="$HOME/.xlings/subos/current/bin:$PATH"
           xlings update
           xlings install mcpp -y -g

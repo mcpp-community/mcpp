@@ -213,7 +213,22 @@ jobs:
           [ "$(wc -l < "$RUNNER_TEMP/edges")" -eq 2 ] || { cat "$RUNNER_TEMP/edges"; echo "::error::the graph does not hold the two tool edges"; exit 1; }
           while IFS= read -r t; do rm -f "$(abs "$t")"; done < "$RUNNER_TEMP/edges"
           echo "edges: $(tr '\n' ' ' < "$RUNNER_TEMP/edges")"
-          PATH="/usr/bin:/c/Windows/System32:/c/Windows" "$NINJA" -C "$bd" $(cat "$RUNNER_TEMP/edges")
+          if ! PATH="/usr/bin:/c/Windows/System32:/c/Windows" "$NINJA" -C "$bd" $(cat "$RUNNER_TEMP/edges"); then
+            # What the failure is made of: the engine the edge names and its directory, the
+            # directory the edge puts first on PATH, and the same tool started by the edge's engine
+            # and by the candidate itself (an exit of 128 + n is a status the engine passes on).
+            line=$(grep -m1 "moc.exe" "$nf" | sed 's/\$:/:/g')
+            eng=$(printf '%s' "$line" | sed -n 's/^ *command = "\([^"]*\)".*/\1/p')
+            pp=$(printf '%s' "$line" | sed -n 's/.*--path-prepend "\([^"]*\)".*/\1/p')
+            echo "engine: $eng"; ls -la "$(dirname "$(cygpath -u "$eng")")" || true
+            echo "path-prepend: $pp"; ls "$(cygpath -u "$pp")" || true
+            for who in "$eng" "$PWD/candidate/mcpp.exe"; do
+              rc=0; PATH="/usr/bin:/c/Windows/System32:/c/Windows" "$who" __action --path-prepend "$pp" -- "$QT/bin/moc.exe" -v || rc=$?
+              echo "moc.exe -v through $who: exit $rc"
+            done
+            PATH="/usr/bin:/c/Windows/System32:/c/Windows" "$eng" __action --path-prepend "$pp" -- cmd.exe /c "set PATH" || true
+            echo "::error::the candidate's edge did not start the tools (${{ matrix.row }})"; exit 1
+          fi
           moc_out=$(abs "$(grep 'moc-probe.txt' "$RUNNER_TEMP/edges")")
           grep -q "Probe" "$moc_out" || { echo "::error::moc.exe ran but wrote no code for Probe ($moc_out)"; exit 1; }
           lr_out=$(abs "$(grep 'lrelease-probe.stamp' "$RUNNER_TEMP/edges")")

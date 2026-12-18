@@ -407,13 +407,13 @@ jobs:
       - name: Install gitany
         if: ${{ env.XLINGS_RES_TOKEN != '' && env.WITH_GITCODE == 'true' }}
         timeout-minutes: 10
-        env:
-          XLINGS_NON_INTERACTIVE: '1'
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.3
-          echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
-          "$HOME/.xlings/subos/current/bin/xlings" install "xim:gitany@${GITANY_VERSION}" -y -g -u
-          "$HOME/.xlings/subos/current/bin/gitany" --version
+        uses: openxlings/setup-xlings@v1
+        with:
+          packages: xim:gitany@${{ env.GITANY_VERSION }} -g -u
+
+      - name: The gitany installed
+        if: ${{ env.XLINGS_RES_TOKEN != '' && env.WITH_GITCODE == 'true' }}
+        run: gitany --version
 
       - name: Mirror the archives to GitCode
         if: ${{ env.XLINGS_RES_TOKEN != '' && env.WITH_GITCODE == 'true' }}

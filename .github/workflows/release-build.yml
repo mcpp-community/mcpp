@@ -73,31 +73,19 @@ jobs:
           restore-keys: |
             mcpp-sandbox-${{ runner.os }}-release-openkal-
 
-      - name: Cache xlings
-        uses: actions/cache@v4
+      # The xlings that installs the pinned bootstrap mcpp (.xlings.json); the release carries none.
+      # The newest release: the index serves a client only at or above its floor.
+      - name: Install xlings
+        uses: openxlings/setup-xlings@v1
         with:
-          path: ~/.xlings
-          key: xlings-${{ runner.os }}-release-xl0462-${{ hashFiles('.xlings.json') }}
-          restore-keys: |
-            xlings-${{ runner.os }}-release-xl0462-
+          cache: 'true'
+          cache-key: release-${{ hashFiles('.xlings.json') }}
 
       - name: Bootstrap mcpp via xlings
         env:
           XLINGS_NON_INTERACTIVE: '1'
-          # The xlings that installs the pinned bootstrap mcpp (.xlings.json); the release carries none.
-          XLINGS_VERSION: '2026.12.5.3'
         run: |
-          have=$("$HOME/.xlings/subos/default/bin/xlings" --version 2>/dev/null | awk '{print $2}')
-          if [ "$have" != "$XLINGS_VERSION" ]; then
-            tarball="xlings-${XLINGS_VERSION}-linux-x86_64.tar.gz"
-            bash "$GITHUB_WORKSPACE/.github/tools/fetch_release.sh" \
-              "https://github.com/openxlings/xlings/releases/download/v${XLINGS_VERSION}/${tarball}" \
-              "/tmp/${tarball}"
-            tar -xzf "/tmp/${tarball}" -C /tmp
-            "/tmp/xlings-${XLINGS_VERSION}-linux-x86_64/subos/default/bin/xlings" self install
-          fi
           export PATH="$HOME/.xlings/subos/default/bin:$PATH"
-          xlings --version
           # Pinned to .xlings.json, never a bare `xlings install mcpp` (install_pinned_mcpp.sh).
           MCPP=$(bash "$GITHUB_WORKSPACE/.github/tools/install_pinned_mcpp.sh" "$GITHUB_WORKSPACE")
           echo "MCPP=$MCPP" >> "$GITHUB_ENV"

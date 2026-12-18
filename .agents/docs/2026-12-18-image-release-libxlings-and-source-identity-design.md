@@ -5,7 +5,7 @@ status: active
 
 # 生态架构升级：镜像发布、libxlings 与来源身份
 
-**日期：** 2026-12-18 · **状态：** 实施中（修订 13，含七次自审） ·
+**日期：** 2026-12-18 · **状态：** 实施中（修订 14，含七次自审） ·
 **相关规范：** SPEC-001（包身份与 Form A）、SPEC-004（§8.2 可赋值宏、§9.10 索引与工作空间层、§12 依赖）、SPEC-010（home 初始化）、SPEC-013（平台、运行器与载体）、SPEC-014（打包、启动器、`--systems`）、SPEC-016（目标的行与层级）、SPEC-017（测试的选择）、SPEC-020（路径与对象）；xlings 的 `docs/specs/libxlings.md`、`xlings-toml.md`、`upgrade-and-compatibility.md`、`interface-ndjson-v1.md`、`store-roots.md` ·
 **相关用法：** docs/01、05、06、07、08、10、12、20、21、23、25、30、35、41、50、51、90、92 及其中文对照 ·
 **相关 issue：** xlings#780、#782；mcpp#1080、#1081、#1083、#1085、#1087、#1088、#1089、#1090、#1091、#1094、#1095、#1096、#1098、#1099、#1100、#1101、#1102、#1008、#1041；xlings#741（UP-C2 至 UP-C6）、#775、#776 ·
@@ -28,6 +28,7 @@ status: active
 | 11 | 2026-12-19 | M9 的实施与测量写回：registry 的入口是钉版的 okrun，较早的 registry 的名字随入口改指（xlings 一侧）；陈述只在变化时把已建立的 registry 带到陈述，上游先读后写；冷 home 的只读查询不建立 registry；内置 registry 经实测不放进机器级的作用域（§5.13），§5.7 的表、§7 的兼容项与 V19 随之改写 |
 | 13 | 2026-12-19 | M13 的实施与测量写回（§5.6）：发布的渠道多出两个本仓库之外的读者（Homebrew 的 tap、Nix 的 flake），各一个 PR，在新旧两种形态下都成立；`mcpp-release.json` 的模式 2 与它的六个读者；候选增加 Intel macOS 一行，bundle 的宿主由它自己的运行器给出；发布之前的读者对模式 1 的发布写明不做什么。D9 的链接在 Windows 上带上引擎旁的库（§10）；xlings#782 并入 xlings 的 PR（§5.14 第 9 项）；版本定为 2026.12.19.1 |
 | 12 | 2026-12-19 | D28 的实施与测量：整文件锁只取 `flock` 会破坏 openkal 的契约，改为 Linux 上先取 OFD、再取 `flock`，修订 11 否定它的 NFS 理由不成立；macOS 经 CI 实测是一族锁，不改；mcpp 的锁与命令行上限经 `mcpplibs.os`，`src/native` 删除。§11 的次序改回先 xlings 后 mcpp：扫描的修正已随 mcpp 2026.12.18.1 发布 |
+| 14 | 2026-12-19 | K1 的本地实测写回：经索引装上的 mcpp okb 在 2026.12.18.1 上启动不了，原因在 xlings 的入口与镜像（§5.14 第 10 项），修正并入 xlings 的 PR；索引的客户端下限随 okb 条目提到 2026.12.19.1（§5.6）；okb 以 `-o <文件>` 打出时的两处缺陷（§10） |
 
 ## 1. 范围
 
@@ -287,7 +288,7 @@ mcpplibs.os      = "0.4.14"
 
 | 渠道 | 今天 | 本轮之后 |
 |---|---|---|
-| xim-pkgindex 的 `mcpp` | 每个平台一个归档 | okb；每个平台表一个条目，GLOBAL 与 CN 两个地址，bundle 在该系统上运行的每个架构同一份摘要（xlings 的发布为 `xim:xlings` 写的形状），由发布的 `index_pr.py` 从封存的清单写出；recipe 把它存为 `mcpp.okb`，以 `format = "ok"` 登记，读不了这种条目的客户端得到一句「先更新 xlings」；索引的客户端下限（xlings 2026.12.18.1）读得了它 |
+| xim-pkgindex 的 `mcpp` | 每个平台一个归档 | okb；每个平台表一个条目，GLOBAL 与 CN 两个地址，bundle 在该系统上运行的每个架构同一份摘要（xlings 的发布为 `xim:xlings` 写的形状），由发布的 `index_pr.py` 从封存的清单写出；recipe 把它存为 `mcpp.okb`，以 `format = "ok"` 登记，读不了这种条目的客户端得到一句「先更新 xlings」；同一个 PR 把索引的客户端下限提到 xlings 2026.12.19.1：2026.12.18.1 读得了条目，却启动不了 xlings 以外的 ok 程序（§5.14 第 10 项），它也不满足 mcpp 的需求表 |
 | 安装脚本 | 按宿主取归档，内含 xlings | 取 bundle（版本名或无版本的别名），校验 sidecar，展开到 `~/.mcpp`；Linux 与 macOS 的两种架构；此前的版本仍取它的归档 |
 | Windows | 经 xlings | 经 xlings；bundle 可手工展开（`bin/mcpp.exe` 是启动器） |
 | PyPI | 每个平台一个 wheel | 每个 bundle 宿主一个 wheel，由 bundle 裁出：该宿主的 okrun、该架构的镜像与启动 okrun 的 Python 启动器；macOS 的标记取运行器自己写的最低版本 |
@@ -567,7 +568,7 @@ home     = "~/.xlings"       # provider = "xlings" 时：复用的 home
 
 ### 5.14 xlings#780：2026.12.18.1 发布中的各项（xlings 的 PR）
 
-xlings 的 PR 一并处理 xlings#780 列出的七项与验证中发现的第 8 项。每项给出做法与它的验证；第 4 项就是 §5.1 第 6 条的 #776。
+xlings 的 PR 一并处理 xlings#780 列出的七项、验证中发现的第 8 项、xlings#782（第 9 项）与 K1 中发现的第 10 项。每项给出做法与它的验证；第 4 项就是 §5.1 第 6 条的 #776。
 
 | 项 | 现象 | 做法 | 验证 |
 |---|---|---|---|
@@ -578,8 +579,29 @@ xlings 的 PR 一并处理 xlings#780 列出的七项与验证中发现的第 8 
 | 5 | 没有 `etc/ssl/certs` 的裸根里每次下载都失败，有的失败约 18 分钟才结束 | 找不到系统的信任根时退回 home 里 `ca-certificates` 载荷的证书（与沙箱的代码同一个查找），仍没有则立即失败并写出 `xlings install ca-certificates` 与 `SSL_CERT_FILE`。证书校验失败不重试：重试不改变结果，18 分钟来自对每个镜像源与每次重试都等到超时 | e2e：裸根里有 `ca-certificates` 载荷时下载成功；没有时一次失败，在数秒内结束并写出命令 |
 | 6 | 验收中 `SubosPerf.RootEntryWithACheckedPayloadClosure…` 一次以 139 结束，未留下现场 | 验收的运行在进程因信号结束时保留核心转储并以调试器取出各线程的栈，随运行的报告一起上传；该用例在每个阶段写一行进度 | 下一次复现时报告里有栈；在此之前该项保持打开，写明缺什么 |
 | 7 | 2026.12.18.1 的 `payload_door` 给 door 设可执行位，没有回归测试 | 单元：放置后的 door 的权限位是 `owner_all`、组与其他人的读和执行 | 该单元测试 |
-| 9 | xlings#782：`quick_install.ps1` 在 Windows PowerShell 5.1 上装不了任何版本。探测以 `Invoke-WebRequest -Headers @{ Range = ... }` 设置区间，而 5.1 的 `HttpWebRequest` 把 `Range` 列为受限头，请求发出之前就抛出；外层把一切异常写成「release not found」 | 探测改用 `HttpWebRequest.AddRange(0, 0)`，两种运行时都接受；只有 404 写作找不到，其余失败写出所访问的地址与请求自己的错误；`XLINGS_BASE_URL` 给出的来源同样探测，于是已在 `powershell.exe` 下运行的安装测试覆盖探测 | 安装测试在 5.1 与 7 下各装一次；版本不存在时报告 404，来源不应答时写出地址且不说找不到；本地以 pwsh 对本地服务器实测三种情形 |
 | 8 | 2026.12.18.1 只发布 bundle 与 okb，而网站托管的一行安装脚本是更早的副本，只认按平台的归档：Windows 与 Unix 的一行安装都以「找不到资产」失败（一个依赖仓库的 Windows CI 实测） | 托管的副本换成仓库 `tools/other/` 的两个脚本（已在网站仓库合入）；发布的校验增加一步：取托管的两个脚本，核对它们与发布提交里的脚本逐字节相同，不同则发布失败并写出要同步的文件 | 发布校验的那一步；对上一个发布手动运行一次 |
+| 9 | xlings#782：`quick_install.ps1` 在 Windows PowerShell 5.1 上装不了任何版本。探测以 `Invoke-WebRequest -Headers @{ Range = ... }` 设置区间，而 5.1 的 `HttpWebRequest` 把 `Range` 列为受限头，请求发出之前就抛出；外层把一切异常写成「release not found」 | 探测改用 `HttpWebRequest.AddRange(0, 0)`，两种运行时都接受；只有 404 写作找不到，其余失败写出所访问的地址与请求自己的错误；`XLINGS_BASE_URL` 给出的来源同样探测，于是已在 `powershell.exe` 下运行的安装测试覆盖探测 | 安装测试在 5.1 与 7 下各装一次；版本不存在时报告 404，来源不应答时写出地址且不说找不到；本地以 pwsh 对本地服务器实测三种情形 |
+| 10 | 经索引装上的 mcpp okb 在 2026.12.18.1 的客户端上启动不了（K1 本地实测）：装后的第一次运行还没有 shim 记录，镜像按内置行要求 `xim:okrun` 包而拒绝，而入口自带的 libokrun 满足条件；此后经记录启动，入口的装载器把只属于 xlings 镜像的启动词（`__entry-home <home> __door-program <door>`）放在 mcpp 的参数前，mcpp 的每个命令都答 `unknown command '__entry-home'`。PR 的头同样如此 | 入口的装载器只把启动词交给 xlings 的镜像，别的程序的镜像以它自己的名字与参数启动，与 okrun 相同；入口为此带第二个标记 `XLINGS_DOOR_LOADER_V2`，镜像只在入口带它时为 xlings 以外的 ok 程序写 `@loader` 记录。没有记录或入口较旧时，镜像经入口的 okrun 角色启动该程序（`<入口> --argv0=<名字> -- <文件>`，每个装载器入口都有），条件是入口的 libokrun 满足作用域与程序的运行器条件，与写记录、`self doctor` 同一个判断（原先的两份判断合为 `runner::entry_runs_ok`）。兼容表记下这一项；提供 xlings 以外 ok 程序的索引把客户端下限设为 2026.12.19.1 | 单元：只有 xlings 的镜像接受启动词；记录在入口没有 V2 时回落、有时写 `@loader`，条件不满足时总是回落；入口的判断与 okrun 角色的命令行。干净的 home 里经索引安装 mcpp okb 后首次与再次运行都回答版本（K1） |
+
+### 5.15 新版本的提示（mcpp 自己）
+
+现状：mcpp 没有任何「有更新的 mcpp」的提示；而三处诊断（`build.mcpp` 的指令版本两处、bundle 的格式一处）与 docs/30 的示例让用户执行 `mcpp self update`，这个命令不存在。xlings 的做法（xlings 设计 2026-11-27 §9.2、2026-12-17 D151 与 D152）是：索引同步读到较新的客户端时记下，命令结束时在终端里说一行，每周至多一次，可在配置里关掉，从不为此单独联网。mcpp 采用同一套规则，差别只在来源、固定的判断与补救命令。
+
+| 项 | 规则 | 理由 |
+|---|---|---|
+| 来源 | provider 的 xim 索引里 `xim:mcpp` 对本机可用的最新版本，经端口的索引查询（进程内是 libxlings 的 `index::find`，复用的 home 经接口 A），与 provider 是 xlings 还是内置无关 | 发布经索引的 PR 到达用户，索引就是「可以升级到」的定义；不另访 GitHub，离线与国内镜像都成立 |
+| 时机 | 只在本次命令已经同步过 xim 索引时查询（`index update`、`self init`、解析时的补同步）；结果在命令结束时说 | 不为提示单独联网，不拖慢不联网的命令 |
+| 位置 | 标准错误流的末尾，一行「mcpp <新> 可用（当前 <旧>）」，下一行是补救命令；只在标准错误是终端时说，`--format json`、代理与机器输出（docs/50）、环境变量 `CI` 非空时都不说 | 不混进程序要读的输出与日志 |
+| 不重复 | 记在 `MCPP_HOME/state/notices.json`：同一个版本七天内至多一次；比上次说过的更新的版本立即说 | 与 xlings 相同的周期；新版本本身是新信息 |
+| 固定的环境不提示 | 版本由工程决定：在 xlings 的工程作用域里运行，且该工程的声明点名 mcpp（经端口的 `versions` 读出服务版本的来源）；由包管理器安装（Homebrew、Nix、AUR、PyPI 与发行版，按可执行文件所在的树判断）：版本由那个包管理器管理并由它提示；开发构建（不在发布树里） | 用户要求只在非固定版本的环境提示；钉版是有意的，包管理器的仓库落后于发布时提示只是噪声 |
+| 补救命令 | 按安装渠道给一条能立即生效的命令：xlings 安装的写 `xlings install mcpp@<新>`（写入声明并选中）；bundle 安装的写安装脚本的一行命令（覆盖安装到同一个 home）。上述三处诊断与示例的 `mcpp self update` 改为同一个函数给出的命令 | 只有一条路径；不新增 `self update`：mcpp 不分发自己（最小核心），升级归安装它的渠道 |
+| 开关 | 键 `notices.update`：命令行与环境（`MCPP_UPDATE_NOTICE=0`）、机器（`config.toml`，`mcpp self config --update-notice false`）、引擎缺省开启；工程一层不设，提示不属于工程 | SPEC-004 §2 的四层 |
+
+验证：单元覆盖到期判断（七天、更新的版本、读不出的日期）、渠道的判断与补救命令、固定的判断；e2e 以本地索引放一个较新的 `mcpp`，在伪终端里运行一个同步索引的命令，断言说一次、第二次不说、`CI=1` 与 `--format json` 不说、开关关掉不说。
+
+### 5.16 CI 里的 xlings
+
+CI 里自己写的 xlings 下载（按平台拼归档名、`d2learn` 的旧地址、各自的版本钉）换成官方的 `openxlings/setup-xlings@v1`：它装 bundle 或旧版本的归档、在已有同版本时跳过、管 PATH、镜像、要装的包与缓存。版本取 `latest`：索引只服务不低于它的客户端下限的 xlings，下限只会上移且从不超过最新的发布；钉住的 2026.12.5.3 已经低于下限，`newest release` 一项因此拿不到 mcpp 2026.12.18.1（实测）。自举的可复现性由 `.xlings.json` 里的 mcpp 钉版承担。缓存仍只有一个写入者（`build.yml` 在推到 main 时以 `cache-save` 写）。测用户安装路径的车道（`quick_install` 的全新安装、Termux、安装脚本）保持原样：它们测的就是用户执行的那条命令。
 
 ## 6. 诊断
 
@@ -748,6 +770,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | D9 的链接在 Windows 上（CI） | 测量 Windows 工具运行时的工作流（`measure-windows-tool-crt`）隐藏系统目录里的 VC++ 运行库后，经图运行 moc 与 lrelease 的两步以 0xC0000135（找不到 DLL）结束：候选是旁边放着自己的 C++ 运行库的原生 mcpp.exe，图启动的是 `engine/epoch-N/mcpp.exe`，那里只有程序。此前经图启动的是引擎自己的路径，所以未暴露；`$mcpp` 规则一直经链接，同样受影响，只是这一测量不运行它们 | 原生引擎所在的宿主没有记录的库路径（没有 rpath）时，链接旁边放入引擎目录里的每个 `.dll`（硬链接，做不到时复制），条件取自工具链模型的宿主事实而不点名系统；镜像形态不需要，运行器是静态的 |
 | okb 的输出名（M13，本地） | 以 `-o mcpp-<版本>.okb` 打 okb：被分派格式的树按 `-o` 的名字暂存，而 `.okb` 不是归档后缀，树于是暂存在输出文件自己的路径上，okld 写不了它（`cannot be written`）；不带 `-o` 时两者名字不同，所以此前未暴露 | 被分派格式的树在名字不以任何归档后缀结尾时去掉扩展名暂存，树与文件是两个路径；修正之后又测得 `-o` 指名的文件根本没有写出（产物留在 `target/dist/`），于是 `-o <文件>` 把唯一的产物写到那个名字，产物不止一个时拒绝并给出 `-o <目录>/`；单元用例 `PackDispatch` |
 | 发布的形态（M13，本地） | 以本轮的 bundle（五个宿主的运行器、两个架构的镜像）生成模式 2 的清单：`hosts` 与 `arches` 从归档读出；由它裁出五个 wheel，Linux x86_64 的装进一个 venv 后 `mcpp --version` 回答版本，`self env` 的 home 是用户的 `~/.mcpp`；macOS 两个运行器的 `LC_BUILD_VERSION` 都是 14.0 | wheel 的 macOS 标记取运行器写的最低版本；候选与各渠道的实机安装由发布的候选与发布后的全新安装车道验证 |
+| K1（本地） | 干净的 home 以 xlings 2026.12.18.1 的 bundle `self install`，以本地 okb 与改写后的 recipe 安装 `mcpp@2026.12.19.1`：安装成功，运行失败，原因见 §5.14 第 10 项。换上本轮 xlings 分支构建的 door 之后，经记录启动的 `mcpp --version` 回答 2026.12.19.1；以本轮分支的分派（无记录的路径）经 2026.12.18.1 与本轮的 door 启动，`--version` 与 `self env` 都回答。`self env` 的 provider 是 `builtin`：2026.12.18.1 的握手不满足需求表 | 修正并入 xlings 的 PR；索引的客户端下限提到 2026.12.19.1；以发布后的 xlings 与索引条目再做一次完整的 K1（Z1） |
 
 ## 11. 发布顺序
 
@@ -1040,7 +1063,9 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | N1 | Nix 的 flake 读清单模式 1 与 2 | nix-mcpp | M13 | flake 的 CI；发布后的 bump 构建并运行 | 进行中：mcpp-community/nix-mcpp#1 |
 | M14 | 规范、两种语言的文档、CHANGELOG、版本；libxlings 换成标签；合入并发布 | mcpp | 以上全部、X10、H1、N1 | CI 全绿、自审、发布；发布开出索引的 PR | 进行中：版本 2026.12.19.1，文档与规范中的 Unreleased 换成版本 |
 | G1 | §5.11 第 5 至 8 条；`dist-apple` 的文档 | mcpp-plugins | 开发无依赖；合入在 M14 之后 | 以发布的 mcpp 验证 | 未开始 |
-| K1 | `mcpp` 条目改为 okb | xim-pkgindex | M13（recipe）、M14（条目） | 从索引安装到新版本，初始化时复用安装它的 home | 进行中：recipe 的 install 与 config 接受 okb，autoupdate 指向 okb；版本条目由发布写出 |
+| K1 | `mcpp` 条目改为 okb | xim-pkgindex | M13（recipe）、M14（条目） | 从索引安装到新版本，初始化时复用安装它的 home | 进行中：recipe 的 install 与 config 接受 okb，autoupdate 指向 okb，索引的客户端下限提到 2026.12.19.1；版本条目由发布写出。本地实测发现 xlings 入口与镜像的两处缺陷（§5.14 第 10 项），修正在 xlings 的 PR |
+| U1 | 新版本的提示（§5.15）：端口的查询、状态文件、渠道与固定的判断、补救命令收为一个函数、`notices.update` 键、规范与两种语言的文档 | mcpp | 无 | 单元与 e2e；三处诊断与 docs/30 的 `mcpp self update` 改为渠道的命令 | 设计待评审 |
+| C1 | CI 的 xlings 改用 `openxlings/setup-xlings@v1`（§5.16） | mcpp | 无 | 全量 CI | 进行中 |
 | Z1 | 生态核对：mcpp-plugins、mcpp-index 的矩阵、从上一个发布升级、国内镜像的全新安装 | 各仓库 | K1、G1 | 全部通过 | 未开始 |
 | Z2 | 两次钉版：mcpp 的自举钉版（CI 自举用的 xlings 一同前移到索引下限之上）；xlings 对 mcpp 的钉版，并删除它改写启动器的脚本；AUR `mcpp-m` 前移到本次发布的源码包与摘要 | mcpp、xlings | Z1 | 两个仓库的 CI | 未开始 |
 

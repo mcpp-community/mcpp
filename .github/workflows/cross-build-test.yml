@@ -113,24 +113,16 @@ jobs:
           sudo apt-get install -y qemu-user-static
           ${{ matrix.qemu_bin }} --version | head -1
 
+      # The newest xlings: the index serves a client only at or above its floor, which never exceeds
+      # the newest release (bootstrap-mcpp says more); the pin is the mcpp of .xlings.json.
+      - name: Install xlings
+        uses: openxlings/setup-xlings@v1
+
       - name: Bootstrap mcpp via xlings
         env:
           XLINGS_NON_INTERACTIVE: '1'
-          # Must equal `pinned::kXlingsVersion` (src/provider/xlings/xlings.cppm) and the
-          # xlings the release bundles — enforced by
-          # .github/tools/check_version_pins.sh.
-          # The floor is the pin itself; the pin's comment in xlings.cppm
-          # states what each floor added.
-          XLINGS_VERSION: '2026.12.5.3'
         run: |
-          tarball="xlings-${XLINGS_VERSION}-linux-x86_64.tar.gz"
-          bash "$GITHUB_WORKSPACE/.github/tools/fetch_release.sh" \
-            "https://github.com/d2learn/xlings/releases/download/v${XLINGS_VERSION}/${tarball}" \
-            "/tmp/${tarball}"
-          tar -xzf "/tmp/${tarball}" -C /tmp
-          "/tmp/xlings-${XLINGS_VERSION}-linux-x86_64/subos/default/bin/xlings" self install
           export PATH="$HOME/.xlings/subos/default/bin:$PATH"
-          xlings --version
           # Force a real index re-sync even on a warm cache: drop the TTL refresh
           # markers so `xlings update` actually pulls the latest index (sees the
           # current bootstrap pin) while the toolchain payloads stay cached.
@@ -243,17 +235,13 @@ jobs:
           restore-keys: |
             xlings-${{ runner.os }}-mingw-cross-v4-
 
+      - name: Install xlings
+        uses: openxlings/setup-xlings@v1
+
       - name: Bootstrap mcpp via xlings
         env:
           XLINGS_NON_INTERACTIVE: '1'
-          XLINGS_VERSION: '2026.12.5.3'
         run: |
-          tarball="xlings-${XLINGS_VERSION}-linux-x86_64.tar.gz"
-          bash "$GITHUB_WORKSPACE/.github/tools/fetch_release.sh" \
-            "https://github.com/d2learn/xlings/releases/download/v${XLINGS_VERSION}/${tarball}" \
-            "/tmp/${tarball}"
-          tar -xzf "/tmp/${tarball}" -C /tmp
-          "/tmp/xlings-${XLINGS_VERSION}-linux-x86_64/subos/default/bin/xlings" self install
           export PATH="$HOME/.xlings/subos/default/bin:$PATH"
           find "$HOME/.xlings" -name '.xlings-index-cache.json' -delete 2>/dev/null || true
           xlings config --mirror GLOBAL 2>/dev/null || true
