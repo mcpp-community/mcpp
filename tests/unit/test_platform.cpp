@@ -474,6 +474,40 @@ web = { cmd = ["emrun", "{}"], longlived = true, enabled = false }
     expect(eq(m.targetOverrides.at("wasm32-emscripten").namedRunners.at("web").front(), "emrun"));
 }};
 
+// mcpp#1090: a runner states the words that tell the artifact the name it was
+// started under; they belong to the command and are replaced with it, and a
+// word list that does not place the name is refused.
+UTest a_runner_states_its_argv0_words{"PlatformManifest/ARunnerStatesItsArgv0Words", [] {
+    auto m = parse(R"(
+[package]
+name = "app"
+version = "0.1.0"
+
+[target.x86_64-openkal]
+runner = { cmd = ["okrun", "{}"], argv0 = ["--argv0={}"] }
+)");
+    for (auto const& w : m.schemaWarnings) expect(false) << "unexpected warning: " << w;
+    expect(fatal(eq(m.platformOverrides.size(), 1u)));
+    auto const& r = m.platformOverrides.front().fields.runner;
+    expect(eq(r.argv0, (std::vector<std::string>{"--argv0={}"})));
+    mp::Statement base;
+    base.runner = r;
+    mp::Statement replace;
+    replace.runner.cmd = {"wine", "{}"};
+    replace.runner.set = true;
+    pf::merge(base, replace);
+    expect(base.runner.argv0.empty()) << "argv0 outlived the command it belonged to";
+    const auto e = parse_error(R"(
+[package]
+name = "app"
+version = "0.1.0"
+
+[target.x86_64-openkal]
+runner = { cmd = ["okrun", "{}"], argv0 = ["--argv0"] }
+)");
+    expect(ne(e.find("must place the name with `{}`"), std::string::npos)) << e;
+}};
+
 UTest a_host_triple_takes_the_hosted_part_only{"PlatformMerge/AHostTripleTakesTheHostedPartOnly", [] {
     auto p = parse(kPlatform).platform;
     auto h = pf::hosted_view(p);

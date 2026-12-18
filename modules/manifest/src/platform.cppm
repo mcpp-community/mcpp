@@ -133,6 +133,14 @@ struct Runner {
     std::map<std::string, std::string> builtAs;
     // The packages the runner is installed from on the first run.
     std::vector<std::string> requires_;
+    // THE WORDS THAT TELL THE ARTIFACT THE NAME IT WAS STARTED UNDER (mcpp#1090),
+    // `{}` being the name: `argv0 = ["--argv0={}"]`. A package's launcher places
+    // them after the runner's program, with the name it was itself started
+    // under, so a program that dispatches by its name (a multi-call program, a
+    // package manager's shims) can be started through a link to the launcher.
+    // Part of the command, as `requires` is: a statement that replaces `cmd`
+    // states it anew.
+    std::vector<std::string> argv0;
     // WHETHER THE RUNNER IS USED (R1, design 2026-11-15 §5.1). A runner whose
     // first use fetches a whole machine image or an emulator, or leaves state
     // outside the build tree and the package store, is stated `enabled = false`

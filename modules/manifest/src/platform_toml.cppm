@@ -313,6 +313,13 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
                 auto w = strings(val, key);
                 if (!w) return std::unexpected(w.error());
                 r.requires_ = std::move(*w);
+            } else if (k == "argv0") {
+                auto w = strings(val, key);
+                if (!w) return std::unexpected(w.error());
+                if (std::ranges::none_of(*w, [](const std::string& s) { return s.find("{}") != std::string::npos; }))
+                    return std::unexpected(std::format(
+                        "{} must place the name with `{{}}`, for example [\"--argv0={{}}\"]", key));
+                r.argv0 = std::move(*w);
             } else if (k == "built-as") {
                 if (!val.is_table())
                     return std::unexpected(std::format(
@@ -328,7 +335,7 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
             } else {
                 warn(std::format(
                     "{}: '{}' is not a key of a runner (ignored); the keys are cmd, host, hosts, "
-                    "exclusive, requires, enabled, longlived, built-as", where, k));
+                    "exclusive, requires, argv0, enabled, longlived, built-as", where, k));
             }
         }
     } else {

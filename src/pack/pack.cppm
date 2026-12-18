@@ -1864,6 +1864,7 @@ std::expected<void, Error> finalize_tree(const Plan& plan) {
     d::Stated stated;
     if (plan.opts.tree) {
         pkg.runner = plan.platform.fields.runner.cmd;
+        pkg.argv0 = plan.platform.fields.runner.argv0;
         const auto stem = fs::path(plan.binaryName).stem().string();
         stated.role["bin/" + stem] = "launcher";
         stated.role["bin/" + stem + ".exe"] = "launcher";
@@ -3015,6 +3016,7 @@ run_loaded(const Plan& plan)
         mcpp::pack::distribution::Launch launch;
         launch.name = fs::path(plan.binaryName).stem().string();
         launch.runner = runner.cmd;
+        launch.argv0 = runner.argv0;
         for (auto const& leg : legs) launch.entry[leg.arch] = leg.artifact.filename().string();
         if (plan.opts.mode == Mode::BundleAll) launch.loader = fs::path(runner.cmd.front()).stem().string();
         for (auto const& leg : legs) {

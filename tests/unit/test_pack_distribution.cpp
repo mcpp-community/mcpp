@@ -301,6 +301,33 @@ UTest a_posix_launcher_runs_through_a_link{"PackDistribution/APosixLauncherRunsT
     // (macOS's temporary directory is under a link, /var -> /private/var).
     expect(eq(slurp(out), std::format("--image={}|a b|c|",
                                       (fs::canonical(pkg) / "lib" / arch / "hello.oke").string())));
+    // mcpp#1090: with the runner's `argv0` words the runner is told the name the
+    // launcher was started under -- the link's, not the launcher's own.
+    l.argv0 = { "--argv0={}" };
+    write(pkg / "bin/hello", d::posix_launcher(l));
+    fs::permissions(pkg / "bin/hello", fs::perms::owner_all, fs::perm_options::add);
+    const auto named = std::system(std::format("PATH='{}':\"$PATH\" '{}' x > '{}' 2>&1",
+                                               (t.path / "path").string(), (t.path / "elsewhere/hello").string(),
+                                               out.string()).c_str());
+    expect(eq(named, 0)) << slurp(out);
+    expect(eq(slurp(out), std::format("--argv0={}|--image={}|x|", (t.path / "elsewhere/hello").string(),
+                                      (fs::canonical(pkg) / "lib" / arch / "hello.oke").string())));
+}};
+
+// The Windows launcher states the runner's `argv0` words and tells them its
+// own argv[0] (mcpp#1090); without them it passes no name.
+UTest the_windows_launcher_passes_the_name_it_was_started_under{"PackDistribution/TheWindowsLauncherPassesTheNameItWasStartedUnder", [] {
+    d::Launch l;
+    l.name = "hello";
+    l.entry = { { "x86_64", "hello.oke" } };
+    l.runner = { "okrun", "{}" };
+    l.loader = "okrun";
+    expect(ne(d::exe_launcher_main(l).find("constexpr std::string_view kArgv0[] = {\n    std::string_view{},"),
+              std::string::npos)) << d::exe_launcher_main(l);
+    l.argv0 = { "--argv0={}" };
+    const auto src = d::exe_launcher_main(l);
+    expect(ne(src.find("R\"mcpp(--argv0={})mcpp\""), std::string::npos)) << src;
+    expect(ne(src.find("argc > 0 && argv[0] ? std::string(argv[0])"), std::string::npos)) << src;
 }};
 
 // A shared object is `.so` or `.so.<version>`; a name that merely holds `.so`

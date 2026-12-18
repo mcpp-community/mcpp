@@ -369,6 +369,7 @@ void merge_runner(mp::Runner& b, const mp::Runner& o) {
     if (o.set) {
         b.cmd = o.cmd;
         b.requires_ = o.requires_;
+        b.argv0 = o.argv0;
         b.origin = o.origin;
         b.set = true;
         b.enabled = o.enabledSet ? o.enabled : true;
