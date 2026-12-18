@@ -56,7 +56,7 @@ choosing it: launching through a bundled loader changes what the program sees
 about itself.
 
 `mcpp pack --verbose` displays the compiler commands of the builds it runs, including
-additional legs and distribution-format builds (Unreleased). Without `--verbose`,
+additional legs and distribution-format builds (since 2026.12.7.1). Without `--verbose`,
 those builds retain their normal output. A cached build that compiles nothing has
 no compiler command to display.
 
@@ -386,7 +386,7 @@ at all.
 
 A dispatched format applies to a **program** target — `kind = "app"` included,
 on every row, whatever file that row links it to (see
-[04 §2.2](04-mcpp-toml.md)) — and to a **library** target (Unreleased): `mcpp pack <lib>
+[04 §2.2](04-mcpp-toml.md)) — and to a **library** target (since 2026.12.18.1): `mcpp pack <lib>
 --pkg-format <name>` stages the library package's tree (with its sibling
 `.stage-manifest`, which says `closure = not-walked` for a library tree, and
 `mcpp-package.json`) and hands it to the package that declares `<name>` in a

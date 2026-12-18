@@ -7,7 +7,7 @@
 | 状态 | 评审中 v2.11 |
 | 版本 | 2.11 |
 | 最后修改 | 2026-12-16 |
-| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)Unreleased;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)Unreleased |
+| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)mcpp >= 2026.12.7.1;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)mcpp >= 2026.12.18.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`(§5)、`.agents/docs/2026-10-30-ecosystem-part2-ide-and-language-service-design.md`(§19.6)、`.agents/docs/2026-10-29-ecosystem-target-sets-packaging-and-editors-design.md`(§4、§13)、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`(§2–§7、§14)、`.agents/docs/2026-10-28-platforms-design.md`(§4.7)、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md`(§2.2、§2.6) |
 | 相关 issue | mcpp#847、mcpp#849、mcpp#860 |
 | 相关规范 | [SPEC-007](build-plugins.md)(包格式提供者、artifact action)、[SPEC-011](concurrency.md)(原子发布)、[SPEC-013](platforms.md)(平台、运行器、载体)、[SPEC-015](target-sets.md)(目标集合与腿) |
@@ -163,7 +163,7 @@ openkal 目标上 `static` 为一个 `.oke`、无 `.okso`,`shared` 为 `.oke` �
 `--no-universal` 是已弃用的写法(docs/51 的 `no-universal-flag`):与一个目标同用时接受,写出布局的变化(映像的包为
 §4.2 的树;一个携带映像的本机程序为 `--pkg-format single-file`);与目标集合同用时拒绝。
 
-**详细构建输出(v2.10,已实现,Unreleased)。** `pack --verbose` **必须**向每次由打包管线
+**详细构建输出(v2.10,已实现,mcpp >= 2026.12.7.1)。** `pack --verbose` **必须**向每次由打包管线
 发起的构建传递详细输出，包括其余构建腿、库包与分发格式的构建。未给出该选项时**必须**保留
 常规构建输出。该选项**禁止**改变多个分发目标构建的继续策略。没有执行编译的缓存命中
 不要求显示编译器命令。
@@ -443,7 +443,7 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 陈述的程序不在本次构建中时拒绝,消息指名提供者。提供者在第二遍中没有提交 `role = "artifact"` 的 action 时,
 拒绝消息列出它在这一遍中陈述的警告与降级(`mcpp::warning`、`mcpp::report`),作为它不提交的原因。
 
-库目标(`lib`、`shared`)的打包复用库包暂存树(SPEC-014 v2.11,Unreleased):`mcpp pack <lib> --pkg-format <name>`
+库目标(`lib`、`shared`)的打包复用库包暂存树(SPEC-014 v2.11,mcpp >= 2026.12.18.1):`mcpp pack <lib> --pkg-format <name>`
 把库包暂存到 `target/dist/<name>-<version>-<tag>`(单腿)或 `<name>-<version>`(多腿);一棵树携带该次打包的全部腿,
 每条腿的库在 `lib/<三元组>/` 下。树含 `mcpp.toml`、`mcpp-package.json`、`interface/`、`include/`(有头文件接口时)、
 `lib/<三元组>/`(库及其 `.pc`/`.cps` 描述)、`share/licenses/<包>/`(许可证文件 §4.5.1)与树根的 README 及
@@ -601,5 +601,5 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 | 2.7 | 2026-11-23 | mcpp 2026.11.23.1(mcpp#1011):§1.2 部署的对象是闭包的根,其需求按程序的规则解析与携带。 |
 | 2.8 | 2026-11-24 | mcpp 2026.11.24.1:§6 `-o <目录>/` 写入提供者的产物及其在产物目录下消费的输出。 |
 | 2.9 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27 §3.3、§3.12):§2.2 增加 `descriptions`;新增 §8.1 库包的描述:`mcpp-package.json`、每条腿的 `.pc` 与 `.cps`、条目对环境的一面。 |
-| 2.10 | 2026-12-06 | Unreleased(mcpp#1052):§2.1 打包管线向其构建传递 `--verbose`,不改变分发构建的继续策略。 |
-| 2.11 | 2026-12-16 | 库目标交给包格式提供者:库包暂存树、`mcpp-package.json` 与兄弟暂存清单在第二遍准备中交给提供者;§1.5 拒绝库目标与 `single-file`/`polyglot` 及多腿库包的提供者格式;§4.5.1 库包许可证放在 `share/licenses/<包>/`;§6 库目标规则、各腿格式并集与提供者安装契约;§8.1 暂存树与描述形状为规范契约;§9 库包机器输出字段与解析后的格式;判据 15、16。 |
+| 2.10 | 2026-12-06 | mcpp 2026.12.7.1(mcpp#1052):§2.1 打包管线向其构建传递 `--verbose`,不改变分发构建的继续策略。 |
+| 2.11 | 2026-12-16 | mcpp 2026.12.18.1(mcpp#1097):库目标交给包格式提供者:库包暂存树、`mcpp-package.json` 与兄弟暂存清单在第二遍准备中交给提供者;§1.5 拒绝库目标与 `single-file`/`polyglot` 及多腿库包的提供者格式;§4.5.1 库包许可证放在 `share/licenses/<包>/`;§6 库目标规则、各腿格式并集与提供者安装契约;§8.1 暂存树与描述形状为规范契约;§9 库包机器输出字段与解析后的格式;判据 15、16。 |
