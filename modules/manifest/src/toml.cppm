@@ -6430,6 +6430,25 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 if (auto it = sub.find("path");   it != sub.end() && it->second.is_string()) spec.path   = it->second.as_string();
                 if (auto it = sub.find("artifact"); it != sub.end() && it->second.is_string()) spec.artifact = it->second.as_string();
                 if (auto it = sub.find("source");   it != sub.end() && it->second.is_string()) spec.source   = it->second.as_string();
+                for (auto const& [entryKey, _] : sub) {
+                    static constexpr std::string_view kIndexKeys[] = {
+                        "url", "rev", "tag", "branch", "path", "artifact", "source", "overlay" };
+                    if (std::ranges::find(kIndexKeys, entryKey) == std::end(kIndexKeys))
+                        m.schemaWarnings.push_back(std::format(
+                            "[indices].{} has the key '{}', which is not a key of an index (ignored); "
+                            "an index states url, rev, tag, branch, path, artifact, source and overlay",
+                            k, entryKey));
+                }
+                if (auto it = sub.find("overlay"); it != sub.end()) {
+                    if (!it->second.is_bool())
+                        return std::unexpected(error(origin, std::format(
+                            "[indices].{}.overlay must be true or false", k)));
+                    spec.overlay = it->second.as_bool();
+                    if (spec.overlay && spec.path.empty())
+                        return std::unexpected(error(origin, std::format(
+                            "[indices].{}: `overlay = true` is a property of a `path` index; a git index "
+                            "replaces its namespace", k)));
+                }
                 if (spec.url.empty() && spec.path.empty()) {
                     return std::unexpected(error(origin, std::format(
                         "[indices].{} must specify 'url' or 'path'", k)));

@@ -320,7 +320,7 @@ int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
         // `[indices] path = …` is whatever the user has on disk.
         const bool registryInvolved = std::ranges::any_of(selector.candidates,
             [&](const mcpp::pm::DependencyCoordinate& c) {
-                auto* idx = route.find_for_ns(c.namespace_);
+                auto* idx = route.find_for(c);
                 return !idx || idx->is_builtin();
             });
 

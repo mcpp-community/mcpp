@@ -725,6 +725,9 @@ void fill_package_config(PackageAxes&                              out,
         add_dirs(pkg.publicUsage.includeDirs,       "pub");
         add_dirs(pkg.privateBuild.includeDirsAfter, "priv_after");
         add_dirs(pkg.publicUsage.includeDirsAfter,  "pub_after");
+        add_dirs(pkg.privateBuild.includeDirsSystem, "priv_system");
+        add_dirs(pkg.publicUsage.includeDirsSystem,  "pub_system");
+        add_dirs(pkg.privateBuild.includeDirsLayer,  "layer");
     }
     add_dirs(bc.includeDirs,      "decl");
     add_dirs(bc.includeDirsAfter, "decl_after");

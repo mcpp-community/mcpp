@@ -1145,8 +1145,29 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     }
     // THE ARTIFACT'S RUNTIME: the stated base's, when one re-derived it
     // (design 2026-10-23 §4.6), else the binding the compiler runs on.
-    const auto& artifactRuntime = state.targetRuntimeBinding
+    auto artifactRuntime = state.targetRuntimeBinding
         ? *state.targetRuntimeBinding : state.runtimeBindingSnapshot;
+    // THE ENVIRONMENT A PAYLOAD WAS INSTALLED INTO IS WHERE ITS RUN-TIME
+    // DEPENDENCIES ARE (mcpp#1081). A package of the project's own index is
+    // installed through the project's environment, and so is what it needs at
+    // run time (`deps.runtime`); the machine's view does not have them. That
+    // environment's library view follows the machine's on the search the link
+    // writes and the validation reads, which are one list. Measured: a
+    // redirected `compat` index's `libGL.so.1` was installed under the project
+    // and reported unreachable 72 times, while the same descriptors from the
+    // published index built clean.
+    if (state.projectEnvironmentInstalled && !artifactRuntime.searchDirs.empty()) {
+        const auto& layout = mcpp::provider::layout();
+        const auto views = layout.project_home(state.projectIndexRoot()) / "subos";
+        std::error_code ec;
+        for (auto it = std::filesystem::directory_iterator(views, ec); !ec && it != std::filesystem::directory_iterator{};
+             it.increment(ec))
+            for (auto const* lib : {"lib64", "lib"})
+                if (const auto dir = (it->path() / lib).lexically_normal();
+                    std::filesystem::is_directory(dir, ec)
+                    && std::ranges::find(artifactRuntime.searchDirs, dir) == artifactRuntime.searchDirs.end())
+                    artifactRuntime.searchDirs.push_back(dir);
+    }
     ctx.plan.runtimeBinding = artifactRuntime;
     mcpp::build::merge_runtime_binding_contract(ctx.plan, artifactRuntime);
     // The project's copy of the compile database, where its manifest (or the
@@ -2147,7 +2168,9 @@ static void step13_report_packages(PrepareState& state, BuildContext& ctx) {
             // namespace, otherwise the index that does is named.
             const auto ns = m.package.namespace_.empty()
                 ? std::string(mcpp::pm::kDefaultNamespace) : m.package.namespace_;
-            const auto* index = state.findIndexForNs ? state.findIndexForNs(ns) : nullptr;
+            const auto shortName = m.package.name.starts_with(ns + ".")
+                ? m.package.name.substr(ns.size() + 1) : m.package.name;
+            const auto* index = state.index_route(nullptr).find_for({ .namespace_ = ns, .shortName = shortName });
             const bool official = index == nullptr || index->is_builtin();
             p.subject = p.name.empty() ? key : p.name;
             p.detail  = versioned(m, official ? std::string{} : std::format("index {}", index->name));

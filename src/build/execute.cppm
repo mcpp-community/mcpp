@@ -50,6 +50,7 @@ import mcpp.build.runtime_validation;
 import mcpp.bmi_cache;
 import mcpp.bmi_cache.maintenance;  // dir_size + human_bytes, for `clean --stale`
 import mcpp.manifest;
+import mcpp.config;               // a project's path index, which the fast path sweeps
 import mcpp.source_kind;
 import mcpp.modgraph.scanner;
 import mcpp.toolchain.post_install;
@@ -2547,12 +2548,43 @@ bool patches_newer_than(const std::filesystem::path& manifestPath,
     return false;
 }
 
+// A project's own path index is read where it is (docs/25), and no edge of
+// build.ninja reads it: a descriptor added, edited or removed there changes
+// what the plan resolves -- an overlay serves what it holds (mcpp#1080) --
+// and the fast path replayed the plan made before the edit. A file or a
+// directory newer than the graph falls through to prepare.
+bool indices_newer_than(const std::filesystem::path& projectRoot,
+                        std::filesystem::file_time_type ninjaTime) {
+    const auto manifestPath = projectRoot / "mcpp.toml";
+    {
+        std::ifstream in(manifestPath, std::ios::binary);
+        if (!in) return false;
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        if (text.find("indices") == std::string::npos) return false;
+    }
+    auto m = mcpp::manifest::load(manifestPath, {.insideWorkspace = true});
+    if (!m) return true;   // prepare_build reports it
+    std::error_code ec;
+    for (auto const& [name, spec] : m->indices) {
+        if (!spec.is_local()) continue;
+        const auto root = mcpp::config::resolve_project_index_path(projectRoot, spec);
+        if (std::filesystem::last_write_time(root, ec) > ninjaTime && !ec) return true;
+        ec.clear();
+        for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
+             !ec && it != std::filesystem::recursive_directory_iterator{}; it.increment(ec))
+            if (std::filesystem::last_write_time(it->path(), ec) > ninjaTime) return true;
+        ec.clear();
+    }
+    return false;
+}
+
 bool sources_newer_than(const std::filesystem::path& projectRoot,
                         std::filesystem::file_time_type ninjaTime,
                         const std::vector<std::filesystem::path>& resourceScripts,
                         const mcpp::ExtensionTable& extTable) {
     std::error_code ec;
     if (patches_newer_than(projectRoot / "mcpp.toml", ninjaTime)) return true;
+    if (indices_newer_than(projectRoot, ninjaTime)) return true;
     // The root build.mcpp is a build input too — its directives shape
     // build.ninja (flags, generated/selected sources). A changed program must
     // abandon the fast path and fall through to prepare_build, where the

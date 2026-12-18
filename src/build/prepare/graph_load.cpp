@@ -304,11 +304,6 @@ static void step4a_define_split_and_identity_closures(PrepareState& state) {
     state.index_route = [&](mcpp::config::GlobalConfig* cfg = nullptr) {
         return mcpp::pm::IndexRoute{ &state.m->indices, state.projectIndexRoot(), cfg };
     };
-    state.findIndexForNs = [&](const std::string& ns)
-        -> const mcpp::pm::IndexSpec*
-    {
-        return state.index_route(nullptr).find_for_ns(ns);
-    };
 
     // SemVer constraint resolver, shared across the worklist so transitive
     // deps with caret/range constraints (`^1.0`) also get pinned to a
@@ -380,7 +375,7 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
             // index's namespace when package.namespace is omitted; preserve
             // the same owner context during this second, stricter check.
             const auto route = state.index_route(nullptr);
-            const auto* owner = route.find_for_ns(coord.namespace_);
+            const auto* owner = route.find_for(coord);
             const std::string_view ownerNs = owner
                 ? std::string_view{owner->name} : std::string_view{};
             return mcpp::manifest::xpkg_lua_identity_matches(
@@ -495,7 +490,7 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
                 // refutes (#315 INV-3).
                 const auto route = state.index_route(*cfgR);
                 if (std::ranges::none_of(candidates, [&](const mcpp::pm::DependencyCoordinate& c) {
-                        const auto* idx = route.find_for_ns(c.namespace_);
+                        const auto* idx = route.find_for(c);
                         return route.authoritative_for(c.namespace_) && (!idx || idx->is_builtin());
                     }))
                     break;
@@ -696,7 +691,7 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
                 // the project's own (`[indices]`), which is on disk and answered.
                 const bool servedByProjectIndex = std::ranges::all_of(candidates,
                     [&](const mcpp::pm::DependencyCoordinate& c) {
-                        return state.index_route(nullptr).find_for_ns(c.namespace_) != nullptr;
+                        return state.index_route(nullptr).find_for(c) != nullptr;
                     });
                 if (mcpp::effects::offline_mode() && !servedByProjectIndex) {
                     if (auto cfgO = state.get_cfg(true);
@@ -843,9 +838,17 @@ struct InstallHookScope {
 static std::expected<void, std::string>
 step4a_load_version_dep_locate(PrepareState& state, LoadVersionDepCtx& ctx) {
         // ─── Routing: check if this dep's namespace maps to a custom index ──
-        ctx.idxSpec = state.findIndexForNs(ctx.ns);
+        // An overlay answers for what it holds and the published index for
+        // the rest of the namespace (D18); an identity both serve is refused.
+        const mcpp::pm::DependencyCoordinate coord{ .namespace_ = ctx.ns, .shortName = ctx.shortName };
+        ctx.idxSpec = state.index_route(nullptr).find_for(coord);
+        if (ctx.idxSpec && ctx.idxSpec->overlay)
+            if (auto cfg = state.get_cfg(true); cfg)
+                if (auto conflict = state.index_route(*cfg).overlay_conflict(coord))
+                    return std::unexpected(std::format("dependency '{}': {}", ctx.depName, *conflict));
 
         ctx.useProjectEnv = ctx.idxSpec && !ctx.idxSpec->is_builtin();
+        if (ctx.useProjectEnv) state.projectEnvironmentInstalled = true;
 
         ctx.luaContent = step4a_read_lua_content(state, ctx);
         if (ctx.idxSpec && ctx.idxSpec->is_local() && !ctx.luaContent) {

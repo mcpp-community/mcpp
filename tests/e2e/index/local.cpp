@@ -14,6 +14,8 @@ namespace {
 
 using env_list = std::vector<std::pair<std::string, std::optional<std::string>>>;
 
+bool failed(const e2e::outcome& r) { return r.started && r.status != 0; }
+
 // The home of the case over the machine's payloads (_inherit_toolchain.sh), with `more` set.
 s::options inherited(env_list more = {}) { return {.where = s::home::inherited, .env = std::move(more)}; }
 
@@ -250,6 +252,99 @@ exit 0
         r = older.mcpp({"xpkg", "parse", "probe.sdk.lua"}, inherited());
         expect(fatal(r.started && r.status != 0)) << "a table that names a manifest was accepted: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "mcpp = \"*/mcpp.toml\""))) << "the refusal does not state the line to write: " << s::text(r);
+    };
+
+    "1080 an overlay index adds packages to its namespace"_test[s::gcc][s::fresh_sandbox] = [] {
+        // mcpp#1080, design 2026-12-18 D18. A project stages `compat.staged` in a path index and
+        // uses `compat.zlib` from the published one. As a plain path index the directory serves the
+        // whole namespace and `compat.zlib` is not found; with `overlay = true` it serves what it
+        // holds and the published index the rest. A package both serve is refused, naming the
+        // overlay. `overlay` belongs to a path index, and a key an index entry lacks is reported.
+        (void)s::case_home(s::home::inherited);
+        const auto staged = R"lua(package = {
+    spec = "1",
+    namespace = "compat",
+    name = "staged",
+    description = "a descriptor staged before the index publishes it",
+    licenses = {"MIT"},
+    type = "package",
+    xpm = {
+        linux   = { ["1.0.0"] = { url = "https://example.invalid/staged.tar.gz" } },
+        macosx  = { ["1.0.0"] = { url = "https://example.invalid/staged.tar.gz" } },
+        windows = { ["1.0.0"] = { url = "https://example.invalid/staged.zip" } },
+    },
+    mcpp = {
+        language = "c++23",
+        import_std = false,
+        sources = { "src/staged.cppm" },
+        targets = { ["staged"] = { kind = "lib" } },
+        deps = {},
+    },
+}
+)lua";
+        s::project app({{"idx/pkgs/s/compat.staged.lua", staged},
+                        {".mcpp/.xlings/data/xpkgs/compat.staged/1.0.0/src/staged.cppm",
+                         "export module staged;\nexport int staged_value() { return 7; }\n"},
+                        {"src/main.cpp", "#include <zlib.h>\nimport staged;\nint main() { return staged_value() == 7 && zlibVersion() ? 0 : 1; }\n"}});
+        auto manifest = [&](std::string_view entry) {
+            app.write("mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {}\n\n"
+                                               "[dependencies]\ncompat.staged = \"1.0.0\"\ncompat.zlib = \"1.3.2\"\n", entry));
+        };
+        manifest(R"({ path = "idx" })");
+        auto plain = app.mcpp({"build"}, inherited());
+        expect(failed(plain)) << "A: a plain path index served a package it does not hold";
+
+        manifest(R"({ path = "idx", overlay = true })");
+        auto overlay = app.mcpp({"run"}, inherited());
+        expect(fatal(e2e::succeeded(overlay))) << "B: the overlay did not leave compat.zlib to the published index: " << s::text(overlay);
+
+        app.write("idx/pkgs/z/compat.zlib.lua", std::regex_replace(std::string(staged), std::regex(R"(name = "staged")"), R"(name = "zlib")"));
+        auto both = app.mcpp({"build"}, inherited());
+        expect(failed(both)) << "C: a package both indices serve was taken";
+        expect(e2e::contains(s::text(both), "[indices] compat is an overlay, and it holds compat.zlib")) << "C: " << s::text(both);
+        app.remove("idx/pkgs/z/compat.zlib.lua");
+
+        manifest(R"({ url = "https://example.invalid/idx.git", overlay = true })");
+        auto git = app.mcpp({"build"}, inherited());
+        expect(failed(git) && e2e::contains(s::text(git), "`overlay = true` is a property of a `path` index")) << "D: " << s::text(git);
+        manifest(R"({ path = "idx", overlay = true, mirror = "x" })");
+        auto unknown = app.mcpp({"build"}, inherited());
+        expect(e2e::contains(s::text(unknown), "[indices].compat has the key 'mirror', which is not a key of an index")) << "E: " << s::text(unknown);
+    };
+
+    "1081 a project index's environment is on the run-time search"_test[s::gcc][s::elf][s::fresh_sandbox] = [] {
+        // mcpp#1081. A package of the project's own index is installed through the project's
+        // environment, and so are its run-time dependencies; that environment's library view
+        // follows the machine's on the run-time search the link writes (and the validation reads).
+        (void)s::case_home(s::home::inherited);
+        s::project app({{"idx/pkgs/w/acme.wdg.lua", R"lua(package = {
+    spec = "1",
+    namespace = "acme",
+    name = "wdg",
+    description = "a package of the project's own index",
+    licenses = {"MIT"},
+    type = "package",
+    xpm = { linux = { ["1.0.0"] = { url = "https://example.invalid/wdg.tar.gz" } } },
+    mcpp = {
+        language = "c++23",
+        import_std = false,
+        sources = { "src/wdg.cppm" },
+        targets = { ["wdg"] = { kind = "lib" } },
+        deps = {},
+    },
+}
+)lua"},
+                        {".mcpp/.xlings/data/xpkgs/acme.wdg/1.0.0/src/wdg.cppm", "export module wdg;\nexport int wdg_value() { return 3; }\n"},
+                        {".mcpp/.xlings/subos/_/lib/.keep", ""},
+                        {"src/main.cpp", "import wdg;\nint main() { return wdg_value() == 3 ? 0 : 1; }\n"},
+                        {"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\nacme = { path = \"idx\" }\n\n"
+                                      "[dependencies]\nacme.wdg = \"1.0.0\"\n"}});
+        auto r = app.mcpp({"build"}, inherited());
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto binary = s::find_file(app.at("target"), "app");
+        expect(fatal(binary.has_value())) << "no program";
+        const auto runpath = s::read_header(*binary).runpath;
+        expect(e2e::contains(runpath, "/.mcpp/.xlings/subos/_/lib")) << "the project environment's library view is not on the run-time search: " << runpath;
     };
 
     "60 stale xpkg cache reinstall"_test[s::gcc][s::fresh_sandbox] = [] {

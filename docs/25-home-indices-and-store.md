@@ -54,6 +54,25 @@ Ownership follows the index. An index mcpp serves keeps its data and its
 payloads in mcpp's home; the provider's own indexes (`xim` and the ones it adds)
 stay under `registry/`. A local path index (`path = "…"`) is read where it is.
 
+A project's `[indices] <namespace> = { path = "…" }` serves the whole namespace
+from that directory: the published index is not read for it. With
+`overlay = true` *(Unreleased)* the directory serves the packages it holds and
+the rest of the namespace comes from where it would come without the entry, so a
+repository can stage a descriptor before the index publishes it. A package both
+serve is refused, naming the overlay: an overlay adds packages and does not
+replace one. `[workspace.indices]` takes the same key. `overlay` belongs to a
+`path` index; with `url` it is refused. A key an index entry does not have is
+reported. An earlier mcpp does not read `overlay` and serves the namespace from
+the directory alone; a manifest that relies on it states the floor in
+`[package] mcpp`.
+
+A package of a project's own index is installed through the project's
+environment, and so is what it needs at run time (its descriptor's
+`deps.runtime`). That environment's library view follows the machine's on the
+run-time search a link writes and the post-link validation reads *(Unreleased)*;
+before, a library installed there was reported unreachable and was not found
+when the program ran.
+
 A home created by an earlier mcpp keeps working. Its index data moves to
 `indices/<name>` once, on the first run; payloads already installed under
 `registry/data/xpkgs` stay where they are and are still found, and what was

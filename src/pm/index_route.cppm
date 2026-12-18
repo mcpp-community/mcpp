@@ -52,6 +52,12 @@ struct IndexRoute {
 
     // The [indices] entry serving `ns`, or nullptr for the builtin registry.
     const IndexSpec* find_for_ns(std::string_view ns) const;
+    // The entry serving one package: an overlay serves the packages it holds,
+    // and the rest of its namespace is served as without it (D18).
+    const IndexSpec* find_for(const DependencyCoordinate& coord) const;
+    // The descriptor an overlay holds that the published index serves too, an
+    // identity two indices answer for; empty when there is none.
+    std::optional<std::string> overlay_conflict(const DependencyCoordinate& coord) const;
     // A custom git index, not yet cloned: readable only after install runs.
     bool lazy_git(std::string_view ns) const;
     // Can a miss in this namespace be taken as proof of absence?
@@ -122,13 +128,36 @@ const IndexSpec* IndexRoute::find_for_ns(std::string_view ns) const {
     return nullptr;
 }
 
+const IndexSpec* IndexRoute::find_for(const DependencyCoordinate& coord) const {
+    auto* idx = find_for_ns(coord.namespace_);
+    if (!idx || !idx->overlay) return idx;
+    const bool holds = mcpp::fetcher::Fetcher::read_xpkg_lua_from_path(
+        mcpp::config::resolve_project_index_path(projectRoot, *idx),
+        coord.namespace_, coord.shortName).has_value();
+    return holds ? idx : nullptr;
+}
+
+std::optional<std::string> IndexRoute::overlay_conflict(const DependencyCoordinate& coord) const {
+    auto* idx = find_for(coord);
+    if (!idx || !idx->overlay || !cfg) return std::nullopt;
+    if (!mcpp::fetcher::Fetcher(*cfg).read_xpkg_lua(coord.namespace_, coord.shortName)) return std::nullopt;
+    return std::format(
+        "[indices] {} is an overlay, and it holds {}.{}, which the published index serves too; an overlay "
+        "adds packages to its namespace and does not replace one.\n"
+        "       fix: remove the descriptor from the overlay, or declare the index without `overlay` to "
+        "serve the whole namespace from it",
+        idx->name, coord.namespace_, coord.shortName);
+}
+
 bool IndexRoute::lazy_git(std::string_view ns) const {
     auto* idx = find_for_ns(ns);
     return idx && !idx->is_builtin() && !idx->is_local();
 }
 
 bool IndexRoute::authoritative_for(std::string_view ns) const {
-    if (auto* idx = find_for_ns(ns)) {
+    // An overlay proves nothing on its own: a package it lacks is the
+    // published index's to answer.
+    if (auto* idx = find_for_ns(ns); idx && !idx->overlay) {
         // Declared index: readable now (local path / builtin registry) or
         // cloned later (git), in which case it proves nothing yet.
         return idx->is_local() || idx->is_builtin();
@@ -175,7 +204,7 @@ std::string IndexRoute::describe(std::string_view ns) const {
 
 std::optional<std::string>
 IndexRoute::read(const DependencyCoordinate& coord) const {
-    auto* idx = find_for_ns(coord.namespace_);
+    auto* idx = find_for(coord);
     if (idx && idx->is_local()) {
         return mcpp::fetcher::Fetcher::read_xpkg_lua_from_path(
             mcpp::config::resolve_project_index_path(projectRoot, *idx),

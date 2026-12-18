@@ -131,6 +131,16 @@ struct UsageRequirements {
     // #249: emitted as -idirafter (searched after system dirs); propagated
     // along the same consumer edges as includeDirs, never upgraded to -I.
     std::vector<std::filesystem::path> includeDirsAfter;
+    // DEPENDENCY HEADERS AS SYSTEM HEADERS (design 2026-12-18 D17, mcpp#1095):
+    // the include directories of a dependency whose source is immutable (an
+    // index version, a git commit), emitted as `-isystem` after every `-I`:
+    // its diagnostics are its own, as CMake, Meson and Bazel treat an
+    // imported dependency. A path dependency's stay in `includeDirs`.
+    std::vector<std::filesystem::path> includeDirsSystem;
+    // The layer suppliers' directories, broadcast to every package (the
+    // target side): system headers, searched after the dependencies' and
+    // before the driver's own.
+    std::vector<std::filesystem::path> includeDirsLayer;
     std::vector<std::string>           cflags;
     std::vector<std::string>           cxxflags;
     // Whole-package assembler flags. There is no `[build] asmflags = [...]`
@@ -155,6 +165,17 @@ struct UsageRequirements {
     // (design 2026-11-27 §3.2.1, mcpp#1031).
     std::vector<std::string>           interfacePackages;
 };
+
+// A unit's system include directories: the dependencies' then the layers',
+// each once, in that order.
+inline std::vector<std::filesystem::path> system_include_dirs(const UsageRequirements& u) {
+    std::vector<std::filesystem::path> out;
+    for (auto const* dirs : {&u.includeDirsSystem, &u.includeDirsLayer})
+        for (auto const& d : *dirs)
+            if (std::ranges::find(out, d) == out.end()) out.push_back(d);
+    return out;
+}
+
 
 // Scan multiple packages (primary + path-based deps) into one combined Graph.
 // Each SourceUnit retains its own packageName, so validate() applies the
@@ -193,6 +214,17 @@ struct PackageRoot {
     bool                            selectedMember = false;
     std::string                     memberProducts;
 };
+
+// A unit's include directories by attribute (D17): `-I` for the package's own
+// directories and what its path dependencies carry, system headers for the
+// immutable dependencies' and the layers'. A layer supplier compiling itself
+// keeps its own directories `-I`, first: libc++'s headers precede the C
+// library's in its own compiles as in everyone's.
+struct UnitIncludeDirs {
+    std::vector<std::filesystem::path> local;
+    std::vector<std::filesystem::path> system;
+};
+UnitIncludeDirs unit_include_dirs(const PackageRoot& p);
 // The compiler's answer for a unit the text scanner marked
 // (`importsFromCompiler`): the unit with its declaration and imports as the
 // compiler's dependency scan reads them under the unit's compile, or why it
@@ -1570,14 +1602,25 @@ ScanResult scan_package(const std::filesystem::path& root,
     return result;
 }
 
+UnitIncludeDirs unit_include_dirs(const PackageRoot& p) {
+    UnitIncludeDirs out;
+    const auto own = local_include_dirs_for(p.root, p.manifest);
+    for (auto const& d : system_include_dirs(p.privateBuild))
+        if (std::ranges::find(own, d) == own.end()) out.system.push_back(d);
+    for (auto const& d : p.privateBuild.includeDirs)
+        if (std::ranges::find(out.system, d) == out.system.end()) out.local.push_back(d);
+    return out;
+}
+
 ScanResult scan_packages(const std::vector<PackageRoot>& packages,
                          const Closures& closures,
                          const CompilerAnswer& answer) {
     ScanResult result;
     result.graph.closures = closures;
     for (auto const& p : packages) {
+        const auto attributed = p.usageResolved ? unit_include_dirs(p) : UnitIncludeDirs{};
         auto localIncludeDirs = p.usageResolved
-            ? p.privateBuild.includeDirs
+            ? attributed.local
             : local_include_dirs_for(p.root, p.manifest);
         auto localIncludeDirsAfter = p.usageResolved
             ? p.privateBuild.includeDirsAfter
@@ -1600,9 +1643,12 @@ ScanResult scan_packages(const std::vector<PackageRoot>& packages,
         auto const& packageAsmflags = p.usageResolved
             ? p.privateBuild.asmflags
             : kNoAsmFlags;
+        const auto first = result.graph.units.size();
         scan_one_into(result, p.root, p.manifest, localIncludeDirs,
                       localIncludeDirsAfter, packageCflags, packageCxxflags,
                       packageAsmflags);
+        for (auto i = first; i < result.graph.units.size(); ++i)
+            result.graph.units[i].localIncludeDirsSystem = attributed.system;
     }
     answer_from_compiler(result, answer);
     resolve_graph(result);
@@ -1626,16 +1672,22 @@ ScanResult scan_packages_p1689(const std::vector<PackageRoot>&     packages,
         // absolute entries included, from the one function that makes it.
         const std::set<std::filesystem::path> all_files =
             package_source_files(p.root, p.manifest);
+        const auto attributed = p.usageResolved ? unit_include_dirs(p) : UnitIncludeDirs{};
         const auto localIncludeDirs = p.usageResolved
-            ? p.privateBuild.includeDirs
+            ? attributed.local
             : local_include_dirs_for(p.root, p.manifest);
         const auto localIncludeDirsAfter = p.usageResolved
             ? p.privateBuild.includeDirsAfter
             : local_include_dirs_after_for(p.root, p.manifest);
+        const auto& systemIncludeDirs = attributed.system;
+        // The scan searches what the compile searches; the attribute does
+        // not change where a header is found.
+        auto searched = localIncludeDirs;
+        searched.insert(searched.end(), systemIncludeDirs.begin(), systemIncludeDirs.end());
         for (auto const& f : all_files) {
             auto r = mcpp::modgraph::p1689::scan_file(
                 f, p.manifest.package.name, tc, tmpDir,
-                localIncludeDirs, stdWords, extTable);
+                searched, stdWords, extTable);
             if (!r) {
                 result.errors.push_back(ScanError{ f, 0, r.error() });
                 continue;
@@ -1644,6 +1696,7 @@ ScanResult scan_packages_p1689(const std::vector<PackageRoot>&     packages,
             r->relPath = std::filesystem::relative(f, p.root);
             r->localIncludeDirs = localIncludeDirs;
             r->localIncludeDirsAfter = localIncludeDirsAfter;
+            r->localIncludeDirsSystem = systemIncludeDirs;
             r->packageCflags = p.usageResolved
                 ? p.privateBuild.cflags
                 : p.manifest.buildConfig.cflags;

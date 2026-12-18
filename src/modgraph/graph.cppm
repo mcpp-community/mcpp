@@ -60,6 +60,8 @@ struct SourceUnit {
     // #249: dirs emitted as -idirafter — searched after the toolchain's
     // system dirs, so a dep's source root can't shadow standard headers.
     std::vector<std::filesystem::path> localIncludeDirsAfter;
+    // Dependency and layer headers, as system headers (D17).
+    std::vector<std::filesystem::path> localIncludeDirsSystem;
     std::vector<std::string>        packageCflags;
     std::vector<std::string>        packageCxxflags;
     std::vector<std::string>        packageAsmflags;   // per-glob asmflags (G4)

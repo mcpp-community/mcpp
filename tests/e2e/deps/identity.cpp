@@ -151,6 +151,48 @@ E2E identity{"identity", s::home_fixture, [] {
         expect(e2e::succeeded(b)) << "B: the keys written as identities do not build: " << s::text(b);
     };
 
+    "1095 an immutable dependency's headers are system headers and a path dependency's are not"_test[s::gcc][s::fresh_sandbox] = [] {
+        // mcpp#1095, design 2026-12-18 D17. A consumer compiling with `-Wall -Werror` does not fail
+        // on a header of an index dependency: its directories arrive as `-isystem`, after every
+        // `-I`. A path dependency is the project's own code, so the same header there is still
+        // diagnosed.
+        const auto tmp = s::case_dir();
+        (void)s::case_home(s::home::inherited);
+        const std::string header = "#pragma once\ninline int noisy() { int unused = 0; return 1; }\n";
+        s::project index(tmp / "index", {{"pkgs/n/r1095.noisy.lua", R"(package = {
+    spec = "1",
+    namespace = "r1095",
+    name = "noisy",
+    description = "a header that warns",
+    licenses = {"MIT"},
+    type = "package",
+    xpm = {
+        linux   = { ["1.0.0"] = { url = "https://example.invalid/noisy-1.0.0.tar.gz", sha256 = "1111111111111111111111111111111111111111111111111111111111111111" } },
+        macosx  = { ["1.0.0"] = { url = "https://example.invalid/noisy-1.0.0.tar.gz", sha256 = "1111111111111111111111111111111111111111111111111111111111111111" } },
+        windows = { ["1.0.0"] = { url = "https://example.invalid/noisy-1.0.0.tar.gz", sha256 = "1111111111111111111111111111111111111111111111111111111111111111" } },
+    },
+    mcpp = "noisy-1.0.0/mcpp.toml",
+}
+)"}});
+        const std::string lib = "[package]\nnamespace = \"r1095\"\nname      = \"noisy\"\nversion   = \"1.0.0\"\n[build]\ninclude_dirs = [\"include\"]\n[targets.noisy]\nkind = \"lib\"\n";
+        s::project app(tmp / "app", {
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\nr1095 = {{ path = \"{}\" }}\n\n[dependencies]\nr1095.noisy = \"1.0.0\"\n\n[build]\ncxxflags = [\"-Wall\", \"-Werror\"]\n", index.dir().generic_string())},
+            {"src/main.cpp", "#include <noisy.h>\nint main() { return noisy() == 1 ? 0 : 1; }\n"}});
+        app.write(".mcpp/.xlings/data/xpkgs/r1095.noisy/1.0.0/noisy-1.0.0/mcpp.toml", lib);
+        app.write(".mcpp/.xlings/data/xpkgs/r1095.noisy/1.0.0/noisy-1.0.0/include/noisy.h", header);
+        app.write(".mcpp/.xlings/data/xpkgs/r1095.noisy/1.0.0/noisy-1.0.0/src/noisy.cpp", "int noisy_anchor() { return 0; }\n");
+        auto r = app.mcpp({"run"}, {.where = s::home::inherited});
+        expect(e2e::succeeded(r)) << "A: the index dependency's header failed the consumer's -Werror: " << s::text(r);
+
+        // The same package by path is the project's own code.
+        s::project local(tmp / "local", {{"mcpp.toml", lib}, {"include/noisy.h", header}, {"src/noisy.cpp", "int noisy_anchor() { return 0; }\n"}});
+        app.write("mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nr1095.noisy = { path = \"../local\" }\n\n[build]\ncxxflags = [\"-Wall\", \"-Werror\"]\n");
+        e2e::expect_diagnostic("unused variable");
+        auto b = app.mcpp({"build"}, {.where = s::home::inherited});
+        expect(failed(b)) << "B: the path dependency's header was not diagnosed";
+        expect(e2e::contains(s::text(b), "unused")) << "B: " << s::text(b);
+    };
+
     "1098 the members of one index archive are one source in every copy"_test[s::gcc][s::fresh_sandbox] = [] {
         // mcpp#1098, design 2026-12-18 D12. Two index entries name one archive (Form A, one
         // repository) and each is unpacked apart. Inside it, `a` and `b` reach `common` by path,

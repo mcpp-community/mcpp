@@ -46,6 +46,13 @@ struct CompileUnit {
     // #249: emitted as -idirafter (searched after the toolchain's system
     // dirs) — a dep source root on this list can't shadow standard headers.
     std::vector<std::filesystem::path> localIncludeDirsAfter;
+    // Dependency and layer headers, emitted as system headers after every
+    // `-I` (design 2026-12-18 D17, mcpp#1095).
+    std::vector<std::filesystem::path> localIncludeDirsSystem;
+    // A system directory of the project's own tree (a layer supplier read by
+    // path): the depfile lists system headers too, so an edit of them
+    // compiles the unit again (D17). `-MMD` leaves them out.
+    bool                            trackSystemHeaders = false;
     std::vector<std::string>        packageCflags;
     std::vector<std::string>        packageCxxflags;
     std::vector<std::string>        packageAsmflags;   // per-glob asmflags (G4)
@@ -1511,6 +1518,7 @@ void with_test_usage(CompileUnit& cu, const mcpp::modgraph::PackageRoot& pkg) {
     };
     add(cu.localIncludeDirs, pkg.testBuild.includeDirs);
     add(cu.localIncludeDirsAfter, pkg.testBuild.includeDirsAfter);
+    add(cu.localIncludeDirsSystem, pkg.testBuild.includeDirsSystem);
     add(cu.packageCflags, pkg.testBuild.cflags);
     add(cu.packageCxxflags, pkg.testBuild.cxxflags);
 }
@@ -3006,6 +3014,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         cu.kind        = u.kind;
         cu.localIncludeDirs = u.localIncludeDirs;
         cu.localIncludeDirsAfter = u.localIncludeDirsAfter;
+        cu.localIncludeDirsSystem = u.localIncludeDirsSystem;
         cu.packageCflags = u.packageCflags;
         cu.packageCxxflags = u.packageCxxflags;
         cu.packageAsmflags = u.packageAsmflags;
@@ -3753,8 +3762,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             cu.packageName = owner;
             cu.kind        = mcpp::classify(entry, extTable);
             if (pkgIdx < packages.size() && packages[pkgIdx].usageResolved) {
-                cu.localIncludeDirs      = packages[pkgIdx].privateBuild.includeDirs;
+                auto attributed = mcpp::modgraph::unit_include_dirs(packages[pkgIdx]);
+                cu.localIncludeDirs      = std::move(attributed.local);
                 cu.localIncludeDirsAfter = packages[pkgIdx].privateBuild.includeDirsAfter;
+                cu.localIncludeDirsSystem = std::move(attributed.system);
                 cu.packageCflags         = packages[pkgIdx].privateBuild.cflags;
                 cu.packageCxxflags       = packages[pkgIdx].privateBuild.cxxflags;
             } else {
@@ -4244,8 +4255,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             // main is resolved against projectRoot by definition).
             main_cu.kind = mcpp::classify(main_cu.source, rootExtTable);
             if (!packages.empty() && packages[0].usageResolved) {
-                main_cu.localIncludeDirs = packages[0].privateBuild.includeDirs;
+                auto attributed = mcpp::modgraph::unit_include_dirs(packages[0]);
+                main_cu.localIncludeDirs = std::move(attributed.local);
                 main_cu.localIncludeDirsAfter = packages[0].privateBuild.includeDirsAfter;
+                main_cu.localIncludeDirsSystem = std::move(attributed.system);
                 main_cu.packageCflags = packages[0].privateBuild.cflags;
                 main_cu.packageCxxflags = packages[0].privateBuild.cxxflags;
                 if (lu.kind == LinkUnit::TestBinary) with_test_usage(main_cu, packages[0]);
@@ -4518,8 +4531,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 main_cu.packageName = owner;
                 main_cu.kind        = mcpp::classify(entry, depExtTable);
                 if (pkg.usageResolved) {
-                    main_cu.localIncludeDirs      = pkg.privateBuild.includeDirs;
+                    auto attributed = mcpp::modgraph::unit_include_dirs(pkg);
+                    main_cu.localIncludeDirs      = std::move(attributed.local);
                     main_cu.localIncludeDirsAfter = pkg.privateBuild.includeDirsAfter;
+                    main_cu.localIncludeDirsSystem = std::move(attributed.system);
                     main_cu.packageCflags         = pkg.privateBuild.cflags;
                     main_cu.packageCxxflags       = pkg.privateBuild.cxxflags;
                 } else {
@@ -4775,8 +4790,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                     main_cu.kind        = mcpp::classify(entry, memberExtTable);
                     main_cu.testUnit    = lu.kind == LinkUnit::TestBinary;
                     if (pkg.usageResolved) {
-                        main_cu.localIncludeDirs      = pkg.privateBuild.includeDirs;
+                        auto attributed = mcpp::modgraph::unit_include_dirs(pkg);
+                        main_cu.localIncludeDirs      = std::move(attributed.local);
                         main_cu.localIncludeDirsAfter = pkg.privateBuild.includeDirsAfter;
+                        main_cu.localIncludeDirsSystem = std::move(attributed.system);
                         main_cu.packageCflags         = pkg.privateBuild.cflags;
                         main_cu.packageCxxflags       = pkg.privateBuild.cxxflags;
                         if (lu.kind == LinkUnit::TestBinary) with_test_usage(main_cu, pkg);
@@ -5003,6 +5020,21 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // instances of one configuration, so every unit compiled again in the
     // second. The root's units keep their place: one plan has one root, and
     // its command line is the configuration's.
+    {
+        const std::vector<std::filesystem::path> immutable = [&] {
+            auto roots = storeRoots;
+            roots.push_back(mcpp::home::root());
+            return roots;
+        }();
+        auto beneath_immutable = [&](const std::filesystem::path& d) {
+            return std::ranges::any_of(immutable, [&](const std::filesystem::path& r) {
+                const auto rel = d.lexically_relative(r);
+                return !rel.empty() && *rel.begin() != "..";
+            });
+        };
+        for (auto& cu : plan.compileUnits)
+            cu.trackSystemHeaders = !std::ranges::all_of(cu.localIncludeDirsSystem, beneath_immutable);
+    }
     const auto rootPackageName = manifest.package.virtualRoot
         ? std::string{} : qualified_package_name(manifest);
     std::map<std::string, std::string> instanceDirs;   // package -> `<slug>/<digest>`
@@ -5046,6 +5078,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             std::string t = program_out_of(cu);
             for (auto const& d : cu.localIncludeDirs) t += "I" + portable(d) + "\n";
             for (auto const& d : cu.localIncludeDirsAfter) t += "A" + portable(d) + "\n";
+            for (auto const& d : cu.localIncludeDirsSystem) t += "Y" + portable(d) + "\n";
             for (auto const& f : cu.packageCflags) t += "C" + f + "\n";
             for (auto const& f : cu.packageCxxflags) t += "X" + f + "\n";
             for (auto const& f : cu.packageAsmflags) t += "S" + f + "\n";

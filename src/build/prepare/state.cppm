@@ -725,6 +725,10 @@ struct PrepareState {
     std::function<std::expected<mcpp::config::GlobalConfig*, std::string>(bool)> get_cfg;
     mcpp::runtime::RuntimeBinding runtimeBindingSnapshot;
     std::string projectSubosBin;
+    // A package of the project's own index was installed through the
+    // project's environment (mcpp#1081): its run-time dependencies live in
+    // that environment's library view.
+    bool projectEnvironmentInstalled = false;
     std::string runtimePayload;
     std::filesystem::path runtimeLibDir;
     bool runtimePayloadProvided = false;
@@ -1072,7 +1076,6 @@ struct PrepareState {
                         const ResolvedKey&)> reportAdoption;
     std::function<void()> emitAdoptionWarnings;
     std::function<mcpp::pm::IndexRoute(mcpp::config::GlobalConfig*)> index_route;
-    std::function<const mcpp::pm::IndexSpec*(const std::string&)> findIndexForNs;
     std::function<std::expected<void, std::string>(mcpp::manifest::DependencySpec&,
                                                     const std::string&)> resolveSemver;
     std::function<std::optional<std::string>(const mcpp::pm::DependencyCoordinate&)>

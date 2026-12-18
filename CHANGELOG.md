@@ -41,7 +41,6 @@
   with distinct `features` are retained for decision conflict detection (SPEC-004 §8.3, §12 item 3;
   mcpp#1071). `mcpp why features` and `mcpp why features --format json` report group states,
   sources, and structured refusal details.
-
 - `mcpp test '!<text>'` leaves out the tests and parts whose name contains `<text>`: beside other
   patterns it narrows them, alone it selects every other test. A program whose own name is left out is
   not built, and a selection that leaves nothing is refused as a pattern that matches nothing is
@@ -58,6 +57,11 @@
   a value like any other in the merge (`define-conflict`, `define-decision`, the root's decision). A
   macro whose default is a value is always defined, and `false` for it is `define-value` (SPEC-004
   §8.2; mcpp#1096).
+- `[indices] <namespace> = { path = "...", overlay = true }` (and `[workspace.indices]`) serves the
+  packages the directory holds and leaves the rest of the namespace to the published index, so a
+  repository stages a descriptor before the index publishes it; a package both serve is refused. A
+  path index without the key still serves the whole namespace. A key an index entry does not have is
+  reported (docs/25; mcpp#1080).
 
 ### Changed
 
@@ -70,7 +74,6 @@
   `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.2`, the
   openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, and a package's launchers are built
   over that release of `mcpplibs.os`. mcpp is built from source by 2026.12.13.2 or later.
-
 - docs/30 and the agent sheet write every `build.mcpp` with `import mcpp;` and `import std;`: no
   standard header and no hand-printed `mcpp:` line, as the chapter recommends (mcpp#1083).
 - A dependency key that names another identity than the `path` or `git` manifest it reaches declares
@@ -78,6 +81,12 @@
   `i18n = { path = "modules/i18n" }` over `xlings.i18n`, beside `luban.i18n`, took the package by the
   name the two bear and lost one of them at the link. The refusal names both identities and the key
   to write (SPEC-001 §5.4; mcpp#1088).
+- A dependency whose source is immutable (an index version, a git commit) reaches its consumers'
+  compiles as system headers, and so do the target side's layer suppliers: `-isystem` (`/external:I`
+  with `/external:W0` for `cl.exe`) after every `-I`, so a consumer's `-Wall -Werror` no longer fails
+  on a third-party header. Path dependencies and workspace members stay `-I`. A unit whose system
+  headers include the project's own tree (a layer supplier read by path) records them in its depfile
+  (`-MD`) and is compiled again when they change (SPEC-004 §9 item 25; mcpp#1095).
 
 ### Deprecated
 
@@ -113,6 +122,14 @@
   one BMI path from two places, and an importer compiled under the other selection then failed with
   `CRC mismatch`. The program's directory is part of the instance digest (SPEC-004 §9 item 17;
   mcpp#1101).
+- A package of a project's own index is installed through the project's environment, and so are its
+  run-time dependencies; that environment's library view now follows the machine's on the run-time
+  search the link writes and the validation reads. A library such as `libGL.so.1` was reported
+  unreachable 72 times (an error under `--strict`) and was not found when the program ran
+  (docs/25; mcpp#1081).
+- A descriptor added, edited or removed in a project's own path index is seen by the next build: the
+  fast path compares the index's files with the graph as it compares the sources, and the plan made
+  before the edit is no longer replayed.
 - A graph-supplied C++ runtime on a PE row of the MSVC ABI no longer compiles with
   `-fdwarf-exceptions` and `-femulated-tls`: clang refused the first for `x86_64-pc-windows-msvc`, and
   the MSVC runtime defines no `__emutls_get_address`. The two flags are the MinGW-style PE rows' only

@@ -95,7 +95,7 @@ std::string subject_of(std::string_view depKey, const DependencySpec& spec) {
 bool coords_route_to_builtin(const IndexRoute& route,
                              const std::vector<DependencyCoordinate>& coords) {
     for (auto& c : coords) {
-        auto* idx = route.find_for_ns(c.namespace_);
+        auto* idx = route.find_for(c);
         if (!idx || idx->is_builtin()) return true;
     }
     return false;

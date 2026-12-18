@@ -20,6 +20,10 @@ struct IndexSpec {
     std::filesystem::path    path;      // local path (takes priority over url)
     std::string              artifact;  // optional artifact source base (xlings >= 0.4.68, #269)
     std::string              source;    // optional "auto" | "artifact" | "git"
+    // AN OVERLAY (design 2026-12-18 D18, mcpp#1080): a `path` index that
+    // answers for the packages it holds; the rest of its namespace is
+    // answered as without the entry. An identity both serve is refused.
+    bool                     overlay = false;
 
     bool is_local()   const { return !path.empty(); }
     bool is_pinned()  const { return !rev.empty(); }

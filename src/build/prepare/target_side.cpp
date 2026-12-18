@@ -852,9 +852,11 @@ step9_target_side_include_broadcast(PrepareState& state, TargetSideGather& gathe
                 || !state.targetSideUsage.includeDirsAfter.empty()
                 || !state.targetSideUsage.cflags.empty()
                 || !state.targetSideUsage.cxxflags.empty()) {
+                // System headers (D17): the layers are beneath every package,
+                // after the dependencies' and before the driver's own. Held
+                // apart so that dependencies gathered later still come first.
                 for (auto& p : state.packages) {
-                    state.appendUniquePaths(p.privateBuild.includeDirs,
-                                      state.targetSideUsage.includeDirs);
+                    p.privateBuild.includeDirsLayer = state.targetSideUsage.includeDirs;
                     state.appendUniquePaths(p.privateBuild.includeDirsAfter,
                                       state.targetSideUsage.includeDirsAfter);
                     state.appendUniqueFlags(p.privateBuild.cflags,

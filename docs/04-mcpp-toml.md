@@ -832,6 +832,16 @@ When a dependency's compile reports a missing header that exists in the
 consumer's include directories, mcpp names that directory after the compiler's
 message.
 
+A consumer receives a dependency's directories as system headers when the
+dependency's source is immutable -- an index version or a git commit -- and so
+do the directories of the target side's layer suppliers *(Unreleased)*: GCC and
+clang get `-isystem`, `cl.exe` gets `/external:I` with `/external:W0`, after
+every `-I`. A consumer that compiles with `-Wall -Werror` does not fail on such a
+header; `-Wsystem-headers` in its `[build] cxxflags` shows their diagnostics. A
+path dependency and a workspace member are the project's own code: their
+directories stay `-I`. Where a layer supplier is read by path, its headers stay
+in the unit's depfile, so an edit of them compiles the unit again.
+
 #### Assignable macros *(mcpp 2026.12.9.1+)*
 
 A library declares a macro a dependent may set, as a table whose key is the

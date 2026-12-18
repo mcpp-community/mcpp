@@ -535,6 +535,16 @@ std::string local_include_flags(const CompileUnit& cu,
         flags += mcpp::build::include_token(d, inc, {},
                                             mcpp::build::PathForm::Generic);
     }
+    // D17 (mcpp#1095): a dependency's and a layer's headers are system
+    // headers, after every `-I` and in the order they were gathered (the
+    // dependencies', then the layers'). cl.exe spells them `/external:I`
+    // and silences them with `/external:W0`; NASM has no such attribute.
+    if (!cu.localIncludeDirsSystem.empty() && msvcDialect && !nasmUnit) flags += " /external:W0";
+    for (auto const& inc : cu.localIncludeDirsSystem) {
+        std::string_view pfx = nasmUnit ? "-I" : (msvcDialect ? "/external:I" : "-isystem");
+        flags += ' ';
+        flags += mcpp::build::include_token(d, inc, pfx, mcpp::build::PathForm::Generic);
+    }
     // #249: after-dirs are searched AFTER the toolchain's system dirs
     // (-idirafter, gcc+clang), so a dep source root that contains a file
     // named like a standard header (ffmpeg's VERSION vs libc++'s <version>
@@ -2002,6 +2012,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                                     plan.accelOverridden,
                                     plan.packFormat, plan.requestTag) + "\n");
     append("ninja_required_version = 1.11\n\n");
+    // The depfile's form, which an edge may replace (see `mmd_flag`).
+    append("mmd = -MMD\n\n");
     // THE PLAN'S OWN STATE (design 2026-11-27 §3.7.1): ninja's log and
     // dependencies, the compilers' semaphore and the placement list, in the
     // plan's directory when it has one and in the configuration's otherwise,
@@ -2489,9 +2501,11 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         gnuDepfile && plan.toolchain.compiler == mcpp::toolchain::CompilerId::GCC;
     // A C++ compile's depfile names the BMIs it read too, where the compiler needs to be told
     // (BmiTraits::moduleFileDepsFlag): ninja and the unit cache then read the imports from it.
+    // `$mmd` is `-MMD`, and `-MD` on the edge of a unit whose system headers
+    // include the project's own (CompileUnit::trackSystemHeaders, D17).
     const std::string mmd_flag =
-        gnuDepfile ? (needsGnuModuleFilter ? std::string("-MMD -MF $out.d.raw ")
-                                           : std::format("-MMD -MF $out.d{} ", traits.moduleFileDepsFlag))
+        gnuDepfile ? (needsGnuModuleFilter ? std::string("$mmd -MF $out.d.raw ")
+                                           : std::format("$mmd -MF $out.d{} ", traits.moduleFileDepsFlag))
                    : std::string{};
     const std::string mmd_filter =
         (needsGnuModuleFilter && !mcpplibs::os::is_windows)
@@ -2517,7 +2531,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // toolchain — the second half of the same asymmetry #257 reports. They
     // never carry module reversed-rules, so they need the flag but not the
     // filter.
-    const std::string c_mmd_flag = gnuDepfile ? "-MMD -MF $out.d " : "";
+    const std::string c_mmd_flag = gnuDepfile ? "$mmd -MF $out.d " : "";
     // #261: the flag payload of every compile/scan rule is unbounded — one
     // -I per dependency include dir — and on Windows ninja spawns through
     // CreateProcess, whose command line caps at 32767 chars. Route the
@@ -3679,6 +3693,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                                    : escape_ninja_path(cu.object)));
             if (auto includes = local_include_flags(cu, dial); !includes.empty())
                 append(std::format("  local_includes ={}\n", includes));
+            if (cu.trackSystemHeaders) append("  mmd = -MD\n");
             if (auto flags = unit_cxx_flags(cu); !flags.empty())
                 append(std::format("  unit_cxxflags ={}\n", flags));
             // The scan has the same suffix-recognition problem as the compile:
@@ -3823,6 +3838,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                     e += "  sched_sem = $sched_dir\n";
                     if (auto inc = local_include_flags(cu, dial); !inc.empty())
                         e += "  local_includes =" + inc + "\n";
+                    if (cu.trackSystemHeaders) e += "  mmd = -MD\n";
                     if (auto fl = unit_cxx_flags(cu); !fl.empty())
                         e += "  unit_cxxflags =" + fl + "\n";
                     append(std::move(e));
@@ -3888,6 +3904,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                         e += "\n  dyndep = " + it->second + "\n";
                         if (auto inc = local_include_flags(cu, dial); !inc.empty())
                             e += "  local_includes =" + inc + "\n";
+                        if (cu.trackSystemHeaders) e += "  mmd = -MD\n";
                         if (auto fl = unit_cxx_flags(cu); !fl.empty())
                             e += "  unit_cxxflags =" + fl + "\n";
                         append(std::move(e));
@@ -3924,6 +3941,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             }
             if (auto includes = local_include_flags(cu, dial); !includes.empty())
                 out_line += "  local_includes =" + includes + "\n";
+            if (cu.trackSystemHeaders) out_line += "  mmd = -MD\n";
             if (is_gas_source(cu) || is_nasm_source(cu)) {
                 if (auto flags = join_compile_flags(unit_asm_flags(cu)); !flags.empty())
                     out_line += "  unit_asmflags =" + flags + "\n";
@@ -3977,6 +3995,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             out_line += "\n";
             if (auto includes = local_include_flags(cu, dial); !includes.empty())
                 out_line += "  local_includes =" + includes + "\n";
+            if (cu.trackSystemHeaders) out_line += "  mmd = -MD\n";
             if (is_gas_source(cu) || is_nasm_source(cu)) {
                 if (auto flags = join_compile_flags(unit_asm_flags(cu)); !flags.empty())
                     out_line += "  unit_asmflags =" + flags + "\n";
