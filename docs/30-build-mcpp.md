@@ -26,21 +26,26 @@ directives augment the build.
 
 ```cpp
 // build.mcpp
-#include <cstdio>
-#include <fstream>
+import mcpp;
+import std;
 
 int main() {
     // Generate a source the main build will compile + link.
     std::ofstream("src/generated.cpp") << "const char* banner() { return \"hi\"; }\n";
 
-    std::puts("mcpp:generated=src/generated.cpp");   // add it to the build
-    std::puts("mcpp:cxxflag=-DHAVE_BANNER=1");        // define a macro for all C++ TUs
+    mcpp::generated("src/generated.cpp");      // add it to the build
+    mcpp::cxxflag("-DHAVE_BANNER=1");          // define a macro for all C++ TUs
 
-    if (std::getenv("USE_FAST")) std::puts("mcpp:cxxflag=-DFAST_PATH=1");
-    std::puts("mcpp:rerun-if-env-changed=USE_FAST");  // re-run me when USE_FAST changes
-    return 0;
+    if (std::getenv("USE_FAST")) mcpp::cxxflag("-DFAST_PATH=1");
+    mcpp::rerun_if_env_changed("USE_FAST");     // re-run me when USE_FAST changes
 }
 ```
+
+`import mcpp;` is the engine's interface, bundled with the mcpp that runs the
+program, and `import std;` the standard library as the module the main build
+already built: every example in this chapter is written so. The `mcpp:` lines
+those functions print are the protocol below them, described where a directive
+is listed.
 
 ```bash
 mcpp build      # compiles + runs build.mcpp, then builds the project
@@ -453,9 +458,9 @@ works:
 
 ```cpp
 if (std::string_view(mcpp::cxx_stdlib()) == "libc++") {
-    std::fprintf(stderr,
+    std::println(std::cerr,
         "this feature does not compile under libc++; select a libstdc++ "
-        "toolchain, or turn the feature off\n");
+        "toolchain, or turn the feature off");
     return 1;
 }
 ```
@@ -1003,7 +1008,7 @@ reached from a build program:
 
 ```cpp
 import mcpp;
-#include <string>
+import std;
 
 int main() {
     const std::string qtPrefix = locate_qt_prefix();   // however this
@@ -1046,7 +1051,7 @@ exactly this:
 
 ```cpp
 import mcpp;
-#include <string>
+import std;
 
 int main() {
     const std::string prefix = std::string(mcpp::out_dir()) + "/vcpkg-install";
@@ -1118,8 +1123,7 @@ A provider has two halves, and they must not be merged:
 
 ```cpp
 import mcpp;
-#include <string>
-#include <string_view>
+import std;
 
 int main() {
     // Half one, unconditional.

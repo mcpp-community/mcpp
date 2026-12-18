@@ -71,6 +71,8 @@
   openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, and a package's launchers are built
   over that release of `mcpplibs.os`. mcpp is built from source by 2026.12.13.2 or later.
 
+- docs/30 and the agent sheet write every `build.mcpp` with `import mcpp;` and `import std;`: no
+  standard header and no hand-printed `mcpp:` line, as the chapter recommends (mcpp#1083).
 
 ### Fixed
 
