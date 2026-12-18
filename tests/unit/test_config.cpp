@@ -75,7 +75,9 @@ UTest one_location_is_one_index{"Config/OneLocationIsOneIndex", [] {
     expect(twice(Map{local("a", "../one"), local("b", "../two")}).empty());
 }};
 
-UTest project_index_json_escapes_local_index_path{"Config/ProjectIndexJsonEscapesLocalIndexPath", [] {
+// The project's declaration is TOML (design 2026-12-18 §5.7): a name and a URL keep their quotes and
+// backslashes as TOML's escapes.
+UTest project_declaration_escapes_local_index_path{"Config/ProjectDeclarationEscapesLocalIndexPath", [] {
     auto project = make_tempdir("mcpp-config-json-escape");
     auto index = project / "local" / "index";
     std::filesystem::create_directories(index / "pkgs");
@@ -95,13 +97,13 @@ UTest project_index_json_escapes_local_index_path{"Config/ProjectIndexJsonEscape
     mcpp::config::GlobalConfig cfg;
     expect(fatal(bool(mcpp::config::ensure_project_index_dir(cfg, project, indices))));
 
-    std::ifstream is(project / ".mcpp" / ".xlings.json");
+    std::ifstream is(project / ".mcpp" / "xlings.toml");
     expect(fatal(bool(is)));
     std::stringstream ss;
     ss << is.rdbuf();
     auto content = ss.str();
 
-    expect(ne(content.find(R"("name": "local\"dev")"), std::string::npos))
+    expect(ne(content.find(R"(name = "local\"dev")"), std::string::npos))
         << content;
     expect(ne(content.find(index.generic_string()), std::string::npos))
         << content;

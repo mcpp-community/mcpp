@@ -1221,17 +1221,16 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
             if (r->exitCode != 0) {
                 // #238: the opaque `fetch failed (exit 1)` hid the actionable
                 // context mcpp actually has. Reconstruct it: the target, the
-                // configured index repos (read back from the seeded
-                // .xlings.json — project scope when useProjectEnv, else the
-                // global xlings home), any child error text we captured, plus
+                // configured index repos (as the provider lists them -- the
+                // project's scope when useProjectEnv, else the home's), any
+                // child error text we captured, plus
                 // a hint about the known ≥2-repo xlings resolution gap. The
                 // real fix lives in openxlings/xlings; this only surfaces WHY.
                 const auto projectRoot = state.overrides.project_index_root.empty()
                     ? state.workRoot : state.overrides.project_index_root;
-                auto xlingsJson = mcpp::provider::open(ctx.useProjectEnv
+                auto indexRepos = mcpp::provider::open(ctx.useProjectEnv
                         ? mcpp::config::make_project_xlings_env(**cfg, projectRoot)
-                        : mcpp::config::make_xlings_env(**cfg))->config_file();
-                auto indexRepos = mcpp::pm::read_seeded_index_repos(xlingsJson);
+                        : mcpp::config::make_xlings_env(**cfg))->repos();
                 std::string childErr = capturedChildError;
                 if (attempted.size() > 1 && !firstError.empty()) {
                     if (!childErr.empty()) childErr += "; ";

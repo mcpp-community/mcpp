@@ -123,7 +123,6 @@ import mcpp.build.flag_origins;
 import mcpp.build.runtime_validation;
 import mcpp.config;
 import mcpp.fallback.probe_sysroot;
-import mcpp.fallback.xlings_binary;
 import mcpp.fetcher.progress;
 import mcpp.home;
 import mcpplibs.os.platform;
@@ -591,11 +590,15 @@ int doctor_report() {
     if (!cfg) {
         err(cfg.error().message);
     } else {
-        if (std::filesystem::exists((*cfg).xlingsBinary)) {
-            ok(std::format("xlings at {}", (*cfg).xlingsBinary.string()));
+        if ((*cfg).xlingsBinary.empty()) {
+            const auto info = mcpp::provider::describe({});
+            ok(std::format("provider: builtin registry at {} (libxlings {}, linked)",
+                           (*cfg).xlingsHome().string(), info.version));
+        } else if (std::filesystem::exists((*cfg).xlingsBinary)) {
+            ok(std::format("provider: xlings at {}, home {}", (*cfg).xlingsBinary.string(),
+                           (*cfg).xlingsHome().string()));
         } else {
-            warn(std::format("xlings binary missing at '{}'",
-                             (*cfg).xlingsBinary.string()));
+            warn(std::format("the provider's xlings is missing at '{}'", (*cfg).xlingsBinary.string()));
         }
         ok(std::format("default index = '{}'", (*cfg).defaultIndex));
 
@@ -846,31 +849,17 @@ int doctor_report() {
             else if (!sawAny)
                 ok("no installed toolchains to check");
 
-            // The vendored xlings, against the version this mcpp expects.
-            //
-            // Nothing else surfaces this. `mcpp self env` prints both numbers and
-            // says nothing about the gap, and a home that acquired its xlings once
-            // never revisited it -- so a machine could sit years behind while every
-            // command looked healthy. What goes missing is silent by nature:
-            // features mcpp reads FROM xlings (the subos_info block, for one)
-            // simply never appear, and the code that consumes them degrades
-            // quietly because a missing block is also a legitimate state.
-            {
-                const auto have = mcpp::provider::describe(cfg->xlingsBinary).version;
-                const auto want = std::string(mcpp::config::kXlingsPinnedVersion);
-                if (have.empty()) {
-                    warn(std::format("cannot read the vendored xlings version at {}",
-                                     (*cfg).xlingsBinary.string()));
-                } else if (mcpp::fallback::version_is_older(have, want)) {
-                    warn(std::format(
-                        "vendored xlings is {} but this mcpp expects {} — features "
-                        "mcpp reads from xlings may be silently absent (the subos "
-                        "self-description arrived in 2026.8.5.1). It is replaced "
-                        "automatically on the next `mcpp self init`",
-                        have, want));
-                } else {
-                    ok(std::format("vendored xlings {} (pinned {})", have, want));
-                }
+            // The machine's xlings, when it is the provider, against the requirement table (design
+            // 2026-12-18 §5.4): what goes missing is silent by nature -- features mcpp reads from
+            // xlings simply never appear -- so doctor says it.
+            if (!cfg->xlingsBinary.empty()) {
+                const auto info = mcpp::provider::describe(cfg->xlingsBinary);
+                if (const auto why = mcpp::provider::unmet(info); !why.empty())
+                    warn(std::format("the provider's xlings {} {}: update it (xlings self update), or use "
+                                     "mcpp's own registry: mcpp self init --provider builtin",
+                                     cfg->xlingsBinary.string(), why));
+                else
+                    ok(std::format("xlings {} meets what mcpp requires of it", info.version));
             }
 
             // Dangling symlinks under the provider environment's lib — these

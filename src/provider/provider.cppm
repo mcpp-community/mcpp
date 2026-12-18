@@ -328,6 +328,9 @@ public:
     // among them): the directories `environment` names, in no order.
     virtual std::vector<std::filesystem::path> environments(const std::filesystem::path& home) const = 0;
     virtual std::filesystem::path project_home(const std::filesystem::path& projectRoot) const = 0;
+    // The environment of the declaration mcpp generates for a project (design 2026-12-18 §5.7): the
+    // project's own, beside its state under project_home.
+    virtual std::filesystem::path project_environment(const std::filesystem::path& projectRoot) const = 0;
     virtual std::filesystem::path description(const std::filesystem::path& environment) const = 0;
     // The index directories under a data root, whether any index has data
     // there, and where a provider-index package's descriptor may be (in the
@@ -433,6 +436,8 @@ public:
     virtual NetworkReport check_network(std::chrono::milliseconds budget = std::chrono::seconds(5)) const = 0;
     virtual std::filesystem::path data_root() const = 0;   // where its indexes are
     virtual std::filesystem::path config_file() const = 0; // the home's own configuration
+    // The indexes the scope reads, as the provider lists them ("name -> url"); empty when it cannot say.
+    virtual std::vector<std::string> repos() const = 0;
     // THE REAL DIRECTORY OF THE STATE ITS INSTALLS WRITE (the environments'
     // descriptions), every link resolved: the homes that reach one state --
     // a home whose `registry` or whose `registry/subos` is a link -- name one
@@ -496,10 +501,6 @@ public:
     // ── indexes ──
     // Every directory an index of this scope keeps its data in, sorted.
     virtual std::vector<std::filesystem::path> index_roots() const = 0;
-    // Take over the indices mcpp owns (`dir`, `store` set): their places
-    // recorded in the provider's configuration, data the provider kept at its
-    // own place moved there once.
-    virtual void own_indices(std::span<const SeedRepo> owned) const = 0;
     virtual IndexStatus default_index_status(std::int64_t ttlSeconds) const = 0;
     virtual IndexStatus official_index_status(std::int64_t ttlSeconds) const = 0;
     virtual bool index_fresh(std::int64_t ttlSeconds) const = 0;

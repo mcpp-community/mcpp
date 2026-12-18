@@ -335,7 +335,7 @@ std::filesystem::path subos_path(
     const auto& layout = mcpp::provider::layout();
     if (selection.mode == Mode::McppDefault || selection.subosName == "default")
         return layout.environment(xlingsHome, "default");
-    return layout.environment(layout.project_home(selection.ownerRoot), selection.subosName);
+    return layout.project_environment(selection.ownerRoot);
 }
 
 std::optional<std::string> managed_glibc_identity(

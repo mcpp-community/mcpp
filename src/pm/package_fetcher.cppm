@@ -287,15 +287,9 @@ private:
 // user with an opaque exit code and no next step. The child emits
 // {"exitCode":1,"kind":"result"} with NO error event (see
 // mcpp.fetcher.progress), so mcpp must reconstruct actionable context from
-// what IT knows: the target, the configured index repos, and whatever the
-// child DID log. The two helpers below are pure/self-contained so the message
+// what IT knows: the target, the configured index repos (the provider's
+// `repos()`), and whatever the child DID log. The helper below are pure/self-contained so the message
 // shape is unit-testable without a live xlings.
-
-// Read the `index_repos` entry names out of a seeded `.xlings.json`. Returns
-// the entries as "name" (or "name -> url" when a url is present). Missing or
-// unreadable file yields an empty vector — callers treat "unknown" gracefully.
-std::vector<std::string>
-read_seeded_index_repos(const std::filesystem::path& xlingsJson);
 
 // Compose the enriched, actionable error for an install_packages exit!=0.
 //   target      : "<ns.name>@<version>" (or index-scoped "idx:ns.name@ver")
@@ -385,83 +379,6 @@ std::string Fetcher::build_command(std::string_view capability,
 }
 
 // ─── install_packages failure diagnostics (#238) ────────────────────
-
-std::vector<std::string>
-read_seeded_index_repos(const std::filesystem::path& xlingsJson)
-{
-    std::vector<std::string> out;
-    std::error_code ec;
-    if (!std::filesystem::exists(xlingsJson, ec)) return out;
-    std::ifstream in(xlingsJson, std::ios::binary);
-    if (!in) return out;
-    std::string text((std::istreambuf_iterator<char>(in)),
-                     std::istreambuf_iterator<char>());
-
-    // The array is emitted by seed_xlings_json as:
-    //   "index_repos": [ { "name": "..", "url": ".." }, ... ]
-    // Parse just the slice between "index_repos": [ ... matching ] and pull
-    // each object's name/url. Cheap hand-roll (matches the module's existing
-    // manual-JSON style); tolerant of missing url.
-    auto key = text.find("\"index_repos\"");
-    if (key == std::string::npos) return out;
-    auto lb = text.find('[', key);
-    if (lb == std::string::npos) return out;
-    // find matching ']' at the same bracket depth.
-    std::size_t p = lb + 1;
-    int depth = 1;
-    std::size_t rb = std::string::npos;
-    bool in_str = false;
-    for (; p < text.size(); ++p) {
-        char c = text[p];
-        if (in_str) {
-            if (c == '\\' && p + 1 < text.size()) { ++p; continue; }
-            if (c == '"') in_str = false;
-            continue;
-        }
-        if (c == '"') in_str = true;
-        else if (c == '[') ++depth;
-        else if (c == ']') { if (--depth == 0) { rb = p; break; } }
-    }
-    if (rb == std::string::npos) return out;
-    std::string_view arr(text.data() + lb + 1, rb - lb - 1);
-
-    // Whitespace-tolerant field reader: seed_xlings_json PRETTY-prints the
-    // objects (`"name": "value"` — space after the colon), whereas the shared
-    // extract_string assumes compact NDJSON (`"name":"value"`). Reusing it here
-    // silently matched nothing. Read `"key"` then skip ws/`:` then the quoted
-    // value ourselves. (Repo names/urls carry no escaped quotes.)
-    auto field = [](std::string_view obj, std::string_view key) -> std::string {
-        std::string needle = std::format("\"{}\"", key);
-        auto p = obj.find(needle);
-        if (p == std::string_view::npos) return "";
-        p += needle.size();
-        while (p < obj.size() && (obj[p] == ' ' || obj[p] == '\t' || obj[p] == ':'))
-            ++p;
-        if (p >= obj.size() || obj[p] != '"') return "";
-        ++p;
-        std::string out;
-        while (p < obj.size() && obj[p] != '"') out.push_back(obj[p++]);
-        return out;
-    };
-
-    // Walk each { ... } object inside the array.
-    std::size_t q = 0;
-    while (q < arr.size()) {
-        auto ob = arr.find('{', q);
-        if (ob == std::string_view::npos) break;
-        auto oe = arr.find('}', ob);
-        if (oe == std::string_view::npos) break;
-        auto obj = arr.substr(ob, oe - ob + 1);
-        auto name = field(obj, "name");
-        auto url  = field(obj, "url");
-        if (!name.empty()) {
-            out.push_back(url.empty() ? name
-                                      : std::format("{} -> {}", name, url));
-        }
-        q = oe + 1;
-    }
-    return out;
-}
 
 std::string
 format_install_failure_diagnostic(std::string_view target,

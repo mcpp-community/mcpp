@@ -145,6 +145,20 @@ inline constexpr Deprecation kDeprecations[] = {
         "manifest/deprecated", "docs/05-dependencies.md",
     },
     {
+        "config-xlings-binary", "2026.12.19.1", "2027.3",
+        "`[xlings] binary` in config.toml, an xlings program run against mcpp's registry "
+        "(the registry is written by the libxlings mcpp links)",
+        "[xlings] provider = \"xlings\" with [xlings] home = \"<its home>\", or "
+        "`mcpp self init --provider xlings`",
+        "config/deprecated", "docs/25-home-indices-and-store.md",
+    },
+    {
+        "vendored-xlings-env", "2026.12.19.1", "2027.3",
+        "the environment variable MCPP_VENDORED_XLINGS, an xlings program run instead of mcpp's own",
+        "MCPP_XLINGS_PROVIDER=xlings with MCPP_XLINGS_HOME=<its home>",
+        "config/deprecated", "docs/25-home-indices-and-store.md",
+    },
+    {
         "no-universal-flag", "2026.10.30.1", kRemovalFloor,
         "`mcpp pack --no-universal`, which a pack of one target no longer needs (refused with a "
         "target set)",

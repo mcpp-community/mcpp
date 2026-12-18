@@ -2,12 +2,10 @@
 #
 # Version / pin drift guard.
 #
-# Three invariants that used to live only in a comment:
-#
-#   1. Every xlings version pinned anywhere in .github/ equals
-#      `pinned::kXlingsVersion` in src/provider/xlings/xlings.cppm — which is the version
-#      `mcpp self env` reports and the one release.yml bundles into the
-#      tarball as <install>/registry/bin/xlings.
+# Invariants that used to live only in a comment. (An xlings version is no
+# longer one of them: mcpp links libxlings and pins no xlings program; a
+# machine's xlings it reuses is held to the requirement table, design
+# 2026-12-18 §5.4.)
 #
 #   2. mcpp's own version is identical in all four places that carry it.
 #
@@ -39,67 +37,6 @@ bad()  { printf 'FAIL: %s\n' "$*" >&2; fail=1; }
 # Strip YAML/shell comments so historical references in prose ("before 0.4.69
 # the index keyed by bare name") are not mistaken for live pins.
 strip_comments() { sed 's/#.*//'; }
-
-# ── 1. xlings pins ────────────────────────────────────────────────────────
-
-XLINGS_EXPECTED=$(grep -oE 'kXlingsVersion[[:space:]]*=[[:space:]]*"[^"]+"' src/provider/xlings/xlings.cppm \
-                  | grep -oE '"[^"]+"' | tr -d '"' | head -1)
-[ -n "$XLINGS_EXPECTED" ] || {
-  echo "FAIL: could not read kXlingsVersion from src/provider/xlings/xlings.cppm" >&2; exit 1; }
-
-note "expected xlings pin: $XLINGS_EXPECTED  (src/provider/xlings/xlings.cppm)"
-
-# Anchored patterns only — a bare "version-looking number on a line mentioning
-# xlings" would also match `xlings install llvm@20.1.7`, which pins LLVM, not
-# xlings. Each alternative below ties the number to xlings itself.
-#   XLINGS_VERSION: '<v>'                 workflow env
-#   default: '<v>'                        composite action input (handled below)
-#   xlings-<v>-<platform>                 tarball / extracted dir name
-#   xlings/releases/download/v<v>         direct release URL
-#   quick_install.sh … bash -s v<v>       bootstrap installer
-#   xlings@<v>                            xim target
-scan_xlings_pins() {
-  local f="$1"
-  strip_comments < "$f" | grep -nE \
-    "XLINGS_VERSION:[[:space:]]*'?[0-9]|xlings-[0-9]+\.[0-9]|xlings/releases/download/v[0-9]|bash -s v[0-9]|xlings@[0-9]" \
-    | while IFS= read -r line; do
-        local no="${line%%:*}"
-        local ver
-        ver=$(printf '%s' "$line" | grep -oE \
-              "(XLINGS_VERSION:[[:space:]]*'?|xlings-|download/v|bash -s v|xlings@)[0-9]+(\.[0-9]+)+" \
-              | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)
-        [ -n "$ver" ] && printf '%s:%s\t%s\n' "$f" "$no" "$ver"
-      done
-}
-
-# The composite actions carry the pin as the `default:` of an input named
-# `xlings-version`, several lines below the input key — so match it by block,
-# not by line.
-scan_action_default() {
-  local f="$1"
-  strip_comments < "$f" | awk -v file="$f" '
-    /^[[:space:]]*xlings-version:[[:space:]]*$/ { inblock = 1; next }
-    inblock && /^[[:space:]]*[a-zA-Z_-]+:[[:space:]]*$/ && !/default/ { inblock = 0 }
-    inblock && /^[[:space:]]*default:/ {
-      if (match($0, /[0-9]+(\.[0-9]+)+/))
-        printf "%s:%d\t%s\n", file, NR, substr($0, RSTART, RLENGTH)
-      inblock = 0
-    }'
-}
-
-found_any=0
-while IFS= read -r f; do
-  [ -f "$f" ] || continue
-  while IFS=$'\t' read -r loc ver; do
-    [ -n "${ver:-}" ] || continue
-    found_any=1
-    if [ "$ver" != "$XLINGS_EXPECTED" ]; then
-      bad "$loc pins xlings $ver, expected $XLINGS_EXPECTED"
-    fi
-  done < <( { scan_xlings_pins "$f"; case "$f" in */action.yml) scan_action_default "$f";; esac; } )
-done < <(find .github -type f \( -name '*.yml' -o -name '*.yaml' -o -name '*.sh' \) | sort)
-
-[ "$found_any" = 1 ] || bad "found no xlings pins at all in .github/ — the scanner's patterns have gone stale, which would make this guard silently vacuous"
 
 # ── 2. mcpp's own version ─────────────────────────────────────────────────
 
@@ -208,6 +145,6 @@ elif [ "$mtest_toml" != "$mtest_skeleton" ]; then
 fi
 
 if [ "$fail" = 0 ]; then
-  echo "OK: xlings pins all at $XLINGS_EXPECTED; building mcpp $v_toml, bootstrapping from $v_xl; launchers on mcpplibs.os $os_launcher; skeleton on mcpplibs.mtest $mtest_skeleton" >&2
+  echo "OK: building mcpp $v_toml, bootstrapping from $v_xl; launchers on mcpplibs.os $os_launcher; skeleton on mcpplibs.mtest $mtest_skeleton" >&2
 fi
 exit "$fail"

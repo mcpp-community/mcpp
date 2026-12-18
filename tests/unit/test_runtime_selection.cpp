@@ -247,7 +247,9 @@ UTest named_subos_is_owned_by_the_root_and_missing_is_hard_error{"RuntimeBinding
     expect(fatal(!missing.has_value()));
     expect(ne(missing.error().find("el8"), std::string::npos));
 
-    const auto expected = h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "el8";
+    // The project's own environment is `_` whatever its name: the name is the declaration's
+    // (`[subos] name`), as xlings.toml has it (design 2026-12-18 §5.7).
+    const auto expected = h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "_";
     h.write(expected);
     auto binding = mcpp::runtime::resolve_runtime_binding(
         *selection, {}, h.cfg.xlingsHome());
@@ -265,8 +267,8 @@ UTest named_environments_have_distinct_contracts_and_round_trip{"RuntimeBinding/
         devManifest, std::nullopt, h.dir / "repo");
     expect(fatal(bool(el8Selection)));
     expect(fatal(bool(devSelection)));
-    h.write(h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "el8");
-    h.write(h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "dev");
+    // One environment, two names: the contract carries the name, so the two still differ.
+    h.write(h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "_");
 
     auto el8 = mcpp::runtime::resolve_runtime_binding(
         *el8Selection, {}, h.cfg.xlingsHome());
@@ -315,7 +317,7 @@ UTest undeclared_subos_still_resolves{"RuntimeBindingDegradation/UndeclaredSubos
     // and the permanent state on a platform whose xlings does not write the
     // block at all.
     std::filesystem::create_directories(
-        h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "bare");
+        h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "_");
 
     auto binding = mcpp::runtime::resolve_runtime_binding(
         *selection, {}, h.cfg.xlingsHome());
@@ -338,7 +340,7 @@ UTest undeclared_binding_round_trips{"RuntimeBindingDegradation/UndeclaredBindin
                                              h.dir / "repo");
     expect(fatal(bool(selection)));
     std::filesystem::create_directories(
-        h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "bare");
+        h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "_");
     auto binding = mcpp::runtime::resolve_runtime_binding(
         *selection, {}, h.cfg.xlingsHome());
     expect(fatal(binding.has_value()));
@@ -361,7 +363,7 @@ UTest newer_schema_is_read_not_refused{"RuntimeBindingDegradation/NewerSchemaIsR
     auto selection = runtime::select_runtime(manifest, std::nullopt,
                                              h.dir / "repo");
     expect(fatal(bool(selection)));
-    auto subos = h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "future";
+    auto subos = h.dir / "repo" / ".mcpp" / ".xlings" / "subos" / "_";
     std::filesystem::create_directories(subos);
     std::ofstream(subos / ".xlings.json") << R"({
       "subos_info": {

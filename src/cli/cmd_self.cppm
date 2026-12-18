@@ -94,8 +94,8 @@ nlohmann::json env_data_readonly() {
         {"homeLocator", selected.redirected ? mcpp::home::spelling(selected.original / "home.toml") : ""},
         {"registry",     s(registry)},
         {"xlingsHome",   s(registry)},          // registryDir unless overridden
-        {"xlingsBinary", s(registry / "bin" /
-                           ("xlings" + std::string(mcpplibs::os::exe_suffix)))},
+        // The registry is served by the linked libxlings: no program is the provider's.
+        {"xlingsBinary", ""},
         {"config",       s(config)},
         {"buildCache",   s(mcpp::home::cache_root())},
         // The engine interface a build program imports, as a package directory

@@ -9,6 +9,7 @@ import std;
 import mcpp.provider;
 
 import mcpp.provider.xlings;
+import mcpp.provider.xlings.inprocess;
 import mcpp.provider.xlings.subos_info;
 
 export namespace mcpp::provider {
@@ -59,15 +60,14 @@ resolve_env(const runtime_info::Info& info, const std::filesystem::path& environ
             const std::function<std::optional<std::string>(std::string_view)>& ambient = {});
 
 // What the provider program at `binary` says it is, and why it cannot serve
-// this mcpp (empty: it can) -- the handshake every provider source passes
-// (design §12).
+// this mcpp (empty: it can) -- the handshake the machine's xlings passes, against
+// the requirement table, never against a version (design 2026-12-18 §5.4). An
+// empty `binary` is the linked library, whose answer is known when mcpp is built.
 ProviderInfo describe(const std::filesystem::path& binary);
 std::string unmet(const ProviderInfo& info);
 
 // The provider's name, as a reader is told it.
 inline constexpr std::string_view kName = "xlings";
-// The provider version this mcpp ships with and requires at least.
-inline constexpr std::string_view kPinnedVersion = mcpp::provider::xlings::pinned::kXlingsVersion;
 // The pinned tools mcpp provisions through the provider.
 inline constexpr std::string_view kPatchelfVersion = mcpp::provider::xlings::pinned::kPatchelfVersion;
 inline constexpr std::string_view kNinjaVersion    = mcpp::provider::xlings::pinned::kNinjaVersion;
@@ -183,7 +183,10 @@ resolve_env(const runtime_info::Info& info, const std::filesystem::path& environ
     return mcpp::provider::xlings::subos::resolve_env(info, environment, ambient);
 }
 
-ProviderInfo describe(const std::filesystem::path& binary) { return mcpp::provider::xlings::describe(binary); }
+ProviderInfo describe(const std::filesystem::path& binary) {
+    if (binary.empty()) return mcpp::provider::xlings::inprocess::info();
+    return mcpp::provider::xlings::describe(binary);
+}
 
 std::string unmet(const ProviderInfo& info) { return mcpp::provider::xlings::unmet(info); }
 

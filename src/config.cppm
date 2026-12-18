@@ -31,8 +31,6 @@ import mcpp.provider.network;
 
 export namespace mcpp::config {
 
-inline constexpr std::string_view kXlingsPinnedVersion = mcpp::provider::kPinnedVersion;
-
 struct IndexRepo {
     std::string name;
     std::string url;
@@ -77,7 +75,9 @@ struct GlobalConfig {
     // Resolved paths
     std::filesystem::path           mcppHome;            // ~/.mcpp/
     std::filesystem::path           binDir;              // mcppHome/bin
-    std::filesystem::path           xlingsBinary;        // mcppHome/registry/bin/xlings
+    // The provider's program (design 2026-12-18 D4, D22): the machine's xlings when the provider is
+    // `xlings`; empty for the builtin registry, which the linked libxlings serves in this process.
+    std::filesystem::path           xlingsBinary;
     std::filesystem::path           registryDir;         // mcppHome/registry
     std::filesystem::path           bmiCacheDir;         // mcppHome/build-cache/v1
     std::filesystem::path           metaCacheDir;        // mcppHome/cache
@@ -85,7 +85,9 @@ struct GlobalConfig {
     std::filesystem::path           configFile;          // mcppHome/config.toml
 
     // From config.toml [xlings]
-    std::string                     xlingsBinaryMode;    // "bundled" | "system" | absolute path
+    // "builtin" (mcpp's registry, written by the linked libxlings) or "xlings" (the machine's xlings
+    // and its home, reused); decided once at initialization (design 2026-12-18 D22, §5.13).
+    std::string                     xlingsProvider = "builtin";
     std::filesystem::path           xlingsHomeOverride;  // empty = use registryDir
     // THE REGISTRY IS ANOTHER HOME'S. Its configuration -- the places of its
     // indices, its upstreams -- is its owner's, and this home writes none of
@@ -392,26 +394,15 @@ import mcpp.effects;
 import mcpp.home.files;
 import mcpp.log;
 import mcpp.toolchain.triple;   // pins: the host's first run, named in a hint
-import mcpp.fallback.xlings_binary;
 import mcpp.compat.config_migration;
+import mcpp.compat.project_environment;
+import mcpp.pm.compat.registry;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::config {
 
 mcpp::provider::Location make_xlings_env(const GlobalConfig& cfg) {
-    if constexpr (mcpplibs::os::is_windows) {
-        // On Windows, the copied xlings binary in the sandbox may not function
-        // correctly for large package installs (missing runtime environment).
-        // When MCPP_VENDORED_XLINGS is set, use the original xlings binary
-        // directly — it has the full xlings runtime. The XLINGS_HOME env var
-        // ensures packages are installed into the mcpp sandbox.
-        if (auto e = mcpp::invocation::get("MCPP_VENDORED_XLINGS")) {
-            std::filesystem::path vendored{*e};
-            if (std::filesystem::exists(vendored))
-                return { vendored, cfg.xlingsHome() };
-        }
-    }
     return { cfg.xlingsBinary, cfg.xlingsHome() };
 }
 
@@ -489,9 +480,9 @@ std::string check_base_init(const GlobalConfig& cfg) {
     auto ninjaRoot = mcpp::provider::open(xlEnv)->versions("ninja");
     auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::exe_suffix);
 
-    // Check xlings binary
-    if (!std::filesystem::exists(cfg.xlingsBinary))
-        return std::format("xlings binary missing: {}", cfg.xlingsBinary.string());
+    // The machine's xlings, when it is the provider.
+    if (!cfg.xlingsBinary.empty() && !std::filesystem::exists(cfg.xlingsBinary))
+        return std::format("the provider's xlings is missing: {}", cfg.xlingsBinary.string());
 
     // The provider's own environment, initialised once.
     if (!mcpp::provider::open(xlEnv)->initialized())
@@ -722,57 +713,18 @@ bool write_default_config_toml(const std::filesystem::path& path) {
     return write_file(path, default_config_toml());
 }
 
-bool write_default_xlings_json(const std::filesystem::path& path,
-                               const std::vector<IndexRepo>& repos,
-                               std::string_view mirror_override = {})
-{
-    // Delegate to xlings module. Convert IndexRepo vec to SeedRepo span.
-    std::vector<mcpp::provider::SeedRepo> pairs;
-    pairs.reserve(repos.size());
-    for (auto& r : repos)
-        pairs.push_back({ r.name, r.url, r.artifact, r.source, r.artifactCn, r.dir, r.store });
-    // seed_xlings_json writes to env.home / ".xlings.json", so we
-    // construct a temporary Env with home = path.parent_path().
-    mcpp::provider::Location env;
-    env.home = path.parent_path();
-    // THE MIRROR, CHOSEN ONCE (design 2026-11-27 §3.13.2, items 3 to 6): by
-    // where the user is -- CN for mainland China, GLOBAL otherwise -- and
-    // recorded as inferred, which the first check of the network may correct.
-    // An explicit --mirror is written as given and is never corrected.
-    if (mirror_override.empty()) {
-        const auto at = mcpp::provider::network::this_machine();
-        const auto mirror = mcpp::provider::network::prior(at);
-        mcpp::provider::open(env)->seed(pairs, mirror);
-        write_mirror_basis(env.home, mirror, mcpp::provider::network::basis(at));
-    } else {
-        mcpp::provider::open(env)->seed(pairs, mirror_override);
-        forget_mirror_basis(env.home);
-    }
-    return std::filesystem::exists(path);
-}
-
-// ── `[index.repos.<name>]` reaches an existing registry (#634, C4) ──────────
+// ── What config.toml states reaches the registry (#634, C4; design 2026-12-18 D24) ──────────
 //
-// The table used to seed the registry's `.xlings.json` only when that file did
-// not exist, so a table added to the config of a home that had already run
-// once did nothing, without a word; the measured case is a consumer's CI that
-// points `xim` at a checkout of an unmerged recipe branch. Every index
-// repository a table declares is now written into `index_repos` when it differs
-// from the entry of the same name, and xlings re-points the index at the next
-// sync (measured: an existing home's `data/xim-pkgindex` became the checkout
-// after `mcpp index update`). The default entry mcpp adds without a table is
-// not reconciled: the file's copy of it is left as the file has it.
-//
-// WHAT MCPP WROTE IS RECORDED, so that removing the table undoes it. The record
-// (`.mcpp-index-overrides.json`, beside the file) keeps, per name, the entry a
-// table replaced (`null` when there was none) and the entry mcpp wrote. A name
-// whose table leaves the configuration gets its previous entry back, but only
-// while the file still holds what mcpp wrote: an entry changed since belongs
-// to whoever changed it. Each change prints one line.
+// Every run states the registry's indexes, in order, as config.toml has them: an index mcpp owns
+// with its places, and every `[index.repos.<name>]` table (a consumer's CI points `xim` at a
+// checkout of an unmerged recipe branch). The linked libxlings writes them; an index a statement
+// no longer names is no longer read, so a table that leaves config.toml takes its redirection with
+// it. Each table that changes is said in one line, and one that left in one line: mcpp's record of
+// the tables it stated, beside the registry (`.mcpp-index-overrides.json`).
 namespace {
 
-std::filesystem::path index_override_record(const std::filesystem::path& xjson) {
-    return xjson.parent_path() / ".mcpp-index-overrides.json";
+std::filesystem::path index_override_record(const std::filesystem::path& registry) {
+    return registry / ".mcpp-index-overrides.json";
 }
 
 std::optional<nlohmann::json> read_json_file(const std::filesystem::path& path) {
@@ -803,100 +755,69 @@ std::string describe_index_repo(const IndexRepo& r) {
     return std::format("{} -> {} ([index.repos.{}] in config.toml)", r.name, r.url, r.name);
 }
 
-} // namespace
-
-// A fresh home was seeded with every configured repository. The ones a table
-// declared are recorded as written over nothing, so that removing the table
-// later restores the default instead of leaving the redirection behind.
-void record_seeded_index_repos(const std::filesystem::path& xjson,
-                               const std::vector<IndexRepo>& repos,
-                               bool quiet)
-{
-    nlohmann::json record = nlohmann::json::object();
-    for (auto const& r : repos) {
-        if (!r.fromConfig) continue;
-        if (r.name == "mcpplibs" && r.url == kMcpplibsIndexUrl) continue;  // the default
-        record[r.name] = { {"previous", nullptr}, {"written", index_repo_entry(r)} };
-        if (!quiet) print_status("Index", describe_index_repo(r));
-    }
-    if (!record.empty()) (void)write_json_file(index_override_record(xjson), record);
+// The tables stated, by name; a record an earlier mcpp wrote kept `{previous, written}`.
+nlohmann::json stated_tables(const std::filesystem::path& registry) {
+    auto record = read_json_file(index_override_record(registry)).value_or(nlohmann::json::object());
+    if (!record.is_object()) return nlohmann::json::object();
+    for (auto it = record.begin(); it != record.end(); ++it)
+        if (it.value().is_object() && it.value().contains("written")) it.value() = it.value()["written"];
+    return record;
 }
 
-void reconcile_index_repos(const std::filesystem::path& xjson,
-                           const std::vector<IndexRepo>& repos,
-                           bool quiet, bool borrowed)
-{
-    auto doc = read_json_file(xjson);
-    if (!doc || !doc->is_object()) return;
-    auto& entries = (*doc)["index_repos"];
-    if (!entries.is_array()) entries = nlohmann::json::array();
-    const auto recordPath = index_override_record(xjson);
-    auto record = read_json_file(recordPath).value_or(nlohmann::json::object());
-    if (!record.is_object()) record = nlohmann::json::object();
+} // namespace
 
-    auto find = [&](const std::string& name) -> nlohmann::json* {
-        for (auto& e : entries)
-            if (e.is_object() && e.value("name", std::string{}) == name) return &e;
-        return nullptr;
-    };
-    // ONLY A TABLE IS RECONCILED. The entry mcpp adds as its default was
-    // seeded with the file, and an existing home's copy of it belongs to the
-    // file: rewriting a copy that differs would report a table config.toml
-    // does not have, and record a change no removal can undo. The same holds
-    // below, where a name counts as configured only while a table names it.
-    const auto fromTable = [&](const std::string& name) {
-        return std::ranges::any_of(repos,
-            [&](const IndexRepo& r) { return r.fromConfig && r.name == name; });
-    };
-    bool fileChanged = false, recordChanged = false;
-    for (auto const& r : repos) {
+void state_registry(const GlobalConfig& cfg, std::string_view initialMirror, bool quiet) {
+    const auto registry = cfg.xlingsHome();
+    const auto provider = mcpp::provider::open(make_xlings_env(cfg));
+    std::error_code ec;
+    const bool fresh = !std::filesystem::exists(provider->config_file(), ec);
+
+    std::vector<mcpp::provider::SeedRepo> repos;
+    repos.reserve(cfg.indexRepos.size());
+    for (auto& r : cfg.indexRepos)
+        repos.push_back({ r.name, r.url, r.artifact, r.source, r.artifactCn, r.dir, r.store });
+
+    // THE MIRROR, CHOSEN ONCE (design 2026-11-27 §3.13.2, items 3 to 6): by where the user is --
+    // CN for mainland China, GLOBAL otherwise -- and recorded as inferred, which the first check of
+    // the network may correct. An explicit --mirror is written as given and is never corrected.
+    std::string mirror;
+    if (fresh && initialMirror.empty()) {
+        const auto at = mcpp::provider::network::this_machine();
+        mirror = mcpp::provider::network::prior(at);
+        write_mirror_basis(registry, mirror, mcpp::provider::network::basis(at));
+    } else if (fresh) {
+        mirror = std::string(initialMirror);
+        forget_mirror_basis(registry);
+    }
+
+    const auto before = stated_tables(registry);
+    nlohmann::json now = nlohmann::json::object();
+    for (auto const& r : cfg.indexRepos) {
         if (!r.fromConfig) continue;
-        auto want = index_repo_entry(r);
-        auto* have = find(r.name);
-        // The places of the index (its data, its store) are the registry's
-        // owner's: a home that borrows the registry keeps the ones the owner
-        // recorded (GlobalConfig::registryBorrowed).
-        if (have && borrowed)
-            for (const char* place : {"dir", "store"}) {
-                want.erase(place);
-                if (have->contains(place)) want[place] = (*have)[place];
-            }
-        if (have && *have == want) continue;
-        if (!record.contains(r.name))
-            record[r.name] = { {"previous", have ? *have : nlohmann::json(nullptr)} };
-        record[r.name]["written"] = want;
-        recordChanged = true;
-        if (have) *have = want;
-        else entries.insert(entries.begin(), want);
-        fileChanged = true;
-        if (!quiet) print_status("Index", describe_index_repo(r));
+        if (r.name == "mcpplibs" && r.url == kMcpplibsIndexUrl) continue;  // the default
+        now[r.name] = index_repo_entry(r);
+        if (!quiet && (!before.contains(r.name) || before[r.name] != now[r.name]))
+            print_status("Index", describe_index_repo(r));
     }
-    for (auto it = record.begin(); it != record.end();) {
-        const std::string name = it.key();
-        if (fromTable(name)) { ++it; continue; }
-        auto* have = find(name);
-        if (have && it.value().contains("written") && *have == it.value()["written"]) {
-            const auto& previous = it.value()["previous"];
-            if (previous.is_null()) {
-                for (auto e = entries.begin(); e != entries.end(); ++e)
-                    if (&*e == have) { entries.erase(e); break; }
-            } else {
-                *have = previous;
-            }
-            fileChanged = true;
-            if (!quiet)
-                print_status("Index", std::format(
-                    "{} restored (its [index.repos.{}] table is no longer in config.toml)",
-                    name, name));
-        }
-        it = record.erase(it);
-        recordChanged = true;
+    if (!quiet)
+        for (auto it = before.begin(); it != before.end(); ++it)
+            if (!now.contains(it.key()))
+                print_status("Index", std::format("{} is no longer redirected (its [index.repos.{}] table is no "
+                                                  "longer in config.toml)", it.key(), it.key()));
+
+    provider->seed(repos, mirror);
+
+    if (before != now) {
+        if (now.empty()) std::filesystem::remove(index_override_record(registry), ec);
+        else (void)write_json_file(index_override_record(registry), now);
     }
-    if (fileChanged) (void)write_json_file(xjson, *doc);
-    if (recordChanged) {
-        std::error_code ec;
-        if (record.empty()) std::filesystem::remove(recordPath, ec);
-        else (void)write_json_file(recordPath, record);
+    // A registry from before 2026.12.4.1 states `auto`, which xlings reads as no region (GitHub
+    // first): it is inferred as a new registry's is, once.
+    if (!fresh && provider->mirror() == "auto") {
+        const auto at = mcpp::provider::network::this_machine();
+        const auto inferred = mcpp::provider::network::prior(at);
+        if (provider->set_mirror(inferred, /*quiet=*/true) == 0)
+            write_mirror_basis(registry, inferred, mcpp::provider::network::basis(at) + "; was auto");
     }
 }
 
@@ -935,14 +856,6 @@ void state_machine_keys(const GlobalConfig& cfg) {
 
 void ensure_sandbox_init(const GlobalConfig& cfg, bool quiet) noexcept {
     mcpp::provider::open(make_xlings_env(cfg))->ensure_initialized(quiet);
-}
-
-// With the 0.0.4 layout change (xlings binary at <MCPP_HOME>/registry/bin/
-// = <XLINGS_HOME>/bin/), the bundled xlings IS already at the path xlings's
-// shim-creation guard checks (`paths.homeDir / "bin" / "xlings"`).
-// No mirroring / hardlinking needed — this function is now a no-op.
-void ensure_sandbox_xlings_binary(const GlobalConfig& /*cfg*/, bool /*quiet*/) noexcept {
-    // Intentional no-op: xlingsBinary == xlingsHome()/bin/xlings.
 }
 
 // Bootstrap install: delegated to mcpp.xlings module.
@@ -1176,13 +1089,6 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     cfg.mcppHome      = mcpp::home::root();
     cfg.binDir        = cfg.mcppHome / "bin";
     cfg.registryDir   = cfg.mcppHome / "registry";
-    // xlings lives under registry/, not bin/ — it's a registry tool,
-    // not a user-facing binary. This also places it exactly at
-    // <XLINGS_HOME>/bin/xlings, which satisfies xlings's own shim-
-    // creation guard (`if fs::exists(homeDir/"bin"/"xlings")`),
-    // making ensure_sandbox_xlings_binary() a no-op.
-    cfg.xlingsBinary  = cfg.registryDir / "bin" /
-        (std::string("xlings") + std::string(mcpplibs::os::exe_suffix));
     cfg.bmiCacheDir   = mcpp::home::cache_root();
     cfg.metaCacheDir  = cfg.mcppHome / "cache";
     cfg.logDir        = cfg.mcppHome / "log";
@@ -1246,7 +1152,25 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
             std::format("invalid config.toml: {}", doc.error().message)});
     }
 
-    cfg.xlingsBinaryMode = doc->get_string("xlings.binary").value_or("bundled");
+    // COMPAT(config-xlings-binary): the xlings program mcpp ran against its registry. The registry is
+    // written by the libxlings mcpp links (design 2026-12-18 D4); "bundled", the value every
+    // configuration mcpp wrote states, meant that one and needs no word.
+    if (auto binary = doc->get_string("xlings.binary"); binary && *binary != "bundled") {
+        const auto* row = mcpp::pm::compat::find_deprecation("config-xlings-binary");
+        mcpp::pm::compat::record_use("config-xlings-binary", cfg.configFile.generic_string(), "[xlings] binary", true);
+        mcpp::diag::warning("config/deprecated", std::format(
+            "{}: [xlings] binary = \"{}\" is {} and is ignored: the registry is mcpp's own. "
+            "To use this machine's xlings and its home instead: {}",
+            cfg.configFile.string(), *binary, mcpp::pm::compat::deprecation_clause(*row), row->canonical));
+    }
+    // COMPAT(vendored-xlings-env): an xlings program run instead of mcpp's own.
+    if (auto vendored = mcpp::invocation::get("MCPP_VENDORED_XLINGS"); vendored && !vendored->empty()) {
+        const auto* row = mcpp::pm::compat::find_deprecation("vendored-xlings-env");
+        mcpp::pm::compat::record_use("vendored-xlings-env", "the environment", "MCPP_VENDORED_XLINGS", true);
+        mcpp::diag::warning("config/deprecated", std::format(
+            "MCPP_VENDORED_XLINGS is {} and is ignored. To use this machine's xlings and its home: {}",
+            mcpp::pm::compat::deprecation_clause(*row), row->canonical));
+    }
     if (auto h = doc->get_string("xlings.home"); h && !h->empty()) {
         cfg.xlingsHomeOverride = *h;
         // The registry is mcpp's (design 2026-10-16 §12, D10): a provider
@@ -1486,47 +1410,15 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     // below is the first reader. A project's statement takes precedence.
     state_machine_keys(cfg);
 
-    if (initialization == Initialization::ReadOnly) {
-        if (cfg.xlingsBinaryMode == "system") {
-            if (auto binary = mcpp::invocation::which(
-                    std::string("xlings") + std::string(mcpplibs::os::exe_suffix)))
-                cfg.xlingsBinary = *binary;
-        } else if (cfg.xlingsBinaryMode != "bundled") {
-            cfg.xlingsBinary = mcpp::home::from_utf8(cfg.xlingsBinaryMode);
-        }
-        return cfg;
-    }
+    if (initialization == Initialization::ReadOnly) return cfg;
 
-    // 5. Seed registry/.xlings.json if missing; migrate legacy cached
-    // sandboxes in place so CI/user caches move from mcpp-index to mcpplibs
-    // without losing xlings' active subos or version bindings.
-    auto xjson = mcpp::provider::open(make_xlings_env(cfg))->config_file();
-    if (!std::filesystem::exists(xjson)) {
-        write_default_xlings_json(xjson, cfg.indexRepos, initial_mirror);
-        record_seeded_index_repos(xjson, cfg.indexRepos, quiet);
-    } else {
-        mcpp::compat::migrate_xlings_json_index_names(xjson);
-        reconcile_index_repos(xjson, cfg.indexRepos, quiet, cfg.registryBorrowed);
-        // A home from before 2026.12.4.1 states `auto`, which xlings reads as
-        // no region (GitHub first): it is inferred as a new home's is, once.
-        if (!cfg.registryBorrowed) {
-            const auto provider = mcpp::provider::open(make_xlings_env(cfg));
-            if (provider->mirror() == "auto") {
-                const auto at = mcpp::provider::network::this_machine();
-                const auto mirror = mcpp::provider::network::prior(at);
-                if (provider->set_mirror(mirror, /*quiet=*/true) == 0)
-                    write_mirror_basis(cfg.xlingsHome(), mirror, mcpp::provider::network::basis(at) + "; was auto");
-            }
-        }
-    }
-    {
-        // A home from before: its indices' places recorded, their data moved
-        // there once; payloads already installed stay where they are and are
-        // still found (design §5.3).
-        std::vector<mcpp::provider::SeedRepo> owned;
-        for (auto& r : cfg.indexRepos)
-            if (!r.dir.empty()) owned.push_back({ r.name, r.url, {}, {}, {}, r.dir, r.store });
-        if (!cfg.registryBorrowed) mcpp::provider::open(make_xlings_env(cfg))->own_indices(owned);
+    // 5. The registry states what config.toml says (design 2026-12-18 D4, D24): its indexes, mcpp's
+    // own keeping their data and payloads in mcpp's home, and for a new registry the mirror, chosen
+    // once. The linked libxlings writes it; a registry another home made is that home's to state.
+    if (!cfg.registryBorrowed) {
+        // Before the library reads it: the names an mcpp before the index rename wrote.
+        mcpp::compat::migrate_xlings_json_index_names(mcpp::provider::open(make_xlings_env(cfg))->config_file());
+        state_registry(cfg, initial_mirror, quiet);
     }
     // A home from before the store's roots: one root for each payload it holds,
     // before its first collection (design 2026-11-22 §3.11). A borrowed
@@ -1543,41 +1435,6 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     }
 
     if (initialization == Initialization::Local) return cfg;
-
-    // 6. Acquire xlings binary if needed
-    const auto bundledBinary = cfg.xlingsBinary;
-    if (cfg.xlingsBinaryMode == "bundled") {
-        auto xbin = mcpp::fallback::acquire_xlings_binary(
-            cfg.xlingsBinary, quiet, kXlingsPinnedVersion,
-            cfg.metaCacheDir / "vendored-xlings.versions");
-        if (!xbin) return std::unexpected(ConfigError{xbin.error()});
-    } else if (cfg.xlingsBinaryMode == "system") {
-        auto sysPath = mcpp::invocation::which(
-            std::string("xlings") + std::string(mcpplibs::os::exe_suffix));
-        if (!sysPath)
-            return std::unexpected(ConfigError{"system xlings not found in PATH"});
-        cfg.xlingsBinary = *sysPath;
-    } else {
-        cfg.xlingsBinary = cfg.xlingsBinaryMode;
-        if (!std::filesystem::exists(cfg.xlingsBinary))
-            return std::unexpected(ConfigError{std::format(
-                "configured xlings binary not found: {}", cfg.xlingsBinary.string())});
-    }
-    // The handshake (design 2026-10-16 §12): an xlings chosen by
-    // `[xlings] binary` that cannot serve this mcpp gives way to the one mcpp
-    // ships, with a note.
-    if (cfg.xlingsBinaryMode != "bundled") {
-        if (auto why = mcpp::provider::unmet(mcpp::provider::describe(cfg.xlingsBinary)); !why.empty()) {
-            if (!quiet)
-                mcpp::diag::note("config", std::format("the configured xlings {} {}; using the one mcpp ships",
-                                                       cfg.xlingsBinary.string(), why));
-            cfg.xlingsBinary = bundledBinary;
-            auto xbin = mcpp::fallback::acquire_xlings_binary(
-                cfg.xlingsBinary, quiet, kXlingsPinnedVersion,
-                cfg.metaCacheDir / "vendored-xlings.versions");
-            if (!xbin) return std::unexpected(ConfigError{xbin.error()});
-        }
-    }
 
     // 7. Sandbox bootstrap (mcpp self-contained xlings environment).
     //    Order matters:
@@ -1602,7 +1459,6 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     //    from what is on disk. A fresh home stays un-bootstrapped, and the
     //    commands that need the tools say so through check_base_init().
     const bool bootstrapAllowed = mcpp::effects::install_sources() != mcpp::effects::InstallSources::None;
-    ensure_sandbox_xlings_binary(cfg, quiet);
     if (bootstrapAllowed) {
         if (!check_base_init(cfg).empty()) report_network(cfg, quiet, /*choose=*/true);
         ensure_sandbox_init(cfg, quiet);
@@ -1652,9 +1508,11 @@ void print_env(const GlobalConfig& cfg) {
     row("config", cfg.configFile.string());
     row("build cache", cfg.bmiCacheDir.string());
     row("meta cache", cfg.metaCacheDir.string());
-    row("xlings binary", cfg.xlingsBinary.string());
+    const auto info = mcpp::provider::describe(cfg.xlingsBinary);
+    row("provider", cfg.xlingsBinary.empty()
+                        ? std::format("builtin (libxlings {}, linked)", info.version)
+                        : std::format("xlings {} at {}", info.version, cfg.xlingsBinary.string()));
     row("xlings home", cfg.xlingsHome().string());
-    row("xlings pinned", kXlingsPinnedVersion);
     mcpp::ui::report_heading("Indices:");
     for (auto& r : cfg.indexRepos)
         row(r.name, std::format("{}{}", r.url, r.name == cfg.defaultIndex ? " (default)"
@@ -1678,25 +1536,27 @@ nlohmann::json configuration(const GlobalConfig& cfg) {
         indices.push_back({{"name", r.name}, {"url", r.url}, {"artifact", !r.artifact.empty()},
                            {"default", r.name == cfg.defaultIndex}});
 
+    // The linked library (builtin) is the version mcpp ships; the machine's xlings answers its handshake.
+    const bool linked = cfg.xlingsBinary.empty();
     nlohmann::json p{{"name", std::string(mcpp::provider::kName)},
-                     {"pinned", std::string(mcpp::provider::kPinnedVersion)},
-                     {"binary", spelling(cfg.xlingsBinary)},
-                     {"binaryMode", cfg.xlingsBinaryMode},
+                     {"kind", cfg.xlingsProvider},
+                     {"pinned", linked ? mcpp::provider::describe({}).version : std::string{}},
+                     {"binary", linked ? std::string{} : spelling(cfg.xlingsBinary)},
+                     {"binaryMode", linked ? "bundled" : "system"},
                      {"home", spelling(cfg.xlingsHome())},
                      {"borrowed", cfg.registryBorrowed},
                      {"upstreams", nlohmann::json::array()},
                      {"archives", nlohmann::json::array()},
                      {"state", spelling(provider->config_file())}};
     std::error_code ec;
-    p["installed"] = std::filesystem::is_regular_file(cfg.xlingsBinary, ec);
+    p["installed"] = linked || std::filesystem::is_regular_file(cfg.xlingsBinary, ec);
     if (p["installed"].get<bool>()) {
         // The handshake every run passes, read from its cache when a run
         // wrote one; a query writes none.
         const auto info = mcpp::provider::describe(cfg.xlingsBinary);
         p["version"] = info.version;
         p["protocol"] = info.protocol;
-        // Why it cannot serve this mcpp: the one mcpp ships is replaced by the
-        // next build, a configured one gives way to it.
+        // Why it cannot serve this mcpp (design 2026-12-18 §5.13): a run stops at provider-unavailable.
         if (const auto why = mcpp::provider::unmet(info); !why.empty()) p["unmet"] = why;
     }
     for (const auto& u : cfg.upstreams) p["upstreams"].push_back(spelling(u));
@@ -1813,11 +1673,10 @@ bool ensure_project_index_dir(
     auto dotMcpp = projectDir / ".mcpp";
     mcpp::home::mark_project_state(dotMcpp);
 
-    // Seed .xlings.json with the custom index entries.
-    mcpp::provider::Location env;
-    env.home = dotMcpp;
-    // No mirror: the home's applies (mcpp.provider.network).
-    mcpp::provider::open(env)->seed(customRepos, {}, penv);
+    // The project's declaration (design 2026-12-18 §5.7): its indices and its environment, generated
+    // as xlings.toml beside the state the provider keeps. No mirror: the home's applies.
+    mcpp::compat::retire_project_xlings_json(dotMcpp);
+    mcpp::provider::open(make_project_xlings_env(cfg, projectDir))->seed(customRepos, {}, penv);
 
     auto exposeLocalIndex = [&](const std::string& name,
                                 const std::filesystem::path& source,

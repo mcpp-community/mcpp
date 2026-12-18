@@ -233,22 +233,22 @@ UTest legacy_status_and_handshake_do_not_write_the_selected_home{"NetworkCheck/L
 }};
 
 UTest bootstrap_requires_download_budgets_and_read_only_queries{"NetworkCheck/BootstrapRequiresDownloadBudgetsAndReadOnlyQueries", [] {
-    // And `store_roots` (xlings 2026.11.23.1): a provider whose collection does
-    // not read roots is not asked for one. And `step_outcomes`, `hook_notices`
-    // (2026.12.5.2): a refused node fails its install, and what a hook said
-    // arrives as data.
+    // The requirement table (design 2026-12-18 §5.4): a machine's xlings is reused only when its
+    // handshake names every feature and capability of the table, whatever version it says it is.
     mcpp::provider::ProviderInfo info;
     info.answered = true;
-    info.version = "9999.1.1.1";
-    info.capabilities = {"install_packages"};
-    info.features = {"index_dir", "index_store", "upstreams", "payload_status", "sync_index",
-                     "payload_currency", "binding_state"};
-    for (const auto* feature : {"network_diagnostics", "download_socket_budgets", "read_only_queries", "store_roots",
-                                "step_outcomes", "hook_notices"}) {
-        expect(ne(mcpp::provider::xlings::unmet(info).find(feature), std::string::npos));
-        info.features.push_back(feature);
+    info.version = "1.0.0";
+    for (auto capability : mcpp::provider::xlings::kRequiredCapabilities) info.capabilities.emplace_back(capability);
+    for (auto feature : mcpp::provider::xlings::kRequiredFeatures) {
+        expect(ne(mcpp::provider::xlings::unmet(info).find(feature), std::string::npos)) << feature;
+        info.features.emplace_back(feature);
     }
-    expect(mcpp::provider::xlings::unmet(info).empty());
+    expect(mcpp::provider::xlings::unmet(info).empty()) << mcpp::provider::xlings::unmet(info);
+    info.capabilities.pop_back();
+    expect(ne(mcpp::provider::xlings::unmet(info).find("capability"), std::string::npos));
+    // The linked library meets it by construction.
+    mcpp::provider::ProviderInfo linked{.version = "2026.12.18.1", .protocol = "libxlings-1", .answered = true};
+    expect(mcpp::provider::xlings::unmet(linked).empty());
 }};
 
 
