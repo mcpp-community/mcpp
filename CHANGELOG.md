@@ -98,6 +98,13 @@
 
 ### Fixed
 
+- The compiler's scan of a unit whose import stands in a preprocessor condition is the compile's,
+  target included: for a cross target (`aarch64-openkal`) its words were read for the host's target
+  and refused (`unsupported option '-ffixed-x18'`), which stopped any cross build of a package that
+  imports the `mcpplibs.mwrap` collection's umbrella module.
+- A test archive carries two files a test reads above its own directory under one name: the first
+  beside the test, as a shared library must be, the second under its path below the test's
+  directory; `mcpp test --archive` refused the archive (`LICENSE.txt is in the archive twice`).
 - `[workspace.build]` is read by `[build]`'s own reader: `cxx_runtime = { default, tests, shared }`
   reaches every member (it was read as absent, and a member linking a shared library over a
   provider C++ runtime was refused as if nothing were written), and the published member states

@@ -124,6 +124,17 @@ public:
     std::filesystem::path environment(const std::filesystem::path& home, std::string_view name) const override {
         return home / "subos" / std::string(name);
     }
+    std::vector<std::filesystem::path> environments(const std::filesystem::path& home) const override {
+        std::vector<std::filesystem::path> out;
+        std::error_code ec;
+        for (auto it = std::filesystem::directory_iterator(home / "subos", ec);
+             !ec && it != std::filesystem::directory_iterator{}; it.increment(ec)) {
+            // `current` names another environment of the same home.
+            if (it->path().filename() == "current" || !it->is_directory(ec)) continue;
+            out.push_back(it->path());
+        }
+        return out;
+    }
     std::filesystem::path project_home(const std::filesystem::path& projectRoot) const override {
         return projectRoot / ".mcpp" / ".xlings";
     }

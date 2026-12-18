@@ -1158,12 +1158,10 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     // published index built clean.
     if (state.projectEnvironmentInstalled && !artifactRuntime.searchDirs.empty()) {
         const auto& layout = mcpp::provider::layout();
-        const auto views = layout.project_home(state.projectIndexRoot()) / "subos";
         std::error_code ec;
-        for (auto it = std::filesystem::directory_iterator(views, ec); !ec && it != std::filesystem::directory_iterator{};
-             it.increment(ec))
+        for (auto const& environment : layout.environments(layout.project_home(state.projectIndexRoot())))
             for (auto const* lib : {"lib64", "lib"})
-                if (const auto dir = (it->path() / lib).lexically_normal();
+                if (const auto dir = (environment / lib).lexically_normal();
                     std::filesystem::is_directory(dir, ec)
                     && std::ranges::find(artifactRuntime.searchDirs, dir) == artifactRuntime.searchDirs.end())
                     artifactRuntime.searchDirs.push_back(dir);

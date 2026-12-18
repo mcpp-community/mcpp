@@ -1270,6 +1270,12 @@ bool names_the_root(PrepareState& state, const WorkItem& item, const ResolvedKey
 // graph_edges.cpp: defines `PrepareState::computeUsageRequirements`.
 void define_usage_requirements(PrepareState& state);
 std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state);
+// graph_checks.cpp: a dependency key that names another identity than the
+// manifest it reaches, where the graph holds a second package of that name
+// (refused), or over another namespace (a deprecated reading).
+std::expected<void, std::string> step4b_key_identities(PrepareState& state);
+// graph_checks.cpp: the one place a cycle of packages is found and refused.
+std::expected<void, std::string> step4b_cycle_check(PrepareState& state);
 // graph.cpp: takes the link flags package `p` added to the root's pooled list
 // back out of it (a package that serves the build alone; an embedded one).
 void withdraw_link_flags(PrepareState& state, std::size_t p);

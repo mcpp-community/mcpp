@@ -7280,11 +7280,21 @@ int write_test_archive(const TestOptions& o, std::span<const ArchiveLeg> legs) {
             // The files of the test's member, placed in its product directory.
             std::vector<std::pair<std::string, fs::path>> carried;
             with_member(*l.ctx, lu.memberOf, [&] { carried = runtime_files_for(*l.ctx, exe, lu.memberOf); });
+            std::set<std::string> placed;
             for (auto const& [dest, source] : carried) {
                 // A file the program reads above its own directory goes beside
-                // it under its own name: the archive keeps one directory per test.
+                // it under its own name, as a shared library must: the archive
+                // keeps one directory per test. A second file of that name (two
+                // packages' `licenses/<package>/LICENSE.txt`) keeps its path less
+                // the steps up, below the test's directory.
                 const bool above = dest.starts_with("../");
-                const auto where = above ? fs::path(dest).filename().generic_string() : dest;
+                std::string where = above ? fs::path(dest).filename().generic_string() : dest;
+                if (above && placed.contains(where)) {
+                    std::string_view below = dest;
+                    while (below.starts_with("../")) below.remove_prefix(3);
+                    where = std::string(below);
+                }
+                placed.insert(where);
                 t.files.push_back(ta::test_dest(l.triple, lu.targetName, where));
                 copies.push_back({source, t.files.back()});
             }

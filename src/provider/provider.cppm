@@ -324,6 +324,9 @@ public:
     // home, and the file an environment describes itself in (its changes
     // mark the environment changed).
     virtual std::filesystem::path environment(const std::filesystem::path& home, std::string_view name) const = 0;
+    // Every runtime environment a home holds (a project's provider home's
+    // among them): the directories `environment` names, in no order.
+    virtual std::vector<std::filesystem::path> environments(const std::filesystem::path& home) const = 0;
     virtual std::filesystem::path project_home(const std::filesystem::path& projectRoot) const = 0;
     virtual std::filesystem::path description(const std::filesystem::path& environment) const = 0;
     // The index directories under a data root, whether any index has data

@@ -66,8 +66,8 @@ scan_legacy_install_dirs(const std::filesystem::path& xpkgsBase,
                          std::string_view shortName,
                          const std::vector<std::string>& acceptedPrefixes) {
     std::error_code ec;
-    std::string suffix1 = std::format("-x-{}", qualifiedName);
-    std::string suffix2 = std::format("-x-{}", shortName);
+    std::string suffix1 = std::format("-x-{}", qualifiedName);  // provider-boundary-ok: the older store naming this compatibility reads
+    std::string suffix2 = std::format("-x-{}", shortName);  // provider-boundary-ok: the older store naming this compatibility reads
 
     auto prefix_accepted = [&](const std::string& dirname) {
         auto cut = dirname.size() - suffix2.size();
