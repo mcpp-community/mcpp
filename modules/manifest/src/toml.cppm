@@ -1638,6 +1638,89 @@ void validate_feature_mutex_groups(Manifest& m) {
 // document; the workspace layer gives it the document under `workspace.`
 // (`[workspace.toolchain]` read as `[toolchain]`, ...), whose values keep
 // the lines they were written on.
+// THE INHERITABLE KEYS OF `[build]`, READ ONE WAY (mcpp#1091). `[build]` and
+// `[workspace.build]` call this for the rows of `kWorkspaceBuildKeys`: a value
+// is read, checked and refused the same in both, and the table form of
+// `cxx_runtime` (`{ default, tests, shared }`) reaches both. A key written with
+// a value of the wrong type is a load error; it used to be read as absent,
+// which is how `[workspace.build] cxx_runtime = { shared = ... }` was ignored.
+std::expected<void, ManifestError>
+read_inheritable_build(const t::Document& doc, std::string_view table, BuildConfig& b,
+                       const std::filesystem::path& origin) {
+    const auto where = [&](std::string_view key) { return std::format("[{}].{}", table, key); };
+    for (auto const& row : kWorkspaceBuildKeys) {
+        const auto path = std::format("{}.{}", table, row.key);
+        const t::Value* val = doc.get(path);
+        if (!val || row.key == "cxx_runtime") continue;
+        // `linkage` of a package is `[target.<sel>] linkage`; under `[build]`
+        // it is an unknown key, reported by the known-key check and not read.
+        if (row.key == "linkage" && table == "build") continue;
+        const bool list = !std::holds_alternative<std::string BuildConfig::*>(row.field);
+        if (list) {
+            auto v = doc.get_string_array(path);
+            if (!v)
+                return std::unexpected(error(origin, std::format(
+                    "{} must be a list of strings", where(row.key))));
+            if (auto const* strings = std::get_if<std::vector<std::string> BuildConfig::*>(&row.field))
+                b.**strings = *v;
+            else
+                for (auto& d : *v)
+                    (b.**std::get_if<std::vector<std::filesystem::path> BuildConfig::*>(&row.field)).emplace_back(d);
+            continue;
+        }
+        if (!val->is_string())
+            return std::unexpected(error(origin, std::format("{} must be a string", where(row.key))));
+        const auto s = val->as_string();
+        if (row.key == "target" && mcpp::toolchain::target_set::is_set_spelling(s))
+            // One target: `build`, `run` and `test` act on it by default, and a
+            // default that built every architecture would charge each build for
+            // all of them (SPEC-015 §3.3).
+            return std::unexpected(error(origin, std::format(
+                "{} = '{}' names a target set; [build] target names one target "
+                "(`x86_64-openkal`). A set is written in [pack] targets, or as `--target {}`",
+                where(row.key), s, s)));
+        // #519: the vocabulary is closed, and a typo that reached the
+        // resolver would silently mean "static".
+        if (row.key == "dependency_linkage" && s != "static" && s != "shared")
+            return std::unexpected(error(origin, std::format(
+                "{} = '{}' is invalid; expected 'static' or 'shared'", where(row.key), s)));
+        b.**std::get_if<std::string BuildConfig::*>(&row.field) = s;
+    }
+    // #336 -- cxx_runtime. Two spellings for one field, cargo-style: a string
+    // for every role, or `{ default, tests, shared }` per role. Rejecting an
+    // unknown value here lets flags.cppm parse it later with `value_or` and no
+    // second validation path.
+    auto check = [&](std::string_view at, const std::string& v) -> std::optional<ManifestError> {
+        static constexpr std::string_view kOk[] = { "self-contained", "toolchain-coupled", "host-coupled" };
+        for (auto k : kOk) if (v == k) return std::nullopt;
+        return error(origin, std::format(
+            "{} = '{}' is invalid; expected one of \"self-contained\", "
+            "\"toolchain-coupled\", \"host-coupled\"", at, v));
+    };
+    const t::Value* val = doc.get(std::format("{}.cxx_runtime", table));
+    if (!val) return {};
+    if (val->is_string()) {
+        if (auto e = check(where("cxx_runtime"), val->as_string())) return std::unexpected(*e);
+        b.cxxRuntime = val->as_string();
+        return {};
+    }
+    if (!val->is_table())
+        return std::unexpected(error(origin, std::format("{} must be a string or a table", where("cxx_runtime"))));
+    for (auto& [key, v] : val->as_table()) {
+        if (key != "default" && key != "tests" && key != "shared")
+            return std::unexpected(error(origin, std::format(
+                "{} has unsupported key '{}'; expected 'default', 'tests' or 'shared'", where("cxx_runtime"), key)));
+        if (!v.is_string())
+            return std::unexpected(error(origin, std::format("{}.{} must be a string", where("cxx_runtime"), key)));
+        const auto s = v.as_string();
+        if (auto e = check(std::format("{}.{}", where("cxx_runtime"), key), s)) return std::unexpected(*e);
+        if (key == "tests")       b.cxxRuntimeTests  = s;
+        else if (key == "shared") b.cxxRuntimeShared = s;
+        else                      b.cxxRuntime       = s;
+    }
+    return {};
+}
+
 std::expected<Manifest, ManifestError> parse_document(const t::Document& document,
                                                       const std::filesystem::path& origin,
                                                       LoadContext ctx) {
@@ -1857,20 +1940,14 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     if (auto v = doc->get_string_array("modules.exports")) m.modules.exports_ = *v;
     if (auto v = doc->get_bool("modules.strict"))          m.modules.strict   = *v;
 
-    // [build].include_dirs (M5.0 new field)
-    if (auto v = doc->get_string_array("build.include_dirs")) {
-        for (auto& s : *v) m.buildConfig.includeDirs.emplace_back(s);
-    }
-    // [build].include_dirs_after (#249) — searched after system dirs (-idirafter).
-    if (auto v = doc->get_string_array("build.include_dirs_after")) {
-        for (auto& s : *v) m.buildConfig.includeDirsAfter.emplace_back(s);
-    }
-    // [build].private_include_dirs — of `include_dirs`, the ones a consumer
-    // must NOT receive. See BuildInputs::privateIncludeDirs for why it is a
-    // subset of that list rather than a second ordered list.
-    if (auto v = doc->get_string_array("build.private_include_dirs")) {
-        for (auto& s : *v) m.buildConfig.privateIncludeDirs.emplace_back(s);
-    }
+    // The inheritable keys of [build] -- include_dirs (M5.0),
+    // include_dirs_after (#249, searched after system dirs), private_include_dirs
+    // (of `include_dirs`, the ones a consumer must NOT receive; see
+    // BuildInputs::privateIncludeDirs), the flags, c_standard, target,
+    // cxx_runtime, dependency_linkage and the deployment targets -- read by the
+    // reader `[workspace.build]` uses (mcpp#1091).
+    if (auto r = read_inheritable_build(*doc, "build", m.buildConfig, origin); !r)
+        return std::unexpected(r.error());
 
     // [targets.*] — M5.0: now optional. If absent, defer to auto-inference (in load()).
     // [profile.<name>] — bundled build settings.
@@ -3743,50 +3820,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // [build] — backend tunables
     if (auto v = doc->get_bool("build.static_stdlib")) m.buildConfig.staticStdlib = *v;
     if (auto v = doc->get_string("build.compiler_runtime_dir")) m.buildConfig.compilerRuntimeDir = *v;
-    // #336 — [build] cxx_runtime. Two spellings for one field, cargo-style:
-    //   cxx_runtime = "host-coupled"                                  (all roles)
-    //   cxx_runtime = { default = "...", tests = "...", shared = "..." }
-    //                                                                 (per role)
-    // Rejecting an unknown value here is what lets flags.cppm parse it later
-    // with `value_or` and no second validation path.
-    {
-        auto check = [&](std::string_view where, const std::string& v)
-            -> std::optional<ManifestError>
-        {
-            static constexpr std::string_view kOk[] = {
-                "self-contained", "toolchain-coupled", "host-coupled" };
-            for (auto k : kOk) if (v == k) return std::nullopt;
-            return error(origin, std::format(
-                "{} = '{}' is invalid; expected one of \"self-contained\", "
-                "\"toolchain-coupled\", \"host-coupled\"", where, v));
-        };
-        if (auto* val = doc->get("build.cxx_runtime")) {
-            if (val->is_string()) {
-                auto s = val->as_string();
-                if (auto e = check("[build].cxx_runtime", s)) return std::unexpected(*e);
-                m.buildConfig.cxxRuntime = s;
-            } else if (val->is_table()) {
-                for (auto& [key, v] : val->as_table()) {
-                    if (key != "default" && key != "tests" && key != "shared")
-                        return std::unexpected(error(origin, std::format(
-                            "[build].cxx_runtime has unsupported key '{}'; "
-                            "expected 'default', 'tests' or 'shared'", key)));
-                    if (!v.is_string())
-                        return std::unexpected(error(origin, std::format(
-                            "[build].cxx_runtime.{} must be a string", key)));
-                    auto s = v.as_string();
-                    if (auto e = check(std::format("[build].cxx_runtime.{}", key), s))
-                        return std::unexpected(*e);
-                    if (key == "tests")       m.buildConfig.cxxRuntimeTests  = s;
-                    else if (key == "shared") m.buildConfig.cxxRuntimeShared = s;
-                    else                      m.buildConfig.cxxRuntime       = s;
-                }
-            } else {
-                return std::unexpected(error(origin,
-                    "[build].cxx_runtime must be a string or a table"));
-            }
-        }
-    }
     if (auto v = doc->get_bool("build.allow_host_libs")) m.buildConfig.allowHostLibs = *v;
     if (doc->contains("build.allow_host_tools")) {
         auto v = doc->get_string_array("build.allow_host_tools");
@@ -3804,9 +3837,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         if (!v) return std::unexpected(error(origin, "[build].offline must be true or false"));
         m.buildConfig.offline = *v;
     }
-    if (auto v = doc->get_string_array("build.cflags"))   m.buildConfig.cflags   = *v;
-    if (auto v = doc->get_string_array("build.cxxflags")) m.buildConfig.cxxflags = *v;
-    if (auto v = doc->get_string_array("build.defines"))  m.buildConfig.defines  = *v;
     // `[defines.<MACRO>]` — a finite assignment a consumer may write on an
     // edge. A bad declaration is kept and the build records `define-owner`.
     if (auto* defines = doc->get_table("defines")) {
@@ -3866,9 +3896,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // Module-graph-global dialect flags (issue #210) — see types.cppm
     // dialect_flags(); this key is the explicit escape hatch for flags the
     // known-list doesn't recognize yet.
-    if (auto v = doc->get_string_array("build.dialect_cxxflags"))
-        m.buildConfig.dialectCxxflags = *v;
-    if (auto v = doc->get_string_array("build.ldflags"))  m.buildConfig.ldflags  = *v;
     // [build] flags = [{ glob = "...", cflags/cxxflags/asmflags/defines }]
     // Per-glob compile flags (G4). An ARRAY of inline tables — TOML tables
     // are sorted maps, so only the array form can carry declaration order,
@@ -3929,18 +3956,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         }
         m.buildConfig.buildProgramTimeoutSecs = static_cast<int>(secs);
     }
-    if (auto v = doc->get_string("build.c_standard"))     m.buildConfig.cStandard = *v;
-    if (auto v = doc->get_string("build.target")) {
-        // One target: `build`, `run` and `test` act on it by default, and a
-        // default that built every architecture would charge each build for
-        // all of them (SPEC-015 §3.3).
-        if (mcpp::toolchain::target_set::is_set_spelling(*v))
-            return std::unexpected(error(origin, std::format(
-                "[build].target = '{}' names a target set; [build] target names one target "
-                "(`x86_64-openkal`). A set is written in [pack] targets, or as `--target {}`",
-                *v, *v)));
-        m.buildConfig.target = *v;
-    }
     // `jobs` accepts a number or "auto"; both arrive as text and are validated
     // where they are used, so a bad value warns at build time instead of making
     // the whole manifest unloadable. (A published package carrying an unknown
@@ -3975,13 +3990,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // a build mode resolved much later, "static" and "shared" are the whole
     // domain, and a typo that reaches the resolver would silently mean
     // "static".
-    if (auto v = doc->get_string("build.dependency_linkage")) {
-        if (*v != "static" && *v != "shared")
-            return std::unexpected(error(origin, std::format(
-                "[build] dependency_linkage = '{}' is invalid; expected "
-                "'static' or 'shared'", *v)));
-        m.buildConfig.dependencyLinkage = *v;
-    }
 
     // [xlings] — the project's environment, in the vocabulary of xlings' local
     // project mechanism. `[xlings.workspace]` is the one table: an entry names
@@ -4171,10 +4179,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             "never reached the tool environment:\n"
             "       a program's environment is declared by its own package, "
             "and a SubOS's by that SubOS."));
-    if (auto v = doc->get_string("build.macos_deployment_target"))
-        m.buildConfig.macosDeploymentTarget = *v;
-    if (auto v = doc->get_string("build.ios_deployment_target"))
-        m.buildConfig.iosDeploymentTarget = *v;
 
     // Surface unsupported [build] keys instead of silently dropping them.
     // #296 is #131's footgun one section over: `[build] defines` on an mcpp
@@ -6135,20 +6139,8 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         if (auto* wbuild = doc->get_table("workspace.build")) {
             auto& b = m.workspace.inherited.build;
             m.workspace.inherited.buildPresent = true;
-            for (auto const& row : kWorkspaceBuildKeys) {
-                const auto path = std::format("workspace.build.{}", row.key);
-                if (auto const* strings = std::get_if<
-                        std::vector<std::string> BuildConfig::*>(&row.field)) {
-                    if (auto v = doc->get_string_array(path)) b.**strings = *v;
-                } else if (auto const* paths = std::get_if<
-                        std::vector<std::filesystem::path> BuildConfig::*>(&row.field)) {
-                    if (auto v = doc->get_string_array(path))
-                        for (auto& d : *v) (b.**paths).emplace_back(d);
-                } else if (auto const* scalar = std::get_if<
-                        std::string BuildConfig::*>(&row.field)) {
-                    if (auto v = doc->get_string(path)) b.**scalar = *v;
-                }
-            }
+            if (auto r = read_inheritable_build(*doc, "workspace.build", b, origin); !r)
+                return std::unexpected(r.error());
             auto known = [](std::string_view key) {
                 return std::ranges::any_of(kWorkspaceBuildKeys,
                     [&](const WorkspaceBuildKey& row) { return row.key == key; });

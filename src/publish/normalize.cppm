@@ -451,6 +451,19 @@ normalize_for_publish(const std::filesystem::path&           packageDir,
                         "{}: `build` is not a table", manifestPath.string()));
                     (*bt)[key] = string_array(dirs);
                     changed = true;
+                } else if (key == "cxx_runtime"
+                           && (!w.cxxRuntimeTests.empty() || !w.cxxRuntimeShared.empty())) {
+                    // The per-role form the workspace wrote (mcpp#1091), as a table.
+                    auto* bt = build_table();
+                    if (!bt) return std::unexpected(std::format(
+                        "{}: `build` is not a table", manifestPath.string()));
+                    if (bt->contains(key)) continue;
+                    t::Table roles;
+                    if (!b.cxxRuntime.empty())       roles["default"] = t::Value{b.cxxRuntime};
+                    if (!b.cxxRuntimeTests.empty())  roles["tests"]   = t::Value{b.cxxRuntimeTests};
+                    if (!b.cxxRuntimeShared.empty()) roles["shared"]  = t::Value{b.cxxRuntimeShared};
+                    (*bt)[key] = t::Value{std::move(roles)};
+                    changed = true;
                 } else if (auto const* f = std::get_if<std::string BC::*>(&row.field)) {
                     if ((w.**f).empty()) continue;
                     auto* bt = build_table();

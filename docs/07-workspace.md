@@ -381,7 +381,14 @@ build* are inheritable; keys that describe *which safety check not to run* stay
 with the package whose artifact it is. Any other unknown key in
 `[workspace.package]` / `[workspace.build]` is refused too, rather than ignored:
 a key that is silently dropped from a table whose whole purpose is propagation
-produces a workspace that looks configured and is not.
+produces a workspace that looks configured and is not. The keys of
+`[workspace.build]` are read by `[build]`'s own reader (Unreleased): every form
+`[build]` takes is taken there -- `cxx_runtime = { shared = "self-contained" }`
+gives each member that per-role value -- and a key whose value has the wrong type
+is refused in both tables. A key of `[build]` acts on the member whose build it
+is: `cxx_runtime` is written on each member that links a shared library, or once
+in `[workspace.build]` for every member, and a `[build]` on a root without
+`[package]` acts on no package and is reported (`acts on no package`).
 
 **Named tables merge key by key.** A member's `[profile.release]` and
 `[workspace.profile.release]` combine: a key the member wrote is the member's, a

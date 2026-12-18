@@ -76,6 +76,11 @@
 
 ### Fixed
 
+- `[workspace.build]` is read by `[build]`'s own reader: `cxx_runtime = { default, tests, shared }`
+  reaches every member (it was read as absent, and a member linking a shared library over a
+  provider C++ runtime was refused as if nothing were written), and the published member states
+  it. A key of `[build]` or `[workspace.build]` written with a value of the wrong type is a load
+  error, not a key read as absent (mcpp#1091).
 - A graph-supplied C++ runtime on a PE row of the MSVC ABI no longer compiles with
   `-fdwarf-exceptions` and `-femulated-tls`: clang refused the first for `x86_64-pc-windows-msvc`, and
   the MSVC runtime defines no `__emutls_get_address`. The two flags are the MinGW-style PE rows' only

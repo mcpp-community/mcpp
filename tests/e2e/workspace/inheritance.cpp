@@ -402,6 +402,48 @@ cxxflags = ["-DWS_FLAG=1"]
         expect(fatal(s::lacks(s::text(r), "Manifest"))) << "an unchanged manifest was reported as normalised: " << s::text(r);
     };
 
+    "1091 the workspace's cxx_runtime table reaches its members and a key of the wrong type is refused"_test[s::gcc] = [] {
+        // mcpp#1091: [workspace.build] is read by [build]'s own reader, so the per-role form
+        // `cxx_runtime = { shared = ... }` reaches a member (the published manifest states it) and
+        // a key whose value has the wrong type is a load error in both tables, not a key read as
+        // absent.
+        const auto tmp = s::case_dir();
+        s::project repo(tmp / "repo", {
+            {"mcpp.toml", R"([workspace]
+members = ["lib"]
+
+[workspace.package]
+version = "0.1.0"
+license = "MIT"
+repo    = "https://github.com/example/probe"
+
+[workspace.build]
+cxx_runtime = { shared = "self-contained" }
+)"},
+            {"lib/mcpp.toml", "[package]\nnamespace = \"probe\"\nname = \"lib\"\n\n[targets.probe_lib]\nkind = \"lib\"\n"},
+            {"lib/src/lib.cppm", "export module probe.lib;\nexport int lib_value() { return 1; }\n"},
+        });
+        commit_all(repo.dir());
+        auto r = repo.mcpp_in("lib", {"publish", "--dry-run", "--allow-dirty"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto archive = repo.at("lib/target/dist/probe.lib-0.1.0.tar.gz");
+        expect(fatal(fs::is_regular_file(archive))) << "no archive at " << archive << ": " << s::text(r);
+        const auto lib_toml = archived(archive, "probe.lib-0.1.0/mcpp.toml");
+        expect(e2e::contains(lib_toml, "cxx_runtime") && e2e::contains(lib_toml, R"(shared = "self-contained")"))
+            << "the member did not receive the workspace's per-role cxx_runtime:\n" << lib_toml;
+
+        const std::string head = "[workspace]\nmembers = [\"lib\"]\n\n[workspace.package]\nversion = \"0.1.0\"\n";
+        repo.write("mcpp.toml", head + "\n[workspace.build]\ncflags = \"-O2\"\n");
+        r = repo.mcpp_in("lib", {"build"});
+        expect(fatal(failed(r))) << "a [workspace.build] key of the wrong type was read as absent: " << s::text(r);
+        expect(e2e::contains(s::text(r), "[workspace.build].cflags must be a list of strings")) << s::text(r);
+        repo.write("mcpp.toml", head);
+        repo.write("lib/mcpp.toml", repo.read("lib/mcpp.toml") + "\n[build]\ncflags = \"-O2\"\n");
+        r = repo.mcpp_in("lib", {"build"});
+        expect(fatal(failed(r))) << "a [build] key of the wrong type was read as absent: " << s::text(r);
+        expect(e2e::contains(s::text(r), "[build].cflags must be a list of strings")) << s::text(r);
+    };
+
     "773 commands outside the build read the effective manifest"_test[s::gcc] = [] {
         // `toolchain list` in a member without [toolchain] reports the workspace's (the root and
         // a member with its own are the controls); `pack` in a member that leaves version to the
