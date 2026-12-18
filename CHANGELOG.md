@@ -130,6 +130,11 @@
 
 ### Fixed
 
+- `mcpp pack --pkg-format okb -o <file>` (any provider's format) writes its one product to `<file>`:
+  the product stayed in `target/dist/` and nothing was written where `-o` pointed, and with
+  `-o <name>.okb` the tree was staged at the output's own path, which okld then could not write; the
+  tree is now staged as `<name>`. A format that writes several products refuses `-o <file>` and names
+  `-o <directory>/`.
 - The build directory's link to a native engine on Windows carries the libraries beside the engine:
   a graph whose steps start the link failed with 0xC0000135 where the engine's own C++ runtime sat
   beside it and the system held none.

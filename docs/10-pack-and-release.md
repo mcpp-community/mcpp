@@ -991,7 +991,9 @@ provider's format — never `dir` or `single-file`; it takes a directory for `-o
 compressed under `gzip` --- an okb kept small on disk, which okrun expands into
 its cache when it first runs it --- and as they are otherwise. okb holds the images alone, so a
 self-contained tree whose only format is okb is refused (`--pkg-format
-tar,okb`). `mcpp run --pkg-format` takes one format.
+tar,okb`). `mcpp run --pkg-format` takes one format. A provider's format alone takes `-o <file>`
+for its one product, which is written under that name (2026.12.19.1+); a provider that writes
+several products takes `-o <directory>/`, and `-o <file>` is refused naming it.
 
 ### A single-file package
 

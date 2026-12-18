@@ -65,14 +65,16 @@ void clear_declared_outputs(
 // Verify every declared output exists, classify terminal and intermediate
 // outputs, fall back to the intermediate set when a provider wrote a cycle,
 // and, when `outputDir` is non-empty, copy each terminal output below it with
-// its consumed outputs beside it. Returns the prepared products or why the
-// pass failed.
+// its consumed outputs beside it; when `outputFile` is (`-o <file>`), the one
+// terminal output is copied to that name. Returns the prepared products or why
+// the pass failed.
 std::expected<PackedProducts, std::string> collect_products(
     std::string_view format,
     const SubmittedProducts& submitted,
     const std::function<std::filesystem::path(const std::string&)>& absolute_of,
     bool driveFailed,
-    const std::filesystem::path& outputDir = {});
+    const std::filesystem::path& outputDir = {},
+    const std::filesystem::path& outputFile = {});
 
 // The refusal of a format a package declared and no build program submitted.
 std::string no_action_claimed(std::string_view format,
@@ -168,7 +170,8 @@ std::expected<PackedProducts, std::string> collect_products(
     const SubmittedProducts& submitted,
     const std::function<std::filesystem::path(const std::string&)>& absolute_of,
     bool driveFailed,
-    const std::filesystem::path& outputDir)
+    const std::filesystem::path& outputDir,
+    const std::filesystem::path& outputFile)
 {
     std::set<std::filesystem::path> consumed;
     for (auto const& i : submitted.inputs) consumed.insert(absolute_of(i));
@@ -202,6 +205,27 @@ std::expected<PackedProducts, std::string> collect_products(
             if (into == r.lexically_normal()) continue;
             if (auto why = copy_distributable(r, products.intermediate, into.parent_path()); !why.empty())
                 return std::unexpected(why);
+            r = into;
+        }
+    }
+    // `-o <file>` names the one product (measured: `-o dist/mcpp-<v>.okb` left the okb in
+    // target/dist/ and wrote nothing there); a format that writes several takes a directory.
+    if (!outputFile.empty()) {
+        if (products.reported.size() != 1)
+            return std::unexpected(std::format(
+                "-o names one file, and --pkg-format {} wrote {}.\n  use: -o <directory>/",
+                format, products.reported.size()));
+        std::error_code ec;
+        auto& r = products.reported.front();
+        const auto into = std::filesystem::absolute(outputFile, ec).lexically_normal();
+        if (into != r.lexically_normal()) {
+            if (auto why = copy_distributable(r, products.intermediate, into.parent_path()); !why.empty())
+                return std::unexpected(why);
+            const auto copied = into.parent_path() / r.filename();
+            if (copied != into) {
+                std::filesystem::rename(copied, into, ec);
+                if (ec) return std::unexpected(std::format("cannot write {}: {}", into.string(), ec.message()));
+            }
             r = into;
         }
     }

@@ -972,6 +972,12 @@ make_plan(const mcpp::manifest::Manifest& manifest,
     // matches what GUI extractors create on click and what `tar -xzf`
     // produces on the CLI.
     p.stagingRoot = distDir / detail::wrapper_dirname_from_archive(p.archivePath);
+    // A dispatched format's product is the provider's file, and its tree is staged beside it: a
+    // name no archive suffix ends is staged without its extension, so the tree and the file are
+    // two paths (measured: `-o mcpp-<v>.okb` staged the tree at the path okld then could not write).
+    if (opts.format == Format::Dispatched && p.stagingRoot.filename() == p.archivePath.filename()
+        && p.archivePath.has_extension())
+        p.stagingRoot = distDir / p.archivePath.stem();
     // A single file takes the tree's name in `target/dist`; its tree is
     // staged outside it.
     if (opts.format == Format::SingleFile)

@@ -818,7 +818,8 @@ mcpp 自己的发布就是这种形态（2026.12.19.1+；[92](92-release.md)）�
 从它写出各容器。列表只含同一棵树的容器 —— `tar`、`zip` 与提供者的格式 —— 不含 `dir` 与 `single-file`；列表要求
 `-o` 为目录；`--compress` 作用于其中的引擎容器，并以 `MCPP_PACK_COMPRESS` 传给提供者的格式（2026.11.3.1）：openkal-platform 的 `okb`
 在 `gzip` 下压缩存放其映像——磁盘上小的 okb，okrun 首次运行时展开到缓存——其余情况原样存放。okb 只含映像，因此格式只有 okb 的 self-contained 树被拒绝
-（`--pkg-format tar,okb`）。`mcpp run --pkg-format` 只接受一个格式。
+（`--pkg-format tar,okb`）。`mcpp run --pkg-format` 只接受一个格式。单独一个提供者的格式接受 `-o <文件>`，
+它唯一的产物以那个名字写出（2026.12.19.1+）；写出多个产物的提供者要求 `-o <目录>/`，给 `-o <文件>` 时被拒绝并写明这一点。
 
 ### 单文件包
 
