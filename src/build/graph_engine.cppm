@@ -31,7 +31,8 @@ export namespace mcpp::build::graph_engine {
 std::filesystem::path link(const std::filesystem::path& outputDir, int epoch);
 
 // Makes the link this engine -- a hard link where the file system makes one,
-// else a copy -- and returns what the graph names: the link, or this engine's
+// else a copy, with the libraries a native engine on Windows loads from its own
+// directory -- and returns what the graph names: the link, or this engine's
 // own path when neither could be made. Called under the directory's lock.
 std::filesystem::path refresh(const std::filesystem::path& outputDir, int epoch);
 
@@ -55,6 +56,7 @@ module :private;
 
 import mcpp.diag;
 import mcpp.invocation;
+import mcpp.toolchain.platform;
 
 namespace mcpp::build::graph_engine {
 
@@ -153,6 +155,27 @@ std::error_code link_or_copy(const fs::path& self, const fs::path& to, bool star
     }
     return ec;
 }
+
+bool is_library(const fs::path& p) {
+    auto ext = p.extension().u8string();
+    for (auto& c : ext) if (c >= u8'A' && c <= u8'Z') c = static_cast<char8_t>(c - u8'A' + u8'a');
+    return ext == u8".dll";
+}
+
+// The libraries beside a native engine on Windows, beside its link too. The loader looks in
+// the directory of the program it starts first, and a build places a program's C++ runtime
+// there; a link elsewhere without them did not start where the system holds no copy of that
+// runtime (measured: 0xC0000135, STATUS_DLL_NOT_FOUND, for every step the graph wrapped).
+std::error_code libraries_beside(const fs::path& program, const fs::path& to) {
+    std::error_code walk;
+    for (fs::directory_iterator it(program.parent_path(), walk), end; !walk && it != end; it.increment(walk)) {
+        std::error_code kind;
+        const auto& p = it->path();
+        if (!it->is_regular_file(kind) || kind || !is_library(p)) continue;
+        if (auto ec = link_or_copy(p, to.parent_path() / p.filename(), false)) return ec;
+    }
+    return walk;
+}
 } // namespace
 
 std::filesystem::path place(const std::filesystem::path& to) {
@@ -160,6 +183,9 @@ std::filesystem::path place(const std::filesystem::path& to) {
     if (same_engine(to, r)) return to;
     const bool image = !r.image.empty();
     std::error_code ec = link_or_copy(r.program, to, image);
+    // A host without a recorded library path (no rpath) finds a program's libraries beside it.
+    if (!ec && !image && !mcpp::toolchain::platform::supports_rpath())
+        ec = libraries_beside(r.program, to);
     if (!ec && image) ec = link_or_copy(r.image, image_beside(to, r.image), image);
     if (!ec && image) {
         std::ofstream out(record_beside(to), std::ios::binary | std::ios::trunc);

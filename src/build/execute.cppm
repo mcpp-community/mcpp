@@ -2589,7 +2589,8 @@ bool environment_file_newer_than(const std::filesystem::path& projectRoot,
         std::ifstream in(manifestPath, std::ios::binary);
         if (!in) return false;
         const std::string text((std::istreambuf_iterator<char>(in)), {});
-        if (text.find("subos") == std::string::npos) return false;
+        // `subos` is mcpp's own manifest key (`[xlings] subos`), tested before the manifest is read.
+        if (text.find("subos") == std::string::npos) return false;  // provider-boundary-ok: a manifest key
     }
     auto m = mcpp::manifest::load(manifestPath, {.insideWorkspace = true});
     if (!m) return true;   // prepare_build reports it

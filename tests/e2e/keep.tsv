@@ -22,7 +22,6 @@ script	why
 705_cxx_identity_across_pe_images.sh	a measurement leg (prints a table, asserts nothing)
 796_runtime_search_dir_on_pe_under_wine.sh	emulator: runs the PE program under wine
 797_a_windows_program_finds_its_dlls_beside_it.sh	emulator: runs the PE program under wine
-846_the_vendored_xlings_is_replaced_from_the_newest_source.sh	upgrade: the vendored xlings replaced from the newest source in a home
 901_the_toolchain_library_path_stays_with_the_tools.sh	container: a host whose /bin/sh is not the toolchain's (termux-style loader)
 914_an_upstream_home_is_linked_never_written.sh	machine state: a home linked to an upstream (system) home
 915_the_system_home_is_maintained_and_read.sh	machine state: the system home (--system, MCPP_SYSTEM_CONFIG)
