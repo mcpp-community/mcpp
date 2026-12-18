@@ -520,7 +520,7 @@ void step2_toolchain_in_workspace(PrepareState& state) {
         const auto key = ns.empty() ? name : std::format("\"{}:{}\"", ns, name);
         mcpp::diag::notice(mcpp::diag::Severity::Note, "xlings/package-at-two-versions", name,
             std::format("{} is named twice: [toolchain] uses {}@{}, which compiles this build, and "
-                        "[xlings.workspace] names {} = \"{}\", which is on the PATH of the programs the "
+                        "[xlings.dependencies] names {} = \"{}\", which is on the PATH of the programs the "
                         "build starts", name, name, pkg.ximVersion, key, version),
             "drop one of the two, or keep both where both are wanted");
     }

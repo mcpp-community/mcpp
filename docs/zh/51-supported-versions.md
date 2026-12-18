@@ -116,7 +116,7 @@ mcpp emit sbom -o sbom.json
 
 ## 缺省版本（2026.11.21.1 起）
 
-缺省 —— 首次运行安装的工具链、引导工具（ninja、patchelf）—— 取 mcpp 发布时其上游
+缺省 —— 首次运行安装的工具链、引导工具（ninja、patchelf，以及 mcpp 的 registry 的入口 okrun *（Unreleased）*）—— 取 mcpp 发布时其上游
 最新的正式发布，经 mcpp 的 CI 与 canary 验证。更新的版本与实验版本由用户陈述
 （`[toolchain]`、xlings 的包）；mcpp 不以它们为缺省。缺省是内置表
 （`modules/toolchain-model/data/builtin.toml`）的 `[[default]]` 条目，发版时逐条与索引

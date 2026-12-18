@@ -38,7 +38,7 @@ constexpr std::string_view kPayloadKeys[] = {
 };
 constexpr std::string_view kOfferKeys[] = { "name", "hosts" };
 constexpr std::string_view kDefaultKeys[] = { "of", "use", "hosts", "when", "target" };
-constexpr std::string_view kDefaultOf[] = { "toolchain", "ninja", "patchelf" };
+constexpr std::string_view kDefaultOf[] = { "toolchain", "ninja", "patchelf", "okrun" };
 constexpr std::string_view kFamilies[] = { "gcc", "llvm", "msvc" };
 constexpr std::string_view kTiers[] = { "verified", "preview", "planned" };
 
@@ -354,7 +354,7 @@ std::string default_entry(const toml::Table& t, Arrays& arrays) {
     known_keys(t, kDefaultKeys, "[[default]]");
     const auto of = text(t, "of", "[[default]]");
     if (std::ranges::find(kDefaultOf, of) == std::end(kDefaultOf))
-        throw Failure{std::format("[[default]]: `of` is toolchain, ninja or patchelf, not `{}`", of)};
+        throw Failure{std::format("[[default]]: `of` is toolchain, ninja, patchelf or okrun, not `{}`", of)};
     const auto use = text(t, "use", "[[default]]");
     const auto where = std::format("[[default]] {} = {}", of, use);
     const auto at = use.rfind('@');

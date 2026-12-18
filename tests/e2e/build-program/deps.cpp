@@ -790,9 +790,9 @@ int main() {
     "58 preinstall mcpp deps for hooks"_test[s::gcc][s::fresh_sandbox] = [] {
         // A package installed from an mcpp index may need its mcpp.deps before its install hook
         // runs: they are installed first (library deps belong in mcpp.deps; only hook-time tools
-        // are xpm deps). A fake xlings records the order of the installs.
+        // are xpm deps). The home reuses a stand-in xlings, which records the order of the installs.
         const auto home = s::case_home(s::home::inherited);
-        // A real runtime contract for the fake xlings to report: the user's, which the case's home
+        // A real runtime contract for the stand-in's home to hold: the user's, which the case's home
         // names as an upstream; the case's own subos holds one only after an install.
         const auto seed = s::shared_home() / "registry/subos/default/.xlings.json";
         expect(fatal(fs::is_regular_file(seed))) << "the shared home has no default SubOS runtime contract";
@@ -832,16 +832,8 @@ int main() {
         fs::create_directories(registry / "data");
         if (const auto xpkgs = fs::path(s::env("HOME").value_or("")) / ".mcpp/registry/data/xpkgs"; fs::is_directory(xpkgs))
             fs::create_directory_symlink(xpkgs, registry / "data/xpkgs");
-        s::write_executable(tmp / "fake-bin/xlings", R"sh(#!/usr/bin/env bash
-# The handshake mcpp asks of every xlings (docs/25 §5).
-[[ "${1:-}" == "interface" && "${2:-}" == "--version" ]] && { echo '{"protocol_version":"1.13","version":"9999.1.1.1","capabilities":["install_packages"],"home_layouts":[2],"features":["index_dir","index_store","upstreams","payload_status","sync_index","payload_currency","binding_state","network_diagnostics","download_socket_budgets","read_only_queries","store_roots","step_outcomes","hook_notices"]}'; exit 0; }
-set -e
-if [[ "${1:-}" == "self" && "${2:-}" == "init" ]]; then
-    mkdir -p "${XLINGS_HOME:?}/subos/default"
-    cp "${FAKE_XLINGS_SUBOS_INFO:?}" \
-       "$XLINGS_HOME/subos/default/.xlings.json"
-    exit 0
-fi
+        s::project(registry / "subos/default", {{".xlings.json", s::read_file(seed)}});
+        s::stand_in_xlings(registry, R"sh(set -e
 if [[ "${1:-}" == "update" || ( "${1:-}" == "interface" && "${2:-}" == "update_packages" ) ]]; then
     exit 0
 fi
@@ -893,11 +885,7 @@ if [[ "${1:-}" == "install" ]]; then
 fi
 exit 0
 )sh");
-        s::project{home, {}}.write("config.toml", std::format(R"toml([xlings]
-binary = "{}"
-home = "{}"
-
-[index]
+        s::project{home, {}}.write("config.toml", R"toml([index]
 default = "mcpplibs"
 
 [index.repos."mcpplibs"]
@@ -911,14 +899,15 @@ default_jobs = 0
 
 [toolchain]
 default = "gcc@16.1.0"
-)toml", (tmp / "fake-bin/xlings").generic_string(), registry.generic_string()));
+)toml");
+        s::reuse_xlings(home, registry);
         s::project app{tmp / "project/app", {{"src/app.cpp", "extern \"C\" int app_value(void);\nint app_smoke(void) {\n    return app_value();\n}\n"}}};
         app.write("mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n[dependencies.compat]\nappdep = \"1.0.0\"\n\n[targets.app]\nkind = \"lib\"\n", index.dir().generic_string()));
         const auto log = tmp / "fake-xlings.log";
         auto b = app.mcpp({"build"}, {.where = s::home::inherited,
                                       .env = {{"FAKE_XLINGS_LOG", log.string()},
                                               {"FAKE_XLINGS_DIRECT_LOG", (tmp / "fake-xlings-direct.log").string()},
-                                              {"FAKE_XLINGS_SUBOS_INFO", seed.string()}}});
+                                              s::reusing}});
         expect(fatal(e2e::succeeded(b))) << "the build failed";
         const auto installs = s::read_file(log);
         expect(fatal(e2e::contains(installs, "compat:compat.proto@1.0.0"))) << "compat.proto was not installed from mcpp.deps";

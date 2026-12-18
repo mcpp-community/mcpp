@@ -116,6 +116,44 @@ static void apply_profile_words(PrepareState& state, const mcpp::manifest::Profi
 // `state` (each captures only `state`), the target/static override
 // resolution, and the device axis plus the L1 conditional-section merge.
 
+// THE ENVIRONMENT A PROJECT FILE OF XLINGS DECLARES (`[xlings] subos = { path }`, design 2026-12-18
+// §5.7 rules 2 to 4): made by the provider in the project's scope -- its state where the provider
+// keeps it -- from the declaration and its lock, neither written, before the runtime binding below
+// reads it. A file that is not there, or whose
+// lock does not satisfy it, is the refusal `environment-declaration` with what settles it. Under
+// `emit` nothing is written into the project: the registry's state is the private work directory's,
+// and a reused xlings' state is read as it is.
+static std::expected<void, std::string>
+make_file_environment(PrepareState& state, const mcpp::config::GlobalConfig& cfg) {
+    auto& selection = state.runtimeSelection;
+    const auto shown = mcpp::home::spelling(selection.declaration);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(selection.declaration, ec)) {
+        refusal::record(refusal::Code::EnvironmentDeclaration);
+        return std::unexpected(std::format(
+            "[xlings] subos = {{ path = ... }} names {}, which is not a file\n"
+            "  help: write the project's environment there (`xlings subos new --project`), or name the file "
+            "that declares it", shown));
+    }
+    auto at = mcpp::config::project_file_scope(cfg, selection.declaration, selection.ownerRoot);
+    if (state.overrides.describes() && !cfg.reused) at.state = state.workRoot / ".xlings";
+    selection.stateRoot = at.state;
+    if (state.overrides.describes() && cfg.reused) return {};
+    mcpp::ui::status("Provisioning", std::format("the environment {} declares", shown));
+    mcpp::fetcher::InstallProgressHandler progress;
+    auto r = mcpp::provider::open(at)->call("install_declared", "{}", &progress);
+    if (r && r->exitCode == 0) return {};
+    if (r && r->error && r->error->code == "E_DECLARATION") {
+        refusal::record(refusal::Code::EnvironmentDeclaration);
+        return std::unexpected(std::format(
+            "{}\n  help: mcpp reads {} and its lock and writes neither; `{}` in {} settles them",
+            r->error->message, shown, r->error->hint.empty() ? "xlings install" : r->error->hint,
+            mcpp::home::spelling(selection.declaration.parent_path())));
+    }
+    return std::unexpected(std::format("the environment {} declares could not be made: {}", shown,
+        !r ? r.error() : r->error ? r->error->message : std::format("the provider exited {}", r->exitCode)));
+}
+
 static std::expected<void, std::string> step1_define_early_toolchain_closures(PrepareState& state) {
     // ─── Toolchain resolution (docs/21) ────────────────────────────────
     //
@@ -195,6 +233,8 @@ static std::expected<void, std::string> step1_define_early_toolchain_closures(Pr
     } else {
         auto cfgRuntime = state.get_cfg(true);
         if (!cfgRuntime) return std::unexpected(cfgRuntime.error());
+        if (state.runtimeSelection.mode == mcpp::provider::runtime::RuntimeSelection::Mode::ProjectFile)
+            if (auto made = make_file_environment(state, **cfgRuntime); !made) return std::unexpected(made.error());
         auto resolved = mcpp::runtime::resolve_runtime_binding(
             state.runtimeSelection, {}, (**cfgRuntime).xlingsHome());
         if (!resolved) return std::unexpected(resolved.error());
@@ -223,9 +263,13 @@ static std::expected<void, std::string> step1_define_early_toolchain_closures(Pr
     // already answered, separately, by `MCPP_XPKG_*_DIR`.
     state.projectSubosBin = [&]() -> std::string {
         using Mode = mcpp::provider::runtime::RuntimeSelection::Mode;
-        if (state.runtimeBindingSnapshot.selection.mode != Mode::NamedSubos)
+        const auto& selection = state.runtimeBindingSnapshot.selection;
+        if (selection.mode == Mode::McppDefault)
             return {};
-        auto bin = state.runtimeBindingSnapshot.subosDir / "bin";
+        // A project file's SubOS: its own `bin` (`_`, xlings.toml XT-2), in its state.
+        auto bin = selection.mode == Mode::ProjectFile
+            ? mcpp::provider::layout().environment(selection.stateRoot, "_") / "bin"
+            : state.runtimeBindingSnapshot.subosDir / "bin";
         std::error_code ec;
         if (!std::filesystem::is_directory(bin, ec)) return {};
         return bin.string();

@@ -29,6 +29,7 @@ import mcpplibs.os.env;
 import mcpp.libs.path_identity;
 import mcpp.provider.xlings.inprocess;
 import mcpp.compat.registry_statement;
+import mcpp.compat.registry_entry;
 import mcpp.libs.toml;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
@@ -1131,6 +1132,10 @@ std::vector<InvocationVar> invocation_env(const Env& env) {
     std::vector<InvocationVar> vars{
         {"XLINGS_HOME", env.home.string(), true},
         {"XLINGS_PROJECT_DIR", env.projectDir.string(), !env.projectDir.empty()},
+        // A variant of the project, `xlings.<variant>.toml` (xlings.toml XT-41): the SubOS the
+        // project's commands act on. Its state is the canonical one: only the registry mcpp makes
+        // keeps a project's state elsewhere, through the library.
+        {"XLINGS_PROJECT_SUBOS", env.variant, !env.projectDir.empty() && !env.variant.empty()},
         {"XLINGS_ACTIVE_SUBOS", "", false},
         {"XLINGS_DOWNLOAD_CONNECT_TIMEOUT", cap("XLINGS_DOWNLOAD_CONNECT_TIMEOUT", static_cast<int>(kSourceConnectTimeout.count())), true},
         {"XLINGS_DOWNLOAD_IDLE_TIMEOUT", cap("XLINGS_DOWNLOAD_IDLE_TIMEOUT", static_cast<int>(kSourceIdleTimeout.count())), true},
@@ -1198,6 +1203,19 @@ mcpp::run::RunResult execute_(const Env& env, const Invocation& inv) {
     }
     const std::string capability = inv.argv[2];
     const std::string args = inv.argv.size() > 4 && inv.argv[3] == "--args" ? inv.argv[4] : std::string("{}");
+    // What a registry not made yet holds is known: nothing. A query of it answers so and makes nothing,
+    // and `self doctor` on a cold home leaves it cold.
+    static constexpr std::array<std::string_view, 4> kQueriesOfState{
+        "system_status", "payload_status", "store_upstreams", "store_duplicates"};
+    if (std::ranges::contains(kQueriesOfState, capability) && !inprocess::holds_home(env.home)) {
+        out.exit_code = 0;
+        return out;
+    }
+    if (!make_registry(env)) {
+        out.exit_code = 1;
+        out.error_output = std::format("the registry at {} could not be made", env.home.string());
+        return out;
+    }
     bool stopped = false;
     const auto onLine = [&](std::string_view line) {
         if (inv.options.on_line) inv.options.on_line(line);
@@ -1212,7 +1230,7 @@ mcpp::run::RunResult execute_(const Env& env, const Invocation& inv) {
     };
     // What the out-of-process transport's program would receive, the library's programs and hooks
     // receive (#613: an install hook's MCPP_*; the run's sources and limits as XLINGS_*).
-    out.exit_code = inprocess::call_lines(Location{env.binary, env.home, env.projectDir}, capability, args,
+    out.exit_code = inprocess::call_lines(env, capability, args,
                                           mcpp::run::started_environment(inv.options), onLine, shouldStop);
     out.timed_out = stopped;
     return out;
@@ -1571,8 +1589,44 @@ call(const Env& env, std::string_view capability,
         // to.
         auto tail = stderr_error_tail(ran.error_output);
         result.stderrTail.insert(result.stderrTail.end(), tail.begin(), tail.end());
+        if (auto missed = not_found_record(result.dataEvents);
+            missed && (!result.error || result.error->code == "E_INTERNAL"))
+            result.error = ErrorEvent{"E_NOT_FOUND", *missed, {}, false};
+        if (auto declared = declaration_record(result.dataEvents)) result.error = std::move(*declared);
     }
     return result;
+}
+
+std::optional<ErrorEvent> declaration_record(const std::vector<DataEvent>& events) {
+    for (const auto& d : events) {
+        if (d.dataKind != "diagnostic") continue;
+        const auto record = nlohmann::json::parse(d.payloadJson, nullptr, false);
+        if (!record.is_object() || record.value("level", std::string{}) != "error") continue;
+        if (std::ranges::find(kDeclarationDiagnostics, record.value("code", std::string{})) == kDeclarationDiagnostics.end())
+            continue;
+        ErrorEvent out{"E_DECLARATION", record.value("summary", std::string{}), {}, false};
+        if (const auto source = record.value("source", std::string{}); !source.empty()) out.message += " (" + source + ")";
+        if (record.contains("facts") && record["facts"].is_array())
+            for (const auto& fact : record["facts"])
+                if (fact.is_object()) out.message += std::format("\n       {}: {}", fact.value("label", std::string{}),
+                                                                  fact.value("value", std::string{}));
+        if (record.contains("actions") && record["actions"].is_array() && !record["actions"].empty()
+            && record["actions"][0].is_object())
+            out.hint = record["actions"][0].value("command", std::string{});
+        return out;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> not_found_record(const std::vector<DataEvent>& events) {
+    for (const auto& d : events) {
+        if (d.dataKind != "diagnostic") continue;
+        const auto record = nlohmann::json::parse(d.payloadJson, nullptr, false);
+        if (!record.is_object() || record.value("level", std::string{}) != "error") continue;
+        if (std::ranges::find(kNotFoundDiagnostics, record.value("code", std::string{})) != kNotFoundDiagnostics.end())
+            return record.value("summary", std::string{});
+    }
+    return std::nullopt;
 }
 
 std::vector<std::string> stderr_error_tail(std::string_view text, std::size_t limit) {
@@ -1743,6 +1797,8 @@ mcpp::provider::NetworkReport network_check(const Env& env, std::chrono::millise
     if (mcpp::effects::offline_mode()) return {"offline", {}};
     std::error_code fileError;
     const bool inProcess = env.binary.empty();
+    // The sources are the registry's; one not made yet is checked when it is made.
+    if (inProcess && !inprocess::holds_home(env.home)) return {"skipped until the registry is made", {}};
     if (!inProcess && !std::filesystem::is_regular_file(env.binary, fileError)) return {"unavailable", {}};
     const auto deadline = steady_clock::now() + budget;
     auto run = [&](std::vector<std::string> args) -> std::optional<std::string> {
@@ -2028,8 +2084,10 @@ std::string dependency_key(std::string_view target) {
 // The project's environment as the second version of the declaration (design 2026-12-18 §5.7):
 // what `[xlings]` of mcpp.toml states, generated, never edited by a person. Its state is beside it
 // (`.xlings/`), the provider's to write.
-std::string project_declaration(std::span<const SeedRepo> repos, const ProjectEnv& penv) {
-    std::string text = "# Generated by mcpp from mcpp.toml ([xlings], [indices]) on every build; edit mcpp.toml.\n";
+std::string project_declaration(std::span<const SeedRepo> repos, const ProjectEnv& penv, bool machineScope) {
+    std::string text = machineScope
+        ? "# mcpp's scope: what mcpp installs for the machine, by path. Generated from config.toml on every run.\n"
+        : "# Generated by mcpp from mcpp.toml ([xlings], [indices]) on every build; edit mcpp.toml.\n";
     if (!penv.subos.empty() && penv.subos != "default")
         text += std::format("\n[subos]\nname = {}\n", toml_string(penv.subos));
     std::vector<std::pair<std::string, std::string>> deps;
@@ -2064,6 +2122,102 @@ std::string project_declaration(std::span<const SeedRepo> repos, const ProjectEn
 }
 }  // namespace
 
+namespace {
+// THE BUILTIN REGISTRY IS MADE WHEN AN OPERATION FIRST NEEDS IT, never by reading the
+// configuration (design 2026-12-18 §5.13). Making it fetches the index: its default environment's
+// runtime is looked up there. A change of configuration needs no network, the mirror above all,
+// which decides where that first fetch goes. Until then what mcpp states -- the indexes and the
+// mirror -- is its record beside the registry (`kRegistryRecord`), which `declared_indices` reads.
+struct Statement_ {
+    std::vector<SeedRepo> repos;
+    std::string mirror;
+    nlohmann::json upstreams = nlohmann::json::array();   // as `set_store_upstreams` takes them
+    std::filesystem::path runner;                         // the registry's entry (design 2026-12-18 D3)
+};
+
+Statement_ recorded_statement_(const std::filesystem::path& home) {
+    Statement_ out;
+    std::ifstream in(home / kRegistryRecord, std::ios::binary);
+    const auto j = nlohmann::json::parse(in, nullptr, false);
+    if (!j.is_object()) return out;
+    out.mirror = j.value("mirror", std::string{});
+    out.runner = j.value("runner", std::string{});
+    if (j.contains("upstreams") && j["upstreams"].is_array()) out.upstreams = j["upstreams"];
+    if (!j.contains("indexes") || !j["indexes"].is_array()) return out;
+    for (const auto& e : j["indexes"]) {
+        if (!e.is_object()) continue;
+        SeedRepo r{.name = e.value("name", std::string{}), .url = e.value("url", std::string{}),
+                   .source = e.value("source", std::string{}), .dir = e.value("dir", std::string{}),
+                   .store = e.value("store", std::string{})};
+        if (e.contains("artifact") && e["artifact"].is_object()) {
+            r.artifact = e["artifact"].value("GLOBAL", std::string{});
+            r.artifactCn = e["artifact"].value("CN", std::string{});
+        }
+        out.repos.push_back(std::move(r));
+    }
+    return out;
+}
+
+// Written when it says something else (a reader never sees half of it: write_file replaces);
+// whether it did.
+bool record_statement_(const std::filesystem::path& home, const Statement_& s) {
+    nlohmann::json rows = nlohmann::json::array();
+    for (const auto& r : s.repos) {
+        nlohmann::json row{{"name", r.name}, {"url", r.url}};
+        if (!r.dir.empty()) row["dir"] = r.dir.generic_string();
+        if (!r.store.empty()) row["store"] = r.store.generic_string();
+        if (!r.source.empty()) row["source"] = r.source;
+        if (!r.artifact.empty()) {
+            row["artifact"] = nlohmann::json{{"GLOBAL", r.artifact}};
+            if (!r.artifactCn.empty()) row["artifact"]["CN"] = r.artifactCn;
+        }
+        rows.push_back(std::move(row));
+    }
+    nlohmann::json doc{{"indexes", std::move(rows)}};
+    if (!s.mirror.empty()) doc["mirror"] = s.mirror;
+    if (!s.upstreams.empty()) doc["upstreams"] = s.upstreams;
+    if (!s.runner.empty()) doc["runner"] = s.runner.generic_string();
+    const auto text = doc.dump(2) + "\n";
+    std::ifstream in(home / kRegistryRecord, std::ios::binary);
+    const std::string have{std::istreambuf_iterator<char>(in), {}};
+    in.close();
+    if (have == text) return false;
+    std::error_code ec;
+    std::filesystem::create_directories(home, ec);
+    write_file(home / kRegistryRecord, text);
+    return true;
+}
+
+// What the program of the other transport would run under: the run's sources and limits, an
+// unreachable network among them.
+std::vector<inprocess::Variable> variables_of_(const Env& env) {
+    return mcpp::run::started_environment(invocation(env, {"self", "init"}).options);
+}
+
+// The entry a statement names, while its program is there: a registry is made before its entry is
+// installed, and the bootstrap that installs the entry states it.
+std::filesystem::path runner_of_(const Statement_& s) {
+    std::error_code ec;
+    return !s.runner.empty() && std::filesystem::is_regular_file(s.runner, ec) ? s.runner : std::filesystem::path{};
+}
+}  // namespace
+
+bool make_registry(const Env& env, const std::filesystem::path& bundle) {
+    if (!env.binary.empty() || inprocess::holds_home(env.home)) return true;
+    const auto statement = recorded_statement_(env.home);
+    if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env),
+                                      runner_of_(statement), bundle);
+        !made) {
+        mcpp::log::warn("xlings", made.error());
+        return false;
+    }
+    if (!statement.upstreams.empty())
+        if (auto r = capability_record(env, "set_store_upstreams", {{"upstreams", statement.upstreams}}, "store_upstreams"); !r)
+            mcpp::diag::degraded("provider/upstreams", std::format("the upstreams were not stated: {}", r.error()),
+                                 "payloads an upstream holds are installed again in this home");
+    return true;
+}
+
 void seed_xlings_json(const Env& env,
                       std::span<const SeedRepo> repos,
                       std::string_view mirror,
@@ -2073,37 +2227,36 @@ void seed_xlings_json(const Env& env,
     // else (a reader never sees half of it: write_file replaces).
     if (!env.projectDir.empty()) {
         const auto file = env.projectDir / "xlings.toml";
-        const auto text = project_declaration(repos, penv);
+        const auto text = project_declaration(repos, penv, env.byPath);
         std::ifstream in(file, std::ios::binary);
         const std::string have{std::istreambuf_iterator<char>(in), {}};
         in.close();
         if (have != text) write_file(file, text);
         return;
     }
-    // mcpp's record of the statement, beside the registry, written when it says something else.
-    {
-        nlohmann::json rows = nlohmann::json::array();
-        for (const auto& r : repos) {
-            nlohmann::json row{{"name", r.name}, {"url", r.url}};
-            if (!r.dir.empty()) row["dir"] = r.dir.generic_string();
-            if (!r.store.empty()) row["store"] = r.store.generic_string();
-            rows.push_back(std::move(row));
-        }
-        const auto text = nlohmann::json{{"indexes", std::move(rows)}}.dump(2) + "\n";
-        std::ifstream in(env.home / kRegistryRecord, std::ios::binary);
-        const std::string have{std::istreambuf_iterator<char>(in), {}};
-        in.close();
-        std::error_code ec;
-        std::filesystem::create_directories(env.home, ec);
-        if (have != text) write_file(env.home / kRegistryRecord, text);
-    }
-    // The registry: made, or brought forward, by the linked library, with the indexes and the
-    // mirror mcpp states.
+    // The builtin registry: mcpp's record of the statement, and the registry brought forward to it
+    // when it is made; one not made yet is made from the record when an operation first needs it.
+    // A made registry is brought forward when the statement changes, not on every run: that takes
+    // the registry's lock and lays it out again, and a build waited for any install in the home.
+    // The record follows the registry: one that could not be stated is tried again by the next run.
     if (env.binary.empty()) {
-        if (auto made = inprocess::create(env.home, repos, mirror); !made)
+        const auto recorded = recorded_statement_(env.home);
+        auto statement = recorded;
+        statement.repos.assign(repos.begin(), repos.end());
+        if (!mirror.empty()) statement.mirror = std::string(mirror);
+        if (!inprocess::holds_home(env.home)) {
+            record_statement_(env.home, statement);
+            return;
+        }
+        if (!record_statement_(env.home, statement)) return;
+        if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env),
+                                          runner_of_(statement));
+            !made) {
+            record_statement_(env.home, recorded);
             mcpp::diag::degraded("provider/registry",
                 std::format("the registry at {} could not be stated: {}", env.home.string(), made.error()),
                 "the indexes and the mirror of config.toml do not reach it");
+        }
         return;
     }
     nlohmann::json indexes = nlohmann::json::array();
@@ -2129,15 +2282,30 @@ void seed_xlings_json(const Env& env,
 std::string configured_mirror(const Env& env) {
     // In this process the library's answer as it last read or set it: this is asked while an
     // operation runs (the advice on slow downloads), when the library takes no second call.
-    if (env.binary.empty()) return inprocess::mirror(env.home);
+    if (env.binary.empty())
+        return inprocess::holds_home(env.home) ? inprocess::mirror(env.home) : recorded_statement_(env.home).mirror;
     auto r = capability_record(env, "index_mirror", nlohmann::json::object(), "index_mirror");
     return r ? r->value("mirror", std::string{}) : std::string{};
 }
 
 int config_set_mirror(const Env& env, std::string_view mirror, bool quiet) {
     if (mirror.empty()) return 0;
+    // A registry not made yet takes the mirror when it is made, and its first fetch goes there.
+    if (env.binary.empty() && !inprocess::holds_home(env.home)) {
+        auto statement = recorded_statement_(env.home);
+        statement.mirror = std::string(mirror);
+        record_statement_(env.home, statement);
+        return 0;
+    }
     auto r = capability_record(env, "set_index_mirror", {{"mirror", std::string(mirror)}}, "index_mirror");
     if (!r && !quiet) mcpp::log::warn("xlings", std::format("the mirror was not set: {}", r.error()));
+    // The record follows a made registry: a later change of the indexes brings it forward with the
+    // mirror it has, not the one recorded before.
+    if (r && env.binary.empty()) {
+        auto statement = recorded_statement_(env.home);
+        statement.mirror = std::string(mirror);
+        record_statement_(env.home, statement);
+    }
     return r ? 0 : 1;
 }
 
@@ -2149,6 +2317,18 @@ void set_upstreams(const Env& env, std::span<const mcpp::provider::Upstream> ups
         if (!u.namespaces.empty()) e["namespaces"] = u.namespaces;
         list.push_back(std::move(e));
     }
+    // A registry not made yet takes them when it is made.
+    if (env.binary.empty() && env.projectDir.empty() && !inprocess::holds_home(env.home)) {
+        auto statement = recorded_statement_(env.home);
+        statement.upstreams = std::move(list);
+        record_statement_(env.home, statement);
+        return;
+    }
+    // Stated on every run, written only when it changes: the write holds the home's state lock, and
+    // a build that waited for another home's install to state the same list was told so.
+    if (auto have = capability_record(env, "store_upstreams", nlohmann::json::object(), "store_upstreams");
+        have && have->value("upstreams", nlohmann::json::array()) == list)
+        return;
     if (auto r = capability_record(env, "set_store_upstreams", {{"upstreams", std::move(list)}}, "store_upstreams"); !r)
         mcpp::diag::degraded("provider/upstreams", std::format("the upstreams were not stated: {}", r.error()),
                              "payloads an upstream holds are installed again in this home");
@@ -2190,10 +2370,7 @@ void ensure_init(const Env& env, bool quiet) {
     int rc = 0;
     if (globalEnv.binary.empty()) {
         // The builtin registry: made (or brought forward) by the linked library.
-        if (auto made = inprocess::create(globalEnv.home, {}, {}); !made) {
-            mcpp::log::warn("xlings", made.error());
-            rc = 1;
-        }
+        if (!make_registry(globalEnv)) rc = 1;
     } else {
         auto inv = invocation(globalEnv, { "self", "init" });
         inv.options.streams = mcpp::run::Streams::discard;
@@ -2240,6 +2417,57 @@ void ensure_patchelf(const Env& env, bool quiet,
             "patchelf could not be installed into mcpp's sandbox",
             "later installs may skip rewriting the interpreter and search paths of ELF files");
     }
+}
+
+void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& cb) {
+    // THE BUILTIN REGISTRY'S ENTRY IS THE PINNED OKRUN (design 2026-12-18 D3): every name an
+    // environment of the registry provides is a link to it with a launch record beside it, which
+    // okrun reads when it is started under that name. A reused home's entry is its xlings'.
+    if (!env.binary.empty() || pinned::kOkrunVersion.empty()) return;
+    const auto dir = paths::xim_tool(env, "okrun", pinned::kOkrunVersion);
+    // A POSIX payload holds the program in bin/, a Windows one at its root.
+    const auto program = [&] {
+        for (const auto* place : {"bin/okrun", "okrun"}) {
+            std::error_code ec;
+            if (auto p = dir / (std::string(place) + std::string(mcpplibs::os::exe_suffix));
+                std::filesystem::is_regular_file(p, ec))
+                return p;
+        }
+        return std::filesystem::path{};
+    };
+    auto statement = recorded_statement_(env.home);
+    auto runner = program();
+    if (!runner.empty() && statement.runner == runner) return;
+    if (runner.empty()) {
+        if (!quiet) print_status("Bootstrap", "okrun, the entry of mcpp's registry (one-time)");
+        mcpp::log::ScopedTimer _t("init", std::format("bootstrap okrun@{}", pinned::kOkrunVersion));
+        const int rc = install_with_progress(env, std::format("xim:okrun@{}", pinned::kOkrunVersion), cb, quiet);
+        runner = program();
+        if (runner.empty()) {
+            if (!quiet)
+                mcpp::diag::degraded("provider/runner",
+                    std::format("okrun {}, the entry of mcpp's registry, could not be installed (exit {})",
+                                pinned::kOkrunVersion, rc),
+                    "a program an environment of the registry provides by name does not start; builds use "
+                    "their payloads by path and are unaffected");
+            return;
+        }
+    }
+    const auto recorded = statement;
+    statement.runner = runner;
+    record_statement_(env.home, statement);
+    // A registry not made yet is made with it.
+    if (!inprocess::holds_home(env.home)) return;
+    if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env), runner);
+        !made) {
+        record_statement_(env.home, recorded);
+        if (!quiet)
+            mcpp::diag::degraded("provider/runner",
+                std::format("the registry at {} could not take okrun as its entry: {}", env.home.string(), made.error()),
+                "a program an environment of the registry provides by name does not start");
+        return;
+    }
+    mcpp::compat::retire_registry_entry(env.home);
 }
 
 void ensure_ninja(const Env& env, bool quiet,

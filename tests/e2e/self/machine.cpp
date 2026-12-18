@@ -64,14 +64,16 @@ E2E machine{"machine", s::home_fixture, resource{"machine"}, [] {
         s::project ws(tmp / "workspace", {{"mcpp.toml", "[workspace]\nmembers = [\"app\"]\n\n[xlings]\nsubos = \"root-el8\"\n"},
                                           {"app/mcpp.toml", "[package]\nname = \"workspace-app\"\nversion = \"0.1.0\"\n\n[xlings]\nsubos = \"missing-member-subos\"\n"},
                                           {"app/src/main.cpp", "int main() { return 0; }\n"}});
-        write_contract(ws.at(".mcpp/.xlings/subos/root-el8"), "root");
+        // A named SubOS is the project's environment, the state of the declaration mcpp generates
+        // (`.mcpp/xlings.toml`, its environment `.mcpp/.xlings/subos/_`).
+        write_contract(ws.at(".mcpp/.xlings/subos/_"), "root");
         const auto workspace_hash = fingerprint(ws, {"-p", "app"}, "the workspace root did not own the SubOS");
         expect(fatal(!workspace_hash.empty())) << "the workspace binding hash is missing";
-        expect(fatal(ws.exists(".mcpp/.xlings.json") && e2e::contains(ws.read(".mcpp/.xlings.json"), "\"subos\": \"root-el8\""))) << "the workspace root's xlings config was not materialized";
-        expect(fatal(!ws.exists("app/.mcpp/.xlings.json"))) << "the member's xlings config was materialized during the workspace build";
+        expect(fatal(ws.exists(".mcpp/xlings.toml") && e2e::contains(ws.read(".mcpp/xlings.toml"), "name = \"root-el8\""))) << "the workspace root's declaration was not generated";
+        expect(fatal(!ws.exists("app/.mcpp/xlings.toml"))) << "the member's declaration was generated during the workspace build";
         fs::copy(ws.at("app"), tmp / "standalone", fs::copy_options::recursive | fs::copy_options::copy_symlinks);
         const s::project standalone(tmp / "standalone", {});
-        write_contract(standalone.at(".mcpp/.xlings/subos/missing-member-subos"), "member");
+        write_contract(standalone.at(".mcpp/.xlings/subos/_"), "member");
         const auto standalone_hash = fingerprint(standalone, {}, "standalone member selection");
         expect(fatal(!standalone_hash.empty() && standalone_hash != workspace_hash)) << "the standalone member reused the workspace RuntimeBinding";
 

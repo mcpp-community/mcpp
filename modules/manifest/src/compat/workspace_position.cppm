@@ -129,7 +129,7 @@ std::string position_warning(std::string_view table, std::string_view member) {
         : table == "target"    ? "[workspace.target.x86_64-linux-musl]\n          linkage = \"static\""
         : table == "xlings.overrides"
                                ? "[workspace.xlings.overrides]\n          \"xim:cmake\" = \"/usr/bin/cmake\""
-        :                        "[workspace.xlings.workspace]\n          cmake = \"4.0.2\"";
+        :                        "[workspace.xlings.dependencies]\n          cmake = \"4.0.2\"";
     const std::string mirror = table == "profile" ? "[workspace.profile.<name>]"
                              : table == "target"  ? "[workspace.target.<selector>]"
                              : std::format("[workspace.{}]", table);

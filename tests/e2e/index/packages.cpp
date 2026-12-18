@@ -135,7 +135,7 @@ E2E packages{"packages", s::home_fixture, [] {
         auto r = p.mcpp({"add", std::string(kTool), "--when", "run"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         auto manifest = s::read_file(p.at("mcpp.toml"));
-        expect(e2e::contains(manifest, "[xlings.workspace]\n\"xim:fx\" = { version = \"")
+        expect(e2e::contains(manifest, "[xlings.dependencies]\n\"xim:fx\" = { version = \"")
                && e2e::contains(manifest, "when = \"run\" }")) << manifest;
         expect(e2e::contains(r.err, "Added xim:fx")) << r.err;
         r = p.mcpp({"add", std::string(kTool), "--dev"});

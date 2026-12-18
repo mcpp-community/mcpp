@@ -1057,7 +1057,7 @@ hosts = ["linux-x86_64"]
 #
 # Default keys (`[[default]]`)
 #   of        `toolchain` (the first run's, recorded as the machine's default)
-#             or a bootstrap tool (`ninja`, `patchelf`)
+#             or a bootstrap tool (`ninja`, `patchelf`, `okrun`)
 #   use       `<package>@<version>`
 #   hosts     `<os>-<arch>` patterns of the machine; the last entry that
 #             matches stands, so a general entry precedes the narrower ones
@@ -1121,4 +1121,11 @@ hosts = ["*"]
 [[default]]
 of    = "patchelf"
 use   = "patchelf@0.19.3"
+hosts = ["*"]
+
+# The builtin registry's entry: each name an environment of the registry provides is a link to
+# okrun with a launch record beside it, which okrun reads when it is started under that name.
+[[default]]
+of    = "okrun"
+use   = "okrun@0.8.1"
 hosts = ["*"]

@@ -701,6 +701,10 @@ export struct BuildContext {
     // empty when it states none. The second segment of a child's PATH
     // (launch_env::child_path, design 2026-11-27 §4.2).
     std::filesystem::path statedEnvironmentBin;
+    // What selects that environment for its programs, beside PATH: the project and its variant of a
+    // project file of xlings whose state is the machine's xlings' (`XLINGS_PROJECT_DIR`,
+    // `XLINGS_PROJECT_SUBOS`, design 2026-12-18 §5.7), whose programs dispatch by them. Empty otherwise.
+    std::vector<std::pair<std::string, std::string>> statedEnvironmentVars;
     // THE EXECUTION HOST'S WRAPPER (`run_under`, design 2026-10-23 §3.7):
     // decided once by prepare from the override, the project and this
     // machine's defaults, and composed in front of the runner by every verb

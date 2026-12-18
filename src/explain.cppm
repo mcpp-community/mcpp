@@ -119,12 +119,14 @@ constexpr Entry kEntries[] = {
     {"MCPP_NETWORK_UNREACHABLE", Kind::Diagnostic,
              "a source the network check asked was not reached, or a download stopped",
              "Check the network or proxy, or choose a mirror: mcpp self config\n"
-             "--mirror CN (GitCode) or --mirror GLOBAL (GitHub). `mcpp self doctor`\n"
+             "--mirror CN (GitCode) or --mirror GLOBAL (GitHub); a home that reuses\n"
+             "the machine's xlings chooses it with xlings config. `mcpp self doctor`\n"
              "checks each source; --verbose lists them."},
     {"MCPP_NETWORK_SLOW", Kind::Diagnostic,
              "downloads gained less than 100 KB/s over 30 s",
              "The download goes on. Check the network or proxy, or choose a mirror:\n"
-             "mcpp self config --mirror CN (GitCode) or --mirror GLOBAL (GitHub)."},
+             "mcpp self config --mirror CN (GitCode) or --mirror GLOBAL (GitHub);\n"
+             "a home that reuses the machine's xlings chooses it with xlings config."},
     {"prepare.failed", Kind::Diagnostic,
              "`mcpp why target|platform|flags --format json`: the build could not be prepared",
              "The message carries the refusal and its reason token; `mcpp explain\n"
@@ -285,6 +287,10 @@ constexpr Entry kEntries[] = {
              "two entries of the effective `[indices]` (a manifest's, or a member's beside its workspace's) name one directory, or one repository at one pin; the message names both and the location",
              "Remove one of the two entries the message names; a member reads its\n"
              "workspace's indexes without restating them."},
+    {"environment-declaration", Kind::Reason,
+             "`[xlings] subos = { path }` names a project file of xlings that is not there, cannot be read, or whose lock does not satisfy it; mcpp reads the file and its lock and writes neither",
+             "Run `xlings install` in the file's directory to bring its lock to it, or\n"
+             "name the file that declares the environment."},
     {"dependency-key-identity", Kind::Reason,
              "a dependency key names another identity than the manifest it reaches declares, and the graph holds a second package of that name",
              "The message names both identities and the key to write. A dependency\n"

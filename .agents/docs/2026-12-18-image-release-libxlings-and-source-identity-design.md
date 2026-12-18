@@ -24,6 +24,8 @@ status: active
 | 7 | 2026-12-18 | 评审后的改动与第六次自审（§15）：复用的 home 出问题时的规则（缺失自动补，损坏点名并给出命令，兜底是切到独立的 home；D25、§5.13）；实施计划与任务依赖（§16） |
 | 8 | 2026-12-18 | 实施开始后的改动与第七次自审（§15）：模块包装改用集合 `mcpplibs.mwrap` 的 feature，base 因此进入本轮（D26、§5.3）；xlings#780 的七项并入 xlings 的 PR（§5.14、X11）；启动记录的位置与查找由原型定下（O1、§5.2）；启动名由平台运行器的 `argv0` 陈述，引擎不写 okrun 的选项（D27、§5.6）；`[xlings] home` 是既有的键（O8）；自举钉版与默认平台随 `mcpplibs.os` 0.4.14 前移（§5.3）；V3 的前半已在 Linux 上运行 |
 | 9 | 2026-12-18 | 实施中的测量写回：§10 的已有结果（V3 前半、V6、V7 本地部分、V8）；§5.8 编译用的副本改为先到达者，理由写明；§5.14 增加第 8 项（托管的安装脚本与发布校验）；§16 的状态 |
+| 10 | 2026-12-19 | M7 的实施与测量写回（§10）：文件给出的环境需要 libxlings 的 `install::declared`（声明与锁只读）与由 bundle 建立 home 的选项，两者并入 xlings 的 PR（协议 1.24）；文件给出的环境的运行时取默认环境；bundle 导入的运行时与离线泄漏的修复；M7 完成 |
+| 11 | 2026-12-19 | M9 的实施与测量写回：registry 的入口是钉版的 okrun，较早的 registry 的名字随入口改指（xlings 一侧）；陈述只在变化时把已建立的 registry 带到陈述，上游先读后写；冷 home 的只读查询不建立 registry；内置 registry 经实测不放进机器级的作用域（§5.13），§5.7 的表、§7 的兼容项与 V19 随之改写 |
 
 ## 1. 范围
 
@@ -132,8 +134,8 @@ mcpp（ok 镜像）
 | D7 | **libxlings 不改使用者的进程环境**：home 是值，库启动的程序各自陈述环境 | 由 mcpp 在每次启动子进程时清除 `XLINGS_HOME`：使用者替库守它的不变量 | 待评审 |
 | D8 | **worker 与 door 都由值给出**：worker 的入口是公开模块 `libxlings.worker`，使用者在 `main` 的开头交给它；有没有 door、它在哪里，是打开 home 时的一个值，不读 `XLINGS_DOOR`。mcpp 打开 registry 时给出「没有」，两个渠道一样。复用的 home 有它自己的 door，那是 xlings 的，mcpp 不经手 | 运行本镜像的程序恰好是 door 时就用它：经 xlings 安装的 mcpp 与经 bundle 安装的 mcpp 能力不同，同一个工程在两台机器上一个能建一个被拒 | 待评审 |
 | D9 | **引擎启动自己用 `self_command()`**。每步的开销有预算（V1）；超出时把每步的动词分到同一个包的第二个程序 `mcpp-step` | 不设预算：镜像的启动成本乘以步骤数，回归只能事后发现 | 待评审 |
-| D10 | **`mcpp.toml` 的 `[xlings]` 沿用 `xlings.toml` 的词**：表名 `[xlings.dependencies]`，值是 xpkg 的约束语法；`[xlings.workspace]` 是同一张表的早先名字，继续读，不设移除期；一个清单里只用其中一个名字 | 只留 `workspace`：mcpp 的词停在 xlings 已经放弃的名字上；弃用 `workspace`：索引里依赖的清单消费方改不了 | 待评审 |
-| D11 | **环境可以由一个 `xlings.toml` 给出**：`[xlings] subos = { path = "xlings.toml" }`，工程的环境就是那个文件声明的 SubOS。mcpp 读它与它的锁，从不写它们 | 发现根目录有 `xlings.toml` 就自动采用：没写进 `mcpp.toml` 的东西改变了构建；把 `[envs]`、`[policy]`、`[runners]` 逐张搬进 `mcpp.toml`：两份词表 | 待评审 |
+| D10 | **`mcpp.toml` 的 `[xlings]` 沿用 `xlings.toml` 的词**：表名 `[xlings.dependencies]`，值是 xpkg 的约束语法；`[xlings.workspace]` 是同一张表的早先名字，继续读，不设移除期；一个清单里只用其中一个名字 | 只留 `workspace`：mcpp 的词停在 xlings 已经放弃的名字上；弃用 `workspace`：索引里依赖的清单消费方改不了 | 已定 |
+| D11 | **环境可以由一个 `xlings.toml` 给出**：`[xlings] subos = { path = "xlings.toml" }`，工程的环境就是那个文件声明的 SubOS。mcpp 读它与它的锁，从不写它们 | 发现根目录有 `xlings.toml` 就自动采用：没写进 `mcpp.toml` 的东西改变了构建；把 `[envs]`、`[policy]`、`[runners]` 逐张搬进 `mcpp.toml`：两份词表 | 已定 |
 | D12 | **经路径到达的包，来源身份是容器加容器内的相对路径**。容器有三种：工作空间、git 仓库的一个提交、索引归档的一个 sha256 | 让 provider 把同一归档只解包一份：store 的布局是 xlings 的，且不解决 git 与工作空间的同类问题 | 待评审 |
 | D13 | **包的继承对它自己的工作空间解析**，无论它从哪里被到达 | 只对构建程序的图补一条特例 | 待评审 |
 | D14 | **依赖的键就是它的身份**：键与该处清单声明的身份不同时，两个同名包并存则拒绝，否则走弃用登记 | 一律立即拒绝：现有工程当场不能构建 | 待评审 |
@@ -319,7 +321,7 @@ docs/23 的规则保持：`[xlings]` 是 mcpp 对 xlings 项目机制的表面�
 |---|---|---|
 | `subos = { path = "xlings.toml" }` | `<工程>/.xlings/`：xlings 自己的位置，与在这个目录里运行的 xlings 命令是同一份状态 | `<工程>/.mcpp/.xlings/`：这台机器上没有别的写入者，位置留在 mcpp 的目录里，以后装上的 xlings 不会与 registry 写同一份状态 |
 | `mcpp.toml`（`subos = "<名>"` 与 `[xlings.dependencies]`） | mcpp 生成 `<工程>/.mcpp/xlings.toml`；状态按 xlings 的规则在声明旁边，即 `<工程>/.mcpp/.xlings/` | 同左 |
-| 没有声明，或 `subos = "default"` | 机器级的作用域 `<MCPP_HOME>/scope/` | 同左 |
+| 没有声明，或 `subos = "default"` | registry 的默认环境（修订 11，§5.13） | 机器级的作用域 `<MCPP_HOME>/scope/` |
 
    复用时，开发者的 shell 与 mcpp 的构建看到的是同一个环境，不是两份相同的环境；工程里不出现 `.xlings` 与 `.mcpp/.xlings` 两份。只有第一行的右格用到「状态目录另行给出」（§5.1 第 8 条）。
 
@@ -446,7 +448,7 @@ docs/23 的规则保持：`[xlings]` 是 mcpp 对 xlings 项目机制的表面�
 | 其余八处内部标注 | 内部 | 留在原处，记入基线 |
 | provider 协议 1.10 之前的读法 | 内部 | 删除：不满足需求表的 xlings 不被复用，这些读法没有到达的路径 |
 | 已初始化而配置里没有 `provider` 的 home | 内部 | 第一次运行时记为 `builtin`，不检测；行为与升级前相同 |
-| registry 的 `subos/default`（机器共享的环境） | 内部 | `src/compat/default_environment`：机器级的作用域按它的内容重新得到，载荷在 store 里，不重新下载；旧目录不再被读，也不删除 |
+| registry 的 `subos/default`（机器共享的环境） | 内部 | 不变：内置 registry 的机器环境仍是它（修订 11，§5.13），没有迁移 |
 | 配置里的 `[xlings] upstream`，而 provider 是机器上的 xlings | 用户可写 | 不登记为弃用：键仍然有效，只是对这种 provider 不适用；读到时写一次说明 |
 | 按宿主命名的发布归档 | 发布 | 不再产生；已发布的版本不变 |
 | xlings 低于索引下限的客户端 | 渠道 | 停在下限之前的快照，得到旧版 mcpp 与 xlings 自己的更新提示 |
@@ -475,6 +477,8 @@ docs/23 的规则保持：`[xlings]` 是 mcpp 对 xlings 项目机制的表面�
 | 自己的索引 | `[[index]]` | mcpp 的索引，数据与载荷在 mcpp 的 home | `[[index]]` 的目录与 store（§5.1 第 10 条） |
 
 机器级的作用域登记 mcpp 自己安装的东西（工具链、图里陈述的工具、ninja 等钉版工具），都不激活。它在 `<MCPP_HOME>/scope/` 而不在 home 的根上：一个目录有声明就是一个项目，放在根上会让 home 下的每个工作目录都被 xlings 认作这个项目。
+
+**内置 registry 不用机器级的作用域（实施时实测后改定，修订 11）。** 按路径、不激活的安装是为复用而设的：那个 home 的选择属于用户，mcpp 不能改。内置 registry 归 mcpp 自己，它的默认环境里的选择就是 mcpp 的。实测把内置也放进作用域之后，全新 home 的第一次构建安装默认工具链失败：gcc 的 config hook 编译并运行一个探测程序，`gcc` 按 `PATH` 找 `as`；binutils 只在作用域里登记、没有选中，hook 的子进程又带着 `XLINGS_HOME` 与 `XLINGS_PROJECT_DIR`，于是用户 `PATH` 上的 xlings shim 把 `as` 分发进 mcpp 的作用域，得到「已安装、没有激活的版本」；没有这种 shim 的机器上则退回宿主的 `as`，没有宿主 binutils 的最小容器里失败。不放进作用域时，同一场景通过（同一台机器、同一组载荷的对照）。安装 hook 依赖环境里已选中的程序，这是 xim 的包的普遍做法，所以内置 registry 维持在默认环境里选中，作用域只用于复用。复用时同一机制的影响（用户 `PATH` 上的 shim 带着 mcpp 的作用域分发）作为复用验证（V16）的一项实测。
 
 **初始化时的决定（D22）。**
 
@@ -682,7 +686,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | V16 | 复用：经接口 A 在用户的 home 上走完 mcpp 的流程 | 先做原型。机器级与工程级的作用域在 home 之外；安装一个工具链而不激活；mcpp 自己的索引的数据与载荷在 mcpp 的 home；登记 root；并发的两次构建各装一个包；一个声明了策略的环境；`xlings remove` 掉 mcpp 在用的版本后再构建，联网与离线各一次 | 全部通过；用户每个 SubOS 的选择与配置逐字节不变；store 里每个载荷只有一份；策略被强制；离线的那次以点名的失败结束 | 逐项缩小：缺的操作补进 xlings 的 PR；仍不成立的操作在复用时拒绝并说明 |
 | V17 | 一个适配器，两种传输 | provider 的一致性测试对两种传输各跑一遍，比较端口上的答案 | 答案相同；映射的代码只有一份 | 端口后面两个适配器，共用这套测试（§5.4 末） |
 | V18 | 版本差 | 满足需求表的最早的 xlings 与最新的各一格；初始化之后升级 xlings、降级到不满足、卸载，各一次 | 前两格通过；升级后无变化；降级与卸载得到 `provider-unavailable`，文字点名缺的那一项 | 需求表与握手的核对逐项修正 |
-| V19 | 已有的 home 升级 | 上一个发布建立的 home 与工程，升级后构建 | 记为内置；机器级的作用域由旧的默认环境得到，不下载；记录构建的键是否变化 | 键变化则在 CHANGELOG 写明升级后的一次重建；下载发生则是缺陷 |
+| V19 | 已有的 home 升级 | 上一个发布建立的 home 与工程，升级后构建 | 记为内置；入口换成 okrun，除 okrun 外不下载；记录构建的键是否变化 | 键变化则在 CHANGELOG 写明升级后的一次重建；其他下载发生则是缺陷 |
 | V20 | Luban 系统里的复用 | 在一个 Luban 系统里初始化 mcpp 并构建：用户的 home 是系统 store 的视图 | provider 是 xlings；系统层已有的工具链不下载；需要管理员的步骤给出 xlings 的命令 | 定位到层：xlings 的回答不全则补进它的 PR |
 | V21 | 复用的 home 出问题时 | 在复用车道上逐项注入：删除一个在用的载荷（联网与离线各一次）；把一个载荷标为不完整；损坏 home 的配置；损坏 mcpp 作用域的状态；移走 xlings 的程序。然后 `mcpp self init --provider builtin` 并构建 | 每项的行为与 §5.13 的表一致，消息含 xlings 的原话、检查与兜底三部分；切换的命令在 xlings 不可用时成功；切换之后的构建不启动 xlings | 逐项修正；xlings 的回答缺 `code` 或命令的补进它的 PR |
 
@@ -709,16 +713,36 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | V16（本地的一部分） | 以分支构建的 xlings 建一个隔离的 home，`self init --provider xlings --xlings-home` 之后：配置记录两个键，`<MCPP_HOME>/scope/xlings.toml` 声明 mcpp 的索引，ninja 与 patchelf 的载荷在那个 home 的 store。修复前那个 home 的 `subos/default/bin` 出现 ninja 与 patchelf 的 shim（作用域登记为已知项目后，它选中的版本进入全局的路由表），用户 shell 里的 `ninja` 变成「此 SubOS 未安装」而不再落到系统的 ninja（实测）。xlings 增加不选择任何版本的安装（`keepSelection`，协议 1.23），并在调用的边界保证作用域的选择不变（从 store 放置的脚本包曾被选中，实测）；之后那个 home 的各环境的 `bin` 不变 | 合入 xlings 的 PR；mcpp 在机器级作用域的安装都带它，需求表加 `install_keep_selection` |
 | xim-pkgindex 的 luban 车道 | xlings 2026.12.17.1 起归档里没有 `bin/luban`（生态拆分），luban-os/luban 尚无发布：凡改到 gcc、binutils、git 等包的 PR，`luban_agent_workspace` 都失败 | xim-pkgindex#2164 合入：该车道安装仍带 luban 的最后一个发布 2026.12.5.3 |
 | GitCode 镜像的工具 | okrun 0.8.0 运行 gitany 2026.12.6.3 时拒绝（镜像 import 的 `kal_process_channel` 不再提供），与 okrun 索引条目的注释「更早一组的镜像也能运行」不符；okrun 0.7.3 能运行 | 2026.12.18.1 的镜像以 0.7.3 完成并逐个核对 sha256；gitany 以新平台重建或 okrun 补回旧导入，记入报告 |
+| 索引缺版本的拒绝（V17 的一项） | 全量 e2e 的 refresh/949：进程内安装一个本地索引没有的版本，问题的代码是核心的 `xvm.constraint_unsatisfied`，适配器把它原样当作接口的错误码，刷新策略未被触及。xlings 2026.12.17.1 起，接口对同一情形只写 `diagnostic` 记录并以兜底的 `E_INTERNAL` 结束，进程外同样触不到策略；库的观察者听不到这条记录（只收进 `Problem`） | 库的观察者听到每条诊断，与接口的记录相同（合入 xlings 的 PR）；进程内的问题按库的种类映射为接口的错误码，其余为 `E_INTERNAL`；两种传输共用的 `call` 把错误级的 `xvm.constraint_unsatisfied` 记录读作 `E_NOT_FOUND`（数据表 `kNotFoundDiagnostics`）；需求表加 `diagnostics` |
+| 复用时的镜像建议 | 全量 e2e：复用的 home 里网络问题的建议仍写 `mcpp self config --mirror`，而那条命令在复用时被拒绝（`provider-not-owned`） | 镜像的归属在读配置时陈述一次，建议写出 `xlings config --mirror`；docs/25 与 explain 写明 |
+| 进程内建立 registry 的时机 | 全量 e2e 的 919、46：读配置时 `Home::create` 建立 registry，而建立时为默认环境查运行时会同步索引：冷 home 上 `self config --mirror GLOBAL` 用时 15.8 s、12 次连接（strace），`--offline self init` 仍经代理下载索引，因为 `Home::create` 不带 `Call`，mcpp 陈述的不可达网络到不了它（实测） | registry 在某个操作第一次需要它时建立，读配置只写 mcpp 的记录（索引、镜像、上游，`.mcpp-registry.json`），建立时按记录陈述；离线不建立；`Home::create` 改为最后接受 `Call`（合入 xlings 的 PR） |
+| 进程内的索引快照 | 全量 e2e 的 990：`fetch --from` 把 bundle 的快照交给 `index::adopt` 之后，离线安装仍报「索引无法获取」：目录对象在进程内只建一次，adopt 放下的副本在同一进程里读不到；进程外每条命令是新进程，所以以前不出现 | 放下副本后重建目录对象（合入 xlings 的 PR） |
+| 以 `[xlings] binary` 立替身的用例 | 全量 e2e：十个用例以 `[xlings] binary` 指向假的 xlings 程序，D4 之后该键被忽略，用例落到进程内的传输（网络失败或断言不符）；687 验证的内置 xlings 已不存在 | 测试支持提供满足需求表的替身（`stand_in_xlings`）与复用配置（`reuse_xlings`），这些用例改为复用替身所在的 home；687 退役，由「registry 不内置 xlings，指名它的两个键被忽略」的用例代替；990、1004 与 163 第 4 步去掉对 xlings 程序的依赖，920 改由 doctor 经进程内的探测核对 HTTP 与 TLS 的拒绝 |
+| bundle 导入时 registry 的运行时 | 全量 e2e 的 990（本地，`unshare -rn`）：`fetch --from` 的第一次 adopt 建立 registry，建立时默认环境的运行时在 bundle 的快照放下之前就绑定；没有网络时取内建的 `glibc@2.44`（`runtime_source: fallback`），bundle 只带 2.44.3，安装停在缺 2.44 的归档。有网络时通过，是因为建立过程在 `XLINGS_NET_UNREACHABLE` 下仍取了索引的 artifact（离线泄漏）；已发布的 mcpp 经 xlings 程序时 adopt 不建立默认环境，因此不出现 | xlings：`CreateOptions::bundle` 与 `init_home` 的 `bundle`（feature `home_create_bundle`，协议 1.24），离线的索引同步不取 pointer 与 artifact；mcpp：导入前以 bundle 建立 registry（`make_from_bundle`）。990 在命名空间内外都通过 |
+| 文件给出的环境（M7）的库操作 | 落实 §5.7 时核对 libxlings：按声明与锁安装一个项目作用域（锁的保持、锁与声明的核对、`[envs]` 与 `[policy]` 的采纳）只在命令行一侧（`xlings install` 不带包），库没有对应的操作；`environment::info` 也不回答锁是否满足声明 | xlings：`install::declared` 与能力 `install_declared`（feature `install_declared`，xlings-lock XL-9），两者都不写声明与锁，锁不满足时为 `scope.lock_stale`；声明按平台读取改由视图的 `declared_on` 一处给出，命令行同读。mcpp 的需求表加入该 feature 与能力 |
+| 文件给出的环境的运行时 | 本地：以 `subos = { path }` 构建，项目的 SubOS（`subos/_`）没有 `subos_info`，按命名 SubOS 的读法绑定运行时会落到宿主的 glibc，链接的密闭检查失败 | 项目 SubOS 是其下层环境之上的视图（XT-34）：运行时取 mcpp 的默认环境，`bin` 取文件的 SubOS；选择（声明与状态目录）进入运行时契约与它的记录 |
+| 文件给出的环境与快速路径 | 本地：锁改为不满足声明之后，`mcpp build` 以快速路径结束（0.01 s），拒绝没有发生：声明与锁不是 build.ninja 的输入 | 声明、它的锁与所在目录新于图时，快速路径落回 prepare |
+| 一个 GCC 模块缺陷 | xlings 的新翻译单元同时导入 `xlings.core.xim.commands` 与视图的三个模块并实例化 `std::map` 时，GCC 16 读 `xlings.core.xvm.commands` 的 BMI 报 `failed to read compiled module cluster: Bad file data` 与 `failed to load pendings for std::map`；删除该 BMI 重建后依旧 | 按层拆开：读声明的部分在视图（`xlings.core.view.declared`），安装在命令模块的一个实现单元；缺陷登记到上游缺陷的登记 issue |
+| 冷 home 上的诊断 | e2e 的 listing/22 与 subos/604：`mcpp self doctor` 的「package home」一项以 `system_status` 询问内置 registry，进程内的传输为这次询问建立 registry；离线时连 home 目录也被建立 | 对一个尚未建立的 registry，只读状态的查询（`system_status`、`payload_status`、`store_upstreams`、`store_duplicates`）回答它持有的东西，即没有，不建立它；冷 home 上的诊断不改变 home |
+| 每次运行的陈述与锁 | e2e 的 xlings/331：没有声明 xlings 的工程在输出里出现 `[xlings] waiting for another xlings to finish with this home`。每次读配置都以 `set_store_upstreams` 写上游，并以 `Home::create` 把已建立的 registry 带到陈述；两者都持 home 的状态锁，后者还重排布局，所以并发的安装让构建等待（`MCPP_VERBOSE` 下的调用记录） | 上游先读后写，相同时不写；已建立的 registry 只在陈述变化时带到陈述。陈述的记录跟随 registry：带到陈述失败时记录回退，下一次运行重试；`--mirror` 设到已建立的 registry 时记录随之更新，之后的变化不会把镜像改回去 |
+| 命名 SubOS 的用例 | e2e 的 subos/221、machine/205 与 runtime/binding 的三处在 `.mcpp/.xlings/subos/<名>` 手写环境；§5.7 之后命名的 SubOS 是 mcpp 生成的声明的环境 `.mcpp/.xlings/subos/_`，名字写在 `.mcpp/xlings.toml` 的 `[subos] name` | 用例改为 `_`；205 核对生成的声明，而不是旧的 `.mcpp/.xlings.json` |
+| registry 的入口与环境的名字 | e2e 的 subos/686：`self init` 之后 `subos/default/bin` 里没有 ninja 与 patchelf：内置 registry 没有入口程序，库不为环境写 shim（`registry/bin/xlings` 已不存在） | M9：入口是钉版的 okrun |
+| registry 的入口（M9） | 本地：全新 home 的 `self init` 安装 okrun 0.8.1 并以它为入口：`subos/default/bin` 里 ninja、patchelf 是指向 okrun 的链接，旁边的 `<名字>.okrun` 写明程序，经名字运行两者通过，registry 里没有 xlings 程序。较早的 mcpp 建立的 registry（名字是指向 `bin/xlings` 的链接）：入口改为 okrun 之后链接仍指向 `bin/xlings`，删除旧程序后悬空（实测）。原因：shim 的分类把指向入口以外的链接当作别人的文件，不动 | xlings：入口变为运行器的 home 把指向原来的 `bin/xlings` 的链接视为自己写的、过期的 shim，改指运行器，程序自己的名字不再保留（`tests/libxlings_entry_change`）；mcpp：入口装好并陈述之后才删除旧程序（`src/compat/registry_entry`） |
+| V19（本地） | 以已发布的 2026.12.13.2 建立 home（以用户的 registry 为上游）并构建一个工程，再以本轮的 mcpp 构建：记为内置；入口换成 okrun（自上游链接，没有下载），`registry/bin/xlings` 删除；构建目录沿用，没有重新编译。第一次测量时出现「the base changed」的整体重建：运行时契约的文本为文件给出的环境加了两个字段，对其他选择也写成空字段 | 两个字段只在文件给出的环境的契约里出现，其他选择的契约与此前逐字相同；复测沿用构建目录 |
+| V9（本地） | 同一个 home 上新旧交替：新版之后以 2026.12.13.2 构建，它重新取得 `registry/bin/xlings` 并构建通过，名字仍是指向 okrun 的链接（它把这些链接当作别人的文件，不动），okrun 以记录启动；再以新版构建，陈述未变，不再改动 home | 反向成立，home 的格式标记不必加一；旧版重新放回的 `bin/xlings` 留在原处，只在入口切换的那一次删除 |
+| 借用的 registry 的入口 | e2e 的 xlings/1067：`registry` 是另一个 home 的 registry 的链接时，入口的陈述经链接写进了那个 registry，`runner_entry` 换成了借用者的路径拼写 | 入口与陈述一样，只由 registry 的拥有者写：借用的 registry 不取得、不陈述入口 |
 
 ## 11. 发布顺序
 
 1. openkal-image 发布，随后 openkal-platform 发布（家族既有的顺序：先实现，进索引，再平台）。base 的 B1 合入（base 以提交被钉，不发布）。
-2. xlings 的 PR 合入并发布，由它现在钉的 mcpp 构建。
-3. mcpp 的 PR 把 libxlings 换成那个标签，默认平台换成新的平台版本，CI 全绿，自审，合入并发布；发布开出 xim-pkgindex 的 PR。mcpp-plugins 的 PR 以这个 mcpp 验证后合入。
+2. mcpp 的 PR 以 xlings 的 PR 的提交钉 libxlings，默认平台换成新的平台版本，CI 全绿，自审，合入并发布；发布开出 xim-pkgindex 的 PR。mcpp-plugins 的 PR 以这个 mcpp 验证后合入。
+3. xlings 的 PR 把钉的 mcpp 换成第 2 步的发布，CI 全绿，合入并发布。mcpp 随后以一次钉版提交把 libxlings 换成那个标签（内容与第 2 步钉的提交相同）。
+
+**次序改为先 mcpp 后 xlings（修订 11，实测）。** xlings 的 PR 改用 base 的 B1 之后，它的图经 `mcpplibs.os` 0.4.14 含有 mwrap 集合；它现在钉的 mcpp 2026.12.13.2 扫描 aarch64-openkal 一腿时，把一个条件导入的模块按宿主目标扫描，带着那一腿的 `-ffixed-x18`、`-mbranch-protection=` 失败（xlings 的 CI 的 image 车道，本地以同一版本复现）；本轮的 mcpp 已修正（一个条件导入按它的目标扫描），以它构建同一腿通过。所以 xlings 只能由本轮的 mcpp 构建镜像：先发布 mcpp。mcpp 以 git 的提交钉 libxlings 是既有的形式（D5），发布不依赖 xlings 的标签。
 4. 生态核对：mcpp-plugins、mcpp-index 的矩阵、从上一个发布升级、国内镜像的全新安装。
 5. 两次钉版提交：mcpp 的自举钉版指向新版本；xlings 的钉版指向新版本，同一提交里删除它改写启动器的一段脚本（#1090 之后不再需要）。
 
-第 5 步是每次发布后都有的收尾，不引入新的行为。能被复用的第一个 xlings 是第 2 步发布的那个；更早的 xlings 所在的机器上，mcpp 用内置的 registry 并说明原因。
+第 5 步是每次发布后都有的收尾，不引入新的行为。能被复用的第一个 xlings 是第 3 步发布的那个；更早的 xlings 所在的机器上，mcpp 用内置的 registry 并说明原因。
 
 ## 12. 未决
 
@@ -845,7 +869,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 **无感升级与兼容。**
 
 - 已有的 home 记为内置，不检测，行为不变；想复用的用户改一行配置或重新初始化。
-- 机器共享的环境从 registry 的默认 SubOS 换成机器级的作用域，是本次对已有 home 唯一的结构变化。载荷不动；构建的键是否因此变化没有量过，列为 V19，变化则写明升级后的一次重建。
+- 机器共享的环境从 registry 的默认 SubOS 换成机器级的作用域，曾是本次对已有 home 唯一的结构变化。实施时实测它让安装 hook 找不到已选中的程序（§5.13，修订 11），内置 registry 因此不换；对已有 home 的结构变化只剩入口（`bin/xlings` 换成 okrun），构建的键是否变化仍列为 V19。
 - 修订 5 的 `MCPP_UPSTREAM` 与缺省上游从未发布，撤销不留兼容。
 
 **简洁。** 相对修订 5：少了一个环境变量、一个缺省与「上游的缺省检测」；适配器由「新写一个、删除旧的」变为「保留映射、加一种传输」，新代码更少；多了两个配置键、两个环境变量、五个理由标记，以及 xlings 一侧的四项操作与一项检查。
@@ -977,7 +1001,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | X5 | 公开操作不打印；库不依赖渲染 | xlings | X1 | V5 | 完成：V5 成立；终端的叶子拆为 `modules/terminal`，库的清单不再有 `ui` 与 ftxui |
 | X6 | xlings#776 | xlings | — | 两个已装版本间来回安装的 e2e | 完成：选择按存下的选择比较，声明点名的版本被选中；`self doctor` 报告声明与选择不一致；前缀的两个方向 |
 | X7 | 入口是运行器的 home：启动记录的写出 | xlings | X4、I1 | V3 的后半 | 完成：`CreateOptions::runner`，`runner_entry`，启动记录由 shim 记录导出；V3 后半的本地部分成立 |
-| X8 | 作用域的原子操作（位置作为值、安装而不激活、`[[index]]` 的目录与 store、回答 home）与只读体检的接口能力 | xlings | X4、P1 | P1 列出的缺项全部有能力与用例 | 完成：`Home::project`（声明与状态目录分别给出，home 的已知项目记录状态目录）；安装而不激活与按路径查询沿用既有的选项；`[[index]]` 按 `index_repos` 的形状读，`dir` 与 `store` 已在其中；只读体检沿用 `self_doctor` 能力 |
+| X8 | 作用域的原子操作（位置作为值、安装而不激活、`[[index]]` 的目录与 store、回答 home）与只读体检的接口能力 | xlings | X4、P1 | P1 列出的缺项全部有能力与用例 | 完成（M7 补入按声明与锁安装的 `install::declared`、由 bundle 建立 home，协议 1.24）：`Home::project`（声明与状态目录分别给出，home 的已知项目记录状态目录）；安装而不激活与按路径查询沿用既有的选项；`[[index]]` 按 `index_repos` 的形状读，`dir` 与 `store` 已在其中；只读体检沿用 `self_doctor` 能力 |
 | X9 | 库与接口同词表：缺的接口能力、两种方式的一致性测试 | xlings | X4、X8 | 一致性测试通过并进 CI | 完成：七个读操作两种方式的记录一致；新增能力十三个，协议 1.22 |
 | X11 | xlings#780 的第 1、2、3、5、6、7、8 项（§5.14） | xlings | — | §5.14 每项的验证 | 完成：各项的测试本地通过；第 6 项在下一次复现之前保持打开（报告里会有栈）；第 8 项的校验对上一个发布不成立，见 §10 |
 | X10 | 规范、接口清单；合入并发布 | xlings | X2 至 X9、X11、I2 | CI 全绿、自审、发布 | 未开始 |
@@ -988,9 +1012,9 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | M4 | `src/compat/` 与登记、基线 | mcpp | — | `check_compat_registry.py` | 完成：两个模块移入 `src/compat/`，七处内部标注进基线；`config-xlings-binary` 与 `vendored-xlings-env` 两行随 M6 的行为一起登记 |
 | M5 | 适配器分层：映射、需求表、进程外的传输；不读写 xlings 的状态文件；布局按握手 | mcpp | P1 | 现有的全部用例在今天的布局上（registry 里的 xlings 二进制）不变地通过；适配器里没有对 `.xlings.json` 的读写 | 完成（随 M8）：需求表代替钉版；registry 的索引记在 `.mcpp-registry.json`，工程的环境声明在 `.mcpp/xlings.toml`；早先的 `.mcpp/.xlings.json` 由 src/compat 移除 |
 | M6 | provider 的决定：两个配置键、初始化时的检测、每次运行的核对、机器级的作用域、home 级操作的归属、出问题时的规则、`self env` 与 `self doctor` | mcpp | M4、M5、X8 的分支 | V16、V18、V21 | 进行中：两个键与两个环境变量、初始化时的检测与说明、`self init --provider`、每次运行的核对（`provider-unavailable`）、机器级的作用域与不选择的安装、镜像与回收的归属、失败的三行结尾、`self env` 与 `self doctor`；复用车道随 xlings 的发布 |
-| M7 | `[xlings]` 的两张表名、`subos = { path }`、第二版的声明、状态的位置 | mcpp | M6 | §5.7 的每条规则一个用例，两种 provider 各一遍 | 未开始 |
+| M7 | `[xlings]` 的两张表名、`subos = { path }`、第二版的声明、状态的位置 | mcpp | M6 | §5.7 的每条规则一个用例，两种 provider 各一遍 | 完成：两张表名与一份清单一个名字（加载错误，目标选择器同）、`mcpp add` 写进已有的表；`subos = { path }` 由 provider 以 `install_declared` 做成，状态按 provider（registry 在 `.mcpp/.xlings/`，复用在文件旁的 `.xlings/` 并给子进程 `XLINGS_PROJECT_DIR`、`XLINGS_PROJECT_SUBOS`）；拒绝 `environment-declaration`、提示 `xlings-toml-unused`；e2e 各规则的用例，内置一遍、复用（替身）一遍；SPEC-004 §4.9、docs/23 |
 | M8 | 进程内的传输（libxlings）；三处钉版；`main` 的 worker；取得 xlings 二进制的链路删除 | mcpp | M5、X2 至 X5、X9 的分支、P4 | V17；边界检查 | 进行中：内置 registry 经进程内的传输；端口的 home 级操作改为能力；钉版与取得二进制的代码删除；`main` 的 worker；边界检查管住 `libxlings` 的导入 |
-| M9 | 内置 registry 的入口是 okrun；旧入口的替换；默认环境迁到机器级的作用域 | mcpp | M8、X7 的分支、I3 | V9、V19 | 未开始 |
+| M9 | 内置 registry 的入口是 okrun；旧入口的替换（默认环境不迁到机器级的作用域，修订 11） | mcpp | M8、X7 的分支、I3 | V9、V19 | 已完成（本地）：入口、旧入口的替换（含 xlings 一侧旧入口链接的改指）、陈述只在变化时带到 registry、借用的 registry 不陈述入口；V9、V19 本地通过，CI 的升级车道在 M12 |
 | M10 | openkal 目标、`self_command()`、默认平台、启动器的启动名 | mcpp | I3、P3 | 镜像形态的 mcpp 自构建；V1 的预算 | 未开始 |
 | M11 | iOS：宿主图的环境、真机的脚本与层级 | mcpp | P5 | `ci-macos-ios` 的新断言；真机的脚本是 SKIP | 未开始 |
 | M12 | CI 的车道：一致性测试、复用与版本差、故障注入、镜像车道、升级的两个方向、Luban 系统里的复用 | mcpp | M6 至 M10 | 各车道通过；V20 | 未开始 |

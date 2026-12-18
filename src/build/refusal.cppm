@@ -246,6 +246,10 @@ enum class Code {
     // candidates of one name. Distinct from a dependency the index lacks: here
     // the index has it twice (design 2026-11-22 §6.2).
     IndexLocationNamedTwice,
+    // `[xlings] subos = { path }` names a project file of xlings that cannot be used as it is: it is
+    // not there or not readable, or its lock does not satisfy it (design 2026-12-18 §5.7). mcpp reads
+    // the file and its lock and writes neither; `xlings install` settles them.
+    EnvironmentDeclaration,
     // A lock another process holds was waited for as long as the caller
     // allowed (--lock-wait, MCPP_LOCK_WAIT, [build] lock_wait).
     LockWaitExceeded,
@@ -379,6 +383,8 @@ constexpr std::string_view name(Code c) {
         case Code::BundleOlderThanLock:  return "bundle-older-than-lock";
         case Code::IndexLocationNamedTwice:
                                          return "index-location-named-twice";
+        case Code::EnvironmentDeclaration:
+                                         return "environment-declaration";
         case Code::LockWaitExceeded:     return "lock-wait-exceeded";
         case Code::LockUnavailable:      return "lock-unavailable";
         case Code::VcsUnavailable:       return "vcs-unavailable";

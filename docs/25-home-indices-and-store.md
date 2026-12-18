@@ -24,7 +24,7 @@ stated on the build's own command lines.
   config.toml
   indices/<name>/           the data of each index mcpp serves (mcpplibs, [index.repos.<name>])
   xpkgs/                    the payloads those indices serve
-  registry/                 the builtin provider's home: its index (xim), its runtime environments, its store
+  registry/                 the builtin provider's home: its index (xim), its runtime environments, its store, its entry (okrun)
     data/xpkgs/             toolchains and tools; an entry may be a link to an upstream's payload
   scope/                    mcpp's scope in a reused xlings home (§5): xlings.toml and its state
   build-cache/  cache/  provisioned/ …
@@ -144,6 +144,12 @@ module that prints it in a diagnostic.
 without installing tools. `self config --mirror CN|GLOBAL|auto` updates only local
 configuration, so it remains usable while the network is broken.
 
+The builtin registry is made when an operation first needs it, never by reading
+the configuration: making it fetches the index. Until then, the indexes, the
+mirror and the upstreams mcpp states are its record,
+`registry/.mcpp-registry.json`, and the registry is made with them, so its first
+download goes to the mirror chosen. An offline run makes no registry.
+
 The mirror is the region downloads are taken from first: `CN` (GitCode) or
 `GLOBAL` (GitHub), each falling back to the other. It is chosen once, when the
 home is made *(2026.12.4.1+)*: `CN` where the time zone, or the locale's region
@@ -157,7 +163,8 @@ run with no network problem says nothing about it.
 The network check of a new home is one line, `Network  4/4 reachable`; each
 source it asked is listed under `--verbose`. A network problem is said once,
 with `help: check the network or proxy, or choose a mirror: mcpp self config
---mirror <CN|GLOBAL> (now GLOBAL)`, and the run ends with one `tip:` line; it
+--mirror <CN|GLOBAL> (now GLOBAL)` (`xlings config --mirror` in a home that
+reuses the machine's xlings, §5), and the run ends with one `tip:` line; it
 never stops a download. The problems are a source the check did not reach and
 a download that stopped (`MCPP_NETWORK_UNREACHABLE`), downloads below 100 KB/s
 over 30 s (`MCPP_NETWORK_SLOW`), and an install that failed on the network.
@@ -438,6 +445,17 @@ before.
 state that home is in; toolchains are then downloaded once more, which naming
 the earlier home as an upstream avoids (§3).
 
+**The registry's entry** *(Unreleased)*. The builtin registry's entry is okrun,
+at the version the built-in table pins (`[[default]] of = "okrun"`), installed
+with the registry: every name an environment of the registry provides is a link
+to okrun with a launch record beside it (`<name>.okrun`), which okrun reads when
+it is started under that name. The registry holds no xlings program. A registry
+an earlier mcpp made takes the entry on its first run: okrun is installed, the
+names follow it, and `registry/bin/xlings` is removed. A host for which okrun is
+not published keeps a registry without an entry, said once (`provider/runner`):
+its environments provide no program by name, and builds, which use payloads by
+their paths, are unaffected.
+
 **Reuse.** Every run checks the recorded xlings: its entry `<home>/bin/xlings`,
 its handshake against the requirement table (kept by the program's identity)
 and its home. One that is not there is the error `provider-unavailable`, naming
@@ -450,7 +468,9 @@ generated `xlings.toml` declares mcpp's indexes, their data and payloads in the
 mcpp home, and the scope's state is beside it. An install there selects no
 version, since mcpp uses a payload by its path, so no command of the reused
 home's environments changes. Into that home mcpp writes payloads and their
-version records, through xlings, and its roots (`data/roots/mcpp/`).
+version records, through xlings, and its roots (`data/roots/mcpp/`). The
+builtin registry is mcpp's own: what mcpp installs there is selected in its
+default environment, whose programs the install hooks of later packages run.
 
 The operations on the home itself are its xlings':
 

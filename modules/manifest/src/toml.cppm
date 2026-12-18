@@ -3991,21 +3991,31 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // domain, and a typo that reaches the resolver would silently mean
     // "static".
 
-    // [xlings] — the project's environment, in the vocabulary of xlings' local
-    // project mechanism. `[xlings.workspace]` is the one table: an entry names
-    // a package the project uses and the version it uses it at, and mcpp both
-    // provisions it and materialises it as a resolution pin.
-    if (auto* wt = doc->get_table("xlings.workspace")) {
+    // [xlings] — the project's environment, in the vocabulary of xlings' project file. The table of
+    // its packages is `[xlings.dependencies]`, xlings.toml's name, or `[xlings.workspace]`, the
+    // earlier name of the same table (design 2026-12-18 D10): an entry names a package the
+    // project uses and the version it uses it at, and mcpp both provisions it and declares it.
+    // One manifest writes one of the two names.
+    m.xlings.stated = doc->get_table("xlings") != nullptr;
+    const auto* depsTable = doc->get_table("xlings.dependencies");
+    const auto* earlierTable = doc->get_table("xlings.workspace");
+    if (depsTable && earlierTable)
+        return std::unexpected(error(origin,
+            "[xlings.dependencies] and [xlings.workspace] are one table under two names (the second is "
+            "its earlier name); write every entry under [xlings.dependencies]"));
+    if (auto* wt = depsTable ? depsTable : earlierTable) {
+        m.xlings.table = depsTable ? "dependencies" : "workspace";
+        const std::string tableName = std::format("[xlings.{}]", m.xlings.table);
         // target → the spelling it was written under, so a duplicate can name
         // both rather than pick one.
         std::map<std::string, std::string> writtenAs;
         for (auto& [k, val] : *wt) {
             auto scoped = split_when(val);
             if (!scoped) return std::unexpected(error(origin,
-                std::format("[xlings.workspace] {}: {}", k, scoped.error())));
+                std::format("{} {}: {}", tableName, k, scoped.error())));
             auto vals = platform_values(*scoped->value);
             if (!vals) return std::unexpected(error(origin,
-                std::format("[xlings.workspace] {}: {}", k, vals.error())));
+                std::format("{} {}: {}", tableName, k, vals.error())));
             // Every platform, for the descriptor emitter. Resolved per
             // platform rather than stored raw: the emitter wants the answer,
             // and `default` is part of producing it.
@@ -4014,18 +4024,18 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 if (!v) continue;
                 auto e = make_xlings_entry(k, *v);
                 if (!e) return std::unexpected(error(origin,
-                    std::format("[xlings.workspace] {}: {}", k, e.error())));
+                    std::format("{} {}: {}", tableName, k, e.error())));
                 m.xlings.workspaceByPlatform[std::string(plat)].push_back(e->address());
             }
             auto hostValue = value_for_platform(*vals, host_platform_key());
             if (!hostValue) continue;   // not declared on this host
             auto entry = make_xlings_entry(k, *hostValue);
             if (!entry) return std::unexpected(error(origin,
-                std::format("[xlings.workspace] {}: {}", k, entry.error())));
+                std::format("{} {}: {}", tableName, k, entry.error())));
             if (auto prev = writtenAs.find(entry->target); prev != writtenAs.end())
                 return std::unexpected(error(origin, std::format(
-                    "[xlings.workspace] names '{}' twice, as '{}' and as '{}'; "
-                    "write it once", entry->target, prev->second, k)));
+                    "{} names '{}' twice, as '{}' and as '{}'; "
+                    "write it once", tableName, entry->target, prev->second, k)));
             writtenAs.emplace(entry->target, k);
             m.xlings.workspace[entry->target] = entry->pin();
             m.xlings.deps.push_back(entry->address());
@@ -4116,9 +4126,32 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         m.xlings.archives = *v;
         m.xlings.archivesStated = true;
     }
-    if (doc->get("xlings.subos")) {
+    if (const auto* subos = doc->get("xlings.subos")) {
         m.xlings.subosDeclared = true;
         if (auto v = doc->get_string("xlings.subos")) m.xlings.subos = *v;
+        else if (subos->is_table()) {
+            // `subos = { path = "xlings.toml" }` (design 2026-12-18 D11): the SubOS a project file of
+            // xlings declares, its default (`xlings.toml`) or a variant (`xlings.<name>.toml`),
+            // beside it or below the manifest's directory.
+            for (auto const& [k, _] : subos->as_table())
+                if (k != "path")
+                    return std::unexpected(error(origin, std::format(
+                        "[xlings] subos = {{ ... }} has the key '{}'; it states `path`, the xlings.toml (or "
+                        "xlings.<name>.toml) that declares the environment", k)));
+            const auto path = doc->get_string("xlings.subos.path");
+            const auto file = path ? std::filesystem::path(*path).filename().string() : std::string{};
+            const bool named = file == "xlings.toml"
+                || (file.starts_with("xlings.") && file.ends_with(".toml") && file.size() > 12);
+            if (!path || path->empty() || !named)
+                return std::unexpected(error(origin, std::format(
+                    "[xlings] subos = {{ path = ... }} names {}; it names a project file of xlings: "
+                    "\"xlings.toml\", or a variant \"xlings.<name>.toml\"",
+                    path ? std::format("\"{}\"", *path) : std::string("nothing"))));
+            m.xlings.subosFile = *path;
+        } else {
+            return std::unexpected(error(origin,
+                "[xlings] subos is an environment's name (\"dev\"), or { path = \"xlings.toml\" }"));
+        }
     }
     // `deps` is the pre-2026.9.3 spelling of the same statement. It is still
     // honoured, and reported: refusing it would reach a DEPENDENCY's manifest,
@@ -4127,6 +4160,8 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     if (auto* arr = doc->get("xlings.deps"); arr && arr->is_array()) {
         std::size_t i = 0;
         std::string replacement;
+        // The table this manifest writes, or the canonical name when it writes neither (D10).
+        const std::string table = m.xlings.table.empty() ? "dependencies" : m.xlings.table;
         for (auto& el : arr->as_array()) {
             auto r = resolve_host_value(el, host_platform_key());
             if (!r) return std::unexpected(error(origin,
@@ -4152,10 +4187,10 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                     return p.empty() ? std::string("unconstrained") : p;
                 };
                 return std::unexpected(error(origin, std::format(
-                    "'{}' is named in both [xlings] deps ({}) and "
-                    "[xlings.workspace] ({}); keep the [xlings.workspace] line "
+                    "'{0}' is named in both [xlings] deps ({1}) and "
+                    "[xlings.{3}] ({2}); keep the [xlings.{3}] line "
                     "and delete the other",
-                    entry.target, say(entry.pin()), say(pinned->second))));
+                    entry.target, say(entry.pin()), say(pinned->second), table)));
             }
             m.xlings.deps.push_back(**r);
             // Show the author the line to write, in the recommended spelling.
@@ -4163,9 +4198,9 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         }
         if (!replacement.empty())
             m.schemaWarnings.push_back(std::format(
-                "[xlings] deps is superseded by [xlings.workspace] and will stop "
+                "[xlings] deps is superseded by [xlings.{0}] and will stop "
                 "being read. It is honoured for now. Write instead:\n"
-                "       [xlings.workspace]{}", replacement));
+                "       [xlings.{0}]{1}", table, replacement));
     }
     // `envs` is refused. It was materialised into `.xlings.json` and read by
     // nobody: every `envs` consumer in xlings is either a program's own shim
@@ -5964,15 +5999,21 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             };
             if (auto xit = body.find("xlings");
                 xit != body.end() && xit->second.is_table()) {
+                // The one table under its two names, as at the top level (D10).
+                if (xit->second.as_table().contains("dependencies") && xit->second.as_table().contains("workspace"))
+                    return std::unexpected(error(origin, std::format(
+                        "[target.{0}.xlings.dependencies] and [target.{0}.xlings.workspace] are one table "
+                        "under two names (the second is its earlier name); write every entry under "
+                        "[target.{0}.xlings.dependencies]", triple)));
                 for (auto& [k, v] : xit->second.as_table()) {
-                    if (k == "workspace") {
+                    if (k == "dependencies" || k == "workspace") {
                         if (!v.is_table())
                             return std::unexpected(error(origin, std::format(
-                                "[target.{}.xlings.workspace] must be a table "
-                                "of package = version", triple)));
+                                "[target.{}.xlings.{}] must be a table "
+                                "of package = version", triple, k)));
                         std::vector<XlingsEntry> entries;
                         if (auto r = read_xlings_table(
-                                std::format("[target.{}.xlings.workspace]", triple),
+                                std::format("[target.{}.xlings.{}]", triple, k),
                                 v.as_table(), entries);
                             !r) return std::unexpected(r.error());
                         for (auto const& e : entries) {
@@ -6016,7 +6057,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                     return std::unexpected(error(origin, std::format(
                         "[target.{}.xlings] does not accept '{}'. A tool this "
                         "target needs is declared under "
-                        "[target.{}.xlings.workspace] as `\"<package>\" = "
+                        "[target.{}.xlings.dependencies] as `\"<package>\" = "
                         "\"<version>\"`, and is installed only when this target "
                         "is built; where it comes from instead is "
                         "[target.{}.xlings.overrides]. `subos` names the "
@@ -7177,7 +7218,11 @@ upsert_workspace_text(std::string_view source, std::string_view index, std::stri
     const auto line = when.empty() ? std::format("\"{}\" = \"{}\"", key, version)
                                    : std::format("\"{}\" = {{ version = \"{}\", when = \"{}\" }}", key, version, when);
     std::string text(source);
-    if (auto section = find_section(text, "[xlings.workspace]")) {
+    // The table the manifest has, under whichever of its two names it is written (D10); a new
+    // one is `[xlings.dependencies]`.
+    auto section = find_section(text, "[xlings.dependencies]");
+    if (!section) section = find_section(text, "[xlings.workspace]");
+    if (section) {
         std::optional<KeyLine> existing;
         for (auto const& k : key_lines(text, *section))
             if (k.key == key || k.key == name) existing = k;
@@ -7185,13 +7230,13 @@ upsert_workspace_text(std::string_view source, std::string_view index, std::stri
         else          insert_ordered(text, *section, key, line);
     } else {
         if (!text.empty() && text.back() != '\n') text += '\n';
-        text += std::format("\n[xlings.workspace]\n{}\n", line);
+        text += std::format("\n[xlings.dependencies]\n{}\n", line);
     }
     auto reparsed = parse_string(text);
     if (!reparsed)
         return std::unexpected(std::format("the edit produced an invalid manifest: {}", reparsed.error().format()));
     if (!reparsed->xlings.workspace.contains(std::string(name)))
-        return std::unexpected(std::format("the edit did not state {} in [xlings.workspace]", key));
+        return std::unexpected(std::format("the edit did not state {} in [xlings.{}]", key, reparsed->xlings.table));
     return text;
 }
 
@@ -7200,7 +7245,9 @@ remove_workspace_text(std::string_view source, std::string_view index, std::stri
     if (auto original = parse_string(source); !original)
         return std::unexpected(std::format("invalid manifest before the edit: {}", original.error().format()));
     std::string text(source);
-    auto section = find_section(text, "[xlings.workspace]");
+    std::string_view header = "[xlings.dependencies]";
+    auto section = find_section(text, header);
+    if (!section) section = find_section(text, header = "[xlings.workspace]");
     if (!section) return std::optional<std::string>{};
     const auto key = std::format("{}:{}", index, name);
     std::optional<KeyLine> existing;
@@ -7210,7 +7257,7 @@ remove_workspace_text(std::string_view source, std::string_view index, std::stri
     auto end = existing->end;
     if (end < text.size() && text[end] == '\n') ++end;
     text.erase(existing->start, end - existing->start);
-    if (auto after = find_section(text, "[xlings.workspace]"); after && key_lines(text, *after).empty()) {
+    if (auto after = find_section(text, header); after && key_lines(text, *after).empty()) {
         bool comments = false;
         for (std::size_t at = after->bodyStart; at < after->sectionEnd;) {
             const auto nl = std::min(text.find('\n', at), after->sectionEnd);

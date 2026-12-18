@@ -348,6 +348,9 @@ public:
         return xlings::install_from(env_, dir, refs);
     }
     int collect_store(bool dryRun) const override { return xlings::collect_store(env_, dryRun); }
+    bool make_from_bundle(const std::filesystem::path& dir) const override {
+        return xlings::make_registry(env_, dir);
+    }
     std::string adopt_index_snapshot(std::string_view name, const std::filesystem::path& snapshot) const override {
         return xlings::adopt_index_snapshot(env_, name, snapshot);
     }
@@ -386,6 +389,9 @@ public:
     }
     void ensure_ninja(bool quiet, const mcpp::provider::BootstrapProgressCallback& cb) const override {
         xlings::ensure_ninja(env_, quiet, cb);
+    }
+    void ensure_runner(bool quiet, const mcpp::provider::BootstrapProgressCallback& cb) const override {
+        xlings::ensure_runner(env_, quiet, cb);
     }
     std::filesystem::path usable_nasm() const override { return find_usable_nasm(env_).value_or(std::filesystem::path{}); }
     std::filesystem::path placed_nasm() const override { return find_sandbox_nasm(env_).value_or(std::filesystem::path{}); }

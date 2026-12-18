@@ -142,7 +142,9 @@ int add_tool(const std::filesystem::path& manifestPath, const mcpp::pm::FoundPac
         return 2;
     }
     if (!write_manifest(manifestPath, *edited)) return 2;
-    mcpp::ui::status("Added", std::format("{} {} to [xlings.workspace]{}", id, version,
+    const auto written = mcpp::manifest::parse_string(*edited);
+    mcpp::ui::status("Added", std::format("{} {} to [xlings.{}]{}", id, version,
+                                          written ? written->xlings.table : std::string("dependencies"),
                                           when ? std::format(" (when {})", *when) : std::string{}));
     mcpp::diag::closing("add", "mcpp build installs it for the build programs, the tests and mcpp run");
     return 0;
@@ -490,7 +492,9 @@ int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
             return 2;
         } else if (*tool) {
             if (!detail::write_manifest(manifestPath, **tool)) return 2;
-            mcpp::ui::status("Removed", std::format("{} from [xlings.workspace]", name));
+            const auto before = mcpp::manifest::parse_string(text);
+            mcpp::ui::status("Removed", std::format("{} from [xlings.{}]", name,
+                                                    before ? before->xlings.table : std::string("dependencies")));
             return 0;
         }
     }

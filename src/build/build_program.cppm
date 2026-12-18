@@ -367,6 +367,8 @@ struct BuildProgramEnv {
     // PREPENDED, NOT SUBSTITUTED. A build program legitimately calls `git`,
     // `python3` or a shell, none of which arrive this way.
     std::string toolsBin;
+    // What selects that environment beside PATH (BuildContext::statedEnvironmentVars).
+    std::vector<std::pair<std::string, std::string>> toolsVars;
     // The directories of the tools the dependency graph states, ahead of
     // `toolsBin` (design 2026-11-27 §4.2): the PATH of a build program is
     // composed as a test's and a run's are (launch_env::child_path).
@@ -972,6 +974,7 @@ contract_env(const fs::path& root, const fs::path& outDir, const BuildProgramEnv
     // would silently be the substitution this deliberately is not.
     if (auto path = mcpp::runtime::launch_env::child_path(env.statedToolDirs, env.toolsBin); !path.empty())
         e.emplace_back("PATH", path);
+    for (auto const& kv : env.toolsVars) e.push_back(kv);
 
     publish_by_variable(e, env.toolPaths);
     return e;

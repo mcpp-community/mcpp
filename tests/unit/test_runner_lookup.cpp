@@ -74,7 +74,7 @@ UTest not_found_lists_every_directory_searched{"RunnerLookup/NotFoundListsEveryD
     expect(ne(msg.find("aarch64-linux-musl"), std::string::npos)) << msg;
     expect(ne(msg.find((root / "a" / "bin").string()), std::string::npos)) << msg;
     expect(ne(msg.find((root / "p2").string()), std::string::npos)) << msg;
-    expect(ne(msg.find("[xlings.workspace]"), std::string::npos)) << msg;
+    expect(ne(msg.find("[xlings.dependencies]"), std::string::npos)) << msg;
     expect(ne(msg.find("--no-runner"), std::string::npos)) << msg;
 }};
 

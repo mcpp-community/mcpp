@@ -185,6 +185,38 @@ UTest explicit_default_uses_global_default_but_keeps_named_identity{"RuntimeBind
     expect(eq(binding->selection.mode, runtime::RuntimeSelection::Mode::NamedSubos));
 }};
 
+// `subos = { path }` (design 2026-12-18 §5.7): the environment is the SubOS a project file of xlings
+// declares; the file is the owner's, inside its directory; the runtime the build binds to is the
+// default environment's, below the file's view, and the selection survives the binding's record.
+UTest a_project_file_is_selected_and_binds_the_default_runtime{"RuntimeBinding/AProjectFileIsSelectedAndBindsTheDefaultRuntime", [] {
+    RuntimeHome h;
+    const auto expected = h.cfg.xlingsHome() / "subos" / "default";
+    h.write(expected);
+    mcpp::manifest::Manifest manifest;
+    manifest.xlings.subosDeclared = true;
+    manifest.xlings.subosFile = "env/xlings.ci.toml";
+    auto selection = runtime::select_runtime(manifest, std::nullopt, h.dir / "repo");
+    if (auto&& failed = expect(fatal(selection.has_value())); !failed) failed << selection.error();
+    expect(eq(selection->mode, runtime::RuntimeSelection::Mode::ProjectFile));
+    expect(eq(selection->declaration, (h.dir / "repo" / "env" / "xlings.ci.toml").lexically_normal()));
+    expect(eq(selection->subosName, "xlings.ci.toml"));
+    selection->stateRoot = h.dir / "repo" / ".mcpp" / ".xlings";
+    auto binding = mcpp::runtime::resolve_runtime_binding(*selection, {}, h.cfg.xlingsHome());
+    if (auto&& failed = expect(fatal(binding.has_value())); !failed) failed << binding.error();
+    expect(eq(binding->subosDir, expected));
+    expect(eq(binding->provenance, "project_file"));
+    auto again = mcpp::runtime::deserialize_runtime_binding(mcpp::runtime::serialize_runtime_binding(*binding));
+    if (auto&& failed = expect(fatal(again.has_value())); !failed) failed << again.error();
+    expect(eq(again->selection.mode, runtime::RuntimeSelection::Mode::ProjectFile));
+    expect(eq(again->selection.declaration, selection->declaration));
+    expect(eq(again->selection.stateRoot, selection->stateRoot));
+
+    for (std::string_view outside : {"../xlings.toml", "/etc/xlings.toml"}) {
+        manifest.xlings.subosFile = std::string(outside);
+        expect(!runtime::select_runtime(manifest, std::nullopt, h.dir / "repo").has_value()) << outside;
+    }
+}};
+
 UTest physical_subos_view_reconciles_a_stale_declared_glibc_identity{"RuntimeBinding/PhysicalSubosViewReconcilesAStaleDeclaredGlibcIdentity", [] {
     if constexpr (!mcpplibs::os::is_linux)
         skip("glibc SubOS views only exist on Linux");

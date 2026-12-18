@@ -1230,7 +1230,7 @@ reason it cannot.
 
 | item | route | the reason it is not the ecosystem's |
 |---|---|---|
-| **xlings itself** | bundled in mcpp's own payload (`[xlings] binary = "bundled"`, the default). `"system"` opts into a PATH lookup. | Bootstrap: something has to fetch the first package. The default is the bundled copy, so the host route is a choice a user makes rather than a fallthrough. |
+| **the machine's xlings** | only where a home's provider is it (`[xlings] provider = "xlings"`, decided once when the home is initialized; [25](25-home-indices-and-store.md) §5). Otherwise the registry is written by the libxlings mcpp links, and no xlings program takes part *(Unreleased)*. | A person's own xlings home is reused rather than duplicated. The decision is recorded, and the program is checked against mcpp's requirement table on every run. |
 | **an Apple SDK** | located through `xcrun`, never installed | Not redistributable. There is nothing to package, and the refusal says so before any payload is resolved. |
 | **the iOS simulator runtime** | `simctl`, through `xim:apple-simulator-tools` | The same. |
 | **an assembler (`nasm`)** | the pinned `xim:nasm` first; the host's only when that route could not serve, and **named in the build report** when it is used | An offline machine that already has a usable assembler can still build. It used to be the other way round -- see below. |
@@ -1239,10 +1239,11 @@ reason it cannot.
 | **the MSVC toolset and the Windows SDK** | `msvc@system`, which a user names; a pinned `msvc@<toolset>` found installed on the machine; or a managed toolset that has no SDK payload beside it | Not redistributable, the same category as the Apple SDK. A managed toolset BINDS its SDK and ignores `WindowsSdkDir` even when set, because a pin the environment can overwrite is not a pin; the fallback to the machine's SDK works, is not reproducible, and carries a note saying so (`SdkChoice::note`, which the caller must surface). |
 
 That list is meant to be exhaustive, and it is derived rather than remembered.
-Four sweeps over `src/` and `modules/` reach it. Every `fs::which` call --
-there are exactly five, and each is a row above: `toolchain/probe` for `$CXX`,
-`config` and two in `fallback/xlings_binary` for xlings, and `xlings/xlings`
-for the assembler. Every string literal rooted at `/usr`, `/bin`, `/opt` or
+Four sweeps over `src/` and `modules/` reach it. Every PATH lookup
+(`invocation::which`) -- each is a row above, a tool `[build] allow_host_tools`
+admits (ninja, patchelf), or a program the user named by its name (a local
+toolchain, a source of a program, a runner): `toolchain/probe` for `$CXX`,
+`provider/decision` for xlings, and `xlings/xlings` for the assembler. Every string literal rooted at `/usr`, `/bin`, `/opt` or
 `/etc`. Every `cmd.exe` and `COMSPEC` use. And every `getenv` naming something
 a host toolchain sets -- `CXX`, `SDKROOT`, `WindowsSdkDir`,
 `WindowsSdkVersion`, `VSINSTALLDIR`, `MACOSX_DEPLOYMENT_TARGET` (the other

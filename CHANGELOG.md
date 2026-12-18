@@ -73,7 +73,22 @@
   command of that home changes; the home's mirror and collection are that xlings' (`provider-not-owned`,
   `xlings self clean`); a failure of it ends with `mcpp self doctor` and `mcpp self init --provider
   builtin` (`provider-home-problem`, `provider-payload-unusable`). A reused xlings needs
-  `install_keep_selection` (xlings protocol 1.23) (docs/25 §5).
+  `install_keep_selection` (xlings protocol 1.23), `install_declared` (protocol 1.24) and
+  `diagnostics` (protocol 1.20); a network problem's advice names `xlings config --mirror` in such a
+  home (docs/25 §5).
+- `[xlings.dependencies]` is the table of a project's environment, the name of xlings.toml's table;
+  `[xlings.workspace]` is the earlier name of the same table and is read as before. One manifest
+  writes one of the two names, a target selector's included; both are refused when the manifest is
+  loaded. `mcpp add xim:<name>` writes into the table the manifest has, `[xlings.dependencies]` when
+  it has neither (SPEC-004 §4.9).
+- `[xlings] subos = { path = "xlings.toml" }` (or a variant, `xlings.<name>.toml`) makes the SubOS a
+  project file of xlings declares the build's environment: the provider makes it what the file and
+  the files it is built on declare, with the versions their locks keep, and mcpp writes neither the
+  file nor its lock. A file that is not there, or whose lock does not satisfy it, is refused before
+  anything is installed (`environment-declaration`, with `xlings install`). Its state is the
+  machine's xlings' beside the file, which the xlings commands in that directory share, or
+  `<project>/.mcpp/.xlings/` for mcpp's registry. An `xlings.toml` beside a manifest without
+  `[xlings]` is not taken, and is said once (`xlings-toml-unused`) (docs/23, SPEC-004 §4.9).
 
 ### Changed
 
@@ -108,6 +123,12 @@
   provider's state files: the registry's indexes are recorded in `registry/.mcpp-registry.json`, a
   project's environment is declared in a generated `.mcpp/xlings.toml` with its state in
   `.mcpp/.xlings/`, and an earlier `.mcpp/.xlings.json` is removed once.
+- The builtin registry's entry is the pinned okrun (`okrun@0.8.1`, a `[[default]]` of the built-in
+  table): every name an environment of the registry provides is a link to okrun with a launch record
+  beside it, and the registry holds no xlings program. A registry an earlier mcpp made takes the
+  entry on its first run: okrun is installed, the names follow it, and `registry/bin/xlings` is
+  removed. A made registry is brought to config.toml's statement when the statement changes, not on
+  every run, so a build no longer waits for an install in the same home to state an unchanged list.
 
 ### Deprecated
 
@@ -121,6 +142,24 @@
 
 ### Fixed
 
+- `mcpp fetch --from <bundle>` on a new home makes mcpp's registry from the bundle's index snapshots:
+  the default environment binds to the runtime the snapshots name. Made at the first adoption
+  instead, its runtime was the built-in one where there was no network, which the bundle does not
+  carry, and online the index artifacts were fetched although the run was offline (xlings
+  `home_create_bundle`; an offline index sync fetches no artifact).
+- The builtin registry is made when an operation first needs it, not when the configuration is
+  read: making it fetches the index, so `mcpp self config --mirror` on a new home went to the
+  network for as long as it answered, and an offline `mcpp self init` fetched it through a proxy.
+  Until it is made, the indexes, the mirror and the upstreams mcpp states are its record
+  (`registry/.mcpp-registry.json`), and the registry is made with them; an offline run makes none,
+  and a run that makes one offline states the unreachable network to it.
+- `mcpp fetch --from <dir> --offline` into a new home installs again: the index snapshots the
+  bundle carries are read by the install that follows in the same run.
+- A version the index does not have reaches the refresh policy again: xlings 2026.12.17.1 states it
+  only as a `diagnostic` record (`xvm.constraint_unsatisfied`), whose call ends with `E_INTERNAL`, so
+  the miss was taken for a failure of the provider and the index was neither refreshed nor said to
+  predate the version. Such a record is the interface's `E_NOT_FOUND` on either transport, and the
+  linked library's observer hears it as the interface writes it.
 - The compiler's scan of a unit whose import stands in a preprocessor condition is the compile's,
   target included: for a cross target (`aarch64-openkal`) its words were read for the host's target
   and refused (`unsupported option '-ffixed-x18'`), which stopped any cross build of a package that

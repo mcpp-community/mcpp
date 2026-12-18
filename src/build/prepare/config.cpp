@@ -184,7 +184,7 @@ void merge_conditional_xlings(mcpp::manifest::Manifest& m,
                 "'{}' is declared on both tool axes, as '{}' and as '{}'. The "
                 "[target.<selector>] entry is the more specific statement and "
                 "is the one used. Declare a tool that runs on the build machine "
-                "in the top-level [xlings.workspace], and what the produced "
+                "in the top-level [xlings.dependencies], and what the produced "
                 "code is compiled against under [target.<selector>.xlings."
                 "workspace] — see docs/05 section 2.13.", pkg, *it, a));
         *it = a;
@@ -237,7 +237,7 @@ layer_predicated_xlings_refusal(const mcpp::manifest::Manifest& m) {
             "which happens after tools are installed and after build programs "
             "run, so a tool conditioned on one would be declared and never "
             "installed. Condition it on the target instead "
-            "(`[target.'cfg(os = \"linux\")'.xlings.workspace]`), on the "
+            "(`[target.'cfg(os = \"linux\")'.xlings.dependencies]`), on the "
             "accelerator (`[target.'cfg(accelerator = \"cuda\")'.xlings"
             ".workspace]`, which IS answered before provisioning), or on a "
             "feature (`[feature-xlings.<feature>]`). See docs/05 section 2.13.",

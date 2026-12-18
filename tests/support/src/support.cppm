@@ -274,6 +274,19 @@ std::vector<std::string> listing(const fs::path& root);
 std::optional<fs::path> newest_file(const fs::path& root, std::string_view name);
 // `content` written to `file` (its directories made), executable by its owner (a fake tool).
 void write_executable(const fs::path& file, std::string_view content);
+
+// THE MACHINE'S XLINGS A CASE'S HOME REUSES (design 2026-12-18 D22, D24). `xlings_handshake` is the
+// answer to `xlings interface --version` that names every feature and capability of mcpp's
+// requirement table. `stand_in_xlings` writes `<xlings_home>/bin/xlings`, the program of that home: a
+// bash script that answers the handshake, `interface env` (that home) and `interface index_mirror`
+// (GLOBAL), and otherwise runs `body`.
+// `reuse_xlings` states, in the config.toml of mcpp's home `mcpp_home`, `[xlings] provider = "xlings"`
+// and `home = xlings_home`, its other lines kept. A command of the case that reuses states
+// `reusing` in its environment: a case's home otherwise uses mcpp's own registry for the run.
+std::string_view xlings_handshake();
+fs::path stand_in_xlings(const fs::path& xlings_home, std::string_view body);
+void reuse_xlings(const fs::path& mcpp_home, const fs::path& xlings_home);
+inline const std::pair<std::string, std::optional<std::string>> reusing{"MCPP_XLINGS_PROVIDER", std::nullopt};
 // A program the case built or wrote, run in `cwd` (a minute at most).
 e2e::outcome run(const fs::path& program, std::vector<std::string> args = {}, const fs::path& cwd = {},
                  std::vector<std::pair<std::string, std::optional<std::string>>> env = {});

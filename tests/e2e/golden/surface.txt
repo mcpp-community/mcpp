@@ -397,6 +397,7 @@ reason define-value
 reason dependency-key-identity
 reason device-source-unconsumed
 reason emit-inside-a-package
+reason environment-declaration
 reason exclusive-capability
 reason feature-mutex-group-conflict
 reason feature-mutex-group-decision
@@ -460,4 +461,5 @@ notice host-input
 notice machine-path-in-manifest
 notice toolchain/default-changed
 notice toolchain/tree-holds-two-families
+notice xlings-toml-unused
 notice xlings/package-at-two-versions

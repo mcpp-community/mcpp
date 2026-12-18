@@ -1722,11 +1722,22 @@ struct XlingsConfig {
     // `workspace`: address → `[<ns>:]<version>`. Merged into the materialised
     // `workspace` object only when the feature is active.
     std::map<std::string, std::string> featurePins;
-    std::string                        subos;      // → .xlings.json "subos"
+    std::string                        subos;      // the environment's name, `[subos] name` of the declaration
     // Presence is semantic: an absent key selects McppDefault, while an
     // explicitly written `subos = "default"` selects NamedSubos("default").
     // A string alone cannot distinguish absence from an invalid empty value.
     bool                               subosDeclared = false;
+    // `[xlings] subos = { path = "xlings.toml" }` (design 2026-12-18 D11): the environment is the
+    // SubOS that file declares (`xlings.<name>.toml`, a variant), as written, relative to the
+    // manifest's directory. mcpp reads it and its lock and never writes them.
+    std::string                        subosFile;
+    // The name the table of the environment's packages is written under: `dependencies`, the
+    // name of xlings.toml's table, or `workspace`, the earlier name of the same table (D10).
+    // Empty: neither. `mcpp add xim:` writes into the one the manifest has.
+    std::string                        table;
+    // Whether the manifest has an `[xlings]` table at all: a project file of xlings beside a manifest
+    // without one is not taken (design 2026-12-18 §5.7 rule 5).
+    bool                               stated = false;
     // The addresses declared `provision = "on-request"` (mcpp#755): installed
     // when a build program asks for them with `xpkg_request`, not before it
     // runs. Beside `deps` for the reason `depWhen` is: the materialised

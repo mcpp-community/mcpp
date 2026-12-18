@@ -9,10 +9,17 @@ import mcpp.provider;
 
 export namespace mcpp::provider::xlings::inprocess {
 
+// A variable of a call: a value sets it, none removes it.
+using Variable = std::pair<std::string, std::optional<std::string>>;
+
 // Makes the registry at `home`, or brings it forward, with the indexes and the mirror mcpp states,
-// and opens it for this process. `runner`, when given, is the registry's entry (design X7).
+// and opens it for this process. Fetching the indexes runs under `variables`, what the program of
+// the other transport would receive (an unreachable network among them). `runner`, when given, is
+// the registry's entry (design X7).
 std::expected<void, std::string> create(const std::filesystem::path& home, std::span<const SeedRepo> indexes,
-                                        std::string_view mirror, const std::filesystem::path& runner = {});
+                                        std::string_view mirror, const std::vector<Variable>& variables,
+                                        const std::filesystem::path& runner = {},
+                                        const std::filesystem::path& bundle = {});
 
 // Opens the registry at `home` for this process (one per process: another is refused).
 std::expected<void, std::string> open(const std::filesystem::path& home);
@@ -20,8 +27,6 @@ std::expected<void, std::string> open(const std::filesystem::path& home);
 // Whether the path holds a home the library opens.
 bool holds_home(const std::filesystem::path& home);
 
-// A variable of a call: a value sets it, none removes it.
-using Variable = std::pair<std::string, std::optional<std::string>>;
 
 // A capability of the machine interface, run in this process on the registry at `at.home` (a
 // project's scope when `at.projectDir` holds a declaration): each event reaches `onLine` as the
@@ -63,6 +68,21 @@ std::string problem_text_(const libxlings::Problem& p) {
     for (const auto& action : p.actions)
         if (!action.command.empty()) text += std::format("\n  {}: {}", action.label, action.command);
     return text;
+}
+
+// The interface's code for a problem no error event preceded (libxlings §5): a kind of the library
+// (`libxlings.not_found`, ...) is that kind's; any other, a refusal of the core, is what the
+// interface writes after one, E_INTERNAL, and its record is the `diagnostic` the observer heard.
+std::string wire_code_(const libxlings::Problem& p) {
+    using enum libxlings::ErrorCode;
+    static constexpr std::array<std::pair<std::string_view, libxlings::ErrorCode>, 10> kinds{{
+        {"libxlings.invalid_input", InvalidInput}, {"libxlings.not_found", NotFound},
+        {"libxlings.network", Network},            {"libxlings.disk_full", DiskFull},
+        {"libxlings.permission", Permission},      {"libxlings.cancelled", Cancelled},
+        {"libxlings.needs_administrator", NeedsRoot}, {"libxlings.unsupported", Unsupported},
+        {"libxlings.foreign_machine", ForeignMachine}, {"libxlings.internal", Internal}}};
+    const auto kind = std::ranges::find(kinds, std::string_view(p.code), &std::pair<std::string_view, libxlings::ErrorCode>::first);
+    return std::string(libxlings::to_wire_string(kind == kinds.end() ? Internal : kind->second));
 }
 
 std::optional<std::string>& mirror_() {
@@ -112,7 +132,7 @@ struct Bridge {
         result.exitCode = answer ? 0 : 1;
         if (!answer) {
             if (!result.error) {
-                ErrorEvent error{answer.error().code, problem_text_(answer.error()), {}, false};
+                ErrorEvent error{wire_code_(answer.error()), problem_text_(answer.error()), {}, false};
                 result.error = error;
                 if (handler) handler->on_error(error);
             }
@@ -149,16 +169,18 @@ std::vector<libxlings::PackageRef> refs_(const json& args, std::string_view key 
     return out;
 }
 
-// The scope a Location names: a project's when its directory holds a declaration, else the
-// registry's current environment.
+// The scope a Location names: a project's when its directory holds the declaration (its variant's
+// when it names one), its state where the Location says; else the registry's current environment.
 std::expected<libxlings::Scope, std::string> scope_(const Location& at) {
     auto& home = home_();
     if (!home) {
         if (auto opened = open(at.home); !opened) return std::unexpected(opened.error());
     }
     std::error_code ec;
-    if (!at.projectDir.empty() && std::filesystem::is_regular_file(at.projectDir / "xlings.toml", ec)) {
-        auto scope = home->project(at.projectDir / "xlings.toml");
+    const auto declaration = at.projectDir / (at.variant.empty() ? std::string("xlings.toml")
+                                                                 : std::format("xlings.{}.toml", at.variant));
+    if (!at.projectDir.empty() && std::filesystem::is_regular_file(declaration, ec)) {
+        auto scope = home->project(declaration, at.state);
         if (!scope) return std::unexpected(problem_text_(scope.error()));
         return *scope;
     }
@@ -180,6 +202,11 @@ const std::map<std::string, Operation, std::less<>>& operations_() {
              auto plan = libxlings::install::plan(s, refs, o, b.call());
              if (!plan) return b.finish(plan);
              return b.finish(libxlings::install::apply(s, *plan, b.call()));
+         }},
+        {"install_declared", [](const libxlings::Scope& s, const json& a, Bridge& b) {
+             const libxlings::install::Options o{.reconfigure = a.value("reconfig", false),
+                                                 .bundle = a.value("bundle", std::string{})};
+             return b.finish(libxlings::install::declared(s, o, b.call()));
          }},
         {"plan_install", [](const libxlings::Scope& s, const json& a, Bridge& b) {
              return b.finish(libxlings::install::plan(s, refs_(a), {}, b.call()));
@@ -276,8 +303,9 @@ bool holds_home(const std::filesystem::path& home) {
 }
 
 std::expected<void, std::string> create(const std::filesystem::path& home, std::span<const SeedRepo> indexes,
-                                        std::string_view mirror, const std::filesystem::path& runner) {
-    libxlings::CreateOptions options{.mirror = std::string(mirror), .runner = runner};
+                                        std::string_view mirror, const std::vector<Variable>& variables,
+                                        const std::filesystem::path& runner, const std::filesystem::path& bundle) {
+    libxlings::CreateOptions options{.mirror = std::string(mirror), .runner = runner, .bundle = bundle};
     for (const auto& seed : indexes) {
         libxlings::IndexSource source{.name = seed.name, .url = seed.url, .dir = seed.dir, .store = seed.store,
                                       .source = seed.source};
@@ -285,7 +313,7 @@ std::expected<void, std::string> create(const std::filesystem::path& home, std::
         if (!seed.artifactCn.empty()) source.artifact.emplace_back("CN", seed.artifactCn);
         options.indexes.push_back(std::move(source));
     }
-    auto made = libxlings::Home::create(home, options);
+    auto made = libxlings::Home::create(home, options, libxlings::Call{.variables = variables});
     if (!made) return std::unexpected(problem_text_(made.error()));
     home_() = std::move(*made);
     learn_mirror_();

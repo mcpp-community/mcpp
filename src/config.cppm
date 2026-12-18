@@ -224,6 +224,14 @@ std::filesystem::path machine_scope(const GlobalConfig& cfg);
 mcpp::provider::Location make_project_xlings_env(const GlobalConfig& cfg,
                                            const std::filesystem::path& projectDir);
 
+// The scope of the SubOS a project file of xlings declares (`[xlings] subos = { path }`, design
+// 2026-12-18 §5.7 rule 4): the declaration's directory and variant, and its state where the provider
+// keeps it -- beside the declaration (`.xlings/`) for the machine's xlings, whose commands in that
+// directory read the same state, and `<owner>/.mcpp/.xlings/` for the registry mcpp makes, where no
+// other program writes it.
+mcpp::provider::Location project_file_scope(const GlobalConfig& cfg, const std::filesystem::path& declaration,
+                                            const std::filesystem::path& ownerRoot);
+
 std::vector<std::filesystem::path>
 project_xlings_data_roots(const std::filesystem::path& projectDir);
 
@@ -301,8 +309,8 @@ struct ConfigError { std::string message; };
 //   1. Resolve $MCPP_HOME (env or ~/.mcpp)
 //   2. Create directory tree if missing
 //   3. Seed config.toml if missing
-//   4. Seed registry/.xlings.json if missing (so xlings won't auto-add awesome)
-//   5. Acquire xlings binary if missing (system copy → release download → fail)
+//   4. State the registry: mcpp's record of its indexes, mirror and upstreams; a registry already
+//      made is brought to it, one not made yet is made from it by the first operation needing it
 
 // Streaming download-progress info for the sandbox bootstrap step (patchelf,
 // ninja). cli.cppm wraps a ui::ProgressBar around this so the user sees the
@@ -316,13 +324,10 @@ using BootstrapProgressCallback = mcpp::provider::BootstrapProgressCallback;
 
 enum class Initialization { ReadOnly, Local, Bootstrap };
 
-// `initial_mirror`: when seeding a *fresh* .xlings.json (file did not
-// already exist), use this as the mirror value instead of the default.
-// Empty means "use the default". Used by `mcpp self config --mirror X`
-// so that the very first network roundtrip (during the immediately-
-// following xlings sandbox bootstrap) goes through the user's chosen
-// mirror, not the historical CN default. No effect when .xlings.json
-// already exists — that case is handled by xlings::config_set_mirror.
+// `initial_mirror`: for a fresh registry (none made and no mirror recorded), the mirror it is
+// made with instead of the one inferred from where the user is; empty: inferred. Used by
+// `mcpp self config --mirror X` so that the registry's first download goes to the mirror chosen.
+// A registry with a mirror is changed by the provider's set_mirror.
 std::expected<GlobalConfig, ConfigError> load_or_init(
     bool quiet = false,
     BootstrapProgressCallback onBootstrapProgress = {},
@@ -415,7 +420,8 @@ namespace mcpp::config {
 mcpp::provider::Location make_xlings_env(const GlobalConfig& cfg) {
     // A reused home is acted on in mcpp's scope (design 2026-12-18 §5.13): what mcpp installs is
     // installed there without activation, and no environment of that home changes.
-    if (cfg.reused) return { cfg.xlingsBinary, cfg.xlingsHome(), machine_scope(cfg), /*byPath=*/true };
+    if (cfg.reused)
+        return {.binary = cfg.xlingsBinary, .home = cfg.xlingsHome(), .projectDir = machine_scope(cfg), .byPath = true};
     return { cfg.xlingsBinary, cfg.xlingsHome() };
 }
 
@@ -426,6 +432,18 @@ std::filesystem::path machine_scope(const GlobalConfig& cfg) {
 mcpp::provider::Location make_project_xlings_env(const GlobalConfig& cfg,
                                            const std::filesystem::path& projectDir) {
     return { cfg.xlingsBinary, cfg.xlingsHome(), projectDir / ".mcpp" };
+}
+
+mcpp::provider::Location project_file_scope(const GlobalConfig& cfg, const std::filesystem::path& declaration,
+                                            const std::filesystem::path& ownerRoot) {
+    mcpp::provider::Location at{.binary = cfg.xlingsBinary, .home = cfg.xlingsHome(),
+                                .projectDir = declaration.parent_path()};
+    // `xlings.<variant>.toml` names a variant; `xlings.toml` the project's own.
+    const auto file = declaration.filename().string();
+    if (file != "xlings.toml" && file.starts_with("xlings.") && file.ends_with(".toml"))
+        at.variant = file.substr(7, file.size() - 7 - 5);
+    at.state = cfg.reused ? at.projectDir / ".xlings" : ownerRoot / ".mcpp" / ".xlings";
+    return at;
 }
 
 std::vector<std::filesystem::path>
@@ -811,7 +829,8 @@ void state_registry(const GlobalConfig& cfg, std::string_view initialMirror, boo
     const auto registry = cfg.xlingsHome();
     const auto provider = mcpp::provider::open(make_xlings_env(cfg));
     std::error_code ec;
-    const bool fresh = !std::filesystem::exists(provider->config_file(), ec);
+    // Fresh: no registry, and no mirror recorded for the one to be made.
+    const bool fresh = !std::filesystem::exists(provider->config_file(), ec) && provider->mirror().empty();
 
     std::vector<mcpp::provider::SeedRepo> repos;
     repos.reserve(cfg.indexRepos.size());
@@ -1264,6 +1283,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
         cfg.xlingsBinary = mcpp::provider::decision::program_of(home);
         statedHome.clear();
     }
+    mcpp::provider::network::mirror_owned_by_xlings(cfg.reused);
     if (!statedHome.empty()) {
         cfg.xlingsHomeOverride = statedHome;
         // The registry is mcpp's (design 2026-10-16 §12, D10): a provider
@@ -1572,6 +1592,10 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     if (bootstrapAllowed) {
         if (!check_base_init(cfg).empty()) report_network(cfg, quiet, /*choose=*/true);
         ensure_sandbox_init(cfg, quiet);
+        // The registry's entry, before the tools: their names are links to it. A registry another
+        // home made, or the machine's xlings home, is its owner's to state.
+        if (!cfg.registryBorrowed)
+            mcpp::provider::open(make_xlings_env(cfg))->ensure_runner(quiet, onBootstrapProgress);
     } else if (!quiet) {
         // Once per process: the doctor loads the configuration more than once,
         // and the same sentence twice reads as two events.

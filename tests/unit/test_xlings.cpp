@@ -2,6 +2,7 @@
 import std;
 import mcpplibs.mtest;
 import mcpplibs.os.platform;
+import mcpp.provider;
 import mcpp.provider.xlings;
 import mcpp.invocation;
 import mcpp.effects;
@@ -729,6 +730,23 @@ UTest keeps_the_last_lines_up_to_the_limit{"XlingsStderrTail/KeepsTheLastLinesUp
     expect(eq(mcpp::provider::xlings::stderr_error_tail("error without a newline"), (std::vector<std::string>{"error without a newline"})));
 }};
 
+// A version the index does not have is said by the provider as a `diagnostic` record
+// (xvm.constraint_unsatisfied), on either transport; the call's error is then E_NOT_FOUND, which
+// the refresh policy answers. A note of that code, or a record of another, is no miss.
+UTest a_constraint_record_is_a_miss{"XlingsCall/AConstraintRecordIsAMiss", [] {
+    using mcpp::provider::DataEvent;
+    const auto record = [](std::string_view level, std::string_view code) {
+        return DataEvent{"diagnostic", std::format(R"({{"level":"{}","code":"{}","summary":"no version of mcpplibs:laterpkg satisfies \"1.0.1\""}})", level, code)};
+    };
+    const std::vector<DataEvent> missed{{"install_plan", "{}"}, record("error", "xvm.constraint_unsatisfied")};
+    const auto summary = mcpp::provider::xlings::not_found_record(missed);
+    expect(fatal(summary.has_value()));
+    expect(eq(*summary, std::string(R"(no version of mcpplibs:laterpkg satisfies "1.0.1")")));
+    expect(!mcpp::provider::xlings::not_found_record({record("note", "xvm.constraint_unsatisfied")}).has_value());
+    expect(!mcpp::provider::xlings::not_found_record({record("error", "xim.download_refused")}).has_value());
+    expect(!mcpp::provider::xlings::not_found_record({{"diagnostic", "not json"}}).has_value());
+}};
+
 // ─── invocation_env and the started xlings (#614) ─────────────────────
 //
 // One decision for the environment of an xlings invocation, rendered per
@@ -840,12 +858,12 @@ UTest the_windows_prefix_starts_in_the_home{"XlingsInvocationEnv/TheWindowsPrefi
 UTest the_posix_prefix_renders_the_decision{"XlingsInvocationEnv/ThePosixPrefixRendersTheDecision", [] {
     if constexpr (mcpplibs::os::is_windows) skip("the POSIX spelling");
     auto global = mcpp::provider::xlings::build_command_prefix(xlings_env(""));
-    expect(ne(global.find("env -u XLINGS_PROJECT_DIR -u XLINGS_ACTIVE_SUBOS PATH="), std::string::npos)) << global;
+    expect(ne(global.find("env -u XLINGS_PROJECT_DIR -u XLINGS_PROJECT_SUBOS -u XLINGS_ACTIVE_SUBOS PATH="), std::string::npos)) << global;
     expect(eq(global.find("XLINGS_PROJECT_DIR="), std::string::npos)) << global;
 
     auto project = mcpp::provider::xlings::build_command_prefix(xlings_env("/work/proj"));
     expect(eq(project.find("-u XLINGS_PROJECT_DIR"), std::string::npos)) << project;
-    expect(ne(project.find("env -u XLINGS_ACTIVE_SUBOS PATH="), std::string::npos)) << project;
+    expect(ne(project.find("env -u XLINGS_PROJECT_SUBOS -u XLINGS_ACTIVE_SUBOS PATH="), std::string::npos)) << project;
     expect(ne(project.find("XLINGS_PROJECT_DIR="), std::string::npos)) << project;
     expect(ne(project.find("/work/proj"), std::string::npos)) << project;
 }};

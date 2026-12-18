@@ -267,9 +267,16 @@ std::string canonical_contract(const RuntimeBinding& binding) {
     append_field(out, binding.arch);
     append_field(out, binding.runtimeId);
     append_field(out, binding.selection.mode
-        == mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault
-            ? "mcpp-default" : "named");
+        == mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault ? "mcpp-default"
+        : binding.selection.mode == mcpp::provider::runtime::RuntimeSelection::Mode::ProjectFile ? "project-file"
+        : "named");
     append_field(out, binding.selection.subosName);
+    // A project file's selection only: the contract of every other selection is the text an earlier
+    // mcpp wrote, so an upgrade keeps the builds it made.
+    if (binding.selection.mode == mcpp::provider::runtime::RuntimeSelection::Mode::ProjectFile) {
+        append_field(out, binding.selection.declaration.generic_string());
+        append_field(out, binding.selection.stateRoot.generic_string());
+    }
     append_field(out, binding.provenance);
     append_field(out, binding.loader ? binding.loader->generic_string() : "");
     append_field(out, binding.libc);
@@ -333,7 +340,9 @@ std::filesystem::path subos_path(
     const std::filesystem::path& xlingsHome) {
     using Mode = mcpp::provider::runtime::RuntimeSelection::Mode;
     const auto& layout = mcpp::provider::layout();
-    if (selection.mode == Mode::McppDefault || selection.subosName == "default")
+    // A project file's SubOS is a view on the environment below it (xlings.toml XT-34): its programs
+    // are its own, its C library the default environment's, which mcpp binds the build to.
+    if (selection.mode == Mode::McppDefault || selection.mode == Mode::ProjectFile || selection.subosName == "default")
         return layout.environment(xlingsHome, "default");
     return layout.project_environment(selection.ownerRoot);
 }
@@ -473,8 +482,9 @@ resolve_runtime_binding(
     out.arch = std::string(mcpp::toolchain::platform::host_arch);
     out.runtimeId = info.runtime;
     out.provenance = selection.mode
-        == mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault
-            ? "mcpp_default" : "named_subos";
+        == mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault ? "mcpp_default"
+        : selection.mode == mcpp::provider::runtime::RuntimeSelection::Mode::ProjectFile ? "project_file"
+        : "named_subos";
 
     // libc/ELF are Linux concepts.  macOS and Windows still carry the same
     // provider/environment contract without inventing a glibc field.
@@ -650,8 +660,11 @@ std::string serialize_runtime_binding(const RuntimeBinding& binding) {
     j["subos_dir"] = binding.subosDir.generic_string();
     j["selection"] = {
         {"mode", binding.selection.mode
-            == mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault
-                ? "mcpp_default" : "named_subos"},
+            == mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault ? "mcpp_default"
+            : binding.selection.mode == mcpp::provider::runtime::RuntimeSelection::Mode::ProjectFile ? "project_file"
+            : "named_subos"},
+        {"declaration", binding.selection.declaration.generic_string()},
+        {"state_root", binding.selection.stateRoot.generic_string()},
         {"source", binding.selection.source
             == mcpp::provider::runtime::RuntimeSelection::Source::DefaultPolicy
                 ? "default_policy" : "manifest"},
@@ -743,9 +756,12 @@ deserialize_runtime_binding(std::string_view encoded) {
         out.provenance = j.value("provenance", "");
         out.subosDir = j.value("subos_dir", "");
         auto s = j.at("selection");
-        out.selection.mode = s.value("mode", "") == "named_subos"
-            ? mcpp::provider::runtime::RuntimeSelection::Mode::NamedSubos
+        const auto mode = s.value("mode", "");
+        out.selection.mode = mode == "named_subos" ? mcpp::provider::runtime::RuntimeSelection::Mode::NamedSubos
+            : mode == "project_file" ? mcpp::provider::runtime::RuntimeSelection::Mode::ProjectFile
             : mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault;
+        out.selection.declaration = s.value("declaration", "");
+        out.selection.stateRoot = s.value("state_root", "");
         out.selection.source = s.value("source", "") == "manifest"
             ? mcpp::provider::runtime::RuntimeSelection::Source::Manifest
             : mcpp::provider::runtime::RuntimeSelection::Source::DefaultPolicy;

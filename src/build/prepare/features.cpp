@@ -1218,7 +1218,7 @@ static std::expected<void, std::string> step6_xlings_workspace_from_graph(Prepar
                 if (auto cfg = state.get_cfg(true)) {
                     if (auto pv = provision_xlings_addresses(
                             **cfg, fromGraph, *state.root,
-                            "[xlings.workspace] entries declared by dependencies");
+                            "[xlings.dependencies] entries declared by dependencies");
                         !pv) return std::unexpected(pv.error());
                 }
             }

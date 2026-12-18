@@ -218,14 +218,14 @@ feature-deps          feature-xlings         ← 限定词是门
 
 ### 4.3 两条轴的写法
 
-`[target.<selector>.xlings.workspace]` 与
+`[target.<selector>.xlings.dependencies]` 与
 `[target.<selector>.feature-xlings.<f>]` 被接受,并按**目标**解析:
 
 ```toml
-[xlings.workspace]
+[xlings.dependencies]
 "xim:dpcpp" = "7.1.0"              # 宿主轴:它在这台机器上执行
 
-[target.'cfg(os = "linux")'.xlings.workspace]
+[target.'cfg(os = "linux")'.xlings.dependencies]
 "xim:glibc"         = ""           # 目标轴:产物编译时对着它
 "xim:linux-headers" = ""
 ```
@@ -387,6 +387,29 @@ feature-deps          feature-xlings         ← 限定词是门
 **状态:已实现**(mcpp 2026.11.19.1,mcpp#956)。此前只属于构建程序的包的表也由目标读取:交叉到 macOS 时,构建程序的库
 请求了 macOS 的内核层实现,而它实际链接的 Linux 实现在主解析之外解析,不在锁中。e2e
 `openkal::platforms/956 a build program's library reads its tables by this machine's row`。
+
+### 4.9 `[xlings]` 的表名与 xlings 的工程文件
+
+`[xlings]` 的子表沿用 xlings 工程文件 `xlings.toml` 的词(设计 2026-12-18 D10、D11):
+
+1. 环境中的包写在 `[xlings.dependencies]`。`[xlings.workspace]` 是同一张表的早先名字,**必须**照旧
+   读取,不设移除期(§5.2)。一份清单**禁止**同时写两个名字:顶层的两张表并存,或同一选择器下
+   `[target.<selector>.xlings.dependencies]` 与 `[target.<selector>.xlings.workspace]` 并存,**必须**在
+   加载时被拒绝,消息给出应当保留的写法。同一张图里不同的清单可以各用各的名字,合并时是同一张表。
+   `mcpp add <索引>:<名>` 写进清单已有的那张表;两张都没有时写 `[xlings.dependencies]`。
+2. `subos` 的值是环境的名字,或表 `{ path = "<文件>" }`;表只有 `path` 一个键,其文件名**必须**是
+   `xlings.toml` 或变体 `xlings.<名>.toml`,路径相对于清单所在目录,**禁止**离开该目录。此时工程的
+   环境是该文件声明的 SubOS:文件的每张表都生效;清单自己的 `[xlings.dependencies]` 是图陈述的工具,
+   按载荷路径排在环境的 `bin` 之前,**禁止**写进那个环境的状态或该文件。
+3. 实现**禁止**写该文件与它的锁。文件不存在、读不了,或锁不满足它时,构建**必须**在安装任何东西之前
+   拒绝,理由 `environment-declaration`,并给出 `xlings install`;没有锁时按约束解析,**禁止**写锁。
+4. 该 SubOS 的状态属于写它的 home:provider 是机器上的 xlings 时在文件旁的 `.xlings/`,与在该目录中
+   运行的 xlings 命令同一份;provider 是 mcpp 的 registry 时在 `<工程>/.mcpp/.xlings/`。规划
+   (`mcpp emit build-database`)**禁止**写进工程。
+5. 工程根目录有 `xlings.toml` 而清单没有 `[xlings]` 表时,它**禁止**被当作构建的环境;实现**必须**
+   说明一次(`xlings-toml-unused`)并给出采用它的写法。
+
+**状态:已实现**(Unreleased,设计 2026-12-18 §5.7)。
 
 ## 5. 命名规约
 
@@ -1061,7 +1084,7 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
    **规范形式**(mcpp#1043,2026.12.6.1 起):同一张表中一个键在点号边界上是另一个键的真前缀时,较短的键写为带引号的键,
    其余的键不加引号;`a.b` 与 `a.b.c`、`a.b.x` 共存时只有 `"a.b"` 加引号。`mcpp add` 写出这一形式,必要时改写表中已有的
    前缀键;此前写出的、给较长的键加引号的形式照常读取。`mcpp add <索引>:<名>`(提供者的包,如 `xim:fx`)写入
-   `[xlings.workspace]`,`--when <build|run|dev>` 写出该条目的 `when`;`--dev`、`--build` 用于提供者的包,`--when` 用于
+   清单已有的 `[xlings.dependencies]` 或 `[xlings.workspace]`,两张都没有时写入 `[xlings.dependencies]`(§4.9),`--when <build|run|dev>` 写出该条目的 `when`;`--dev`、`--build` 用于提供者的包,`--when` 用于
    mcpp 包,都是用法错误。不带版本时写入索引为本系统发布的最新版本的确切版本号;`<名>@` 陈述了版本却没有给出,是用法
    错误(退出码 2)。
 3. 清单是 TOML 1.0:同一个键定义两次、点号键或表头伸入内联表、一个键既是值又是另一个键的表,都**必须**作为错误
@@ -1121,4 +1144,5 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.34 | 2026-12-09 | mcpp 2026.12.9.1(mcpp#1066、#1065):新增 §8.2 可赋值宏;§9 第 15 条 `defines` 被继承;第 17 条解析后的词进入实例摘要;第 18 条继承的 `PATH` 后缀不进入 home 输出目录的键,点名的变量进入。§7 补第 24、25 条判据。 |
 | 1.35 | 2026-12-16 | mcpp 2026.12.16.1(mcpp#1071):新增 §8.3 互斥特性组(`[feature-mutex-groups.*]`、`[target.<selector>.feature-mutex-groups.*]`、`override = true` 裁决与 `[decisions]`,延迟 `[feature-deps]` 展开与五类拒绝记号);§12 第 3 条补充根级 `override = true` 的相对 `path` 锚点与同源不同 `features` 条目保留规则;§7 补第 26 条判据。 |
 | 1.36 | 2026-12-18 | Unreleased:§8.2 的值域可以含「未定义」,写作 `false`;未定义的宏不写 `-D`,对缺省为值的宏写 `false` 是 `define-value`(mcpp#1096);§9 第 4 条:`[workspace.build]` 与 `[build]` 由同一个读取函数读取,类型不对是加载错误(mcpp#1091);§9 第 1 条:经 `path` 到达而不属于构建所在工作空间的成员,按它自己的工作空间继承(mcpp#1099);§9 第 17 条:构建程序的输出目录进入实例摘要(mcpp#1101);§9 第 25 条:依赖头目录的属性由来源决定(mcpp#1095);§9 第 12 条:`[indices]` 的覆盖项(mcpp#1080)。 |
+| 1.37 | 2026-12-19 | Unreleased(设计 2026-12-18 §5.7):新增 §4.9,`[xlings.dependencies]` 为规范表名,`[xlings.workspace]` 是同一张表的早先名字;`subos = { path }` 以 xlings 的工程文件为环境,实现不写该文件与锁,状态随 provider;根目录的 `xlings.toml` 不被猜测采用。§17 第 2 条随之更正。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |

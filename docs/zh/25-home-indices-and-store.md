@@ -17,7 +17,7 @@ mcpp 经由其包提供者 xlings 安装工具链与包。payload（一个包的
   config.toml
   indices/<name>/           mcpp 所服务的每个索引的数据（mcpplibs、[index.repos.<name>]）
   xpkgs/                    这些索引所服务的 payload
-  registry/                 内置提供者的 home：其索引（xim）、运行环境与 store
+  registry/                 内置提供者的 home：其索引（xim）、运行环境、store 与入口（okrun）
     data/xpkgs/             工具链与工具；条目可以是指向上游 payload 的链接
   scope/                    mcpp 在复用的 xlings home 中的作用域（§5）：xlings.toml 与其状态
   build-cache/  cache/  provisioned/ …
@@ -103,13 +103,18 @@ AppContainer 的盘符给出的 home、工程、`path` 依赖、工具链目录�
 `self env`、`self config`、`self doctor` 和 `toolchain list` 读取本地状态，不安装工具。
 `self config --mirror CN|GLOBAL|auto` 仅更新本地配置，因此网络故障时仍可使用。
 
+内置 registry 在某个操作第一次需要它时建立，读取配置从不建立它：建立时会获取索引。在此之前，mcpp 陈述的索引、
+镜像与上游记在它的记录 `registry/.mcpp-registry.json` 里，registry 按这些建立，因此它的第一次下载走选定的镜像。
+离线运行不建立 registry。
+
 镜像是下载首先取自的区域：`CN`（GitCode）或 `GLOBAL`（GitHub），两者互为回退。它在建立 home 时选定一次
 *（2026.12.4.1+）*：时区（时区为 UTC 或未知时取语言环境的地区）属于中国大陆时为 `CN`，否则为 `GLOBAL`；首次网络检查
 保留这一选择，除非它的区域不可达而另一区域可达。`self config --mirror CN|GLOBAL` 写明它；`--mirror auto` 重新选择。
 写着 `auto` 的 home 被改写为选定的值一次。`self config` 与 `self doctor` 显示镜像及其依据；没有网络问题的运行不提及它。
 
 新 home 的网络检查为一行：`Network  4/4 reachable`；所检查的每个来源在 `--verbose` 下列出。网络问题只说一次，
-附 `help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now GLOBAL)`，
+附 `help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now GLOBAL)`
+（复用本机 xlings 的 home 中为 `xlings config --mirror`，§5），
 运行以一行 `tip:` 结束；它从不中断下载。网络问题包括：检查未能到达的来源与中止的下载（`MCPP_NETWORK_UNREACHABLE`），
 30 秒内低于 100 KB/s 的下载（`MCPP_NETWORK_SLOW`），以及因网络而失败的安装。
 
@@ -327,13 +332,20 @@ home 记为 `provider = "builtin"`，行为不变。
 [--xlings-home <路径>]` 改变它们。`--provider builtin` 不询问本机的 xlings，所以那个 home 处于什么状态都能切换；工具链随之
 再下载一次，把原来的 home 写成上游可以避免（§3）。
 
+**registry 的入口** *(Unreleased)*。内置 registry 的入口是 okrun，版本由内置表钉定（`[[default]] of = "okrun"`），
+随 registry 安装：registry 的环境以名字提供的每个程序都是指向 okrun 的链接，旁边有一条启动记录（`<名字>.okrun`），okrun
+以那个名字被启动时读它。registry 里没有 xlings 程序。较早的 mcpp 建立的 registry 在第一次运行时取得入口：安装 okrun，名字随之
+指向它，`registry/bin/xlings` 被删除。okrun 没有为之发布的宿主上，registry 没有入口，说明一次（`provider/runner`）：它的环境
+不以名字提供程序；构建按路径使用载荷，不受影响。
+
 **复用。** 每次运行核对记录的 xlings：它的入口 `<home>/bin/xlings`、它的握手对需求表的满足（按程序文件的身份保存）以及它的
 home。不在时是错误 `provider-unavailable`，写明是哪一项，并给出两条出路：更新或重装 xlings，或 `mcpp self init --provider
 builtin`（一次运行用 `MCPP_XLINGS_PROVIDER=builtin`）。mcpp 不自行退回：那会让每个载荷换一个位置而没有人决定。
 
 mcpp 为这台机器安装的东西进入它的作用域 `<MCPP_HOME>/scope/`：生成的 `xlings.toml` 声明 mcpp 的索引，其数据与载荷在 mcpp
 的 home 中，作用域的状态在它旁边。那里的安装不选择任何版本，因为 mcpp 按路径使用载荷，所以复用的 home 中各环境的命令都不变。
-mcpp 写入那个 home 的只有载荷及其版本记录（经 xlings）与它的 root（`data/roots/mcpp/`）。
+mcpp 写入那个 home 的只有载荷及其版本记录（经 xlings）与它的 root（`data/roots/mcpp/`）。内置 registry 归 mcpp 自己：mcpp
+在那里安装的东西在它的默认环境中被选中，之后的包的安装 hook 运行的就是这些程序。
 
 home 本身的操作属于它的 xlings：
 

@@ -1,6 +1,6 @@
 // A home's SubOS and index tables: a SubOS without its description degrades and says so, a
-// missing one fails, the doctor offline initialises nothing, [index.repos.<name>] reaches an
-// existing home and is restored, and the shell's active SubOS redirects nothing (formerly
+// missing one fails, the doctor offline initialises nothing, [index.repos.<name>] reaches the
+// registry and leaves it with its table, and the shell's active SubOS redirects nothing (formerly
 // tests/e2e/221, 237, 604, 681, 686).
 import std;
 import mcpplibs.mtest;
@@ -31,10 +31,11 @@ E2E subos{"subos", s::home_fixture, [] {
     "221 subos without info still builds"_test = [] {
         // A project SubOS that does not describe itself costs at most hermeticity (never "cannot
         // provide a RuntimeBinding"), builds with allow_host_libs and reports the degradation; a
-        // SubOS that does not exist fails saying so.
-        s::project p(s::case_dir() / "proj", {{".mcpp/.xlings/subos/bare/.keep", ""}, {"src/main.cpp", "int main() { return 0; }\n"},
+        // SubOS that does not exist fails saying so. A named SubOS is the project's environment,
+        // `.mcpp/.xlings/subos/_` (the state of the declaration mcpp generates, design 2026-12-18 §5.7).
+        s::project p(s::case_dir() / "proj", {{".mcpp/.xlings/subos/_/.keep", ""}, {"src/main.cpp", "int main() { return 0; }\n"},
                                               {"mcpp.toml", "[package]\nname = \"bare\"\nversion = \"0.1.0\"\n\n[xlings]\nsubos = \"bare\"\n"}});
-        p.remove(".mcpp/.xlings/subos/bare/.keep");
+        p.remove(".mcpp/.xlings/subos/_/.keep");
         auto r = p.mcpp({"build"});
         const auto out = s::text(r);
         expect(fatal(s::lacks(out, "cannot provide a RuntimeBinding"))) << "an undeclared SubOS still invalidates the build: " << out;
@@ -44,6 +45,7 @@ E2E subos{"subos", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << "even with allow_host_libs, an undeclared SubOS blocks the build: " << s::text(r);
         expect(fatal(e2e::contains(out, "does not describe itself"))) << "the build never reported the degradation: " << out;
         p.write("mcpp.toml", "[package]\nname = \"bare\"\nversion = \"0.1.0\"\n\n[xlings]\nsubos = \"definitely-not-created\"\n");
+        fs::remove_all(p.at(".mcpp/.xlings/subos/_"));
         r = p.mcpp({"build"});
         expect(fatal(failed(r))) << "naming a SubOS that does not exist was accepted: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "does not exist"))) << "the missing-SubOS error no longer says what is wrong: " << s::text(r);
@@ -119,70 +121,61 @@ E2E subos{"subos", s::home_fixture, [] {
         expect(fatal(s::lacks(s::text(r), "Skipping sandbox bootstrap"))) << "a bootstrapped home announced a skip: " << s::text(r);
     };
 
-    "681 index repos reach an existing home"_test = [] {
-        // [index.repos.xim] in config.toml reaches .xlings.json once (a line, a record), is
-        // restored when removed, and leaves an entry someone else changed; the default mcpplibs
-        // entry is not rewritten without a table, is replaced by one, and restored after it.
+    "681 index tables reach the registry"_test[s::fresh_sandbox] = [] {
+        // What config.toml states reaches the registry, the registry being mcpp's alone (design
+        // 2026-12-18 D24): a change of configuration makes no registry, and the registry made
+        // later takes the statement; [index.repos.xim] reaches .xlings.json, said in one line, and
+        // a run that changes nothing writes nothing; a table that leaves takes its entry with it;
+        // [index.repos.mcpplibs] replaces the default entry's url, and leaving restores it. The
+        // registry is made before the xim table redirects its index to an empty checkout.
         const auto tmp = s::case_dir();
         const auto home = tmp / "mcpp-home";
         const auto cfg = home / "config.toml", xj = home / "registry/.xlings.json", rec = home / "registry/.mcpp-index-overrides.json";
         const auto checkout = tmp / "xim-checkout";
         fs::create_directories(checkout);
-        const auto config = [&] { return s::text(s::mcpp({"self", "config", "--mirror", "auto"}, tmp, {.env = {{"MCPP_HOME", home.string()}}})); };
+        const s::options o{.env = {{"MCPP_HOME", home.string()}}};
+        const auto config = [&] { return s::text(s::mcpp({"self", "config", "--mirror", "auto"}, tmp, o)); };
         const auto append = [&](const std::string& text) { s::project(home, {{"config.toml", s::read_file(cfg) + text}}); };
         (void)config();
-        expect(fatal(fs::exists(xj))) << "the registry was not seeded";
-        expect(fatal(entry_url(xj, "xim") == "absent")) << "a fresh home already names xim: " << s::read_file(xj);
+        expect(fatal(!fs::exists(xj))) << "A: a change of configuration made the registry";
+        auto r = s::mcpp({"self", "init"}, tmp, o);
+        expect(fatal(e2e::succeeded(r) && fs::exists(xj))) << "A: the registry was not made: " << s::text(r);
+        expect(fatal(entry_url(xj, "mcpplibs") != "absent")) << "A: the registry did not take the statement: " << s::read_file(xj);
         append(std::format("\n[index.repos.xim]\nurl = \"{}\"\n", checkout.generic_string()));
         auto log = config();
-        expect(fatal(entry_url(xj, "xim") == checkout.generic_string())) << "A: the table did not reach .xlings.json: " << s::read_file(xj) << log;
-        expect(fatal(e2e::contains(log, std::format("xim -> {} ([index.repos.xim] in config.toml)", checkout.generic_string())))) << "A: no line names the change: " << log;
-        expect(fatal(fs::exists(rec))) << "A: the change was not recorded";
+        expect(fatal(entry_url(xj, "xim") == checkout.generic_string())) << "B: the table did not reach .xlings.json: " << s::read_file(xj) << log;
+        expect(fatal(e2e::contains(log, std::format("xim -> {} ([index.repos.xim] in config.toml)", checkout.generic_string())))) << "B: no line names the change: " << log;
+        expect(fatal(fs::exists(rec))) << "B: the change was not recorded";
         const auto before = s::read_file(xj);
         log = config();
-        expect(fatal(s::read_file(xj) == before)) << "B: a second run changed .xlings.json: " << s::read_file(xj);
-        expect(fatal(s::lacks(log, "xim -> "))) << "B: a second run printed the index line again: " << log;
+        expect(fatal(s::read_file(xj) == before)) << "C: a second run changed .xlings.json: " << s::read_file(xj);
+        expect(fatal(s::lacks(log, "xim -> "))) << "C: a second run printed the index line again: " << log;
         const std::string xim_table = R"(\n\[index\.repos\.xim\]\nurl = "[^"]*"\n)";
         rewrite(cfg, xim_table);
         log = config();
-        expect(fatal(entry_url(xj, "xim") == "absent")) << "C: removing the table left the entry: " << s::read_file(xj) << log;
-        expect(fatal(e2e::contains(log, "xim restored"))) << "C: no line names the restoration: " << log;
-        expect(fatal(!fs::exists(rec))) << "C: the record outlived the table";
-        append(std::format("\n[index.repos.xim]\nurl = \"{}\"\n", checkout.generic_string()));
-        (void)config();
-        auto d = s::json_file(xj);
-        for (auto& r : d["index_repos"]) if (r.value("name", "") == "xim") r["url"] = "/somewhere/else";
-        s::project(xj.parent_path(), {{".xlings.json", d.dump(2)}});
-        rewrite(cfg, xim_table);
-        (void)config();
-        expect(fatal(entry_url(xj, "xim") == "/somewhere/else")) << "D: an entry someone else changed was overwritten: " << s::read_file(xj);
+        expect(fatal(entry_url(xj, "xim") == "absent")) << "D: removing the table left the entry: " << s::read_file(xj) << log;
+        expect(fatal(e2e::contains(log, "xim is no longer redirected"))) << "D: no line names the table that left: " << log;
+        const auto stated = s::read_file(xj);
         expect(fatal(s::has_line(s::read_file(cfg), R"(^\[index\.repos\."mcpplibs"\])"))) << "E: config.toml was not seeded with the mcpplibs table: " << s::read_file(cfg);
         rewrite(cfg, R"(\n\[index\.repos\."mcpplibs"\]\n(?:[^\[\n][^\n]*\n)*)");
-        expect(fatal(s::no_line(s::read_file(cfg), R"(index\.repos\."mcpplibs")"))) << "E: the mcpplibs table is still in config.toml: " << s::read_file(cfg);
-        d = s::json_file(xj);
-        for (auto& r : d["index_repos"]) if (r.value("name", "") == "mcpplibs") r["source"] = "git";
-        s::project(xj.parent_path(), {{".xlings.json", d.dump(2)}});
-        const auto xj_e = s::read_file(xj);
-        fs::remove(rec);
-        log = config();
-        expect(fatal(s::read_file(xj) == xj_e)) << "E: the default entry was rewritten without a table: " << s::read_file(xj) << log;
-        expect(fatal(s::lacks(log, "mcpplibs -> "))) << "E: a table was named for the default entry: " << log;
-        expect(fatal(!fs::exists(rec))) << "E: a change was recorded for the default entry";
         const auto mirror = tmp / "mcpplibs-checkout";
         fs::create_directories(mirror);
         append(std::format("\n[index.repos.mcpplibs]\nurl = \"{}\"\n", mirror.generic_string()));
         log = config();
-        expect(fatal(entry_url(xj, "mcpplibs") == mirror.generic_string())) << "F: the table did not replace the default entry: " << s::read_file(xj) << log;
-        expect(fatal(e2e::contains(log, std::format("mcpplibs -> {} ([index.repos.mcpplibs] in config.toml)", mirror.generic_string())))) << "F: no line names the change: " << log;
+        expect(fatal(entry_url(xj, "mcpplibs") == mirror.generic_string())) << "E: the table did not replace the default entry: " << s::read_file(xj) << log;
+        expect(fatal(e2e::contains(log, std::format("mcpplibs -> {} ([index.repos.mcpplibs] in config.toml)", mirror.generic_string())))) << "E: no line names the change: " << log;
+        expect(fatal(fs::exists(rec))) << "E: the change was not recorded";
         rewrite(cfg, R"(\n\[index\.repos\.mcpplibs\]\nurl = "[^"]*"\n)");
         log = config();
-        expect(fatal(s::json_file(xj) == nlohmann::json::parse(xj_e))) << "F: removing the table did not restore the entry it replaced: " << s::read_file(xj) << log;
-        expect(fatal(e2e::contains(log, "mcpplibs restored"))) << "F: no line names the restoration: " << log;
+        expect(fatal(s::json_file(xj) == nlohmann::json::parse(stated))) << "E: removing the table did not restore the entry it replaced: " << s::read_file(xj) << log;
+        expect(fatal(e2e::contains(log, "mcpplibs is no longer redirected"))) << "E: no line names the table that left: " << log;
     };
 
     "686 an activated xlings subos does not redirect the registry"_test[s::fresh_sandbox] = [] {
         // `self init` under XLINGS_ACTIVE_SUBOS initialises subos/default with its tools and
-        // never acts on the shell's SubOS.
+        // never acts on the shell's SubOS; the registry's entry is the pinned okrun (design
+        // 2026-12-18 D3): a tool's name is a link to it with its launch record beside it, and the
+        // registry holds no xlings program.
         const auto home = s::case_dir() / "mcpp-home";
         constexpr std::string_view shell_subos = "mcpp-e2e-shell-subos";
         auto r = s::mcpp({"self", "init"}, s::case_dir(), {.env = {{"MCPP_HOME", home.string()}, {"XLINGS_ACTIVE_SUBOS", std::string(shell_subos)}}});
@@ -195,9 +188,14 @@ E2E subos{"subos", s::home_fixture, [] {
                 auto n = e.path().filename().string();
                 std::string lower = n;
                 for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                if (!lower.starts_with("xlings")) tools.push_back(n);
+                if (!lower.starts_with("xlings") && !lower.ends_with(".okrun")) tools.push_back(n);
             }
         expect(fatal(!tools.empty())) << "B: the bootstrap placed no tool in subos/default/bin: " << s::text(r);
+        const auto ninja = subos / "default/bin" / s::exe("ninja");
+        expect(fatal(fs::exists(subos / "default/bin/ninja.okrun"))) << "C: the tool's name has no launch record";
+        auto v = s::run(ninja, {"--version"}, s::case_dir());
+        expect(fatal(v.started && v.status == 0 && e2e::contains(v.out, "1.13"))) << "C: the name did not start ninja through the entry: " << v.out << v.err;
+        expect(fatal(!fs::exists(home / "registry/bin" / s::exe("xlings")))) << "D: the registry holds an xlings program";
     };
 }};
 

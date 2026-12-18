@@ -367,7 +367,7 @@ std::expected<void, std::string> step2_resolve_base(PrepareState& state) {
     // what the artifact is built against. Said once, so neither is mistaken
     // for having been ignored.
     if (state.runtimeBindingSnapshot.selection.mode
-            == mcpp::provider::runtime::RuntimeSelection::Mode::NamedSubos
+            != mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault
         && row.address == tb::Address::GnuSysroot)
         mcpp::ui::info("note", std::format(
             "[xlings] subos '{}' supplies the host's tools; the artifact is built against "

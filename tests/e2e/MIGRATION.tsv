@@ -415,7 +415,7 @@ script	subsystem	class	destination	note
 684_a_runner_supplied_twice_is_refused.sh	run	merge	e2e/run::runners/684 a runner supplied twice is refused	migrated (batch 12); script removed
 685_a_nested_test_loads_a_graph_shared_library.sh	runtime	merge	e2e/runtime::packages/685 a nested test loads a graph shared library	migrated (batch 17); script removed
 686_an_activated_xlings_subos_does_not_redirect_the_registry.sh	self	merge	e2e/self::subos/686 an activated xlings subos does not redirect the registry	migrated (batch 15); script removed
-687_the_vendored_xlings_probe_is_an_argument_vector.sh	self	merge	e2e/self::homes/687 the vendored xlings probe is an argument vector	migrated (batch 15); script removed
+687_the_vendored_xlings_probe_is_an_argument_vector.sh	self	merge	e2e/self::provider/the registry vendors no xlings, and what named one is ignored	migrated (batch 15); script removed; the vendored xlings retired (design 2026-12-18 D4)
 688_emit_build_database.sh	cdb	merge	e2e/cdb::emit/688 emit build database	migrated (batch 13); script removed
 689_pack_takes_features.sh	pack	merge	e2e/pack::formats/689 pack takes features	migrated (batch 6); script removed
 690_a_shared_library_over_a_graph_cxx_runtime.sh	runtime	merge	e2e/runtime::contract/690 a shared library over a graph cxx runtime	migrated (batch 17); script kept: .github/workflows/ci-linux-e2e.yml runs it by path and holds it to its lines

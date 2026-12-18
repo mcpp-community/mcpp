@@ -27,7 +27,13 @@ export namespace mcpp::provider {
 struct Location {
     std::filesystem::path binary;
     std::filesystem::path home;
+    // A project's scope: the directory of its declaration (`xlings.toml`, or `xlings.<variant>.toml`
+    // when `variant` names one) and where its state is -- empty: the provider's canonical `.xlings`
+    // beside the declaration; mcpp names another only for the registry it makes (design 2026-12-18
+    // §5.7 rule 4).
     std::filesystem::path projectDir;
+    std::string variant;
+    std::filesystem::path state;
     // What is installed here is used by its path, never through a selection (mcpp's scope in a
     // reused home, design 2026-12-18 §5.13): an install selects no version, so no command of that
     // home's environments changes.
@@ -470,6 +476,11 @@ public:
     // work tree or any other directory is the home's own and is kept.
     // "placed", "kept", or "unknown" for an index this home does not declare.
     virtual std::string adopt_index_snapshot(std::string_view name, const std::filesystem::path& snapshot) const = 0;
+    // A home not made yet made from the bundle `dir` (a directory `download_to` wrote): what its
+    // creation asks of an index -- the runtime its default environment binds to -- is answered by the
+    // bundle's snapshots, which are then adopted. A home that is made, or that another program makes
+    // (a reused xlings), is left as it is. Whether the home is there afterwards.
+    virtual bool make_from_bundle(const std::filesystem::path& dir) const = 0;
     // The command line that runs the provider program here (diagnostics and
     // the few commands a person is told to run).
     virtual std::string command_prefix() const = 0;
@@ -498,6 +509,8 @@ public:
     virtual void pin_runtime(std::string_view runtimeId, bool relink) const = 0;
     virtual void ensure_patchelf(bool quiet, const BootstrapProgressCallback& cb) const = 0;
     virtual void ensure_ninja(bool quiet, const BootstrapProgressCallback& cb) const = 0;
+    // The entry of a registry mcpp makes (design 2026-12-18 D3); a reused home's is its own.
+    virtual void ensure_runner(bool quiet, const BootstrapProgressCallback& cb) const = 0;
     virtual std::filesystem::path usable_nasm() const = 0;   // empty: none
     virtual std::filesystem::path placed_nasm() const = 0;
     virtual bool nasm_is_from_host(const std::filesystem::path& bin) const = 0;

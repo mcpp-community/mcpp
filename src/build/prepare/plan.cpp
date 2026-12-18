@@ -248,8 +248,24 @@ std::vector<std::filesystem::path> stated_tool_dirs(PrepareState& state,
     return dirs;
 }
 
+// The variables that select a project file's environment for its programs when its state is the
+// machine's xlings' (beside the declaration): its programs dispatch by them, as in a shell that
+// entered the project. Empty for every other environment.
+static std::vector<std::pair<std::string, std::string>> stated_environment_vars(const PrepareState& state) {
+    const auto& s = state.runtimeBindingSnapshot.selection;
+    if (s.mode != mcpp::provider::runtime::RuntimeSelection::Mode::ProjectFile
+        || s.stateRoot != s.declaration.parent_path() / ".xlings")
+        return {};
+    std::vector<std::pair<std::string, std::string>> out{{"XLINGS_PROJECT_DIR", s.declaration.parent_path().string()}};
+    const auto file = s.declaration.filename().string();
+    if (file != "xlings.toml" && file.starts_with("xlings.") && file.ends_with(".toml"))
+        out.emplace_back("XLINGS_PROJECT_SUBOS", file.substr(7, file.size() - 7 - 5));
+    return out;
+}
+
 void set_build_program_path(mcpp::build::BuildProgramEnv& env, PrepareState& state) {
     env.toolsBin = state.projectSubosBin;
+    env.toolsVars = stated_environment_vars(state);
     // Before the early pass (a toolchain's build program) no address is
     // provisioned, and the stated directories are the tools already built.
     env.statedToolDirs = stated_tool_dirs(state, state.statedXlingsSpecs);
@@ -257,8 +273,9 @@ void set_build_program_path(mcpp::build::BuildProgramEnv& env, PrepareState& sta
 
 static std::expected<void, std::string> step13_runner_and_xlings(PrepareState& state, BuildContext& ctx) {
     ctx.statedEnvironmentBin = state.projectSubosBin;
+    ctx.statedEnvironmentVars = stated_environment_vars(state);
     ctx.plan.statedEnvironment = state.runtimeBindingSnapshot.selection.mode
-        == mcpp::provider::runtime::RuntimeSelection::Mode::NamedSubos;
+        != mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault;
     // Where a runner may find the programs this project declared (#544). The
     // same resolution `fillXpkgDirs` hands to build programs, kept as
     // directories rather than env vars because the reader is mcpp's own
@@ -313,7 +330,7 @@ static std::expected<void, std::string> step13_runner_and_xlings(PrepareState& s
             if (auto cfg = state.get_cfg(true)) {
                 if (auto pv = provision_xlings_addresses(
                         **cfg, fromGraph, *state.root,
-                        "[xlings.workspace] entries declared by dependencies");
+                        "[xlings.dependencies] entries declared by dependencies");
                     !pv) return std::unexpected(pv.error());
             }
         }

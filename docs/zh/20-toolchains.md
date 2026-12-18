@@ -1067,7 +1067,7 @@ mcpp build --managed-only          # 或 MCPP_MANAGED_ONLY=1
 
 | 项 | 到达方式 | 不在生态里的理由 |
 |---|---|---|
-| **xlings 自己** | 随 mcpp 自己的载荷捆绑（`[xlings] binary = "bundled"`，默认值）。`"system"` 才会去查 PATH。 | 自举：总得有东西去取第一个包。默认是捆绑的那份，所以走宿主是用户主动做出的一个选择，不是一次兜底。 |
+| **机器上的 xlings** | 仅当一个 home 的提供者是它时（`[xlings] provider = "xlings"`，在 home 初始化时决定一次；[25](25-home-indices-and-store.md) §5）。否则 registry 由 mcpp 链入的 libxlings 写，没有 xlings 程序参与 *（Unreleased）*。 | 用户自己的 xlings home 被复用，而不是再建一份。这个决定被记录，程序在每次运行时按 mcpp 的需求表核对。 |
 | **一个 Apple SDK** | 经 `xcrun` 定位，从不安装 | 不可再分发。没有东西可以打包，而拒绝会在解析任何载荷之前就点名它。 |
 | **iOS 模拟器运行时** | `simctl`，经由 `xim:apple-simulator-tools` | 同上。 |
 | **一个汇编器（`nasm`）** | 先取被钉住的 `xim:nasm`；只有那条路服务不了时才取宿主的，且**在构建报告里点名**用到的是哪一个 | 一台离线、但本来就装了可用汇编器的机器仍然能构建。它此前是反过来的——见下文。 |
@@ -1076,9 +1076,10 @@ mcpp build --managed-only          # 或 MCPP_MANAGED_ONLY=1
 | **MSVC 工具集与 Windows SDK** | 用户点名的 `msvc@system`；在机器上找到的 pin 版本 `msvc@<toolset>`；或者一个受管工具集旁边没有 SDK 载荷时 | 不可再分发，与 Apple SDK 同一类。受管工具集**绑定**自己的 SDK，即使 `WindowsSdkDir` 被设置也不理会——一个环境能覆盖的 pin 就不是 pin；回落到机器自己那份能用，但不可复现，因此会带一句说明（`SdkChoice::note`，调用方必须把它呈现出来）。 |
 
 这张表意在穷举，而它是**推导出来的**，不是靠记忆写出来的。四次扫描 `src/`
-与 `modules/` 就能重新得到它。每一处 `fs::which` 调用——恰好五处，每一处都
-对应上面的一行：`toolchain/probe` 取 `$CXX`，`config` 与
-`fallback/xlings_binary` 里的两处取 xlings，`xlings/xlings` 取汇编器。每一个
+与 `modules/` 就能重新得到它。每一处按 PATH 的查找（`invocation::which`）——
+或对应上面的一行，或是 `[build] allow_host_tools` 准许的工具（ninja、patchelf），
+或是用户以名字写出的程序（本地工具链、程序来源、运行器）：`toolchain/probe` 取
+`$CXX`，`provider/decision` 取 xlings，`xlings/xlings` 取汇编器。每一个
 以 `/usr`、`/bin`、`/opt`、`/etc` 为根的字符串字面量。每一处 `cmd.exe` 与
 `COMSPEC` 的使用。以及每一个读取宿主工具链所设变量的
 `getenv`——`CXX`、`SDKROOT`、`WindowsSdkDir`、`WindowsSdkVersion`、

@@ -1621,7 +1621,7 @@ ExecutionHost locate_run_under(const mcpp::build::BuildContext& ctx, std::string
     if (!found.program) {
         h.error = std::format(
             "{}\n       `run_under` comes from {}. Install the program (for example through "
-            "[xlings.workspace]), override it on this machine with {}=<argv>, or clear it "
+            "[xlings.dependencies]), override it on this machine with {}=<argv>, or clear it "
             "with {}=none.",
             mcpp::build::runner_lookup::not_found_message(tripleKey, h.prefix.front(), found.searched),
             ctx.runUnderOrigin, std::format("MCPP_TARGET_{}_RUN_UNDER", [&] {
@@ -2578,6 +2578,33 @@ bool indices_newer_than(const std::filesystem::path& projectRoot,
     return false;
 }
 
+// A project file of xlings is the environment (`[xlings] subos = { path }`, design 2026-12-18 §5.7):
+// the declaration and its lock are read by prepare -- a lock that no longer satisfies the file is
+// refused there -- and no edge of build.ninja reads them. The files, and their directory (a lock
+// written or removed), newer than the graph fall through to prepare.
+bool environment_file_newer_than(const std::filesystem::path& projectRoot,
+                                 std::filesystem::file_time_type ninjaTime) {
+    const auto manifestPath = projectRoot / "mcpp.toml";
+    {
+        std::ifstream in(manifestPath, std::ios::binary);
+        if (!in) return false;
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        if (text.find("subos") == std::string::npos) return false;
+    }
+    auto m = mcpp::manifest::load(manifestPath, {.insideWorkspace = true});
+    if (!m) return true;   // prepare_build reports it
+    if (m->xlings.subosFile.empty()) return false;
+    const auto declaration = (projectRoot / m->xlings.subosFile).lexically_normal();
+    std::error_code ec;
+    for (const auto& f : {declaration, declaration.parent_path(),
+                          declaration.parent_path() / (declaration.stem().string() + ".lock")}) {
+        const auto at = std::filesystem::last_write_time(f, ec);
+        if (!ec && at > ninjaTime) return true;
+        ec.clear();
+    }
+    return false;
+}
+
 bool sources_newer_than(const std::filesystem::path& projectRoot,
                         std::filesystem::file_time_type ninjaTime,
                         const std::vector<std::filesystem::path>& resourceScripts,
@@ -2585,6 +2612,7 @@ bool sources_newer_than(const std::filesystem::path& projectRoot,
     std::error_code ec;
     if (patches_newer_than(projectRoot / "mcpp.toml", ninjaTime)) return true;
     if (indices_newer_than(projectRoot, ninjaTime)) return true;
+    if (environment_file_newer_than(projectRoot, ninjaTime)) return true;
     // The root build.mcpp is a build input too — its directives shape
     // build.ninja (flags, generated/selected sources). A changed program must
     // abandon the fast path and fall through to prepare_build, where the
@@ -4199,6 +4227,7 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
             childEnv.push_back(std::move(kv));
     // The child's PATH, as a build program's and a test's (mcpp#926).
     if (auto pathVal = child_path_of(ctx, Child::Run); !pathVal.empty()) childEnv.emplace_back("PATH", pathVal);
+    for (auto const& kv : ctx.statedEnvironmentVars) childEnv.push_back(kv);
     if (choice.tmpl.empty() && host.prefix.empty() && !print_launch_flag())
         note_missing_interpreter(ctx, exe, childEnv);
     run_separator();
@@ -6606,6 +6635,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
 
         // The child's PATH, as a build program's and a run's (mcpp#926).
         if (auto pathVal = child_path_of(*ctx, Child::Test); !pathVal.empty()) childEnv.emplace_back("PATH", pathVal);
+        for (auto const& kv : ctx->statedEnvironmentVars) childEnv.push_back(kv);
 
         // Said once for the build, before any test runs: every test of one
         // build is executed the same way, so one script's missing interpreter

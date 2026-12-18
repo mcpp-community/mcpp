@@ -48,6 +48,9 @@ namespace pinned {
     // The upstream version an mcpp revision (`<upstream>-mcpp.<n>`) corrects:
     // what a home takes where the index it reads does not list the pin.
     inline constexpr std::string_view kNinjaBaseVersion = kNinjaVersion.substr(0, kNinjaVersion.find("-mcpp."));
+    // The builtin registry's entry (design 2026-12-18 D3).
+    inline constexpr std::string_view kOkrunVersion =
+        mcpp::toolchain::triple::pins::tool_version("okrun");
     inline constexpr std::string_view kNasmVersion     = "3.02";
 }
 
@@ -55,13 +58,25 @@ namespace pinned {
 // reuses, in the handshake's words. A version is never compared: the interface only grows within
 // 1.x, an entry is added only where mcpp comes to need it, and each addition is a line of the
 // CHANGELOG. The linked libxlings meets it by construction.
-inline constexpr std::array<std::string_view, 18> kRequiredFeatures{
+inline constexpr std::array<std::string_view, 20> kRequiredFeatures{
     "index_dir", "index_store", "payload_status", "sync_index", "payload_currency", "binding_state",
     "network_diagnostics", "download_socket_budgets", "read_only_queries", "store_roots", "step_outcomes",
-    "hook_notices", "capability_records", "environment_info", "index_status", "index_mirror", "store_bundle", "install_keep_selection"};
-inline constexpr std::array<std::string_view, 9> kRequiredCapabilities{
-    "install_packages", "payload_status", "sync_index", "environment_info", "index_status", "index_mirror",
-    "system_status", "network_endpoints", "probe_url"};
+    "hook_notices", "diagnostics", "capability_records", "environment_info", "index_status", "index_mirror",
+    "store_bundle", "install_keep_selection", "install_declared"};
+inline constexpr std::array<std::string_view, 10> kRequiredCapabilities{
+    "install_packages", "install_declared", "payload_status", "sync_index", "environment_info", "index_status",
+    "index_mirror", "system_status", "network_endpoints", "probe_url"};
+
+// The refusals the provider states only as a `diagnostic` record (interface 1.20, §6.3.3) whose
+// meaning is the interface's E_NOT_FOUND: the index has the package and no version the request
+// accepts. The error that ends such a call says nothing of the cause (E_INTERNAL), and a version the
+// index predates is what the refresh policy answers (#648 A5).
+inline constexpr std::array<std::string_view, 1> kNotFoundDiagnostics{"xvm.constraint_unsatisfied"};
+// The refusals that are a person's file of the scope (its declaration, or a lock that does not satisfy
+// it: xlings.toml XT-24, xlings-lock XL-5, XL-9), which mcpp reads and never writes. Stated as the
+// port's E_DECLARATION, the record's summary and the command that settles it (design 2026-12-18 §5.7).
+inline constexpr std::array<std::string_view, 3> kDeclarationDiagnostics{
+    "scope.lock_stale", "scope.declaration_unreadable", "env.dependency_conflict"};
 
 // ─── Path helpers (pure functions, no subprocess) ───────────────────
 
@@ -374,6 +389,13 @@ using CallResult = mcpp::provider::CallResult;
 // install.
 std::vector<std::string> stderr_error_tail(std::string_view text, std::size_t limit = 20);
 
+// The summary of the first error-level `diagnostic` record among `events` whose code is one of
+// kNotFoundDiagnostics; a failed call that carries one ends with E_NOT_FOUND, on either transport.
+std::optional<std::string> not_found_record(const std::vector<mcpp::provider::DataEvent>& events);
+// The first error-level `diagnostic` record whose code is in `kDeclarationDiagnostics`, as an error
+// of the port (E_DECLARATION): its summary and source, and its first action's command as the hint.
+std::optional<mcpp::provider::ErrorEvent> declaration_record(const std::vector<mcpp::provider::DataEvent>& events);
+
 using EventHandler = mcpp::provider::EventHandler;
 
 std::expected<CallResult, std::string>
@@ -487,6 +509,10 @@ int install_from(const Env& env, const std::filesystem::path& dir, std::span<con
 // roots reference (xlings' store-roots specification).
 int collect_store(const Env& env, bool dryRun);
 std::string adopt_index_snapshot(const Env& env, std::string_view name, const std::filesystem::path& snapshot);
+// The builtin registry made, from mcpp's record of its statement, when it is not yet; with `bundle`,
+// from that bundle's index snapshots and archives (libxlings' CreateOptions::bundle). A registry of
+// the machine's xlings is that xlings'. False when it could not be made.
+bool make_registry(const Env& env, const std::filesystem::path& bundle = {});
 
 // ─── Sandbox lifecycle ──────────────────────────────────────────────
 
@@ -546,6 +572,9 @@ void ensure_patchelf(const Env& env, bool quiet,
 // Ensure ninja is installed.
 void ensure_ninja(const Env& env, bool quiet,
                   const BootstrapProgressCallback& cb);
+
+// The builtin registry's entry, the pinned okrun: installed, and stated as the registry's entry.
+void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& cb);
 
 // Fast, side-effect-free probe for a usable nasm (>= 2.16): PATH first (CI
 // images ship one), the mcpp sandbox second. NEVER triggers an install —

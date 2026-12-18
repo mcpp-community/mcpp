@@ -297,7 +297,8 @@ int main() {
         // farm), and a DT_NEEDED nothing provides fails the build naming itself.
         const auto tmp = s::case_dir();
         // half 0: a farm this case owns
-        const auto farm_own = tmp / "ownfarm/.mcpp/.xlings/subos/probe/lib";
+        // A named SubOS is the project's environment, `.mcpp/.xlings/subos/_` (design 2026-12-18 §5.7).
+        const auto farm_own = tmp / "ownfarm/.mcpp/.xlings/subos/_/lib";
         fs::create_directories(farm_own);
         s::project probelib(tmp / "probelib", {{"mcpp.toml", "[package]\nname = \"probelib\"\nversion = \"0.1.0\"\n\n[targets.mcppfarmprobe]\nkind = \"shared\"\n"},
                                                {"src/probe.cppm", "export module probelib.probe;\nexport int mcpp_farm_probe() { return 42; }\n"}});
@@ -405,7 +406,7 @@ E2E binding_own_home{"binding-own-home", s::home_fixture, [] {
         auto p = s::project::scaffold("hello");
         p.write("mcpp.toml", p.read("mcpp.toml") + "\n[xlings]\nsubos = \"probe\"\n");
         p.write("src/main.cpp", "#include <cstdio>\n#include <cstdlib>\nint main() {\n    const char* v = std::getenv(\"MCPP_E2E_PROBE\");\n    std::printf(\"PROBE=%s\\n\", v ? v : \"(unset)\");\n    return 0;\n}\n");
-        const auto subos = p.dir() / ".mcpp/.xlings/subos/probe";
+        const auto subos = p.dir() / ".mcpp/.xlings/subos/_";
         const auto subos_text = subos.generic_string();
         fs::create_directories(subos / "usr/lib/dri");
         // The probe's lib is the default SubOS's of the home the case builds in. The case's home
@@ -472,7 +473,7 @@ E2E binding_own_home{"binding-own-home", s::home_fixture, [] {
         manifest = p.read("mcpp.toml");
         manifest.replace(manifest.find("subos = \"probe\""), 15, "subos = \"bare\"");
         p.write("mcpp.toml", manifest);
-        s::project(p.dir() / ".mcpp/.xlings/subos/bare", {{".xlings.json", "{ \"workspace\": {} }\n"}});
+        s::project(subos, {{".xlings.json", "{ \"workspace\": {} }\n"}});
         r = p.mcpp({"run"});
         expect(fatal(!r)) << "FAIL: named SubOS without RuntimeBinding was accepted: " << s::text(r);
         expect(fatal(s::has_line(s::text(r), "RuntimeBinding|no `subos_info`|does not describe itself"))) << "FAIL: missing-contract diagnostic is not actionable: " << s::text(r);
