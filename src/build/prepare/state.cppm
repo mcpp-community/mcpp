@@ -1033,6 +1033,19 @@ struct PrepareState {
     // which `mcpp publish` refuses for a library; a dependency's are noted.
     std::vector<std::string>  sharedExactPins;
     std::map<std::string, ResolvedKey> identityBySource;
+    // THE KEYS THAT NAMED ANOTHER IDENTITY than the manifest they reach
+    // declares (design 2026-12-18 D14, mcpp#1088), judged once the graph is
+    // complete: a second package bearing the name refuses the key, and a bare
+    // key over another namespace is a deprecated reading.
+    struct KeyAdoption {
+        std::string key;               // as written
+        ResolvedKey written;           // the identity the key spells
+        ResolvedKey declared;          // the identity the manifest declares
+        std::size_t consumerPackage = 0;
+        std::string example;           // the declaration to write instead
+        bool        bare = false;      // the key states no namespace
+    };
+    std::vector<KeyAdoption> keyAdoptions;
     std::map<ResolvedKey, DeclaringManifest> declaringManifest;
     std::set<std::pair<std::string, std::string>> adoptionsReported;
     // The adoptions that are corrections (rule W-b), collected while the graph

@@ -666,7 +666,10 @@ myproject/
 它还继承所在仓库的 `[workspace.build]`，并按该仓库的 `[workspace.dependencies]`
 解析自己的 `x.workspace = true` 条目（2026.9.25.1+），因此同一个提交在它自己的
 检出中与在使用方的依赖图中以相同方式编译。索引描述符指向 tag tarball 内的成员时，
-该成员以同样方式取得 tarball 中的工作空间。用 `mcpp publish` 发布成员时，继承来的值
+该成员以同样方式取得 tarball 中的工作空间。工作空间之外的工程或成员的构建程序以 `path`
+到达的成员，同样从它自己的工作空间继承：它上方最近的、`members` 列出它的工作空间，它在检出
+或归档之内时只在其中查找 *（Unreleased）*；此前它的 `x.workspace = true` 条目在那里被拒绝。
+用 `mcpp publish` 发布成员时，继承来的值
 被写入发布的清单（[11 —— 发布库](11-publishing-a-library.md)）。
 
 ## 7. 与 C++ 模块的关系

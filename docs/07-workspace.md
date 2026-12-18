@@ -817,7 +817,11 @@ member inherits `[workspace.package]` as it does here (mcpp 2026.9.16.1+; see
 repository's `[workspace.dependencies]` (2026.9.25.1+), so the same commit
 compiles the same way in its own checkout and in a consumer's graph. A member
 that an index descriptor points at inside a tag tarball receives the tarball's
-workspace in the same way. Publishing a member with `mcpp publish` writes the
+workspace in the same way. A member that a project outside the workspace, or a
+member's build program, reaches by `path` inherits from its own workspace too: the
+nearest one above it whose `members` list it, searched within its checkout or
+archive when it lies in one *(Unreleased)*; before, its `x.workspace = true`
+entries were refused there. Publishing a member with `mcpp publish` writes the
 inherited values into the published manifest
 ([11 — Publishing a Library](11-publishing-a-library.md)).
 

@@ -135,6 +135,13 @@ inline constexpr Deprecation kDeprecations[] = {
         "manifest/deprecated", "docs/04-mcpp-toml.md",
     },
     {
+        "path-dependency-by-name", "2026.12.19.1", "2027.3",
+        "a bare dependency key (`i18n = { path = ... }`) whose `path` or `git` manifest declares a "
+        "namespace other than the default one, taken by the name it shares with the declared identity",
+        "the key as the identity the manifest declares, `<namespace>.<name> = { path = ... }`",
+        "manifest/deprecated", "docs/05-dependencies.md",
+    },
+    {
         "no-universal-flag", "2026.10.30.1", kRemovalFloor,
         "`mcpp pack --no-universal`, which a pack of one target no longer needs (refused with a "
         "target set)",

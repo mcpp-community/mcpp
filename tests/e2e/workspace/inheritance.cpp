@@ -444,6 +444,37 @@ cxx_runtime = { shared = "self-contained" }
         expect(e2e::contains(s::text(r), "[build].cflags must be a list of strings")) << s::text(r);
     };
 
+    "1099 a path package inherits from the workspace that lists it, however it is reached"_test[s::gcc] = [] {
+        // mcpp#1099, design 2026-12-18 D13. `rules` writes `ws.lib.workspace = true` and its
+        // workspace lists it and declares `ws.lib`. A member's build program imports `rules`, and a
+        // project outside the workspace takes it by path: both were refused, because only the
+        // workspace planning the build was asked. A package no workspace lists keeps the refusal.
+        const auto tmp = s::case_dir();
+        s::project ws{tmp / "ws", {
+            {"mcpp.toml", "[workspace]\nmembers = [\"lib\", \"rules\", \"app\"]\n[workspace.dependencies]\nws.lib = { path = \"lib\" }\n"},
+            {"lib/mcpp.toml", "[package]\nnamespace = \"ws\"\nname      = \"lib\"\nversion   = \"0.1.0\"\n[targets.lib]\nkind = \"lib\"\n"},
+            {"lib/src/lib.cppm", "export module ws.lib;\nexport int answer() { return 42; }\n"},
+            {"rules/mcpp.toml", "[package]\nnamespace = \"ws\"\nname      = \"rules\"\nversion   = \"0.1.0\"\n[targets.rules]\nkind = \"lib\"\n[dependencies]\nws.lib.workspace = true\n"},
+            {"rules/src/rules.cppm", "export module ws.rules;\nimport ws.lib;\nexport int rule() { return answer(); }\n"},
+            {"app/mcpp.toml", "[package]\nnamespace = \"ws\"\nname      = \"app\"\nversion   = \"0.1.0\"\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n[build-dependencies]\nws.rules = { path = \"../rules\", host-module = true }\n"},
+            {"app/src/main.cpp", "int main() { return 0; }\n"},
+            {"app/build.mcpp", "import mcpp;\nimport std;\nimport ws.rules;\nint main() { return rule() == 42 ? 0 : 1; }\n"}}};
+        auto a = ws.mcpp({"build", "-p", "app"});
+        expect(e2e::succeeded(a)) << "A: a member's build program over an inheriting member: " << s::text(a);
+        s::project consumer{tmp / "consumer", {
+            {"mcpp.toml", "[package]\nname    = \"consumer\"\nversion = \"0.1.0\"\n[targets.consumer]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n[dependencies]\nws.rules = { path = \"../ws/rules\" }\n"},
+            {"src/main.cpp", "import ws.rules;\nint main() { return rule() == 42 ? 0 : 1; }\n"}}};
+        auto b = consumer.mcpp({"run"});
+        expect(e2e::succeeded(b)) << "B: a project outside the workspace over an inheriting member: " << s::text(b);
+        // The same package copied where no workspace lists it.
+        fs::create_directories(tmp / "alone");
+        fs::copy(ws.at("rules"), tmp / "alone/rules", fs::copy_options::recursive);
+        consumer.write("mcpp.toml", "[package]\nname    = \"consumer\"\nversion = \"0.1.0\"\n[targets.consumer]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n[dependencies]\nws.rules = { path = \"../alone/rules\" }\n");
+        auto c = consumer.mcpp({"build"});
+        expect(fatal(failed(c))) << "C: a package no workspace lists inherited";
+        expect(e2e::contains(s::text(c), "but no workspace declares 'ws.lib'")) << "C: the refusal changed: " << s::text(c);
+    };
+
     "773 commands outside the build read the effective manifest"_test[s::gcc] = [] {
         // `toolchain list` in a member without [toolchain] reports the workspace's (the root and
         // a member with its own are the controls); `pack` in a member that leaves version to the

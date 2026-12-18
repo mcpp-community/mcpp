@@ -73,6 +73,18 @@
 
 - docs/30 and the agent sheet write every `build.mcpp` with `import mcpp;` and `import std;`: no
   standard header and no hand-printed `mcpp:` line, as the chapter recommends (mcpp#1083).
+- A dependency key that names another identity than the `path` or `git` manifest it reaches declares
+  is refused with `[dependency-key-identity]` where the graph holds a second package of that name:
+  `i18n = { path = "modules/i18n" }` over `xlings.i18n`, beside `luban.i18n`, took the package by the
+  name the two bear and lost one of them at the link. The refusal names both identities and the key
+  to write (SPEC-001 §5.4; mcpp#1088).
+
+### Deprecated
+
+- `path-dependency-by-name`: a bare dependency key whose `path` or `git` manifest declares a namespace
+  other than the default one (`fw = { path = "../fw" }` over `huxdemo.fw`) is warned where the manifest
+  can be edited, with the key to write, `huxdemo.fw = { path = "../fw" }`; it is removed from 2027.3
+  (docs/51).
 
 ### Fixed
 
@@ -92,6 +104,15 @@
   a path edge between two members reached two directories, reported as a source override per
   member. A request by version and a path edge inside the archive name one package when the entry
   of that version is the same archive (SPEC-001 §5.6; mcpp#1098).
+- A member of a workspace reached by `path` from a project outside the workspace, or from a member's
+  build program, inherits from its own workspace: the nearest one above it whose `members` list it,
+  within its checkout or archive when it lies in one. Its `x.workspace = true` entries were refused
+  there, because only the workspace planning the build was asked (SPEC-004 §9 item 1; mcpp#1099).
+- A package whose build program writes sources is one instance per directory its program ran in:
+  two selections, or two values of a variable the program names, that gave it two directories wrote
+  one BMI path from two places, and an importer compiled under the other selection then failed with
+  `CRC mismatch`. The program's directory is part of the instance digest (SPEC-004 §9 item 17;
+  mcpp#1101).
 - A graph-supplied C++ runtime on a PE row of the MSVC ABI no longer compiles with
   `-fdwarf-exceptions` and `-femulated-tls`: clang refused the first for `x86_64-pc-windows-msvc`, and
   the MSVC runtime defines no `__emutls_get_address`. The two flags are the MinGW-style PE rows' only

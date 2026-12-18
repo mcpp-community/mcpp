@@ -291,6 +291,10 @@ enum class Code {
     FeatureMutexGroupUnset,
     FeatureMutexGroupGate,
     FeatureMutexGroupOwner,
+    // A dependency key that names another identity than the manifest it
+    // reaches declares, where the graph holds a second package of that name
+    // (design 2026-12-18 D14, mcpp#1088).
+    DependencyKeyIdentity,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -390,6 +394,7 @@ constexpr std::string_view name(Code c) {
         case Code::FeatureMutexGroupUnset:    return "feature-mutex-group-unset";
         case Code::FeatureMutexGroupGate:     return "feature-mutex-group-gate";
         case Code::FeatureMutexGroupOwner:    return "feature-mutex-group-owner";
+        case Code::DependencyKeyIdentity:     return "dependency-key-identity";
         case Code::Other:                return "other";
     }
     return "other";

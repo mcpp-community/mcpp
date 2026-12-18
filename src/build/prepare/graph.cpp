@@ -319,6 +319,23 @@ std::expected<void, std::string> validateForwards(
     // trip: a `branch` reference is compared by name here, and the two
     // clones it may eventually resolve to are a question `resolveSemver`-style
     // ANSWERING code, not this IDENTITY code, would have to ask.
+// A key that names another identity than the manifest it reaches declares
+// (D14): recorded once per consumer and key, and judged after the walk.
+static void note_key_adoption(PrepareState& state, const WorkItem& item, const ResolvedKey& written,
+                              const ResolvedKey& declared) {
+    const auto consumer = packageIndexForConsumer(item.consumerDepIndex);
+    for (auto const& a : state.keyAdoptions)
+        if (a.consumerPackage == consumer && a.key == item.name) return;
+    const auto& s = item.spec;
+    const auto source = s.isGit()
+        ? std::format("{{ git = \"{}\", {} = \"{}\" }}", s.git, s.gitRefKind, s.gitRev)
+        : std::format("{{ path = \"{}\" }}", std::filesystem::path(s.path).generic_string());
+    state.keyAdoptions.push_back({ .key = item.name, .written = written, .declared = declared,
+                                   .consumerPackage = consumer,
+                                   .example = std::format("{}.{} = {}", declared.ns, declared.shortName, source),
+                                   .bare = s.namespaceOmitted });
+}
+
 // An archive's member as a source (D12): the archive by its sha256 and the
 // member's directory relative to the copy's root, so the copies of one archive
 // that several entries unpack apart name one source.
@@ -574,6 +591,7 @@ step4b_resolve_identity(PrepareState& state, WorklistItemCtx& ctx) {
                         item.requestedBy, state.qualifiedKey(key),
                         declaring.path, declaring.path));
                 }
+                note_key_adoption(state, item, key, bySource->second);
                 state.reportAdoption(item, key, bySource->second);
                 key = bySource->second;
                 key.scope = item.scope;
@@ -1822,9 +1840,27 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
                 state.wsManifest && !state.runtimeWorkspaceRoot.empty()
                 && mcpp::project::is_workspace_member(
                        *state.wsManifest, state.runtimeWorkspaceRoot, dep_root);
+            // A PATH PACKAGE INHERITS FROM ITS OWN WORKSPACE (design
+            // 2026-12-18 D13, mcpp#1099): the nearest one whose `members`
+            // list it, searched upward within its container --- the archive
+            // or the checkout it was read from, else the file system --- the
+            // function an index archive's member is read with. A member a
+            // build program imports, or a project outside the workspace takes
+            // by path, was refused for `x.workspace = true`, because only the
+            // workspace planning the build was asked.
+            std::optional<mcpp::pm::WorkspaceListing> ownWorkspace;
+            if (spec.isPath() && !depIsMember) {
+                std::filesystem::path bound = dep_root.root_path();
+                if (auto a = state.archiveOfSlot.find(item.consumerDepIndex);
+                    a != state.archiveOfSlot.end() && mcpp::libs::path_identity::beneath(dep_root, a->second.root))
+                    bound = a->second.root;
+                for (auto const& [_, clone] : state.gitCloneBySource)
+                    if (mcpp::libs::path_identity::beneath(dep_root, clone.root)) bound = clone.root;
+                ownWorkspace = mcpp::pm::workspace_listing(dep_root, bound);
+            }
             auto dm = mcpp::manifest::load(
                 dep_root / "mcpp.toml",
-                {.insideWorkspace = depIsMember || !gitMember.empty()});
+                {.insideWorkspace = depIsMember || !gitMember.empty() || ownWorkspace.has_value()});
             if (!dm) {
                 return std::unexpected(std::format(
                     "dependency '{}' (at '{}'): {}",
@@ -1862,6 +1898,9 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
                     if (auto bad = inheritAsMember(*rm, gitMemberCloneRoot, /*reportPosition=*/true))
                         return std::unexpected(*bad);
                 }
+            } else if (ownWorkspace) {
+                if (auto bad = inheritAsMember(ownWorkspace->manifest, ownWorkspace->root, /*reportPosition=*/true))
+                    return std::unexpected(*bad);
             }
             if (auto bad = mcpp::project::unresolved_workspace_dependency_error(
                     *dep_manifest, dep_root))
@@ -1942,6 +1981,7 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
             ResolvedKey declared{ ctx.dep_manifest->package.namespace_,
                                   declaredName.shortName, {}, key.scope };
             if (!(declared == key)) {
+                note_key_adoption(state, item, key, declared);
                 state.reportAdoption(item, key, declared);
                 state.stateAdoptedIdentity(item, declared);
                 if (state.resolved.contains(declared)) {
@@ -2158,6 +2198,40 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
                                 ctx.dep_root, selectedMember);
 }
 
+
+// A DEPENDENCY KEY IS ITS IDENTITY (design 2026-12-18 D14, mcpp#1088). A key
+// that names another identity than the manifest it reaches declares took the
+// package by the name the two share. Where the graph holds a second package of
+// that name the reading is ambiguous: xlings wrote `i18n = { path = ... }`
+// (the package is `xlings.i18n`) beside `luban.i18n`, and a program reaching
+// both lost one of them at the link. That is refused; a bare key over another
+// namespace without a second package is a deprecated reading.
+static std::expected<void, std::string> step4b_key_identities(PrepareState& state) {
+    for (auto const& a : state.keyAdoptions) {
+        const ResolvedKey* other = nullptr;
+        for (auto const& [k, _] : state.resolved)
+            if (!other && k.shortName == a.declared.shortName && k.ns != a.declared.ns) other = &k;
+        const auto manifest = a.consumerPackage < state.packages.size()
+            ? (state.packages[a.consumerPackage].root / "mcpp.toml").lexically_normal().generic_string()
+            : std::string{};
+        if (other) {
+            refusal::record(refusal::Code::DependencyKeyIdentity);
+            return std::unexpected(std::format(
+                "[dependency-key-identity] the dependency key '{}' ({}) names {}, and the manifest it reaches declares {}; the graph "
+                "also holds {}, so the key takes a package by a name two packages bear.\n"
+                "       help: write the key as the identity the manifest declares: `{}`",
+                a.key, manifest, state.qualifiedKey(a.written), state.qualifiedKey(a.declared),
+                state.qualifiedKey(*other), a.example));
+        }
+        // COMPAT(path-dependency-by-name): a bare key takes the package its
+        // manifest declares, warned where the manifest can be edited.
+        if (a.bare && a.declared.ns != mcpp::pm::kDefaultNamespace)
+            state.reportCompatUseInstead("path-dependency-by-name", a.consumerPackage,
+                std::format("the bare dependency key `{}` for {}", a.key, state.qualifiedKey(a.declared)),
+                std::format("`{}`", a.example));
+    }
+    return {};
+}
 
 static std::expected<void, std::string> step4b_cycle_check(PrepareState& state) {
     // ONE PLACE DETECTS A CYCLE OF PACKAGES, AND IT IS HERE, WHERE THE GRAPH
@@ -2478,6 +2552,7 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
         return r;
 
     if (auto r = step4b_cycle_check(state); !r) return std::unexpected(r.error());
+    if (auto r = step4b_key_identities(state); !r) return r;
 
     state.emitAdoptionWarnings();
     state.computeUsageRequirements();

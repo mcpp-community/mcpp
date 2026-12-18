@@ -5020,8 +5020,30 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 return "<project>/" + rel.generic_string();
             return d.generic_string();
         };
+        // THE BUILD PROGRAM'S OUTPUT DIRECTORY (design 2026-12-18 D15, mcpp#1101):
+        // a source the package's program wrote is compiled from the directory
+        // the program ran in -- `<label>/<digest>` under the home's program
+        // outputs, `<digest>/<package>` under a tree's `target/.build-mcpp/out`
+        // -- and a BMI records where its partitions were read. Two selections
+        // that gave the program two directories (two feature unions, two values
+        // of a variable it names) wrote one BMI path from two places, and an
+        // importer compiled against one read the other with a CRC mismatch. The
+        // directory names the instance; the unit set does not.
+        const auto programOut = mcpp::home::cache_root() / "out";
+        auto program_out_of = [&](const CompileUnit& cu) -> std::string {
+            std::vector<std::filesystem::path> parts;
+            const std::vector<std::filesystem::path> all(cu.source.begin(), cu.source.end());
+            const auto inTree = std::ranges::adjacent_find(all, [](const auto& a, const auto& b) {
+                return a == ".build-mcpp" && b == "out"; });
+            if (const auto rel = cu.source.lexically_relative(programOut); !rel.empty() && *rel.begin() != "..")
+                parts.assign(rel.begin(), rel.end());
+            else if (inTree != all.end())
+                parts.assign(inTree + 2, all.end());
+            if (parts.size() < 3) return {};
+            return "G" + parts[0].generic_string() + "/" + parts[1].generic_string() + "\n";
+        };
         auto flags_text = [&](const CompileUnit& cu) {
-            std::string t;
+            std::string t = program_out_of(cu);
             for (auto const& d : cu.localIncludeDirs) t += "I" + portable(d) + "\n";
             for (auto const& d : cu.localIncludeDirsAfter) t += "A" + portable(d) + "\n";
             for (auto const& f : cu.packageCflags) t += "C" + f + "\n";

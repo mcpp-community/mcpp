@@ -75,6 +75,7 @@ schema，那是 [50 —— 机器可读输出](50-machine-output.md)。
 | `reopened-dotted-table`：点号键定义了一个表之后，又由 `[表头]` 重新打开它（`[dependencies]` 下写了 `compat.libpng = ...` 之后又写 `[dependencies.compat]`），TOML 1.0 不允许 | 2026.11.27.1 | 2027.3 | 把表头下的条目写成它所扩展的表中的点号键，`compat.zlib = ...`；下一次对该表执行 `mcpp add` 时即如此改写 |
 | `implicit-default-environment`：未陈述环境的工程使用机器缺省环境中已安装内容的并集：其库进入运行期搜索路径与链接期的 `--sysroot`，其 `bin` 进入测试子进程的 PATH（Windows 除外） | 2026.11.27.1 | 2027.3 | 依赖提供该库或工具的包，或写 `[xlings] subos = "default"` 陈述使用共享环境 |
 | `unmatched-exact-export`：`exports` 中不含通配符、却指名共享镜像未定义之符号的条目，被无声地从发布集合中去掉 | 2026.11.27.1 | 2027.3 | 镜像所定义的名字（C++ 名字写修饰后的形式，或以 `extern "C"` 声明该函数），或把该条目写到定义它的 `[target.<selector>]` 下 |
+| `path-dependency-by-name`：裸依赖键（`i18n = { path = ... }`），其 `path` 或 `git` 的清单声明缺省命名空间之外的命名空间，按它与声明身份共有的名字取包 | 2026.12.19.1 | 2027.3 | 以清单声明的身份为键，`<namespace>.<name> = { path = ... }` |
 
 ## 复现一次构建
 

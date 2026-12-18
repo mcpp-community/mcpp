@@ -38,6 +38,9 @@ E2E identity{"identity", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(a))) << "A: build failed";
         expect(fatal(e2e::succeeded(app.mcpp({"run"})))) << "A: the program did not exit 0";
         expect(s::no_line(s::text(a), "declared identity is used|that identity is used")) << "A: a bare key produced an identity warning";
+        // A bare key over another namespace is a deprecated reading (design 2026-12-18 D14).
+        expect(e2e::contains(s::text(a), "the bare dependency key `fw` for huxdemo.fw is deprecated since mcpp")) << "A: the bare key's reading was not reported as deprecated";
+        expect(e2e::contains(s::text(a), "Write `huxdemo.fw = { path = \"../fw\" }` instead")) << "A: the deprecation does not name the key to write";
         std::size_t units = 0;
         for (const auto& f : s::find_files(app.at("target"), "fw\\.m\\.o"))
             if (f.generic_string().find("/obj/") != std::string::npos) ++units;
@@ -119,6 +122,33 @@ E2E identity{"identity", s::home_fixture, [] {
             if (p["package"]["canonical"] == "demo.fw@0.1.0") fw.push_back(p);
         expect(eq(fw.size(), std::size_t{1})) << "B: demo.fw@0.1.0 recorded " << fw.size() << " times";
         expect(!fw.empty() && fw[0]["package"]["source"].get<std::string>().starts_with("path+")) << "B: the path dependency's source is not path+";
+    };
+
+    "1088 a key that takes a package by a name two packages bear is refused"_test = [] {
+        // mcpp#1088, design 2026-12-18 D14. `i18n = { path = ... }` reaches a manifest declaring
+        // xlings.i18n while luban.i18n is in the graph too: the key took the package by the name
+        // the two bear, and one of them was lost at the link. The refusal names both identities
+        // and the key to write; written as the identity, the graph builds.
+        const auto tmp = s::case_dir();
+        auto lib = [](const fs::path& dir, std::string_view ns, int value) {
+            s::project p{dir, {}};
+            p.write("mcpp.toml", std::format("[package]\nnamespace = \"{}\"\nname      = \"i18n\"\nversion   = \"0.1.0\"\n[targets.i18n]\nkind = \"lib\"\n", ns));
+            p.write("src/i18n.cppm", std::format("export module {0}.i18n;\nexport int {0}_tr() {{ return {1}; }}\n", ns, value));
+        };
+        s::project app{tmp / "app", {
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ni18n = { path = \"modules/i18n\" }\nluban.i18n = { path = \"base/i18n\" }\n"},
+            {"src/main.cpp", "import xlings.i18n;\nimport luban.i18n;\nint main() { return xlings_tr() + luban_tr() == 3 ? 0 : 1; }\n"}}};
+        lib(tmp / "app/modules/i18n", "xlings", 1);
+        lib(tmp / "app/base/i18n", "luban", 2);
+        e2e::expect_diagnostic("\\[dependency-key-identity\\]");
+        auto r = app.mcpp({"build"});
+        expect(fatal(failed(r))) << "A: a key over a name two packages bear was taken";
+        expect(e2e::contains(s::text(r), "[dependency-key-identity]")) << "A: the refusal carries no reason: " << s::text(r);
+        expect(e2e::contains(s::text(r), "names mcpplibs.i18n, and the manifest it reaches declares xlings.i18n")) << "A: the refusal does not name both identities: " << s::text(r);
+        expect(e2e::contains(s::text(r), "`xlings.i18n = { path = \"modules/i18n\" }`")) << "A: the refusal does not name the key to write: " << s::text(r);
+        app.write("mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nxlings.i18n = { path = \"modules/i18n\" }\nluban.i18n = { path = \"base/i18n\" }\n");
+        auto b = app.mcpp({"run"});
+        expect(e2e::succeeded(b)) << "B: the keys written as identities do not build: " << s::text(b);
     };
 
     "1098 the members of one index archive are one source in every copy"_test[s::gcc][s::fresh_sandbox] = [] {

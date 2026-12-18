@@ -700,6 +700,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `feature-mutex-group-unset` | 声明了 `required = true` 的互斥特性组既无请求也无裁决 *(2026.12.16.1+)* |
 | `feature-mutex-group-gate` | 门控互斥特性组的 gate 特性未激活时，消费方请求了该组成员 *(2026.12.16.1+)* |
 | `feature-mutex-group-owner` | `[feature-mutex-groups.*]` 的声明违反了所有权或结构规则 *(2026.12.16.1+)* |
+| `dependency-key-identity` | 依赖的键所指的身份与它到达的清单声明的不同，而图中另有一个同名的包 *(Unreleased)* |
 | `other` | 一个尚未被赋予记号的拒绝分支 |
 
 **其中一个记号也由 `mcpp build` 自己打印。** `interface-not-provided` 会
