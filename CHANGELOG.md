@@ -71,8 +71,9 @@
   because a provider consumes one single-architecture staged tree.
 - mcpp's module wrappers are the `mcpplibs.mwrap` collection's features (`libc`, `zlib`, `zstd`,
   `xz`) instead of the four archived per-library packages; `mcpplibs.cmdline` is 0.6.0 and
-  `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.2`, the
-  openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, and a package's launchers are built
+  `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.3`, the
+  openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, with openkal-image 0.8.1 (okrun starts
+  what a name's launch record states; the runner states `argv0`), and a package's launchers are built
   over that release of `mcpplibs.os`. mcpp is built from source by 2026.12.13.2 or later.
 - docs/30 and the agent sheet write every `build.mcpp` with `import mcpp;` and `import std;`: no
   standard header and no hand-printed `mcpp:` line, as the chapter recommends (mcpp#1083).
