@@ -5273,20 +5273,45 @@ static std::string part_label(const std::filesystem::path& root, const std::file
     return file.stem().generic_string();
 }
 
-static bool test_matches(const LinkUnit& lu, const std::vector<std::string>& filters) {
-    if (filters.empty()) return true;
-    const auto root = part_root(lu.ownSources);
-    return std::ranges::any_of(filters, [&](const std::string& filter) {
-        if (lu.targetName.find(filter) != std::string::npos) return true;
-        return std::ranges::any_of(lu.ownSources, [&](const std::filesystem::path& f) {
-            return std::format("{}/{}", lu.targetName, part_label(root, f)).find(filter) != std::string::npos;
-        });
+// THE PATTERNS OF A SELECTION (SPEC-017 §2). A pattern selects the tests and
+// parts whose name contains it; a pattern that begins with `!` leaves out those
+// whose name contains the rest (mcpp#1087), as a `!` glob of `[test] discover`
+// leaves out files. Beside other patterns it narrows what they select; alone it
+// selects everything else. A program whose own name is left out is not built.
+static bool excludes(std::string_view f) { return f.size() > 1 && f.front() == '!'; }
+
+static bool left_out(const std::vector<std::string>& filters, std::string_view name) {
+    return std::ranges::any_of(filters, [&](const std::string& f) {
+        return excludes(f) && name.find(std::string_view(f).substr(1)) != std::string_view::npos;
     });
 }
 
-// Whether `name` is selected: one of the patterns is a substring of it, or there is none.
+// The patterns that select (`!` ones are not among them); none: every name.
+static bool named_by(const std::vector<std::string>& filters, std::string_view name) {
+    bool any = false;
+    for (const auto& f : filters) {
+        if (excludes(f)) continue;
+        any = true;
+        if (name.find(f) != std::string_view::npos) return true;
+    }
+    return !any;
+}
+
+static bool test_matches(const LinkUnit& lu, const std::vector<std::string>& filters) {
+    if (filters.empty()) return true;
+    if (left_out(filters, lu.targetName)) return false;
+    if (named_by(filters, lu.targetName)) return true;
+    const auto root = part_root(lu.ownSources);
+    return std::ranges::any_of(lu.ownSources, [&](const std::filesystem::path& f) {
+        const auto part = std::format("{}/{}", lu.targetName, part_label(root, f));
+        return !left_out(filters, part) && named_by(filters, part);
+    });
+}
+
+// Whether `name` is selected: no `!` pattern leaves it out, and one of the
+// other patterns is a substring of it, or there is none.
 static bool selected_by(const std::vector<std::string>& filters, std::string_view name) {
-    return filters.empty() || std::ranges::any_of(filters, [&](const std::string& f) { return name.find(f) != std::string_view::npos; });
+    return !left_out(filters, name) && named_by(filters, name);
 }
 
 // The patterns as a command line wrote them, for a message and the store's record.
@@ -6965,7 +6990,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                         const std::vector<std::string> whose{within};
                         part.declaredSecs = declared(within.empty() ? &ids : &whose);
                     }
-                    if (!whole && !selected_by(testOpts.filters, part.name)) continue;
+                    if (left_out(testOpts.filters, part.name) || (!whole && !selected_by(testOpts.filters, part.name))) continue;
                     part.protocolDir = r.protocolDir / "split" / std::to_string(n++);
                     std::error_code ec;
                     std::filesystem::create_directories(part.protocolDir, ec);
@@ -7335,9 +7360,9 @@ export int run_test_archive(std::span<const std::string> passthrough, BuildOverr
             // parts the run divides and selects after listing; an archive does not carry the
             // files a part is named by (design 2026-11-20 §5.14).
             const bool names_part = std::ranges::any_of(testOpts.filters, [&](const std::string& f) {
-                return f.starts_with(t.name + "/");
+                return !excludes(f) && f.starts_with(t.name + "/");
             });
-            if (!names_part && !selected_by(testOpts.filters, t.name)) continue;
+            if (left_out(testOpts.filters, t.name) || (!names_part && !selected_by(testOpts.filters, t.name))) continue;
             TestRunnable r;
             r.name = t.name;
             r.program = (opened->root / t.program).lexically_normal();
