@@ -58,15 +58,14 @@ linkage = "static"
 
 # `agent-skills` answers `--agent-skill-doc` from docs/mcpp-skills, which build.mcpp renders.
 [dependencies]
-mcpplibs.cmdline = { version = "0.5.0", features = ["agent-skills"] }
+mcpplibs.cmdline = { version = "0.6.0", features = ["agent-skills"] }
 nlohmann.json = "3.12.0"
-# The C library's macros (`stdout`, `errno`, ...) as C++ names: `import std` carries none.
-mcpplibs.mwrap.libc = "17.0.0"
-# A container's codecs (SPEC-014 §5), the same on every host and never looked for on PATH.
-mcpplibs.mwrap.zlib = "1.3.2"
-mcpplibs.mwrap.zstd = "1.5.7"
-mcpplibs.mwrap.xz   = "5.8.3.1"
-mcpplibs.os = "0.4.9"
+# The collection of module wrappers, one feature per library: the C library's macros (`stdout`,
+# `errno`, ...) as C++ names, which `import std` carries none of; a container's codecs (SPEC-014
+# §5), the same on every host and never looked for on PATH. One graph holds the collection or a
+# library's old package of the same module names, never both.
+mcpplibs.mwrap = { version = "2026.12.17.1", features = ["libc", "zlib", "zstd", "xz"] }
+mcpplibs.os = "0.4.14"
 
 # The packages under modules/, linked into this binary; [workspace] members lets -p and
 # `mcpp test` address them, these path dependencies make them importable.
