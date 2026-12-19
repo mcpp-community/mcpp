@@ -591,13 +591,16 @@ xlings 的 PR 一并处理 xlings#780 列出的七项、验证中发现的第 8 
 |---|---|---|
 | 来源 | provider 的 xim 索引里 `xim:mcpp` 对本机可用的最新版本，经端口的索引查询（进程内是 libxlings 的 `index::find`，复用的 home 经接口 A），与 provider 是 xlings 还是内置无关 | 发布经索引的 PR 到达用户，索引就是「可以升级到」的定义；不另访 GitHub，离线与国内镜像都成立 |
 | 时机 | 只在本次命令已经同步过 xim 索引时查询（`index update`、`self init`、解析时的补同步）；结果在命令结束时说 | 不为提示单独联网，不拖慢不联网的命令 |
-| 位置 | 标准错误流的末尾，一行「mcpp <新> 可用（当前 <旧>）」，下一行是补救命令；只在标准错误是终端时说，`--format json`、代理与机器输出（docs/50）、环境变量 `CI` 非空时都不说 | 不混进程序要读的输出与日志 |
+| 位置 | 标准错误流的末尾，一句 `tip: mcpp <新> is available (this is mcpp <旧>); \`mcpp self update\` installs it`（`tip` 按终端宽度断行，一句不被断坏）；只在标准错误是终端时说，`--format json`、`--message-format json`、`--quiet`、环境变量 `CI` 非空时都不说 | 不混进程序要读的输出与日志 |
 | 不重复 | 记在 `MCPP_HOME/state/notices.json`：同一个版本七天内至多一次；比上次说过的更新的版本立即说 | 与 xlings 相同的周期；新版本本身是新信息 |
-| 固定的环境不提示 | 版本由工程决定：在 xlings 的工程作用域里运行，且该工程的声明点名 mcpp（经端口的 `versions` 读出服务版本的来源）；由包管理器安装（Homebrew、Nix、AUR、PyPI 与发行版，按可执行文件所在的树判断）：版本由那个包管理器管理并由它提示；开发构建（不在发布树里） | 用户要求只在非固定版本的环境提示；钉版是有意的，包管理器的仓库落后于发布时提示只是噪声 |
-| 补救命令 | 按安装渠道给一条能立即生效的命令：xlings 安装的写 `xlings install mcpp@<新>`（写入声明并选中）；bundle 安装的写安装脚本的一行命令（覆盖安装到同一个 home）。上述三处诊断与示例的 `mcpp self update` 改为同一个函数给出的命令 | 只有一条路径；不新增 `self update`：mcpp 不分发自己（最小核心），升级归安装它的渠道 |
-| 开关 | 键 `notices.update`：命令行与环境（`MCPP_UPDATE_NOTICE=0`）、机器（`config.toml`，`mcpp self config --update-notice false`）、引擎缺省开启；工程一层不设，提示不属于工程 | SPEC-004 §2 的四层 |
+| 提示的范围 | 只有 xlings 安装的 mcpp 提示：可执行文件在某个 xlings home 的 `xim-x-mcpp` 包目录里（由可执行文件的路径判断，mcpp.upgrade 的 `install_of`）；其余渠道（bundle 的安装脚本、Homebrew、Nix、AUR、PyPI、发行版）与开发构建（不在发布树里）不提示，行为不变。xlings 安装之中，版本由工程决定时也不提示：在 xlings 的工程作用域里运行，且该工程的声明点名 mcpp | 经评审选定（2026-12-19）：提示只做在 xlings 渠道，其他渠道各有自己的升级方式；钉版是有意的 |
+| 补救命令 | 一条：`mcpp self update`。上述三处诊断与 docs/30 示例原本就写这个命令，命令本身不存在；本轮新增它，诊断与提示经同一个函数给出 | 经评审选定（2026-12-19）：升级一律经 xlings，用户只记一个 mcpp 自己的命令 |
+| `mcpp self update` | 运行 `xlings update mcpp -y`。xlings 按次序找：这个 mcpp 所在的 xlings home 的 xlings（可执行文件在 `<home>/data/xpkgs/xim-x-mcpp/<v>/` 下时，取该 home 的 `subos/current/bin` 或 `bin`，并以 `XLINGS_HOME=<home>` 运行），否则 `PATH` 上的 `xlings`。找不到时不安装任何东西，以原因 `self-update-no-xlings` 退出，给出本平台的 xlings 安装命令（Linux 与 macOS：`curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh \| bash`；Windows：`irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 \| iex`），以及之后的 `xlings install mcpp`。这个 mcpp 来自其他渠道（Homebrew、Nix、AUR、PyPI、发行版、bundle 的安装脚本）时也不替它升级，以原因 `self-update-other-channel` 退出，说出渠道，并给出改用 xlings 的两步（安装 xlings、`xlings install mcpp`）。退出码与 xlings 的相同；`--format json` 输出一个包含所用 xlings、命令与退出码的结果 | 升级是 xlings 的职责（mcpp 不分发自己）；包在哪个 home 就由哪个 home 的 xlings 升级，免得装进另一个 home；其他渠道的副本不被另一套管理器覆盖，也不会在 PATH 上留下两个 mcpp |
+| 开关 | 键 `notices.update`：环境（`MCPP_UPDATE_NOTICE=0` 关、`=1` 开，盖过机器一层）、机器（`config.toml` 的 `[notices] update`，`mcpp self config --update-notice true\|false`）、引擎缺省开启；工程一层不设，提示不属于工程 | SPEC-004 §2 的四层 |
 
-验证：单元覆盖到期判断（七天、更新的版本、读不出的日期）、渠道的判断与补救命令、固定的判断；e2e 以本地索引放一个较新的 `mcpp`，在伪终端里运行一个同步索引的命令，断言说一次、第二次不说、`CI=1` 与 `--format json` 不说、开关关掉不说。
+实现：不依赖提供者与终端的部分是模块包 `modules/upgrade`（`mcpp.upgrade`：渠道的判断、补救命令、xlings 的安装命令、声明是否点名 mcpp、提示的记录与到期规则、本进程是否同步过索引）；三处诊断、E0006 与它的收尾提示、`self doctor` 经 `mcpp::upgrade::command()` 给出补救命令，原先按安装布局在安装脚本、AUR 与 xlings 之间选择的文字随之去掉；`self update` 与提示在 `src/cli/cmd_self_update.cppm`；`--format json` 的信封种类为 `mcpp.self.update`。新版本的来源是提供者对 `xim:mcpp` 的 `payload_status`：不带版本的名字解析为索引对本机给出的最新版本（客户端能用的最新），与已安装的版本无关。
+
+验证：单元（`modules/upgrade/tests`）覆盖到期判断（七天、更新的版本、读不出与将来的日期）、渠道的判断（各渠道的路径，含 Windows 的写法）、补救命令、固定的判断、home 里 xlings 的次序与记录的读写；e2e（`tests/e2e/self/update.cpp`）以替身 xlings 为复用的提供者（索引刷新成功、`xim:mcpp` 解析为 9999.1.1.1），在伪终端里运行 `mcpp index update`，断言说一次、第二次不说、`CI`、`MCPP_UPDATE_NOTICE=0`、`[notices] update = false`、管道与点名 mcpp 的工程都不说、`MCPP_UPDATE_NOTICE=1` 盖过配置；`self update` 以记录参数的替身断言参数为 `update mcpp -y`、`XLINGS_HOME` 与工作目录为该 home、不带 `XLINGS_PROJECT_DIR`、退出码为 xlings 的与 JSON 信封，无 xlings 时断言原因与本平台的安装命令，Homebrew 时断言原因与渠道。
 
 ### 5.16 CI 里的 xlings
 
@@ -633,7 +636,7 @@ CI 里自己写的 xlings 下载（按平台拼归档名、`d2learn` 的旧地�
 | 读到 `[xlings] binary` 或 `MCPP_VENDORED_XLINGS` | 弃用警告，一次 | 各自的登记 id |
 | 真机行的测试 | 已构建，未运行，写明原因 | 既有 |
 
-新增的每个理由标记、键与提示在 `surface.txt` 里各有一行，并各有一个通过的 C++ e2e 用例。
+新增的每个理由标记、命令与开关在 `surface.txt` 里各有一行，并各有一个通过的 C++ e2e 用例；`surface.txt` 的键是清单的键，提示是 `mcpp.notice` 登记的种类，`config.toml` 的 `[notices] update` 与新版本的提示（它的规则与记录在 `mcpp.upgrade`）不在其中，由 `tests/e2e/self/update.cpp` 覆盖。
 
 ## 7. 规范与文档
 
@@ -1064,7 +1067,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | M14 | 规范、两种语言的文档、CHANGELOG、版本；libxlings 换成标签；合入并发布 | mcpp | 以上全部、X10、H1、N1 | CI 全绿、自审、发布；发布开出索引的 PR | 进行中：版本 2026.12.19.1，文档与规范中的 Unreleased 换成版本 |
 | G1 | §5.11 第 5 至 8 条；`dist-apple` 的文档 | mcpp-plugins | 开发无依赖；合入在 M14 之后 | 以发布的 mcpp 验证 | 未开始 |
 | K1 | `mcpp` 条目改为 okb | xim-pkgindex | M13（recipe）、M14（条目） | 从索引安装到新版本，初始化时复用安装它的 home | 进行中：recipe 的 install 与 config 接受 okb，autoupdate 指向 okb，索引的客户端下限提到 2026.12.19.1；版本条目由发布写出。本地实测发现 xlings 入口与镜像的两处缺陷（§5.14 第 10 项），修正在 xlings 的 PR |
-| U1 | 新版本的提示（§5.15）：端口的查询、状态文件、渠道与固定的判断、补救命令收为一个函数、`notices.update` 键、规范与两种语言的文档 | mcpp | 无 | 单元与 e2e；三处诊断与 docs/30 的 `mcpp self update` 改为渠道的命令 | 设计待评审 |
+| U1 | 新版本的提示与 `mcpp self update`（§5.15）：端口的查询、状态文件、只对 xlings 安装的判断与固定的判断、补救命令收为一个函数、`self update` 经 xlings、`notices.update` 键、规范与两种语言的文档 | mcpp | 无 | 单元与 e2e（§5.15 的验证） | 已实现（SPEC-010 §7、docs/25 §7） |
 | C1 | CI 的 xlings 改用 `openxlings/setup-xlings@v1`（§5.16） | mcpp | 无 | 全量 CI | 进行中 |
 | Z1 | 生态核对：mcpp-plugins、mcpp-index 的矩阵、从上一个发布升级、国内镜像的全新安装 | 各仓库 | K1、G1 | 全部通过 | 未开始 |
 | Z2 | 两次钉版：mcpp 的自举钉版（CI 自举用的 xlings 一同前移到索引下限之上）；xlings 对 mcpp 的钉版，并删除它改写启动器的脚本；AUR `mcpp-m` 前移到本次发布的源码包与摘要 | mcpp、xlings | Z1 | 两个仓库的 CI | 未开始 |
