@@ -79,6 +79,23 @@ UTest a_declared_family_keeps_the_providers_it_pairs_with{"TargetSelect/ADeclare
     expect(eq(provider_of(g), "mingw"));
 }};
 
+UTest a_gcc_serves_windows_on_arm64_beside_the_mingw_base{"TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase", [] {
+    // Without a declared family the MinGW-w64 base serves, as llvm's default does; a declared
+    // gcc (Arm's toolchain named by `path:`) takes the provider that pairs with it, on the
+    // machine itself and from another host.
+    const Ask arm{"aarch64-windows-gnu", "aarch64", "windows", "gnu", true};
+    expect(eq(provider_of(on("windows-aarch64", arm)), "mingw-llvm"));
+    target::Context gcc;
+    gcc.family = "gcc";
+    auto g = on("windows-aarch64", arm, gcc);
+    expect(eq(g.identity(), "aarch64-windows-gnu"));
+    expect(eq(provider_of(g), "mingw-gcc-aarch64"));
+    expect(eq(provider_of(on("linux-aarch64", arm, gcc)), "mingw-gcc-aarch64"));
+    target::Context llvm;
+    llvm.family = "llvm";
+    expect(eq(provider_of(on("windows-aarch64", arm, llvm)), "mingw-llvm"));
+}};
+
 UTest an_explicit_identity_is_not_replaced{"TargetSelect/AnExplicitIdentityIsNotReplaced", [] {
     const Ask musl{"x86_64-linux-musl", "x86_64", "linux", "musl", true};
     expect(eq(provider_of(on("linux-x86_64", musl)), "musl-gcc"));

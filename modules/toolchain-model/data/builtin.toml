@@ -182,7 +182,8 @@ tier     = "verified"
 note     = "PE"
 standard = true
 
-# Served by the MinGW-w64 base package alone (E9); no gcc payload targets it.
+# Served by the MinGW-w64 base package (E9) under llvm, and by a GCC of its own arrangement
+# named by `path:` (the `mingw-gcc-aarch64` provider); no gcc payload targets it.
 [[platform.define]]
 triple   = "aarch64-windows-gnu"
 tier     = "preview"
@@ -683,6 +684,18 @@ pairs     = ["llvm"]
 sysroot   = "xim:mingw-w64-sysroot@20261104-2"
 linkage   = "static"
 runner    = { cmd = ["wine", "{}"], host = "same-arch", hosts = ["linux-x86_64"], requires = ["xim:wine@11.0"], enabled = false }
+
+# GCC for Windows on ARM64 (design 2026-12-18 §11.1, W-F12): a compiler of its own arrangement --
+# its own MinGW-w64 CRT, libstdc++ and binutils, exceptions by SJLJ -- such as Arm's GNU toolchain
+# for Windows on Arm64, named by `path:`. It pairs with gcc alone and stands below `mingw-llvm`,
+# so a build that names no GCC keeps the base package and llvm.
+[[platform.provider]]
+name     = "mingw-gcc-aarch64"
+serves   = ["aarch64-windows-gnu"]
+priority = 1
+hosts    = ["*"]
+pairs    = ["gcc"]
+linkage  = "static"
 
 [[platform.provider]]
 name     = "msvc"

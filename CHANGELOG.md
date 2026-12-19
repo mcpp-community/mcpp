@@ -13,7 +13,10 @@
   `windows-aarch64` host defaults to `llvm@23.1.3`, natively, for the MSVC ABI or, without a usable MSVC,
   for `aarch64-windows-gnu` over the MinGW-w64 base (SPEC-016 §2.2 v1.12). A package's Windows launcher
   picks the image and runner of the machine's architecture as the system names it (`IsWow64Process2`),
-  not the one the environment gives a translated program. The released bundle carries the runner for
+  not the one the environment gives a translated program. A GCC of its own arrangement for
+  `aarch64-windows-gnu` (its own MinGW-w64 CRT and libstdc++, such as Arm's GNU toolchain for Windows
+  on Arm64, exceptions by SJLJ), named by `path:`, is served by the `mingw-gcc-aarch64` provider; a
+  build that names no GCC keeps llvm over the MinGW-w64 base (mcpp#1108). The released bundle carries the runner for
   `windows-aarch64` (openkal-platform 0.33.5, okrun 0.8.3), and the release candidate is installed and
   run on Windows 11 Arm.
 - A build that stops after a failure names what it waits for: five seconds into `Stopping`, each step
