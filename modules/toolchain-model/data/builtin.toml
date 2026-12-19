@@ -690,11 +690,12 @@ runner    = { cmd = ["wine", "{}"], host = "same-arch", hosts = ["linux-x86_64"]
 # its own MinGW-w64 CRT, libstdc++ and binutils, exceptions by SJLJ -- Arm's GNU toolchain for
 # Windows on Arm64 (the `arm-mingw-gcc` payload), or another named by `path:`. It pairs with gcc
 # alone and stands below `mingw-llvm`, so a build that names no GCC keeps the base package and llvm.
+# Windows on ARM64 alone: Arm's cross toolchains need the host's libraries (W-F14).
 [[platform.provider]]
 name      = "mingw-gcc-aarch64"
 serves    = ["aarch64-windows-gnu"]
 priority  = 1
-hosts     = ["windows-aarch64", "linux-aarch64", "macos-aarch64"]
+hosts     = ["windows-aarch64"]
 toolchain = "gcc@17.0.0-20261219"
 pairs     = ["gcc"]
 linkage   = "static"
@@ -987,23 +988,14 @@ frontends = ["{triple}-g++{exe}", "{triple}-g++", "g++{exe}", "g++"]
 
 # Arm's GNU toolchain for Windows on Arm64 (design 2026-12-18 §11.1, W-F12): GCC for
 # `aarch64-windows-gnu` with its own MinGW-w64 CRT and libstdc++, exceptions by SJLJ, a weekly
-# pre-release snapshot pinned by its version (`17.0.0-<date>`). Windows on ARM64's own GCC (also
-# for a build for the machine itself); the cross form of the same snapshot on Linux and macOS
-# arm64. Read before the x86_64 MinGW GCCs below.
+# pre-release snapshot pinned by its version (`17.0.0-<date>`): Windows on ARM64's own GCC, also
+# for a build for the machine itself. Read before the x86_64 MinGW GCCs below.
 [[toolchain.payload]]
 name       = "arm-mingw-gcc"
 family     = "gcc"
 serves     = ["aarch64-windows-gnu", "host"]
 hosts      = ["windows-aarch64"]
-frontends  = ["g++{exe}", "aarch64-w64-mingw32-g++{exe}", "aarch64-w64-mingw32-g++"]
-builds-for = "aarch64-windows-gnu"
-
-[[toolchain.payload]]
-name       = "arm-mingw-gcc"
-family     = "gcc"
-serves     = ["aarch64-windows-gnu"]
-hosts      = ["linux-aarch64", "macos-aarch64"]
-frontends  = ["aarch64-w64-mingw32-g++"]
+frontends  = ["g++{exe}", "aarch64-w64-mingw32-g++{exe}"]
 builds-for = "aarch64-windows-gnu"
 
 # MinGW: Windows' own GCC on Windows (also for a build for the machine itself),

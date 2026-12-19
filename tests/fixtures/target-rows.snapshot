@@ -920,7 +920,7 @@ request i686-windows
 request aarch64-windows
   parsed aarch64-windows-gnu envExplicit=0
   on linux-x86_64 -> aarch64-windows-gnu mingw-llvm fallback=1 | aarch64-windows-msvc/msvc/100/x aarch64-windows-gnu/mingw-llvm/5 aarch64-windows-gnu/mingw-gcc-aarch64/1/x
-  on macos-aarch64 -> aarch64-windows-gnu mingw-llvm fallback=1 | aarch64-windows-msvc/msvc/100/x aarch64-windows-gnu/mingw-llvm/5 aarch64-windows-gnu/mingw-gcc-aarch64/1
+  on macos-aarch64 -> aarch64-windows-gnu mingw-llvm fallback=1 | aarch64-windows-msvc/msvc/100/x aarch64-windows-gnu/mingw-llvm/5 aarch64-windows-gnu/mingw-gcc-aarch64/1/x
   on windows-x86_64 -> aarch64-windows-gnu mingw-llvm fallback=1 | aarch64-windows-msvc/msvc/100/x aarch64-windows-gnu/mingw-llvm/5 aarch64-windows-gnu/mingw-gcc-aarch64/1/x
 request x86_64-macos
   parsed x86_64-macos envExplicit=0

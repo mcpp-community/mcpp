@@ -132,7 +132,8 @@ Linux x86_64 machine is `musl-gcc`, on any other machine `x86_64-linux-musl-gcc`
 `gcc` for `x86_64-windows-gnu` is `mingw-gcc` on Windows and `mingw-cross-gcc`
 elsewhere; `gcc` for `aarch64-windows-gnu` is `arm-mingw-gcc`, Arm's GNU toolchain for
 Windows on Arm64 (a weekly snapshot pinned by its version, `gcc@17.0.0-<date>`; exceptions
-by SJLJ), natively on Windows on ARM64 and as its cross form on Linux and macOS arm64
+by SJLJ), on Windows on ARM64; Arm's cross toolchains for Linux and macOS arm64 need the
+host's libraries (glibc 2.38, libz and libzstd; Homebrew's libzstd), and are not payloads
 *(2026.12.20.1+)*. A payload's own name (`musl-gcc@16.1.0`, `emsdk@6.0.9`) is accepted
 where an entry states it, and `mcpp toolchain list` reads an installed payload
 through the same entries.

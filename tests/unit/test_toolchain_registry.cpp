@@ -247,15 +247,15 @@ UTest native_gcc_payload_follows_what_the_arch_actually_publishes{"ToolchainRegi
     expect(eq(gcc("linux", "x86_64", {"x86_64", "windows", "gnu"}), "mingw-cross-gcc"));
     expect(eq(gcc("macos", "aarch64", {"x86_64", "windows", "gnu"}), "mingw-cross-gcc"));
 
-    // Windows on ARM64 (design 2026-12-18 §11.1, W-F12): Arm's GCC is the machine's own, and the
-    // cross form of it on Linux and macOS arm64; the x86_64 MinGW GCCs build for x86_64 alone, so an
-    // x86_64 host has no MinGW GCC for it and an ARM64 Windows machine still builds x86_64 by winlibs.
+    // Windows on ARM64 (design 2026-12-18 §11.1, W-F12, W-F14): Arm's GCC is the machine's own, and
+    // no other host's (its cross toolchains need the host's libraries); the x86_64 MinGW GCCs build
+    // for x86_64 alone, so no other host has a MinGW GCC for it and an ARM64 Windows machine still
+    // builds x86_64 by winlibs.
     expect(eq(gcc("windows", "aarch64", none), "arm-mingw-gcc"));
     expect(eq(gcc("windows", "aarch64", {"aarch64", "windows", "gnu"}), "arm-mingw-gcc"));
-    expect(eq(gcc("linux", "aarch64", {"aarch64", "windows", "gnu"}), "arm-mingw-gcc"));
-    expect(eq(gcc("macos", "aarch64", {"aarch64", "windows", "gnu"}), "arm-mingw-gcc"));
     expect(eq(gcc("windows", "aarch64", {"x86_64", "windows", "gnu"}), "mingw-gcc"));
-    for (auto [os, arch] : { std::pair{ "linux", "x86_64" }, std::pair{ "windows", "x86_64" } }) {
+    for (auto [os, arch] : { std::pair{ "linux", "x86_64" }, std::pair{ "windows", "x86_64" },
+                             std::pair{ "linux", "aarch64" }, std::pair{ "macos", "aarch64" } }) {
         const auto chosen = gcc(os, arch, {"aarch64", "windows", "gnu"});
         expect(chosen != "mingw-cross-gcc" && chosen != "mingw-gcc" && chosen != "arm-mingw-gcc") << os << "-" << arch;
     }

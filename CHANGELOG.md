@@ -15,8 +15,8 @@
   picks the image and runner of the machine's architecture as the system names it (`IsWow64Process2`),
   not the one the environment gives a translated program. `gcc` for `aarch64-windows-gnu` is
   `arm-mingw-gcc`, Arm's GNU toolchain for Windows on Arm64 (a weekly snapshot pinned by its version,
-  its own MinGW-w64 CRT and libstdc++, exceptions by SJLJ), natively on Windows on ARM64 and as its
-  cross form on Linux and macOS arm64; another such GCC is named by `path:`. The `mingw-gcc-aarch64`
+  its own MinGW-w64 CRT and libstdc++, exceptions by SJLJ), on Windows on ARM64; another such GCC
+  is named by `path:`. The `mingw-gcc-aarch64`
   provider serves them, below `mingw-llvm`, so a build that names no GCC keeps llvm over the
   MinGW-w64 base (mcpp#1108). The x86_64 MinGW GCC payloads build for `x86_64-windows-gnu` alone. A
   GCC whose headers lie outside the layouts mcpp looks under, as Arm's lie under
@@ -196,6 +196,12 @@
 
 ### Fixed
 
+- `mcpp pack --pkg-format polyglot` over legs of two architectures with `--systems all` leads the file with
+  x86_64's Windows program, which Windows 11 on ARM64 runs translated, and reports `windows-aarch64` as not
+  covered, naming `--pkg-format single-file` for it; with openkal-platform 0.33.5's Windows ARM64 runner
+  the pack had been refused as holding two Windows programs (SPEC-014 §5.3 v2.12).
+- A GCC named by `path:` for `aarch64-windows-gnu` is built with: a row's pin is a capability only when the
+  providers that serve the row pair with one family between them, and this row's pair with llvm and gcc.
 - A message of several lines from xlings is written as its lines: its line breaks were read as the
   letter `n` (`synced 0 seconds agon  xim's snapshot was published …`).
 - A build program over a paired system is told its sysroot: `MCPP_TOOLCHAIN_SYSROOT`

@@ -82,8 +82,8 @@ UTest a_declared_family_keeps_the_providers_it_pairs_with{"TargetSelect/ADeclare
 
 UTest a_gcc_serves_windows_on_arm64_beside_the_mingw_base{"TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase", [] {
     // Without a declared family the MinGW-w64 base serves, as llvm's default does; a declared
-    // gcc (Arm's toolchain named by `path:`) takes the provider that pairs with it, on the
-    // machine itself and from another host.
+    // gcc (Arm's toolchain, or another named by `path:`) takes the provider that pairs with it,
+    // which Windows on ARM64 alone has (W-F14).
     const Ask arm{"aarch64-windows-gnu", "aarch64", "windows", "gnu", true};
     expect(eq(provider_of(on("windows-aarch64", arm)), "mingw-llvm"));
     target::Context gcc;
@@ -91,7 +91,7 @@ UTest a_gcc_serves_windows_on_arm64_beside_the_mingw_base{"TargetSelect/AGccServ
     auto g = on("windows-aarch64", arm, gcc);
     expect(eq(g.identity(), "aarch64-windows-gnu"));
     expect(eq(provider_of(g), "mingw-gcc-aarch64"));
-    expect(eq(provider_of(on("linux-aarch64", arm, gcc)), "mingw-gcc-aarch64"));
+    expect(ne(provider_of(on("linux-aarch64", arm, gcc)), "mingw-gcc-aarch64"));
     target::Context llvm;
     llvm.family = "llvm";
     expect(eq(provider_of(on("windows-aarch64", arm, llvm)), "mingw-llvm"));

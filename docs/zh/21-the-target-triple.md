@@ -545,7 +545,7 @@ system · `系统` 在机器上被找到，不是 mcpp 安装的 · `SDK` 平台
 | `*-linux-musl` | Linux（任意架构）、Windows（仅同架构） | musl 的 payload 是自包含的 |
 | `*-linux-gnu` | Linux，且仅同架构 | 还需要本机架构的 `xim:glibc` / `xim:linux-headers` |
 | `x86_64-windows-gnu` | Linux 与 Windows 经 gcc 载荷；每一台宿主经 MinGW-w64 基座包 | 一个身份，只在分发层按宿主拆分；没有 gcc 载荷之处，`mingw-llvm` 提供者以 clang 与 `xim:mingw-w64-sysroot`（llvm-mingw 的目标侧：UCRT 上的 MinGW-w64、libc++、compiler-rt）服务它 |
-| `aarch64-windows-gnu` | llvm：每一台宿主经 MinGW-w64 基座包；声明 gcc 时：Windows on ARM64、Linux 与 macOS arm64 经 `arm-mingw-gcc` 载荷 | 那里的 gcc 由 `mingw-gcc-aarch64` 提供者服务（*2026.12.20.1+*）：Arm 的 Windows on Arm64 GNU 工具链，或以 `path:` 指名的其他自有排布的 GCC |
+| `aarch64-windows-gnu` | llvm：每一台宿主经 MinGW-w64 基座包；声明 gcc 时：Windows on ARM64 经 `arm-mingw-gcc` 载荷 | 那里的 gcc 由 `mingw-gcc-aarch64` 提供者服务（*2026.12.20.1+*）：Arm 的 Windows on Arm64 GNU 工具链，或以 `path:` 指名的其他自有排布的 GCC |
 | `*-freebsd` | 每一台宿主，经平台 | 行是内置的；平台为每个身份指名 FreeBSD 基座包（`xim:x86_64-freebsd-sysroot`、`xim:aarch64-freebsd-sysroot`），以 `[target.<行>] platform` 或该行满足的任一选择器（`[target.freebsd]`、`cfg(os = "freebsd")`）选择；其他平台包的提供者不与所选平台竞争 |
 | `*-freebsd-musl` | 每一台宿主，经依赖图 | openkal-platform 的 hosted 部分（0.28.0）：openkal-freebsd 的 standalone 形态之上的 openkal-musl，一个静态程序；未为 `<arch>-freebsd` 选平台时，该请求取这一身份（2026.11.10.2+），正如非 Mac 宿主上的 `aarch64-macos` 取 musl 身份 |
 | `x86_64-windows-msvc` | Windows | MSVC 是在机器上被找到的 |

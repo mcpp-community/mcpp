@@ -116,7 +116,8 @@ $ mcpp toolchain install llvm 23.1.3
 Linux x86_64 上为 `x86_64-linux-musl` 的 `gcc` 是 `musl-gcc`，其他主机上是 `x86_64-linux-musl-gcc`；为
 `x86_64-windows-gnu` 的 `gcc` 在 Windows 上是 `mingw-gcc`，其他主机上是 `mingw-cross-gcc`；为 `aarch64-windows-gnu` 的
 `gcc` 是 `arm-mingw-gcc`，即 Arm 的 Windows on Arm64 GNU 工具链（周快照，以版本 `gcc@17.0.0-<日期>` 固定；异常为 SJLJ），
-在 Windows on ARM64 上原生运行，在 Linux 与 macOS arm64 上是它的交叉形式 *（2026.12.20.1+）*。条目陈述的载荷名
+在 Windows on ARM64 上运行；Arm 为 Linux 与 macOS arm64 构建的交叉工具链依赖宿主的库（glibc 2.38、libz 与 libzstd；
+Homebrew 的 libzstd），不作为载荷 *（2026.12.20.1+）*。条目陈述的载荷名
 （`musl-gcc@16.1.0`、`emsdk@6.0.9`）可直接使用，`mcpp toolchain list` 也经同一组条目识别已安装的载荷。
 
 平台包以同样的键陈述自己的条目（`[[platform.payload]]`，[35 —— 平台](35-platforms.md)）；选择了该平台的构建先询问它的条目，
