@@ -2836,9 +2836,10 @@ std::optional<std::string> unbuilt_carrier(const mcpp::platform::Resolved& platf
     // A CARRIER THAT NAMES NO HOSTS EXISTS WHERE THE PLATFORM'S RUNNER DOES: it is
     // the runner's program with an image inside, and `runner.hosts` states where
     // the platform's programs exist. A row this mcpp builds is not thereby a
-    // system the platform implements (aarch64-windows-gnu builds; openkal-windows
-    // is an x86_64 implementation). Asked first, since it is the reason where
-    // both hold (mcpp#1085: an i686 leg on Windows named the unbuilt row).
+    // system the platform implements (i686-windows-msvc builds; openkal-windows
+    // implements x86_64 and, from openkal-platform 0.33.5, aarch64). Asked first,
+    // since it is the reason where both hold (mcpp#1085: an i686 leg on Windows
+    // named the unbuilt row).
     const auto pair = std::format("{}-{}", system, arch);
     auto const* c = platform.active ? mcpp::manifest::platform::carrier_for(platform.fields, pair) : nullptr;
     auto const& run = platform.fields.runner;

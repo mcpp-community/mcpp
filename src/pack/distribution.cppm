@@ -50,8 +50,16 @@ std::expected<void, std::string> write_zip(const std::filesystem::path& root,
 // CRC-32 checked; a member whose path is absolute or holds `..`, one that lies
 // under a link member, and a link whose target leaves the tree are refused,
 // before anything is written; the links are made after every file.
+//
+// Two members whose paths differ in case alone are one file on a file system
+// that ignores case (APFS, NTFS). `portable` refuses them, as a package is
+// installed on such machines too; `here` refuses them only where the file
+// system of `into` holds them as one, for an archive read on this machine alone
+// (a test archive: the one a writer before 2026.12.20.1 made, holding mwrap's
+// `LICENSE.txt` and `LICENSE.TXT` beside one test, runs on Linux).
+enum class Names { portable, here };
 std::expected<std::filesystem::path, std::string>
-unpack(const std::filesystem::path& package, const std::filesystem::path& into);
+unpack(const std::filesystem::path& package, const std::filesystem::path& into, Names names = Names::portable);
 
 // A member path as `unpack` compares it: two paths that differ in case alone
 // are one member, as a file system that ignores case (APFS, NTFS) sees them.
@@ -868,18 +876,40 @@ std::expected<std::vector<Member>, std::string> tar_members(std::string_view b) 
     return out;
 }
 
+// Whether the file system of `dir`, an empty directory, holds two names that
+// differ in case alone as one file: a probe named in capitals, asked for in
+// small letters. A probe that cannot be written answers yes, the portable answer.
+bool ignores_case(const fs::path& dir) {
+    const auto upper = dir / ".MCPP-CASE-PROBE";
+    if (!spit(upper, "")) return true;
+    const bool one = mcpp::libs::path_identity::same(upper, dir / ".mcpp-case-probe");
+    std::error_code ec;
+    fs::remove(upper, ec);
+    return one;
+}
+
 // The members created under `into`, and nothing outside it. Every path is
 // checked before anything is written: none twice, none under a link member,
 // no link whose target leaves the tree. Then the directories and the files
 // are written, and the links made last, so no member is written through one.
-std::expected<void, std::string> place(const std::vector<Member>& members, const fs::path& into) {
-    // Compared `folded`: on a file system that ignores case `A/B` is `a/b`.
+std::expected<void, std::string> place(const std::vector<Member>& members, const fs::path& into, Names names) {
+    // A path is compared as spelled, then `folded`: on a file system that
+    // ignores case `A/B` is `a/b`, and `names` says whether that is every
+    // machine's or this one's. A link, and what lies under it, are compared
+    // folded on every machine.
     std::set<std::string> paths, links;
+    std::map<std::string, std::string_view> byFold;
+    std::optional<std::pair<std::string_view, std::string_view>> caseAlone;
     for (auto const& m : members) {
-        if (!paths.insert(folded(m.path)).second)
+        if (!paths.insert(m.path).second)
             return std::unexpected(std::format("'{}' is in the archive twice", m.path));
+        if (auto [at, fresh] = byFold.emplace(folded(m.path), m.path); !fresh && !caseAlone)
+            caseAlone.emplace(at->second, m.path);
         if (m.kind == 'l') links.insert(folded(m.path));
     }
+    if (caseAlone && (names == Names::portable || ignores_case(into)))
+        return std::unexpected(std::format("'{}' is in the archive twice: '{}' differs from it in case alone",
+                                           caseAlone->second, caseAlone->first));
     for (auto const& m : members) {
         for (auto slash = m.path.find('/'); slash != std::string::npos; slash = m.path.find('/', slash + 1))
             if (links.contains(folded(m.path.substr(0, slash))))
@@ -926,7 +956,7 @@ std::expected<void, std::string> place(const std::vector<Member>& members, const
 
 }  // namespace
 
-std::expected<fs::path, std::string> unpack(const fs::path& package, const fs::path& into) {
+std::expected<fs::path, std::string> unpack(const fs::path& package, const fs::path& into, Names names) {
     std::error_code ec;
     if (fs::is_directory(package, ec)) return package;
     if (!fs::is_regular_file(package, ec))
@@ -973,7 +1003,7 @@ std::expected<fs::path, std::string> unpack(const fs::path& package, const fs::p
         members = tar_members(plain);
     }
     if (!members) return std::unexpected(std::format("{}: {}", name, members.error()));
-    if (auto r = place(*members, into); !r) return std::unexpected(std::format("{}: {}", name, r.error()));
+    if (auto r = place(*members, into, names); !r) return std::unexpected(std::format("{}: {}", name, r.error()));
     // The archive's one top-level directory (a link there is none).
     std::vector<fs::path> tops;
     for (auto const& e : fs::directory_iterator(into, ec))

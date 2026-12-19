@@ -184,6 +184,7 @@ cmdline = "0.0.2"
 | `x86_64-windows-musl` | preview |
 | `x86_64-windows-msvc` | verified |
 | `i686-windows-msvc` | preview |
+| `aarch64-windows-msvc` | preview |
 | `aarch64-macos` | verified |
 | `x86_64-macos` | planned |
 | `aarch64-macos-musl` | preview |

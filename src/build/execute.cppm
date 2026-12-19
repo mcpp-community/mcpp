@@ -287,7 +287,7 @@ std::expected<Opened, std::string> open(const fs::path& archive, const fs::path&
         return std::unexpected(std::format("no test archive at {}", archive.string()));
     fs::remove_all(into, ec);
     fs::create_directories(into, ec);
-    auto root = mcpp::pack::distribution::unpack(archive, into);
+    auto root = mcpp::pack::distribution::unpack(archive, into, mcpp::pack::distribution::Names::here);
     if (!root) return std::unexpected(root.error());
     std::ifstream in(*root / std::string(kManifestName), std::ios::binary);
     auto doc = nlohmann::json::parse(in, nullptr, false);

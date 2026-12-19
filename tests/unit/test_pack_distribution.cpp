@@ -526,6 +526,38 @@ UTest a_zip_creates_nothing_outside_its_root{"PackUnpack/AZipCreatesNothingOutsi
     expect(eq(slurp(*ok / "l/x"), "content"));
 }};
 
+// Two members that differ in case alone: a package refuses them, as a file
+// system that ignores case holds them as one; an archive read on this machine
+// alone holds both where this file system tells them apart (a test archive a
+// writer before 2026.12.20.1 made, with mwrap's `LICENSE.txt` and `LICENSE.TXT`).
+UTest names_that_differ_in_case_alone{"PackUnpack/NamesThatDifferInCaseAlone", [] {
+    Tmp t;
+    write(t.path / "lower", "imgui");
+    write(t.path / "upper", "freetype");
+    const auto zip = zip_of(t.path, "case.zip", { { "pkg/LICENSE.txt", t.path / "lower", false, {} },
+                                                  { "pkg/LICENSE.TXT", t.path / "upper", false, {} } });
+    auto portable = d::unpack(zip, t.path / "portable");
+    expect(fatal(!portable));
+    if (auto&& failed = expect(ne(portable.error().find("in case alone"), std::string::npos)); !failed)
+        failed << portable.error();
+    expect(fs::is_empty(t.path / "portable")) << "something was written";
+
+    // This file system's answer, read here as a file named in capitals asked for in small letters.
+    write(t.path / "probe" / "A", "");
+    const bool ignoresCase = fs::exists(t.path / "probe" / "a");
+    auto here = d::unpack(zip, t.path / "here", d::Names::here);
+    if (ignoresCase) {
+        expect(fatal(!here));
+        expect(ne(here.error().find("in case alone"), std::string::npos)) << here.error();
+        expect(fs::is_empty(t.path / "here")) << "something was written";
+    } else {
+        if (auto&& failed = expect(fatal(bool(here))); !failed) failed << here.error();
+        expect(eq(slurp(*here / "LICENSE.txt"), "imgui"));
+        expect(eq(slurp(*here / "LICENSE.TXT"), "freetype"));
+        expect(!fs::exists(t.path / "here" / ".MCPP-CASE-PROBE")) << "the probe was left behind";
+    }
+}};
+
 // Every truncation of a zip, and every byte of it changed, is an error or a
 // tree, never a read past the archive.
 UTest a_truncated_or_corrupt_zip_is_an_error{"PackUnpack/ATruncatedOrCorruptZipIsAnError", [] {

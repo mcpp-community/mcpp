@@ -179,7 +179,10 @@
   reads the answer there; okrun cross-built for `aarch64-windows-gnu` lacked 37 names before.
 - A test archive whose tests carry two files of one name in different case (`LICENSE.txt` beside
   `LICENSE.TXT`, as the mwrap collection's notices do) keeps both, under the rule the archive's reader
-  compares names by: the reader refused the archive as holding one file twice.
+  compares names by: the reader refused the archive as holding one file twice. The reader of a test
+  archive refuses two names that differ in case alone only where the file system it unpacks into
+  holds them as one, so an archive an earlier release wrote runs on Linux; a package is refused
+  for them on every system, as before.
 - The released form, an ok image, reuses a machine's xlings: who owns its home is asked of the system
   (`mcpplibs.os` 0.4.16), where the image answered "not known" for every directory and the home was
   refused as one whose owner cannot be read; a `[xlings] upstream` was refused the same way.
