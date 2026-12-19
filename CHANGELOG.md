@@ -8,6 +8,12 @@
 
 ### Added
 
+- Windows on ARM64 (design 2026-12-18 §11.1): `aarch64-windows-msvc` is a preview row the msvc probe
+  serves (`Hostarm64/arm64` on an ARM64 machine, `Hostx64/arm64` from an x86_64 one), and a
+  `windows-aarch64` host defaults to `llvm@23.1.3`, natively, for the MSVC ABI or, without a usable MSVC,
+  for `aarch64-windows-gnu` over the MinGW-w64 base (SPEC-016 §2.2 v1.12). A package's Windows launcher
+  picks the image and runner of the machine's architecture as the system names it (`IsWow64Process2`),
+  not the one the environment gives a translated program.
 - A build that stops after a failure names what it waits for: five seconds into `Stopping`, each step
   still running is written once, with its process (mcpp#1094).
 - `mcpp test '!<text>'` leaves out the tests and parts whose name contains `<text>`: beside other

@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-016 |
 | 标题 | 目标与提供者：行、提供者、选择、平台定义的行、报告与锁 |
-| 状态 | 评审中 v1.10 |
-| 版本 | 1.10 |
-| 最后修改 | 2026-11-27 |
-| 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1 |
+| 状态 | 评审中 v1.12 |
+| 版本 | 1.12 |
+| 最后修改 | 2026-12-20 |
+| 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1；v1.12 条款 mcpp >= 2026.12.20.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`、`.agents/docs/2026-11-09-target-model-design.md`、`.agents/docs/2026-11-10-cross-platform-ecosystem-design.md`、`.agents/docs/2026-11-12-ecosystem-architecture-optimization-design.md`、`.agents/docs/2026-11-22-kernel-interface-and-derived-state-ecosystem-design.md` |
 | 相关 issue | mcpp#911、mcpp#913 |
 | 相关规范 | [SPEC-001](package-identity.md)（引用文法）、[SPEC-002](target-side.md)（层与能力）、[SPEC-013](platforms.md)（平台的语句）、[SPEC-014](packaging.md)（打包）、[SPEC-015](target-sets.md)（目标集合） |
@@ -92,6 +92,11 @@
   `aarch64-freebsd-musl`）由 openkal 提供者经 openkal-platform 服务（0.26.0 起，openkal-freebsd 0.1.0 发布后，mcpp >= 2026.11.10.2；mcpp 2026.11.12.1 钉 0.27.1）。
 - 32 位 hosted 行（`i686-linux-musl`、`i686-linux-gnu`、`i686-openkal`）为 planned（v1.1）：请求按 planned 拒绝，而非按
   未知目标；显式的 `[target.<身份>] toolchain` 可提前启用。
+- ARM64 的 Windows（v1.12）：`aarch64-windows-msvc` 为 preview 行，由 msvc 提供者服务，与 `x86_64-windows-msvc`、
+  `i686-windows-msvc` 同一探测；`aarch64-windows-gnu` 由 `mingw-llvm` 服务。没有 `aarch64-windows-musl` 行：openkal-musl
+  的 C 环境（`presents = "posix"`、LP64）在 PE 上靠 clang 的 `x86_64-pc-cygwin`，clang 23 在 aarch64 COFF 上没有 LP64 的
+  环境，该身份不能实现。宿主 `windows-aarch64` 的缺省工具链是 `llvm@23.1.3`：有可用 MSVC 时面向 MSVC ABI，否则
+  以 `aarch64-windows-gnu` 为目标。
 
 ### 2.3 系统表（v1.2）
 
@@ -290,3 +295,4 @@
 | 1.10 | 2026-11-27 | mcpp 2026.11.27.1（mcpp#907）：行的 `dlopen-static-tls`；内置 glibc 行为 512 |
 | 1.9 | 2026-11-23 | mcpp 2026.11.23.1（设计 2026-11-22 §3.4、§3.17）：系统表的 `kernel-abi`（测量、载荷布局、包）与 `interfaces`；`MCPP_KERNEL_ABI_INTERFACES` 在系统供给该层时取系统表的 `interfaces`；裸机行的 `--target` 取 `clang-triple`，平台定义的裸机行不写机器描述时也给出目标（mcpp#1006）；平台定义的行取其提供者的 `linkage` |
 | 1.11 | 2026-12-13 | `[package] observes = ["mcpp:kernel-abi"]`：构建程序被告知该层而不需求它；`MCPP_KERNEL_ABI` 与 `MCPP_KERNEL_ABI_PROVIDER` |
+| 1.12 | 2026-12-20 | mcpp 2026.12.20.1（设计 2026-12-18 §11.1）：`aarch64-windows-msvc` 为 preview 行；宿主 `windows-aarch64` 的缺省工具链；`aarch64-windows-musl` 不能实现的理由（§2.2） |

@@ -35,6 +35,10 @@ host-aware:
   it looked, and records the pair as the machine's default. Once both halves
   are present, `mcpp toolchain default llvm@23.1.3` moves the machine to the
   MSVC ABI.
+- Windows on ARM64 *(2026.12.20.1+)* uses `llvm@23.1.3`, native: for the MSVC
+  ABI (`aarch64-windows-msvc`) with a usable MSVC, otherwise with target
+  `aarch64-windows-gnu` (the MinGW-w64 base package: UCRT, libc++, static by
+  default); no GCC payload runs there.
 - Android (Termux) uses the default of GNU/Linux on its architecture: on
   aarch64, `llvm@23.1.3` with the managed glibc. Android 10 or later is
   required (the shell is reached as `/bin/sh`), with xlings 2026.10.10.2 or

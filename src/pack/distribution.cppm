@@ -1207,11 +1207,11 @@ int main(int argc, char** argv) {{
     std::string me = self ? self->string() : std::string();
     std::ranges::replace(me, '\\', '/');
     const fs::path top = self ? fs::path(me).parent_path().parent_path() : fs::current_path();
-    std::string machine = os::env::get("PROCESSOR_ARCHITEW6432").value_or(
-                          os::env::get("PROCESSOR_ARCHITECTURE").value_or(""));
-    for (auto& c : machine) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    std::string arch = machine == "AMD64" || machine == "X86_64" ? "x86_64"
-                           : machine == "ARM64" || machine == "AARCH64" ? "aarch64" : machine;
+    // The machine's architecture, not this program's: the launcher is an x86_64
+    // program, which Windows 11 on ARM64 runs translated, and the machine is
+    // asked of the system (IsWow64Process2, through mcpplibs.os), not read from
+    // the environment the translation is given (design 2026-12-18 §11.1, W4).
+    std::string arch = os::machine::arch();
     std::error_code dec;
     // An architecture this machine also executes (the execution table, N23).
     for (auto const& [host, also] : kAlso)

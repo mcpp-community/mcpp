@@ -39,9 +39,6 @@ std::optional<std::filesystem::path> find_msvc_tools_dir();
 // Find MSVC STL's std.ixx module source file.
 std::optional<std::filesystem::path> find_std_module_source();
 
-// Find cl.exe (for future MSVC toolchain support).
-std::optional<std::filesystem::path> find_cl();
-
 // Lowest -std= level MSVC STL builds the `std` module at.
 //
 // microsoft/STL#3945 ("Supporting `import std;` in C++20") was fixed by
@@ -600,19 +597,6 @@ std::optional<std::filesystem::path> find_std_module_source() {
         auto stdIxx = *tools / "modules" / "std.ixx";
         if (std::filesystem::exists(stdIxx))
             return stdIxx;
-    }
-    return std::nullopt;
-}
-
-std::optional<std::filesystem::path> find_cl() {
-    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
-        auto tools = find_msvc_tools_dir();
-        if (!tools) return std::nullopt;
-
-        // cl.exe is at <tools>/bin/Hostx64/x64/cl.exe
-        auto cl = *tools / "bin" / "Hostx64" / "x64" / "cl.exe";
-        if (std::filesystem::exists(cl))
-            return cl;
     }
     return std::nullopt;
 }
