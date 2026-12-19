@@ -803,7 +803,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 
 **版本。** mcpp 与 xlings 的这一版都是 2026.12.20.1。xlings 2026.12.19.1 已经发布，仍是索引的客户端下限与复用的下限；`mcpp.toml`、`version.cppm` 与 CHANGELOG 里 mcpp 自己的版本改为 2026.12.20.1，说 xlings 版本的地方不变。
 
-**原则。** 引擎给出通用的能力：Windows ARM64 作为宿主和作为目标，三条路线都是数据行，引擎不偏向哪一条。缺的工具链与载荷作为包进 xim-pkgindex。外部开发者与构建插件在 `mcpp.toml`、`config.toml` 与插件里选路线。mcpp 自己的分发物（okrun、启动器、xlings 的 door）走 openkal 的排布，在 openkal 与 mcpp 的生态里闭环（AGENTS.md §2：机制在引擎，事实在数据）。
+**原则。** 引擎给出通用的能力：Windows ARM64 作为宿主和作为目标，三条路线都是数据行，引擎不偏向哪一条。缺的工具链与载荷作为包进 xim-pkgindex。外部开发者与构建插件在 `mcpp.toml`、`config.toml` 与插件里选路线。mcpp 自己的分发物（okrun、启动器、xlings 的 door）在编译器能实现处走 openkal 的排布，在 openkal 与 mcpp 的生态里闭环（windows-aarch64 上不能，见 W2）（AGENTS.md §2：机制在引擎，事实在数据）。
 
 **事实。**「实测」指本轮测过，「代码」指读的是 2026-12-20 的主线。
 
@@ -817,14 +817,15 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | W-F6 | Windows 上一个包只有一个 `bin/<name>.exe`：mcpp 的启动器按 `PROCESSOR_ARCHITEW6432`、`PROCESSOR_ARCHITECTURE` 取机器架构，再启动 `libexec/<loader>/windows-<arch>/` 下的 runner；xlings 的 `bin/xlings.exe` 就是 door，door 链入 libokrun，镜像在 door 的进程里运行 | 代码 |
 | W-F7 | Windows ARM64 的调用约定里，被调者保存的寄存器与 AAPCS64 相同，x18 留给 TEB；ok 镜像的 aarch64 一腿以 `-ffixed-x18` 编译。openkal-musl 的 aarch64 `setjmp` 与 COFF 的声明语法都能直接用在 aarch64 PE 上；PE 独有的是 `musl-generated/x86_64-pe`（setjmp 记录与 `syscall.h`）与 compiler-rt 的 `x86_64/chkstk.S`。openkal 的运行时在 PE 上读 DWARF 的展开表（mcpp 为整个图给出 `-fdwarf-exceptions`），不用 SEH；clang 23.1.3 对 `aarch64-w64-windows-gnu` 加 `-fdwarf-exceptions` 产出 `.eh_frame` 与 `.cfi_personality` | 代码；末一句实测 |
 | W-F8 | GitHub 有托管的 `windows-11-arm` runner；Windows 11 ARM 以仿真运行 x64 程序，Windows 10 ARM 不能 | 文档 |
+| W-F9 | clang 23.1.3 没有 aarch64 COFF 上 LP64 的环境：`aarch64-pc-cygwin`、`aarch64-unknown-cygwin`、`aarch64-*-windows-cygnus` 都定义 `_WIN32`，`long` 为 4 字节，没有 `__unix__`；`x86_64-pc-cygwin` 是 LP64 并定义 `__unix__`。openkal-musl 的 `[c-abi]`（`presents = "posix"`、LP64）在 PE 上靠后者实现（`cenv.cppm`，只在 x86_64 上测过），所以在 aarch64 上不能实现：以 openkal-platform 的 hosted 排布构建 `aarch64-windows-musl` 被引擎拒绝（「the Cygwin-flavoured realisation is measured on x86_64 only」） | 实测 |
 
 **决定。** 每条给出采用的方案与理由。
 
-- **W1 三条路线都是数据行。** `aarch64-windows-gnu`（MinGW-w64 与 UCRT）已有；新增 `aarch64-windows-musl`（openkal-musl 在 openkal-windows 之上，provider `openkal`）与 `aarch64-windows-msvc`（MSVC 的 ABI）。理由：一个目标是什么由数据说；引擎的改动只是去掉写死的 x64（W-F3），不新增分支。
-- **W2 mcpp 自己的 runner、启动器与 door 用 `aarch64-windows-musl`。** 理由：与 x86_64 是同一种排布（x86_64 的 okrun 由 openkal-platform 的 hosted 排布构建），运行时依赖不随架构变化，openkal-platform 的 hosted 声明对 Windows 两个架构都成立。不采用 okrun 走 gnu（W-F2 实测已能链接）：同一个 runner 在两个架构上会是两种排布。
+- **W1 能实现的路线都是数据行。** `aarch64-windows-gnu`（MinGW-w64 与 UCRT）已有；新增 `aarch64-windows-msvc`（MSVC 的 ABI）。`aarch64-windows-musl` 不加：编译器给不出它的 C 环境（W-F9），一行被引擎拒绝的数据不是能力；clang 有了 aarch64 上 LP64 的 COFF 环境时，它是一行数据加平台的一个 hosted 目标。理由：一个目标是什么由数据说；引擎的改动只是去掉写死的 x64（W-F3），不新增分支。
+- **W2 mcpp 自己的 runner 与 door 在 windows-aarch64 上用 `aarch64-windows-gnu`。** 起初的方案是 `aarch64-windows-musl`，与 x86_64 的 okrun 同一种 openkal 排布；W-F9 的测量否定了它：clang 23.1.3 编译不出 openkal-musl 在 aarch64 PE 上要的 LP64 与 POSIX 的环境。采用 gnu 的理由：它是用户的同一条路线，W-F2 已实测链接；它依赖的 UCRT 是 Windows 10 起的系统组件，libc++ 静态链接，程序只依赖系统。x86_64 的 runner 保持 openkal 的排布。启动器（`bin/<name>.exe`）按 W4 仍是 x86_64 的，不需要 aarch64 的一份。
 - **W3 宿主载荷是原生的。** llvm 23.1.3 的 windows-aarch64 包由上游的发布包转成 xlings-res 的包；ninja 1.13.2-mcpp.1 增加 windows-aarch64 的构建；msvc 与 windows-sdk 的载荷加入 ARM64 的 vsix 与库。理由：Windows 10 ARM 不能仿真 x64，仿真的编译器明显更慢，其他宿主的载荷都是原生的。
 - **W4 Windows 包仍是一个 `bin/<name>.exe`。** 包同时带两个架构的原生 runner 与 door（`libexec/<loader>/windows-<arch>/`）。`bin/<name>.exe` 是 x86_64 的；在 ARM64 机器上，它按原生机器的架构把执行交给原生的那一个，镜像不在仿真里运行。理由：无论包怎样解开，结果都一样（安装脚本、索引的 okb、解开的 bundle、自更新），不需要安装时再选一次。代价是 Windows 11 ARM 上多一次经仿真的启动，由 VW2 测量。不采用的两种：安装时放置原生的 `bin/<name>.exe`，因为每一条安装路径都要会选；ARM64X 的二进制，因为 MinGW 的链接还不能产出。
-- **W5 okrun 交叉构建。** openkal-image 的发布矩阵在 x86_64 机器上为 `aarch64-windows-musl` 交叉构建 okrun，在 `windows-11-arm` 上运行两个架构的镜像。理由：交叉构建是 mcpp 的通用能力，runner 不依赖一台 ARM 构建机。
+- **W5 okrun 交叉构建。** openkal-image 的发布矩阵在 x86_64 机器上为 `aarch64-windows-gnu` 交叉构建 okrun，在 `windows-11-arm` 上运行两个架构的镜像。理由：交叉构建是 mcpp 的通用能力，runner 不依赖一台 ARM 构建机。
 
 **任务与依赖。**
 
@@ -832,11 +833,10 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 |---|---|---|
 | WT0 | `mcpplibs.os` 0.4.16（V24）：发布，进 mcpp-index；base 与 xlings 重新钉它 | — |
 | WT1 | openkal-windows 0.24.2：导入库按目标机器生成；C 库的 sysroot 带有导入库时不生成；CI 构建 aarch64 一行并在 `windows-11-arm` 上运行；发布，进 mcpp-index | — |
-| WT2 | openkal-musl：aarch64 PE 的生成头与 PE 行；openkal-llvm-runtime：aarch64 PE 的 chkstk（`aarch64/chkstk.S`）与 libunwind 的 aarch64 PE 分支；各自发布，进 mcpp-index | WT1 |
-| WT3 | openkal-platform：hosted 的目标加入 `aarch64-windows-musl`，runner 的宿主加入 `windows-aarch64`；发布，进 mcpp-index | WT2 |
-| WT4 | openkal-image 0.8.3：okrun 的 windows-aarch64 发布包（W5）、GitCode 镜像、xim-pkgindex 的 okrun 条目 | WT3 |
+| WT2、WT3 | （不做）openkal-musl、openkal-llvm-runtime 与 openkal-platform 的 aarch64 PE：编译器给不出所需的环境（W-F9） | — |
+| WT4 | openkal-image 0.8.3：okrun 的 windows-aarch64 发布包（`aarch64-windows-gnu`，W2、W5）、GitCode 镜像、xim-pkgindex 的 okrun 条目；openkal-platform 的 runner 宿主加入 `windows-aarch64` | WT1 |
 | WT5 | 载荷（W3）：llvm 23.1.3 与 ninja 1.13.2-mcpp.1 的 windows-aarch64 包，msvc 与 windows-sdk 的 ARM64 部分；xlings-res 的两个镜像，xim-pkgindex 的条目 | — |
-| WT6 | mcpp 引擎：`MCPP_TOOLCHAIN_SYSROOT` 取 paired sysroot（W-F2 a）；`aarch64-windows-musl` 与 `aarch64-windows-msvc` 两行；`windows-aarch64` 的缺省值与执行表（以 VW 的实测为据）；去掉 `find_cl()`，clang 读 cl 版本时取原生宿主目录；启动器按原生机器的架构选 runner（W4）；bundle 带 windows-aarch64 的 runner；`windows-11-arm` 的 CI 车道；SPEC-016 的行、docs/21 的中英文、CHANGELOG | WT1、WT3、WT5 |
+| WT6 | mcpp 引擎：`MCPP_TOOLCHAIN_SYSROOT` 取 paired sysroot（W-F2 a）；`aarch64-windows-msvc` 一行；`windows-aarch64` 的缺省值与执行表（以 VW 的实测为据）；去掉 `find_cl()`，clang 读 cl 版本时取原生宿主目录；启动器按原生机器的架构选 runner（W4）；bundle 带 windows-aarch64 的 runner；`windows-11-arm` 的 CI 车道；SPEC-016 的行、docs/21 的中英文、CHANGELOG | WT1、WT4、WT5 |
 | WT7 | xlings 2026.12.20.1：`mcpplibs.os` 0.4.16；windows-aarch64 的 door 以交叉构建产出，x86_64 的 door 在 ARM64 上把执行交给它（W4）；`quick_install.ps1` 接受 ARM64；`windows-11-arm` 的 CI；发布、索引条目（配方的 autoupdate 表加入 windows aarch64） | WT0、WT4 |
 | WT8 | mcpp 2026.12.20.1：libxlings 钉 v2026.12.20.1，`mcpplibs.os` 0.4.16；CI 全绿，合入，发布，索引条目 | WT6、WT7 |
 
@@ -846,13 +846,12 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 |---|---|---|
 | VW1 | `windows-11-arm` 上 aarch64 的 okrun 运行 mcpp 与 xlings 的 aarch64 镜像 | `--version`、`self env`、一次构建都成功 |
 | VW2 | x86_64 的 `bin/<name>.exe` 在 ARM64 上经仿真启动，交给原生的 runner 或 door | 被选中的是 aarch64；记下多出的启动时间 |
-| VW3 | `aarch64-windows-musl`：C 与 C++ 的程序（异常、线程、文件、子进程）在 `windows-11-arm` 上运行 | 退出码与输出 |
 | VW4 | `aarch64-windows-gnu`：从 Linux 交叉构建与在 `windows-11-arm` 上原生构建，各自运行 | 同上 |
 | VW5 | `aarch64-windows-msvc`：`msvc@system` 与 xim 的 msvc 载荷各构建一次并运行 | 同上，`Hostarm64` 被选中 |
 | VW6 | mcpp 在 `windows-11-arm` 上：`self init`，以缺省的工具链构建、运行、测试并打包一个工程 | 全部成功，载荷是原生的 |
 | VW7 | xlings 在 `windows-11-arm` 上：`quick_install.ps1` 安装，安装一个包，`self update` | 全部成功 |
 
-**发布顺序。** 在 §11 的次序里插入：WT0 与 WT1 至 WT4 的家族发布在第 1 步；WT5 的载荷在第 3 步之前进索引；xlings 2026.12.20.1 是第 2 步，mcpp 2026.12.20.1 是第 3 步。下限检查（check-floor-servable）不受影响：下限仍是 2026.12.19.1。
+**发布顺序。** 在 §11 的次序里插入：WT0、WT1 与 WT4 的家族发布在第 1 步；WT5 的载荷在第 3 步之前进索引；xlings 2026.12.20.1 是第 2 步，mcpp 2026.12.20.1 是第 3 步。下限检查（check-floor-servable）不受影响：下限仍是 2026.12.19.1。
 
 ## 12. 未决
 
