@@ -13,7 +13,9 @@
   `windows-aarch64` host defaults to `llvm@23.1.3`, natively, for the MSVC ABI or, without a usable MSVC,
   for `aarch64-windows-gnu` over the MinGW-w64 base (SPEC-016 §2.2 v1.12). A package's Windows launcher
   picks the image and runner of the machine's architecture as the system names it (`IsWow64Process2`),
-  not the one the environment gives a translated program.
+  not the one the environment gives a translated program. The released bundle carries the runner for
+  `windows-aarch64` (openkal-platform 0.33.5, okrun 0.8.3), and the release candidate is installed and
+  run on Windows 11 Arm.
 - A build that stops after a failure names what it waits for: five seconds into `Stopping`, each step
   still running is written once, with its process (mcpp#1094).
 - `mcpp test '!<text>'` leaves out the tests and parts whose name contains `<text>`: beside other
@@ -114,10 +116,11 @@
   file also takes `flock`.
 - mcpp's module wrappers are the `mcpplibs.mwrap` collection's features (`libc`, `zlib`, `zstd`,
   `xz`) instead of the four archived per-library packages; `mcpplibs.cmdline` is 0.6.0 and
-  `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.4`, the
-  openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, with openkal-image 0.8.2 (okrun starts
-  what a name's launch record states; the runner states `argv0`) and openkal-linux 0.28.2 (a lock
-  over a whole file also takes `flock`), and a package's launchers are built over that release of
+  `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.5`, the
+  openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, with openkal-image 0.8.3 (okrun starts
+  what a name's launch record states; the runner states `argv0`; the runner exists on Windows on
+  ARM64), openkal-linux 0.28.2 (a lock over a whole file also takes `flock`) and openkal-windows
+  0.24.2, and a package's launchers are built over that release of
   `mcpplibs.os`. mcpp is built from source by 2026.12.13.2 or later.
 - docs/30 and the agent sheet write every `build.mcpp` with `import mcpp;` and `import std;`: no
   standard header and no hand-printed `mcpp:` line, as the chapter recommends (mcpp#1083).
@@ -140,7 +143,7 @@
   provider's state files: the registry's indexes are recorded in `registry/.mcpp-registry.json`, a
   project's environment is declared in a generated `.mcpp/xlings.toml` with its state in
   `.mcpp/.xlings/`, and an earlier `.mcpp/.xlings.json` is removed once.
-- The builtin registry's entry is the pinned okrun (`okrun@0.8.2`, a `[[default]]` of the built-in
+- The builtin registry's entry is the pinned okrun (`okrun@0.8.3`, a `[[default]]` of the built-in
   table): every name an environment of the registry provides is a link to okrun with a launch record
   beside it, and the registry holds no xlings program. A registry an earlier mcpp made takes the
   entry on its first run: okrun is installed, the names follow it, and `registry/bin/xlings` is

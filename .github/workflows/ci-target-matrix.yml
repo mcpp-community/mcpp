@@ -467,11 +467,13 @@ jobs:
           # release fails this step until the matrix covers it. macOS x86_64 is
           # carried and verified by the release's candidate run on an Intel
           # runner, and not scanned here: the matrix has no Intel macOS row.
-          UNSCANNED="macos-x86_64"
+          # Windows on ARM64 (2026.12.20.1) is carried and verified the same way,
+          # by the candidate run on Windows 11 Arm; the matrix has no row of it.
+          UNSCANNED="macos-x86_64 windows-aarch64"
           ship=$(grep -oE 'libexec/okrun/(linux|macos|windows)-(x86_64|aarch64)/okrun' \
                    .github/workflows/release-build.yml \
                  | sed -E 's#libexec/okrun/##; s#/okrun##; s/^macos-aarch64$/macos-arm64/' \
-                 | grep -vxF "$UNSCANNED" | sort -u)
+                 | grep -vxF -f <(tr ' ' '\n' <<<"$UNSCANNED") | sort -u)
           scanned=$(awk -F'\t' 'NF>=11 {print $2}' tests/matrix/expected.tsv | sort -u)
           echo "release publishes: $(echo $ship)"
           echo "matrix declares:   $(echo $scanned)"

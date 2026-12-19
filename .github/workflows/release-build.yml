@@ -11,7 +11,7 @@ name: release-build
 #   mcpp-<version>.okb                     the images as one ok package, which xlings installs
 #
 # `pack` builds this release's engine natively with the pinned bootstrap and packs both forms with
-# it; `candidate` installs them on the five hosts and runs them. The artifact `release-openkal`
+# it; `candidate` installs them on the six hosts and runs them. The artifact `release-openkal`
 # holds every asset; release.yml creates the release from it, from its own run or from the run
 # that verified the tree.
 
@@ -123,7 +123,7 @@ jobs:
           for f in bin/mcpp bin/mcpp.exe lib/x86_64/mcpp.oke lib/aarch64/mcpp.oke \
                    libexec/okrun/linux-x86_64/okrun libexec/okrun/linux-aarch64/okrun \
                    libexec/okrun/macos-aarch64/okrun libexec/okrun/macos-x86_64/okrun \
-                   libexec/okrun/windows-x86_64/okrun.exe; do
+                   libexec/okrun/windows-x86_64/okrun.exe libexec/okrun/windows-aarch64/okrun.exe; do
             test -f "$ROOT/$f" || { echo "::error::the bundle holds no $f"; exit 1; }
           done
           env -u MCPP_HOME "$ROOT/bin/mcpp" --version | grep -qx "mcpp $V"
@@ -197,6 +197,8 @@ jobs:
           # The bundle's runner for Intel Macs; no release before the bundle served them.
           - { host: macos-x86_64,   runner: macos-15-intel,   upgrade: false }
           - { host: windows-x86_64, runner: windows-latest,   upgrade: false }
+          # Windows on ARM64 (design 2026-12-18 §11.1): the bundle's runner for it from 2026.12.20.1.
+          - { host: windows-aarch64, runner: windows-11-arm,  upgrade: false }
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read

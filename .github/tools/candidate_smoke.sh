@@ -25,10 +25,17 @@ case "$(uname -s)" in
   Darwin*)              os=macos;   exe=    ;;
   *)                    os=linux;   exe=    ;;
 esac
-case "$(uname -m)" in
-  x86_64|amd64|AMD64)  arch=x86_64 ;;
-  aarch64|arm64|ARM64) arch=aarch64 ;;
-  *) fail "unsupported architecture $(uname -m)" ;;
+machine=$(uname -m)
+# Git Bash on Windows 11 Arm is an x86_64 program, and `uname -m` names the architecture it is
+# translated to (measured: PROCESSOR_ARCHITECTURE=AMD64 there); the machine's is the system's.
+if [[ "$os" == windows ]]; then
+  machine=$(powershell.exe -NoProfile -NonInteractive -Command \
+    '[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture' | tr -d '\r')
+fi
+case "$machine" in
+  x86_64|amd64|AMD64|X64)    arch=x86_64 ;;
+  aarch64|arm64|ARM64|Arm64) arch=aarch64 ;;
+  *) fail "unsupported architecture $machine" ;;
 esac
 
 # The hosts that build (docs/21): every runner of the bundle starts mcpp, and Intel macOS has no
