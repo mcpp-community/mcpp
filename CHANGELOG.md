@@ -14,7 +14,7 @@
   for `aarch64-windows-gnu` over the MinGW-w64 base (SPEC-016 §2.2 v1.12). A package's Windows launcher
   picks the image and runner of the machine's architecture as the system names it (`IsWow64Process2`),
   not the one the environment gives a translated program. `gcc` for `aarch64-windows-gnu` is
-  `arm-mingw-gcc`, Arm's GNU toolchain for Windows on Arm64 (a weekly snapshot pinned by its version,
+  `arm-mingw-gcc`, Arm's GNU toolchain for Windows on Arm64 (`gcc@17.0.0-2026.12.19`, a weekly snapshot named by Arm's release,
   its own MinGW-w64 CRT and libstdc++, exceptions by SJLJ), on Windows on ARM64; another such GCC
   is named by `path:`. The `mingw-gcc-aarch64`
   provider serves them, below `mingw-llvm`, so a build that names no GCC keeps llvm over the

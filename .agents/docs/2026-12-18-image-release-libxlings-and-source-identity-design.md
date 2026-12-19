@@ -823,6 +823,9 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | W-F11 | `windows-11-arm` 上的 Git Bash 是 x64 程序：`PROCESSOR_ARCHITECTURE` 为 `AMD64`，`uname -m` 给出仿真的架构；机器的架构由系统回答（`RuntimeInformation.OSArchitecture`、`IsWow64Process2`） | 实测 |
 | W-F12 | GCC 的 aarch64 MinGW 目标：`aarch64-*-mingw*` 自 15.1 在 `config.gcc` 里；16.2 与 master 的 `config/aarch64/cygming.h` 定义 `TARGET_SEH 0` 与 `DWARF2_UNWIND_INFO 0`，异常走 SJLJ：Arm 的周构建（arm/gnu-toolchain-for-windows-on-arm64，预发布，GCC 17.0.0，上游 binutils、GCC、MinGW 的当周提交；Windows ARM64 原生的 zip，Linux aarch64 与 macOS arm64 宿主的交叉包）的 `libgcc.a` 有 `_Unwind_SjLj_*`，`libstdc++.a` 有 `__gxx_personality_sj0`，并带 `bits/std.cc`。异常可用，没有 SEH 的互操作（跨非 GCC 的帧展开）。winlibs（下载页 974 个包）与 mingw-builds（16.2.0）只有 i686 与 x86_64。x86_64 的 GCC 16.2.0（winlibs r3）已是 xim 的 `mingw-gcc` 与无 MSVC 时的缺省 | 代码、上游发布与 Arm 包的符号（实测） |
 | W-F13 | Arm 的快照 2026.12.15 与 2026.12.19 在 `windows-11-arm` 上：`bits/std.cc`、带异常的命名模块与主程序都能编译，`-static` 链接出 ARM64 的 PE 并运行，跨模块抛出的异常被捕获。`std::print` 的 Windows 控制台函数在 `libstdc++exp.a` 里（libstdc++ 的文档如此；mcpp 在每条 MinGW GCC 的链接行给出 `-lstdc++exp`）。它以 `--enable-version-specific-runtime-libs` 配置：头文件与 `std.cc` 在 `lib/gcc/aarch64-w64-mingw32/17.0.0/include/c++/`，`-print-file-name=libstdc++.modules.json` 给出同一目录下 libstdc++ 的模块清单。mcpp 以 `path:` 指名它时，`aarch64-windows-gnu` 的 pin 被当作能力而拒绝：判定只看行的第一个提供者（`mingw-llvm`，只与 llvm 配对） | 实测（draft PR 上的临时车道） |
+| W-F15 | `windows-11-arm` 上 x86_64 的 mcpp 经仿真运行时，宿主答为 `windows-x86_64`（进程的架构）：声明 gcc 时 `mingw-llvm` 因族不配对、`mingw-gcc-aarch64` 因宿主不在其 `hosts` 而都不可得，选择取了第一个候选 `mingw-llvm`，`path:` 的 Arm GCC 因缺 llvm 载荷的 C 库被拒绝（`ConventionUnreplaced`）。改正后同一仿真的 mcpp 以 `path:` 构建、运行并测试模块工程，两个快照都通过（W14） | 实测（draft PR mcpp#1109） |
+| W-F16 | xim-pkgindex 的更新器把 `-` 后 7 到 40 个十六进制字符读作提交快照，没有发布次序：`17.0.0-20261219` 被判为无序，`latest` 不成立（`ci_candidates / scan`）；`17.0.0-2026.12.19` 是有序的预发布，在更新器、xlings 的 semver 与 libxpkg 中次序一致 | 实测（更新器的 `ordered()`） |
+| W-F17 | xlings 的两套匹配对版本后缀的读法不同：catalog 的 semver 把 `16.1.0-musl` 读作预发布（前缀范围不含它），xvm 的 `use` 按 `.` 切分比较前缀，`use gcc 16.1` 同时匹配 `16.1.0` 与 `16.1.0-musl`，两者数值相等，次序取决于它们原来的位置。索引中 10 个配方（6 个 JDK、musl、3 个 gcc flavor）各自手写 `<version>-<flavor>`；11 个配方在加载时按 `os.arch()` 删掉另一架构没有的版本 | 代码 |
 | W-F14 | Arm 同一发布的交叉工具链依赖宿主：Linux aarch64 宿主的 `cc1`、`cc1plus`、`lto1` 需要 glibc 2.38、`libz.so.1` 与 `libzstd.so.1`（解释器 `/lib/ld-linux-aarch64.so.1`），其 tar 包含硬链接（`g++` 与 `c++`）；macOS arm64 宿主的 `cc1plus` 链接 `/opt/homebrew/opt/zstd/lib/libzstd.1.dylib`，没有 Homebrew 的 zstd 不能启动。Windows on ARM64 的原生工具链在 `windows-11-arm` 的干净 runner 上直接运行（W-F13） | 实测（readelf、llvm-objdump） |
 
 **决定。** 每条给出采用的方案与理由。
@@ -839,6 +842,11 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 - **W10 行的 pin 是否为能力，看服务该行的全部提供者。** 服务该行的提供者合起来只与一个族配对时，pin 是能力，声明别的族被拒绝；`aarch64-windows-gnu` 的 `mingw-llvm` 与 `mingw-gcc-aarch64` 分别与 llvm、gcc 配对，声明 gcc 是选择提供者，不是与 pin 冲突（W-F13）。理由：能力是行的事实，不是它第一个提供者的事实；平台定义的提供者同样计入。
 - **W11 JSON 一处读、一处转义。** mcpp 读其他程序写的 JSON（xlings 的事件、测试协议、构建记录、模块清单）与以文本写出的 JSON 的转义，都经 `mcpp.libs.json_fields`（`nlohmann.json` 之上）；xlings 的事件每行解析一次，由带类型的事件供所有使用者读取。xlings 侧，包内为某系统携带的 door 的位置只由 `xlings.entry.resolve` 的 `door_of` 与其逆 `package_of` 给出。理由：手写的读者把多行消息的 `\n` 读成 `n`，同一功能的多份实现彼此漂移。
 - **W12 polyglot 文件以 x86_64 的 Windows 程序在前。** openkal-platform 0.33.5 有了 windows-aarch64 的 runner，`--systems all` 的 polyglot 有两条腿的 Windows 程序，而一个文件只能以一个 PE 开头；`all` 时取 x86_64 腿的程序，其余腿的 Windows 程序写为未覆盖并指名 `--pkg-format single-file`；明确写出的请求仍被拒绝。理由：Windows 11 on ARM64 以转译运行 x86_64 的程序（W-F8），反之不成立；未覆盖沿用单文件行的同一报告（SPEC-014 §5.3 第 2 条）。
+- **W14 声明的族在无候选可得时仍然选择，以路径指名的工具链是工程自带的。** 选择在无候选可得时取第一个与声明的族配对的候选，而不是全部候选的第一个；`path:` 指名的工具链与 `[target.<T>] toolchain` 一样不因无提供者可得被拒绝（SPEC-016 §4 第 4 条）。理由：显式选择在回落时同样成立；`host-cannot-serve` 的诊断建议以路径指名交叉工具链，随后又拒绝了它（W-F15）。
+- **W15 Arm 的快照以其发布命名：`17.0.0-2026.12.19`。** 版本是 GCC 的预发布，预发布部分是 Arm 的发布名；资源以新版本重新发布（同一字节、新的顶层目录），旧的 `17.0.0-20261219` 在 GitHub 删除，GitCode 无删除接口而保留，索引从未引用它。理由：更新器、xlings 与 libxpkg 对它的次序一致（W-F16），出处可读。
+- **W16 请求在宿主架构的版本中回答（libxpkg 0.0.79 §4.4、§4.7，xlings 的 catalog）。** 不写版本、范围与前缀在条目服务宿主架构的版本中选择，没有时在全部版本中选择以便安装指名架构；`latest` 所指版本没有该架构的构建时取该架构最新的版本并说明；写明的版本就是它。理由：一个平台的表包含各架构的版本，11 个配方用加载时删除版本得到这个回答（W-F17）；规则只改变原先被拒绝的请求。
+- **W17 flavor 是声明的维度（libxpkg 0.0.79 §7.2，xlings 的 xvm）。** `xvm.add(name, { flavor })` 在一处组成 `<version>-<flavor>` 并随注册记录 flavor；不带 flavor 的请求在不带 flavor 的版本中选择，只有它们都不匹配时才在带 flavor 的版本中选择，只有一个 flavor 匹配时取它，多个时指名而不选择；以 flavor 结尾的请求在该 flavor 内选择；`latest` 同理。理由：flavor 与预发布同形而两套匹配读法不同（W-F17）；存储的键不变，已有的 home 不迁移；把提供者放进标识（方案 C）的语义与此相同，但要迁移 xvm 的数据库与工作区记录。
+- **W18 汇总入口与具体包（xim-pkgindex）。** `gcc` 在 Windows 上只以 deps 选择具体包：x86_64 的 15.1.0（mingw-w64）与 16.2.0（mingw-gcc，`latest`），aarch64 的 17.0.0-2026.12.19（arm-mingw-gcc）；汇总入口不注册程序，被它选中的包以不带 flavor 的版本注册 GCC 一组，其他注册该组的包以 flavor 注册，带目标前缀的名字以包的版本注册；CI 检查同一平台与架构上 `(程序, 版本)` 只有一个配方注册。11 个配方删去加载时的删除并在条目里写明架构，10 个配方改用 `flavor =`，索引的客户端下限升到 2026.12.20.1（旧客户端的 `xvm.add` 不认识 `flavor`）。理由：一个程序名、多个发行的唯一规则；`mingw-w64` 的带前缀名字以其包版本 13.0.0 注册，是已知的例外，保留不改（改它要让已安装的用户重新注册）。
 - **W13 `arm-mingw-gcc` 只发布 Windows on ARM64 的原生工具链。** xim 的包与 mcpp 的载荷行、`mingw-gcc-aarch64` 提供者的宿主都只有 `windows-aarch64`；Linux 与 macOS arm64 上 `aarch64-windows-gnu` 仍走 llvm 与 MinGW-w64 base，声明 gcc 时以 `host-cannot-serve` 拒绝。理由：交叉工具链依赖宿主的库（W-F14），作为载荷会违背封闭性（宿主依赖必须包进 xpkg），而它们的封装（Linux 以 `selfcontain` 重写加载器与 rpath、macOS 以 `install_name_tool` 改写并重新签名）需要在那两种宿主上实测；mcpp#1108 的需求是 Windows on ARM64 上原生的 GCC。xim 的资源工厂以 `tools/res/build.sh arm-mingw-gcc` 从 Arm 的发布包得到它（`revision.py` 给根部平铺的 zip 加顶层目录，压缩字节不变）。
 
 **任务与依赖。**
@@ -866,7 +874,9 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | VW7 | xlings 在 `windows-11-arm` 上：`quick_install.ps1` 安装，安装一个包，`self update` | 全部成功 |
 | VW8 | Arm 的 GCC 在 `windows-11-arm` 上：编译器单独构建 `import std`、跨模块异常并运行；mcpp 以 `path:` 为 `aarch64-windows-gnu` 构建、运行、测试一个模块工程 | 程序输出期望的行；mcpp 找到 libstdc++ 的模块清单所指的 `std.cc` |
 
-**发布顺序。** 在 §11 的次序里插入：WT0、WT1 与 WT4 的家族发布在第 1 步；WT5 的载荷在第 3 步之前进索引；xlings 2026.12.20.1 是第 2 步，mcpp 2026.12.20.1 是第 3 步。下限检查（check-floor-servable）不受影响：下限仍是 2026.12.19.1。
+**发布顺序。** 在 §11 的次序里插入：WT0、WT1 与 WT4 的家族发布在第 1 步；WT5 的载荷在第 3 步之前进索引；libxpkg 0.0.79 与它在 mcpp-index 的条目在 xlings 之前；xlings 2026.12.20.1 是第 2 步，mcpp 2026.12.20.1 是第 3 步。xim-pkgindex 的整理（W18）与下限升到 2026.12.20.1 在 xlings 的索引条目被 main 发布之后（check-floor-servable）。
+
+**VW8 的结果。** `windows-11-arm`，快照 2026.12.19 与 2026.12.15：编译器单独构建 `import std`、跨模块异常并运行；mcpp（x86_64 构建经仿真）以 `path:` 为 `aarch64-windows-gnu` 构建、运行（`caught: from woa.risk`）并测试（1 passed）。仿真时宿主答为 x86_64，W14 之前被拒绝（W-F15）。
 
 ## 12. 未决
 

@@ -1035,7 +1035,7 @@ name = "toy-gcc-platform"
 version = "0.1.0"
 
 [platform]
-toolchain = "gcc@17.0.0-20261219"
+toolchain = "gcc@17.0.0-2026.12.19"
 
 [[platform.provider]]
 serves = ["aarch64-windows-gnu"]

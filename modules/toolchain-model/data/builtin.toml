@@ -696,7 +696,7 @@ name      = "mingw-gcc-aarch64"
 serves    = ["aarch64-windows-gnu"]
 priority  = 1
 hosts     = ["windows-aarch64"]
-toolchain = "gcc@17.0.0-20261219"
+toolchain = "gcc@17.0.0-2026.12.19"
 pairs     = ["gcc"]
 linkage   = "static"
 
