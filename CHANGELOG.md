@@ -137,8 +137,8 @@
   file also takes `flock`.
 - mcpp's module wrappers are the `mcpplibs.mwrap` collection's features (`libc`, `zlib`, `zstd`,
   `xz`) instead of the four archived per-library packages; `mcpplibs.cmdline` is 0.6.0 and
-  `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.5`, the
-  openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, with openkal-image 0.8.3 (okrun starts
+  `mcpplibs.os` 0.4.16. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.5`, the
+  openkal 0.27 group that `mcpplibs.os` 0.4.16 is built over, with openkal-image 0.8.3 (okrun starts
   what a name's launch record states; the runner states `argv0`; the runner exists on Windows on
   ARM64), openkal-linux 0.28.2 (a lock over a whole file also takes `flock`) and openkal-windows
   0.24.2, and a package's launchers are built over that release of
