@@ -90,35 +90,6 @@ import mcpp.libs.path_identity;   // tree_roots: the tree a driver's link leads 
 
 namespace mcpp::toolchain::clang {
 
-namespace {
-
-std::optional<std::string>
-json_string_value_after(std::string_view body, std::size_t start, std::string_view key) {
-    auto keyToken = std::string{"\""} + std::string(key) + "\"";
-    auto keyPos = body.find(keyToken, start);
-    if (keyPos == std::string_view::npos) return std::nullopt;
-
-    auto colon = body.find(':', keyPos + keyToken.size());
-    if (colon == std::string_view::npos) return std::nullopt;
-
-    auto quote = body.find('"', colon + 1);
-    if (quote == std::string_view::npos) return std::nullopt;
-
-    std::string out;
-    for (std::size_t i = quote + 1; i < body.size(); ++i) {
-        char c = body[i];
-        if (c == '"') return out;
-        if (c == '\\' && i + 1 < body.size()) {
-            out.push_back(body[++i]);
-        } else {
-            out.push_back(c);
-        }
-    }
-    return std::nullopt;
-}
-
-} // namespace
-
 bool matches_version_output(std::string_view firstLineLower,
                             std::string_view fullOutputLower) {
     return firstLineLower.find("clang version") != std::string::npos
@@ -146,34 +117,12 @@ std::optional<std::filesystem::path> find_libcxx_std_module_source(
     };
     const auto manifestAnswer = mcpp::toolchain::ask_driver(
         cxx_binary, words, "-print-library-module-manifest-path", env);
-    {
-        auto manifestPath = std::filesystem::path(manifestAnswer);
-        if (!manifestPath.empty() && std::filesystem::exists(manifestPath)
-            && take(manifestPath, "-print-library-module-manifest-path")) {
-            std::ifstream is(manifestPath);
-            std::stringstream ss;
-            ss << is.rdbuf();
-            auto body = ss.str();
-
-            std::size_t cursor = 0;
-            while (true) {
-                auto logical = body.find("\"logical-name\"", cursor);
-                if (logical == std::string::npos) break;
-                auto name = json_string_value_after(body, logical, "logical-name");
-                if (name && *name == "std") {
-                    auto src = json_string_value_after(body, logical, "source-path");
-                    if (src) {
-                        std::filesystem::path p = *src;
-                        if (p.is_relative())
-                            p = manifestPath.parent_path() / p;
-                        p = mcpp::libs::path_identity::given(p);
-                        if (std::filesystem::exists(p) && take(p, "-print-library-module-manifest-path")) return p;
-                    }
-                }
-                cursor = logical + 1;
-            }
-        }
-    }
+    if (const std::filesystem::path manifestPath(manifestAnswer);
+        !manifestPath.empty() && std::filesystem::exists(manifestPath)
+        && take(manifestPath, "-print-library-module-manifest-path"))
+        if (auto p = mcpp::toolchain::manifest_module_source(manifestPath, "std");
+            p && take(*p, "-print-library-module-manifest-path"))
+            return *p;
 
     // SECOND PROBE: ASK WHICH libc++ WILL BE LINKED, THEN LOOK BESIDE IT.
     //

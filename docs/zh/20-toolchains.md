@@ -1264,6 +1264,12 @@ mcpp 向 clang 驱动询问 `std` 模块源码的位置：先问模块清单
 （既非托管、也非以路径点名）不受此限。落在其外的答案不被采用，转问下一个问题；没有答案被采用时，
 `import std` 被拒绝，并列出每个未被采用的答案（2026.12.4.1+）。
 
+GCC 的 `std` 模块源码先在驱动上一级的 `include/c++/<version>/` 下查找，驱动名为
+`<triple>-g++` 时再在 `<triple>/include/c++/` 下查找；两处都没有时，向驱动询问 libstdc++
+的模块清单（`-print-file-name=libstdc++.modules.json`，GCC 15 及之后），由其 `source-path`
+给出该文件（2026.12.20.1+）。头文件位于 `lib/gcc/<triple>/<version>/include/c++/` 的工具链
+由清单回答，Arm 为 `aarch64-windows-gnu` 提供的 GCC 即是如此。
+
 ## 项目级版本锁定
 
 若工程需要锁定某个特定版本，而不依赖全局默认值，可在工程自己的 `mcpp.toml`

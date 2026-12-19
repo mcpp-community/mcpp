@@ -18,9 +18,12 @@
   its own MinGW-w64 CRT and libstdc++, exceptions by SJLJ), natively on Windows on ARM64 and as its
   cross form on Linux and macOS arm64; another such GCC is named by `path:`. The `mingw-gcc-aarch64`
   provider serves them, below `mingw-llvm`, so a build that names no GCC keeps llvm over the
-  MinGW-w64 base (mcpp#1108). The x86_64 MinGW GCC payloads build for `x86_64-windows-gnu` alone. The released bundle carries the runner for
-  `windows-aarch64` (openkal-platform 0.33.5, okrun 0.8.3), and the release candidate is installed and
-  run on Windows 11 Arm.
+  MinGW-w64 base (mcpp#1108). The x86_64 MinGW GCC payloads build for `x86_64-windows-gnu` alone. A
+  GCC whose headers lie outside the layouts mcpp looks under, as Arm's lie under
+  `lib/gcc/<triple>/<version>/include/c++/`, has its `std` module source read from libstdc++'s module
+  manifest (`-print-file-name=libstdc++.modules.json`), the one reader clang's manifest goes through.
+  The released bundle carries the runner for `windows-aarch64` (openkal-platform 0.33.5, okrun 0.8.3),
+  and the release candidate is installed and run on Windows 11 Arm.
 - A build that stops after a failure names what it waits for: five seconds into `Stopping`, each step
   still running is written once, with its process (mcpp#1094).
 - `mcpp test '!<text>'` leaves out the tests and parts whose name contains `<text>`: beside other

@@ -1460,6 +1460,14 @@ compiler of the host, neither managed nor named by path, is not held. An answer
 outside is not taken and the next question is asked. When no answer is taken,
 `import std` is refused naming each answer not taken (2026.12.4.1+).
 
+A GCC's `std` module source is looked for under `include/c++/<version>/` above
+the driver, then under `<triple>/include/c++/` for a driver named
+`<triple>-g++`; where neither holds it, the driver is asked for libstdc++'s
+module manifest (`-print-file-name=libstdc++.modules.json`, GCC 15 and later),
+whose `source-path` names the file (2026.12.20.1+). The manifest answers a
+toolchain whose headers lie under `lib/gcc/<triple>/<version>/include/c++/`,
+as in Arm's GCC for `aarch64-windows-gnu`.
+
 ## Project-Level Version Pinning
 
 If a project needs to pin a specific version rather than rely on the global default, declare it in the project's `mcpp.toml`:

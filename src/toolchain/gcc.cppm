@@ -125,6 +125,15 @@ std::optional<std::filesystem::path> find_std_module_source(
         }
     }
 
+    // The library's own answer, where neither layout above holds: libstdc++
+    // installs `libstdc++.modules.json` beside its libraries (GCC 15 and
+    // later), and the driver places it as it places them. Measured: Arm's GCC
+    // for aarch64-w64-mingw32 keeps its headers, std.cc among them, under
+    // lib/gcc/<triple>/<version>/include/c++/, a layout no guess here names.
+    if (const auto manifest = mcpp::toolchain::ask_driver(cxx_binary, {}, "-print-file-name=libstdc++.modules.json");
+        !manifest.empty())
+        if (auto p = mcpp::toolchain::manifest_module_source(manifest, "std")) return p;
+
     // Version-dir scan fallback: the header dir doesn't always equal the
     // full driver version (e.g. distro / MinGW-w64 builds using the major
     // version, or a patched banner). Any bits/std.cc under include/c++ is

@@ -38,6 +38,15 @@ std::string ask_driver(const std::filesystem::path& compiler, const std::vector<
 // `clang::tree_roots`). An empty list declares none and holds every file.
 bool inside_roots(const std::filesystem::path& file, const std::vector<std::filesystem::path>& roots);
 
+// The source of the module `logical` (`std`, `std.compat`) that a library's
+// module manifest names (`libc++.modules.json`, `libstdc++.modules.json`): its
+// `source-path`, read from the manifest's directory when relative. Empty when
+// the manifest cannot be read, names no such module, or names a file that is
+// not there. The manifest is the library's own answer to where its module
+// sources lie, whatever layout the toolchain was installed with.
+std::optional<std::filesystem::path> manifest_module_source(const std::filesystem::path& manifest,
+                                                            std::string_view logical);
+
 // Whether a build with this compiler can write compressed debug sections
 // (`-gz=zlib`): the linker its driver runs must read them. An `ld.lld` built
 // without zlib refuses `--compress-debug-sections` while clang says nothing
@@ -491,6 +500,55 @@ bool inside_roots(const std::filesystem::path& file, const std::vector<std::file
         const auto rel = spelled.lexically_relative(pi::given(root));
         return (!rel.empty() && *rel.begin() != "..") || pi::within(file, root);
     });
+}
+
+namespace {
+std::optional<std::string>
+json_string_value_after(std::string_view body, std::size_t start, std::string_view key) {
+    auto keyToken = std::string{"\""} + std::string(key) + "\"";
+    auto keyPos = body.find(keyToken, start);
+    if (keyPos == std::string_view::npos) return std::nullopt;
+
+    auto colon = body.find(':', keyPos + keyToken.size());
+    if (colon == std::string_view::npos) return std::nullopt;
+
+    auto quote = body.find('"', colon + 1);
+    if (quote == std::string_view::npos) return std::nullopt;
+
+    std::string out;
+    for (std::size_t i = quote + 1; i < body.size(); ++i) {
+        char c = body[i];
+        if (c == '"') return out;
+        if (c == '\\' && i + 1 < body.size()) {
+            out.push_back(body[++i]);
+        } else {
+            out.push_back(c);
+        }
+    }
+    return std::nullopt;
+}
+} // namespace
+
+std::optional<std::filesystem::path> manifest_module_source(const std::filesystem::path& manifest,
+                                                            std::string_view logical) {
+    std::ifstream is(manifest, std::ios::binary);
+    if (!is) return std::nullopt;
+    std::stringstream ss;
+    ss << is.rdbuf();
+    const auto body = ss.str();
+    for (std::size_t cursor = 0;;) {
+        const auto at = body.find("\"logical-name\"", cursor);
+        if (at == std::string::npos) return std::nullopt;
+        cursor = at + 1;
+        if (json_string_value_after(body, at, "logical-name") != logical) continue;
+        auto src = json_string_value_after(body, at, "source-path");
+        if (!src) continue;
+        std::filesystem::path p = *src;
+        if (p.is_relative()) p = manifest.parent_path() / p;
+        p = mcpp::libs::path_identity::given(p);
+        std::error_code ec;
+        if (std::filesystem::exists(p, ec)) return p;
+    }
 }
 
 std::expected<std::string, DetectError> run_capture(const std::vector<std::string>& argv,
