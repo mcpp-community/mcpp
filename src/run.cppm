@@ -191,6 +191,13 @@ struct Shell {
 };
 Shell shell(std::string_view command);
 
+// The argument vector that runs a build rule's command as ninja runs it: `shell` on POSIX; on
+// Windows the line CreateProcess is given, its first word the program and the rest read by the
+// program's own argument rules, with no command interpreter between, whose line ends at 8191
+// characters (mcpp.build.cmdlimits; measured: a split module compile's 8965-character line,
+// `The command line is too long.`).
+Shell rule_command(std::string_view command);
+
 // A command line mcpp composed as text and records as such (a std module's
 // build commands, kept in its metadata): its standard output read, its own
 // redirections deciding the rest, an empty standard input.
@@ -912,6 +919,14 @@ Shell shell(std::string_view command) {
     } else {
         return { { posix_shell(), "-c", std::string(command) }, false };
     }
+}
+
+Shell rule_command(std::string_view command) {
+    if (os::host() != os::platform::windows) return shell(command);
+    auto line = mcpp::build::command_line::windows_program_line(command);
+    // A line with no program is the interpreter's to refuse, with its own words.
+    if (line.empty()) return shell(command);
+    return { std::move(line), true };
 }
 
 RunResult capture_shell(std::string_view command, const Env& extraEnv, os::text::encoding text) {

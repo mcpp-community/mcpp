@@ -135,6 +135,12 @@ const std::string_view null_redirect   = (mcpplibs::os::host() == mcpplibs::os::
 std::vector<std::string> windows_shell_arguments(std::string_view command);
 std::string windows_shell_command_line(std::string_view command);
 
+// A command line given to CreateProcess, as ninja runs a rule's command on Windows: the program
+// (the first word, which ends at its closing quote or, unquoted, at white space; a backslash is no
+// escape in it) and the rest of the line as written, for the program's own argument rules. Empty
+// for a line with no program or an unclosed quote.
+std::vector<std::string> windows_program_line(std::string_view command);
+
 // An `env LD_LIBRARY_PATH=<dirs> ` prefix for a ninja command on Linux: the
 // toolchain's own runtime directories for a host process, without the
 // inherited value (which may carry a target program's). "" elsewhere and for
@@ -352,6 +358,27 @@ std::string windows_shell_command_line(std::string_view command) {
     std::string line = "cmd.exe";
     for (auto const& a : windows_shell_arguments(command)) line += " " + a;
     return line;
+}
+
+std::vector<std::string> windows_program_line(std::string_view command) {
+    constexpr std::string_view blank = " \t";
+    const auto start = command.find_first_not_of(blank);
+    if (start == std::string_view::npos) return {};
+    command.remove_prefix(start);
+    std::size_t end = 0;
+    std::vector<std::string> out;
+    if (command.front() == '"') {
+        end = command.find('"', 1);
+        if (end == std::string_view::npos || end == 1) return {};
+        out.emplace_back(command.substr(1, end - 1));
+        ++end;
+    } else {
+        end = std::min(command.find_first_of(blank), command.size());
+        out.emplace_back(command.substr(0, end));
+    }
+    if (const auto rest = command.find_first_not_of(blank, end); rest != std::string_view::npos)
+        out.emplace_back(command.substr(rest));
+    return out;
 }
 
 std::string clean_ld_library_path_prefix(const std::vector<std::filesystem::path>& dirs) {

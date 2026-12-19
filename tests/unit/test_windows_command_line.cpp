@@ -64,6 +64,28 @@ UTest shell_command_delivers_quoted_paths_verbatim{"WindowsCommandLine/ShellComm
     expect(eq(cmd_c_tail_under_slash_s(mcpp::build::command_line::windows_shell_command_line(command)), command));
 }};
 
+// A rule's command reaches CreateProcess as ninja gives it, with no interpreter and its 8191
+// characters between: the program is the first word, quoted or not, and the rest of the line is the
+// program's to read, byte for byte; a line with no program, or an unclosed quote, has none.
+UTest program_line_is_the_program_and_the_rest_as_written{"WindowsCommandLine/ProgramLineIsTheProgramAndTheRestAsWritten", [] {
+    using mcpp::build::command_line::windows_program_line;
+    const auto quoted = windows_program_line(R"(  "C:\Program Files\gcc\bin\g++.exe" "-IC:/a b" -c x.cpp)");
+    expect(fatal(eq(quoted.size(), 2u)));
+    expect(eq(quoted[0], std::string(R"(C:\Program Files\gcc\bin\g++.exe)")));
+    expect(eq(quoted[1], std::string(R"("-IC:/a b" -c x.cpp)")));
+    const auto bare = windows_program_line("C:/gcc/bin/g++.exe\t-c x.cpp");
+    expect(fatal(eq(bare.size(), 2u)));
+    expect(eq(bare[0], std::string("C:/gcc/bin/g++.exe")));
+    expect(eq(bare[1], std::string("-c x.cpp")));
+    const auto alone = windows_program_line("g++.exe ");
+    expect(fatal(eq(alone.size(), 1u)));
+    expect(eq(alone[0], std::string("g++.exe")));
+    const std::string longLine = "g++.exe " + std::string(9000, 'I');
+    expect(eq(windows_program_line(longLine).at(1).size(), 9000u));
+    expect(windows_program_line("   ").empty());
+    expect(windows_program_line(R"("C:\gcc\g++.exe -c x.cpp)").empty());
+}};
+
 // The POSIX half must keep its own convention — a shared helper that
 // silently applied Windows quoting on Linux would break every sh command.
 UTest posix_quoting_is_unaffected{"WindowsCommandLine/PosixQuotingIsUnaffected", [] {
