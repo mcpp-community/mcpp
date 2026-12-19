@@ -922,10 +922,12 @@ Shell shell(std::string_view command) {
 }
 
 Shell rule_command(std::string_view command) {
-    if (os::host() != os::platform::windows) return shell(command);
+    auto sh = shell(command);
+    // Where the interpreter reads its line as one string (Windows), CreateProcess is given the line
+    // itself; a line with no program is the interpreter's to refuse, with its own words.
+    if (!sh.one_string) return sh;
     auto line = mcpp::build::command_line::windows_program_line(command);
-    // A line with no program is the interpreter's to refuse, with its own words.
-    if (line.empty()) return shell(command);
+    if (line.empty()) return sh;
     return { std::move(line), true };
 }
 
