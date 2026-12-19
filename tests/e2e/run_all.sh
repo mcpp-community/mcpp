@@ -576,6 +576,7 @@ for c in run.get("cases", []):
     print(status, int(c.get("ms", 0)), c.get("program", c.get("id", "")), c.get("reason", ""))
 PY
 )"
+    run_id="$("$py" -c 'import json, sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$record" 2>/dev/null | tr -d '\r')" || run_id=""
     rm -f "$record"
     MTEST_REPORTED=0
     while read -r status ms name why; do
@@ -597,15 +598,20 @@ PY
             *) ((FAIL++)); FAILED_TESTS+=("$name"); report fail "$name" "$ms" "failed" ;;
         esac
     done <<<"$results"
-    # A FAILED SCRIPT'S OWN WORDS, IN THE LOG THAT REPORTS IT. mtest keeps the output in its store,
-    # which a CI log does not show: the `FAIL:` line a script prints names its criterion, and
-    # without it a failure on a runner reads the same whatever failed.
-    for failed in ${FAILED_TESTS[@]+"${FAILED_TESTS[@]}"}; do
-        name="${failed% (TIMEOUT)}"
-        echo "::group::$name: mtest explain"
-        (cd "$HERE" && "$E2E_MTEST" explain --case "$name" 2>&1 | tail -n 80) || true
-        echo "::endgroup::"
-    done
+    # A FAILED SCRIPT'S OWN WORDS, IN THE LOG THAT REPORTS IT. mtest keeps a failed program's output
+    # in its store (`runs/<run>/failures/<n>/`), which a CI log does not show and `mtest explain`
+    # does not print: the `FAIL:` line a script prints names its criterion, and without it a
+    # failure on a runner reads the same whatever failed.
+    if [[ -n "$run_id" ]]; then
+        for dir in "$HERE/.mtest/runs/$run_id/failures"/*/; do
+            [[ -f "$dir/program.json" ]] || continue
+            name="$("$py" -c 'import json, sys; print(json.load(open(sys.argv[1])).get("name", ""))' "$dir/program.json" | tr -d '\r')"
+            echo "::group::$name: its output"
+            tail -n 80 "$dir/out.txt" 2>/dev/null || true
+            tail -n 40 "$dir/err.txt" 2>/dev/null || true
+            echo "::endgroup::"
+        done
+    fi
     # A SET LEAVES OUT WHAT THE CHANGE DOES NOT AFFECT, AND THE REPORT SAYS SO.
     # The coverage check (rule R5) reads a test no report ran as uncovered; one
     # the set left out is `unaffected`: the full runs of main cover it. Every
