@@ -731,8 +731,8 @@ jobs:
           test "$(mcpp --version)" = "mcpp $MCPP_PIN"
 
       # ⑤ The only assertion a user actually cares about: it builds and runs.
-      #    Exercises the launcher's MCPP_HOME/MCPP_VENDORED_XLINGS pinning,
-      #    the bundled xlings, and a real toolchain bootstrap.
+      #    Exercises the launcher's MCPP_HOME pinning,
+      #    mcpp's own xlings, and a real toolchain bootstrap.
       - name: "Real use: mcpp new → run (toolchain bootstrap)"
         run: |
           set -euo pipefail

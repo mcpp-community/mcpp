@@ -54,14 +54,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           built=$(bash "$GITHUB_WORKSPACE/.github/tools/built_artifact.sh" "$MCPP" mcpp)
           echo "MCPP_FRESH=$built" >> "$GITHUB_ENV"
 
       - name: The engine's costs (bench, mtest Bench)
         shell: bash
         run: |
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           cd bench && MCPP="$MCPP_FRESH" "$MCPP_FRESH" test
 
       - uses: ./.github/actions/test-report

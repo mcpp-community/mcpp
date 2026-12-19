@@ -95,7 +95,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           "$XLINGS_BIN" config --mirror GLOBAL 2>/dev/null || true
           "$MCPP" self config --mirror GLOBAL 2>/dev/null || true
           # --strict: a key this bootstrap mcpp does not know is an error, not
@@ -132,7 +131,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           # shellcheck disable=SC2086 -- the input is a list of test paths
           "$MCPP" test ${{ inputs.gate }}
 
@@ -156,7 +154,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           # shellcheck disable=SC2086 -- the input is a list of test paths
           "$MCPP" test ${{ inputs.tests }} --no-run --archive "dist/mcpp-tests.tar.gz"
 

@@ -59,7 +59,6 @@ jobs:
         run: |
           set -euo pipefail
           export MCPP="$MCPP_UNDER_TEST"
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           "$MCPP" self config --mirror GLOBAL 2>/dev/null || true
           # These four read mcpp's MACHINE interface, so jq is not optional
           # here. Without it each one takes its own "nothing to compare" exit —
@@ -84,7 +83,6 @@ jobs:
         if: matrix.host == 'linux-aarch64'
         env:
           MCPP: ${{ env.MCPP_UNDER_TEST }}
-          MCPP_VENDORED_XLINGS: ${{ env.XLINGS_BIN }}
         run: bash .github/tools/check_aarch64_llvm_payload.sh
 
       - uses: actions/upload-artifact@v4
@@ -257,7 +255,6 @@ jobs:
         run: |
           set -uo pipefail
           export MCPP="$MCPP_UNDER_TEST"
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           want="$(awk -F'\t' -v h='${{ matrix.host }}' \
                     'NF>=11 && $2==h {print $4}' tests/matrix/expected.tsv \
                   | sort -u)"
@@ -283,7 +280,6 @@ jobs:
         run: |
           set -euo pipefail
           export MCPP="$MCPP_UNDER_TEST"
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           "$MCPP" self config --mirror GLOBAL 2>/dev/null || true
           # 编译器轴跟着**声明**走,不跟着「这台机器上装了什么」走。
           #
@@ -349,7 +345,7 @@ jobs:
           home=$(mktemp -d); work=$(mktemp -d); decoy=$(mktemp -d)
           printf '#!/bin/sh\necho "DECOY-NODE-WAS-RUN" >&2\nexit 97\n' > "$decoy/node"
           chmod +x "$decoy/node"
-          export MCPP_HOME="$home" MCPP_VENDORED_XLINGS="$XLINGS_BIN"
+          export MCPP_HOME="$home"
           "$MCPP_UNDER_TEST" self config --mirror GLOBAL >/dev/null 2>&1 || true
           mkdir -p "$work/src"
           printf '[package]\nname = "w"\nversion = "0.1.0"\n' > "$work/mcpp.toml"

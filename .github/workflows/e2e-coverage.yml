@@ -59,7 +59,7 @@ jobs:
         timeout-minutes: 240
         run: |
           set -euo pipefail
-          export MCPP="$MCPP_COVERED" MCPP_BOOT="$MCPP" MCPP_VENDORED_XLINGS="$XLINGS_BIN"
+          export MCPP="$MCPP_COVERED" MCPP_BOOT="$MCPP"
           export MCPP_E2E_TOOLCHAIN_MIRROR=GLOBAL
           "$MCPP" self config
           bash tests/e2e/run_all.sh || true

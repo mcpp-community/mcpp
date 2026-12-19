@@ -76,7 +76,6 @@ jobs:
           E2E_TEST_TIMEOUT: '1500'
         run: |
           export MCPP="$MCPP_SELF"
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           export MCPP_E2E_TOOLCHAIN_MIRROR=GLOBAL
           "$MCPP_SELF" self config --mirror GLOBAL
           bash tests/e2e/run_all.sh

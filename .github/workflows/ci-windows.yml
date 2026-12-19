@@ -59,10 +59,6 @@ jobs:
             echo "MCPP_TEST_SINCE=origin/$GITHUB_BASE_REF" >> "$GITHUB_ENV"
           fi
 
-      - name: The xlings the tests' mcpp uses
-        shell: bash
-        run: echo "MCPP_VENDORED_XLINGS=$(cygpath -w "$USERPROFILE/.xlings/subos/default/bin/xlings.exe")" >> "$GITHUB_ENV"
-
       # The unit and C++ e2e tests, longest first by main's measured history,
       # and on a re-run only what the attempt before failed (mcpp-unit). One
       # job: measured on 2026-11-14 the run takes 8 minutes of the job's 19, the
@@ -84,7 +80,6 @@ jobs:
       - name: Home and runner-cache paths preserve Unicode under a legacy Windows code page
         shell: bash
         run: |
-          export MCPP_VENDORED_XLINGS=$(cygpath -w "$USERPROFILE/.xlings/subos/default/bin/xlings.exe")
           # The tests as the step above built them (profile ci).
           MCPP="$MCPP_SELF" MCPP_TEST_PROFILE=ci python .github/tools/check_windows_home_legacy.py
 
@@ -211,10 +206,6 @@ jobs:
 
       # From the test archive build.yml wrote: with Visual Studio masked this
       # host builds nothing, so the case is built where it can be.
-      - name: The xlings the cases' mcpp uses
-        shell: bash
-        run: echo "MCPP_VENDORED_XLINGS=$XLINGS_BIN" >> "$GITHUB_ENV"
-
       - name: "No Visual Studio: fallback to winlibs GCC (e2e 182)"
         uses: ./.github/actions/e2e-cases
         with:
@@ -249,14 +240,12 @@ jobs:
 
       # Integration: the mcpp built from THIS PR's source ($MCPP_SELF, the
       # self-hosted binary) builds & runs a real external C++ project — xlings
-      # (openxlings/xlings ships its own mcpp.toml). MCPP_VENDORED_XLINGS only
-      # supplies the xlings package backend mcpp resolves deps through.
+      # (openxlings/xlings ships its own mcpp.toml).
       - name: "Integration: mcpp builds & runs xlings (openxlings/xlings)"
         shell: bash
         env:
           XLINGS_NON_INTERACTIVE: '1'
         run: |
-          export MCPP_VENDORED_XLINGS=$(cygpath -w "$USERPROFILE/.xlings/subos/default/bin/xlings.exe")
           "$GITHUB_WORKSPACE/.github/tools/git_clone_retry.sh" \
             --depth 1 --recurse-submodules \
             https://github.com/openxlings/xlings /tmp/xlings-src
@@ -273,8 +262,6 @@ jobs:
       - name: "Regression: mcpp survives open-empty-stdin (Windows hang fix)"
         shell: pwsh
         timeout-minutes: 15
-        env:
-          MCPP_VENDORED_XLINGS: ${{ env.XLINGS_BIN }}
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -306,7 +293,7 @@ jobs:
               $psi.RedirectStandardOutput = $true
               $psi.RedirectStandardError  = $true
               # By default the child inherits the parent's env (we did not
-              # touch $psi.Environment) so MCPP_VENDORED_XLINGS / PATH / etc.
+              # touch $psi.Environment) so PATH / etc.
               # propagate.
 
               $p = [System.Diagnostics.Process]::Start($psi)
@@ -354,7 +341,6 @@ jobs:
       - name: "Toolchain: LLVM — mcpp new → run"
         shell: bash
         run: |
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           TMP=$(mktemp -d)
           cd "$TMP"
           "$MCPP_SELF" new hello_win
@@ -365,10 +351,6 @@ jobs:
       # winlibs mirror): install → default → modules build/run → standalone
       # exe. Same flow as e2e 97 but as a visible CI step. Payload is cached
       # via the mcpp sandbox cache after the first run.
-      - name: The xlings the cases' mcpp uses
-        shell: bash
-        run: echo "MCPP_VENDORED_XLINGS=$XLINGS_BIN" >> "$GITHUB_ENV"
-
       - name: "Toolchain: MinGW — install → build → run (xim:mingw-gcc)"
         uses: ./.github/actions/e2e-cases
         with:
@@ -384,7 +366,6 @@ jobs:
       - name: "Toolchain: MSVC — detection & selection (msvc@system)"
         shell: bash
         run: |
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
 
           # Neutral cwd: the repo root's mcpp.toml [toolchain] would shadow
           # the global default in `toolchain list` / doctor output.
@@ -427,7 +408,6 @@ jobs:
       - name: "Paths: non-ASCII project directories on every toolchain row (mcpp#693)"
         shell: bash
         run: |
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           MCPP="$MCPP_SELF" bash .github/tools/check_unicode_paths.sh
 
       # GRAPHICS ON THIS HOST, BUILD ONLY, AND THAT IS THE WHOLE CLAIM.
@@ -448,7 +428,6 @@ jobs:
         shell: bash
         run: |
           set -e
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           cd "$GITHUB_WORKSPACE/examples/10-graphics/offscreen"
           # The toolchain is NAMED rather than inherited: leaving it to whatever
           # a neighbouring step happened to select makes this step's subject
@@ -540,7 +519,6 @@ jobs:
       - name: "Toolchain: LLVM — build mcpp (self-host)"
         shell: bash
         run: |
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           cp "$MCPP_SELF" /tmp/mcpp-fresh.exe
           MCPP=/tmp/mcpp-fresh.exe
           "$MCPP" toolchain default llvm@23.1.3

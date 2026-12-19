@@ -63,7 +63,9 @@ fi
 install_bundle "$bundle"
 got=$(env -u MCPP_HOME "$prefix/bin/mcpp$exe" --version)
 [[ "$got" == "mcpp $version" ]] || fail "the bundle's launcher answers '$got', not 'mcpp $version'"
-home=$(env -u MCPP_HOME "$prefix/bin/mcpp$exe" self env | awk -F'= *' '/^ *MCPP_HOME/ {print $2; exit}')
+# Read whole, not through a reader that stops early: a closed pipe ends the writer.
+env -u MCPP_HOME "$prefix/bin/mcpp$exe" self env > "$work/self-env.txt"
+home=$(awk -F'= *' '/^ *MCPP_HOME/ {print $2; exit}' "$work/self-env.txt")
 [[ -d "$home" ]] || fail "self env names no home: '$home'"
 [[ "$(cd "$home" && pwd -P)" == "$(cd "$prefix" && pwd -P)" ]] || fail "the home is $home, not the unpacked tree $prefix"
 build_project "the candidate's bundle"

@@ -50,7 +50,6 @@ jobs:
       - name: Build the candidate from this commit
         shell: bash
         run: |
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           "$MCPP" build
           exe=$(find target -name mcpp.exe -path '*/bin/*' -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
           test -n "$exe" || { echo "::error::no mcpp.exe under target/"; exit 1; }

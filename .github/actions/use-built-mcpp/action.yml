@@ -7,7 +7,7 @@ description: >
   Run it after bootstrap-mcpp or setup-macos-llvm, which restore the sandbox
   and install the released bootstrap. It exports MCPP_BOOT (that bootstrap),
   MCPP and MCPP_FRESH (this commit's binary, at an absolute path), and
-  MCPP_VENDORED_XLINGS, and sets the given mirror on xlings and on the binary.
+  sets the given mirror on xlings and on the binary.
 
   The binary is the one the build job produced, not a repackaging of it, so
   every consumer tests what a self-host build makes. On Linux that binary's

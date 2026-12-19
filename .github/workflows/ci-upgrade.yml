@@ -55,8 +55,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -x "$MCPP_VENDORED_XLINGS"
-          bash .github/tools/upgrade_lane.sh "${{ matrix.variant }}" "$MCPP_FRESH" "$MCPP_VENDORED_XLINGS"
+          test -x "$XLINGS_BIN"
+          bash .github/tools/upgrade_lane.sh "${{ matrix.variant }}" "$MCPP_FRESH" "$XLINGS_BIN"
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -48,7 +48,6 @@ jobs:
 
       - name: Build the candidate mcpp from this commit
         run: |
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           "$XLINGS_BIN" config --mirror GLOBAL 2>/dev/null || true
           "$MCPP" self config --mirror GLOBAL 2>/dev/null || true
           "$MCPP" build
@@ -82,7 +81,6 @@ jobs:
       - name: Build ${{ matrix.name }} with the candidate
         run: |
           export MCPP="$CANDIDATE"
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           # The project's commands do not see the name: mcpp has its xlings
           # above, and a project may give XLINGS_BIN its own meaning. xlings'
           # test kit reads it as the binary under test, so its tests drove the

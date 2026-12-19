@@ -44,7 +44,6 @@ jobs:
           sudo unshare --net -- sudo -u "$(id -un)" env \
             PATH="$PATH" HOME="$HOME" \
             MCPP_HOME="$RUNNER_TEMP/home-offline" \
-            MCPP_VENDORED_XLINGS="$MCPP_VENDORED_XLINGS" \
             bash -c 'set -euo pipefail
               if curl -sS -m 5 https://github.com > /dev/null 2>&1; then echo "::error::the namespace reaches the network"; exit 1; fi
               "$0" fetch --from "$1" --offline

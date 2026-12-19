@@ -105,7 +105,6 @@ jobs:
           # the verification that names the missing-capability case (the whole
           # reason this step exists is so a skipped shard does not read like a
           # passing one).
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           found=""
           for c in "${MCPP_HOME:-$HOME/.mcpp}"/registry/data/xpkgs/xim-x-mingw-gcc/16.2.0/bin/g++.exe \
                    "$HOME"/.xlings/data/xpkgs/xim-x-mingw-gcc/16.2.0/bin/g++.exe; do
@@ -141,7 +140,6 @@ jobs:
           # a real old binary.
           export MCPP_BOOT
           export MCPP="$MCPP_SELF"
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           export MCPP_E2E_TOOLCHAIN_MIRROR=GLOBAL
           "$MCPP_SELF" self config --mirror GLOBAL
           "$MCPP_SELF" toolchain default llvm@23.1.3
