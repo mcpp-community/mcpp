@@ -102,7 +102,7 @@ row aarch64-windows-gnu
   family windows
   pe/macho/wasm 100
   apple/ios/sim/android 0000
-  freestanding/openkal/own-sysroot/capability 0001
+  freestanding/openkal/own-sysroot/capability 0000
   musl/msvc/windows-gnu/x86_32 0010
   msvc-arch arm64
   nasm -

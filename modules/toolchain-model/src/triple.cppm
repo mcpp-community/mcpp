@@ -662,11 +662,25 @@ inline bool Triple::c_library_by_platform() const {
 // nothing else emits the target (bare metal, ok images, PE with musl, wasm) or
 // supplies its system (bionic). A provider that pairs with several families
 // (MinGW: gcc and clang) states a convention among them.
+// A ROW'S PIN IS A CAPABILITY WHEN ITS PROVIDERS PAIR WITH ONE FAMILY BETWEEN
+// THEM, not when its first one does: `aarch64-windows-gnu` is llvm's over the
+// MinGW-w64 base and gcc's through `mingw-gcc-aarch64`, so a declared gcc
+// chooses a provider rather than contradicting the pin (design 2026-12-18 W10).
+// A provider that names no family pairs with any.
 inline bool Triple::pin_is_capability() const {
     const auto s = str();
-    for (auto const& k : kKnownTargets)
-        if (k.canonical == s) return k.provider && k.provider->pairs.size() == 1;
-    return is_freestanding() || is_openkal() || (is_pe() && is_musl()) || is_wasm() || is_android();
+    const auto known = std::ranges::find(kKnownTargets, s, &TargetInfo::canonical);
+    if (known == std::ranges::end(kKnownTargets))
+        return is_freestanding() || is_openkal() || (is_pe() && is_musl()) || is_wasm() || is_android();
+    if (!known->provider) return false;
+    std::vector<std::string_view> families;
+    for (auto const* p : mcpp::toolchain::target::providers()) {
+        if (!mcpp::toolchain::target::serves(*p, s)) continue;
+        if (p->pairs.empty()) return false;
+        for (auto f : p->pairs)
+            if (std::ranges::find(families, f) == families.end()) families.push_back(f);
+    }
+    return families.size() == 1;
 }
 
 inline const TargetInfo* find_known_target(const Triple& t) {

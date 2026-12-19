@@ -6,6 +6,7 @@ import std;
 import mcpplibs.mtest;
 import mcpp.toolchain.target_schema;
 import mcpp.toolchain.target_select;
+import mcpp.toolchain.triple;
 
 using namespace mcpplibs::mtest;
 namespace target = mcpp::toolchain::target;
@@ -94,6 +95,12 @@ UTest a_gcc_serves_windows_on_arm64_beside_the_mingw_base{"TargetSelect/AGccServ
     target::Context llvm;
     llvm.family = "llvm";
     expect(eq(provider_of(on("windows-aarch64", arm, llvm)), "mingw-llvm"));
+    // The row's providers pair with two families between them, so its pin is a convention a
+    // declared gcc may replace, not a capability; a row whose providers pair with one stays one.
+    namespace tr = mcpp::toolchain::triple;
+    expect(!tr::parse("aarch64-windows-gnu")->pin_is_capability());
+    expect(tr::parse("wasm32-emscripten")->pin_is_capability());
+    expect(tr::parse("riscv64-none-elf")->pin_is_capability());
 }};
 
 UTest an_explicit_identity_is_not_replaced{"TargetSelect/AnExplicitIdentityIsNotReplaced", [] {
