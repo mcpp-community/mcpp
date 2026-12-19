@@ -93,7 +93,8 @@ int run_exec(const std::vector<std::string>& argv, const Env& extraEnv = {},
 // replaced), so it owns the terminal, its signals and its exit status as it
 // would if the shell had started it. Returns only when it could not be
 // started: 127, under the contract above. Elsewhere the program is started in
-// a unit bound to mcpp and mcpp ends with its status.
+// a unit bound to mcpp, a request to end mcpp is passed on to it, and mcpp ends
+// with its status.
 int run_foreground(const std::vector<std::string>& argv, const Env& extraEnv = {},
                    int* spawn_error = nullptr);
 
@@ -284,6 +285,8 @@ std::map<int, std::function<void()>>& cleanups() {
 }
 
 std::atomic<bool> g_finishing{false};
+// mcpp has become the program `run_foreground' started: a request to end is that program's.
+std::atomic<bool> g_handedOver{false};
 
 // A started program, ended with mcpp at a request for as long as this lives.
 // One that ends while mcpp ends at a request (it was asked to, below) leaves
@@ -723,6 +726,11 @@ void install() {
     if (!os::interrupt::available()) return;
     std::thread([] {
         while (!os::interrupt::wait()) {}
+        // WHERE NO IMAGE IS REPLACED (an ok image, Windows) mcpp waits for the program it became,
+        // and `os::process::exec' passes the request on to it and ends as it ended. Ending here
+        // first left the program running where the system binds no lifetime (macOS; candidate V4):
+        // a replaced image takes this thread with it, and so does nothing.
+        if (g_handedOver.load()) return;
         finish();
         os::interrupt::end_as_requested();
     }).detach();
@@ -791,7 +799,10 @@ int run_foreground(const std::vector<std::string>& argv, const Env& extraEnv, in
         o.in = o.out = o.err = os::process::stdio::inherit;
         std::fflush(libc::stdout());
         std::fflush(libc::stderr());
+        g_handedOver.store(true);
         auto r = os::process::exec(o);   // returns only when the program could not be started
+        g_handedOver.store(false);
+        end_if_requested();              // a request that came while it was being started
         error = r ? static_cast<int>(std::errc::io_error) : errno_of(r.error().code);
         if (!r) detail = detail_of(r.error());
         if (!r && r.error().code == os::errc::no_space && !spawn_error) {
