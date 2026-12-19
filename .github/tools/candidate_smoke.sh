@@ -9,7 +9,7 @@
 # build's steps start the engine through the build directory's runner and launch record (D9). With
 # a previous version, that release is installed first into the same prefix and builds the project,
 # and the candidate then builds it over that home. The okb: this host's runner of the bundle runs
-# it and it answers the version.
+# it and it answers the version, and placed in an xlings store it reads its channel as xlings.
 set -euo pipefail
 fail() { echo "candidate: $*" >&2; exit 1; }
 
@@ -75,4 +75,15 @@ runner="$prefix/libexec/okrun/$os-$arch/okrun$exe"
 got=$("$runner" "$okb" --version)
 [[ "$got" == "mcpp $version" ]] || fail "the okb answers '$got', not 'mcpp $version'"
 echo "candidate: the okb runs on $os-$arch"
+
+# The okb where xlings places it: `self update` and the notice of a newer release read the channel
+# from the program's own path (design 2026-12-18 §5.15), which for an image is the file the runner
+# was given. With no xlings to run, the answer is the refusal that names the channel.
+store="$work/xlings-home/data/xpkgs/xim-x-mcpp/$version"
+mkdir -p "$store"
+cp "$okb" "$store/"
+got=$(env PATH=/usr/bin:/bin MCPP_HOME="$work/update-home" "$runner" "$store/$(basename "$okb")" self update --format json 2>/dev/null || true)
+grep -q '"channel": "xlings"' <<<"$got" && grep -q '"reason": "self-update-no-xlings"' <<<"$got" \
+  || fail "the okb in an xlings store does not read its channel as xlings: $got"
+echo "candidate: the okb in an xlings store reads its channel as xlings"
 rm -rf "$work"

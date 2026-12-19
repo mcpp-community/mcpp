@@ -79,6 +79,15 @@ bool pinned_by_project() {
     return dir && !dir->empty() && up::project_names_mcpp(*dir);
 }
 
+// The running program's file, absolute: an image is named as its runner was given it, which may be
+// relative (mcpplibs.os env::image).
+fs::path own_file() {
+    std::error_code ec;
+    const auto exe = mcpp::invocation::self_exe_path();
+    const auto absolute = fs::absolute(exe, ec);
+    return ec ? exe : absolute;
+}
+
 std::int64_t now_seconds() {
     return std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
@@ -95,7 +104,7 @@ int cmd_self_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
         }
         json = true;
     }
-    const auto exe = mcpp::invocation::self_exe_path();
+    const auto exe = own_file();
     const auto install = up::install_of(exe);
     nlohmann::json data{{"channel", std::string(up::describe(install.channel))},
                         {"program", mcpp::home::spelling(exe)}};
@@ -163,7 +172,7 @@ void say_update_notice(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (auto ci = mcpp::invocation::get("CI"); ci && !ci->empty()) return;
     const auto stated = mcpp::invocation::get("MCPP_UPDATE_NOTICE");
     if (stated && *stated == "0") return;
-    const auto install = up::install_of(mcpp::invocation::self_exe_path());
+    const auto install = up::install_of(own_file());
     if (install.channel != up::Channel::xlings || pinned_by_project()) return;
     auto cfg = mcpp::config::load_or_init(true, {}, {}, mcpp::config::Initialization::ReadOnly);
     if (!cfg || (!cfg->updateNotice && !(stated && *stated == "1"))) return;
