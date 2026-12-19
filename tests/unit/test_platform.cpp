@@ -7,6 +7,8 @@ import mcpp.build.prepare_inputs;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.target_rows;
 import mcpp.toolchain.platform;
+import mcpp.toolchain.payloads;
+import mcpp.toolchain.target_schema;
 
 using namespace mcpplibs::mtest;
 
@@ -1020,4 +1022,120 @@ link   = { driver = "lld", seal = [] }
               std::vector<std::string>{"toyprof", "toyrun", "toyseal"}))
         << "a build of the platform's own row provisions no other row's tool";
     expect(eq(names(pf::view_of(m.platform, "i686-dos", false)), std::vector<std::string>{"dosseal"}));
+}};
+
+// A PLATFORM STATES A TOOLCHAIN PAYLOAD (SPEC-016 §5, 2026.12.20.1): the keys of
+// the engine's own `[[toolchain.payload]]` table, read into the statement. A key
+// of no payload is warned of; one that names no package, no family of the three,
+// no target or no frontend is refused, naming the key.
+UTest a_payload_is_read{"PlatformManifest/APayloadIsRead", [] {
+    constexpr std::string_view kHead = R"(
+[package]
+name = "toy-gcc-platform"
+version = "0.1.0"
+
+[platform]
+toolchain = "gcc@17.0.0-20261219"
+
+[[platform.provider]]
+serves = ["aarch64-windows-gnu"]
+pairs  = ["gcc"]
+)";
+    auto m = parse(std::string(kHead) + R"(
+[[platform.payload]]
+name       = "toy-mingw-gcc"
+aliases    = ["toy-gcc"]
+family     = "gcc"
+serves     = ["aarch64-windows-gnu"]
+hosts      = ["linux-aarch64"]
+frontends  = ["aarch64-w64-mingw32-g++"]
+builds-for = "aarch64-windows-gnu"
+later      = 1
+)");
+    expect(fatal(bool(m.platformDeclared)));
+    expect(fatal(eq(m.platform.payloads.size(), 1u)));
+    auto const& p = m.platform.payloads[0];
+    expect(eq(p.name, "toy-mingw-gcc"));
+    expect(eq(p.aliases, std::vector<std::string>{"toy-gcc"}));
+    expect(eq(p.family, "gcc"));
+    expect(eq(p.serves, std::vector<std::string>{"aarch64-windows-gnu"}));
+    expect(eq(p.hosts, std::vector<std::string>{"linux-aarch64"}));
+    expect(eq(p.frontends, std::vector<std::string>{"aarch64-w64-mingw32-g++"}));
+    expect(eq(p.buildsFor, "aarch64-windows-gnu"));
+    expect(p.familyVersion);
+    std::string all;
+    for (auto const& w : m.schemaWarnings) all += w + "\n";
+    if (auto&& failed = expect(ne(all.find("'later' is not a key of a payload"), std::string::npos)); !failed)
+        failed << all;
+
+    struct Row { std::string_view body; std::string_view says; };
+    const Row rows[] = {
+        { "family = \"gcc\"\nserves = [\"x\"]\nfrontends = [\"g++\"]\n", "names no package" },
+        { "name = \"p\"\nfamily = \"cc\"\nserves = [\"x\"]\nfrontends = [\"g++\"]\n", "family is gcc, llvm or msvc" },
+        { "name = \"p\"\nfamily = \"gcc\"\nfrontends = [\"g++\"]\n", "serves nothing" },
+        { "name = \"p\"\nfamily = \"gcc\"\nserves = [\"x\"]\n", "names no frontend" },
+        { "name = \"p\"\nfamily = \"gcc\"\nserves = [\"x\"]\nfrontends = [\"g++\"]\nfamily-version = \"no\"\n",
+          "family-version must be true or false" },
+    };
+    for (auto const& r : rows) {
+        auto e = parse_error(std::string(kHead) + "\n[[platform.payload]]\n" + std::string(r.body));
+        if (auto&& failed = expect(ne(e.find(r.says), std::string::npos)); !failed) failed << r.says << "\n=> " << e;
+    }
+}};
+
+// A PLATFORM'S PAYLOAD IS READ BEFORE THE ENGINE'S TABLE (SPEC-016 §5): the
+// platform is the package's tier, above the engine's data, and the table ends
+// in entries that serve every identity. A request the platform's entry does not
+// serve is answered by the table as before; a request naming the entry, or its
+// alias, is the family for its target; an installed package of its name is read
+// back as it. A row of its own keeps the definition from reaching other cases.
+UTest a_platforms_payload_is_read_before_the_table{"PlatformMerge/APlatformsPayloadIsReadBeforeTheTable", [] {
+    namespace tg = mcpp::toolchain::target;
+    namespace pl = mcpp::toolchain::payloads;
+    const pl::Host linuxArm{ "linux", "aarch64", "" };
+    auto woa = mcpp::toolchain::triple::parse("aarch64-windows-gnu");
+    expect(fatal(woa.has_value()));
+    const auto before = pl::choose("gcc", "", *woa, linuxArm);
+    expect(fatal(before.has_value()));
+
+    tg::DefinitionSet set;
+    set.source = "test:a-platforms-payload";
+    tg::Row r{};
+    r.triple = set.keep("aarch64-toypayload");
+    r.arch = set.keep("aarch64");
+    r.os = set.keep("toypayload");
+    r.objectFormat = set.keep("elf");
+    r.execution = set.keep("toypayload");
+    r.defined = true;
+    set.rows.push_back(r);
+    set.payloads.push_back({ .name = set.keep("toy-payload-gcc"), .aliases = set.keep(std::vector<std::string>{"toy-gcc"}),
+                             .family = set.keep("gcc"), .serves = set.keep(std::vector<std::string>{"aarch64-toypayload"}),
+                             .hosts = set.keep(std::vector<std::string>{"linux-aarch64"}),
+                             .frontends = set.keep(std::vector<std::string>{"aarch64-toypayload-g++"}),
+                             .buildsFor = set.keep("aarch64-toypayload") });
+    tg::define(std::move(set));
+
+    auto toy = mcpp::toolchain::triple::parse("aarch64-toypayload");
+    expect(fatal(toy.has_value()));
+    auto chosen = pl::choose("gcc", "", *toy, linuxArm);
+    expect(fatal(chosen.has_value()));
+    expect(eq(chosen->name, "toy-payload-gcc")) << "before the table's entry that serves every identity";
+    expect(eq(chosen->frontends, std::vector<std::string>{"aarch64-toypayload-g++"}));
+    // Not on a host the entry does not name: the table answers.
+    auto elsewhere = pl::choose("gcc", "", *toy, pl::Host{ "linux", "x86_64", "" });
+    expect(fatal(elsewhere.has_value()));
+    expect(ne(elsewhere->name, "toy-payload-gcc"));
+    // A request the entry does not serve is answered as before.
+    auto again = pl::choose("gcc", "", *woa, linuxArm);
+    expect(fatal(again.has_value()));
+    expect(eq(again->name, before->name));
+    for (std::string_view n : { "toy-payload-gcc", "toy-gcc" }) {
+        auto id = pl::named(n, linuxArm);
+        expect(fatal(id.has_value())) << n;
+        expect(eq(id->family, "gcc"));
+        expect(eq(id->target.str(), "aarch64-toypayload"));
+    }
+    auto installed = pl::identify("toy-payload-gcc", linuxArm);
+    expect(fatal(installed.has_value()));
+    expect(eq(installed->target.str(), "aarch64-toypayload"));
 }};

@@ -28,6 +28,7 @@ struct DefinitionSet {
     std::vector<Row> rows;
     std::vector<Provider> providers;
     std::vector<System> systems;
+    std::vector<Payload> payloads;
 
     std::string_view keep(std::string s) { return strings.emplace_back(std::move(s)); }
     std::span<const std::string_view> keep(const std::vector<std::string>& v) {
@@ -46,6 +47,13 @@ void define(DefinitionSet set);
 std::vector<const Row*> rows();
 std::vector<const Provider*> providers();
 const Row* find_row(std::string_view triple);
+// Every toolchain payload entry: those the platforms state (`[[platform.payload]]`)
+// in the order read, then the built-in ones in the table's order. A platform is
+// read only where a build selects it, and its statement is the package's tier,
+// above the engine's table (SPEC-004 §2): the table ends in entries that serve
+// every identity, which would otherwise answer before a platform's is asked. A
+// process that reads no platform asks the table alone.
+std::vector<const Payload*> payloads();
 
 // The system table: the built-in systems, then those the platforms state. A
 // system stated twice is the first statement's.
@@ -142,6 +150,18 @@ std::vector<const Provider*> providers() {
     std::lock_guard g(r.lock);
     for (auto const& s : r.sets)
         for (auto const& p : s.providers) out.push_back(&p);
+    return out;
+}
+
+std::vector<const Payload*> payloads() {
+    std::vector<const Payload*> out;
+    if (g_anyDefined) {
+        auto& r = registry();
+        std::lock_guard g(r.lock);
+        for (auto const& s : r.sets)
+            for (auto const& p : s.payloads) out.push_back(&p);
+    }
+    for (auto const& b : mcpp::toolchain::builtin::kPayloads) out.push_back(&b);
     return out;
 }
 

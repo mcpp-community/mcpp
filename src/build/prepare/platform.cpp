@@ -261,6 +261,12 @@ void define_platform(const mp::Statement& s, std::string_view shortName, std::st
                                 .interfaces = set.keep(sys.interfaces),
                                 .interfacesStated = sys.interfacesStated });
     }
+    for (auto const& pl : s.payloads)
+        set.payloads.push_back({ .name = set.keep(pl.name), .aliases = set.keep(pl.aliases),
+                                 .family = set.keep(pl.family), .serves = set.keep(pl.serves),
+                                 .hosts = set.keep(pl.hosts), .frontendDir = set.keep(pl.frontendDir),
+                                 .frontends = set.keep(pl.frontends), .buildsFor = set.keep(pl.buildsFor),
+                                 .familyVersion = pl.familyVersion });
     // A platform the engine's own providers name (openkal-platform) is served by
     // those; its shorthands are not registered twice.
     const bool builtin = std::ranges::any_of(mcpp::toolchain::builtin::kProviders, [&](auto const& b) {

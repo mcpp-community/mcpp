@@ -332,6 +332,16 @@ struct SystemSpec {
     Origin origin;
 };
 
+// A TOOLCHAIN PAYLOAD (`[[platform.payload]]`, SPEC-016 §5): the package a
+// family's toolchain is for the targets it serves on the hosts it names, with
+// the keys and meaning of the engine's own `[[toolchain.payload]]` table.
+struct PayloadSpec {
+    std::string name, family, frontendDir, buildsFor;
+    std::vector<std::string> aliases, serves, hosts{"*"}, frontends;
+    bool familyVersion = true;
+    Origin origin;
+};
+
 struct Statement {
     // [platform]
     Words                         targets;
@@ -372,6 +382,7 @@ struct Statement {
     std::vector<RowSpec>          defines;
     std::vector<ProviderSpec>     providers;
     std::vector<SystemSpec>       systems;
+    std::vector<PayloadSpec>      payloads;
     int                           priority = 100;
     bool                          prioritySet = false;
 
@@ -382,7 +393,7 @@ struct Statement {
             && !link.driver.set && !link.flags.set && !link.start.set && !link.script.set
             && !link.inputsSet && !link.exe.set && !link.shared.set && !link.sealSet
             && versions.empty() && !hosted.set && defines.empty() && providers.empty()
-            && systems.empty();
+            && systems.empty() && payloads.empty();
     }
 };
 
@@ -417,7 +428,7 @@ constexpr bool is_layer(std::string_view k) {
 inline constexpr std::string_view kPlatformKeys[] = {
     "targets", "toolchain", "sysroot", "runner", "runners", "carrier", "plugin",
     "universal", "descriptor_keys", "layers", "tools", "build", "link", "versions", "hosted",
-    "define", "provider", "system", "priority",
+    "define", "provider", "system", "payload", "priority",
 };
 inline constexpr std::string_view kDefineKeys[] = {
     "triple", "tier", "note", "standard", "exact", "clang-triple", "gcc-triple", "object-format", "family",
@@ -432,6 +443,10 @@ inline constexpr std::string_view kProviderKeys[] = {
 inline constexpr std::string_view kSystemKeys[] = {
     "name", "uname", "resources", "command-scripts", "object-format", "exe-suffix", "shared-suffix",
     "kernel-abi", "interfaces",
+};
+inline constexpr std::string_view kPayloadKeys[] = {
+    "name", "aliases", "family", "serves", "hosts", "frontend-dir", "frontends", "builds-for",
+    "family-version",
 };
 inline constexpr std::string_view kSystemKernelAbiKeys[] = {
     "header", "version", "packed", "include", "arch-include", "package",

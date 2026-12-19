@@ -501,6 +501,51 @@ driver = "compiler"
         expect(fatal(e2e::contains(own, "bin/app.own"))) << "the row's own suffix does not precede its system's: " << out2;
         expect(fatal(!e2e::contains(own, "bin/app.tny"))) << "the system's suffix was taken over the row's";
     };
+
+    "1108 a platform states the package its toolchain is"_test = [] {
+        // SPEC-016 §5 v1.12: `[[platform.payload]]` states, with the keys of the engine's
+        // `[[toolchain.payload]]`, which package a family's toolchain is for the rows it
+        // serves, read before the engine's table. The platform's provider takes
+        // `llvm@<v>`; the build asks for the platform's package of that version. Offline,
+        // the package not installed, the refusal names it, and nothing is fetched.
+        const auto t = s::case_dir();
+        s::project(t / "plat", {{"mcpp.toml", std::format(R"([package]
+name    = "toy-payload-platform"
+version = "0.1.0"
+
+[platform]
+toolchain = "llvm@{}"
+
+[[platform.define]]
+triple       = "x86_64-toypay"
+clang-triple = "x86_64-unknown-linux-gnu"
+family       = "unix"
+execution    = "toypay"
+tier         = "preview"
+
+[[platform.payload]]
+name      = "toy-pay-llvm"
+family    = "llvm"
+serves    = ["x86_64-toypay"]
+hosts     = ["*"]
+frontends = ["clang++{{exe}}"]
+
+[[platform.provider]]
+serves = ["*-toypay"]
+hosted = true
+
+[platform.link]
+driver = "compiler"
+)", s::llvm_version())}});
+        s::project app(t / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n\n[target.'cfg(os = \"toypay\")']\nplatform = { path = \"../plat\" }\n"},
+                                   {"src/main.cpp", "int main() { return 0; }\n"}});
+        e2e::expect_diagnostic("offline: toy-pay-llvm@");
+        auto r = app.mcpp({"build", "--target", "x86_64-toypay", "--offline"});
+        const auto out = s::text(r);
+        expect(fatal(r.status != 0)) << out;
+        expect(fatal(e2e::contains(out, std::format("toy-pay-llvm@{}", s::llvm_version()))))
+            << "the build did not ask for the platform's package: " << out;
+    };
 }};
 
 }  // namespace
