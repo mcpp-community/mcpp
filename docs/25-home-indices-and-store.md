@@ -454,7 +454,13 @@ an earlier mcpp made takes the entry on its first run: okrun is installed, the
 names follow it, and `registry/bin/xlings` is removed. A host for which okrun is
 not published keeps a registry without an entry, said once (`provider/runner`):
 its environments provide no program by name, and builds, which use payloads by
-their paths, are unaffected.
+their paths, are unaffected. The release before this one (2026.12.13.2) shares
+the home: it puts its own xlings program back and installs through it. An mcpp
+before 2026.10.16.1 does not: it takes a payload without `.mcpp_ok` for an
+interrupted install and installs through the xlings it ships, which answers from
+the home's record and installs nothing, so the build fails with `xpkg payload
+missing`; a payload without a top-level `bin`, `lib` or `include` is removed on
+the way, and the next run of this release installs it again.
 
 **Reuse.** Every run checks the recorded xlings: its entry `<home>/bin/xlings`,
 its handshake against the requirement table (kept by the program's identity)

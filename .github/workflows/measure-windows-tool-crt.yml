@@ -110,7 +110,7 @@ jobs:
         run: |
           CAND="$PWD/candidate/mcpp.exe"
           QTW=$(cygpath -m "$QT")
-          # The state before this change is the last release. `$MCPP` is the
+          # The state before this change is a release. `$MCPP` is the
           # bootstrap's shim for this repository's own pin, which refuses to
           # run outside the repository, so the release is installed and called
           # by its store path. From a neutral directory, so the repository's
@@ -149,8 +149,13 @@ jobs:
               return 0;
           }
           EOF
-            m="$CAND"; [ "$who" = released ] && m="$REL"
-            if ! ( cd "$d" && "$m" build ); then
+            # The release reads its edge in a home of its own: a release before 2026.10.16.1
+            # takes a payload without `.mcpp_ok` for an interrupted install and, in a registry
+            # without an xlings program, installs through the xlings it ships, which answers
+            # from the record; the candidate's msvc payload was removed that way (docs/25).
+            m="$CAND"; own=()
+            [ "$who" = released ] && m="$REL" && own=(MCPP_HOME="$RUNNER_TEMP/released-home")
+            if ! ( cd "$d" && env "${own[@]}" "$m" build ); then
               if [ "$who" = candidate ]; then
                 echo "::error::the candidate's build of the probe failed with the system's runtime present"; exit 1
               fi

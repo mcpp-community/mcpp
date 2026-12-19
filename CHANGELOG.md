@@ -138,6 +138,9 @@
   entry on its first run: okrun is installed, the names follow it, and `registry/bin/xlings` is
   removed. A made registry is brought to config.toml's statement when the statement changes, not on
   every run, so a build no longer waits for an install in the same home to state an unchanged list.
+  2026.12.13.2 shares such a home; an mcpp before 2026.10.16.1 does not: the xlings it ships answers
+  from the home's record and installs nothing, its build fails with `xpkg payload missing`, and a
+  payload without a top-level `bin`, `lib` or `include` is removed (docs/25).
 - A release is mcpp's ok images in two forms, packed on one Linux machine: the openkal bundle
   `mcpp-<version>-openkal-bundle.tar.gz` (the images of x86_64 and aarch64, the runner of Linux and
   macOS on both architectures and of Windows on x86_64, and the launchers), also under the

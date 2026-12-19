@@ -336,7 +336,10 @@ home 记为 `provider = "builtin"`，行为不变。
 随 registry 安装：registry 的环境以名字提供的每个程序都是指向 okrun 的链接，旁边有一条启动记录（`<名字>.okrun`），okrun
 以那个名字被启动时读它。registry 里没有 xlings 程序。较早的 mcpp 建立的 registry 在第一次运行时取得入口：安装 okrun，名字随之
 指向它，`registry/bin/xlings` 被删除。okrun 没有为之发布的宿主上，registry 没有入口，说明一次（`provider/runner`）：它的环境
-不以名字提供程序；构建按路径使用载荷，不受影响。
+不以名字提供程序；构建按路径使用载荷，不受影响。上一个版本（2026.12.13.2）与之共用一个 home：它放回自己的
+xlings 程序并经它安装。2026.10.16.1 之前的 mcpp 不能共用：它把没有 `.mcpp_ok` 的载荷当作中断的安装，经自带的 xlings
+安装，那个 xlings 按 home 的记录作答，不装任何东西，构建以 `xpkg payload missing` 失败；顶层没有 `bin`、`lib`、`include`
+的载荷在这个过程中被删除，本版下一次运行重新安装它。
 
 **复用。** 每次运行核对记录的 xlings：它的入口 `<home>/bin/xlings`、它的握手对需求表的满足（按程序文件的身份保存）以及它的
 home。不在时是错误 `provider-unavailable`，写明是哪一项，并给出两条出路：更新或重装 xlings，或 `mcpp self init --provider
