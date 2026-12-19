@@ -76,6 +76,38 @@ class IndexEntry(unittest.TestCase):
         self.assertIn('                    x86_64 = "' + "c" * 64 + '",', windows)
         self.assertNotIn("aarch64", windows)
 
+    def test_a_table_keeps_to_the_architectures_its_recipe_serves(self):
+        # The recipe's autoupdate URL table states what the index serves: xlings has no build for
+        # macOS x86_64, so the bundle's runner there is not written into the index.
+        autoupdate = '''    extensions = {
+        autoupdate = {
+            GLOBAL = {
+                url = {
+                    linux = {
+                        aarch64 = "https://example.invalid/a.okb",
+                        x86_64 = "https://example.invalid/a.okb",
+                    },
+                    macosx = {
+                        aarch64 = "https://example.invalid/a.okb",
+                    },
+                    windows = {
+                        x86_64 = "https://example.invalid/a.okb",
+                    },
+                },
+            },
+        },
+    },
+'''
+        recipe = RECIPE.replace("package = {\n", "package = {\n" + autoupdate, 1)
+        self.assertEqual(index_pr.served(recipe)["macosx"], {"aarch64"})
+        text = index_pr.edit(recipe, "mcpp", MANIFEST["version"], index_pr.entries(MANIFEST))
+        text = text.split("    xpm = {", 1)[1]
+        macosx = text.split("        macosx = {")[1].split("        windows = {")[0]
+        self.assertIn('                    aarch64 = "' + "c" * 64 + '",', macosx)
+        self.assertNotIn("x86_64", macosx)
+        linux = text.split("        linux = {")[1].split("        macosx = {")[0]
+        self.assertIn("x86_64", linux)
+
     def test_a_schema_1_manifest_is_refused(self):
         with self.assertRaises(SystemExit):
             index_pr.entries({"schema": 1, "version": "1", "assets": []})

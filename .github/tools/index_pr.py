@@ -71,10 +71,29 @@ def version_block(project: str, version: str, arches: list[str], sha: str) -> st
     return "\n".join(lines) + "\n"
 
 
+def served(text: str) -> dict[str, set[str]]:
+    """The architectures each table of the recipe serves, as its autoupdate URL table (the
+    first, GLOBAL) states them: a client the index's xlings has no build for cannot install the
+    package (xlings has no door for macOS x86_64, where mcpp's bundle has a runner). Empty: the
+    recipe states none, and every architecture the bundle runs on is written."""
+    head = text.split("    xpm = {", 1)[0]
+    out: dict[str, set[str]] = {}
+    for table in TABLE.values():
+        m = re.search(rf"^\s+{table} = \{{\n((?:\s+\w+ = \"https?://[^\"]+\",\n)+)\s+\}}", head, re.M)
+        if m:
+            out[table] = set(re.findall(r"^\s+(\w+) = ", m.group(1), re.M))
+    return out
+
+
 def edit(text: str, project: str, version: str, tables: dict[str, tuple[list[str], str]]) -> str:
-    """The recipe with the version appended to each table and `latest` moved to it.
-    A table that already holds the version is left as it is."""
+    """The recipe with the version appended to each table and `latest` moved to it, for the
+    architectures the recipe serves. A table that already holds the version is left as it is."""
+    serves = served(text)
     for table, (arches, sha) in tables.items():
+        if table in serves:
+            arches = [a for a in arches if a in serves[table]]
+        if not arches:
+            continue
         start = re.search(rf"^        {table} = \{{\n", text, re.M)
         if not start:
             raise SystemExit(f"index_pr: the recipe has no `{table}` table")
