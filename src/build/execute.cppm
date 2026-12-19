@@ -7317,15 +7317,18 @@ int write_test_archive(const TestOptions& o, std::span<const ArchiveLeg> legs) {
                 // it under its own name, as a shared library must: the archive
                 // keeps one directory per test. A second file of that name (two
                 // packages' `licenses/<package>/LICENSE.txt`) keeps its path less
-                // the steps up, below the test's directory.
+                // the steps up, below the test's directory. A name is the same
+                // as the archive's reader compares it, case aside: mwrap's
+                // notices hold `LICENSE.txt` (imgui) and `LICENSE.TXT`
+                // (freetype), and the archive refused itself as holding one twice.
                 const bool above = dest.starts_with("../");
                 std::string where = above ? fs::path(dest).filename().generic_string() : dest;
-                if (above && placed.contains(where)) {
+                if (above && placed.contains(mcpp::pack::distribution::member_key(where))) {
                     std::string_view below = dest;
                     while (below.starts_with("../")) below.remove_prefix(3);
                     where = std::string(below);
                 }
-                placed.insert(where);
+                placed.insert(mcpp::pack::distribution::member_key(where));
                 t.files.push_back(ta::test_dest(l.triple, lu.targetName, where));
                 copies.push_back({source, t.files.back()});
             }

@@ -53,6 +53,11 @@ std::expected<void, std::string> write_zip(const std::filesystem::path& root,
 std::expected<std::filesystem::path, std::string>
 unpack(const std::filesystem::path& package, const std::filesystem::path& into);
 
+// A member path as `unpack` compares it: two paths that differ in case alone
+// are one member, as a file system that ignores case (APFS, NTFS) sees them.
+// A writer that places files asks it, so it writes nothing `unpack` refuses.
+std::string member_key(std::string_view path);
+
 // ─── launchers (SPEC-014 §4.3) ────────────────────────────────────────────
 
 struct Launch {
@@ -978,6 +983,8 @@ std::expected<fs::path, std::string> unpack(const fs::path& package, const fs::p
                                            name, tops.size()));
     return tops.front();
 }
+
+std::string member_key(std::string_view path) { return folded(path); }
 
 // ─── launchers ────────────────────────────────────────────────────────────
 

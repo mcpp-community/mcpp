@@ -510,10 +510,18 @@ void fill_target_build_env(mcpp::build::BuildProgramEnv& e,
     // a second compiler passes the same two. Both read from the single
     // producer that already decides them for the engine's own command lines —
     // `resolve_link_model` for the sysroot, `gcc::binutils_prefix_dir` for the
-    // `-B` — rather than a fifth re-derivation of either.
+    // `-B` — rather than a fifth re-derivation of either. A paired provider's
+    // system (SPEC-016 §6) is the `--sysroot` of every command line
+    // (hostflags.cppm, flags.cppm), so it is this answer too: a build program
+    // over the MinGW-w64 sysroot reads from it whether that sysroot carries the
+    // import libraries it would otherwise generate (measured: openkal-windows
+    // cross-built for aarch64-windows-gnu found the variable empty and shadowed
+    // the sysroot's libkernel32.a with its own).
     if (auto lm = mcpp::toolchain::resolve_link_model(*tc);
         lm.mode == mcpp::toolchain::CLibMode::Sysroot)
         e.toolchainSysroot = lm.sysroot.string();
+    else if (!tc->pairedSysroot.empty())
+        e.toolchainSysroot = tc->pairedSysroot.string();
     e.toolchainBinutilsDir = mcpp::toolchain::gcc::binutils_prefix_dir(*tc).string();
 
     // The C LIBRARY's sub-directory for this ISA profile, from the freestanding

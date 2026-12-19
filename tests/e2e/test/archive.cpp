@@ -210,12 +210,15 @@ int main(int, char** argv) {
         // shared library must; a second file of that name keeps its path below the test's
         // directory. mcpp's own e2e programs carry the mwrap collection's upstream notices
         // (`licenses/mwrap/upstreams/<lib>/LICENSE.txt`), and the archive held `LICENSE.txt` twice.
+        // A name is the same as the archive's reader compares it, case aside: imgui's `LICENSE.txt`
+        // beside freetype's `LICENSE.TXT` made the archive refuse itself when it was run.
         const auto archive = s::case_dir() / "a.tar.gz";
         s::project tool(s::case_dir() / "tool", {
             {"mcpp.toml", "[package]\nname    = \"tool\"\nversion = \"0.1.0\"\n\n[runtime]\n"
                           "deploy = [ { from = \"notices/**\", to = \"licenses/tool\" } ]\n"},
             {"notices/a/LICENSE.txt", "a\n"},
             {"notices/b/LICENSE.txt", "b\n"},
+            {"notices/c/LICENSE.TXT", "c\n"},
             {"src/main.cpp", "int main() { return 0; }\n"},
             {"tests/group/notice.cpp", "int main() { return 0; }\n"}});
         const auto r = tool.mcpp({"test", "--no-run", "--archive", archive.string()});
@@ -223,8 +226,10 @@ int main(int, char** argv) {
         const auto x = s::case_dir() / "x";
         s::tar_extract(archive, x);
         std::set<std::string> carried;
-        for (const auto& f : s::find_files(x, "LICENSE\\.txt")) carried.insert(s::read_file(f));
-        expect(eq(carried, std::set<std::string>{"a\n", "b\n"})) << "the archive does not carry both files";
+        for (const auto& f : s::find_files(x, "LICENSE\\.(txt|TXT)")) carried.insert(s::read_file(f));
+        expect(eq(carried, std::set<std::string>{"a\n", "b\n", "c\n"})) << "the archive does not carry every file";
+        const auto run = tool.mcpp({"test", "--archive", archive.string()});
+        expect(e2e::succeeded(run)) << "the archive is not run: " << s::text(run);
     };
 
     "1050 a test run is kept in the mtest store"_test[s::gcc] = [] {
