@@ -31,7 +31,9 @@ echo "$out" | grep -q "MCPP_HOME *= *$ROOT" || {
 env -u MCPP_HOME "$ROOT/bin/mcpp" self init > "$TMP/init.log" 2>&1 || { cat "$TMP/init.log"; exit 1; }
 [[ -d "$ROOT/registry" ]]            || { echo "missing registry/"; exit 1; }
 [[ -f "$ROOT/config.toml" ]]         || { echo "missing config.toml"; exit 1; }
-[[ -x "$ROOT/registry/bin/xlings" ]]  || { echo "xlings not acquired into $ROOT/registry/bin"; exit 1; }
+# The registry is made by the linked libxlings: no xlings program is placed in it.
+[[ -f "$ROOT/registry/.xlings.json" ]] || { echo "the registry of $ROOT was not made"; exit 1; }
+[[ ! -e "$ROOT/registry/bin/xlings" ]] || { echo "a xlings program was placed in $ROOT/registry/bin"; exit 1; }
 
 # Explicit env var must still win when set.
 ALT="$TMP/explicit-home"

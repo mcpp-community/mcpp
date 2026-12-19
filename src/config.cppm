@@ -825,6 +825,28 @@ void state_scope(const GlobalConfig& cfg) {
     mcpp::provider::open(make_xlings_env(cfg))->seed(repos, {});
 }
 
+// The data an index of mcpp's own kept where the provider keeps an index's (<registry>/data/<name>),
+// moved once to the place config.toml gives it: a rename on one filesystem, a copy and a removal
+// across two. An earlier mcpp's registry holds it there until its first run of this one (916); the
+// provider states the new place and never moves what is at the old (measured: the place was
+// recorded and the index data stayed, so the index was fetched again).
+void adopt_legacy_index_data(const std::filesystem::path& registry, std::span<const mcpp::provider::SeedRepo> repos) {
+    for (const auto& r : repos) {
+        if (r.dir.empty()) continue;
+        std::error_code ec;
+        const auto old = registry / "data" / r.name;
+        if (!std::filesystem::is_directory(old, ec) || std::filesystem::exists(r.dir, ec)) continue;
+        std::filesystem::create_directories(r.dir.parent_path(), ec);
+        std::filesystem::rename(old, r.dir, ec);
+        if (!ec) continue;
+        ec.clear();
+        std::filesystem::copy(old, r.dir, std::filesystem::copy_options::recursive
+                                              | std::filesystem::copy_options::copy_symlinks, ec);
+        if (!ec) std::filesystem::remove_all(old, ec);
+        else std::filesystem::remove_all(r.dir, ec);
+    }
+}
+
 void state_registry(const GlobalConfig& cfg, std::string_view initialMirror, bool quiet) {
     const auto registry = cfg.xlingsHome();
     const auto provider = mcpp::provider::open(make_xlings_env(cfg));
@@ -865,6 +887,7 @@ void state_registry(const GlobalConfig& cfg, std::string_view initialMirror, boo
                 print_status("Index", std::format("{} is no longer redirected (its [index.repos.{}] table is no "
                                                   "longer in config.toml)", it.key(), it.key()));
 
+    adopt_legacy_index_data(registry, repos);
     provider->seed(repos, mirror);
 
     if (before != now) {
