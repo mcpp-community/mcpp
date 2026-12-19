@@ -1065,8 +1065,8 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | M11 | iOS：宿主图的环境、真机的脚本与层级 | mcpp | P5 | `ci-macos-ios` 的新断言；真机的脚本是 SKIP | 完成：两个 V13 用例（`run/environment`、`macos/rows`）；真机脚本 1180 与能力 `ios-device`（run_all.sh 的探测，列入 coverage-exceptions.tsv）；docs/21 的升级条件，docs/41 的一节，docs/20 的宿主表面；macOS 上的结果待 CI |
 | M12 | CI 的车道：一致性测试、复用与版本差、故障注入、镜像车道、升级的两个方向、Luban 系统里的复用 | mcpp | M6 至 M10 | 各车道通过；V20 | 进行中：复用车道（`ci-reuse.yml`，含版本差与故障注入）本地通过；镜像车道由 release-form 之后的 Linux 单元分片（release 形态）与五个宿主的候选承担，候选增加 V2（带空格的路径上带构建程序的工程）与 V4（Ctrl-C 与只终止 mcpp 之后没有残留的程序，POSIX 宿主）；升级车道增加反向的一格（plain：上一个发布回到这个 home，构建或以具名的原因拒绝） |
 | M13 | 发布的四段、全部取包的 workflow、渠道的工具 | mcpp | M9、M10 | 候选在五个宿主上通过 bundle 与 okb 两条入口 | 实现完成（§5.6）：打包与候选、清单模式 2 与本仓库的五个读者、install.sh、镜像、取发布物的各处、全新安装车道；候选的实机结果待 CI |
-| H1 | Homebrew 的 formula 取 bundle，更新脚本按形态写发布块 | homebrew-mcpp | M13 | tap 的 CI；发布后的更新写出 bundle 形态，`macos-brew-fresh` 车道通过 | 进行中：mcpp-community/homebrew-mcpp#1 |
-| N1 | Nix 的 flake 读清单模式 1 与 2 | nix-mcpp | M13 | flake 的 CI；发布后的 bump 构建并运行 | 进行中：mcpp-community/nix-mcpp#1 |
+| H1 | Homebrew 的 formula 取 bundle，更新脚本按形态写发布块 | homebrew-mcpp | M13 | tap 的 CI；发布后的更新写出 bundle 形态，`macos-brew-fresh` 车道通过 | 合入：mcpp-community/homebrew-mcpp#1（formula 取 bundle，更新脚本按形态写发布块）；发布后的更新与 `macos-brew-fresh` 在 Z1 |
+| N1 | Nix 的 flake 读清单模式 1 与 2 | nix-mcpp | M13 | flake 的 CI；发布后的 bump 构建并运行 | 合入：mcpp-community/nix-mcpp#1（模式 2 的发布取 bundle，模式 1 保留归档）；发布后的核对在 Z1 |
 | M14 | 规范、两种语言的文档、CHANGELOG、版本；libxlings 换成标签；合入并发布 | mcpp | 以上全部、X10、H1、N1 | CI 全绿、自审、发布；发布开出索引的 PR | 进行中：版本 2026.12.19.1，文档与规范中的 Unreleased 换成版本 |
 | G1 | §5.11 第 5 至 8 条；`dist-apple` 的文档 | mcpp-plugins | 开发无依赖；合入在 M14 之后 | 以发布的 mcpp 验证 | 进行中：mcpp-plugins#83（0.32.0：签名的事实来自环境、`--format ipa`、设备运行器 0.2.0）；第 7、8 条在 xim-pkgindex#2161（apple-device-tools 0.2.0） |
 | K1 | `mcpp` 条目改为 okb | xim-pkgindex | M13（recipe）、M14（条目） | 从索引安装到新版本，初始化时复用安装它的 home | 进行中：recipe 的 install 与 config 接受 okb，autoupdate 指向 okb，索引的客户端下限提到 2026.12.19.1；版本条目由发布写出。本地实测发现 xlings 入口与镜像的两处缺陷（§5.14 第 10 项），修正在 xlings 的 PR |
