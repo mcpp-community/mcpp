@@ -3011,6 +3011,10 @@ std::filesystem::path resolve_lib_root_path(const Manifest& manifest);
 // Lib-root convention only applies when this returns true.
 bool has_lib_target(const Manifest& manifest);
 
+// Whether `key` names a dependency in any table of the manifest: the three kinds, a feature's,
+// and each of these under a target condition.
+bool declares_dependency(const Manifest& manifest, const std::string& key);
+
 // Does this package supply the C++ layer, the standard library itself?
 //
 // Either spelling of the layer: `hosted-standard-library` predates the layer
@@ -3299,6 +3303,22 @@ bool has_lib_target(const Manifest& manifest) {
             return true;
         }
     }
+    return false;
+}
+
+bool declares_dependency(const Manifest& manifest, const std::string& key) {
+    auto inFeatureDeps = [&](const auto& byFeature) {
+        for (auto const& [f, deps] : byFeature)
+            if (deps.contains(key)) return true;
+        return false;
+    };
+    if (manifest.dependencies.contains(key) || manifest.devDependencies.contains(key)
+        || manifest.buildDependencies.contains(key) || inFeatureDeps(manifest.featureDeps))
+        return true;
+    for (auto const& cc : manifest.conditionalConfigs)
+        if (cc.dependencies.contains(key) || cc.devDependencies.contains(key)
+            || cc.buildDependencies.contains(key) || inFeatureDeps(cc.featureDeps))
+            return true;
     return false;
 }
 
