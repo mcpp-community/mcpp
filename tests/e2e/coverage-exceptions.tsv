@@ -2,3 +2,4 @@
 # One `<test>\t<reason>` line each. A test that runs on some shard, or that a
 # workflow names, does not belong here, and the check fails if it is listed.
 658_a_program_runs_on_an_attached_android_device.sh	needs an Android device attached over adb; the android job of ci-linux-e2e.yml runs `mcpp test` on an emulator instead
+1180_an_app_runs_on_an_attached_ios_device.sh	needs an iOS device, a development identity and a provisioning profile; ci-macos-ios builds the aarch64-ios row and the dist-apple plugin's CI checks its bundle's plan and signing command line instead

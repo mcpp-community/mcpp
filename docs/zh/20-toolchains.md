@@ -1072,7 +1072,7 @@ mcpp build --managed-only          # 或 MCPP_MANAGED_ONLY=1
 | **iOS 模拟器运行时** | `simctl`，经由 `xim:apple-simulator-tools` | 同上。 |
 | **一个汇编器（`nasm`）** | 先取被钉住的 `xim:nasm`；只有那条路服务不了时才取宿主的，且**在构建报告里点名**用到的是哪一个 | 一台离线、但本来就装了可用汇编器的机器仍然能构建。它此前是反过来的——见下文。 |
 | **PATH 上的 C++ 编译器（`$CXX`，否则 `g++`）** | 只有 `mcpp self env` | 那个命令的职责就是报告宿主的状况。`mcpp self doctor` 报告的是当前目录下构建解析出的工具链（2026.10.17.1）。构建这条路上，在每一个到得了这个探针的分支上都从解析出的载荷设定编译器，载荷解析不了时**拒绝**，而不是落到 PATH。 |
-| **一个命令解释器（`/bin/sh`，Windows 上是 `cmd.exe`）** | `[hooks]` 走 `run_shell_deadline`，xlings CLI 走 `run_streaming_bounded`，还有一个分离式的代码生成命令 | 一条 hook 是**用户自己**用 shell 语法写下的那一行。自带一个 shell 会改变那一行被解读所用的语言，所以这里依赖的不是一个能打包的工具，而是宿主对那一行含义的约定。 |
+| **一个命令解释器（`/bin/sh`，Windows 上是 `cmd.exe`）** | `[hooks]` 走 `run_shell_deadline`，xlings CLI 走 `run_streaming_bounded`，还有 POSIX 上分离式的代码生成命令（Windows 上它与 ninja 的规则一样直接交给 CreateProcess，2026.12.19.1 起） | 一条 hook 是**用户自己**用 shell 语法写下的那一行。自带一个 shell 会改变那一行被解读所用的语言，所以这里依赖的不是一个能打包的工具，而是宿主对那一行含义的约定。 |
 | **MSVC 工具集与 Windows SDK** | 用户点名的 `msvc@system`；在机器上找到的 pin 版本 `msvc@<toolset>`；或者一个受管工具集旁边没有 SDK 载荷时 | 不可再分发，与 Apple SDK 同一类。受管工具集**绑定**自己的 SDK，即使 `WindowsSdkDir` 被设置也不理会——一个环境能覆盖的 pin 就不是 pin；回落到机器自己那份能用，但不可复现，因此会带一句说明（`SdkChoice::note`，调用方必须把它呈现出来）。 |
 
 这张表意在穷举，而它是**推导出来的**，不是靠记忆写出来的。四次扫描 `src/`
@@ -1145,15 +1145,17 @@ cxxflags = ["-idirafter", "/usr/include"]
 
 ### 这条路新增的宿主面，具名且有界
 
-两项，都只在 macOS 上，都落在「一个只存在于它自己那个操作系统上的专有运行时」
-这一类里：
+四项，都只在 macOS 上，都落在「一个只存在于它自己那个操作系统上的专有运行时」
+这一类里；后两项只服务真机行：
 
 | 项 | 经由 | 被允许的依据 |
 |---|---|---|
 | iPhoneOS / iPhoneSimulator SDK | `xcrun` | 不可再分发；没有东西可以打包 |
 | 模拟器运行时 | `simctl`，经由 `xim:apple-simulator-tools` | 同上 |
+| 签名（真机行） | `codesign`，经由插件 `dist-apple` | 同上：Apple 的工具，开发者身份在钥匙串里 |
+| 设备 | `devicectl`，经由 `xim:apple-device-tools`（`devicectl-run`） | 同上；属于 Xcode |
 
-其余一切都来自生态：编译器、C++ 运行时、链接器与打包。这两项都不是通过一次
+其余一切都来自生态：编译器、C++ 运行时、链接器与打包。这几项都不是通过一次
 兜底到达的——每一项都是被有意请求的，而它的缺失会是一次点名它的拒绝：
 
 ```

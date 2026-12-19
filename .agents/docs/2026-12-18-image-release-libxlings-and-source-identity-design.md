@@ -424,7 +424,7 @@ docs/23 的规则保持：`[xlings]` 是 mcpp 对 xlings 项目机制的表面�
 
 1. **环境变量的条目数。** 超过 512 项时启动不了程序并报告为内存不足（§2 第 21 条）。先在 mcpp 一侧复现（V13）。限制若在进程层，则去掉它或给出准确的拒绝；这是 `mcpplibs.os` 与 openkal 一侧的修正，按家族的顺序发布。
 2. **宿主图的编译不继承别的平台的 SDK 设置。** `SDKROOT`、各 `*_DEPLOYMENT_TARGET` 等由引擎为每次编译按它的行陈述；继承来的值不到达构建程序与宿主工具的编译器。同样先复现（V13）。这是「环境是陈述的」在 Apple 行上的补全，不是 iOS 专有的机制。
-3. **真机的用例有诚实的位置。** 一个 e2e 脚本声明能力 `ios-device`：没有已连接的设备与签名身份时打印 `SKIP` 并以 77 退出，列入 `coverage-debt.tsv`。本轮它在每台机器上都是 SKIP。CI 里做得到的照做：真机行的构建、打包的规划、描述文件与标识的核对、签名步骤的命令行。
+3. **真机的用例有诚实的位置。** 一个 e2e 脚本声明能力 `ios-device`（`tests/e2e/1180_an_app_runs_on_an_attached_ios_device.sh`）：run_all.sh 的探测在 `devicectl` 列出已连接的 iOS 设备、钥匙串里有开发者身份、找得到描述文件时授予它；没有时脚本不被启动，被直接运行则打印 `SKIP` 并以 77 退出。它与 Android 真机的 658 一样列入 `coverage-exceptions.tsv`（托管的运行器没有设备），不列入 `coverage-debt.tsv`：后者只减不增，记的是某台宿主缺而可以补上的东西。CI 里做得到的照做：mcpp 的 `ci-macos-ios` 构建并链接真机行；插件的 CI 规划 bundle，核对描述文件、标识与签名步骤的命令行。
 4. **层级与文档。** `aarch64-ios` 保持 preview，升为 verified 的条件写进 docs/21：第 3 条的脚本在一台真机上通过。docs/41 增加一节，写两种用法各自的命令与前提（Xcode、开发者身份、描述文件），并写明哪些步骤没有在设备上运行过；docs/20 的宿主表面增加 `codesign` 与 `devicectl` 两行。
 
 **插件一侧（mcpp-plugins 的 PR）。**

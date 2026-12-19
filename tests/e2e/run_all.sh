@@ -161,6 +161,35 @@ case "$OS" in
         CAPS+=(unix-shell fresh-sandbox macos)
         # macOS g++ is Apple Clang, not real GCC — don't add gcc capability.
         # Tests requiring gcc need actual GNU GCC (modules, gcm.cache, etc.)
+        #
+        # ios-device: what signing and installing a bundle on hardware needs --
+        # an iOS device `devicectl` lists as connected, a development identity
+        # in the keychain and a provisioning profile (E2E_IOS_PROFILE, else the
+        # newest one Xcode stored). No hosted runner has a device. The three
+        # are exported so a test addresses that device and signs with them.
+        if xcrun devicectl --version &>/dev/null; then
+            listing=$(mktemp)
+            if xcrun devicectl list devices --json-output "$listing" &>/dev/null; then
+                device=$(python3 - "$listing" <<'PY'
+import json, sys
+devices = json.load(open(sys.argv[1])).get("result", {}).get("devices", [])
+for d in devices:
+    if d.get("hardwareProperties", {}).get("platform") == "iOS" \
+       and d.get("connectionProperties", {}).get("tunnelState") == "connected":
+        print(d.get("identifier", "")); break
+PY
+)
+                identity=$(security find-identity -v -p codesigning 2>/dev/null \
+                    | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)
+                profile=${E2E_IOS_PROFILE:-$(ls -t "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision \
+                    "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision 2>/dev/null | head -1)}
+                if [[ -n "$device" && -n "$identity" && -f "$profile" ]]; then
+                    CAPS+=(ios-device)
+                    export E2E_IOS_DEVICE="$device" E2E_IOS_IDENTITY="$identity" E2E_IOS_PROFILE="$profile"
+                fi
+            fi
+            rm -f "$listing"
+        fi
         ;;
     MINGW* | MSYS* | CYGWIN*)
         CAPS+=(windows)
@@ -276,7 +305,7 @@ echo "Detected capabilities: ${CAPS[*]:-<none>}"
 # absent on Linux and must stay legal to declare. It is checked against the
 # CAPS+=() calls above by tests/e2e/README or by reading them -- keep it in
 # sync when adding a capability.
-KNOWN_CAPS=(android-device android-ndk elf fresh-sandbox gcc import-std-libcxx jq llvm macos
+KNOWN_CAPS=(android-device android-ndk elf fresh-sandbox gcc import-std-libcxx ios-device jq llvm macos
             mingw mingw-cross mingw-host-headers msvc musl nasm no-msvc pack patchelf python3
             qemu-arm qemu-riscv scan-deps symlink unix-shell windows wine
             x86_64-host xlings-msvc)
