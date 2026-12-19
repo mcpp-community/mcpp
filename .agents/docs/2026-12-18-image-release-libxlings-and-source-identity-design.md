@@ -235,12 +235,12 @@ xlings.libxlings = { git = "https://github.com/openxlings/xlings", tag = "v<版�
 ```toml
 mcpplibs.cmdline = { version = "0.6.0", features = ["agent-skills"] }
 mcpplibs.mwrap   = { version = "<集合的版本>", features = ["libc", "zlib", "zstd", "xz"] }
-mcpplibs.os      = "0.4.14"
+mcpplibs.os      = "0.4.15"
 ```
 
 `modules/` 下的清单与启动器的 `kLauncherOs` 同步；`modules/log` 只取 `libc`。集合的 `libc` 迁自 `libc-m` 的 17.0.0.1，所以 §2 第 18 条测到的 17.0.0 与 17.0.0.1 之争随旧包一起消失。libxlings 的 `mwrap.libc` 与 `mwrap.libarchive`、base 的 `luban.archive` 的 `mwrap.libarchive` 同时改为集合的 feature（X1、B1），否则链入 libxlings 的图里同名模块来自两个包。`mcpplibs.xpkg` 0.0.77 依赖旧的 `mwrap.lua`：集合的 `lua` 不在这个图里打开，两者不冲突；它随 libxpkg 下一次发布迁移，不挡本轮。
 
-`mcpplibs.os` 0.4.14 建在 openkal 0.27 上，启动器建在 mcpp 默认的 openkal 平台上，所以默认平台同时升到 openkal 0.27 的一组（0.33.x，I3 发布后是带按名字启动的那一版）；openkal 0.27.1 要求 mcpp ≥ 2026.12.13.1，`.xlings.json` 的自举钉版因此从 2026.12.12.1 升到 2026.12.13.2（已发布、已入索引）。实测：GCC `--strict` 全量构建通过。
+`mcpplibs.os` 0.4.14 建在 openkal 0.27 上，启动器建在 mcpp 默认的 openkal 平台上，所以默认平台同时升到 openkal 0.27 的一组（0.33.x，I3 发布后是带按名字启动的那一版）；openkal 0.27.1 要求 mcpp ≥ 2026.12.13.1，`.xlings.json` 的自举钉版因此从 2026.12.12.1 升到 2026.12.13.2（已发布、已入索引）。实测：GCC `--strict` 全量构建通过。0.4.15 只改 `exec` 在不替换映像处的行为（V4），openkal 与平台不变。
 
 代价有两条，都写进 docs/90。从源码构建 mcpp 需要能访问 xlings 与 base 两个仓库，国内的自举车道要确认可达（V11）。mcpp 的编译单元增加约一千一百个，CI 时间的变化在探测 PR 里测。
 
@@ -779,6 +779,8 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | V13（本地） | Linux 上原生与镜像形态各以 765 个环境变量构建并运行带构建程序的工程：通过，没有复现「超过 512 项」 | 两个用例进入 e2e：`run/environment`（700 个变量到达 mcpp 启动的程序）与 `macos/rows`（`SDKROOT` 指向 iPhoneOS SDK、`IPHONEOS_DEPLOYMENT_TARGET` 已设时宿主图照常构建并运行），macOS 的结果由 CI 给出 |
 | V10（CI 探测，mcpp#1107） | macos-15、Xcode 16.4、LLVM 23.1.3：工具链的 `std.cppm` 以 SDK 的 libc++ 头文件预编译失败（`'flat_map' file not found`）；以工具链的头文件与 `std.cppm` 编译、链接系统的 libc++，一个只用 `println` 与 `ranges::sort` 的程序链接成功。#1091 的报告是另一种程序：用到系统 libc++ 没有的新 ABI 符号时链接失败 | SDK 的头不能用，按判据「不再建议它」：Mach-O 上 `build/cxx-runtime-identity` 的提示改为让对象留在一个映像之内，并写出 host-coupled 的限制。显式的 host-coupled 不拒绝（实施时改定）：它在 macos-15 上实测让异常与 error category 跨映像成立（#646 F2），失败只在用到新符号时出现，拒绝会让今天能构建的工程失败；docs/20 写明限制 |
 | V15（本地） | 编译命令：main 1283，本分支 2169（+886，libxlings、xlings 的模块与 base）。干净构建（空的单元缓存，16 个作业）：main 以钉版 2026.12.13.2 121 s、用户态 1369 s；本分支以本轮的引擎 233 s、2895 s。单元缓存已有条目时：main 115 s，本分支 134 s（+17%）。2026.12.13.2 构建本分支时缓存帮不上：`mcpplibs.openkal` 的一个单元没有与机器无关的地址，它与导入它的 `mcpplibs.os`、`luban.platform`、libxlings 每次都编译（221 s）；本轮的引擎给它地址，它们进入缓存 | 冷构建超过三成，带缓存的构建在判据内。CI 的自构建用钉版引擎，Z2 把自举钉版前移到本发布之后缓存覆盖 libxlings；在那之前 build-linux 从约 17 分钟升到约 29 分钟 |
+| V22（CI，measure-windows-tool-crt） | 本轮的 mcpp 在 `~/.mcpp` 装好 msvc 14.44.35207 之后，2026.9.28.1 在同一个 home 构建：`xpkg payload missing`，msvc 的载荷目录随后不存在，候选者记录的边因此找不到运行时（M-b 失败）。原因：2026.10.16.1 之前的 mcpp 只信 `.mcpp_ok`，没有它的载荷先移开再安装；registry 里已没有 xlings 程序，它经自带的 xlings 安装，那个 xlings 按记录回答已安装，什么也不装；移开的目录只有顶层有 `bin`、`lib`、`include` 时放回，msvc 的顶层是 `VC/`。main 上同样的测量通过，因为那时 registry 的 `bin/xlings` 会重新安装 | 不为 2026.10.16.1 之前的版本补写 `.mcpp_ok`：2026.10.16.1 至 2026.12.13.2 装的载荷同样没有它，补写只覆盖一部分。可共用 home 的旧版本是上一个版本（V9）；docs/25 写明更早的版本不能共用以及它的后果。测量的 M-c 只读旧版的边，改为让旧版用自己的 home |
+| V4（CI，候选的 macos-arm64） | 镜像形态的 mcpp 以 `mcpp run` 启动一个长时间运行的程序，向进程组发 INT、向 mcpp 发 TERM：10 秒后程序仍在。原因：`mcpplibs.os` 0.4.14 的 `exec` 在不替换映像处（镜像、Windows）把程序放进自己的单元并要求生命期绑定，macOS 拒绝 `KAL_SPAWN_BOUND_LIFETIME`，绑定不成立，中断也到不了另一个单元。Linux 与 Windows 的候选通过 | `mcpplibs.os` 0.4.15（mcpplibs/os#37）：那个单元在本程序持有终端前台时取得前台，对本程序的结束请求（发给进程组的 Ctrl-C、单独的终止）转给程序；kill 这类本程序观察不到的结束只在系统绑定生命期处传达。mcpp 的清单与 `kLauncherOs` 钉 0.4.15；候选的 V4 断言不变 |
 
 ## 11. 发布顺序
 

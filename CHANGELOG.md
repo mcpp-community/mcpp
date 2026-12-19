@@ -241,6 +241,11 @@
   `<system>-<arch>`; an i686 image leg on x86_64 Windows over a platform whose runner exists for
   `linux-i686` alone is built, not run, as before 2026.11.22.1, instead of failing the leg. A carrier
   that cannot be built names the runner's stated hosts before the unbuilt row (mcpp#1085).
+- A program mcpp's image starts for `mcpp run` holds the terminal's foreground and ends with mcpp on
+  Ctrl-C or a termination of mcpp, on macOS as on Linux and Windows: `mcpplibs.os` 0.4.15 gives the
+  program's unit the foreground and passes the request on where the kernel binds no lifetime
+  (launchers build on it as well).
+
 ## [2026.12.18.1] - 2026-12-18
 
 ### Added
