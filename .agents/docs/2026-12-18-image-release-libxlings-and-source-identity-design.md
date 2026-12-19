@@ -304,7 +304,7 @@ mcpplibs.os      = "0.4.14"
 
 **发布之前的读者。** 本 PR 合入后、下一个发布之前，最新的发布仍是模式 1。PyPI 的拉取请求检查此时只跑构建器的契约测试，并以一条说明写明不构建 wheel；AUR 的定时对账把它报告为「最新的发布早于 bundle，已发布的包不变」的无操作。两者在发布事件上对模式 1 都是错误，不是退路。
 
-**宿主。** bundle 带五个宿主的运行器：Linux 与 macOS 的两种架构、Windows 的 x86_64；Intel macOS 的运行器是平台服务的 planned 行所构建的（docs/10）。候选因此在五个宿主上运行，Intel macOS 用 `macos-15-intel`；它与 Windows 没有此前发布可升级。目标矩阵不扫描 Intel macOS，它的检查以 `UNSCANNED` 写明这一例外，其余宿主仍要求「发布的与扫描的是同一组」。
+**宿主。** bundle 带五个宿主的运行器：Linux 与 macOS 的两种架构、Windows 的 x86_64；Intel macOS 的运行器是平台服务的 planned 行所构建的（docs/10）。候选因此在五个宿主上运行，Intel macOS 用 `macos-15-intel`；它与 Windows 没有此前发布可升级。Intel macOS 不是构建宿主（docs/21；索引里没有它的工具链、ninja 与 okrun，候选实测「ninja missing」），那里的候选启动 bundle、运行 okb 并核对渠道，不构建工程（实施时改定）。目标矩阵不扫描 Intel macOS，它的检查以 `UNSCANNED` 写明这一例外，其余宿主仍要求「发布的与扫描的是同一组」。
 
 ### 5.7 `mcpp.toml` 的 `[xlings]`
 

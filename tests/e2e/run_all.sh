@@ -597,6 +597,15 @@ PY
             *) ((FAIL++)); FAILED_TESTS+=("$name"); report fail "$name" "$ms" "failed" ;;
         esac
     done <<<"$results"
+    # A FAILED SCRIPT'S OWN WORDS, IN THE LOG THAT REPORTS IT. mtest keeps the output in its store,
+    # which a CI log does not show: the `FAIL:` line a script prints names its criterion, and
+    # without it a failure on a runner reads the same whatever failed.
+    for failed in ${FAILED_TESTS[@]+"${FAILED_TESTS[@]}"}; do
+        name="${failed% (TIMEOUT)}"
+        echo "::group::$name: mtest explain"
+        (cd "$HERE" && "$E2E_MTEST" explain --case "$name" 2>&1 | tail -n 80) || true
+        echo "::endgroup::"
+    done
     # A SET LEAVES OUT WHAT THE CHANGE DOES NOT AFFECT, AND THE REPORT SAYS SO.
     # The coverage check (rule R5) reads a test no report ran as uncovered; one
     # the set left out is `unaffected`: the full runs of main cover it. Every

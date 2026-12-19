@@ -1088,7 +1088,7 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Print the JSON envelope (docs/50)"))
                 .action(cmd_self_config))
             .subcommand(cl::App("update")
-                .description("Update mcpp through the xlings that installed it")
+                .description("Update an xlings-installed mcpp")
                 .option(cl::Option("format").takes_value().value_name("json")
                     .help("Print the JSON envelope (docs/50)"))
                 .action(cmd_self_update))

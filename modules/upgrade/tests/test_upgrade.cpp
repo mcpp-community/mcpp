@@ -60,6 +60,11 @@ UTest a_windows_store_path_names_its_home{"Upgrade/AWindowsStorePathNamesItsHome
         expect(x.channel == up::Channel::xlings);
         expect(eq(x.home.generic_string(), std::string("C:/Users/u/.xlings")));
     }
+    // The okb as a runner hands it to the image on Windows: a Windows spelling in a path type whose
+    // separator is `/` (measured on the candidate of 2026.12.19.1).
+    const auto okb = up::install_of(std::string(R"(C:\Users\u\.xlings\data\xpkgs\xim-x-mcpp\2026.12.19.1\mcpp-2026.12.19.1.okb)"));
+    expect(okb.channel == up::Channel::xlings);
+    expect(eq(okb.home.generic_string(), std::string("C:/Users/u/.xlings")));
 }};
 
 UTest a_home_offers_its_environments_xlings_then_its_entry{"Upgrade/AHomeOffersItsEnvironmentsXlingsThenItsEntry", [] {

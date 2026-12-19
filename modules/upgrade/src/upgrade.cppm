@@ -101,7 +101,12 @@ std::atomic<bool> g_synced{false};
 
 std::string_view command() { return "mcpp self update"; }
 
-Install install_of(const fs::path& exe) {
+Install install_of(const fs::path& given) {
+    // A Windows path read where `\` separates nothing: an image runs on every system with one path
+    // type, whose separator is `/`, and the runner hands it the file as Windows spells it.
+    auto spelled = given.generic_string();
+    std::ranges::replace(spelled, '\\', '/');
+    const fs::path exe = spelled;
     const auto names = names_of(exe);
     // `<home>/data/xpkgs/xim-x-mcpp/<version>/...`: the store of an xlings home.
     for (std::size_t i = 2; i + 1 < names.size(); ++i)
