@@ -119,6 +119,16 @@ void state_install_notices(std::string_view payloadJson) {
     }
 }
 
+// A SCOPE'S STATE THE PROVIDER KEPT ASIDE AND REBUILT (xlings 2026.12.19.1, `scope.state_rebuilt`;
+// design 2026-12-18 §5.13): the state of mcpp's scope is derived, each payload it registered is in
+// the store, and the install that wanted one registered it again without a download. Said once, as
+// the provider worded it; the unreadable file stays beside the new one.
+void state_rebuilt_scope(std::string_view payloadJson) {
+    const auto record = nlohmann::json::parse(payloadJson, nullptr, false);
+    if (!record.is_object() || record.value("code", std::string{}) != "scope.state_rebuilt") return;
+    mcpp::diag::note("provider/scope-state-rebuilt", record.value("summary", std::string{}));
+}
+
 std::filesystem::path default_index_dir(const Env& env) {
     return paths::index_dir_of(env, "mcpplibs");
 }
@@ -1569,8 +1579,10 @@ call(const Env& env, std::string_view capability,
     const auto ran = execute_(env, inv);
     const int rc = ran.exit_code;
     const bool timedOut = ran.timed_out;
-    for (const auto& d : result.dataEvents)
+    for (const auto& d : result.dataEvents) {
         if (d.dataKind == "install_notices") state_install_notices(d.payloadJson);
+        if (d.dataKind == "diagnostic") state_rebuilt_scope(d.payloadJson);
+    }
     if (timedOut) {
         result.exitCode = result.exitCode != 0 ? result.exitCode : 124;
         const auto message = progressDeadlineReason.empty()
@@ -1914,6 +1926,11 @@ int install_with_progress(const Env& env, std::string_view target,
         if (kind == "data" && ls.find_str("dataKind") == "install_notices") {
             if (const auto j = nlohmann::json::parse(line, nullptr, false); j.is_object() && j.contains("payload"))
                 notices.push_back(j["payload"].dump());
+            return;
+        }
+        if (kind == "data" && ls.find_str("dataKind") == "diagnostic") {
+            if (const auto j = nlohmann::json::parse(line, nullptr, false); j.is_object() && j.contains("payload"))
+                state_rebuilt_scope(j["payload"].dump());
             return;
         }
         if (kind == "error") {
@@ -2503,10 +2520,15 @@ void ensure_ninja(const Env& env, bool quiet,
     // A HOME THAT HAS A NINJA IS TOLD IN ONE LINE. ninja is the backend of a
     // build, which a developer does not handle: the pin that moved is taken
     // through xlings as every payload is, beside the version the home has,
-    // and the run names what it replaces.
+    // and the run names what it replaces. In a reused home the other ninja is
+    // its owner's, selected in its environment, which the pin installed beside
+    // it leaves as it is (design 2026-12-18 §5.13): nothing is replaced.
+    const bool owners = !env.binary.empty();
     if (!quiet)
-        print_status(other.empty() ? "Bootstrap" : "Updating",
+        print_status(other.empty() || owners ? "Bootstrap" : "Updating",
             other.empty() ? std::string("ninja into mcpp sandbox (one-time)")
+            : owners      ? std::format("ninja {} (the build backend) beside the home's ninja {}, whose selection stays",
+                                        pinned::kNinjaVersion, other)
                           : std::format("ninja {} -> {} (the build backend, through xlings)", other, pinned::kNinjaVersion));
     mcpp::log::ScopedTimer _t_ninja("init", std::format("bootstrap ninja@{}", pinned::kNinjaVersion));
     int rc = install_with_progress(env,

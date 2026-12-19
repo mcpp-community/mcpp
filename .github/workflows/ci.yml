@@ -525,6 +525,12 @@ jobs:
     if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
     uses: ./.github/workflows/ci-upgrade.yml
 
+  # The machine's xlings, a release of it, reused by this commit's bundle (design 2026-12-18 §8).
+  reuse:
+    needs: [release-form, changes]
+    if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    uses: ./.github/workflows/ci-reuse.yml
+
   offline:
     needs: [build-linux, changes]
     if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
@@ -659,7 +665,7 @@ jobs:
     name: verdict
     needs: [changes, docs, build-linux, build-linux-arm, build-macos, build-windows, bootstrap,
             unit-linux-archive, unit-linux, linux, linux-e2e, macos, macos-e2e, macos-ios, windows,
-            windows-e2e, windows-msvc-xlings, cross, target-matrix, upgrade, offline, openkal, e2e-coverage,
+            windows-e2e, windows-msvc-xlings, cross, target-matrix, upgrade, reuse, offline, openkal, e2e-coverage,
             test-report, release-form, register]
     if: ${{ always() }}
     runs-on: ubuntu-24.04

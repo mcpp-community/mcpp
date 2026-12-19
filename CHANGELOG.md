@@ -39,10 +39,13 @@
   ways out); mcpp installs into its scope `<MCPP_HOME>/scope/` without selecting a version, so no
   command of that home changes; the home's mirror and collection are that xlings' (`provider-not-owned`,
   `xlings self clean`); a failure of it ends with `mcpp self doctor` and `mcpp self init --provider
-  builtin` (`provider-home-problem`, `provider-payload-unusable`). A reused xlings needs
-  `install_keep_selection` (xlings protocol 1.23), `install_declared` (protocol 1.24) and
-  `diagnostics` (protocol 1.20); a network problem's advice names `xlings config --mirror` in such a
-  home (docs/25 §5).
+  builtin` (`provider-home-problem`, `provider-payload-unusable`). A payload removed from that home
+  is installed again by the next build that needs it, and a state of the scope that xlings could not
+  read and rebuilt (xlings 2026.12.19.1, `scope.state_rebuilt`) is said once in its words. The
+  bootstrap line names the pinned ninja installed beside the home's own ninja, whose selection stays.
+  A reused xlings needs `install_keep_selection` (xlings protocol 1.23), `install_declared`
+  (protocol 1.24) and `diagnostics` (protocol 1.20); a network problem's advice names `xlings
+  config --mirror` in such a home (docs/25 §5).
 - `[xlings.dependencies]` is the table of a project's environment, the name of xlings.toml's table;
   `[xlings.workspace]` is the earlier name of the same table and is read as before. One manifest
   writes one of the two names, a target selector's included; both are refused when the manifest is

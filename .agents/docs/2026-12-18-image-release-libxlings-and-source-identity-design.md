@@ -531,7 +531,7 @@ home     = "~/.xlings"       # provider = "xlings" 时：复用的 home
 | 载荷里的程序启动不了（文件缺失、加载失败），而状态说它完整 | 启动失败 | 不自动做：状态与事实不符，原因不明 | 该步骤的失败之外加一段：这个程序来自哪个载荷、哪个 home，与下面的三行 |
 | xlings 回答了一个关于它自己 home 的问题（配置读不了、一个 SubOS 的状态读不了、索引坏了、锁超时） | 接口返回的 `Problem` | 不自动做：那是 xlings 的环境状态 | `provider-home-problem`：xlings 的 `code`、一行说明与它给的修复命令，原样；然后是下面的三行 |
 | xlings 的程序不在了、不满足需求表，或 home 不在了 | 每次运行的核对 | 不自动做 | `provider-unavailable`（上文） |
-| mcpp 自己的作用域的状态读不了 | provider 的回答 | 重建：它是派生的，载荷在 store 里，不下载。写一次说明 `scope-state-rebuilt` | 重建失败按上面的情形归类 |
+| mcpp 自己的作用域的状态读不了 | provider 的回答 | 重建：它是派生的，载荷在 store 里，不下载。状态归 xlings 写，重建也在 xlings：读不了的项目状态留在原处旁边（`.unreadable`），随安装重新登记，写出 `scope.state_rebuilt`；mcpp 把它原样写一次（实施时改定，V21） | 读不了而不是坏了（权限、不是文件）：不移开，失败写明文件，按上面的情形归类 |
 | root 的目录不可写 | 登记失败 | 构建继续 | 既有的降级 `store/roots` |
 
 每一条由复用的 provider 引起的失败，结尾是同样的三行：
@@ -774,6 +774,9 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | okb 的输出名（M13，本地） | 以 `-o mcpp-<版本>.okb` 打 okb：被分派格式的树按 `-o` 的名字暂存，而 `.okb` 不是归档后缀，树于是暂存在输出文件自己的路径上，okld 写不了它（`cannot be written`）；不带 `-o` 时两者名字不同，所以此前未暴露 | 被分派格式的树在名字不以任何归档后缀结尾时去掉扩展名暂存，树与文件是两个路径；修正之后又测得 `-o` 指名的文件根本没有写出（产物留在 `target/dist/`），于是 `-o <文件>` 把唯一的产物写到那个名字，产物不止一个时拒绝并给出 `-o <目录>/`；单元用例 `PackDispatch` |
 | 发布的形态（M13，本地） | 以本轮的 bundle（五个宿主的运行器、两个架构的镜像）生成模式 2 的清单：`hosts` 与 `arches` 从归档读出；由它裁出五个 wheel，Linux x86_64 的装进一个 venv 后 `mcpp --version` 回答版本，`self env` 的 home 是用户的 `~/.mcpp`；macOS 两个运行器的 `LC_BUILD_VERSION` 都是 14.0 | wheel 的 macOS 标记取运行器写的最低版本；候选与各渠道的实机安装由发布的候选与发布后的全新安装车道验证 |
 | K1（本地） | 干净的 home 以 xlings 2026.12.18.1 的 bundle `self install`，以本地 okb 与改写后的 recipe 安装 `mcpp@2026.12.19.1`：安装成功，运行失败，原因见 §5.14 第 10 项。换上本轮 xlings 分支构建的 door 之后，经记录启动的 `mcpp --version` 回答 2026.12.19.1；以本轮分支的分派（无记录的路径）经 2026.12.18.1 与本轮的 door 启动，`--version` 与 `self env` 都回答。`self env` 的 provider 是 `builtin`：2026.12.18.1 的握手不满足需求表 | 修正并入 xlings 的 PR；索引的客户端下限提到 2026.12.19.1；以发布后的 xlings 与索引条目再做一次完整的 K1（Z1） |
+| V16、V18（本地，复用车道） | `.github/tools/reuse_lane.sh` 以本轮的 mcpp 与分支构建的 xlings 2026.12.19.1：不陈述 provider 的 `self init` 复用该 xlings 并记下它的 home；新工程构建并运行，gcc 16.2.0 及其闭包在那个 home 的 store，mcpp 的 registry 没有载荷，root 在 `data/roots/mcpp/`；用户先选中的 ninja 1.12.1 仍是 shell 运行的那个，mcpp 的钉版 1.13.2-mcpp.1 装在同一个 store 里而不激活。xlings 2026.12.18.1（握手缺六项特性、四项能力）：home 记为内置并说明缺什么，那个 home 的 store 不变。发现一处措辞：复用时引导行写「Updating ninja 1.12.1 -> 1.13.2」，像是改了用户的 ninja | 引导行改为「装在 home 的 ninja 旁边，它的选择不变」；车道进入 CI（§8）：低于需求表的版本、第一个满足的版本、最新版本，Linux 带故障注入，macOS 与 Windows 核对决定、store 与选择 |
+| V21（本地，复用车道） | 删去在用的工具链载荷：下一次构建重新安装，与第一次是同一条路径。mcpp 作用域的状态不是 JSON：修复前 xlings 对这个作用域的每次安装都以「cannot observe metadata」失败且不写文件名。损坏 xlings home 的配置：作用域里的安装不读它，构建通过。移走 xlings 的程序：每次运行 `provider-unavailable` 并给出两条出路；`mcpp self init --provider builtin` 却以「is a home mcpp did not make」拒绝，`MCPP_XLINGS_PROVIDER=builtin` 的单次出路同样：配置里复用的 home 被当成 registry 的位置读了 | 作用域的状态：xlings 把读不了的项目状态留在原处旁边（`.unreadable`）并随安装重建，写出 `scope.state_rebuilt`（xlings 规范 derived-state §8），mcpp 原样转述；切换：文件里 provider 为 xlings 时它的 `home` 不作 registry 的位置读，e2e 的 provider 用例以一个真实形状的 home 覆盖两条出路。「载荷里的程序启动不了」与「root 的目录不可写」两行不在车道里注入，由既有的 e2e 覆盖（`store/roots` 的降级） |
+| V13（本地） | Linux 上原生与镜像形态各以 765 个环境变量构建并运行带构建程序的工程：通过，没有复现「超过 512 项」 | 两个用例进入 e2e：`run/environment`（700 个变量到达 mcpp 启动的程序）与 `macos/rows`（`SDKROOT` 指向 iPhoneOS SDK、`IPHONEOS_DEPLOYMENT_TARGET` 已设时宿主图照常构建并运行），macOS 的结果由 CI 给出 |
 
 ## 11. 发布顺序
 
@@ -1059,13 +1062,13 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | M8 | 进程内的传输（libxlings）；三处钉版；`main` 的 worker；取得 xlings 二进制的链路删除 | mcpp | M5、X2 至 X5、X9 的分支、P4 | V17；边界检查 | 进行中：内置 registry 经进程内的传输；端口的 home 级操作改为能力；钉版与取得二进制的代码删除；`main` 的 worker；边界检查管住 `libxlings` 的导入 |
 | M9 | 内置 registry 的入口是 okrun；旧入口的替换（默认环境不迁到机器级的作用域，修订 11） | mcpp | M8、X7 的分支、I3 | V9、V19 | 已完成（本地）：入口、旧入口的替换（含 xlings 一侧旧入口链接的改指）、陈述只在变化时带到 registry、借用的 registry 不陈述入口；V9、V19 本地通过，CI 的升级车道在 M12 |
 | M10 | openkal 目标、`self_command()`、默认平台、启动器的启动名、宿主事实改为运行期（§10「镜像形态的宿主判断」）、锁的互斥（D28） | mcpp、openkal-linux、openkal-macos | I3、P3 | 镜像形态的 mcpp 自构建；V1 的预算 | 进行中：默认平台与启动名已在前面的提交完成；D28 完成（openkal-linux 0.28.2，mcpp 的锁与命令行上限经 `mcpplibs.os`，`src/native` 删除）；宿主事实改为运行期、D9 与 V1 完成，镜像在 Linux 上构建并运行一个工程（本地）；V2、V4 与其他宿主上的镜像由 M12 的车道验证 |
-| M11 | iOS：宿主图的环境、真机的脚本与层级 | mcpp | P5 | `ci-macos-ios` 的新断言；真机的脚本是 SKIP | 未开始 |
-| M12 | CI 的车道：一致性测试、复用与版本差、故障注入、镜像车道、升级的两个方向、Luban 系统里的复用 | mcpp | M6 至 M10 | 各车道通过；V20 | 未开始 |
+| M11 | iOS：宿主图的环境、真机的脚本与层级 | mcpp | P5 | `ci-macos-ios` 的新断言；真机的脚本是 SKIP | 完成：两个 V13 用例（`run/environment`、`macos/rows`）；真机脚本 1180 与能力 `ios-device`（run_all.sh 的探测，列入 coverage-exceptions.tsv）；docs/21 的升级条件，docs/41 的一节，docs/20 的宿主表面；macOS 上的结果待 CI |
+| M12 | CI 的车道：一致性测试、复用与版本差、故障注入、镜像车道、升级的两个方向、Luban 系统里的复用 | mcpp | M6 至 M10 | 各车道通过；V20 | 进行中：复用车道（`ci-reuse.yml`，含版本差与故障注入）本地通过；镜像车道由 release-form 之后的 Linux 单元分片（release 形态）与五个宿主的候选承担；升级车道沿用 `ci-upgrade` |
 | M13 | 发布的四段、全部取包的 workflow、渠道的工具 | mcpp | M9、M10 | 候选在五个宿主上通过 bundle 与 okb 两条入口 | 实现完成（§5.6）：打包与候选、清单模式 2 与本仓库的五个读者、install.sh、镜像、取发布物的各处、全新安装车道；候选的实机结果待 CI |
 | H1 | Homebrew 的 formula 取 bundle，更新脚本按形态写发布块 | homebrew-mcpp | M13 | tap 的 CI；发布后的更新写出 bundle 形态，`macos-brew-fresh` 车道通过 | 进行中：mcpp-community/homebrew-mcpp#1 |
 | N1 | Nix 的 flake 读清单模式 1 与 2 | nix-mcpp | M13 | flake 的 CI；发布后的 bump 构建并运行 | 进行中：mcpp-community/nix-mcpp#1 |
 | M14 | 规范、两种语言的文档、CHANGELOG、版本；libxlings 换成标签；合入并发布 | mcpp | 以上全部、X10、H1、N1 | CI 全绿、自审、发布；发布开出索引的 PR | 进行中：版本 2026.12.19.1，文档与规范中的 Unreleased 换成版本 |
-| G1 | §5.11 第 5 至 8 条；`dist-apple` 的文档 | mcpp-plugins | 开发无依赖；合入在 M14 之后 | 以发布的 mcpp 验证 | 未开始 |
+| G1 | §5.11 第 5 至 8 条；`dist-apple` 的文档 | mcpp-plugins | 开发无依赖；合入在 M14 之后 | 以发布的 mcpp 验证 | 进行中：mcpp-plugins#83（0.32.0：签名的事实来自环境、`--format ipa`、设备运行器 0.2.0）；第 7、8 条在 xim-pkgindex#2161（apple-device-tools 0.2.0） |
 | K1 | `mcpp` 条目改为 okb | xim-pkgindex | M13（recipe）、M14（条目） | 从索引安装到新版本，初始化时复用安装它的 home | 进行中：recipe 的 install 与 config 接受 okb，autoupdate 指向 okb，索引的客户端下限提到 2026.12.19.1；版本条目由发布写出。本地实测发现 xlings 入口与镜像的两处缺陷（§5.14 第 10 项），修正在 xlings 的 PR |
 | U1 | 新版本的提示与 `mcpp self update`（§5.15）：端口的查询、状态文件、只对 xlings 安装的判断与固定的判断、补救命令收为一个函数、`self update` 经 xlings、`notices.update` 键、规范与两种语言的文档 | mcpp | 无 | 单元与 e2e（§5.15 的验证） | 已实现（SPEC-010 §7、docs/25 §7） |
 | C1 | CI 的 xlings 改用 `openxlings/setup-xlings@v1`（§5.16） | mcpp | 无 | 全量 CI | 进行中 |

@@ -358,7 +358,8 @@ home 本身的操作属于它的 xlings：
 
 复用的 xlings 的失败以 xlings 的回答、`mcpp self doctor` 与 `mcpp self init --provider builtin` 结尾：它在自己 home 中失败的
 安装是 `provider-home-problem`，安装之后仍不完整的载荷是 `provider-payload-unusable`。`mcpp self env` 显示提供者与作用域；
-`mcpp self doctor` 核对程序、握手、home 的信任与作用域。
+`mcpp self doctor` 核对程序、握手、home 的信任与作用域。从那个 home 删去的载荷由下一次需要它的构建重新安装。作用域的状态是派生的：
+xlings 读不了的状态（xlings 2026.12.19.1 起）保留在原处旁边的 `.xlings.json.unreadable`，随安装重新登记载荷而重建，不下载，运行时说明一次。
 
 `[xlings] binary` 与 `MCPP_VENDORED_XLINGS` 已弃用并被忽略 *(2026.12.19.1 起)*：registry 由 mcpp 链入的库写入
 （[51](51-supported-versions.md)）。

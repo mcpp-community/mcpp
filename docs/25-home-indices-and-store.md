@@ -486,7 +486,11 @@ and `mcpp self init --provider builtin`: an install it failed in its home is
 `provider-home-problem`, a payload still incomplete after its install
 `provider-payload-unusable`. `mcpp self env` shows the provider and the scope;
 `mcpp self doctor` checks the program, the handshake, the home's trust and the
-scope.
+scope. A payload removed from that home is installed again by the next build
+that needs it. The scope's state is derived: one that xlings cannot read
+(xlings 2026.12.19.1+) is kept beside itself as `.xlings.json.unreadable` and
+rebuilt as installs register their payloads again, without a download, and the
+run says so once.
 
 `[xlings] binary` and `MCPP_VENDORED_XLINGS` are deprecated and ignored
 *(2026.12.19.1+)*: the registry is written by the library mcpp links

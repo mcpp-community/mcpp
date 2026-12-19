@@ -1298,7 +1298,12 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     if (!providerInFile && !fresh_config && initialization != Initialization::ReadOnly)
         (void)write_config_value(cfg, "xlings", "provider", "\"builtin\"");
     cfg.reused = cfg.xlingsProvider == mcpp::provider::decision::kXlings;
-    std::string statedHome = mcpp::invocation::get("MCPP_XLINGS_HOME").value_or(doc->get_string("xlings.home").value_or(""));
+    // The file's `home` is the reused xlings' home where the file's provider is "xlings": a run that
+    // states the builtin registry instead (MCPP_XLINGS_PROVIDER=builtin, `self init --provider
+    // builtin`, the way out of every failure of that xlings) does not read it as a registry's place.
+    const bool fileHomeIsReused = providerInFile == mcpp::provider::decision::kXlings && !cfg.reused;
+    std::string statedHome = mcpp::invocation::get("MCPP_XLINGS_HOME").value_or(
+        fileHomeIsReused ? std::string{} : doc->get_string("xlings.home").value_or(""));
     if (cfg.reused) {
         // THE MACHINE'S XLINGS, CHECKED ON EVERY RUN (D22, D25): its program, its handshake against
         // the requirement table (cached by the program's identity), its home. Not available is an

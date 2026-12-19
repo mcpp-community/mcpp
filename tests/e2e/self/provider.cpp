@@ -46,6 +46,9 @@ case "$1 $2" in
       printf '%s\n' '{"kind":"error","code":"E_INTERNAL","message":"the home configuration cannot be read","recoverable":false,"hint":"xlings self doctor --fix"}' '{"kind":"result","exitCode":1}'
       exit 1
     fi
+    if [ "$FAKE_SCOPE" = rebuilt ]; then
+      printf '%s\n' '{"kind":"data","dataKind":"diagnostic","payload":{"level":"note","code":"scope.state_rebuilt","summary":"scope/.xlings/.xlings.json could not be read; it is kept as .xlings.json.unreadable and rebuilt as installs register their packages again","source":"scope/.xlings/.xlings.json","facts":[],"actions":[]}}'
+    fi
     printf '%s\n' '{"kind":"result","exitCode":0}'; exit 0 ;;
   "interface "*)
     printf '%s\n' '{"kind":"result","exitCode":0}'; exit 0 ;;
@@ -69,6 +72,7 @@ E2E provider{"provider", s::home_fixture, [] {
         // The stand-in places no toolchain, so a home it serves stays without a build's tools; the
         // refusals are this case's subject.
         e2e::expect_diagnostic("init incomplete: ninja missing from sandbox");
+        e2e::expect_diagnostic("it is kept as .xlings.json.unreadable and rebuilt");
         for (const auto* reason : {"provider-not-owned", "provider-home-problem", "provider-payload-unusable",
                                    "provider-unavailable"})
             e2e::expect_diagnostic(std::format("\\[{}\\]", reason));
@@ -113,17 +117,30 @@ E2E provider{"provider", s::home_fixture, [] {
         expect(fatal(e2e::contains(s::text(r), "the home configuration cannot be read [provider-home-problem]"))) << "D: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "help: xlings self doctor --fix"))) << "D: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "mcpp self init --provider builtin"))) << "D: " << s::text(r);
-        r = s::mcpp({"toolchain", "install", "gcc@16.2.0"}, root, {.env = online});
+        // E: ... and the state of mcpp's scope the provider could not read, kept aside and rebuilt, is
+        // said in the provider's words.
+        auto rebuilt = online;
+        rebuilt.emplace_back("FAKE_SCOPE", "rebuilt");
+        r = s::mcpp({"toolchain", "install", "gcc@16.2.0"}, root, {.env = rebuilt});
         expect(fatal(r.status != 0)) << "E: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "its payload is not complete [provider-payload-unusable]"))) << "E: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "it is kept as .xlings.json.unreadable and rebuilt"))) << "E: " << s::text(r);
 
         // F: the xlings gone, every run refuses with the two ways out, and the builtin registry is one
         // command away that asks nothing of it.
+        // The home is a real xlings home, whose configuration names xlings' own indices: the switch
+        // does not read the reused home as a place of the registry.
+        std::ofstream(home / ".xlings.json", std::ios::binary) << "{}\n";
         fs::remove(home / "bin/xlings");
         r = s::mcpp({"self", "env"}, root, {.env = reuse});
         expect(fatal(r.status != 0)) << "F: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "[provider-unavailable]"))) << "F: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "mcpp self init --provider builtin"))) << "F: " << s::text(r);
+        auto oneRun = reuse;
+        std::erase_if(oneRun, [](const auto& kv) { return kv.first == "MCPP_XLINGS_PROVIDER"; });
+        oneRun.emplace_back("MCPP_XLINGS_PROVIDER", "builtin");
+        r = s::mcpp({"self", "env"}, root, {.env = oneRun});
+        expect(fatal(r.status == 0)) << "F: MCPP_XLINGS_PROVIDER=builtin for one run: " << s::text(r);
         r = s::mcpp({"self", "init", "--provider", "builtin"}, root, {.env = reuse});
         expect(eq(config_line(b, "provider"), std::string("builtin"))) << "F: " << s::text(r);
         expect(eq(config_line(b, "home"), std::string(""))) << "F: " << s::text(r);
