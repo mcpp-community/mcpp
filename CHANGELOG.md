@@ -8,6 +8,8 @@
 
 ### Added
 
+- A build that stops after a failure names what it waits for: five seconds into `Stopping`, each step
+  still running is written once, with its process (mcpp#1094).
 - `mcpp test '!<text>'` leaves out the tests and parts whose name contains `<text>`: beside other
   patterns it narrows them, alone it selects every other test. A program whose own name is left out is
   not built, and a selection that leaves nothing is refused as a pattern that matches nothing is
