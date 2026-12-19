@@ -1063,7 +1063,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | M9 | 内置 registry 的入口是 okrun；旧入口的替换（默认环境不迁到机器级的作用域，修订 11） | mcpp | M8、X7 的分支、I3 | V9、V19 | 已完成（本地）：入口、旧入口的替换（含 xlings 一侧旧入口链接的改指）、陈述只在变化时带到 registry、借用的 registry 不陈述入口；V9、V19 本地通过，CI 的升级车道在 M12 |
 | M10 | openkal 目标、`self_command()`、默认平台、启动器的启动名、宿主事实改为运行期（§10「镜像形态的宿主判断」）、锁的互斥（D28） | mcpp、openkal-linux、openkal-macos | I3、P3 | 镜像形态的 mcpp 自构建；V1 的预算 | 进行中：默认平台与启动名已在前面的提交完成；D28 完成（openkal-linux 0.28.2，mcpp 的锁与命令行上限经 `mcpplibs.os`，`src/native` 删除）；宿主事实改为运行期、D9 与 V1 完成，镜像在 Linux 上构建并运行一个工程（本地）；V2、V4 与其他宿主上的镜像由 M12 的车道验证 |
 | M11 | iOS：宿主图的环境、真机的脚本与层级 | mcpp | P5 | `ci-macos-ios` 的新断言；真机的脚本是 SKIP | 完成：两个 V13 用例（`run/environment`、`macos/rows`）；真机脚本 1180 与能力 `ios-device`（run_all.sh 的探测，列入 coverage-exceptions.tsv）；docs/21 的升级条件，docs/41 的一节，docs/20 的宿主表面；macOS 上的结果待 CI |
-| M12 | CI 的车道：一致性测试、复用与版本差、故障注入、镜像车道、升级的两个方向、Luban 系统里的复用 | mcpp | M6 至 M10 | 各车道通过；V20 | 进行中：复用车道（`ci-reuse.yml`，含版本差与故障注入）本地通过；镜像车道由 release-form 之后的 Linux 单元分片（release 形态）与五个宿主的候选承担；升级车道沿用 `ci-upgrade` |
+| M12 | CI 的车道：一致性测试、复用与版本差、故障注入、镜像车道、升级的两个方向、Luban 系统里的复用 | mcpp | M6 至 M10 | 各车道通过；V20 | 进行中：复用车道（`ci-reuse.yml`，含版本差与故障注入）本地通过；镜像车道由 release-form 之后的 Linux 单元分片（release 形态）与五个宿主的候选承担，候选增加 V2（带空格的路径上带构建程序的工程）与 V4（Ctrl-C 与只终止 mcpp 之后没有残留的程序，POSIX 宿主）；升级车道增加反向的一格（plain：上一个发布回到这个 home，构建或以具名的原因拒绝） |
 | M13 | 发布的四段、全部取包的 workflow、渠道的工具 | mcpp | M9、M10 | 候选在五个宿主上通过 bundle 与 okb 两条入口 | 实现完成（§5.6）：打包与候选、清单模式 2 与本仓库的五个读者、install.sh、镜像、取发布物的各处、全新安装车道；候选的实机结果待 CI |
 | H1 | Homebrew 的 formula 取 bundle，更新脚本按形态写发布块 | homebrew-mcpp | M13 | tap 的 CI；发布后的更新写出 bundle 形态，`macos-brew-fresh` 车道通过 | 进行中：mcpp-community/homebrew-mcpp#1 |
 | N1 | Nix 的 flake 读清单模式 1 与 2 | nix-mcpp | M13 | flake 的 CI；发布后的 bump 构建并运行 | 进行中：mcpp-community/nix-mcpp#1 |

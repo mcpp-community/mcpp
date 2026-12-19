@@ -33,6 +33,8 @@
 # still downloads nothing, and `mcpp toolchain list` offers the new one.
 # orphan: `mcpp toolchain install` replaces the payload, and the dangling
 # record is reported as repaired instead of refusing the replacement.
+# plain, and back: the previous release, run again in the home this commit used,
+# builds or refuses by a named reason (design 2026-12-18 V9).
 set -uo pipefail
 VARIANT="${1:?variant}"
 NEW_MCPP="${2:?new mcpp binary}"
@@ -260,6 +262,16 @@ run new-run-old-project "$W/p-old" "$NEW" run || fail "the project the previous 
 run new-doctor "$W/p-new" "$NEW" self doctor
 [ -z "$(downloads new-doctor)" ] || fail "doctor downloaded: $(downloads new-doctor)"
 grep -q "what a build here uses" "$W/new-doctor.log" || fail "doctor does not name the toolchain the build uses"
+
+# ── and back (design 2026-12-18 V9) ────────────────────────────────────
+# The previous release opens the home this commit's mcpp used: it builds, or it refuses by a named
+# reason; it neither crashes nor builds with a home it misreads.
+if [ "$VARIANT" = plain ]; then
+  if ! run old-run-after "$W/p-old" "$OLD" run; then
+    grep -Eq '\[[a-z][a-z0-9-]+\]' "$W/old-run-after.log" \
+      || fail "the previous release, back in the home this commit used, failed without a named reason"
+  fi
+fi
 
 if [ "$VARIANT" = snapshot ]; then
   run new-toolchain-list "$W" "$NEW" toolchain list || fail "toolchain list failed"
