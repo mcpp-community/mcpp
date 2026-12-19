@@ -784,6 +784,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 
 1. openkal 家族（家族既有的顺序：先实现，进索引，再镜像工具与平台）：openkal-linux 0.28.2（D28）进索引；openkal-image 的三个包（okrun、okld、openkal-tools）以一个版本发布、进索引；openkal-platform 发布、进索引；okrun 的发布二进制、国内镜像与 xim-pkgindex 的 okrun 条目。base 的 B1 已合入（base 以提交被钉，不发布）。`mcpplibs.os` 以版本范围取实现，不发布。
 2. xlings 的 PR 钉 mcpp 2026.12.18.1，CI 全绿，自审，合入并发布（含 libxlings）；发布开出 xim-pkgindex 的 PR。
+   **索引的客户端下限随之有一个先后**（xim-pkgindex#2166）：下限之下的客户端只读下限提高之前的快照，它的 `xlings self update` 只能取到那个快照里有的 xlings。所以 xlings 2026.12.19.1 的条目先合入并由 main 发布成快照，再以 2026.12.18.1 与起点集里最早的版本经那个快照（GLOBAL 与 CN）更新到 2026.12.19.1，之后才合入把下限提到 2026.12.19.1 的 #2166，最后是 mcpp 自己的索引 PR。反过来做，每个旧客户端都被告知去更新到一个它取不到的版本，也只看得到旧快照里的 mcpp。这个次序由 #2166 里的检查机械地守住：提高的下限必须已由基线的 `pkgs/x/xlings.lua` 在三个平台上提供（`.github/scripts/check-floor-servable.py`，下限变化时启动 tools 工作流）。
 3. mcpp 的 PR 以第 2 步的发布提交钉 libxlings，默认平台与 okrun 换成第 1 步的版本，锁文件取 openkal-linux 0.28.2，CI 全绿，自审，合入并发布；发布开出 xim-pkgindex 的 PR。mcpp-plugins 的 PR 以这个 mcpp 验证后合入。
 
 **次序是先 xlings 后 mcpp（修订 12）。** 修订 11 曾改为先 mcpp：xlings 的图经 `mcpplibs.os` 0.4.14 含有 mwrap 集合，它当时钉的 mcpp 2026.12.13.2 把 aarch64-openkal 一腿的条件导入按宿主目标扫描，带着那一腿的 `-ffixed-x18` 失败（xlings 的 CI 的 image 车道，本地复现）。这个修正已随 mcpp 2026.12.18.1 发布（mcpp#1104），xlings 钉它即可构建镜像，约束不复存在。先 xlings 的理由：mcpp 以 xlings 主线上的发布提交钉 libxlings；先 mcpp 时钉的是 PR 的提交，squash 合入后它不在任何分支上，发布的源码要经 PR 的引用才取得到，还要在发布后再做一次钉版提交。
