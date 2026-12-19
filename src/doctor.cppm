@@ -106,8 +106,10 @@ export int store_dedupe(bool apply);
 // `--cache-unused-days` and `--keep-days` (design 2026-10-31 §4.6, §8.4): the
 // retention of the shared build cache and of a project's build directories,
 // in config.toml. Negative values are refused; 0 keeps everything.
+// `--update-notice true|false`: `[notices] update` (design 2026-12-18 §5.15).
 export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays = {},
-                       std::optional<std::int64_t> keepDays = {}, bool json = false);
+                       std::optional<std::int64_t> keepDays = {}, bool json = false,
+                       std::optional<bool> updateNotice = {});
 
 } // namespace mcpp::doctor
 
@@ -140,6 +142,7 @@ import mcpp.home.files;
 import mcpp.runtime.elf;
 import mcpp.pm.index_contract;  // the floor each index declares
 import mcpp.version;            // MCPP_VERSION, compared with each floor
+import mcpp.upgrade;            // the update command every diagnostic names
 import mcpp.project;
 import mcpp.toolchain.detect;
 import mcpp.toolchain.msvc;
@@ -642,8 +645,8 @@ int doctor_report() {
                 warn(std::format(
                     "index '{}' requires mcpp >= {}, and this is mcpp {}; the "
                     "packages it serves cannot be resolved until mcpp is "
-                    "upgraded (xlings update mcpp). See `mcpp explain E0006`",
-                    name, contract->minMcpp, mcpp::MCPP_VERSION));
+                    "upgraded ({}). See `mcpp explain E0006`",
+                    name, contract->minMcpp, mcpp::MCPP_VERSION, mcpp::upgrade::command()));
             }
         }
         if (!anyIndex) ok("no package index synced yet");
@@ -2309,8 +2312,8 @@ int store_dedupe(bool apply) {
 }
 
 int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
-                       std::optional<std::int64_t> keepDays, bool json) {
-    if (cacheUnusedDays || keepDays) {
+                       std::optional<std::int64_t> keepDays, bool json, std::optional<bool> updateNotice) {
+    if (cacheUnusedDays || keepDays || updateNotice) {
         auto cfg = mcpp::config::load_or_init(/*quiet=*/false, {}, {},
                                               mcpp::config::Initialization::Local);
         if (!cfg) {
@@ -2331,6 +2334,14 @@ int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
             }
             mcpp::ui::status("Configured", std::format("{}.{} = {}{}", section, key, *value,
                                                        *value == 0 ? " (keep all)" : " days"));
+        }
+        if (updateNotice) {
+            if (auto w = mcpp::config::write_config_value(*cfg, "notices", "update", *updateNotice ? "true" : "false");
+                !w) {
+                mcpp::ui::error(w.error().message);
+                return 1;
+            }
+            mcpp::ui::status("Configured", std::format("notices.update = {}", *updateNotice));
         }
         if (mirror.empty()) return 0;
     }

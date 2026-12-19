@@ -35,6 +35,7 @@ import mcpp.cli.cmd_publish;
 import mcpp.cli.cmd_xpkg;
 import mcpp.cli.cmd_registry;
 import mcpp.cli.cmd_self;
+import mcpp.cli.cmd_self_update;
 import mcpp.cli.complete;
 import mcpp.cli.cmd_toolchain;
 import mcpp.pm.commands;
@@ -1044,6 +1045,7 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .example("mcpp self doctor")
             .example("mcpp self env")
             .example("mcpp self config")
+            .example("mcpp self update")
             .related({"toolchain", "cache"})
             .subcommand(cl::App("init")
                 .description("Create or repair the home")
@@ -1080,9 +1082,16 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Collect cache entries unused this long (default 30)"))
                 .option(cl::Option("keep-days").takes_value().value_name("days")
                     .help("Sweep build directories unused this long (default 3)"))
+                .option(cl::Option("update-notice").takes_value().value_name("true|false")
+                    .help("Say when the index offers a newer mcpp (default on)"))
                 .option(cl::Option("format").takes_value().value_name("json")
                     .help("Print the JSON envelope (docs/50)"))
                 .action(cmd_self_config))
+            .subcommand(cl::App("update")
+                .description("Update mcpp through the xlings that installed it")
+                .option(cl::Option("format").takes_value().value_name("json")
+                    .help("Print the JSON envelope (docs/50)"))
+                .action(cmd_self_update))
             .subcommand(cl::App("version")
                 .description("Print the version")
                 .action(cmd_self_version))
@@ -2155,6 +2164,9 @@ int run(int argc, char** argv) {
     const int action_rc = app.run(*parsed);
     // The run's closing notices come last, after everything the command
     // printed, whatever its exit status (see mcpp::diag::closing).
+    // When this run refreshed the index and it offers a newer mcpp, the line that says so is the
+    // last closing notice.
+    mcpp::cli::say_update_notice(*parsed);
     mcpp::diag::print_closing(action_rc != 0);
     // A run that stopped before an effect its caller denied exits 5
     // (SPEC-003, design 2026-10-26 D23): the caller's constraint, not a

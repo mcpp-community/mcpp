@@ -42,6 +42,7 @@ command self explain
 command self init
 command self store
 command self store dedupe
+command self update
 command self version
 command stage
 command test
@@ -222,6 +223,7 @@ flag self config --cache-unused-days
 flag self config --format
 flag self config --keep-days
 flag self config --mirror
+flag self config --update-notice
 flag self env --format
 flag self env --host
 flag self env --host-platform
@@ -232,6 +234,7 @@ flag self init --home
 flag self init --provider
 flag self init --xlings-home
 flag self store dedupe --apply
+flag self update --format
 flag stage --list
 flag stage --output
 flag stage --verify
@@ -440,6 +443,8 @@ reason provider-not-owned
 reason provider-payload-unusable
 reason provider-unavailable
 reason runtime-closure
+reason self-update-no-xlings
+reason self-update-other-channel
 reason shared-library-cxx-runtime
 reason soname-collision
 reason static-package-in-two-images

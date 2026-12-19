@@ -526,6 +526,51 @@ setting; `mcpp self doctor` reports it.
 A program's own manifest states whether it is long-path aware:
 `windows_long_paths` ([04](04-mcpp-toml.md)).
 
+## 7. Updating mcpp (2026.12.19.1+)
+
+A newer mcpp is installed through xlings. `mcpp self update` runs
+`xlings update mcpp -y` with the xlings of the home whose store holds the running
+mcpp (`<home>/data/xpkgs/xim-x-mcpp/<version>/`): that home's
+`subos/current/bin/xlings`, then its `bin/xlings`, else `xlings` on `PATH`. The
+command runs in that home, with `XLINGS_HOME` naming it and outside any project
+of xlings, and exits with the status of xlings. `--format json` writes the
+`mcpp.self.update` envelope ([50](50-machine-output.md)).
+
+| The running mcpp | `mcpp self update` |
+|---|---|
+| installed by xlings | runs `xlings update mcpp -y` |
+| installed by xlings, no xlings found | refused (`self-update-no-xlings`): the message gives the host's xlings installer and `xlings install mcpp` |
+| installed by another channel: Homebrew, Nix, PyPI, a system package (a distribution's or the AUR's), the release bundle's install script, a development build | refused (`self-update-other-channel`): the message names the channel, which updates that copy, and the steps to an mcpp xlings installs |
+
+| Host | xlings installer |
+|---|---|
+| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh \| bash` |
+| Windows | `irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 \| iex` |
+
+A diagnostic that asks for a newer mcpp names `mcpp self update`: an index that
+requires a newer mcpp (`E0006`), a `build.mcpp` directive or protocol this mcpp
+does not know, and a bundle of a newer format.
+
+**The notice of a newer release.** At the end of a command that refreshed the
+package index (`mcpp index update`, the first initialization of a home, a
+resolution that refreshed), mcpp reads the newest `mcpp` the provider's index
+offers the host. When that release is newer than the running mcpp, one line is
+written to standard error:
+
+```
+tip: mcpp 2026.12.20.1 is available (this is mcpp 2026.12.19.1); `mcpp self update` installs it
+```
+
+The line is written only when standard error is a terminal, no machine-readable
+output was asked for (`--format json`, `--message-format json`), `--quiet` is
+absent and `CI` is empty; when the running mcpp was installed by xlings and no
+project of xlings whose declaration names mcpp chose it (`XLINGS_PROJECT_DIR`);
+and when that release was not told in the last seven days (a release newer than
+the last one told is told at once). The release told and its time are kept in
+`$MCPP_HOME/state/notices.json`. The notice makes no network access of its own.
+`[notices] update = false` in `config.toml` (`mcpp self config --update-notice
+false`) turns it off; `MCPP_UPDATE_NOTICE=0` or `1` decides for one run.
+
 ## Current limitations
 
 The home locator follows one hop only. It does not migrate or remove old data, and nested original/target directories are refused. The Windows drive picker is limited to a first explicit terminal initialization; a custom path uses `--home`. Network probes diagnose a resource at that moment and cannot guarantee a later download.

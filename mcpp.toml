@@ -86,6 +86,7 @@ mcpp.build-record    = { path = "modules/build-record" }
 mcpp.unit-cache      = { path = "modules/unit-cache" }
 mcpp.surface         = { path = "modules/surface" }
 mcpp.notice          = { path = "modules/notice" }
+mcpp.upgrade         = { path = "modules/upgrade" }
 mcpp.cps             = { path = "modules/cps" }
 
 # mcpp as an ok image (design 2026-12-18 §5.5): built by clang and lld over openkal-musl and libc++,
@@ -120,6 +121,7 @@ members = [
     "modules/unit-cache",
     "modules/surface",
     "modules/notice",
+    "modules/upgrade",
     "modules/cps",
 ]
 

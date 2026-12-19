@@ -1,0 +1,24 @@
+# mcpp.upgrade -- how this mcpp reaches a newer release (design 2026-12-18 §5.15).
+#
+# A newer mcpp arrives through xlings: `mcpp self update` runs `xlings update mcpp -y` with the
+# xlings of the home whose store holds this mcpp, and every diagnostic that asks for a newer mcpp
+# names that one command. This package is the part that needs no provider and no terminal: the
+# channel a program file was installed through (read from its path), the command a diagnostic
+# names, the xlings installer of each host, whether a project's xlings declaration names mcpp,
+# and the record and the rule of the notice that a newer release is available (said at most once a
+# week for one version, at once for a newer one). The query of the index and the rendering stay
+# in `src/`.
+
+[package]
+name        = "upgrade"
+namespace   = "mcpp"
+version     = "0.1.0"
+description = "The channel an mcpp was installed through, the update command and the notice's rule"
+license     = "Apache-2.0"
+
+[dependencies]
+nlohmann.json   = "3.12.0"
+mcpp.versioning = { path = "../versioning" }
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.3"

@@ -381,6 +381,41 @@ Windows 上路径长度限制为 260 个字符，除非系统启用长路径（`
 
 程序自己的清单陈述它是否支持长路径：`windows_long_paths`（[04](04-mcpp-toml.md)）。
 
+## 7. 更新 mcpp（2026.12.19.1+）
+
+较新的 mcpp 经 xlings 安装。`mcpp self update` 以运行中的 mcpp 所在 home（其存储里的
+`<home>/data/xpkgs/xim-x-mcpp/<版本>/`）的 xlings 运行 `xlings update mcpp -y`：依次取该 home 的
+`subos/current/bin/xlings`、`bin/xlings`，否则取 `PATH` 上的 `xlings`。命令在该 home 中运行，以 `XLINGS_HOME`
+指名它，不在任何 xlings 工程之内，退出码与 xlings 的相同。`--format json` 输出 `mcpp.self.update` 信封
+（[50](50-machine-output.md)）。
+
+| 运行中的 mcpp | `mcpp self update` |
+|---|---|
+| 由 xlings 安装 | 运行 `xlings update mcpp -y` |
+| 由 xlings 安装，找不到 xlings | 拒绝（`self-update-no-xlings`）：消息给出本平台的 xlings 安装命令与 `xlings install mcpp` |
+| 由其他渠道安装：Homebrew、Nix、PyPI、系统的包（发行版或 AUR 的）、发布 bundle 的安装脚本、开发构建 | 拒绝（`self-update-other-channel`）：消息写明渠道（由它更新这一份）与改用 xlings 安装的步骤 |
+
+| 平台 | xlings 的安装命令 |
+|---|---|
+| Linux、macOS | `curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh \| bash` |
+| Windows | `irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 \| iex` |
+
+要求较新 mcpp 的诊断给出 `mcpp self update`：要求较新 mcpp 的索引（`E0006`）、这个 mcpp 不认识的
+`build.mcpp` 指令或协议、较新格式的 bundle。
+
+**新版本的提示。** 刷新了包索引的命令（`mcpp index update`、home 的首次初始化、解析时的刷新）结束时，mcpp 读取提供者的
+索引为本机给出的最新 `mcpp`。它比运行中的 mcpp 新时，标准错误写一行：
+
+```
+tip: mcpp 2026.12.20.1 is available (this is mcpp 2026.12.19.1); `mcpp self update` installs it
+```
+
+只在以下条件都成立时写：标准错误是终端，未请求机器可读的输出（`--format json`、`--message-format json`），无
+`--quiet`，`CI` 为空；运行中的 mcpp 由 xlings 安装，且不是声明里点名 mcpp 的 xlings 工程所选的版本
+（`XLINGS_PROJECT_DIR`）；该版本最近七天内没有说过（比上次说过的更新的版本立即说）。所说的版本与时间记在
+`$MCPP_HOME/state/notices.json`。提示本身不联网。`config.toml` 的 `[notices] update = false`
+（`mcpp self config --update-notice false`）关闭它；`MCPP_UPDATE_NOTICE=0` 或 `1` 决定一次运行。
+
 ## 当前边界
 
 home locator 仅解析一跳，不迁移或删除旧数据，原始目录与目标目录互相嵌套时拒绝。Windows 磁盘选择仅用于首次显式终端初始化；自定义路径使用 `--home`。网络探测只反映当时的资源状态，不能保证后续下载成功。

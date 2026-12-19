@@ -120,6 +120,9 @@ struct GlobalConfig {
     // [build] keep_days: a project's build directories no configuration used
     // for this many days are swept after a build (§8.4; 0 keeps).
     std::int64_t                    buildKeepDays = 3;
+    // [notices] update: say at the end of a command that refreshed the index that a newer mcpp
+    // is available (design 2026-12-18 §5.15); MCPP_UPDATE_NOTICE overrides it for one run.
+    bool                            updateNotice = true;
 
     // From config.toml [index] auto_refresh
     // Machine-level opt-out from the automatic on-miss index refresh. Distinct
@@ -743,6 +746,13 @@ keep_days       = 3
 # (no commit; the branch is git's), "none" makes none. A project created inside
 # another project or repository gets one only with `mcpp new --vcs git`.
 # vcs = "git"
+
+[notices]
+# At the end of a command that refreshed the package index, on a terminal, say
+# that the index offers a newer mcpp and the command that installs it, at most
+# once a week for one version (an mcpp xlings installed only). false: never;
+# MCPP_UPDATE_NOTICE=0 or 1 decides for one run.
+# update = true
 )";
     const auto put = [&](std::string_view marker, std::string_view value) {
         if (const auto at = text.find(marker); at != std::string::npos) text.replace(at, marker.size(), value);
@@ -1333,6 +1343,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     cfg.searchTtlSeconds = doc->get_int("cache.search_ttl_seconds").value_or(3600);
     cfg.cacheUnusedDays  = doc->get_int("cache.unused_days").value_or(30);
     cfg.buildKeepDays    = doc->get_int("build.keep_days").value_or(3);
+    cfg.updateNotice     = doc->get_bool("notices.update").value_or(true);
     cfg.defaultJobs    = doc->get_int("build.default_jobs").value_or(0);
     if (auto v = doc->get_string_array("build.allow_host_tools")) {
         cfg.allowHostTools = *v;
@@ -1737,6 +1748,7 @@ nlohmann::json configuration(const GlobalConfig& cfg) {
         {"mirror", {{"value", mirror}, {"reason", mirror_reason(cfg.xlingsHome(), mirror)}}},
         {"indices", std::move(indices)},
         {"retention", {{"cacheUnusedDays", cfg.cacheUnusedDays}, {"buildKeepDays", cfg.buildKeepDays}}},
+        {"notices", {{"update", cfg.updateNotice}}},
         {"provider", std::move(p)},
     };
 }
@@ -1760,6 +1772,7 @@ void print_configuration(const nlohmann::json& d) {
                                   r["default"].get<bool>() ? "  (default)" : ""));
     line("cache.unused_days", text(d["retention"]["cacheUnusedDays"]));
     line("build.keep_days", text(d["retention"]["buildKeepDays"]));
+    line("notices.update", text(d["notices"]["update"]));
 
     const auto& p = d["provider"];
     const auto mode = text(p["binaryMode"]);

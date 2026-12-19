@@ -56,9 +56,30 @@
   machine's xlings' beside the file, which the xlings commands in that directory share, or
   `<project>/.mcpp/.xlings/` for mcpp's registry. An `xlings.toml` beside a manifest without
   `[xlings]` is not taken, and is said once (`xlings-toml-unused`) (docs/23, SPEC-004 §4.9).
+- `mcpp self update` updates an mcpp xlings installed: it runs `xlings update mcpp -y` with the
+  xlings of the home whose store holds the running mcpp (else the one on `PATH`), in that home and
+  with `XLINGS_HOME` naming it, and exits with the status of xlings; `--format json` writes the
+  `mcpp.self.update` envelope. An mcpp another channel installed (Homebrew, Nix, PyPI, a system
+  package, the release bundle's install script, a development build) is refused with
+  `self-update-other-channel`, naming the channel and the steps to xlings; an mcpp with no xlings to
+  update it is refused with `self-update-no-xlings` and the host's xlings installer (docs/25 §7,
+  SPEC-010 §7).
+- A command that refreshed the package index says once, on a terminal, that the provider's index
+  offers a newer mcpp and that `mcpp self update` installs it: for an mcpp xlings installed and no
+  project of xlings chose, at most once in seven days for one release, never under `CI`, `--quiet`
+  or a machine-readable output, with no network access of its own. `[notices] update`
+  (`mcpp self config --update-notice true|false`) and `MCPP_UPDATE_NOTICE=0|1` decide it
+  (docs/25 §7).
 
 ### Changed
 
+- Every diagnostic that asks for a newer mcpp names `mcpp self update`: the index floor (`E0006`,
+  its closing tip and `self doctor`), a `build.mcpp` directive or protocol this mcpp does not know,
+  and a bundle of a newer format. The install layout no longer chooses between the install script's
+  one-liner, an AUR helper and xlings.
+- The supervisor of a split module compile runs its command as ninja runs a rule's: on Windows
+  through CreateProcess, not `cmd.exe`, whose line ends at 8191 characters (a cross compile to
+  `x86_64-linux-musl` from Windows reached 8965).
 - mcpp builds as an ok image (`x86_64-openkal`, `aarch64-openkal`) from the same sources as the
   native program: every fact of the host (its system, the executable suffix, the list separator,
   the library names) is asked of `mcpplibs.os` when the program runs, and `src/native/` is gone.
@@ -130,6 +151,12 @@
 
 ### Fixed
 
+- A toolchain release installed beside another release of its package that serves the binding group
+  is installed, its programs left to `xlings use`: a program only the new release ships (MinGW GCC
+  16.2.0's `pccritic.exe` beside 16.1.0) was asked to be in effect, and the install failed with
+  `<program> has no version in effect` (libxlings at openxlings/xlings#781).
+- `[xlings] subos = { path = "/etc/xlings.toml" }` is refused on Windows as on the other hosts: a path
+  with a root directory and no drive left the project there.
 - `mcpp pack --pkg-format okb -o <file>` (any provider's format) writes its one product to `<file>`:
   the product stayed in `target/dist/` and nothing was written where `-o` pointed, and with
   `-o <name>.okb` the tree was staged at the output's own path, which okld then could not write; the

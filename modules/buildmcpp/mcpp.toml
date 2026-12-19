@@ -38,6 +38,7 @@ mcpp.invocation      = { path = "../invocation" }
 mcpp.libs            = { path = "../libs" }
 mcpp.manifest        = { path = "../manifest" }
 mcpp.source-kind     = { path = "../source-kind" }
+mcpp.upgrade         = { path = "../upgrade" }
 mcpp.toolchain-model = { path = "../toolchain-model" }
 
 [dev-dependencies]

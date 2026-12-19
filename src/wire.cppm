@@ -62,7 +62,7 @@ inline constexpr int kEnvelopeVersion = 1;
 // from what comes back.
 struct KindVersion { std::string_view kind; int version; };
 
-inline constexpr std::array<KindVersion, 18> kKinds{{
+inline constexpr std::array<KindVersion, 19> kKinds{{
     {"mcpp.env",             1},
     // `mcpp self config --format json`: mcpp's keys of the home and the
     // provider they choose, as mcpp resolved them (docs/50 §8).
@@ -118,6 +118,9 @@ inline constexpr std::array<KindVersion, 18> kKinds{{
     // words reached (`data.command`) and one diagnostic, `MCPP_USAGE_*`, whose
     // `suggestions` are the declared names closest to an unknown one.
     {"mcpp.usage",           1},
+    // `mcpp self update --format json` (design 2026-12-18 §5.15): the channel, the xlings it ran,
+    // the command and its status, or the refusal's reason.
+    {"mcpp.self.update",     1},
 }};
 
 // What running a command does, beyond writing to stdout.

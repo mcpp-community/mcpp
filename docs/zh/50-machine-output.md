@@ -410,6 +410,7 @@ mcpp self config --format json
   "indices": [{"name": "mcpplibs", "url": "https://github.com/mcpplibs/mcpp-index.git",
                "artifact": true, "default": true}],
   "retention": {"cacheUnusedDays": 30, "buildKeepDays": 3},
+  "notices": {"update": true},
   "provider": {
     "name": "xlings", "pinned": "2026.12.5.3", "installed": true,
     "version": "2026.12.5.3", "protocol": "1.20",
@@ -425,7 +426,30 @@ mcpp self config --format json
 `none stated; a new home is given one`。`provider.binaryMode` 是 `[xlings] binary`（`bundled`、`system` 或路径）；
 提供者不能服务这个 mcpp 时出现 `unmet`，写明原因：mcpp 自带的那一个由下一次构建替换，配置指名的那一个让位于 mcpp 自带的。`installed` 为
 真时才有 `version` 与 `protocol`。`archivesFrom` 指明归档目录来自哪一层。`state` 是提供者自己记录的路径，其内容不属于
-这份文档。命令不写入任何内容；`--format` 不与 `--mirror`、`--cache-unused-days`、`--keep-days` 同用。
+这份文档。命令不写入任何内容；`--format` 不与 `--mirror`、`--cache-unused-days`、`--keep-days`、`--update-notice` 同用。
+`notices.update` 是 `[notices] update` *（2026.12.19.1+）*。
+
+### `mcpp.self.update` —— 经 xlings 更新 mcpp *（2026.12.19.1+）*
+
+```
+mcpp self update --format json
+```
+
+```jsonc
+{
+  "channel": "xlings",
+  "program": "/home/u/.xlings/data/xpkgs/xim-x-mcpp/2026.12.19.1/bin/mcpp",
+  "home": "/home/u/.xlings",
+  "xlings": "/home/u/.xlings/subos/current/bin/xlings",
+  "command": ["/home/u/.xlings/subos/current/bin/xlings", "update", "mcpp", "-y"],
+  "exitCode": 0,
+  "reason": "none"
+}
+```
+
+`channel` 是运行中的 mcpp 的安装方式，以句子里的称呼写出（`xlings`、`Homebrew`、`a development build` 等）。
+`exitCode` 是 xlings 的退出码，也是命令的；xlings 写出的内容进入标准错误。被拒绝的更新没有 `xlings`、`command` 与
+`exitCode`：`reason` 为 `self-update-no-xlings` 或 `self-update-other-channel`，`message` 是拒绝的文字，命令的退出码为 2。
 
 ### `mcpp.xpkg` —— 一份被解析的描述符
 
@@ -706,6 +730,8 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `provider-home-problem` | 本机的 xlings 在它自己的 home 中安装失败；随后是它的回答、`mcpp self doctor` 与 `mcpp self init --provider builtin` *(2026.12.19.1 起)* |
 | `provider-payload-unusable` | 本机 xlings 的一个载荷在安装之后仍不完整 *(2026.12.19.1 起)* |
 | `provider-not-owned` | 提供者的 home 属于本机的 xlings 时，请求了这个 home 上的操作（它的镜像）；消息写出 xlings 的命令 *(2026.12.19.1 起)* |
+| `self-update-no-xlings` | `mcpp self update` 找不到 xlings：这个 mcpp 所在的 home 与 `PATH` 上都没有；消息给出本平台的 xlings 安装命令 *(2026.12.19.1 起)* |
+| `self-update-other-channel` | 对其他渠道安装的 mcpp 请求了 `mcpp self update`；消息写明渠道与改用 xlings 安装的步骤 *(2026.12.19.1 起)* |
 | `other` | 一个尚未被赋予记号的拒绝分支 |
 
 **其中一个记号也由 `mcpp build` 自己打印。** `interface-not-provided` 会

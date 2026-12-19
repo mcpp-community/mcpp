@@ -97,6 +97,7 @@ import mcpp.libs.toml;
 import mcpp.diag;
 import mcpp.ui;
 import mcpp.version;
+import mcpp.upgrade;
 
 namespace mcpp::pm::bundle {
 
@@ -303,7 +304,8 @@ open(const fs::path& dirIn, const fs::path& projectRoot, std::span<const std::st
                                            mcpp::home::spelling(dir)));
     if (m->format > kFormat)
         return std::unexpected(std::format("{} was written by a newer mcpp (bundle format {}, this one reads {})\n"
-                                           "  help: `mcpp self update`", mcpp::home::spelling(dir), m->format, kFormat));
+                                           "  help: `{}`", mcpp::home::spelling(dir), m->format, kFormat,
+                                           mcpp::upgrade::command()));
     for (auto const& ix : m->indices)
         if (!inside(dir, ix.path))
             return std::unexpected(std::format("{}/bundle.toml: index `{}` names {}, outside the bundle",

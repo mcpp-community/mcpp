@@ -57,7 +57,7 @@ constexpr Entry kEntries[] = {
              "`mcpp cache gc --older-than 0s` reclaims them."},
     {"E0006", Kind::Error, "index requires a newer mcpp",
              "The package index declares ([index].min_mcpp) that its descriptors need a\n"
-             "newer mcpp. Upgrade mcpp (xlings install mcpp). For debugging only:\n"
+             "newer mcpp. Upgrade mcpp: mcpp self update. For debugging only:\n"
              "MCPP_INDEX_FLOOR=ignore."},
     // The codes of JSON diagnostics (docs/50).
     {"MCPP_BUILD_FAILED", Kind::Diagnostic,
@@ -314,6 +314,12 @@ constexpr Entry kEntries[] = {
     {"provider-not-owned", Kind::Reason,
              "an operation on the provider's home (its mirror) was asked while that home is the machine's xlings'; the message names the xlings command",
              "Run the xlings command the message gives, in that home."},
+    {"self-update-no-xlings", Kind::Reason,
+             "`mcpp self update` found no xlings: neither the home whose store holds this mcpp nor PATH has one",
+             "Install xlings with the command the message gives for this host, then `xlings install mcpp`."},
+    {"self-update-other-channel", Kind::Reason,
+             "`mcpp self update` was asked of an mcpp another channel installed (Homebrew, Nix, PyPI, a system package, the bundle's install script, a development build); the message names it",
+             "Update it the way that channel updates its packages, or move to xlings: install xlings, then `xlings install mcpp`."},
     {"package-cycle", Kind::Reason,
              "the dependency graph contains a cycle of packages; the message names its edges",
              "Remove one of the edges the message names."},

@@ -31,6 +31,7 @@ import mcpp.provider.xlings.inprocess;
 import mcpp.compat.registry_statement;
 import mcpp.compat.registry_entry;
 import mcpp.libs.toml;
+import mcpp.upgrade;            // a sync the update notice reads
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
@@ -2824,7 +2825,12 @@ int update_index_unguarded(const Env& env, bool quiet) {
             if (rc == 0 && renderer.result_exit() > 0) rc = renderer.result_exit();
             if (rc != 0 || timedOut) renderer.fail();
         }
-        if (rc == 0 && !timedOut) { mark_known_indexes_refreshed(env); return ownedRc; }
+        if (rc == 0 && !timedOut) {
+            mark_known_indexes_refreshed(env);
+            // What this run fetched is what a newer mcpp is read from at its end (§5.15).
+            mcpp::upgrade::note_index_synced();
+            return ownedRc;
+        }
         // A refresh that exceeded its bound is not retried: the retries exist for
         // a transient failure that ends, and a connection that never answers
         // would only be waited on three times. The caller treats the refresh as

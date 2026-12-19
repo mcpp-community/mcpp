@@ -476,6 +476,7 @@ mcpp self config --format json
   "indices": [{"name": "mcpplibs", "url": "https://github.com/mcpplibs/mcpp-index.git",
                "artifact": true, "default": true}],
   "retention": {"cacheUnusedDays": 30, "buildKeepDays": 3},
+  "notices": {"update": true},
   "provider": {
     "name": "xlings", "pinned": "2026.12.5.3", "installed": true,
     "version": "2026.12.5.3", "protocol": "1.20",
@@ -497,7 +498,33 @@ names gives way to the one mcpp ships.
 names the tier the archive directories come from. `state` is the path of the
 provider's own record, whose contents are not part of the document. The command
 writes nothing; `--format` does not combine with `--mirror`,
-`--cache-unused-days` or `--keep-days`.
+`--cache-unused-days`, `--keep-days` or `--update-notice`. `notices.update` is
+`[notices] update` *(2026.12.19.1+)*.
+
+### `mcpp.self.update` — an update of mcpp through xlings *(2026.12.19.1+)*
+
+```
+mcpp self update --format json
+```
+
+```jsonc
+{
+  "channel": "xlings",
+  "program": "/home/u/.xlings/data/xpkgs/xim-x-mcpp/2026.12.19.1/bin/mcpp",
+  "home": "/home/u/.xlings",
+  "xlings": "/home/u/.xlings/subos/current/bin/xlings",
+  "command": ["/home/u/.xlings/subos/current/bin/xlings", "update", "mcpp", "-y"],
+  "exitCode": 0,
+  "reason": "none"
+}
+```
+
+`channel` is the way the running mcpp was installed, as a sentence names it
+(`xlings`, `Homebrew`, `a development build`, …). `exitCode` is the status of
+xlings, which is also the command's; what xlings wrote goes to standard error. A
+refused update has no `xlings`, `command` or `exitCode`: `reason` is
+`self-update-no-xlings` or `self-update-other-channel` and `message` is the
+refusal's text, the command's status 2.
 
 ### `mcpp.xpkg` — a parsed descriptor
 
@@ -791,6 +818,8 @@ a program classifying the outcome reads `reason`:
 | `provider-home-problem` | the machine's xlings failed an install in its own home; what it said, `mcpp self doctor` and `mcpp self init --provider builtin` follow *(2026.12.19.1+)* |
 | `provider-payload-unusable` | a payload of the machine's xlings is still incomplete after its install *(2026.12.19.1+)* |
 | `provider-not-owned` | an operation on the provider's home (its mirror) was asked while that home is the machine's xlings'; the message names the xlings command *(2026.12.19.1+)* |
+| `self-update-no-xlings` | `mcpp self update` found no xlings, neither in the home whose store holds this mcpp nor on `PATH`; the message gives the host's xlings installer *(2026.12.19.1+)* |
+| `self-update-other-channel` | `mcpp self update` was asked of an mcpp another channel installed; the message names the channel and the steps to an mcpp xlings installs *(2026.12.19.1+)* |
 | `other` | a refusal whose branch has not been given a token yet |
 
 **One token is also printed by `mcpp build` itself.**

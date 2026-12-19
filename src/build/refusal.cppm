@@ -308,6 +308,10 @@ enum class Code {
     ProviderHomeProblem,
     ProviderPayloadUnusable,
     ProviderNotOwned,
+    // `mcpp self update` (design 2026-12-18 §5.15): no xlings to update this mcpp with; this mcpp
+    // came through another channel, which updates it.
+    SelfUpdateNoXlings,
+    SelfUpdateOtherChannel,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -414,6 +418,8 @@ constexpr std::string_view name(Code c) {
         case Code::ProviderHomeProblem:       return "provider-home-problem";
         case Code::ProviderPayloadUnusable:   return "provider-payload-unusable";
         case Code::ProviderNotOwned:          return "provider-not-owned";
+        case Code::SelfUpdateNoXlings:        return "self-update-no-xlings";
+        case Code::SelfUpdateOtherChannel:    return "self-update-other-channel";
         case Code::Other:                return "other";
     }
     return "other";
