@@ -1,0 +1,66 @@
+name: probe-v10
+
+# A measurement, not a gate (design 2026-12-18 V10): can the toolchain's `std` module be built
+# against the SDK's libc++ headers on macOS, so that `cxx_runtime = "host-coupled"` compiles with
+# the headers of the libc++ it links? Every step continues on error; the readings are the result.
+
+on:
+  pull_request:
+    paths: ['.github/workflows/probe-v10.yml']
+
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-macos-llvm
+      - name: The SDK's libc++ and the toolchain's
+        continue-on-error: true
+        run: |
+          set -x
+          SDK=$(xcrun --show-sdk-path)
+          ls "$SDK/usr/include/c++/v1" | head -5
+          grep -m1 "_LIBCPP_VERSION " "$SDK/usr/include/c++/v1/__config" || true
+          grep -m1 "_LIBCPP_VERSION " "$LLVM_ROOT/include/c++/v1/__config" || true
+          ls "$LLVM_ROOT/share/libc++/v1/" || true
+          otool -L /usr/lib/libc++.1.dylib | head -3 || true
+      - name: "A: the toolchain's std.cppm over the SDK's headers"
+        continue-on-error: true
+        run: |
+          set -x
+          SDK=$(xcrun --show-sdk-path)
+          mkdir -p a && cd a
+          "$LLVM_ROOT/bin/clang++" --no-default-config -std=c++23 -nostdinc++ -isysroot "$SDK" \
+            -isystem "$SDK/usr/include/c++/v1" -Wno-reserved-module-identifier \
+            --precompile "$LLVM_ROOT/share/libc++/v1/std.cppm" -o std.pcm 2>&1 | tail -40
+          echo "READING A: exit=${PIPESTATUS[0]}"
+      - name: "B: a program that imports std, linked against the system libc++"
+        continue-on-error: true
+        run: |
+          set -x
+          SDK=$(xcrun --show-sdk-path)
+          cd a
+          [ -f std.pcm ] || { echo "READING B: no std.pcm"; exit 0; }
+          printf 'import std;\nint main() { std::println("{}", std::string("host-coupled ok")); std::vector<int> v{3,1,2}; std::ranges::sort(v); return v[0] == 1 ? 0 : 1; }\n' > main.cpp
+          "$LLVM_ROOT/bin/clang++" --no-default-config -std=c++23 -nostdinc++ -isysroot "$SDK" \
+            -isystem "$SDK/usr/include/c++/v1" -fmodule-file=std=std.pcm -c main.cpp -o main.o 2>&1 | tail -20
+          "$LLVM_ROOT/bin/clang++" --no-default-config -c std.pcm -o std.o 2>&1 | tail -20
+          "$LLVM_ROOT/bin/clang++" --no-default-config -isysroot "$SDK" -fuse-ld=lld main.o std.o -o main -lc++ 2>&1 | tail -20
+          ./main && echo "READING B: exit=0" || echo "READING B: exit=$?"
+          otool -L main | head -5
+      - name: "C: the toolchain's own headers and std.cppm, linked against the system libc++"
+        continue-on-error: true
+        run: |
+          set -x
+          SDK=$(xcrun --show-sdk-path)
+          mkdir -p c && cd c
+          "$LLVM_ROOT/bin/clang++" --no-default-config -std=c++23 -nostdinc++ -isysroot "$SDK" \
+            -isystem "$LLVM_ROOT/include/c++/v1" -Wno-reserved-module-identifier \
+            --precompile "$LLVM_ROOT/share/libc++/v1/std.cppm" -o std.pcm 2>&1 | tail -5
+          printf 'import std;\nint main() { std::println("{}", std::string("x")); }\n' > main.cpp
+          "$LLVM_ROOT/bin/clang++" --no-default-config -std=c++23 -nostdinc++ -isysroot "$SDK" \
+            -isystem "$LLVM_ROOT/include/c++/v1" -fmodule-file=std=std.pcm -c main.cpp -o main.o 2>&1 | tail -5
+          "$LLVM_ROOT/bin/clang++" --no-default-config -c std.pcm -o std.o 2>&1 | tail -5
+          "$LLVM_ROOT/bin/clang++" --no-default-config -isysroot "$SDK" -fuse-ld=lld main.o std.o -o main -lc++ 2>&1 | tail -20
+          echo "READING C: link exit=${PIPESTATUS[0]}"
