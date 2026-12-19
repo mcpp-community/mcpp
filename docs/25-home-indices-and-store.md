@@ -57,7 +57,7 @@ stay under `registry/`. A local path index (`path = "…"`) is read where it is.
 
 A project's `[indices] <namespace> = { path = "…" }` serves the whole namespace
 from that directory: the published index is not read for it. With
-`overlay = true` *(2026.12.19.1+)* the directory serves the packages it holds and
+`overlay = true` *(2026.12.20.1+)* the directory serves the packages it holds and
 the rest of the namespace comes from where it would come without the entry, so a
 repository can stage a descriptor before the index publishes it. A package both
 serve is refused, naming the overlay: an overlay adds packages and does not
@@ -70,7 +70,7 @@ the directory alone; a manifest that relies on it states the floor in
 A package of a project's own index is installed through the project's
 environment, and so is what it needs at run time (its descriptor's
 `deps.runtime`). That environment's library view follows the machine's on the
-run-time search a link writes and the post-link validation reads *(2026.12.19.1+)*;
+run-time search a link writes and the post-link validation reads *(2026.12.20.1+)*;
 before, a library installed there was reported unreachable and was not found
 when the program ran.
 
@@ -421,7 +421,7 @@ and [04 — mcpp.toml](04-mcpp-toml.md).
 ## 5. The provider
 
 A home's provider is one of two, decided once, when the home is initialized
-*(2026.12.19.1+)*:
+*(2026.12.20.1+)*:
 
 | `[xlings] provider` | The provider's home | Its writer |
 |---|---|---|
@@ -445,7 +445,7 @@ before.
 state that home is in; toolchains are then downloaded once more, which naming
 the earlier home as an upstream avoids (§3).
 
-**The registry's entry** *(2026.12.19.1+)*. The builtin registry's entry is okrun,
+**The registry's entry** *(2026.12.20.1+)*. The builtin registry's entry is okrun,
 at the version the built-in table pins (`[[default]] of = "okrun"`), installed
 with the registry: every name an environment of the registry provides is a link
 to okrun with a launch record beside it (`<name>.okrun`), which okrun reads when
@@ -499,7 +499,7 @@ rebuilt as installs register their payloads again, without a download, and the
 run says so once.
 
 `[xlings] binary` and `MCPP_VENDORED_XLINGS` are deprecated and ignored
-*(2026.12.19.1+)*: the registry is written by the library mcpp links
+*(2026.12.20.1+)*: the registry is written by the library mcpp links
 ([51](51-supported-versions.md)).
 
 A package the provider refuses on this machine (no artifact for it, a recipe
@@ -536,7 +536,7 @@ setting; `mcpp self doctor` reports it.
 A program's own manifest states whether it is long-path aware:
 `windows_long_paths` ([04](04-mcpp-toml.md)).
 
-## 7. Updating mcpp (2026.12.19.1+)
+## 7. Updating mcpp (2026.12.20.1+)
 
 A newer mcpp is installed through xlings. `mcpp self update` runs
 `xlings update mcpp -y` with the xlings of the home whose store holds the running
@@ -568,7 +568,7 @@ offers the host. When that release is newer than the running mcpp, one line is
 written to standard error:
 
 ```
-tip: mcpp 2026.12.20.1 is available (this is mcpp 2026.12.19.1); `mcpp self update` installs it
+tip: mcpp 2026.12.21.1 is available (this is mcpp 2026.12.20.1); `mcpp self update` installs it
 ```
 
 The line is written only when standard error is a terminal, no machine-readable

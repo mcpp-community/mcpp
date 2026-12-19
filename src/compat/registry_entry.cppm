@@ -1,6 +1,6 @@
 // mcpp.compat.registry_entry — the xlings program an earlier mcpp placed in its registry.
 //
-// Engine-internal compatibility (src/compat/): since 2026.12.19.1, for a registry an mcpp before it
+// Engine-internal compatibility (src/compat/): since 2026.12.20.1, for a registry an mcpp before it
 // made, whose entry was the xlings program that mcpp fetched (`<registry>/bin/xlings`). Once the
 // registry's entry is the pinned okrun (design 2026-12-18 D3), nothing of this mcpp starts that
 // program, and every name an environment of the registry provides is a link to okrun; the program

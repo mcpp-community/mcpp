@@ -39,7 +39,7 @@ enum class Channel {
     NinjaArgv,    // ninja creates the process directly
     PosixShell,   // ninja wraps in `sh -c "<whole command>"` — ONE argv entry
     CmdWrapper,   // `cmd /c` (gone from ninja's rules since #261 and from the split module
-                  // compile's supervisor since 2026.12.19.1; kept so a revival is legible)
+                  // compile's supervisor since 2026.12.20.1; kept so a revival is legible)
     RspContent,   // a response file, in total
     RspLine,      // a response file, per line
 };

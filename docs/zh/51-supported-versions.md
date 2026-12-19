@@ -75,9 +75,9 @@ schema，那是 [50 —— 机器可读输出](50-machine-output.md)。
 | `reopened-dotted-table`：点号键定义了一个表之后，又由 `[表头]` 重新打开它（`[dependencies]` 下写了 `compat.libpng = ...` 之后又写 `[dependencies.compat]`），TOML 1.0 不允许 | 2026.11.27.1 | 2027.3 | 把表头下的条目写成它所扩展的表中的点号键，`compat.zlib = ...`；下一次对该表执行 `mcpp add` 时即如此改写 |
 | `implicit-default-environment`：未陈述环境的工程使用机器缺省环境中已安装内容的并集：其库进入运行期搜索路径与链接期的 `--sysroot`，其 `bin` 进入测试子进程的 PATH（Windows 除外） | 2026.11.27.1 | 2027.3 | 依赖提供该库或工具的包，或写 `[xlings] subos = "default"` 陈述使用共享环境 |
 | `unmatched-exact-export`：`exports` 中不含通配符、却指名共享镜像未定义之符号的条目，被无声地从发布集合中去掉 | 2026.11.27.1 | 2027.3 | 镜像所定义的名字（C++ 名字写修饰后的形式，或以 `extern "C"` 声明该函数），或把该条目写到定义它的 `[target.<selector>]` 下 |
-| `path-dependency-by-name`：裸依赖键（`i18n = { path = ... }`），其 `path` 或 `git` 的清单声明缺省命名空间之外的命名空间，按它与声明身份共有的名字取包 | 2026.12.19.1 | 2027.3 | 以清单声明的身份为键，`<namespace>.<name> = { path = ... }` |
-| `config-xlings-binary`：config.toml 的 `[xlings] binary`，对 mcpp 的 registry 运行的 xlings 程序（registry 由 mcpp 链入的 libxlings 写入）；忽略，并给出警告 | 2026.12.19.1 | 2027.3 | `[xlings] provider = "xlings"` 与 `[xlings] home = "<它的 home>"`，或 `mcpp self init --provider xlings` |
-| `vendored-xlings-env`：环境变量 `MCPP_VENDORED_XLINGS`，代替 mcpp 自己的而运行的 xlings 程序；忽略，并给出警告 | 2026.12.19.1 | 2027.3 | `MCPP_XLINGS_PROVIDER=xlings` 与 `MCPP_XLINGS_HOME=<它的 home>` |
+| `path-dependency-by-name`：裸依赖键（`i18n = { path = ... }`），其 `path` 或 `git` 的清单声明缺省命名空间之外的命名空间，按它与声明身份共有的名字取包 | 2026.12.20.1 | 2027.3 | 以清单声明的身份为键，`<namespace>.<name> = { path = ... }` |
+| `config-xlings-binary`：config.toml 的 `[xlings] binary`，对 mcpp 的 registry 运行的 xlings 程序（registry 由 mcpp 链入的 libxlings 写入）；忽略，并给出警告 | 2026.12.20.1 | 2027.3 | `[xlings] provider = "xlings"` 与 `[xlings] home = "<它的 home>"`，或 `mcpp self init --provider xlings` |
+| `vendored-xlings-env`：环境变量 `MCPP_VENDORED_XLINGS`，代替 mcpp 自己的而运行的 xlings 程序；忽略，并给出警告 | 2026.12.20.1 | 2027.3 | `MCPP_XLINGS_PROVIDER=xlings` 与 `MCPP_XLINGS_HOME=<它的 home>` |
 
 ## 复现一次构建
 
@@ -116,7 +116,7 @@ mcpp emit sbom -o sbom.json
 
 ## 缺省版本（2026.11.21.1 起）
 
-缺省 —— 首次运行安装的工具链、引导工具（ninja、patchelf，以及 mcpp 的 registry 的入口 okrun *（2026.12.19.1 起）*）—— 取 mcpp 发布时其上游
+缺省 —— 首次运行安装的工具链、引导工具（ninja、patchelf，以及 mcpp 的 registry 的入口 okrun *（2026.12.20.1 起）*）—— 取 mcpp 发布时其上游
 最新的正式发布，经 mcpp 的 CI 与 canary 验证。更新的版本与实验版本由用户陈述
 （`[toolchain]`、xlings 的包）；mcpp 不以它们为缺省。缺省是内置表
 （`modules/toolchain-model/data/builtin.toml`）的 `[[default]]` 条目，发版时逐条与索引

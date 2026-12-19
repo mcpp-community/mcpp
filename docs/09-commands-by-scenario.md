@@ -444,7 +444,7 @@ On a terminal one status row is drawn below the output and updated in place:
   dependency scans, `Building`, `Stopping` after a failure, `Checking`) is
   aligned with the verbs above it. Five seconds into `Stopping`, each step
   still running is written once, with its process, so a wait that does not end
-  names what to look at *(2026.12.19.1+)*.
+  names what to look at *(2026.12.20.1+)*.
 - Beside it, a screen of 24 braille cells plays one of four animations,
   chosen per command: a chomper whose position is the progress, a snake that
   eats a food in the colour of each package that starts, Tetris on its side

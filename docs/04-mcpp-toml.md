@@ -834,7 +834,7 @@ message.
 
 A consumer receives a dependency's directories as system headers when the
 dependency's source is immutable -- an index version or a git commit -- and so
-do the directories of the target side's layer suppliers *(2026.12.19.1+)*: GCC and
+do the directories of the target side's layer suppliers *(2026.12.20.1+)*: GCC and
 clang get `-isystem`, `cl.exe` gets `/external:I` with `/external:W0`, after
 every `-I`. A consumer that compiles with `-Wall -Werror` does not fail on such a
 header; `-Wsystem-headers` in its `[build] cxxflags` shows their diagnostics. A
@@ -847,7 +847,7 @@ in the unit's depfile, so an edit of them compiles the unit again.
 A library declares a macro a dependent may set, as a table whose key is the
 macro name. `type` is `integer`, `string`, or `enum`. `default` is required:
 a value of the type, or `false`, which leaves the macro undefined until an edge
-writes a value (since 2026.12.19.1) -- the shape of a library that tests `#ifdef
+writes a value (since 2026.12.20.1) -- the shape of a library that tests `#ifdef
 USER_CONFIG` and reads the value only when it is defined.
 An integer may state `suffix`, `min`, and `max`. `scope` is `interface` (the
 default) or `private`. An enum states `values`.

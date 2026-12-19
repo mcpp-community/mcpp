@@ -23,7 +23,7 @@ with three metadata files, and a build backend would add a dependency without
 adding anything this script needs.
 
 Usage:
-  build_wheels.py --tag v2026.12.19.1 --out dist/
+  build_wheels.py --tag v2026.12.20.1 --out dist/
   build_wheels.py --release-dir DIR --out dist/     # offline, from local files
 """
 from __future__ import annotations
@@ -254,7 +254,7 @@ def build_wheel(version: str, host: str, platform_tag: str, members: dict[str, t
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument("--tag", help="release tag, e.g. v2026.12.19.1")
+    src.add_argument("--tag", help="release tag, e.g. v2026.12.20.1")
     src.add_argument("--release-dir", type=Path,
                      help="directory holding mcpp-release.json and its bundle")
     ap.add_argument("--out", type=Path, required=True)

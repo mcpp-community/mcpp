@@ -227,7 +227,7 @@ mcpp test -- --verbose    # everything after `--` goes to each test binary
 ```
 
 模式选中名字包含它的测试与测试的部分。以 `!` 开头的模式排除名字包含其余部分的那些，与
-`[test] discover` 里以 `!` 开头的 glob 排除文件相同（自 2026.12.19.1 起）：与其他模式同用时缩小
+`[test] discover` 里以 `!` 开头的 glob 排除文件相同（自 2026.12.20.1 起）：与其他模式同用时缩小
 它们选中的范围（`mcpp test unit/ '!slow/'`），单独使用时选中其余的全部。自身名字被排除的程序
 不构建（`mcpp test --no-run '!luban/'`）。什么也不剩的选择与不匹配任何测试的模式一样被拒绝：
 `no tests match '<patterns>'`，退出码 2。

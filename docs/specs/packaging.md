@@ -7,7 +7,7 @@
 | 状态 | 评审中 v2.12 |
 | 版本 | 2.12 |
 | 最后修改 | 2026-12-18 |
-| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)mcpp >= 2026.12.7.1;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)mcpp >= 2026.12.18.1;v2.12 条款(§4.3 启动名、§4.5 `launch.argv0`)mcpp >= 2026.12.19.1 |
+| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)mcpp >= 2026.12.7.1;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)mcpp >= 2026.12.18.1;v2.12 条款(§4.3 启动名、§4.5 `launch.argv0`)mcpp >= 2026.12.20.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`(§5)、`.agents/docs/2026-10-30-ecosystem-part2-ide-and-language-service-design.md`(§19.6)、`.agents/docs/2026-10-29-ecosystem-target-sets-packaging-and-editors-design.md`(§4、§13)、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`(§2–§7、§14)、`.agents/docs/2026-10-28-platforms-design.md`(§4.7)、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md`(§2.2、§2.6) |
 | 相关 issue | mcpp#847、mcpp#849、mcpp#860 |
 | 相关规范 | [SPEC-007](build-plugins.md)(包格式提供者、artifact action)、[SPEC-011](concurrency.md)(原子发布)、[SPEC-013](platforms.md)(平台、运行器、载体)、[SPEC-015](target-sets.md)(目标集合与腿) |
@@ -233,7 +233,7 @@ openkal 目标上 `static` 为一个 `.oke`、无 `.okso`,`shared` 为 `.oke` �
 - 运行 `runner.cmd`,与 `mcpp run` 的展开相同:含 `{}` 的词中 `{}` 替换为所选架构目录中的入口映像,没有词含 `{}`
   时映像追加在末尾;其余词原样传递,随后是启动器自己的参数。运行器陈述 `argv0`(SPEC-013 §10)时,它的词紧跟在运行器的
   程序之后,其中的 `{}` 为启动器被启动时的名字:POSIX 启动器的 `"$0"`(经链接启动时是链接的名字),Windows 启动器自己的
-  `argv[0]`;没有陈述时不传名字(mcpp >= 2026.12.19.1,mcpp#1090)。携带运行器的包(`libexec/<runner>/` 存在)只运行
+  `argv[0]`;没有陈述时不传名字(mcpp >= 2026.12.20.1,mcpp#1090)。携带运行器的包(`libexec/<runner>/` 存在)只运行
   `libexec/<runner>/<os>-<arch>/` 中的运行器,本机没有时以状态 126 退出,写出本机的 `<os>-<arch>` 与包所含的各项;
   不携带运行器的包在 `PATH` 上找(2026.11.16.1:此前携带运行器的包也回落到 `PATH`,运行的是另一版本的运行器)。
 - `<os>` 取系统表(SPEC-016 §2.3)中 `uname` 一列与 `uname -s` 相等的系统名;表中没有的系统取 `uname -s` 的小写
@@ -295,7 +295,7 @@ openkal 目标上 `static` 为一个 `.oke`、无 `.okso`,`shared` 为 `.oke` �
 | `mode` | §1.2 的模式:`system`、`vendored`、`self-contained`;`--mode static` 的原生包为 `static`,映像为 `self-contained` |
 | `legs` | 腿的规范三元组 |
 | `systems` | 包携带的运行器的 `<os>-<arch>`,即 `libexec/<runner>/` 中的;无运行器时为空。它是输入的记录,`runs_on` 是答案 |
-| `launch` | 树为 `runner`(平台的 argv)、运行器陈述时的 `argv0`(mcpp >= 2026.12.19.1)与每个架构的 `entry`;系统程序的包为 `program`(程序的相对路径) |
+| `launch` | 树为 `runner`(平台的 argv)、运行器陈述时的 `argv0`(mcpp >= 2026.12.20.1)与每个架构的 `entry`;系统程序的包为 `program`(程序的相对路径) |
 | `runs_on` | 包在哪里运行(§4.7):`self` 与 `with.<runner>`,各为 `<os>-<arch>` 的列表 |
 | `files` | 树中每个文件(符号链接除外):`path`(相对于树根,`/` 分隔)、`role`、`leg`(所属的腿,共用文件为 `null`)、`sha256` |
 

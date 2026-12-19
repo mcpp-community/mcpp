@@ -90,7 +90,7 @@ done
 case "$OLD_VER" in ''|*[!0-9.]*) echo "::error::no previous release resolved after three metadata reads (got '$OLD_VER')"; exit 1 ;; esac
 echo "previous release: $OLD_VER; this commit: $CURRENT ($PLAT, variant $VARIANT)"
 
-# The previous release as it was published: its openkal bundle (2026.12.19.1 on; bin/mcpp[.exe]
+# The previous release as it was published: its openkal bundle (2026.12.20.1 on; bin/mcpp[.exe]
 # starts this host's runner with the image), else its platform archive.
 base="https://github.com/mcpp-community/mcpp/releases/download/v$OLD_VER"
 bundle="mcpp-$OLD_VER-openkal-bundle.tar.gz"

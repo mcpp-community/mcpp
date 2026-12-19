@@ -73,7 +73,7 @@ file, so such a run reports "already on PyPI" and succeeds.
 To build locally without uploading:
 
 ```bash
-python3 tools/pypi/build_wheels.py --tag v2026.12.19.1 --out dist/
+python3 tools/pypi/build_wheels.py --tag v2026.12.20.1 --out dist/
 python3 -m venv /tmp/v && /tmp/v/bin/pip install --no-index --find-links dist mcpp-bin
 ```
 

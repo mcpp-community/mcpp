@@ -769,7 +769,7 @@ target/dist/hello-0.1.0-openkal/
 
 其余的腿逐条规划、一起构建（`Packed leg <triple>`）。启动器由平台的 `runner` 生成：POSIX 脚本以自身目录的上一级为
 包的根，按 `uname -m`（`x86_64`、`amd64` → `x86_64`；`aarch64`、`arm64` → `aarch64`）选择架构目录，Git Bash、MSYS 与
-Cygwin 的 shell 交给 `bin/<name>.exe`，以该目录中的映像与自身的参数启动运行器。平台的运行器陈述 `argv0` 时（2026.12.19.1；
+Cygwin 的 shell 交给 `bin/<name>.exe`，以该目录中的映像与自身的参数启动运行器。平台的运行器陈述 `argv0` 时（2026.12.20.1；
 docs/35），启动器把自己被启动时的名字告诉映像：POSIX 脚本的 `$0`（经链接启动时是链接的名字），Windows 启动器自己的
 `argv[0]`，因而按名字分派的程序可以经启动器的链接运行。携带运行器的包启动
 `libexec/<runner>/<os>-<arch>/` 中的运行器，本机没有时以状态 126 退出，写出本机与包所含的系统；不携带运行器的包在
@@ -788,7 +788,7 @@ docs/35），启动器把自己被启动时的名字告诉映像：POSIX 脚本�
 openkal-platform 的不含 `windows-aarch64`，因此本 mcpp 能构建的 `aarch64-windows-gnu` 行不从它得到运行器）。在 Windows 主机上构建的映像与其他主机上的字节不同
 （#850）：树在 Linux 或 macOS 上打包。
 
-mcpp 自己的发布就是这种形态（2026.12.19.1+；[92](92-release.md)）：在一台 Linux 机器上
+mcpp 自己的发布就是这种形态（2026.12.20.1+；[92](92-release.md)）：在一台 Linux 机器上
 `mcpp pack --target x86_64-openkal --target aarch64-openkal --mode self-contained --systems linux,macos,windows`
 得到 `mcpp-<version>-openkal-bundle.tar.gz`，即 `install.sh`、Homebrew、AUR、Nix 与 PyPI 安装的树；`--pkg-format okb`
 得到 `mcpp-<version>.okb`，即 xim 索引所指的包。
@@ -819,7 +819,7 @@ mcpp 自己的发布就是这种形态（2026.12.19.1+；[92](92-release.md)）�
 `-o` 为目录；`--compress` 作用于其中的引擎容器，并以 `MCPP_PACK_COMPRESS` 传给提供者的格式（2026.11.3.1）：openkal-platform 的 `okb`
 在 `gzip` 下压缩存放其映像——磁盘上小的 okb，okrun 首次运行时展开到缓存——其余情况原样存放。okb 只含映像，因此格式只有 okb 的 self-contained 树被拒绝
 （`--pkg-format tar,okb`）。`mcpp run --pkg-format` 只接受一个格式。单独一个提供者的格式接受 `-o <文件>`，
-它唯一的产物以那个名字写出（2026.12.19.1+）；写出多个产物的提供者要求 `-o <目录>/`，给 `-o <文件>` 时被拒绝并写明这一点。
+它唯一的产物以那个名字写出（2026.12.20.1+）；写出多个产物的提供者要求 `-o <目录>/`，给 `-o <文件>` 时被拒绝并写明这一点。
 
 ### 单文件包
 

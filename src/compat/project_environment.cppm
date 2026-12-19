@@ -1,6 +1,6 @@
 // mcpp.compat.project_environment — a project's environment as an earlier mcpp described it.
 //
-// Engine-internal compatibility (src/compat/): since 2026.12.19.1, for a project whose
+// Engine-internal compatibility (src/compat/): since 2026.12.20.1, for a project whose
 // `.mcpp/.xlings.json` an mcpp before it generated; removed from 2027.3.
 //
 // The file was mcpp's own, derived from mcpp.toml on every build, and the declaration that replaces

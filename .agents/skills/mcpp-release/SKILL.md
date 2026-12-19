@@ -134,7 +134,7 @@ Tag push 会自动触发 `release.yml` workflow。它的 `find` 作业由 tag �
 
 ### 4. 监控 Release CI
 
-Release workflow 先由 `find` 决定提升还是构建。发布是 mcpp 的 ok 镜像的两种容器（2026.12.19.1+；设计 2026-12-18
+Release workflow 先由 `find` 决定提升还是构建。发布是 mcpp 的 ok 镜像的两种容器（2026.12.20.1+；设计 2026-12-18
 §5.6）：openkal bundle 与 okb，由 `release-build.yml` 在一台 Linux 机器上打出，再在五个宿主上验证候选；
 `create-release` 在打包与全部候选或 `promote` 通过后一次创建带全部资产的 GitHub release：
 

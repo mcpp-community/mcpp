@@ -15,7 +15,7 @@
 #                             where link(2) is refused -- the half that made
 #                             every install of the managed glibc fail.
 #
-# <tarball> is a release archive or a URL: the openkal bundle (2026.12.19.1 on,
+# <tarball> is a release archive or a URL: the openkal bundle (2026.12.20.1 on,
 # whose bin/mcpp starts the Linux runner with the image), or a platform archive
 # (`mcpp-<v>-linux-<arch>.tar.gz`) of a release before it. Several, separated by
 # spaces, are tried in order. Exits non-zero unless the program built and printed

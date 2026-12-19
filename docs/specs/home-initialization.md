@@ -6,7 +6,7 @@
 | 标题 | home 的入口、实际目录、初始化阶段与网络边界 |
 | 状态 | 草案 v0.5 |
 | 最后修改 | 2026-12-19 |
-| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.19.1 |
+| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.20.1 |
 | 相关设计文档 | `.agents/docs/2026-10-19-first-run-home-and-network-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §9.1、§10.3（D18）、`.agents/docs/2026-11-27-ecosystem-boundary-design.md` §3.13（D28 至 D31） |
 | 相关 issue | mcpp#822；openxlings/xlings#683、openxlings/xlings#707 |
 | 使用文档 | [25 — home、索引与存储](../zh/25-home-indices-and-store.md) |
@@ -153,7 +153,7 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
    提供者调用 xlings 时，按 mcpp home 中记录的提供者位置调用，与用户自己的 xlings home
    选择无关。
 
-## 7. mcpp 自身的更新 已实现（mcpp >= 2026.12.19.1）
+## 7. mcpp 自身的更新 已实现（mcpp >= 2026.12.20.1）
 
 1. 较新的 mcpp **必须**经 xlings 安装。`mcpp self update` 运行 `xlings update mcpp -y`：xlings 依次取
    这个 mcpp 所在 home（可执行文件位于 `<home>/data/xpkgs/xim-x-mcpp/<版本>/` 之下）的

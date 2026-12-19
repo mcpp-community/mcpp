@@ -427,9 +427,9 @@ mcpp self config --format json
 提供者不能服务这个 mcpp 时出现 `unmet`，写明原因：mcpp 自带的那一个由下一次构建替换，配置指名的那一个让位于 mcpp 自带的。`installed` 为
 真时才有 `version` 与 `protocol`。`archivesFrom` 指明归档目录来自哪一层。`state` 是提供者自己记录的路径，其内容不属于
 这份文档。命令不写入任何内容；`--format` 不与 `--mirror`、`--cache-unused-days`、`--keep-days`、`--update-notice` 同用。
-`notices.update` 是 `[notices] update` *（2026.12.19.1+）*。
+`notices.update` 是 `[notices] update` *（2026.12.20.1+）*。
 
-### `mcpp.self.update` —— 经 xlings 更新 mcpp *（2026.12.19.1+）*
+### `mcpp.self.update` —— 经 xlings 更新 mcpp *（2026.12.20.1+）*
 
 ```
 mcpp self update --format json
@@ -438,7 +438,7 @@ mcpp self update --format json
 ```jsonc
 {
   "channel": "xlings",
-  "program": "/home/u/.xlings/data/xpkgs/xim-x-mcpp/2026.12.19.1/bin/mcpp",
+  "program": "/home/u/.xlings/data/xpkgs/xim-x-mcpp/2026.12.20.1/bin/mcpp",
   "home": "/home/u/.xlings",
   "xlings": "/home/u/.xlings/subos/current/bin/xlings",
   "command": ["/home/u/.xlings/subos/current/bin/xlings", "update", "mcpp", "-y"],
@@ -576,7 +576,7 @@ mcpp toolchain list --format json
 的形状是 `{target, note, toolchain, pin, status, default}`，`status` 取
 `installed` / `available` / `via dependency graph` / `planned` 之一。
 目标行另有 `platform`（2026.10.27.1+）：目标表为该目标选择的平台包
-（2026.12.19.1 起为 `mcpplibs.openkal-platform@0.33.4`，2026.12.6.2 起为 `@0.32.3`，2026.11.23.1 起为 `@0.32.1`，2026.11.20.1 为 `@0.31.2`，2026.11.19.1 为 `@0.31.0`，2026.11.18.1 为 `@0.29.2`，2026.11.17.2 为 `@0.29.1`，2026.11.15.1 起为 `@0.28.0`，2026.11.12.1 为 `@0.27.1`，2026.11.10.2 为 `@0.26.0`，2026.11.10.1 为 `@0.25.0`，2026.11.8.1 起为 `@0.24.4`，2026.11.7.2 为 `@0.24.3`；2026.11.7.1 为系列 `^0.24`），或 `null`。
+（2026.12.20.1 起为 `mcpplibs.openkal-platform@0.33.4`，2026.12.6.2 起为 `@0.32.3`，2026.11.23.1 起为 `@0.32.1`，2026.11.20.1 为 `@0.31.2`，2026.11.19.1 为 `@0.31.0`，2026.11.18.1 为 `@0.29.2`，2026.11.17.2 为 `@0.29.1`，2026.11.15.1 起为 `@0.28.0`，2026.11.12.1 为 `@0.27.1`，2026.11.10.2 为 `@0.26.0`，2026.11.10.1 为 `@0.25.0`，2026.11.8.1 起为 `@0.24.4`，2026.11.7.2 为 `@0.24.3`；2026.11.7.1 为系列 `^0.24`），或 `null`。
 
 **`toolchain` 与 `pin` 不是把同一个字段写了两遍。** `toolchain` 表示这一行
 关联到什么 —— 已装的行是装好的载荷，词表行是它自己的约定。`pin` 只承载目标
@@ -682,7 +682,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `artifact-unavailable-offline` | 本次运行离线且写明了归档目录，而这些目录与下载缓存都没有规划所需的归档；消息附提供者列出的缺少项 *(2026.11.21.1+)* |
 | `bundle-older-than-lock` | `mcpp fetch --from`：bundle 缺少 `mcpp.lock` 所记的版本 *(2026.11.21.1+)* |
 | `index-location-named-twice` | 生效的 `[indices]`（一份清单的，或成员的与其工作区的）中两项指向同一目录，或同一仓库的同一 pin；消息写出两项与该位置 *(2026.11.22.1+)* |
-| `environment-declaration` | `[xlings] subos = { path }` 点名的 xlings 工程文件不存在、读不了，或它的锁不满足它；mcpp 读该文件与它的锁，两者都不写 *(2026.12.19.1 起)* |
+| `environment-declaration` | `[xlings] subos = { path }` 点名的 xlings 工程文件不存在、读不了，或它的锁不满足它；mcpp 读该文件与它的锁，两者都不写 *(2026.12.20.1 起)* |
 | `package-cycle` | 依赖图中存在一个包的环；消息列出环上的边 *(2026.9.16.1+)* |
 | `program-cxx-runtime-split` | 一个声明了自含 C++ 运行时的程序或测试，加载了本次构建中耦合到共享运行时的 C++ 共享库 *(2026.9.16.1+)* |
 | `static-package-in-two-images` | 一个静态包被本次构建的多个映像到达，而在该目标上一个映像不能使用另一个映像里的副本 *(2026.9.16.1+)* |
@@ -725,13 +725,13 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `feature-mutex-group-unset` | 声明了 `required = true` 的互斥特性组既无请求也无裁决 *(2026.12.18.1+)* |
 | `feature-mutex-group-gate` | 门控互斥特性组的 gate 特性未激活时，消费方请求了该组成员 *(2026.12.18.1+)* |
 | `feature-mutex-group-owner` | `[feature-mutex-groups.*]` 的声明违反了所有权或结构规则 *(2026.12.18.1+)* |
-| `dependency-key-identity` | 依赖的键所指的身份与它到达的清单声明的不同，而图中另有一个同名的包 *(2026.12.19.1 起)* |
-| `provider-unavailable` | 这个 home 的提供者是本机的 xlings，而它的程序、它的握手对需求表的满足或它的 home 不在；消息写明是哪一项与两条出路 *(2026.12.19.1 起)* |
-| `provider-home-problem` | 本机的 xlings 在它自己的 home 中安装失败；随后是它的回答、`mcpp self doctor` 与 `mcpp self init --provider builtin` *(2026.12.19.1 起)* |
-| `provider-payload-unusable` | 本机 xlings 的一个载荷在安装之后仍不完整 *(2026.12.19.1 起)* |
-| `provider-not-owned` | 提供者的 home 属于本机的 xlings 时，请求了这个 home 上的操作（它的镜像）；消息写出 xlings 的命令 *(2026.12.19.1 起)* |
-| `self-update-no-xlings` | `mcpp self update` 找不到 xlings：这个 mcpp 所在的 home 与 `PATH` 上都没有；消息给出本平台的 xlings 安装命令 *(2026.12.19.1 起)* |
-| `self-update-other-channel` | 对其他渠道安装的 mcpp 请求了 `mcpp self update`；消息写明渠道与改用 xlings 安装的步骤 *(2026.12.19.1 起)* |
+| `dependency-key-identity` | 依赖的键所指的身份与它到达的清单声明的不同，而图中另有一个同名的包 *(2026.12.20.1 起)* |
+| `provider-unavailable` | 这个 home 的提供者是本机的 xlings，而它的程序、它的握手对需求表的满足或它的 home 不在；消息写明是哪一项与两条出路 *(2026.12.20.1 起)* |
+| `provider-home-problem` | 本机的 xlings 在它自己的 home 中安装失败；随后是它的回答、`mcpp self doctor` 与 `mcpp self init --provider builtin` *(2026.12.20.1 起)* |
+| `provider-payload-unusable` | 本机 xlings 的一个载荷在安装之后仍不完整 *(2026.12.20.1 起)* |
+| `provider-not-owned` | 提供者的 home 属于本机的 xlings 时，请求了这个 home 上的操作（它的镜像）；消息写出 xlings 的命令 *(2026.12.20.1 起)* |
+| `self-update-no-xlings` | `mcpp self update` 找不到 xlings：这个 mcpp 所在的 home 与 `PATH` 上都没有；消息给出本平台的 xlings 安装命令 *(2026.12.20.1 起)* |
+| `self-update-other-channel` | 对其他渠道安装的 mcpp 请求了 `mcpp self update`；消息写明渠道与改用 xlings 安装的步骤 *(2026.12.20.1 起)* |
 | `other` | 一个尚未被赋予记号的拒绝分支 |
 
 **其中一个记号也由 `mcpp build` 自己打印。** `interface-not-provided` 会

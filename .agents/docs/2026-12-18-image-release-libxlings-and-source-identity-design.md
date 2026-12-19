@@ -5,7 +5,7 @@ status: active
 
 # 生态架构升级：镜像发布、libxlings 与来源身份
 
-**日期：** 2026-12-18 · **状态：** 实施中（修订 14，含七次自审） ·
+**日期：** 2026-12-18 · **状态：** 实施中（修订 15，含七次自审） ·
 **相关规范：** SPEC-001（包身份与 Form A）、SPEC-004（§8.2 可赋值宏、§9.10 索引与工作空间层、§12 依赖）、SPEC-010（home 初始化）、SPEC-013（平台、运行器与载体）、SPEC-014（打包、启动器、`--systems`）、SPEC-016（目标的行与层级）、SPEC-017（测试的选择）、SPEC-020（路径与对象）；xlings 的 `docs/specs/libxlings.md`、`xlings-toml.md`、`upgrade-and-compatibility.md`、`interface-ndjson-v1.md`、`store-roots.md` ·
 **相关用法：** docs/01、05、06、07、08、10、12、20、21、23、25、30、35、41、50、51、90、92 及其中文对照 ·
 **相关 issue：** xlings#780、#782；mcpp#1080、#1081、#1083、#1085、#1087、#1088、#1089、#1090、#1091、#1094、#1095、#1096、#1098、#1099、#1100、#1101、#1102、#1008、#1041；xlings#741（UP-C2 至 UP-C6）、#775、#776 ·
@@ -29,6 +29,7 @@ status: active
 | 13 | 2026-12-19 | M13 的实施与测量写回（§5.6）：发布的渠道多出两个本仓库之外的读者（Homebrew 的 tap、Nix 的 flake），各一个 PR，在新旧两种形态下都成立；`mcpp-release.json` 的模式 2 与它的六个读者；候选增加 Intel macOS 一行，bundle 的宿主由它自己的运行器给出；发布之前的读者对模式 1 的发布写明不做什么。D9 的链接在 Windows 上带上引擎旁的库（§10）；xlings#782 并入 xlings 的 PR（§5.14 第 9 项）；版本定为 2026.12.19.1 |
 | 12 | 2026-12-19 | D28 的实施与测量：整文件锁只取 `flock` 会破坏 openkal 的契约，改为 Linux 上先取 OFD、再取 `flock`，修订 11 否定它的 NFS 理由不成立；macOS 经 CI 实测是一族锁，不改；mcpp 的锁与命令行上限经 `mcpplibs.os`，`src/native` 删除。§11 的次序改回先 xlings 后 mcpp：扫描的修正已随 mcpp 2026.12.18.1 发布 |
 | 14 | 2026-12-19 | K1 的本地实测写回：经索引装上的 mcpp okb 在 2026.12.18.1 上启动不了，原因在 xlings 的入口与镜像（§5.14 第 10 项），修正并入 xlings 的 PR；索引的客户端下限随 okb 条目提到 2026.12.19.1（§5.6）；okb 以 `-o <文件>` 打出时的两处缺陷（§10） |
+| 15 | 2026-12-20 | 本轮的版本统一为 2026.12.20.1（mcpp 与 xlings），并纳入 Windows ARM64（§11.1）：引擎给出三条路线的通用能力，缺的载荷进 xim-pkgindex，mcpp 自己的分发物走 openkal 的排布；复用车道第一次以达到下限的 xlings 运行，查出镜像形态读不到属主（V24），修正在 `mcpplibs.os` 0.4.16 |
 
 ## 1. 范围
 
@@ -782,6 +783,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | V22（CI，measure-windows-tool-crt） | 本轮的 mcpp 在 `~/.mcpp` 装好 msvc 14.44.35207 之后，2026.9.28.1 在同一个 home 构建：`xpkg payload missing`，msvc 的载荷目录随后不存在，候选者记录的边因此找不到运行时（M-b 失败）。原因：2026.10.16.1 之前的 mcpp 只信 `.mcpp_ok`，没有它的载荷先移开再安装；registry 里已没有 xlings 程序，它经自带的 xlings 安装，那个 xlings 按记录回答已安装，什么也不装；移开的目录只有顶层有 `bin`、`lib`、`include` 时放回，msvc 的顶层是 `VC/`。main 上同样的测量通过，因为那时 registry 的 `bin/xlings` 会重新安装 | 不为 2026.10.16.1 之前的版本补写 `.mcpp_ok`：2026.10.16.1 至 2026.12.13.2 装的载荷同样没有它，补写只覆盖一部分。可共用 home 的旧版本是上一个版本（V9）；docs/25 写明更早的版本不能共用以及它的后果。测量的 M-c 只读旧版的边，改为让旧版用自己的 home |
 | V23（CI 的 e2e 914，本地复现） | 914 的 B 以 `find -newer <标记>` 判断上游被写，在 CI 上报 gcc-runtime 16.1.0 的五个文件被写。原因不在被测的 home：这个归档里每一项的时间是 -32400（1970-01-01 00:00 +09:00，打包时的时区错位）；mcpp 原生的进程内 libxlings 解开后时间是 -32400，xlings 2026.12.19.1 的 ok 镜像解开后同一个 ext4 上读作 15032385535（2446 年）。CI 上 `~/.xlings` 由镜像形态的 xlings 装了它，上游链接它，B 把 2446 年的文件当成刚写的。本地以一个装有它的 xlings home 作 `HOME` 复现了同样的五个文件，没有任何并发的写入者 | 914 的 B 改为比较每个可达文件的路径、大小与时间（之前与之后），不再与标记比较；它仍能看出任何写入。两处缺陷记下：gcc-runtime 16.1.0 的归档带 1970 年之前的时间；ok 镜像把 1970 年之前的时间设成 2446 年（原生路径正确），这样的文件作为构建的输入会让依赖时间的工具一直认为它更新。两者都不挡本轮，实测：gcc 16.1.0、16.2.0 与 llvm 23.1.3 的载荷没有 1970 年之前的文件，glibc 2.44.3 有 2398 个，时间都是 0（不是负数）；构建的依赖文件只列包的源码，不列工具链与 C 库的头文件（抽查 mcpp 自身的构建），所以这些载荷里的时间不决定重建 |
 | V4（CI，候选的 macos-arm64） | 镜像形态的 mcpp 以 `mcpp run` 启动一个长时间运行的程序，向进程组发 INT、向 mcpp 发 TERM：10 秒后程序仍在。原因：`mcpplibs.os` 0.4.14 的 `exec` 在不替换映像处（镜像、Windows）把程序放进自己的单元并要求生命期绑定，macOS 拒绝 `KAL_SPAWN_BOUND_LIFETIME`，绑定不成立，中断也到不了另一个单元。Linux 与 Windows 的候选通过 | `mcpplibs.os` 0.4.15（mcpplibs/os#37）：那个单元在本程序持有终端前台时取得前台，对本程序的结束请求（发给进程组的 Ctrl-C、单独的终止）转给程序；kill 这类本程序观察不到的结束只在系统绑定生命期处传达。mcpp 的清单与 `kLauncherOs` 钉 0.4.15；候选的 V4 断言不变。只升 os 之后 macOS 的候选仍失败：mcpp 自己的中断观察线程在请求到来时先结束 mcpp（`finish`、`end_as_requested`），`exec` 每 50 ms 一次的检查来不及转达；Linux 上绑定的生命期把程序一并结束，所以只在 macOS 上看得见。mcpp 交给它启动的程序之后，观察线程让开（替换映像时它随映像消失，效果相同） |
+| V24（CI 的复用车道，本地复现） | 复用车道第一次遇到达到下限的 xlings（2026.12.19.1，Linux 与 Windows）：mcpp 记下 builtin。原生构建的 mcpp 在同一个 xlings 上记下 xlings；镜像形态（`okrun mcpp.oke`）说「its owner cannot be read」。原因：openkal 不定义属主（它的 SPEC 第 11 条第 6 项把属主留给环境），`mcpplibs.os` 的镜像后端对每个节点答「不知道」，信任检查拒绝每一个 home，所以发布形态的 mcpp 从不复用机器上的 xlings，`[xlings] upstream` 也一样 | `mcpplibs.os` 0.4.16（mcpplibs/os#38）：镜像向系统自己的程序问属主，与它问有效用户的做法相同（Linux 与 macOS 的 `stat -L`，Windows 的 `Get-Acl` 与 `whoami`）；`writable` 在 Linux 与 macOS 上问 `test -w`。本地 19 个套件作为 x86_64 镜像通过；os 的 CI 在三个系统上跑镜像。这条进入发布的级联：os、mcpp-index、base、xlings、mcpp |
 | V17（代码与车道） | 两种传输在 `execute_` 之下汇合：有程序时是 `xlings interface <能力> --args <json>` 的进程，没有时是 libxlings 的 `call_lines`，两者都把接口的 NDJSON 行交给同一个 `on_line`；之上的能力、映射与错误码只有一份。进程内的传输由全量 e2e 覆盖；进程的传输由复用车道（真实的 xlings 2026.12.19.1：决定、安装、store 与 root 的查询、故障注入）与 e2e 的 provider 用例（替身程序）覆盖。同一套用例对两种传输各跑一遍没有做 | 判据中「映射的代码只有一份」成立，端口后面是一个适配器；不另加一个把全量 e2e 换成进程传输的车道：两条路径在 `execute_` 之上没有分支，差别只在传输本身，复用车道已经以真实程序走过它 |
 
 ## 11. 发布顺序
@@ -796,6 +798,61 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 5. 两次钉版提交：mcpp 的自举钉版指向新版本；xlings 的钉版指向新版本，同一提交里删除它改写启动器的一段脚本（#1090 之后不再需要）。
 
 第 5 步是每次发布后都有的收尾，不引入新的行为。能被复用的第一个 xlings 是第 3 步发布的那个；更早的 xlings 所在的机器上，mcpp 用内置的 registry 并说明原因。
+
+### 11.1 Windows ARM64（修订 15）
+
+**版本。** mcpp 与 xlings 的这一版都是 2026.12.20.1。xlings 2026.12.19.1 已经发布，仍是索引的客户端下限与复用的下限；`mcpp.toml`、`version.cppm` 与 CHANGELOG 里 mcpp 自己的版本改为 2026.12.20.1，说 xlings 版本的地方不变。
+
+**原则。** 引擎给出通用的能力：Windows ARM64 作为宿主和作为目标，三条路线都是数据行，引擎不偏向哪一条。缺的工具链与载荷作为包进 xim-pkgindex。外部开发者与构建插件在 `mcpp.toml`、`config.toml` 与插件里选路线。mcpp 自己的分发物（okrun、启动器、xlings 的 door）走 openkal 的排布，在 openkal 与 mcpp 的生态里闭环（AGENTS.md §2：机制在引擎，事实在数据）。
+
+**事实。**「实测」指本轮测过，「代码」指读的是 2026-12-20 的主线。
+
+| 编号 | 事实 | 来源 |
+|---|---|---|
+| W-F1 | `aarch64-windows-gnu` 是 builtin.toml 的 preview 行，由 `mingw-llvm` 提供（llvm@23.1.3 与 mingw-w64-sysroot@20261104-2，任何宿主）。没有 `aarch64-windows-msvc` 与 `aarch64-windows-musl` 两行；`x86_64-windows-musl` 由 `openkal` 提供，平台 openkal-platform 0.33.4 | 代码 |
+| W-F2 | okrun（openkal-image 的 tools）可以从 Linux 以 `--target aarch64-windows-gnu` 交叉链接，得到 PE32+ Aarch64 的 `okrun.exe`，前提是两处修正。(a) mcpp 给编译器的 `--sysroot` 是 paired sysroot，但 build program 收到的 `MCPP_TOOLCHAIN_SYSROOT` 是空的，与 docs/30 的约定不符；(b) openkal-windows 生成的导入库标成 x64（链接报 `machine type x64 conflicts with arm64`），并且总是生成：它的 `libkernel32.a` 只有 45 个名字，排在 sysroot 的完整库前面，libc++ 与 libunwind 的 37 个名字找不到 | 实测 |
+| W-F3 | msvc：安装探测在 aarch64 宿主上把 `Hostarm64` 排在第一（`msvc.cppm`）；`find_cl()` 写死 `Hostx64/x64`，没有调用者；clang 读 cl 版本的路径只认 `Hostx64` 与 `Hostx86`（clang 23 只认这两个宿主目录）。COFF 导出与 PE 识别已经认得 ARM64（0xAA64）。xim 的 msvc 载荷只有 HostX64.TargetX64 的 vsix，windows-sdk 载荷只有 x64 | 代码 |
+| W-F4 | 宿主载荷：xim 的 llvm 在 Windows 上只有 x86_64 的包（上游有 `aarch64-pc-windows-msvc` 的发布包）；ninja 1.13.2-mcpp.1 与 okrun 0.8.2 在 Windows 上只有 x86_64；xlings 的发布只有 windows-x86_64，`quick_install.ps1` 拒绝 ARM64 | 代码与索引 |
+| W-F5 | 缺省值：`windows-*` 没有 MSVC 时取 gcc@16.2.0 并以 `x86_64-windows-gnu` 为目标（winlibs，x86_64 的宿主程序）。执行表只写了 x86_64 机器执行 i686 | 代码 |
+| W-F6 | Windows 上一个包只有一个 `bin/<name>.exe`：mcpp 的启动器按 `PROCESSOR_ARCHITEW6432`、`PROCESSOR_ARCHITECTURE` 取机器架构，再启动 `libexec/<loader>/windows-<arch>/` 下的 runner；xlings 的 `bin/xlings.exe` 就是 door，door 链入 libokrun，镜像在 door 的进程里运行 | 代码 |
+| W-F7 | Windows ARM64 的调用约定里，被调者保存的寄存器与 AAPCS64 相同，x18 留给 TEB；ok 镜像的 aarch64 一腿以 `-ffixed-x18` 编译。openkal-musl 的 aarch64 `setjmp` 与 COFF 的声明语法都能直接用在 aarch64 PE 上；PE 独有的是 `musl-generated/x86_64-pe`（setjmp 记录与 `syscall.h`）与 compiler-rt 的 `x86_64/chkstk.S`。openkal 的运行时在 PE 上读 DWARF 的展开表（mcpp 为整个图给出 `-fdwarf-exceptions`），不用 SEH；clang 23.1.3 对 `aarch64-w64-windows-gnu` 加 `-fdwarf-exceptions` 产出 `.eh_frame` 与 `.cfi_personality` | 代码；末一句实测 |
+| W-F8 | GitHub 有托管的 `windows-11-arm` runner；Windows 11 ARM 以仿真运行 x64 程序，Windows 10 ARM 不能 | 文档 |
+
+**决定。** 每条给出采用的方案与理由。
+
+- **W1 三条路线都是数据行。** `aarch64-windows-gnu`（MinGW-w64 与 UCRT）已有；新增 `aarch64-windows-musl`（openkal-musl 在 openkal-windows 之上，provider `openkal`）与 `aarch64-windows-msvc`（MSVC 的 ABI）。理由：一个目标是什么由数据说；引擎的改动只是去掉写死的 x64（W-F3），不新增分支。
+- **W2 mcpp 自己的 runner、启动器与 door 用 `aarch64-windows-musl`。** 理由：与 x86_64 是同一种排布（x86_64 的 okrun 由 openkal-platform 的 hosted 排布构建），运行时依赖不随架构变化，openkal-platform 的 hosted 声明对 Windows 两个架构都成立。不采用 okrun 走 gnu（W-F2 实测已能链接）：同一个 runner 在两个架构上会是两种排布。
+- **W3 宿主载荷是原生的。** llvm 23.1.3 的 windows-aarch64 包由上游的发布包转成 xlings-res 的包；ninja 1.13.2-mcpp.1 增加 windows-aarch64 的构建；msvc 与 windows-sdk 的载荷加入 ARM64 的 vsix 与库。理由：Windows 10 ARM 不能仿真 x64，仿真的编译器明显更慢，其他宿主的载荷都是原生的。
+- **W4 Windows 包仍是一个 `bin/<name>.exe`。** 包同时带两个架构的原生 runner 与 door（`libexec/<loader>/windows-<arch>/`）。`bin/<name>.exe` 是 x86_64 的；在 ARM64 机器上，它按原生机器的架构把执行交给原生的那一个，镜像不在仿真里运行。理由：无论包怎样解开，结果都一样（安装脚本、索引的 okb、解开的 bundle、自更新），不需要安装时再选一次。代价是 Windows 11 ARM 上多一次经仿真的启动，由 VW2 测量。不采用的两种：安装时放置原生的 `bin/<name>.exe`，因为每一条安装路径都要会选；ARM64X 的二进制，因为 MinGW 的链接还不能产出。
+- **W5 okrun 交叉构建。** openkal-image 的发布矩阵在 x86_64 机器上为 `aarch64-windows-musl` 交叉构建 okrun，在 `windows-11-arm` 上运行两个架构的镜像。理由：交叉构建是 mcpp 的通用能力，runner 不依赖一台 ARM 构建机。
+
+**任务与依赖。**
+
+| 任务 | 内容 | 依赖 |
+|---|---|---|
+| WT0 | `mcpplibs.os` 0.4.16（V24）：发布，进 mcpp-index；base 与 xlings 重新钉它 | — |
+| WT1 | openkal-windows 0.24.2：导入库按目标机器生成；C 库的 sysroot 带有导入库时不生成；CI 构建 aarch64 一行并在 `windows-11-arm` 上运行；发布，进 mcpp-index | — |
+| WT2 | openkal-musl：aarch64 PE 的生成头与 PE 行；openkal-llvm-runtime：aarch64 PE 的 chkstk（`aarch64/chkstk.S`）与 libunwind 的 aarch64 PE 分支；各自发布，进 mcpp-index | WT1 |
+| WT3 | openkal-platform：hosted 的目标加入 `aarch64-windows-musl`，runner 的宿主加入 `windows-aarch64`；发布，进 mcpp-index | WT2 |
+| WT4 | openkal-image 0.8.3：okrun 的 windows-aarch64 发布包（W5）、GitCode 镜像、xim-pkgindex 的 okrun 条目 | WT3 |
+| WT5 | 载荷（W3）：llvm 23.1.3 与 ninja 1.13.2-mcpp.1 的 windows-aarch64 包，msvc 与 windows-sdk 的 ARM64 部分；xlings-res 的两个镜像，xim-pkgindex 的条目 | — |
+| WT6 | mcpp 引擎：`MCPP_TOOLCHAIN_SYSROOT` 取 paired sysroot（W-F2 a）；`aarch64-windows-musl` 与 `aarch64-windows-msvc` 两行；`windows-aarch64` 的缺省值与执行表（以 VW 的实测为据）；去掉 `find_cl()`，clang 读 cl 版本时取原生宿主目录；启动器按原生机器的架构选 runner（W4）；bundle 带 windows-aarch64 的 runner；`windows-11-arm` 的 CI 车道；SPEC-016 的行、docs/21 的中英文、CHANGELOG | WT1、WT3、WT5 |
+| WT7 | xlings 2026.12.20.1：`mcpplibs.os` 0.4.16；windows-aarch64 的 door 以交叉构建产出，x86_64 的 door 在 ARM64 上把执行交给它（W4）；`quick_install.ps1` 接受 ARM64；`windows-11-arm` 的 CI；发布、索引条目（配方的 autoupdate 表加入 windows aarch64） | WT0、WT4 |
+| WT8 | mcpp 2026.12.20.1：libxlings 钉 v2026.12.20.1，`mcpplibs.os` 0.4.16；CI 全绿，合入，发布，索引条目 | WT6、WT7 |
+
+**验证项。** 本地做不到的（`windows-11-arm`、MSVC ARM64）在临时的 draft PR 上做：只留需要的 CI 车道，结论写回这里。
+
+| 编号 | 内容 | 判据 |
+|---|---|---|
+| VW1 | `windows-11-arm` 上 aarch64 的 okrun 运行 mcpp 与 xlings 的 aarch64 镜像 | `--version`、`self env`、一次构建都成功 |
+| VW2 | x86_64 的 `bin/<name>.exe` 在 ARM64 上经仿真启动，交给原生的 runner 或 door | 被选中的是 aarch64；记下多出的启动时间 |
+| VW3 | `aarch64-windows-musl`：C 与 C++ 的程序（异常、线程、文件、子进程）在 `windows-11-arm` 上运行 | 退出码与输出 |
+| VW4 | `aarch64-windows-gnu`：从 Linux 交叉构建与在 `windows-11-arm` 上原生构建，各自运行 | 同上 |
+| VW5 | `aarch64-windows-msvc`：`msvc@system` 与 xim 的 msvc 载荷各构建一次并运行 | 同上，`Hostarm64` 被选中 |
+| VW6 | mcpp 在 `windows-11-arm` 上：`self init`，以缺省的工具链构建、运行、测试并打包一个工程 | 全部成功，载荷是原生的 |
+| VW7 | xlings 在 `windows-11-arm` 上：`quick_install.ps1` 安装，安装一个包，`self update` | 全部成功 |
+
+**发布顺序。** 在 §11 的次序里插入：WT0 与 WT1 至 WT4 的家族发布在第 1 步；WT5 的载荷在第 3 步之前进索引；xlings 2026.12.20.1 是第 2 步，mcpp 2026.12.20.1 是第 3 步。下限检查（check-floor-servable）不受影响：下限仍是 2026.12.19.1。
 
 ## 12. 未决
 
@@ -1074,7 +1131,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | M13 | 发布的四段、全部取包的 workflow、渠道的工具 | mcpp | M9、M10 | 候选在五个宿主上通过 bundle 与 okb 两条入口 | 实现完成（§5.6）：打包与候选、清单模式 2 与本仓库的五个读者、install.sh、镜像、取发布物的各处、全新安装车道；候选的实机结果待 CI |
 | H1 | Homebrew 的 formula 取 bundle，更新脚本按形态写发布块 | homebrew-mcpp | M13 | tap 的 CI；发布后的更新写出 bundle 形态，`macos-brew-fresh` 车道通过 | 合入：mcpp-community/homebrew-mcpp#1（formula 取 bundle，更新脚本按形态写发布块）；发布后的更新与 `macos-brew-fresh` 在 Z1 |
 | N1 | Nix 的 flake 读清单模式 1 与 2 | nix-mcpp | M13 | flake 的 CI；发布后的 bump 构建并运行 | 合入：mcpp-community/nix-mcpp#1（模式 2 的发布取 bundle，模式 1 保留归档）；发布后的核对在 Z1 |
-| M14 | 规范、两种语言的文档、CHANGELOG、版本；libxlings 换成标签；合入并发布 | mcpp | 以上全部、X10、H1、N1 | CI 全绿、自审、发布；发布开出索引的 PR | 进行中：版本 2026.12.19.1，文档与规范中的 Unreleased 换成版本 |
+| M14 | 规范、两种语言的文档、CHANGELOG、版本；libxlings 换成标签；合入并发布 | mcpp | 以上全部、X10、H1、N1 | CI 全绿、自审、发布；发布开出索引的 PR | 进行中：版本 2026.12.20.1（修订 15 统一；先定为 2026.12.19.1，那个版本号由 xlings 先发布），文档与规范中的 Unreleased 换成版本 |
 | G1 | §5.11 第 5 至 8 条；`dist-apple` 的文档 | mcpp-plugins | 开发无依赖；合入在 M14 之后 | 以发布的 mcpp 验证 | 进行中：mcpp-plugins#83（0.32.0：签名的事实来自环境、`--format ipa`、设备运行器 0.2.0）；第 7、8 条在 xim-pkgindex#2161（apple-device-tools 0.2.0） |
 | K1 | `mcpp` 条目改为 okb | xim-pkgindex | M13（recipe）、M14（条目） | 从索引安装到新版本，初始化时复用安装它的 home | 进行中：recipe 的 install 与 config 接受 okb，autoupdate 指向 okb，索引的客户端下限提到 2026.12.19.1；版本条目由发布写出。本地实测发现 xlings 入口与镜像的两处缺陷（§5.14 第 10 项），修正在 xlings 的 PR |
 | U1 | 新版本的提示与 `mcpp self update`（§5.15）：端口的查询、状态文件、只对 xlings 安装的判断与固定的判断、补救命令收为一个函数、`self update` 经 xlings、`notices.update` 键、规范与两种语言的文档 | mcpp | 无 | 单元与 e2e（§5.15 的验证） | 已实现（SPEC-010 §7、docs/25 §7） |

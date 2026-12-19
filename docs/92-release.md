@@ -86,7 +86,7 @@ with the digest of the bytes uploaded. That verification, not an HTTP status,
 is the gate. The run is repeatable, and `MIRROR_HOSTS=gtc` is refused with the
 new value.
 
-**The two forms (2026.12.19.1+).** A release is mcpp's ok images in two
+**The two forms (2026.12.20.1+).** A release is mcpp's ok images in two
 containers (design 2026-12-18 §5.6):
 
 | Asset | Contents | Installed by |
@@ -134,7 +134,7 @@ project's own CI validates the release after it.
 `release-manifest` waits for `create-release`. It downloads the
 final non-draft, non-prerelease GitHub Release, recomputes the SHA256 of each
 form, verifies the corresponding `.sha256` sidecar, and publishes
-`mcpp-release.json` schema 2 (2026.12.19.1+):
+`mcpp-release.json` schema 2 (2026.12.20.1+):
 
 ```json
 {

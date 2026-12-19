@@ -438,9 +438,9 @@ none is not checked; the built-in glibc rows state 512. A machine
 runs another architecture's programs only where the execution table states it
 (`[[platform.executes]]`, SPEC-016 §2.4); there a `same-arch` runner is built for
 the artifact's architecture and started on this machine, where its `hosts` state
-that pair or state none (2026.12.19.1; otherwise the artifact is built, not run).
+that pair or state none (2026.12.20.1; otherwise the artifact is built, not run).
 
-**A runner's `argv0` (since 2026.12.19.1).** The words that tell the artifact the name it
+**A runner's `argv0` (since 2026.12.20.1).** The words that tell the artifact the name it
 was started under, `{}` being the name: `argv0 = ["--argv0={}"]`. A package's
 launcher places them after the runner's program with the name it was itself
 started under, so a program that dispatches by its name (a multi-call program, a

@@ -4,7 +4,7 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [2026.12.19.1] - 2026-12-19
+## [2026.12.20.1] - 2026-12-20
 
 ### Added
 
@@ -166,6 +166,17 @@
 
 ### Fixed
 
+- A build program over a paired system is told its sysroot: `MCPP_TOOLCHAIN_SYSROOT`
+  (`mcpp::toolchain_sysroot()`) is the `--sysroot` mcpp gives its own compiler, the MinGW-w64 base of
+  `aarch64-windows-gnu` and `x86_64-windows-gnu` under llvm included, where it was empty. A program that
+  asks whether that base carries what it would otherwise supply (openkal-windows' import libraries)
+  reads the answer there; okrun cross-built for `aarch64-windows-gnu` lacked 37 names before.
+- A test archive whose tests carry two files of one name in different case (`LICENSE.txt` beside
+  `LICENSE.TXT`, as the mwrap collection's notices do) keeps both, under the rule the archive's reader
+  compares names by: the reader refused the archive as holding one file twice.
+- The released form, an ok image, reuses a machine's xlings: who owns its home is asked of the system
+  (`mcpplibs.os` 0.4.16), where the image answered "not known" for every directory and the home was
+  refused as one whose owner cannot be read; a `[xlings] upstream` was refused the same way.
 - A toolchain release installed beside another release of its package that serves the binding group
   is installed, its programs left to `xlings use`: a program only the new release ships (MinGW GCC
   16.2.0's `pccritic.exe` beside 16.1.0) was asked to be in effect, and the install failed with

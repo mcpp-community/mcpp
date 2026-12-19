@@ -312,7 +312,7 @@ mcpp test -- --verbose    # everything after `--` goes to each test binary
 
 A pattern selects the tests, and the parts of a test, whose name contains it. A
 pattern that begins with `!` leaves out those whose name contains the rest of it,
-as a `!` glob of `[test] discover` leaves out files (since 2026.12.19.1): beside other
+as a `!` glob of `[test] discover` leaves out files (since 2026.12.20.1): beside other
 patterns it narrows what they select (`mcpp test unit/ '!slow/'`), and alone it
 selects everything else. A program whose own name is left out is not built
 (`mcpp test --no-run '!luban/'`). A selection that leaves nothing is refused as a

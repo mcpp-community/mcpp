@@ -43,7 +43,7 @@ Two kinds exist, and the difference is where the directory lives:
 
 The third row is the isolated one. It belongs to the project, it sits beside
 the manifest, and removing the project removes it. The fourth is the
-environment a project file of xlings declares *(2026.12.19.1+)*: see *A project
+environment a project file of xlings declares *(2026.12.20.1+)*: see *A project
 file of xlings* below.
 
 ## 2. The scope of the declaration
@@ -249,14 +249,14 @@ subos = "dev"                      # a named, isolated environment
 `xlings.toml` that gives a directory its own environment. The table names and
 their meanings are that file's. mcpp generates the project's declaration from
 them as `<project>/.mcpp/xlings.toml`, its state beside it, on every build; a
-person edits `mcpp.toml`, never the generated file *(2026.12.19.1+)*; before it,
+person edits `mcpp.toml`, never the generated file *(2026.12.20.1+)*; before it,
 `<project>/.mcpp/.xlings.json`, which the first build since removes.
 
 **`[xlings.dependencies]` is the one table.** An entry names a package and the
 version this project uses it at. mcpp provisions it — installing it when the
 machine does not have it, mapping it when it does — and declares it as a
 resolution pin, so the version the project named is the one its tools resolve
-to. The name is `xlings.toml`'s *(2026.12.19.1+)*. **`[xlings.workspace]` is the
+to. The name is `xlings.toml`'s *(2026.12.20.1+)*. **`[xlings.workspace]` is the
 earlier name of the same table**: it is read as before, with no removal date.
 One manifest writes one of the two names; a manifest that writes both is
 refused when it is loaded, and so is a target selector's
@@ -526,7 +526,7 @@ project states none. A directory inside the project, such as one committed with
 it, holds on every machine; one outside it is a note once (25 — Home, Indices
 and Store, "Archive directories").
 
-### A project file of xlings *(2026.12.19.1+)*
+### A project file of xlings *(2026.12.20.1+)*
 
 A project that has an `xlings.toml` of its own -- the file a person writes for
 `xlings install`, with its `[dependencies]`, `[envs]`, `[policy]`, `[runners]`,

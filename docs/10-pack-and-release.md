@@ -904,7 +904,7 @@ The other legs are planned one after another and built at once
 directory, picks the architecture directory from `uname -m` (`x86_64`, `amd64`
 → `x86_64`; `aarch64`, `arm64` → `aarch64`), hands a Git Bash, MSYS or Cygwin
 shell to `bin/<name>.exe`, and starts the runner on the image there with its
-own arguments. Where the platform's runner states `argv0` (2026.12.19.1; docs/35),
+own arguments. Where the platform's runner states `argv0` (2026.12.20.1; docs/35),
 the launchers tell the image the name they were started under -- the POSIX
 script its `$0`, which is a link's name when a link was started, the Windows
 launcher its own `argv[0]` -- so a program that dispatches by its name runs
@@ -939,7 +939,7 @@ names no `windows-aarch64`, so `aarch64-windows-gnu`, a row this mcpp builds,
 gets no runner from it). An image built on a Windows host is not the bytes of one built
 elsewhere (#850): pack trees on Linux or macOS.
 
-mcpp's own release is this form (2026.12.19.1+; [92](92-release.md)):
+mcpp's own release is this form (2026.12.20.1+; [92](92-release.md)):
 `mcpp pack --target x86_64-openkal --target aarch64-openkal --mode self-contained
 --systems linux,macos,windows` on one Linux machine gives
 `mcpp-<version>-openkal-bundle.tar.gz`, the tree `install.sh`, Homebrew, the AUR,
@@ -992,7 +992,7 @@ compressed under `gzip` --- an okb kept small on disk, which okrun expands into
 its cache when it first runs it --- and as they are otherwise. okb holds the images alone, so a
 self-contained tree whose only format is okb is refused (`--pkg-format
 tar,okb`). `mcpp run --pkg-format` takes one format. A provider's format alone takes `-o <file>`
-for its one product, which is written under that name (2026.12.19.1+); a provider that writes
+for its one product, which is written under that name (2026.12.20.1+); a provider that writes
 several products takes `-o <directory>/`, and `-o <file>` is refused naming it.
 
 ### A single-file package

@@ -382,7 +382,7 @@ with the package whose artifact it is. Any other unknown key in
 `[workspace.package]` / `[workspace.build]` is refused too, rather than ignored:
 a key that is silently dropped from a table whose whole purpose is propagation
 produces a workspace that looks configured and is not. The keys of
-`[workspace.build]` are read by `[build]`'s own reader (since 2026.12.19.1): every form
+`[workspace.build]` are read by `[build]`'s own reader (since 2026.12.20.1): every form
 `[build]` takes is taken there -- `cxx_runtime = { shared = "self-contained" }`
 gives each member that per-role value -- and a key whose value has the wrong type
 is refused in both tables. A key of `[build]` acts on the member whose build it
@@ -820,7 +820,7 @@ that an index descriptor points at inside a tag tarball receives the tarball's
 workspace in the same way. A member that a project outside the workspace, or a
 member's build program, reaches by `path` inherits from its own workspace too: the
 nearest one above it whose `members` list it, searched within its checkout or
-archive when it lies in one *(2026.12.19.1+)*; before, its `x.workspace = true`
+archive when it lies in one *(2026.12.20.1+)*; before, its `x.workspace = true`
 entries were refused there. Publishing a member with `mcpp publish` writes the
 inherited values into the published manifest
 ([11 — Publishing a Library](11-publishing-a-library.md)).

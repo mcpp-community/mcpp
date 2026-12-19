@@ -39,7 +39,7 @@ SubOS 是一个承载用户空间的目录：它有自己的 `bin`、自己的�
 | `subos = { path = "xlings.toml" }` | 该文件声明的 SubOS，状态在 provider 保存它的位置 | provider 是机器上的 xlings 时，与在该目录中运行的 xlings 命令共享 |
 
 第三行是隔离的那一种。它属于工程本身，与 manifest 放在一起，
-删除工程也就删除了它。第四行是一个 xlings 工程文件声明的环境 *（2026.12.19.1 起）*，
+删除工程也就删除了它。第四行是一个 xlings 工程文件声明的环境 *（2026.12.20.1 起）*，
 见下文「xlings 的工程文件」。
 
 ## 2. 这条声明的决定范围
@@ -204,11 +204,11 @@ subos = "dev"                      # a named, isolated environment
 `[xlings]` 是 mcpp 对**xlings 工程机制**的表面：即给一个目录赋予自己环境的工程文件
 `xlings.toml`。表的名字及其含义都来自那份文件。mcpp 在每次构建时由它们生成工程的声明
 `<project>/.mcpp/xlings.toml`，状态在它旁边；人编辑的是 `mcpp.toml`，从不编辑生成的文件
-*（2026.12.19.1 起）*；此前是 `<project>/.mcpp/.xlings.json`，此后的第一次构建将其删除。
+*（2026.12.20.1 起）*；此前是 `<project>/.mcpp/.xlings.json`，此后的第一次构建将其删除。
 
 **`[xlings.dependencies]` 是唯一的一张表。** 一个条目点名一个包，以及本工程使用它的
 版本。mcpp 置备它——机器上没有就安装，有就映射——并把它声明为一个解析 pin，
-使工程点名的版本正是其工具最终解析到的版本。这个名字是 `xlings.toml` 的 *（2026.12.19.1 起）*。
+使工程点名的版本正是其工具最终解析到的版本。这个名字是 `xlings.toml` 的 *（2026.12.20.1 起）*。
 **`[xlings.workspace]` 是同一张表的早先名字**：照旧读取，不设移除期。一份清单只写其中一个
 名字；两个都写的清单在加载时被拒绝，目标选择器下 `[target.<selector>.xlings.dependencies]`
 与 `[target.<selector>.xlings.workspace]` 并存也一样。同一张图里的两份清单可以各用各的名字：
@@ -446,7 +446,7 @@ archives = ["vendor/archives"]     # 相对于 mcpp.toml
 目录（例如随工程提交的目录）在每台机器上都成立；工程之外的目录提示一次（25 —— home、
 索引与 store，「归档目录」）。
 
-### xlings 的工程文件 *（2026.12.19.1 起）*
+### xlings 的工程文件 *（2026.12.20.1 起）*
 
 一个工程有自己的 `xlings.toml`——人为 `xlings install` 写的那份文件，含 `[dependencies]`、
 `[envs]`、`[policy]`、`[runners]`、`[bindings]` 与 `[[index]]`——时，把它陈述为构建的环境：

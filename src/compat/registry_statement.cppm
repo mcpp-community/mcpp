@@ -1,6 +1,6 @@
 // mcpp.compat.registry_statement — the indexes of a registry an earlier mcpp stated.
 //
-// Engine-internal compatibility (src/compat/): since 2026.12.19.1, for a registry whose indexes an
+// Engine-internal compatibility (src/compat/): since 2026.12.20.1, for a registry whose indexes an
 // mcpp before it wrote into the provider's configuration and recorded nowhere of its own; removed
 // from 2027.3. The statement of this mcpp is recorded beside the registry (`.mcpp-registry.json`)
 // on every load of the configuration, so a registry this mcpp opened once is no longer read here:

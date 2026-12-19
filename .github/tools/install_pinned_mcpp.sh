@@ -92,7 +92,7 @@ if [ "$installed" = no ]; then
   echo "::warning::xlings could not install mcpp $PIN; taking the release itself" >&2
   prefix="${RUNNER_TEMP:-$(mktemp -d)}/mcpp-release-$PIN"
   if [ -n "$EXE" ]; then
-    # The openkal bundle (2026.12.19.1 on; its bin/mcpp.exe starts the runner with the image),
+    # The openkal bundle (2026.12.20.1 on; its bin/mcpp.exe starts the runner with the image),
     # else the platform archive of a version released before it.
     base="https://github.com/mcpp-community/mcpp/releases/download/v$PIN"
     bundle="mcpp-$PIN-openkal-bundle.tar.gz" zip="mcpp-$PIN-windows-x86_64.zip"

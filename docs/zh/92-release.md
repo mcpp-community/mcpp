@@ -74,7 +74,7 @@ GitCode 一支是一份 [gitany](https://github.com/Sunrisepeak/gitany) 计划�
 每个资产从其公开 URL 下载，sha256 与上传字节的摘要比对。该闸门是这次读回，不是 HTTP 状态。运行可重复，
 `MIRROR_HOSTS=gtc` 被拒绝并提示新值。
 
-**两种形态（2026.12.19.1+）。** 一次发布是 mcpp 的 ok 镜像的两种容器（设计 2026-12-18 §5.6）：
+**两种形态（2026.12.20.1+）。** 一次发布是 mcpp 的 ok 镜像的两种容器（设计 2026-12-18 §5.6）：
 
 | 资产 | 内容 | 安装者 |
 | --- | --- | --- |
@@ -108,7 +108,7 @@ release（2026.11.13.1+）。生态 canaries（xlings、mcppls；
 
 `release-manifest` 等待 `create-release` 结束，然后下载最终的非 draft、非 prerelease GitHub Release，
 重新计算每种形态的 SHA256，校验对应的 `.sha256` 边车文件，并发布 schema 2 的 `mcpp-release.json`
-（2026.12.19.1+）：
+（2026.12.20.1+）：
 
 ```json
 {

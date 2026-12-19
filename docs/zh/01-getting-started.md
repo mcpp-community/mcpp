@@ -29,7 +29,7 @@ xlings install mcpp -y
 
 在 Linux x86_64/aarch64 或 macOS（Apple 芯片与 Intel）上，一键脚本把 mcpp 的 openkal bundle
 展开到 `~/.mcpp/`，那里随即就是 mcpp 的 home：mcpp 是一个 ok 镜像，并带有它所支持的每个系统的运行器
-（2026.12.19.1+；此前是内置 xlings 的按平台归档）。它不支持 Windows——那里的入口是 README 中的
+（2026.12.20.1+；此前是内置 xlings 的按平台归档）。它不支持 Windows——那里的入口是 README 中的
 PowerShell xlings 命令；手工展开归档时，bundle 的 `bin\mcpp.exe` 同样能启动 mcpp。
 
 ```bash
