@@ -35,8 +35,12 @@ source "$(dirname "$0")/_inherit_toolchain.sh"
 snapshot() { (cd "$UP/registry/data/xpkgs" && find . -maxdepth 2 -printf '%p %l\n' | sort); }
 snapshot > "$TMP/up.before"
 # Nothing the upstream's entries reach is written: a link entry's payload is its owner's, and a
-# hook that rewrote it wrote this home's paths into the owner's toolchain (mcpp#293).
-touch "$TMP/up.mark"
+# hook that rewrote it wrote this home's paths into the owner's toolchain (mcpp#293). Each file's
+# size and modification time are compared, not its time against a mark: an archive may carry
+# times before 1970 (gcc-runtime 16.1.0's are -32400), and on ext4 a file an ok image extracted
+# from it reads as 2446, newer than any mark (design 2026-12-18 V23).
+reached() { find -L "$UP/registry/data/xpkgs" -type f -printf '%p %s %T@\n' 2>/dev/null | sort; }
+reached > "$TMP/up.files.before"
 
 # The home under test: nothing installed, the upstream named.
 export MCPP_HOME="$TMP/home"
@@ -64,8 +68,9 @@ echo "ok: A. built against the upstream's runtime, by link"
 # ── B ─────────────────────────────────────────────────────────────────────────
 snapshot > "$TMP/up.after"
 cmp -s "$TMP/up.before" "$TMP/up.after" || { diff "$TMP/up.before" "$TMP/up.after"; fail "B: the upstream changed"; }
-find -L "$UP/registry/data/xpkgs" -type f -newer "$TMP/up.mark" 2>/dev/null > "$TMP/up.written"
-[ ! -s "$TMP/up.written" ] || fail "B: files the upstream's entries reach were written" "$TMP/up.written"
+reached > "$TMP/up.files.after"
+diff "$TMP/up.files.before" "$TMP/up.files.after" > "$TMP/up.written" \
+    || fail "B: files the upstream's entries reach were written (path, size, time before < and after >)" "$TMP/up.written"
 echo "ok: B. the upstream is unchanged"
 
 # ── C ─────────────────────────────────────────────────────────────────────────
