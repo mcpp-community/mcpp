@@ -91,8 +91,21 @@
   or a machine-readable output, with no network access of its own. `[notices] update`
   (`mcpp self config --update-notice true|false`) and `MCPP_UPDATE_NOTICE=0|1` decide it
   (docs/25 §7).
+- A platform package states which package a family's toolchain is for the rows it serves:
+  `[[platform.payload]]` takes the keys of the engine's `[[toolchain.payload]]` table (`name`,
+  `aliases`, `family`, `serves`, `hosts`, `frontend-dir`, `frontends`, `builds-for`, `family-version`),
+  and a build that selects the platform asks its entries before the built-in ones. A distribution of a
+  compiler reaches a target through a platform, without a new mcpp (SPEC-016 §5 v1.12, SPEC-013 §1;
+  docs/35).
 
 ### Changed
+
+- The JSON mcpp reads from other programs and writes as text has one reader and one escaping,
+  `mcpp.libs.json_fields` over `nlohmann.json`: xlings' events (one parse per line, the typed event every
+  consumer reads), a test program's protocol, the test schedule, build records, a library's module
+  manifest, and the escaping of the machine output, the SBOM, the xpkg payload and the plan's platform
+  objects, where six field readers and five escapers had been written by hand. A generated manifest's
+  strings are written by the TOML escaping `mcpp.libs.toml` already had.
 
 - On Mach-O, the note of a program that loads a C++ dylib of its own (`build/cxx-runtime-identity`)
   no longer recommends `cxx_runtime = "host-coupled"`: that contract compiles against the
@@ -183,6 +196,8 @@
 
 ### Fixed
 
+- A message of several lines from xlings is written as its lines: its line breaks were read as the
+  letter `n` (`synced 0 seconds agon  xim's snapshot was published …`).
 - A build program over a paired system is told its sysroot: `MCPP_TOOLCHAIN_SYSROOT`
   (`mcpp::toolchain_sysroot()`) is the `--sysroot` mcpp gives its own compiler, the MinGW-w64 base of
   `aarch64-windows-gnu` and `x86_64-windows-gnu` under llvm included, where it was empty. A program that

@@ -251,7 +251,10 @@ UTest the_windows_launcher_is_a_program{"PackDistribution/TheWindowsLauncherIsAP
     const auto src = d::exe_launcher_main(l);
     expect(ne(src.find("import mcpplibs.os;"), std::string::npos)) << src;
     expect(ne(src.find("os::env::image()"), std::string::npos)) << src;
-    expect(ne(src.find("PROCESSOR_ARCHITEW6432"), std::string::npos)) << src;
+    // The machine's architecture is the system's answer (IsWow64Process2), not the
+    // environment a translated program is given on Windows on ARM64.
+    expect(ne(src.find("os::machine::arch()"), std::string::npos)) << src;
+    expect(eq(src.find("PROCESSOR_ARCHITE"), std::string::npos)) << src;
     expect(ne(src.find("R\"mcpp(--say=\"50%\")mcpp\""), std::string::npos)) << src;
     // One program for every set of legs: the entry's name, the architectures
     // the directories under `lib/`.

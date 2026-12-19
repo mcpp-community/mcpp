@@ -215,6 +215,12 @@
   libc++ 头文件、运行时目录、编译器运行时目录、宿主的 `-L` 与 RPATH——不进入该行的编译与链接；本机加载器的闭包与符号检查
   只在该行的执行系统为本机系统时进行。
 - 首次遇到只在索引中的平台时，请求以临时行进入第一次准备，平台取得后重新准备。
+- **平台陈述的工具链载荷（v1.12）。** 平台包以 `[[platform.payload]]` 陈述一个族的工具链在其服务的身份与宿主上是哪个包，
+  键与引擎内置数据的 `[[toolchain.payload]]` 相同：`name`、`aliases`、`family`（`gcc`、`llvm`、`msvc`）、`serves`、`hosts`、
+  `frontend-dir`、`frontends`、`builds-for`、`family-version`；`name`、`family`、`serves` 与 `frontends` **必须**写出，否则清单被拒绝，
+  并指名该键；其他键为警告。读取了该平台的进程中，平台陈述的条目先于内置条目被询问：平台是被选择的包，它的陈述是包这一档，
+  高于引擎的数据（SPEC-004 §2），而内置表以服务任一身份的条目结尾。没有读取平台的进程只询问内置表，既有请求的回答不变。
+  请求写出该条目的名字或别名时，与内置条目的名字一样解作该族与其目标，再由同一张表按宿主决定包。
 
 ## 6. C 环境、链接与执行
 
@@ -295,4 +301,4 @@
 | 1.10 | 2026-11-27 | mcpp 2026.11.27.1（mcpp#907）：行的 `dlopen-static-tls`；内置 glibc 行为 512 |
 | 1.9 | 2026-11-23 | mcpp 2026.11.23.1（设计 2026-11-22 §3.4、§3.17）：系统表的 `kernel-abi`（测量、载荷布局、包）与 `interfaces`；`MCPP_KERNEL_ABI_INTERFACES` 在系统供给该层时取系统表的 `interfaces`；裸机行的 `--target` 取 `clang-triple`，平台定义的裸机行不写机器描述时也给出目标（mcpp#1006）；平台定义的行取其提供者的 `linkage` |
 | 1.11 | 2026-12-13 | `[package] observes = ["mcpp:kernel-abi"]`：构建程序被告知该层而不需求它；`MCPP_KERNEL_ABI` 与 `MCPP_KERNEL_ABI_PROVIDER` |
-| 1.12 | 2026-12-20 | mcpp 2026.12.20.1（设计 2026-12-18 §11.1）：`aarch64-windows-msvc` 为 preview 行；宿主 `windows-aarch64` 的缺省工具链；`aarch64-windows-musl` 不能实现的理由；`aarch64-windows-gnu` 上与 gcc 配对的 `mingw-gcc-aarch64` 提供者（§2.2；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`） |
+| 1.12 | 2026-12-20 | mcpp 2026.12.20.1（设计 2026-12-18 §11.1）：`aarch64-windows-msvc` 为 preview 行；宿主 `windows-aarch64` 的缺省工具链；`aarch64-windows-musl` 不能实现的理由；`aarch64-windows-gnu` 上与 gcc 配对的 `mingw-gcc-aarch64` 提供者（§2.2；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`）；平台陈述的工具链载荷 `[[platform.payload]]`，先于内置条目被询问（§5；unit `PlatformManifest/APayloadIsRead`、`PlatformMerge/APlatformsPayloadIsReadBeforeTheTable`，e2e `targets/1108 a platform states the package its toolchain is`） |

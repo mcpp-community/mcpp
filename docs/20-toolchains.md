@@ -137,6 +137,11 @@ by SJLJ), natively on Windows on ARM64 and as its cross form on Linux and macOS 
 where an entry states it, and `mcpp toolchain list` reads an installed payload
 through the same entries.
 
+A platform package adds entries of its own with the same keys
+(`[[platform.payload]]`, [35 — Platforms](35-platforms.md)); a build that selects the
+platform asks its entries before the built-in ones, so a distribution of a compiler
+reaches a target without a new mcpp *(2026.12.20.1+)*.
+
 A version of a family is the index's, not the engine's: once the index publishes
 it, a manifest or `--toolchain` names it without a new mcpp. A partial version
 takes the newest release of it (`gcc@16.2` is 16.2.0). A trunk snapshot is

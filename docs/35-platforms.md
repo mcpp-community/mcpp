@@ -576,6 +576,31 @@ identities it serves, each with its provider and priority: in the platform's
 directory its own, in a project the one its target selects (`--target`;
 `--format json`).
 
+### The package behind a toolchain (2026.12.20.1+)
+
+A provider names its toolchain by family and version (`toolchain = "gcc@17.0.0-20261219"`);
+which package of the index that is for a row on a host is a toolchain payload entry.
+A platform states its own with the keys of the engine's table
+([20 — Toolchains](20-toolchains.md)):
+
+```toml
+[[platform.payload]]
+name       = "toy-mingw-gcc"            # the package of the index
+family     = "gcc"                      # gcc, llvm or msvc
+serves     = ["aarch64-windows-gnu"]    # the rows it is the family's toolchain for
+hosts      = ["linux-aarch64"]          # the machines it runs on; unset: any
+frontends  = ["aarch64-w64-mingw32-g++"]
+builds-for = "aarch64-windows-gnu"      # what a request naming it builds for
+```
+
+`name`, `family`, `serves` and `frontends` are required; `aliases`, `frontend-dir`
+and `family-version` are as in the engine's table. A build that selects the platform
+asks its entries before the built-in ones: the platform is the package's tier, above
+the engine's data, and the built-in table ends in entries that serve every row.
+Without the platform the built-in table answers as before. With the platform
+selected and the package not installed, `--offline` refuses the build naming the
+package (`toy-mingw-gcc@17.0.0-20261219`).
+
 ## Inspecting a configuration
 
 ```sh

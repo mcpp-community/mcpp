@@ -442,6 +442,26 @@ runner = { cmd = ["okrun", "{}"], hosts = ["linux-x86_64", "freebsd-x86_64"],
 警告。`mcpp why platform` 列出平台定义的行与所服务的身份，各附提供者与优先级：在平台目录中是其自身，在项目中是其目标所选
 的平台（`--target`；`--format json`）。
 
+### 工具链对应的包（2026.12.20.1+）
+
+提供者以族与版本写出工具链（`toolchain = "gcc@17.0.0-20261219"`）；它在某宿主上为某行是索引中的哪个包，由工具链载荷条目
+决定。平台以引擎数据表的键陈述自己的条目（[20 —— 工具链](20-toolchains.md)）：
+
+```toml
+[[platform.payload]]
+name       = "toy-mingw-gcc"            # 索引中的包
+family     = "gcc"                      # gcc、llvm 或 msvc
+serves     = ["aarch64-windows-gnu"]    # 它作为该族工具链服务的行
+hosts      = ["linux-aarch64"]          # 它运行的机器；未写为任一机器
+frontends  = ["aarch64-w64-mingw32-g++"]
+builds-for = "aarch64-windows-gnu"      # 写出其名字的请求所构建的目标
+```
+
+`name`、`family`、`serves` 与 `frontends` 必须写出；`aliases`、`frontend-dir` 与 `family-version` 与引擎的数据表相同。
+选择了该平台的构建先询问它的条目，再询问内置条目：平台是包这一档，高于引擎的数据，而内置表以服务任一行的条目结尾。
+没有选择该平台时，内置表的回答不变。选择了该平台而包未安装时，`--offline` 拒绝该构建，并指名该包
+（`toy-mingw-gcc@17.0.0-20261219`）。
+
 ## 查看一个配置
 
 ```sh

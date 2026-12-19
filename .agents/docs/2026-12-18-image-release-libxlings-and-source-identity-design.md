@@ -822,6 +822,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | W-F10 | Windows ARM64 在用户态对指令缓存的维护指令（`dc cvau`）报 EXCEPTION_ILLEGAL_INSTRUCTION：交叉构建的 okrun 0.8.2 在 `windows-11-arm` 上于镜像的第一个段处终止（`map_or_copy` 里的 `sync_instructions`）。那里的维护是系统调用 `FlushInstructionCache`，openkal-windows 的 `kal_exec_publish_part` 对所发布的部分已经调用它 | 实测 |
 | W-F11 | `windows-11-arm` 上的 Git Bash 是 x64 程序：`PROCESSOR_ARCHITECTURE` 为 `AMD64`，`uname -m` 给出仿真的架构；机器的架构由系统回答（`RuntimeInformation.OSArchitecture`、`IsWow64Process2`） | 实测 |
 | W-F12 | GCC 的 aarch64 MinGW 目标：`aarch64-*-mingw*` 自 15.1 在 `config.gcc` 里；16.2 与 master 的 `config/aarch64/cygming.h` 定义 `TARGET_SEH 0` 与 `DWARF2_UNWIND_INFO 0`，异常走 SJLJ：Arm 的周构建（arm/gnu-toolchain-for-windows-on-arm64，预发布，GCC 17.0.0，上游 binutils、GCC、MinGW 的当周提交；Windows ARM64 原生的 zip，Linux aarch64 与 macOS arm64 宿主的交叉包）的 `libgcc.a` 有 `_Unwind_SjLj_*`，`libstdc++.a` 有 `__gxx_personality_sj0`，并带 `bits/std.cc`。异常可用，没有 SEH 的互操作（跨非 GCC 的帧展开）。winlibs（下载页 974 个包）与 mingw-builds（16.2.0）只有 i686 与 x86_64。x86_64 的 GCC 16.2.0（winlibs r3）已是 xim 的 `mingw-gcc` 与无 MSVC 时的缺省 | 代码、上游发布与 Arm 包的符号（实测） |
+| W-F13 | Arm 的快照 2026.12.15 与 2026.12.19 在 `windows-11-arm` 上：`bits/std.cc`、带异常的命名模块与主程序都能编译，`-static` 链接出 ARM64 的 PE 并运行，跨模块抛出的异常被捕获。`std::print` 的 Windows 控制台函数在 `libstdc++exp.a` 里（libstdc++ 的文档如此；mcpp 在每条 MinGW GCC 的链接行给出 `-lstdc++exp`）。它以 `--enable-version-specific-runtime-libs` 配置：头文件与 `std.cc` 在 `lib/gcc/aarch64-w64-mingw32/17.0.0/include/c++/`，`-print-file-name=libstdc++.modules.json` 给出同一目录下 libstdc++ 的模块清单。mcpp 以 `path:` 指名它时，`aarch64-windows-gnu` 的 pin 被当作能力而拒绝：判定只看行的第一个提供者（`mingw-llvm`，只与 llvm 配对） | 实测（draft PR 上的临时车道） |
 
 **决定。** 每条给出采用的方案与理由。
 
@@ -832,6 +833,10 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 - **W5 okrun 交叉构建。** openkal-image 的发布矩阵在 x86_64 机器上为 `aarch64-windows-gnu` 交叉构建 okrun，在 `windows-11-arm` 上运行两个架构的镜像。理由：交叉构建是 mcpp 的通用能力，runner 不依赖一台 ARM 构建机。
 - **W6 装载器在 Windows 上不自行维护指令缓存（openkal-image 0.8.3）。** 装载器的每一次维护都跟在同一段字节的发布之后，Windows 上发布已经调用 `FlushInstructionCache`（W-F10），所以 Windows 构建不再执行维护指令；其他系统不变。理由：维护在 Windows 上是系统的调用，openkal 的实现对 Windows 已经做了；装载器另找一条系统调用会重复它。
 - **W7 windows-aarch64 由发布的候选车道验证，不进目标矩阵的扫描。** 发布在 `windows-11-arm` 上安装候选并构建、运行一个工程（候选脚本以系统回答的机器架构选 runner，W-F11）；目标矩阵的覆盖检查把 windows-aarch64 与 macOS x86_64 一样列为由候选车道验证的宿主。理由：矩阵的一个宿主是它整张目标表的一次实测，windows-aarch64 的那张表本轮没有测量；发布的形态在那台机器上被完整地跑过。
+- **W8 GCC 的 std 模块源码也取自 libstdc++ 的模块清单。** 先看两种确切的排布（`include/c++/<version>/`、`<triple>/include/c++/`），都没有时向驱动询问 `-print-file-name=libstdc++.modules.json`，由清单的 `source-path` 给出文件；clang 的 `-print-library-module-manifest-path` 与它经同一个读者（`mcpp.toolchain.probe` 的 `manifest_module_source`，以 `nlohmann.json` 读取）。理由：清单是标准库自己的回答，与安装排布无关（W-F13）；已有载荷的两种排布在前，它们的路径拼写不变，构建缓存不失效。
+- **W9 平台包可以陈述工具链载荷（`[[platform.payload]]`）。** 键与内置数据的 `[[toolchain.payload]]` 相同；读取了该平台的进程先询问平台的条目，再询问内置条目。理由：一个编译器发行版接入一个目标的最小原子接口，不需要新的 mcpp；平台是被选择的包，处在包这一档，高于引擎的数据（SPEC-004 §2），而内置表以服务任一身份的条目结尾，排在其后的条目永远不被问到；没有读取平台的进程只问内置表，既有回答不变。`arm-mingw-gcc` 仍是内置条目：它是 `aarch64-windows-gnu` 上 gcc 的缺省回答，与 x86_64 的 MinGW GCC 同列。
+- **W10 行的 pin 是否为能力，看服务该行的全部提供者。** 服务该行的提供者合起来只与一个族配对时，pin 是能力，声明别的族被拒绝；`aarch64-windows-gnu` 的 `mingw-llvm` 与 `mingw-gcc-aarch64` 分别与 llvm、gcc 配对，声明 gcc 是选择提供者，不是与 pin 冲突（W-F13）。理由：能力是行的事实，不是它第一个提供者的事实；平台定义的提供者同样计入。
+- **W11 JSON 一处读、一处转义。** mcpp 读其他程序写的 JSON（xlings 的事件、测试协议、构建记录、模块清单）与以文本写出的 JSON 的转义，都经 `mcpp.libs.json_fields`（`nlohmann.json` 之上）；xlings 的事件每行解析一次，由带类型的事件供所有使用者读取。xlings 侧，包内为某系统携带的 door 的位置只由 `xlings.entry.resolve` 的 `door_of` 与其逆 `package_of` 给出。理由：手写的读者把多行消息的 `\n` 读成 `n`，同一功能的多份实现彼此漂移。
 
 **任务与依赖。**
 
@@ -856,6 +861,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | VW5 | `aarch64-windows-msvc`：`msvc@system` 与 xim 的 msvc 载荷各构建一次并运行 | 同上，`Hostarm64` 被选中 |
 | VW6 | mcpp 在 `windows-11-arm` 上：`self init`，以缺省的工具链构建、运行、测试并打包一个工程 | 全部成功，载荷是原生的 |
 | VW7 | xlings 在 `windows-11-arm` 上：`quick_install.ps1` 安装，安装一个包，`self update` | 全部成功 |
+| VW8 | Arm 的 GCC 在 `windows-11-arm` 上：编译器单独构建 `import std`、跨模块异常并运行；mcpp 以 `path:` 为 `aarch64-windows-gnu` 构建、运行、测试一个模块工程 | 程序输出期望的行；mcpp 找到 libstdc++ 的模块清单所指的 `std.cc` |
 
 **发布顺序。** 在 §11 的次序里插入：WT0、WT1 与 WT4 的家族发布在第 1 步；WT5 的载荷在第 3 步之前进索引；xlings 2026.12.20.1 是第 2 步，mcpp 2026.12.20.1 是第 3 步。下限检查（check-floor-servable）不受影响：下限仍是 2026.12.19.1。
 

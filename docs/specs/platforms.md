@@ -6,7 +6,7 @@
 | 标题 | 平台:一类目标的可复用配置,其声明、选择、合并、对依赖图的补全、链接与封装、运行器与载体 |
 | 状态 | 评审中 v1.20 |
 | 版本 | 1.20 |
-| 最后修改 | 2026-12-18 |
+| 最后修改 | 2026-12-20 |
 | 对应实现 | mcpp >= 2026.10.27.1;§10 的执行宿主与 §11 的载体架构 mcpp >= 2026.10.29.1;`runner.hosts`、载体列表、`descriptor_keys` 与 `universal` 的弃用 mcpp >= 2026.10.30.1;§7.5 版本组参与解析、§14 平台系列与 §15.1 系列的锁 mcpp >= 2026.11.7.1;§14 内置平台为确切版本与提示 mcpp >= 2026.11.7.2;v1.7 条款 mcpp >= 2026.11.10.1;v1.10 条款 mcpp >= 2026.11.16.1;v1.11 条款(§14 索引的平台列) mcpp >= 2026.11.17.1;v1.15 条款(§14 系列取本次构建可用的最新版本,§15.1 构建程序的版本条目) mcpp >= 2026.11.19.1;v1.16 条款(§14 平台列未命中的刷新条件) mcpp >= 2026.11.22.1;v1.17 条款(§6 没有平台的行、§7.2 预制形式) mcpp >= 2026.11.23.1;逐条标注;§7.5 根的覆盖与版本组 mcpp >= 2026.12.6.2;§7.5 版本组成员的工具 mcpp 2026.12.12.1 之后的发布;v1.20 条款(§10 `argv0`、执行关系与 `hosts`)mcpp >= 2026.12.20.1 |
 | 相关设计文档 | `.agents/docs/2026-11-16-ecosystem-gap-supplement-part2-design.md`、`.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`、`.agents/docs/2026-10-28-platforms-design.md`、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md` |
 | 相关 issue | mcpp#846、mcpp#847、mcpp#848 |
@@ -63,6 +63,7 @@ plugin    = "build.mcpp"
 
 [[platform.define]]   triple, clang-triple, object-format, family, execution, ...   (SPEC-016 §2.1)
 [[platform.provider]] serves, priority, hosts, pairs, toolchain, sysroot, layers, link, hosted, base, execution
+[[platform.payload]]  name, aliases, family, serves, hosts, frontend-dir, frontends, builds-for, family-version   (SPEC-016 §5)
 ```
 
 ### 1.1 键
@@ -686,5 +687,5 @@ openkal-platform 的 `targets` 因此不含 WebAssembly。Web 经 `wasm32-emscri
 | 1.16 | 2026-11-22 | mcpp 2026.11.22.1(mcpp#996):§14 索引的平台列第 6 条,没有平台也能构建的请求(段定义的自定义三元组、命名了工具链的 `planned` 行)的未命中不刷新索引;表中的 `platform = "none"` 结束平台列的查询。 |
 | 1.17 | 2026-11-23 | mcpp 2026.11.23.1(设计 2026-11-22 §3.2):§6 没有平台的行有一份空的平台陈述,本机与工程的 `[target.<selector>]` 并入其中,`carrier` 在这样的行上为警告;§7.2 层的预制形式不加入依赖图(SPEC-002 §3.9)。 |
 | 1.18 | 2026-12-06 | mcpp 2026.12.6.2(mcpp#1045):§7.5 根的 `override = true` 对版本组成员的每一个请求与解析之后的检查成立,组中的版本以 warning 写出一次。 |
-| 1.20 | 2026-12-18 | §10 运行器的 `argv0`(mcpp#1090);本机执行产物架构时只在 `hosts` 陈述该宿主对时以该架构的程序运行(mcpp#1085)。 |
+| 1.20 | 2026-12-20 | §10 运行器的 `argv0`(mcpp#1090);本机执行产物架构时只在 `hosts` 陈述该宿主对时以该架构的程序运行(mcpp#1085);§1 `[[platform.payload]]`,平台陈述的工具链载荷(SPEC-016 §5 v1.12)。 |
 | 1.19 | 2026-12-12 | mcpp 2026.12.12.1 之后的发布:§7.5 版本组成员的工具以版本组构建,版本组进入工具的存储键(e2e `a tool of a version group's member is built with the group`)。 |
