@@ -42,6 +42,7 @@ command self explain
 command self init
 command self store
 command self store dedupe
+command self update
 command self version
 command stage
 command test
@@ -222,6 +223,7 @@ flag self config --cache-unused-days
 flag self config --format
 flag self config --keep-days
 flag self config --mirror
+flag self config --update-notice
 flag self env --format
 flag self env --host
 flag self env --host-platform
@@ -229,7 +231,10 @@ flag self env --platform
 flag self env --target
 flag self init --force
 flag self init --home
+flag self init --provider
+flag self init --xlings-home
 flag self store dedupe --apply
+flag self update --format
 flag stage --list
 flag stage --output
 flag stage --verify
@@ -392,8 +397,10 @@ reason define-decision
 reason define-owner
 reason define-unknown
 reason define-value
+reason dependency-key-identity
 reason device-source-unconsumed
 reason emit-inside-a-package
+reason environment-declaration
 reason exclusive-capability
 reason feature-mutex-group-conflict
 reason feature-mutex-group-decision
@@ -431,7 +438,13 @@ reason platform-target-unserved
 reason platform-tool-absent
 reason platform-version-group
 reason program-cxx-runtime-split
+reason provider-home-problem
+reason provider-not-owned
+reason provider-payload-unusable
+reason provider-unavailable
 reason runtime-closure
+reason self-update-no-xlings
+reason self-update-other-channel
 reason shared-library-cxx-runtime
 reason soname-collision
 reason static-package-in-two-images
@@ -453,4 +466,5 @@ notice host-input
 notice machine-path-in-manifest
 notice toolchain/default-changed
 notice toolchain/tree-holds-two-families
+notice xlings-toml-unused
 notice xlings/package-at-two-versions

@@ -35,6 +35,7 @@ import mcpp.cli.cmd_publish;
 import mcpp.cli.cmd_xpkg;
 import mcpp.cli.cmd_registry;
 import mcpp.cli.cmd_self;
+import mcpp.cli.cmd_self_update;
 import mcpp.cli.complete;
 import mcpp.cli.cmd_toolchain;
 import mcpp.pm.commands;
@@ -198,8 +199,19 @@ int enter_system_home(int argc, char** argv) {
     std::filesystem::remove(probe, ec);
     // Every file a home shared by the machine's users holds is readable by
     // everyone and writable by its owner (umask 022); on Windows the ACL
-    // inherited from the directory decides.
-    if constexpr (mcpplibs::os::is_posix) mcpplibs::os::posix::set_creation_mask(022);
+    // inherited from the directory decides. An ok image cannot set the mask:
+    // openkal states no creation mask (mcpplibs.os leaves it undefined there),
+    // so the inherited one stands, and is said.
+    if constexpr (mcpplibs::os::is_openkal) {
+        if (mcpplibs::os::host() != mcpplibs::os::platform::windows)
+            mcpp::diag::degraded("home/creation-mask",
+                "this mcpp is an ok image, which cannot set the process's creation mask (umask)",
+                "the system home's files take the mask this command inherited; one that denies more than 022 "
+                "leaves them unreadable to the machine's other users",
+                "run `umask 022` before the command, or maintain the system home with a native mcpp");
+    } else if constexpr (mcpplibs::os::is_posix) {
+        mcpplibs::os::posix::set_creation_mask(022);
+    }
     mcpp::invocation::set("MCPP_HOME", home.string());
     static std::optional<mcpp::home::FileLock> held;
     auto lock = mcpp::home::FileLock::acquire(home, ".lock",
@@ -1033,6 +1045,7 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .example("mcpp self doctor")
             .example("mcpp self env")
             .example("mcpp self config")
+            .example("mcpp self update")
             .related({"toolchain", "cache"})
             .subcommand(cl::App("init")
                 .description("Create or repair the home")
@@ -1040,6 +1053,10 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Initialize this home and remember it"))
                 .option(cl::Option("force")
                     .help("Rebuild the registry and caches"))
+                .option(cl::Option("provider").takes_value().value_name("builtin|xlings")
+                    .help("mcpp's own registry, or this machine's xlings and home"))
+                .option(cl::Option("xlings-home").takes_value().value_name("path")
+                    .help("The home of the xlings to use (with --provider xlings)"))
                 .action(cmd_self_init))
             .subcommand(cl::App("doctor")
                 .description("Check the home and report problems")
@@ -1065,9 +1082,16 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Collect cache entries unused this long (default 30)"))
                 .option(cl::Option("keep-days").takes_value().value_name("days")
                     .help("Sweep build directories unused this long (default 3)"))
+                .option(cl::Option("update-notice").takes_value().value_name("true|false")
+                    .help("Say when the index offers a newer mcpp (default on)"))
                 .option(cl::Option("format").takes_value().value_name("json")
                     .help("Print the JSON envelope (docs/50)"))
                 .action(cmd_self_config))
+            .subcommand(cl::App("update")
+                .description("Update an xlings-installed mcpp")
+                .option(cl::Option("format").takes_value().value_name("json")
+                    .help("Print the JSON envelope (docs/50)"))
+                .action(cmd_self_update))
             .subcommand(cl::App("version")
                 .description("Print the version")
                 .action(cmd_self_version))
@@ -1846,9 +1870,9 @@ int run(int argc, char** argv) {
         // the inherited one when it does not. On Windows the name is compared
         // without case, as the environment compares it.
         if (!pathPrepend.empty()) {
-            constexpr char sep = mcpplibs::os::is_windows ? ';' : ':';
+            const char sep = mcpplibs::os::conventions().path_list_separator;
             auto is_path = [](std::string_view k) {
-                if (!mcpplibs::os::is_windows) return k == "PATH";
+                if (mcpplibs::os::host() != mcpplibs::os::platform::windows) return k == "PATH";
                 return k.size() == 4
                     && std::ranges::equal(k, std::string_view("path"), [](char x, char y) {
                            return std::tolower(static_cast<unsigned char>(x)) == y; });
@@ -1950,11 +1974,11 @@ int run(int argc, char** argv) {
         if (!requireDir.empty()) {
             std::error_code ec;
             const auto dir =
-                mcpplibs::os::fs::extended(std::filesystem::path{requireDir});
+                mcpp::libs::path_identity::opened(std::filesystem::path{requireDir});
             std::vector<std::filesystem::path> stampPaths;
             for (auto const& s : stamps)
                 stampPaths.push_back(std::filesystem::absolute(
-                    mcpplibs::os::fs::extended(std::filesystem::path{s}), ec)
+                    mcpp::libs::path_identity::opened(std::filesystem::path{s}), ec)
                     .lexically_normal());
             bool populated = false;
             if (std::filesystem::is_directory(dir, ec)) {
@@ -1981,7 +2005,7 @@ int run(int argc, char** argv) {
             std::error_code ec;
             // Relative to the build directory, which can be deep enough to
             // take the stamp past the Windows path limit (mcpp#641, item 3).
-            const auto p = mcpplibs::os::fs::extended(std::filesystem::path{s});
+            const auto p = mcpp::libs::path_identity::opened(std::filesystem::path{s});
             if (!p.parent_path().empty())
                 std::filesystem::create_directories(p.parent_path(), ec);
             if (std::filesystem::exists(p, ec)) {
@@ -2140,6 +2164,9 @@ int run(int argc, char** argv) {
     const int action_rc = app.run(*parsed);
     // The run's closing notices come last, after everything the command
     // printed, whatever its exit status (see mcpp::diag::closing).
+    // When this run refreshed the index and it offers a newer mcpp, the line that says so is the
+    // last closing notice.
+    mcpp::cli::say_update_notice(*parsed);
     mcpp::diag::print_closing(action_rc != 0);
     // A run that stopped before an effect its caller denied exits 5
     // (SPEC-003, design 2026-10-26 D23): the caller's constraint, not a

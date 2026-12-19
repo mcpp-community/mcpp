@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from generate_manifest import COMMIT_RE, ManifestError, load_release, required_primary_assets
+from generate_manifest import COMMIT_RE, SCHEMA_VERSION, ManifestError, load_release, required_primary_assets
 
 
 TARGETS = {
@@ -29,8 +29,8 @@ def validate_identity(tag: str, version: str, commit: str) -> None:
 
 
 def resolve(manifest: dict, expected_tag: str, channel: str) -> dict[str, str]:
-    if type(manifest.get("schema")) is not int or manifest["schema"] != 1:
-        raise ManifestError("expected release manifest schema 1")
+    if type(manifest.get("schema")) is not int or manifest["schema"] != SCHEMA_VERSION:
+        raise ManifestError(f"expected release manifest schema {SCHEMA_VERSION}")
     identity = {key: manifest.get(key) for key in ("tag", "version", "commit")}
     if not all(isinstance(value, str) for value in identity.values()):
         raise ManifestError("manifest tag, version and commit must be strings")
@@ -51,7 +51,7 @@ def resolve(manifest: dict, expected_tag: str, channel: str) -> dict[str, str]:
             raise ManifestError("manifest asset must have a SHA-256 digest")
         names.add(name)
     if not required_primary_assets(identity["version"]).issubset(names):
-        raise ManifestError("manifest is missing required platform assets")
+        raise ManifestError("manifest is missing the bundle or the okb")
     channels = TARGETS if channel == "all" else {channel: TARGETS[channel]}
     identity["matrix"] = json.dumps({"include": [
         {"channel": name, "token": token} for name, (_, token) in channels.items()

@@ -295,6 +295,27 @@ cortex-m-rt = { version = "0.1.0", features = ["hardware"] }
 `mcpp::has_feature` 本来就已经存在。一个问题不必新增任何东西就能回答，
 正是分层按其规定在起作用。
 
+## iOS 真机（aarch64-ios）
+
+真机行由 mcpp 构建；签名、应用 bundle 与在设备上运行属于插件 `dist-apple` 与
+`xim:apple-device-tools`。支持两种用法：
+
+| 用法 | 命令 | 前提 |
+|---|---|---|
+| 只用 mcpp | `mcpp run --target aarch64-ios --pkg-format app`：构建、打成 bundle、签名、安装，并经运行器 `app` 启动 | Xcode（iPhoneOS SDK、`codesign`、`devicectl`）、钥匙串里的开发者身份、描述文件、插件 `dist-apple` |
+| Xcode 作外壳 | Xcode 工程的构建阶段运行 `mcpp build --target aarch64-ios`；签名、归档与安装归 Xcode | Xcode 与工程自己的签名设置 |
+
+第二种用法里，构建阶段的环境带着 Xcode 的设置（几百个变量，其中有 `SDKROOT` 与
+`IPHONEOS_DEPLOYMENT_TARGET`）。mcpp 在这样的环境里启动它的程序；宿主图（构建程序及其工具）按 mcpp
+陈述的三元组、下限与 SDK 为 macOS 编译，与这些变量写的是什么无关（e2e：`run/environment`、`macos/rows`）。
+
+这一行是 `preview`。真机脚本（`tests/e2e/1180_an_app_runs_on_an_attached_ios_device.sh`，能力
+`ios-device`：`devicectl` 列出的一台已连接的设备、一个开发者身份与一个描述文件）在连着设备的 Mac 上通过时升为 `verified`。
+托管的运行器没有设备：脚本列在 `coverage-exceptions.tsv`；mcpp 的 CI 构建并链接真机行，插件的 CI
+规划它的 bundle、核对签名的命令行，但不运行。不提供在设备上运行的 `mcpp test`：测试程序要先成为签名的 bundle，而「测试以包的形式运行」的
+契约不存在（Android 的设备行同样缺它）；`mcpp test --target aarch64-ios --no-run` 构建真机行的测试，
+并说明没有运行任何一个。
+
 ## 当前边界
 
 - **同一个 runner 名字只允许一个依赖提供。** 出现第二个是一个点名两个

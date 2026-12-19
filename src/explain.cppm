@@ -57,7 +57,7 @@ constexpr Entry kEntries[] = {
              "`mcpp cache gc --older-than 0s` reclaims them."},
     {"E0006", Kind::Error, "index requires a newer mcpp",
              "The package index declares ([index].min_mcpp) that its descriptors need a\n"
-             "newer mcpp. Upgrade mcpp (xlings install mcpp). For debugging only:\n"
+             "newer mcpp. Upgrade mcpp: mcpp self update. For debugging only:\n"
              "MCPP_INDEX_FLOOR=ignore."},
     // The codes of JSON diagnostics (docs/50).
     {"MCPP_BUILD_FAILED", Kind::Diagnostic,
@@ -119,12 +119,14 @@ constexpr Entry kEntries[] = {
     {"MCPP_NETWORK_UNREACHABLE", Kind::Diagnostic,
              "a source the network check asked was not reached, or a download stopped",
              "Check the network or proxy, or choose a mirror: mcpp self config\n"
-             "--mirror CN (GitCode) or --mirror GLOBAL (GitHub). `mcpp self doctor`\n"
+             "--mirror CN (GitCode) or --mirror GLOBAL (GitHub); a home that reuses\n"
+             "the machine's xlings chooses it with xlings config. `mcpp self doctor`\n"
              "checks each source; --verbose lists them."},
     {"MCPP_NETWORK_SLOW", Kind::Diagnostic,
              "downloads gained less than 100 KB/s over 30 s",
              "The download goes on. Check the network or proxy, or choose a mirror:\n"
-             "mcpp self config --mirror CN (GitCode) or --mirror GLOBAL (GitHub)."},
+             "mcpp self config --mirror CN (GitCode) or --mirror GLOBAL (GitHub);\n"
+             "a home that reuses the machine's xlings chooses it with xlings config."},
     {"prepare.failed", Kind::Diagnostic,
              "`mcpp why target|platform|flags --format json`: the build could not be prepared",
              "The message carries the refusal and its reason token; `mcpp explain\n"
@@ -285,6 +287,39 @@ constexpr Entry kEntries[] = {
              "two entries of the effective `[indices]` (a manifest's, or a member's beside its workspace's) name one directory, or one repository at one pin; the message names both and the location",
              "Remove one of the two entries the message names; a member reads its\n"
              "workspace's indexes without restating them."},
+    {"environment-declaration", Kind::Reason,
+             "`[xlings] subos = { path }` names a project file of xlings that is not there, cannot be read, or whose lock does not satisfy it; mcpp reads the file and its lock and writes neither",
+             "Run `xlings install` in the file's directory to bring its lock to it, or\n"
+             "name the file that declares the environment."},
+    {"dependency-key-identity", Kind::Reason,
+             "a dependency key names another identity than the manifest it reaches declares, and the graph holds a second package of that name",
+             "The message names both identities and the key to write. A dependency\n"
+             "key is the identity the reached manifest declares,\n"
+             "`<namespace>.<name> = { path = ... }`; with no second package of the\n"
+             "name, a bare key is read as before and warned about."},
+    {"provider-unavailable", Kind::Reason,
+             "the provider of this home is the machine's xlings, and its program, its handshake against the requirement table, or its home is not there; the message names which and the two ways out",
+             "Update or reinstall xlings, or use mcpp's own registry:\n"
+             "`mcpp self init --provider builtin` (for one run:\n"
+             "MCPP_XLINGS_PROVIDER=builtin). mcpp does not fall back by itself:\n"
+             "that would move every payload without anyone deciding."},
+    {"provider-home-problem", Kind::Reason,
+             "the machine's xlings failed an install in its own home; what it said, `mcpp self doctor` and `mcpp self init --provider builtin` follow",
+             "Run the command xlings gave. `mcpp self doctor` checks the provider;\n"
+             "`mcpp self init --provider builtin` uses mcpp's own registry."},
+    {"provider-payload-unusable", Kind::Reason,
+             "a payload of the machine's xlings is still incomplete after its install",
+             "Run the repair xlings gave. `mcpp self doctor` checks the provider;\n"
+             "`mcpp self init --provider builtin` uses mcpp's own registry."},
+    {"provider-not-owned", Kind::Reason,
+             "an operation on the provider's home (its mirror) was asked while that home is the machine's xlings'; the message names the xlings command",
+             "Run the xlings command the message gives, in that home."},
+    {"self-update-no-xlings", Kind::Reason,
+             "`mcpp self update` found no xlings, neither in the home whose store holds this mcpp nor on `PATH`; the message gives the host's xlings installer",
+             "Install xlings with the command the message gives for this host, then `xlings install mcpp`."},
+    {"self-update-other-channel", Kind::Reason,
+             "`mcpp self update` was asked of an mcpp another channel installed; the message names the channel and the steps to an mcpp xlings installs",
+             "Update it the way that channel updates its packages, or move to xlings: install xlings, then `xlings install mcpp`."},
     {"package-cycle", Kind::Reason,
              "the dependency graph contains a cycle of packages; the message names its edges",
              "Remove one of the edges the message names."},

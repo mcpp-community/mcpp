@@ -12,11 +12,16 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// `mcpp toolchain install <the host's default>`: a home installs it from its upstreams by link.
-std::vector<std::string> install_default() {
+// `mcpp toolchain install <the host's default>` in the case's home, which installs it from its
+// upstreams by link, then `mcpp toolchain default` of it: the home's copied config.toml names the
+// user's default, which need not be the newest the shared home holds.
+bool install_default(const fs::path& cwd) {
+    const s::options o{.where = s::home::inherited};
     auto args = s::default_toolchain();
-    args.insert(args.begin(), {"toolchain", "install"});
-    return args;
+    const auto installed = s::mcpp({"toolchain", "install", args[0], args[1]}, cwd, o);
+    if (!installed.started || installed.status != 0) return false;
+    const auto chosen = s::mcpp({"toolchain", "default", std::format("{}@{}", args[0], args[1])}, cwd, o);
+    return chosen.started && chosen.status == 0;
 }
 
 const s::options at_root{.env = {{"MCPP_COMPILE_COMMANDS", "compile_commands.json"}}};
@@ -213,7 +218,7 @@ E2E emit{"emit", s::home_fixture, [] {
         const auto cold = s::case_home(s::home::inherited);
         // The toolchain is the home's before it goes offline: it installs it from its upstreams by
         // link, and an install is a download to an offline home. Its std cache stays cold.
-        expect(fatal(e2e::succeeded(s::mcpp(install_default(), cold, {.where = s::home::inherited}))))
+        expect(fatal(install_default(cold)))
             << "L: the cold home did not install its toolchain";
         const s::options cold_home{.where = s::home::inherited, .env = {{"MCPP_OFFLINE", "1"}, {"MCPP_COMPILE_COMMANDS", "compile_commands.json"}}};
         const auto ce = hello.mcpp({"emit", "build-database", "--format", "json"}, cold_home);
@@ -469,37 +474,27 @@ int main() {
         expect(fatal(e2e::contains(s::text(r), "generated copy of the other"))) << "B: " << s::text(r);
     };
 
-    "817 emit writes no xlings json under private work dir"_test[s::unix_shell][s::python3] = [] {
+    "817 emit writes the declaration under its private work dir"_test[s::unix_shell][s::python3] = [] {
         // A project declaring [xlings] deps: emit leaves the project tree as it was, writes no
-        // <root>/.mcpp/.xlings.json, states no write-project effect, and writes the declaration
-        // into its private work directory's .xlings.json instead (xlings a stub).
+        // <root>/.mcpp/xlings.toml, states no write-project effect, and writes the declaration
+        // into its private work directory's xlings.toml instead (xlings a stub).
         const auto tmp = s::case_dir() / "measured";
         const auto out = s::case_dir() / "out";
         const auto home = s::case_home(s::home::inherited);
-        // The toolchain, installed by the real xlings from the upstreams before the stub stands in.
-        expect(fatal(e2e::succeeded(s::mcpp(install_default(), s::case_dir(), {.where = s::home::inherited}))))
+        // The toolchain, installed from the upstreams before the home reuses the stub.
+        expect(fatal(install_default(s::case_dir())))
             << "the case's home did not install its toolchain";
-        s::write_executable(out / "bin/xlings", R"(#!/usr/bin/env bash
-[[ "${1:-}" == "interface" && "${2:-}" == "--version" ]] && { echo '{"protocol_version":"1.13","version":"9999.1.1.1","capabilities":["install_packages"],"home_layouts":[2],"features":["index_dir","index_store","upstreams","payload_status","sync_index","payload_currency","binding_state","network_diagnostics","download_socket_budgets","read_only_queries","store_roots","step_outcomes","hook_notices"]}'; exit 0; }
-echo "$*" >> "${STUB_LOG:?}"
-exit 0
-)");
-        // config.toml without its `binary` lines and its [xlings] header, then [xlings] binary.
-        std::string config;
-        if (fs::exists(home / "config.toml"))
-            for (const auto& l : std::views::split(s::read_file(home / "config.toml"), '\n')) {
-                const std::string line(l.begin(), l.end());
-                if (!line.starts_with("binary") && !line.starts_with("[xlings]")) config += line + "\n";
-            }
-        config += std::format("\n[xlings]\nbinary = \"{}\"\n", (out / "bin/xlings").string());
-        std::ofstream(home / "config.toml", std::ios::trunc) << config;
+        // The home reuses a stand-in xlings over its own registry, where the toolchain is.
+        fs::create_directories(out);
+        s::stand_in_xlings(home / "registry", "echo \"$*\" >> \"${STUB_LOG:?}\"\nexit 0\n");
+        s::reuse_xlings(home, home / "registry");
         s::project p(tmp / "proj", {{"mcpp.toml", "[package]\nname    = \"proj817\"\nversion = \"0.1.0\"\n\n[xlings]\ndeps = [\"definitely-not-a-real-package-817\"]\n"},
                                     {"src/main.cpp", "int main() { return 0; }\n"}});
         const auto before = tree_digest(tmp);
-        const auto r = p.mcpp({"emit", "build-database", "--format", "json"}, {.where = s::home::inherited, .env = {{"STUB_LOG", (out / "xlings.log").string()}}});
+        const auto r = p.mcpp({"emit", "build-database", "--format", "json"}, {.where = s::home::inherited, .env = {{"STUB_LOG", (out / "xlings.log").string()}, s::reusing}});
         expect(fatal(e2e::succeeded(r))) << "emit build-database exited non-zero: " << r.err;
         expect(fatal(tree_digest(tmp) == before)) << "A: the project tree changed";
-        expect(fatal(!p.exists(".mcpp/.xlings.json"))) << "B: emit wrote <root>/.mcpp/.xlings.json";
+        expect(fatal(!p.exists(".mcpp/xlings.toml") && !p.exists(".mcpp/.xlings.json"))) << "B: emit wrote the declaration under <root>/.mcpp";
         const auto e = s::json(r.out);
         const auto effects = e["effects"].get<std::vector<std::string>>();
         expect(fatal(std::ranges::find(effects, "write-project") == effects.end())) << "C: effects " << e["effects"].dump();
@@ -510,9 +505,9 @@ exit 0
                 if (work.empty() && norm.contains("/target/")) work = norm.substr(0, norm.find("/target/"));
             }
         expect(fatal(!work.empty())) << "D: could not recover the private work directory";
-        const auto found = s::find_file(work, ".xlings.json");
-        expect(fatal(found.has_value())) << "D: no .xlings.json under the private work directory " << work;
-        expect(fatal(e2e::contains(s::read_file(*found), "definitely-not-a-real-package-817"))) << "D: the private .xlings.json does not name the declared dependency";
+        const auto found = s::find_file(work, "xlings.toml");
+        expect(fatal(found.has_value())) << "D: no xlings.toml under the private work directory " << work;
+        expect(fatal(e2e::contains(s::read_file(*found), "definitely-not-a-real-package-817"))) << "D: the private xlings.toml does not name the declared dependency";
     };
 }};
 

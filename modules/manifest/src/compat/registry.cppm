@@ -20,7 +20,10 @@
 //
 // A COMPAT marker of the form `COMPAT(internal:<topic>)` names engine-internal
 // compatibility that no manifest can spell (legacy index file names, older
-// call signatures). It is not a promise to anyone and has no row.
+// call signatures). It is not a promise to anyone and has no row. It lives in
+// src/compat/, each module stating the release it reads since and the one it
+// goes with; the markers elsewhere are a baseline that only shrinks
+// (.github/tools/compat_internal_baseline.txt, checked by the same tool).
 
 export module mcpp.pm.compat.registry;
 
@@ -133,6 +136,27 @@ inline constexpr Deprecation kDeprecations[] = {
         "the name the image defines (its mangled form for a C++ name, or the function declared "
         "`extern \"C\"`), or the entry under the [target.<selector>] that defines it",
         "manifest/deprecated", "docs/04-mcpp-toml.md",
+    },
+    {
+        "path-dependency-by-name", "2026.12.20.1", "2027.3",
+        "a bare dependency key (`i18n = { path = ... }`) whose `path` or `git` manifest declares a "
+        "namespace other than the default one, taken by the name it shares with the declared identity",
+        "the key as the identity the manifest declares, `<namespace>.<name> = { path = ... }`",
+        "manifest/deprecated", "docs/05-dependencies.md",
+    },
+    {
+        "config-xlings-binary", "2026.12.20.1", "2027.3",
+        "`[xlings] binary` in config.toml, an xlings program run against mcpp's registry "
+        "(the registry is written by the libxlings mcpp links)",
+        "[xlings] provider = \"xlings\" with [xlings] home = \"<its home>\", or "
+        "`mcpp self init --provider xlings`",
+        "config/deprecated", "docs/25-home-indices-and-store.md",
+    },
+    {
+        "vendored-xlings-env", "2026.12.20.1", "2027.3",
+        "the environment variable MCPP_VENDORED_XLINGS, an xlings program run instead of mcpp's own",
+        "MCPP_XLINGS_PROVIDER=xlings with MCPP_XLINGS_HOME=<its home>",
+        "config/deprecated", "docs/25-home-indices-and-store.md",
     },
     {
         "no-universal-flag", "2026.10.30.1", kRemovalFloor,

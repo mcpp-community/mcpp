@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
 """Build the `mcpp-bin` PyPI wheels from one published mcpp release.
 
-Each wheel carries the prebuilt release payload for one platform, the same
-bytes `install.sh`, Homebrew and the AUR `mcpp-bin` package install:
+A release is two forms of mcpp's ok images (design 2026-12-18 §5.6); a wheel is
+cut from its openkal bundle, one per host the bundle carries a runner for:
 
-    mcpp_bin/__init__.py            launcher (the `mcpp` console script)
-    mcpp_bin/bin/mcpp[.exe]         the release binary
-    mcpp_bin/registry/bin/xlings    the bundled xlings
+    mcpp_bin/__init__.py                      launcher (the `mcpp` console script)
+    mcpp_bin/libexec/okrun/<host>/okrun[.exe] this host's runner
+    mcpp_bin/lib/<arch>/mcpp.oke              the image of this host's architecture
 
-The launcher pins MCPP_HOME to the per-user home and MCPP_VENDORED_XLINGS to
-the bundled xlings, for the reason tools/aur/README.md gives: mcpp resolves
-its home from the real path of its binary, and site-packages is not a place a
-per-user sandbox may be written into.
+The launcher starts the runner with the image, as the bundle's own launcher does,
+and pins MCPP_HOME to the per-user home, for the reason tools/aur/README.md
+gives: mcpp takes a home from the directory it was unpacked into, and
+site-packages is not a place a per-user home may be written into.
 
-INPUT IS THE RELEASE MANIFEST, NOT THE ASSET LISTING. `mcpp-release.json` is
-the release workflow's statement of which payloads are complete (docs/92). A
-wheel is built only for a row it names, and only from bytes whose sha256
-matches the row.
+INPUT IS THE RELEASE MANIFEST, NOT THE ASSET LISTING. `mcpp-release.json`
+(schema 2) is the release workflow's statement of which assets are complete and
+which hosts the bundle runs on (docs/92). A wheel is built only for a host it
+names, and only from a bundle whose sha256 matches it.
 
 The wheels are written by hand with the standard library. A wheel is a zip
 with three metadata files, and a build backend would add a dependency without
 adding anything this script needs.
 
 Usage:
-  build_wheels.py --tag v2026.9.21.3 --out dist/
+  build_wheels.py --tag v2026.12.20.1 --out dist/
   build_wheels.py --release-dir DIR --out dist/     # offline, from local files
 """
 from __future__ import annotations
@@ -34,6 +34,7 @@ import hashlib
 import io
 import json
 import shutil
+import struct
 import sys
 import tarfile
 import tempfile
@@ -44,31 +45,27 @@ from pathlib import Path
 REPO = "mcpp-community/mcpp"
 DIST_NAME = "mcpp-bin"
 WHEEL_NAME = "mcpp_bin"
-SUMMARY = "Modern C++ module-first build tool (prebuilt mcpp binary)"
+SUMMARY = "Modern C++ module-first build tool (prebuilt mcpp)"
 
-# (platform, arch) from mcpp-release.json -> wheel platform tag.
-#
-# The Linux payloads are fully static musl binaries, so one wheel serves both
-# glibc and musl installers. The glibc floor is the lowest manylinux tag pip
-# on the target arch accepts; the binary itself needs none.
+# A host of the bundle (`<os>-<arch>`, as its runners are named) -> its wheel platform tag.
+# The Linux runners are fully static, so one wheel serves glibc and musl installers; the
+# glibc floor is the lowest manylinux tag pip on the architecture accepts. A macOS tag takes
+# the floor the runner states (LC_BUILD_VERSION), in `{minos}`.
 PLATFORM_TAGS = {
-    ("linux", "x86_64"):
-        "manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64",
-    ("linux", "aarch64"):
-        "manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64",
-    # The Homebrew formula states the same floor: Apple silicon + macOS 14.
-    ("macos", "arm64"): "macosx_14_0_arm64",
-    ("windows", "x86_64"): "win_amd64",
+    "linux-x86_64": "manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64",
+    "linux-aarch64": "manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64",
+    "macos-aarch64": "macosx_{minos}_arm64",
+    "macos-x86_64": "macosx_{minos}_x86_64",
+    "windows-x86_64": "win_amd64",
 }
 
 LAUNCHER = '''\
 """mcpp launcher installed by the `mcpp-bin` PyPI package.
 
-mcpp writes its registry sandbox, caches and downloaded toolchains into
-MCPP_HOME. The package directory is shared and may be read-only, so the
-launcher pins the per-user home that install.sh uses, and points mcpp at the
-bundled xlings, which mcpp copies into that home on first run. A value the
-user already exported is kept.
+mcpp is an ok image; this host's runner starts it. mcpp writes its home --
+registry, caches and downloaded toolchains -- into MCPP_HOME. The package
+directory is shared and may be read-only, so the launcher pins the per-user home
+that install.sh uses. A value the user already exported is kept.
 """
 import os
 import subprocess
@@ -81,17 +78,19 @@ _HERE = Path(__file__).resolve().parent
 _EXE = ".exe" if os.name == "nt" else ""
 
 
-def binary() -> Path:
-    return _HERE / "bin" / ("mcpp" + _EXE)
+def runner() -> Path:
+    return _HERE / "libexec" / "okrun" / "{host}" / ("okrun" + _EXE)
+
+
+def image() -> Path:
+    return _HERE / "lib" / "{arch}" / "mcpp.oke"
 
 
 def main() -> None:
-    exe = binary()
-    xlings = _HERE / "registry" / "bin" / ("xlings" + _EXE)
-    env = os.environ
-    env.setdefault("MCPP_HOME", str(Path.home() / ".mcpp"))
-    env.setdefault("MCPP_VENDORED_XLINGS", str(xlings))
-    argv = [str(exe), *sys.argv[1:]]
+    os.environ.setdefault("MCPP_HOME", str(Path.home() / ".mcpp"))
+    # The name mcpp is told it was started by: this command's, as the bundle's launcher
+    # passes its own.
+    argv = [str(runner()), "--argv0=" + sys.argv[0], str(image()), *sys.argv[1:]]
     if os.name == "nt":
         # No exec on Windows: wait for the child and forward its status.
         # Ctrl+C reaches the child through the shared console; the launcher
@@ -101,7 +100,7 @@ def main() -> None:
         except KeyboardInterrupt:
             rc = 130
         sys.exit(rc)
-    os.execv(str(exe), argv)
+    os.execv(argv[0], argv)
 
 
 if __name__ == "__main__":
@@ -131,37 +130,51 @@ def fetch(url: str, dest: Path) -> None:
             print(f"retry {attempt + 1}: {url}: {e}", file=sys.stderr)
 
 
-def payload_members(archive: Path) -> dict[str, tuple[bytes, bool]]:
-    """Return {relative path: (bytes, executable)} for the files a wheel carries.
-
-    Only bin/mcpp, registry/bin/xlings and LICENSE are taken, matching the AUR
-    package: the bundle's root `mcpp` / `mcpp.bat` convenience entry and its
-    README are not part of the runtime.
-    """
-    wanted = {
-        "bin/mcpp", "bin/mcpp.exe",
-        "registry/bin/xlings", "registry/bin/xlings.exe",
-        "LICENSE",
-    }
+def bundle_members(bundle: Path) -> dict[str, tuple[bytes, bool]]:
+    """{path under the bundle's root: (bytes, executable)} for the runners, the images and
+    LICENSE."""
     out: dict[str, tuple[bytes, bool]] = {}
-    if archive.name.endswith(".zip"):
-        with zipfile.ZipFile(archive) as z:
-            for info in z.infolist():
-                rel = info.filename.split("/", 1)[-1] if "/" in info.filename else ""
-                if rel in wanted:
-                    out[rel] = (z.read(info), rel.endswith(".exe"))
-    else:
-        with tarfile.open(archive, "r:gz") as t:
-            for m in t.getmembers():
-                rel = m.name.split("/", 1)[-1] if "/" in m.name else ""
-                if rel in wanted and m.isfile():
-                    data = t.extractfile(m).read()
-                    out[rel] = (data, bool(m.mode & 0o111))
-    exe = ".exe" if archive.name.endswith(".zip") else ""
-    for need in (f"bin/mcpp{exe}", f"registry/bin/xlings{exe}", "LICENSE"):
-        if need not in out:
-            raise SystemExit(f"{archive.name}: payload has no {need}")
+    with tarfile.open(bundle, "r:gz") as t:
+        for m in t.getmembers():
+            rel = m.name.split("/", 1)[-1] if "/" in m.name else ""
+            parts = rel.split("/")
+            wanted = (rel == "LICENSE"
+                      or (len(parts) == 4 and parts[:2] == ["libexec", "okrun"])
+                      or (len(parts) == 3 and parts[0] == "lib" and parts[2] == "mcpp.oke"))
+            if wanted and m.isfile():
+                out[rel] = (t.extractfile(m).read(), bool(m.mode & 0o111))
+    if "LICENSE" not in out:
+        raise SystemExit(f"{bundle.name}: the bundle has no LICENSE")
     return out
+
+
+def macho_minos(data: bytes) -> str:
+    """The macOS floor a Mach-O program states (LC_BUILD_VERSION), as a wheel tag spells it."""
+    if len(data) < 32 or struct.unpack_from("<I", data, 0)[0] != 0xFEEDFACF:
+        raise SystemExit("a macOS runner is not a 64-bit Mach-O program")
+    ncmds = struct.unpack_from("<I", data, 16)[0]
+    off = 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", data, off)
+        if cmd == 0x32:  # LC_BUILD_VERSION: platform, minos (xxxx.yy.zz)
+            minos = struct.unpack_from("<I", data, off + 12)[0]
+            return f"{minos >> 16}_{(minos >> 8) & 0xFF}"
+        off += size
+    raise SystemExit("a macOS runner states no LC_BUILD_VERSION")
+
+
+def host_members(host: str, members: dict[str, tuple[bytes, bool]]) -> tuple[str, dict[str, tuple[bytes, bool]]]:
+    """The wheel platform tag of `host` and what its wheel carries."""
+    system, arch = host.split("-", 1)
+    exe = ".exe" if system == "windows" else ""
+    runner, image = f"libexec/okrun/{host}/okrun{exe}", f"lib/{arch}/mcpp.oke"
+    for need in (runner, image):
+        if need not in members:
+            raise SystemExit(f"the bundle has no {need}")
+    tag = PLATFORM_TAGS[host]
+    if "{minos}" in tag:
+        tag = tag.format(minos=macho_minos(members[runner][0]))
+    return tag, {rel: members[rel] for rel in (runner, image, "LICENSE")}
 
 
 def record_hash(data: bytes) -> str:
@@ -193,18 +206,20 @@ def metadata(version: str, readme: str) -> str:
     ])
 
 
-def build_wheel(version: str, platform_tag: str, members: dict[str, tuple[bytes, bool]],
+def build_wheel(version: str, host: str, platform_tag: str, members: dict[str, tuple[bytes, bool]],
                 readme: str, out_dir: Path) -> Path:
     tag = f"py3-none-{platform_tag}"
     dist_info = f"{WHEEL_NAME}-{version}.dist-info"
     files: list[tuple[str, bytes, bool]] = [
-        (f"{WHEEL_NAME}/__init__.py", LAUNCHER.format(version=version).encode(), False),
+        (f"{WHEEL_NAME}/__init__.py",
+         LAUNCHER.format(version=version, host=host, arch=host.split("-", 1)[1]).encode(), False),
         (f"{WHEEL_NAME}/__main__.py", MAIN.encode(), False),
     ]
     for rel, (data, _) in sorted(members.items()):
         if rel == "LICENSE":
             files.append((f"{dist_info}/LICENSE", data, False))
         else:
+            # The runner starts; the image is read by it, and is marked as the bundle marks it.
             files.append((f"{WHEEL_NAME}/{rel}", data, True))
     files += [
         (f"{dist_info}/METADATA", metadata(version, readme).encode(), False),
@@ -239,9 +254,9 @@ def build_wheel(version: str, platform_tag: str, members: dict[str, tuple[bytes,
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument("--tag", help="release tag, e.g. v2026.9.21.3")
+    src.add_argument("--tag", help="release tag, e.g. v2026.12.20.1")
     src.add_argument("--release-dir", type=Path,
-                     help="directory holding mcpp-release.json and its payloads")
+                     help="directory holding mcpp-release.json and its bundle")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--readme", type=Path,
                     default=Path(__file__).with_name("README.pypi.md"))
@@ -259,26 +274,29 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"manifest names {manifest.get('tag')}, expected {args.tag}")
         readme = args.readme.read_text().replace("{version}", version)
 
-        built = []
-        for row in manifest["assets"]:
-            key = (row["platform"], row["arch"])
-            if key not in PLATFORM_TAGS:
-                print(f"skip {row['name']}: no wheel platform for {key}")
-                continue
-            archive = rel_dir / row["name"]
-            if args.tag:
-                fetch(f"{base}/{row['name']}", archive)
-            got = sha256_file(archive)
-            if got != row["sha256"]:
-                raise SystemExit(f"{row['name']}: sha256 {got} != manifest {row['sha256']}")
-            wheel = build_wheel(version, PLATFORM_TAGS[key], payload_members(archive),
-                                readme, args.out)
-            built.append(wheel)
-            print(f"built {wheel.name} ({wheel.stat().st_size} bytes)")
+        if manifest.get("schema") != 2:
+            raise SystemExit(f"expected release manifest schema 2, got {manifest.get('schema')!r}")
+        bundle_row = next((a for a in manifest["assets"] if a.get("form") == "bundle"), None)
+        if bundle_row is None:
+            raise SystemExit("the manifest names no bundle")
+        bundle = rel_dir / bundle_row["name"]
+        if args.tag:
+            fetch(f"{base}/{bundle_row['name']}", bundle)
+        got = sha256_file(bundle)
+        if got != bundle_row["sha256"]:
+            raise SystemExit(f"{bundle_row['name']}: sha256 {got} != manifest {bundle_row['sha256']}")
+        members = bundle_members(bundle)
 
-        missing = set(PLATFORM_TAGS) - {(r["platform"], r["arch"]) for r in manifest["assets"]}
+        missing = sorted(set(PLATFORM_TAGS) - set(bundle_row["hosts"]))
         if missing:
-            raise SystemExit(f"manifest has no payload for {sorted(missing)}")
+            raise SystemExit(f"the bundle carries no runner for {missing}")
+        for host in bundle_row["hosts"]:
+            if host not in PLATFORM_TAGS:
+                print(f"skip {host}: no wheel platform for it")
+                continue
+            tag, carried = host_members(host, members)
+            wheel = build_wheel(version, host, tag, carried, readme, args.out)
+            print(f"built {wheel.name} ({wheel.stat().st_size} bytes)")
     return 0
 
 

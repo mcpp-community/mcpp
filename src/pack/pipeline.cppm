@@ -1583,7 +1583,9 @@ std::optional<Refusal> dispatch_group(PackRun& run, GroupJob& g, mcpp::build::Ba
     for (auto& m : g.members) {
         if (m.result.rc != 0) continue;
         auto prepared = collect_products(run.opts.formatName, submitted.at(m.name),
-                                         absolute_of, driveFailed, run.opts.outputDir);
+                                         absolute_of, driveFailed, run.opts.outputDir,
+                                         run.opts.output.empty() ? std::filesystem::path{}
+                                                                 : m.plan->archivePath);
         if (!prepared) {
             mcpp::ui::error(about(run, m, prepared.error()));
             m.result.rc = 1;

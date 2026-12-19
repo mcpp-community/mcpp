@@ -164,6 +164,7 @@ export int cmd_bmi_await(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 module :private;
 
+import mcpp.libs.path_identity;
 import mcpplibs.mwrap.libc;
 import mcpp.platform;
 import mcpp.toolchain.platform;
@@ -1967,7 +1968,7 @@ int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
     // Every path ninja hands this edge is relative to the build directory,
     // and a deep build directory takes it past the Windows path limit.
-    outPath = mcpplibs::os::fs::extended(outPath);
+    outPath = mcpp::libs::path_identity::opened(outPath);
 
     bool single = parsed.is_flag_set("single");
 
@@ -1983,7 +1984,7 @@ int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // directory (pack drive and selection design 2026-10-01, B1).
     std::map<std::string, std::string, std::less<>> moduleMap;
     if (auto mm = parsed.option_or_empty("module-map").value(); !mm.empty()) {
-        std::ifstream is{mcpplibs::os::fs::extended(std::filesystem::path{mm})};
+        std::ifstream is{mcpp::libs::path_identity::opened(std::filesystem::path{mm})};
         if (!is) {
             std::println(libc::stderr(), "error: cannot read module map '{}'", mm);
             return 1;
@@ -2007,7 +2008,7 @@ int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
         std::string expImports  = parsed.option_or_empty("expect-imports").value();
         if (!expProvides.empty() || !expImports.empty() ||
             parsed.is_flag_set("expect-none")) {
-            std::ifstream is{mcpplibs::os::fs::extended(
+            std::ifstream is{mcpp::libs::path_identity::opened(
                 std::filesystem::path{parsed.positional(0)})};
             std::string ddiBody{std::istreambuf_iterator<char>(is), {}};
             auto unit = mcpp::dyndep::parse_ddi(ddiBody);
@@ -2030,12 +2031,12 @@ int cmd_dyndep(const mcpplibs::cmdline::ParsedArgs& parsed) {
             }
         }
         body = mcpp::dyndep::emit_dyndep_single(
-            mcpplibs::os::fs::extended(
+            mcpp::libs::path_identity::opened(
                 std::filesystem::path{parsed.positional(0)}), opts);
     } else {
         std::vector<std::filesystem::path> ddis;
         for (std::size_t i = 0; i < parsed.positional_count(); ++i)
-            ddis.emplace_back(mcpplibs::os::fs::extended(
+            ddis.emplace_back(mcpp::libs::path_identity::opened(
                 std::filesystem::path{parsed.positional(i)}));
         body = mcpp::dyndep::emit_dyndep_from_files(ddis, /*stdImports=*/{}, opts);
     }
@@ -2587,13 +2588,13 @@ int cmd_stage(const mcpplibs::cmdline::ParsedArgs& parsed) {
             auto [it, fresh] = index.emplace(dst, groups.size());
             if (fresh) { groups.push_back({dst, {}}); spelled.emplace_back(); }
             groups[it->second].second.push_back(
-                mcpplibs::os::fs::extended(std::filesystem::path{src}));
+                mcpp::libs::path_identity::opened(std::filesystem::path{src}));
             spelled[it->second].push_back(src);
         }
         for (std::size_t g = 0; g < groups.size(); ++g) {
             auto const& [dst, srcs] = groups[g];
             auto r = mcpp::build::stage::stage_files(
-                srcs, mcpplibs::os::fs::extended(std::filesystem::path{dst}), opts);
+                srcs, mcpp::libs::path_identity::opened(std::filesystem::path{dst}), opts);
             if (!r) {
                 // One edge places the whole list, so ninja's echo of the
                 // command no longer shows which files were involved; the
@@ -2627,11 +2628,11 @@ int cmd_stage(const mcpplibs::cmdline::ParsedArgs& parsed) {
 
     std::vector<std::filesystem::path> sources;
     for (std::size_t i = 0; i < parsed.positional_count(); ++i)
-        sources.push_back(mcpplibs::os::fs::extended(
+        sources.push_back(mcpp::libs::path_identity::opened(
             std::filesystem::path{parsed.positional(i)}));
 
     auto r = mcpp::build::stage::stage_files(
-        sources, mcpplibs::os::fs::extended(outPath), opts);
+        sources, mcpp::libs::path_identity::opened(outPath), opts);
     if (!r) {
         std::println(libc::stderr(), "error: {}", r.error().message);
         return 1;
@@ -2659,7 +2660,7 @@ int cmd_coff_def(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // `[targets.<n>] exports`, one pattern per line (ninja_backend writes it).
     std::vector<std::string> patterns;
     if (auto v = parsed.value("exports-file")) {
-        std::ifstream in(mcpplibs::os::fs::extended(std::filesystem::path{*v}));
+        std::ifstream in(mcpp::libs::path_identity::opened(std::filesystem::path{*v}));
         if (!in) {
             std::println(libc::stderr(), "error: cannot read the exports list '{}'", *v);
             return 1;
@@ -2717,7 +2718,7 @@ int cmd_coff_def(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
 
     std::error_code ec;
-    const auto outOpen = mcpplibs::os::fs::extended(out);
+    const auto outOpen = mcpp::libs::path_identity::opened(out);
     if (outOpen.has_parent_path())
         std::filesystem::create_directories(outOpen.parent_path(), ec);
     std::ofstream o(outOpen, std::ios::binary | std::ios::trunc);
@@ -2769,7 +2770,7 @@ int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // Every file path this edge opens goes through `file_path`; `--self` does
     // not, because it names an executable to spawn rather than a file to open.
     const auto file_path = [&](std::string_view name) {
-        return mcpplibs::os::fs::extended(
+        return mcpp::libs::path_identity::opened(
             std::filesystem::path{opt_value(parsed, name)});
     };
     req.bmi       = file_path("bmi");
@@ -2799,16 +2800,16 @@ int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed) {
 }
 
 int cmd_bmi_supervise(const mcpplibs::cmdline::ParsedArgs& parsed) {
-    const auto slot = mcpplibs::os::fs::extended(
+    const auto slot = mcpp::libs::path_identity::opened(
         std::filesystem::path{opt_value(parsed, "slot")});
-    const auto semaphore = mcpplibs::os::fs::extended(
+    const auto semaphore = mcpp::libs::path_identity::opened(
         std::filesystem::path{opt_value(parsed, "sem")});
-    const auto object = mcpplibs::os::fs::extended(
+    const auto object = mcpp::libs::path_identity::opened(
         std::filesystem::path{opt_value(parsed, "object")});
     int cap = 0;
     if (const auto value = opt_value(parsed, "cap"); !value.empty())
         std::from_chars(value.data(), value.data() + value.size(), cap);
-    const auto command = read_command_file(mcpplibs::os::fs::extended(
+    const auto command = read_command_file(mcpp::libs::path_identity::opened(
         std::filesystem::path{opt_value(parsed, "command-file")}));
     // Only `--slot` is checked here. An empty COMMAND is handed to supervise()
     // on purpose: it is the one place that can record the failure in the file
@@ -2824,9 +2825,9 @@ int cmd_bmi_supervise(const mcpplibs::cmdline::ParsedArgs& parsed) {
 }
 
 int cmd_bmi_await(const mcpplibs::cmdline::ParsedArgs& parsed) {
-    const auto slot = mcpplibs::os::fs::extended(
+    const auto slot = mcpp::libs::path_identity::opened(
         std::filesystem::path{opt_value(parsed, "slot")});
-    const auto object = mcpplibs::os::fs::extended(
+    const auto object = mcpp::libs::path_identity::opened(
         std::filesystem::path{opt_value(parsed, "object")});
     if (slot.empty()) {
         std::println(libc::stderr(), "error: bmi-await needs --slot");

@@ -444,7 +444,7 @@ Rendered render(std::span<const Member> members,
                 }
             }
             auto& set = set_for(setName, family, setKind);
-            for (auto const* dirs : {&cu.localIncludeDirs, &cu.localIncludeDirsAfter})
+            for (auto const* dirs : {&cu.localIncludeDirs, &cu.localIncludeDirsAfter, &cu.localIncludeDirsSystem})
                 for (auto const& dir : *dirs)
                     if (relative_to(dir, generatedTree))
                         set.generatedDirs.insert(native_string(dir.lexically_normal()));

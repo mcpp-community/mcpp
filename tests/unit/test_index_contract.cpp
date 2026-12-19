@@ -16,29 +16,15 @@ UTest floor_violation_ordering{"IndexContract/FloorViolationOrdering", [] {
     expect(ne(v->find("0.0.85"), std::string::npos));
 }};
 
-// The Upgrade advice must tell the user which install method THEY have. A
-// single hardcoded install.sh one-liner misleads distro (AUR) users into
-// installing a second copy that does not update the running binary.
-UTest e0006_message_switches_upgrade_advice_by_layout{"IndexContract/E0006MessageSwitchesUpgradeAdviceByLayout", [] {
-    using mcpp::pm::floor_violation;
-    using mcpp::pm::e0006_message;
-    auto violation = floor_violation("2026.8.3.3", "2026.7.28.2");
+// Every layout is told one command, `mcpp self update`: it runs xlings for an
+// mcpp xlings installed, and names any other channel and the way to xlings, so
+// no layout is told to install a second copy (design 2026-12-18 §5.15).
+UTest e0006_names_the_update_command{"IndexContract/E0006NamesTheUpdateCommand", [] {
+    auto violation = mcpp::pm::floor_violation("2026.8.3.3", "2026.7.28.2");
     expect(fatal(violation.has_value()));
-
-    // Non-distro (install.sh / xlings) layout keeps the install.sh one-liner
-    // and always appends the recommended-installer note.
-    auto script = e0006_message(*violation, /*distroManaged=*/false);
-    expect(ne(script.find("install.sh"), std::string::npos));
-    expect(eq(script.find("distro-managed"), std::string::npos));
-    expect(ne(script.find("xlings update mcpp"), std::string::npos));
-    expect(ne(script.find("E0006"), std::string::npos));
-
-    // Distro (AUR) layout swaps in the package-manager advice.
-    auto distro = e0006_message(*violation, /*distroManaged=*/true);
-    expect(ne(distro.find("distro-managed"), std::string::npos));
-    expect(eq(distro.find("re-run the install.sh one-liner"), std::string::npos));
-    expect(ne(distro.find("xlings update mcpp"), std::string::npos));
-    expect(ne(distro.find("E0006"), std::string::npos));
+    expect(ne(violation->find("  Upgrade:  mcpp self update\n"), std::string::npos)) << *violation;
+    expect(eq(violation->find("install.sh"), std::string::npos)) << *violation;
+    expect(ne(violation->find("E0006"), std::string::npos));
 }};
 
 // The floor compares mcpp's OWN version, so the date scheme (YYYY.M.D.N) has
@@ -94,7 +80,7 @@ UTest read_contract_round_trip{"IndexContract/ReadContractRoundTrip", [] {
 UTest floor_upgrade_advice_names_the_version_when_known{"IndexContract/FloorUpgradeAdviceNamesTheVersionWhenKnown", [] {
     auto known = mcpp::pm::index_floor_upgrade_advice("9999.9.9.9");
     expect(ne(known.find("requires mcpp >= 9999.9.9.9"), std::string::npos)) << known;
-    expect(ne(known.find("Upgrade: "), std::string::npos)) << known;
+    expect(ne(known.find("Upgrade: mcpp self update"), std::string::npos)) << known;
     auto unknown = mcpp::pm::index_floor_upgrade_advice("");
     expect(eq(unknown.find(">="), std::string::npos)) << unknown;
     expect(unknown.starts_with("Upgrade: ")) << unknown;
@@ -103,9 +89,8 @@ UTest floor_upgrade_advice_names_the_version_when_known{"IndexContract/FloorUpgr
 UTest e0006_upgrade_note_starts_on_its_own_line{"IndexContract/E0006UpgradeNoteStartsOnItsOwnLine", [] {
     auto violation = mcpp::pm::floor_violation("2026.8.3.3", "2026.7.28.2");
     expect(fatal(violation.has_value()));
-    auto text = mcpp::pm::e0006_message(*violation, /*distroManaged=*/false);
-    auto at = text.find("  Upgrade:  'xlings update mcpp'");
-    expect(fatal(ne(at, std::string::npos))) << text;
+    auto at = violation->find("  Upgrade:  mcpp self update");
+    expect(fatal(ne(at, std::string::npos))) << *violation;
     expect(fatal(gt(at, 0u)));
-    expect(eq(text[at - 1], '\n')) << text;
+    expect(eq((*violation)[at - 1], '\n')) << *violation;
 }};

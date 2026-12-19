@@ -406,7 +406,6 @@ jobs:
         shell: bash
         run: |
           set -e
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           cd "$GITHUB_WORKSPACE/examples/10-graphics/offscreen"
           # The toolchain is NAMED rather than inherited: leaving it to whatever
           # a neighbouring step happened to select makes this step's subject
@@ -460,7 +459,6 @@ jobs:
         shell: bash
         run: |
           set -e
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           # NOT installed from here. The example declares `xim:moltenvk` under
           # `cfg(macos)`, so the build above already provisioned it, and looking
           # for the ICD without installing anything is what asserts that the
@@ -494,7 +492,6 @@ jobs:
           XLINGS_NON_INTERACTIVE: '1'
         run: |
           MCPP=/tmp/mcpp-fresh   # the freshly self-hosted binary built from this PR
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           # THIS IS THE STEP THE RETRY WAS MEASURED ON: a macOS runner
           # answered `Could not resolve host: github.com` after 30s of
           # resolver timeout, failing a PR check before a single line of

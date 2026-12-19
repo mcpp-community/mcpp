@@ -114,6 +114,26 @@ int main() {
         expect(e2e::contains(out, "x86_64-linux-musl-g++")) << "the target is not compiled by the section's gcc";
         expect(s::find_file(p.at("target"), "ran.txt").has_value()) << "the build program did not run";
     };
+
+    "1192 a build program is told the paired systems sysroot"_test[s::llvm] = [] {
+        // `MCPP_TOOLCHAIN_SYSROOT` is the `--sysroot` mcpp gives its own compiler (docs/30). Over a
+        // paired system -- the MinGW-w64 base of `aarch64-windows-gnu` under llvm -- that is the
+        // base's directory, and the variable was empty: openkal-windows' program could not see the
+        // import libraries the base carries and put its own partial ones ahead of them (okrun
+        // cross-built for aarch64-windows-gnu then lacked 37 names).
+        s::project p{{"mcpp.toml", std::format("[package]\nname    = \"pairedbp\"\nversion = \"0.1.0\"\n\n[toolchain]\ndefault = \"llvm@{}\"\n", s::llvm_version())},
+                     {"build.mcpp", "import std;\nimport mcpp;\nint main() {\n"
+                                    "    std::ofstream(std::string(mcpp::out_dir()) + \"/sysroot.txt\") << mcpp::toolchain_sysroot() << '\\n';\n}\n"},
+                     {"src/main.cpp", "int main() { return 0; }\n"}};
+        auto r = p.mcpp({"build", "--target", "aarch64-windows-gnu"});
+        expect(fatal(e2e::succeeded(r))) << "the cross build failed\n" << s::text(r);
+        const auto told = s::find_file(p.at("target"), "sysroot.txt");
+        expect(fatal(told.has_value())) << "the build program did not run";
+        const auto sysroot = s::last_line(s::read_file(*told));
+        expect(fatal(!sysroot.empty())) << "the build program was told no sysroot";
+        expect(fs::is_directory(fs::path(sysroot) / "aarch64-w64-mingw32" / "lib"))
+            << "the sysroot it was told is not the MinGW-w64 base: " << sysroot;
+    };
 }};
 
 }  // namespace

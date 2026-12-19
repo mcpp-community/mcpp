@@ -1,4 +1,8 @@
-// mcpp.provider.xlings.legacy_dirs — legacy store directory scan (the adapter's: store naming is xlings').
+// mcpp.compat.legacy_dirs — legacy store directory scan (the adapter's: store naming is xlings').
+//
+// Engine-internal compatibility (src/compat/): read since v0.0.x, for payloads an index installed
+// before it had a store of its own; removed with the provider requirement table, which no xlings
+// that wrote that layout meets.
 //
 // Last-resort fallback scan (COMPAT(internal:legacy-xpkgs-scan)): walk xpkgs/ for a
 // directory that holds the requested package under an older naming layout.
@@ -30,11 +34,11 @@
 // for (`<ns>-x-<shortName>`, `<index>-x-<shortName>`) and refuses the one it
 // was never meant to serve: some other namespace's package.
 
-export module mcpp.provider.xlings.legacy_dirs;
+export module mcpp.compat.legacy_dirs;
 
 import std;
 
-export namespace mcpp::provider::xlings {
+export namespace mcpp::compat {
 
 // Scan the xpkgs base directory for a legacy install directory holding
 // (namespace, shortName). Returns the matching directory name (not the full
@@ -50,11 +54,11 @@ scan_legacy_install_dirs(const std::filesystem::path& xpkgsBase,
                          std::string_view shortName,
                          const std::vector<std::string>& acceptedPrefixes);
 
-} // namespace mcpp::provider::xlings
+} // namespace mcpp::compat
 
 module :private;
 
-namespace mcpp::provider::xlings {
+namespace mcpp::compat {
 
 std::optional<std::string>
 scan_legacy_install_dirs(const std::filesystem::path& xpkgsBase,
@@ -62,8 +66,8 @@ scan_legacy_install_dirs(const std::filesystem::path& xpkgsBase,
                          std::string_view shortName,
                          const std::vector<std::string>& acceptedPrefixes) {
     std::error_code ec;
-    std::string suffix1 = std::format("-x-{}", qualifiedName);
-    std::string suffix2 = std::format("-x-{}", shortName);
+    std::string suffix1 = std::format("-x-{}", qualifiedName);  // provider-boundary-ok: the older store naming this compatibility reads
+    std::string suffix2 = std::format("-x-{}", shortName);  // provider-boundary-ok: the older store naming this compatibility reads
 
     auto prefix_accepted = [&](const std::string& dirname) {
         auto cut = dirname.size() - suffix2.size();
@@ -85,5 +89,5 @@ scan_legacy_install_dirs(const std::filesystem::path& xpkgsBase,
     return std::nullopt;
 }
 
-} // namespace mcpp::provider::xlings
+} // namespace mcpp::compat
 

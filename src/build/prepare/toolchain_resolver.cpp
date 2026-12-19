@@ -112,7 +112,7 @@ step2_parse_toolchain_spec(PrepareState& state, ToolchainResolveCtx& ctx) {
       // of that version unpacks the same installer payloads Visual Studio does,
       // so an installed copy is the same toolset without a download. `xim:`
       // opts out: it asks for the package, whose SDK is pinned with it.
-      if constexpr (mcpplibs::os::is_windows) {
+      if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
           if (ctx.parsedSpec && !state.tcSpecIsMsvc
               && ctx.parsedSpec->family == mcpp::toolchain::Family::Msvc
               && !ctx.parsedSpec->ecosystemOnly && !ctx.parsedSpec->version.empty())
@@ -134,7 +134,7 @@ step2_use_installed_pin(PrepareState& state, ToolchainResolveCtx& ctx) {
 
 static std::expected<void, std::string>
 step2_use_system_msvc(PrepareState& state) {
-        if (!mcpplibs::os::is_windows) {
+        if (mcpplibs::os::host() != mcpplibs::os::platform::windows) {
             return std::unexpected(std::format(
                 "toolchain '{}' is only available on Windows hosts", *state.tcSpec));
         }
@@ -510,7 +510,7 @@ step2_offline_refusal(PrepareState& state) {
         // that default resolves to clang targeting the MSVC ABI, which is
         // exactly what this machine cannot build. Name the toolchain that
         // will actually work there instead.
-        if (mcpplibs::os::is_windows
+        if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)
             && !state.msvc_usable_either_origin()) {
             refusal::record(refusal::Code::OfflineDownloadRequired);
             return std::unexpected(std::format(
@@ -571,7 +571,7 @@ step2_first_run_auto_install(PrepareState& state) {
         bool muslDefault = defaultParsed->target.is_musl();
         auto defaultPkg = mcpp::toolchain::to_xim_package(*defaultParsed);
 
-        if constexpr (mcpplibs::os::is_macos || mcpplibs::os::is_windows) {
+        if ((mcpplibs::os::host() == mcpplibs::os::platform::macos) || (mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
             mcpp::ui::info("First run",
                 std::format("no toolchain configured — installing {} (LLVM/Clang) as default",
                             defaultSpec));
@@ -828,7 +828,7 @@ step2_msvc_abi_without_msvc_repair(PrepareState& state) {
               && !userChoseMsvcItself
               && !mcpp::effects::offline_mode()
               && !mcpp::effects::no_auto_install()
-              && mcpplibs::os::is_windows;
+              && (mcpplibs::os::host() == mcpplibs::os::platform::windows);
           if (!mayRepair) {
               return std::unexpected(msvc_unavailable_guidance(*state.tc));
           }

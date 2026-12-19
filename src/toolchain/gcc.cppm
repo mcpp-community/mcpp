@@ -228,7 +228,7 @@ static std::string module_source_command(const Toolchain& tc,
     std::string bFlag;
     if (auto binutilsBin = binutils_prefix_dir(tc); !binutilsBin.empty())
         bFlag = std::format(" -B{}", mcpp::build::command_line::quote(binutilsBin.string()));
-    const char* cd = mcpplibs::os::is_windows ? "cd /d" : "cd";
+    const char* cd = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "cd /d" : "cd";
     return std::format(
         "{} {} && {}{} {} -fmodules -O2{}{} -c {} -o {} 2>&1",
         cd,
@@ -265,7 +265,7 @@ std::string std_module_build_command(const Toolchain& tc,
 
     // Windows (MinGW): cmd.exe needs `/d` to change DRIVE (project on D:,
     // BMI cache on C: is the real CI layout — same-drive runs masked this).
-    const char* cd = mcpplibs::os::is_windows ? "cd /d" : "cd";
+    const char* cd = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "cd /d" : "cd";
     return std::format(
         "{} {} && {}{} {} -fmodules -O2{}{} -c {} -o std.o 2>&1",
         cd,

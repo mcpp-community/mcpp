@@ -1,7 +1,8 @@
-// What a project asks of xlings: declared [xlings] dependencies and their failures, the one
-// [xlings.workspace] table, tool tiers by verb and feature, a feature's tool directory, the
-// declared runtime payload, and a borrowed registry (formerly tests/e2e/327, 331, 335, 614, 737,
-// 1067). 614 holds the machine; it is the one case of this program that does.
+// What a project asks of xlings: declared [xlings] dependencies and their failures, the one table
+// under its two names, tool tiers by verb and feature, a feature's tool directory, the declared
+// runtime payload, a borrowed registry, and a project file of xlings as the environment with either
+// provider (formerly tests/e2e/327, 331, 335, 614, 737, 1067). 614 holds the machine; it is the one
+// case of this program that does.
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -15,6 +16,39 @@ namespace {
 const s::options no_auto{.env = {{"MCPP_NO_AUTO_INSTALL", "1"}}};
 
 bool failed(const e2e::outcome& r) { return r.started && r.status != 0; }
+
+// A local index of xlings (`[[index]]` of a project file) holding `mcppfiletool` 1.0.0, a program
+// that prints its name.
+fs::path tool_index(const fs::path& dir) {
+    s::project index(dir, {{"xim-indexrepos.lua", "xim_indexrepos = {}\n"},
+                           {"pkgs/m/mcppfiletool.lua", R"LUA(package = {
+    spec = '1', name = 'mcppfiletool', type = 'package', archs = {'x86_64', 'aarch64'},
+    description = 'a tool a project file of xlings declares', programs = {'mcppfiletool'}, status = 'stable',
+    xpm = {linux = {['1.0.0'] = {}}, macosx = {['1.0.0'] = {}}, windows = {['1.0.0'] = {}}}
+}
+import('xim.libxpkg.pkginfo')
+import('xim.libxpkg.xvm')
+function install()
+    local dir = pkginfo.install_dir()
+    os.mkdir(path.join(dir, 'bin'))
+    io.writefile(path.join(dir, 'bin', 'mcppfiletool'), '#!/bin/sh\necho mcppfiletool 1.0.0\n')
+    return true
+end
+function config()
+    xvm.add('mcppfiletool', {bindir = path.join(pkginfo.install_dir(), 'bin')})
+    return true
+end
+)LUA"}});
+    return dir;
+}
+
+std::string declaration_of(const fs::path& index) {
+    return std::format("[dependencies]\n\"fixture:mcppfiletool\" = \"1.0.0\"\n\n[[index]]\nname = \"fixture\"\nurl = \"{}\"\n",
+                       index.generic_string());
+}
+
+// A program that prints the PATH it was started with.
+constexpr std::string_view kPrintPath = "import std;\nint main() { const char* p = std::getenv(\"PATH\"); std::println(\"PATH={}\", p ? p : \"\"); }\n";
 
 E2E xlings{"xlings", s::home_fixture, [] {
     "327 declared xlings deps report their own failure"_test[s::unix_shell] = [] {
@@ -77,7 +111,7 @@ E2E xlings{"xlings", s::home_fixture, [] {
         expect(fatal(s::lacks(out, "mcpp-e2e-absent@"))) << "unconstrained entry carries a version: " << out;
         out = declare_and_build("[xlings]\ndeps = [\"xim:mcpp-e2e-absent@1.0\"]");
         expect(fatal(e2e::contains(out, "xim:mcpp-e2e-absent@1.0"))) << "deps entry not provisioned: " << out;
-        expect(fatal(e2e::contains(out, "[xlings.workspace]"))) << "no advisory naming the new table: " << out;
+        expect(fatal(e2e::contains(out, "[xlings.dependencies]"))) << "no advisory naming the table: " << out;
         expect(fatal(e2e::contains(out, "\"xim:mcpp-e2e-absent\" = \"1.0\""))) << "the advisory does not show the recommended line to write: " << out;
         out = declare_and_build("[xlings]\ndeps = [\"mcpp-e2e-absent@2.0\"]\n\n[xlings.workspace]\nmcpp-e2e-absent = \"1.0\"");
         expect(fatal(e2e::contains(out, "named in both"))) << "the conflict was accepted: " << out;
@@ -88,6 +122,105 @@ E2E xlings{"xlings", s::home_fixture, [] {
         auto r = p.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "a project with no [xlings] section: " << s::text(r);
         expect(fatal(!s::contains_nocase(s::text(r), "xlings"))) << "an undeclared project heard about xlings: " << s::text(r);
+    };
+
+    "the environment's table is xlings.toml's, and its earlier name is read"_test[s::unix_shell] = [] {
+        // [xlings.dependencies] is the table (design 2026-12-18 D10): an entry assembles its address as
+        // under [xlings.workspace], the earlier name of the same table, and a refusal names the table;
+        // one manifest writing both names, at the top or under one target selector, is refused when it
+        // is loaded.
+        auto p = s::project::scaffold("app");
+        const auto base = p.read("mcpp.toml");
+        const auto declare_and_build = [&](std::string_view block) {
+            p.write("mcpp.toml", base + "\n" + std::string(block) + "\n");
+            return s::text(p.mcpp({"build"}, no_auto));
+        };
+        auto out = declare_and_build("[xlings.dependencies]\n\"xim:mcpp-e2e-absent\" = \"1.0\"");
+        expect(fatal(e2e::contains(out, "xim:mcpp-e2e-absent@1.0"))) << "the address the entry assembles into is missing: " << out;
+        expect(fatal(e2e::contains(out, "[xlings.dependencies] entries"))) << "the refusal does not name the table: " << out;
+        out = declare_and_build("[xlings.dependencies]\na = \"1.0\"\n\n[xlings.workspace]\nb = \"1.0\"");
+        expect(fatal(e2e::contains(out, "one table under two names"))) << "both names were accepted: " << out;
+        out = declare_and_build("[target.'cfg(os = \"linux\")'.xlings.dependencies]\na = \"1.0\"\n\n"
+                                "[target.'cfg(os = \"linux\")'.xlings.workspace]\nb = \"1.0\"");
+        expect(fatal(e2e::contains(out, "are one table"))) << "both names were accepted under a selector: " << out;
+    };
+
+    "a project file of xlings is the environment, and mcpp writes neither it nor its lock"_test[s::gcc][s::unix_shell] = [] {
+        // `[xlings] subos = { path = "xlings.toml" }` (design 2026-12-18 §5.7) with mcpp's registry:
+        // the SubOS the file declares is made from its own [[index]], its state in
+        // <project>/.mcpp/.xlings (rule 4); its `bin` is on a run's PATH; the file is unchanged and no
+        // lock is written (rule 3). A lock that does not satisfy the file, and a file that is not
+        // there, are refused before anything is installed (`environment-declaration`, with `xlings
+        // install`). A root xlings.toml beside a manifest without [xlings] is not taken, and is said
+        // once (`xlings-toml-unused`, rule 5).
+        const auto index = tool_index(s::case_dir() / "fixture-index");
+        const auto declaration = declaration_of(index);
+        s::project p(s::case_dir() / "proj", {{"mcpp.toml", "[package]\nname    = \"fileenv\"\nversion = \"0.1.0\"\n\n[xlings]\nsubos = { path = \"xlings.toml\" }\n"},
+                                              {"src/main.cpp", std::string(kPrintPath)}, {"xlings.toml", declaration}});
+        auto r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(p.exists(".mcpp/.xlings/subos/_/bin/mcppfiletool"))) << "the environment was not made in mcpp's state: " << s::text(r);
+        expect(fatal(p.exists(".mcpp/.xlings/subos/_/bin/mcppfiletool.okrun"))) << "the name is not the registry's entry with its launch record";
+        expect(fatal(e2e::contains(r.out, ".mcpp/.xlings/subos/_/bin"))) << "the environment's bin is not on the run's PATH: " << r.out;
+        expect(fatal(!p.exists(".xlings"))) << "the registry's state was put beside the file, where xlings keeps its own";
+        expect(fatal(p.read("xlings.toml") == declaration)) << "the file was written: " << p.read("xlings.toml");
+        expect(fatal(!p.exists("xlings.lock"))) << "a lock was written: " << p.read("xlings.lock");
+
+        p.write("xlings.lock", "version = 1\n\n[[package]]\nid = \"fixture:mcppfiletool\"\nversion = \"1.0.0\"\nplatform = \"no-such-platform\"\n");
+        r = p.mcpp({"build"});
+        expect(fatal(failed(r))) << "a lock that does not satisfy the file was accepted: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "xlings install"))) << "the refusal does not say what settles it: " << s::text(r);
+        p.remove("xlings.lock");
+
+        p.write("mcpp.toml", "[package]\nname    = \"fileenv\"\nversion = \"0.1.0\"\n\n[xlings]\nsubos = { path = \"xlings.ci.toml\" }\n");
+        r = p.mcpp({"build"});
+        expect(fatal(failed(r) && e2e::contains(s::text(r), "which is not a file"))) << "a file that is not there was accepted: " << s::text(r);
+
+        s::project q(s::case_dir() / "plain", {{"mcpp.toml", "[package]\nname    = \"plain\"\nversion = \"0.1.0\"\n"},
+                                               {"src/main.cpp", "int main() { return 0; }\n"}, {"xlings.toml", declaration}});
+        r = q.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "is not this build's environment"))) << "the file was not said: " << s::text(r);
+        expect(fatal(!q.exists(".mcpp/.xlings/subos/_"))) << "the file was taken although mcpp.toml has no [xlings]";
+        r = q.mcpp({"build"});
+        expect(fatal(s::lacks(s::text(r), "is not this build's environment"))) << "said twice: " << s::text(r);
+    };
+
+    "a project file's environment is the reused xlings' and its state is beside the file"_test[s::gcc][s::unix_shell] = [] {
+        // With the machine's xlings (a stand-in over the case's registry, where the toolchain is),
+        // mcpp asks it for `install_declared` in the file's directory -- XLINGS_PROJECT_DIR the
+        // file's, XLINGS_PROJECT_SUBOS the variant -- and the state is the canonical `.xlings` beside
+        // the file (rule 4); a run is given the same two variables, as a shell that entered the
+        // project is.
+        const auto home = s::case_home(s::home::inherited);
+        // The toolchain, installed from the upstreams before the home reuses the stand-in.
+        const auto toolchain = s::default_toolchain();
+        auto r = s::mcpp({"toolchain", "install", toolchain[0], toolchain[1]}, s::case_dir(), {.where = s::home::inherited});
+        expect(fatal(e2e::succeeded(r))) << "the case's home did not install its toolchain: " << s::text(r);
+        r = s::mcpp({"toolchain", "default", std::format("{}@{}", toolchain[0], toolchain[1])}, s::case_dir(), {.where = s::home::inherited});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto asked = s::case_dir() / "asked.log";
+        s::stand_in_xlings(home / "registry", std::format(R"SH(if [ "$1 $2" = "interface install_declared" ]; then
+  echo "$XLINGS_PROJECT_DIR|${{XLINGS_PROJECT_SUBOS:-}}" >> "{}"
+  mkdir -p "$XLINGS_PROJECT_DIR/.xlings/subos/_/bin"
+  printf '%s\n' '{{"kind":"result","exitCode":0}}'
+  exit 0
+fi
+printf '%s\n' '{{"kind":"result","exitCode":0}}'
+exit 0
+)SH", asked.generic_string()));
+        s::reuse_xlings(home, home / "registry");
+        const auto index = tool_index(s::case_dir() / "fixture-index");
+        s::project p(s::case_dir() / "proj", {{"mcpp.toml", "[package]\nname    = \"fileenv\"\nversion = \"0.1.0\"\n\n[xlings]\nsubos = { path = \"xlings.ci.toml\" }\n"},
+                                              {"src/main.cpp", "import std;\nint main() { const char* d = std::getenv(\"XLINGS_PROJECT_SUBOS\"); std::println(\"SUBOS={}\", d ? d : \"\"); }\n"},
+                                              {"xlings.toml", declaration_of(index)}, {"xlings.ci.toml", declaration_of(index)}});
+        r = p.mcpp({"run"}, {.where = s::home::inherited, .env = {s::reusing}});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(fs::exists(asked) && e2e::contains(s::read_file(asked), std::format("{}|ci", p.dir().generic_string()))))
+            << "the reused xlings was not asked in the file's directory for its variant: " << (fs::exists(asked) ? s::read_file(asked) : std::string("nothing"));
+        expect(fatal(p.exists(".xlings/subos/_/bin"))) << "the state is not beside the file";
+        expect(fatal(!p.exists(".mcpp/.xlings"))) << "the reused xlings' state was put in mcpp's directory";
+        expect(fatal(e2e::contains(r.out, "SUBOS=ci"))) << "the run was not given the variant: " << r.out;
     };
 
     "335 xlings tool tiers"_test[s::gcc][s::unix_shell] = [] {

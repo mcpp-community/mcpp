@@ -50,6 +50,7 @@ import mcpp.build.runtime_validation;
 import mcpp.bmi_cache;
 import mcpp.bmi_cache.maintenance;  // dir_size + human_bytes, for `clean --stale`
 import mcpp.manifest;
+import mcpp.config;               // a project's path index, which the fast path sweeps
 import mcpp.source_kind;
 import mcpp.modgraph.scanner;
 import mcpp.toolchain.post_install;
@@ -1202,7 +1203,7 @@ enum class Child { Test, Run };
 std::vector<std::filesystem::path> child_path_dirs(const mcpp::build::BuildContext& ctx, Child child) {
     auto dirs = ctx.xlingsDepBinDirs;
     auto environmentBin = ctx.statedEnvironmentBin;
-    if constexpr (!mcpplibs::os::is_windows)
+    if (mcpplibs::os::host() != mcpplibs::os::platform::windows)
         if (environmentBin.empty() && child == Child::Test)
             if (auto environment = mcpp::provider::environment_of(ctx.tc.binaryPath))
                 if (std::error_code ec; std::filesystem::exists(*environment / "bin", ec))
@@ -1580,7 +1581,7 @@ bool runner_exists_here(const mcpp::manifest::platform::Runner& r) {
     if (!r.hostsSet || r.origin.tier == T::Manifest || r.origin.tier == T::Config
         || r.origin.tier == T::Env)
         return true;
-    const auto here = std::format("{}-{}", mcpp::toolchain::platform::name,
+    const auto here = std::format("{}-{}", mcpp::toolchain::platform::name(),
                                                          mcpp::toolchain::platform::host_arch);
     return std::ranges::contains(r.hosts, here) || std::ranges::contains(r.hosts, std::string("*"));
 }
@@ -1620,7 +1621,7 @@ ExecutionHost locate_run_under(const mcpp::build::BuildContext& ctx, std::string
     if (!found.program) {
         h.error = std::format(
             "{}\n       `run_under` comes from {}. Install the program (for example through "
-            "[xlings.workspace]), override it on this machine with {}=<argv>, or clear it "
+            "[xlings.dependencies]), override it on this machine with {}=<argv>, or clear it "
             "with {}=none.",
             mcpp::build::runner_lookup::not_found_message(tripleKey, h.prefix.front(), found.searched),
             ctx.runUnderOrigin, std::format("MCPP_TARGET_{}_RUN_UNDER", [&] {
@@ -1863,7 +1864,7 @@ std::string other_hosts_note(const RunnerChoice& c) {
     for (auto const& h : c.otherHosts) hosts += (hosts.empty() ? "" : ", ") + h;
     return std::format("\n       The runner stated for {} exists for {}, not for this {} host (runner.hosts).",
                        c.tripleKey, hosts,
-                       std::format("{}-{}", mcpp::toolchain::platform::name,
+                       std::format("{}-{}", mcpp::toolchain::platform::name(),
                                                           mcpp::toolchain::platform::host_arch));
 }
 std::optional<std::string> unreachable_execution(const mcpp::build::BuildContext& ctx,
@@ -2547,12 +2548,72 @@ bool patches_newer_than(const std::filesystem::path& manifestPath,
     return false;
 }
 
+// A project's own path index is read where it is (docs/25), and no edge of
+// build.ninja reads it: a descriptor added, edited or removed there changes
+// what the plan resolves -- an overlay serves what it holds (mcpp#1080) --
+// and the fast path replayed the plan made before the edit. A file or a
+// directory newer than the graph falls through to prepare.
+bool indices_newer_than(const std::filesystem::path& projectRoot,
+                        std::filesystem::file_time_type ninjaTime) {
+    const auto manifestPath = projectRoot / "mcpp.toml";
+    {
+        std::ifstream in(manifestPath, std::ios::binary);
+        if (!in) return false;
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        if (text.find("indices") == std::string::npos) return false;
+    }
+    auto m = mcpp::manifest::load(manifestPath, {.insideWorkspace = true});
+    if (!m) return true;   // prepare_build reports it
+    std::error_code ec;
+    for (auto const& [name, spec] : m->indices) {
+        if (!spec.is_local()) continue;
+        const auto root = mcpp::config::resolve_project_index_path(projectRoot, spec);
+        if (std::filesystem::last_write_time(root, ec) > ninjaTime && !ec) return true;
+        ec.clear();
+        for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
+             !ec && it != std::filesystem::recursive_directory_iterator{}; it.increment(ec))
+            if (std::filesystem::last_write_time(it->path(), ec) > ninjaTime) return true;
+        ec.clear();
+    }
+    return false;
+}
+
+// A project file of xlings is the environment (`[xlings] subos = { path }`, design 2026-12-18 §5.7):
+// the declaration and its lock are read by prepare -- a lock that no longer satisfies the file is
+// refused there -- and no edge of build.ninja reads them. The files, and their directory (a lock
+// written or removed), newer than the graph fall through to prepare.
+bool environment_file_newer_than(const std::filesystem::path& projectRoot,
+                                 std::filesystem::file_time_type ninjaTime) {
+    const auto manifestPath = projectRoot / "mcpp.toml";
+    {
+        std::ifstream in(manifestPath, std::ios::binary);
+        if (!in) return false;
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        // `subos` is mcpp's own manifest key (`[xlings] subos`), tested before the manifest is read.
+        if (text.find("subos") == std::string::npos) return false;  // provider-boundary-ok: a manifest key
+    }
+    auto m = mcpp::manifest::load(manifestPath, {.insideWorkspace = true});
+    if (!m) return true;   // prepare_build reports it
+    if (m->xlings.subosFile.empty()) return false;
+    const auto declaration = (projectRoot / m->xlings.subosFile).lexically_normal();
+    std::error_code ec;
+    for (const auto& f : {declaration, declaration.parent_path(),
+                          declaration.parent_path() / (declaration.stem().string() + ".lock")}) {
+        const auto at = std::filesystem::last_write_time(f, ec);
+        if (!ec && at > ninjaTime) return true;
+        ec.clear();
+    }
+    return false;
+}
+
 bool sources_newer_than(const std::filesystem::path& projectRoot,
                         std::filesystem::file_time_type ninjaTime,
                         const std::vector<std::filesystem::path>& resourceScripts,
                         const mcpp::ExtensionTable& extTable) {
     std::error_code ec;
     if (patches_newer_than(projectRoot / "mcpp.toml", ninjaTime)) return true;
+    if (indices_newer_than(projectRoot, ninjaTime)) return true;
+    if (environment_file_newer_than(projectRoot, ninjaTime)) return true;
     // The root build.mcpp is a build input too — its directives shape
     // build.ninja (flags, generated/selected sources). A changed program must
     // abandon the fast path and fall through to prepare_build, where the
@@ -4167,6 +4228,7 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
             childEnv.push_back(std::move(kv));
     // The child's PATH, as a build program's and a test's (mcpp#926).
     if (auto pathVal = child_path_of(ctx, Child::Run); !pathVal.empty()) childEnv.emplace_back("PATH", pathVal);
+    for (auto const& kv : ctx.statedEnvironmentVars) childEnv.push_back(kv);
     if (choice.tmpl.empty() && host.prefix.empty() && !print_launch_flag())
         note_missing_interpreter(ctx, exe, childEnv);
     run_separator();
@@ -4445,7 +4507,7 @@ export int build_run_target(const std::optional<std::string>& targetName,
         }
         const auto file = outcome.artifacts.front();
         std::vector<std::string> argv;
-        if (format == "polyglot" && !mcpplibs::os::is_windows) argv.push_back("sh");
+        if (format == "polyglot" && (mcpplibs::os::host() != mcpplibs::os::platform::windows)) argv.push_back("sh");
         argv.push_back(file.string());
         for (auto const& a : passthrough) argv.push_back(a);
         yield_terminal();
@@ -5011,7 +5073,7 @@ void write_mtest_store(const std::filesystem::path& dir, const std::vector<TestR
     }
     json run{{"schema", "mtest.run/1"}, {"id", id}, {"started", iso(started)}, {"finished", iso(finished)},
              {"status", failed ? "fail" : "pass"},
-             {"system", std::string(mcpplibs::os::name(mcpplibs::os::PLATFORM))},
+             {"system", std::string(mcpplibs::os::name(mcpplibs::os::host()))},
              {"arch", std::string(mcpplibs::os::name(mcpplibs::os::ARCH))}, {"machine", machine_class()},
              {"processors", mcpplibs::os::machine::processors().logical},
              {"memory", mcpplibs::os::machine::memory().value_or(0)}, {"budget", jobs},
@@ -5273,20 +5335,45 @@ static std::string part_label(const std::filesystem::path& root, const std::file
     return file.stem().generic_string();
 }
 
-static bool test_matches(const LinkUnit& lu, const std::vector<std::string>& filters) {
-    if (filters.empty()) return true;
-    const auto root = part_root(lu.ownSources);
-    return std::ranges::any_of(filters, [&](const std::string& filter) {
-        if (lu.targetName.find(filter) != std::string::npos) return true;
-        return std::ranges::any_of(lu.ownSources, [&](const std::filesystem::path& f) {
-            return std::format("{}/{}", lu.targetName, part_label(root, f)).find(filter) != std::string::npos;
-        });
+// THE PATTERNS OF A SELECTION (SPEC-017 §2). A pattern selects the tests and
+// parts whose name contains it; a pattern that begins with `!` leaves out those
+// whose name contains the rest (mcpp#1087), as a `!` glob of `[test] discover`
+// leaves out files. Beside other patterns it narrows what they select; alone it
+// selects everything else. A program whose own name is left out is not built.
+static bool excludes(std::string_view f) { return f.size() > 1 && f.front() == '!'; }
+
+static bool left_out(const std::vector<std::string>& filters, std::string_view name) {
+    return std::ranges::any_of(filters, [&](const std::string& f) {
+        return excludes(f) && name.find(std::string_view(f).substr(1)) != std::string_view::npos;
     });
 }
 
-// Whether `name` is selected: one of the patterns is a substring of it, or there is none.
+// The patterns that select (`!` ones are not among them); none: every name.
+static bool named_by(const std::vector<std::string>& filters, std::string_view name) {
+    bool any = false;
+    for (const auto& f : filters) {
+        if (excludes(f)) continue;
+        any = true;
+        if (name.find(f) != std::string_view::npos) return true;
+    }
+    return !any;
+}
+
+static bool test_matches(const LinkUnit& lu, const std::vector<std::string>& filters) {
+    if (filters.empty()) return true;
+    if (left_out(filters, lu.targetName)) return false;
+    if (named_by(filters, lu.targetName)) return true;
+    const auto root = part_root(lu.ownSources);
+    return std::ranges::any_of(lu.ownSources, [&](const std::filesystem::path& f) {
+        const auto part = std::format("{}/{}", lu.targetName, part_label(root, f));
+        return !left_out(filters, part) && named_by(filters, part);
+    });
+}
+
+// Whether `name` is selected: no `!` pattern leaves it out, and one of the
+// other patterns is a substring of it, or there is none.
 static bool selected_by(const std::vector<std::string>& filters, std::string_view name) {
-    return filters.empty() || std::ranges::any_of(filters, [&](const std::string& f) { return name.find(f) != std::string_view::npos; });
+    return !left_out(filters, name) && named_by(filters, name);
 }
 
 // The patterns as a command line wrote them, for a message and the store's record.
@@ -5797,7 +5884,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
     // test needing `[runtime] library_dirs` passes on Linux/Windows and fails
     // here with a dyld error that names neither the cause nor the platform —
     // so say it out loud rather than leaving the difference silent.
-    if constexpr (mcpplibs::os::is_macos) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::macos) {
         if (runtimeEnvKey.empty() && hasRuntimeDirs) {
             mcpp::diag::warning("test/runtime-path",
                 "macOS does not inject a runtime library path for test binaries "
@@ -6549,6 +6636,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
 
         // The child's PATH, as a build program's and a run's (mcpp#926).
         if (auto pathVal = child_path_of(*ctx, Child::Test); !pathVal.empty()) childEnv.emplace_back("PATH", pathVal);
+        for (auto const& kv : ctx->statedEnvironmentVars) childEnv.push_back(kv);
 
         // Said once for the build, before any test runs: every test of one
         // build is executed the same way, so one script's missing interpreter
@@ -6965,7 +7053,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                         const std::vector<std::string> whose{within};
                         part.declaredSecs = declared(within.empty() ? &ids : &whose);
                     }
-                    if (!whole && !selected_by(testOpts.filters, part.name)) continue;
+                    if (left_out(testOpts.filters, part.name) || (!whole && !selected_by(testOpts.filters, part.name))) continue;
                     part.protocolDir = r.protocolDir / "split" / std::to_string(n++);
                     std::error_code ec;
                     std::filesystem::create_directories(part.protocolDir, ec);
@@ -7223,11 +7311,24 @@ int write_test_archive(const TestOptions& o, std::span<const ArchiveLeg> legs) {
             // The files of the test's member, placed in its product directory.
             std::vector<std::pair<std::string, fs::path>> carried;
             with_member(*l.ctx, lu.memberOf, [&] { carried = runtime_files_for(*l.ctx, exe, lu.memberOf); });
+            std::set<std::string> placed;
             for (auto const& [dest, source] : carried) {
                 // A file the program reads above its own directory goes beside
-                // it under its own name: the archive keeps one directory per test.
+                // it under its own name, as a shared library must: the archive
+                // keeps one directory per test. A second file of that name (two
+                // packages' `licenses/<package>/LICENSE.txt`) keeps its path less
+                // the steps up, below the test's directory. A name is the same
+                // as the archive's reader compares it, case aside: mwrap's
+                // notices hold `LICENSE.txt` (imgui) and `LICENSE.TXT`
+                // (freetype), and the archive refused itself as holding one twice.
                 const bool above = dest.starts_with("../");
-                const auto where = above ? fs::path(dest).filename().generic_string() : dest;
+                std::string where = above ? fs::path(dest).filename().generic_string() : dest;
+                if (above && placed.contains(mcpp::pack::distribution::member_key(where))) {
+                    std::string_view below = dest;
+                    while (below.starts_with("../")) below.remove_prefix(3);
+                    where = std::string(below);
+                }
+                placed.insert(mcpp::pack::distribution::member_key(where));
                 t.files.push_back(ta::test_dest(l.triple, lu.targetName, where));
                 copies.push_back({source, t.files.back()});
             }
@@ -7335,9 +7436,9 @@ export int run_test_archive(std::span<const std::string> passthrough, BuildOverr
             // parts the run divides and selects after listing; an archive does not carry the
             // files a part is named by (design 2026-11-20 §5.14).
             const bool names_part = std::ranges::any_of(testOpts.filters, [&](const std::string& f) {
-                return f.starts_with(t.name + "/");
+                return !excludes(f) && f.starts_with(t.name + "/");
             });
-            if (!names_part && !selected_by(testOpts.filters, t.name)) continue;
+            if (left_out(testOpts.filters, t.name) || (!names_part && !selected_by(testOpts.filters, t.name))) continue;
             TestRunnable r;
             r.name = t.name;
             r.program = (opened->root / t.program).lexically_normal();

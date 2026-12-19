@@ -7,7 +7,7 @@ description: >
   Run it after bootstrap-mcpp or setup-macos-llvm, which restore the sandbox
   and install the released bootstrap. It exports MCPP_BOOT (that bootstrap),
   MCPP and MCPP_FRESH (this commit's binary, at an absolute path), and
-  MCPP_VENDORED_XLINGS, and sets the given mirror on xlings and on the binary.
+  sets the given mirror on xlings and on the binary.
 
   The binary is the one the build job produced, not a repackaging of it, so
   every consumer tests what a self-host build makes. On Linux that binary's
@@ -32,10 +32,9 @@ inputs:
   form:
     description: >
       `host`: the binary of build.yml (`mcpp-built-<host>`). `release`: the
-      program of the archive release-build.yml kept for the host
-      (`release-<platform>`), as a release ships it -- ci.yml's `full` tier
-      tests it, so that a release promotes what a run tested (design
-      2026-11-20 §5.22).
+      launcher of the openkal bundle release-build.yml kept (`release-openkal`),
+      as a release ships it -- ci.yml's `full` tier tests it, so that a release
+      promotes what a run tested (design 2026-11-20 §5.22, 2026-12-18 §5.6).
     required: false
     default: host
 
@@ -49,11 +48,11 @@ runs:
         name: mcpp-built-${{ inputs.host }}
         path: ${{ runner.temp }}/mcpp-built
 
-    - name: Download this commit's release archive (${{ inputs.host }})
+    - name: Download this commit's release bundle
       if: ${{ inputs.form == 'release' }}
       uses: actions/download-artifact@v4
       with:
-        name: release-${{ inputs.host == 'macos-arm64' && 'macosx-arm64' || inputs.host }}
+        name: release-openkal
         path: ${{ runner.temp }}/mcpp-release
 
     - name: Use this commit's mcpp

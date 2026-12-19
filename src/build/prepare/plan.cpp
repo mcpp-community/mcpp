@@ -51,6 +51,7 @@ import mcpp.build.distribution;   // dist::Role / dist::Contract to_string
 import mcpp.build.graph_shape;  // #407: the graph says which mode wrote it
 import mcpp.build.runtime_validation;  // declared artifact -> identity verdict
 import mcpp.build.cache_key;
+import mcpp.build.graph_engine;
 import mcpp.pack.abi_tag;      // the tag a prebuilt dependency is checked against
 import mcpp.pack.prebuilt;     // …and the check itself
 import mcpp.pack.stage_tree;   // where `${mcpp.stage_dir}` points, and its manifest
@@ -248,8 +249,24 @@ std::vector<std::filesystem::path> stated_tool_dirs(PrepareState& state,
     return dirs;
 }
 
+// The variables that select a project file's environment for its programs when its state is the
+// machine's xlings' (beside the declaration): its programs dispatch by them, as in a shell that
+// entered the project. Empty for every other environment.
+static std::vector<std::pair<std::string, std::string>> stated_environment_vars(const PrepareState& state) {
+    const auto& s = state.runtimeBindingSnapshot.selection;
+    if (s.mode != mcpp::provider::runtime::RuntimeSelection::Mode::ProjectFile
+        || s.stateRoot != s.declaration.parent_path() / ".xlings")
+        return {};
+    std::vector<std::pair<std::string, std::string>> out{{"XLINGS_PROJECT_DIR", s.declaration.parent_path().string()}};
+    const auto file = s.declaration.filename().string();
+    if (file != "xlings.toml" && file.starts_with("xlings.") && file.ends_with(".toml"))
+        out.emplace_back("XLINGS_PROJECT_SUBOS", file.substr(7, file.size() - 7 - 5));
+    return out;
+}
+
 void set_build_program_path(mcpp::build::BuildProgramEnv& env, PrepareState& state) {
     env.toolsBin = state.projectSubosBin;
+    env.toolsVars = stated_environment_vars(state);
     // Before the early pass (a toolchain's build program) no address is
     // provisioned, and the stated directories are the tools already built.
     env.statedToolDirs = stated_tool_dirs(state, state.statedXlingsSpecs);
@@ -257,8 +274,9 @@ void set_build_program_path(mcpp::build::BuildProgramEnv& env, PrepareState& sta
 
 static std::expected<void, std::string> step13_runner_and_xlings(PrepareState& state, BuildContext& ctx) {
     ctx.statedEnvironmentBin = state.projectSubosBin;
+    ctx.statedEnvironmentVars = stated_environment_vars(state);
     ctx.plan.statedEnvironment = state.runtimeBindingSnapshot.selection.mode
-        == mcpp::provider::runtime::RuntimeSelection::Mode::NamedSubos;
+        != mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault;
     // Where a runner may find the programs this project declared (#544). The
     // same resolution `fillXpkgDirs` hands to build programs, kept as
     // directories rather than env vars because the reader is mcpp's own
@@ -313,7 +331,7 @@ static std::expected<void, std::string> step13_runner_and_xlings(PrepareState& s
             if (auto cfg = state.get_cfg(true)) {
                 if (auto pv = provision_xlings_addresses(
                         **cfg, fromGraph, *state.root,
-                        "[xlings.workspace] entries declared by dependencies");
+                        "[xlings.dependencies] entries declared by dependencies");
                     !pv) return std::unexpected(pv.error());
             }
         }
@@ -605,7 +623,7 @@ static std::expected<void, std::string> step13_make_plan(PrepareState& state, Bu
             if (source.empty() || commands.empty()) return;
             auto inv = mcpp::build::recover_invocation(
                 commands, source, state.tc->binaryPath, sm.cacheDir,
-                mcpplibs::os::is_windows);
+                (mcpplibs::os::host() == mcpplibs::os::platform::windows));
             if (!inv) {
                 state.planNotes.push_back({"MCPP_BUILD_DATABASE_STD_UNIT_UNDESCRIBED",
                     std::format("no command that builds the {} module names its "
@@ -765,8 +783,8 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
         auto const& bc = ctx.plan.manifest.buildConfig;
         const auto format = dist::format_for(
             state.tc->targetTriple,
-            mcpplibs::os::is_windows ? dist::Format::Pe
-            : mcpplibs::os::is_macos ? dist::Format::MachO
+            (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? dist::Format::Pe
+            : (mcpplibs::os::host() == mcpplibs::os::platform::macos) ? dist::Format::MachO
                                        : dist::Format::Elf);
         const bool privateCopy =
             dist::stated_shared_library_contract(bc.cxxRuntime, bc.cxxRuntimeShared,
@@ -852,8 +870,8 @@ static std::expected<void, std::string> step13_cxx_process_runtime(PrepareState&
         auto const& bc = ctx.plan.manifest.buildConfig;
         const auto format = dist::format_for(
             state.tc->targetTriple,
-            mcpplibs::os::is_windows ? dist::Format::Pe
-            : mcpplibs::os::is_macos ? dist::Format::MachO
+            (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? dist::Format::Pe
+            : (mcpplibs::os::host() == mcpplibs::os::platform::macos) ? dist::Format::MachO
                                        : dist::Format::Elf);
         const dist::CxxSharedLoad load{
             .program = mcpp::build::image_loads_cxx_shared_library(
@@ -990,9 +1008,10 @@ static std::expected<void, std::string> step13_cxx_process_runtime(PrepareState&
                 "once per image: measured on macOS, an exception of such a class thrown "
                 "in the library is not caught by that class in the program, and two "
                 "error categories compare unequal",
-                "state one runtime for the process, for example [build] cxx_runtime = "
-                "\"host-coupled\", when objects cross the boundary as exceptions or as "
-                "libc++ values compared by identity");
+                "keep exceptions and error categories of the standard library within one "
+                "image; [build] cxx_runtime = \"host-coupled\" makes one runtime for the "
+                "process, but compiles against the toolchain's libc++ headers and links "
+                "the system's libc++, which lacks what is newer (docs/20)");
         }
 
         // F1. A static package that several images reach. Refused where the
@@ -1145,8 +1164,27 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     }
     // THE ARTIFACT'S RUNTIME: the stated base's, when one re-derived it
     // (design 2026-10-23 §4.6), else the binding the compiler runs on.
-    const auto& artifactRuntime = state.targetRuntimeBinding
+    auto artifactRuntime = state.targetRuntimeBinding
         ? *state.targetRuntimeBinding : state.runtimeBindingSnapshot;
+    // THE ENVIRONMENT A PAYLOAD WAS INSTALLED INTO IS WHERE ITS RUN-TIME
+    // DEPENDENCIES ARE (mcpp#1081). A package of the project's own index is
+    // installed through the project's environment, and so is what it needs at
+    // run time (`deps.runtime`); the machine's view does not have them. That
+    // environment's library view follows the machine's on the search the link
+    // writes and the validation reads, which are one list. Measured: a
+    // redirected `compat` index's `libGL.so.1` was installed under the project
+    // and reported unreachable 72 times, while the same descriptors from the
+    // published index built clean.
+    if (state.projectEnvironmentInstalled && !artifactRuntime.searchDirs.empty()) {
+        const auto& layout = mcpp::provider::layout();
+        std::error_code ec;
+        for (auto const& environment : layout.environments(layout.project_home(state.projectIndexRoot())))
+            for (auto const* lib : {"lib64", "lib"})
+                if (const auto dir = (environment / lib).lexically_normal();
+                    std::filesystem::is_directory(dir, ec)
+                    && std::ranges::find(artifactRuntime.searchDirs, dir) == artifactRuntime.searchDirs.end())
+                    artifactRuntime.searchDirs.push_back(dir);
+    }
     ctx.plan.runtimeBinding = artifactRuntime;
     mcpp::build::merge_runtime_binding_contract(ctx.plan, artifactRuntime);
     // The project's copy of the compile database, where its manifest (or the
@@ -1284,7 +1322,9 @@ static std::expected<void, std::string> step13_build_graph_actions(PrepareState&
             // The build's contract (design 2026-10-29 §8.1), beside the
             // configuration's compile database; see `write_build_contract`.
             rep("${mcpp.contract}",   (ctx.plan.outputDir / "mcpp-contract.json").generic_string());
-            // The engine's own executable, absolute (2026.9.13.1+). An action
+            // The engine, absolute (2026.9.13.1+): the build directory's link to
+            // it (mcpp.build.graph_engine), a program whether mcpp is one or an
+            // ok image a runner starts (design 2026-12-18 D9). An action
             // whose command is an argv with no shell has no portable way to
             // copy, touch or compare a file, and the engine is the one
             // program present wherever a build runs -- the reason a `check`
@@ -1295,7 +1335,8 @@ static std::expected<void, std::string> step13_build_graph_actions(PrepareState&
             // wrapper's: a version change regenerates build.ninja, and a
             // binary moved under an unchanged version leaves a stale path,
             // exactly as it would for the compiler.
-            rep("${mcpp.self}",       mcpp::invocation::self_exe_path().generic_string());
+            rep("${mcpp.self}",       mcpp::build::graph_engine::link(ctx.plan.outputDir,
+                                          mcpp::build::cache_key::kCacheEpoch).generic_string());
             // ABSOLUTE, unlike `${mcpp.target_file:}` and for the same reason
             // stated the other way round: the staged tree lives outside the
             // build directory and no ninja edge produces it, so there is no
@@ -2147,7 +2188,9 @@ static void step13_report_packages(PrepareState& state, BuildContext& ctx) {
             // namespace, otherwise the index that does is named.
             const auto ns = m.package.namespace_.empty()
                 ? std::string(mcpp::pm::kDefaultNamespace) : m.package.namespace_;
-            const auto* index = state.findIndexForNs ? state.findIndexForNs(ns) : nullptr;
+            const auto shortName = m.package.name.starts_with(ns + ".")
+                ? m.package.name.substr(ns.size() + 1) : m.package.name;
+            const auto* index = state.index_route(nullptr).find_for({ .namespace_ = ns, .shortName = shortName });
             const bool official = index == nullptr || index->is_builtin();
             p.subject = p.name.empty() ? key : p.name;
             p.detail  = versioned(m, official ? std::string{} : std::format("index {}", index->name));

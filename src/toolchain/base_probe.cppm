@@ -298,7 +298,7 @@ locate_apple(const Statement& s, std::string_view name) {
             const auto env = mcpp::invocation::get("SDKROOT");
             return std::unexpected(std::format(
                 "looked in: SDKROOT ({}){}", env.value_or("unset"),
-                mcpplibs::os::is_macos ? ", xcrun, xcode-select and the standard locations" : ""));
+                (mcpplibs::os::host() == mcpplibs::os::platform::macos) ? ", xcrun, xcode-select and the standard locations" : ""));
         }
         sdk.root = *found;
     }

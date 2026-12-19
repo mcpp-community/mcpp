@@ -7,8 +7,13 @@ import mcpp.ui;
 import mcpp.home;
 import mcpp.run;
 import mcpplibs.os.platform;
+import libxlings.worker;
 
 int main(int argc, char* argv[]) {
+    // The registry's library starts this program again as the worker of a fenced hook (design
+    // 2026-12-18 §5.4, D8): such a start is the library's, before anything of mcpp's runs.
+    if (libxlings::worker::claims(argc, argv)) return libxlings::worker::run(argc, argv);
+
     // Before anything is started or written: the requests to end are taken
     // over by the watcher that ends mcpp in order (design 2026-10-26 §25.5).
     mcpp::run::install();
@@ -75,7 +80,7 @@ int main(int argc, char* argv[]) {
     // guards against. A CLI tool needs no destructor-based cleanup; skip
     // static dtors entirely. _Exit bypasses atexit handlers too, so flush
     // the standard streams explicitly first.
-    if constexpr (mcpplibs::os::is_macos) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::macos) {
         std::cout.flush();
         std::cerr.flush();
         std::_Exit(rc);

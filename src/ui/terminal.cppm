@@ -200,7 +200,7 @@ bool can_move_cursor(Stream s) {
     if (mcpp::invocation::get("TERM") == "dumb") return false;
     // A POSIX terminal is taken to obey them; a console is asked, and is
     // switched to virtual terminal processing by the asking.
-    if constexpr (os::is_windows) return os::terminal::sequences(stream_of(s));
+    if (os::host() == os::platform::windows) return os::terminal::sequences(stream_of(s));
     else return true;
 }
 
@@ -236,7 +236,7 @@ bool write_through_os(Stream s, std::string_view bytes) {
 
 void write(Stream s, std::string_view text) {
     if (text.empty()) return;
-    if constexpr (os::is_windows) {
+    if (os::host() == os::platform::windows) {
         if (is_terminal(s)) {
             std::fflush(file_of(s));
             if (write_through_os(s, text)) return;
@@ -258,7 +258,7 @@ void write_frame(Stream s, std::string_view bytes) {
     // One write of the whole frame (repeated by the library only for a
     // partial write or an interruption); on Windows only to a console, the
     // C runtime's text mode keeping the line ends of anything else.
-    if (!os::is_windows || is_terminal(s))
+    if (os::host() != os::platform::windows || is_terminal(s))
         if (write_through_os(s, bytes)) return;
     std::fwrite(bytes.data(), 1, bytes.size(), file_of(s));
     std::fflush(file_of(s));
@@ -269,6 +269,8 @@ bool same_terminal() {
 }
 
 bool ambiguous_wide(Stream s) {
+    // Native Windows only: an ok image reaches no Win32 function, and mcpplibs.os leaves the
+    // code pages, long paths, the registry and the drives undefined there (okrun's affair).
     if constexpr (os::is_windows) {
         const unsigned cp = os::windows::console_output_code_page(s == Stream::Err);
         if (cp == 932 || cp == 936 || cp == 949 || cp == 950) return true;
@@ -283,7 +285,7 @@ bool ambiguous_wide(Stream s) {
 }
 
 bool unicode_capable() {
-    if constexpr (os::is_windows) {
+    if (os::host() == os::platform::windows) {
         for (const char* name : {"WT_SESSION", "TERM_PROGRAM"})
             if (mcpp::invocation::get(name)) return true;
         return false;

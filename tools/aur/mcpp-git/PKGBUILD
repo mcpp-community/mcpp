@@ -22,16 +22,16 @@ pkgdesc="Modern C++ build & package management tool (git master)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/mcpp-community/mcpp"
 license=('Apache-2.0')
-# mcpp/xlings are statically linked; git is used for package-index sync.
+# mcpp is statically linked (it links the xlings library); git is used for
+# package-index sync.
 depends=('git')
-# mcpp-bin is the bootstrap compiler; it also supplies the bundled xlings we
-# ship at runtime. git is needed for toolchain/index sync during the build.
+# mcpp-bin is the bootstrap compiler. git is needed for toolchain/index sync
+# during the build.
 makedepends=('mcpp-bin' 'git')
 # mcpp-bin / mcpp-m = the same tool (mutually exclusive); mcpp = the C
 # preprocessor that also owns /usr/bin/mcpp.
 conflicts=('mcpp-bin' 'mcpp-m' 'mcpp')
-# We strip the built ELF ourselves; don't let makepkg re-strip the vendored
-# xlings binary (a prebuilt third-party artifact).
+# We strip the built ELF ourselves.
 options=('!strip')
 
 source=("mcpp::git+https://github.com/mcpp-community/mcpp.git"
@@ -61,11 +61,10 @@ build() {
         *) echo "unsupported CARCH: $CARCH" >&2; return 1 ;;
     esac
 
-    # Bootstrap with mcpp-bin's real binary (not its /usr/bin wrapper, which
-    # would force MCPP_HOME into the user's home). Keep the build sandbox
-    # self-contained under $srcdir and reuse mcpp-bin's bundled xlings.
+    # Bootstrap with mcpp-bin's own launcher (not its /usr/bin wrapper, which
+    # would force MCPP_HOME into the user's home). Keep the build's home
+    # self-contained under $srcdir.
     export MCPP_HOME="${srcdir}/.mcpp-home"
-    export MCPP_VENDORED_XLINGS="/opt/mcpp/registry/bin/xlings"
 
     /opt/mcpp/bin/mcpp build --target "$_target"
 
@@ -75,17 +74,15 @@ build() {
     # Debug info on a static ELF balloons it ~7×; strip with the native tool.
     strip "$_artifact"
 
-    # Stash artifact + the vendored xlings for package() (which has no /opt
-    # guarantees beyond makedepends being installed).
+    # Stash the artifact for package() (which has no /opt guarantees beyond
+    # makedepends being installed).
     install -Dm755 "$_artifact" "${srcdir}/stage/bin/mcpp"
-    install -Dm755 /opt/mcpp/registry/bin/xlings "${srcdir}/stage/registry/bin/xlings"
 }
 
 package() {
     # Same /opt + wrapper layout as mcpp-bin / mcpp-m (see tools/aur/README.md
     # for why the per-user wrapper exists instead of a /usr/bin symlink).
-    install -Dm755 "${srcdir}/stage/bin/mcpp"            "${pkgdir}/opt/mcpp/bin/mcpp"
-    install -Dm755 "${srcdir}/stage/registry/bin/xlings" "${pkgdir}/opt/mcpp/registry/bin/xlings"
+    install -Dm755 "${srcdir}/stage/bin/mcpp" "${pkgdir}/opt/mcpp/bin/mcpp"
 
     install -Dm755 "${srcdir}/mcpp.sh" "${pkgdir}/usr/bin/mcpp"
 

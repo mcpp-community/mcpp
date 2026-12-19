@@ -62,7 +62,7 @@ git 克隆（[05 —— 依赖](05-dependencies.md)，「离线构建与 mcpp fe
 
 mcpp 是一个**工作空间**。`modules/` 下是引擎 import 的十个包；`src/` 是
 引擎本身。操作系统经由 [mcpplibs.os](https://github.com/mcpplibs/os) 访问；
-mcpp 按系统保留的唯一原语（各版本 mcpp 共用的锁）位于 `src/native/`。
+mcpp 没有按系统选择的源文件。
 
 ```
 modules/                  workspace members, imported by src/

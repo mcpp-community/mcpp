@@ -115,11 +115,13 @@ widget = { version = "1.0", backend = "glfw_opengl3" }  # Sugar for: features=["
 `branch` 是会移动的。首次构建把分支解析成一个 commit 并写进 `mcpp.lock`,
 此后每次构建都重新构建**那个** commit —— lock 是权威来源而不是缓存提示，
 所以删掉 `~/.mcpp/git` 或换一台机器，都不会静默切换到更新的分支头。工程经由
-其他包间接依赖的分支同样如此（2026.10.26.2+），以包的限定名记录。要用新的
-分支头，必须显式请求：
+其他包间接依赖的分支同样如此（2026.10.26.2+），以包的限定名记录。一次构建中，
+一个分支对它所在仓库的每个包只是一个 commit *（2026.12.20.1 起）*：取 lock 中其中任一个包的
+commit，否则取第一个包从远端读到的 commit；因此以选择（`-p`）写出、只含该仓库一个包的
+lock 也让其余的包停在它的 commit 上。要用新的分支头，必须显式请求：
 
 ```bash
-mcpp update mylib     # drop the recorded commit; the next build re-resolves it
+mcpp update mylib     # drop the recorded commit of mylib's branch; the next build re-resolves it
 mcpp update           # same, for every dependency
 ```
 
@@ -249,13 +251,19 @@ mcpplibs.os = { version = "0.4.4", override = true }
 
 `path` 或 `git` 依赖就是它的 manifest 所声明的那个包，与指向它的键无关。来源
 已经固定了包，所以裸键只表示短名：它不表示 `mcpplibs`，采用 manifest 声明的
-命名空间，也不告警。
+命名空间。manifest 声明另一个命名空间时，裸键是按名字取包，这一读法已弃用
+*（2026.12.20.1 起）*：在可编辑的 manifest 处告警，并写出应写的键（docs/51，`path-dependency-by-name`）。
 
 ```toml
 # comp/mcpp.toml; fw/mcpp.toml declares namespace = "huxdemo"
 [dependencies]
-fw = { path = "../fw" }            # huxdemo.fw is used; no warning
+fw         = { path = "../fw" }    # huxdemo.fw is used; deprecated
+huxdemo.fw = { path = "../fw" }    # the key is the identity
 ```
+
+图中另有一个同名的包时，这一读法有歧义，被拒绝 *（2026.12.20.1 起）*：`i18n = { path = "modules/i18n" }`
+指向声明 `xlings.i18n` 的 manifest，而图中还有 `luban.i18n`，构建以 `[dependency-key-identity]`
+结束，写出两个身份与应写的键。写出的命名空间与 manifest 声明的不同的键同样如此。
 
 写出命名空间的键（`[dependencies.<ns>]` 表或带点的键）声明了一个身份，而声明了另一个
 身份的 manifest 与之矛盾。此时仍采用 manifest 声明的身份，并在解析完成之后按声明它的
@@ -279,6 +287,13 @@ warning: mcpp.toml names 2 dependencies in namespace acme, and the manifests the
 命名空间，于是在这样一个目录上使用两个不同命名空间的键，就是同一来源上的两个
 身份：构建在扫描之前被拒绝，点名二者；修正方式是在该 manifest 中声明
 `namespace`，或两处写同一个键。`version` 依赖不受影响，它的身份就是键。
+
+### 每份副本中是同一个来源 *（2026.12.20.1 起）*
+
+经路径到达的包，无论从哪里读取都是一个来源：工程的树中的一个目录；git 仓库的一个提交，
+路径在它的检出之内；索引归档（按条目所述的 sha256），路径在它的载荷之内。同一仓库的多个
+索引条目指向同一个归档，各自解包；归档中两个成员之间的路径边在每份副本中都指向同一个包，
+不给出来源覆盖的告警。按版本的请求与归档内的路径边，在该版本的条目就是这个归档时指向同一个包。
 
 ### git 仓库中的一个包（mcpp 2026.9.16.1+）
 

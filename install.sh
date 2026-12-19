@@ -7,15 +7,20 @@
 # Optional env knobs:
 #   MCPP_VERSION   — pin a specific version (default: latest)
 #   MCPP_PREFIX    — install root (default: $HOME/.mcpp)
+#   MCPP_MIRROR    — CN to try the GitCode mirror first
+#   MCPP_BUNDLE    — install this local bundle instead of downloading one (its
+#                    `.sha256` beside it is checked when present)
 #   MCPP_NO_PATH   — set to skip shell-rc PATH editing
 #
-# Layout afterwards (PREFIX = $HOME/.mcpp by default):
-#   $PREFIX/bin/{mcpp,xlings}     ← binary + pinned bundled xlings
-#   $PREFIX/registry/             ← seeded on first `mcpp` invocation
-#   $PREFIX/...                   ← mcpp's full self-contained tree
+# What is installed: the openkal bundle (design 2026-12-18 §5.6), one archive
+# for every supported system. Its launcher `bin/mcpp` starts the runner of this
+# machine (`libexec/okrun/<os>-<arch>/okrun`) with the image of its
+# architecture (`lib/<arch>/mcpp.oke`). A version released before the bundle
+# has no such asset; it is installed from its platform archive, as before.
 #
-# mcpp resolves MCPP_HOME from the binary's location, so $PREFIX IS the
-# home — no env var is required after install.
+# mcpp resolves MCPP_HOME from where it was unpacked, so $PREFIX IS the home —
+# no env var is required after install.
+
 set -euo pipefail
 
 REPO="mcpp-community/mcpp"
@@ -23,89 +28,94 @@ VERSION="${MCPP_VERSION:-latest}"
 PREFIX="${MCPP_PREFIX:-$HOME/.mcpp}"
 
 # ---- platform detection ---------------------------------------------------
-# OS+arch → release asset platform tag. Linux reports the arch as aarch64;
-# macOS reports it as arm64 (Apple). Arch Linux et al. are distro-agnostic here
-# (uname-based), so x86_64 and aarch64 Arch both work.
+# The bundle's runners: Linux and macOS on x86_64 and aarch64. PLAT names the
+# platform archive of a version released before the bundle.
 uname_s=$(uname -s)
 uname_m=$(uname -m)
 case "${uname_s}-${uname_m}" in
     Linux-x86_64)                 PLAT="linux-x86_64"  ;;
     Linux-aarch64 | Linux-arm64)  PLAT="linux-aarch64" ;;   # aarch64 / arm64 alias
     Darwin-arm64)                 PLAT="macosx-arm64"  ;;
+    Darwin-x86_64)                PLAT="macosx-x86_64" ;;   # the bundle only
     *)
         echo "error: unsupported platform ${uname_s}-${uname_m}." >&2
-        echo "       Currently supported: linux-x86_64, linux-aarch64, macosx-arm64." >&2
-        echo "       Build from source instead:" >&2
-        echo "       https://github.com/${REPO}#从源码构建开发者" >&2
+        echo "       Supported: Linux x86_64 and aarch64, macOS arm64 and x86_64; Windows installs through xlings." >&2
+        echo "       Build from source instead: https://github.com/${REPO}/blob/main/docs/90-build-from-source.md" >&2
         exit 1
         ;;
 esac
 
-# ---- resolve + fetch (mirror-aware: GitHub GLOBAL → GitCode CN) ------------
-# Most users hit GitHub. On networks where GitHub is blocked/slow (e.g. CN,
-# Termux) we fall back to the GitCode mirror (xlings-res/mcpp), so the same
-# one-liner works without a manual --mirror flag. MCPP_MIRROR=CN forces GitCode.
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 GH_REL="https://github.com/${REPO}/releases"
 GTC_API="https://api.gitcode.com/api/v5/repos/xlings-res/mcpp"
 GTC_DL="https://gitcode.com/xlings-res/mcpp/releases/download"
-# curl is the installer's existing transport. Bound both mirrors and metadata;
-# 1 B/s is its smallest nonzero low-speed threshold, over a 30-second window.
+
+# A transfer that stalls (under 1 byte/s for 30 s) or a connection that does not
+# open in 8 s fails, so a dead mirror hands over to the next one; the bundle has
+# a generous ceiling, a metadata request a short one.
 CURL_TRANSFER=(--connect-timeout 8 --speed-limit 1 --speed-time 30)
 CURL_ARCHIVE=("${CURL_TRANSFER[@]}" --max-time 10800)
 CURL_METADATA=("${CURL_TRANSFER[@]}" --max-time 120)
 
+# ---- download: the bundle, else a version's platform archive ---------------
+get() {   # get <url> <label>: the archive into $WORK/mcpp.tar.gz
+    echo ":: Trying $2: $1"
+    curl --fail --location --silent --show-error "${CURL_ARCHIVE[@]}" -o "$WORK/mcpp.tar.gz" "$1"
+}
+
 fetch_github() {
-    local url
+    local base names name
     if [[ "$VERSION" == "latest" ]]; then
-        url="${GH_REL}/latest/download/mcpp-${PLAT}.tar.gz"   # versionless alias
+        base="${GH_REL}/latest/download"
+        names=("mcpp-openkal-bundle.tar.gz" "mcpp-${PLAT}.tar.gz")         # versionless aliases
     else
-        url="${GH_REL}/download/v${VERSION}/mcpp-${VERSION}-${PLAT}.tar.gz"
+        base="${GH_REL}/download/v${VERSION}"
+        names=("mcpp-${VERSION}-openkal-bundle.tar.gz" "mcpp-${VERSION}-${PLAT}.tar.gz")
     fi
-    echo ":: Trying GitHub: ${url}"
-    if curl --fail --location --silent --show-error \
-            "${CURL_ARCHIVE[@]}" -o "$WORK/mcpp.tar.gz" "$url"; then
-        SHA_URL="${url}.sha256"; SOURCE="GitHub"; return 0
-    fi
+    for name in "${names[@]}"; do
+        if get "${base}/${name}" GitHub; then SHA_URL="${base}/${name}.sha256"; SOURCE="GitHub"; return 0; fi
+    done
     return 1
 }
 
 fetch_gitcode() {
-    local ver="$VERSION"
+    local ver="$VERSION" name
     if [[ "$ver" == "latest" ]]; then
-        # GitCode has no 'latest' redirect — resolve the highest release tag.
-        # per_page=100: the default page (20) lists oldest-first and misses
-        # recent versions, so a plain sort would pick a stale release.
         ver=$(curl --fail --location --silent "${CURL_METADATA[@]}" \
                 "${GTC_API}/releases?per_page=100" 2>/dev/null \
               | grep -oE '"tag_name":"[^"]+"' | sed 's/.*:"//; s/"$//' \
               | sort -V | tail -1)
         [[ -z "$ver" ]] && { echo "error: cannot resolve latest from GitCode" >&2; return 1; }
     fi
-    local url="${GTC_DL}/${ver}/mcpp-${ver}-${PLAT}.tar.gz"
-    echo ":: Trying GitCode (CN mirror): ${url}"
-    if curl --fail --location --silent --show-error "${CURL_ARCHIVE[@]}" -o "$WORK/mcpp.tar.gz" "$url"; then
-        SHA_URL="${url}.sha256"; SOURCE="GitCode"; VERSION="$ver"; return 0
-    fi
+    for name in "mcpp-${ver}-openkal-bundle.tar.gz" "mcpp-${ver}-${PLAT}.tar.gz"; do
+        if get "${GTC_DL}/${ver}/${name}" "GitCode (CN mirror)"; then
+            SHA_URL="${GTC_DL}/${ver}/${name}.sha256"; SOURCE="GitCode"; VERSION="$ver"; return 0
+        fi
+    done
     return 1
 }
 
 SOURCE="" SHA_URL=""
-if [[ "${MCPP_MIRROR:-}" == "CN" ]]; then
+if [[ -n "${MCPP_BUNDLE:-}" ]]; then
+    cp "$MCPP_BUNDLE" "$WORK/mcpp.tar.gz"
+    SOURCE="$MCPP_BUNDLE"
+    [[ -f "${MCPP_BUNDLE}.sha256" ]] && cp "${MCPP_BUNDLE}.sha256" "$WORK/mcpp.sha256"
+elif [[ "${MCPP_MIRROR:-}" == "CN" ]]; then
     fetch_gitcode || fetch_github || { echo "error: download failed (GitCode + GitHub)" >&2; exit 1; }
 else
     fetch_github || { echo ":: GitHub unavailable — falling back to GitCode (CN mirror)"; fetch_gitcode; } \
         || { echo "error: download failed (GitHub + GitCode)" >&2; exit 1; }
 fi
-echo ":: Downloaded from ${SOURCE}"
-# .sha256 sidecar is GitHub-only; GitCode mirror ships tarballs without it.
-curl --fail --location --silent --show-error "${CURL_METADATA[@]}" -o "$WORK/mcpp.sha256" "$SHA_URL" 2>/dev/null || {
-    echo "warning: no .sha256 sidecar (${SOURCE}), skipping verification" >&2
-}
+echo ":: Using ${SOURCE}"
 
-# ---- verify ---------------------------------------------------------------
+# ---- sha256 verification ----------------------------------------------------
+if [[ -n "$SHA_URL" ]]; then
+    curl --fail --location --silent --show-error "${CURL_METADATA[@]}" -o "$WORK/mcpp.sha256" "$SHA_URL" 2>/dev/null || {
+        echo "warning: no .sha256 sidecar (${SOURCE}), skipping verification" >&2
+    }
+fi
 if [[ -s "$WORK/mcpp.sha256" ]]; then
     expected=$(awk '{print $1}' "$WORK/mcpp.sha256")
     if command -v sha256sum >/dev/null 2>&1; then
@@ -122,15 +132,14 @@ if [[ -s "$WORK/mcpp.sha256" ]]; then
     echo ":: sha256 verified"
 fi
 
-# ---- install --------------------------------------------------------------
-# Tarball entries live under a single `<tarball-stem>/` directory so
-# extraction lands a self-contained tree. We strip that wrapper here so
-# files end up directly under $PREFIX (not $PREFIX/<stem>/...).
+# ---- install ----------------------------------------------------------------
+# Every archive wraps its contents in one directory, stripped here: $PREFIX
+# holds bin/, lib/, libexec/ (or a platform archive's tree) directly.
 mkdir -p "$PREFIX"
 echo ":: Extracting to $PREFIX"
 tar -xzf "$WORK/mcpp.tar.gz" -C "$PREFIX" --strip-components=1
 
-# ---- PATH integration -----------------------------------------------------
+# ---- PATH -------------------------------------------------------------------
 if [[ -z "${MCPP_NO_PATH:-}" ]]; then
     rc=""
     case "${SHELL##*/}" in
@@ -157,7 +166,6 @@ if [[ -z "${MCPP_NO_PATH:-}" ]]; then
     fi
 fi
 
-# ---- verify install -------------------------------------------------------
 echo
 "$PREFIX/bin/mcpp" --version
 echo

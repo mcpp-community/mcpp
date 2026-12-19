@@ -3,15 +3,15 @@ description: >
   Restore the shared CI cache lineage (mcpp sandbox and xlings) and bootstrap
   a released mcpp via xlings. Exports MCPP and XLINGS_BIN.
 
-  The caches are RESTORED here and never saved. One job per host writes them,
-  the build job of .github/workflows/build.yml, and only on a push to main
-  (rule R3 of .agents/docs/2026-10-02-pr-ci-acceleration-and-the-toolchain-
-  specification-design.md). Before that rule every job that used this action
-  saved the same key on success: thirty-four to forty-two saves per pull
-  request against a 10 GB repository limit, parallel saves of one key racing
-  each other, and the main lineage evicted within forty minutes (measured
-  2026-10-01). The keys are outputs so that the one writer saves exactly what
-  was restored.
+  One job per host writes the caches, the build job of
+  .github/workflows/build.yml, and only on a push to main (rule R3 of
+  .agents/docs/2026-10-02-pr-ci-acceleration-and-the-toolchain-
+  specification-design.md): it saves the sandbox by the key this action
+  outputs and passes `save-xlings-cache` for ~/.xlings; every other job only
+  restores. Before that rule every job that used this action saved the same
+  key on success: thirty-four to forty-two saves per pull request against a
+  10 GB repository limit, parallel saves of one key racing each other, and the
+  main lineage evicted within forty minutes (measured 2026-10-01).
 
   `target/` is no longer cached. A restored `target/` made no build
   incremental: on an exact hit ninja still ran 830 of 830 edges, while the
@@ -19,16 +19,20 @@ description: >
 
 inputs:
   xlings-version:
-    description: xlings release to bootstrap from
+    description: xlings release to bootstrap from, or latest
     required: false
-    # Must equal `pinned::kXlingsVersion` in src/provider/xlings/xlings.cppm — enforced by
-    # .github/tools/check_version_pins.sh, not by this comment. (The previous
-    # comment here listed the files to keep in lock-step, and that list was
-    # already incomplete; that is why the check exists.)
-    #
-    # The floor is the pin itself: mcpp uses no provider below it, and the
-    # pin's comment in xlings.cppm states what each floor added.
-    default: '2026.12.5.3'
+    # The newest release: the package index serves a client only at or above its floor
+    # (xim-pkgindex `index-compat.json`, `requires.xlings.min`), which never exceeds the newest
+    # xlings. Measured: a pinned 2026.12.5.3 fell below the floor and the index answered from an
+    # older snapshot without the newest mcpp. mcpp links libxlings and pins no xlings program; the
+    # bootstrap's own pin is the mcpp of .xlings.json.
+    default: 'latest'
+  save-xlings-cache:
+    description: >
+      Save ~/.xlings at the end of the job (true or false). One job per host writes it, the build
+      job of .github/workflows/build.yml on a push to main (rule R3); every other job restores.
+    required: false
+    default: 'false'
 
 outputs:
   sandbox-key:
@@ -37,16 +41,26 @@ outputs:
   sandbox-hit:
     description: "'true' when the sandbox was restored by its exact key"
     value: ${{ steps.sandbox.outputs.cache-hit }}
-  xlings-key:
-    description: the exact key of the xlings cache
-    value: ${{ steps.xlings.outputs.cache-primary-key }}
-  xlings-hit:
-    description: "'true' when xlings was restored by its exact key"
-    value: ${{ steps.xlings.outputs.cache-hit }}
+  xlings-version:
+    description: the xlings release installed
+    value: ${{ steps.xlings.outputs.version }}
 
 runs:
   using: composite
   steps:
+    # xlings first: its resolved release is part of the sandbox key below.
+    # openxlings/setup-xlings installs a release (the openkal bundle, or the archive of an older
+    # one), skips it when the restored home already holds it, and keeps ~/.xlings in the Actions
+    # cache by OS, architecture, release and the .xlings.json pin; `cache-save` keeps one writer.
+    - name: Set up xlings
+      id: xlings
+      uses: openxlings/setup-xlings@v1
+      with:
+        version: ${{ inputs.xlings-version }}
+        cache: 'true'
+        cache-save: ${{ inputs.save-xlings-cache }}
+        cache-key: ci-${{ hashFiles('.xlings.json') }}
+
     # NOTE: the "-ci-" segment keeps this lineage disjoint from release.yml's
     # "-release-" caches. A bare "mcpp-sandbox-<os>-" restore prefix used to
     # match the release sandbox too, silently swapping in a differently
@@ -56,30 +70,9 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ~/.mcpp
-        # `runner.arch` IS PART OF EVERY KEY, AND WAS NOT.
-        #
-        # These caches hold INSTALLED BINARIES — `~/.xlings`, `~/.mcpp`, and
-        # `target/`. Keyed on `runner.os` alone, `Linux` names two machines, and
-        # `ubuntu-24.04-arm` restored what `ubuntu-24.04` had stored. Measured
-        # the first time this repo scheduled an arm Linux runner:
-        #
-        #     Cache hit for: xlings-Linux-v2-xl2026.8.17.2-…
-        #     …/bin/xlings: cannot execute binary file: Exec format error
-        #
-        # AND IT SURVIVED THE FIX ONE LAYER DOWN. Reading `uname -m` to pick
-        # the right tarball is correct and was not enough: the download never
-        # happened, because a cache from the other architecture was already
-        # there. A key that does not name the machine is a key that lets one
-        # machine answer for another.
-        #
-        # The xlings version is part of the LINEAGE, not just the key: mcpp
-        # vendors xlings into ~/.mcpp/registry/bin once at `self init` and
-        # never revisits it (acquire_xlings_binary returns early when the file
-        # exists). With the version only in the key, restore-keys would hand a
-        # sandbox built by an OLDER xlings to a newer bootstrap, and the
-        # sandbox — which is what actually resolves dependencies — would
-        # silently stay behind (observed: a 0.4.30 sandbox surviving under a
-        # 0.4.69 bootstrap for weeks).
+        # `runner.arch` is part of every key: the caches hold installed binaries, and keyed on
+        # `runner.os` alone `ubuntu-24.04-arm` restored what `ubuntu-24.04` stored
+        # (`cannot execute binary file: Exec format error`, the first arm Linux run).
         # ci.yml is part of the key because it names the toolchains the build
         # job installs before it saves (`prewarm`): a sandbox saved under an
         # unchanged key would never gain one added there.
@@ -91,209 +84,39 @@ runs:
         # names revision 4's path (`binding-own-home/200`), and every pack leg
         # installed it again (test 992 reached its 600 s). A new prefix starts
         # one sandbox from nothing, which installs what the index holds now.
-        key: mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci2-xl${{ inputs.xlings-version }}-${{ hashFiles('mcpp.toml', '.xlings.json', '.github/workflows/ci.yml') }}
+        key: mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci2-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('mcpp.toml', '.xlings.json', '.github/workflows/ci.yml') }}
         restore-keys: |
-          mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci2-xl${{ inputs.xlings-version }}-
+          mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci2-xl${{ steps.xlings.outputs.version }}-
 
-    - name: Restore xlings
-      id: xlings
-      uses: actions/cache/restore@v4
-      with:
-        path: ~/.xlings
-        key: xlings-${{ runner.os }}-${{ runner.arch }}-v2-xl${{ inputs.xlings-version }}-${{ hashFiles('.xlings.json') }}
-        restore-keys: |
-          xlings-${{ runner.os }}-${{ runner.arch }}-v2-xl${{ inputs.xlings-version }}-
-
-    - name: Bootstrap mcpp via xlings (unix)
-      if: runner.os != 'Windows'
+    - name: Bootstrap mcpp via xlings
       shell: bash
       env:
         XLINGS_NON_INTERACTIVE: '1'
-        XLINGS_VERSION: ${{ inputs.xlings-version }}
         GITHUB_TOKEN: ${{ github.token }}
+        XLINGS_HOME_DIR: ${{ steps.xlings.outputs.home }}
       run: |
         REPO_DIR="$(pwd)"
-        # Always install the pinned version — the cache may hold an older
-        # xlings whose sysroot/packages are incompatible.
-        # THE ARCHITECTURE IS READ, NOT ASSUMED. This branched on the OS
-        # alone and named `linux-x86_64` for every non-Darwin host, which is
-        # invisible until a Linux runner is not x86_64. Measured on
-        # `ubuntu-24.04-arm`, the first time this repo scheduled one:
-        #
-        #     .../xlings-2026.8.17.2-linux-x86_64/subos/default/bin/xlings:
-        #       cannot execute binary file: Exec format error
-        #     Process completed with exit code 126
-        #
-        # xlings has published `linux-aarch64` all along; nothing here asked
-        # for it. `ci-aarch64-fresh-install.yml` never hit this because it
-        # bootstraps through `quick_install.sh`, which does read the arch.
-        case "$(uname -s)" in
-          Darwin) tarball="xlings-${XLINGS_VERSION}-macosx-arm64.tar.gz" ;;
-          *)
-            case "$(uname -m)" in
-              aarch64|arm64) xa=aarch64 ;;
-              *)             xa=x86_64  ;;
-            esac
-            tarball="xlings-${XLINGS_VERSION}-linux-${xa}.tar.gz" ;;
-        esac
-        # FAST PATH: the xlings cache already holds the pinned version, so the
-        # tarball fetch + extract + `self install` are skipped. Without this
-        # guard every job of every CI run paid the download and the extract,
-        # measured at 5 to 30 seconds per job on Linux and ~30 seconds on
-        # Windows, across thirty jobs per run — about half the bootstrap-mcpp
-        # step on Windows, more the 7 seconds the unix leg pays. The cache key
-        # is `xl$VER` already; the check is the one case this guard would
-        # otherwise miss: a stale `xlings` cache from BEFORE the pin was
-        # bumped (a partial restore-key match hands the same OS/ARCH cache
-        # back, but with the previous release), or a binary that no longer runs
-        # because its dynamic loader is gone.
-        XL_BIN_PATH="$HOME/.xlings/subos/default/bin/xlings"
-        if [ -x "$XL_BIN_PATH" ]; then
-          xl_ver="$("$XL_BIN_PATH" --version 2>/dev/null | head -1 || true)"
-          if [ -n "$xl_ver" ] && echo "$xl_ver" | grep -qF "$XLINGS_VERSION"; then
-            export PATH="$HOME/.xlings/subos/default/bin:$PATH"
-            echo "$HOME/.xlings/subos/default/bin" >> "$GITHUB_PATH"
-            "$XL_BIN_PATH" --version
-            MCPP=$(bash "$REPO_DIR/.github/tools/install_pinned_mcpp.sh" "$REPO_DIR")
-            echo "system  xlings: $("$XL_BIN_PATH" --version 2>/dev/null | head -1)"
-            if [ -x "$HOME/.mcpp/registry/bin/xlings" ]; then
-              echo "sandbox xlings: $("$HOME/.mcpp/registry/bin/xlings" --version 2>/dev/null | head -1)"
-            else
-              echo "sandbox xlings: (not initialised yet)"
-            fi
-            echo "MCPP=$MCPP" >> "$GITHUB_ENV"
-            echo "XLINGS_BIN=$XL_BIN_PATH" >> "$GITHUB_ENV"
-            exit 0
-          fi
-        fi
-
-        WORK=$(mktemp -d)
-        # Retried and verified — see .github/tools/fetch_release.sh. A bare curl
-        # here was the single largest source of unexplained CI red on this repo
-        # (`curl: (52) Empty reply from server`).
-        bash "$REPO_DIR/.github/tools/fetch_release.sh" \
-          "https://github.com/d2learn/xlings/releases/download/v${XLINGS_VERSION}/${tarball}" \
-          "${WORK}/${tarball}"
-        tar -xzf "${WORK}/${tarball}" -C "${WORK}"
-        # THE TWO LINUX TARBALLS DO NOT HAVE THE SAME SHAPE, and this line
-        # named one of them. Measured on the 2026.8.17.2 assets:
-        #
-        #   linux-x86_64   → subos/default/bin/xlings   (513 entries)
-        #   linux-aarch64  → bin/xlings                 (494 entries)
-        #
-        # so fetching the right architecture — the fix immediately above — got
-        # as far as `No such file or directory`, exit 127.
-        #
-        # FOUND RATHER THAN ASSUMED, AND THE SEARCH IS BOUNDED. `-maxdepth 5`
-        # keeps it from wandering into the payload tree, and an empty result is
-        # a hard error: a bootstrap that silently continues without xlings fails
-        # forty lines later on something that reads like a different problem.
-        #
-        # CHECKED BEFORE CHANGING THE THREE HOSTS THAT ALREADY WORKED. On
-        # x86_64 this now resolves `bin/xlings` where the line before named
-        # `subos/default/bin/xlings` — and those are the same file:
-        #
-        #   subos/default/bin/xlings -> ../../../bin/xlings   (symlink)
-        #   md5 94b8e2f2… for both
-        #
-        # A find that quietly moved macOS and Windows onto a different binary
-        # would have been a worse defect than the one being fixed.
-        XL_BOOT="$(find "${WORK}/${tarball%.tar.gz}" -maxdepth 5 -type f \
-                        -name xlings -perm -u+x | head -1)"
-        [ -n "$XL_BOOT" ] || {
-          echo "::error::no xlings executable inside ${tarball}"
-          find "${WORK}/${tarball%.tar.gz}" -maxdepth 3 | head -20
-          exit 1
-        }
-        echo "bootstrap xlings: ${XL_BOOT#${WORK}/}"
-        "$XL_BOOT" self install
-        export PATH="$HOME/.xlings/subos/default/bin:$PATH"
-        echo "$HOME/.xlings/subos/default/bin" >> "$GITHUB_PATH"
-        xlings --version
+        # The home's own shim directory, where the pinned mcpp is placed; on Windows the
+        # tools take the native spelling (install_pinned_mcpp.sh says why bare names fail there).
+        home="$XLINGS_HOME_DIR"
+        exe=""; [ "$RUNNER_OS" = Windows ] && { home="$(cygpath -u "$home")"; exe=.exe; }
+        bin="$home/subos/default/bin"
+        export PATH="$bin:$PATH"
+        echo "$bin" >> "$GITHUB_PATH"
+        "$bin/xlings$exe" --version
         # xim:mcpp — pinned, NOT bare `xlings install mcpp`. One shared
         # implementation for every bootstrap point in the repo; see
         # .github/tools/install_pinned_mcpp.sh for why.
         MCPP=$(bash "$REPO_DIR/.github/tools/install_pinned_mcpp.sh" "$REPO_DIR")
-        # The SANDBOX xlings is a separate copy: mcpp vendors it into
-        # ~/.mcpp/registry/bin at `self init` and never revisits it
-        # (acquire_xlings_binary returns early when the file exists), while
-        # ~/.mcpp is restored from cache by prefix. So it can lag the system
-        # one by a lot, and it — not the system binary — is what resolves
-        # dependencies. Print both; a mismatch is worth seeing in the log.
-        echo "system  xlings: $(xlings --version 2>/dev/null | head -1)"
-        if [ -x "$HOME/.mcpp/registry/bin/xlings" ]; then
-          echo "sandbox xlings: $("$HOME/.mcpp/registry/bin/xlings" --version 2>/dev/null | head -1)"
-        else
-          echo "sandbox xlings: (not initialised yet)"
-        fi
         echo "MCPP=$MCPP" >> "$GITHUB_ENV"
-        echo "XLINGS_BIN=$HOME/.xlings/subos/default/bin/xlings" >> "$GITHUB_ENV"
-
-    - name: Bootstrap mcpp via xlings (windows)
-      if: runner.os == 'Windows'
-      shell: bash
-      env:
-        XLINGS_NON_INTERACTIVE: '1'
-        XLINGS_VERSION: ${{ inputs.xlings-version }}
-        GITHUB_TOKEN: ${{ github.token }}
-      run: |
-        REPO_DIR="$(pwd)"
-        # FAST PATH: see the unix leg for the reasoning. The cost on Windows is
-        # larger (the zip is bigger and the runner's network path to
-        # github.com is slower), measured at ~30 s per job.
-        #
-        # The fast path addresses xlings by ABSOLUTE PATH, not by bare
-        # `xlings.exe`. The cold path runs `xlings self install` first, which
-        # writes the dir into Windows PATH via `[Environment]::SetEnvironmentVariable`;
-        # without that step a bare `xlings.exe` call depends on the bash
-        # export PATH, which Git Bash re-derives from Windows on every child
-        # shell and drops the mixed-separator entry. install_pinned_mcpp.sh
-        # carries the same note.
-        XL_BIN_PATH="$USERPROFILE/.xlings/subos/default/bin/xlings.exe"
-        if [ -x "$XL_BIN_PATH" ]; then
-          xl_ver="$("$XL_BIN_PATH" --version 2>/dev/null | head -1 || true)"
-          if [ -n "$xl_ver" ] && echo "$xl_ver" | grep -qF "$XLINGS_VERSION"; then
-            export PATH="$USERPROFILE/.xlings/subos/default/bin:$PATH"
-            echo "$USERPROFILE/.xlings/subos/default/bin" >> "$GITHUB_PATH"
-            "$XL_BIN_PATH" --version
-            MCPP=$(bash "$REPO_DIR/.github/tools/install_pinned_mcpp.sh" "$REPO_DIR")
-            echo "system  xlings: $("$XL_BIN_PATH" --version 2>/dev/null | head -1)"
-            if [ -x "$USERPROFILE/.mcpp/registry/bin/xlings.exe" ]; then
-              echo "sandbox xlings: $("$USERPROFILE/.mcpp/registry/bin/xlings.exe" --version 2>/dev/null | head -1)"
-            else
-              echo "sandbox xlings: (not initialised yet)"
-            fi
-            echo "MCPP=$MCPP" >> "$GITHUB_ENV"
-            echo "XLINGS_BIN=$(cygpath -w "$XL_BIN_PATH")" >> "$GITHUB_ENV"
-            exit 0
-          fi
-        fi
-
-        WORK=$(mktemp -d)
-        zipfile="xlings-${XLINGS_VERSION}-windows-x86_64.zip"
-        # Same helper as the unix leg. This is the leg that kept failing, and a
-        # fix applied to only one of them is a fix half the CI does not get.
-        bash "$REPO_DIR/.github/tools/fetch_release.sh" \
-          "https://github.com/d2learn/xlings/releases/download/v${XLINGS_VERSION}/${zipfile}" \
-          "${WORK}/${zipfile}"
-        cd "${WORK}"
-        bash "$REPO_DIR/.github/tools/unzip.sh" "${zipfile}" .
-        "$WORK/xlings-${XLINGS_VERSION}-windows-x86_64/subos/default/bin/xlings.exe" self install
-        export PATH="$USERPROFILE/.xlings/subos/default/bin:$PATH"
-        echo "$USERPROFILE/.xlings/subos/default/bin" >> "$GITHUB_PATH"
-        xlings.exe --version
-        # Pinned install — shared implementation, see the unix leg.
-        MCPP=$(bash "$REPO_DIR/.github/tools/install_pinned_mcpp.sh" "$REPO_DIR")
-        # See the unix leg: the sandbox keeps its own vendored xlings copy.
-        echo "system  xlings: $(xlings.exe --version 2>/dev/null | head -1)"
-        if [ -x "$USERPROFILE/.mcpp/registry/bin/xlings.exe" ]; then
-          echo "sandbox xlings: $("$USERPROFILE/.mcpp/registry/bin/xlings.exe" --version 2>/dev/null | head -1)"
+        # The job's home is mcpp's own registry (design 2026-12-18 D22), as every e2e script's is
+        # (tests/e2e/mtest.toml): the xlings this action installs meets the requirement table from
+        # 2026.12.19.1, and a home a job makes would otherwise reuse it, so a job's outcome would
+        # depend on which xlings the runner got. The lanes that verify the decision do not use this
+        # action (ci-reuse.yml, ci-fresh-install.yml).
+        echo "MCPP_XLINGS_PROVIDER=builtin" >> "$GITHUB_ENV"
+        if [ "$RUNNER_OS" = Windows ]; then
+          echo "XLINGS_BIN=$(cygpath -w "$bin/xlings.exe")" >> "$GITHUB_ENV"
         else
-          echo "sandbox xlings: (not initialised yet)"
+          echo "XLINGS_BIN=$bin/xlings" >> "$GITHUB_ENV"
         fi
-        echo "MCPP=$MCPP" >> "$GITHUB_ENV"
-        echo "XLINGS_BIN=$(cygpath -w "$USERPROFILE/.xlings/subos/default/bin/xlings.exe")" >> "$GITHUB_ENV"
-
-    # Precise key on src/ + manifest so a no-source-change run lands on a full
-    # hit; layered restore-keys let partial hits keep BMI/dyndep state for a
-    # proper incremental build.

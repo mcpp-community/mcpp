@@ -56,8 +56,13 @@ void prepend_path(const std::filesystem::path& dir);
 // A program found on this invocation's PATH (with PATHEXT on Windows).
 std::optional<std::filesystem::path> which(std::string_view program);
 
-// The file this program was started from.
+// The file this program was started from: as an ok image, the image.
 std::filesystem::path self_exe_path();
+
+// What starts this program again, before its own arguments (design 2026-12-18
+// D9): its file; as an ok image started by a runner, the runner and then the
+// image; the runner alone where it carries the image. Absolute.
+std::vector<std::filesystem::path> self_command();
 
 // The identifier the system gives this process.
 long process_id();
@@ -65,6 +70,8 @@ long process_id();
 } // namespace mcpp::invocation
 
 module :private;
+
+import mcpplibs.os.fs;
 
 // mcpp.invocation over mcpplibs.os: the started environment read through
 // os::env, the statements held here.
@@ -78,7 +85,7 @@ namespace os = mcpplibs::os;
 // Names compare without case on Windows, as the system compares them.
 std::string key_of(std::string_view name) {
     std::string k(name);
-    if constexpr (os::is_windows)
+    if (os::host() == os::platform::windows)
         for (auto& c : k) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     return k;
 }
@@ -174,7 +181,7 @@ std::optional<std::filesystem::path> env_directory(std::string_view name) {
 
 void prepend_path(const std::filesystem::path& dir) {
     const auto current = get("PATH").value_or("");
-    const std::string sep(1, os::path_list_separator);
+    const std::string sep(1, os::conventions().path_list_separator);
     set("PATH", current.empty() ? dir.string() : dir.string() + sep + current);
 }
 
@@ -184,6 +191,12 @@ std::optional<std::filesystem::path> which(std::string_view program) {
 
 std::filesystem::path self_exe_path() {
     return os::env::image().value_or(std::filesystem::path{});
+}
+
+std::vector<std::filesystem::path> self_command() {
+    std::vector<std::filesystem::path> out;
+    for (const auto& word : os::env::self_command()) out.push_back(os::fs::from_utf8(word));
+    return out;
 }
 
 long process_id() {

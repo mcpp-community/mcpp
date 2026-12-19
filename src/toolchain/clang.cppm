@@ -269,7 +269,7 @@ void enrich_toolchain(Toolchain& tc, const mcpp::run::Env& env) {
     for (auto const& r : rejected)
         tc.stdModuleRejected += (tc.stdModuleRejected.empty() ? "" : "\n         ") + r;
 
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // Fallback: if libc++ std.cppm not found, look for MSVC STL's std.ixx.
         // This is the machine's default toolset by the one selection both rows
         // use (msvc::select_system_toolset, selector `system`). A build replaces it
@@ -393,7 +393,7 @@ std::vector<std::string> std_module_build_commands(const Toolchain& tc,
     // preference keeps `--target` off the command line twice.
     const std::string precompileFlags =
         extraFlags.empty() ? codegenFlags : extraFlags + baseModuleWords;
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // Windows: use absolute paths, raw binary path as first token
         // (cmd.exe strips leading quotes), shq for args with spaces.
         // -x c++-module is needed for MSVC STL's .ixx files (Clang doesn't
@@ -490,7 +490,7 @@ std::vector<std::string> std_module_build_commands(const Toolchain& tc,
 
 std::optional<std::filesystem::path> find_scan_deps(const Toolchain& tc) {
     auto p = tc.binaryPath.parent_path() /
-        (std::string("clang-scan-deps") + std::string(mcpplibs::os::exe_suffix));
+        (std::string("clang-scan-deps") + std::string(mcpplibs::os::conventions().exe_suffix));
     if (std::filesystem::exists(p)) return p;
     return std::nullopt;
 }

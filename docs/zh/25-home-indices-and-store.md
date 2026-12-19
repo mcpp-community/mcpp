@@ -17,8 +17,9 @@ mcpp 经由其包提供者 xlings 安装工具链与包。payload（一个包的
   config.toml
   indices/<name>/           mcpp 所服务的每个索引的数据（mcpplibs、[index.repos.<name>]）
   xpkgs/                    这些索引所服务的 payload
-  registry/                 提供者自己的 home：其索引（xim）、运行环境与 store
+  registry/                 内置提供者的 home：其索引（xim）、运行环境、store 与入口（okrun）
     data/xpkgs/             工具链与工具；条目可以是指向上游 payload 的链接
+  scope/                    mcpp 在复用的 xlings home 中的作用域（§5）：xlings.toml 与其状态
   build-cache/  cache/  provisioned/ …
 
 <project>/.mcpp/
@@ -39,6 +40,17 @@ mcpp 经由其包提供者 xlings 安装工具链与包。payload（一个包的
 
 归属按索引划分。mcpp 所服务的索引，其数据与 payload 在 mcpp 的 home 中；提供者自己的索引（`xim` 及其附带的索引）留在
 `registry/` 下。本地路径索引（`path = "…"`）在原处读取。
+
+工程的 `[indices] <命名空间> = { path = "…" }` 以该目录提供整个命名空间，不再为它读取已发布的索引。
+写 `overlay = true` 时 *（2026.12.20.1 起）*，该目录只提供它所含的包，命名空间的其余部分仍从没有这一项时的来源取得，
+因此一个仓库可以在索引发布某个描述符之前先在本地放置它。两处都提供的包被拒绝，并点名该覆盖索引：覆盖索引
+增加包，不替换包。`[workspace.indices]` 接受同一个键。`overlay` 属于 `path` 索引，与 `url` 同写时被拒绝。
+索引条目没有的键会被报告。更早的 mcpp 不读 `overlay`，只以该目录提供整个命名空间；依赖它的清单在
+`[package] mcpp` 中写明下限。
+
+工程自己的索引中的包经工程的环境安装，它运行时需要的包（描述符的 `deps.runtime`）也装在那里。该环境的库视图
+排在机器的之后，进入链接写出与链接后校验读取的运行期搜索路径 *（2026.12.20.1 起）*；此前装在那里的库被报告为
+不可达，程序运行时也找不到它。
 
 早期 mcpp 建立的 home 继续可用。其索引数据在第一次运行时移动到 `indices/<name>`，只移动一次；已安装在
 `registry/data/xpkgs` 下的 payload 留在原处且仍能找到，基于它们构建的产物继续可以运行。早期 mcpp 写进 payload
@@ -91,13 +103,18 @@ AppContainer 的盘符给出的 home、工程、`path` 依赖、工具链目录�
 `self env`、`self config`、`self doctor` 和 `toolchain list` 读取本地状态，不安装工具。
 `self config --mirror CN|GLOBAL|auto` 仅更新本地配置，因此网络故障时仍可使用。
 
+内置 registry 在某个操作第一次需要它时建立，读取配置从不建立它：建立时会获取索引。在此之前，mcpp 陈述的索引、
+镜像与上游记在它的记录 `registry/.mcpp-registry.json` 里，registry 按这些建立，因此它的第一次下载走选定的镜像。
+离线运行不建立 registry。
+
 镜像是下载首先取自的区域：`CN`（GitCode）或 `GLOBAL`（GitHub），两者互为回退。它在建立 home 时选定一次
 *（2026.12.4.1+）*：时区（时区为 UTC 或未知时取语言环境的地区）属于中国大陆时为 `CN`，否则为 `GLOBAL`；首次网络检查
 保留这一选择，除非它的区域不可达而另一区域可达。`self config --mirror CN|GLOBAL` 写明它；`--mirror auto` 重新选择。
 写着 `auto` 的 home 被改写为选定的值一次。`self config` 与 `self doctor` 显示镜像及其依据；没有网络问题的运行不提及它。
 
 新 home 的网络检查为一行：`Network  4/4 reachable`；所检查的每个来源在 `--verbose` 下列出。网络问题只说一次，
-附 `help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now GLOBAL)`，
+附 `help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now GLOBAL)`
+（复用本机 xlings 的 home 中为 `xlings config --mirror`，§5），
 运行以一行 `tip:` 结束；它从不中断下载。网络问题包括：检查未能到达的来源与中止的下载（`MCPP_NETWORK_UNREACHABLE`），
 30 秒内低于 100 KB/s 的下载（`MCPP_NETWORK_SLOW`），以及因网络而失败的安装。
 
@@ -296,18 +313,65 @@ sysroot = { path = "/opt/acme/sysroot" }    # 团队约定的路径,用于仓库
 该表只接受 `sysroot` 与 `run_under`:目标的其余属性都属于工程。见 [20 —— 工具链管理](20-toolchains.md)
 与 [04 —— mcpp.toml](04-mcpp-toml.md)。
 
-## 5. 提供者程序
+## 5. 提供者
 
-`[xlings] binary` 选择 mcpp 运行的 xlings：`"bundled"`（mcpp 随附的，默认）、`"system"`（`PATH` 上的）或一个路径。
-无论哪一个，mcpp 都会询问它是什么（`xlings interface --version`）：版本、协议以及 mcpp 依赖的特性。不能服务当前 mcpp
-的，让位于随附的 xlings，并以一条 note 说明原因。
+一个 home 的提供者是两者之一，在 home 初始化时决定一次 *(2026.12.20.1 起)*：
 
-随附的 xlings 为 2026.12.5.3（协议 1.20），低于它的提供者不被使用：索引的快照要求 2026.12.5.2，而 2026.12.5.3 以带记录的复制放置链接到达不了的文件（工程与 home 不在同一卷时）。提供者在本机
-拒绝的包（没有本机的产物、配方新于提供者）以提供者给出的原因安装失败，不重试。包的安装钩子对用户说的话在安装之后
+| `[xlings] provider` | 提供者的 home | 写入者 |
+|---|---|---|
+| `"builtin"` | mcpp home 的 `registry/`，或 `[xlings] home` 指向的目录 | mcpp 链入的 xlings 库，在 mcpp 自己的进程中 |
+| `"xlings"` | 本机 xlings 的 home，即 `[xlings] home` | 那个 xlings，经 `xlings interface` 询问 |
+
+初始化时 mcpp 寻找一个 xlings：store 中装有正在运行的 mcpp 的那个 home 的；否则 `PATH` 上的 `xlings`；否则
+`~/.xlings` 的。它的握手（`xlings interface --version`）满足 mcpp 的需求表、它说出为当前用户使用的 home（`xlings
+interface env`）、那个 home 属于当前用户或系统且他人不可写、当前用户能在其中安装时，它被复用。否则这个 home 使用内置的
+registry，并以一条说明写一次找到了什么、缺什么（`provider-not-adopted`）。决定写入 `config.toml`。在这个键存在之前初始化的
+home 记为 `provider = "builtin"`，行为不变。
+
+`MCPP_XLINGS_PROVIDER` 与 `MCPP_XLINGS_HOME` 为一次运行陈述这两个键；`mcpp self init --provider builtin|xlings
+[--xlings-home <路径>]` 改变它们。`--provider builtin` 不询问本机的 xlings，所以那个 home 处于什么状态都能切换；工具链随之
+再下载一次，把原来的 home 写成上游可以避免（§3）。
+
+**registry 的入口** *(2026.12.20.1 起)*。内置 registry 的入口是 okrun，版本由内置表钉定（`[[default]] of = "okrun"`），
+随 registry 安装：registry 的环境以名字提供的每个程序都是指向 okrun 的链接，旁边有一条启动记录（`<名字>.okrun`），okrun
+以那个名字被启动时读它。registry 里没有 xlings 程序。较早的 mcpp 建立的 registry 在第一次运行时取得入口：安装 okrun，名字随之
+指向它，`registry/bin/xlings` 被删除。okrun 没有为之发布的宿主上，registry 没有入口，说明一次（`provider/runner`）：它的环境
+不以名字提供程序；构建按路径使用载荷，不受影响。上一个版本（2026.12.13.2）与之共用一个 home：它放回自己的
+xlings 程序并经它安装。2026.10.16.1 之前的 mcpp 不能共用：它把没有 `.mcpp_ok` 的载荷当作中断的安装，经自带的 xlings
+安装，那个 xlings 按 home 的记录作答，不装任何东西，构建以 `xpkg payload missing` 失败；顶层没有 `bin`、`lib`、`include`
+的载荷在这个过程中被删除，本版下一次运行重新安装它。
+
+**复用。** 每次运行核对记录的 xlings：它的入口 `<home>/bin/xlings`、它的握手对需求表的满足（按程序文件的身份保存）以及它的
+home。不在时是错误 `provider-unavailable`，写明是哪一项，并给出两条出路：更新或重装 xlings，或 `mcpp self init --provider
+builtin`（一次运行用 `MCPP_XLINGS_PROVIDER=builtin`）。mcpp 不自行退回：那会让每个载荷换一个位置而没有人决定。
+
+mcpp 为这台机器安装的东西进入它的作用域 `<MCPP_HOME>/scope/`：生成的 `xlings.toml` 声明 mcpp 的索引，其数据与载荷在 mcpp
+的 home 中，作用域的状态在它旁边。那里的安装不选择任何版本，因为 mcpp 按路径使用载荷，所以复用的 home 中各环境的命令都不变。
+mcpp 写入那个 home 的只有载荷及其版本记录（经 xlings）与它的 root（`data/roots/mcpp/`）。内置 registry 归 mcpp 自己：mcpp
+在那里安装的东西在它的默认环境中被选中，之后的包的安装 hook 运行的就是这些程序。
+
+home 本身的操作属于它的 xlings：
+
+| | builtin | xlings |
+|---|---|---|
+| 创建与升级 home | mcpp，经库 | xlings |
+| 镜像 | `mcpp self config --mirror` | 拒绝（`provider-not-owned`），写出 `xlings config --mirror` |
+| 回收 store | `mcpp cache gc` | `mcpp cache gc` 写出 `xlings self clean` |
+| `[xlings] upstream`、`[index.repos.<提供者的索引>]` | 使用 | 不使用，每次运行说明（`upstream-not-applicable`） |
+
+复用的 xlings 的失败以 xlings 的回答、`mcpp self doctor` 与 `mcpp self init --provider builtin` 结尾：它在自己 home 中失败的
+安装是 `provider-home-problem`，安装之后仍不完整的载荷是 `provider-payload-unusable`。`mcpp self env` 显示提供者与作用域；
+`mcpp self doctor` 核对程序、握手、home 的信任与作用域。从那个 home 删去的载荷由下一次需要它的构建重新安装。作用域的状态是派生的：
+xlings 读不了的状态（xlings 2026.12.19.1 起）保留在原处旁边的 `.xlings.json.unreadable`，随安装重新登记载荷而重建，不下载，运行时说明一次。
+
+`[xlings] binary` 与 `MCPP_VENDORED_XLINGS` 已弃用并被忽略 *(2026.12.20.1 起)*：registry 由 mcpp 链入的库写入
+（[51](51-supported-versions.md)）。
+
+提供者在本机拒绝的包（没有本机的产物、配方新于提供者）以提供者给出的原因安装失败，不重试。包的安装钩子对用户说的话在安装之后
 陈述为 `note: <包>: <文本> (its <钩子> hook)`，每个包至多八行；其余在钩子的日志中，最后一行写出日志的位置。
 
-`[xlings] home` 移动 registry，它指向的必须是 mcpp 建立的 home。不是 mcpp 建立的 home（例如 `~/.xlings`）在这里被拒绝：
-复用它的包应使用 `upstream`（§3）。
+内置的提供者下，`[xlings] home` 移动 registry，它指向的必须是 mcpp 建立的 home。不是 mcpp 建立的 home（例如 `~/.xlings`）在这里被拒绝：
+复用它的包应使用 `provider = "xlings"` 与 `upstream`（§3）。
 已经存在的 registry 保留建立它的 home 所记录的索引位置：指向它的另一个 home 读取这些索引和存储，不在其中记录自己的位置（2026.11.10.1）。`registry` 是指向另一个 home 的 registry 的链接时，该 home 同样是借用者（2026.11.13.1）：索引的位置、上游以及其 `[index.repos]` 表的位置都不写入其中。
 
 ## 6. 文件系统与长路径
@@ -320,6 +384,41 @@ Windows 上路径长度限制为 260 个字符，除非系统启用长路径（`
 `MCPP_HOME`。mcpp 不修改该设置；`mcpp self doctor` 报告它。
 
 程序自己的清单陈述它是否支持长路径：`windows_long_paths`（[04](04-mcpp-toml.md)）。
+
+## 7. 更新 mcpp（2026.12.20.1+）
+
+较新的 mcpp 经 xlings 安装。`mcpp self update` 以运行中的 mcpp 所在 home（其存储里的
+`<home>/data/xpkgs/xim-x-mcpp/<版本>/`）的 xlings 运行 `xlings update mcpp -y`：依次取该 home 的
+`subos/current/bin/xlings`、`bin/xlings`，否则取 `PATH` 上的 `xlings`。命令在该 home 中运行，以 `XLINGS_HOME`
+指名它，不在任何 xlings 工程之内，退出码与 xlings 的相同。`--format json` 输出 `mcpp.self.update` 信封
+（[50](50-machine-output.md)）。
+
+| 运行中的 mcpp | `mcpp self update` |
+|---|---|
+| 由 xlings 安装 | 运行 `xlings update mcpp -y` |
+| 由 xlings 安装，找不到 xlings | 拒绝（`self-update-no-xlings`）：消息给出本平台的 xlings 安装命令与 `xlings install mcpp` |
+| 由其他渠道安装：Homebrew、Nix、PyPI、系统的包（发行版或 AUR 的）、发布 bundle 的安装脚本、开发构建 | 拒绝（`self-update-other-channel`）：消息写明渠道（由它更新这一份）与改用 xlings 安装的步骤 |
+
+| 平台 | xlings 的安装命令 |
+|---|---|
+| Linux、macOS | `curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh \| bash` |
+| Windows | `irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 \| iex` |
+
+要求较新 mcpp 的诊断给出 `mcpp self update`：要求较新 mcpp 的索引（`E0006`）、这个 mcpp 不认识的
+`build.mcpp` 指令或协议、较新格式的 bundle。
+
+**新版本的提示。** 刷新了包索引的命令（`mcpp index update`、home 的首次初始化、解析时的刷新）结束时，mcpp 读取提供者的
+索引为本机给出的最新 `mcpp`。它比运行中的 mcpp 新时，标准错误写一行：
+
+```
+tip: mcpp 2026.12.21.1 is available (this is mcpp 2026.12.20.1); `mcpp self update` installs it
+```
+
+只在以下条件都成立时写：标准错误是终端，未请求机器可读的输出（`--format json`、`--message-format json`），无
+`--quiet`，`CI` 为空；运行中的 mcpp 由 xlings 安装，且不是声明里点名 mcpp 的 xlings 工程所选的版本
+（`XLINGS_PROJECT_DIR`）；该版本最近七天内没有说过（比上次说过的更新的版本立即说）。所说的版本与时间记在
+`$MCPP_HOME/state/notices.json`。提示本身不联网。`config.toml` 的 `[notices] update = false`
+（`mcpp self config --update-notice false`）关闭它；`MCPP_UPDATE_NOTICE=0` 或 `1` 决定一次运行。
 
 ## 当前边界
 

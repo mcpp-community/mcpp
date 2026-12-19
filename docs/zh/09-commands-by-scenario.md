@@ -278,7 +278,7 @@ $ mcpp index status
 的副本，运行以一行结尾：
 
 ```
-tip: the refreshed package index `mcpplibs` requires a newer mcpp; this run used the previous index. It requires mcpp >= 2026.10.1.1; this is mcpp 2026.9.28.1. Upgrade: xlings update mcpp
+tip: the refreshed package index `mcpplibs` requires a newer mcpp; this run used the previous index. It requires mcpp >= 2026.10.1.1; this is mcpp 2026.9.28.1. Upgrade: mcpp self update
 ```
 
 没有刷新索引的运行不提及它。因某个包只由这样的索引提供而失败的运行，在使它
@@ -353,7 +353,7 @@ $ mcpp build
     Building ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢾⡷⠀⠰⣿⠆⠄⠄⠄⠄⠄⠄⠄⠄ 612/707 · 0:35 · gpp.gui: CMAKE ElaWidgetTools 6:10
 ```
 
-- **阶段**：阶段（`Planning`，构建程序阶段为 `Running`，依赖扫描阶段为 `Scanning`，`Building`，失败后为 `Stopping`，`Checking`）与上方的动词对齐。
+- **阶段**：阶段（`Planning`，构建程序阶段为 `Running`，依赖扫描阶段为 `Scanning`，`Building`，失败后为 `Stopping`，`Checking`）与上方的动词对齐。进入 `Stopping` 五秒后，每个仍在运行的步骤连同它的进程写出一次，等待不结束时据此知道该看什么 *(2026.12.20.1 起)*。
 - **点阵屏**：阶段之后是由 24 个盲文点字格组成的点阵屏，每次命令随机播放四种动画之一。
   - 吃豆人：位置即进度。
   - 贪吃蛇：每有一个包开始，就吃下一颗该包来源颜色的食物。

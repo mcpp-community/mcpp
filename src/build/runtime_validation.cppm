@@ -795,7 +795,7 @@ ValidationReport validate_changed_artifacts(
     const ArtifactSnapshot& before,
     const LinkInputs& linkInputs) {
     ValidationReport report;
-    if constexpr (!mcpplibs::os::is_linux) { record_without_rules(plan, before); return report; }
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) { record_without_rules(plan, before); return report; }
     // Provider dispatch (see mcpp.runtime.binding): what follows is
     // ELF/glibc physics, and an identity from another provider — `ucrt@…` on
     // Windows — has no rules here rather than a missing glibc.
@@ -1037,7 +1037,7 @@ check_and_record_loader_tags(const mcpp::build::BuildPlan& plan,
                              const ArtifactSnapshot& before) {
     namespace loader = mcpp::build::loader;
     std::vector<loader::TagFinding> findings;
-    if constexpr (!mcpplibs::os::is_linux) return findings;
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) return findings;
 
     const auto key = post_link_key(plan);
     const auto recorded =
@@ -1130,7 +1130,7 @@ check_symbol_provision(const mcpp::build::BuildPlan& plan,
                        const ArtifactSnapshot& before) {
     namespace sp = mcpp::build::symbol_provision;
     std::vector<SymbolProvisionFinding> findings;
-    if constexpr (!mcpplibs::os::is_linux) return findings;
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) return findings;
     // An artifact for another system loads that system's libraries, which this
     // machine's search directories do not hold (E1, mcpp#911 N4: a FreeBSD
     // program was compared with the host's glibc).
@@ -1510,7 +1510,7 @@ check_dlopen_surface(const mcpp::build::BuildPlan& plan) {
 
     // The record below is ELF-shaped, so a host that links no ELF publishes
     // nothing rather than an empty answer about a format it never produces.
-    if constexpr (!mcpplibs::os::is_linux) return report;
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) return report;
 
     // ON LINUX, A NON-ANSWER IS PUBLISHED, NOT OMITTED -- AND NEVER OVER AN
     // ANSWER.

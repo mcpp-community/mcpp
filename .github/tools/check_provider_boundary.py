@@ -10,7 +10,10 @@ names the adapter. Outside them, in src/:
   - none of the layout's spellings in code: "xpkgs", "-x-", "xim-x-",
     ".xlings.json", "subos", "xim-index-repos", ".mcpp_ok";
   - a payload path is used as the provider answered it: no canonical /
-    weakly_canonical / remove_all applied to one.
+    weakly_canonical / remove_all applied to one;
+  - `import libxlings*` only in the in-process transport
+    (src/provider/xlings/inprocess.cppm) and in `main`'s worker line
+    (design 2026-12-18 §5.4).
 
 Comments are prose and may name anything; string literals and identifiers
 in code may not. An exception names its reason on the line:
@@ -28,6 +31,7 @@ import sys
 LITERALS = ['"xpkgs"', '/xpkgs', 'xpkgs/', '-x-', 'xim-x-', '.xlings.json', '"subos"', '/subos', 'subos/',
             'xim-index-repos', '.mcpp_ok', '.mcpp-fixup.json']
 IMPORT = re.compile(r'^\s*(export\s+)?import\s+mcpp\.provider\.xlings\b')
+LIBRARY = re.compile(r'^\s*(export\s+)?import\s+libxlings\b')
 PAYLOAD_FS = re.compile(r'\b(canonical|weakly_canonical|remove_all)\s*\([^)]*[pP]ayload')
 
 
@@ -76,10 +80,17 @@ def main() -> int:
     SRC = ROOT / "src"
     ADAPTER = SRC / "provider" / "xlings"
     ROOT_MODULE = SRC / "provider" / "select.cppm"
+    TRANSPORT = ADAPTER / "inprocess.cppm"
+    MAIN = SRC / "main.cpp"
     findings = []
     for path in sorted(SRC.rglob("*")):
         if path.suffix not in (".cppm", ".cpp", ".hpp", ".h") or not path.is_file():
             continue
+        if path not in (TRANSPORT, MAIN):
+            for n, line in enumerate(strip_comments(path.read_text(encoding="utf-8", errors="replace")), 1):
+                if LIBRARY.match(line):
+                    findings.append(f"{path.relative_to(ROOT)}:{n}: imports libxlings; only the in-process "
+                                    "transport and main's worker line do")
         if ADAPTER in path.parents:
             continue
         raw = path.read_text(encoding="utf-8", errors="replace").split("\n")

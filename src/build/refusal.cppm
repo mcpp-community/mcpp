@@ -246,6 +246,10 @@ enum class Code {
     // candidates of one name. Distinct from a dependency the index lacks: here
     // the index has it twice (design 2026-11-22 §6.2).
     IndexLocationNamedTwice,
+    // `[xlings] subos = { path }` names a project file of xlings that cannot be used as it is: it is
+    // not there or not readable, or its lock does not satisfy it (design 2026-12-18 §5.7). mcpp reads
+    // the file and its lock and writes neither; `xlings install` settles them.
+    EnvironmentDeclaration,
     // A lock another process holds was waited for as long as the caller
     // allowed (--lock-wait, MCPP_LOCK_WAIT, [build] lock_wait).
     LockWaitExceeded,
@@ -291,6 +295,23 @@ enum class Code {
     FeatureMutexGroupUnset,
     FeatureMutexGroupGate,
     FeatureMutexGroupOwner,
+    // A dependency key that names another identity than the manifest it
+    // reaches declares, where the graph holds a second package of that name
+    // (design 2026-12-18 D14, mcpp#1088).
+    DependencyKeyIdentity,
+    // The provider is the machine's xlings (design 2026-12-18 §5.13, D25):
+    // its program, its handshake or its home is not there for this run; it
+    // answered with a problem of its own home; a payload stays incomplete or
+    // unusable after it was installed again; a home-level operation that is
+    // that xlings' to do (its mirror, its collection) was asked of mcpp.
+    ProviderUnavailable,
+    ProviderHomeProblem,
+    ProviderPayloadUnusable,
+    ProviderNotOwned,
+    // `mcpp self update` (design 2026-12-18 §5.15): no xlings to update this mcpp with; this mcpp
+    // came through another channel, which updates it.
+    SelfUpdateNoXlings,
+    SelfUpdateOtherChannel,
     Other,                 // a refusal that has not been given a code yet
 };
 
@@ -366,6 +387,8 @@ constexpr std::string_view name(Code c) {
         case Code::BundleOlderThanLock:  return "bundle-older-than-lock";
         case Code::IndexLocationNamedTwice:
                                          return "index-location-named-twice";
+        case Code::EnvironmentDeclaration:
+                                         return "environment-declaration";
         case Code::LockWaitExceeded:     return "lock-wait-exceeded";
         case Code::LockUnavailable:      return "lock-unavailable";
         case Code::VcsUnavailable:       return "vcs-unavailable";
@@ -390,6 +413,13 @@ constexpr std::string_view name(Code c) {
         case Code::FeatureMutexGroupUnset:    return "feature-mutex-group-unset";
         case Code::FeatureMutexGroupGate:     return "feature-mutex-group-gate";
         case Code::FeatureMutexGroupOwner:    return "feature-mutex-group-owner";
+        case Code::DependencyKeyIdentity:     return "dependency-key-identity";
+        case Code::ProviderUnavailable:       return "provider-unavailable";
+        case Code::ProviderHomeProblem:       return "provider-home-problem";
+        case Code::ProviderPayloadUnusable:   return "provider-payload-unusable";
+        case Code::ProviderNotOwned:          return "provider-not-owned";
+        case Code::SelfUpdateNoXlings:        return "self-update-no-xlings";
+        case Code::SelfUpdateOtherChannel:    return "self-update-other-channel";
         case Code::Other:                return "other";
     }
     return "other";

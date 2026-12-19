@@ -14,6 +14,12 @@
 // path carries the epoch of what the engine writes (kCacheEpoch, which the
 // planner passes): a release that changes what the engine's steps write bumps
 // it, and every edge runs again.
+//
+// An engine that is an ok image (design 2026-12-18 D9) is started by a runner:
+// the link is then the runner, the image is beside it under the link's name, and
+// the runner's launch record (`mcpp.okrun`, `image mcpp.oke`) names it, so a
+// graph starts `<dir>/engine/epoch-<N>/mcpp` in either form and its commands do
+// not change with the runner's path either.
 export module mcpp.build.graph_engine;
 
 import std;
@@ -25,7 +31,8 @@ export namespace mcpp::build::graph_engine {
 std::filesystem::path link(const std::filesystem::path& outputDir, int epoch);
 
 // Makes the link this engine -- a hard link where the file system makes one,
-// else a copy -- and returns what the graph names: the link, or this engine's
+// else a copy, with the libraries a native engine on Windows loads from its own
+// directory -- and returns what the graph names: the link, or this engine's
 // own path when neither could be made. Called under the directory's lock.
 std::filesystem::path refresh(const std::filesystem::path& outputDir, int epoch);
 
@@ -49,51 +56,87 @@ module :private;
 
 import mcpp.diag;
 import mcpp.invocation;
+import mcpp.toolchain.platform;
 
 namespace mcpp::build::graph_engine {
 
 namespace {
+namespace fs = std::filesystem;
+
 // The same file, or a copy of its size and time.
-bool same_engine(const std::filesystem::path& a, const std::filesystem::path& b) {
-    namespace fs = std::filesystem;
+bool same_file(const fs::path& a, const fs::path& b) {
     std::error_code ec;
     if (fs::equivalent(a, b, ec) && !ec) return true;
     std::error_code s1, s2, t1, t2;
     return fs::file_size(a, s1) == fs::file_size(b, s2) && !s1 && !s2
         && fs::last_write_time(a, t1) == fs::last_write_time(b, t2) && !t1 && !t2;
 }
+
+// This engine as it is started: its program, and the image that program runs
+// where this mcpp is an ok image started by a runner.
+struct Running {
+    fs::path program;
+    fs::path image;
+};
+Running running() {
+    const auto command = mcpp::invocation::self_command();
+    Running r;
+    if (!command.empty()) r.program = command.front();
+    if (command.size() > 1) r.image = command[1];
+    return r;
+}
+
+// Beside the link of an engine that is an image: the image, under the link's
+// name with its own extension, and the runner's launch record naming it.
+fs::path image_beside(const fs::path& link, const fs::path& image) {
+    return link.parent_path() / ("mcpp" + image.extension().string());
+}
+fs::path record_beside(const fs::path& link) { return link.parent_path() / "mcpp.okrun"; }
+std::string record_text(const fs::path& image) {
+    return "# The engine of this build directory: an ok image this runner starts (mcpp, design 2026-12-18 D9).\n"
+           "image " + image_beside(fs::path("mcpp"), image).filename().generic_string() + "\n";
+}
+
+bool same_engine(const fs::path& link, const Running& r) {
+    if (!same_file(link, r.program)) return false;
+    if (r.image.empty()) return true;
+    if (!same_file(image_beside(link, r.image), r.image)) return false;
+    std::ifstream in(record_beside(link), std::ios::binary);
+    const std::string written{std::istreambuf_iterator<char>(in), {}};
+    return written == record_text(r.image);
+}
 } // namespace
 
 std::filesystem::path link(const std::filesystem::path& outputDir, int epoch) {
     return outputDir / "engine" / std::format("epoch-{}", epoch)
-         / (std::string("mcpp") + std::string(mcpplibs::os::exe_suffix));
+         / (std::string("mcpp") + std::string(mcpplibs::os::conventions().exe_suffix));
 }
 
 bool is_this_engine(const std::filesystem::path& named) {
-    const auto self = mcpp::invocation::self_exe_path();
-    return named == self || same_engine(named, self);
+    const auto r = running();
+    return (r.image.empty() && named == r.program) || same_engine(named, r);
 }
 
 namespace {
 // What the link is made from: the running engine's file, or, where that file
 // was replaced while it ran (Linux names it `<path> (deleted)`, as when an
-// engine rebuilds itself in its own repository), the running image itself.
-std::filesystem::path source_of(const std::filesystem::path& self) {
+// engine rebuilds itself in its own repository), the running image itself. An
+// engine started by a runner reads its files where they are: procfs names the
+// runner's process.
+std::filesystem::path source_of(const std::filesystem::path& self, bool started_by_runner) {
     std::error_code ec;
-    if (std::filesystem::is_regular_file(self, ec)) return self;
+    if (started_by_runner || std::filesystem::is_regular_file(self, ec)) return self;
     // A system that presents the running image as a file (procfs) reads it
     // there whether or not its path still names it.
     const std::filesystem::path image{"/proc/self/exe"};
     if (std::filesystem::is_regular_file(image, ec)) return image;
     return self;
 }
-} // namespace
 
-std::filesystem::path place(const std::filesystem::path& to) {
-    namespace fs = std::filesystem;
-    const auto self = mcpp::invocation::self_exe_path();
-    if (same_engine(to, self)) return to;
-    const auto from = source_of(self);
+// `to` as a hard link to `self` where the file system makes one, else a copy
+// carrying its time.
+std::error_code link_or_copy(const fs::path& self, const fs::path& to, bool started_by_runner) {
+    const auto from = source_of(self, started_by_runner);
     std::error_code ec;
     fs::create_directories(to.parent_path(), ec);
     ec.clear();
@@ -102,24 +145,79 @@ std::filesystem::path place(const std::filesystem::path& to) {
         ec.clear();
         fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
         if (!ec && from == self) fs::last_write_time(to, fs::last_write_time(self, ec), ec);
+        // A copy made by an ok image carries no mode (measured: the runner's copy was not
+        // executable), so the program is marked where the volume records it.
+        if (!ec) {
+            const auto marked = mcpplibs::os::fs::set_executable(to, true);
+            if (!marked && marked.error().code != mcpplibs::os::errc::not_supported)
+                ec = std::make_error_code(std::errc::permission_denied);
+        }
+    }
+    return ec;
+}
+
+bool is_library(const fs::path& p) {
+    auto ext = p.extension().u8string();
+    for (auto& c : ext) if (c >= u8'A' && c <= u8'Z') c = static_cast<char8_t>(c - u8'A' + u8'a');
+    return ext == u8".dll";
+}
+
+// The libraries beside a native engine on Windows, beside its link too. The loader looks in
+// the directory of the program it starts first, and a build places a program's C++ runtime
+// there; a link elsewhere without them did not start where the system holds no copy of that
+// runtime (measured: 0xC0000135, STATUS_DLL_NOT_FOUND, for every step the graph wrapped).
+std::error_code libraries_beside(const fs::path& program, const fs::path& to) {
+    std::error_code walk;
+    for (fs::directory_iterator it(program.parent_path(), walk), end; !walk && it != end; it.increment(walk)) {
+        std::error_code kind;
+        const auto& p = it->path();
+        if (!it->is_regular_file(kind) || kind || !is_library(p)) continue;
+        if (auto ec = link_or_copy(p, to.parent_path() / p.filename(), false)) return ec;
+    }
+    return walk;
+}
+} // namespace
+
+std::filesystem::path place(const std::filesystem::path& to) {
+    const auto r = running();
+    if (same_engine(to, r)) return to;
+    const bool image = !r.image.empty();
+    std::error_code ec = link_or_copy(r.program, to, image);
+    // A host without a recorded library path (no rpath) finds a program's libraries beside it.
+    if (!ec && !image && !mcpp::toolchain::platform::supports_rpath())
+        ec = libraries_beside(r.program, to);
+    if (!ec && image) ec = link_or_copy(r.image, image_beside(to, r.image), image);
+    if (!ec && image) {
+        std::ofstream out(record_beside(to), std::ios::binary | std::ios::trunc);
+        out << record_text(r.image);
+        out.close();
+        if (!out) ec = std::make_error_code(std::errc::io_error);
     }
     if (!ec) return to;
     std::error_code rec;
     fs::remove(to, rec);
+    if (!image) {
+        mcpp::diag::degraded("build/engine",
+                             std::format("the build directory's link to this mcpp could not be made: {}", ec.message()),
+                             "the graph names this mcpp's own path, so the next mcpp compiles every unit again");
+        return r.program;
+    }
+    // An image has no path of its own a step can start: the graph names the link, and a step
+    // that runs the engine fails naming it.
     mcpp::diag::degraded("build/engine",
-                         std::format("the build directory's link to this mcpp could not be made: {}", ec.message()),
-                         "the graph names this mcpp's own path, so the next mcpp compiles every unit again");
-    return self;
+                         std::format("the build directory's runner and image of this mcpp could not be made: {}",
+                                     ec.message()),
+                         "the steps that run mcpp cannot start it, and the build fails at the first of them");
+    return to;
 }
 
 bool current(const std::filesystem::path& outputDir, int epoch) {
-    return same_engine(link(outputDir, epoch), mcpp::invocation::self_exe_path());
+    return same_engine(link(outputDir, epoch), running());
 }
 
 std::filesystem::path refresh(const std::filesystem::path& outputDir, int epoch) {
-    namespace fs = std::filesystem;
     const auto to = link(outputDir, epoch);
-    if (same_engine(to, mcpp::invocation::self_exe_path())) return to;
+    if (same_engine(to, running())) return to;
     std::error_code ec;
     // A link of another epoch is named by no graph this engine writes.
     fs::remove_all(to.parent_path().parent_path(), ec);

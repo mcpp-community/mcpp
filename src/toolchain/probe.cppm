@@ -159,11 +159,11 @@ std::vector<std::filesystem::path> llvm_runtime_lib_dirs(const std::filesystem::
     auto add = [&](const std::filesystem::path& p) {
         if (std::filesystem::exists(p, ec)) dirs.push_back(p);
     };
-    if constexpr (mcpplibs::os::is_linux) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
         add(root / "lib" / "x86_64-unknown-linux-gnu");
         add(root / "lib" / "aarch64-unknown-linux-gnu");
         add(root / "lib" / "aarch64-linux-gnu");
-    } else if constexpr (mcpplibs::os::is_macos) {
+    } else if (mcpplibs::os::host() == mcpplibs::os::platform::macos) {
         add(root / "lib" / "aarch64-apple-darwin");
         add(root / "lib" / "darwin");
     }
@@ -679,7 +679,7 @@ discover_link_runtime_dirs(const std::filesystem::path& compilerBin,
         append_existing_unique(dirs, d);
     append_existing_unique(dirs, root / "lib");
 
-    if constexpr (mcpplibs::os::is_linux) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
         if (auto rt = mcpp::provider::beside_tool(compilerBin, "gcc-runtime")) {
             append_existing_unique(dirs, *rt / "lib64");
             append_existing_unique(dirs, *rt / "lib");
@@ -689,7 +689,7 @@ discover_link_runtime_dirs(const std::filesystem::path& compilerBin,
 }
 
 mcpp::run::Env compiler_env(const Toolchain& tc) {
-    if constexpr (!mcpplibs::os::is_linux) return {};
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) return {};
     if (tc.compilerRuntimeDirs.empty()) return {};
     std::string joined;
     for (auto const& d : tc.compilerRuntimeDirs) {

@@ -47,6 +47,11 @@ std::string_view host(std::string_view mirror);
 // chooses a mirror, naming none for the reader and stating the one in effect.
 std::string advice(std::string_view current);
 
+// Whose the mirror is (design 2026-12-18 D25): mcpp's (`mcpp self config --mirror`), or, when the
+// home reuses the machine's xlings, that xlings' (`xlings config --mirror`). Stated once, when the
+// configuration is read; the advice names its command.
+void mirror_owned_by_xlings(bool owned);
+
 // SLOW DOWNLOADS: the bytes the active downloads of one install gained over the
 // last 30 s, below 100 KB/s. A window of less than 30 s of downloading is not
 // judged; the first slow window answers true, and none after it.
@@ -130,8 +135,15 @@ std::string basis(const Locale& at) {
 
 std::string_view host(std::string_view mirror) { return mirror == kCn ? "GitCode" : "GitHub"; }
 
+namespace {
+std::atomic<bool> g_xlings_mirror{false};
+}
+
+void mirror_owned_by_xlings(bool owned) { g_xlings_mirror.store(owned, std::memory_order_relaxed); }
+
 std::string advice(std::string_view current) {
-    return std::format("check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL>{}",
+    return std::format("check the network or proxy, or choose a mirror: {} --mirror <CN|GLOBAL>{}",
+                       g_xlings_mirror.load(std::memory_order_relaxed) ? "xlings config" : "mcpp self config",
                        current.empty() ? std::string() : std::format(" (now {})", current));
 }
 

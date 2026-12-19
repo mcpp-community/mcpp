@@ -129,6 +129,15 @@ UTest reads_complete_lines_only{"ProgressStarts/ReadsCompleteLinesOnly", [] {
                                          "./gen/b.stamp\t1700000000500\n").size()));
 }};
 
+// mcpp#1094: a start names its process, which a build that stops for long
+// writes; a line without one (an older wrapper) reads as process 0.
+UTest a_start_names_its_process{"ProgressStarts/AStartNamesItsProcess", [] {
+    auto s = parse_starts("obj/a.o\t1700000000000\t4242\nobj/b.o\t1700000000001\n", nullptr);
+    expect(fatal(eq(s.size(), 2u)));
+    expect(eq(s[0].pid, 4242));
+    expect(eq(s[1].pid, 0));
+}};
+
 // ─── The step record ─────────────────────────────────────────────────────
 
 UTest every_statement_is_recorded_with_its_owner{"ProgressRecord/EveryStatementIsRecordedWithItsOwner", [] {

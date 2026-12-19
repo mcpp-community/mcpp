@@ -332,7 +332,7 @@ std::expected<StdDerivation, StdModError> derive_std_module(
     // quotes: a path with a space -- the MSVC toolset of the clang row, always
     // under `C:\Program Files` -- has to arrive in double quotes.
     const PathEscape shellEsc = [](const std::filesystem::path& p) {
-        if constexpr (mcpplibs::os::is_windows)
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows)
             return mcpp::build::command_line::quote(p.string());
         else
             return std::format("'{}'", p.string());

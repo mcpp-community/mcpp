@@ -50,7 +50,6 @@ jobs:
       - name: Build the candidate from this commit
         shell: bash
         run: |
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           "$MCPP" build
           exe=$(find target -name mcpp.exe -path '*/bin/*' -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
           test -n "$exe" || { echo "::error::no mcpp.exe under target/"; exit 1; }
@@ -111,7 +110,7 @@ jobs:
         run: |
           CAND="$PWD/candidate/mcpp.exe"
           QTW=$(cygpath -m "$QT")
-          # The state before this change is the last release. `$MCPP` is the
+          # The state before this change is a release. `$MCPP` is the
           # bootstrap's shim for this repository's own pin, which refuses to
           # run outside the repository, so the release is installed and called
           # by its store path. From a neutral directory, so the repository's
@@ -150,8 +149,13 @@ jobs:
               return 0;
           }
           EOF
-            m="$CAND"; [ "$who" = released ] && m="$REL"
-            if ! ( cd "$d" && "$m" build ); then
+            # The release reads its edge in a home of its own: a release before 2026.10.16.1
+            # takes a payload without `.mcpp_ok` for an interrupted install and, in a registry
+            # without an xlings program, installs through the xlings it ships, which answers
+            # from the record; the candidate's msvc payload was removed that way (docs/25).
+            m="$CAND"; own=()
+            [ "$who" = released ] && m="$REL" && own=(MCPP_HOME="$RUNNER_TEMP/released-home")
+            if ! ( cd "$d" && env "${own[@]}" "$m" build ); then
               if [ "$who" = candidate ]; then
                 echo "::error::the candidate's build of the probe failed with the system's runtime present"; exit 1
               fi
@@ -213,7 +217,22 @@ jobs:
           [ "$(wc -l < "$RUNNER_TEMP/edges")" -eq 2 ] || { cat "$RUNNER_TEMP/edges"; echo "::error::the graph does not hold the two tool edges"; exit 1; }
           while IFS= read -r t; do rm -f "$(abs "$t")"; done < "$RUNNER_TEMP/edges"
           echo "edges: $(tr '\n' ' ' < "$RUNNER_TEMP/edges")"
-          PATH="/usr/bin:/c/Windows/System32:/c/Windows" "$NINJA" -C "$bd" $(cat "$RUNNER_TEMP/edges")
+          if ! PATH="/usr/bin:/c/Windows/System32:/c/Windows" "$NINJA" -C "$bd" $(cat "$RUNNER_TEMP/edges"); then
+            # What the failure is made of: the engine the edge names and its directory, the
+            # directory the edge puts first on PATH, and the same tool started by the edge's engine
+            # and by the candidate itself (an exit of 128 + n is a status the engine passes on).
+            line=$(grep -m1 "moc.exe" "$nf" | sed 's/\$:/:/g')
+            eng=$(printf '%s' "$line" | sed -n 's/^ *command = "\([^"]*\)".*/\1/p')
+            pp=$(printf '%s' "$line" | sed -n 's/.*--path-prepend "\([^"]*\)".*/\1/p')
+            echo "engine: $eng"; ls -la "$(dirname "$(cygpath -u "$eng")")" || true
+            echo "path-prepend: $pp"; ls "$(cygpath -u "$pp")" || true
+            for who in "$eng" "$PWD/candidate/mcpp.exe"; do
+              rc=0; PATH="/usr/bin:/c/Windows/System32:/c/Windows" "$who" __action --path-prepend "$pp" -- "$QT/bin/moc.exe" -v || rc=$?
+              echo "moc.exe -v through $who: exit $rc"
+            done
+            PATH="/usr/bin:/c/Windows/System32:/c/Windows" "$eng" __action --path-prepend "$pp" -- cmd.exe /c "set PATH" || true
+            echo "::error::the candidate's edge did not start the tools (${{ matrix.row }})"; exit 1
+          fi
           moc_out=$(abs "$(grep 'moc-probe.txt' "$RUNNER_TEMP/edges")")
           grep -q "Probe" "$moc_out" || { echo "::error::moc.exe ran but wrote no code for Probe ($moc_out)"; exit 1; }
           lr_out=$(abs "$(grep 'lrelease-probe.stamp' "$RUNNER_TEMP/edges")")

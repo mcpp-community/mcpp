@@ -381,7 +381,14 @@ build* are inheritable; keys that describe *which safety check not to run* stay
 with the package whose artifact it is. Any other unknown key in
 `[workspace.package]` / `[workspace.build]` is refused too, rather than ignored:
 a key that is silently dropped from a table whose whole purpose is propagation
-produces a workspace that looks configured and is not.
+produces a workspace that looks configured and is not. The keys of
+`[workspace.build]` are read by `[build]`'s own reader (since 2026.12.20.1): every form
+`[build]` takes is taken there -- `cxx_runtime = { shared = "self-contained" }`
+gives each member that per-role value -- and a key whose value has the wrong type
+is refused in both tables. A key of `[build]` acts on the member whose build it
+is: `cxx_runtime` is written on each member that links a shared library, or once
+in `[workspace.build]` for every member, and a `[build]` on a root without
+`[package]` acts on no package and is reported (`acts on no package`).
 
 **Named tables merge key by key.** A member's `[profile.release]` and
 `[workspace.profile.release]` combine: a key the member wrote is the member's, a
@@ -810,7 +817,11 @@ member inherits `[workspace.package]` as it does here (mcpp 2026.9.16.1+; see
 repository's `[workspace.dependencies]` (2026.9.25.1+), so the same commit
 compiles the same way in its own checkout and in a consumer's graph. A member
 that an index descriptor points at inside a tag tarball receives the tarball's
-workspace in the same way. Publishing a member with `mcpp publish` writes the
+workspace in the same way. A member that a project outside the workspace, or a
+member's build program, reaches by `path` inherits from its own workspace too: the
+nearest one above it whose `members` list it, searched within its checkout or
+archive when it lies in one *(2026.12.20.1+)*; before, its `x.workspace = true`
+entries were refused there. Publishing a member with `mcpp publish` writes the
 inherited values into the published manifest
 ([11 — Publishing a Library](11-publishing-a-library.md)).
 

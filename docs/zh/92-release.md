@@ -46,10 +46,10 @@ POSIX `sh`/dash 解析不了——`sh check_version_pins.sh` 会在第 95 行附
 
 ```
 find：tag 的提交与树，以及验证了这棵树的 ci.yml 运行
-  → 提升那次运行的四个归档（核对校验和与版本）
-    或者，没有这样的运行时，四平台同时构建（linux x86_64 / linux aarch64 / macOS ARM64 / Windows x64）
+  → 提升那次运行的 release-openkal artifact（核对校验和与版本）
+    或者，没有这样的运行时，运行 release-build：一台 Linux 机器上打包，五个宿主上验证候选
   [手动发布且带 `canaries` 时，canaries 与之并行]
-  → create-release：GitHub Release v<version>，含全部归档与 .sha256 边车文件
+  → create-release：GitHub Release v<version>，含 bundle、它的别名、okb 与 .sha256 边车文件
   → 重新计算每个载荷的哈希并发布不可变 mcpp-release.json
   → 镜像到 xlings-res/mcpp 的 GitHub 端
   → 以封存的 manifest 向 openxlings/xim-pkgindex 开索引 PR
@@ -59,7 +59,7 @@ find：tag 的提交与树，以及验证了这棵树的 ci.yml 运行
 
 发布只在带 `gitcode` 启动时镜像 GitCode（`gh workflow run release.yml -f gitcode=true`；2026.11.14.1+）。
 GitHub runner 向 GitCode 的上传约 0.012 MB/s：v2026.11.13.1 在其上用了 713 s，每个归档 604 s，而 GitHub
-端八个资源共 64 s。不带 `gitcode` 时由负责人在线路可用的主机上以同一脚本镜像 GitCode，之后再合入索引
+端八个资源共 64 s（那次发布的平台归档）。不带 `gitcode` 时由负责人在线路可用的主机上以同一脚本镜像 GitCode，之后再合入索引
 PR（§3）：
 
 ```bash
@@ -74,54 +74,74 @@ GitCode 一支是一份 [gitany](https://github.com/Sunrisepeak/gitany) 计划�
 每个资产从其公开 URL 下载，sha256 与上传字节的摘要比对。该闸门是这次读回，不是 HTTP 状态。运行可重复，
 `MIRROR_HOSTS=gtc` 被拒绝并提示新值。
 
-**提升或构建（2026.11.21.1+）。** 四个构建是 `release-build.yml`，`ci.yml` 的 `full` 档也运行它；在那里
-Linux 的单元与 C++ e2e 分片测试 Linux 归档中的程序。通过的 `full` 运行留下 artifact `verified-<tree>`。
-`find` 读取 tag 的树：有运行验证过它、且那次运行仍保留四个 `release-*` 归档（七天）时，`promote` 取用它们，
-核对每个 `.sha256` 边车文件与 Linux 程序报告的版本，release 发出的就是那次运行测试过的归档。否则运行四个
-构建。运行的摘要写明是哪一种。
+**两种形态（2026.12.20.1+）。** 一次发布是 mcpp 的 ok 镜像的两种容器（设计 2026-12-18 §5.6）：
+
+| 资产 | 内容 | 安装者 |
+| --- | --- | --- |
+| `mcpp-<version>-openkal-bundle.tar.gz` | x86_64 与 aarch64 的镜像（`lib/<arch>/mcpp.oke`）、每个宿主的运行器（`libexec/okrun/<os>-<arch>/okrun`：两种架构上的 Linux 与 macOS，x86_64 上的 Windows）与启动器 `bin/mcpp`（POSIX）、`bin/mcpp.exe` | `install.sh`、Homebrew、AUR `mcpp-bin`、Nix、PyPI（按宿主裁出） |
+| `mcpp-openkal-bundle.tar.gz` | 同一字节，`install.sh` 向最新发布索取时用的无版本名字 | `install.sh` |
+| `mcpp-<version>.okb` | 镜像作为一个 ok 包 | xlings（`xim:mcpp`） |
+
+每个都有 `.sha256` 边车文件。此前的发布每个平台一个归档（`mcpp-<version>-<platform>-<arch>.tar.gz|.zip`）。
+
+**提升或构建（2026.11.21.1+）。** 两种形态由 `release-build.yml` 做出，`ci.yml` 的 `full` 档也运行它。它的
+`pack` 作业以钉住的自举版本原生构建这棵树的引擎，在一台 Linux 机器上以它打出 bundle
+（`--target x86_64-openkal --target aarch64-openkal --mode self-contained --systems linux,macos,windows`）与 okb，
+核对 bundle 的文件、镜像不含构建机器的路径，并把全部资产留作 artifact `release-openkal`。它的 `candidate`
+作业在 Linux x86_64 与 aarch64、macOS arm64 与 x86_64、Windows x86_64 上安装 bundle
+（`.github/tools/candidate_smoke.sh`）：在有上一个发布服务该宿主时先装上一个发布，启动器回答版本，展开的树就是
+home，一个新工程构建并运行，该宿主的运行器运行 okb。通过的 `full` 运行留下 artifact `verified-<tree>`。`find`
+读取 tag 的树：有运行验证过它、且那次运行仍保留 `release-openkal`（七天）时，`promote` 取用它，核对每个
+`.sha256` 边车文件，release 发出的就是那次运行测试过的东西。否则运行 `release-build`。运行的摘要写明是哪一种。
 
 树已被验证的 main 推送不运行测试：它的 `register` 作业把那次运行登记为 main 的
 （`.github/tools/main_run.sh`）。因此发布的拉取请求在合入前通过一次 `ci:full` 运行，并且从那次运行到合入之间
 main 不移动；main 的运行不取消。
 
-四个构建同时开始，各自把归档留作 artifact；`create-release` 在每个构建都通过后一次创建带全部归档的
-release，因此不存在缺少某个平台的 release（2026.11.13.1+）。生态 canaries（xlings、mcppls；
+`create-release` 在打包与每个候选都通过后一次创建带全部资产的 release，因此不存在缺少某种形态或某个宿主的
+release（2026.11.13.1+）。生态 canaries（xlings、mcppls；
 `.github/release-canaries.toml`）只在手动发布且带 `canaries` 时用候选版本构建
 （`gh workflow run release.yml -f canaries=true`），此时它们是创建 release 的前提；v2026.11.12.1 的
 109 分钟中它们占 48 分钟，各项目在发布后以自己的 CI 验证该版本。
 
 ### 2.1 不可变 release manifest
 
-`release-manifest` 等待 `create-release` 结束，然后下载最终的非
-draft、非 prerelease GitHub Release，重新计算每个带版本平台载荷的
-SHA256，校验对应的 `.sha256` 边车文件，并发布 schema 1 的
-`mcpp-release.json`：
+`release-manifest` 等待 `create-release` 结束，然后下载最终的非 draft、非 prerelease GitHub Release，
+重新计算每种形态的 SHA256，校验对应的 `.sha256` 边车文件，并发布 schema 2 的 `mcpp-release.json`
+（2026.12.20.1+）：
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "version": "<version>",
   "tag": "v<version>",
   "commit": "<full-tag-commit>",
   "assets": [
     {
-      "platform": "linux",
-      "arch": "x86_64",
-      "name": "mcpp-<version>-linux-x86_64.tar.gz",
+      "form": "bundle",
+      "name": "mcpp-<version>-openkal-bundle.tar.gz",
+      "sha256": "<recomputed-sha256>",
+      "hosts": ["linux-aarch64", "linux-x86_64", "macos-aarch64", "macos-x86_64", "windows-x86_64"],
+      "arches": ["aarch64", "x86_64"]
+    },
+    {
+      "form": "okb",
+      "name": "mcpp-<version>.okb",
       "sha256": "<recomputed-sha256>"
     }
   ]
 }
 ```
 
-数组按平台、架构、名称排序，包含所有带版本的平台载荷；其中 Linux x86_64、
-Linux aarch64、macOS ARM64、Windows x86_64 四项是硬性要求。无版本别名与
-源码包刻意不进入 desired-state 行。
+数组先是 bundle、后是 okb，两者都是硬性要求。`hosts` 与 `arches` 从 bundle 本身读出：它带运行器的宿主与带镜像的
+架构。无版本别名与源码包刻意不进入 desired-state 行。2026.12.18.1 及以前的发布带 schema 1，每个平台归档一行
+（`platform`、`arch`、`name`、`sha256`）。
 
 workflow 随后会再次下载公开 release、重新生成 manifest，并要求逐字节
 一致。重跑 workflow 时，已有 manifest 只在字节完全相同时才会被接受；同一
 tag 下绝不以不同内容覆盖。下游发布消费者（尤其 `mcpp-bin` AUR
-reconciler 与 `tools/pypi/` 中的 `mcpp-bin` PyPI wheel 构建脚本）必须消费该 manifest，不能从会变化的工作区或部分 release
+reconciler、`tools/pypi/` 中的 `mcpp-bin` PyPI wheel 构建脚本、索引条目（`index_pr.py`）、包的通知
+（`tools/release/notify_packages.py`）与 Nix flake）必须消费该 manifest，不能从会变化的工作区或部分 release
 资产猜测发布是否完整。
 
 两步**没有**自动化：
@@ -132,7 +152,10 @@ reconciler 与 `tools/pypi/` 中的 `mcpp-bin` PyPI wheel 构建脚本）必须�
 
 索引 PR 由发布自身写出（`.github/tools/index_pr.py`，2026.11.14.1+；此前请求索引的更新器提出，
 而更新器要等两端镜像都完成）：分支 `auto/bump-xim-mcpp`，提交者 `mcpp-release`，摘要取自封存的
-`mcpp-release.json`，diff 恒为 +22/-3。正文以更新器的标记
+`mcpp-release.json`，diff 恒为 +32/-3：每个平台表增加该版本的 okb 条目——`mcpp-<version>.okb` 的 GLOBAL 与 CN
+两个地址，以及 bundle 在该系统上运行的每个架构一份摘要（Linux 与 macOS 两份，Windows 一份），即 xlings 的发布为
+`xim:xlings` 写的形状；recipe 的 `install` 把 okb 存为 `mcpp.okb`，以 `format = "ok"` 登记，索引的客户端下限
+（xlings 2026.12.18.1）读得了这种条目。正文以更新器的标记
 （`<!-- xpkgindex-update: {"id":"xim:mcpp","candidate":"<version>"} -->`）开头，更新器据此不再自行提出，
 并写明本次运行是否镜像了 GitCode。重复运行见到该标记即不再开 PR。承重的是那三行删除——脚本对每个
 平台表是**替换** `["latest"]` 那一行，而不是新增一行。手写一个索引 PR
@@ -165,16 +188,17 @@ curl -fsSL https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/pkgs/m
 
 ```bash
 V=<version>
-# both hosts serve every platform, byte-exact
-for a in linux-x86_64.tar.gz linux-aarch64.tar.gz macosx-arm64.tar.gz windows-x86_64.zip; do
+# both hosts serve both forms, byte-exact
+for a in openkal-bundle.tar.gz okb; do
+  n="mcpp-$V-$a"; [ "$a" = okb ] && n="mcpp-$V.okb"
   for h in github.com gitcode.com; do
-    curl -fsSL -o /dev/null -w "$h $a %{http_code} %{size_download}\n" \
-      "https://$h/xlings-res/mcpp/releases/download/$V/mcpp-$V-$a"
+    curl -fsSL -o /dev/null -w "$h $n %{http_code} %{size_download}\n" \
+      "https://$h/xlings-res/mcpp/releases/download/$V/$n"
   done
 done
-# the index's sha256 values match the payloads (recompute; do not read the sidecar)
-curl -fsSL -o /tmp/p.tgz "https://github.com/xlings-res/mcpp/releases/download/$V/mcpp-$V-linux-x86_64.tar.gz"
-sha256sum /tmp/p.tgz   # compare against pkgs/m/mcpp.lua in xim-pkgindex
+# the index's sha256 values match the okb (recompute; do not read the sidecar)
+curl -fsSL -o /tmp/p.okb "https://github.com/xlings-res/mcpp/releases/download/$V/mcpp-$V.okb"
+sha256sum /tmp/p.okb   # compare against pkgs/m/mcpp.lua in xim-pkgindex
 ```
 
 要在本地针对 GitHub 公开资产重放 release gate：
@@ -206,7 +230,7 @@ cmp "$AUDIT/assets/mcpp-release.json" "$AUDIT/expected.json"
 export XLINGS_HOME=$(mktemp -d)
 xlings update
 xlings install mcpp@$V -y
-$(find "$XLINGS_HOME" -name mcpp -type f -path '*/bin/*' | head -1) --version
+"$XLINGS_HOME/subos/default/bin/mcpp" --version   # the shim starts the okb with the runner
 ```
 
 **索引传播不是即时的。** `xim-pkgindex` 是以 CDN artifact 而非 git clone
@@ -326,10 +350,10 @@ curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index
 [ ] 合入 main，其后没有改动；main 的运行登记被验证的运行
 [ ] gh workflow run release.yml --ref main
 [ ] release.yml green；摘要写 "Promoted"（否则是构建，并写明原因）
-[ ] release.yml green (4 archives + immutable manifest + publish-ecosystem)
+[ ] release.yml green (the bundle, its alias and the okb + immutable manifest + publish-ecosystem)
 [ ] downloaded mcpp-release.json regenerates byte-identically from public assets
 [ ] GitCode mirrored (release started with `gitcode`, or `MIRROR_HOSTS=gitcode mirror_res.sh` locally: it ends with the anonymous digest verification)
-[ ] mirrors serve all four platforms on BOTH hosts, sha256 recomputed
+[ ] mirrors serve the bundle and the okb on BOTH hosts, sha256 recomputed
 [ ] merge the xim-pkgindex index PR
 [ ] index `latest` resolves to the new version in all three platform tables
 [ ] the `xim` `index_version` of xim-index-pointers.json equals xim-pkgindex `main`

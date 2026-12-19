@@ -1,10 +1,11 @@
 name: release
 
-# The release of a tag: its four archives, promoted from the run that verified
-# the tag's tree or built by release-build.yml (bootstrap mcpp from xlings,
-# `mcpp pack --target x86_64-linux-musl`, xlings injected for install.sh
-# consumers, smoke tests), then the release, its sealed manifest and the
-# ecosystem's publication.
+# The release of a tag: the two forms of mcpp's ok images (the openkal bundle
+# and the okb; design 2026-12-18 §5.6), promoted from the run that verified the
+# tag's tree or made by release-build.yml (this tree's engine built with the
+# pinned bootstrap packs both on one Linux machine, and the candidate is
+# installed and run on five hosts), then the release, its sealed manifest and
+# the ecosystem's publication.
 
 on:
   push:
@@ -19,19 +20,19 @@ on:
         type: boolean
         default: false
       gitcode:
-        description: 'also mirror the archives to GitCode (about 10 minutes per archive from a GitHub runner); off, the owner mirrors GitCode locally (docs/92-release.md)'
+        description: 'also mirror the assets to GitCode (about 10 minutes per archive from a GitHub runner); off, the owner mirrors GitCode locally (docs/92-release.md)'
         type: boolean
         default: false
 
-# THE BUILDS RUN AT ONCE, AND ONE JOB CREATES THE RELEASE (design 2026-11-14).
-# The four platform builds start together and keep their archives as
-# artifacts; `create-release` creates the GitHub release with every archive
-# when all four have passed, so no release exists with a platform missing. The
-# release v2026.11.12.1 took 109 minutes, its jobs one after another: the
-# canaries 48, the Linux build 27 (it created the release the others waited
-# for), the aarch64 build 29, the seal and the publication 5. The builds are
-# release-build.yml's, which ci.yml's `full` tier runs too; a tree such a run
-# verified is not built again (design 2026-11-20 §5.22): `find`, `promote`.
+# ONE JOB CREATES THE RELEASE (design 2026-11-14). release-build.yml packs
+# both forms and runs the candidate on every host; `create-release` creates
+# the GitHub release with every asset when the pack and every candidate have
+# passed, so no release exists with a form or a host missing. The release
+# v2026.11.12.1 took 109 minutes, its jobs one after another: the canaries 48,
+# the Linux build 27 (it created the release the others waited for), the
+# aarch64 build 29, the seal and the publication 5. release-build.yml is what
+# ci.yml's `full` tier runs too; a tree such a run verified is not built again
+# (design 2026-11-20 §5.22): `find`, `promote`.
 jobs:
   # THE ECOSYSTEM'S OWN PROJECTS, BUILT WITH THE CANDIDATE (the 2026-09-28
   # design, WS10; .github/release-canaries.toml), when the release is started
@@ -43,10 +44,10 @@ jobs:
     uses: ./.github/workflows/release-canaries.yml
 
   # THE TAG'S TREE, AND THE RUN THAT VERIFIED IT (design 2026-11-20 §5.22, CI3). A `full` run of
-  # ci.yml that passed left `verified-<tree>`, and its `release-form` job kept the four archives
-  # this workflow would build (release-build.yml). When the tag's tree has that mark and the run's
-  # archives are still kept, the release promotes them (`promote`): the archives a run tested are
-  # the ones released. Otherwise it builds them (`build`), and the summary says which it did.
+  # ci.yml that passed left `verified-<tree>`, and its `release-form` job kept the assets this
+  # workflow would build (release-build.yml: the openkal bundle and the okb, `release-openkal`).
+  # When the tag's tree has that mark and the run's assets are still kept, the release promotes
+  # them (`promote`): the assets a run tested are the ones released. Otherwise it builds them (`build`), and the summary says which it did.
   find:
     name: the tag's tree and the run that verified it
     runs-on: ubuntu-24.04
@@ -103,9 +104,9 @@ jobs:
           WHY=""
           if [ -n "$RUN" ]; then
             kept=$(gh api "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" \
-                     --jq '[.artifacts[] | select((.expired | not) and (.name | startswith("release-")))] | length')
-            if [ "$kept" != 4 ]; then
-              WHY="run $RUN verified the tree, and keeps $kept of its four archives"
+                     --jq '[.artifacts[] | select((.expired | not) and .name == "release-openkal")] | length')
+            if [ "$kept" != 1 ]; then
+              WHY="run $RUN verified the tree, and keeps no release-openkal artifact"
               RUN=""
             fi
           else
@@ -135,10 +136,10 @@ jobs:
       tag: ${{ needs.find.outputs.tag }}
       ref: ${{ needs.find.outputs.ref }}
 
-  # The verified run's four archives, checked against their checksums and their version, kept as
-  # this run's for `create-release`.
+  # The verified run's assets, checked against their checksums and their version, kept as this
+  # run's for `create-release`.
   promote:
-    name: promote the verified run's archives
+    name: promote the verified run's assets
     needs: find
     if: ${{ needs.find.outputs.run != '' }}
     runs-on: ubuntu-24.04
@@ -147,33 +148,28 @@ jobs:
       actions: read
     timeout-minutes: 15
     steps:
-      - name: The archives, their checksums and their version
+      - name: The assets, their checksums and their version
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ needs.find.outputs.run }}
           VERSION: ${{ needs.find.outputs.version }}
         run: |
           set -euo pipefail
-          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -p 'release-*' -D promoted
-          mkdir dist
-          for dir in promoted/release-*/; do cp "$dir"* dist/; done
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n release-openkal -D dist
           cd dist
-          # One archive per platform, `.tar.gz` or `.zip`: each name is tested, since `ls` of
-          # both fails for the one that is absent and pipefail ended the step (v2026.11.21.1).
-          for platform in linux-x86_64 linux-aarch64 macosx-arm64 windows-x86_64; do
-            [ -f "mcpp-$VERSION-$platform.tar.gz" ] || [ -f "mcpp-$VERSION-$platform.zip" ] || {
-              echo "::error::run $RUN holds no archive of $VERSION for $platform"; ls -la; exit 1; }
+          for f in "mcpp-$VERSION-openkal-bundle.tar.gz" mcpp-openkal-bundle.tar.gz "mcpp-$VERSION.okb"; do
+            [ -f "$f" ] || { echo "::error::run $RUN holds no $f"; ls -la; exit 1; }
           done
           for sum in *.sha256; do sha256sum -c "$sum"; done
           test -s RELEASE_NOTES.md && test -f install.sh && test -f mcpp.lua && test -f "mcpp-$VERSION.tar.gz"
           root=$(mktemp -d)
-          tar -xzf "mcpp-$VERSION-linux-x86_64.tar.gz" -C "$root"
-          ver=$(env -u MCPP_HOME "$root/mcpp-$VERSION-linux-x86_64/bin/mcpp" --version)
+          tar -xzf "mcpp-$VERSION-openkal-bundle.tar.gz" -C "$root"
+          ver=$(env -u MCPP_HOME "$root/mcpp-$VERSION-openkal-bundle/bin/mcpp" --version)
           echo "$ver"
           grep -qF "$VERSION" <<< "$ver" || { echo "::error::the promoted program reports $ver, not $VERSION"; exit 1; }
           ls -la
 
-      - name: Keep the archives for the release
+      - name: Keep the assets for the release
         uses: actions/upload-artifact@v4
         with:
           name: release-promoted
@@ -185,9 +181,9 @@ jobs:
   # uploader has finished.  The manifest is desired state for downstream
   # reconcilers: a rerun may reproduce it byte-for-byte, but may never replace
   # it with different bytes for the same tag.
-  # THE RELEASE, CREATED ONCE WITH EVERY ARCHIVE: after the four builds and,
-  # when they ran, the canaries. SHA256SUMS names every archive of the
-  # release, the four builds and the source.
+  # THE RELEASE, CREATED ONCE WITH EVERY ASSET: after the pack and its candidates on the five
+  # hosts and, when they ran, the canaries. SHA256SUMS names every asset of the release: the
+  # bundle, the okb, install.sh and the source.
   create-release:
     name: create the release
     needs: [canaries, find, build, promote]
@@ -197,7 +193,7 @@ jobs:
       contents: write   # required to create releases + push tags
     timeout-minutes: 15
     steps:
-      - name: The archives of the four builds, built or promoted
+      - name: The assets, built or promoted
         uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -208,7 +204,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          ls mcpp-*.tar.gz mcpp-*.zip | LC_ALL=C sort | xargs sha256sum > SHA256SUMS
+          ls mcpp-*.tar.gz mcpp-*.okb install.sh | LC_ALL=C sort | xargs sha256sum > SHA256SUMS
           cat SHA256SUMS
           ls -la
 
@@ -224,8 +220,8 @@ jobs:
           files: |
             dist/mcpp-*.tar.gz
             dist/mcpp-*.tar.gz.sha256
-            dist/mcpp-*.zip
-            dist/mcpp-*.zip.sha256
+            dist/mcpp-*.okb
+            dist/mcpp-*.okb.sha256
             dist/install.sh
             dist/SHA256SUMS
             dist/mcpp.lua
@@ -280,10 +276,9 @@ jobs:
             > "$AUDIT_ROOT/release.json"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --dir "$AUDIT_ROOT/assets"
-          # SHA256SUMS names every archive of the release, the four builds
-          # and the source: the Linux job wrote it before the others had
-          # uploaded theirs, so it named Linux x86_64 alone.
-          (cd "$AUDIT_ROOT/assets" && ls mcpp-*.tar.gz mcpp-*.zip 2>/dev/null | LC_ALL=C sort \
+          # SHA256SUMS names every asset of the release: the bundle and its versionless alias,
+          # the okb, install.sh and the source.
+          (cd "$AUDIT_ROOT/assets" && ls mcpp-*.tar.gz mcpp-*.okb install.sh 2>/dev/null | LC_ALL=C sort \
              | xargs sha256sum > "$AUDIT_ROOT/SHA256SUMS")
           cat "$AUDIT_ROOT/SHA256SUMS"
           if ! cmp -s "$AUDIT_ROOT/SHA256SUMS" "$AUDIT_ROOT/assets/SHA256SUMS"; then
@@ -412,13 +407,13 @@ jobs:
       - name: Install gitany
         if: ${{ env.XLINGS_RES_TOKEN != '' && env.WITH_GITCODE == 'true' }}
         timeout-minutes: 10
-        env:
-          XLINGS_NON_INTERACTIVE: '1'
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.3
-          echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
-          "$HOME/.xlings/subos/current/bin/xlings" install "xim:gitany@${GITANY_VERSION}" -y -g -u
-          "$HOME/.xlings/subos/current/bin/gitany" --version
+        uses: openxlings/setup-xlings@v1
+        with:
+          packages: xim:gitany@${{ env.GITANY_VERSION }} -g -u
+
+      - name: The gitany installed
+        if: ${{ env.XLINGS_RES_TOKEN != '' && env.WITH_GITCODE == 'true' }}
+        run: gitany --version
 
       - name: Mirror the archives to GitCode
         if: ${{ env.XLINGS_RES_TOKEN != '' && env.WITH_GITCODE == 'true' }}

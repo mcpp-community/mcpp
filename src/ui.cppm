@@ -802,7 +802,7 @@ void set_line_buffered() {
     // function here calls, so the platform that cannot do this cheaply is also
     // the one that does not need it: its 4096-byte block is the smallest of the
     // three anyway, and `mcpp test` routes its result lines through ui::plain.
-    if constexpr (!mcpplibs::os::is_windows) std::setvbuf(libc::stdout(), nullptr, libc::_IOLBF, 0);
+    if (mcpplibs::os::host() != mcpplibs::os::platform::windows) std::setvbuf(libc::stdout(), nullptr, libc::_IOLBF, 0);
 }
 
 void status(std::string_view verb, std::string_view message) {

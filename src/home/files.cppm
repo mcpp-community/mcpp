@@ -113,15 +113,11 @@ std::chrono::milliseconds time_waited();
 
 // ── FileLock ──────────────────────────────────────────────────────────────
 //
-// RAII file lock, exclusive or shared.
-//   Windows: LockFileEx on a HANDLE
-//   POSIX:   flock(2) on a file descriptor
-// NOT mcpplibs::os::fs::lock, whose POSIX lock is an open file description's
-// (F_OFD_SETLK): an flock and such a lock do not exclude each other, and every
-// release of mcpp holds these files with flock -- two releases at work in one
-// MCPP_HOME would each hold the lock at once. The lock is therefore mcpp's
-// contract with its own earlier releases, and its one primitive per system is
-// here (src/native/<system>/lock.cpp) and nowhere else in mcpp.
+// RAII file lock, exclusive or shared: mcpplibs::os::fs::lock over the whole
+// file. It is mcpp's contract with its own earlier releases, which took flock(2)
+// on Linux and macOS and the first byte by LockFileEx on Windows; the lock over
+// the whole file excludes each of them, and a native mcpp and an ok image take
+// the one implementation (design 2026-12-18 D28).
 class FileLock {
 public:
     // An exclusive lock on <dir>/.lock (or <dir>/<name>), without waiting:
@@ -229,12 +225,26 @@ void mark_used(const std::filesystem::path& recordFile);
 
 } // namespace mcpp::home
 
-// The one primitive per system (src/native/<system>/lock.cpp). Not exported.
+module :private;
+
+import mcpplibs.os.error;
+import mcpplibs.os.platform;
+
+// mcpp.home.files: the waiting, the owner record and the trust rule over
+// mcpplibs.os.
+
+// THE LOCK IS mcpplibs.os's LOCK OVER THE WHOLE FILE, ON EVERY TARGET (design 2026-12-18 D28).
+// A native build and an ok image take one implementation, so the two forms exclude each other,
+// and each excludes what earlier releases took: `flock` on Linux and macOS (openkal-linux takes
+// it beside its record lock; on macOS the record lock and `flock` are one family) and the first
+// byte on Windows, which the whole file's range contains.
 namespace mcpp::home::native {
+namespace {
+namespace os = mcpplibs::os;
+
 // A lock on the file, taken without waiting: the handle; or -1 with `held`
 // when another holds it; or -1 with the system's reason when the file cannot
-// be locked at all, and whether the reason may pass in a moment (Windows
-// refuses an open while another program renames over the file).
+// be locked at all, and whether the reason may pass in a moment.
 struct Attempt {
     std::intptr_t handle = -1;
     bool held = false;
@@ -242,17 +252,53 @@ struct Attempt {
     std::string reason;
     std::string remedy;
 };
-Attempt lock_file(const std::filesystem::path& file, bool shared);
-void unlock_file(std::intptr_t handle);
+
+// What to do about a file that cannot be locked, by the condition.
+std::string remedy_for(os::errc code, const std::filesystem::path& file) {
+    const auto dir = file.parent_path().string();
+    switch (code) {
+    case os::errc::permission:
+        return std::format("this user cannot create or write files in {}, or it is on a read-only volume: "
+                           "give it write access, or point MCPP_HOME (or the project) at a writable "
+                           "directory it owns", dir);
+    case os::errc::not_supported:
+        return std::format("the file system of {} does not support file locks: point MCPP_HOME (or the "
+                           "project) at a directory on a local file system", dir);
+    case os::errc::no_space:
+        return std::format("the volume of {} is full: free space, or point MCPP_HOME (or the project) "
+                           "elsewhere", dir);
+    default:
+        return std::format("check that {} exists and this user can write it; a network file system "
+                           "without file locks cannot hold one", dir);
+    }
+}
+
+Attempt lock_file(const std::filesystem::path& file, bool shared) {
+    auto taken = os::fs::lock::acquire(file, shared ? os::fs::lock::kind::shared : os::fs::lock::kind::exclusive,
+                                       /*wait=*/false);
+    if (taken) return {.handle = reinterpret_cast<std::intptr_t>(new os::fs::lock(std::move(*taken)))};
+    const auto code = taken.error().code;
+    if (code == os::errc::again) return {.held = true};
+    // Windows refuses an open for a moment while another program renames over the file or a
+    // scanner holds it; retried by the caller, as a read is.
+    const bool transient = os::host() == os::platform::windows && code == os::errc::permission;
+    return {.transient = transient, .reason = taken.error().message(), .remedy = remedy_for(code, file)};
+}
+
+void unlock_file(std::intptr_t handle) {
+    delete reinterpret_cast<os::fs::lock*>(handle);
+}
+
 // The command that lists the processes holding `file` on this system.
-std::string holder_listing(const std::filesystem::path& file);
+std::string holder_listing(const std::filesystem::path& file) {
+    if (os::host() == os::platform::windows)
+        return std::format("handle.exe {} (Sysinternals), or Resource Monitor's \"Associated Handles\"",
+                           file.string());
+    return std::format("lsof {}", file.string());
+}
+
+}  // namespace
 }  // namespace mcpp::home::native
-
-module :private;
-
-
-// mcpp.home.files: the waiting, the owner record and the trust rule over
-// mcpplibs.os; the lock itself is each system's (src/native/<system>).
 
 namespace mcpp::home {
 

@@ -286,8 +286,8 @@ LinkShape link_shape(LinkHost host, mcpp::build::dist::Format targetFormat,
 
 // The host this binary was built for, in `link_shape`'s vocabulary.
 constexpr LinkHost current_link_host() {
-    return mcpplibs::os::is_windows            ? LinkHost::Windows
-         : mcpp::toolchain::platform::needs_explicit_libcxx ? LinkHost::MacOS
+    return (mcpplibs::os::host() == mcpplibs::os::platform::windows)            ? LinkHost::Windows
+         : mcpp::toolchain::platform::needs_explicit_libcxx() ? LinkHost::MacOS
                                                  : LinkHost::Linux;
 }
 
@@ -650,7 +650,7 @@ std::string shell_quote_arg(std::string_view arg) {
     if (arg.find_first_of(kNeedsQuote) == std::string_view::npos)
         return std::string(arg);
 
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // MSVCRT argument rules: inside double quotes a run of backslashes is
         // literal unless a `"` follows it, in which case every backslash of
         // the run is doubled and the quote is escaped. The closing quote is
@@ -688,7 +688,7 @@ std::string shell_quote_arg(std::string_view arg) {
 std::string ninja_command_word(std::string_view word) {
     // An empty word is still a word. shell_quote_arg leaves it empty, which is
     // right for its callers that append optional pieces, and wrong here.
-    if (word.empty()) return mcpplibs::os::is_windows ? "\"\"" : "''";
+    if (word.empty()) return (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "\"\"" : "''";
     std::string out;
     for (char c : shell_quote_arg(word)) {
         if (c == '$') out.push_back('$');
@@ -708,7 +708,7 @@ std::vector<std::string> rendered_words(std::string_view s) {
         }
         unescaped.push_back(s[i]);
     }
-    return mcpp::manifest::host_command_words(unescaped, mcpplibs::os::is_windows);
+    return mcpp::manifest::host_command_words(unescaped, (mcpplibs::os::host() == mcpplibs::os::platform::windows));
 }
 
 std::string ninja_flag_list(const std::vector<std::string>& elements) {
@@ -826,8 +826,8 @@ dist::Format target_object_format(const mcpp::toolchain::Toolchain& tc) {
     return mcpp::toolchain::is_mingw_target(tc)
         ? dist::Format::Pe
         : dist::format_for(tc.targetTriple,
-              mcpp::toolchain::platform::needs_explicit_libcxx ? dist::Format::MachO
-            : mcpplibs::os::is_windows            ? dist::Format::Pe
+              mcpp::toolchain::platform::needs_explicit_libcxx() ? dist::Format::MachO
+            : (mcpplibs::os::host() == mcpplibs::os::platform::windows)            ? dist::Format::Pe
                                                     : dist::Format::Elf);
 }
 
@@ -944,7 +944,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     const bool peTarget = [&] {
         if (auto t = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple))
             return t->is_pe();
-        return bool(mcpplibs::os::is_windows);
+        return (mcpplibs::os::host() == mcpplibs::os::platform::windows);
     }();
     // READ, not re-derived. `make_plan` decides this once and the cache key
     // hashes the same bit; a second scan here is how the compiler and the
@@ -1293,9 +1293,9 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             || triple.find("mingw") != std::string::npos)
             return LinkIntentFlavor::PeGnu;
         if (triple.empty()) {
-            if constexpr (mcpplibs::os::is_windows)
+            if (mcpplibs::os::host() == mcpplibs::os::platform::windows)
                 return LinkIntentFlavor::PeGnu;
-            if constexpr (mcpp::toolchain::platform::needs_explicit_libcxx)
+            if (mcpp::toolchain::platform::needs_explicit_libcxx())
                 return LinkIntentFlavor::MachO;
         }
         return LinkIntentFlavor::Elf;
@@ -1629,7 +1629,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // the right answer for a host-target build, so it is threaded in as the
     // fallback rather than discarded.
     const bool full_static_ok = mcpp::toolchain::target_supports_full_static(
-        plan.toolchain.targetTriple, mcpp::toolchain::platform::supports_full_static);
+        plan.toolchain.targetTriple, mcpp::toolchain::platform::supports_full_static());
     std::string full_static = (full_static_ok && f.linkage == "static") ? " -static" : "";
 
     // ---- C++ runtime distribution contract (issue #336) -------------------
@@ -1738,7 +1738,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
 
         dist::MechanismInput mi;
         mi.stdlibId       = linkedStdlib;
-        mi.hostIsWindows  = mcpplibs::os::is_windows;
+        mi.hostIsWindows  = (mcpplibs::os::host() == mcpplibs::os::platform::windows);
         mi.fullStaticLibc = (f.linkage == "static");
         // The CRT model this WHOLE project is being compiled with. Per-role
         // contracts cannot move it: cl bakes _MSVC_MT / _MSVC_MD into the std
@@ -2071,7 +2071,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     }
 
     std::string runtime_dirs;
-    if constexpr (mcpp::toolchain::platform::supports_rpath) {
+    if (mcpp::toolchain::platform::supports_rpath()) {
         // Toolchain runtime dirs (glibc/gcc) as before...
         for (auto& dir : plan.toolchain.linkRuntimeDirs) {
             runtime_dirs += " -L" + escape_path(dir);

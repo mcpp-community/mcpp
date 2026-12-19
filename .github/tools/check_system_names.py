@@ -14,9 +14,11 @@ WHAT IS COUNTED
 
 Each word of the vocabulary below, in the engine's sources -- `src/` and
 `modules/*/src/`, without `modules/platform/` and without tests and data --
-in the two forms a branch on a system takes: the word as a string literal
-(`"freebsd"`), and the host predicates of mcpplibs.os (`is_linux`,
-`is_windows`, `is_macos`) and the system predicates of a triple (`is_apple`,
+in the forms a branch on a system takes: the word as a string literal
+(`"freebsd"`), the host predicates of mcpplibs.os (`is_linux`, `is_windows`,
+`is_macos`), its host asked at run time (`host() == platform::windows`, the
+form an ok image decides by, design 2026-12-18 M10) and the system predicates
+of a triple (`is_apple`,
 `is_ios`, `is_android` and their like). Comments are not counted. The triple's
 predicates were not in the vocabulary until a branch on `is_apple()` was found
 standing before the one predicate that decides whether an artifact runs here
@@ -44,6 +46,7 @@ BASELINE = pathlib.Path(__file__).with_name("system-names.baseline")
 LITERALS = ["linux", "macos", "windows", "freebsd", "android", "emscripten", "ios",
             "darwin", "netbsd", "openbsd", "haiku", "dos", "uefi"]
 PREDICATES = ["is_linux", "is_windows", "is_macos",
+              "platform::linux", "platform::macos", "platform::windows",
               "is_apple", "is_ios", "is_ios_simulator", "is_android", "is_openkal", "is_windows_gnu"]
 
 SOURCE_SUFFIXES = {".cppm", ".cpp", ".mcpp"}

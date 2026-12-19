@@ -28,9 +28,12 @@ xlings install mcpp -y
 <details>
 <summary>Other ways: the standalone script, and what the first run installs</summary>
 
-On Linux x86_64/aarch64 or macOS ARM64 a one-line installer bundles xlings and
-puts everything under `~/.mcpp/`. It does not support Windows, where the
-PowerShell xlings command in the README is the way in.
+On Linux x86_64/aarch64 or macOS (Apple silicon and Intel) a one-line installer
+unpacks mcpp's openkal bundle into `~/.mcpp/`, which is then mcpp's home: mcpp
+as an ok image, and the runner of each system it supports (2026.12.20.1+;
+before it, a per-platform archive with xlings inside). It does not support
+Windows, where the PowerShell xlings command in the README is the way in; the
+bundle's `bin\mcpp.exe` also starts mcpp where the archive is unpacked by hand.
 
 ```bash
 curl -fsSL https://github.com/mcpp-community/mcpp/releases/latest/download/install.sh | bash

@@ -415,6 +415,14 @@ std::filesystem::path mcpp_exe_path() {
 
 namespace {
 
+// The engine a step of `plan`'s graph starts: the build directory's link
+// (mcpp.build.graph_engine), which is a program in both of mcpp's forms; this
+// engine's own path where the planner named none.
+std::filesystem::path graph_engine_of(const BuildPlan& plan) {
+    return plan.engine.empty() ? mcpp_exe_path() : plan.engine;
+}
+
+
 // U+FEFF in UTF-8. The response files of the MSVC tools begin with it (#693).
 constexpr std::string_view kUtf8ByteOrderMark = "\xEF\xBB\xBF";
 
@@ -534,6 +542,16 @@ std::string local_include_flags(const CompileUnit& cu,
         flags += ' ';
         flags += mcpp::build::include_token(d, inc, {},
                                             mcpp::build::PathForm::Generic);
+    }
+    // D17 (mcpp#1095): a dependency's and a layer's headers are system
+    // headers, after every `-I` and in the order they were gathered (the
+    // dependencies', then the layers'). cl.exe spells them `/external:I`
+    // and silences them with `/external:W0`; NASM has no such attribute.
+    if (!cu.localIncludeDirsSystem.empty() && msvcDialect && !nasmUnit) flags += " /external:W0";
+    for (auto const& inc : cu.localIncludeDirsSystem) {
+        std::string_view pfx = nasmUnit ? "-I" : (msvcDialect ? "/external:I" : "-isystem");
+        flags += ' ';
+        flags += mcpp::build::include_token(d, inc, pfx, mcpp::build::PathForm::Generic);
     }
     // #249: after-dirs are searched AFTER the toolchain's system dirs
     // (-idirafter, gcc+clang), so a dep source root that contains a file
@@ -675,8 +693,8 @@ std::string shared_soname_flag(const LinkUnit& lu, const BuildPlan& plan) {
     // an `os` string: the prior `os == "macos"` fell through to the ELF
     // branch (`-Wl,-soname`, a GNU ld/BFD flag ld64 does not accept) for
     // iOS, whose `os` is `ios`.
-    const bool pe    = t ? t->is_pe()     : bool(mcpplibs::os::is_windows);
-    const bool macho = t ? t->is_mach_o() : bool(mcpplibs::os::is_macos);
+    const bool pe    = t ? t->is_pe()     : (mcpplibs::os::host() == mcpplibs::os::platform::windows);
+    const bool macho = t ? t->is_mach_o() : (mcpplibs::os::host() == mcpplibs::os::platform::macos);
     // PE records no such name: a DLL is found by the filename in the importing
     // module's import table, and there is nothing to override.
     if (pe) return "";
@@ -695,8 +713,8 @@ std::string shared_soname_flag(const LinkUnit& lu, const BuildPlan& plan) {
 std::string shared_soname_default(const LinkUnit& lu, const BuildPlan& plan) {
     if (lu.kind != LinkUnit::SharedLibrary || !lu.soname.empty()) return "";
     const auto t = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
-    const bool pe    = t ? t->is_pe()     : bool(mcpplibs::os::is_windows);
-    const bool macho = t ? t->is_mach_o() : bool(mcpplibs::os::is_macos);
+    const bool pe    = t ? t->is_pe()     : (mcpplibs::os::host() == mcpplibs::os::platform::windows);
+    const bool macho = t ? t->is_mach_o() : (mcpplibs::os::host() == mcpplibs::os::platform::macos);
     if (pe || macho) return "";
     if (links_with_lld(plan)) return "-soname " + lu.output.filename().string();
     return "-Wl,-soname," + lu.output.filename().string();
@@ -868,6 +886,7 @@ std::vector<std::string> command_prefixes(const CompileFlags& flags,
     // line is noise, while the message it prints on failure is the diagnostic
     // we want to keep.
     add(mcpp_exe_path());
+    add(graph_engine_of(plan));
     return prefixes;
 }
 
@@ -992,7 +1011,7 @@ std::vector<std::string> windows_executable_link_flags(const BuildPlan& plan, bo
                                                        std::string_view subsystem,
                                                        std::string_view entry) {
     const auto t = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
-    const bool pe = t ? t->is_pe() : bool(mcpplibs::os::is_windows);
+    const bool pe = t ? t->is_pe() : (mcpplibs::os::host() == mcpplibs::os::platform::windows);
     if (!pe) return {};
     const bool gui = subsystem == "windows";
     const std::string_view fn = entry.empty() ? std::string_view("main") : entry;
@@ -2002,6 +2021,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                                     plan.accelOverridden,
                                     plan.packFormat, plan.requestTag) + "\n");
     append("ninja_required_version = 1.11\n\n");
+    // The depfile's form, which an edge may replace (see `mmd_flag`).
+    append("mmd = -MMD\n\n");
     // THE PLAN'S OWN STATE (design 2026-11-27 §3.7.1): ninja's log and
     // dependencies, the compilers' semaphore and the placement list, in the
     // plan's directory when it has one and in the configuration's otherwise,
@@ -2212,7 +2233,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // `env` prefix. macOS keeps no such path at all
     // (`runtime_library_path_key`), Windows keeps its PATH.
     const std::string toolEnv = [&]() -> std::string {
-        if (!mcpplibs::os::is_linux || plan.toolchain.compilerRuntimeDirs.empty()) return {};
+        if ((mcpplibs::os::host() != mcpplibs::os::platform::linux) || plan.toolchain.compilerRuntimeDirs.empty()) return {};
         if (auto facts = mcpp::runtime::elf::inspect_elf_runtime(flags.cxxBinary);
             facts && facts->searchPathTag != mcpp::runtime::elf::SearchPathTag::None)
             return {};
@@ -2295,7 +2316,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // so the binding cannot live inside the `if (dyndep)` below.
     // The engine the planner chose for this directory (mcpp.build.graph_engine).
     append(std::format("mcpp      = {}\n",
-                       ninja_tool_word(plan.engine.empty() ? mcpp_exe_path() : plan.engine)));
+                       ninja_tool_word(graph_engine_of(plan))));
     if (dyndep) {
         if (!plan.scanDepsPath.empty()) {
             append(std::format("scan_deps = {}{}\n", toolEnv, ninja_tool_word(plan.scanDepsPath)));
@@ -2489,17 +2510,19 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         gnuDepfile && plan.toolchain.compiler == mcpp::toolchain::CompilerId::GCC;
     // A C++ compile's depfile names the BMIs it read too, where the compiler needs to be told
     // (BmiTraits::moduleFileDepsFlag): ninja and the unit cache then read the imports from it.
+    // `$mmd` is `-MMD`, and `-MD` on the edge of a unit whose system headers
+    // include the project's own (CompileUnit::trackSystemHeaders, D17).
     const std::string mmd_flag =
-        gnuDepfile ? (needsGnuModuleFilter ? std::string("-MMD -MF $out.d.raw ")
-                                           : std::format("-MMD -MF $out.d{} ", traits.moduleFileDepsFlag))
+        gnuDepfile ? (needsGnuModuleFilter ? std::string("$mmd -MF $out.d.raw ")
+                                           : std::format("$mmd -MF $out.d{} ", traits.moduleFileDepsFlag))
                    : std::string{};
     const std::string mmd_filter =
-        (needsGnuModuleFilter && !mcpplibs::os::is_windows)
+        (needsGnuModuleFilter && (mcpplibs::os::host() != mcpplibs::os::platform::windows))
         ? " && awk 'NR==1{print;next} /^[^ ]/{exit} {print}' "
           "\"$out.d.raw\" > \"$out.d\" && rm -f \"$out.d.raw\""
         : "";
     const std::string win_depfile_filter =
-        (needsGnuModuleFilter && mcpplibs::os::is_windows)
+        (needsGnuModuleFilter && (mcpplibs::os::host() == mcpplibs::os::platform::windows))
         ? "$mcpp depfile-filter --raw $out.d.raw --out $out.d -- "
         : "";
     // The GNU driver writes the Make rule `$out.d`; the executor gives
@@ -2517,7 +2540,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // toolchain — the second half of the same asymmetry #257 reports. They
     // never carry module reversed-rules, so they need the flag but not the
     // filter.
-    const std::string c_mmd_flag = gnuDepfile ? "-MMD -MF $out.d " : "";
+    const std::string c_mmd_flag = gnuDepfile ? "$mmd -MF $out.d " : "";
     // #261: the flag payload of every compile/scan rule is unbounded — one
     // -I per dependency include dir — and on Windows ninja spawns through
     // CreateProcess, whose command line caps at 32767 chars. Route the
@@ -2549,7 +2572,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // makes the response-file shape reachable from a non-Windows test host,
     // the same over-approximation the link rules use (`separateLinker ||
     // is_windows`).
-    const bool useCompileRsp = mcpplibs::os::is_windows || msvcDialect;
+    const bool useCompileRsp = (mcpplibs::os::host() == mcpplibs::os::platform::windows) || msvcDialect;
     // A RESPONSE FILE OF THE PLAN'S OWN when the plan has a directory of its
     // own (design 2026-11-27 §3.7.1): ninja removes an edge's response file
     // once the edge ends, and two plans that run one edge at once -- a member
@@ -2598,7 +2621,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     const std::string module_output_flag = traits.needsExplicitModuleOutput
         ? std::string(traits.moduleOutputPrefix) + "$bmi_out" : "";
     append("rule cxx_module\n");
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         const std::string payload = " $local_includes";
         append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags"
                            " $module_output $module_lang {}{}\n",
@@ -2692,7 +2715,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // ninja's `restat` compares the output's MTIME, and a compiler that
         // rewrites an equivalent BMI still moves it. What ends the rebuild
         // here is putting the old file back.
-        if constexpr (mcpplibs::os::is_windows) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             const std::string payload = " $local_includes";
             append(std::format(
                 "  command = {}{}$cxx{} $cxxflags $unit_cxxflags{}{} {}$in {}$out\n",
@@ -2716,7 +2739,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // write one file. Identical to cxx_object except for the language flag
         // that tells the driver this source is a module interface.
         append("rule cxx_module_object\n");
-        if constexpr (mcpplibs::os::is_windows) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             const std::string payload = " $local_includes";
             append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags{} {}{}\n",
                                win_depfile_filter, objectPrefix, rsp_ref(payload), module_src_flags,
@@ -2734,7 +2757,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     }
 
     append("rule cxx_object\n");
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         const std::string payload = " $local_includes";
         append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags {}{}\n",
                            win_depfile_filter, objectPrefix, rsp_ref(payload), mmd_flag,
@@ -2884,7 +2907,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // on the build machine runs the artifact while it links.
     const bool inPlaceTarget = [&] {
         const auto t = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
-        return t ? (t->is_pe() || t->is_wasm()) : bool(mcpplibs::os::is_windows);
+        return t ? (t->is_pe() || t->is_wasm()) : (mcpplibs::os::host() == mcpplibs::os::platform::windows);
     }();
     // THE ROW'S COMPANIONS (design 2026-11-15 N33): removed before the link by
     // `link-output`, so one present afterwards is this link's. An earlier
@@ -2907,7 +2930,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // expands the words.
     const std::string expandWord = flags.archiverTakesResponseFiles ? std::string{} : std::string(" --expand");
     auto publish_link = [&](std::string cmd, bool archive) {
-        if constexpr (mcpplibs::os::is_windows) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             if (archive)
                 return textWord.empty() && expandWord.empty()
                     ? cmd : "$mcpp link-output --output $out" + textWord + expandWord + " -- " + cmd;
@@ -3102,7 +3125,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     const bool placeRuntimeDlls = [&] {
         if (plan.linkIntent.runtimeSearchDirs.empty()) return false;
         const auto t = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
-        return t ? t->is_pe() : bool(mcpplibs::os::is_windows);
+        return t ? t->is_pe() : (mcpplibs::os::host() == mcpplibs::os::platform::windows);
     }();
     if (placeRuntimeDlls) {
         std::string dirs;
@@ -3135,7 +3158,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     }
 
     append("rule runtime_alias\n");
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // PE has no soname symlink, so the alias is a copy — and a copy of a
         // just-rebuilt DLL is exactly the hazard #311 is about (a program still
         // running from a previous `mcpp run` holds the old one). Route it
@@ -3147,7 +3170,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         append("  command = mkdir -p $$(dirname $out) && rm -f $out && ln -s $$(basename $in) $out\n");
     }
     append("  description = ALIAS $out\n");
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         append("  restat = 1\n");
     }
     append("\n");
@@ -3679,6 +3702,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                                    : escape_ninja_path(cu.object)));
             if (auto includes = local_include_flags(cu, dial); !includes.empty())
                 append(std::format("  local_includes ={}\n", includes));
+            if (cu.trackSystemHeaders) append("  mmd = -MD\n");
             if (auto flags = unit_cxx_flags(cu); !flags.empty())
                 append(std::format("  unit_cxxflags ={}\n", flags));
             // The scan has the same suffix-recognition problem as the compile:
@@ -3823,6 +3847,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                     e += "  sched_sem = $sched_dir\n";
                     if (auto inc = local_include_flags(cu, dial); !inc.empty())
                         e += "  local_includes =" + inc + "\n";
+                    if (cu.trackSystemHeaders) e += "  mmd = -MD\n";
                     if (auto fl = unit_cxx_flags(cu); !fl.empty())
                         e += "  unit_cxxflags =" + fl + "\n";
                     append(std::move(e));
@@ -3888,6 +3913,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                         e += "\n  dyndep = " + it->second + "\n";
                         if (auto inc = local_include_flags(cu, dial); !inc.empty())
                             e += "  local_includes =" + inc + "\n";
+                        if (cu.trackSystemHeaders) e += "  mmd = -MD\n";
                         if (auto fl = unit_cxx_flags(cu); !fl.empty())
                             e += "  unit_cxxflags =" + fl + "\n";
                         append(std::move(e));
@@ -3924,6 +3950,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             }
             if (auto includes = local_include_flags(cu, dial); !includes.empty())
                 out_line += "  local_includes =" + includes + "\n";
+            if (cu.trackSystemHeaders) out_line += "  mmd = -MD\n";
             if (is_gas_source(cu) || is_nasm_source(cu)) {
                 if (auto flags = join_compile_flags(unit_asm_flags(cu)); !flags.empty())
                     out_line += "  unit_asmflags =" + flags + "\n";
@@ -3977,6 +4004,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             out_line += "\n";
             if (auto includes = local_include_flags(cu, dial); !includes.empty())
                 out_line += "  local_includes =" + includes + "\n";
+            if (cu.trackSystemHeaders) out_line += "  mmd = -MD\n";
             if (is_gas_source(cu) || is_nasm_source(cu)) {
                 if (auto flags = join_compile_flags(unit_asm_flags(cu)); !flags.empty())
                     out_line += "  unit_asmflags =" + flags + "\n";
@@ -4185,7 +4213,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             if (mcpp::toolchain::is_clang(plan.toolchain)) {
                 const auto& compiler = plan.toolchain.binaryPath;
                 const auto nm = compiler.parent_path()
-                    / (mcpplibs::os::is_windows ? "llvm-nm.exe" : "llvm-nm");
+                    / ((mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "llvm-nm.exe" : "llvm-nm");
                 auto cxxArg = mcpp::modgraph::try_narrow(compiler);
                 auto nmArg = mcpp::modgraph::try_narrow(nm);
                 if (!cxxArg || !nmArg)
@@ -4240,8 +4268,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         if (lu.kind == LinkUnit::SharedLibrary && !lu.exportPatterns.empty()) {
             const auto tr = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
             const std::string os = tr ? tr->os
-                : (mcpplibs::os::is_macos   ? "macos"
-                 : mcpplibs::os::is_windows ? "windows" : "linux");
+                : ((mcpplibs::os::host() == mcpplibs::os::platform::macos)   ? "macos"
+                 : (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "windows" : "linux");
             const auto file = plan.outputDir / "obj"
                             / (lu.targetName + ".exports.gen");
             std::error_code mkec;
@@ -4548,9 +4576,9 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                             && !plan.toolchain.base.msvc.redistDir.empty();
         const bool named = !a.env.empty() || !a.cwd.empty() || crtOnPath || a.progress;
         if (stamped || named) {
-            // `mcpp_exe_path()`, not `self_exe_path()` directly: this file
-            // already has one spelling of "where am I" and a second would be
-            // the same decision derived twice.
+            // The engine the graph's `$mcpp` names (`graph_engine_of`): this
+            // file has one spelling of "the engine a step starts", and an ok
+            // image's own path is not a program.
             //
             // The absolute path is baked into build.ninja, as every other tool
             // path in it is. A version change moves the build directory (the
@@ -4562,7 +4590,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             const auto q = [](const std::string& v) {
                 return shell_quote_arg(escape_ninja_chars(v));
             };
-            std::string wrapped = q(mcpp_exe_path().string())
+            std::string wrapped = q(graph_engine_of(plan).string())
                 + (named ? " __action" : " __action-stamp");
             if (a.progress) wrapped += " --progress " + q(
                 mcpp::build::progress::normalise(a.outputs.front()));
@@ -5086,7 +5114,7 @@ std::optional<std::string> check_inline_command_lengths(const std::string& manif
         if (auto lit = literalCommand.find(rule); lit != literalCommand.end())
             measured = lit->second;
         auto over = mcpp::build::cmdlimits::check_inline(
-            measured, mcpplibs::os::is_windows, /*needsShell=*/!mcpplibs::os::is_windows);
+            measured, (mcpplibs::os::host() == mcpplibs::os::platform::windows), /*needsShell=*/(mcpplibs::os::host() != mcpplibs::os::platform::windows));
         if (!over) continue;
 
         // The edge is named by its FIRST output and the count of the rest:
@@ -5479,7 +5507,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     // string). Shell-using call sites must quote it locally.
     std::string ninjaProgram = ninja_program_for(plan.toolchain);
     if (ninjaProgram == "ninja" && !mcpp::invocation::which(
-            std::string("ninja") + std::string(mcpplibs::os::exe_suffix)))
+            std::string("ninja") + std::string(mcpplibs::os::conventions().exe_suffix)))
         return std::unexpected(BuildError{ninja_not_found_advice(plan.toolchain), ninja_path});
 
     // THE BUILD FILE IN THE ENCODING NINJA READS IT IN (#693, M4). Ninja reads
@@ -5489,6 +5517,8 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     // non-ASCII byte, because ASCII is the same text in both encodings; a
     // refusal here comes before the fast-path record is written, so the next
     // run asks again.
+    // Native Windows only: an ok image reaches no Win32 function, and mcpplibs.os leaves the
+    // code pages, long paths, the registry and the drives undefined there (okrun's affair).
     if constexpr (mcpplibs::os::is_windows) {
         const bool nonAscii = std::ranges::any_of(manifest, [](char c) {
             return static_cast<unsigned char>(c) >= 0x80;
@@ -5518,12 +5548,12 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
             if (!joined.empty()) joined += '\x1f';
             joined += k; joined += '='; joined += v;
         };
-        if (!mcpplibs::os::is_linux)
+        if (mcpplibs::os::host() != mcpplibs::os::platform::linux)
             if (auto runtimeEnv = runtime_env_for_dirs(plan.toolchain.compilerRuntimeDirs))
                 add(runtimeEnv->first, runtimeEnv->second);
         for (auto& ev : plan.toolchain.envOverrides) add(ev.key, ev.value);
         r.runtimeEnvValue = std::move(joined);
-    } else if (auto runtimeEnv = mcpplibs::os::is_linux ? std::nullopt
+    } else if (auto runtimeEnv = (mcpplibs::os::host() == mcpplibs::os::platform::linux) ? std::nullopt
                    : runtime_env_for_dirs(plan.toolchain.compilerRuntimeDirs)) {
         r.runtimeEnvKey = runtimeEnv->first;
         r.runtimeEnvValue = runtimeEnv->second;
@@ -5582,7 +5612,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     std::vector<std::pair<std::string, std::string>> nenv;
     // On Linux the toolchain's library path prefixes its tools (`$cxx`, ...),
     // never ninja's environment (D29).
-    if (!mcpplibs::os::is_linux)
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux)
         if (auto runtimeEnv = runtime_env_for_dirs(plan.toolchain.compilerRuntimeDirs))
             nenv.emplace_back(runtimeEnv->first, runtimeEnv->second);
     for (auto& ev : plan.toolchain.envOverrides)
@@ -5975,7 +6005,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
 // start 'ninja'" while mcpp's own sat installed. `MCPP_NINJA`, which a build
 // program sees, is this function's answer too.
 std::string ninja_program_for(const mcpp::toolchain::Toolchain& tc) {
-    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::exe_suffix);
+    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::conventions().exe_suffix);
     // The machine's, when the run allows it (`[build] allow_host_tools`,
     // design 2026-11-21 §3.3); the build has said so once.
     if (mcpp::effects::host_tool_allowed("ninja"))

@@ -1230,19 +1230,20 @@ reason it cannot.
 
 | item | route | the reason it is not the ecosystem's |
 |---|---|---|
-| **xlings itself** | bundled in mcpp's own payload (`[xlings] binary = "bundled"`, the default). `"system"` opts into a PATH lookup. | Bootstrap: something has to fetch the first package. The default is the bundled copy, so the host route is a choice a user makes rather than a fallthrough. |
+| **the machine's xlings** | only where a home's provider is it (`[xlings] provider = "xlings"`, decided once when the home is initialized; [25](25-home-indices-and-store.md) §5). Otherwise the registry is written by the libxlings mcpp links, and no xlings program takes part *(2026.12.20.1+)*. | A person's own xlings home is reused rather than duplicated. The decision is recorded, and the program is checked against mcpp's requirement table on every run. |
 | **an Apple SDK** | located through `xcrun`, never installed | Not redistributable. There is nothing to package, and the refusal says so before any payload is resolved. |
 | **the iOS simulator runtime** | `simctl`, through `xim:apple-simulator-tools` | The same. |
 | **an assembler (`nasm`)** | the pinned `xim:nasm` first; the host's only when that route could not serve, and **named in the build report** when it is used | An offline machine that already has a usable assembler can still build. It used to be the other way round -- see below. |
 | **a C++ compiler on PATH (`$CXX`, else `g++`)** | `mcpp self env` only | That command's job is to report on the host. `mcpp self doctor` reports the toolchain a build in the current directory resolves instead (2026.10.17.1). The build path sets the compiler from a resolved payload at every branch that reaches the probe, and refuses when the payload cannot be resolved rather than falling through to PATH. |
-| **a command interpreter (`/bin/sh`, `cmd.exe` on Windows)** | `run_shell_deadline` for `[hooks]`, `run_streaming_bounded` for the xlings CLI, and the detached codegen command | A hook is a line the USER wrote in shell syntax. Shipping a shell would change the language that line is read in, so the thing mcpp depends on here is not a tool it could package -- it is the host's agreement about what that line means. |
+| **a command interpreter (`/bin/sh`, `cmd.exe` on Windows)** | `run_shell_deadline` for `[hooks]`, `run_streaming_bounded` for the xlings CLI, and on POSIX the detached codegen command (on Windows that command reaches CreateProcess as ninja's rules do, 2026.12.20.1+) | A hook is a line the USER wrote in shell syntax. Shipping a shell would change the language that line is read in, so the thing mcpp depends on here is not a tool it could package -- it is the host's agreement about what that line means. |
 | **the MSVC toolset and the Windows SDK** | `msvc@system`, which a user names; a pinned `msvc@<toolset>` found installed on the machine; or a managed toolset that has no SDK payload beside it | Not redistributable, the same category as the Apple SDK. A managed toolset BINDS its SDK and ignores `WindowsSdkDir` even when set, because a pin the environment can overwrite is not a pin; the fallback to the machine's SDK works, is not reproducible, and carries a note saying so (`SdkChoice::note`, which the caller must surface). |
 
 That list is meant to be exhaustive, and it is derived rather than remembered.
-Four sweeps over `src/` and `modules/` reach it. Every `fs::which` call --
-there are exactly five, and each is a row above: `toolchain/probe` for `$CXX`,
-`config` and two in `fallback/xlings_binary` for xlings, and `xlings/xlings`
-for the assembler. Every string literal rooted at `/usr`, `/bin`, `/opt` or
+Four sweeps over `src/` and `modules/` reach it. Every PATH lookup
+(`invocation::which`) -- each is a row above, a tool `[build] allow_host_tools`
+admits (ninja, patchelf), or a program the user named by its name (a local
+toolchain, a source of a program, a runner): `toolchain/probe` for `$CXX`,
+`provider/decision` for xlings, and `xlings/xlings` for the assembler. Every string literal rooted at `/usr`, `/bin`, `/opt` or
 `/etc`. Every `cmd.exe` and `COMSPEC` use. And every `getenv` naming something
 a host toolchain sets -- `CXX`, `SDKROOT`, `WindowsSdkDir`,
 `WindowsSdkVersion`, `VSINSTALLDIR`, `MACOSX_DEPLOYMENT_TARGET` (the other
@@ -1322,16 +1323,19 @@ resolve from the host.
 
 ### The host surface this adds, named and bounded
 
-Two items, both macOS-only, both in the category a proprietary runtime that
-exists only on its own operating system occupies:
+Four items, all macOS-only, all in the category a proprietary runtime that
+exists only on its own operating system occupies; the last two serve the device
+row alone:
 
 | the item | reached through | the permission |
 |---|---|---|
 | the iPhoneOS / iPhoneSimulator SDK | `xcrun` | not redistributable; there is nothing to package |
 | the simulator runtime | `simctl`, via `xim:apple-simulator-tools` | the same |
+| signing (device rows) | `codesign`, through the `dist-apple` plugin | the same: Apple's tool, with the developer's identity in the keychain |
+| a device | `devicectl`, through `xim:apple-device-tools` (`devicectl-run`) | the same; part of Xcode |
 
 Everything else is ecosystem: the compiler, the C++ runtime, the linker and the
-packaging. Neither item is reached by a fallthrough -- each is asked for
+packaging. No item is reached by a fallthrough -- each is asked for
 deliberately, and its absence is a refusal that names it:
 
 ```
@@ -1823,9 +1827,14 @@ is not caught by `catch (const std::runtime_error&)` in the program and two
 `std::error_code` categories compare unequal; with `cxx_runtime = "host-coupled"`
 for every role, both hold. The default is unchanged, because it is what every
 macOS build ships, and a build whose program loads a C++ dylib of its own is told
-once (`build/cxx-runtime-identity`): state one runtime for the process when
-objects cross the boundary as exceptions, or as libc++ values compared by
-identity.
+once (`build/cxx-runtime-identity`): keep such objects within one image.
+`host-coupled` gives the process one runtime, but compiles against the
+toolchain's libc++ headers and links the system's `libc++.1.dylib`, so a program
+that uses what the system's libc++ lacks fails to link (mcpp#1091, LLVM 23). The
+SDK's own headers do not build the toolchain's `std` module (Xcode 16.4 with
+LLVM 23: `<flat_map>` is missing), so no contract pairs one runtime with its own
+headers on macOS, and the note names host-coupled with that limit rather than as
+the remedy *(2026.12.20.1+)*.
 
 **A dependency's shared library over a C++ runtime that is a package** (mcpp
 2026.9.15.2+). When a package in the graph supplies the C++ layer (`llvm.libcxx`,

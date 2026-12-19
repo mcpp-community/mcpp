@@ -630,6 +630,13 @@ works from an x86_64 host -- the platform emulator refuses a foreign guest
 (`QEMU2 emulator does not support arm64 CPU architecture`). A tier states that
 an artefact was built and RUN; it does not state which emulator ran it.
 
+**`aarch64-ios` is `preview`: CI builds and links it, and nothing runs it.** An
+iOS device starts only a signed bundle, and no emulator runs the device row's
+artefact. The row becomes `verified` when
+`tests/e2e/1180_an_app_runs_on_an_attached_ios_device.sh` passes on a Mac with a
+device attached: the bundle is signed, installed and started, its output and
+exit status return, and its `.ipa` verifies ([41](41-devices.md)).
+
 **Both `*-openkal` rows are `verified` (2026.11.8.1).** Every host builds both
 rows, and each system runs the image of its own architecture: Linux and Windows
 x86_64 run `x86_64-openkal`, macOS arm64 runs `aarch64-openkal`, with the

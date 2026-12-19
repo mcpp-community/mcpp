@@ -312,7 +312,7 @@ std::string emit_xpkg(const mcpp::manifest::Manifest&  manifest,
             "cfg(os = \"windows\"), IS emitted as one of the three blocks; "
             "this one is not). A consumer of this package installs what the "
             "three `xpm.<platform>.deps` blocks name, which come from the "
-            "top-level [xlings.workspace]. Declare there anything a CONSUMER "
+            "top-level [xlings.dependencies]. Declare there anything a CONSUMER "
             "must have installed; the target axis stays correct for what "
             "this package's own build compiles against.", cc.predicate, named));
     }

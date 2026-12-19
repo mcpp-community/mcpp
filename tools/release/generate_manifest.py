@@ -1,5 +1,18 @@
 #!/usr/bin/env python3
-"""Generate and validate the immutable mcpp GitHub release manifest."""
+"""Generate and validate the immutable mcpp GitHub release manifest.
+
+Schema 2 (design 2026-12-18 §5.6): a release is two forms of the ok images,
+named by `form`:
+
+    bundle  mcpp-<version>-openkal-bundle.tar.gz   the images of `arches` and the
+                                                   runner of each of `hosts`
+                                                   (`<os>-<arch>`), read from the
+                                                   archive itself
+    okb     mcpp-<version>.okb                     the images as one ok package
+
+Schema 1 named one archive per platform and architecture; releases up to
+2026.12.18.1 carry it.
+"""
 
 from __future__ import annotations
 
@@ -8,19 +21,19 @@ import hashlib
 import json
 import re
 import sys
+import tarfile
 from pathlib import Path
 from typing import Any, NoReturn
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 COMMIT_RE = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
 VERSION_RE = re.compile(r"[0-9][0-9A-Za-z.+-]*\Z")
-PRIMARY_ASSET_RE = re.compile(
-    r"^mcpp-(?P<version>[0-9][0-9A-Za-z.+-]*)-"
-    r"(?P<platform>[A-Za-z][A-Za-z0-9_]*)-"
-    r"(?P<arch>[A-Za-z0-9_]+)\."
-    r"(?:tar\.gz|zip)$"
-)
+# A versioned asset of each form; the bundle's versionless alias is not one.
+FORM_RES = {
+    "bundle": re.compile(r"^mcpp-(?P<version>[0-9][0-9A-Za-z.+-]*)-openkal-bundle\.tar\.gz$"),
+    "okb": re.compile(r"^mcpp-(?P<version>[0-9][0-9A-Za-z.+-]*)\.okb$"),
+}
 SIDECAR_RE = re.compile(r"^(?P<sha256>[0-9a-fA-F]{64})[ \t]+\*?(?P<name>\S+)$")
 
 
@@ -93,13 +106,38 @@ def read_sidecar(path: Path, primary_name: str) -> str:
     return match.group("sha256").lower()
 
 
-def required_primary_assets(version: str) -> set[str]:
+def primary_asset_names(version: str) -> dict[str, str]:
+    """The asset of each form a release of `version` publishes."""
     return {
-        f"mcpp-{version}-linux-x86_64.tar.gz",
-        f"mcpp-{version}-linux-aarch64.tar.gz",
-        f"mcpp-{version}-macosx-arm64.tar.gz",
-        f"mcpp-{version}-windows-x86_64.zip",
+        "bundle": f"mcpp-{version}-openkal-bundle.tar.gz",
+        "okb": f"mcpp-{version}.okb",
     }
+
+
+def required_primary_assets(version: str) -> set[str]:
+    return set(primary_asset_names(version).values())
+
+
+def bundle_contents(path: Path) -> tuple[list[str], list[str]]:
+    """The hosts with a runner and the architectures with an image, as the bundle holds them:
+    `<wrapper>/libexec/okrun/<host>/okrun[.exe]` and `<wrapper>/lib/<arch>/mcpp.oke`."""
+    hosts: set[str] = set()
+    arches: set[str] = set()
+    try:
+        with tarfile.open(path, "r:gz") as archive:
+            for member in archive:
+                parts = member.name.split("/")
+                if not member.isfile():
+                    continue
+                if len(parts) == 5 and parts[1:3] == ["libexec", "okrun"] and parts[4] in ("okrun", "okrun.exe"):
+                    hosts.add(parts[3])
+                elif len(parts) == 4 and parts[1] == "lib" and parts[3] == "mcpp.oke":
+                    arches.add(parts[2])
+    except (OSError, tarfile.TarError) as exc:
+        fail(f"cannot read the bundle {path.name}: {exc}")
+    if not hosts or not arches:
+        fail(f"the bundle {path.name} holds no runner or no image")
+    return sorted(hosts), sorted(arches)
 
 
 def generate_manifest(
@@ -127,36 +165,22 @@ def generate_manifest(
         fail("release must have prerelease=false")
 
     names = release_asset_names(release)
-    discovered: list[tuple[str, re.Match[str]]] = []
     for name in sorted(names):
-        match = PRIMARY_ASSET_RE.fullmatch(name)
-        if match is None:
-            continue
-        if match.group("version") != version:
-            fail(
-                f"asset version mismatch: {name!r} has "
-                f"{match.group('version')!r}, expected {version!r}"
-            )
-        discovered.append((name, match))
+        for form, pattern in FORM_RES.items():
+            match = pattern.fullmatch(name)
+            if match is not None and match.group("version") != version:
+                fail(
+                    f"asset version mismatch: {name!r} has "
+                    f"{match.group('version')!r}, expected {version!r}"
+                )
 
-    required = required_primary_assets(version)
-    missing = sorted(required - {name for name, _ in discovered})
+    expected = primary_asset_names(version)
+    missing = sorted(name for name in expected.values() if name not in names)
     if missing:
         fail(f"missing required primary asset(s): {', '.join(missing)}")
 
-    manifest_assets: list[dict[str, str]] = []
-    identities: dict[tuple[str, str], str] = {}
-    for name, match in discovered:
-        platform = "macos" if match.group("platform") == "macosx" else match.group("platform")
-        arch = match.group("arch")
-        identity = (platform, arch)
-        if identity in identities:
-            fail(
-                f"duplicate platform/arch {platform}/{arch}: "
-                f"{identities[identity]} and {name}"
-            )
-        identities[identity] = name
-
+    manifest_assets: list[dict[str, Any]] = []
+    for form, name in expected.items():
         sidecar_name = f"{name}.sha256"
         if sidecar_name not in names:
             fail(f"missing sidecar release asset: {sidecar_name}")
@@ -174,16 +198,11 @@ def generate_manifest(
                 f"SHA256 mismatch for {name}: sidecar has {expected_digest}, "
                 f"payload has {actual_digest}"
             )
-        manifest_assets.append(
-            {
-                "platform": platform,
-                "arch": arch,
-                "name": name,
-                "sha256": actual_digest,
-            }
-        )
+        asset: dict[str, Any] = {"form": form, "name": name, "sha256": actual_digest}
+        if form == "bundle":
+            asset["hosts"], asset["arches"] = bundle_contents(primary_path)
+        manifest_assets.append(asset)
 
-    manifest_assets.sort(key=lambda item: (item["platform"], item["arch"], item["name"]))
     return {
         "schema": SCHEMA_VERSION,
         "version": version,

@@ -191,6 +191,23 @@ int main() {{
         expect(fatal(s::lacks(line2, "xim-x-glibc"))) << "a build with a dlopen-reachable dependency library dir still put the private glibc payload on LD_LIBRARY_PATH (mcpp#401): " << line2;
         expect(fatal(e2e::contains(line2, "runtime"))) << "the project's own [runtime] library_dirs entry disappeared too: " << line2;
     };
+
+    "an environment of more than 512 variables reaches the programs mcpp starts"_test = [] {
+        // Design 2026-12-18 §5.11 item 1, V13: a shell that Xcode's build phase started holds some
+        // six hundred variables, and a script measured mcpp failing to start a program there,
+        // reported as out of memory. A build with a build program, and the program it runs, start
+        // with 700 more variables than the case's own, and the program sees them.
+        s::project p({{"mcpp.toml", "[package]\nname = \"manyvars\"\nversion = \"0.1.0\"\n"},
+                      {"build.mcpp", "#include <cstdio>\nint main() { std::puts(\"mcpp:rerun-if-changed=build.mcpp\"); return 0; }\n"},
+                      {"src/main.cpp", "#include <cstdio>\n#include <cstdlib>\nint main() {\n"
+                                       "    const char* v = std::getenv(\"MANYVARS_700\");\n"
+                                       "    std::printf(\"MANYVARS=[%s]\\n\", v ? v : \"\");\n    return 0;\n}\n"}});
+        std::vector<std::pair<std::string, std::optional<std::string>>> env;
+        for (int i = 1; i <= 700; ++i) env.emplace_back(std::format("MANYVARS_{}", i), std::format("value-{}", i));
+        auto r = p.mcpp({"run"}, {.env = env});
+        expect(fatal(e2e::succeeded(r))) << "a build and run with 700 more variables failed: " << s::text(r);
+        expect(e2e::contains(r.out, "MANYVARS=[value-700]")) << "the program did not receive the variables: " << s::text(r);
+    };
 }};
 
 }  // namespace

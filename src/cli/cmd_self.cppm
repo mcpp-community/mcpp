@@ -94,8 +94,8 @@ nlohmann::json env_data_readonly() {
         {"homeLocator", selected.redirected ? mcpp::home::spelling(selected.original / "home.toml") : ""},
         {"registry",     s(registry)},
         {"xlingsHome",   s(registry)},          // registryDir unless overridden
-        {"xlingsBinary", s(registry / "bin" /
-                           ("xlings" + std::string(mcpplibs::os::exe_suffix)))},
+        // The registry is served by the linked libxlings: no program is the provider's.
+        {"xlingsBinary", ""},
         {"config",       s(config)},
         {"buildCache",   s(mcpp::home::cache_root())},
         // The engine interface a build program imports, as a package directory
@@ -275,6 +275,8 @@ int cmd_self_init(const mcpplibs::cmdline::ParsedArgs& parsed) {
         std::println(libc::stderr(), "error: --home requires a non-empty directory");
         return 2;
     }
+    // Native Windows only: an ok image reaches no Win32 function, and mcpplibs.os leaves the
+    // code pages, long paths, the registry and the drives undefined there (okrun's affair).
     if constexpr (mcpplibs::os::is_windows) {
         const auto origin = mcpp::home::original_root();
         std::error_code ec;
@@ -312,7 +314,9 @@ int cmd_self_init(const mcpplibs::cmdline::ParsedArgs& parsed) {
             }
         }
     }
-    return mcpp::doctor::self_init(parsed.is_flag_set("force"), target);
+    return mcpp::doctor::self_init(parsed.is_flag_set("force"), target,
+                                   parsed.option_or_empty("provider").value(),
+                                   parsed.option_or_empty("xlings-home").value());
 }
 
 int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {
@@ -328,15 +332,24 @@ int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {
             return 2;
         }
         // The document is the configuration shown; a change reports one line.
-        if (parsed.value("mirror") || parsed.value("cache-unused-days") || parsed.value("keep-days")) {
+        if (parsed.value("mirror") || parsed.value("cache-unused-days") || parsed.value("keep-days")
+            || parsed.value("update-notice")) {
             mcpp::ui::error("--format shows the configuration; it does not apply to "
-                            "--mirror, --cache-unused-days or --keep-days");
+                            "--mirror, --cache-unused-days, --keep-days or --update-notice");
             return 2;
         }
         json = true;
     }
+    std::optional<bool> notice;
+    if (auto v = parsed.value("update-notice")) {
+        if (*v != "true" && *v != "false") {
+            mcpp::ui::error(std::format("--update-notice {}: expected true or false", *v));
+            return 2;
+        }
+        notice = *v == "true";
+    }
     return mcpp::doctor::self_config(parsed.option_or_empty("mirror").value(),
-                                     days("cache-unused-days"), days("keep-days"), json);
+                                     days("cache-unused-days"), days("keep-days"), json, notice);
 }
 
 int cmd_self_store(const mcpplibs::cmdline::ParsedArgs& parsed) {

@@ -807,6 +807,7 @@ module :private;
 import nlohmann.json;
 import mcpp.toolchain.fingerprint;   // hash_string for the glob fingerprint
 import mcpp.modgraph.glob;           // the one path-glob matcher
+import mcpp.upgrade;                 // the update command every diagnostic names
 
 namespace mcpp::build::directives {
 
@@ -944,10 +945,10 @@ std::optional<std::string> protocol_error(const Directives& d) {
             "build.mcpp speaks directive protocol {}, but this mcpp understands "
             "at most {}.\n"
             "       The package was written for a newer mcpp — upgrade with "
-            "`mcpp self update`.\n"
+            "`{}`.\n"
             "       (Continuing would silently drop directives this build "
             "depends on.)",
-            d.protocol, kProtocolVersion);
+            d.protocol, kProtocolVersion, mcpp::upgrade::command());
     }
     if (d.protocol > 0 && !d.unknownKeys.empty()) {
         std::string list;
@@ -967,13 +968,13 @@ std::optional<std::string> protocol_error(const Directives& d) {
         return std::format(
             "build.mcpp emitted directive(s) this mcpp does not know: {}.\n"
             "       Either the package was written for a newer mcpp (try "
-            "`mcpp self update`),\n"
+            "`{}`),\n"
             "       or the directive is misspelled. This mcpp speaks protocol "
             "{}; the protocol number\n"
             "       cannot distinguish the two, because it is stamped by "
             "whichever mcpp compiled\n"
             "       the program, not by the package.",
-            list, kProtocolVersion);
+            list, mcpp::upgrade::command(), kProtocolVersion);
     }
     return std::nullopt;
 }

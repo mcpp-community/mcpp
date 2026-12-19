@@ -46,6 +46,13 @@ struct CompileUnit {
     // #249: emitted as -idirafter (searched after the toolchain's system
     // dirs) — a dep source root on this list can't shadow standard headers.
     std::vector<std::filesystem::path> localIncludeDirsAfter;
+    // Dependency and layer headers, emitted as system headers after every
+    // `-I` (design 2026-12-18 D17, mcpp#1095).
+    std::vector<std::filesystem::path> localIncludeDirsSystem;
+    // A system directory of the project's own tree (a layer supplier read by
+    // path): the depfile lists system headers too, so an edit of them
+    // compiles the unit again (D17). `-MMD` leaves them out.
+    bool                            trackSystemHeaders = false;
     std::vector<std::string>        packageCflags;
     std::vector<std::string>        packageCxxflags;
     std::vector<std::string>        packageAsmflags;   // per-glob asmflags (G4)
@@ -1269,11 +1276,11 @@ std::vector<std::string> dependency_name_candidates(
 // triple, and never consulted directly when a target triple is present.
 mcpp::toolchain::triple::ArtifactNaming host_artifact_naming() {
     return {
-        .exeSuffix            = mcpplibs::os::exe_suffix,
-        .libPrefix            = mcpp::toolchain::platform::lib_prefix,
-        .staticLibExt         = mcpp::toolchain::platform::static_lib_ext,
-        .sharedLibExt         = mcpp::toolchain::platform::shared_lib_ext,
-        .sharedNeedsImportLib = mcpplibs::os::is_windows,
+        .exeSuffix            = mcpplibs::os::conventions().exe_suffix,
+        .libPrefix            = mcpp::toolchain::platform::lib_prefix(),
+        .staticLibExt         = mcpp::toolchain::platform::static_lib_ext(),
+        .sharedLibExt         = mcpp::toolchain::platform::shared_lib_ext(),
+        .sharedNeedsImportLib = (mcpplibs::os::host() == mcpplibs::os::platform::windows),
     };
 }
 
@@ -1429,7 +1436,7 @@ std::vector<std::string> shared_library_link_flags(
     // used to answer this and missed iOS, which links with the same ld64 and
     // wants the same `@loader_path` -- `os == "ios"` would otherwise take the
     // ELF branch below and hand `$ORIGIN` to a linker that has no such token.
-    const bool macho = target.empty() ? bool(mcpplibs::os::is_macos)
+    const bool macho = target.empty() ? (mcpplibs::os::host() == mcpplibs::os::platform::macos)
                                       : target.is_mach_o();
     if (pe) {
         flags.push_back(import_library_for(t, n).generic_string());
@@ -1511,6 +1518,7 @@ void with_test_usage(CompileUnit& cu, const mcpp::modgraph::PackageRoot& pkg) {
     };
     add(cu.localIncludeDirs, pkg.testBuild.includeDirs);
     add(cu.localIncludeDirsAfter, pkg.testBuild.includeDirsAfter);
+    add(cu.localIncludeDirsSystem, pkg.testBuild.includeDirsSystem);
     add(cu.packageCflags, pkg.testBuild.cflags);
     add(cu.packageCxxflags, pkg.testBuild.cxxflags);
 }
@@ -1819,7 +1827,7 @@ std::vector<mcpp::runtime::search::Dir> runtime_search_closure(
     // mechanism neither format has. Asked of `object_format()` directly, the
     // single derivation, instead.
     const bool elfTarget = triple.empty()
-        ? bool(mcpplibs::os::is_linux)
+        ? (mcpplibs::os::host() == mcpplibs::os::platform::linux)
         : (triple.object_format() == mcpp::toolchain::triple::ObjectFormat::Elf);
 
     // THE ARTIFACT'S OWN DIRECTORY — `$ORIGIN` (#415).
@@ -2362,7 +2370,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // does not name, which is wrong the same way for iOS and for
     // wasm32-emscripten — see the sibling derivation earlier in this file.
     const bool elfTarget = targetTriple.empty()
-        ? bool(mcpplibs::os::is_linux)
+        ? (mcpplibs::os::host() == mcpplibs::os::platform::linux)
         : (targetTriple.object_format() == mcpp::toolchain::triple::ObjectFormat::Elf);
     auto loader_tag_flag = [&](LinkUnit::Kind kind) -> std::string {
         if (!elfTarget) return {};
@@ -2403,8 +2411,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // the same mechanism, and the answer to both is annotation.
     const bool msvcTarget = [&] {
         const std::string targetOs = targetTriple.empty()
-            ? (mcpplibs::os::is_macos   ? "macos"
-             : mcpplibs::os::is_windows ? "windows" : "linux")
+            ? ((mcpplibs::os::host() == mcpplibs::os::platform::macos)   ? "macos"
+             : (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "windows" : "linux")
             : targetTriple.os;
         // The ABI, from the toolchain rather than from `naming`: on a native
         // Windows build the host naming constants are the MSVC ones whatever the
@@ -2429,7 +2437,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         // (an ok image collects its sections there already).
         if (platform && platform->active && platform->fields.link.driver.value == "lld") return;
         if (!targetTriple.empty() && targetTriple.str().starts_with("wasm")) return;
-        const bool macho = targetTriple.empty() ? bool(mcpplibs::os::is_macos) : targetTriple.is_mach_o();
+        const bool macho = targetTriple.empty() ? (mcpplibs::os::host() == mcpplibs::os::platform::macos) : targetTriple.is_mach_o();
         lu.linkFlags.push_back(macho ? "-Wl,-dead_strip" : "-Wl,--gc-sections");
     };
 
@@ -2507,7 +2515,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         // same file reached through two graph edges) is not duplicated.
         // On a PE target a destination is compared without case
         // (DeployFile::is_destination).
-        const bool peTarget = targetTriple.empty() ? bool(mcpplibs::os::is_windows)
+        const bool peTarget = targetTriple.empty() ? (mcpplibs::os::host() == mcpplibs::os::platform::windows)
                                                    : targetTriple.is_pe();
         auto add_deploy = [&](const std::filesystem::path& source,
                               std::string_view toDir = {}, std::string_view name = {}) {
@@ -3006,6 +3014,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         cu.kind        = u.kind;
         cu.localIncludeDirs = u.localIncludeDirs;
         cu.localIncludeDirsAfter = u.localIncludeDirsAfter;
+        cu.localIncludeDirsSystem = u.localIncludeDirsSystem;
         cu.packageCflags = u.packageCflags;
         cu.packageCxxflags = u.packageCxxflags;
         cu.packageAsmflags = u.packageAsmflags;
@@ -3431,7 +3440,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 const auto unitDir = lu.output.parent_path().lexically_normal();
                 if (!naming.sharedNeedsImportLib && !unitDir.empty() && libDir != unitDir) {
                     const auto rel = libDir.lexically_relative(unitDir).generic_string();
-                    const bool macho = targetTriple.empty() ? bool(mcpplibs::os::is_macos)
+                    const bool macho = targetTriple.empty() ? (mcpplibs::os::host() == mcpplibs::os::platform::macos)
                                                             : targetTriple.is_mach_o();
                     if (!rel.empty() && rel != ".")
                         lu.linkFlags.push_back(macho
@@ -3753,8 +3762,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             cu.packageName = owner;
             cu.kind        = mcpp::classify(entry, extTable);
             if (pkgIdx < packages.size() && packages[pkgIdx].usageResolved) {
-                cu.localIncludeDirs      = packages[pkgIdx].privateBuild.includeDirs;
+                auto attributed = mcpp::modgraph::unit_include_dirs(packages[pkgIdx]);
+                cu.localIncludeDirs      = std::move(attributed.local);
                 cu.localIncludeDirsAfter = packages[pkgIdx].privateBuild.includeDirsAfter;
+                cu.localIncludeDirsSystem = std::move(attributed.system);
                 cu.packageCflags         = packages[pkgIdx].privateBuild.cflags;
                 cu.packageCxxflags       = packages[pkgIdx].privateBuild.cxxflags;
             } else {
@@ -4244,8 +4255,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             // main is resolved against projectRoot by definition).
             main_cu.kind = mcpp::classify(main_cu.source, rootExtTable);
             if (!packages.empty() && packages[0].usageResolved) {
-                main_cu.localIncludeDirs = packages[0].privateBuild.includeDirs;
+                auto attributed = mcpp::modgraph::unit_include_dirs(packages[0]);
+                main_cu.localIncludeDirs = std::move(attributed.local);
                 main_cu.localIncludeDirsAfter = packages[0].privateBuild.includeDirsAfter;
+                main_cu.localIncludeDirsSystem = std::move(attributed.system);
                 main_cu.packageCflags = packages[0].privateBuild.cflags;
                 main_cu.packageCxxflags = packages[0].privateBuild.cxxflags;
                 if (lu.kind == LinkUnit::TestBinary) with_test_usage(main_cu, packages[0]);
@@ -4518,8 +4531,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 main_cu.packageName = owner;
                 main_cu.kind        = mcpp::classify(entry, depExtTable);
                 if (pkg.usageResolved) {
-                    main_cu.localIncludeDirs      = pkg.privateBuild.includeDirs;
+                    auto attributed = mcpp::modgraph::unit_include_dirs(pkg);
+                    main_cu.localIncludeDirs      = std::move(attributed.local);
                     main_cu.localIncludeDirsAfter = pkg.privateBuild.includeDirsAfter;
+                    main_cu.localIncludeDirsSystem = std::move(attributed.system);
                     main_cu.packageCflags         = pkg.privateBuild.cflags;
                     main_cu.packageCxxflags       = pkg.privateBuild.cxxflags;
                 } else {
@@ -4775,8 +4790,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                     main_cu.kind        = mcpp::classify(entry, memberExtTable);
                     main_cu.testUnit    = lu.kind == LinkUnit::TestBinary;
                     if (pkg.usageResolved) {
-                        main_cu.localIncludeDirs      = pkg.privateBuild.includeDirs;
+                        auto attributed = mcpp::modgraph::unit_include_dirs(pkg);
+                        main_cu.localIncludeDirs      = std::move(attributed.local);
                         main_cu.localIncludeDirsAfter = pkg.privateBuild.includeDirsAfter;
+                        main_cu.localIncludeDirsSystem = std::move(attributed.system);
                         main_cu.packageCflags         = pkg.privateBuild.cflags;
                         main_cu.packageCxxflags       = pkg.privateBuild.cxxflags;
                         if (lu.kind == LinkUnit::TestBinary) with_test_usage(main_cu, pkg);
@@ -5003,6 +5020,21 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // instances of one configuration, so every unit compiled again in the
     // second. The root's units keep their place: one plan has one root, and
     // its command line is the configuration's.
+    {
+        const std::vector<std::filesystem::path> immutable = [&] {
+            auto roots = storeRoots;
+            roots.push_back(mcpp::home::root());
+            return roots;
+        }();
+        auto beneath_immutable = [&](const std::filesystem::path& d) {
+            return std::ranges::any_of(immutable, [&](const std::filesystem::path& r) {
+                const auto rel = d.lexically_relative(r);
+                return !rel.empty() && *rel.begin() != "..";
+            });
+        };
+        for (auto& cu : plan.compileUnits)
+            cu.trackSystemHeaders = !std::ranges::all_of(cu.localIncludeDirsSystem, beneath_immutable);
+    }
     const auto rootPackageName = manifest.package.virtualRoot
         ? std::string{} : qualified_package_name(manifest);
     std::map<std::string, std::string> instanceDirs;   // package -> `<slug>/<digest>`
@@ -5020,10 +5052,33 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 return "<project>/" + rel.generic_string();
             return d.generic_string();
         };
+        // THE BUILD PROGRAM'S OUTPUT DIRECTORY (design 2026-12-18 D15, mcpp#1101):
+        // a source the package's program wrote is compiled from the directory
+        // the program ran in -- `<label>/<digest>` under the home's program
+        // outputs, `<digest>/<package>` under a tree's `target/.build-mcpp/out`
+        // -- and a BMI records where its partitions were read. Two selections
+        // that gave the program two directories (two feature unions, two values
+        // of a variable it names) wrote one BMI path from two places, and an
+        // importer compiled against one read the other with a CRC mismatch. The
+        // directory names the instance; the unit set does not.
+        const auto programOut = mcpp::home::cache_root() / "out";
+        auto program_out_of = [&](const CompileUnit& cu) -> std::string {
+            std::vector<std::filesystem::path> parts;
+            const std::vector<std::filesystem::path> all(cu.source.begin(), cu.source.end());
+            const auto inTree = std::ranges::adjacent_find(all, [](const auto& a, const auto& b) {
+                return a == ".build-mcpp" && b == "out"; });
+            if (const auto rel = cu.source.lexically_relative(programOut); !rel.empty() && *rel.begin() != "..")
+                parts.assign(rel.begin(), rel.end());
+            else if (inTree != all.end())
+                parts.assign(inTree + 2, all.end());
+            if (parts.size() < 3) return {};
+            return "G" + parts[0].generic_string() + "/" + parts[1].generic_string() + "\n";
+        };
         auto flags_text = [&](const CompileUnit& cu) {
-            std::string t;
+            std::string t = program_out_of(cu);
             for (auto const& d : cu.localIncludeDirs) t += "I" + portable(d) + "\n";
             for (auto const& d : cu.localIncludeDirsAfter) t += "A" + portable(d) + "\n";
+            for (auto const& d : cu.localIncludeDirsSystem) t += "Y" + portable(d) + "\n";
             for (auto const& f : cu.packageCflags) t += "C" + f + "\n";
             for (auto const& f : cu.packageCxxflags) t += "X" + f + "\n";
             for (auto const& f : cu.packageAsmflags) t += "S" + f + "\n";

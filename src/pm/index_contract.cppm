@@ -35,22 +35,14 @@ std::optional<IndexContract>
 read_index_contract(const std::filesystem::path& indexRoot);
 
 // Pure floor predicate: does `ownVersion` satisfy `minMcpp`?
-// Returns the violation message when it does not; nullopt when fine
-// (including unparsable versions — the contract must never brick a
-// client by being malformed).
+// Returns the violation message when it does not, the E0006 text with the
+// update command (mcpp.upgrade); nullopt when fine (including unparsable
+// versions — the contract must never brick a client by being malformed).
 std::optional<std::string>
 floor_violation(std::string_view minMcpp, std::string_view ownVersion);
 
-// Pure: E0006 message with the Upgrade advice suited to the install layout
-// (`distroManaged` is detected once by the caller via self_exe_path). The
-// plain one-liner misleads users of the other install methods — an AUR install
-// plus the install.sh command installs a second copy that does not update the
-// running binary.
-std::string e0006_message(std::string violation, bool distroManaged);
-
 // The closing half of an index-floor notice: the version the index asks for
-// (omitted when unknown) and the upgrade command for this install layout,
-// the same advice E0006 gives (`distro_managed_install`).
+// (omitted when unknown) and the update command E0006 names.
 std::string index_floor_upgrade_advice(std::string_view minMcpp);
 
 // Pure predicate — no reporting, no registration, no dedup. For callers that
@@ -106,11 +98,11 @@ void reset_unusable_indexes_for_test();
 
 module :private;
 
-import mcpplibs.os.platform;
 import mcpp.libs.toml;
 import mcpp.invocation;
 import mcpp.version_req;
 import mcpp.version;                 // MCPP_VERSION (leaf — see that module)
+import mcpp.upgrade;                 // the update command every diagnostic names
 
 namespace mcpp::pm {
 
@@ -135,26 +127,10 @@ read_index_contract(const std::filesystem::path& indexRoot)
     return c;
 }
 
-// Upgrade advice embedded in the E0006 message. mcpp supports several install
-// methods (xlings is the recommended default; install.sh / AUR / Homebrew are
-// alternatives), and each lands in a different place. A single hardcoded
-// one-liner misleads users of the other methods — e.g. an AUR install plus the
-// install.sh command installs a SECOND copy that does not update the running
-// binary. So the message names the method and how to upgrade IT.
-namespace {
-constexpr std::string_view kInstallShUpgrade =
-    "  Upgrade:  re-run the install.sh one-liner\n"
-    "             curl -fsSL https://github.com/mcpp-community/mcpp/"
-    "releases/latest/download/install.sh | bash\n";
-constexpr std::string_view kDistroUpgrade =
-    "  Upgrade:  this is a distro-managed install (AUR) — update the package\n"
-    "             with your AUR helper (e.g. 'paru -Syu mcpp-bin' or\n"
-    "             'yay -Syu mcpp-bin'). The install.sh one-liner installs a\n"
-    "             separate copy and will NOT update this one.\n";
-constexpr std::string_view kXlingsUpgrade =
-    "  Upgrade:  'xlings update mcpp' (recommended default installer)\n";
-} // namespace
-
+// The upgrade the E0006 message names is the one command every diagnostic
+// names (design 2026-12-18 §5.15): `mcpp self update` runs xlings for an mcpp
+// xlings installed, and for one another channel installed names that channel
+// and the two steps to xlings, so no layout is told to install a second copy.
 std::optional<std::string>
 floor_violation(std::string_view minMcpp, std::string_view ownVersion)
 {
@@ -165,45 +141,15 @@ floor_violation(std::string_view minMcpp, std::string_view ownVersion)
     if (*have >= *need) return std::nullopt;
     return std::format(
         "index requires mcpp >= {} but this is mcpp {} [E0006]\n"
-        "{}"
+        "  Upgrade:  {}\n"
         "  Details:  mcpp explain E0006   "
         "(override for debugging: MCPP_INDEX_FLOOR=ignore)",
-        minMcpp, ownVersion, kInstallShUpgrade);
-}
-
-// Pure: swap the Upgrade advice for the install layout the caller detected.
-std::string e0006_message(std::string violation, bool distroManaged)
-{
-    if (distroManaged) {
-        auto pos = violation.find(kInstallShUpgrade);
-        if (pos != std::string::npos)
-            violation.replace(pos, kInstallShUpgrade.size(), kDistroUpgrade);
-    }
-    // Append the recommended installer note to every layout, on its own line.
-    if (!violation.empty() && violation.back() != '\n') violation += '\n';
-    violation += kXlingsUpgrade;
-    return violation;
-}
-
-// Impure (reads /proc/self/exe): true when the running binary sits under the
-// distro-managed tree (/opt/mcpp — the AUR layout). install.sh / xlings
-// installs keep the binary inside $MCPP_HOME (~/.mcpp) instead.
-bool distro_managed_install()
-{
-    if constexpr (mcpplibs::os::is_windows || mcpplibs::os::is_macos) {
-        return false;
-    } else {
-        std::error_code ec;
-        auto self = mcpp::invocation::self_exe_path();
-        return self.string().find("/opt/mcpp/") != std::string::npos;
-    }
+        minMcpp, ownVersion, mcpp::upgrade::command());
 }
 
 std::string index_floor_upgrade_advice(std::string_view minMcpp)
 {
-    const std::string_view how = distro_managed_install()
-        ? "update the mcpp-bin package with your AUR helper"
-        : "xlings update mcpp";
+    const auto how = mcpp::upgrade::command();
     return minMcpp.empty()
         ? std::format("Upgrade: {}", how)
         : std::format("It requires mcpp >= {}; this is mcpp {}. Upgrade: {}",
@@ -273,7 +219,7 @@ check_index_floor(const std::filesystem::path& indexRoot)
     auto violation = floor_violation(c->minMcpp, mcpp::MCPP_VERSION);
     if (!violation) return std::nullopt;
 
-    auto message = e0006_message(*violation, distro_managed_install());
+    auto message = *violation;
 
     // Record BEFORE the dedup return: the fact must be queryable no matter how
     // many times this root is opened, while the message is printed only once.

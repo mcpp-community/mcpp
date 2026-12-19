@@ -18,7 +18,7 @@ superseded_by: 2026-09-07-....md  # when status is superseded
 ---
 ```
 
-380 records.
+381 records.
 
 ## By subject
 
@@ -98,6 +98,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### ecosystem
 
+- [生态架构升级：镜像发布、libxlings 与来源身份](2026-12-18-image-release-libxlings-and-source-identity-design.md) — active
 - [命令行表面的两种读者：帮助与固定输出的版式和样式、包的种类与信息、包自带的 agent 说明](2026-12-06-cli-surface-people-and-agents-design.md) — active
 - [生态与外部的交界：工具链的事实、二进制库交付物、被启动的外部程序、名字的拼写与共享的状态](2026-11-27-ecosystem-boundary-design.md) — active
 - [包的特性作为机器可读的回答：一个目录项，两种来源，三种状态（mcpp#992）](2026-11-21-package-features-query-design.md) — active
@@ -222,6 +223,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### 2026-12
 
+- [生态架构升级：镜像发布、libxlings 与来源身份](2026-12-18-image-release-libxlings-and-source-identity-design.md) — active
 - [包实例的身份：可赋值宏与构建程序的环境](2026-12-08-package-identity-defines-and-program-env-design.md) — active
 - [路径的四种用途、根目录表与工具的地址：受限视图下的一致性](2026-12-07-path-uses-roots-and-tool-addresses-design.md) — active
 - [索引就绪的判定、发布后验证的触发、随文档传播的路径，与 GitCode 镜像的工具](2026-12-07-index-readiness-and-document-paths-design.md) — active

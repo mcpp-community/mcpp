@@ -81,7 +81,7 @@ namespace mcpp::build {
 // so it lives at file scope rather than in PrepareState: nothing about it
 // depends on any phase's state, and every phase that reads it (P1's
 // `tcSpecSource` included) can just name it.
-constexpr std::string_view kCurrentPlatform = mcpp::toolchain::platform::name;
+const std::string_view kCurrentPlatform = mcpp::toolchain::platform::name();
 
 // Namespace aliases used across several phases (P4's own declarations and
 // P7/P9's reuse of its helpers); hoisted here so every phase function sees
@@ -657,6 +657,34 @@ struct PrepareState {
     }
     std::vector<PlanNote> planNotes;
     std::map<std::string, mcpp::pm::LockedGitSource> gitLockAnchors;
+    // ONE COMMIT FOR ONE BRANCH OF A REPOSITORY IN ONE RESOLUTION (mcpp#1089):
+    // `<url>#branch=<name>` to the commit the first package of that branch
+    // resolved, and whether mcpp.lock gave it. Every later package of the same
+    // branch takes it, so a path dependency inside one checkout and a git
+    // dependency on the same member name one commit and one source.
+    struct BranchCommit {
+        std::string commit;
+        bool        fromLock = false;
+    };
+    std::map<std::string, BranchCommit> gitBranchCommits;
+    // THE ARCHIVE A PACKAGE WAS READ FROM (design 2026-12-18 D12, mcpp#1098).
+    // An index entry's payload is one archive unpacked, the archive named by
+    // the sha256 its descriptor states; a package inside it is that archive's
+    // member at a relative path, whichever copy of the archive it was read
+    // from. Several entries of one repository name one archive and each is
+    // unpacked apart, so a path edge between two members reached two
+    // directories and was taken for two sources. `root` is the copy's
+    // directory. A package read from the project's tree has none, and a
+    // checkout is named by its commit already.
+    struct SourceArchive {
+        std::string           sha256;
+        std::filesystem::path root;
+    };
+    // By dependency slot, for the packages read from an archive.
+    std::map<std::size_t, SourceArchive> archiveOfSlot;
+    // By the package root a version dependency was loaded at, as the loader
+    // read it from the descriptor; the slot takes it when it is filled.
+    std::map<std::filesystem::path, SourceArchive> archiveOfRoot;
     // The versions mcpp.lock records for the packages the platform put in the
     // graph (`origin = "platform"`), by qualified name: a platform selected by a
     // series (`^0.24`) is taken at the recorded release while it satisfies the
@@ -697,6 +725,10 @@ struct PrepareState {
     std::function<std::expected<mcpp::config::GlobalConfig*, std::string>(bool)> get_cfg;
     mcpp::runtime::RuntimeBinding runtimeBindingSnapshot;
     std::string projectSubosBin;
+    // A package of the project's own index was installed through the
+    // project's environment (mcpp#1081): its run-time dependencies live in
+    // that environment's library view.
+    bool projectEnvironmentInstalled = false;
     std::string runtimePayload;
     std::filesystem::path runtimeLibDir;
     bool runtimePayloadProvided = false;
@@ -1005,6 +1037,19 @@ struct PrepareState {
     // which `mcpp publish` refuses for a library; a dependency's are noted.
     std::vector<std::string>  sharedExactPins;
     std::map<std::string, ResolvedKey> identityBySource;
+    // THE KEYS THAT NAMED ANOTHER IDENTITY than the manifest they reach
+    // declares (design 2026-12-18 D14, mcpp#1088), judged once the graph is
+    // complete: a second package bearing the name refuses the key, and a bare
+    // key over another namespace is a deprecated reading.
+    struct KeyAdoption {
+        std::string key;               // as written
+        ResolvedKey written;           // the identity the key spells
+        ResolvedKey declared;          // the identity the manifest declares
+        std::size_t consumerPackage = 0;
+        std::string example;           // the declaration to write instead
+        bool        bare = false;      // the key states no namespace
+    };
+    std::vector<KeyAdoption> keyAdoptions;
     std::map<ResolvedKey, DeclaringManifest> declaringManifest;
     std::set<std::pair<std::string, std::string>> adoptionsReported;
     // The adoptions that are corrections (rule W-b), collected while the graph
@@ -1031,7 +1076,6 @@ struct PrepareState {
                         const ResolvedKey&)> reportAdoption;
     std::function<void()> emitAdoptionWarnings;
     std::function<mcpp::pm::IndexRoute(mcpp::config::GlobalConfig*)> index_route;
-    std::function<const mcpp::pm::IndexSpec*(const std::string&)> findIndexForNs;
     std::function<std::expected<void, std::string>(mcpp::manifest::DependencySpec&,
                                                     const std::string&)> resolveSemver;
     std::function<std::optional<std::string>(const mcpp::pm::DependencyCoordinate&)>
@@ -1226,6 +1270,12 @@ bool names_the_root(PrepareState& state, const WorkItem& item, const ResolvedKey
 // graph_edges.cpp: defines `PrepareState::computeUsageRequirements`.
 void define_usage_requirements(PrepareState& state);
 std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state);
+// graph_checks.cpp: a dependency key that names another identity than the
+// manifest it reaches, where the graph holds a second package of that name
+// (refused), or over another namespace (a deprecated reading).
+std::expected<void, std::string> step4b_key_identities(PrepareState& state);
+// graph_checks.cpp: the one place a cycle of packages is found and refused.
+std::expected<void, std::string> step4b_cycle_check(PrepareState& state);
 // graph.cpp: takes the link flags package `p` added to the root's pooled list
 // back out of it (a package that serves the build alone; an embedded one).
 void withdraw_link_flags(PrepareState& state, std::size_t p);

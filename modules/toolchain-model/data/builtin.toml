@@ -781,7 +781,7 @@ hosts     = ["*"]
 toolchain = "llvm@23.1.3"
 pairs     = ["llvm"]
 linkage   = "static"
-platform  = "mcpplibs.openkal-platform@0.32.3"
+platform  = "mcpplibs.openkal-platform@0.33.4"
 
 [[platform.provider]]
 name      = "openkal"
@@ -791,7 +791,7 @@ hosts     = ["*"]
 toolchain = "llvm@23.1.3"
 pairs     = ["llvm"]
 linkage   = "static"
-platform  = "mcpplibs.openkal-platform@0.32.3"
+platform  = "mcpplibs.openkal-platform@0.33.4"
 
 # The same arrangement on Windows, whose own interfaces a resource script
 # compiles against: their headers are the MinGW-w64 base's, which states them
@@ -804,7 +804,7 @@ hosts          = ["*"]
 toolchain      = "llvm@23.1.3"
 pairs          = ["llvm"]
 linkage        = "static"
-platform       = "mcpplibs.openkal-platform@0.32.3"
+platform       = "mcpplibs.openkal-platform@0.33.4"
 system-headers = "xim:mingw-w64-sysroot@20261104-2"
 
 # ── Systems ──────────────────────────────────────────────────────────────────
@@ -1057,7 +1057,7 @@ hosts = ["linux-x86_64"]
 #
 # Default keys (`[[default]]`)
 #   of        `toolchain` (the first run's, recorded as the machine's default)
-#             or a bootstrap tool (`ninja`, `patchelf`)
+#             or a bootstrap tool (`ninja`, `patchelf`, `okrun`)
 #   use       `<package>@<version>`
 #   hosts     `<os>-<arch>` patterns of the machine; the last entry that
 #             matches stands, so a general entry precedes the narrower ones
@@ -1121,4 +1121,11 @@ hosts = ["*"]
 [[default]]
 of    = "patchelf"
 use   = "patchelf@0.19.3"
+hosts = ["*"]
+
+# The builtin registry's entry: each name an environment of the registry provides is a link to
+# okrun with a launch record beside it, which okrun reads when it is started under that name.
+[[default]]
+of    = "okrun"
+use   = "okrun@0.8.2"
 hosts = ["*"]

@@ -119,7 +119,7 @@ E2E tools{"tools", s::home_fixture, [] {
         g.dep.remove("answered.txt");
         auto u = g.app.mcpp({"build"}, fresh);
         expect(fatal(failed(u))) << "an unsatisfiable range was accepted";
-        expect(e2e::contains(s::text(u), "not found in the synced index")) << "refused, but not because the range is unsatisfiable";
+        expect(e2e::contains(s::text(u), "no version of xim:zoxide satisfies")) << "refused, but not because the range is unsatisfiable";
         expect(e2e::contains(s::text(u), ">=99.0.0")) << "the refusal does not quote the range that could not be satisfied";
     };
 }};

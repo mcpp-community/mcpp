@@ -151,7 +151,7 @@ std::expected<void, std::string> verify_hermetic_link(
     bool allowHostLibs,
     bool isolatedGraphLink)
 {
-    if constexpr (!mcpplibs::os::is_linux) return {};
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) return {};
     namespace rt = mcpp::build::roots;
     const auto outputs = rt::paths(roots, rt::Kind::output);
     const auto outputDir = outputs.empty() ? std::filesystem::path{} : outputs.front();

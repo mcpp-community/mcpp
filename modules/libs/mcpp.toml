@@ -11,7 +11,7 @@ description = "Readers and primitives below every other package of mcpp"
 license     = "Apache-2.0"
 
 [dependencies]
-mcpplibs.os = "0.4.9"
+mcpplibs.os = "0.4.15"
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.3"

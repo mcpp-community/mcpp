@@ -159,6 +159,7 @@ FlagOrigins flag_origins(const BuildPlan& plan, std::string_view unit) {
         // The package's include directories, as the line spells them.
         std::set<std::string> includes;
         for (auto inc : cu.localIncludeDirs) includes.insert("-I" + inc.make_preferred().string());
+        for (auto inc : cu.localIncludeDirsSystem) includes.insert("-isystem" + inc.make_preferred().string());
         for (auto inc : cu.localIncludeDirsAfter) includes.insert("-idirafter" + inc.make_preferred().string());
         const auto words = joined(inv.arguments);
         for (std::size_t i = 0; i < words.size(); ++i) {

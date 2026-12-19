@@ -23,21 +23,23 @@ mcpp 用当前工具链编译 `build.mcpp`，并在主构建**之前**运行它�
 
 ```cpp
 // build.mcpp
-#include <cstdio>
-#include <fstream>
+import mcpp;
+import std;
 
 int main() {
     // Generate a source the main build will compile + link.
     std::ofstream("src/generated.cpp") << "const char* banner() { return \"hi\"; }\n";
 
-    std::puts("mcpp:generated=src/generated.cpp");   // add it to the build
-    std::puts("mcpp:cxxflag=-DHAVE_BANNER=1");        // define a macro for all C++ TUs
+    mcpp::generated("src/generated.cpp");      // add it to the build
+    mcpp::cxxflag("-DHAVE_BANNER=1");          // define a macro for all C++ TUs
 
-    if (std::getenv("USE_FAST")) std::puts("mcpp:cxxflag=-DFAST_PATH=1");
-    std::puts("mcpp:rerun-if-env-changed=USE_FAST");  // re-run me when USE_FAST changes
-    return 0;
+    if (std::getenv("USE_FAST")) mcpp::cxxflag("-DFAST_PATH=1");
+    mcpp::rerun_if_env_changed("USE_FAST");     // re-run me when USE_FAST changes
 }
 ```
+
+`import mcpp;` 是引擎的接口，随运行该程序的 mcpp 提供；`import std;` 是主构建已经构建好的标准库模块：
+本章的每个例子都这样写。这些函数打印的 `mcpp:` 行是它们之下的协议，在列出各指令的地方说明。
 
 ```bash
 mcpp build      # compiles + runs build.mcpp, then builds the project
@@ -389,9 +391,9 @@ libstdc++，两种情况都答 `clang`，而两个实现接受的东西不同—
 
 ```cpp
 if (std::string_view(mcpp::cxx_stdlib()) == "libc++") {
-    std::fprintf(stderr,
+    std::println(std::cerr,
         "this feature does not compile under libc++; select a libstdc++ "
-        "toolchain, or turn the feature off\n");
+        "toolchain, or turn the feature off");
     return 1;
 }
 ```
@@ -842,7 +844,7 @@ int main() {
 
 ```cpp
 import mcpp;
-#include <string>
+import std;
 
 int main() {
     const std::string qtPrefix = locate_qt_prefix();   // 本包自己怎么找到它
@@ -878,7 +880,7 @@ manifest 或一个 CMake 子工程安装进某个前缀、或者解开一个 SDK
 
 ```cpp
 import mcpp;
-#include <string>
+import std;
 
 int main() {
     const std::string prefix = std::string(mcpp::out_dir()) + "/vcpkg-install";
@@ -940,8 +942,7 @@ int main() {
 
 ```cpp
 import mcpp;
-#include <string>
-#include <string_view>
+import std;
 
 int main() {
     // Half one, unconditional.
@@ -1049,7 +1050,7 @@ mcpp 会写出 `<暂存树>.stage-manifest` —— 一个兄弟文件，永不�
 | `${mcpp.objects:<name>}` *(2026.11.19.1+)* | 一个清单文件的绝对路径，清单按链接顺序、每行一个绝对路径列出 target `<name>` 的链接作为显式输入的文件：它的对象、静态并入的依赖与标准库模块的对象，不含以 `-l` 指名的库。只用于 `artifact` 与 `check` 角色；清单与其中每个文件都是该 action 的输入，对象重新编译后 action 重新运行。`mcpp::objects_of("<name>")` 返回该记号（协议 20） |
 | `${mcpp.objects_rsp:<name>}` *(2026.11.19.1+)* | 同一清单按响应文件的引号规则写出，供以 `@file` 读取的工具（`ar`、`llvm-ar`、`lib.exe`）使用；含空格的路径加引号。`mcpp::objects_rsp_of("<name>")` 返回该记号 |
 | `${mcpp.stage_dir}` *(2026.9.11.1+)* | `mcpp pack` 暂存出的那棵树，绝对路径。仅 `artifact` role 可用，且仅在 `mcpp pack --pkg-format <name>` 下可用 |
-| `${mcpp.self}` *(2026.9.13.1+)* | 引擎自己的可执行文件，绝对路径。action 的命令是没有 shell 的 argv，构建程序因此没有可移植的拷贝手段；引擎在构建运行的每台机器上都在，`${mcpp.self} stage --verify content --output <dst> <src>` 拷贝一个文件、创建目标的父目录、只在字节不同时写入。这个参数形状自 2026.9.13.1 起是契约；写下它的构建程序即以该版本为下限。`${mcpp.self} write --output <文件> [--append <文件>]... -- <行>...` *(2026.11.19.1+)* 写出 `--` 之后的各行（每行以换行结尾），再写出每个 `--append` 文件的字节（这些文件须声明为 action 的输入），只在字节不同时写入 |
+| `${mcpp.self}` *(2026.9.13.1+)* | 引擎，绝对路径：构建目录里指向它的链接 *（2026.12.20.1；此前是引擎自己的可执行文件）*，无论 mcpp 是原生程序还是由运行器启动的 ok 镜像，它都是一个程序。action 的命令是没有 shell 的 argv，构建程序因此没有可移植的拷贝手段；引擎在构建运行的每台机器上都在，`${mcpp.self} stage --verify content --output <dst> <src>` 拷贝一个文件、创建目标的父目录、只在字节不同时写入。这个参数形状自 2026.9.13.1 起是契约；写下它的构建程序即以该版本为下限。`${mcpp.self} write --output <文件> [--append <文件>]... -- <行>...` *(2026.11.19.1+)* 写出 `--` 之后的各行（每行以换行结尾），再写出每个 `--append` 文件的字节（这些文件须声明为 action 的输入），只在字节不同时写入 |
 
 引擎自身的命令以一条判据为界（SPEC-007 R3.17）：一个输出，内容完全由声明的输入与 argv 决定，
 重复执行结果相同。`stage` 与 `write` 满足；删除、建目录、通配、按顺序运行多个程序不满足：多步动作
@@ -1290,7 +1291,7 @@ mcpp 会把它自己构建时用的**同一份** std 模块暂存过来，缓存
 | `MCPP_HOST` | `mcpp::host()` | 宿主三元组 |
 | `MCPP_PROFILE` | `mcpp::profile()` | 生效 profile 名（`dev`/`release`/…） |
 | `MCPP_TARGET_SDK` *(2026.11.14.1+)* | `mcpp::target_sdk()` | 链接以 `-isysroot` 指名的 SDK（macOS 主机上的 Mach-O 链接）；不指名时为空串。提供某个系统库存根的包只在它为空时提供：不为空时链接中已有 SDK 的完整库 |
-| `MCPP_TOOLCHAIN_SYSROOT` *(2026.9.5.2+)* | `mcpp::toolchain_sysroot()` | mcpp 传给自己那个编译器的 `--sysroot`；不传时为空串。供运行**第二个**编译器的规则包使用 —— 见上文「驱动第二个编译器」 |
+| `MCPP_TOOLCHAIN_SYSROOT` *(2026.9.5.2+)* | `mcpp::toolchain_sysroot()` | mcpp 传给自己那个编译器的 `--sysroot`，配对系统的 base 也在内（llvm 之下的 MinGW-w64 base，2026.12.20.1 起）；不传时为空串。供运行**第二个**编译器的规则包使用 —— 见上文「驱动第二个编译器」 |
 | `MCPP_TOOLCHAIN_BINUTILS_DIR` *(2026.9.5.2+)* | `mcpp::toolchain_binutils_dir()` | mcpp 用 `-B` 指的目录；不指时为空串（musl 与 MinGW 载荷自带汇编器与链接器） |
 | `MCPP_CXX_STDLIB` *(2026.9.6.3+)* | `mcpp::cxx_stdlib()` | 解析出的工具链使用的 C++ 标准库 —— `libstdc++`、`libc++`、`msvc-stl`；没有工具链解析时为空串。与 `MCPP_TARGET_LIBC` 不是同一个问题，后者是 C 库 |
 | `MCPP_ACCEL` *(2026.9.5.2+)* | `mcpp::accel()` | 本次构建的设备轴，已解析 —— `--accel` / `--no-accel` 优先于 `[build] accel` —— 线上形态 `cuda12.9+{sm_89} ptx>=89`；不要加速器时为空串。规则包从它推导自己的开关（`-gencode`、`--offload-arch`），架构集合因此只在 manifest 写一次。同一个值也喂给 `cfg(accelerator = "…")` 这个 layer 键 |

@@ -27,6 +27,11 @@ import nlohmann.json;
 import mcpplibs.os.fs;
 import mcpplibs.os.env;
 import mcpp.libs.path_identity;
+import mcpp.provider.xlings.inprocess;
+import mcpp.compat.registry_statement;
+import mcpp.compat.registry_entry;
+import mcpp.libs.toml;
+import mcpp.upgrade;            // a sync the update notice reads
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
@@ -45,6 +50,15 @@ struct Invocation {
     mcpp::run::Options       options;
 };
 Invocation invocation(const Env& env, std::vector<std::string> args);
+
+// The transport under every capability (design 2026-12-18 D4, §5.4): the xlings program's
+// interface, a process of `xlings interface <capability> --args <json>`; or, when the Location names
+// no program (the builtin registry), the linked library. Either way `inv.options.on_line` hears the
+// interface's NDJSON lines (or `output` collects them), and `should_stop` stops it.
+mcpp::run::RunResult execute_(const Env& env, const Invocation& inv);
+
+// The capability's invocation (`interface <capability> --args <json>`).
+Invocation capability_invocation(const Env& env, std::string_view capability, std::string_view argsJson);
 
 }  // namespace mcpp::provider::xlings
 
@@ -103,6 +117,16 @@ void state_install_notices(std::string_view payloadJson) {
             mcpp::diag::note("xlings/hook", std::format("{}: {} more lines in {}", package, notices.size() - kLines, log));
         }
     }
+}
+
+// A SCOPE'S STATE THE PROVIDER KEPT ASIDE AND REBUILT (xlings 2026.12.19.1, `scope.state_rebuilt`;
+// design 2026-12-18 §5.13): the state of mcpp's scope is derived, each payload it registered is in
+// the store, and the install that wanted one registered it again without a download. Said once, as
+// the provider worded it; the unreadable file stays beside the new one.
+void state_rebuilt_scope(std::string_view payloadJson) {
+    const auto record = nlohmann::json::parse(payloadJson, nullptr, false);
+    if (!record.is_object() || record.value("code", std::string{}) != "scope.state_rebuilt") return;
+    mcpp::diag::note("provider/scope-state-rebuilt", record.value("summary", std::string{}));
 }
 
 std::filesystem::path default_index_dir(const Env& env) {
@@ -255,11 +279,11 @@ IndexStatus index_status_for(const std::filesystem::path& indexDir,
     };
 }
 
+// Replaced whole: another mcpp may be reading the file (a declaration, a record) as it is written.
 void write_file(const std::filesystem::path& p, std::string_view content) {
     std::error_code ec;
     std::filesystem::create_directories(p.parent_path(), ec);
-    std::ofstream os(p);
-    os << content;
+    (void)mcpp::home::write_replacing(p, content);
 }
 
 std::string json_escape(std::string_view value) {
@@ -432,18 +456,35 @@ mcpp::provider::ProviderInfo describe(const std::filesystem::path& binary,
     return info;
 }
 
+std::optional<std::filesystem::path> home_answered(const std::filesystem::path& binary) {
+    mcpp::run::Options options;
+    options.streams = mcpp::run::Streams::output;
+    options.total = std::chrono::seconds(10);
+    options.report_spawn_failure = false;
+    const auto out = mcpp::run::execute({mcpp::home::spelling(binary), "interface", "env"}, options);
+    if (out.timed_out || out.exit_code != 0) return std::nullopt;
+    std::istringstream lines(out.output);
+    for (std::string line; std::getline(lines, line);) {
+        const auto j = nlohmann::json::parse(line, nullptr, false);
+        if (!j.is_object() || j.value("kind", std::string{}) != "data" || j.value("dataKind", std::string{}) != "env")
+            continue;
+        const auto payload = j.contains("payload") ? j["payload"] : nlohmann::json{};
+        const auto home = payload.is_object() ? payload.value("xlingsHome", std::string{}) : std::string{};
+        if (!home.empty()) return std::filesystem::path(home);
+    }
+    return std::nullopt;
+}
+
 std::string unmet(const mcpp::provider::ProviderInfo& info) {
     if (!info.answered) return "answers no handshake (an xlings before 2026.10.16.1)";
-    if (mcpp::xpkg_version::compare_keys(info.version, pinned::kXlingsVersion) < 0)
-        return std::format("is {}, older than {}", info.version, pinned::kXlingsVersion);
-    for (auto feature : {"index_dir", "index_store", "upstreams", "payload_status", "sync_index",
-                         "payload_currency", "binding_state", "network_diagnostics",
-                         "download_socket_budgets", "read_only_queries", "store_roots",
-                         "step_outcomes", "hook_notices"})
+    // The linked library is the version mcpp was built with: it meets the table by construction.
+    if (info.protocol.starts_with("libxlings-")) return {};
+    for (auto feature : kRequiredFeatures)
         if (std::ranges::find(info.features, feature) == info.features.end())
             return std::format("does not offer `{}`", feature);
-    if (std::ranges::find(info.capabilities, "install_packages") == info.capabilities.end())
-        return "does not offer `install_packages`";
+    for (auto capability : kRequiredCapabilities)
+        if (std::ranges::find(info.capabilities, capability) == info.capabilities.end())
+            return std::format("does not offer the capability `{}`", capability);
     return {};
 }
 
@@ -676,6 +717,16 @@ declared_dependency(const std::filesystem::path& compilerBin, std::string_view p
     return r;
 }
 
+namespace {
+std::mutex& used_home_lock() { static std::mutex m; return m; }
+std::filesystem::path& used_home() { static std::filesystem::path h; return h; }
+}  // namespace
+
+void use_home(const std::filesystem::path& home) {
+    std::lock_guard g(used_home_lock());
+    used_home() = home;
+}
+
 std::optional<std::filesystem::path> active_home_xpkgs() {
     // `mcpp::home::root()`, NOT A FOURTH DERIVATION OF IT.
     //
@@ -692,7 +743,12 @@ std::optional<std::filesystem::path> active_home_xpkgs() {
     // home must be derived from here. Before #311 this logic existed in three
     // places … the copies drifted." This was the fourth copy, and it drifted
     // the same way.
-    auto xpkgs = mcpp::home::root() / "registry" / "data" / "xpkgs";
+    std::filesystem::path home;
+    {
+        std::lock_guard g(used_home_lock());
+        home = used_home();
+    }
+    auto xpkgs = (home.empty() ? mcpp::home::root() / "registry" : home) / "data" / "xpkgs";
     std::error_code ec;
     if (!std::filesystem::exists(xpkgs, ec)) return std::nullopt;
     return xpkgs;
@@ -951,31 +1007,51 @@ descriptor_candidates(const std::filesystem::path& data, std::string_view name) 
 }
 
 namespace {
-std::vector<DeclaredIndex> declared_in(const std::filesystem::path& file, const std::filesystem::path& base,
-                                       const std::filesystem::path& dataRoot) {
+// The indexes mcpp declared for a scope, from mcpp's own record of what it declared (design
+// 2026-12-18 §5.4, D24: the provider's configuration is never read): a project's generated
+// declaration (`<base>/xlings.toml`, its `[[index]]` tables), or the registry's statement record
+// (`<base>/.mcpp-registry.json`, written with each statement). A registry an earlier mcpp stated
+// and this one has not is read through the compatibility reader.
+std::vector<DeclaredIndex> declared_in(const std::filesystem::path& base, const std::filesystem::path& dataRoot) {
     std::vector<DeclaredIndex> out;
-    std::ifstream in(file);
-    if (!in) return out;
-    auto j = nlohmann::json::parse(in, nullptr, false);
-    if (!j.is_object() || !j.contains("index_repos") || !j["index_repos"].is_array()) return out;
     const auto absolute = [&](const std::string& p) {
         const std::filesystem::path path = p;
         return path.is_absolute() ? path.lexically_normal() : (base / path).lexically_normal();
     };
-    for (const auto& e : j["index_repos"]) {
-        if (!e.is_object() || !e.contains("name") || !e["name"].is_string()) continue;
+    const auto add = [&](std::string name, const std::string& dir, const std::string& store) {
+        if (name.empty()) return;
         DeclaredIndex d;
-        d.name = e["name"].get<std::string>();
-        if (e.contains("dir") && e["dir"].is_string() && !e["dir"].get<std::string>().empty()) {
-            d.dir = absolute(e["dir"].get<std::string>());
-            d.owned = true;
-        } else {
-            d.dir = dataRoot / d.name;
-        }
-        if (e.contains("store") && e["store"].is_string() && !e["store"].get<std::string>().empty())
-            d.store = absolute(e["store"].get<std::string>());
+        d.name = std::move(name);
+        d.owned = !dir.empty();
+        d.dir = dir.empty() ? dataRoot / d.name : absolute(dir);
+        if (!store.empty()) d.store = absolute(store);
         out.push_back(std::move(d));
+    };
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(base / "xlings.toml", ec)) {
+        auto doc = mcpp::libs::toml::parse_file(base / "xlings.toml");
+        const auto* rows = doc ? doc->get("index") : nullptr;
+        if (rows && rows->is_array())
+            for (const auto& row : rows->as_array()) {
+                if (!row.is_table()) continue;
+                const auto& t = row.as_table();
+                const auto str = [&](std::string_view key) {
+                    const auto it = t.find(key);
+                    return it != t.end() && it->second.is_string() ? it->second.as_string() : std::string{};
+                };
+                add(str("name"), str("dir"), str("store"));
+            }
+        return out;
     }
+    if (std::ifstream in(base / kRegistryRecord); in) {
+        const auto j = nlohmann::json::parse(in, nullptr, false);
+        if (j.is_object() && j.contains("indexes") && j["indexes"].is_array())
+            for (const auto& e : j["indexes"])
+                if (e.is_object())
+                    add(e.value("name", std::string{}), e.value("dir", std::string{}), e.value("store", std::string{}));
+        return out;
+    }
+    for (auto& e : mcpp::compat::registry_index_repos(base)) add(std::move(e.name), e.dir, e.store);
     return out;
 }
 } // namespace
@@ -983,8 +1059,8 @@ std::vector<DeclaredIndex> declared_in(const std::filesystem::path& file, const 
 std::vector<DeclaredIndex> declared_indices(const Env& env) {
     std::vector<DeclaredIndex> out;
     if (!env.projectDir.empty())
-        out = declared_in(env.projectDir / ".xlings.json", env.projectDir, env.projectDir / "data");
-    for (auto& d : declared_in(env.home / ".xlings.json", env.home, index_data(env)))
+        out = declared_in(env.projectDir, env.projectDir / "data");
+    for (auto& d : declared_in(env.home, index_data(env)))
         if (std::ranges::none_of(out, [&](const DeclaredIndex& o) { return o.name == d.name; }))
             out.push_back(std::move(d));
     return out;
@@ -998,9 +1074,9 @@ std::filesystem::path index_dir_of(const Env& env, std::string_view name) {
 
 std::vector<std::string> indices_of(const std::filesystem::path& home) {
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(home / ".xlings.json", ec)) return {};
+    if (!std::filesystem::is_regular_file(home / ".xlings.json", ec)) return {};  // the provider's home is there
     std::vector<std::string> out{"xim"};
-    for (auto& d : declared_in(home / ".xlings.json", home, home / "data"))
+    for (auto& d : declared_in(home, home / "data"))
         if (std::ranges::find(out, d.name) == out.end()) out.push_back(d.name);
     return out;
 }
@@ -1009,7 +1085,7 @@ std::vector<std::filesystem::path> index_roots_of(const std::filesystem::path& h
     const auto data = home / "data";
     std::vector<std::filesystem::path> out;
     std::error_code ec;
-    const auto declared = declared_in(home / ".xlings.json", home, data);
+    const auto declared = declared_in(home, data);
     // An owned index is read where its owner keeps it; a copy left at the
     // provider's own place (written by a provider that did not know the
     // owner's place) is not a second index.
@@ -1027,7 +1103,7 @@ std::vector<std::filesystem::path> index_roots_of(const std::filesystem::path& h
 
 std::vector<std::filesystem::path> stores_of(const std::filesystem::path& home) {
     std::vector<std::filesystem::path> out;
-    for (auto& d : declared_in(home / ".xlings.json", home, home / "data"))
+    for (auto& d : declared_in(home, home / "data"))
         if (!d.store.empty() && std::ranges::find(out, d.store) == out.end()) out.push_back(d.store);
     if (auto own = home / "data" / "xpkgs"; std::ranges::find(out, own) == out.end()) out.push_back(own);
     return out;
@@ -1035,55 +1111,6 @@ std::vector<std::filesystem::path> stores_of(const std::filesystem::path& home) 
 
 std::vector<std::filesystem::path> index_roots(const Env& env) {
     return index_roots_of(env.projectDir.empty() ? env.home : env.projectDir);
-}
-
-void own_indices(const Env& env, std::span<const mcpp::provider::SeedRepo> owned) {
-    const bool project = !env.projectDir.empty();
-    const auto base = project ? env.projectDir : env.home;
-    const auto data = project ? env.projectDir / "data" : index_data(env);
-    const auto file = base / ".xlings.json";
-    std::ifstream in(file);
-    if (!in) return;
-    auto j = nlohmann::json::parse(in, nullptr, false);
-    in.close();
-    if (!j.is_object() || !j.contains("index_repos") || !j["index_repos"].is_array()) return;
-    bool changed = false;
-    for (const auto& o : owned) {
-        if (o.dir.empty()) continue;
-        for (auto& e : j["index_repos"]) {
-            if (!e.is_object() || e.value("name", std::string{}) != o.name) continue;
-            // Its data, from where the provider kept it, once: a rename on one
-            // filesystem, a copy and a removal across two.
-            std::error_code ec;
-            const auto old = data / o.name;
-            if (std::filesystem::is_directory(old, ec) && !std::filesystem::exists(o.dir, ec)) {
-                std::filesystem::create_directories(o.dir.parent_path(), ec);
-                std::filesystem::rename(old, o.dir, ec);
-                if (ec) {
-                    ec.clear();
-                    std::filesystem::copy(old, o.dir, std::filesystem::copy_options::recursive
-                                                          | std::filesystem::copy_options::copy_symlinks, ec);
-                    if (!ec) std::filesystem::remove_all(old, ec);
-                    else std::filesystem::remove_all(o.dir, ec);
-                }
-            }
-            if (e.value("dir", std::string{}) != o.dir.generic_string()) {
-                e["dir"] = o.dir.generic_string();
-                changed = true;
-            }
-            if (!o.store.empty() && e.value("store", std::string{}) != o.store.generic_string()) {
-                e["store"] = o.store.generic_string();
-                changed = true;
-            }
-        }
-    }
-    if (!changed) return;
-    auto tmp = file;
-    tmp += std::format(".mcpp-{:x}", std::random_device{}());
-    write_file(tmp, j.dump(2) + "\n");
-    std::error_code ec;
-    std::filesystem::rename(tmp, file, ec);
-    if (ec) std::filesystem::remove(tmp, ec);
 }
 
 std::vector<std::filesystem::path> stores(const Env& env) {
@@ -1116,6 +1143,10 @@ std::vector<InvocationVar> invocation_env(const Env& env) {
     std::vector<InvocationVar> vars{
         {"XLINGS_HOME", env.home.string(), true},
         {"XLINGS_PROJECT_DIR", env.projectDir.string(), !env.projectDir.empty()},
+        // A variant of the project, `xlings.<variant>.toml` (xlings.toml XT-41): the SubOS the
+        // project's commands act on. Its state is the canonical one: only the registry mcpp makes
+        // keeps a project's state elsewhere, through the library.
+        {"XLINGS_PROJECT_SUBOS", env.variant, !env.projectDir.empty() && !env.variant.empty()},
         {"XLINGS_ACTIVE_SUBOS", "", false},
         {"XLINGS_DOWNLOAD_CONNECT_TIMEOUT", cap("XLINGS_DOWNLOAD_CONNECT_TIMEOUT", static_cast<int>(kSourceConnectTimeout.count())), true},
         {"XLINGS_DOWNLOAD_IDLE_TIMEOUT", cap("XLINGS_DOWNLOAD_IDLE_TIMEOUT", static_cast<int>(kSourceIdleTimeout.count())), true},
@@ -1145,6 +1176,13 @@ std::vector<InvocationVar> invocation_env(const Env& env) {
 }
 
 Invocation invocation(const Env& env, std::vector<std::string> args) {
+    // What mcpp installs in its scope it uses by path (design 2026-12-18 §5.13): the install selects
+    // nothing there (`keepSelection`, a requirement of reuse).
+    if (env.byPath && args.size() >= 4 && args[0] == "interface" && args[1] == "install_packages" && args[2] == "--args")
+        if (auto j = nlohmann::json::parse(args[3], nullptr, false); j.is_object()) {
+            j["keepSelection"] = true;
+            args[3] = j.dump();
+        }
     Invocation inv;
     inv.argv.reserve(args.size() + 1);
     inv.argv.push_back(env.binary.string());
@@ -1159,6 +1197,54 @@ Invocation invocation(const Env& env, std::vector<std::string> args) {
     inv.options.env.emplace_back("PATH", std::move(path));
     inv.options.cwd = env.home.string();
     return inv;
+}
+
+Invocation capability_invocation(const Env& env, std::string_view capability, std::string_view argsJson) {
+    return invocation(env, {"interface", std::string(capability), "--args", std::string(argsJson)});
+}
+
+mcpp::run::RunResult execute_(const Env& env, const Invocation& inv) {
+    if (!env.binary.empty()) return mcpp::run::execute(inv.argv, inv.options);
+    mcpp::run::RunResult out;
+    if (inv.argv.size() < 3 || inv.argv[1] != "interface") {
+        out.exit_code = 2;
+        out.error_output = std::format("the in-process provider runs capabilities only, not `{}`",
+                                       inv.argv.size() > 1 ? inv.argv[1] : std::string{});
+        return out;
+    }
+    const std::string capability = inv.argv[2];
+    const std::string args = inv.argv.size() > 4 && inv.argv[3] == "--args" ? inv.argv[4] : std::string("{}");
+    // What a registry not made yet holds is known: nothing. A query of it answers so and makes nothing,
+    // and `self doctor` on a cold home leaves it cold.
+    static constexpr std::array<std::string_view, 4> kQueriesOfState{
+        "system_status", "payload_status", "store_upstreams", "store_duplicates"};
+    if (std::ranges::contains(kQueriesOfState, capability) && !inprocess::holds_home(env.home)) {
+        out.exit_code = 0;
+        return out;
+    }
+    if (!make_registry(env)) {
+        out.exit_code = 1;
+        out.error_output = std::format("the registry at {} could not be made", env.home.string());
+        return out;
+    }
+    bool stopped = false;
+    const auto onLine = [&](std::string_view line) {
+        if (inv.options.on_line) inv.options.on_line(line);
+        else if (inv.options.streams != mcpp::run::Streams::discard) {
+            out.output += line;
+            out.output += '\n';
+        }
+    };
+    const auto shouldStop = [&] {
+        if (inv.options.should_stop && inv.options.should_stop()) stopped = true;
+        return stopped;
+    };
+    // What the out-of-process transport's program would receive, the library's programs and hooks
+    // receive (#613: an install hook's MCPP_*; the run's sources and limits as XLINGS_*).
+    out.exit_code = inprocess::call_lines(env, capability, args,
+                                          mcpp::run::started_environment(inv.options), onLine, shouldStop);
+    out.timed_out = stopped;
+    return out;
 }
 
 std::filesystem::path state_dir(const Env& env) {
@@ -1203,9 +1289,9 @@ bool writes_state(std::string_view capability) {
 void select_runtime(const Env& env, std::string_view runtimeId) {
     std::optional<mcpp::home::Turn> turn;
     if (!hold_state_turn(turn, env, "choosing the runtime")) return;
-    auto inv = invocation(env, { "config", "--runtime", std::string(runtimeId) });
+    auto inv = capability_invocation(env, "pin_runtime", nlohmann::json{{"runtime", std::string(runtimeId)}}.dump());
     inv.options.streams = mcpp::run::Streams::discard;
-    (void)mcpp::run::execute(inv.argv, inv.options);
+    (void)execute_(env, inv);
 }
 
 std::string windows_command_prefix(const Env& env) {
@@ -1216,7 +1302,7 @@ std::string windows_command_prefix(const Env& env) {
 
 std::string build_command_prefix(const Env& env) {
     auto xvmBin = paths::sandbox_bin(env).string();
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         return windows_command_prefix(env);
     } else {
         // `env` takes its `-u` operands before its assignments.
@@ -1402,7 +1488,7 @@ std::expected<CallResult, std::string>
 call(const Env& env, std::string_view capability,
      std::string_view argsJson, EventHandler* handler)
 {
-    if (capability == "system_status" || capability == "payload_status") {
+    if (!env.binary.empty() && (capability == "system_status" || capability == "payload_status")) {
         const auto info = describe(env.binary);
         if (std::ranges::find(info.features, "read_only_queries") == info.features.end())
             return std::unexpected("the provider does not offer read_only_queries; status was not queried");
@@ -1490,11 +1576,13 @@ call(const Env& env, std::string_view capability,
         progressDeadlineReason = deadline.failure_reason();
         return !progressDeadlineReason.empty();
     };
-    const auto ran = mcpp::run::execute(inv.argv, inv.options);
+    const auto ran = execute_(env, inv);
     const int rc = ran.exit_code;
     const bool timedOut = ran.timed_out;
-    for (const auto& d : result.dataEvents)
+    for (const auto& d : result.dataEvents) {
         if (d.dataKind == "install_notices") state_install_notices(d.payloadJson);
+        if (d.dataKind == "diagnostic") state_rebuilt_scope(d.payloadJson);
+    }
     if (timedOut) {
         result.exitCode = result.exitCode != 0 ? result.exitCode : 124;
         const auto message = progressDeadlineReason.empty()
@@ -1514,8 +1602,44 @@ call(const Env& env, std::string_view capability,
         // to.
         auto tail = stderr_error_tail(ran.error_output);
         result.stderrTail.insert(result.stderrTail.end(), tail.begin(), tail.end());
+        if (auto missed = not_found_record(result.dataEvents);
+            missed && (!result.error || result.error->code == "E_INTERNAL"))
+            result.error = ErrorEvent{"E_NOT_FOUND", *missed, {}, false};
+        if (auto declared = declaration_record(result.dataEvents)) result.error = std::move(*declared);
     }
     return result;
+}
+
+std::optional<ErrorEvent> declaration_record(const std::vector<DataEvent>& events) {
+    for (const auto& d : events) {
+        if (d.dataKind != "diagnostic") continue;
+        const auto record = nlohmann::json::parse(d.payloadJson, nullptr, false);
+        if (!record.is_object() || record.value("level", std::string{}) != "error") continue;
+        if (std::ranges::find(kDeclarationDiagnostics, record.value("code", std::string{})) == kDeclarationDiagnostics.end())
+            continue;
+        ErrorEvent out{"E_DECLARATION", record.value("summary", std::string{}), {}, false};
+        if (const auto source = record.value("source", std::string{}); !source.empty()) out.message += " (" + source + ")";
+        if (record.contains("facts") && record["facts"].is_array())
+            for (const auto& fact : record["facts"])
+                if (fact.is_object()) out.message += std::format("\n       {}: {}", fact.value("label", std::string{}),
+                                                                  fact.value("value", std::string{}));
+        if (record.contains("actions") && record["actions"].is_array() && !record["actions"].empty()
+            && record["actions"][0].is_object())
+            out.hint = record["actions"][0].value("command", std::string{});
+        return out;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> not_found_record(const std::vector<DataEvent>& events) {
+    for (const auto& d : events) {
+        if (d.dataKind != "diagnostic") continue;
+        const auto record = nlohmann::json::parse(d.payloadJson, nullptr, false);
+        if (!record.is_object() || record.value("level", std::string{}) != "error") continue;
+        if (std::ranges::find(kNotFoundDiagnostics, record.value("code", std::string{})) != kNotFoundDiagnostics.end())
+            return record.value("summary", std::string{});
+    }
+    return std::nullopt;
 }
 
 std::vector<std::string> stderr_error_tail(std::string_view text, std::size_t limit) {
@@ -1685,7 +1809,10 @@ mcpp::provider::NetworkReport network_check(const Env& env, std::chrono::millise
     using json = nlohmann::json;
     if (mcpp::effects::offline_mode()) return {"offline", {}};
     std::error_code fileError;
-    if (!std::filesystem::is_regular_file(env.binary, fileError)) return {"unavailable", {}};
+    const bool inProcess = env.binary.empty();
+    // The sources are the registry's; one not made yet is checked when it is made.
+    if (inProcess && !inprocess::holds_home(env.home)) return {"skipped until the registry is made", {}};
+    if (!inProcess && !std::filesystem::is_regular_file(env.binary, fileError)) return {"unavailable", {}};
     const auto deadline = steady_clock::now() + budget;
     auto run = [&](std::vector<std::string> args) -> std::optional<std::string> {
         const auto remaining = duration_cast<milliseconds>(deadline - steady_clock::now());
@@ -1698,17 +1825,18 @@ mcpp::provider::NetworkReport network_check(const Env& env, std::chrono::millise
         inv.options.cwd.clear();
         inv.options.total = remaining;
         inv.options.report_spawn_failure = false;
-        const auto r = mcpp::run::execute(inv.argv, inv.options);
+        const auto r = execute_(env, inv);
         if (r.timed_out || r.exit_code != 0) return std::nullopt;
         return r.output;
     };
     // Do not run an unknown capability on an older provider: its generic CLI
     // may journal or initialize an operation before returning "unsupported".
-    const auto info = describe(env.binary, duration_cast<milliseconds>(deadline - steady_clock::now()));
+    const auto info = inProcess ? inprocess::info()
+                                : describe(env.binary, duration_cast<milliseconds>(deadline - steady_clock::now()));
     const auto has = [&](std::string_view feature) {
         return std::ranges::find(info.features, feature) != info.features.end();
     };
-    const bool supported = has("network_diagnostics") && has("read_only_queries");
+    const bool supported = inProcess || (has("network_diagnostics") && has("read_only_queries"));
     if (!supported) return {steady_clock::now() >= deadline ? "timeout" : "unsupported", {}};
     auto call = [&](std::string_view operation, const json& args, std::string_view kind) -> json {
         try {
@@ -1800,6 +1928,11 @@ int install_with_progress(const Env& env, std::string_view target,
                 notices.push_back(j["payload"].dump());
             return;
         }
+        if (kind == "data" && ls.find_str("dataKind") == "diagnostic") {
+            if (const auto j = nlohmann::json::parse(line, nullptr, false); j.is_object() && j.contains("payload"))
+                state_rebuilt_scope(j["payload"].dump());
+            return;
+        }
         if (kind == "error") {
             const auto message = ls.find_str("message");
             mcpp::log::warn("provider", message);
@@ -1850,7 +1983,7 @@ int install_with_progress(const Env& env, std::string_view target,
         progressDeadlineReason = deadline.failure_reason();
         return !progressDeadlineReason.empty();
     };
-    const auto ran = mcpp::run::execute(inv.argv, inv.options);
+    const auto ran = execute_(env, inv);
     const bool idleTimedOut = ran.timed_out;
     const int closeRc = ran.exit_code;
     if (!cb && !quiet) {
@@ -1870,55 +2003,48 @@ int install_with_progress(const Env& env, std::string_view target,
 }
 
 int install_direct(const Env& env, std::string_view target, bool quiet) {
-    std::optional<mcpp::home::Turn> turn;
-    if (!hold_state_turn(turn, env, std::format("installing {}", target))) return 1;
-    auto inv = invocation(env, { "install", std::string(target), "-y" });
-    mcpp::effects::note_network_access();
-    // An empty standard input. Lines are passed through as the inherited
-    // terminal showed them before, unless the caller asked for quiet. They are
-    // xlings' own progress text, narration: standard error.
-    inv.options.streams = quiet ? mcpp::run::Streams::discard : mcpp::run::Streams::output_error_shown;
-    inv.options.on_line = [](std::string_view line) { mcpp::ui::block(std::string(line) + "\n"); };
-    inv.options.total = std::chrono::duration_cast<std::chrono::milliseconds>(kDirectInstallTimeout);
-    const auto ran = mcpp::run::execute(inv.argv, inv.options);
-    const bool timedOut = ran.timed_out;
-    const int rc = ran.exit_code;
-    if (timedOut)
-        mcpp::log::warn("xlings", std::format(
-            "`xlings install {}` did not finish within {} hours and was stopped",
-            target, kDirectInstallTimeout.count() / 3600));
-    return rc;
+    // The structured install: its progress is mcpp's to draw on either transport (the in-process
+    // one prints nothing of its own).
+    return install_with_progress(env, target, {}, quiet);
 }
 
 namespace {
-int run_shown(Invocation inv) {
+// A capability whose lines a person reads: its log lines as the command line showed them, its
+// error as one line. Returns the exit code.
+int run_capability_shown(const Env& env, std::string_view capability, const nlohmann::json& args) {
+    auto inv = capability_invocation(env, capability, args.dump());
     inv.options.streams = mcpp::run::Streams::output_error_shown;
-    inv.options.on_line = [](std::string_view line) { mcpp::ui::block(std::string(line) + "\n"); };
+    inv.options.on_line = [](std::string_view line) {
+        const auto j = nlohmann::json::parse(line, nullptr, false);
+        if (!j.is_object()) return;
+        const auto kind = j.value("kind", std::string{});
+        if (kind == "log" && j.value("level", std::string{}) != "debug")
+            mcpp::ui::block(j.value("message", std::string{}) + "\n");
+        else if (kind == "error")
+            mcpp::ui::block(std::format("error: {}\n", j.value("message", std::string{})));
+    };
     inv.options.total = std::chrono::duration_cast<std::chrono::milliseconds>(kDirectInstallTimeout);
-    const auto ran = mcpp::run::execute(inv.argv, inv.options);
+    const auto ran = execute_(env, inv);
     if (ran.timed_out)
-        mcpp::log::warn("xlings", std::format("`xlings {}` did not finish within {} hours and was stopped",
-                                              inv.argv.size() > 1 ? inv.argv[1] : std::string{},
+        mcpp::log::warn("xlings", std::format("`{}` did not finish within {} hours and was stopped", capability,
                                               kDirectInstallTimeout.count() / 3600));
     return ran.exit_code;
 }
 }
 
 int download_to(const Env& env, std::span<const std::string> refs, const std::filesystem::path& dir) {
-    std::vector<std::string> args{"download"};
-    args.insert(args.end(), refs.begin(), refs.end());
-    args.insert(args.end(), {"--to", dir.string(), "--with-index"});
     if (!mcpp::effects::offline_mode()) mcpp::effects::note_network_access();
-    return run_shown(invocation(env, std::move(args)));
+    return run_capability_shown(env, "download_packages",
+                                nlohmann::json{{"targets", std::vector<std::string>(refs.begin(), refs.end())},
+                                               {"to", dir.string()}});
 }
 
 int install_from(const Env& env, const std::filesystem::path& dir, std::span<const std::string> refs) {
     std::optional<mcpp::home::Turn> turn;
     if (!hold_state_turn(turn, env, std::format("installing from {}", dir.string()))) return 1;
-    std::vector<std::string> args{"install", "--from", dir.string()};
-    args.insert(args.end(), refs.begin(), refs.end());
-    args.push_back("-y");
-    return run_shown(invocation(env, std::move(args)));
+    return run_capability_shown(env, "install_packages",
+                                nlohmann::json{{"targets", std::vector<std::string>(refs.begin(), refs.end())},
+                                               {"yes", true}, {"bundle", dir.string()}});
 }
 
 int collect_store(const Env& env, bool dryRun) {
@@ -1926,130 +2052,320 @@ int collect_store(const Env& env, bool dryRun) {
     // about to name: it holds the turn every writer of the home's state holds.
     std::optional<mcpp::home::Turn> turn;
     if (!dryRun && !hold_state_turn(turn, env, "collecting the store")) return 1;
-    std::vector<std::string> args{"self", "clean"};
-    if (dryRun) args.push_back("--dry-run");
-    return run_shown(invocation(env, std::move(args)));
+    return run_capability_shown(env, "collect_store", nlohmann::json{{"dry_run", dryRun}});
+}
+
+std::expected<nlohmann::json, std::string>
+capability_record(const Env& env, std::string_view capability, const nlohmann::json& args, std::string_view kind) {
+    auto r = call(env, capability, args.dump(), nullptr);
+    if (!r) return std::unexpected(r.error());
+    if (r->exitCode != 0)
+        return std::unexpected(r->error ? r->error->message
+                                        : std::format("the provider's `{}` ended with {}", capability, r->exitCode));
+    for (const auto& d : r->dataEvents) {
+        if (d.dataKind != kind) continue;
+        auto j = nlohmann::json::parse(d.payloadJson, nullptr, false);
+        if (j.is_object()) return j;
+    }
+    return std::unexpected(std::format("the provider's `{}` answered no `{}` record", capability, kind));
 }
 
 std::string adopt_index_snapshot(const Env& env, std::string_view name, const std::filesystem::path& snapshot) {
-    namespace fs = std::filesystem;
-    fs::path dir;
-    if (name == "xim") dir = official_index_dir(env);
-    else
-        for (auto const& d : paths::declared_indices(env))
-            if (d.name == name) dir = d.dir;
-    if (dir.empty()) return "unknown";
-    std::error_code ec;
-    const bool ours = fs::exists(dir / kBundleSnapshotMarker, ec) || fs::exists(dir / ".xlings-index-version", ec);
-    if (fs::exists(dir, ec) && (fs::exists(dir / ".git", ec) || !ours)) return "kept";
-    // Copied beside it and exchanged, as a refresh is, so no reader sees half
-    // an index.
-    auto staged = dir;
-    staged += std::format(".staging-{:x}", std::random_device{}());
-    fs::create_directories(staged.parent_path(), ec);
-    fs::copy(snapshot, staged, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
-    if (ec) { fs::remove_all(staged, ec); return "kept"; }
-    write_file(staged / kBundleSnapshotMarker, std::format("{}\n", snapshot.generic_string()));
-    const bool present = fs::exists(dir, ec);
-    auto swapped = present ? mcpplibs::os::fs::exchange(staged, dir) : mcpplibs::os::fs::place(staged, dir);
-    fs::remove_all(staged, ec);
-    return swapped ? "placed" : "kept";
+    auto r = capability_record(env, "adopt_index", {{"name", std::string(name)}, {"snapshot", snapshot.string()}},
+                               "index_adopted");
+    if (!r) return "unknown";
+    const auto state = r->value("state", std::string{});
+    if (state == "kept" && !r->value("reason", std::string{}).empty())
+        mcpp::log::verbose("xlings", std::format("index {} kept: {}", name, r->value("reason", std::string{})));
+    return state.empty() ? std::string("kept") : state;
 }
 
 // ─── Sandbox lifecycle ──────────────────────────────────────────────
+
+namespace {
+// A TOML string: basic, with the escapes TOML defines.
+std::string toml_string(std::string_view s) { return mcpp::libs::toml::escape_string(s); }
+
+// A package's key in `[dependencies]` (XT-14): bare for the default index, else `"index:name"`.
+std::string dependency_key(std::string_view target) {
+    const auto colon = target.find(':');
+    if (colon == std::string_view::npos || target.substr(0, colon) == "xim") {
+        const auto name = colon == std::string_view::npos ? target : target.substr(colon + 1);
+        const bool bare = !name.empty() && std::ranges::all_of(name, [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+        });
+        return bare ? std::string(name) : toml_string(name);
+    }
+    return toml_string(target);
+}
+
+// The project's environment as the second version of the declaration (design 2026-12-18 §5.7):
+// what `[xlings]` of mcpp.toml states, generated, never edited by a person. Its state is beside it
+// (`.xlings/`), the provider's to write.
+std::string project_declaration(std::span<const SeedRepo> repos, const ProjectEnv& penv, bool machineScope) {
+    std::string text = machineScope
+        ? "# mcpp's scope: what mcpp installs for the machine, by path. Generated from config.toml on every run.\n"
+        : "# Generated by mcpp from mcpp.toml ([xlings], [indices]) on every build; edit mcpp.toml.\n";
+    if (!penv.subos.empty() && penv.subos != "default")
+        text += std::format("\n[subos]\nname = {}\n", toml_string(penv.subos));
+    std::vector<std::pair<std::string, std::string>> deps;
+    const auto add = [&](std::string_view target, std::string_view version) {
+        const auto key = dependency_key(target);
+        if (std::ranges::none_of(deps, [&](const auto& d) { return d.first == key; }))
+            deps.emplace_back(key, version.empty() ? std::string("latest") : std::string(version));
+    };
+    for (const auto& [target, version] : penv.workspace) add(target, version);
+    for (const auto& address : penv.deps) {
+        const auto at = address.rfind('@');
+        const auto colon = address.find(':');
+        const bool versioned = at != std::string::npos && (colon == std::string::npos || at > colon);
+        add(versioned ? std::string_view(address).substr(0, at) : std::string_view(address),
+            versioned ? std::string_view(address).substr(at + 1) : std::string_view{});
+    }
+    if (!deps.empty()) {
+        text += "\n[dependencies]\n";
+        for (const auto& [key, version] : deps) text += std::format("{} = {}\n", key, toml_string(version));
+    }
+    for (const auto& r : repos) {
+        text += std::format("\n[[index]]\nname = {}\nurl = {}\n", toml_string(r.name), toml_string(r.url));
+        if (!r.source.empty()) text += std::format("source = {}\n", toml_string(r.source));
+        if (!r.artifact.empty() && !r.artifactCn.empty())
+            text += std::format("artifact = {{ GLOBAL = {}, CN = {} }}\n", toml_string(r.artifact), toml_string(r.artifactCn));
+        else if (!r.artifact.empty())
+            text += std::format("artifact = {}\n", toml_string(r.artifact));
+        if (!r.dir.empty()) text += std::format("dir = {}\n", toml_string(r.dir.generic_string()));
+        if (!r.store.empty()) text += std::format("store = {}\n", toml_string(r.store.generic_string()));
+    }
+    return text;
+}
+}  // namespace
+
+namespace {
+// THE BUILTIN REGISTRY IS MADE WHEN AN OPERATION FIRST NEEDS IT, never by reading the
+// configuration (design 2026-12-18 §5.13). Making it fetches the index: its default environment's
+// runtime is looked up there. A change of configuration needs no network, the mirror above all,
+// which decides where that first fetch goes. Until then what mcpp states -- the indexes and the
+// mirror -- is its record beside the registry (`kRegistryRecord`), which `declared_indices` reads.
+struct Statement_ {
+    std::vector<SeedRepo> repos;
+    std::string mirror;
+    nlohmann::json upstreams = nlohmann::json::array();   // as `set_store_upstreams` takes them
+    std::filesystem::path runner;                         // the registry's entry (design 2026-12-18 D3)
+};
+
+Statement_ recorded_statement_(const std::filesystem::path& home) {
+    Statement_ out;
+    std::ifstream in(home / kRegistryRecord, std::ios::binary);
+    const auto j = nlohmann::json::parse(in, nullptr, false);
+    if (!j.is_object()) return out;
+    out.mirror = j.value("mirror", std::string{});
+    out.runner = j.value("runner", std::string{});
+    if (j.contains("upstreams") && j["upstreams"].is_array()) out.upstreams = j["upstreams"];
+    if (!j.contains("indexes") || !j["indexes"].is_array()) return out;
+    for (const auto& e : j["indexes"]) {
+        if (!e.is_object()) continue;
+        SeedRepo r{.name = e.value("name", std::string{}), .url = e.value("url", std::string{}),
+                   .source = e.value("source", std::string{}), .dir = e.value("dir", std::string{}),
+                   .store = e.value("store", std::string{})};
+        if (e.contains("artifact") && e["artifact"].is_object()) {
+            r.artifact = e["artifact"].value("GLOBAL", std::string{});
+            r.artifactCn = e["artifact"].value("CN", std::string{});
+        }
+        out.repos.push_back(std::move(r));
+    }
+    return out;
+}
+
+// Written when it says something else (a reader never sees half of it: write_file replaces);
+// whether it did.
+bool record_statement_(const std::filesystem::path& home, const Statement_& s) {
+    nlohmann::json rows = nlohmann::json::array();
+    for (const auto& r : s.repos) {
+        nlohmann::json row{{"name", r.name}, {"url", r.url}};
+        if (!r.dir.empty()) row["dir"] = r.dir.generic_string();
+        if (!r.store.empty()) row["store"] = r.store.generic_string();
+        if (!r.source.empty()) row["source"] = r.source;
+        if (!r.artifact.empty()) {
+            row["artifact"] = nlohmann::json{{"GLOBAL", r.artifact}};
+            if (!r.artifactCn.empty()) row["artifact"]["CN"] = r.artifactCn;
+        }
+        rows.push_back(std::move(row));
+    }
+    nlohmann::json doc{{"indexes", std::move(rows)}};
+    if (!s.mirror.empty()) doc["mirror"] = s.mirror;
+    if (!s.upstreams.empty()) doc["upstreams"] = s.upstreams;
+    if (!s.runner.empty()) doc["runner"] = s.runner.generic_string();
+    const auto text = doc.dump(2) + "\n";
+    std::ifstream in(home / kRegistryRecord, std::ios::binary);
+    const std::string have{std::istreambuf_iterator<char>(in), {}};
+    in.close();
+    if (have == text) return false;
+    std::error_code ec;
+    std::filesystem::create_directories(home, ec);
+    write_file(home / kRegistryRecord, text);
+    return true;
+}
+
+// What the program of the other transport would run under: the run's sources and limits, an
+// unreachable network among them.
+std::vector<inprocess::Variable> variables_of_(const Env& env) {
+    return mcpp::run::started_environment(invocation(env, {"self", "init"}).options);
+}
+
+// The entry a statement names, while its program is there: a registry is made before its entry is
+// installed, and the bootstrap that installs the entry states it.
+std::filesystem::path runner_of_(const Statement_& s) {
+    std::error_code ec;
+    return !s.runner.empty() && std::filesystem::is_regular_file(s.runner, ec) ? s.runner : std::filesystem::path{};
+}
+}  // namespace
+
+bool make_registry(const Env& env, const std::filesystem::path& bundle) {
+    if (!env.binary.empty() || inprocess::holds_home(env.home)) return true;
+    const auto statement = recorded_statement_(env.home);
+    if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env),
+                                      runner_of_(statement), bundle);
+        !made) {
+        mcpp::log::warn("xlings", made.error());
+        return false;
+    }
+    if (!statement.upstreams.empty())
+        if (auto r = capability_record(env, "set_store_upstreams", {{"upstreams", statement.upstreams}}, "store_upstreams"); !r)
+            mcpp::diag::degraded("provider/upstreams", std::format("the upstreams were not stated: {}", r.error()),
+                                 "payloads an upstream holds are installed again in this home");
+    return true;
+}
 
 void seed_xlings_json(const Env& env,
                       std::span<const SeedRepo> repos,
                       std::string_view mirror,
                       const ProjectEnv& penv)
 {
-    auto path = env.home / ".xlings.json";
-    std::string json = "{\n";
-    json += "  \"index_repos\": [\n";
-    for (std::size_t i = 0; i < repos.size(); ++i) {
-        json += std::format("    {{ \"name\": \"{}\", \"url\": \"{}\"",
-                            json_escape(repos[i].name),
-                            json_escape(repos[i].url));
-        if (!repos[i].artifact.empty() && !repos[i].artifactCn.empty())
-            json += std::format(", \"artifact\": {{ \"GLOBAL\": \"{}\", \"CN\": \"{}\" }}",
-                                json_escape(repos[i].artifact),
-                                json_escape(repos[i].artifactCn));
-        else if (!repos[i].artifact.empty())
-            json += std::format(", \"artifact\": \"{}\"",
-                                json_escape(repos[i].artifact));
-        if (!repos[i].source.empty())
-            json += std::format(", \"source\": \"{}\"",
-                                json_escape(repos[i].source));
-        if (!repos[i].dir.empty())
-            json += std::format(", \"dir\": \"{}\"", json_escape(repos[i].dir.generic_string()));
-        if (!repos[i].store.empty())
-            json += std::format(", \"store\": \"{}\"", json_escape(repos[i].store.generic_string()));
-        json += std::format(" }}{}\n", i + 1 == repos.size() ? "" : ",");
+    // A project's environment: the declaration beside its state, written when it says something
+    // else (a reader never sees half of it: write_file replaces).
+    if (!env.projectDir.empty()) {
+        const auto file = env.projectDir / "xlings.toml";
+        const auto text = project_declaration(repos, penv, env.byPath);
+        std::ifstream in(file, std::ios::binary);
+        const std::string have{std::istreambuf_iterator<char>(in), {}};
+        in.close();
+        if (have != text) write_file(file, text);
+        return;
     }
-    json += "  ],\n";
-    // [xlings] build environment (L-1): materialize deps/workspace/subos/envs
-    // verbatim into the keys xlings reads. Each is emitted only when non-empty.
-    auto emit_obj = [&](std::string_view key,
-                        std::span<const std::pair<std::string,std::string>> kv) {
-        json += std::format("  \"{}\": {{\n", key);
-        for (std::size_t i = 0; i < kv.size(); ++i)
-            json += std::format("    \"{}\": \"{}\"{}\n",
-                                json_escape(kv[i].first), json_escape(kv[i].second),
-                                i + 1 == kv.size() ? "" : ",");
-        json += "  },\n";
-    };
-    if (!penv.deps.empty()) {
-        json += "  \"deps\": [";
-        for (std::size_t i = 0; i < penv.deps.size(); ++i)
-            json += std::format("{}\"{}\"", i ? ", " : "", json_escape(penv.deps[i]));
-        json += "],\n";
+    // The builtin registry: mcpp's record of the statement, and the registry brought forward to it
+    // when it is made; one not made yet is made from the record when an operation first needs it.
+    // A made registry is brought forward when the statement changes, not on every run: that takes
+    // the registry's lock and lays it out again, and a build waited for any install in the home.
+    // The record follows the registry: one that could not be stated is tried again by the next run.
+    if (env.binary.empty()) {
+        const auto recorded = recorded_statement_(env.home);
+        auto statement = recorded;
+        statement.repos.assign(repos.begin(), repos.end());
+        if (!mirror.empty()) statement.mirror = std::string(mirror);
+        if (!inprocess::holds_home(env.home)) {
+            record_statement_(env.home, statement);
+            return;
+        }
+        if (!record_statement_(env.home, statement)) return;
+        if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env),
+                                          runner_of_(statement));
+            !made) {
+            record_statement_(env.home, recorded);
+            mcpp::diag::degraded("provider/registry",
+                std::format("the registry at {} could not be stated: {}", env.home.string(), made.error()),
+                "the indexes and the mirror of config.toml do not reach it");
+        }
+        return;
     }
-    if (!penv.workspace.empty()) emit_obj("workspace", penv.workspace);
-    if (!penv.subos.empty())
-        json += std::format("  \"subos\": \"{}\",\n", json_escape(penv.subos));
-    json += "  \"lang\": \"en\"";
-    if (!mirror.empty()) json += std::format(",\n  \"mirror\": \"{}\"", json_escape(mirror));
-    json += "\n}\n";
-    write_file(path, json);
+    nlohmann::json indexes = nlohmann::json::array();
+    for (const auto& r : repos) {
+        nlohmann::json row{{"name", r.name}, {"url", r.url}};
+        if (!r.dir.empty()) row["dir"] = r.dir.generic_string();
+        if (!r.store.empty()) row["store"] = r.store.generic_string();
+        if (!r.source.empty()) row["source"] = r.source;
+        if (!r.artifact.empty()) {
+            row["artifact"] = nlohmann::json{{"GLOBAL", r.artifact}};
+            if (!r.artifactCn.empty()) row["artifact"]["CN"] = r.artifactCn;
+        }
+        indexes.push_back(std::move(row));
+    }
+    nlohmann::json args{{"indexes", std::move(indexes)}};
+    if (!mirror.empty()) args["mirror"] = std::string(mirror);
+    if (auto made = capability_record(env, "init_home", args, "home_created"); !made)
+        mcpp::diag::degraded("provider/registry",
+            std::format("the home at {} could not be stated: {}", env.home.string(), made.error()),
+            "the indexes and the mirror of config.toml do not reach it");
 }
 
-// The top-level `mirror` key of the home's configuration; none when the file
-// is missing or unreadable.
 std::string configured_mirror(const Env& env) {
-    std::ifstream file(env.home / ".xlings.json", std::ios::binary);
-    if (!file) return {};
-    const auto doc = nlohmann::json::parse(file, nullptr, false);
-    if (!doc.is_object() || !doc.contains("mirror") || !doc["mirror"].is_string()) return {};
-    return doc["mirror"].get<std::string>();
+    // In this process the library's answer as it last read or set it: this is asked while an
+    // operation runs (the advice on slow downloads), when the library takes no second call.
+    if (env.binary.empty())
+        return inprocess::holds_home(env.home) ? inprocess::mirror(env.home) : recorded_statement_(env.home).mirror;
+    auto r = capability_record(env, "index_mirror", nlohmann::json::object(), "index_mirror");
+    return r ? r->value("mirror", std::string{}) : std::string{};
 }
 
 int config_set_mirror(const Env& env, std::string_view mirror, bool quiet) {
     if (mirror.empty()) return 0;
-    // Configuration recovery must work before the first provider invocation.
-    // The adapter owns its format; asking the CLI first would bootstrap through
-    // precisely the failed mirror the user is trying to change.
-    const auto path = env.home / ".xlings.json";
-    auto lock = mcpp::home::FileLock::try_acquire(env.home);
-    if (!lock) return 1;
-    std::ifstream input(path, std::ios::binary);
-    auto doc = nlohmann::json::parse(input, nullptr, false);
-    input.close(); // Windows cannot atomically replace a file still held open here.
-    if (doc.is_discarded() || !doc.is_object()) return 1;
-    if (doc.value("mirror", "") == mirror) return 0;
-    doc["mirror"] = mirror;
-    auto staged = path;
-    staged += ".tmp";
-    {
-        std::ofstream output(staged, std::ios::binary);
-        output << doc.dump(2) << '\n';
-        output.close();
-        if (!output) return 1;
+    // A registry not made yet takes the mirror when it is made, and its first fetch goes there.
+    if (env.binary.empty() && !inprocess::holds_home(env.home)) {
+        auto statement = recorded_statement_(env.home);
+        statement.mirror = std::string(mirror);
+        record_statement_(env.home, statement);
+        return 0;
     }
-    std::error_code ec;
-    mcpp::home::replace_file(staged, path, ec);
-    if (ec) { std::error_code ignored; std::filesystem::remove(staged, ignored); }
-    (void)quiet;
-    return ec ? 1 : 0;
+    auto r = capability_record(env, "set_index_mirror", {{"mirror", std::string(mirror)}}, "index_mirror");
+    if (!r && !quiet) mcpp::log::warn("xlings", std::format("the mirror was not set: {}", r.error()));
+    // The record follows a made registry: a later change of the indexes brings it forward with the
+    // mirror it has, not the one recorded before.
+    if (r && env.binary.empty()) {
+        auto statement = recorded_statement_(env.home);
+        statement.mirror = std::string(mirror);
+        record_statement_(env.home, statement);
+    }
+    return r ? 0 : 1;
+}
+
+void set_upstreams(const Env& env, std::span<const mcpp::provider::Upstream> upstreams) {
+    nlohmann::json list = nlohmann::json::array();
+    for (const auto& u : upstreams) {
+        nlohmann::json e{{"home", u.home.generic_string()}};
+        if (!u.store.empty()) e["store"] = u.store.generic_string();
+        if (!u.namespaces.empty()) e["namespaces"] = u.namespaces;
+        list.push_back(std::move(e));
+    }
+    // A registry not made yet takes them when it is made.
+    if (env.binary.empty() && env.projectDir.empty() && !inprocess::holds_home(env.home)) {
+        auto statement = recorded_statement_(env.home);
+        statement.upstreams = std::move(list);
+        record_statement_(env.home, statement);
+        return;
+    }
+    // Stated on every run, written only when it changes: the write holds the home's state lock, and
+    // a build that waited for another home's install to state the same list was told so.
+    if (auto have = capability_record(env, "store_upstreams", nlohmann::json::object(), "store_upstreams");
+        have && have->value("upstreams", nlohmann::json::array()) == list)
+        return;
+    if (auto r = capability_record(env, "set_store_upstreams", {{"upstreams", std::move(list)}}, "store_upstreams"); !r)
+        mcpp::diag::degraded("provider/upstreams", std::format("the upstreams were not stated: {}", r.error()),
+                             "payloads an upstream holds are installed again in this home");
+}
+
+std::vector<mcpp::provider::Duplicate> duplicates(const Env& env) {
+    std::vector<mcpp::provider::Duplicate> out;
+    auto r = capability_record(env, "store_duplicates", nlohmann::json::object(), "store_duplicates");
+    if (!r || !r->contains("duplicates") || !(*r)["duplicates"].is_array()) return out;
+    for (const auto& row : (*r)["duplicates"])
+        if (row.is_object())
+            out.push_back({row.value("local", std::string{}), row.value("upstream", std::string{})});
+    return out;
+}
+
+std::string link_to_upstream(const Env& env, const mcpp::provider::Duplicate& d) {
+    auto r = capability_record(env, "link_to_upstream",
+                               {{"local", d.local.string()}, {"upstream", d.upstream.string()}}, "store_linked");
+    return r ? std::string{} : r.error();
 }
 
 void ensure_init(const Env& env, bool quiet) {
@@ -2069,10 +2385,16 @@ void ensure_init(const Env& env, bool quiet) {
     globalEnv.projectDir.clear();
     std::optional<mcpp::home::Turn> turn;
     if (!hold_state_turn(turn, globalEnv, "initialising the sandbox")) return;
-    auto inv = invocation(globalEnv, { "self", "init" });
-    inv.options.streams = mcpp::run::Streams::discard;
-    inv.options.total = std::chrono::seconds{120};
-    const int rc = mcpp::run::execute(inv.argv, inv.options).exit_code;
+    int rc = 0;
+    if (globalEnv.binary.empty()) {
+        // The builtin registry: made (or brought forward) by the linked library.
+        if (!make_registry(globalEnv)) rc = 1;
+    } else {
+        auto inv = invocation(globalEnv, { "self", "init" });
+        inv.options.streams = mcpp::run::Streams::discard;
+        inv.options.total = std::chrono::seconds{120};
+        rc = execute_(globalEnv, inv).exit_code;
+    }
     if (rc != 0 && !quiet) {
         mcpp::diag::degraded("provider/sandbox-init",
             std::format("`xlings self init` failed for the sandbox at '{}'", env.home.string()),
@@ -2115,11 +2437,62 @@ void ensure_patchelf(const Env& env, bool quiet,
     }
 }
 
+void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& cb) {
+    // THE BUILTIN REGISTRY'S ENTRY IS THE PINNED OKRUN (design 2026-12-18 D3): every name an
+    // environment of the registry provides is a link to it with a launch record beside it, which
+    // okrun reads when it is started under that name. A reused home's entry is its xlings'.
+    if (!env.binary.empty() || pinned::kOkrunVersion.empty()) return;
+    const auto dir = paths::xim_tool(env, "okrun", pinned::kOkrunVersion);
+    // A POSIX payload holds the program in bin/, a Windows one at its root.
+    const auto program = [&] {
+        for (const auto* place : {"bin/okrun", "okrun"}) {
+            std::error_code ec;
+            if (auto p = dir / (std::string(place) + std::string(mcpplibs::os::conventions().exe_suffix));
+                std::filesystem::is_regular_file(p, ec))
+                return p;
+        }
+        return std::filesystem::path{};
+    };
+    auto statement = recorded_statement_(env.home);
+    auto runner = program();
+    if (!runner.empty() && statement.runner == runner) return;
+    if (runner.empty()) {
+        if (!quiet) print_status("Bootstrap", "okrun, the entry of mcpp's registry (one-time)");
+        mcpp::log::ScopedTimer _t("init", std::format("bootstrap okrun@{}", pinned::kOkrunVersion));
+        const int rc = install_with_progress(env, std::format("xim:okrun@{}", pinned::kOkrunVersion), cb, quiet);
+        runner = program();
+        if (runner.empty()) {
+            if (!quiet)
+                mcpp::diag::degraded("provider/runner",
+                    std::format("okrun {}, the entry of mcpp's registry, could not be installed (exit {})",
+                                pinned::kOkrunVersion, rc),
+                    "a program an environment of the registry provides by name does not start; builds use "
+                    "their payloads by path and are unaffected");
+            return;
+        }
+    }
+    const auto recorded = statement;
+    statement.runner = runner;
+    record_statement_(env.home, statement);
+    // A registry not made yet is made with it.
+    if (!inprocess::holds_home(env.home)) return;
+    if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env), runner);
+        !made) {
+        record_statement_(env.home, recorded);
+        if (!quiet)
+            mcpp::diag::degraded("provider/runner",
+                std::format("the registry at {} could not take okrun as its entry: {}", env.home.string(), made.error()),
+                "a program an environment of the registry provides by name does not start");
+        return;
+    }
+    mcpp::compat::retire_registry_entry(env.home);
+}
+
 void ensure_ninja(const Env& env, bool quiet,
                   const BootstrapProgressCallback& cb)
 {
     auto root = paths::xim_tool_root(env, "ninja");
-    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::exe_suffix);
+    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::conventions().exe_suffix);
     // THE PINNED VERSION, NOT ANY VERSION (mcpp#945). A home that holds
     // another ninja installs the pinned one beside it: the pin is what carries
     // a correction, and "some ninja exists" kept every home made before the
@@ -2147,10 +2520,15 @@ void ensure_ninja(const Env& env, bool quiet,
     // A HOME THAT HAS A NINJA IS TOLD IN ONE LINE. ninja is the backend of a
     // build, which a developer does not handle: the pin that moved is taken
     // through xlings as every payload is, beside the version the home has,
-    // and the run names what it replaces.
+    // and the run names what it replaces. In a reused home the other ninja is
+    // its owner's, selected in its environment, which the pin installed beside
+    // it leaves as it is (design 2026-12-18 §5.13): nothing is replaced.
+    const bool owners = !env.binary.empty();
     if (!quiet)
-        print_status(other.empty() ? "Bootstrap" : "Updating",
+        print_status(other.empty() || owners ? "Bootstrap" : "Updating",
             other.empty() ? std::string("ninja into mcpp sandbox (one-time)")
+            : owners      ? std::format("ninja {} (the build backend) beside the home's ninja {}, whose selection stays",
+                                        pinned::kNinjaVersion, other)
                           : std::format("ninja {} -> {} (the build backend, through xlings)", other, pinned::kNinjaVersion));
     mcpp::log::ScopedTimer _t_ninja("init", std::format("bootstrap ninja@{}", pinned::kNinjaVersion));
     int rc = install_with_progress(env,
@@ -2207,7 +2585,7 @@ bool nasm_version_ok(const std::filesystem::path& bin) {
 
 std::optional<std::filesystem::path> find_sandbox_nasm(const Env& env) {
     auto root = paths::xim_tool_root(env, "nasm");
-    auto nasm_name = std::string("nasm") + std::string(mcpplibs::os::exe_suffix);
+    auto nasm_name = std::string("nasm") + std::string(mcpplibs::os::conventions().exe_suffix);
     std::error_code ec;
     if (!std::filesystem::exists(root, ec)) return std::nullopt;
     for (auto& v : std::filesystem::directory_iterator(root, ec)) {
@@ -2236,7 +2614,7 @@ std::optional<std::filesystem::path> find_sandbox_nasm(const Env& env) {
 // below is how the caller tells the two apart.
 std::optional<std::filesystem::path> find_usable_nasm(const Env& env) {
     if (auto sandboxed = find_sandbox_nasm(env)) return sandboxed;
-    auto nasm_name = std::string("nasm") + std::string(mcpplibs::os::exe_suffix);
+    auto nasm_name = std::string("nasm") + std::string(mcpplibs::os::conventions().exe_suffix);
     if (auto sys = mcpp::invocation::which(nasm_name);
         sys && nasm_version_ok(*sys)) {
         return sys;
@@ -2463,13 +2841,18 @@ int update_index_unguarded(const Env& env, bool quiet) {
         {
             IndexRefreshRenderer renderer;
             inv.options.on_line = [&renderer](std::string_view line) { renderer.line(line); };
-            const auto ran = mcpp::run::execute(inv.argv, inv.options);
+            const auto ran = execute_(env, inv);
             rc = ran.exit_code;
             timedOut = ran.timed_out;
             if (rc == 0 && renderer.result_exit() > 0) rc = renderer.result_exit();
             if (rc != 0 || timedOut) renderer.fail();
         }
-        if (rc == 0 && !timedOut) { mark_known_indexes_refreshed(env); return ownedRc; }
+        if (rc == 0 && !timedOut) {
+            mark_known_indexes_refreshed(env);
+            // What this run fetched is what a newer mcpp is read from at its end (§5.15).
+            mcpp::upgrade::note_index_synced();
+            return ownedRc;
+        }
         // A refresh that exceeded its bound is not retried: the retries exist for
         // a transient failure that ends, and a connection that never answers
         // would only be waited on three times. The caller treats the refresh as

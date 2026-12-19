@@ -23,12 +23,15 @@ struct DependencyCoordinate {
 };
 
 // One value written for an assignable macro (design 2026-12-08): a TOML
-// integer, or a TOML string. Equality is the merge. A boolean is a feature;
+// integer, a TOML string, or `false`, the macro left undefined (mcpp#1096;
+// the value of a macro whose declaration's default is `false`). Equality is
+// the merge, and undefined is a value like any other. `true` is a feature;
 // a floating literal is a string the author writes.
 struct DefineValue {
     bool         integer = false;
     std::int64_t integerValue = 0;
     std::string  text;
+    bool         undefined = false;
     bool operator==(const DefineValue&) const = default;
 };
 
@@ -49,6 +52,7 @@ struct DefineDisagreement {
 // How a value is written in a diagnostic (SPEC-004 §8.2): an integer bare, a
 // string quoted. The compile line carries the rendered word, suffix included.
 std::string shown(const DefineValue& v) {
+    if (v.undefined) return "false";
     return v.integer ? std::to_string(v.integerValue) : std::format("\"{}\"", v.text);
 }
 

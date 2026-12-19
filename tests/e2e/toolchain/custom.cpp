@@ -474,10 +474,6 @@ int main() {{
         if (gxxs.empty()) skip("no gcc payload to reach from outside the store");
         if (s::glob(home / "registry/data/xpkgs", "xim-x-ninja/*/ninja").empty()) skip("mcpp's home holds no ninja");
         fs::create_directory_symlink(gxxs.front().parent_path().parent_path(), work / "external-gcc");
-        std::string vendored = s::env("MCPP_VENDORED_XLINGS").value_or("");
-        if (vendored.empty())
-            if (auto x = s::on_path("xlings")) vendored = x->string();
-        if (vendored.empty() && !fs::exists(home / "registry/bin/xlings")) skip("no xlings to name");
         // A PATH of the shell's tools and the payload's binutils, and no ninja.
         const auto bin = work / "bin";
         fs::create_directories(bin);
@@ -498,7 +494,7 @@ int main() {{
         s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"},
                                       {"src/main.cpp", "import std;\nint main() { std::println(\"built\"); }\n"}});
         const s::options o{.where = s::home::inherited,
-                           .env = {{"MCPP_VENDORED_XLINGS", vendored}, {"PATH", bin.string()}, {"MCPP_TOOLCHAIN", "path:" + (work / "external-gcc").string()}}};
+                           .env = {{"PATH", bin.string()}, {"MCPP_TOOLCHAIN", "path:" + (work / "external-gcc").string()}}};
         auto r = app.mcpp({"build"}, o);
         expect(fatal(e2e::succeeded(r))) << "FAIL: the build with an external toolchain and no ninja on PATH failed: " << s::text(r);
         expect(fatal(s::lacks(s::text(r), "cannot start 'ninja'"))) << "FAIL: the bare name reached PATH";

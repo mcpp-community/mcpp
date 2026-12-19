@@ -547,7 +547,7 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
     if (!p.d.catalog.repo.empty()) row("repository", p.d.catalog.repo);
     row("index", index);
     if (tool) {
-        row("kind", "tool or runtime", "(the project environment, [xlings.workspace])");
+        row("kind", "tool or runtime", "(the project environment, [xlings.dependencies])");
     } else if (c.state != "not-fetched") {
         std::println("");
         if (!heldVersion.empty())

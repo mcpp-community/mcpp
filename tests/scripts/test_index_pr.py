@@ -37,13 +37,14 @@ RECIPE = '''package = {
 '''
 
 MANIFEST = {
+    "schema": 2,
     "version": "2026.11.13.1",
     "tag": "v2026.11.13.1",
     "assets": [
-        {"platform": "linux", "arch": "aarch64", "name": "mcpp-2026.11.13.1-linux-aarch64.tar.gz", "sha256": "a" * 64},
-        {"platform": "linux", "arch": "x86_64", "name": "mcpp-2026.11.13.1-linux-x86_64.tar.gz", "sha256": "b" * 64},
-        {"platform": "macos", "arch": "arm64", "name": "mcpp-2026.11.13.1-macosx-arm64.tar.gz", "sha256": "c" * 64},
-        {"platform": "windows", "arch": "x86_64", "name": "mcpp-2026.11.13.1-windows-x86_64.zip", "sha256": "d" * 64},
+        {"form": "bundle", "name": "mcpp-2026.11.13.1-openkal-bundle.tar.gz", "sha256": "a" * 64,
+         "hosts": ["linux-aarch64", "linux-x86_64", "macos-aarch64", "macos-x86_64", "windows-x86_64"],
+         "arches": ["aarch64", "x86_64"]},
+        {"form": "okb", "name": "mcpp-2026.11.13.1.okb", "sha256": "c" * 64},
     ],
 }
 
@@ -59,20 +60,57 @@ class IndexEntry(unittest.TestCase):
         self.assertNotIn('["latest"] = { ref = "2026.11.12.1" }', text)
         self.assertIn('sha256 = "old"', text)  # an existing version is unchanged
 
-    def test_the_urls_name_both_mirrors_and_the_digest_is_the_manifests(self):
+    def test_the_entry_is_the_okb_on_both_mirrors_with_its_digest(self):
         text = self.edited()
-        self.assertIn('GLOBAL = "https://github.com/xlings-res/mcpp/releases/download/2026.11.13.1/'
-                      'mcpp-2026.11.13.1-macosx-arm64.tar.gz"', text)
-        self.assertIn('CN = "https://gitcode.com/xlings-res/mcpp/releases/download/2026.11.13.1/'
-                      'mcpp-2026.11.13.1-windows-x86_64.zip"', text)
-        self.assertIn('sha256 = "' + "c" * 64 + '"', text)
+        self.assertIn('GLOBAL = "https://github.com/xlings-res/mcpp/releases/download/${version}/${name}-${version}.okb"', text)
+        self.assertIn('CN = "https://gitcode.com/xlings-res/mcpp/releases/download/${version}/${name}-${version}.okb"', text)
+        self.assertNotIn("a" * 64, text)  # the bundle is not the index's
+        self.assertEqual(text.count('= "' + "c" * 64 + '"'), 5)
 
-    def test_the_manifests_words_are_the_recipes(self):
+    def test_a_table_lists_the_architectures_the_bundle_runs_on(self):
         tables = index_pr.entries(MANIFEST)
         self.assertEqual(sorted(tables), ["linux", "macosx", "windows"])
-        self.assertEqual(tables["macosx"][0][0], "aarch64")
-        macos = self.edited().split("        macosx = {")[1].split("        windows = {")[0]
-        self.assertIn("                aarch64 = {", macos)
+        self.assertEqual(sorted(tables["macosx"][0]), ["aarch64", "x86_64"])
+        self.assertEqual(tables["windows"][0], ["x86_64"])
+        windows = self.edited().split("        windows = {")[1]
+        self.assertIn('                    x86_64 = "' + "c" * 64 + '",', windows)
+        self.assertNotIn("aarch64", windows)
+
+    def test_a_table_keeps_to_the_architectures_its_recipe_serves(self):
+        # The recipe's autoupdate URL table states what the index serves: xlings has no build for
+        # macOS x86_64, so the bundle's runner there is not written into the index.
+        autoupdate = '''    extensions = {
+        autoupdate = {
+            GLOBAL = {
+                url = {
+                    linux = {
+                        aarch64 = "https://example.invalid/a.okb",
+                        x86_64 = "https://example.invalid/a.okb",
+                    },
+                    macosx = {
+                        aarch64 = "https://example.invalid/a.okb",
+                    },
+                    windows = {
+                        x86_64 = "https://example.invalid/a.okb",
+                    },
+                },
+            },
+        },
+    },
+'''
+        recipe = RECIPE.replace("package = {\n", "package = {\n" + autoupdate, 1)
+        self.assertEqual(index_pr.served(recipe)["macosx"], {"aarch64"})
+        text = index_pr.edit(recipe, "mcpp", MANIFEST["version"], index_pr.entries(MANIFEST))
+        text = text.split("    xpm = {", 1)[1]
+        macosx = text.split("        macosx = {")[1].split("        windows = {")[0]
+        self.assertIn('                    aarch64 = "' + "c" * 64 + '",', macosx)
+        self.assertNotIn("x86_64", macosx)
+        linux = text.split("        linux = {")[1].split("        macosx = {")[0]
+        self.assertIn("x86_64", linux)
+
+    def test_a_schema_1_manifest_is_refused(self):
+        with self.assertRaises(SystemExit):
+            index_pr.entries({"schema": 1, "version": "1", "assets": []})
 
     def test_a_second_edit_changes_nothing(self):
         once = self.edited()
@@ -126,7 +164,8 @@ class Publication(unittest.TestCase):
         self.assertLess(install, names.index("Mirror the archives to GitCode"))
         step = self.steps()[install]
         self.assertIn("env.WITH_GITCODE == 'true'", step)
-        self.assertIn('xlings" install "xim:gitany@${GITANY_VERSION}" -y -g -u', step)
+        self.assertIn("uses: openxlings/setup-xlings@v1", step)
+        self.assertIn("packages: xim:gitany@${{ env.GITANY_VERSION }} -g -u", step)
         self.assertRegex(self.job(), r"\n      GITANY_VERSION: '\d{4}\.\d+\.\d+\.\d+'\n")
 
     def test_no_vendored_gtc_remains(self):

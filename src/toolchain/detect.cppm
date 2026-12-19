@@ -133,7 +133,7 @@ detect(const std::filesystem::path& explicit_compiler,
         tc.targetTriple = *triple;
     }
 
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // On Windows, Clang targeting MSVC auto-detects the MSVC version at
         // compile time and bakes it into the module AST. The -dumpmachine triple
         // doesn't include this version, so fingerprints don't change when MSVC

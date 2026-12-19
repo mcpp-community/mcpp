@@ -95,6 +95,32 @@ E2E selection{"selection", s::home_fixture, [] {
         expect(e2e::contains(s::text(none), "no tests match 'nope-1 nope-2'")) << s::text(none);
     };
 
+    "1087 a pattern that begins with ! leaves tests out and does not build them"_test = [] {
+        // mcpp#1087: `!<text>` leaves out the tests whose name contains <text>; alone it selects
+        // every other test, beside others it narrows them; a test left out is not built (02-slow
+        // does not parse); a selection that leaves nothing is refused as no match is.
+        s::project p{{"mcpp.toml", manifest("exclusions")},
+                     {"tests/00-a/0.cpp", "int main() { return 0; }\n"},
+                     {"tests/01-b/0.cpp", "int main() { return 0; }\n"},
+                     {"tests/02-slow/0.cpp", "this does not even parse\n"}};
+        auto r = p.mcpp({"test", "!02-slow"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        auto out = s::text(r);
+        expect(e2e::contains(out, "00-a/0 ... ok"));
+        expect(e2e::contains(out, "01-b/0 ... ok"));
+        expect(s::lacks(out, "02-slow")) << "a test left out was built or ran: " << out;
+        expect(e2e::contains(out, "2 passed"));
+        auto narrowed = p.mcpp({"test", "/0", "!01-b", "!02-slow"});
+        expect(fatal(e2e::succeeded(narrowed))) << s::text(narrowed);
+        out = s::text(narrowed);
+        expect(e2e::contains(out, "00-a/0 ... ok"));
+        expect(s::lacks(out, "01-b/0")) << "an excluded test ran beside a pattern that names it: " << out;
+        expect(e2e::contains(out, "1 passed"));
+        auto none = p.mcpp({"test", "!/0"});
+        expect(e2e::exited(none, 2)) << s::text(none);
+        expect(e2e::contains(s::text(none), "no tests match '!/0'")) << s::text(none);
+    };
+
     "159 test list"_test = [] {
         // `mcpp test --list` names the (selected) tests and builds nothing; a file that does not
         // parse is listed too.

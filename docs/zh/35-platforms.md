@@ -245,6 +245,7 @@ targets   = ["x86_64-openkal", "aarch64-openkal"]
 toolchain = "llvm@23.1.3"
 runner    = {
     cmd   = ["okrun", "{}"],
+    argv0 = ["--argv0={}"],
     host  = "same-arch",
     hosts = ["linux-x86_64", "linux-aarch64", "macos-aarch64", "windows-x86_64"],
 }
@@ -340,7 +341,12 @@ platform = { path = "../platforms" }
 `dlopen-static-tls`（2026.11.27.1+）是该行的加载器从静态 TLS 块中为以 `dlopen` 加载、其对象使用 initial-exec 模型
 （`DF_STATIC_TLS`）的映像提供的字节数：超过它的共享映像在链接之后被报告，精确 `exports` 表明宿主按名字加载它时被拒绝。
 未陈述的行不检查；内置的 glibc 行为 512。机器只在执行关系表陈述时运行另一架构的程序（`[[platform.executes]]`，
-SPEC-016 §2.4）；此时 `same-arch` 的 runner 为产物的架构构建，在本机启动。
+SPEC-016 §2.4）；此时 `same-arch` 的 runner 为产物的架构构建，在本机启动，前提是它的 `hosts` 陈述了这个宿主对或什么也没陈述
+（2026.12.20.1；否则产物已构建、未运行）。
+
+**运行器的 `argv0`（自 2026.12.20.1 起）。** 告诉产物它被启动时的名字的词，`{}` 为该名字：`argv0 = ["--argv0={}"]`。包的启动器把它们放在
+运行器的程序之后，填入启动器自己被启动时的名字，因而按名字分派的程序（多入口程序、包管理器的 shim）可以经启动器的链接
+运行（[10](10-pack-and-release.md)）。它们属于命令：替换 `cmd` 的陈述同时替换它们。
 
 **定义的行与内置行同一读法（2026.11.10.1+）。** 它的 `march` 与 `link-emulation` 进入编译与 `ld.lld` 链接（`mcpp why flags`
 标为 `row`）；工具链载荷为其自身宿主构建的东西——libc++ 头文件、运行时目录、宿主的 `-L` 与 RPATH——不进入该行；本机加载器的

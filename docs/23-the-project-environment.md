@@ -18,7 +18,7 @@ and in CI, whatever else those two machines happen to have installed.
 [xlings]
 subos = "tools"
 
-[xlings.workspace]
+[xlings.dependencies]
 "xim:qemu-riscv" = "9.2.4-1"
 ```
 
@@ -38,10 +38,13 @@ Two kinds exist, and the difference is where the directory lives:
 |---|---|---|
 | none | mcpp's initialized `subos/default` | every project on the machine |
 | `subos = "default"` | the same directory, named explicitly | every project on the machine |
-| `subos = "<name>"` | `<project>/.mcpp/.xlings/subos/<name>/` | nothing |
+| `subos = "<name>"` | `<project>/.mcpp/.xlings/subos/_/` | nothing |
+| `subos = { path = "xlings.toml" }` | the SubOS that file declares, its state where the provider keeps it | the xlings commands run in that directory, when the provider is the machine's xlings |
 
 The third row is the isolated one. It belongs to the project, it sits beside
-the manifest, and removing the project removes it.
+the manifest, and removing the project removes it. The fourth is the
+environment a project file of xlings declares *(2026.12.20.1+)*: see *A project
+file of xlings* below.
 
 ## 2. The scope of the declaration
 
@@ -59,7 +62,7 @@ composed by one function, the same on every host:
 PATH=<the tools the graph states>:<the declared environment's bin>:<the PATH mcpp itself was started with>
 ```
 
-The first part is the `bin` of each payload the graph's `[xlings.workspace]`
+The first part is the `bin` of each payload the graph's `[xlings.dependencies]`
 entries install, the project's and its dependencies'; the second is present
 only when the project declares an environment. A build program that spells
 `qemu-system-riscv64` as a bare name therefore gets the copy the graph or the
@@ -100,14 +103,14 @@ behind it.
 ### 2.1 The version pins that apply (2026.9.3+)
 
 Naming an environment also changes where a tool's version comes from. A
-project's own `[xlings.workspace]` entries always win — over the environment
+project's own `[xlings.dependencies]` entries always win — over the environment
 here, and over a dependency's declaration by the rule in section 3 — and what
 differs is what they are laid over:
 
 | The project declares | The version of a tool it did not name comes from |
 |---|---|
-| `[xlings.workspace]`, no `subos` | the machine's environment |
-| `[xlings.workspace]` and `subos = "<name>"` | that environment's own workspace; the machine's does not apply |
+| `[xlings.dependencies]`, no `subos` | the machine's environment |
+| `[xlings.dependencies]` and `subos = "<name>"` | that environment's own workspace; the machine's does not apply |
 
 The second row is what isolation means. A named environment has its own
 installed set, and carrying the machine's versions into it would name versions
@@ -120,7 +123,7 @@ should beat a file.
 
 ## 3. Outside the declaration’s scope
 
-`[xlings.workspace]` names packages to be present in the environment, and each one's
+`[xlings.dependencies]` names packages to be present in the environment, and each one's
 payload directory is delivered separately as `MCPP_XPKG_<NAME>_DIR`. That is a
 different question from `PATH` and stays a different answer: a build program
 that needs a package's data files (protoc's well-known `.proto` files, say)
@@ -150,7 +153,7 @@ mcpp resolves a declared name and reads what it finds. A name that does not
 resolve is a hard error:
 
 ```
-error: selected SubOS 'tools' does not exist at …/.mcpp/.xlings/subos/tools;
+error: selected SubOS 'tools' does not exist at …/.mcpp/.xlings/subos/_;
 create/bootstrap that environment instead of falling back to active/default
 ```
 
@@ -181,7 +184,7 @@ gives the full rule.
 
 Against that: an isolated environment is a directory that has to be created and
 populated, and the first build pays for it. Since 2026.8.29 mcpp does that
-work — a declared `[xlings.workspace]` entry is provisioned on first use, and a named
+work — a declared `[xlings.dependencies]` entry is provisioned on first use, and a named
 `[xlings] subos` that does not exist yet is created rather than refused — but
 the cost is real: the first build on a clean machine downloads and installs
 before it compiles anything. A project whose tools are ordinary and whose
@@ -205,7 +208,7 @@ this chapter.
 table gates one on a feature. A tool the project will not use is then not
 downloaded: this chapter. Omitting the tier is the historical behaviour.
 
-**The runner.** A program under `[xlings.workspace]` is also where
+**The runner.** A program under `[xlings.dependencies]` is also where
 `[target.<triple>].runner` looks first for its first element, before `PATH`
 ([04 §2.7.3](04-mcpp-toml.md)). The two keys together provision a user-mode emulator on a
 CI host and execute a cross-built artifact through it, without the manifest
@@ -218,11 +221,11 @@ naming the payload's path.
 | a library the program links | `[dependencies]` |
 | the compiler | `[toolchain]`, chapter 3 |
 | a host tool a dependency produces | `tools = [...]`, chapter 7 |
-| a tool present in the environment | `[xlings.workspace]` |
+| a tool present in the environment | `[xlings.dependencies]` |
 | a tool only one verb or one feature needs | `when = "run"`, `[feature-xlings.<f>]` |
 | which environment | `[xlings] subos` |
 
-`[toolchain]` and `[xlings.workspace]` may name one package at two versions
+`[toolchain]` and `[xlings.dependencies]` may name one package at two versions
 (`llvm@23.1.6` and `llvm = "22"`): the first compiles the build, the second is on
 the `PATH` of the programs the build starts. Both are provided, and the pair is
 noted once per project (`xlings/package-at-two-versions`, 2026.12.4.1+).
@@ -230,7 +233,7 @@ noted once per project (`xlings/package-at-two-versions`, 2026.12.4.1+).
 ## 7. `[xlings]` — the manifest keys
 
 ```toml
-[xlings.workspace]                 # what this project's environment contains
+[xlings.dependencies]                 # what this project's environment contains
 cmake                    = "3.28"
 "xim:picolibc-riscv"     = "1.8.12"        # a namespaced package - quotes required
 code                     = ""              # present; version unconstrained
@@ -242,16 +245,26 @@ llvm                     = { macosx = "20", default = "22" }
 subos = "dev"                      # a named, isolated environment
 ```
 
-`[xlings]` is mcpp's surface for **xlings' local project mechanism**: the
-project `.xlings.json` that gives a directory its own environment. The
-subsection names and their meanings are that file's, and mcpp materializes them
-into `<project>/.mcpp/.xlings.json` with no translation layer.
+`[xlings]` is mcpp's surface for **xlings' project mechanism**: the project file
+`xlings.toml` that gives a directory its own environment. The table names and
+their meanings are that file's. mcpp generates the project's declaration from
+them as `<project>/.mcpp/xlings.toml`, its state beside it, on every build; a
+person edits `mcpp.toml`, never the generated file *(2026.12.20.1+)*; before it,
+`<project>/.mcpp/.xlings.json`, which the first build since removes.
 
-**`[xlings.workspace]` is the one table.** An entry names a package and the
+**`[xlings.dependencies]` is the one table.** An entry names a package and the
 version this project uses it at. mcpp provisions it — installing it when the
-machine does not have it, mapping it when it does — and materializes it as a
+machine does not have it, mapping it when it does — and declares it as a
 resolution pin, so the version the project named is the one its tools resolve
-to.
+to. The name is `xlings.toml`'s *(2026.12.20.1+)*. **`[xlings.workspace]` is the
+earlier name of the same table**: it is read as before, with no removal date.
+One manifest writes one of the two names; a manifest that writes both is
+refused when it is loaded, and so is a target selector's
+`[target.<selector>.xlings.dependencies]` beside its
+`[target.<selector>.xlings.workspace]`. Two manifests of one graph may use
+different names: they are one table. `mcpp add xim:<name>` writes into the table
+the manifest has, and a manifest with neither receives
+`[xlings.dependencies]`.
 
 ### Writing an entry
 
@@ -270,8 +283,8 @@ package and then says which version of it, so the namespace belongs to the
 name.
 
 The namespace is also accepted on the version (`picolibc-riscv = "xim:1.8.12"`),
-because that is what the materialised `.xlings.json` carries — a key there is an
-xvm target and the scope qualifies the version. Two vocabularies, one entry.
+because that is what xlings' earlier project file, `.xlings.json`, carried — a
+key there is an xvm target and the scope qualifies the version. Two vocabularies, one entry.
 Writing it on both halves with different values is an error, and so is naming
 one package twice under two spellings.
 
@@ -294,18 +307,18 @@ in decides which:
 
 | Written | Axis | Resolved against |
 |---|---|---|
-| `[xlings.workspace]`, platform keys in the value | host | the machine running the build |
-| `[target.<selector>.xlings.workspace]` | target | the resolved target (`--target`, else the host) |
+| `[xlings.dependencies]`, platform keys in the value | host | the machine running the build |
+| `[target.<selector>.xlings.dependencies]` | target | the resolved target (`--target`, else the host) |
 
 Both are correct spellings and neither supersedes the other. A tool that
 executes on the build machine belongs on the host axis; a payload the produced
 code is compiled or linked against belongs on the target axis.
 
 ```toml
-[xlings.workspace]
+[xlings.dependencies]
 "xim:dpcpp" = "7.1.0"              # a compiler, and it runs here
 
-[target.'cfg(os = "linux")'.xlings.workspace]
+[target.'cfg(os = "linux")'.xlings.dependencies]
 "xim:glibc"         = ""           # what the device units are compiled against
 "xim:linux-headers" = ""
 ```
@@ -340,7 +353,7 @@ first package is looked up. A payload predicated on it is merged in the same
 pass as a triple predicate and installed like any other.
 
 ```toml
-[target.'cfg(accelerator = "cuda")'.xlings.workspace]
+[target.'cfg(accelerator = "cuda")'.xlings.dependencies]
 "xim:cuda-nvcc"   = "12.9.86"
 "xim:cuda-cudart" = "12.9.79"
 ```
@@ -360,7 +373,7 @@ selector that also carries platform keys states one fact twice, and is refused
 naming both halves:
 
 ```
-[target.cfg(os = "linux").xlings.workspace] xim:tool: the value carries platform
+[target.cfg(os = "linux").xlings.dependencies] xim:tool: the value carries platform
 keys (linux, macosx), but [target.cfg(os = "linux")] already says which targets
 this applies to.
 ```
@@ -375,7 +388,7 @@ that file has. **A selector that names only an operating system IS a
 platform**, though: `cfg(linux)`, `cfg(os = "linux")` and the windows/macos/unix
 equivalents fold into the matching `xpm.<platform>.deps` block(s) instead of
 only raising the advisory. What a CONSUMER of the package gets installed
-otherwise comes from the top-level `[xlings.workspace]`; the target axis stays
+otherwise comes from the top-level `[xlings.dependencies]`; the target axis stays
 correct for what the package's own build compiles against.
 
 See [SPEC-004](specs/manifest-semantics.md) for the general rule these two axes
@@ -384,7 +397,7 @@ are an instance of.
 ### `when` — the verbs that need this tool (mcpp 2026.9.4.2+)
 
 ```toml
-[xlings.workspace]
+[xlings.dependencies]
 "xim:qemu-arm"  = "9.2.4-1"                             # every build, as before
 "xim:codegen"   = { version = "1.0",    when = "build" }
 "xim:probe-rs"  = { version = "0.24.0", when = "run"   }
@@ -513,6 +526,55 @@ project states none. A directory inside the project, such as one committed with
 it, holds on every machine; one outside it is a note once (25 — Home, Indices
 and Store, "Archive directories").
 
+### A project file of xlings *(2026.12.20.1+)*
+
+A project that has an `xlings.toml` of its own -- the file a person writes for
+`xlings install`, with its `[dependencies]`, `[envs]`, `[policy]`, `[runners]`,
+`[bindings]` and `[[index]]` -- states it as the build's environment:
+
+```toml
+[xlings]
+subos = { path = "xlings.toml" }   # or a variant, "xlings.ci.toml"
+```
+
+The path is relative to the manifest's directory and stays inside the project.
+The rules:
+
+1. **The environment is the file's.** Every table of the file takes effect,
+   because what takes effect is the SubOS it declares. The provider makes that
+   SubOS what the file and the files it is built on declare, with the versions
+   their locks keep, before the build resolves its runtime; its `bin` is the
+   second part of a child's `PATH` (section 2).
+2. **The manifest's own entries are the graph's tools.** `[xlings.dependencies]`
+   in `mcpp.toml` is provisioned as for any project and reaches a child by its
+   payloads' paths, ahead of the environment's `bin`. It is not written into the
+   file's environment or its state, so a shell in that directory sees what the
+   file declares and nothing the build added.
+3. **mcpp writes neither the file nor its lock.** `xlings.toml` and
+   `xlings.lock` are written by a person and by xlings' commands. A file that is
+   not there, or whose lock does not satisfy it (a declared package without a
+   row, a constraint the locked version no longer meets), is refused before the
+   build installs anything, with `environment-declaration`
+   ([50](50-machine-output.md)); `xlings install` in that directory settles it.
+   Without a lock the constraints resolve, and no lock is written.
+4. **The state belongs to the home that writes it.**
+
+| Provider ([25](25-home-indices-and-store.md)) | State of the file's SubOS |
+|---|---|
+| the machine's xlings | `<directory of the file>/.xlings/`: the state the xlings commands run in that directory read and write; a child is given `XLINGS_PROJECT_DIR`, and for a variant `XLINGS_PROJECT_SUBOS`, as a shell that entered the project has |
+| mcpp's registry | `<project>/.mcpp/.xlings/`: no other program writes it, and an xlings installed later does not share it with the registry |
+
+   `mcpp emit build-database` writes nothing into the project: with the registry
+   the state is its private work directory's, and with the machine's xlings the
+   state is read as it is.
+5. **Nothing is guessed.** An `xlings.toml` at the project's root, with no
+   `[xlings]` table in `mcpp.toml`, is not the build's environment. The build
+   says so once (`xlings-toml-unused`) with the line that takes it.
+
+A project that declares its tools in `mcpp.toml` keeps doing so; the file form
+is for a project whose environment is already a project of xlings, so that the
+shell in the project's directory and its build see one environment.
+
 ### A rule package brings its own environment (2026.9.6.6+)
 
 The table above is what a project writes when it has an opinion. Most projects
@@ -556,7 +618,7 @@ outranks a package it depends on, so a pin overrides a rule's requirement:
 
 ```toml
 # the project, when it does have an opinion
-[target.'cfg(accelerator = "cuda")'.xlings.workspace]
+[target.'cfg(accelerator = "cuda")'.xlings.dependencies]
 "xim:cuda-nvcc" = "13.3.33"
 ```
 
@@ -599,8 +661,8 @@ range — a rule that declares a floor can find what the floor brought in.
 
 | The project declares | The version comes from |
 |---|---|
-| `[xlings.workspace]`, no `subos` | the machine's environment, with the project's own entries laid over it |
-| `[xlings.workspace]` and `subos = "<name>"` | that environment's own workspace; the machine's does not apply |
+| `[xlings.dependencies]`, no `subos` | the machine's environment, with the project's own entries laid over it |
+| `[xlings.dependencies]` and `subos = "<name>"` | that environment's own workspace; the machine's does not apply |
 | neither | the machine's environment |
 
 The middle row is not an omission. A named environment has its own installed
@@ -614,8 +676,9 @@ rewrites the environment, because it is the layer merged last.
 ### `deps`, superseded
 
 `deps = ["xim:qemu-riscv@9.2.4-1"]` is the pre-2026.9.3 spelling of the same
-statement. It is still honoured and is reported once, with the
-`[xlings.workspace]` line to write instead. It is not refused, because a
+statement. It is still honoured and is reported once, with the line to write
+instead under the table the manifest has (`[xlings.dependencies]` when it has
+neither). It is not refused, because a
 refusal would reach a *dependency's* manifest, which a project that pinned an
 exact version of that package cannot edit.
 

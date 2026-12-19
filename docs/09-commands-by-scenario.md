@@ -347,7 +347,7 @@ An index can require a newer mcpp than the one running (`index.toml`
 brings in such an index keeps the previous copy, and the run ends with one line:
 
 ```
-tip: the refreshed package index `mcpplibs` requires a newer mcpp; this run used the previous index. It requires mcpp >= 2026.10.1.1; this is mcpp 2026.9.28.1. Upgrade: xlings update mcpp
+tip: the refreshed package index `mcpplibs` requires a newer mcpp; this run used the previous index. It requires mcpp >= 2026.10.1.1; this is mcpp 2026.9.28.1. Upgrade: mcpp self update
 ```
 
 A run that did not refresh an index says nothing about it. A run that fails
@@ -442,7 +442,9 @@ On a terminal one status row is drawn below the output and updated in place:
 
 - The phase (`Planning`, `Running` for the build programs, `Scanning` for the
   dependency scans, `Building`, `Stopping` after a failure, `Checking`) is
-  aligned with the verbs above it.
+  aligned with the verbs above it. Five seconds into `Stopping`, each step
+  still running is written once, with its process, so a wait that does not end
+  names what to look at *(2026.12.20.1+)*.
 - Beside it, a screen of 24 braille cells plays one of four animations,
   chosen per command: a chomper whose position is the progress, a snake that
   eats a food in the colour of each package that starts, Tetris on its side

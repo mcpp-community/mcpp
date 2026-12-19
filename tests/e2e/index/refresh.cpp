@@ -27,27 +27,29 @@ std::string trimmed(std::string t) {
     return t;
 }
 
-constexpr std::string_view handshake = R"HS([[ "${1:-}" == "interface" && "${2:-}" == "--version" ]] && { echo '{"protocol_version":"1.13","version":"9999.1.1.1","capabilities":["install_packages"],"home_layouts":[2],"features":["index_dir","index_store","upstreams","payload_status","sync_index","payload_currency","binding_state","network_diagnostics","download_socket_budgets","read_only_queries","store_roots","step_outcomes","hook_notices"]}'; exit 0; })HS";
+// A command of a case whose home reuses a stand-in xlings (s::reuse_xlings).
+const s::options reused{.where = s::home::inherited, .env = {s::reusing}};
 
-// A stub xlings that answers the handshake and records every other command in STUB_LOG.
-void stub_logging_xlings(const fs::path& file) {
-    s::write_executable(file, std::string("#!/usr/bin/env bash\n") + std::string(handshake) + "\necho \"$*\" >> \"${STUB_LOG:?}\"\nexit 0\n");
+// A stand-in xlings at `xlings_home` that records every command but its handshake in STUB_LOG.
+void stub_logging_xlings(const fs::path& xlings_home) {
+    s::stand_in_xlings(xlings_home, "echo \"$*\" >> \"${STUB_LOG:?}\"\nexit 0\n");
 }
 
-// The home's config.toml with its `binary` lines and `[xlings]` headers dropped (`grep -v
-// '^binary' | sed '/^\[xlings\]/d'`), then `[xlings] binary` naming `stub`. With `index_tail`, the
-// `auto_refresh` lines and `[index]` headers are dropped too and `index_tail` follows.
-void replace_xlings_binary(const fs::path& home, const fs::path& stub, std::string_view index_tail) {
-    std::string out;
-    if (fs::exists(home / "config.toml"))
+// The home reuses the stand-in at `xlings_home` (s::reuse_xlings), its own registry where the case's
+// toolchain is. With `index_tail`, the home's `auto_refresh` lines and `[index]` headers are dropped
+// and `index_tail` follows.
+void reuse_stub(const fs::path& home, const fs::path& xlings_home, std::string_view index_tail) {
+    if (!index_tail.empty() && fs::exists(home / "config.toml")) {
+        std::string out;
         for (auto part : std::views::split(s::read_file(home / "config.toml"), '\n')) {
             const std::string line(part.begin(), part.end());
-            if (line.starts_with("binary") || line.starts_with("[xlings]")) continue;
-            if (!index_tail.empty() && (line.starts_with("auto_refresh") || line == "[index]")) continue;
+            if (line.starts_with("auto_refresh") || line == "[index]") continue;
             out += line + "\n";
         }
-    out += std::format("\n[xlings]\nbinary = \"{}\"\n{}", stub.generic_string(), index_tail);
-    s::project(home, {{"config.toml", out}});
+        s::project(home, {{"config.toml", out}});
+    }
+    s::reuse_xlings(home, xlings_home);
+    s::project(home, {{"config.toml", s::read_file(home / "config.toml") + std::string(index_tail)}});
 }
 
 bool has_word(const nlohmann::json& list, std::string_view word) {
@@ -216,19 +218,19 @@ E2E refresh{"refresh", s::home_fixture, [] {
         // A: `index update` under refresh_timeout = 3 returns well within 30 s, names the bound,
         // and the hung xlings does not outlive it. B: SIGTERM to mcpp ends the xlings it started.
         const auto tmp = s::case_dir();
-        s::write_executable(tmp / "bin/xlings", std::string("#!/usr/bin/env bash\n") + std::string(handshake) + R"SH(
-case "${1:-}:${2:-}" in
+        s::stand_in_xlings(tmp / "xlings-home", R"SH(case "${1:-}:${2:-}" in
   update:*|interface:update_packages) echo "$$" > "${STUB_PID:?}"; exec sleep 1000 ;;
 esac
 exit 0
 )SH");
         const auto write_config = [&](int secs) {
-            s::project(tmp / "home", {{"config.toml", std::format("[xlings]\nbinary = \"{}\"\n\n[index]\nrefresh_timeout = {}\n", (tmp / "bin/xlings").generic_string(), secs)}});
+            s::project(tmp / "home", {{"config.toml", std::format("[index]\nrefresh_timeout = {}\n", secs)}});
+            s::reuse_xlings(tmp / "home", tmp / "xlings-home");
         };
         write_config(3);
         const auto pid1 = tmp / "stub.pid";
         const auto start = std::chrono::steady_clock::now();
-        auto r = s::mcpp({"index", "update"}, tmp, {.env = {{"STUB_PID", pid1.string()}, {"MCPP_HOME", (tmp / "home").string()}}, .timeout = std::chrono::seconds{60}});
+        auto r = s::mcpp({"index", "update"}, tmp, {.env = {{"STUB_PID", pid1.string()}, {"MCPP_HOME", (tmp / "home").string()}, s::reusing}, .timeout = std::chrono::seconds{60}});
         const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count();
         expect(fatal(fs::exists(pid1) && fs::file_size(pid1) > 0)) << "A: the stub's update never ran: " << s::text(r);
         const auto stub1 = trimmed(s::read_file(pid1));
@@ -240,7 +242,7 @@ exit 0
 
         write_config(600);
         const auto pid2 = tmp / "stub2.pid";
-        auto cmd = s::mcpp_command({"index", "update"}, tmp, {.env = {{"STUB_PID", pid2.string()}, {"MCPP_HOME", (tmp / "home").string()}}});
+        auto cmd = s::mcpp_command({"index", "update"}, tmp, {.env = {{"STUB_PID", pid2.string()}, {"MCPP_HOME", (tmp / "home").string()}, s::reusing}});
         auto mcpp = s::process::start({.argv = cmd.argv, .cwd = tmp, .env = cmd.env});
         for (int i = 0; i < 150 && !(fs::exists(pid2) && fs::file_size(pid2) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds{100});
         expect(fatal(fs::exists(pid2) && fs::file_size(pid2) > 0)) << "B: the stub's update never ran";
@@ -259,11 +261,11 @@ exit 0
         const auto tmp = s::case_dir();
         const auto home = s::case_home(s::home::inherited);
         fs::remove_all(home / "indices/mcpplibs");
-        stub_logging_xlings(tmp / "bin/xlings");
-        replace_xlings_binary(home, tmp / "bin/xlings", "");
+        stub_logging_xlings(home / "registry");
+        reuse_stub(home, home / "registry", "");
         s::project app(tmp / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.mcpplibs]\nprobe-not-published = \"1.0.0\"\n"},
                                      {"src/main.cpp", "int main() { return 0; }\n"}});
-        s::options o = inherited;
+        s::options o = reused;
         o.env.emplace_back("STUB_LOG", (tmp / "online.log").string());
         auto r = app.mcpp({"emit", "build-database", "--format", "json"}, o);
         expect(fatal(!r.out.empty())) << "A: no envelope: " << r.err;
@@ -271,7 +273,7 @@ exit 0
         expect(fatal(s::has_line(online, "^update|^interface update_packages"))) << "A: the plan did not refresh the index: " << r.err;
         auto d = s::json(r.out);
         expect(fatal(has_word(d["effects"], "network"))) << "A: a plan that refreshed the index reports no network effect: " << d["effects"].dump();
-        o = inherited;
+        o = reused;
         o.env.emplace_back("STUB_LOG", (tmp / "offline.log").string());
         o.env.emplace_back("MCPP_OFFLINE", "1");
         r = app.mcpp({"emit", "build-database", "--format", "json"}, o);
@@ -288,11 +290,11 @@ exit 0
         // update` and the setting) and is not synced.
         const auto tmp = s::case_dir();
         const auto home = s::case_home(s::home::inherited);
-        stub_logging_xlings(tmp / "bin/xlings");
-        replace_xlings_binary(home, tmp / "bin/xlings", "\n[index]\nauto_refresh = false\n");
+        stub_logging_xlings(home / "registry");
+        reuse_stub(home, home / "registry", "\n[index]\nauto_refresh = false\n");
         s::project app(tmp / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[indices]\nacme = { url = \"https://example.invalid/acme-index.git\" }\n\n[dependencies.acme]\nwidget = \"1.0.0\"\n"},
                                      {"src/main.cpp", "int main() { return 0; }\n"}});
-        s::options o = inherited;
+        s::options o = reused;
         o.env.emplace_back("STUB_LOG", (tmp / "stub.log").string());
         auto r = app.mcpp({"build"}, o);
         expect(fatal(r.started && r.status != 0)) << "A: the build succeeded with an unsynced custom index: " << s::text(r);
@@ -372,8 +374,7 @@ exit 0
         const auto data = home / "indices/mcpplibs";
         fs::remove_all(data);
         s::project(data, {{"index.toml", "[index]\nspec = \"1\"\nmin_mcpp = \"0.0.1\"\n"}, {"pkgs/f/fixture.lua", "package = { spec = \"1\", name = \"fixture\", type = \"package\" }\n"}});
-        std::string stub = std::string("#!/usr/bin/env bash\n") + std::string(handshake) + R"SH(
-case " $* " in
+        std::string stub = R"SH(case " $* " in
     *" sync_index "*)
         dest=$(printf '%s' "$4" | sed -n 's/.*"dest":"\([^"]*\)".*/\1/p')
         mkdir -p "$dest/pkgs/f"
@@ -386,9 +387,9 @@ esac
 exit 0
 )SH";
         stub.replace(stub.find("@DATA@"), 6, data.string());
-        s::write_executable(tmp / "bin/xlings", stub);
-        replace_xlings_binary(home, tmp / "bin/xlings", "");
-        auto r = s::mcpp({"index", "update"}, tmp, inherited);
+        s::stand_in_xlings(home / "registry", stub);
+        reuse_stub(home, home / "registry", "");
+        auto r = s::mcpp({"index", "update"}, tmp, reused);
         expect(fatal(e2e::succeeded(r))) << "A: the refresh failed: " << r.err;
         expect(fatal(s::no_line(r.err, "^error:"))) << "A: a refresh that kept a usable index printed an error: " << r.err;
         expect(fatal(s::count_matching(r.err, "^tip:") == 1u)) << "A: expected exactly one tip line: " << r.err;
@@ -396,7 +397,7 @@ exit 0
         expect(fatal(s::has_line(r.err, "^tip: .*requires mcpp >= 9999.9.9.9"))) << "A: the tip does not name the version the index asks for: " << r.err;
         expect(fatal(e2e::contains(s::read_file(data / "index.toml"), "min_mcpp = \"0.0.1\""))) << "A: the guard did not keep the previous, usable tree: " << s::read_file(data / "index.toml");
         s::project(data, {{"index.toml", "[index]\nspec = \"1\"\nmin_mcpp = \"9999.9.9.9\"\n"}});
-        r = s::mcpp({"self", "doctor"}, tmp, inherited);
+        r = s::mcpp({"self", "doctor"}, tmp, reused);
         expect(fatal(e2e::contains(s::text(r), "index 'mcpplibs' requires mcpp >= 9999.9.9.9"))) << "B: doctor does not list the index this mcpp cannot read: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "E0006"))) << "B: doctor does not point at E0006: " << s::text(r);
     };

@@ -236,51 +236,6 @@ UTest install_failure_diagnostic_preserves_child_error{"PmPackageFetcher/Install
     expect(eq(msg.find("MCPP_VERBOSE"), std::string::npos));
 }};
 
-UTest read_seeded_index_repos_parses_xlings_json{"PmPackageFetcher/ReadSeededIndexReposParsesXlingsJson", [] {
-    auto project = make_tempdir("mcpp-238-xlings-json");
-    auto xjson = project / ".xlings.json";
-    write_file(xjson, R"({
-  "index_repos": [
-    { "name": "mcpplibs", "url": "https://example/mcpplibs" },
-    { "name": "myindex", "url": "https://example/myindex" }
-  ],
-  "lang": "en"
-})");
-
-    auto repos = mcpp::pm::read_seeded_index_repos(xjson);
-    expect(fatal(eq(repos.size(), 2u)));
-    expect(ne(repos[0].find("mcpplibs"), std::string::npos));
-    expect(ne(repos[0].find("https://example/mcpplibs"), std::string::npos));
-    expect(ne(repos[1].find("myindex"), std::string::npos));
-
-    // Missing file → empty (caller degrades to "unknown configuration").
-    auto none = mcpp::pm::read_seeded_index_repos(project / "does-not-exist.json");
-    expect(none.empty());
-
-    std::filesystem::remove_all(project);
-}};
-
-UTest read_seeded_index_repos_tolerates_artifact_fields{"PmPackageFetcher/ReadSeededIndexReposToleratesArtifactFields", [] {
-    // #269: entries seeded with per-repo artifact/source keys (xlings >=
-    // 0.4.68) must still yield name+url — regression lock for the hand-
-    // rolled index_repos reader.
-    auto project = make_tempdir("mcpp-269-artifact-fields");
-    auto xjson = project / ".xlings.json";
-    write_file(xjson, R"({
-  "index_repos": [
-    { "name": "mcpplibs", "url": "https://github.com/mcpplibs/mcpp-index.git", "artifact": "https://github.com/xlings-res/mcpp-index", "source": "auto" }
-  ],
-  "lang": "en"
-})");
-
-    auto repos = mcpp::pm::read_seeded_index_repos(xjson);
-    expect(fatal(eq(repos.size(), 1u)));
-    expect(ne(repos[0].find("mcpplibs"), std::string::npos));
-    expect(ne(repos[0].find("https://github.com/mcpplibs/mcpp-index.git"), std::string::npos));
-
-    std::filesystem::remove_all(project);
-}};
-
 // A tree whose index.toml requires a newer mcpp answers no lookup, and the
 // read prints nothing. The fact is recorded for the message of a run that then
 // fails (unusable_index_hint), which carries the E0006 text itself; a run that

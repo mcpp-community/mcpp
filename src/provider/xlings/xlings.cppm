@@ -37,203 +37,46 @@ using Env = mcpp::provider::Location;
 namespace pinned {
     // The bootstrap tools' versions are data: `[[default]]` of the built-in
     // table (modules/toolchain-model/data/builtin.toml; design 2026-11-21 §3.7).
-    inline constexpr std::string_view kPatchelfVersion =
+    inline const std::string_view kPatchelfVersion =
         mcpp::toolchain::triple::pins::tool_version("patchelf");
     // ninja with the correction of ninja-build/ninja#2662 (mcpp#945): loading
     // a dyndep file while an edge finishes invalidated the iterators of the
     // loops that finish it. A version key of its own in xim-pkgindex, not
     // `latest`; `ninja --version` answers this string.
-    inline constexpr std::string_view kNinjaVersion =
+    inline const std::string_view kNinjaVersion =
         mcpp::toolchain::triple::pins::tool_version("ninja");
     // The upstream version an mcpp revision (`<upstream>-mcpp.<n>`) corrects:
     // what a home takes where the index it reads does not list the pin.
-    inline constexpr std::string_view kNinjaBaseVersion = kNinjaVersion.substr(0, kNinjaVersion.find("-mcpp."));
-    // The xlings a release bundles at <install>/registry/bin/xlings, and the
-    // version `mcpp self env` reports.
-    //
-    // This is the SOURCE OF TRUTH for every xlings pin in .github/, and
-    // `.github/tools/check_version_pins.sh` enforces that — CI fails if any
-    // pin disagrees. This comment used to instead name three files to keep
-    // in lock-step by hand; that list was already missing both composite
-    // actions, which is how CI's sandbox sat on 0.4.30 unnoticed while
-    // everything else had moved on. Don't reintroduce a hand-maintained list.
-    //
-    // THIS IS A FLOOR, not just the current pick, and it has been raised
-    // twice for reasons that both still hold.
-    //
-    // First, at 2026.8.27.5. Below 2026.8.27.2 the bundled xlings takes a
-    // subos's runtime binding from a compiled-in constant, so a home can
-    // declare one glibc and install another the moment the index publishes a
-    // packaging revision -- and mcpp is the
-    // party that notices, because select_glibc_payload_lib looks up the
-    // payload directory by the binding's exact version and refuses to fall
-    // back:
-    //
-    //   error: selected RuntimeBinding glibc@2.44 requires payload
-    //          '<store>/xim-x-glibc/2.44', but it is not installed
-    //
-    // Measured across four xlings versions against an index carrying both
-    // 2.44 and 2.44.2: every client whose binding is a constant mismatched;
-    // 2026.8.27.4 and .5, which read the index, stayed consistent. .5 also
-    // makes the declaration outrank the index during resolution, so it holds
-    // even when `latest` is not the highest entry in the table.
-    //
-    // Second, at 2026.8.30.2 (mcpp#533). Below it, xlings answered "is this
-    // package already installed" from the xvm version database keyed on the
-    // BARE SHORT NAME, so a package skipped its own `install()` whenever any
-    // other namespace held the same `<name>@<version>` —
-    // `compat:libdrm@2.4.123` against the
-    // `xim:libdrm@2.4.123` that Mesa pulls in. The descriptor's tree was never
-    // built, and mcpp is again the party that notices, four layers later:
-    //
-    //   /bin/sh: 1: -shared: not found
-    //
-    // mcpp now refuses that link unit by name and withholds `.mcpp_ok` from a
-    // directory holding nothing the package installed, so the failure is
-    // legible on any client. Only a client at or above this floor INSTALLS
-    // correctly — which is why this is a floor and not a preference, and why
-    // an index must still not publish a deliberately colliding
-    // `<name>@<version>` (see .agents/docs/2026-08-30-cross-repo-fix-plan §1).
-    //
-    // Third, at 2026.9.14.1 (mcpp#636). Below it, a package without an
-    // `install()` received the whole download directory rather than its own
-    // archive: on a host store, openkal 0.8.0 held 1.6 G of other packages'
-    // downloads. A registry that already holds such a payload is repaired by
-    // `XLINGS_HOME=<registry> xlings self doctor --fix`.
-    //
-    // Fourth, at 2026.9.16.1 (openxlings/xlings#601). Below it, the region
-    // object mcpp writes for an index artifact (`{"GLOBAL": …, "CN": …}`,
-    // src/config.cppm) resolved to one base, so under `mirror = CN` a 403 from
-    // GitCode fell back to a git clone from GitHub instead of trying GLOBAL;
-    // and an index refresh had no bound on a connection that went silent
-    // after its handshake.
-    //
-    // Fifth, at 2026.9.20.1 (openxlings/xlings#610). Below it, the global
-    // workspace could be read out of a project's subos, and the derived shim
-    // table then removed every global entry a project did not declare; an
-    // install that failed to download could still print `installed`. mcpp
-    // drives xlings from inside project and sandbox subos, which is the
-    // position where the first misread applied.
-    //
-    // Sixth, at 2026.9.26.2 (openxlings/xlings#613). Below it, xlings.exe ran
-    // in the system's ANSI code page and its `main` had no exception boundary:
-    // a working directory outside that code page ended it with 0xC0000409 and
-    // no output (mcpp#693), and under an MCPP_HOME outside it the xlings mcpp
-    // vendors could not initialise its sandbox. It now declares the UTF-8 code
-    // page, as mcpp.exe does.
-    // Metadata and install share the process ABI context from 2026.10.8.1;
-    // ARM64 runtime exports must be correct before dependency resolution.
-    //
-    // Seventh, at 2026.10.10.2 (openxlings/xlings#651). Below it, a payload's
-    // hard-link entry failed the whole extraction where link(2) is refused --
-    // Android's app sandbox, so every Termux install of the managed glibc --
-    // every local write failure was reported as E_DISK_FULL, the packages that
-    // depended on a failed one ran their hooks anyway, and an extraction said
-    // nothing until it ended. mcpp reads the failure's code for its hint and
-    // the `extract` and `hook` progress events for its `Installing` lines.
-    //
-    // Eighth, at 2026.10.16.1 (openxlings/xlings#676). Below it, an index's
-    // data and payloads could only live in xlings' own home, `update` fetched
-    // every index including the ones mcpp refreshes itself, a home could not
-    // install from another by link, and nothing answered which payloads were
-    // complete. mcpp now places its indices and store in its home (`dir`,
-    // `store`), stages each refresh (`sync_index`), names upstreams, reads
-    // `payload_status`, and checks all of it through `interface --version`.
-    //
-    // Ninth, at 2026.10.16.2 (openxlings/xlings#677). Below it, inside a Luban
-    // system mcpp's registry could not build its catalog (its recipes need a
-    // worker bwrap cannot start there), and was layered on the system's home
-    // besides its upstream, so a borrowed payload had no entry in the store
-    // mcpp reads. A runtime's own install now makes the home's runtime links;
-    // `pin_runtime` still asks for them after it (idempotent).
-    //
-    // Tenth, at 2026.10.17.1 (openxlings/xlings#678). Below it, `payload_status`
-    // called a payload of an older packaging revision incomplete, so a build
-    // replaced llvm, gcc and glibc after every revision the index raised, and
-    // a replacement was refused for good by another package's dangling record
-    // in the home. It now reports integrity, `usable` and `current` apart
-    // (`payload_currency`), drops dangling records in every transaction and
-    // says so (`scope_repaired`), and summarizes the binding state
-    // (`binding_state`) for `mcpp self doctor` (design 2026-10-17).
-    // Eleventh, at 2026.10.19.1 (openxlings/xlings#684). Resource probes and
-    // download socket budgets share the provider's actual transport. Read-only
-    // queries do not adopt a home or create an operation journal; older custom
-    // providers are queried for metadata only in an isolated temporary home.
-    //
-    // Twelfth, at 2026.10.24.1 (openxlings/xlings#699, released through #701).
-    // Below it, a script package's alias was `xlings script <path>` unquoted,
-    // and the shim split it at whitespace: under a home whose path holds a
-    // space a script package's hook could not load (mcpp#832). The index
-    // works around it for gcc (openxlings/xim-pkgindex#1035); this floor
-    // closes it for every script package.
-    //
-    // Thirteenth, at 2026.10.26.1 (openxlings/xlings#707). An interface call
-    // ends when its capability does (`payload_status`, which every query
-    // reads, took 517 ms of fixed waits); an upgraded home's projection links
-    // are proven by its registrations; `--home` selects one run's home; and a
-    // hook in a project's store finds `xlings` in its bin directory, which
-    // `gcc.libstdcxx` (an `xim:gcc` edge) needs.
-    //
-    // Fourteenth, at 2026.11.16.1 (openxlings/xlings#716). On Windows a SubOS
-    // description and the other state files are replaced while another
-    // process reads them (bounded retry on a sharing conflict, POSIX rename
-    // semantics where offered); a concurrent install failed with "Failed to
-    // write file: ...\.xlings.json" (xlings#715, measured in mcpp's Windows
-    // e2e). A shim starts its program without cmd.exe, so an argument holding
-    // `"`, `&`, `%` or `^` reaches it whole.
-    //
-    // Fifteenth, at 2026.11.17.1 (openxlings/xlings#719). A symbolic link of an
-    // archive whose text names a directory is a directory link on Windows,
-    // whatever the order of the archive's entries: `usr/include/machine ->
-    // amd64` of the NetBSD and OpenBSD sysroots was a file link, and a build
-    // for those rows on a Windows host opened no header under it.
-    //
-    // Sixteenth, at 2026.11.17.2 (openxlings/xlings#720). A home reached by
-    // another name -- a symbolic link to it -- is the home it was created as:
-    // the runtime links and what is bound into a payload's programs name the
-    // home's own path. Installed through a link (a test home whose `registry`
-    // linked the shared one), LLVM left the shared home's 52 runtime links and
-    // clang's interpreter naming the link, and no compiler of the shared home
-    // started once the link was removed (measured in this repository's CI on
-    // a runner with no cache, mcpp#949).
-    //
-    // Seventeenth, at 2026.11.21.1 (openxlings/xlings#723). Archives are taken
-    // by content from the download cache, the directories of XLINGS_ARCHIVES
-    // and `archives`, then the network, which a process that states
-    // XLINGS_NET_UNREACHABLE does not ask; `xlings download --to <dir>
-    // --with-index` writes a bundle and `xlings install --from <dir>` installs
-    // from one. `mcpp fetch` and `[build] offline` stand on these (design
-    // 2026-11-21, offline and toolchain defaults §3.1, §3.2).
-    //
-    // Eighteenth, at 2026.11.23.1 (openxlings/xlings#712, protocol 1.19). The
-    // store's collection keeps what a root under `data/roots/<owner>/` holds
-    // (feature `store_roots`): `mcpp cache gc` asks for a collection after the
-    // builds have registered their payloads as roots, and an earlier xlings
-    // reads none and removes them. Measured on one home before roots: `xlings
-    // self clean --dry-run` listed 154 payloads (16 GB) projects use.
-    //
-    // Nineteenth, at 2026.12.5.2 (openxlings/xlings#742, #752, protocol 1.20).
-    // The index's snapshots from 3618c31f require 2026.12.5.1: an earlier
-    // client stays on the snapshot before them and receives no package or
-    // revision published since. A node a gate refuses fails its install with
-    // `E_UNSUPPORTED` (`step_outcomes`; before, a target with no artifact for
-    // this machine was `E_INVALID_INPUT`, which mcpp read as a damaged
-    // archive), and what a package's hooks say to the user arrives as
-    // `install_notices` (`hook_notices`; it was lost, xlings#721), which mcpp
-    // states as notes. The SubOS `ld` wrapper the index's binutils carries
-    // honours XLINGS_SUBOS_LD_PATHS=0, which mcpp states for its links
-    // (xlings#540, mcpp.runtime.search).
-    //
-    // Twentieth, at 2026.12.5.3 (openxlings/xlings#755, #754, protocol 1.20).
-    // A file no link can reach is placed as a copy the SubOS records (a
-    // project on another volume than the home, as a Windows runner's D: and
-    // C:, or a filesystem without links), and a recorded copy whose source
-    // changed is replaced. A reinstall of one release withdraws, in the same
-    // transaction, the members its revision no longer registers, so a
-    // package's revision takes effect whole.
-    inline constexpr std::string_view kXlingsVersion   = "2026.12.5.3";
+    inline const std::string_view kNinjaBaseVersion = kNinjaVersion.substr(0, kNinjaVersion.find("-mcpp."));
+    // The builtin registry's entry (design 2026-12-18 D3).
+    inline const std::string_view kOkrunVersion =
+        mcpp::toolchain::triple::pins::tool_version("okrun");
     inline constexpr std::string_view kNasmVersion     = "3.02";
 }
+
+// THE REQUIREMENT TABLE (design 2026-12-18 §5.4, D24): what mcpp needs of the machine's xlings it
+// reuses, in the handshake's words. A version is never compared: the interface only grows within
+// 1.x, an entry is added only where mcpp comes to need it, and each addition is a line of the
+// CHANGELOG. The linked libxlings meets it by construction.
+inline constexpr std::array<std::string_view, 20> kRequiredFeatures{
+    "index_dir", "index_store", "payload_status", "sync_index", "payload_currency", "binding_state",
+    "network_diagnostics", "download_socket_budgets", "read_only_queries", "store_roots", "step_outcomes",
+    "hook_notices", "diagnostics", "capability_records", "environment_info", "index_status", "index_mirror",
+    "store_bundle", "install_keep_selection", "install_declared"};
+inline constexpr std::array<std::string_view, 10> kRequiredCapabilities{
+    "install_packages", "install_declared", "payload_status", "sync_index", "environment_info", "index_status",
+    "index_mirror", "system_status", "network_endpoints", "probe_url"};
+
+// The refusals the provider states only as a `diagnostic` record (interface 1.20, §6.3.3) whose
+// meaning is the interface's E_NOT_FOUND: the index has the package and no version the request
+// accepts. The error that ends such a call says nothing of the cause (E_INTERNAL), and a version the
+// index predates is what the refresh policy answers (#648 A5).
+inline constexpr std::array<std::string_view, 1> kNotFoundDiagnostics{"xvm.constraint_unsatisfied"};
+// The refusals that are a person's file of the scope (its declaration, or a lock that does not satisfy
+// it: xlings.toml XT-24, xlings-lock XL-5, XL-9), which mcpp reads and never writes. Stated as the
+// port's E_DECLARATION, the record's summary and the command that settles it (design 2026-12-18 §5.7).
+inline constexpr std::array<std::string_view, 3> kDeclarationDiagnostics{
+    "scope.lock_stale", "scope.declaration_unreadable", "env.dependency_conflict"};
 
 // ─── Path helpers (pure functions, no subprocess) ───────────────────
 
@@ -394,6 +237,11 @@ namespace paths {
     // active home may own (or have just installed) the sysroot payloads.
     std::optional<std::filesystem::path> active_home_xpkgs();
 
+    // The provider's home of this process, once the configuration has decided it (design
+    // 2026-12-18 D22): the reused xlings home, or a registry `[xlings] home` names. Unset, the
+    // registry of the mcpp home.
+    void use_home(const std::filesystem::path& home);
+
     // Like find_sibling_tool, but anchored at the active home's xpkgs.
     // Searches across index prefixes (xim-x-, scode-x-, …) with the same
     // husk/requiredRelPath rules as find_sibling_package.
@@ -437,10 +285,6 @@ namespace paths {
     // The indexes a provider home serves: xim, then its configuration's
     // `index_repos`; empty when it has no configuration.
     std::vector<std::string> indices_of(const std::filesystem::path& home);
-    // Record where the indices mcpp owns keep their data and payloads in
-    // this env's configuration, and move data an index kept at the home's
-    // own place there, once (design §5.3).
-    void own_indices(const Env& env, std::span<const mcpp::provider::SeedRepo> owned);
 
     // sandbox init marker: env.home / "subos" / "default" / ".xlings.json"
     std::filesystem::path sandbox_init_marker(const Env& env);
@@ -544,6 +388,13 @@ using CallResult = mcpp::provider::CallResult;
 // so the selection is stated as a unit test rather than through a failing
 // install.
 std::vector<std::string> stderr_error_tail(std::string_view text, std::size_t limit = 20);
+
+// The summary of the first error-level `diagnostic` record among `events` whose code is one of
+// kNotFoundDiagnostics; a failed call that carries one ends with E_NOT_FOUND, on either transport.
+std::optional<std::string> not_found_record(const std::vector<mcpp::provider::DataEvent>& events);
+// The first error-level `diagnostic` record whose code is in `kDeclarationDiagnostics`, as an error
+// of the port (E_DECLARATION): its summary and source, and its first action's command as the hint.
+std::optional<mcpp::provider::ErrorEvent> declaration_record(const std::vector<mcpp::provider::DataEvent>& events);
 
 using EventHandler = mcpp::provider::EventHandler;
 
@@ -658,14 +509,17 @@ int install_from(const Env& env, const std::filesystem::path& dir, std::span<con
 // roots reference (xlings' store-roots specification).
 int collect_store(const Env& env, bool dryRun);
 std::string adopt_index_snapshot(const Env& env, std::string_view name, const std::filesystem::path& snapshot);
-// The marker of an index tree a bundle placed, which a later bundle may
-// replace. A refresh replaces it as it replaces any copy: an index mcpp owns
-// is staged and exchanged (refresh_owned), the official one is an artifact's.
-inline constexpr std::string_view kBundleSnapshotMarker = ".mcpp-bundle-snapshot";
+// The builtin registry made, from mcpp's record of its statement, when it is not yet; with `bundle`,
+// from that bundle's index snapshots and archives (libxlings' CreateOptions::bundle). A registry of
+// the machine's xlings is that xlings'. False when it could not be made.
+bool make_registry(const Env& env, const std::filesystem::path& bundle = {});
 
 // ─── Sandbox lifecycle ──────────────────────────────────────────────
 
-// Write .xlings.json seed file.
+// States what mcpp declares. For the home (no project directory): its indexes and its mirror, through
+// the provider (`init_home`; the builtin registry by the linked library). For a project
+// (`env.projectDir`): the declaration `<projectDir>/xlings.toml` (design 2026-12-18 §5.7), which mcpp
+// generates and the provider reads; its state beside it is the provider's.
 //
 // `mirror` is the region the home downloads from first, `CN` or `GLOBAL`,
 // which mcpp chose (mcpp.provider.network) or the user stated; empty writes no
@@ -688,10 +542,25 @@ void seed_xlings_json(const Env& env,
                       std::string_view mirror = {},
                       const ProjectEnv& penv = {});
 
-// Persist the xlings mirror selection in .xlings.json via xlings itself.
+// mcpp's record of the indexes it stated for a registry, beside it: what declared_indices reads, so
+// the provider's configuration is never read back (design 2026-12-18 D24).
+inline constexpr std::string_view kRegistryRecord = ".mcpp-registry.json";
+
+// The home's mirror, set and read through the provider (`set_index_mirror`, `index_mirror`).
 int config_set_mirror(const Env& env, std::string_view mirror, bool quiet = false);
-// The `mirror` of the home's .xlings.json; empty when it states none.
+// The mirror the home downloads from; empty when it states none.
 std::string configured_mirror(const Env& env);
+
+// The first record of `kind` a capability answered, or why there is none.
+std::expected<nlohmann::json, std::string>
+capability_record(const Env& env, std::string_view capability, const nlohmann::json& args, std::string_view kind);
+
+// The store's upstreams (`set_store_upstreams`), the copies an upstream holds too
+// (`store_duplicates`), and one copy replaced by a link to the upstream's (`link_to_upstream`;
+// empty, or why not).
+void set_upstreams(const Env& env, std::span<const mcpp::provider::Upstream> upstreams);
+std::vector<mcpp::provider::Duplicate> duplicates(const Env& env);
+std::string link_to_upstream(const Env& env, const mcpp::provider::Duplicate& d);
 
 // Run xlings self init.
 void ensure_init(const Env& env, bool quiet);
@@ -703,6 +572,9 @@ void ensure_patchelf(const Env& env, bool quiet,
 // Ensure ninja is installed.
 void ensure_ninja(const Env& env, bool quiet,
                   const BootstrapProgressCallback& cb);
+
+// The builtin registry's entry, the pinned okrun: installed, and stated as the registry's entry.
+void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& cb);
 
 // Fast, side-effect-free probe for a usable nasm (>= 2.16): PATH first (CI
 // images ship one), the mcpp sandbox second. NEVER triggers an install —
@@ -827,5 +699,10 @@ mcpp::provider::ProviderInfo describe(const std::filesystem::path& binary,
 // Why that xlings cannot serve this mcpp (design 2026-10-16 §12): empty when
 // it can. The pinned version, and every feature mcpp relies on.
 std::string unmet(const mcpp::provider::ProviderInfo& info);
+
+// The home the xlings at `binary` uses for the person running mcpp, as it
+// answers (`interface env`) in this process's environment; nothing when it
+// does not answer (design 2026-12-18 D22: mcpp does not infer a layering).
+std::optional<std::filesystem::path> home_answered(const std::filesystem::path& binary);
 
 } // namespace mcpp::provider::xlings

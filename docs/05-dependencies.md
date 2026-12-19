@@ -131,11 +131,14 @@ and records it in `mcpp.lock`, and every later build rebuilds **that** commit â€
 lock is authoritative, not a cache hint, so deleting `~/.mcpp/git` or moving to
 another machine cannot silently move the build to a newer tip. This holds for a
 branch the project reaches through another package as for its own (2026.10.26.2+):
-such a branch is recorded under the package's qualified name. A newer tip must be requested
-explicitly:
+such a branch is recorded under the package's qualified name. A branch is one
+commit for every package of its repository in a build *(2026.12.20.1+)*: the lock's
+commit of any of them, else the commit the first one read from the remote, so a
+lock written by a selection (`-p`) that held one package of a repository keeps the
+others on its commit. A newer tip must be requested explicitly:
 
 ```bash
-mcpp update mylib     # drop the recorded commit; the next build re-resolves it
+mcpp update mylib     # drop the recorded commit of mylib's branch; the next build re-resolves it
 mcpp update           # same, for every dependency
 ```
 
@@ -318,14 +321,23 @@ mcpplibs.os = { version = "0.4.4", override = true }
 
 A `path` or `git` dependency is the package its manifest declares, whatever key
 reaches it. The source fixes the package, so a bare key states only the short
-name: it does not mean `mcpplibs`, the declared namespace is adopted, and
-nothing is reported.
+name: it does not mean `mcpplibs`, and the declared namespace is adopted. A bare
+key over a manifest that declares another namespace takes the package by its
+name, a reading deprecated *(2026.12.20.1+)*: it is warned where the manifest can be
+edited, with the key to write instead (docs/51, `path-dependency-by-name`).
 
 ```toml
 # comp/mcpp.toml; fw/mcpp.toml declares namespace = "huxdemo"
 [dependencies]
-fw = { path = "../fw" }            # huxdemo.fw is used; no warning
+fw         = { path = "../fw" }    # huxdemo.fw is used; deprecated
+huxdemo.fw = { path = "../fw" }    # the key is the identity
 ```
+
+Where the graph holds a second package of the same name, the reading is
+ambiguous and refused *(2026.12.20.1+)*: `i18n = { path = "modules/i18n" }` over a
+manifest declaring `xlings.i18n`, beside `luban.i18n`, ends with
+`[dependency-key-identity]`, both identities and the key to write. The same holds
+for a key that writes another namespace than its manifest declares.
 
 A key that writes a namespace (a `[dependencies.<ns>]` table or a dotted key)
 states an identity, and a manifest that declares another one contradicts it.
@@ -352,6 +364,17 @@ different namespaces over one such directory are two identities over one
 source: the build is refused before scanning, naming both, and the fix is a
 `namespace` in that manifest or one key in both places. A `version` dependency
 is unaffected; its identity is the key.
+
+### One source in every copy *(2026.12.20.1+)*
+
+A package reached by path is one source wherever it is read from: a directory
+of the project's tree, a commit of a git repository with the path inside its
+checkout, or an index archive (by the sha256 its entry states) with the path
+inside its payload. Several index entries of one repository name one archive,
+and each is unpacked apart; a path edge between two members of that archive names
+one package in every copy, without a source-override warning. A request by
+version and a path edge inside the archive name one package when the entry of
+that version is the same archive.
 
 ### A package of a git repository (mcpp 2026.9.16.1+)
 

@@ -146,6 +146,7 @@
     "mcpp.pack": 1,
     "mcpp.pack.formats": 1,
     "mcpp.search": 1,
+    "mcpp.self.update": 1,
     "mcpp.toolchain.list": 1,
     "mcpp.usage": 1,
     "mcpp.why.build-programs": 1,

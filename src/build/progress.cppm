@@ -33,6 +33,7 @@ import std;
 import mcpp.ui;
 import mcpp.log;
 import mcpplibs.os.fs;
+import mcpplibs.os.process;
 import mcpp.build.record;   // what a build did, edge by edge (design 2026-11-20 §5.6)
 
 export namespace mcpp::build::progress {
@@ -171,6 +172,7 @@ inline constexpr std::string_view kStartsFile = ".mcpp-action-starts";
 struct ActionStart {
     std::string stamp;      // normalised
     long long   unixMs = 0;
+    long long   pid = 0;    // the wrapper's process; 0: an older record (mcpp#1094)
 };
 std::vector<ActionStart> parse_starts(std::string_view text, std::size_t* consumed);
 // Called by the wrapper before it runs the command: appends the start of the
@@ -689,7 +691,7 @@ std::vector<ActionStart> parse_starts(std::string_view text, std::size_t* consum
         if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
         auto f = split_tabs(line);
         if (f.size() < 2 || f[0].empty()) continue;
-        out.push_back({normalise(f[0]), to_ll(f[1])});
+        out.push_back({normalise(f[0]), to_ll(f[1]), f.size() > 2 ? to_ll(f[2]) : 0});
     }
     if (consumed) *consumed = pos;
     return out;
@@ -701,9 +703,12 @@ void record_action_start(std::string_view stamp) {
     const auto now = std::chrono::duration_cast<ms>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     // One line, one write, in append mode: the lines of actions that start at
-    // the same time do not interleave.
+    // the same time do not interleave. The process is named, so that a build
+    // that waits for its steps at its end says which processes it waits for.
+    const auto self = mcpplibs::os::process::self();
+    const long long pid = self ? static_cast<long long>(self->id) : 0;
     (void)mcpplibs::os::fs::append(
-        std::filesystem::path(*file), std::format("{}\t{}\n", field(stamp), now));
+        std::filesystem::path(*file), std::format("{}\t{}\t{}\n", field(stamp), now, pid));
 }
 
 // ─── The model ───────────────────────────────────────────────────────────
@@ -733,6 +738,7 @@ struct Running {
     long long   since = 0;   // ms since command start
     std::optional<action_progress::Snapshot> snapshot;
     bool        told = false;   // its line as a long step was written
+    long long   pid = 0;        // the wrapper's process (mcpp#1094)
 };
 
 struct Build::Impl {
@@ -794,6 +800,8 @@ struct Report {
     std::vector<std::shared_ptr<Build::Impl>> builds;
     std::optional<long long> buildStart;   // ms since command start
     bool failureReported = false;
+    long long stoppingSince = 0;   // ms since command start when the build began to stop
+    bool stoppingTold = false;     // the steps it waits for were written (mcpp#1094)
     bool deferred = false;
     std::optional<std::pair<std::string, std::string>> deferredFinish;
     // `Finished` was written: a command states it once.
@@ -1069,9 +1077,25 @@ void read_starts(Report& r, Build::Impl& b, std::vector<std::string>& out) {
         else if (auto sid = b.record->step.find(a.stamp); sid != b.record->step.end())
             if (auto src = b.record->sources.find(sid->second); src != b.record->sources.end()) label = src->second;
         b.running.push_back({owner->second, std::move(label), a.stamp,
-                             now_ms() - std::max<long long>(0, nowUnix - a.unixMs)});
+                             now_ms() - std::max<long long>(0, nowUnix - a.unixMs), {}, false, a.pid});
         announce(r, b, owner->second, out);
     }
+}
+
+// A BUILD THAT STOPS FOR LONG SAYS WHAT IT WAITS FOR (mcpp#1094). After a
+// failure the build waits for the steps already running; five seconds into
+// that wait, each step still running is written once, with its process, so a
+// wait that does not end names what to look at. Model lock held.
+void tell_stopping(Report& r, Build::Impl& b, std::vector<std::string>& out) {
+    if (r.phase != Phase::Stopping || r.stoppingTold || r.stoppingSince == 0
+        || now_ms() - r.stoppingSince < 5'000 || !b.record || b.running.empty())
+        return;
+    r.stoppingTold = true;
+    for (auto const& a : b.running)
+        out.push_back(mcpp::ui::step_line(
+            "Stopping", std::format("{}: {} still runs{} after {}", subject_of(r, b, b.record->packages[a.package]),
+                                    a.label, a.pid ? std::format(" (process {})", a.pid) : std::string(),
+                                    mcpp::ui::format_clock(ms(now_ms() - a.since))), 0, ""));
 }
 
 // A STEP THAT RUNS A MINUTE IS NAMED (design 2026-11-20 §5.6): once, with the
@@ -1254,6 +1278,7 @@ void poll() {
             read_log(r, *b, out);
             progressChanged |= read_action_progress(*b);
             tell_long_steps(r, *b, out);
+            tell_stopping(r, *b, out);
         }
     }
     write_lines(out);
@@ -1727,6 +1752,7 @@ std::optional<std::string> Build::failed(std::string_view outputs) {
         // A failed step is not written to ninja's log, so a package whose
         // first step failed is named here.
         if (owner) announce(r, b, *owner, out);
+        if (r.phase != Phase::Stopping) r.stoppingSince = now_ms();
         r.phase = Phase::Stopping;
         if (!r.failureReported)
             first = owner ? plain_subject(b, *owner) : std::string{};

@@ -578,6 +578,11 @@ system · `系统` 在机器上被找到，不是 mcpp 安装的 · `SDK` 平台
 architecture`）。一个档位断言的是产物**被构建并运行**过；它不断言是
 哪个模拟器运行的。
 
+**`aarch64-ios` 是 `preview`：CI 构建并链接它，没有运行它。** iOS 设备只启动签名的
+bundle，也没有模拟器能运行真机行的产物。`tests/e2e/1180_an_app_runs_on_an_attached_ios_device.sh`
+在一台连接了设备的 Mac 上通过时，这一行升为 `verified`：bundle 被签名、安装并启动，
+它的输出与退出状态返回，它的 `.ipa` 通过校验（[41](41-devices.md)）。
+
 **两个 `*-openkal` 行都是 `verified`（2026.11.8.1）。** 每台宿主构建两行，每个系统运行
 自身架构的映像：Linux 与 Windows x86_64 运行 `x86_64-openkal`，macOS arm64 运行
 `aarch64-openkal`，映像带平台的 C 库与 C++ 运行时（`import std`）。测试 1033 完成这件事，

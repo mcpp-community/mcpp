@@ -369,6 +369,7 @@ void merge_runner(mp::Runner& b, const mp::Runner& o) {
     if (o.set) {
         b.cmd = o.cmd;
         b.requires_ = o.requires_;
+        b.argv0 = o.argv0;
         b.origin = o.origin;
         b.set = true;
         b.enabled = o.enabledSet ? o.enabled : true;
@@ -672,8 +673,15 @@ RunnerReach runner_reach(const mp::Runner& runner, std::string_view targetArch,
     // platform's runner built for that architecture, started here, as it is
     // handed to a named execution host. An x86_64 Linux machine runs an i386
     // image through the i686 runner; its own runner refuses the image.
-    if (mcpp::toolchain::target::executes(
-            mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name, hostArch), targetArch))
+    // AND ONLY WHERE THE PLATFORM STATES THAT RUNNER (mcpp#1085): `hosts` lists
+    // the pairs its program exists for. A Windows x86_64 machine executes i686
+    // (WOW64), and a platform whose runner is stated for `linux-i686` and not
+    // `windows-i686` has no program to start here: the artifact is built, not
+    // run, as before the execution table.
+    const auto pair = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(), targetArch);
+    const bool stated = !runner.hostsSet || runner.hosts.empty() || std::ranges::contains(runner.hosts, pair);
+    if (stated && mcpp::toolchain::target::executes(
+            mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(), hostArch), targetArch))
         return RunnerReach::TargetArchitecture;
     return executionHostNamed ? RunnerReach::TargetArchitecture : RunnerReach::Refused;
 }

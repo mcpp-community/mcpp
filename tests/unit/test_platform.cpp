@@ -474,6 +474,40 @@ web = { cmd = ["emrun", "{}"], longlived = true, enabled = false }
     expect(eq(m.targetOverrides.at("wasm32-emscripten").namedRunners.at("web").front(), "emrun"));
 }};
 
+// mcpp#1090: a runner states the words that tell the artifact the name it was
+// started under; they belong to the command and are replaced with it, and a
+// word list that does not place the name is refused.
+UTest a_runner_states_its_argv0_words{"PlatformManifest/ARunnerStatesItsArgv0Words", [] {
+    auto m = parse(R"(
+[package]
+name = "app"
+version = "0.1.0"
+
+[target.x86_64-openkal]
+runner = { cmd = ["okrun", "{}"], argv0 = ["--argv0={}"] }
+)");
+    for (auto const& w : m.schemaWarnings) expect(false) << "unexpected warning: " << w;
+    expect(fatal(eq(m.platformOverrides.size(), 1u)));
+    auto const& r = m.platformOverrides.front().fields.runner;
+    expect(eq(r.argv0, (std::vector<std::string>{"--argv0={}"})));
+    mp::Statement base;
+    base.runner = r;
+    mp::Statement replace;
+    replace.runner.cmd = {"wine", "{}"};
+    replace.runner.set = true;
+    pf::merge(base, replace);
+    expect(base.runner.argv0.empty()) << "argv0 outlived the command it belonged to";
+    const auto e = parse_error(R"(
+[package]
+name = "app"
+version = "0.1.0"
+
+[target.x86_64-openkal]
+runner = { cmd = ["okrun", "{}"], argv0 = ["--argv0"] }
+)");
+    expect(ne(e.find("must place the name with `{}`"), std::string::npos)) << e;
+}};
+
 UTest a_host_triple_takes_the_hosted_part_only{"PlatformMerge/AHostTripleTakesTheHostedPartOnly", [] {
     auto p = parse(kPlatform).platform;
     auto h = pf::hosted_view(p);
@@ -575,10 +609,22 @@ UTest the_runner_reaches_the_artifacts_architecture{"PlatformRun/TheRunnerReache
     // N23: an x86_64 Linux machine executes i686, and so does an x86_64 Windows machine (WOW64);
     // the execution table states both, so a same-arch runner is built for i686 and started here.
     // Elsewhere the table states nothing and it is refused.
-    const std::string_view system = mcpp::toolchain::platform::name;
+    const std::string_view system = mcpp::toolchain::platform::name();
     const bool executesI686 = system == "linux" || system == "windows";
     expect(eq(pf::runner_reach(same, "i686", "x86_64", false, false),
               executesI686 ? R::TargetArchitecture : R::Refused));
+    // mcpp#1085: only where the platform states the runner for `<system>-i686`. A runner stated
+    // for other pairs only is refused here (built, not run), unless an execution host is named.
+    mp::Runner stated = same;
+    stated.hostsSet = true;
+    stated.hosts = {std::format("{}-i686", system), "linux-x86_64"};
+    mp::Runner elsewhere = same;
+    elsewhere.hostsSet = true;
+    elsewhere.hosts = {"freebsd-i686", "linux-x86_64", "windows-x86_64"};
+    expect(eq(pf::runner_reach(stated, "i686", "x86_64", false, false),
+              executesI686 ? R::TargetArchitecture : R::Refused));
+    expect(eq(pf::runner_reach(elsewhere, "i686", "x86_64", false, false), R::Refused));
+    expect(eq(pf::runner_reach(elsewhere, "i686", "x86_64", true, false), R::TargetArchitecture));
 }};
 
 UTest the_execution_table_states_measured_relations{"PlatformRun/TheExecutionTableStatesMeasuredRelations", [] {
