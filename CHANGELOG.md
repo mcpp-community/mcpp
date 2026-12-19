@@ -167,7 +167,7 @@
 - A toolchain release installed beside another release of its package that serves the binding group
   is installed, its programs left to `xlings use`: a program only the new release ships (MinGW GCC
   16.2.0's `pccritic.exe` beside 16.1.0) was asked to be in effect, and the install failed with
-  `<program> has no version in effect` (libxlings at openxlings/xlings#781).
+  `<program> has no version in effect` (libxlings of xlings 2026.12.19.1, openxlings/xlings#781).
 - `[xlings] subos = { path = "/etc/xlings.toml" }` is refused on Windows as on the other hosts: a path
   with a root directory and no drive left the project there.
 - `mcpp pack --pkg-format okb -o <file>` (any provider's format) writes its one product to `<file>`:
@@ -244,7 +244,8 @@
 - A program mcpp's image starts for `mcpp run` holds the terminal's foreground and ends with mcpp on
   Ctrl-C or a termination of mcpp, on macOS as on Linux and Windows: `mcpplibs.os` 0.4.15 gives the
   program's unit the foreground and passes the request on where the kernel binds no lifetime
-  (launchers build on it as well).
+  (launchers build on it as well), and mcpp's own watcher no longer ends mcpp before the request
+  reaches the program.
 
 ## [2026.12.18.1] - 2026-12-18
 
