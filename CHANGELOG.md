@@ -204,6 +204,9 @@
   providers that serve the row pair with one family between them, and this row's pair with llvm and gcc.
   Where no provider of the target is available, the selection takes the first that pairs with the declared
   family: it took `mingw-llvm`, and the GCC was refused for lacking that provider's C library.
+- A `[features]` `forward` token that is not `<dependency>/<feature>` is refused at load, naming the feature:
+  it was dropped without a diagnostic, and the dependency's feature stayed off. Chapter 06 states `forward`,
+  its difference from `implies`, and its use with `[feature-deps]`.
 - A message of several lines from xlings is written as its lines: its line breaks were read as the
   letter `n` (`synced 0 seconds agon  xim's snapshot was published …`).
 - A build program over a paired system is told its sysroot: `MCPP_TOOLCHAIN_SYSROOT`

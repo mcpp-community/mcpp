@@ -41,21 +41,66 @@ extra   = []
   requesting an undeclared feature produces a warning; an error under `--strict`. A
   package that does not declare `[features]` accepts any request (pure macro usage).
 
-### A feature of a dependency
+### A feature of a dependency — `forward`
 
-A token `<dependency>/<feature>` opens a feature of a dependency. The dependency
-is named by the key its consumer's manifest writes (`spike.fw`, `compat.opencv`),
-and the token is additive: it opens more of the dependency, never pulls the
-dependency in.
+A feature opens a feature of one of its package's dependencies with a token
+`<dependency>/<feature>`. `<dependency>` is the key the manifest writes in one
+of its dependency tables (`spike.fw`, `compat.opencv`,
+`mcpplibs.mwrap.opencv`), not the package's canonical name; `<feature>` is a
+feature that dependency declares. The table form states such tokens under
+`forward`; in either form, a token with a `/` among the implied features is the
+same forward.
 
 ```toml
 [dependencies]
 spike.fw = { path = "../fw" }
 
 [features]
-windows-installer = ["spike.fw/installer"]   # the same as `forward = [...]` in the table form
+windows-installer = { forward = ["spike.fw/installer"] }
+# The same forward in the array form:
+# windows-installer = ["spike.fw/installer"]
 ```
 
+`implies` and `forward` differ in what they name:
+
+| Key | Names | When the feature is active |
+|---|---|---|
+| `implies = ["opencv"]` | a feature of the same package | that feature is active as well, with its sources, defines and `[feature-deps]` |
+| `forward = ["mcpplibs.mwrap.opencv/calib"]` | a feature of a dependency | the edge to that dependency requests the feature, as if it wrote `features = ["calib"]` |
+
+A forward opens more of a dependency and never brings the dependency into the
+graph. A dependency declared only under `[feature-deps.<name>]` is resolved when
+`<name>` is active, and a forward to it has an effect only then. A feature that
+brings an optional dependency and opens one of its features therefore states
+both:
+
+```toml
+[features]
+opencv       = []
+opencv-calib = { implies = ["opencv"], forward = ["mcpplibs.mwrap.opencv/calib"] }
+
+[feature-deps.opencv]
+mcpplibs.mwrap.opencv = "5.0.0.1"
+```
+
+With `opencv-calib` active, `opencv` is active, `mcpplibs.mwrap.opencv` is
+resolved, and its feature `calib` is active.
+
+- **The request precedes the resolution of the dependency.** The forwarded
+  feature is added to the edge before the dependency is resolved, so the
+  dependency's own `[feature-deps]` and forwards for that feature are followed
+  as well, and forwards chain along the graph (root, then an intermediate
+  package, then a leaf). `default-features = false` on the edge does not
+  suppress a forwarded feature.
+- **The dependency checks the feature** as it checks any request: a dependency
+  that declares `[features]` and not the forwarded one reports it, and the
+  report is an error under `--strict`.
+- **A token in `forward` without `/`, or with an empty half, is refused at
+  load** (mcpp 2026.12.20.1+), naming the feature; a feature of the same package
+  is named in `implies`. Before that release such a token was dropped without a
+  diagnostic.
+- `mcpp why features` lists a feature's forwards after `enables`, and
+  `mcpp search --format json` states them as `enables`.
 - **On the command line** (mcpp 2026.9.16.1+), `mcpp build --features spike.fw/installer`
   opens the same feature for one command, as a forward of the root does;
   `run`, `test`, `pack`, `emit build-database` and `why deps` accept the token

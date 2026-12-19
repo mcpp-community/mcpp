@@ -2163,9 +2163,17 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 else
                     localImplies.push_back(std::move(tok));
             }
-            for (auto& tok : forwardTokens)
-                if (auto fwd = mcpp::pm::split_feature_forward_token(tok))
-                    m.featureForwards[fname].push_back(std::move(*fwd));
+            // A `forward` token that names no dependency feature was dropped
+            // without a word: the feature built, and the dependency's feature
+            // stayed off.
+            for (auto& tok : forwardTokens) {
+                auto fwd = mcpp::pm::split_feature_forward_token(tok);
+                if (!fwd)
+                    return std::unexpected(error(origin, std::format(
+                        "features.{}.forward: '{}' is not `<dependency>/<feature>`; a feature "
+                        "of this package is named in `implies`", fname, tok)));
+                m.featureForwards[fname].push_back(std::move(*fwd));
+            }
             m.featuresMap[fname] = std::move(localImplies);
 
             // #540: the table form is the ONE structured manifest section that

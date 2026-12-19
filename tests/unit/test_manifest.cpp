@@ -1886,6 +1886,21 @@ base = []
     expect(eq(m->featureForwards["b"][1].second, "z"));
 }};
 
+// A `forward` token names a feature of a dependency; one that does not is
+// refused at load rather than dropped.
+UTest a_forward_that_names_no_dependency_feature_is_refused{
+    "Manifest/AForwardThatNamesNoDependencyFeatureIsRefused", [] {
+    for (std::string_view tok : {"calib", "dep/", "/calib"}) {
+        auto src = std::format("[package]\nname = \"x\"\nversion = \"0.1.0\"\n[features]\n"
+                               "opencv = []\nopencv-calib = {{ implies = [\"opencv\"], forward = [\"{}\"] }}\n",
+                               tok);
+        auto m = mcpp::manifest::parse_string(src);
+        expect(fatal(!m.has_value())) << tok << " was accepted";
+        expect(ne(m.error().format().find("features.opencv-calib.forward"), std::string::npos))
+            << m.error().format();
+    }
+}};
+
 // The Lua descriptor surface splits `dep/feat` tokens the same way (one shared
 // split point, two grammars).
 UTest feature_forward_parse{"SynthesizeFromXpkgLua/FeatureForwardParse", [] {
