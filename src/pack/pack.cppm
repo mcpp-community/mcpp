@@ -3900,6 +3900,20 @@ std::vector<SingleFileRow> single_file_rows(const Plan& plan) {
                                         "and {} starts a program of its own (--pkg-format single-file)", system);
             rows.push_back(std::move(r));
         }
+    // `all` in one polyglot file: one program leads it as its PE, x86_64's where
+    // a leg has that architecture, since Windows 11 on ARM64 runs it translated
+    // (design 2026-12-18 W-F8, W12); another leg's Windows program is a single
+    // file of its own.
+    if (all && plan.opts.polyglot) {
+        auto leading = [](const SingleFileRow& r) { return r.skipped.empty() && polyglot::leads(r.system); };
+        auto first = std::ranges::find_if(rows, [&](const SingleFileRow& r) { return leading(r) && r.arch == "x86_64"; });
+        if (first == rows.end()) first = std::ranges::find_if(rows, leading);
+        for (auto& r : rows)
+            if (leading(r) && &r != &*first)
+                r.skipped = std::format("a polyglot file leads with one Windows program, {}-{}'s, which Windows "
+                                        "on ARM64 runs translated (--pkg-format single-file writes this one)",
+                                        first->system, first->arch);
+    }
     return rows;
 }
 

@@ -859,7 +859,9 @@ mcpp pack --target openkal --pkg-format polyglot -o dist/
 # Runs on linux-x86_64, windows-x86_64, linux-aarch64, macos-aarch64
 ```
 
-Windows 程序在前，其 DOS 头中是一段 POSIX shell 脚本；其余系统的程序原样附在其后。Windows 把该文件作为程序本身启动，
+Windows 程序在前，其 DOS 头中是一段 POSIX shell 脚本；其余系统的程序原样附在其后。一个文件只含一个 Windows 程序：
+两种架构的腿与 `--systems all` 时为 x86_64 的程序，Windows 11 on ARM64 以转译运行它，`windows-aarch64` 被报告为未覆盖；
+`--pkg-format single-file` 把那个程序写为单独的文件（2026.12.20.1+）。Windows 把该文件作为程序本身启动，
 Authenticode 可以签名它。Linux 与 macOS 经 shell 启动它：`sh pg-0.1.0.exe`，或在 shell 中输入 `./pg-0.1.0.exe`（shell
 把内核拒绝执行的文件作为脚本运行）；直接以 `execve` 启动它的程序得到 `Exec format error`。脚本把本系统的程序复制到单文件
 缓存 `<cache>/mcpp/single-file/<程序的 sha256>/`，规则与原生单文件相同（独立的临时名、`.mcpp-complete`、不替换的改名、

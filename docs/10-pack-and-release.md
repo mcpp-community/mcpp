@@ -1048,7 +1048,11 @@ mcpp pack --target openkal --pkg-format polyglot -o dist/
 ```
 
 The Windows program leads, with a POSIX shell script in its DOS header; the
-other systems' programs follow it unchanged. Windows starts the file as the
+other systems' programs follow it unchanged. A file holds one Windows program:
+with legs of two architectures and `--systems all`, it is x86_64's, which Windows
+11 on ARM64 runs translated, and `windows-aarch64` is reported as not covered;
+`--pkg-format single-file` writes that program as a file of its own
+(2026.12.20.1+). Windows starts the file as the
 program it is, and Authenticode signs it. A Linux or macOS system starts it
 through a shell — `sh pg-0.1.0.exe`, or `./pg-0.1.0.exe` typed in a shell, which
 runs a file the kernel refuses as a script; a program that calls `execve` on it

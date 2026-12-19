@@ -12,7 +12,9 @@
 # Criteria:
 #   A. `mcpp pack --target openkal --pkg-format polyglot -o out/` writes one
 #      file, `<name>-<version>.exe`, a PE (MZqFpD, PE at e_lfanew) whose
-#      `Runs on` names this machine's pair.
+#      `Runs on` names this machine's pair. The legs are x86_64 and aarch64, and
+#      the file leads with x86_64's Windows program: windows-aarch64 is named
+#      not covered, with the single file that holds it (2026.12.20.1).
 #   B. `sh <file>` runs this machine's program with the arguments; the first
 #      run places one program and `.mcpp-complete` under
 #      <cache>/mcpp/single-file/<sha256>/; the second places nothing more; a
@@ -51,6 +53,8 @@ F="$TMP/app/out/pg-0.1.0.exe"
 off=$(od -An -tu4 -j60 -N4 "$F" | tr -d ' ')
 [ "$(tail -c +$((off + 1)) "$F" | head -c 2)" = "PE" ] || fail "A: no PE header at e_lfanew ($off)" a.log
 grep -q "Runs on .*$OS-$HOST_ARCH" a.log || fail "A: Runs on does not name $OS-$HOST_ARCH" a.log
+grep -q "windows-aarch64 (a polyglot file leads with one Windows program, windows-x86_64's" a.log \
+    || fail "A: windows-aarch64 is not named not covered beside the x86_64 program the file leads with" a.log
 echo "ok: one file, a PE with the script in its DOS header"
 
 # B -- the cache of an empty home
