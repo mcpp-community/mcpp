@@ -97,10 +97,11 @@
   file also takes `flock`.
 - mcpp's module wrappers are the `mcpplibs.mwrap` collection's features (`libc`, `zlib`, `zstd`,
   `xz`) instead of the four archived per-library packages; `mcpplibs.cmdline` is 0.6.0 and
-  `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.3`, the
-  openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, with openkal-image 0.8.1 (okrun starts
-  what a name's launch record states; the runner states `argv0`), and a package's launchers are built
-  over that release of `mcpplibs.os`. mcpp is built from source by 2026.12.13.2 or later.
+  `mcpplibs.os` 0.4.14. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.4`, the
+  openkal 0.27 group that `mcpplibs.os` 0.4.14 is built over, with openkal-image 0.8.2 (okrun starts
+  what a name's launch record states; the runner states `argv0`) and openkal-linux 0.28.2 (a lock
+  over a whole file also takes `flock`), and a package's launchers are built over that release of
+  `mcpplibs.os`. mcpp is built from source by 2026.12.13.2 or later.
 - docs/30 and the agent sheet write every `build.mcpp` with `import mcpp;` and `import std;`: no
   standard header and no hand-printed `mcpp:` line, as the chapter recommends (mcpp#1083).
 - A dependency key that names another identity than the `path` or `git` manifest it reaches declares
@@ -122,7 +123,7 @@
   provider's state files: the registry's indexes are recorded in `registry/.mcpp-registry.json`, a
   project's environment is declared in a generated `.mcpp/xlings.toml` with its state in
   `.mcpp/.xlings/`, and an earlier `.mcpp/.xlings.json` is removed once.
-- The builtin registry's entry is the pinned okrun (`okrun@0.8.1`, a `[[default]]` of the built-in
+- The builtin registry's entry is the pinned okrun (`okrun@0.8.2`, a `[[default]]` of the built-in
   table): every name an environment of the registry provides is a link to okrun with a launch record
   beside it, and the registry holds no xlings program. A registry an earlier mcpp made takes the
   entry on its first run: okrun is installed, the names follow it, and `registry/bin/xlings` is
