@@ -91,7 +91,11 @@ UTest a_gcc_serves_windows_on_arm64_beside_the_mingw_base{"TargetSelect/AGccServ
     auto g = on("windows-aarch64", arm, gcc);
     expect(eq(g.identity(), "aarch64-windows-gnu"));
     expect(eq(provider_of(g), "mingw-gcc-aarch64"));
-    expect(ne(provider_of(on("linux-aarch64", arm, gcc)), "mingw-gcc-aarch64"));
+    // Where no provider is available, the declared family still chooses: the GCC provider is
+    // taken, unavailable, not mingw-llvm, whose C library a GCC was refused for lacking.
+    auto off = on("linux-aarch64", arm, gcc);
+    expect(eq(provider_of(off), "mingw-gcc-aarch64"));
+    expect(std::ranges::none_of(off.candidates, [](auto const& c) { return c.available; }));
     target::Context llvm;
     llvm.family = "llvm";
     expect(eq(provider_of(on("windows-aarch64", arm, llvm)), "mingw-llvm"));

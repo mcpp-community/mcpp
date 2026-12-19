@@ -14,8 +14,10 @@
 // reached only by name (`exact`), so `x86_64-windows` is the MSVC, MinGW and
 // musl identities and `aarch64-macos` is both the native identity and its musl
 // sibling. When no candidate is available on the host the first is taken
-// anyway, unavailable, and what refuses it is the toolchain or target-side step
-// that finds the missing piece, as before a provider was a concept.
+// anyway, unavailable -- the first that pairs with a declared family, since an
+// explicit choice holds there too -- and what refuses it is the toolchain or
+// target-side step that finds the missing piece, as before a provider was a
+// concept.
 
 export module mcpp.toolchain.target_select;
 
@@ -161,6 +163,16 @@ Selection select(std::string_view request, std::string_view arch, std::string_vi
     });
     if (s.candidates.empty()) return s;
     auto chosen = std::ranges::find_if(s.candidates, [](const Candidate& c) { return c.available; });
+    // NOTHING IS AVAILABLE: THE DECLARED FAMILY STILL CHOOSES. The first
+    // candidate of all was a provider the declaration excluded, whose pin then
+    // stood as the row's convention; a gcc named by path for
+    // aarch64-windows-gnu on a host the GCC provider does not list was refused
+    // for lacking mingw-llvm's C library (windows-11-arm, an x86_64 mcpp).
+    if (chosen == s.candidates.end())
+        chosen = std::ranges::find_if(s.candidates, [&](const Candidate& c) {
+            return ctx.family.empty() || !c.provider || c.provider->pairs.empty()
+                || std::ranges::find(c.provider->pairs, ctx.family) != c.provider->pairs.end();
+        });
     if (chosen == s.candidates.end()) chosen = s.candidates.begin();
     s.row = chosen->row;
     s.provider = chosen->provider;

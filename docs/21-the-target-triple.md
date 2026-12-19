@@ -181,6 +181,15 @@ identity is never replaced: `--target x86_64-linux-gnu` builds that identity or
 is refused naming what is missing. `mcpp.lock` records the identity each
 request was given, and `--locked` refuses a build that selects another.
 
+A declared compiler family keeps the providers that pair with it, also when
+none of them is available here (2026.12.20.1+): the candidate taken is then the
+first that pairs with the family, and the refusal lists every candidate with
+the reason it is not available (`host-cannot-serve`). A toolchain named by path
+(`path:<dir>`, `{ path = … }`) is not refused for that reason: like
+`[target.<triple>] toolchain`, it is a toolchain the project supplies for the
+target, so `--toolchain path:<dir> --target aarch64-windows-gnu` with Arm's GCC
+in `<dir>` builds on a host the `mingw-gcc-aarch64` provider does not list.
+
 When the dependency graph supplies the C library (`mcpp:c-abi`) and the request
 names none, the identity is the C library's: `x86_64-linux` over a graph's musl
 builds `x86_64-linux-musl`. A written segment the graph contradicts is reported

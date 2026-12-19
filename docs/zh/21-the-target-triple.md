@@ -160,6 +160,11 @@ mcpp build --target riscv64-none      # = riscv64-none-elf
 从不被替换：`--target x86_64-linux-gnu` 构建该身份，或被拒绝并写出所缺之物。`mcpp.lock` 记录每个请求得到的身份，
 `--locked` 拒绝选到另一身份的构建。
 
+声明的编译器族只保留与之配对的提供者，其中没有一个在本机可得时也是如此（2026.12.20.1+）：此时取第一个与该族配对的
+候选，拒绝列出每个候选及其不可得的原因（`host-cannot-serve`）。以路径指名的工具链（`path:<dir>`、`{ path = … }`）不因
+此被拒绝：它与 `[target.<triple>] toolchain` 一样，是项目为该目标自带的工具链，因此 `<dir>` 为 Arm 的 GCC 时，
+`--toolchain path:<dir> --target aarch64-windows-gnu` 在 `mingw-gcc-aarch64` 提供者未列出的宿主上也能构建。
+
 依赖图提供 C 库（`mcpp:c-abi`）而请求未写 C 库时，身份取该 C 库：依赖 musl 的 `x86_64-linux` 构建为
 `x86_64-linux-musl`。写出而与图矛盾的段被报告并保留。
 

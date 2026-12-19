@@ -202,6 +202,8 @@
   the pack had been refused as holding two Windows programs (SPEC-014 §5.3 v2.12).
 - A GCC named by `path:` for `aarch64-windows-gnu` is built with: a row's pin is a capability only when the
   providers that serve the row pair with one family between them, and this row's pair with llvm and gcc.
+  Where no provider of the target is available, the selection takes the first that pairs with the declared
+  family: it took `mingw-llvm`, and the GCC was refused for lacking that provider's C library.
 - A message of several lines from xlings is written as its lines: its line breaks were read as the
   letter `n` (`synced 0 seconds agon  xim's snapshot was published …`).
 - A build program over a paired system is told its sysroot: `MCPP_TOOLCHAIN_SYSROOT`

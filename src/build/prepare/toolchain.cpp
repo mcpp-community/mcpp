@@ -1089,7 +1089,11 @@ step1_host_can_serve_check(PrepareState& state, TargetOverrideCtx& ctx) {
     //
     // The escape hatch stays open on purpose: an explicit `[target.X]`
     // toolchain override means the author is supplying the cross toolchain
-    // themselves, and mcpp's payload matrix has no standing to refuse it.
+    // themselves, and mcpp's payload matrix has no standing to refuse it. A
+    // toolchain named by path is the same statement, and the remedy the
+    // diagnosis below names: held for it, the diagnosis refused the toolchain
+    // it had just recommended (Arm's GCC by `path:` for aarch64-windows-gnu,
+    // where the GCC provider's payload is not listed for the host).
     // THE SELECTION SAYS WHETHER ITS ANSWER IS AVAILABLE HERE (SPEC-016 §4.6):
     // the candidate it took is the first available one, or, when none is, the
     // first of all, which this diagnosis refuses unless the graph supplies the
@@ -1099,7 +1103,8 @@ step1_host_can_serve_check(PrepareState& state, TargetOverrideCtx& ctx) {
     });
     const bool available = chosen != ctx.sel.candidates.end() ? chosen->available
                          : (ctx.parsed && mcpp::toolchain::host_can_serve(*ctx.parsed));
-    if (ctx.known && ctx.known->tier != "planned" && !ctx.hasToolchainOverride
+    const bool toolchainByPath = state.tcSpec && state.tcSpec->starts_with("path:");
+    if (ctx.known && ctx.known->tier != "planned" && !ctx.hasToolchainOverride && !toolchainByPath
         && ctx.parsed && !available) {
         std::string candidates;
         for (auto const& c : ctx.sel.candidates)
