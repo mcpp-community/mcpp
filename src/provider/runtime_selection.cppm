@@ -82,9 +82,10 @@ select_runtime(
     if (!owner.xlings.subosDeclared) return out;
 
     if (!owner.xlings.subosFile.empty()) {
-        // Below the owner's directory: the file is the project's, as its manifest is.
+        // Below the owner's directory: the file is the project's, as its manifest is. A root of
+        // either kind leaves it: on Windows `/etc/x` and `C:x` are not absolute and are not below it.
         const auto relative = std::filesystem::path(owner.xlings.subosFile).lexically_normal();
-        if (relative.is_absolute() || relative.empty() || *relative.begin() == "..")
+        if (relative.has_root_path() || relative.empty() || *relative.begin() == "..")
             return std::unexpected(std::format(
                 "[xlings] subos = {{ path = \"{}\" }} names a file outside the project; it names the "
                 "project's xlings.toml (or xlings.<name>.toml), relative to {}",
