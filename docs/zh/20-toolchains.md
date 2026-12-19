@@ -114,7 +114,9 @@ $ mcpp toolchain install llvm 23.1.3
 族名（`gcc@16.1.0`、`llvm@23.1.3`）是简写。它在某台主机上为某个目标安装索引里的哪个包，是数据：
 `modules/toolchain-model/data/builtin.toml` 的 `[[toolchain.payload]]` 条目，按序尝试，取第一条在本机服务该目标的。
 Linux x86_64 上为 `x86_64-linux-musl` 的 `gcc` 是 `musl-gcc`，其他主机上是 `x86_64-linux-musl-gcc`；为
-`x86_64-windows-gnu` 的 `gcc` 在 Windows 上是 `mingw-gcc`，其他主机上是 `mingw-cross-gcc`。条目陈述的载荷名
+`x86_64-windows-gnu` 的 `gcc` 在 Windows 上是 `mingw-gcc`，其他主机上是 `mingw-cross-gcc`；为 `aarch64-windows-gnu` 的
+`gcc` 是 `arm-mingw-gcc`，即 Arm 的 Windows on Arm64 GNU 工具链（周快照，以版本 `gcc@17.0.0-<日期>` 固定；异常为 SJLJ），
+在 Windows on ARM64 上原生运行，在 Linux 与 macOS arm64 上是它的交叉形式 *（2026.12.20.1+）*。条目陈述的载荷名
 （`musl-gcc@16.1.0`、`emsdk@6.0.9`）可直接使用，`mcpp toolchain list` 也经同一组条目识别已安装的载荷。
 
 族的版本属于索引而不属于引擎：索引发布之后，清单或 `--toolchain` 直接写它，不需要新的 mcpp。部分版本取该系列最新的正式版

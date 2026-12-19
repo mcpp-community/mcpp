@@ -93,7 +93,7 @@
 - 32 位 hosted 行（`i686-linux-musl`、`i686-linux-gnu`、`i686-openkal`）为 planned（v1.1）：请求按 planned 拒绝，而非按
   未知目标；显式的 `[target.<身份>] toolchain` 可提前启用。
 - ARM64 的 Windows（v1.12）：`aarch64-windows-msvc` 为 preview 行，由 msvc 提供者服务，与 `x86_64-windows-msvc`、
-  `i686-windows-msvc` 同一探测；`aarch64-windows-gnu` 由 `mingw-llvm` 服务，声明的编译器族为 gcc 时由 `mingw-gcc-aarch64` 服务（优先级在 `mingw-llvm` 之下，只与 gcc 配对：以 `path:` 指名、自带 MinGW-w64 CRT 与 libstdc++ 的 GCC，例如 Arm 的 Windows on Arm64 GNU 工具链，异常为 SJLJ）。没有 `aarch64-windows-musl` 行：openkal-musl
+  `i686-windows-msvc` 同一探测；`aarch64-windows-gnu` 由 `mingw-llvm` 服务，声明的编译器族为 gcc 时由 `mingw-gcc-aarch64` 服务（优先级在 `mingw-llvm` 之下，只与 gcc 配对，宿主为 Windows on ARM64、Linux 与 macOS arm64；工具链 `arm-mingw-gcc` 载荷，即 Arm 的 Windows on Arm64 GNU 工具链的周快照，自带 MinGW-w64 CRT 与 libstdc++，异常为 SJLJ；也可以 `path:` 指名其他自有排布的 GCC）。x86_64 的 MinGW GCC 载荷（`mingw-gcc`、`mingw-cross-gcc`）只为 `x86_64-windows-gnu` 构建。没有 `aarch64-windows-musl` 行：openkal-musl
   的 C 环境（`presents = "posix"`、LP64）在 PE 上靠 clang 的 `x86_64-pc-cygwin`，clang 23 在 aarch64 COFF 上没有 LP64 的
   环境，该身份不能实现。宿主 `windows-aarch64` 的缺省工具链是 `llvm@23.1.3`：有可用 MSVC 时面向 MSVC ABI，否则
   以 `aarch64-windows-gnu` 为目标。

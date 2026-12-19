@@ -247,6 +247,19 @@ UTest native_gcc_payload_follows_what_the_arch_actually_publishes{"ToolchainRegi
     expect(eq(gcc("linux", "x86_64", {"x86_64", "windows", "gnu"}), "mingw-cross-gcc"));
     expect(eq(gcc("macos", "aarch64", {"x86_64", "windows", "gnu"}), "mingw-cross-gcc"));
 
+    // Windows on ARM64 (design 2026-12-18 §11.1, W-F12): Arm's GCC is the machine's own, and the
+    // cross form of it on Linux and macOS arm64; the x86_64 MinGW GCCs build for x86_64 alone, so an
+    // x86_64 host has no MinGW GCC for it and an ARM64 Windows machine still builds x86_64 by winlibs.
+    expect(eq(gcc("windows", "aarch64", none), "arm-mingw-gcc"));
+    expect(eq(gcc("windows", "aarch64", {"aarch64", "windows", "gnu"}), "arm-mingw-gcc"));
+    expect(eq(gcc("linux", "aarch64", {"aarch64", "windows", "gnu"}), "arm-mingw-gcc"));
+    expect(eq(gcc("macos", "aarch64", {"aarch64", "windows", "gnu"}), "arm-mingw-gcc"));
+    expect(eq(gcc("windows", "aarch64", {"x86_64", "windows", "gnu"}), "mingw-gcc"));
+    for (auto [os, arch] : { std::pair{ "linux", "x86_64" }, std::pair{ "windows", "x86_64" } }) {
+        const auto chosen = gcc(os, arch, {"aarch64", "windows", "gnu"});
+        expect(chosen != "mingw-cross-gcc" && chosen != "mingw-gcc" && chosen != "arm-mingw-gcc") << os << "-" << arch;
+    }
+
     // Non-Linux hosts building for themselves: the glibc-named package.
     expect(eq(gcc("macos", "aarch64", none), "gcc"));
 }};
@@ -256,8 +269,9 @@ UTest the_table_reads_both_ways{"ToolchainRegistry/TheTableReadsBothWays", [] {
     namespace payloads = mcpp::toolchain::payloads;
     const payloads::Host linux64{ "linux", "x86_64", "" }, win{ "windows", "x86_64", ".exe" };
     for (auto const& name : { "gcc", "musl-gcc", "mingw-gcc", "mingw-cross-gcc", "llvm", "msvc",
-                              "aarch64-linux-musl-gcc" })
+                              "aarch64-linux-musl-gcc", "arm-mingw-gcc" })
         expect(bool(payloads::identify(name, linux64)));
+    expect(eq(payloads::named("arm-mingw-gcc")->target.str(), "aarch64-windows-gnu"));
     expect(!payloads::identify("emsdk", linux64));        // its version is the SDK's
     expect(!payloads::identify("ninja", linux64));
     expect(eq(payloads::named("emsdk")->target.str(), "wasm32-emscripten"));
