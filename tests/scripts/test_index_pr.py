@@ -132,7 +132,8 @@ class Publication(unittest.TestCase):
         self.assertLess(install, names.index("Mirror the archives to GitCode"))
         step = self.steps()[install]
         self.assertIn("env.WITH_GITCODE == 'true'", step)
-        self.assertIn('xlings" install "xim:gitany@${GITANY_VERSION}" -y -g -u', step)
+        self.assertIn("uses: openxlings/setup-xlings@v1", step)
+        self.assertIn("packages: xim:gitany@${{ env.GITANY_VERSION }} -g -u", step)
         self.assertRegex(self.job(), r"\n      GITANY_VERSION: '\d{4}\.\d+\.\d+\.\d+'\n")
 
     def test_no_vendored_gtc_remains(self):

@@ -119,9 +119,8 @@ runs:
         # mcpp global config for CI. Dev binaries under target/.../bin/mcpp
         # fall back to ~/.mcpp; keep its registry isolated while reusing
         # the LLVM package already installed by \`xlings install llvm\`.
-        [xlings]
-        binary = "$HOME/.xlings/subos/default/bin/xlings"
-
+        # No [xlings] binary: the registry's provider is the linked libxlings,
+        # and --strict refuses the key as a deprecated reading.
         [index]
         default = "mcpplibs"
 

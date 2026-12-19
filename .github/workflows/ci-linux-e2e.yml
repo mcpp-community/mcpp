@@ -486,10 +486,9 @@ jobs:
 
       - name: Bootstrap the released mcpp
         run: |
-          export PATH="$HOME/.xlings/subos/current/bin:$PATH"
-          xlings update
-          xlings install mcpp -y -g
-          MCPP_BOOT="$HOME/.xlings/subos/current/bin/mcpp"
+          # The mcpp .xlings.json pins: inside the checkout the shim runs no other
+          # (install_pinned_mcpp.sh says why a bare `xlings install mcpp` does not).
+          MCPP_BOOT=$(bash .github/tools/install_pinned_mcpp.sh "$GITHUB_WORKSPACE")
           "$MCPP_BOOT" --version
           "$MCPP_BOOT" self config --mirror GLOBAL
           # The restored ~/.mcpp holds the package index as it was when that
