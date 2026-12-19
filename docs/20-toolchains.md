@@ -1827,9 +1827,14 @@ is not caught by `catch (const std::runtime_error&)` in the program and two
 `std::error_code` categories compare unequal; with `cxx_runtime = "host-coupled"`
 for every role, both hold. The default is unchanged, because it is what every
 macOS build ships, and a build whose program loads a C++ dylib of its own is told
-once (`build/cxx-runtime-identity`): state one runtime for the process when
-objects cross the boundary as exceptions, or as libc++ values compared by
-identity.
+once (`build/cxx-runtime-identity`): keep such objects within one image.
+`host-coupled` gives the process one runtime, but compiles against the
+toolchain's libc++ headers and links the system's `libc++.1.dylib`, so a program
+that uses what the system's libc++ lacks fails to link (mcpp#1091, LLVM 23). The
+SDK's own headers do not build the toolchain's `std` module (Xcode 16.4 with
+LLVM 23: `<flat_map>` is missing), so no contract pairs one runtime with its own
+headers on macOS, and the note names host-coupled with that limit rather than as
+the remedy *(2026.12.19.1+)*.
 
 **A dependency's shared library over a C++ runtime that is a package** (mcpp
 2026.9.15.2+). When a package in the graph supplies the C++ layer (`llvm.libcxx`,

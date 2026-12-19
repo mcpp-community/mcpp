@@ -1008,9 +1008,10 @@ static std::expected<void, std::string> step13_cxx_process_runtime(PrepareState&
                 "once per image: measured on macOS, an exception of such a class thrown "
                 "in the library is not caught by that class in the program, and two "
                 "error categories compare unequal",
-                "state one runtime for the process, for example [build] cxx_runtime = "
-                "\"host-coupled\", when objects cross the boundary as exceptions or as "
-                "libc++ values compared by identity");
+                "keep exceptions and error categories of the standard library within one "
+                "image; [build] cxx_runtime = \"host-coupled\" makes one runtime for the "
+                "process, but compiles against the toolchain's libc++ headers and links "
+                "the system's libc++, which lacks what is newer (docs/20)");
         }
 
         // F1. A static package that several images reach. Refused where the

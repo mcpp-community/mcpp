@@ -76,6 +76,12 @@
 
 ### Changed
 
+- On Mach-O, the note of a program that loads a C++ dylib of its own (`build/cxx-runtime-identity`)
+  no longer recommends `cxx_runtime = "host-coupled"`: that contract compiles against the
+  toolchain's libc++ headers and links the system's libc++, so a program that uses what the system's
+  libc++ lacks fails to link, and the SDK's headers do not build the toolchain's `std` module
+  (measured with Xcode 16.4 and LLVM 23). The note says to keep such objects within one image and
+  names host-coupled with that limit (docs/20; mcpp#1091).
 - Every diagnostic that asks for a newer mcpp names `mcpp self update`: the index floor (`E0006`,
   its closing tip and `self doctor`), a `build.mcpp` directive or protocol this mcpp does not know,
   and a bundle of a newer format. The install layout no longer chooses between the install script's

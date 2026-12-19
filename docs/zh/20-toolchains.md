@@ -1610,9 +1610,12 @@ libstdc++ 符号被抢占。因此在 ELF 上，一个没有人为它声明契�
 捕获，两个 `std::error_code` 的 category 比较也不相等；当所有角色都写
 `cxx_runtime = "host-coupled"` 时，两者都成立。默认值不变——它是今天每个
 macOS 构建的形态——但当一次构建的程序加载了本次构建产出的 C++ dylib 时，
-会被告知一次（`build/cxx-runtime-identity`）：当对象以异常的形式、或以
-按身份比较的 libc++ 值的形式跨越这条边界时，应当为整个进程声明同一份
-运行时。
+会被告知一次（`build/cxx-runtime-identity`）：让这类对象留在一个映像之内。
+`host-coupled` 让整个进程只有一份运行时，但它以工具链的 libc++ 头文件编译、
+链接系统的 `libc++.1.dylib`，于是用到系统 libc++ 没有的东西的程序链接失败
+（mcpp#1091，LLVM 23）。SDK 自己的头文件构建不了工具链的 `std` 模块（Xcode 16.4
+与 LLVM 23：缺 `<flat_map>`），所以在 macOS 上没有一个契约让同一份运行时配上它
+自己的头文件；提示写出 host-coupled 及其限制，而不把它当作出路 *(2026.12.19.1 起)*。
 
 **依赖的共享库之上，C++ 运行时是一个包时**(mcpp
 2026.9.15.2+）。当依赖图中有一个包提供 C++ 层（`llvm.libcxx`，见
