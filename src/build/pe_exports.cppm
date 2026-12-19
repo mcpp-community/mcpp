@@ -46,6 +46,7 @@ std::vector<coff::Export> narrow(std::vector<coff::Export> candidates,
 
 module :private;
 
+import mcpp.libs.path_identity;
 import mcpp.modgraph.glob;
 import mcpplibs.os.fs;
 import mcpp.run;
@@ -117,7 +118,7 @@ bool export_directive(std::string text) {
 
 std::expected<std::vector<std::byte>, std::string>
 read_object(const std::filesystem::path& path) {
-    std::ifstream in(mcpplibs::os::fs::extended(path), std::ios::binary);
+    std::ifstream in(mcpp::libs::path_identity::opened(path), std::ios::binary);
     if (!in) return std::unexpected("cannot read object");
     std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (in.bad()) return std::unexpected("cannot finish reading object");

@@ -1965,11 +1965,11 @@ int run(int argc, char** argv) {
         if (!requireDir.empty()) {
             std::error_code ec;
             const auto dir =
-                mcpplibs::os::fs::extended(std::filesystem::path{requireDir});
+                mcpp::libs::path_identity::opened(std::filesystem::path{requireDir});
             std::vector<std::filesystem::path> stampPaths;
             for (auto const& s : stamps)
                 stampPaths.push_back(std::filesystem::absolute(
-                    mcpplibs::os::fs::extended(std::filesystem::path{s}), ec)
+                    mcpp::libs::path_identity::opened(std::filesystem::path{s}), ec)
                     .lexically_normal());
             bool populated = false;
             if (std::filesystem::is_directory(dir, ec)) {
@@ -1996,7 +1996,7 @@ int run(int argc, char** argv) {
             std::error_code ec;
             // Relative to the build directory, which can be deep enough to
             // take the stamp past the Windows path limit (mcpp#641, item 3).
-            const auto p = mcpplibs::os::fs::extended(std::filesystem::path{s});
+            const auto p = mcpp::libs::path_identity::opened(std::filesystem::path{s});
             if (!p.parent_path().empty())
                 std::filesystem::create_directories(p.parent_path(), ec);
             if (std::filesystem::exists(p, ec)) {
