@@ -31,6 +31,7 @@ import mcpp.ui;
 import mcpp.diag;
 import mcpp.wire;
 import nlohmann.json;
+import mcpp.libs.json_fields;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
@@ -59,31 +60,13 @@ void emit_xpkg(std::string_view payload, bool enveloped) {
     mcpp::wire::emit({.kind = "mcpp.xpkg", .data = std::move(j)});
 }
 
-std::string json_escape(std::string_view s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n";  break;
-            case '\r': out += "\\r";  break;
-            case '\t': out += "\\t";  break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20)
-                    out += std::format("\\u{:04x}", static_cast<unsigned char>(c));
-                else
-                    out += c;
-        }
-    }
-    return out;
-}
+using mcpp::libs::json_fields::escaped;
 
 std::string json_array(const std::vector<std::string>& v) {
     std::string out = "[";
     for (std::size_t i = 0; i < v.size(); ++i) {
         if (i) out += ",";
-        out += "\"" + json_escape(v[i]) + "\"";
+        out += "\"" + escaped(v[i]) + "\"";
     }
     return out + "]";
 }
@@ -175,8 +158,8 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
         if (asJson) {
             emit_xpkg(std::format(
                 "{{\"namespace\":\"{}\",\"name\":\"{}\",\"error\":\"{}\"}}",
-                json_escape(id.ns), json_escape(id.name),
-                json_escape(*violation)), enveloped);
+                escaped(id.ns), escaped(id.name),
+                escaped(*violation)), enveloped);
         } else {
             mcpp::ui::error(std::format("{}: {}", file, *violation));
         }
@@ -206,7 +189,7 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
         const auto what = std::format("{}: {}; refer to a platform xpm has a table for", file, problem);
         if (asJson)
             emit_xpkg(std::format("{{\"namespace\":\"{}\",\"name\":\"{}\",\"error\":\"{}\"}}",
-                                  json_escape(id.ns), json_escape(id.name), json_escape(what)), enveloped);
+                                  escaped(id.ns), escaped(id.name), escaped(what)), enveloped);
         else
             mcpp::ui::error(what);
         return 1;
@@ -227,7 +210,7 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
                 file, e.version, plat, e.version);
             if (asJson)
                 emit_xpkg(std::format("{{\"namespace\":\"{}\",\"name\":\"{}\",\"error\":\"{}\"}}",
-                                      json_escape(id.ns), json_escape(id.name), json_escape(what)), enveloped);
+                                      escaped(id.ns), escaped(id.name), escaped(what)), enveloped);
             else
                 mcpp::ui::error(what);
             return 1;
@@ -243,7 +226,7 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
             emit_xpkg(std::format(
                 "{{\"namespace\":\"{}\",\"name\":\"{}\",\"versions\":{},"
                 "\"form\":\"A\"}}",
-                json_escape(id.ns), json_escape(id.name),
+                escaped(id.ns), escaped(id.name),
                 versions_json(versions)), enveloped);
         } else {
             std::println("package    {} (namespace '{}')", fqn, id.ns);
@@ -324,13 +307,13 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
             if (!first) genFiles += ",";
             first = false;
             genFiles += std::format("{{\"path\":\"{}\",\"bytes\":{}}}",
-                                    json_escape(path.generic_string()), content.size());
+                                    escaped(path.generic_string()), content.size());
         }
         genFiles += "]";
         std::string targets = "[";
         for (std::size_t i = 0; i < m->targets.size(); ++i) {
             if (i) targets += ",";
-            targets += "\"" + json_escape(m->targets[i].name) + "\"";
+            targets += "\"" + escaped(m->targets[i].name) + "\"";
         }
         targets += "]";
         std::string genContents = "{";
@@ -339,8 +322,8 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
             for (auto& [path, content] : m->buildConfig.generatedFiles) {
                 if (!f3) genContents += ",";
                 f3 = false;
-                genContents += "\"" + json_escape(path.generic_string()) + "\":\"" +
-                               json_escape(content) + "\"";
+                genContents += "\"" + escaped(path.generic_string()) + "\":\"" +
+                               escaped(content) + "\"";
             }
         }
         genContents += "}";
@@ -350,9 +333,9 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
                      "\"include_dirs\":{},\"generated_files\":{},"
                      "\"generated_contents\":{},\"targets\":{},"
                      "\"unknown_keys\":{}}}",
-                     json_escape(id.ns), json_escape(id.name),
+                     escaped(id.ns), escaped(id.name),
                      versions_json(versions),
-                     json_escape(m->package.standard),
+                     escaped(m->package.standard),
                      m->language.importStd ? "true" : "false",
                      json_array(m->modules.sources),
                      json_array([&] {

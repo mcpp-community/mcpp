@@ -578,6 +578,7 @@ import mcpp.toolchain.fingerprint;   // hash_file / hash_string (FNV-1a, 16 hex)
 import mcpp.build.cmdlimits;
 import mcpp.build.unit_cache;       // Stamp: how a recorded file is compared
 import nlohmann.json;                // programs.json, the record of a group's programs
+import mcpp.libs.json_fields;
 import mcpp.build.directives;        // the directive definition table (own module: see its header)
 import mcpp.build.progress;          // the program's line (build progress design 2026-09-29)
 import mcpp.build.hostprogram;       // the bundled `mcpp` module's text (own module: see its header)
@@ -2201,14 +2202,6 @@ refusal::Code code_of(std::string_view token) {
     return refusal::Code::Other;
 }
 
-std::vector<std::string> strings(const nlohmann::json& j, const char* key) {
-    std::vector<std::string> out;
-    if (auto it = j.find(key); it != j.end() && it->is_array())
-        for (auto const& v : *it)
-            if (v.is_string()) out.push_back(v.get<std::string>());
-    return out;
-}
-
 // The directive lines a package's usage amounts to, in the order a program would state them.
 std::vector<std::string> lines_of(const mcpp::cps::Usage& u) {
     using mcpp::manifest::flag_element;
@@ -2258,11 +2251,11 @@ std::expected<void, std::string> expand(mcpp::build::directives::Directives& d,
         }
         mcpp::cps::Request r;
         r.name = name;
-        for (auto const& p : strings(j, "prefixes")) {
+        for (auto const& p : mcpp::libs::json_fields::texts(j, "prefixes")) {
             const std::filesystem::path prefix(p);
             r.prefixes.push_back((prefix.is_absolute() ? prefix : ctx.root / prefix).lexically_normal());
         }
-        r.components = strings(j, "components");
+        r.components = mcpp::libs::json_fields::texts(j, "components");
         r.version = j.value("version", std::string{});
         r.configuration = j.value("configuration", std::string{});
         r.preferred = mcpp::cps::preferred_configurations(ctx.profile);

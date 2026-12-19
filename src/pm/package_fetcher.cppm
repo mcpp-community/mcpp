@@ -332,6 +332,7 @@ import mcpp.pm.index_spec;
 import mcpp.provider.select;
 import mcpp.provider.network;
 import nlohmann.json;
+import mcpp.libs.json_fields;
 
 namespace mcpp::pm {
 
@@ -354,10 +355,7 @@ namespace {
 // A field of a data event's JSON: a string, or an object/array as compact
 // JSON text (what the readers below walk). Empty when absent.
 std::string extract_string(std::string_view text, std::string_view key) {
-    auto j = nlohmann::json::parse(text, nullptr, false);
-    if (!j.is_object()) return {};
-    auto it = j.find(std::string(key));
-    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string{};
+    return mcpp::libs::json_fields::text(nlohmann::json::parse(text, nullptr, false), key);
 }
 std::string extract_object(std::string_view text, std::string_view key) {
     auto j = nlohmann::json::parse(text, nullptr, false);

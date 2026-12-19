@@ -15,6 +15,7 @@ import mcpp.invocation;
 import mcpp.source_kind;
 import mcpp.surface;
 import mcpp.libs.toml;
+import mcpp.libs.json_fields;   // append_json_string: a TOML string as JSON
 import mcpp.toolchain.triple;
 import mcpp.pm.dep_spec;
 import mcpp.version_req;
@@ -131,18 +132,7 @@ std::string version_req_problem(std::string_view spec) {
 // has one JSON spelling; nothing is interpreted.
 void append_json_string(std::string& out, std::string_view s) {
     out += '"';
-    for (unsigned char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c < 0x20) out += std::format("\\u{:04x}", static_cast<unsigned>(c));
-                else          out += static_cast<char>(c);
-        }
-    }
+    out += mcpp::libs::json_fields::escaped(s);
     out += '"';
 }
 
@@ -1769,11 +1759,13 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         // 2026-10-29 §4.5): the platform reader type-checks every entry.
         "platform.carrier",
         "target.*.carrier",
-        // `[[platform.define]]`, `[[platform.provider]]` and `[[platform.system]]`
-        // (SPEC-016 §2, §2.3, §3): the platform reader type-checks every entry.
+        // `[[platform.define]]`, `[[platform.provider]]`, `[[platform.system]]` and
+        // `[[platform.payload]]` (SPEC-016 §2, §2.3, §3, §5): the platform reader
+        // type-checks every entry.
         "platform.define",
         "platform.provider",
         "platform.system",
+        "platform.payload",
     };
     if (auto badPath = find_disallowed_array_of_tables(doc->root(), "", kAllowedArraysOfTables)) {
         return std::unexpected(error(origin, std::format(
@@ -1782,6 +1774,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             "[[features.<name>.flags]], [[runtime.requirements]], "
             "[[runtime.artifacts]], [[runtime.deploy]], [[platform.link.inputs]], "
             "[[platform.carrier]], [[platform.define]], [[platform.provider]], [[platform.system]], "
+            "[[platform.payload]], "
             "[[test.files]] and [xlings] deps entries",
             *badPath, *badPath)));
     }

@@ -371,13 +371,6 @@ using Event = mcpp::provider::Event;
 // Parse one NDJSON line into an Event.
 std::optional<Event> parse_event_line(std::string_view line);
 
-// ─── JSON extraction helpers (for NDJSON parsing) ───────────────────
-
-std::string extract_string(std::string_view text, std::string_view key);
-std::optional<long long> extract_int(std::string_view text, std::string_view key);
-std::optional<bool> extract_bool(std::string_view text, std::string_view key);
-std::string extract_object(std::string_view text, std::string_view key);
-
 // ─── Subprocess call ────────────────────────────────────────────────
 
 using CallResult = mcpp::provider::CallResult;

@@ -116,27 +116,11 @@ namespace mcpp::pack {
 
 namespace {
 
-// TOML basic-string escaping, restricted to what a manifest can contain.
-std::string quote(std::string_view s) {
-    std::string out = "\"";
-    for (char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n";  break;
-            case '\t': out += "\\t";  break;
-            default:   out += c;      break;
-        }
-    }
-    out += '"';
-    return out;
-}
-
 std::string join_quoted(const std::vector<std::string>& v) {
     std::string out;
     for (std::size_t i = 0; i < v.size(); ++i) {
         if (i) out += ", ";
-        out += quote(v[i]);
+        out += mcpp::libs::toml::escape_string(v[i]);
     }
     return out;
 }
@@ -175,9 +159,9 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         doc.builtBy.empty() ? "mcpp pack" : doc.builtBy);
 
     o += "[package]\n";
-    if (!doc.namespace_.empty()) o += std::format("namespace = {}\n", quote(doc.namespace_));
-    o += std::format("name      = {}\n", quote(doc.name));
-    o += std::format("version   = {}\n\n", quote(doc.version));
+    if (!doc.namespace_.empty()) o += std::format("namespace = {}\n", mcpp::libs::toml::escape_string(doc.namespace_));
+    o += std::format("name      = {}\n", mcpp::libs::toml::escape_string(doc.name));
+    o += std::format("version   = {}\n\n", mcpp::libs::toml::escape_string(doc.version));
 
     // ── the interface ──────────────────────────────────────────────────
     o += "[build]\n";
@@ -190,7 +174,7 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         o += std::format("module_extensions = [{}]\n", join_quoted(doc.moduleExtensions));
     if (doc.hasIncludeDir) o += "include_dirs = [\"include\"]\n";
     if (!doc.cxxRuntime.empty())
-        o += std::format("cxx_runtime  = {}\n", quote(doc.cxxRuntime));
+        o += std::format("cxx_runtime  = {}\n", mcpp::libs::toml::escape_string(doc.cxxRuntime));
     o += "\n";
 
     if (!doc.exportsModules.empty()) {
@@ -291,7 +275,7 @@ std::string emit_package_manifest(const PackageDoc& doc) {
     if (!doc.dependencies.empty()) {
         o += "[dependencies]\n";
         for (auto const& [k, v] : doc.dependencies)
-            o += std::format("{} = {}\n", quote(k), quote(v));
+            o += std::format("{} = {}\n", mcpp::libs::toml::escape_string(k), mcpp::libs::toml::escape_string(v));
         o += "\n";
     }
 
@@ -301,12 +285,12 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         o += std::format("role             = \"{}\"\n",
                          leg.shared ? "shared-library" : "static-library");
         o += std::format("path             = {}\n",
-                         quote(std::format("lib/{}/{}", leg.triple, leg.libFile)));
+                         mcpp::libs::toml::escape_string(std::format("lib/{}/{}", leg.triple, leg.libFile)));
         o += std::format("provenance       = {}\n",
-                         quote(std::format("mcpp-pack {}", doc.builtBy)));
-        if (!leg.abiTag.empty())   o += std::format("abi              = {}\n", quote(leg.abiTag));
-        if (!leg.digest.empty())   o += std::format("digest           = {}\n", quote(leg.digest));
-        if (!leg.buildKey.empty()) o += std::format("host_fingerprint = {}\n", quote(leg.buildKey));
+                         mcpp::libs::toml::escape_string(std::format("mcpp-pack {}", doc.builtBy)));
+        if (!leg.abiTag.empty())   o += std::format("abi              = {}\n", mcpp::libs::toml::escape_string(leg.abiTag));
+        if (!leg.digest.empty())   o += std::format("digest           = {}\n", mcpp::libs::toml::escape_string(leg.digest));
+        if (!leg.buildKey.empty()) o += std::format("host_fingerprint = {}\n", mcpp::libs::toml::escape_string(leg.buildKey));
         o += "\n";
     }
     if (!doc.interfaceDigest.empty()) {
@@ -317,10 +301,10 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         o += "[[runtime.artifacts]]\n";
         o += "role       = \"interface\"\n";
         o += std::format("path       = {}\n",
-                         quote(doc.interfaceFiles.empty() ? "include" : "interface"));
+                         mcpp::libs::toml::escape_string(doc.interfaceFiles.empty() ? "include" : "interface"));
         o += std::format("provenance = {}\n",
-                         quote(std::format("mcpp-pack {}", doc.builtBy)));
-        o += std::format("digest     = {}\n\n", quote(doc.interfaceDigest));
+                         mcpp::libs::toml::escape_string(std::format("mcpp-pack {}", doc.builtBy)));
+        o += std::format("digest     = {}\n\n", mcpp::libs::toml::escape_string(doc.interfaceDigest));
     }
     return o;
 }

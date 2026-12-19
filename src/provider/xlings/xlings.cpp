@@ -24,6 +24,7 @@ import mcpp.version_req;
 import mcpp.manifest.xpkg;      // the runtime deps a payload's descriptor declares
 import mcpp.toolchain.platform; // ...for this host
 import nlohmann.json;
+import mcpp.libs.json_fields;
 import mcpplibs.os.fs;
 import mcpplibs.os.env;
 import mcpp.libs.path_identity;
@@ -164,17 +165,6 @@ std::filesystem::path official_package_file(const Env& env, std::string_view pac
     return official_index_dir(env) / "pkgs" / std::string(1, name[0]) / (name + ".lua");
 }
 
-std::string json_escaped_path_probe(std::filesystem::path path) {
-    auto value = path.string();
-    std::string escaped;
-    escaped.reserve(value.size() * 2);
-    for (char c : value) {
-        if (c == '\\') escaped += "\\\\";
-        else escaped.push_back(c);
-    }
-    return escaped;
-}
-
 bool official_index_cache_matches_package_file(const Env& env,
                                                std::string_view packageName) {
     auto cache = official_index_dir(env) / ".xlings-index-cache.json";
@@ -188,7 +178,7 @@ bool official_index_cache_matches_package_file(const Env& env,
     std::string body((std::istreambuf_iterator<char>(is)), {});
     auto rawPath = pkg.string();
     return body.find(rawPath) != std::string::npos
-        || body.find(json_escaped_path_probe(pkg)) != std::string::npos;
+        || body.find(mcpp::libs::json_fields::escaped(rawPath)) != std::string::npos;
 }
 
 void mark_index_refreshed(const std::filesystem::path& indexDir) {
@@ -285,70 +275,6 @@ void write_file(const std::filesystem::path& p, std::string_view content) {
     std::filesystem::create_directories(p.parent_path(), ec);
     (void)mcpp::home::write_replacing(p, content);
 }
-
-std::string json_escape(std::string_view value) {
-    std::string out;
-    out.reserve(value.size());
-    for (unsigned char ch : value) {
-        switch (ch) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\b': out += "\\b";  break;
-            case '\f': out += "\\f";  break;
-            case '\n': out += "\\n";  break;
-            case '\r': out += "\\r";  break;
-            case '\t': out += "\\t";  break;
-            default:
-                if (ch < 0x20) {
-                    out += std::format("\\u{:04x}", static_cast<unsigned>(ch));
-                } else {
-                    out.push_back(static_cast<char>(ch));
-                }
-        }
-    }
-    return out;
-}
-
-// LineScan: cheap field extraction for bootstrap install progress lines.
-// Handles flat JSON; no nested array/object — the keys we extract are
-// all leaves.
-struct LineScan {
-    std::string_view s;
-    std::string find_str(std::string_view key) const {
-        std::string n = std::format("\"{}\":\"", key);
-        auto p = s.find(n);
-        if (p == std::string_view::npos) return "";
-        p += n.size();
-        std::string out;
-        while (p < s.size() && s[p] != '"') {
-            if (s[p] == '\\' && p + 1 < s.size()) {
-                out.push_back(s[p+1]); p += 2; continue;
-            }
-            out.push_back(s[p++]);
-        }
-        return out;
-    }
-    double find_num(std::string_view key) const {
-        std::string n = std::format("\"{}\":", key);
-        auto p = s.find(n);
-        if (p == std::string_view::npos) return 0;
-        p += n.size();
-        auto e = p;
-        while (e < s.size()
-            && (std::isdigit(static_cast<unsigned char>(s[e]))
-                || s[e] == '.' || s[e] == '-' || s[e] == '+'
-                || s[e] == 'e' || s[e] == 'E')) ++e;
-        try { return std::stod(std::string(s.substr(p, e - p))); }
-        catch (...) { return 0; }
-    }
-    bool find_bool(std::string_view key) const {
-        std::string n = std::format("\"{}\":", key);
-        auto p = s.find(n);
-        if (p == std::string_view::npos) return false;
-        p += n.size();
-        return s.size() - p >= 4 && s.substr(p, 4) == "true";
-    }
-};
 
 } // anonymous namespace
 
@@ -588,18 +514,15 @@ std::vector<ResolvedTarget> parse_install_targets(std::string_view payloadJson) 
     std::vector<ResolvedTarget> out;
     auto j = nlohmann::json::parse(payloadJson, nullptr, /*allow_exceptions=*/false);
     if (!j.is_object() || !j.contains("targets") || !j["targets"].is_array()) return out;
-    auto str = [](const nlohmann::json& o, const char* k) {
-        return o.contains(k) && o[k].is_string() ? o[k].get<std::string>() : std::string{};
-    };
     for (auto const& t : j["targets"]) {
         if (!t.is_object()) continue;
         ResolvedTarget r;
-        r.request    = str(t, "request");
-        r.ns         = str(t, "namespace");
-        r.name       = str(t, "name");
-        r.version    = str(t, "version");
-        r.status     = str(t, "status");
-        r.payloadDir = str(t, "payload_dir");
+        r.request    = mcpp::libs::json_fields::text(t, "request");
+        r.ns         = mcpp::libs::json_fields::text(t, "namespace");
+        r.name       = mcpp::libs::json_fields::text(t, "name");
+        r.version    = mcpp::libs::json_fields::text(t, "version");
+        r.status     = mcpp::libs::json_fields::text(t, "status");
+        r.payloadDir = mcpp::libs::json_fields::text(t, "payload_dir");
         if (t.contains("revision") && t["revision"].is_number_integer())
             r.revision = t["revision"].get<int>();
         if (!r.request.empty()) out.push_back(std::move(r));
@@ -1325,130 +1248,32 @@ std::string build_interface_command(const Env& env,
         mcpp::build::command_line::null_redirect);
 }
 
-// ─── JSON extraction helpers ────────────────────────────────────────
-
-std::string extract_string(std::string_view text, std::string_view key) {
-    auto needle = std::string{"\""} + std::string(key) + "\":\"";
-    auto p = text.find(needle);
-    if (p == std::string_view::npos) return "";
-    p += needle.size();
-    std::string out;
-    while (p < text.size()) {
-        char c = text[p++];
-        if (c == '\\' && p < text.size()) {
-            char nc = text[p++];
-            switch (nc) {
-                case 'n': out.push_back('\n'); break;
-                case 't': out.push_back('\t'); break;
-                case 'r': out.push_back('\r'); break;
-                case '"': out.push_back('"');  break;
-                case '\\': out.push_back('\\'); break;
-                default: out.push_back(nc);
-            }
-        } else if (c == '"') {
-            return out;
-        } else {
-            out.push_back(c);
-        }
-    }
-    return out;
-}
-
-std::optional<long long> extract_int(std::string_view text, std::string_view key) {
-    auto needle = std::string{"\""} + std::string(key) + "\":";
-    auto p = text.find(needle);
-    if (p == std::string_view::npos) return std::nullopt;
-    p += needle.size();
-    while (p < text.size() && text[p] == ' ') ++p;
-    bool neg = false;
-    if (p < text.size() && text[p] == '-') { neg = true; ++p; }
-    long long n = 0;
-    bool any = false;
-    while (p < text.size() && std::isdigit(static_cast<unsigned char>(text[p]))) {
-        n = n * 10 + (text[p++] - '0');
-        any = true;
-    }
-    if (!any) return std::nullopt;
-    return neg ? -n : n;
-}
-
-std::optional<bool> extract_bool(std::string_view text, std::string_view key) {
-    auto needle = std::string{"\""} + std::string(key) + "\":";
-    auto p = text.find(needle);
-    if (p == std::string_view::npos) return std::nullopt;
-    p += needle.size();
-    while (p < text.size() && text[p] == ' ') ++p;
-    if (text.substr(p, 4) == "true")  return true;
-    if (text.substr(p, 5) == "false") return false;
-    return std::nullopt;
-}
-
-std::string extract_object(std::string_view text, std::string_view key) {
-    auto needle = std::string{"\""} + std::string(key) + "\":";
-    auto p = text.find(needle);
-    if (p == std::string_view::npos) return "";
-    p += needle.size();
-    while (p < text.size() && text[p] == ' ') ++p;
-    if (p >= text.size() || (text[p] != '{' && text[p] != '[')) return "";
-    char open  = text[p];
-    char close = (open == '{') ? '}' : ']';
-    int depth = 0;
-    std::size_t start = p;
-    bool in_string = false;
-    while (p < text.size()) {
-        char c = text[p];
-        if (in_string) {
-            if (c == '\\' && p + 1 < text.size()) { p += 2; continue; }
-            if (c == '"') in_string = false;
-            ++p; continue;
-        }
-        if (c == '"') { in_string = true; ++p; continue; }
-        if (c == open)  { ++depth; }
-        else if (c == close) {
-            --depth;
-            if (depth == 0) return std::string(text.substr(start, p - start + 1));
-        }
-        ++p;
-    }
-    return "";
-}
-
 // ─── NDJSON event parser ────────────────────────────────────────────
 
 std::optional<Event> parse_event_line(std::string_view line) {
-    auto kind = extract_string(line, "kind");
-    if (kind == "progress") {
-        ProgressEvent e;
-        e.phase   = extract_string(line, "phase");
-        e.percent = static_cast<int>(extract_int(line, "percent").value_or(0));
-        e.message = extract_string(line, "message");
-        return e;
-    }
-    if (kind == "log") {
-        LogEvent e;
-        e.level   = extract_string(line, "level");
-        e.message = extract_string(line, "message");
-        return e;
-    }
+    namespace jf = mcpp::libs::json_fields;
+    const auto j = nlohmann::json::parse(line, nullptr, false);
+    const auto kind = jf::text(j, "kind");
+    if (kind == "progress")
+        return ProgressEvent{ .phase = jf::text(j, "phase"),
+                              .percent = static_cast<int>(jf::number(j, "percent").value_or(0)),
+                              .message = jf::text(j, "message") };
+    if (kind == "log")
+        return LogEvent{ .level = jf::text(j, "level"), .message = jf::text(j, "message") };
     if (kind == "data") {
+        // The payload as JSON text; a payload xlings could not parse arrives
+        // as a string, which is no payload to read.
         DataEvent e;
-        e.dataKind   = extract_string(line, "dataKind");
-        e.payloadJson= extract_object(line, "payload");
+        e.dataKind = jf::text(j, "dataKind");
+        if (const auto it = j.find("payload"); it != j.end() && (it->is_object() || it->is_array()))
+            e.payloadJson = it->dump();
         return e;
     }
-    if (kind == "error") {
-        ErrorEvent e;
-        e.code        = extract_string(line, "code");
-        e.message     = extract_string(line, "message");
-        e.hint        = extract_string(line, "hint");
-        e.recoverable = extract_bool(line, "recoverable").value_or(false);
-        return e;
-    }
-    if (kind == "result") {
-        ResultEvent e;
-        e.exitCode = static_cast<int>(extract_int(line, "exitCode").value_or(0));
-        return e;
-    }
+    if (kind == "error")
+        return ErrorEvent{ .code = jf::text(j, "code"), .message = jf::text(j, "message"),
+                           .hint = jf::text(j, "hint"), .recoverable = jf::flag(j, "recoverable") };
+    if (kind == "result")
+        return ResultEvent{ .exitCode = static_cast<int>(jf::number(j, "exitCode").value_or(0)) };
     // heartbeat and unknown kinds
     return std::nullopt;
 }
@@ -1456,7 +1281,7 @@ std::optional<Event> parse_event_line(std::string_view line) {
 // ─── Subprocess call ────────────────────────────────────────────────
 
 namespace {
-std::optional<BootstrapProgress> download_progress_of(std::string_view line);
+std::optional<BootstrapProgress> download_progress_of(const DataEvent& event);
 
 // SLOW DOWNLOADS OF ONE INSTALL (design 2026-11-27 §3.13.2, item 11): the bytes
 // its files gained over the last 30 s, below 100 KB/s, are said once with the
@@ -1528,9 +1353,11 @@ call(const Env& env, std::string_view capability,
     inv.options.streams = mcpp::run::Streams::output_error_kept;
     inv.options.on_line = [&](std::string_view line) {
             if (line.empty()) return;
-            if (installing) {
-                deadline.observe(line);
-                if (const auto progress = download_progress_of(line)) {
+            if (installing) deadline.observe(line);
+            auto ev = parse_event_line(line);
+            if (!ev) return;
+            if (const auto* data = std::get_if<DataEvent>(&*ev); installing && data)
+                if (const auto progress = download_progress_of(*data)) {
                     slow.observe(*progress);
                     if (!mcpp::ui::is_quiet())
                         for (const auto& file : progress->files)
@@ -1539,10 +1366,6 @@ call(const Env& env, std::string_view capability,
                                 print_source(file.name, file.sourceHost, file.sourceAttempt);
                             }
                 }
-            }
-
-            auto ev = parse_event_line(line);
-            if (!ev) return;
 
             std::visit([&](auto&& e) {
                 using T = std::decay_t<decltype(e)>;
@@ -1665,47 +1488,25 @@ std::vector<std::string> stderr_error_tail(std::string_view text, std::size_t li
 }
 
 namespace {
-// The `files[]` of one NDJSON `download_progress` data event, in the order
-// xlings reports them; nullopt when the line carries none. Shared by the
-// sandbox bootstrap and the index refresh, which render the same event.
-std::optional<BootstrapProgress> download_progress_of(std::string_view line) {
-    LineScan ls{line};
-    auto p = line.find("\"files\":[");
-    if (p == std::string_view::npos) return std::nullopt;
-    p += 9;
-
+// The `files[]` of one `download_progress` data event, in the order xlings
+// reports them; nullopt for another event, or one that carries none. Shared by
+// the sandbox bootstrap, the install and the index refresh, which render the
+// same event.
+std::optional<BootstrapProgress> download_progress_of(const DataEvent& event) {
+    namespace jf = mcpp::libs::json_fields;
+    if (event.dataKind != "download_progress") return std::nullopt;
+    const auto j = nlohmann::json::parse(event.payloadJson, nullptr, false);
+    if (!j.is_object() || !j.contains("files") || !j["files"].is_array()) return std::nullopt;
     BootstrapProgress prog;
-    prog.elapsedSec = ls.find_num("elapsedSec");
-
-    while (p < line.size()) {
-        while (p < line.size() && (line[p] == ' ' || line[p] == '\n'
-                                   || line[p] == ',')) ++p;
-        if (p >= line.size() || line[p] == ']') break;
-        if (line[p] != '{') break;
-        int depth = 0;
-        auto start = p;
-        bool in_string = false;
-        for (; p < line.size(); ++p) {
-            char c = line[p];
-            if (in_string) {
-                if (c == '\\' && p + 1 < line.size()) { ++p; continue; }
-                if (c == '"') in_string = false;
-                continue;
-            }
-            if (c == '"')      in_string = true;
-            else if (c == '{') ++depth;
-            else if (c == '}') { if (--depth == 0) { ++p; break; } }
-        }
-        LineScan fl{line.substr(start, p - start)};
-        BootstrapFile f;
-        f.name            = fl.find_str("name");
-        f.downloadedBytes = fl.find_num("downloadedBytes");
-        f.totalBytes      = fl.find_num("totalBytes");
-        f.started         = fl.find_bool("started");
-        f.finished        = fl.find_bool("finished");
-        f.sourceHost      = fl.find_str("sourceHost");
-        f.sourceAttempt   = static_cast<int>(fl.find_num("sourceAttempt"));
-        if (!f.name.empty()) prog.files.push_back(std::move(f));
+    prog.elapsedSec = jf::number(j, "elapsedSec").value_or(0);
+    for (auto const& f : j["files"]) {
+        BootstrapFile file{ .name = jf::text(f, "name"),
+                            .downloadedBytes = jf::number(f, "downloadedBytes").value_or(0),
+                            .totalBytes = jf::number(f, "totalBytes").value_or(0),
+                            .started = jf::flag(f, "started"), .finished = jf::flag(f, "finished"),
+                            .sourceHost = jf::text(f, "sourceHost"),
+                            .sourceAttempt = static_cast<int>(jf::number(f, "sourceAttempt").value_or(0)) };
+        if (!file.name.empty()) prog.files.push_back(std::move(file));
     }
     if (prog.files.empty()) return std::nullopt;
     return prog;
@@ -1724,22 +1525,20 @@ std::optional<BootstrapProgress> download_progress_of(std::string_view line) {
 class IndexRefreshRenderer {
 public:
     void line(std::string_view text) {
-        LineScan ls{text};
-        const auto kind = ls.find_str("kind");
-        if (kind == "result") {
-            resultExit_ = static_cast<int>(ls.find_num("exitCode"));
-        } else if (kind == "progress") {
-            const auto phase = ls.find_str("phase");
+        const auto ev = parse_event_line(text);
+        if (!ev) return;
+        if (const auto* r = std::get_if<ResultEvent>(&*ev)) {
+            resultExit_ = r->exitCode;
+        } else if (const auto* e = std::get_if<ProgressEvent>(&*ev)) {
+            const auto& phase = e->phase;
             if (phase.empty()) return;
             // A sync step names its repository at the end of its message
             // (`syncing index repo 2/5: mcpplibs`); each repository is its
             // own bar, labelled with that name.
             std::string subject;
-            if (phase == "index_sync") {
-                const auto message = ls.find_str("message");
-                if (auto colon = message.rfind(": "); colon != std::string::npos)
-                    subject = message.substr(colon + 2);
-            }
+            if (phase == "index_sync")
+                if (auto colon = e->message.rfind(": "); colon != std::string::npos)
+                    subject = e->message.substr(colon + 2);
             const auto key = subject.empty() ? phase : phase + "/" + subject;
             if (!bar_ || key != label_) {
                 if (bar_) bar_->finish();
@@ -1748,10 +1547,9 @@ public:
                 bar_.emplace("Updating", shown_);
                 label_ = key;
             }
-            const auto pct = std::clamp(ls.find_num("percent"), 0.0, 100.0);
-            bar_->update(static_cast<std::size_t>(pct));
-        } else if (kind == "data" && ls.find_str("dataKind") == "download_progress") {
-            auto prog = download_progress_of(text);
+            bar_->update(static_cast<std::size_t>(std::clamp(e->percent, 0, 100)));
+        } else if (const auto* d = std::get_if<DataEvent>(&*ev)) {
+            auto prog = download_progress_of(*d);
             if (!prog) return;
             if (bar_) { bar_->finish(); bar_.reset(); label_.clear(); }
             std::vector<mcpp::ui::DownloadFile> files;
@@ -1797,7 +1595,7 @@ void InstallDeadline::observe(std::string_view line, std::chrono::steady_clock::
             localWork_ = true;
     } else if (const auto* data = std::get_if<DataEvent>(&*event);
                data && data->dataKind == "download_progress") {
-        if (const auto p = download_progress_of(line)) {
+        if (const auto p = download_progress_of(*data)) {
             downloads_.observe(*p, now);
             downloadSeen_ |= std::ranges::any_of(p->files, [](const auto& f) { return f.started; });
         }
@@ -1916,27 +1714,27 @@ int install_with_progress(const Env& env, std::string_view target,
     SlowDownloads slow{env};
 
     auto handle_line = [&](std::string_view line) {
+        namespace jf = mcpp::libs::json_fields;
         deadline.observe(line);
-        LineScan ls{line};
-        auto kind = ls.find_str("kind");
-        if (kind == "result") {
-            resultExitCode = static_cast<int>(ls.find_num("exitCode"));
+        const auto ev = parse_event_line(line);
+        if (!ev) return;
+        if (const auto* r = std::get_if<ResultEvent>(&*ev)) {
+            resultExitCode = r->exitCode;
             return;
         }
-        if (kind == "data" && ls.find_str("dataKind") == "install_notices") {
-            if (const auto j = nlohmann::json::parse(line, nullptr, false); j.is_object() && j.contains("payload"))
-                notices.push_back(j["payload"].dump());
+        if (const auto* e = std::get_if<ErrorEvent>(&*ev)) {
+            mcpp::log::warn("provider", e->message);
+            if (!quiet) print_status("Error", e->message);
             return;
         }
-        if (kind == "data" && ls.find_str("dataKind") == "diagnostic") {
-            if (const auto j = nlohmann::json::parse(line, nullptr, false); j.is_object() && j.contains("payload"))
-                state_rebuilt_scope(j["payload"].dump());
+        const auto* data = std::get_if<DataEvent>(&*ev);
+        if (!data || data->payloadJson.empty()) return;
+        if (data->dataKind == "install_notices") {
+            notices.push_back(data->payloadJson);
             return;
         }
-        if (kind == "error") {
-            const auto message = ls.find_str("message");
-            mcpp::log::warn("provider", message);
-            if (!quiet) print_status("Error", message);
+        if (data->dataKind == "diagnostic") {
+            state_rebuilt_scope(data->payloadJson);
             return;
         }
         // What the provider repaired in the home while it installed (xlings
@@ -1944,19 +1742,17 @@ int install_with_progress(const Env& env, std::string_view target,
         // refuses no install. Said here as an install the user asked for says
         // it (fetcher/progress.cppm): it changed the home, whichever install
         // came upon it -- an upgraded home's first is the pinned ninja.
-        if (kind == "data" && ls.find_str("dataKind") == "scope_repaired") {
-            auto j = nlohmann::json::parse(line, nullptr, false);
-            if (!quiet && j.is_object() && j.contains("payload") && j["payload"].contains("repairs")
-                && j["payload"]["repairs"].is_array())
-                for (const auto& r : j["payload"]["repairs"])
+        if (data->dataKind == "scope_repaired") {
+            const auto j = nlohmann::json::parse(data->payloadJson, nullptr, false);
+            if (!quiet && j.is_object() && j.contains("repairs") && j["repairs"].is_array())
+                for (const auto& r : j["repairs"])
                     print_status("Repaired", std::format(
                         "{}@{} in mcpp's package home had no registration; {}",
-                        r.value("target", std::string{}), r.value("version", std::string{}),
-                        r.value("action", std::string{}) == "deactivated" ? "deactivated" : "dropped"));
+                        jf::text(r, "target"), jf::text(r, "version"),
+                        jf::text(r, "action") == "deactivated" ? "deactivated" : "dropped"));
             return;
         }
-        if (kind != "data" || ls.find_str("dataKind") != "download_progress") return;
-        const auto prog = download_progress_of(line);
+        const auto prog = download_progress_of(*data);
         if (!prog) return;
         slow.observe(*prog);
         for (const auto& file : prog->files) {

@@ -155,6 +155,7 @@ import mcpp.home;                    // the probe cache lives under the home's c
 import mcpp.libs.path_identity;      // inside_roots: a file and a root compared as the same object
 import mcpp.toolchain.fingerprint;   // hash_string
 import mcpp.fallback.probe_sysroot;
+import nlohmann.json;                // manifest_module_source: a library's module manifest
 
 namespace mcpp::toolchain {
 
@@ -502,53 +503,26 @@ bool inside_roots(const std::filesystem::path& file, const std::vector<std::file
     });
 }
 
-namespace {
-std::optional<std::string>
-json_string_value_after(std::string_view body, std::size_t start, std::string_view key) {
-    auto keyToken = std::string{"\""} + std::string(key) + "\"";
-    auto keyPos = body.find(keyToken, start);
-    if (keyPos == std::string_view::npos) return std::nullopt;
-
-    auto colon = body.find(':', keyPos + keyToken.size());
-    if (colon == std::string_view::npos) return std::nullopt;
-
-    auto quote = body.find('"', colon + 1);
-    if (quote == std::string_view::npos) return std::nullopt;
-
-    std::string out;
-    for (std::size_t i = quote + 1; i < body.size(); ++i) {
-        char c = body[i];
-        if (c == '"') return out;
-        if (c == '\\' && i + 1 < body.size()) {
-            out.push_back(body[++i]);
-        } else {
-            out.push_back(c);
-        }
-    }
-    return std::nullopt;
-}
-} // namespace
-
 std::optional<std::filesystem::path> manifest_module_source(const std::filesystem::path& manifest,
                                                             std::string_view logical) {
     std::ifstream is(manifest, std::ios::binary);
     if (!is) return std::nullopt;
-    std::stringstream ss;
-    ss << is.rdbuf();
-    const auto body = ss.str();
-    for (std::size_t cursor = 0;;) {
-        const auto at = body.find("\"logical-name\"", cursor);
-        if (at == std::string::npos) return std::nullopt;
-        cursor = at + 1;
-        if (json_string_value_after(body, at, "logical-name") != logical) continue;
-        auto src = json_string_value_after(body, at, "source-path");
-        if (!src) continue;
-        std::filesystem::path p = *src;
+    const auto j = nlohmann::json::parse(is, nullptr, false);
+    if (!j.is_object() || !j.contains("modules") || !j["modules"].is_array()) return std::nullopt;
+    for (auto const& m : j["modules"]) {
+        if (!m.is_object()) continue;
+        const auto name = m.find("logical-name");
+        const auto src = m.find("source-path");
+        if (name == m.end() || src == m.end() || !name->is_string() || !src->is_string()
+            || name->get<std::string>() != logical)
+            continue;
+        auto p = mcpp::home::from_utf8(src->get<std::string>());
         if (p.is_relative()) p = manifest.parent_path() / p;
         p = mcpp::libs::path_identity::given(p);
         std::error_code ec;
         if (std::filesystem::exists(p, ec)) return p;
     }
+    return std::nullopt;
 }
 
 std::expected<std::string, DetectError> run_capture(const std::vector<std::string>& argv,

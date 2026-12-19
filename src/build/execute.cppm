@@ -26,6 +26,7 @@ import mcpp.build.refusal;         // a set member its platform does not serve
 import mcpp.freestanding.runner;
 import mcpp.platform;
 import nlohmann.json;   // the plan event's platform objects
+import mcpp.libs.json_fields;      // the --message-format json records' strings
 import mcpp.build.runner_lookup;    // #544: where the runner's program is
 import mcpp.home;                   // config.toml, for the machine's default toolchain
 import mcpp.libs.toml;
@@ -4854,28 +4855,6 @@ export struct WorkspaceTestHooks {
     std::function<void(std::size_t, const std::string&, int, const TestRunSummary&)> end;
 };
 
-// Minimal JSON string escaping for the --message-format json records. Same
-// shape as json_escape in cmd_xpkg.cppm — kept local (15 lines) rather than
-// shared across the cli/build module boundary.
-static std::string test_json_escape(std::string_view s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n";  break;
-            case '\r': out += "\\r";  break;
-            case '\t': out += "\\t";  break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20)
-                    out += std::format("\\u{:04x}", static_cast<unsigned char>(c));
-                else out += c;
-        }
-    }
-    return out;
-}
-
 // A test's result, as the records and the summary read it.
 struct TestResult {
     std::string name;
@@ -5648,7 +5627,7 @@ static int select_by_change(TestBuild& tb, const TestOptions& testOpts, bool jso
         std::string tests;
         for (auto const& [name, why] : a.tests)
             tests += std::format("{}{{\"test\":\"{}\",\"why\":\"{}\"}}", tests.empty() ? "" : ",",
-                                 test_json_escape(name), test_json_escape(why));
+                                 mcpp::libs::json_fields::escaped(name), mcpp::libs::json_fields::escaped(why));
         std::println("{{\"affected\":[{}],\"of\":{},\"changed\":{}}}", tests, total, paths.size());
     } else {
         mcpp::ui::info("Affected", std::format("{} of {} test{} by {} changed path{}", a.tests.size(), total,
@@ -7149,8 +7128,8 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                      "\"not_run\":{},\"not_run_reason\":\"{}\","
                      "\"built\":{},"
                      "\"elapsed_ms\":{},\"build_ms\":{},\"run_ms\":{}{}}}}}",
-                     test_json_escape(memberName), passed, failed,
-                     notRun, test_json_escape(notRunReason), built,
+                     mcpp::libs::json_fields::escaped(memberName), passed, failed,
+                     notRun, mcpp::libs::json_fields::escaped(notRunReason), built,
                      summary.elapsedMs, summary.buildMs, summary.runMs, group);
         std::fflush(libc::stdout());
         return rc;
@@ -7384,7 +7363,7 @@ export int run_test_archive(std::span<const std::string> passthrough, BuildOverr
     int passed = 0, failed = 0, notRun = 0, notReached = 0;
     std::vector<std::string> reasons;
     for (auto const& leg : opened->manifest.legs) {
-        if (json) std::println("{{\"leg\":{{\"triple\":\"{}\"}}}}", test_json_escape(leg.triple));
+        if (json) std::println("{{\"leg\":{{\"triple\":\"{}\"}}}}", mcpp::libs::json_fields::escaped(leg.triple));
         else mcpp::ui::info("Testing", std::format("on {} (from {})", leg.triple, testOpts.archive.string()));
         auto ctx = prepare_configuration(leg.triple, PrepareIntent::RunBuilt);
         if (!ctx) {
@@ -7852,8 +7831,8 @@ export int run_tests(std::span<const std::string> passthrough,
                            .lexically_normal().generic_string();
             if (json)
                 std::println("{{\"member\":\"{}\",\"test\":\"{}\",\"main\":\"{}\"}}",
-                             test_json_escape(memberName),
-                             test_json_escape(t.name), test_json_escape(abs));
+                             mcpp::libs::json_fields::escaped(memberName),
+                             mcpp::libs::json_fields::escaped(t.name), mcpp::libs::json_fields::escaped(abs));
             else
                 std::println("{}", t.name);
         }
@@ -8005,7 +7984,7 @@ export int run_tests(std::span<const std::string> passthrough,
         if (!any) {
             if (json)
                 std::println("{{\"error\":\"no-tests-matched\",\"filter\":\"{}\"}}",
-                             test_json_escape(patterns_text(testOpts.filters)));
+                             mcpp::libs::json_fields::escaped(patterns_text(testOpts.filters)));
             mcpp::ui::error(std::format("no tests match '{}'", patterns_text(testOpts.filters)));
             return 2;
         }
@@ -8031,7 +8010,7 @@ export int run_tests(std::span<const std::string> passthrough,
         std::fflush(libc::stdout());
         if (json)
             std::println("{{\"error\":\"package\",\"compile_output\":\"{}\"}}",
-                         test_json_escape(a->diagnosticOutput));
+                         mcpp::libs::json_fields::escaped(a->diagnosticOutput));
         // Surface the compiler/linker stderr (parity with run_build_plan) —
         // otherwise `mcpp test` failures show only "build failed" with no
         // diagnostic, which is undebuggable (notably on CI). A failed step
@@ -8228,7 +8207,7 @@ export int run_test_legs(std::span<const std::string> passthrough,
     legOpts.unreachableIsBuilt = true;
     for (auto& lp : legs) {
         auto& l = *lp;
-        if (json) std::println("{{\"leg\":{{\"triple\":\"{}\"}}}}", test_json_escape(l.triple));
+        if (json) std::println("{{\"leg\":{{\"triple\":\"{}\"}}}}", mcpp::libs::json_fields::escaped(l.triple));
         else mcpp::ui::info("Testing", std::format("on {}", l.triple));
         if (l.programsFailed) {
             mcpp::ui::error(std::format("the {} leg: the package's programs did not build", l.triple));
@@ -8239,7 +8218,7 @@ export int run_test_legs(std::span<const std::string> passthrough,
         if (l.packageError) {
             if (json)
                 std::println("{{\"error\":\"package\",\"compile_output\":\"{}\"}}",
-                             test_json_escape(l.packageError->diagnosticOutput));
+                             mcpp::libs::json_fields::escaped(l.packageError->diagnosticOutput));
             // A build error reported as it happened is named again here, where the
             // leg's section would otherwise be empty.
             if (!l.packageError->reported)
@@ -8616,7 +8595,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
             std::string list;
             for (auto i : who) {
                 if (!list.empty()) list += ',';
-                list += std::format("\"{}\"", test_json_escape(members[i].path));
+                list += std::format("\"{}\"", mcpp::libs::json_fields::escaped(members[i].path));
             }
             std::println("{{\"group_build\":{{\"group\":{},\"members\":[{}],\"build_ms\":{}}}}}",
                          s, list, tb.buildMs);
@@ -8657,7 +8636,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         } else if (slot.noMatch) {
             if (json)
                 std::println("{{\"error\":\"no-tests-matched\",\"filter\":\"{}\"}}",
-                             test_json_escape(patterns_text(testOpts.filters)));
+                             mcpp::libs::json_fields::escaped(patterns_text(testOpts.filters)));
             mcpp::ui::error(std::format("no tests match '{}'", patterns_text(testOpts.filters)));
             rc = 2;
         } else if (!slot.note.empty()) {
@@ -8671,7 +8650,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
                 sum.elapsedMs = tb.prepareMs + tb.buildMs;
                 if (json)
                     std::println("{{\"error\":\"package\",\"member\":\"{}\",\"compile_output\":\"{}\"}}",
-                                 test_json_escape(m.path), test_json_escape(slot.packageOutput));
+                                 mcpp::libs::json_fields::escaped(m.path), mcpp::libs::json_fields::escaped(slot.packageOutput));
                 mcpp::ui::error(std::format(
                     "member '{}': its package did not build, so its tests did not run", m.path));
                 if (!json && !slot.packageOutputShown) mcpp::ui::block(slot.packageOutput);

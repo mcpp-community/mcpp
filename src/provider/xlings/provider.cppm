@@ -10,6 +10,7 @@ import mcpp.provider.xlings;
 import mcpp.provider.xlings.subos_info;
 import mcpp.compat.legacy_dirs;
 import nlohmann.json;
+import mcpp.libs.json_fields;
 import mcpplibs.os.fs;
 
 export namespace mcpp::provider::xlings {
@@ -276,18 +277,15 @@ public:
             if (d.dataKind != "payload_status") continue;
             auto j = nlohmann::json::parse(d.payloadJson, nullptr, false);
             if (!j.is_object() || !j.contains("targets") || !j["targets"].is_array()) continue;
-            const auto str = [](const nlohmann::json& o, const char* k) {
-                return o.contains(k) && o[k].is_string() ? o[k].get<std::string>() : std::string{};
-            };
             for (const auto& t : j["targets"]) {
                 mcpp::provider::PayloadStatus ps;
-                ps.request = str(t, "request");
-                ps.ns = str(t, "namespace");
-                ps.name = str(t, "name");
-                ps.version = str(t, "version");
+                ps.request = mcpp::libs::json_fields::text(t, "request");
+                ps.ns = mcpp::libs::json_fields::text(t, "namespace");
+                ps.name = mcpp::libs::json_fields::text(t, "name");
+                ps.version = mcpp::libs::json_fields::text(t, "version");
                 if (t.contains("revision") && t["revision"].is_number_integer()) ps.revision = t["revision"].get<int>();
-                ps.dir = str(t, "payload_dir");
-                ps.origin = str(t, "origin");
+                ps.dir = mcpp::libs::json_fields::text(t, "payload_dir");
+                ps.origin = mcpp::libs::json_fields::text(t, "origin");
                 if (t.contains("installed_revision") && t["installed_revision"].is_number_integer())
                     ps.installedRevision = t["installed_revision"].get<int>();
                 ps.complete = t.value("complete", false);
@@ -300,7 +298,7 @@ public:
                 // behaviour it had.
                 ps.usable = t.contains("usable") ? t.value("usable", false) : ps.complete;
                 ps.current = t.contains("current") ? t.value("current", false) : ps.complete;
-                ps.error = str(t, "error");
+                ps.error = mcpp::libs::json_fields::text(t, "error");
                 out.push_back(std::move(ps));
             }
         }

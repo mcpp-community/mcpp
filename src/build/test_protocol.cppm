@@ -10,6 +10,7 @@ export module mcpp.build.test_protocol;
 
 import std;
 import nlohmann.json;
+import mcpp.libs.json_fields;
 import mcpp.invocation;   // MTEST_MONITOR, stated to the run (P10.1)
 
 export namespace mcpp::build::test_protocol {
@@ -287,23 +288,11 @@ std::map<std::string, int> Report::counts() const {
 
 namespace {
 
-std::string text(const nlohmann::json& e, const char* key) {
-    auto it = e.find(key);
-    return it != e.end() && it->is_string() ? it->get<std::string>() : std::string{};
-}
-
-int number(const nlohmann::json& e, const char* key) {
-    auto it = e.find(key);
-    return it != e.end() && it->is_number() ? it->get<int>() : 0;
-}
-
-std::vector<std::string> strings(const nlohmann::json& e, const char* key) {
-    std::vector<std::string> out;
-    auto it = e.find(key);
-    if (it == e.end() || !it->is_array()) return out;
-    for (const auto& v : *it)
-        if (v.is_string()) out.push_back(v.get<std::string>());
-    return out;
+using mcpp::libs::json_fields::text;
+using mcpp::libs::json_fields::texts;
+// A line number, or 0 when the event states none.
+int number(const nlohmann::json& e, std::string_view key) {
+    return static_cast<int>(mcpp::libs::json_fields::number(e, key).value_or(0));
 }
 
 std::vector<Bound> bounds_of(const nlohmann::json& e) {
@@ -336,15 +325,15 @@ take(Report& r, std::map<std::string, std::size_t>& open, const nlohmann::json& 
         r.spoke = true;
         r.level = number(e, "level");
         r.framework = text(e, "framework");
-        const auto selection = strings(e, "selection");
+        const auto selection = texts(e, "selection");
         r.selectsWithin = std::ranges::contains(selection, std::string("except"))
                        && std::ranges::contains(selection, std::string("optional"));
     } else if (kind == "case") {
         r.listed.push_back({id, text(e, "name"), text(e, "file"), number(e, "line"),
-                            text(e, "kind"), strings(e, "tags"), text(e, "expect"), bounds_of(e),
-                            strings(e, "resources"),
+                            text(e, "kind"), texts(e, "tags"), text(e, "expect"), bounds_of(e),
+                            texts(e, "resources"),
                             e.contains("timeout") && e["timeout"].is_number() ? e["timeout"].get<double>() : 0.0,
-                            strings(e, "uses")});
+                            texts(e, "uses")});
     } else if (kind == "component") {
         if (auto f = text(e, "fixture"); !f.empty()) r.fixtures.push_back(f);
     } else if (kind == "begin") {
@@ -352,7 +341,7 @@ take(Report& r, std::map<std::string, std::size_t>& open, const nlohmann::json& 
         r.cases.push_back({id, "", 0, "", {}});
         auto& c = r.cases.back();
         c.kind = text(e, "kind");
-        c.tags = strings(e, "tags");
+        c.tags = texts(e, "tags");
         c.bounds = bounds_of(e);
         if (auto t = e.find("t"); t != e.end() && t->is_number()) c.t = t->get<double>();
         return ReportReader::Change{r.cases.size() - 1, false};
@@ -416,7 +405,7 @@ take(Report& r, std::map<std::string, std::size_t>& open, const nlohmann::json& 
         (id.empty() ? r.steps : r.cases[case_of(r, open, id)].steps).push_back(std::move(st));
     } else if (kind == "exercise") {
         auto& into = id.empty() ? r.exercised : r.cases[case_of(r, open, id)].exercised;
-        for (auto& item : strings(e, "items"))
+        for (auto& item : texts(e, "items"))
             if (auto at = std::ranges::lower_bound(into, item); at == into.end() || *at != item)
                 into.insert(at, std::move(item));
     } else if (kind == "missing") {

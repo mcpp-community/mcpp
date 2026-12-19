@@ -206,6 +206,7 @@ module :private;
 
 import mcpp.toolchain.target_rows;   // the execution relations (N23)
 import mcpp.invocation;
+import mcpp.libs.json_fields;      // q(): a string in the plan event's JSON
 
 // ── implementation ──────────────────────────────────────────────────────────
 
@@ -230,25 +231,7 @@ void append(std::vector<std::string>& to, const std::vector<std::string>& from) 
     to.insert(to.end(), from.begin(), from.end());
 }
 
-std::string json_escape(std::string_view s) {
-    std::string o;
-    o.reserve(s.size() + 2);
-    for (char c : s) {
-        switch (c) {
-            case '"':  o += "\\\""; break;
-            case '\\': o += "\\\\"; break;
-            case '\n': o += "\\n"; break;
-            case '\t': o += "\\t"; break;
-            case '\r': o += "\\r"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) o += std::format("\\u{:04x}", int(c));
-                else o += c;
-        }
-    }
-    return o;
-}
-
-std::string q(std::string_view s) { return "\"" + json_escape(s) + "\""; }
+std::string q(std::string_view s) { return "\"" + mcpp::libs::json_fields::escaped(s) + "\""; }
 
 // An option that takes the next argument as its value (`--with`, `-L`): no
 // `=` and no `{}` of its own.
