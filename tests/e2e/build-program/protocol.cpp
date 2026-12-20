@@ -942,9 +942,13 @@ int main() {
             expect(e2e::contains(r.out, value)) << flavor << ": " << s::text(r);
         }
         std::set<std::string> instances;
-        for (const auto& f : s::find_files(app.at("target"), "s1101gen-part\\.gcm"))
+        std::string found;
+        for (const auto& f : s::find_files(app.at("target"), "s1101gen-part\\.gcm")) {
             instances.insert(f.parent_path().filename().generic_string());
-        expect(eq(instances.size(), std::size_t{2})) << "the partitions of two program directories share one instance";
+            found += "\n  " + f.generic_string();
+        }
+        expect(eq(instances.size(), std::size_t{2}))
+            << "the partitions of two program directories share one instance, or one value made two:" << found;
     };
 
     "958 a build program runs again when its output is gone"_test[s::gcc] = [] {

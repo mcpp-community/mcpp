@@ -41,9 +41,14 @@ jobs:
           set -euo pipefail
           # A network namespace needs root here (the runner restricts unprivileged
           # user namespaces); the build inside it runs as the runner's user.
+          # sudo's environment is the one stated here, so the job's provider is stated with it:
+          # without it the home reused the runner's ~/.xlings, which a cache restored from
+          # another job's (release-build's) made unable to install gcc-specs-config offline
+          # (2026-12-20), where a fresh one could.
           sudo unshare --net -- sudo -u "$(id -un)" env \
             PATH="$PATH" HOME="$HOME" \
             MCPP_HOME="$RUNNER_TEMP/home-offline" \
+            MCPP_XLINGS_PROVIDER="$MCPP_XLINGS_PROVIDER" \
             bash -c 'set -euo pipefail
               if curl -sS -m 5 https://github.com > /dev/null 2>&1; then echo "::error::the namespace reaches the network"; exit 1; fi
               "$0" fetch --from "$1" --offline

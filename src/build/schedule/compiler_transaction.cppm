@@ -55,7 +55,9 @@ std::expected<fs::path,std::string> output_identity(const fs::path& path);
 std::string spelling(const fs::path& path);
 fs::path named(std::string_view path);
 fs::path suffix(const fs::path& path,std::string_view tail);
-std::optional<long long> journal_time(fs::file_time_type time);
+// A regular file's identity in a record: its size and its modification time in nanoseconds since
+// 1970, as the system states them (mcpplibs.os `stamp_of`), so that every engine names one file
+// alike.
 std::optional<Fields> identity(const fs::path& path);
 bool copy_atomic(const fs::path& from,const fs::path& to);
 struct Attempt {
@@ -426,28 +428,19 @@ fs::path named(std::string_view path) { return mcpp::home::from_utf8(path); }
 
 fs::path suffix(const fs::path& path,std::string_view tail) { return named(spelling(path)+std::string(tail)); }
 
-std::optional<long long> journal_time(fs::file_time_type time) {
-    // libc++ uses a wider file-clock representation. The v1 journal accepts
-    // signed 64-bit ticks; never truncate a timestamp into a different identity.
-    using Rep=fs::file_time_type::duration::rep;
-    const Rep ticks=time.time_since_epoch().count();
-    if constexpr(std::numeric_limits<Rep>::digits>std::numeric_limits<long long>::digits) {
-        if(ticks>static_cast<Rep>(std::numeric_limits<long long>::max()))return {};
-        if constexpr(std::numeric_limits<Rep>::is_signed)
-            if(ticks<static_cast<Rep>(std::numeric_limits<long long>::min()))return {};
-    }
-    return static_cast<long long>(ticks);
-}
-
 std::optional<Fields> identity(const fs::path& path) {
     if(path.empty())return Fields{"", ""};
     std::error_code ec;
     const auto status=fs::symlink_status(path,ec);
     if(ec||status.type()!=fs::file_type::regular)return {};
-    const auto size=fs::file_size(path,ec);if(ec)return {};
-    const auto time=fs::last_write_time(path,ec);if(ec)return {};
-    const auto ticks=journal_time(time);if(!ticks)return {};
-    return Fields{std::to_string(size),std::to_string(*ticks)};
+    // NOT THE STANDARD LIBRARY'S FILE CLOCK, whose epoch and ticks are the library's: libstdc++'s
+    // clock is not the system's and libc++'s ticks are 128-bit. The release form (libc++, an ok
+    // image) certified its outputs in its ticks, a root built with libstdc++ read the same files
+    // in its own, and recovery withdrew every output of a successful run
+    // (DetachLifetime/ActualGccMixedCapacityUsesOwnedUnits, 2026-12-20).
+    const auto stamp=os::fs::stamp_of(path,false);if(!stamp)return {};
+    if(stamp->modified_ns>static_cast<std::uint64_t>(std::numeric_limits<long long>::max()))return {};
+    return Fields{std::to_string(stamp->size),std::to_string(stamp->modified_ns)};
 }
 
 bool copy_atomic(const fs::path& from,const fs::path& to) {

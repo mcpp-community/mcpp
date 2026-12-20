@@ -49,25 +49,25 @@ struct Transaction {
 };
 }
 
-UTest journal_time_preserves_signed_ticks_at_both_boundaries{"CompilerTransaction/JournalTimePreservesSignedTicksAtBothBoundaries", [] {
-    using Duration=fs::file_time_type::duration;
-    using Rep=Duration::rep;
-    for(const auto value:{std::numeric_limits<long long>::min(),-1LL,0LL,1LL,std::numeric_limits<long long>::max()}) {
-        const auto stamp=tx::journal_time(fs::file_time_type{Duration{static_cast<Rep>(value)}});
-        expect(fatal(bool(stamp)));expect(eq(*stamp, value));
-        expect(bool(tx::output_stamp("1",std::to_string(*stamp))));
-    }
-    if constexpr(std::numeric_limits<Rep>::digits>std::numeric_limits<long long>::digits) {
-        auto above=static_cast<Rep>(std::numeric_limits<long long>::max());++above;
-        auto below=static_cast<Rep>(std::numeric_limits<long long>::min());--below;
-        expect(!tx::journal_time(fs::file_time_type{Duration{above}}));
-        expect(!tx::journal_time(fs::file_time_type{Duration{below}}));
-    }
+// A file's identity is the system's stamp, nanoseconds since 1970: a record one engine writes names
+// the file as an engine built with another standard library reads it (libstdc++'s file clock is not
+// the system clock, libc++'s ticks are 128-bit; the release form's records were read as other files).
+UTest identity_is_the_system_stamp{"CompilerTransaction/IdentityIsTheSystemStamp", [] {
+    Transaction t;std::ofstream(t.bmi)<<"a BMI";
+    const auto stamp=mcpplibs::os::fs::stamp_of(t.bmi,false);expect(fatal(bool(stamp)));
+    const auto id=tx::identity(t.bmi);expect(fatal(bool(id)));
+    expect(eq((*id)[0], std::to_string(stamp->size)));
+    expect(eq((*id)[1], std::to_string(stamp->modified_ns)));
+    expect(bool(tx::output_stamp((*id)[0],(*id)[1])));
+    const auto now=std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto written=std::stoll((*id)[1]);
+    expect(written>0&&written<=now) << "nanoseconds since 1970, not a file clock's ticks: " << written;
 }};
 UTest prepared_identity_round_trips_the_actual_file_timestamp{"CompilerTransaction/PreparedIdentityRoundTripsTheActualFileTimestamp", [] {
     Transaction t;const auto prepared=t.prepare();
-    const auto ticks=tx::journal_time(fs::last_write_time(t.bmi));expect(fatal(bool(ticks)));
-    expect(eq(prepared.before_time, std::to_string(*ticks)));
+    const auto stamp=mcpplibs::os::fs::stamp_of(t.bmi,false);expect(fatal(bool(stamp)));
+    expect(eq(prepared.before_time, std::to_string(stamp->modified_ns)));
     const auto loaded=tx::Attempt::load(prepared.directory);expect(fatal(bool(loaded)));
     expect(bool(loaded->before_present));expect(eq(loaded->before_time, prepared.before_time));
     expect(bool(tx::validate(*loaded)));
