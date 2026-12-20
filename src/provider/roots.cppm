@@ -23,10 +23,17 @@ inline constexpr std::string_view kOwner = "mcpp";
 // escapes undone), each once, as `<store-name>/<version>`.
 std::vector<std::string> named_in(std::string_view text);
 
-// The payloads of `store` that `text` names, as above. `windowsNames`: the
-// store is found as Windows compares names, `\` and `/` alike and letters
-// without regard to case; the two components are read as the text spells them.
-std::vector<std::string> named_in(std::string_view text, const std::filesystem::path& store, bool windowsNames);
+// How the host compares names: whether `\` separates components as `/` does,
+// and whether letters compare without regard to case.
+struct NameRules {
+    bool backslashSeparates = false;
+    bool caseInsensitive = false;
+};
+
+// The payloads of `store` that `text` names, as above: the store is found as
+// `rules` compare names, and the two components are read as the text spells
+// them.
+std::vector<std::string> named_in(std::string_view text, const std::filesystem::path& store, NameRules rules);
 
 // Hold the payloads of the build in `outputDir`: with `graphText`, the ones
 // it names, recorded in `roots.list` beside it; without, the ones the record
@@ -162,24 +169,29 @@ fs::path root_name(const fs::path& storeName, const fs::path& version) {
 std::vector<std::string> named_in(std::string_view text) {
     const auto s = store();
     if (!s) return {};
-    return named_in(text, *s, mcpplibs::os::host() == mcpplibs::os::platform::windows);
+    // The host's rules as mcpplibs.os reads them, asked when mcpp runs (an ok
+    // image runs on several systems).
+    const NameRules rules{
+        .backslashSeparates = mcpplibs::os::fs::generic("a\\b") == "a/b",
+        .caseInsensitive = mcpplibs::os::conventions().case_insensitive_names,
+    };
+    return named_in(text, *s, rules);
 }
 
-std::vector<std::string> named_in(std::string_view text, const fs::path& store, bool windowsNames) {
+std::vector<std::string> named_in(std::string_view text, const fs::path& store, NameRules rules) {
     std::vector<std::string> out;
     const auto plain = unescape_ninja(text);
-    // ON WINDOWS ONE STORE HAS SEVERAL SPELLINGS IN ONE GRAPH. mcpp as an ok
-    // image keeps the reused home as the machine's xlings names it
-    // (`C:\Users\...\.xlings`) and joins `/data/xpkgs` to it, while the graph
-    // names the toolchain `C:/Users/.../.xlings/data/xpkgs/...`: no root was
-    // registered (ci-reuse, windows-2025, 2026-12-20). The store is looked for
-    // as the system compares names; folding keeps every byte's offset, so the
-    // payload is read from the graph's own text.
-    const auto fold = [windowsNames](std::string t) {
-        if (!windowsNames) return t;
+    // ONE STORE HAS SEVERAL SPELLINGS IN ONE GRAPH where `\` separates. mcpp as
+    // an ok image on Windows keeps the reused home as the machine's xlings
+    // names it (`C:\Users\...\.xlings`) and joins `/data/xpkgs` to it, while
+    // the graph names the toolchain `C:/Users/.../.xlings/data/xpkgs/...`: no
+    // root was registered (ci-reuse, windows-2025, 2026-12-20). The store is
+    // looked for as the host compares names; folding keeps every byte's
+    // offset, so the payload is read from the graph's own text.
+    const auto fold = [rules](std::string t) {
         for (auto& c : t) {
-            if (c == '\\') c = '/';
-            else if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            if (rules.backslashSeparates && c == '\\') c = '/';
+            else if (rules.caseInsensitive && c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
         }
         return t;
     };
