@@ -1,0 +1,67 @@
+name: probe ecosystem on windows
+
+# TEMPORARY (design 2026-12-18 §11.1, W19; mcpp#1108): the released ecosystem on Windows, as a user
+# gets it: xlings from the published install script, gcc and mcpp from the index, and mcpp's
+# first run with each toolchain a Windows on ARM64 user can take. Removed with the probe pull
+# request.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  eco:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: xlings from the install script
+        run: |
+          irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 | iex
+          $bin = Join-Path $env:USERPROFILE ".xlings\subos\default\bin"
+          $bin >> $env:GITHUB_PATH
+          & "$bin\xlings.exe" --version
+      - name: gcc from the index, and its removal
+        run: |
+          xlings install gcc -y
+          gcc --version
+          xlings remove gcc -y
+          xlings install gcc -y
+          gcc --version
+      - name: mcpp from the index
+        run: |
+          xlings install mcpp -y
+          mcpp --version
+      - name: A project that imports std, with each toolchain
+        shell: bash
+        run: |
+          set +e
+          p="$(cygpath -u "$RUNNER_TEMP")/hello"; mkdir -p "$p/src"; cd "$p"
+          printf '[package]\nname = "hello"\nversion = "0.1.0"\n\n[targets.hello]\nkind = "bin"\nmain = "src/main.cpp"\n' > mcpp.toml
+          printf 'import std;\nint main() { try { throw std::runtime_error("across"); } catch (const std::exception& e) { std::println("hello {}", e.what()); } }\n' > src/main.cpp
+          fail=0
+          one() {
+            local label="$1"; shift
+            rm -rf target
+            mcpp run "$@" > "out-$label.txt" 2>&1; local rc=$?
+            echo "== $label ($*): rc=$rc"
+            grep -E "hello across|error|First run|Default|note:" "out-$label.txt" | head -12
+            grep -q "hello across" "out-$label.txt" || fail=1
+          }
+          one default
+          mcpp why toolchain 2>&1 | head -20
+          if [ "${{ matrix.runner }}" = windows-11-arm ]; then
+            one gcc --toolchain gcc@17.0.0-2026.12.19
+            one gnu-llvm --target aarch64-windows-gnu
+          else
+            one gcc --toolchain gcc@16.2.0
+          fi
+          exit $fail
