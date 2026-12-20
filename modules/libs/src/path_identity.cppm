@@ -118,11 +118,42 @@ bool present(const fs::path& p) {
     return fs::exists(p, ec);
 }
 
+// A NAME'S ROOT, PARENT AND COMPONENTS IN THE HOST'S RULES. A native build's standard library
+// reads names by the rules of the system it was built for, which is the host's; an ok image's
+// reads them by POSIX's on every system, where `D:/a` has no root and its parents end at `D:`, so
+// there they are mcpplibs.os's (mcpp#1115 W1: asked whether a directory lay within another on
+// Windows, the walk reached `/a/...`, a name without its drive).
+fs::path root_of(const fs::path& p) {
+    if constexpr (mcpplibs::os::is_image) return ofs::from_utf8(ofs::root(p));
+    else return p.root_path();
+}
+
+fs::path parent_of(const fs::path& p) {
+    if constexpr (mcpplibs::os::is_image) return ofs::from_utf8(ofs::parent(p));
+    else return p.parent_path();
+}
+
+std::vector<fs::path> components(const fs::path& p) {
+    std::vector<fs::path> out;
+    if constexpr (mcpplibs::os::is_image) {
+        const auto g = ofs::generic(p);
+        std::string_view rest = std::string_view(g).substr(ofs::root(p).size());
+        while (!rest.empty()) {
+            const auto slash = rest.find('/');
+            if (const auto part = rest.substr(0, slash); !part.empty()) out.push_back(ofs::from_utf8(part));
+            rest = slash == std::string_view::npos ? std::string_view{} : rest.substr(slash + 1);
+        }
+    } else {
+        for (auto const& c : p.relative_path()) out.push_back(c);
+    }
+    return out;
+}
+
 // The deepest part of `p` that exists, and what follows it.
 std::pair<fs::path, fs::path> existing_part(const fs::path& p) {
     fs::path node = p, tail;
     while (!node.empty() && !present(node)) {
-        const auto parent = node.parent_path();
+        const auto parent = parent_of(node);
         if (parent == node) break;
         tail = tail.empty() ? node.filename() : node.filename() / tail;
         node = parent;
@@ -133,6 +164,7 @@ std::pair<fs::path, fs::path> existing_part(const fs::path& p) {
 }  // namespace
 
 fs::path given(const fs::path& p) {
+    if constexpr (mcpplibs::os::is_image) return ofs::from_utf8(ofs::generic(ofs::absolute(p)));
     std::error_code ec;
     auto abs = fs::absolute(p, ec);
     auto out = (ec ? p : abs).lexically_normal();
@@ -147,15 +179,15 @@ std::string key(const fs::path& p) { return text(given(p)); }
 
 fs::path resolved(const fs::path& p) {
     const auto start = given(p);
-    fs::path out = start.root_path();
+    fs::path out = root_of(start);
     std::deque<fs::path> rest;
-    for (auto const& c : start.relative_path()) rest.push_back(c);
+    for (auto const& c : components(start)) rest.push_back(c);
     int hops = 0;
     while (!rest.empty()) {
         const auto c = std::move(rest.front());
         rest.pop_front();
         if (c.empty() || c == ".") continue;
-        if (c == "..") { out = out.parent_path(); continue; }
+        if (c == "..") { out = parent_of(out); continue; }
         auto next = out / c;
         auto link = ofs::read_link(next);
         if (!link) {
@@ -167,11 +199,12 @@ fs::path resolved(const fs::path& p) {
         }
         if (++hops > kLinkHops) return start;
         const auto target = ofs::from_utf8(*link);
-        const auto rel = target.relative_path();
+        const auto rel = components(target);
         rest.insert(rest.begin(), rel.begin(), rel.end());
-        if (target.has_root_path()) out = target.root_path();
+        if (const auto top = root_of(target); !top.empty()) out = top;
     }
-    return out.lexically_normal();
+    if constexpr (mcpplibs::os::is_image) return ofs::from_utf8(ofs::generic(out));
+    else return out.lexically_normal();
 }
 
 bool same(const fs::path& a, const fs::path& b) {
@@ -205,10 +238,10 @@ std::optional<fs::path> beneath(const fs::path& p, const fs::path& dir) {
     // root spelled otherwise (a drive alias) names `dir` when the entry beneath it on the way
     // to `p` is the entry of that name beneath `dir`.
     fs::path below;
-    for (auto at = rp; id && !at.empty(); at = at.parent_path()) {
-        if (at == at.root_path() || at.parent_path() == at) {
+    for (auto at = rp; id && !at.empty(); at = parent_of(at)) {
+        if (at == root_of(at) || parent_of(at) == at) {
             const auto twin = rd / below.filename();
-            if (!below.empty() && !ofs::same(at, rd.root_path()) && present(twin)) {
+            if (!below.empty() && !ofs::same(at, root_of(rd)) && present(twin)) {
                 const auto a = ofs::identity_of(below), b = ofs::identity_of(twin);
                 if (a && b && *a == *b) return rp.lexically_relative(at);
                 if ((!a || !b) && unread.empty()) unread = (a ? b : a).error().message();

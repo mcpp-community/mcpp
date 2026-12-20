@@ -734,6 +734,38 @@ cxxflags = ["-fno-plt"]
             expect(fatal(e2e::contains(line, "/okrun"))) << "B: an image's engine is not started by its runner as okrun: " << line;
     };
 
+    "1199 a project below its path dependency builds strictly"_test[s::gcc] = [] {
+        // mcpp#1115 W1, W2b: a template built inside the checkout it depends on by path, as a
+        // collection's CI builds its templates. On Windows the release form asked whether the
+        // checkout lay within the project with a name that had lost its drive (an image's standard
+        // library reads names by POSIX's rules) and `--strict` failed on the degradation; with an
+        // xlings project file in the checkout, the installs of the build took the checkout's
+        // project. A: `mcpp build --strict` succeeds; B: no question of identity is left
+        // undecided; C: nothing in the checkout outside `target/` changes. In the `full` tier the
+        // program under test is the release form.
+        const auto top = s::case_dir() / "checkout";
+        s::project co(top, {{"mcpp.toml", "[package]\nname    = \"dep\"\nversion = \"0.1.0\"\n\n[targets.dep]\nkind = \"lib\"\n"},
+                            {"src/dep.cppm", "export module dep1199;\nexport int dep_value() { return 7; }\n"},
+                            {"xlings.toml", "[dependencies]\n"}});
+        s::project q(top / "target" / "templates" / "q",
+                     {{"mcpp.toml", "[package]\nname    = \"q\"\nversion = \"0.1.0\"\n\n[targets.q]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n\n"
+                                    "[dependencies]\ndep = { path = \"../../..\" }\n"},
+                      {"src/main.cpp", "import std;\nimport dep1199;\nint main() { std::println(\"{}\", dep_value()); }\n"}});
+        const auto listing = [&] {
+            std::set<std::string> names;
+            for (auto it = fs::recursive_directory_iterator(top); it != fs::recursive_directory_iterator(); ++it) {
+                if (it->path().filename() == "target") { it.disable_recursion_pending(); continue; }
+                names.insert(it->path().lexically_relative(top).generic_string());
+            }
+            return names;
+        };
+        const auto before = listing();
+        const auto r = q.mcpp({"build", "--strict"});
+        expect(fatal(e2e::succeeded(r))) << "A: a project below its path dependency does not build strictly\n" << s::text(r);
+        expect(s::lacks(s::text(r), "could not be read")) << "B: a question of identity was left undecided\n" << s::text(r);
+        expect(listing() == before) << "C: the checkout changed outside target/";
+    };
+
     "861 concurrent compiles plan what serial compiles plan"_test[s::unix_shell] = [] {
         // A workspace built at -j 4 writes the same build.ninja files and build-program caches
         // as at -j 1 (A), runs the same three build programs in the same order (B), core's first,

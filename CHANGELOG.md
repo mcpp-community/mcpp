@@ -40,6 +40,22 @@
   clang rows do, reads a unit whose imports stand inside a preprocessor condition (mcpp#1111), and
   archives with the payload's archiver rather than `ar` from PATH. On the MSVC row the plan reads such
   a unit with `cl /scanDependencies` and the toolchain's environment, where it refused it before.
+- On Windows the released image takes a path apart by Windows' rules again (mcpp#1115). Its standard
+  library reads `D:/a/b` by POSIX rules, where the name has no root, so a question of whether one
+  directory lies within another lost the drive and was asked of `/a/b`: `mcpp build --strict` of a
+  project below its path dependency failed with "could not be read". `mcpp.libs.path_identity` takes
+  the root and the parent of a name from mcpplibs.os (`fs::root`, `fs::parent`, 0.4.18), which follow
+  the host in both forms (SPEC-020).
+- A failing `std` module precompile reports the compiler's diagnostics and names a known cause
+  (mcpp#1115). The precompile's standard error reached only the terminal, so the message carried an
+  empty output and the notes for the Windows on ARM64 `_alloca` defect and for a non-ASCII path were
+  never printed, from a build program or otherwise. Both streams are kept; the message holds them and
+  the note.
+- mcpp's calls into xlings no longer take a project from the working directory, and the download
+  bounds mcpp states reach the transfer (mcpp#1115; xlings 2026.12.21.1). A build below a checkout
+  whose `xlings.toml` declared indices or packages had its installs read in that project; a source
+  that sent no byte held an install for 45 s and failed it before the next source was tried, because
+  the bounds were given to child processes only.
 
 ### Changed
 

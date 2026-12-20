@@ -46,6 +46,11 @@ struct StdModule {
 
 struct StdModError { std::string message; };
 
+// The note a failed precompile of the std module carries after its diagnostics, where they name
+// a known cause (a non-ASCII path in gcc's module mapper; the UP-18 defect of clang with Visual
+// Studio 2026's STL for aarch64), else empty. `diagnostics` are both of the compiler's streams.
+std::string precompile_failure_note(std::string_view diagnostics, std::string_view command);
+
 // WHAT ensure_built WOULD BUILD, WITHOUT BUILDING IT.
 //
 // The cache directory, the artifact paths and the build commands are all
@@ -127,37 +132,21 @@ std::expected<std::string, StdModError> run_capture_command(
     const std::string& cmd,
     const std::vector<std::pair<std::string, std::string>>& env,
     mcpplibs::os::text::encoding text) {
-    auto r = mcpp::run::capture_shell(cmd, env, text);
+    // BOTH STREAMS ARE READ (mcpp#1115 W3). A compiler writes its diagnostics on its standard
+    // error, which went to the terminal while only the standard output was read: the notes that
+    // name a known cause from the diagnostics (precompile_failure_note) never saw them, on any path that precompiles
+    // the std module (a build program's as the project's). The standard error of a precompile
+    // that succeeds is shown as before.
+    const auto sh = mcpp::run::shell(cmd);
+    auto r = mcpp::run::execute(sh.argv, {.env = env, .streams = mcpp::run::Streams::output_error_kept,
+                                          .one_string = sh.one_string, .text = text});
+    if (r.exit_code == 0 && !r.error_output.empty()) mcpp::ui::block(r.error_output);
+    if (r.exit_code != 0 && r.output.empty()) r.output = std::move(r.error_output);
+    else if (r.exit_code != 0 && !r.error_output.empty()) r.output += "\n" + r.error_output;
     if (r.exit_code != 0) {
         // Include the command: its --sysroot/-isystem flags are the first
         // thing needed to diagnose header-resolution failures.
-        std::string note;
-        // GCC'S MODULE MAPPER CANNOT CARRY A NON-ASCII PATH. Its protocol
-        // (libcody) quotes a header's path into an `INCLUDE-TRANSLATE`
-        // request and cannot parse its own encoding of a byte outside ASCII,
-        // so every `#include` of the standard library fails with
-        // `malformed string` when the toolchain lives under such a path --
-        // measured with gcc 16.1.0 under `/tmp/家/` (a path with a space
-        // builds). The cause is the path, and the message says so.
-        if (r.output.find("malformed string") != std::string::npos
-            && r.output.find("INCLUDE-TRANSLATE") != std::string::npos
-            && std::ranges::any_of(cmd, [](char c) { return static_cast<unsigned char>(c) >= 0x80; }))
-            note = "\nnote: gcc's module mapper cannot carry a path outside ASCII, and this "
-                   "toolchain's path has one (the mcpp home, or the tree it was named by).\n"
-                   "      Put the home on an ASCII path (`mcpp self init --home <dir>`), or build "
-                   "with llvm, whose modules do not go through that protocol.";
-        // CLANG AND THE MSVC STL OF VISUAL STUDIO 2026 FOR ARM64. clang 23.1.3
-        // stops in the UCRT's malloc.h, which the STL's <exception> includes in
-        // the module's purview and which declares _alloca once: measured with
-        // MSVC 14.52.37025 for aarch64-pc-windows-msvc on x86_64 and ARM64
-        // machines; x86_64 with the same headers, and Visual Studio 2022's STL
-        // for aarch64, build (design 2026-12-18 VW5; an LLVM defect, mcpp#1027).
-        else if (r.output.find("declaration of '_alloca' in the global module follows declaration in module std")
-                 != std::string::npos)
-            note = "\nnote: clang does not precompile this Visual Studio's std module for "
-                   "aarch64-pc-windows-msvc (an LLVM defect, mcpp#1027).\n"
-                   "      Build with Visual Studio's compiler (`--toolchain msvc@system`, the "
-                   "default of Windows on ARM64), or for `aarch64-windows-gnu`.";
+        const auto note = precompile_failure_note(r.output, cmd);
         return std::unexpected(StdModError{
             std::format("std module precompile failed (rc={}):\n{}\ncommand: {}{}",
                         r.exit_code, r.output, cmd, note)});
@@ -167,8 +156,8 @@ std::expected<std::string, StdModError> run_capture_command(
 
 // A precompile of the MSVC STL's std module that cannot succeed because the
 // compiler does not support coroutines on this MSVC ABI says so after the
-// error (mcpp.toolchain.msvc_coroutines). Decided from the command: the
-// compiler's diagnostics reach the terminal, not this message.
+// error (mcpp.toolchain.msvc_coroutines). Decided from the command, which
+// states the ABI whatever the compiler printed.
 StdModError with_coroutine_note(StdModError e) {
     e.message += msvc_coroutines::std_module_advice(e.message);
     return e;
@@ -302,6 +291,36 @@ std::expected<std::string, StdModError> run_commands(
 }
 
 } // namespace
+
+std::string precompile_failure_note(std::string_view diagnostics, std::string_view command) {
+    // GCC'S MODULE MAPPER CANNOT CARRY A NON-ASCII PATH. Its protocol
+    // (libcody) quotes a header's path into an `INCLUDE-TRANSLATE`
+    // request and cannot parse its own encoding of a byte outside ASCII,
+    // so every `#include` of the standard library fails with
+    // `malformed string` when the toolchain lives under such a path --
+    // measured with gcc 16.1.0 under `/tmp/家/` (a path with a space
+    // builds). The cause is the path, and the message says so.
+    if (diagnostics.find("malformed string") != std::string_view::npos
+        && diagnostics.find("INCLUDE-TRANSLATE") != std::string_view::npos
+        && std::ranges::any_of(command, [](char c) { return static_cast<unsigned char>(c) >= 0x80; }))
+        return "\nnote: gcc's module mapper cannot carry a path outside ASCII, and this "
+               "toolchain's path has one (the mcpp home, or the tree it was named by).\n"
+               "      Put the home on an ASCII path (`mcpp self init --home <dir>`), or build "
+               "with llvm, whose modules do not go through that protocol.";
+    // CLANG AND THE MSVC STL OF VISUAL STUDIO 2026 FOR ARM64. clang 23.1.3
+    // stops in the UCRT's malloc.h, which the STL's <exception> includes in
+    // the module's purview and which declares _alloca once: measured with
+    // MSVC 14.52.37025 for aarch64-pc-windows-msvc on x86_64 and ARM64
+    // machines; x86_64 with the same headers, and Visual Studio 2022's STL
+    // for aarch64, build (design 2026-12-18 VW5; an LLVM defect, mcpp#1027).
+    if (diagnostics.find("declaration of '_alloca' in the global module follows declaration in module std")
+        != std::string_view::npos)
+        return "\nnote: clang does not precompile this Visual Studio's std module for "
+               "aarch64-pc-windows-msvc (an LLVM defect, mcpp#1027).\n"
+               "      Build with Visual Studio's compiler (`--toolchain msvc@system`, the "
+               "default of Windows on ARM64), or for `aarch64-windows-gnu`.";
+    return {};
+}
 
 std::filesystem::path default_cache_root() {
     // Single resolver (#311). This used to be a private copy of the home
