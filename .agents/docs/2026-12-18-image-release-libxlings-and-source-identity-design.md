@@ -1138,7 +1138,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | X8 | 作用域的原子操作（位置作为值、安装而不激活、`[[index]]` 的目录与 store、回答 home）与只读体检的接口能力 | xlings | X4、P1 | P1 列出的缺项全部有能力与用例 | 完成（M7 补入按声明与锁安装的 `install::declared`、由 bundle 建立 home，协议 1.24）：`Home::project`（声明与状态目录分别给出，home 的已知项目记录状态目录）；安装而不激活与按路径查询沿用既有的选项；`[[index]]` 按 `index_repos` 的形状读，`dir` 与 `store` 已在其中；只读体检沿用 `self_doctor` 能力 |
 | X9 | 库与接口同词表：缺的接口能力、两种方式的一致性测试 | xlings | X4、X8 | 一致性测试通过并进 CI | 完成：七个读操作两种方式的记录一致；新增能力十三个，协议 1.22 |
 | X11 | xlings#780 的第 1、2、3、5、6、7、8 项（§5.14） | xlings | — | §5.14 每项的验证 | 完成：各项的测试本地通过；第 6 项在下一次复现之前保持打开（报告里会有栈）；第 8 项的校验对上一个发布不成立，见 §10 |
-| X10 | 规范、接口清单；合入并发布 | xlings | X2 至 X9、X11、I2 | CI 全绿、自审、发布 | 进行中：版本 2026.12.19.1，xlings#782 并入（§5.14 第 9 项），CI 运行中 |
+| X10 | 规范、接口清单；合入并发布 | xlings | X2 至 X9、X11、I2 | CI 全绿、自审、发布 | 完成：2026.12.19.1（xlings#781，#782 并入，§5.14 第 9 项）；2026.12.20.1（xlings#783：Windows on ARM64、按架构的版本、flavor、`mcpplibs.os` 0.4.16） |
 | M0 | 依赖对齐：集合 `mcpplibs.mwrap`、`cmdline` 0.6.0、`os` 0.4.14、默认平台 0.33.x、自举 2026.12.13.2 | mcpp | — | 全量构建 | 完成：GCC `--strict` 构建通过 |
 | M1 | 来源身份（D12 至 D15）与六个 issue 的用例 | mcpp | — | 各 issue 的复现成为通过的用例 | 完成：#1089、#1098、#1099、#1088、#1101 各有用例；#1008 不再复现（V8） |
 | M2 | 头目录的系统属性 | mcpp | M1 | V7 | 完成：系统属性按来源；层的供给者编译自己时保持 `-I`；本地 e2e 通过（V7 的本地部分） |
@@ -1155,7 +1155,7 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 | M13 | 发布的四段、全部取包的 workflow、渠道的工具 | mcpp | M9、M10 | 候选在五个宿主上通过 bundle 与 okb 两条入口 | 实现完成（§5.6）：打包与候选、清单模式 2 与本仓库的五个读者、install.sh、镜像、取发布物的各处、全新安装车道；候选的实机结果待 CI |
 | H1 | Homebrew 的 formula 取 bundle，更新脚本按形态写发布块 | homebrew-mcpp | M13 | tap 的 CI；发布后的更新写出 bundle 形态，`macos-brew-fresh` 车道通过 | 合入：mcpp-community/homebrew-mcpp#1（formula 取 bundle，更新脚本按形态写发布块）；发布后的更新与 `macos-brew-fresh` 在 Z1 |
 | N1 | Nix 的 flake 读清单模式 1 与 2 | nix-mcpp | M13 | flake 的 CI；发布后的 bump 构建并运行 | 合入：mcpp-community/nix-mcpp#1（模式 2 的发布取 bundle，模式 1 保留归档）；发布后的核对在 Z1 |
-| M14 | 规范、两种语言的文档、CHANGELOG、版本；libxlings 换成标签；合入并发布 | mcpp | 以上全部、X10、H1、N1 | CI 全绿、自审、发布；发布开出索引的 PR | 进行中：版本 2026.12.20.1（修订 15 统一；先定为 2026.12.19.1，那个版本号由 xlings 先发布），文档与规范中的 Unreleased 换成版本 |
+| M14 | 规范、两种语言的文档、CHANGELOG、版本；libxlings 换成标签；合入并发布 | mcpp | 以上全部、X10、H1、N1 | CI 全绿、自审、发布；发布开出索引的 PR | 完成：版本 2026.12.20.1（修订 15 统一；先定为 2026.12.19.1，那个版本号由 xlings 先发布），文档与规范中的 Unreleased 换成版本，libxlings 钉 `v2026.12.20.1` |
 | G1 | §5.11 第 5 至 8 条；`dist-apple` 的文档 | mcpp-plugins | 开发无依赖；合入在 M14 之后 | 以发布的 mcpp 验证 | 进行中：mcpp-plugins#83（0.32.0：签名的事实来自环境、`--format ipa`、设备运行器 0.2.0）；第 7、8 条在 xim-pkgindex#2161（apple-device-tools 0.2.0） |
 | K1 | `mcpp` 条目改为 okb | xim-pkgindex | M13（recipe）、M14（条目） | 从索引安装到新版本，初始化时复用安装它的 home | 进行中：recipe 的 install 与 config 接受 okb，autoupdate 指向 okb，索引的客户端下限提到 2026.12.19.1；版本条目由发布写出。本地实测发现 xlings 入口与镜像的两处缺陷（§5.14 第 10 项），修正在 xlings 的 PR |
 | U1 | 新版本的提示与 `mcpp self update`（§5.15）：端口的查询、状态文件、只对 xlings 安装的判断与固定的判断、补救命令收为一个函数、`self update` 经 xlings、`notices.update` 键、规范与两种语言的文档 | mcpp | 无 | 单元与 e2e（§5.15 的验证） | 已实现（SPEC-010 §7、docs/25 §7） |

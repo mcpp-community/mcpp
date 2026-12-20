@@ -100,6 +100,11 @@
 
 ### Changed
 
+- The linked libxlings is xlings 2026.12.20.1's: a package the registry installs with no version
+  named, a range or `latest` is answered among the versions of the machine's architecture, and a
+  program registered under a flavor (`gcc 16.1.0-musl`, `java 25.0.4-zulu`) is told from the
+  unflavored line of its name (libxpkg 0.0.79, xpkg §4.4 and §7.2).
+
 - The JSON mcpp reads from other programs and writes as text has one reader and one escaping,
   `mcpp.libs.json_fields` over `nlohmann.json`: xlings' events (one parse per line, the typed event every
   consumer reads), a test program's protocol, the test schedule, build records, a library's module
