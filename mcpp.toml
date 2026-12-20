@@ -67,7 +67,7 @@ mcpplibs.mwrap = { version = "2026.12.17.1", features = ["libc", "zlib", "zstd",
 mcpplibs.os = "0.4.17"
 # xlings as a library: the provider's in-process transport (design 2026-12-18 D4, D5). Its own
 # packages (base's luban.*, xlings' modules) are its transitive dependencies, never named here.
-xlings.libxlings = { git = "https://github.com/openxlings/xlings", tag = "v2026.12.20.1" }
+xlings.libxlings = { git = "https://github.com/openxlings/xlings", tag = "v2026.12.20.3" }
 
 # The packages under modules/, linked into this binary; [workspace] members lets -p and
 # `mcpp test` address them, these path dependencies make them importable.
