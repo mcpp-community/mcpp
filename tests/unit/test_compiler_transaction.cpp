@@ -49,25 +49,26 @@ struct Transaction {
 };
 }
 
-// A file's identity is the system's stamp, nanoseconds since 1970: a record one engine writes names
-// the file as an engine built with another standard library reads it (libstdc++'s file clock is not
-// the system clock, libc++'s ticks are 128-bit; the release form's records were read as other files).
-UTest identity_is_the_system_stamp{"CompilerTransaction/IdentityIsTheSystemStamp", [] {
+// A file's identity is its time in nanoseconds since 1970: a record one engine writes names the
+// file as an engine built with another standard library reads it (libstdc++'s file clock has an
+// epoch of its own, libc++'s ticks are 128-bit, MSVC's are FILETIME's; the release form's records
+// were read as other files).
+UTest identity_is_nanoseconds_since_1970{"CompilerTransaction/IdentityIsNanosecondsSince1970", [] {
     Transaction t;std::ofstream(t.bmi)<<"a BMI";
-    const auto stamp=mcpplibs::os::fs::stamp_of(t.bmi,false);expect(fatal(bool(stamp)));
     const auto id=tx::identity(t.bmi);expect(fatal(bool(id)));
-    expect(eq((*id)[0], std::to_string(stamp->size)));
-    expect(eq((*id)[1], std::to_string(stamp->modified_ns)));
+    expect(eq((*id)[0], std::to_string(fs::file_size(t.bmi))));
     expect(bool(tx::output_stamp((*id)[0],(*id)[1])));
     const auto now=std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     const auto written=std::stoll((*id)[1]);
-    expect(written>0&&written<=now) << "nanoseconds since 1970, not a file clock's ticks: " << written;
+    const long long minute=60'000'000'000LL;
+    expect(written>now-minute&&written<=now+minute) << "nanoseconds since 1970, not a file clock's ticks: "
+        << written << " at " << now;
 }};
 UTest prepared_identity_round_trips_the_actual_file_timestamp{"CompilerTransaction/PreparedIdentityRoundTripsTheActualFileTimestamp", [] {
     Transaction t;const auto prepared=t.prepare();
-    const auto stamp=mcpplibs::os::fs::stamp_of(t.bmi,false);expect(fatal(bool(stamp)));
-    expect(eq(prepared.before_time, std::to_string(stamp->modified_ns)));
+    const auto ticks=tx::journal_time(fs::last_write_time(t.bmi));expect(fatal(bool(ticks)));
+    expect(eq(prepared.before_time, std::to_string(*ticks)));
     const auto loaded=tx::Attempt::load(prepared.directory);expect(fatal(bool(loaded)));
     expect(bool(loaded->before_present));expect(eq(loaded->before_time, prepared.before_time));
     expect(bool(tx::validate(*loaded)));
@@ -202,9 +203,30 @@ UTest corrupt_or_foreign_certificate_cannot_authorize_admission_recovery{"Compil
     const auto path=tx::suffix(t.slot,".completed");auto bytes=Transaction::contents(path);bytes[0]='X';std::ofstream(path)<<bytes;
     expect(!tx::admit_cached_outputs(t.root));expect(fs::exists(t.bmi));
     Transaction other;std::ofstream(other.bmi)<<"unrelated";
-    expect(fatal(bool(tx::publish(path,"mcpp-completed-unit-v1",{tx::spelling(other.bmi),tx::spelling(t.object),"1","1","1","1"}))));
+    expect(fatal(bool(tx::publish(path,"mcpp-completed-unit-v2",{tx::spelling(other.bmi),tx::spelling(t.object),"1","1","1","1"}))));
     expect(!tx::admit_cached_outputs(t.root));expect(eq(Transaction::contents(other.bmi), "unrelated"));
     expect(fs::exists(t.bmi));
+}};
+// A certificate an earlier engine wrote in this directory (v1: its times were that engine's
+// standard-library file-clock ticks) authorizes nothing: admission retires the slot's records and
+// the object is compiled again; the BMI it names is not touched.
+UTest an_earlier_engines_certificate_is_retired{"CompilerTransaction/AnEarlierEnginesCertificateIsRetired", [] {
+    Transaction t;configuration_outputs(t);auto a=t.prepare();expect(fatal(bool(a.prepare_backup())));t.completed(a);
+    expect(fatal(bool(tx::recover(a).value_or(false))));
+    const auto path=tx::suffix(t.slot,".completed");
+    const auto earlier=[&] {
+        std::ofstream(t.bmi)<<"earlier BMI";std::ofstream(t.object)<<"earlier object";
+        expect(fatal(bool(tx::publish(path,"mcpp-completed-unit-v1",{tx::spelling(t.bmi),tx::spelling(t.object),"1","1","1","1"}))));
+    };
+    earlier();
+    expect(bool(tx::admit_cached_outputs(t.root)));
+    expect(!fs::exists(path)) << "the earlier certificate is retired";
+    expect(!fs::exists(t.object) && !fs::exists(t.bmi))
+        << "with what it certified: an object left without a certificate is refused when its edge runs";
+    earlier();
+    const auto cached=tx::cached_result(t.slot,t.object);
+    expect(fatal(bool(cached)));expect(eq(cached->value_or(0), 1)) << "invalidated as a changed BMI is";
+    expect(!fs::exists(path) && !fs::exists(t.bmi));
 }};
 UTest directory_symlink_cannot_import_an_outside_completion_certificate{"CompilerTransaction/DirectorySymlinkCannotImportAnOutsideCompletionCertificate", [] {
     Transaction t;configuration_outputs(t);Transaction outside;configuration_outputs(outside);

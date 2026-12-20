@@ -209,10 +209,11 @@
   home was kept as xlings names it (`C:\Users\...\.xlings`) and the graph named the toolchain with
   `/`, so the store was not found in the graph and no root was registered; the store is now found
   as Windows compares names (`\` and `/` alike, letters without regard to case).
-- A compiler unit's records name its output by the system's stamp (size, and nanoseconds since 1970)
-  in place of the standard library's file clock, whose epoch and ticks differ between libstdc++ and
-  libc++. Records the release form (libc++) wrote were read by an engine built with libstdc++ as
-  other files, and the recovery of the run withdrew every output of a successful build.
+- A compiler unit's records name its output by its size and its modification time in nanoseconds
+  since 1970, in place of the standard library's file clock, whose epoch and ticks differ between
+  libstdc++, libc++ and MSVC. Records the release form (libc++) wrote were read by an engine built
+  with libstdc++ as other files, and the recovery of the run withdrew every output of a successful
+  build. A unit an interrupted build of an earlier release left certified is compiled again.
 - `mcpp pack --pkg-format polyglot` over legs of two architectures with `--systems all` leads the file with
   x86_64's Windows program, which Windows 11 on ARM64 runs translated, and reports `windows-aarch64` as not
   covered, naming `--pkg-format single-file` for it; with openkal-platform 0.33.5's Windows ARM64 runner
