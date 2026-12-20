@@ -1,7 +1,7 @@
 // mcpp.libs.copy -- the engine's copies, through mcpplibs.os (design 2026-12-21 D4).
 //
 // A copy keeps whether the file may be started and replaces an existing file by a
-// rename (mcpplibs.os 0.4.18 `fs::copy_file`). The standard library's copy carries a
+// rename (mcpplibs.os 0.4.19 `fs::copy_file`). The standard library's copy carries a
 // POSIX mode, which the released ok image does not keep: a packed loader could not be
 // started there, and a copy over a previous package failed with ENOSYS (mcpp#1113).
 // The engine copies and marks programs through here; `.github/tools/check_host_calls.sh`

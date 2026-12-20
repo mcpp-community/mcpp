@@ -59,7 +59,7 @@ UTest never_exceeds_the_ceiling{"RecommendedJobs/NeverExceedsTheCeiling", [] {
 }};
 
 // Memory the system did not tell is not memory it lacks: the processors alone
-// bound the count. An ok image before mcpplibs.os 0.4.18 was told no memory,
+// bound the count. An ok image before mcpplibs.os 0.4.19 was told no memory,
 // and the zero read as "less than the reserve" ran one compiler at a time.
 UTest unknown_memory_bounds_nothing{"RecommendedJobs/UnknownMemoryBoundsNothing", [] {
     HostCapacity cap{.logicalCores = 16, .physicalCores = 16, .heterogeneous = false,

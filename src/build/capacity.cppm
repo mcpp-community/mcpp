@@ -31,7 +31,7 @@ struct HostCapacity {
     // efficiency). Recorded rather than inferred: every parallelism figure has
     // to be read against it.
     bool          heterogeneous  = false;
-    unsigned long long totalBytes     = 0;   // what this program is allowed (mcpplibs.os 0.4.18)
+    unsigned long long totalBytes     = 0;   // what this program is allowed (mcpplibs.os 0.4.19)
     unsigned long long availableBytes = 0;   // the total when only it is known; 0 is "none" when it is
 };
 
@@ -39,7 +39,7 @@ HostCapacity host_capacity();
 
 // Whether the system told the memory at all: neither the available memory nor
 // the total is zero where it did. Not known is not none. An ok image before
-// mcpplibs.os 0.4.18 was told no memory, and a budget that read the zero as
+// mcpplibs.os 0.4.19 was told no memory, and a budget that read the zero as
 // "less than the reserve" ran one compiler at a time (33 units: 48 s, against
 // 6.7 s at the processors' count). Unknown memory bounds nothing.
 inline bool memory_known(const HostCapacity& cap) { return cap.totalBytes > 0 || cap.availableBytes > 0; }
@@ -125,7 +125,7 @@ namespace mcpp::build::capacity {
 
 // The measurements are mcpplibs.os's (machine::processors, memory and
 // memory_available): what this program is allowed, the same natively and in the
-// ok image (0.4.18); the budget above is this module's. An available memory the
+// ok image (0.4.19); the budget above is this module's. An available memory the
 // system states as 0 is none, not unknown: a group past its limit has no room.
 HostCapacity host_capacity() {
     namespace machine = mcpplibs::os::machine;

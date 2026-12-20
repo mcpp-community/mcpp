@@ -10,11 +10,11 @@
 
 - The released ok image builds with as many compilers at once as the machine allows again.
   2026.12.20.1 and 2026.12.20.2 ran one compiler at a time: the image was told no memory
-  (mcpplibs.os before 0.4.18), and the job budget read the unknown memory as less than its reserve. A
+  (mcpplibs.os before 0.4.19), and the job budget read the unknown memory as less than its reserve. A
   build of 33 translation units took 48 s where the native engine took 6.7 s on the same 16
   processors, and building this tree with 2026.12.20.2 exceeded CI's 45 minutes. The processors and
   the memory are now what this program is allowed, one definition in the native engine and the image
-  (mcpplibs.os 0.4.18): on Linux the processors it may run on, bounded by its control groups' CPU
+  (mcpplibs.os 0.4.19): on Linux the processors it may run on, bounded by its control groups' CPU
   quota, and the memory bounded by their limits, with a group's reclaimable file cache not counted as
   used. Where a system does not tell the memory, the processors alone give the count, the compiler
   executor does not wait for memory, and the build says so (`build/memory`) unless the job count is
@@ -44,7 +44,7 @@
   library reads `D:/a/b` by POSIX rules, where the name has no root, so a question of whether one
   directory lies within another lost the drive and was asked of `/a/b`: `mcpp build --strict` of a
   project below its path dependency failed with "could not be read". `mcpp.libs.path_identity` takes
-  the root and the parent of a name from mcpplibs.os (`fs::root`, `fs::parent`, 0.4.18), which follow
+  the root and the parent of a name from mcpplibs.os (`fs::root`, `fs::parent`, 0.4.19), which follow
   the host in both forms (SPEC-020).
 - A failing `std` module precompile reports the compiler's diagnostics and names a known cause
   (mcpp#1115). The precompile's standard error reached only the terminal, so the message carried an

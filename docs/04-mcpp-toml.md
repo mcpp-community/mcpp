@@ -1244,7 +1244,7 @@ single module interface compile peaks at 0.5–1.0 GB. Where the system does not
 tell the memory, the processors alone give the count, and the build says so
 (`build/memory`, 2026.12.21.1+; before it, an unknown memory read as none and one
 compiler ran at a time, which an ok image of 2026.12.20.1 and 2026.12.20.2 met:
-mcpplibs.os before 0.4.18 told an image no memory). The processors and the memory
+mcpplibs.os before 0.4.19 told an image no memory). The processors and the memory
 are what this program is allowed, the same in the native mcpp and its ok image
 (2026.12.21.1+): on Linux the processors it may run on (its affinity mask)
 bounded by its control groups' CPU quota, and the memory bounded by their
