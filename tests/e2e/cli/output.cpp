@@ -223,6 +223,10 @@ main = "src/main.cpp"
         // A: the status of a build is on standard error; B: standard output stays empty for a
         // build that compiles, does nothing or is verbose; C: -q writes nothing; D: 2>&1 records
         // the steps; E: new and clean say what they did on standard error.
+        // C holds only while no other run holds a lock of the home: a run that waits over 300 ms
+        // says so on standard error under -q too (SPEC-018 §2.1), and in the shared home another
+        // case's build held the runtime's lock (CI of #1110 and #1112). The case has a home of its own.
+        s::own_home();
         s::project p({{"mcpp.toml", "[package]\nname    = \"p\"\nversion = \"0.1.0\"\n\n[targets.p]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
                       {"src/main.cpp", "int main() { return 0; }\n"}});
         auto r = p.mcpp({"build"});
