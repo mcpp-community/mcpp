@@ -1134,6 +1134,22 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     // graph records the tag, and `mcpp build --verbose` prints the reason — all
     // three read this, none of them re-derives it.
     {
+        const auto capacity = mcpp::build::capacity::host_capacity();
+        const int statedJobs = mcpp::build::schedule::resolve_jobs(*state.m, [](std::string_view bad) {
+            mcpp::diag::warning("build", std::format(
+                "ignoring invalid job count '{}' (expected a positive number or 'auto')", bad));
+        }, globalDefaultJobs);
+        const int machineJobs = mcpp::build::capacity::recommended_jobs(capacity);
+        // THE MEMORY NOT KNOWN bounds nothing (capacity.cppm): compilers start without
+        // waiting for it, and the default count is the processors'. Said, since the two
+        // bounds a machine short of memory relies on are gone; a stated count and a
+        // threshold of 0 state that neither is wanted.
+        if (!mcpp::build::capacity::memory_known(capacity) && (statedJobs <= 0 || ctx.plan.memoryThreshold > 0))
+            mcpp::diag::degraded("build/memory",
+                std::format("the memory available is not known here: compilers start without waiting "
+                            "for it, and the default job count is the processors' ({})", machineJobs),
+                "a machine short of memory for that many compilers pages instead of running fewer",
+                "state the job count (--jobs, [build] jobs) and [build] memory_threshold = \"0\"");
         const auto decision = mcpp::build::schedule::decide(
             ctx.plan.toolchain,
             // Warned HERE and not at the fingerprint call above, which reads the
@@ -1144,17 +1160,12 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
                 mcpp::diag::warning("build", std::format(
                     "ignoring invalid bmi_schedule '{}' (expected \"auto\", \"on\" or \"off\")", bad));
             }),
-            mcpp::build::schedule::resolve_jobs(*state.m, [](std::string_view bad) {
-                mcpp::diag::warning("build", std::format(
-                    "ignoring invalid job count '{}' (expected a positive number or 'auto')", bad));
-            }, globalDefaultJobs),
+            statedJobs,
             // What this machine would pick if asked. Impure, so it is resolved
-            // here and handed to the pure `decide`. Only DetachCodegen uses it,
-            // and only when the user gave no job count — without it that
-            // strategy ships `sched_cap = 0`, which disables the semaphore that
-            // is its ONLY bound on how many compilers run at once.
-            mcpp::build::capacity::recommended_jobs(
-                mcpp::build::capacity::host_capacity()));
+            // here and handed to the pure `decide`. When the user gave no job
+            // count it is the compiler executor's cap under every strategy
+            // (2026.11.7.1), so a budget of one runs one compiler at a time.
+            machineJobs);
         ctx.plan.scheduleTag         = std::string(mcpp::build::schedule::to_string(decision.strategy));
         ctx.plan.scheduleNinjaJobs   = decision.ninjaJobs;
         ctx.plan.scheduleCompilerCap = decision.compilerCap;

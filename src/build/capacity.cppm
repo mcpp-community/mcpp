@@ -37,10 +37,17 @@ struct HostCapacity {
 
 HostCapacity host_capacity();
 
+// Whether the system told the memory at all: neither the available memory nor
+// the total is zero where it did. Not known is not none. An ok image before
+// mcpplibs.os 0.4.18 was told no memory, and a budget that read the zero as
+// "less than the reserve" ran one compiler at a time (33 units: 48 s, against
+// 6.7 s at the processors' count). Unknown memory bounds nothing.
+inline bool memory_known(const HostCapacity& cap) { return cap.availableBytes > 0; }
+
 // Job count for `auto`. See the module comment for why this is not `nproc`.
 //
 //   cpu_budget = heterogeneous ? physicalCores : logicalCores
-//   mem_budget = (available - reserve) / per_job
+//   mem_budget = (available - reserve) / per_job, where the memory is known
 //   jobs       = clamp(min(cpu, mem), 1, ceiling)
 //
 // `perJobBytes` and `reserveBytes` are parameters rather than constants so a
@@ -69,7 +76,9 @@ int recommended_jobs(const HostCapacity& cap, unsigned long long perJobBytes,
     if (cpuBudget < 1) cpuBudget = 1;
 
     int memBudget = cpuBudget;
-    if (perJobBytes > 0 && cap.availableBytes > reserveBytes) {
+    if (!memory_known(cap)) {
+        // Nothing to divide: the processors alone bound the count.
+    } else if (perJobBytes > 0 && cap.availableBytes > reserveBytes) {
         const unsigned long long usable = cap.availableBytes - reserveBytes;
         const unsigned long long fits   = usable / perJobBytes;
         memBudget = fits > 0 ? static_cast<int>(fits > 1000000 ? 1000000 : fits) : 1;

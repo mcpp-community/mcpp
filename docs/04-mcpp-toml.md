@@ -1240,7 +1240,11 @@ ran ninja's default number of jobs whatever the key said). `"auto"` is resolved 
 machine doing the build**, never frozen into the manifest: it takes the physical
 core count on a heterogeneous CPU (a 13900K is 8 P-cores + 16 E-cores, so its 32
 threads are not 32 equal workers) and clamps that by free memory, because a
-single module interface compile peaks at 0.5–1.0 GB. A malformed value
+single module interface compile peaks at 0.5–1.0 GB. Where the system does not
+tell the memory, the processors alone give the count, and the build says so
+(`build/memory`, 2026.12.21.1+; before it, an unknown memory read as none and one
+compiler ran at a time, which an ok image of 2026.12.20.1 and 2026.12.20.2 met:
+mcpplibs.os before 0.4.18 told an image no memory). A malformed value
 is **reported, never silently treated as the default** — a typo that quietly
 restores the default is a build slower than requested, with no indication why.
 
@@ -1251,7 +1255,7 @@ Precedence, and each level describes a different thing:
 | `--jobs` / `MCPP_JOBS` | this invocation |
 | `[build] jobs` (this key) | this project |
 | `[build] default_jobs` in `~/.mcpp/config.toml` | **this machine** |
-| absent, or `0` | say nothing, and leave the backend's own default |
+| absent, or `0` | say nothing: the backend's own default, and as many compilers at once as `auto` gives (2026.11.7.1+) |
 
 The per-machine key is the only one of the three that can hold a machine fact.
 `--jobs` must be repeated on every invocation; this key is per-package and
@@ -1364,7 +1368,8 @@ already running to end; it ends none. The engine's value is 1 GiB, since one
 module interface compile peaks at 0.5–1.0 GB (above). The value is taken from
 `MCPP_MEMORY_THRESHOLD`, this key, `[build] memory_threshold` in
 `~/.mcpp/config.toml`, and the engine, in that order; a value that is not a size
-is reported and the next one holds. After a minute below it the executor says so
+is reported and the next one holds. Where the system does not tell the available
+memory, the executor does not wait, and the build says so (`build/memory`). After a minute below it the executor says so
 on standard error and starts the compiler: memory that no compiler of this machine
 holds would be waited for forever ([SPEC-004 §9](specs/manifest-semantics.md)
 item 19).

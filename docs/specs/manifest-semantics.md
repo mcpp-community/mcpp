@@ -5,10 +5,10 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.36 |
-| **最后修改** | 2026-12-20 |
+| **版本** | 1.38 |
+| **最后修改** | 2026-12-21 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 条款 mcpp >= 2026.12.21.1 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -813,7 +813,9 @@ mcpp 2026.9.26.2,#703)。**
     已运行的编译器结束,不结束它们;低于该值满一分钟时说明并启动编译器。值为大小(`"2GiB"`、`"512MiB"`、`"1.5GB"`)或字节数,`0`
     不等待。取值按 §2 的四层:`MCPP_MEMORY_THRESHOLD`、清单的 `[build] memory_threshold`、机器的
     `config.toml` 的 `[build] memory_threshold`、引擎的 1 GiB。它是配置键(作用域 C),不进入包的
-    配置。无法读出的值被报告,并取下一层。
+    配置。无法读出的值被报告,并取下一层。系统不告知内存时,执行器**不**等待,`jobs = "auto"` 与
+    未写明的并发数只由处理器给出,未知的内存**禁止**被读作没有内存;构建以 `build/memory` 说明这一点,
+    除非并发数已写明且阈值为 `0`(v1.38)。
 20. **依赖的调试信息。** `[profile.<名>] dependency_debug` 陈述来自存储与 git 的依赖的调试信息:
     `true`(与 profile 的 `debug` 相同)、`false`(不带调试信息)、`"lines"`(只带行表:GCC 与
     Clang 的 `-g1`/`-gline-tables-only` 一类,由工具链行给出)。省略时,`dev` 与 `debug` 在
@@ -1159,4 +1161,5 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.35 | 2026-12-16 | mcpp 2026.12.18.1(mcpp#1071):新增 §8.3 互斥特性组(`[feature-mutex-groups.*]`、`[target.<selector>.feature-mutex-groups.*]`、`override = true` 裁决与 `[decisions]`,延迟 `[feature-deps]` 展开与五类拒绝记号);§12 第 3 条补充根级 `override = true` 的相对 `path` 锚点与同源不同 `features` 条目保留规则;§7 补第 26 条判据。 |
 | 1.36 | 2026-12-18 | mcpp 2026.12.20.1:§8.2 的值域可以含「未定义」,写作 `false`;未定义的宏不写 `-D`,对缺省为值的宏写 `false` 是 `define-value`(mcpp#1096);§9 第 4 条:`[workspace.build]` 与 `[build]` 由同一个读取函数读取,类型不对是加载错误(mcpp#1091);§9 第 1 条:经 `path` 到达而不属于构建所在工作空间的成员,按它自己的工作空间继承(mcpp#1099);§9 第 17 条:构建程序的输出目录进入实例摘要(mcpp#1101);§9 第 25 条:依赖头目录的属性由来源决定(mcpp#1095);§9 第 12 条:`[indices]` 的覆盖项(mcpp#1080);§18:特性向依赖的转发成文,`forward` 中不是 `<依赖>/<特性>` 的记号在加载时被拒绝。 |
 | 1.37 | 2026-12-19 | mcpp 2026.12.20.1(设计 2026-12-18 §5.7):新增 §4.9,`[xlings.dependencies]` 为规范表名,`[xlings.workspace]` 是同一张表的早先名字;`subos = { path }` 以 xlings 的工程文件为环境,实现不写该文件与锁,状态随 provider;根目录的 `xlings.toml` 不被猜测采用。§17 第 2 条随之更正。 |
+| 1.38 | 2026-12-21 | mcpp 2026.12.21.1:§9 第 19 条:系统不告知内存时执行器不等待,`auto` 与未写明的并发数只由处理器给出,未知的内存不读作没有内存,并以 `build/memory` 说明;此前 ok 映像(mcpplibs.os 0.4.18 之前不告知映像内存)一次只运行一个编译器。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |

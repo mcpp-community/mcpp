@@ -58,6 +58,19 @@ UTest never_exceeds_the_ceiling{"RecommendedJobs/NeverExceedsTheCeiling", [] {
     expect(eq(recommended_jobs(cap, 768ull * 1024 * 1024, 2 * GiB, /*ceiling=*/8), 8));
 }};
 
+// Memory the system did not tell is not memory it lacks: the processors alone
+// bound the count. An ok image before mcpplibs.os 0.4.18 was told no memory,
+// and the zero read as "less than the reserve" ran one compiler at a time.
+UTest unknown_memory_bounds_nothing{"RecommendedJobs/UnknownMemoryBoundsNothing", [] {
+    HostCapacity cap{.logicalCores = 16, .physicalCores = 16, .heterogeneous = false,
+                     .totalBytes = 0, .availableBytes = 0};
+    expect(!mcpp::build::capacity::memory_known(cap));
+    expect(eq(recommended_jobs(cap), 16));
+    cap.availableBytes = 1 * GiB;   // told, and short of the reserve: one at a time
+    expect(mcpp::build::capacity::memory_known(cap));
+    expect(eq(recommended_jobs(cap), 1));
+}};
+
 UTest never_returns_zero{"RecommendedJobs/NeverReturnsZero", [] {
     HostCapacity cap{.logicalCores = 0, .physicalCores = 0, .heterogeneous = false,
                      .totalBytes = 0, .availableBytes = 0};
