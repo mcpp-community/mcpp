@@ -62,10 +62,13 @@ class IndexEntry(unittest.TestCase):
 
     def test_the_entry_is_the_okb_on_both_mirrors_with_its_digest(self):
         text = self.edited()
-        self.assertIn('GLOBAL = "https://github.com/xlings-res/mcpp/releases/download/${version}/${name}-${version}.okb"', text)
-        self.assertIn('CN = "https://gitcode.com/xlings-res/mcpp/releases/download/${version}/${name}-${version}.okb"', text)
+        # Written out, per architecture: the index's updater compares the url with its declared
+        # matrix and does not expand a template (xim-pkgindex#2181).
+        self.assertIn('GLOBAL = "https://github.com/xlings-res/mcpp/releases/download/2026.11.13.1/mcpp-2026.11.13.1.okb"', text)
+        self.assertIn('CN = "https://gitcode.com/xlings-res/mcpp/releases/download/2026.11.13.1/mcpp-2026.11.13.1.okb"', text)
+        self.assertNotIn("${", text.split('["2026.11.13.1"] = {', 1)[1])
         self.assertNotIn("a" * 64, text)  # the bundle is not the index's
-        self.assertEqual(text.count('= "' + "c" * 64 + '"'), 5)
+        self.assertEqual(text.count('sha256 = "' + "c" * 64 + '"'), 5)
 
     def test_a_table_lists_the_architectures_the_bundle_runs_on(self):
         tables = index_pr.entries(MANIFEST)
@@ -73,7 +76,7 @@ class IndexEntry(unittest.TestCase):
         self.assertEqual(sorted(tables["macosx"][0]), ["aarch64", "x86_64"])
         self.assertEqual(tables["windows"][0], ["x86_64"])
         windows = self.edited().split("        windows = {")[1]
-        self.assertIn('                    x86_64 = "' + "c" * 64 + '",', windows)
+        self.assertIn('                x86_64 = {', windows)
         self.assertNotIn("aarch64", windows)
 
     def test_a_table_keeps_to_the_architectures_its_recipe_serves(self):
@@ -103,7 +106,7 @@ class IndexEntry(unittest.TestCase):
         text = index_pr.edit(recipe, "mcpp", MANIFEST["version"], index_pr.entries(MANIFEST))
         text = text.split("    xpm = {", 1)[1]
         macosx = text.split("        macosx = {")[1].split("        windows = {")[0]
-        self.assertIn('                    aarch64 = "' + "c" * 64 + '",', macosx)
+        self.assertIn('                aarch64 = {', macosx)
         self.assertNotIn("x86_64", macosx)
         linux = text.split("        linux = {")[1].split("        macosx = {")[0]
         self.assertIn("x86_64", linux)

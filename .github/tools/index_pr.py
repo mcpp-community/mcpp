@@ -8,10 +8,10 @@ release-publication §1.2 B2).
 Reads the sealed release manifest (`mcpp-release.json`, schema 2: the okb and
 its sha256, and the hosts the bundle carries a runner for), appends the version
 to the recipe's `linux`, `macosx` and `windows` tables of
-openxlings/xim-pkgindex `pkgs/<p>/<project>.lua` as an okb entry -- the GLOBAL
-url on github.com/xlings-res, the CN url on gitcode.com/xlings-res, one digest
-for every architecture a table lists, since the `.okb` is one file for all of
-them (the shape xlings' release writes for xim:xlings) -- moves each table's
+openxlings/xim-pkgindex `pkgs/<p>/<project>.lua` as an okb entry -- for each
+architecture a table lists, the GLOBAL url on github.com/xlings-res, the CN url
+on gitcode.com/xlings-res and the digest, one for all of them since the `.okb`
+is one file (the shape the index's updater writes and verifies) -- moves each table's
 `latest` to it, and opens a pull request from the branch
 `auto/bump-xim-<project>`.
 
@@ -57,17 +57,24 @@ def entries(manifest: dict) -> dict[str, tuple[list[str], str]]:
 
 
 def version_block(project: str, version: str, arches: list[str], sha: str) -> str:
-    base = f"releases/download/${{version}}/${{name}}-${{version}}.okb"
-    lines = [
-        f'            ["{version}"] = {{',
-        "                url = {",
-        f'                    GLOBAL = "https://github.com/{RES_OWNER}/{project}/{base}",',
-        f'                    CN = "https://gitcode.com/{RES_OWNER}/{project}/{base}",',
-        "                },",
-        "                sha256 = {",
-    ]
-    lines += [f'                    {arch} = "{sha}",' for arch in sorted(arches)]
-    lines += ["                },", "            },"]
+    """One table per architecture with its GLOBAL and CN url, written out, and the okb's digest:
+    the entry the index's updater writes for a recipe that declares `extensions.autoupdate`, and
+    the one its verification compares with the recipe's declared matrix. A url left as a template
+    (`${name}-${version}`) read there as another url, and test_mcpp.py found no architecture of
+    `latest` (xim-pkgindex#2181)."""
+    base = f"releases/download/{version}/{project}-{version}.okb"
+    lines = [f'            ["{version}"] = {{']
+    for arch in sorted(arches):
+        lines += [
+            f"                {arch} = {{",
+            "                    url = {",
+            f'                        GLOBAL = "https://github.com/{RES_OWNER}/{project}/{base}",',
+            f'                        CN = "https://gitcode.com/{RES_OWNER}/{project}/{base}",',
+            "                    },",
+            f'                    sha256 = "{sha}",',
+            "                },",
+        ]
+    lines.append("            },")
     return "\n".join(lines) + "\n"
 
 

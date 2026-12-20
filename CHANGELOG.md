@@ -13,6 +13,10 @@
   end on to the program, it ends as that request ends a program; otherwise a program a signal ended
   reads `128+n` to a shell. 2026.12.20.1 ended with the bare number, so an interrupted program read
   as 2 and a terminated one as 15, both ordinary failures (mcpplibs.os 0.4.17; docs/09).
+- A release proposes its index entry with one table per architecture, its url written out
+  (`.github/tools/index_pr.py`): the form the index's updater verifies against the recipe's
+  declared matrix. 2026.12.20.1's entry named the okb by a template (`${name}-${version}`), which
+  that verification read as another url (xim-pkgindex#2181).
 
 ## [2026.12.20.1] - 2026-12-20
 
