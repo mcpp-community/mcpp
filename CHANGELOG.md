@@ -4,6 +4,16 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.20.2] - 2026-12-20
+
+### Fixed
+
+- In the released ok image, which runs a program bound to itself instead of being replaced by it
+  (`mcpp run`, a package's launcher), mcpp ends as the program ended. When it passed a request to
+  end on to the program, it ends as that request ends a program; otherwise a program a signal ended
+  reads `128+n` to a shell. 2026.12.20.1 ended with the bare number, so an interrupted program read
+  as 2 and a terminated one as 15, both ordinary failures (mcpplibs.os 0.4.17; docs/09).
+
 ## [2026.12.20.1] - 2026-12-20
 
 ### Added
