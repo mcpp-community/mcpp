@@ -35,10 +35,15 @@ host-aware:
   it looked, and records the pair as the machine's default. Once both halves
   are present, `mcpp toolchain default llvm@23.1.3` moves the machine to the
   MSVC ABI.
-- Windows on ARM64 *(2026.12.20.1+)* uses `llvm@23.1.3`, native: for the MSVC
-  ABI (`aarch64-windows-msvc`) with a usable MSVC, otherwise with target
-  `aarch64-windows-gnu` (the MinGW-w64 base package: UCRT, libc++, static by
-  default); no GCC payload runs there.
+- Windows on ARM64 *(2026.12.20.1+)* with a usable MSVC uses `msvc@system`,
+  Visual Studio's own compiler (`Hostarm64/arm64`), for the MSVC ABI
+  (`aarch64-windows-msvc`): clang 23.1.3 does not precompile the `std` module
+  of Visual Studio 2026's STL (MSVC 14.52) for that target (`declaration of
+  '_alloca' in the global module follows declaration in module std`, an LLVM
+  defect); the same STL builds for x86_64. Without usable MSVC it
+  uses `llvm@23.1.3`, native, with target `aarch64-windows-gnu` (the MinGW-w64
+  base package: UCRT, libc++, static by default); no GCC payload runs there
+  unless one is declared (`gcc@17.0.0-<date>`, below).
 - Android (Termux) uses the default of GNU/Linux on its architecture: on
   aarch64, `llvm@23.1.3` with the managed glibc. Android 10 or later is
   required (the shell is reached as `/bin/sh`), with xlings 2026.10.10.2 or

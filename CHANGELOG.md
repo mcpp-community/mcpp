@@ -10,9 +10,13 @@
 
 - Windows on ARM64 (design 2026-12-18 §11.1): `aarch64-windows-msvc` is a preview row the msvc probe
   serves (`Hostarm64/arm64` on an ARM64 machine, `Hostx64/arm64` from an x86_64 one), and a
-  `windows-aarch64` host defaults to `llvm@23.1.3`, natively, for the MSVC ABI or, without a usable MSVC,
-  for `aarch64-windows-gnu` over the MinGW-w64 base (SPEC-016 §2.2 v1.12). A package's Windows launcher
-  picks the image and runner of the machine's architecture as the system names it (`IsWow64Process2`),
+  `windows-aarch64` host defaults to `msvc@system`, Visual Studio's own compiler, for the MSVC ABI, or,
+  without a usable MSVC, to `llvm@23.1.3`, natively, for `aarch64-windows-gnu` over the MinGW-w64 base
+  (SPEC-016 §2.2 v1.12). clang 23.1.3 does not precompile the `std` module of Visual Studio 2026's STL
+  (MSVC 14.52) for `aarch64-pc-windows-msvc` (`declaration of '_alloca' in the global module follows
+  declaration in module std`, an LLVM defect registered in mcpp#1027), and the failure says so with
+  the two remedies; a default the machine has is recorded on the first run, not installed. A
+  package's Windows launcher picks the image and runner of the machine's architecture as the system names it (`IsWow64Process2`),
   not the one the environment gives a translated program. `gcc` for `aarch64-windows-gnu` is
   `arm-mingw-gcc`, Arm's GNU toolchain for Windows on Arm64 (`gcc@17.0.0-2026.12.19`, a weekly snapshot named by Arm's release,
   its own MinGW-w64 CRT and libstdc++, exceptions by SJLJ), on Windows on ARM64; another such GCC

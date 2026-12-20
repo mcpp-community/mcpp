@@ -879,6 +879,8 @@ mcpp-index 没有改动；base 只有 D26 的一处。检查点就是 §16 的�
 
 **VW8 的结果。** `windows-11-arm`，快照 2026.12.19 与 2026.12.15：编译器单独构建 `import std`、跨模块异常并运行；mcpp（x86_64 构建经仿真）以 `path:` 为 `aarch64-windows-gnu` 构建、运行（`caught: from woa.risk`）并测试（1 passed）。仿真时宿主答为 x86_64，W14 之前被拒绝（W-F15）。
 
+**VW5、VW6 的结果与 W19。** 2026.12.20.1 的候选 bundle 在 `windows-11-arm`（MSVC 14.52.37025，Visual Studio 2026，Windows SDK 10.0.26100.0）上构建一个 `import std` 并跨模块抛出异常的工程（探测 PR mcpp#1109，运行 50567703116）：缺省的 `llvm@23.1.3` 面向 `aarch64-pc-windows-msvc` 时预编译 MSVC STL 的 `std.ixx` 失败，`declaration of '_alloca' in the global module follows declaration in module std`（UCRT 的 `malloc.h:55`）；`msvc@system`（`Hostarm64/arm64` 的 cl.exe）与 `--target aarch64-windows-gnu`（llvm 与 MinGW-w64 base）都构建并运行（`hello across`）；`gcc@17.0.0-2026.12.19` 的载荷在 config 钩子失败（spec 3 的配方用了全局 `path`，见 xim-pkgindex 的修正）。同一命令单独测量（运行 50567399968）：`malloc.h` 只进入一次，在模块 purview 里（STL 的 `<exception>` 包含它，`TRANSITION, VSO-2048380`），预处理后的单元只声明一次 `_alloca`；`-fno-builtin-_alloca`、`-fno-builtin` 与较低的 `-fms-compatibility-version` 都不改变结果；`-include` 放不进全局模块片段（clang 要求 `module;` 在单元开头）。按机器与目标分开测量（运行 50568277478）：windows-11-arm、windows-2025 与 windows-2025-vs2026 都装有 MSVC 14.52.37025，三台上面向 `aarch64-pc-windows-msvc` 都失败、面向 `x86_64-pc-windows-msvc` 都成功；windows-2022（Visual Studio 2022 的 MSVC）上目标矩阵以 llvm 建出 `aarch64-windows-msvc`。缺陷在 clang 与 Visual Studio 2026 的 STL 面向 aarch64 的组合，不在宿主。W19：有可用 MSVC 的 `windows-aarch64` 缺省为 `msvc@system`，同一 ABI 换用 Visual Studio 的编译器；首次运行记下它而不安装；失败的 std 预编译在 clang 报出这个错误时说明原因与两种做法（`--toolchain msvc@system`、`aarch64-windows-gnu`）。理由：x86_64 的缺省以 MSVC ABI 链接 vcpkg 与第三方 `.lib`，ARM64 保持这个 ABI；mcpp 不改写 STL；clang 的缺陷登记在 mcpp#1027，修正后缺省回到 llvm。
+
 ## 12. 未决
 
 | 编号 | 问题 | 倾向 |

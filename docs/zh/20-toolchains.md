@@ -34,9 +34,13 @@ mcpp 把所有工具链装进同一个沙盒目录（`~/.mcpp/registry/data/xpkg
   静态链接），说明 MSVC ABI 缺的是哪一半（Visual Studio 的 C++ 工具或 Windows SDK）
   以及查找过的位置，并把这一对记为本机默认值。两半都齐备之后，
   `mcpp toolchain default llvm@23.1.3` 把本机切换到 MSVC ABI。
-- ARM64 上的 Windows *（2026.12.20.1+）* 使用原生的 `llvm@23.1.3`：有可用 MSVC 时
-  面向 MSVC ABI（`aarch64-windows-msvc`），否则 target 为 `aarch64-windows-gnu`
-  （MinGW-w64 base 包：UCRT、libc++，默认静态链接）；那里没有能运行的 GCC 载荷。
+- ARM64 上的 Windows *（2026.12.20.1+）* 有可用 MSVC 时使用 `msvc@system`，即 Visual Studio
+  自己的编译器（`Hostarm64/arm64`），面向 MSVC ABI（`aarch64-windows-msvc`）：clang 23.1.3
+  对该目标预编译不了 Visual Studio 2026 的 STL（MSVC 14.52）的 `std` 模块（`declaration of
+  '_alloca' in the global module follows declaration in module std`，LLVM 的缺陷）；同一 STL
+  面向 x86_64 可以构建。没有可用 MSVC 时使用原生的 `llvm@23.1.3`，
+  target 为 `aarch64-windows-gnu`（MinGW-w64 base 包：UCRT、libc++，默认静态链接）；除非声明
+  （`gcc@17.0.0-<日期>`，见下文），那里不使用 GCC 载荷。
 - Android（Termux）使用 GNU/Linux 在同一架构上的默认值：aarch64 上为
   `llvm@23.1.3` 加受管 glibc。需要 Android 10 或更高版本（shell 以 `/bin/sh` 取得），
   以及 xlings 2026.10.10.2 或更高版本，它在不能创建硬链接的应用沙箱中解包载荷。

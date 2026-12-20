@@ -146,6 +146,18 @@ std::expected<std::string, StdModError> run_capture_command(
                    "toolchain's path has one (the mcpp home, or the tree it was named by).\n"
                    "      Put the home on an ASCII path (`mcpp self init --home <dir>`), or build "
                    "with llvm, whose modules do not go through that protocol.";
+        // CLANG AND THE MSVC STL OF VISUAL STUDIO 2026 FOR ARM64. clang 23.1.3
+        // stops in the UCRT's malloc.h, which the STL's <exception> includes in
+        // the module's purview and which declares _alloca once: measured with
+        // MSVC 14.52.37025 for aarch64-pc-windows-msvc on x86_64 and ARM64
+        // machines; x86_64 with the same headers, and Visual Studio 2022's STL
+        // for aarch64, build (design 2026-12-18 VW5; an LLVM defect, mcpp#1027).
+        else if (r.output.find("declaration of '_alloca' in the global module follows declaration in module std")
+                 != std::string::npos)
+            note = "\nnote: clang does not precompile this Visual Studio's std module for "
+                   "aarch64-pc-windows-msvc (an LLVM defect, mcpp#1027).\n"
+                   "      Build with Visual Studio's compiler (`--toolchain msvc@system`, the "
+                   "default of Windows on ARM64), or for `aarch64-windows-gnu`.";
         return std::unexpected(StdModError{
             std::format("std module precompile failed (rc={}):\n{}\ncommand: {}{}",
                         r.exit_code, r.output, cmd, note)});

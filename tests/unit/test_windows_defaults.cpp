@@ -100,12 +100,15 @@ UTest gnu_fallback_target_is_verified_and_pin_agrees{"WindowsDefaults/GnuFallbac
 
 // WINDOWS ON ARM64 (design 2026-12-18 §11.1): without MSVC, llvm over the MinGW-w64 base for
 // the machine's own architecture -- no GCC payload runs there, and the x86_64 row's winlibs GCC
-// builds for another one; with MSVC, the row every Windows host has. Both targets are rows.
+// builds for another one; with MSVC, the MSVC ABI by Visual Studio's compiler, because clang
+// 23.1.3 does not precompile the MSVC STL's std module for aarch64 (VW5, mcpp#1027). Both targets
+// are rows.
 UTest windows_arm64_defaults{"WindowsDefaults/Arm64TakesLlvmOverTheMingwBase", [] {
     namespace triple = mcpp::toolchain::triple;
     expect(eq(hosts::kWinArmGnu, std::string_view("llvm@23.1.3")));
     expect(eq(hosts::kWinArmGnuTarget, std::string_view("aarch64-windows-gnu")));
-    expect(eq(hosts::kWinArmMsvc, hosts::kWinMsvc));
+    expect(eq(hosts::kWinArmMsvc, std::string_view("msvc@system")));
+    expect(eq(hosts::kWinMsvc, std::string_view("llvm@23.1.3"))) << "the x86_64 row is unchanged";
     expect(eq(hosts::kWinGnuTarget, std::string_view("x86_64-windows-gnu"))) << "the x86_64 row is unchanged";
     for (auto row : {"aarch64-windows-gnu", "aarch64-windows-msvc"}) {
         auto t = triple::parse(row);

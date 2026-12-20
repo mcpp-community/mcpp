@@ -14,7 +14,7 @@ manifest 可以写的每一个字段，那是
 
 ## 安装
 
-支持的宿主为 Linux x86_64 / aarch64、macOS ARM64 与 Windows x86_64。
+支持的宿主为 Linux x86_64 / aarch64、macOS ARM64 与 Windows x86_64 / ARM64（ARM64 自 2026.12.20.1 起）。
 GCC、xlings 以及其余构建依赖都由 mcpp 安装，都不需要预先具备。
 
 **推荐方式是 [xlings](https://xlings.d2learn.org)**，它让 mcpp 与系统
@@ -46,6 +46,8 @@ mcpp 首次运行时会把一条默认工具链装进 `~/.mcpp/`，按宿主选�
 | macOS | `llvm@23.1.3` |
 | 有可用 MSVC 的 Windows | `llvm@23.1.3` |
 | 没有 MSVC 的 Windows | 面向 `x86_64-windows-gnu` 的 `gcc@16.2.0` |
+| 有可用 MSVC 的 ARM64 Windows | `msvc@system` |
+| 没有 MSVC 的 ARM64 Windows | 面向 `aarch64-windows-gnu` 的 `llvm@23.1.3` |
 
 Linux aarch64 默认值适用于 2026.10.8.1 起的版本，gcc 16.2.0 适用于 2026.11.21.1 起的版本。
 已配置的工具链与目标保持有效；以先前的默认值构建过的工程会被提示一次（20 —— 工具链，「解析与锁」）。
