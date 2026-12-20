@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-016 |
 | 标题 | 目标与提供者：行、提供者、选择、平台定义的行、报告与锁 |
-| 状态 | 评审中 v1.12 |
-| 版本 | 1.12 |
-| 最后修改 | 2026-12-20 |
-| 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1；v1.12 条款 mcpp >= 2026.12.20.1 |
+| 状态 | 评审中 v1.13 |
+| 版本 | 1.13 |
+| 最后修改 | 2026-12-21 |
+| 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1；v1.12 条款 mcpp >= 2026.12.20.1；v1.13 条款 mcpp >= 2026.12.21.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`、`.agents/docs/2026-11-09-target-model-design.md`、`.agents/docs/2026-11-10-cross-platform-ecosystem-design.md`、`.agents/docs/2026-11-12-ecosystem-architecture-optimization-design.md`、`.agents/docs/2026-11-22-kernel-interface-and-derived-state-ecosystem-design.md` |
 | 相关 issue | mcpp#911、mcpp#913 |
 | 相关规范 | [SPEC-001](package-identity.md)（引用文法）、[SPEC-002](target-side.md)（层与能力）、[SPEC-013](platforms.md)（平台的语句）、[SPEC-014](packaging.md)（打包）、[SPEC-015](target-sets.md)（目标集合） |
@@ -220,10 +220,22 @@
 - 首次遇到只在索引中的平台时，请求以临时行进入第一次准备，平台取得后重新准备。
 - **平台陈述的工具链载荷（v1.12）。** 平台包以 `[[platform.payload]]` 陈述一个族的工具链在其服务的身份与宿主上是哪个包，
   键与引擎内置数据的 `[[toolchain.payload]]` 相同：`name`、`aliases`、`family`（`gcc`、`llvm`、`msvc`）、`serves`、`hosts`、
-  `frontend-dir`、`frontends`、`builds-for`、`family-version`；`name`、`family`、`serves` 与 `frontends` **必须**写出，否则清单被拒绝，
+  `frontend-dir`、`frontends`、`builds-for`、`family-version`、`tools`；`name`、`family`、`serves` 与 `frontends` **必须**写出，否则清单被拒绝，
   并指名该键；其他键为警告。读取了该平台的进程中，平台陈述的条目先于内置条目被询问：平台是被选择的包，它的陈述是包这一档，
   高于引擎的数据（SPEC-004 §2），而内置表以服务任一身份的条目结尾。没有读取平台的进程只询问内置表，既有请求的回答不变。
   请求写出该条目的名字或别名时，与内置条目的名字一样解作该族与其目标，再由同一张表按宿主决定包。
+- **载荷的工具按角色（v1.13）。** 工具链的工具是一张「角色到程序」的表，角色是封闭的：`cc`、`cxx`、`ld`、`ar`、
+  `ranlib`、`nm`、`objcopy`、`strip`、`as` 与 `scan-deps`。这张表出现在三处，含义相同：项目的 `[toolchain] tools`
+  （以路径指名的工具链）、载荷自述 `.mcpp-toolchain.json` 第 2 版的 `tools`、内置数据与平台陈述的载荷条目的 `tools`
+  （程序在载荷根之下，可用 `{exe}`）。写明的角色**必须**优先于按布局的推断；项目写明的优先于载荷的，载荷自述写明
+  `tools` 时不再读条目的 `tools`，与 `frontend-dir` 的地位相同。emsdk 的条目写明 `scan-deps`、`ar` 与 `ranlib`。
+- **扫描后端（v1.13，设计 2026-07-08 §3a、2026-12-21 D5）。** P1689 的扫描是一个后端，驱动是三种之一，由引擎按
+  工具链的族与角色的解析决定，不是数据：`scan-deps` 有程序回答时为程序驱动（任何族；未写明时为 clang 前端旁边的
+  `clang-scan-deps`），否则 MSVC 族为 `cl /scanDependencies`，GCC 族为编译器在预处理时的扫描（`-fdeps-format`）。
+  三种的命令由一个组装器给出，构建时的扫描边与规划时读条件导入的扫描使用同一组装器，规划时带上工具链的环境；
+  因此每一行在规划时都能回答条件导入。程序驱动的记录**必须**取自程序的标准输出：构建时由编译执行器写到记录的
+  临时名，扫描成功后改名到记录，失败时原有的记录不变；命令中不写 `-o`，也不经 shell 重定向。角色写明而程序
+  不在时，构建不走扫描边，需要扫描的单元被拒绝并写出该路径与 `[build] scan_overrides`。
 
 ## 6. C 环境、链接与执行
 
@@ -305,3 +317,4 @@
 | 1.9 | 2026-11-23 | mcpp 2026.11.23.1（设计 2026-11-22 §3.4、§3.17）：系统表的 `kernel-abi`（测量、载荷布局、包）与 `interfaces`；`MCPP_KERNEL_ABI_INTERFACES` 在系统供给该层时取系统表的 `interfaces`；裸机行的 `--target` 取 `clang-triple`，平台定义的裸机行不写机器描述时也给出目标（mcpp#1006）；平台定义的行取其提供者的 `linkage` |
 | 1.11 | 2026-12-13 | `[package] observes = ["mcpp:kernel-abi"]`：构建程序被告知该层而不需求它；`MCPP_KERNEL_ABI` 与 `MCPP_KERNEL_ABI_PROVIDER` |
 | 1.12 | 2026-12-20 | mcpp 2026.12.20.1（设计 2026-12-18 §11.1）：`aarch64-windows-msvc` 为 preview 行；宿主 `windows-aarch64` 的缺省工具链；`aarch64-windows-musl` 不能实现的理由；`aarch64-windows-gnu` 上与 gcc 配对的 `mingw-gcc-aarch64` 提供者（§2.2；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`）；平台陈述的工具链载荷 `[[platform.payload]]`，先于内置条目被询问（§5；unit `PlatformManifest/APayloadIsRead`、`PlatformMerge/APlatformsPayloadIsReadBeforeTheTable`，e2e `targets/1108 a platform states the package its toolchain is`）；皆不可得时取与声明的族配对的候选，以路径指名的工具链不因此被拒绝（§4 第 4 条；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`） |
+| 1.13 | 2026-12-21 | mcpp 2026.12.21.1（设计 2026-12-21 D5）：§5 载荷的工具按角色，角色 `scan-deps`，载荷条目的 `tools`（emsdk 写明 `scan-deps`、`ar`、`ranlib`）；扫描后端的三种驱动由一个组装器给出，规划与构建共用，MSVC 在规划时扫描，程序驱动的记录取自标准输出（unit `P1689Scan/*`；e2e `modules/1197`） |

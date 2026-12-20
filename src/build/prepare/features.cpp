@@ -66,6 +66,7 @@ import mcpp.pm.lock_io;
 import mcpp.ui;
 import mcpp.wire;               // Severity, for PlanNote (#699 item 2, E3)
 import mcpp.invocation;
+import mcpp.libs.copy;
 
 namespace mcpp::build {
 
@@ -648,6 +649,9 @@ static void apply_package_features(PrepareState& state,
                 pkg.publicUsage.cxxflags.push_back(fdef);
             }
     }
+    // The same set, in the same order, gives the package's include directories: the
+    // headers a consumer is handed belong to the configuration its macros name.
+    joinFeatureIncludeDirs(state, pkg, named);
     // Feature-gated sources (e.g. gtest's gtest_main.cc behind "main"):
     // drop EVERY feature-listed glob from the default build, then add
     // back only the ones whose feature is active. Runs even when no
@@ -1865,11 +1869,7 @@ step6_publish_tool(PrepareState& state, HostToolCtx& ctx) {
             "publishing host tool '{}:{}' failed: {}",
             ctx.depName, ctx.toolName, staged.error().message));
     }
-    std::filesystem::permissions(ctx.binOut,
-        std::filesystem::perms::owner_exec
-        | std::filesystem::perms::group_exec
-        | std::filesystem::perms::others_exec,
-        std::filesystem::perm_options::add, cpEc);
+    cpEc = mcpp::libs::copy::mark_executable(ctx.binOut);
     std::vector<std::string> published;
     for (auto const& so : ctx.sharedObjects) {
         const auto into = ctx.binOut.parent_path() / so.filename();

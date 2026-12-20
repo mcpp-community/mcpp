@@ -5,29 +5,42 @@ status: active
 
 # 发布形态的宿主语义：2026.12.21.1 的跨仓库修正
 
-**日期：** 2026-12-21 · **状态：** 评审中（修订 1） ·
+**日期：** 2026-12-21 · **状态：** 已评审，实施中（修订 6） ·
 **相关规范：** SPEC-004（§9 第 19 条、特性）、SPEC-014（打包）、SPEC-011（并发与等待的报告）、SPEC-016（目标、提供者与工具链载荷的数据）；
 mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）与 `fs.h` 的 `KAL_INFO_EXECUTABLE` ·
-**相关用法：** docs/04、06、10、20、21、30 及其中文对照 ·
-**相关 issue：** mcpp#1113、#1111、#1106（#522 的既有决定） ·
-**相关 PR：** mcpp#1112（复用为 2026.12.21.1 的发布 PR）、mcpplibs/os#40（0.4.18） ·
-**对照：** 设计 2026-12-18（镜像发布、libxlings 与来源身份）；mcpp 2026.12.18.1 的原生形态
+**相关用法：** docs/04、06、10、20、21、30、32 及其中文对照 ·
+**作为证据的 issue：** mcpp#1113、#1111、#1106（#522 的既有决定）、#1114（mcpp 一侧） ·
+**相关 PR：** mcpp#1112（复用为 2026.12.21.1 的发布 PR）、mcpplibs/os#40（0.4.18）、mcpplibs/mcpp-index#1114（以任一发布清扫索引） ·
+**对照：** 设计 2026-12-18（镜像发布、libxlings 与来源身份）；设计 2026-07-08（扫描后端：一个后端、按工具链选驱动）
 
 ## 修订记录
 
 | 修订 | 日期 | 内容 |
 |---|---|---|
-| 1 | 2026-12-21 | 初稿：2026.12.20.x 发布后暴露的四个问题（构建并发、复制的可执行属性、emscripten 的依赖扫描、特性的头文件目录）与 CI 的四项修正，按共同的根组织为一轮 |
+| 1 | 2026-12-21 | 初稿：2026.12.20.x 发布后暴露的四个问题与 CI 的四项修正 |
+| 2 | 2026-12-21 | 多角度评审：扫描改用 SDK 自带的程序；特性的目录与 `defines` 同一种传播；复制原语去掉 `keep_time` |
+| 3 | 2026-12-21 | issue 只作证据；资源事实一个定义，Linux 的核算在 os 中只有一份；扫描程序成为 `tools` 的角色；复制不同步磁盘 |
+| 4 | 2026-12-21 | 按模型重组：四个根问题归为三个不完整的模型与一道缺失的门（§3）。扫描收敛为设计 2026-07-08 规定的一个后端，三种驱动由一个组装器给出，规划与构建共用，MSVC 在规划时的拒绝随之消失（D5）；mwrap 的改动不再由本文的根问题推出（D6）；宿主契约的门落在 os 的 CI（两种形态对同一期望）与各仓库数据化的调用检查上；V10 改在 os 的 CI 上决定。新增实施方案（§6） |
+| 5 | 2026-12-21 | 评审结论写入 §10：六项全部采纳。程序驱动的记录去向按性能、合理性、稳定性、架构与演进比较后定为「取自标准输出，由执行器发布」，理由与测量写入 §5.3 与 §2 第 5 条 |
+| 6 | 2026-12-21 | 实施中的测量写回：V10 在原生与 openkal-musl 的宿主安排下都不成立，os 增加 `fs::remove_tree`（§2 第 9、16 条）；复制的代价按测量写为界（§2 第 13 条）；`config.toml` 的私有模式一处列为例外。#1114 的 mcpp 一侧并入：A1 即 #1113；A4 的机制已测得，构建目录的引擎改为「以角色命名的运行器加映像」（D10、§5.6）；A2、A3 本机不复现，由新发布在索引清扫中的结果决定（WP-H）。配置一侧（B1、C）不在本文。新增 WP-H：mcpp-index 升级到 2026.12.21.1 并清扫验证 |
 
 ## 1. 范围
 
 mcpp 自 2026.12.20.1 起以 openkal 映像发布（openkal bundle 与 okb），在 Linux、macOS、Windows 上经 okrun
-运行。映像经 openkal 回答宿主的问题，有几项答案与原生程序不同：没有权限位，只有「能否启动」这一节点属性；
-`fchmod` 不可用；内存经 `kal_memory_info` 回答，而 mcpplibs.os 0.4.17 之前的映像一侧没有问它。2026.12.20.x 的
-两个回退都出在这里，用户先于 CI 遇到。本轮修正这两个回退与它们的机制缺口，并把同期的两个 issue（#1111、#1106）
-与 CI 的四项修正放进同一个发布：mcpp 2026.12.21.1，发布 PR 为 mcpp#1112。
+运行。发布形态的变化使引擎的三个模型露出缺口：它们此前成立，靠的是原生形态下的巧合，而不是写下来的定义。
+本轮补齐这三个模型并加上缺失的门，发布为 mcpp 2026.12.21.1，发布 PR 为 mcpp#1112。
 
-本轮不改 openkal 的 ABI 与 openkal-musl（§9）。
+libxlings 链接进 mcpp 的进程，它对宿主的调用与 mcpp 自己的在同一个映像里运行；xlings 一侧的修正因此是 mcpp
+发布形态正确性的一部分。
+
+边界：不改 openkal 的 ABI 与 openkal-musl；发布的依赖链不经过 openkal 的宿主实现与 okrun。okb 形态由用户
+已装的 okrun 运行，mcpp 的正确性因此不能依赖某个 okrun 版本里的修正。
+
+同一轮还处理 mcpp-index 以 2026.12.20.2 清扫约 130 个成员时找到的 mcpp 一侧问题（#1114 的 A 组）；该 issue 中属于配置
+一侧的（描述符向未声明依赖的查询 B1、索引自己的修正 C）不在本文。发布之后，mcpp-index 升级到 2026.12.21.1 并以
+同一清扫验证（WP-H）。
+
+每个仓库一个 PR，提交作为检查点；没有另行成文的后续。
 
 ## 2. 现状（测量与核实）
 
@@ -35,126 +48,328 @@ mcpp 自 2026.12.20.1 起以 openkal 映像发布（openkal bundle 与 okb），
    原生的 2026.12.13.2 为 6.7 s，映像形态的 2026.12.20.2 为 48 s，后者加 `MCPP_JOBS=16` 为 6.7 s。
    CI 上以 2026.12.20.2 构建本仓库的任务在 36 分钟时只完成 1652/2231 条边，超过 45 分钟的上限；同一 PR
    上以 2026.12.13.2 构建同一棵树用时 1704 s（mcpp#1112 的 CI）。
-2. 原因有两层。mcpplibs.os 的映像实现 `src/openkal/machine.cpp` 让 `memory()` 与 `memory_available()` 直接
-   返回「未知」，只问 openkal 并行度；而 openkal 自 0.23 起提供 `kal_memory_info`，openkal-linux、-macos、
-   -windows、-freebsd 都填写总量与可用量。mcpp 的 `capacity::recommended_jobs` 把可用内存 0 读作「低于预留」，
-   预算为 1；未写明并发数时，编译执行器的上限就是这个预算（2026.11.7.1 起对每种调度策略都如此）。
-3. **复制的可执行属性（#1113）。** openkal-musl 的 `do_openat` 不使用创建模式（`port/src/okm_syscall.c:313`，
-   `(void)mode`），`fchmod` 一律为 ENOSYS（同文件第 2387 行：描述符不记名字，`kal_fs_set_executable_at` 需要
-   名字）。libc++ 的 `copy_file` 在目标不存在时以 `open(O_CREAT, 源的模式)` 带过模式（`operations.cpp:432`），
-   目标存在时调用 `fchmod`（第 444 行）。于是映像里新复制的文件不可启动（Linux 上的 0664），覆盖已有文件时
-   失败为「Function not implemented」（Windows 上 vendored 模式的第一个 DLL）。
-4. 直接调用 `std::filesystem::copy_file` 的位置：mcpp 39 处、15 个文件；xlings 40 处；luban-os/base 21 处。
-   mcpp 的 `src/build/graph_engine.cppm:146-154` 已就地补过一次（复制后 `os::fs::set_executable`，注释写明
-   「A copy made by an ok image carries no mode」），其余位置没有。打包的 e2e 用例 30 覆盖 tar 格式；`--pkg-format
-   dir` 打包后运行 `run.sh`、重新打包覆盖已有目录，都没有用例。
-5. **emscripten 的依赖扫描（#1111）。** `clang::find_scan_deps`（`src/toolchain/clang.cppm:440`）只在前端旁边找
-   `clang-scan-deps`；emsdk 的前端是 `<emsdk>/emscripten/em++`（`builtin.toml` 的 `frontend-dir = "emscripten"`），
-   扫描器在 `<emsdk>/bin/`。扫描命令以前端为驱动，而 `em++` 是 emscripten 的 Python 前端，clang 不认它的 `-s…`。
-   实测 emsdk 6.0.9 的 `em++ --cflags` 打印它交给 clang 的参数（`-target wasm32-unknown-emscripten`、
-   `--sysroot=<emsdk>/emscripten/cache/sysroot`、`-iwithsysroot` 等），`<emsdk>/bin/clang++` 存在。
-6. 同一类单元在 MSVC 行上于规划时被拒绝（`src/build/prepare/scan.cpp:182`：MSVC 不在规划时被要求扫描）。
-   触发 #1111 的 `mcpplibs.mwrap` 总模块以 65 个 `#ifdef MCPP_FEATURE_<LIB>` 包住 `export import`，由
-   `tools/gen_umbrella.py` 生成后提交在仓库里。构建程序经 `mcpp::has_feature` 与 `MCPP_FEATURES` 知道包的特性。
-7. **特性的头文件目录（#1106）。** docs/06 规定表形式的特性只接受 `implies`、`forward`、`defines`、`sources`、
-   `flags`、`requires`、`provides`、`tools`、`description`；#522 以「按规则不带链接参数与头文件目录」关闭，答案是
-   `[feature-deps]` 拉进一个携带用法要求的依赖。一个包在一张图里只构建一份，特性取请求的并集；依赖的公开用法
-   经每条边传给使用者（`src/build/prepare/graph_edges.cpp:321-350`）。
-8. **CI。** 发布 2026.12.20.2 后的 main CI 与 mcpp#1112 的 CI 暴露四项，均已在 #1112 实现：Git Bash 的 GNU tar 把
-   `D:\a\...` 读作主机 `D`（Windows upgrade 通道）；xlings 安装的 mcpp 复用 xlings 的 home，`mcpp self config
-   --mirror` 按设计拒绝（`provider-not-owned`，bootstrap 与 fresh-install 的六处）；e2e 864 在共享 home 里遇到
-   另一用例持锁时 `-q` 写出等待报告（SPEC-011 §2.1 要求写出）；upgrade 通道只在 `full` 集合运行，发布 PR 未带
-   `ci:full` 时它首次运行在 main 上。`full` 集合的 Linux 单元分片以发布形态为被测程序，但没有一个用例断言并发数
-   或以 `dir` 格式运行打包结果。
+2. 原因有两层。mcpplibs.os 的映像实现让 `memory()` 与 `memory_available()` 直接返回「未知」；mcpp 的
+   `capacity::recommended_jobs` 把可用内存 0 读作「低于预留」，预算为 1；未写明并发数时，编译执行器的上限就是
+   这个预算。执行器在每个编译器启动前等待可用内存达到 `memory_threshold`（缺省 1 GiB），最多一分钟；可用量
+   未知时直接放行（`detach_codegen.cppm` 的 `await_memory`）。
+3. **复制的可执行属性（#1113）。** openkal-musl 的 `do_openat` 不使用创建模式（`port/src/okm_syscall.c:313`），
+   `fchmod` 一律为 ENOSYS（第 2387 行）。libc++ 的 `copy_file` 在目标不存在时以 `open(O_CREAT, 源的模式)` 带过
+   模式，目标存在时调用 `fchmod`。于是映像里新复制的文件不可启动，覆盖已有文件时失败为「Function not
+   implemented」。
+4. 直接调用标准库复制（`copy_file`、`copy`、`copy_symlink`）的位置：mcpp 55 处、19 个文件；xlings 38 处、25 个
+   文件，其中 37 处在 libxlings（安装器在跨卷时由改名退到复制，下载的暂存、脚本包与解包的硬链接退路都是
+   复制）；luban-os/base 19 处、9 个文件。`--pkg-format dir` 打包后运行 `run.sh`、重新打包覆盖已有目录，都没有
+   用例。
+5. **扫描程序（#1111）。** `clang::find_scan_deps`（`src/toolchain/clang.cppm:440`）只在前端旁边找
+   `clang-scan-deps`。emsdk 的前端是 `<emsdk>/emscripten/em++`，LLVM 的工具在 `<emsdk>/bin/`；找不到扫描
+   程序，emscripten 就是 clang 系中唯一不走扫描边（dyndep，缺省开启）的行。emscripten 自 4.0.3 起自带
+   `emscan-deps`，上游称它为 clang-scan-deps 的替身：去掉 emcc 自己的词（`-s…`），补上 emcc 会交给 clang 的
+   参数（目标、sysroot、端口的头文件目录），再启动 clang-scan-deps。在 emsdk 6.0.9 上实测：
+   - `emscan-deps -format=p1689 -- em++ -std=c++23 [-DWITH_A] -sUSE_SDL=0 -c m.cppm -o m.o` 正确读出条件
+     导入。
+   - 它把 `-o x` 并成 `-ox` 后交给 clang-scan-deps，后者拒绝：记录只能从标准输出取。clang-scan-deps 本身在
+     每个版本上都把记录写到标准输出，`-o` 自 LLVM 17 才有。
+   - 它不展开响应文件：响应文件里的 `-s…` 原样到达 clang，被拒绝。
+   - 直接以 `bin/clang-scan-deps -- bin/clang++` 扫描拒绝 `-s…`；`em++ --cflags` 的回答随同一命令行上的设置
+     变化。
+   - 每个单元 48 至 55 ms，直接启动 clang-scan-deps 为 5 ms，`em++ --precompile` 为 60 ms。
+   - 记录的两种去向在 clang-scan-deps 上等价：同一个单元（三个标准头文件、一个导入）各扫描 40 次，`-o 文件`
+     每次 14.2 至 14.5 ms，标准输出写到文件每次 13.9 至 14.5 ms，两份记录逐字节相同。CMake 对 clang 的
+     扫描规则同样取标准输出，先写临时名再改名，并注明原因：扫描失败时不能动原有的记录，ninja 假定失败的
+     命令不改它的输出（CMake 3.28 `Compiler/Clang-CXX.cmake`，其 issue 25419）。
+6. 同一类单元在 MSVC 行上于规划时被拒绝（`src/build/prepare/scan.cpp:182`）。`mcpplibs.mwrap` 的总模块以 65 个
+   `#ifdef MCPP_FEATURE_<LIB>` 包住 `export import`，由 `tools/gen_umbrella.py` 生成后提交在仓库里。
+7. **特性的贡献（#1106）。** 表形式的特性接受 `implies`、`forward`、`defines`、`sources`、`flags`、`requires`、
+   `provides`、`tools`、`description`。两类贡献各有规定：`defines` 是接口开关，进入包的 `publicUsage`，按特性的
+   并集到达每个使用者（`features.cpp:646`、`graph_edges.cpp:340`）；`flags` 是按通配的私有编译参数，不传播。
+   包级的 `include_dirs` 进入 `publicUsage`，`private_include_dirs` 从中扣除。#522 的规则是「特性不带自由的
+   链接与编译参数，因为启用不同特性的两个使用者必须能共享同一份构建」。
+8. **CI。** 发布 2026.12.20.2 后暴露四项，均已在 #1112 实现：Git Bash 的 GNU tar 把 `D:\a\...` 读作主机 `D`；
+   xlings 安装的 mcpp 复用 xlings 的 home，`mcpp self config --mirror` 按设计拒绝（六处）；e2e 864 在共享 home
+   里遇到另一用例持锁时写出等待报告；upgrade 通道只在 `full` 集合运行，而集合只由 `ci:full` 标签决定
+   （`ci.yml` 第 103 行）。`full` 集合的 Linux 单元分片以发布形态为被测程序，但没有用例断言并发数或以 `dir`
+   格式运行打包结果。
+9. **移植层对文件与权限的回答，对照引擎的调用。**
 
-## 3. 共同的根与原则
+   | 调用 | 映像中的回答 | mcpp 的调用处 | 结论 |
+   |---|---|---|---|
+   | `open` 的创建模式 | 不使用 | 经标准库复制，55 处 | D3、D4 |
+   | `fchmod` | ENOSYS | libc++ 的复制覆盖已有目标 | D3、D4 |
+   | `chmod` 以 0755 等模式字替换 | ENOSYS（只接受「全部可启动」与「全部不可启动」） | 置执行位 4 处 | D4：`mark_executable` |
+   | `chmod` 加属主写位 | 节点只读时 ENOSYS | 改写已暂存的程序之前 2 处；删除只读树之前 1 处 | 前 2 处在 D3 之后不再需要（副本可写）；后 1 处见 V10 |
+   | `chmod` 把目录收为 0700 | ENOSYS | 2 处（单文件缓存、临时目录） | 属主检查在两种形态下都成立；列入允许清单并写明 |
+   | `stat` 的链接数 | 恒为 1 | `stage.cppm` 的「目标是硬链接则不原地写」 | D3 的改名替换不原地写，这一判断不再被依赖 |
+   | 删除只读文件（Windows） | openkal-windows 以 POSIX 语义删除，未带「忽略只读属性」 | git 的包文件在 Windows 上只读 | 按代码推断会失败，未实测：V10 |
+   | `statfs`、文件映射 | 回答；无调用 | — | 无差异 |
 
-两个回退的共同点：引擎代码直接用标准库向宿主提问（`std::filesystem::copy_file`、经 capacity 读内存的默认值），
-在原生形态下答案正确，在映像形态下答案不同而调用者不知道。对应两条原则：
+   `OPENKAL_MUSL_TRACE=enosys` 只报告没有分支的调用号；本表的拒绝都是有意的分支或无声的不用，不在它的
+   报告里。
+10. **os#40 的 CI。** 23 个任务 20 个通过；macOS 的三个任务在 `keep_time` 的断言处失败（原生与映像）。
+    `keep_time` 在三个仓库中没有调用者。
+11. **工具按角色定位。** `[toolchain] tools = { ar = … }`（mcpp#755）与载荷自述（`.mcpp-toolchain.json` 第 2 版
+    的 `tools`）已经是同一张「角色到程序」的表，角色是封闭的：`cc`、`cxx`、`ld`、`ar`、`ranlib`、`nm`、
+    `objcopy`、`strip`、`as`；未知角色被拒绝并列出全部角色（`toml.cppm:445`）。写明的角色优先于按布局的推断
+    （`registry.cppm` 的 `binutils_tool`）。扫描程序不是角色，只有「前端旁边的 `clang-scan-deps`」一条推断。
+    同一根在 emsdk 上还有一处：归档器按「前端旁边的 `llvm-ar`」推断，`<emsdk>/emscripten/` 下没有，于是构建
+    用 PATH 上的 `ar`（`ninja_backend.cppm:2300`），而载荷自带 `bin/llvm-ar`。
+12. **资源事实在两种形态下的定义。**
 
-- **宿主语义只经 mcpplibs.os。** 复制、权限、内存这类答案随形态不同的问题，由 mcpplibs.os 以一个可移植的原语
-  回答，mcpp、xlings、base 调用它；各仓库以检查脚本禁止直接调用（与 `check_path_identity.sh` 同型）。
-- **发布形态的不变量由用例断言。** 以发布形态为被测程序的分片断言它们：冷构建的编译器上限等于预算、`dir`
-  格式的打包结果能启动、覆盖打包成功。
+    | 事实 | 原生（os） | 映像（openkal 的宿主实现） |
+    |---|---|---|
+    | 处理器，Linux | `/sys/devices/system/cpu/online`：机器在线的全部 | 亲和掩码内的 |
+    | 内存总量，Linux | `MemTotal` | `MemTotal` 与本控制组 `memory.max` 的较小者（仅 v2、不看祖先与 `memory.high`） |
+    | 可用内存，Linux | `MemAvailable` | `MemAvailable` 与 `memory.max − memory.current` 的较小者 |
+    | 可用内存，macOS | 空闲页加不活跃页 | `kern.memorystatus_level` 的百分比乘总量 |
+    | 可用内存，Windows | `GlobalMemoryStatusEx` | 同左 |
+    | CPU 配额（`cpu.max`） | 不看 | 不看 |
+
+    `memory.current` 含该组的文件缓存。本机的会话所在的组（`memory.max` 59.4 GiB）实测：匿名内存 3.7 GiB，
+    文件缓存 37.4 GiB，`MemAvailable` 51.5 GiB，`memory.max − memory.current` 为 14.6 GiB；只读 5 GiB 文件
+    （不分配内存）后，后者降到 9.6 GiB，`MemAvailable` 不变。组的缓存只在触到上限时才回收，所以这个差值随
+    读写降到零。os 0.4.18 让映像取用 openkal 的这个回答之后，设了内存上限的控制组（容器、Kubernetes、部分
+    桌面会话）里预算会回到 1，并且每个编译器启动前都等满一分钟（第 2 条）；0.4.17 之前因为「未知」反而不等。
+    同一组的 `cpu.max` 为 30.4 个处理器，两种形态都不看。
+13. **同步磁盘的代价。** os#40 现有的 `copy_file` 在改名前调用 `kal_stream_flush`，它在文件上是 `fsync`。
+    2000 个 16 KiB 的文件，临时名加改名：不同步 61 至 65 ms，每个文件同步一次 1369 至 1396 ms（NVMe、
+    ext4）。标准库的复制不同步。字节的复制方式没有差别：1 GiB、页缓存已热，内核复制 296 至 306 ms，1 MiB
+    读写循环 299 至 304 ms。实现之后测得：2000 个 1 KiB 的文件，临时名加改名的 `copy_tree` 为 76 至 96 ms，标准库的复制
+    为 25 至 27 ms；系统调用的记录表明差别是每个文件多一次目录操作（建临时名与改名，标准库只建一次），不是额外的
+    读写。
+14. **扫描的三种驱动、两处组装。** 设计 2026-07-08 规定「P1689 一个后端，按工具链选驱动」。现状：
+    `p1689::scan_words` 组装 GCC 的内建扫描与 clang-scan-deps 两种；MSVC 的 `/scanDependencies` 在
+    `ninja_backend.cppm` 的扫描规则里就地拼出；规划时的扫描（`scan_file`，读条件导入，mcpp#1026）只走
+    `scan_words`，因此 MSVC 在扫描边上可用而在规划时被拒绝（第 6 条）。规划时的扫描以
+    `run::capture_exec` 启动，不带工具链的环境。
+15. **os 已有的部件。** os 的 CI 以 `OS_EXPECT_*` 环境变量把宿主的期望传给测试，同一份测试在原生与映像下各
+    运行一次（映像的任务在 linux-x86_64、linux-aarch64、macos-arm64、windows-x86_64 上）。`fs` 已有
+    `rename(from, to, replace)` 与 `place(from, to)`（在目标旁建好的项发布到目标名，从不覆盖），os#40 的复制
+    另写了一份「不替换的改名」。
+16. **实施中的测量（修订 6）。**
+    - 只读树的删除：标准库删除一棵含只读目录的树，原生（glibc）失败为 permission denied，映像中失败为 directory not
+      empty；os 的宿主安排（openkal-musl 作为原生目标的 C 库）里 `chmod` 同样被拒绝。V10 因此不经 CI 即有结论。
+    - 资源：本机会话的组里原生与映像的回答相同（16 个处理器、63 790 297 088 字节、可用 34.0 与 33.7 GB）；读 6.8 GB
+      文件后可用量变化 0.14 GB，而 `memory.max − memory.current` 变化 2.8 GB；`cpu.max` 30.4 使处理器为 31；`taskset`
+      之下两种形态都为 2。
+    - #1114 的 A4：xlings 安装的 2026.12.20.2（okb）构建的目录里，`engine/epoch-4/mcpp` 是 `~/.xlings/bin/xlings`
+      （xlings 的入口程序，7.4 MB）的副本，旁边是映像与启动记录 `mcpp.okrun`。入口程序按被启动的名字分派：名为
+      `mcpp` 时作为 shim，找不到记录就交给 `$HOME/.xlings` 中的 xlings 映像；`$HOME` 没有 xlings 时以「no xlings
+      image found」失败（与报告相同），有时启动的是安装的 mcpp 而不是构建目录的引擎。同一副本名为 `okrun` 并以映像为
+      第一个参数时正常启动；openkal-tools 的 okrun 0.8.3 名为 `mcpp` 时同样不读启动记录（「__compiler-cap cannot be
+      opened」），以映像为参数时正常。
+    - #1114 的 A2：本机 glibc 2.39，以 2026.12.20.2 在新的 home 中取得 `compat.expat`（含安装钩子）成功；解包在进程内
+      经 libarchive 完成，libarchive 带 liblzma。报告的失败在 ubuntu-26.04（glibc 2.43）上、经 xlings 提供者，本机
+      未复现；A3 在同一条腿上。
+
+## 3. 根问题：三个不完整的模型与一道缺失的门
+
+**方法。** issue 与回退是证据，不是规格。每一项先问模型是否有缺口、缺口是否通用；设计落在缺口上，不落在
+报告者建议的写法上。
+
+三个模型的缺口同型：一个集合靠历史上的枚举成立，而不是靠一条写下来的准则；准则没有写，所以集合之外的
+情形（另一种形态、另一个 SDK、另一个键）无处落脚。
+
+| 模型 | 它本应是什么 | 缺口 | 证据 | 决定 |
+|---|---|---|---|---|
+| **宿主契约** | 引擎向宿主提的问题是一个封闭的集合，每个问题一个定义、一个回答者（mcpplibs.os），两种形态回答相同 | 契约没有写下来：引擎直接问标准库；os 对同一事实在两种形态下定义不同；有的回答被读成另一种状态（未知读作零） | 并发回退；#1113；§2 第 9、12、13 条 | D1 至 D4 |
+| **工具链的工具与扫描** | 工具按角色定位，写明的优先于推断；扫描是一个后端，按工具链选驱动（设计 2026-07-08） | 扫描程序不是角色，只有一种布局的推断；三种驱动分在两处组装，规划时只认其中两种 | #1111；emsdk 的归档器取自 PATH；MSVC 在规划时的拒绝；§2 第 11、14 条 | D5 |
+| **特性的贡献** | 特性是包配置中可叠加的一部分，能贡献 `[build]` 中「值可叠加、只说包自己的树」的键 | 集合是枚举出来的，满足准则的 `include_dirs` 缺席 | #1106；§2 第 7 条 | D7 |
+| **门** | 被发布的形态就是被测的形态，它的不变量有用例，是否运行由数据决定 | 发布形态只在一个由标签选择的集合里运行，且没有断言不变量的用例；映像形态的引擎靠启动它的运行器按名字分派而成立 | 用户先于 CI 遇到两个回退；#1114 的 A4；§2 第 8、16 条 | D8、D10，以及每个模型自己的门 |
+
+每个模型的补法也同型：准则写在一处，一个机制实现它，一道门阻止绕过。
+
+| 模型 | 准则写在 | 一个机制 | 门 |
+|---|---|---|---|
+| 宿主契约 | os 的 `docs/design.md`（契约表） | os 的原语；能共用实现的共用实现，不能的共用定义 | os 的 CI：同一份测试在两种形态下对同一个期望；各仓库的调用检查 |
+| 工具与扫描 | SPEC-016 | 一个角色解析函数；一个扫描组装器，规划与构建共用 | 单元测试；目标矩阵的各行 |
+| 特性的贡献 | SPEC-004 的特性条款 | 启用时并入包级的同名键 | surface 台账；未知键的报告 |
+| 发布形态 | docs/92 与 `ci.yml` | 不变量用例；构建目录的引擎在每个运行器下以同一命令启动 | 版本文件的改动选择完整集合；索引以候选发布清扫 |
+
+原则：
+
+- **系统自己的回答优先于重建它。** 可用内存取系统的估计，不自己把页数加起来；SDK 提供了完成某件事的入口时，
+  数据指向它，引擎不重建该 SDK 的命令行。
+- **未知不是零，做得少不是无声。** 一个没有得到的回答不被读成一个数；因此而少做的事以 `diag::degraded` 说出。
+- **容量与压力分开。** 规划时的预算回答「这台机器给这个程序多少」，启动编译器前的等待回答「现在够不够」；
+  两者读同一组事实，用户的写明值覆盖前者，阈值控制后者。
+- **一种贡献一种传播，一个概念一张表。** 不为一个键另立传播规则，不为一个工具另立定位方式。
 
 ## 4. 决定
 
 | 编号 | 决定 | 推荐理由 |
 |---|---|---|
-| D1 | 映像的内存由 mcpplibs.os 0.4.18 经 `kal_memory_info` 回答 | 事实在 openkal 已有，缺的是可移植层的一次调用；修在答案的来源，所有映像程序受益 |
-| D2 | 未知的内存不读作没有内存：并发预算只按处理器，执行器不等待，以 `build/memory` 说明 | 「未知」与「零」是两种状态；做得少必须说出来（AGENTS §2），写明并发数且阈值为 0 时不说 |
-| D3 | mcpplibs.os 0.4.18 增加 `fs::copy_file`，复制内容并保留「能否启动」，覆盖经临时文件与改名完成，不经 `fchmod` | openkal 把可执行建模为节点属性，改名替换在每个宿主上可用；可移植的语义归可移植层，一次实现三个仓库共用 |
-| D4 | mcpp、xlings、base 的复制全部改走 D3，删去 graph_engine 的就地补丁，各加检查脚本 | 一个机制；就地补丁已证明会漏（§2 第 4 条） |
-| D5 | 工具链载荷的数据增加扫描器与扫描驱动的位置；扫描参数向驱动询问（emscripten 为 `em++ --cflags`），每进程一次 | 位置是载荷的事实，进数据；参数由驱动给出，与 `runtime_archive_path` 向驱动询问同理，不在引擎里写死 target 与 sysroot |
-| D6 | mwrap 的总模块改由 `build.mcpp` 按启用的特性生成，删去 `gen_umbrella.py` 与提交的生成文件 | 普通导入不需要编译器扫描，在 MSVC 与 emscripten 上同样成立；生成器在 mcpp 之内、不提交生成文件 |
-| D7 | 特性可以带 `include_dirs`；它们进入包自身的编译，并只经请求了该特性的边传给使用者 | 包的构建仍按并集共享；头文件根不泄漏给未请求的使用者，避免 `<openssl/ssl.h>` 被遮蔽；复用既有拼写 |
-| D8 | 发布 PR 带 `ci:full`；发布形态的分片增加 D10 的不变量用例 | upgrade、reuse 通道与发布形态只在 `full` 运行 |
-| D9 | 本轮的 mcpp 改动全部进 mcpp#1112，版本 2026.12.21.1；每个其他仓库一个 PR | 发布 PR 已含 CI 修正与 D2；依赖链只走一遍 |
+| D1 | 资源事实在 os 中各有一个定义：处理器是程序可以运行的（亲和掩码，再以 CPU 配额为界）；内存总量是环境给的上限；可用内存是系统的估计与「上限减工作集」的较小者。Linux 的核算在 os 中只有一份，原生与映像共用 | 修在事实的来源；`上限 − 已用` 把可回收的缓存算作已用；一份实现使两种形态相同，也不依赖用户已装的 okrun |
+| D2 | 未知的内存不读作没有内存：预算只按处理器，执行器不等待，以 `build/memory` 说明；调度行写出处理器数、可用量与总量，以及起约束作用的一项 | 「未知」与「零」是两种状态；用户看得到并发数从何而来，才谈得上覆盖它 |
+| D3 | os 增加 `fs::copy_file(from, to, replace = true)` 与 `fs::copy_tree`：复制内容并保留「能否启动」，经同目录的临时名与改名放到目标名上；不同步磁盘；不替换的情形经已有的 `place` | 与 `rename` 同形，复用 os 已有的部件；改名替换在每个宿主上可用，不写穿链接；逐文件同步慢 22 倍而标准库本来不同步 |
+| D4 | mcpp、xlings、base 对宿主的这一类调用全部改走 os；各仓库一个数据化的调用检查：一张表列出禁止直接调用的标准库函数与替代它的原语，一张清单列出获准的例外与理由 | 契约要有门；表是数据，下一类调用加一行而不是再写一个脚本 |
+| D5 | 扫描是一个后端：三种驱动（GCC 的内建扫描、MSVC 的 `/scanDependencies`、角色 `scan-deps` 的程序）由一个组装器给出，规划时与构建时共用。扫描程序成为 `tools` 表的角色；内置的载荷条目可以带同一张表；程序驱动的记录一律取自标准输出 | 完成设计 2026-07-08 已规定而未收敛的后端；不增加键；每个行在规划时都能回答条件导入；emsdk 写明它的工具，归档器不再取自 PATH |
+| D6 | mwrap 总模块的库表改由 `build.mcpp` 按启用的特性生成（`mcpplibs.mwrap.enabled`），是 mwrap 仓库独立的整理 | D5 之后它在每个工具链上都能构建，不再是本文根问题的一部分；依据是「生成器在 mcpp 之内、不提交生成文件」的既有规则 |
+| D7 | 特性表接受 `include_dirs`；特性启用时它们并入包的 `include_dirs`，此后与包级目录没有区别 | 按准则补齐集合；与 `defines` 同一种传播；实现是一次合并 |
+| D8 | 改动版本的 PR 自动选 `full` 集合；发布形态的分片增加不变量用例 | 标签是人的步骤，版本文件的改动是数据 |
+| D9 | 本轮的 mcpp 改动全部进 mcpp#1112，版本 2026.12.21.1；每个其他仓库一个 PR，提交作为检查点 | 依赖链只走一遍 |
+| D10 | 映像形态的引擎在构建目录中是「以角色命名的运行器 `okrun` 加映像」，图里的 `$mcpp` 是这两个词，构建程序的 `${mcpp.self}` 展开为这两个元素；启动记录 `mcpp.okrun` 删去 | 运行器按名字分派是运行器的事（xlings 的入口名为 `mcpp` 时是 shim，okrun 0.8.3 不读记录）；以映像为参数在每个运行器上同义，不依赖 `$HOME` 里的 xlings |
+| D11 | 发布之后 mcpp-index 升级到 2026.12.21.1，以它的全量清扫（含 ubuntu-26.04 的 llvm 分片）验证；#1114 的 A2、A3 由清扫的结果决定：仍失败则在本轮定位并修正 | 本机不复现，清扫是报告者的环境；结论以测量为准，不以推测修改 |
 
 ## 5. 设计
 
-### 5.1 内存与并发（D1、D2）
+### 5.1 宿主契约：资源（D1、D2）
 
-- **mcpplibs.os 0.4.18**（os#40，已提交）：`src/openkal/machine.cpp` 的 `memory()` 取 `kal_memory_status()` 中
-  `present` 写明的 `total_bytes`，`memory_available()` 取 `available_bytes`；`platform_test` 在映像中也要求
-  内存已知。本地 `mcpp test --target x86_64-openkal`：19 个程序、36 个用例通过。
-- **mcpp**（#1112 的 ba70ea3b，已提交）：`capacity::memory_known()` 判定系统是否告知了内存；未知时内存预算不
-  约束并发。规划在内存未知、且并发数未写明或阈值大于 0 时报告 `build/memory`，说明后果与写明并发数和
-  `[build] memory_threshold = "0"` 的做法。单元测试 `RecommendedJobs/UnknownMemoryBoundsNothing`。
-- **实测**：本树打成 x86_64 映像（仍为 os 0.4.17）构建 §2 第 1 条的工程，7.0 s，并出现 `build/memory`；os 0.4.18
-  进入依赖链后，四个宿主上内存已知，不再出现该说明，执行器的内存阈值在映像中生效。
-- 规范：SPEC-004 §9 第 19 条 v1.38（「未知的内存禁止被读作没有内存」）；docs/04 的 `jobs` 与 `memory_threshold`
-  两节（中英文），并改正「未写明并发数交给后端默认」一行：编译器数等于 `auto` 的预算（2026.11.7.1 起）。
+**契约表**（写入 os 的 `docs/design.md`；`machine` 与 `fs` 的注释随之改写）。本轮写下的行：
 
-### 5.2 复制的可执行属性（D3、D4）
+| 问题 | 定义 | Linux | macOS | Windows |
+|---|---|---|---|---|
+| `machine::processors()` | 这个程序可以运行的处理器 | 亲和掩码内的在线处理器，再以 `cpu.max` 的配额（上取整）为界；物理核数与异构的判定限于同一集合 | 现状 | 现状 |
+| `machine::memory()` | 环境让这个程序使用的上限 | `MemTotal` 与控制组上限的较小者 | `hw.memsize` | 现状 |
+| `machine::memory_available()` | 现在不挤占其他程序、也不换出自己的工作集就能得到的量 | `MemAvailable` 与「上限 − 工作集」的较小者 | 内存压力的级别乘总量（两种形态相同） | 现状 |
+| `fs::copy_file`、`fs::copy_tree` | §5.2 | 一份实现 | 同左 | 同左 |
+| `fs::set_executable` | 节点能否启动 | 已有 | 已有 | 已有 |
 
-**原语。** `mcpplibs::os::fs::copy_file(from, to, copy_options)`，返回 `result<void>`：
+控制组上限是该组及其可见祖先的 `memory.max` 与 `memory.high` 中最小的一个；工作集是 `memory.current` 减
+`memory.stat` 的 `inactive_file`（与 Kubernetes 判定驱逐时用的量相同）。v1 的层级读对应的文件。没有上限时
+回答就是系统的估计。
 
-| 选项 | 含义 |
-|---|---|
-| `replace`（缺省开） | 目标存在时替换：写到同目录的临时名，再以 `publish`（改名）替换；没有原子改名的卷上先删后写 |
-| `keep_executable`（缺省开） | 源可启动时目标也可启动：原生为源的模式位，映像为 `fs::info` 的 `executable` 经 `set_executable` 写到目标；卷不记录该属性时（`caps().executable` 为假）不写，也不算失败 |
-| `keep_time`（缺省关） | 目标的修改时间取源的（graph_engine 的链接或复制需要） |
+**实现。** Linux 的核算是 os 里的一个纯函数：输入 `/proc/meminfo`、`/proc/self/cgroup`、`cpu.max` 与各级控制组
+文件的文本，输出处理器的界、总量与可用量。原生与映像都调用它：映像在 Linux 宿主上经 os 自己的读文件得到
+这些文本（os 在映像中已这样读 `/proc/self/status`），其余宿主上仍问 `kal_memory_info`。处理器的亲和掩码在
+原生取 `sched_getaffinity`，在映像取 openkal 的并行度。上限与配额每进程读一次；用量每次调用读两个小文件，
+且只在存在上限时。
 
-原生实现可以委托 `std::filesystem::copy_file`，再补上 `replace` 的改名语义；映像实现复制字节，不依赖创建模式，
-也不调用 `fchmod`。失败带 `errc` 与路径，与 os 的其余原语一致。os 的测试在原生与 `x86_64-openkal` 下各断言：
-可启动的源复制后仍可启动；覆盖一个已存在的目标成功；只读的源复制后目标可写。
+**门。** 核算函数以固定文本测试（v1、v2、嵌套、`max`、文件缓存占满上限、极小配额）。os 的 CI 把宿主自己的
+回答作为期望传入（`OS_EXPECT_PROCESSORS` 取自 `nproc`，`OS_EXPECT_MEMORY` 取自系统的工具），同一份测试在原生
+与映像下各断言一次；另在 `taskset` 之下各运行一次。
 
-**调用方。** mcpp 的 39 处、xlings 的 40 处、base 的 21 处逐一改走该原语；mcpp 删去 graph_engine 的就地补丁。
-每个仓库增加 `check_copy_primitive.sh`（mcpp 放在 `.github/tools/`，其余按各自约定），禁止在源码里直接调用
-`std::filesystem::copy_file`、`copy` 与 `permissions`，以 CI 的门执行。mcpplibs.os 本身不受此限。
+**预算**（mcpp）。策略不变：预算是处理器与「可用内存减预留，除以单任务用量」的较小者；执行器在启动前等待
+可用内存达到阈值。改动三处：`memory_known()`（ba70ea3b，已提交）；是否报告 `build/memory` 的判定抽成纯函数
+并加单元测试；`--verbose` 的调度行写出所用的数与起约束的一项。用户的控制仍是既有的四层：`--jobs` 与
+`MCPP_JOBS`、`[build] jobs`、`config.toml`、引擎的预算；`memory_threshold` 同理，`"0"` 不等待。
 
-**用例**（D8）：发布形态的 Linux 分片与 Windows e2e 各一个用例：`--mode self-contained --pkg-format dir` 打包、
-移动目录后运行 `run.sh`；在同一目录再打包一次（覆盖）成功。
+**规范。** SPEC-004 §9 第 19 条 v1.38；docs/04 的 `jobs` 与 `memory_threshold` 两节（中英文），写明处理器与
+内存取的是程序被允许使用的量。
+
+### 5.2 宿主契约：复制与模式（D3、D4）
+
+**原语**（mcpplibs.os `fs`，返回 `result<void>`，失败带 `errc` 与两个路径）：
+
+```cpp
+result<void> copy_file(const path& from, const path& to, bool replace = true);   // 与 rename 同形
+struct tree_options { bool replace = true; bool follow_links = false; };
+result<void> copy_tree(const path& from, const path& to, tree_options = {});
+```
+
+语义：
+
+1. 复制字节。源可启动时副本可启动（节点属性；卷不记录它时不写，也不算失败）；副本可写，不论源是否只读；
+   修改时间是复制的时间，与标准库相同。
+2. 副本先写到目标所在目录的临时名 `<目标名>.tmp-<16 位十六进制>`（独占创建），属性写在临时名上，再改名到
+   目标名。失败时临时名被删去；进程被终止时它留下，名字不匹配任何源码通配，下一次复制不复用它。
+3. 改名替换的是名字，不写进原有的文件：目标是硬链接时它的其余名字不变，目标是符号链接时被替换的是链接
+   本身。读者遇到的是旧文件或完整的新文件。
+4. 不同步磁盘。需要持久的调用者在复制之后调用 `fs::sync`；`write_atomic` 与 `publish` 的持久性不变。
+5. `replace = false` 时目标已存在即失败，经 `place` 完成；os#40 里另写的那份「不替换的改名」删去。
+6. `copy_tree` 建目录、按 `copy_file` 复制文件；链接按原样重建，或在 `follow_links` 下跟随。
+7. 实现只有一份，经 openkal 的调用完成，原生与映像相同。
+
+与 os 的规则对照：R0（不重复标准库所做的）成立，因为标准库的复制带 POSIX 模式，在映像中既不保留可启动
+也不能覆盖；R1 成立，原语只在 `os::fs`，并由已有的 `place` 与 `rename` 组成；名字以 UTF-8 进出（R7）。支持
+块共享的卷上标准库的复制可能共享块，本原语不共享，写在 os 的设计里。
+
+**删除只读的树（V10，在 os#40 的 CI 上决定）。** os 的 `fs` 测试增加一例：建一棵含只读文件的树，以标准库
+删除，原生与映像在三个宿主上各一次。全部通过，则契约不增加一行，mcpp 里「先加写位再删」的一处列入例外
+清单。映像在某个宿主上不通过，则 os 增加 `fs::remove_tree`（契约表多一行），mcpp 与 libxlings 的那一处改走
+它；Windows 上的原因若是删除不忽略只读属性（§2 第 9 条），同时向 openkal-windows 提交 PR。
+
+**调用方。**
+
+- mcpp 增加 `mcpp.libs.copy`（`file`、`tree`、`mark_executable`），把 os 的条件转为调用者在诊断里使用的
+  `std::error_code`；55 处调用改走它。`graph_engine` 在复制之后的标记保留并改经 `mark_executable`：它表达
+  「这份副本是被启动的程序」。打包里改写已暂存程序之前的两处加写位删去（副本本来可写）。
+- xlings 的 38 处、base 的 19 处同样改造。
+- **调用检查。** 每个仓库一个 `check_host_calls.sh` 与两份数据：`host-calls.tsv` 逐行写「禁止直接调用的
+  式样、替代它的原语、理由」（本轮两行：标准库的三个复制函数；`permissions(` 的写入）；
+  `host-calls-allowed.tsv` 逐行写「文件、式样、理由」。mcpp 的例外是两处把目录收为属主可见的调用（属主
+  检查在两种形态下都成立，目录的模式在映像中取宿主的缺省），以及 V10 通过时的那一处。检查作为 CI 的门。
+
+**用例**：发布形态的 Linux 分片与 Windows e2e 各一个：`--mode self-contained --pkg-format dir` 打包、移动目录
+后运行 `run.sh`；在同一目录再打包一次成功。os 的测试在原生与映像下断言语义 1 至 6，包括「覆盖一个硬链接后
+它的另一个名字内容不变」与「2000 个小文件的 `copy_tree` 不慢于标准库的两倍」。
 **规范**：SPEC-014 写明「复制进包的文件保留能否启动；覆盖已有的输出成功」；docs/10 一句陈述（中英文）。
 
-### 5.3 emscripten 的依赖扫描（D5、D6）
+### 5.3 工具与扫描：一个后端（D5）
 
-**数据。** `[[toolchain.payload]]` 增加两个可选键，与 `frontend-dir`、`frontends` 同一处：
+**角色。** 不增加键。`tools` 表的角色增加 `scan-deps`：一个接受 clang-scan-deps 命令行、把 P1689 记录写到
+标准输出的程序。这张表出现的三处都接受它，含义相同，写明的优先于推断，由同一个解析函数回答：
+
+| 位置 | 已有 | 本轮 |
+|---|---|---|
+| 项目的 `[toolchain] tools`（按路径给出的工具链） | 九个角色 | 增加 `scan-deps` |
+| 载荷自述 `.mcpp-toolchain.json` 的 `tools` | 同上 | 增加 `scan-deps` |
+| 内置数据的 `[[toolchain.payload]]` | 没有 `tools` | 接受同一张表，作为没有自述或自述未写明时的回答，与 `frontend-dir` 的地位相同 |
+
+emsdk 的条目：
 
 ```toml
 [[toolchain.payload]]
-name          = "emsdk"
+name  = "emsdk"
 # ...
-scanner          = "bin/clang-scan-deps{exe}"   # 相对载荷根；缺省为前端旁边的 clang-scan-deps
-scan-frontend    = "bin/clang++{exe}"           # 扫描命令的驱动；缺省为前端本身
-scan-flags-query = ["--cflags"]                 # 前端打印其交给 clang 的参数所用的词；缺省不问
+tools = { scan-deps = "emscripten/emscan-deps", ar = "bin/llvm-ar", ranlib = "bin/llvm-ranlib" }
 ```
 
-**引擎。** `find_scan_deps` 按载荷数据定位扫描器；`p1689::scan_command` 的驱动取 `scan-frontend`，参数为
-「前端以 `scan-flags-query` 回答的 clang 参数 + 单元自己的参数」，回答每进程缓存一次（以前端路径与查询词为键）。
-查询词是数据而不是引擎里的 emscripten 分支：另一个包住 clang 的前端写它自己的词。没有这些键的载荷，行为与
-现在相同。报错文字从「has no clang-scan-deps」改为写出查找过的位置与载荷键。
-**用例**：单元测试（数据解析与命令组装）；e2e 在 emscripten 上构建一个条件导入的模块单元（`requires: emsdk`）。
-**规范**：SPEC-016 的载荷键表；docs/20 的 emscripten 一节（中英文）。
+没有写明时的推断不变：前端旁边的 `clang-scan-deps`。项目的 mcpp.toml 没有新的键；`tools` 多一个可写的角色。
+2026.12.21.1 之前的 mcpp 遇到这个角色按既有规则拒绝并列出它认识的角色。已安装的 emsdk 载荷不需要重装。
 
-**mwrap（D6，mcpplibs/mwrap 的 PR）。** `build.mcpp` 读取启用的特性，按 `catalog.toml` 的次序写出总模块
-`mcpplibs.mwrap` 的源码（只含启用特性的 `export import`），以 `mcpp::source` 加入；删去 `src/mwrap.cppm`
-与 `tools/gen_umbrella.py`。导入集合进入构建程序的重跑键，特性变化时重写。它只用已有的构建程序接口，不依赖
-本轮的引擎改动，因此与 #1111 的修正互不阻塞；两者合起来，总模块在 MSVC、emscripten 与其余工具链上都不需要
-编译器扫描。
+**驱动。** 扫描的驱动是三种之一，由工具链的族与角色的解析决定，引擎内部的事实，不是数据：
 
-### 5.4 特性的头文件目录（D7）
+| 驱动 | 用于 | 命令 | 记录 |
+|---|---|---|---|
+| 编译器内建（GNU） | gcc 族 | 前端加 `-fdeps-format=p1689r5 …` | 编译器写到文件 |
+| 编译器内建（MSVC） | msvc 族 | `cl /scanDependencies …` | 编译器写到文件 |
+| 程序 | llvm 族，以及任何写明 `scan-deps` 的工具链 | `<scan-deps> -format=p1689 -- <前端> <单元的参数>` | 程序的标准输出 |
+
+三种由 `p1689` 的一个组装器给出；`ninja_backend` 里就地拼出的 MSVC 命令并入它。规划时的扫描（读条件导入）
+与构建时的扫描边调用同一个组装器，规划时带上工具链的环境。于是每个行在规划时都能回答条件导入，
+`scan.cpp` 对 MSVC 的拒绝删去。
+
+**记录的去向。** 程序驱动的记录取自标准输出，对每个 llvm 行相同，由引擎发布：规划时引擎启动扫描程序并读取
+（标准输出与标准错误分开）；构建时编译执行器（`__compiler-cap`）启动它，把标准输出写到记录的临时名，扫描
+成功后改名到记录文件，失败时原有的记录不动。执行器对扫描边总是存在（上限恒大于 0）。命令里不再有 `-o`，
+也不经 shell 重定向。
+
+可选的三种做法与取舍：
+
+| 角度 | 一律取标准输出，引擎发布（采用） | llvm 行保留 `-o`，另以数据写明哪个程序只写标准输出 | 引擎先试 `-o`，被拒再取标准输出 |
+|---|---|---|---|
+| 性能 | 与 `-o` 无差别（§2 第 5 条的测量）；不多一个进程，执行器本来就包着扫描边 | 相同 | 被拒的程序每个单元多启动一次，或要缓存一次探测 |
+| 合理性 | 标准输出是这类程序每个版本都有的接口，`-o` 自 LLVM 17 才有，替身不保证转交它 | 把一个程序的缺陷写成载荷的数据键 | 以失败作为判断，错误的 `-o` 与真正的扫描错误要靠文字区分 |
+| 稳定性 | 只有一条路径，emscripten 走的就是每个 llvm 行在每次 CI 中都走的那一条；记录只在扫描成功后发布 | 标准输出的路径只有 emscripten 一行在走，CI 中只有一个宿主覆盖它 | 两条路径加一次探测，三处可错 |
+| 架构 | 记录的去向是驱动的性质，不是数据；产物由执行器发布，与 BMI 相同，不由命令里的片段完成 | 新增一个键，且它描述的不是载荷的事实 | 引擎里出现「认得某类程序」的分支 |
+| 演进 | 任何接受该命令行的程序都能担任角色（包装器、缓存、远程执行）；记录经过执行器之后，「记录未变则保留旧文件」可以沿用 BMI 的同一机制，使扫描边成为重建的终点 | 每出现一个新的程序就要判断它属于哪一类 | 同左 |
+
+代价是这一处改动触及每个 llvm 行的扫描边。它的门是目标矩阵的各行与完整集合；`MCPP_NINJA_DYNDEP=0` 是用户
+一侧的开关（§6.4）。
+
+**后果。** emscripten 行有了扫描程序，进入其余 clang 行都在走的缺省路径：每个单元一条扫描边，代价见 §2
+第 5 条；`MCPP_NINJA_DYNDEP=0` 仍是回到静态路径的开关。emscripten 的静态库改由载荷的 `llvm-ar` 归档。MSVC
+行上条件导入的单元不再需要 `scan_overrides`。三者在 CHANGELOG 中写作行为变更。
+
+**界限。** `emscan-deps` 不展开响应文件；mcpp 只在 Windows 宿主上给 gnu 方言的命令使用响应文件，而
+emscripten 行在 CI 中只在 Linux 上运行。该项与它对 `-o` 的并写一起记入上游缺陷登记（mcpp#1027），Windows
+宿主上的结论由 V5 的一次实测写明。emsdk 4.0.3 之前的载荷没有该程序，报错写出它的路径与 `[build]
+scan_overrides` 的做法。
+
+**用例**：单元测试（角色的解析与三处的优先次序；三种驱动的命令组装）；e2e：条件导入的模块单元在 gcc、
+llvm、MSVC、emscripten 上构建并增量重建一次；目标矩阵中已有的 emscripten e2e 在扫描边之下通过；llvm 行的
+全部既有用例在「取自标准输出」之下通过。
+**规范**：SPEC-016 的载荷数据（`tools` 表）与扫描的三种驱动；docs/20 的角色列表、载荷描述符的 `tools`
+与 emscripten 一节（中英文）。
+
+**mwrap（D6）。** `build.mcpp` 按启用的特性写出模块 `mcpplibs.mwrap.enabled`（每个特性的模块按名字在
+`modules/` 的单元中找到），`src/mwrap.cppm` 保留为库根并无条件地重导出它；删去 `tools/gen_umbrella.py` 与按
+生成块选择测试的逻辑。库根留在树中，是因为没有库根的模块库在每个消费者的构建里都被警告（SPEC-008 W1，实测）。
+它只用已有的构建程序接口，不在发布的依赖链上（mcpplibs/mwrap#57）。
+
+### 5.4 特性的贡献：补齐集合（D7）
+
+**准则。** 特性表接受 `[build]` 中满足两个条件的键：值可以叠加，且只说包自己的树。`sources`、`defines`、
+`flags` 已在其中，`include_dirs` 满足同样的条件；链接参数与自由的编译参数不满足（#522 的规则不变）。
 
 **语法。** mcpp.toml 的表形式与 Form B 的 `features.<f>`：
 
@@ -167,97 +382,246 @@ include_dirs = ["wolfssl"]          # 与包级 include_dirs 相同的相对路�
 
 **语义。**
 
-1. 特性的 `include_dirs` 与包级的同一解析规则，按特性名的次序排在包级目录之后，同一目录只出现一次。
-2. **包自身的编译**取并集中每个启用特性的目录：包只构建一份，它的翻译单元看到的是它真正的配置。
-3. **使用者**只经请求了该特性的边收到这些目录：一条边的 `features`，以及它保留的默认特性（`default-features`
-   不为假时，`default` 中的特性算作该边请求）；互斥组解析后，一条边收到它请求过且最终启用的那些特性的目录。
-   之后沿该使用者的边按 `visibility` 继续传播，与依赖的其他公开用法相同。
-4. 只因别的使用者请求而启用的特性，不把目录给未请求的使用者。
-5. 目录进入接收者的编译参数，因此进入其指纹；包自身的配置键随并集变化，与 `defines`、`sources` 相同。
-6. 一个特性仍不带链接参数（#522 的规则不变）；docs/06 的规则改写为「特性不带链接参数；它带的头文件目录
-   只到达请求它的边」。
+1. 特性启用时，它的 `include_dirs` 并入包的 `include_dirs`：排在包级条目之后，特性之间按特性名的次序，同一
+   目录只出现一次；合并发生在目录解析之前，因此解析规则、`private_include_dirs` 的扣除与沿边的传播都与
+   包级条目相同。
+2. 启用的集合就是决定 `defines` 的那个集合：包在图中解析出的特性并集，互斥组解析之后。包只有一份构建、
+   一个配置，使用者看到的头文件与宏属于同一个配置。
+3. 目录进入包自身与使用者的编译参数，因此进入指纹。
+4. 条目必须落在包自己的树内（与包级条目同一检查）。
+5. 一个目录若顶替另一个包的头文件（兼容层），它对整个程序是排他的；这由已有的 `provides` 与能力的排他
+   检查表达，不由目录的传播范围表达。docs/06 给出这一写法。
 
+**实现。** `features.cpp` 在应用启用特性的 `defines` 的同一处合并目录；`toml.cppm` 与 `xpkg.cppm` 解析新键，
+键表各加一项。不改 `graph_edges.cpp`。
 **兼容。** 写了新键的描述符在 2026.12.21.1 之前的 mcpp 上被 `xpkg parse` 报为未知键；mcpp-index 在其最低
-mcpp 版本越过 2026.12.21.1 之前不接受该键（与 #522 当时写明的发布顺序同型）。
-**用例**：TOML 与 Form B 两种写法；特性关与开的使用者；两个使用者一个请求一个不请求（后者看不到目录）；
-默认特性；互斥组；经 `visibility = "public"` 的传递。新的清单键进 surface 台账，由 C++ e2e 覆盖。
-**规范**：SPEC-004 的特性条款 v1.39；docs/06（中英文）的表形式键列表与规则句。
+mcpp 版本越过 2026.12.21.1 之前不接受该键。
+**用例**：TOML 与 Form B 两种写法；特性关与开；两个使用者一个请求一个不请求，两者得到同一组目录与同一组
+`defines`；默认特性；互斥组；`private_include_dirs` 扣除特性的条目；经 `visibility = "public"` 的传递。新的
+清单键进 surface 台账。
+**规范**：SPEC-004 的特性条款 v1.39 写下准则；docs/06（中英文）的键列表，规则句改为「特性表接受 `[build]`
+中可叠加且只说包自己的树的键；链接参数与自由的编译参数不在其中」。
 
-### 5.5 CI（D8）
+### 5.5 门（D8）
 
-已在 #1112：Windows 上交给 tar 的归档名用 POSIX 写法（`fetch_release.sh`、`upgrade_lane.sh`、
-`install_pinned_mcpp.sh`）；`install_released_mcpp.sh` 经 xlings 写镜像，六处调用者去掉被拒的一行；864 声明
-`s::own_home()`。待加：§5.2 的打包用例；并发不变量用例：发布形态下 `mcpp build --verbose` 的调度行写出的编译器
-上限等于预算，且在多处理器的 runner 上大于 1（不测时间，不随负载抖动）。
+已在 #1112：Windows 上交给 tar 的归档名用 POSIX 写法；`install_released_mcpp.sh` 经 xlings 写镜像，六处调用者
+去掉被拒的一行；864 声明 `s::own_home()`。
 
-## 6. 仓库、PR 与次序
+待加：
 
-| 仓库 | PR | 内容 | 依赖 |
+- 集合的选择：PR 改动 `modules/versioning/src/version.cppm` 时集合为 `full`，与带 `ci:full` 标签相同。
+- 发布形态的不变量用例：§5.2 的打包两例；`mcpp build --verbose` 的调度行写出的编译器上限等于预算，在
+  处理器多于一个、可用内存不少于预留加两份单任务用量的 runner 上大于 1（不测时间）。
+- 各模型自己的门见 §3 的第二张表。
+
+### 5.6 构建目录的引擎（D10）
+
+**模型。** 构建目录的图以 `$mcpp` 启动引擎（编译执行器、BMI 比较、动作包装、暂存）；它指向该目录自己的引擎，
+使引擎升级不改变命令（设计 2026-11-12 §17）。原生形态下引擎是一个程序；映像形态下引擎是运行器加映像。
+
+**改动。** 映像形态时，`engine/epoch-<N>/` 中放运行器的副本，以它的角色命名（`okrun`，Windows 上 `okrun.exe`），
+映像在旁边（`mcpp.<ext>`）；图写 `mcpp = <okrun> <image>`；动作包装与 `${mcpp.self}` 同样给出这两个词，`${mcpp.self}`
+作为 argv 的一个元素时展开为两个元素。「这是否是本引擎」比较运行器与映像二者。启动记录不再写；原生形态不变。
+
+**兼容。** 图在升级后由新引擎重写（引擎的版本在指纹中），旧目录里的 `mcpp` 与 `mcpp.okrun` 随新纪元目录删去。
+
+**门。** e2e：完整集合（被测程序为发布形态）中，`$HOME` 没有 xlings 时构建、测试与打包成功；图里的 `$mcpp`
+指向构建目录之下。单元测试：图的引擎绑定读回运行器与映像。
+
+## 6. 实施方案
+
+### 6.1 工作包与任务
+
+状态：● 已完成，◐ 已有实现待按本修订调整，○ 未开始。每个任务是所在 PR 的一个提交（检查点）。
+
+**WP-A　mcpplibs/os #40，版本 0.4.18**（依赖链的起点）
+
+| 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
+|---|---|---|---|---|
+| A1 | 契约表写入 `docs/design.md`；`machine` 的注释按定义改写 | — | 文档与注释一致 | ● |
+| A2 | Linux 核算的纯函数（v1、v2、祖先、`memory.high`、工作集、`cpu.max`）与固定文本的测试 | A1 | 六组文本给出预期值 | ● |
+| A3 | 原生 Linux：亲和掩码、核算函数；映像在 Linux 宿主上调用同一函数；macOS 原生取内存压力的级别 | A2 | `OS_EXPECT_PROCESSORS`、`OS_EXPECT_MEMORY` 在两种形态下通过，`taskset` 之下通过 | ● |
+| A4 | `copy_file`、`copy_tree` 改形：去掉 `keep_time` 与同步，签名与 `rename` 同形，不替换经 `place`；补硬链接、符号链接、耗时三例 | — | §5.2 语义 1 至 6 在原生与 `x86_64-openkal` 下通过；macOS 三个任务通过 | ●（`copy_tree` 接受任一种节点，与标准库的 `copy` 同义） |
+| A5 | 只读树的删除测试（V10）；不通过时增加 `fs::remove_tree` | — | 三个宿主、两种形态各有结论 | ●（原生亦失败：增加 `fs::remove_tree`） |
+| A6 | CHANGELOG、版本；CI 23 项全过后自审、合入、标签、GitHub release、GitCode `mcpp-res/os` | A1–A5 | release 的资源在两处可取 | ○ |
+
+**WP-B　mcpp-community/mcpp #1112，版本 2026.12.21.1**（B1 至 B5 与 WP-A、C、D、E 并行，本地以路径依赖验证）
+
+| 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
+|---|---|---|---|---|
+| B0 | CI 的四项修正；864 的独立 home；`memory_known()` 与 `build/memory`；本文 | — | 已推送或已本地提交 | ● |
+| B1 | 复制与模式：`mcpp.libs.copy`、55 处改造、`graph_engine` 经 `mark_executable`、删两处加写位；`check_host_calls.sh` 与两份数据、CI 接线；打包用例两例；SPEC-014、docs/10 | A4 的接口 | 检查为零且在基线上失败；用例在本地的原生与 x86_64 映像下通过 | ● |
+| B2 | 预算：报告判定的纯函数与单元测试；调度行；发布形态的并发不变量用例；docs/04 | A3 的定义 | 单元测试通过；本机会话的组里映像与原生的调度行相同（V11） | ● |
+| B3 | 扫描后端：角色 `scan-deps`（清单的角色表、载荷自述、内置条目的 `tools`）与一个解析函数；三种驱动的一个组装器，MSVC 的命令并入；规划时的扫描带环境并删去对 MSVC 的拒绝；程序驱动的记录取自标准输出（执行器与规划时）；emsdk 的数据；单元测试与四个工具链的条件导入用例；SPEC-016、docs/20；mcpp#1027 的两行 | — | 单元测试；本地 gcc、llvm、emscripten 的用例通过；MSVC 与 Windows 宿主的 emscripten 由 CI 给出 | ● |
+| B4 | 特性的 `include_dirs`：两处解析、键表、`features.cpp` 的合并；七个用例；surface 台账；SPEC-004 v1.39、docs/06 | — | 用例通过；台账的门通过 | ● |
+| B5 | 门：版本文件的改动选择 `full`；V10 通过时的例外清单一行，或改走 `fs::remove_tree` | A5 的结论 | 不带标签而改版本的 PR 运行 `full` | ● |
+| B7 | 构建目录的引擎（D10）：运行器以角色命名、映像为参数；图、动作包装、`${mcpp.self}` 与绑定的读取；e2e 与单元测试 | — | `$HOME` 无 xlings 时映像形态的构建成功 | ● |
+| B6 | 收尾：os 0.4.18（6 处）、libxlings `v2026.12.21.1`、版本（2 处）、CHANGELOG；去掉本地的路径依赖；以 gcc 与 llvm 各构建一次；推送、`full` 集合、自审、压缩合入 | B1–B5、B7，E3 | 除「以最新发布构建本树」外全绿 | ○ |
+
+**WP-C　mcpplibs/mcpp-index**
+
+| 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
+|---|---|---|---|---|
+| C1 | os 0.4.18 的条目；合入后 `xlings-res/mcpp-index` 的指针更新 | A6 | 索引提供 0.4.18 | ○ |
+
+**WP-D　luban-os/base**
+
+| 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
+|---|---|---|---|---|
+| D1 | os 0.4.18 的钉版（9 个清单） | C1 | — | ●（本地提交） |
+| D2 | 19 处复制改走原语；12 处模式写入逐一归类（改走 `set_executable`、删去或列入例外）；`check_host_calls.sh` 与数据 | A4 | 检查为零；CI 通过；合入 | ◐（改造与检查已完成） |
+
+**WP-E　openxlings/xlings，版本 2026.12.21.1**
+
+| 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
+|---|---|---|---|---|
+| E1 | base 的修订（10 个清单）、os 0.4.18（3 处） | D2 | — | ○ |
+| E2 | 38 处复制改走原语；9 处模式写入归类（5 处改走 `set_executable` 与 `remove_tree`，4 处列入例外）；`tools/lint_host_calls.sh` 与数据；V9 改造前后各测一次 | E1 | 检查为零；V9 通过；`tools/lint_*.sh` 通过 | ◐（改造与检查已完成） |
+| E3 | 版本（4 处）；CI、自审、合入；标签 `v2026.12.21.1`、release、GitCode；xim-pkgindex 的 xlings 条目 | E2 | 标签存在，索引提供 | ○ |
+
+**WP-F　发布与验证**
+
+| 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
+|---|---|---|---|---|
+| F1 | 合入 #1112 后取消 main 的 CI，运行 release.yml；资源出来后以 gitany 补 GitCode | B6 | 两处资源齐全 | ○ |
+| F2 | xim-pkgindex 的 mcpp 条目合入；重跑 main 的 CI | F1 | main 全绿，含「以最新发布构建本树」（V2） | ○ |
+| F3 | 干净环境的验证 V1、V3、V8、V9、V12；mcpp-index 的 installed-template 检查 | F2 | 逐项记录结果 | ○ |
+| F4 | 以 speak-agent 评论并关闭 #1113、#1111、#1106；汇总报告 | F3 | — | ○ |
+
+**WP-H　mcpplibs/mcpp-index：升级到 2026.12.21.1 并清扫**
+
+| 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
+|---|---|---|---|---|
+| H1 | 一个 PR：`MCPP_VERSION` 与各处钉版移到 2026.12.21.1，并入 #1114 的「以任一发布清扫」；最低 mcpp 版本只在描述符需要时移动 | F2 | PR 的 CI 通过 | ○ |
+| H2 | 全量清扫（各平台、gcc 与 llvm 两条 Linux 腿、ubuntu-26.04 分片）；逐项记录 #1114 的 A1 至 A4：打包分片、钩子、`mcpp.plugins`、无 xlings 的 `$HOME` | H1 | 全绿；或失败项定位为 mcpp 的缺陷并在本轮修正后重跑 | ○ |
+| H3 | 结果写回 §2 与 #1114；合入；以 speak-agent 评论并关闭 #1114 的 mcpp 一侧 | H2 | — | ○ |
+
+**WP-G　独立的 PR**（不在发布的依赖链上，可在任何时候合入）
+
+| 任务 | 内容 | 依赖 | 状态 |
 |---|---|---|---|
-| mcpplibs/os | #40（扩充） | 0.4.18：§5.1 的内存（已提交）+ §5.2 的 `fs::copy_file` 与测试 | — |
-| mcpplibs/mcpp-index | 新 | os 0.4.18 条目 | os 的标签、GitHub release 与 GitCode `mcpp-res/os` |
-| luban-os/base | 新（本地已有 os 钉版的提交） | os 0.4.18（9 个清单）+ 21 处复制改走原语 + 检查脚本 | mcpp-index 的指针提供 0.4.18 |
-| openxlings/xlings | 新 | base 修订（10 个清单）、os 0.4.18（3 处）、40 处复制改走原语、检查脚本；发布 2026.12.21.1（4 处版本） | base 合入 |
-| openxlings/xim-pkgindex | 新 | xlings 2026.12.21.1，之后 mcpp 2026.12.21.1 | 各自的 release 与 GitCode |
-| mcpp-community/mcpp | #1112 | CI 四项、864、§5.1、§5.2 的调用方与用例、§5.3 的引擎与数据、§5.4、os 0.4.18 钉版（6 处）、libxlings `v2026.12.21.1`、版本 2026.12.21.1 | xlings 的标签 |
-| mcpplibs/mwrap | 新 | §5.3 的总模块生成 | 无（已有接口） |
+| G1 | mcpplibs/mwrap：总模块的库表由 `build.mcpp` 生成（D6） | — | ◐（mwrap#57） |
+| G2 | openkal-org/openkal-linux：`kal_memory_info` 取 §5.1 的定义（0.28.3） | A2 的定义 | ◐（openkal-linux#6） |
+| G3 | mcpplibs/openkal-windows：以 POSIX 语义的删除忽略只读属性 | 仅当 A5 的结论要求 | —（A5 的结论是 `fs::remove_tree`，不需要） |
 
-发布 PR 的 CI 中，「以最新发布构建本树」的任务构建的是 2026.12.20.2，仍会超时；它在 2026.12.21.1 发布、索引
-提供之后的 main CI 上通过。这是本轮已知的唯一红项，合入时写明。
+### 6.2 依赖与关键路径
+
+```
+A1 ─► A2 ─► A3 ─┐
+A4 ─────────────┼─► A6 ─► C1 ─► D2 ─► E1 ─► E2 ─► E3 ─┐
+A5 ─────────────┘        (D1 ●)                       │
+                                                      ▼
+B1（需 A4 的接口）─┐                                   B6 ─► F1 ─► F2 ─► F3 ─► H1 ─► H2 ─► H3 ─► F4
+B2（需 A3 的定义）─┤
+B3 ────────────────┼──────────────────────────────────►┘
+B4 ────────────────┤
+B5（需 A5 的结论）─┤
+B7 ────────────────┘
+
+G1、G2、G3：独立
+```
+
+关键路径是 A → C → D → E → B6 → F → H：六个仓库依次合入，每一步等上一步的资源或索引；索引的清扫是最后一道验证。B1 至 B5 不在关键路径上，
+在 A、C、D、E 等 CI 的时间里完成并在本地验证。A5 的结论最早出来（os#40 的第一次 CI），它决定 A 的内容与
+B5 的写法，所以排在 os 的第一个检查点。
+
+### 6.3 检查点与 CI 的使用
+
+| 检查点 | 仓库 | 推送的内容 | 运行的集合 | 它回答什么 |
+|---|---|---|---|---|
+| P1 | os#40 | A1、A2、A4、A5 | os 的全部任务 | V10；复制在 macOS 的三项；核算的固定文本 |
+| P2 | os#40 | A3，以及 V10 不通过时的 `remove_tree` | 同上 | 两种形态对同一期望；之后合入 |
+| P3 | mcpp#1112 | B2 中不依赖新 os 的部分、B3、B4、B5 的集合选择 | `pr` 集合，加 `ci:canaries` | MSVC 与各目标行上的扫描后端；特性的用例；台账的门 |
+| P4 | base、xlings | 各自的全部提交 | 各自的 CI | 复制的改造与检查 |
+| P5 | mcpp#1112 | B1、B6（全部） | `full`（由版本的改动自动选择，V13） | 发布形态的不变量；upgrade 与 reuse 通道；Windows 的覆盖打包 |
+
+mcpp 只有 P5 运行一次完整集合。P5 之前，B1 以本地的原生构建与 x86_64 映像验证，复制在 Windows 映像下的语义
+由 os 的 CI（P1、P2）覆盖。每次推送之前在本地以 gcc 与 llvm 各构建一次并运行受影响的单元测试与 e2e。
+
+### 6.4 回退的开关
+
+| 改动 | 出问题时用户的做法 | 出问题时本轮的做法 |
+|---|---|---|
+| 预算的事实（D1） | `--jobs`、`MCPP_JOBS`、`[build] jobs`；`memory_threshold = "0"` | 核算函数的固定文本加一组 |
+| 扫描边进入 emscripten 行（D5） | `MCPP_NINJA_DYNDEP=0` | — |
+| 程序驱动的记录取自标准输出（D5） | `MCPP_NINJA_DYNDEP=0` | 只改组装器的一处 |
+| MSVC 在规划时扫描（D5） | `[build] scan_overrides` 仍然有效 | — |
+| 特性的目录（D7） | 不写该键 | — |
 
 ## 7. 验证项
 
-| 编号 | 内容 | 判据 |
+| 编号 | 内容 | 判据 | 在哪里验证 |
+|---|---|---|---|
+| V1 | 映像的冷构建并发 | §2 第 1 条的工程在 2026.12.21.1 的 bundle 下与原生相差在 10% 以内，不出现 `build/memory` | F3，本机 |
+| V2 | 以 2026.12.21.1 构建本树 | bootstrap 任务在 45 分钟内完成 | F2 |
+| V3 | 打包的可执行属性 | Linux：`dir` 格式的装载器与程序可启动，`run.sh` 运行；Windows：vendored 覆盖打包成功 | B1 本地，P5 |
+| V4 | 复制原语 | §5.2 的语义 1 至 6 在两种形态下通过；三个仓库的检查为零；2000 个小文件的 `copy_tree` 不慢于标准库的两倍 | P1 |
+| V5 | 扫描后端 | 条件导入的单元在 gcc、llvm、MSVC、emscripten 上构建并增量重建；已有的 emscripten e2e 与 llvm 行的全部用例通过；emscripten 的静态库由载荷的 `llvm-ar` 归档；Windows 宿主上的 emscripten 实测一次并写明结论 | B3 本地，P3 |
+| V6 | mwrap 总模块 | `mcpplibs.mwrap` 依赖在 MSVC、emscripten、gcc、llvm 上构建，改动前后各一次 | G1 |
+| V7 | 特性的头文件目录 | §5.4 的用例 | B4 本地，P3 |
+| V8 | 干净环境 | xlings 与 mcpp 的 clean room（安装、构建、运行、测试、索引依赖、doctor、信号的退出码），installed-template 检查以 2026.12.21.1 通过 | F3 |
+| V9 | libxlings 在映像中的复制 | 下载目录与存储区在不同的卷上时安装一个工具链，其程序可启动；同一位置再装一次成功。改造前后各一次 | E2，F3 |
+| V10 | 只读树的删除 | 三个宿主、两种形态各有结论；结论决定 §5.2 的分支 | P1 |
+| V11 | 资源事实 | 核算函数的六组固定文本；本机会话的组里映像与原生的调度行相同，读 5 GiB 文件前后可用量的变化不超过 1 GiB；`taskset` 之下两种形态的处理器数相同 | A2、P2、B2 本机 |
+| V12 | 被中断的复制 | 复制途中终止进程后，目标名仍是旧内容或不存在；再运行一次成功 | A4，F3 |
+| V13 | 集合的选择 | 改动版本文件而不带标签的 PR 运行 `full` | P5 |
+| V14 | 构建目录的引擎（D10） | 映像形态在 `$HOME` 没有 xlings 时构建、测试、打包成功；图中的 `$mcpp` 是构建目录下的 `okrun` 与映像 | B7 本机，P5 |
+| V15 | 索引清扫（D11） | mcpp-index 以 2026.12.21.1 全量清扫通过；#1114 的 A1 至 A4 逐项有结论 | H2 |
+
+## 8. 不采用的方案
+
+- **在 openkal ABI 中增加按描述符设置可执行属性的接口**，或**由 openkal-musl 把创建模式映射为可执行属性。**
+  前者要改规范、四个宿主实现与移植层；后者把 0700 取整为对所有类别可启动。D3 的改名替换两者都不需要。
+- **只在 pack 里再补一处。** 就地补丁会漏；三个仓库共一百余处复制。
+- **以 `OPENKAL_MUSL_TRACE=enosys` 作为 CI 的门。** 它不报告有意的拒绝与无声的不用。
+- **只修 openkal-linux 的公式，os 照旧转述。** okb 形态由用户已装的 okrun 运行，修正到不了这些用户；原生
+  与映像仍是两份实现。
+- **原生照搬映像现有的公式（修订 2）。** 该公式把文件缓存算作已用（§2 第 12 条）。
+- **规划时的预算改按内存总量、只由启动前的等待管压力。** 这是策略的变更，根问题是事实不对。
+- **复制时同步磁盘，或提供 `keep_time`、`keep_executable` 选项。** 逐文件同步慢 22 倍；后两者没有调用者。
+- **每一类宿主调用各写一个检查脚本。** 下一类调用出现时会忘记写；表是数据。
+- **为扫描程序增加 `scanner`、`scanner-output` 两个载荷键（修订 2）。** 「工具在哪」已有 `tools` 这张表；
+  「记录写到哪」是驱动的性质，不需要数据回答。
+- **只让 emscripten 的扫描取标准输出，llvm 行保留 `-o`。** 同一种驱动两种记录去向，区分它们就要一个数据键。
+- **引擎先试 `-o`，被拒再取标准输出。** 以失败作判断，多一次启动或一次探测的缓存，三处可错（§5.3 的表）。
+- **MSVC 在规划时继续拒绝，由库避开条件导入（修订 3 的根问题 C）。** 这把后端的缺口交给每个库的作者；
+  扫描边上 MSVC 的驱动已经存在，缺的只是规划时调用同一个组装器。
+- **扫描时由引擎向 `em++ --cflags` 询问参数（修订 1）。** 回答随单元的参数变化；clang 拒绝 emcc 自己的词。
+- **mcpp 自己求值 `#ifdef MCPP_FEATURE_*` 以避开扫描。** 部分预处理是模拟。
+- **特性的目录只经请求了该特性的边传播（修订 1）。** 未请求的使用者拿到宏而拿不到宏所开启的头文件。
+- **以 `[target.'cfg(feature = "…")'.build]` 表达特性的目录。** `cfg` 的谓词读目标的事实；特性是图解析的结果。
+- **维持 `[feature-deps]` 加只导出路径的包。** 同一份源码下载、解压两次，两个包须锁同一版本。
+- **让 xlings 的入口与 okrun 读启动记录（`<name>.okrun`）。** 引擎的正确性会依赖用户已装的运行器版本；以映像为参数
+  在每个运行器上已经成立。
+- **引擎链接改为脚本（`mcpp` 为 shell 脚本或 `.cmd`）。** 多一个解释器；Windows 的 `cmd` 有命令行长度上限（#261）。
+- **为 #1114 的 A2 先行修改钩子的运行时。** 本机不复现，原因未测得；以清扫的结果为准（D11）。
+
+## 9. 自审（修订 4）
+
+| 角度 | 结论 | 余下的风险与它的门 |
 |---|---|---|
-| V1 | 映像的冷构建并发 | §2 第 1 条的工程在 2026.12.21.1 的 bundle 下与原生相差在 10% 以内，不出现 `build/memory` |
-| V2 | 以 2026.12.21.1 构建本树 | bootstrap 任务在 45 分钟内完成 |
-| V3 | 打包的可执行属性 | Linux：`dir` 格式的 `lib/ld-linux-*.so.*` 与程序可启动，`run.sh` 运行；Windows：vendored 覆盖打包成功 |
-| V4 | 复制原语 | os 在原生与 `x86_64-openkal` 下的三项断言；三个仓库的检查脚本为零 |
-| V5 | emscripten 扫描 | #1111 的复现工程构建成功；未写新键的载荷行为不变 |
-| V6 | mwrap 总模块 | `mcpplibs.mwrap` 依赖在 MSVC、emscripten、gcc、llvm 上构建；特性切换时总模块重写 |
-| V7 | 特性的头文件目录 | §5.4 的六个用例 |
-| V8 | 干净环境 | xlings 与 mcpp 的 clean room（安装、构建、运行、测试、索引依赖、doctor、信号的退出码），mcpp-index 的 installed-template 检查以 2026.12.21.1 通过 |
+| 根本性 | 每个决定补的是一条准则而不是一个症状；四个证据归到三个模型与一道门，没有只为某个 issue 存在的机制 | — |
+| 规范与架构 | 宿主的事实归 os，工具的位置归 `tools`，扫描归一个后端，特性的键归一条准则；引擎不新增对任何系统或 SDK 的认识 | — |
+| 语义一致 | 两种形态一个定义；三种驱动一个组装器；特性的接口贡献一种传播 | macOS 原生改用内存压力的级别，本地无法测量：P2 |
+| 简洁 | 新增的公开面：os 两个复制函数与三个函数的定义；mcpp 一个角色、一个特性键、内置数据里一张既有形状的表。没有新的配置键；删去的有一份就地拼出的 MSVC 命令、一处拒绝、两处加写位、一份重复的不替换改名 | — |
+| 兼容与无感升级 | 已装的 emsdk 不必重装；旧 mcpp 对新角色与新特性键都明确拒绝；无上限的机器上预算不变；`scan_overrides` 仍然有效 | 有上限的容器里原生的预算会比现在低（更接近实际）；写入 CHANGELOG |
+| 性能 | 复制不同步；字节复制与内核复制无差别；内存核算每次多读两个小文件且仅在有上限时 | emscripten 每单元约 50 ms 的扫描；块共享的损失未测量，已写明 |
+| 稳定性 | 改名替换不写穿链接；被中断的复制留下可识别的临时名 | 扫描后端的收敛改动每个 llvm 行与 MSVC 行的扫描命令：P3 的各行与 P5 的完整集合是它的门，§6.4 有开关 |
+| 跨平台 | 每项事实按宿主写明定义；只读树的删除在三个宿主上有结论之后才定 os 的内容 | MSVC 在规划时的扫描与 Windows 宿主的 emscripten 只能由 CI 验证；cgroup v1 以固定文本测试 |
+| 资源管理与控制粒度 | 事实的粒度是「这个程序被允许使用的」，处理器与内存一致；容量与压力分开；用户的四层覆盖不变，调度行可见 | 配额上取整后的处理器数在极小配额下仍可能偏高：内存预算与等待兜底 |
+| 生态 | libxlings 的调用与 mcpp 的在同一进程；三个仓库同一张检查表的形状；openkal 的两个宿主实现各有独立的 PR | 关键路径上五个仓库依次合入，发布时间由最慢的 CI 决定 |
+| 测试覆盖 | 每个模型有自己的门（§3）；发布形态的不变量有用例 | D2 的报告分支在 D1 之后没有 CI 宿主能走到：判定为纯函数 |
+| 实施 | 关键路径之外的工作与它并行；mcpp 只运行一次完整集合；最早的检查点回答影响面最大的未知（V10） | P5 若在 Windows 的覆盖打包上失败，要再运行一次完整集合 |
 
-## 8. 任务与依赖
+## 10. 评审结论
 
-```
-T1 os#40 扩充 fs::copy_file ──► T2 os 合入·标签·release·GitCode ──► T3 mcpp-index ──► T4 base（钉版+复制）
-                                                                                      │
-T5 mcpp#1112：§5.2 调用方、§5.3、§5.4、用例（可与 T1–T4 并行，本地验证）             ▼
-                                                                         T6 xlings（base 修订、os、复制、发布）
-T7 mwrap 总模块生成（独立）                                                          │
-                                                                                      ▼
-                                          T8 #1112 钉版 os 0.4.18 + libxlings v2026.12.21.1 + 版本 → full CI → 自审 → 合入
-                                                                                      │
-                                          T9 发布 → GitCode → xim-pkgindex → 重跑 main CI → V1–V8 → 关闭 #1113、#1111、#1106
-```
+| 项 | 结论 |
+|---|---|
+| 扫描后端的收敛包含 MSVC 在规划时的扫描（§5.3） | 采纳 |
+| 程序驱动的记录取自标准输出，对每个 llvm 行生效 | 采纳；按性能、合理性、稳定性、架构与演进的比较见 §5.3 |
+| §5.1 的三个定义：处理器以 CPU 配额为界；映像在 Linux 上由 os 自己核算 | 采纳 |
+| 调用检查数据化（`check_host_calls.sh` 与两张表） | 采纳 |
+| mwrap 的改动降为独立的整理（D6） | 采纳 |
+| 检查点的安排（§6.3） | 采纳 |
 
-## 9. 不采用的方案
-
-- **在 openkal ABI 中增加按描述符设置可执行属性的接口。** 规范、四个宿主实现、运行器的绑定与移植层都要改；
-  D3 的改名替换不需要它。
-- **openkal-musl 把创建模式的执行位映射为可执行属性。** 移植层对权限的既有判断是「不能如实给出的请求拒绝而不
-  取整」；`open` 的模式若部分映射，会把 0700 取整为对所有类别可启动。消费者经 D3 显式写出属性，不依赖该映射。
-- **只在 pack 里再补一处。** §2 第 4 条表明就地补丁会漏；三个仓库共一百处复制。
-- **mcpp 自己求值 `#ifdef MCPP_FEATURE_*` 以避开扫描。** 部分预处理是模拟，结论可能在其他宏参与时出错。
-- **#1106 按并集公开传播（issue 的原写法）。** 图中任一使用者打开特性，所有使用者的搜索路径都多出该根，重现
-  请求者要避免的遮蔽；D7 以同一拼写给出隔离的语义。
-- **#1106 维持 `[feature-deps]` 加只导出路径的包。** 同一份源码下载、解压两次，两个包须锁同一版本。
-
-## 10. 需要评审者判断的
-
-1. **D7 的语义。** 特性的头文件目录经请求的边传播，取代 issue 写的并集传播；接受则 #522 的规则句改写为
-   「特性不带链接参数；它带的头文件目录只到达请求它的边」，SPEC-004 的特性条款随之升为 v1.39。
-2. **D5 的键名。** `scanner`、`scan-frontend`、`scan-flags-query` 三个新键，与既有的 `frontend-dir`、
-   `frontends` 并列；是否与 SPEC-016 载荷键的既有拼法一致，请对照。
-3. **D3 的原语形状。** `fs::copy_file(from, to, copy_options)` 的三个选项与缺省（替换开、保留可启动开、
-   保留时间关）；它进入 mcpplibs.os 的公开面，之后按 os 的兼容承诺演进。
-4. **范围。** 本文把 §2 的全部问题放进 2026.12.21.1 与一轮依赖链：os 0.4.18 同时带内存与复制原语，xlings 与
-   base 的复制改造随各自的钉版 PR 完成，mwrap 的总模块生成同期提交。xlings 映像下的复制路径尚未实测
-   （其安装多经归档解包），改造前以 V9 先测。
-
-另增验证项：
-
-| 编号 | 内容 | 判据 |
-|---|---|---|
-| V9 | xlings 映像下的复制路径 | 改造前后各一次：一个以复制（而非解包）放置程序的安装，程序可启动；覆盖安装成功 |
+实施按 §6 进行；实施中与本文不符的测量结果写回 §2，并在修订记录中增加一行。

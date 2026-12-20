@@ -139,18 +139,35 @@ simd       = { sources = ["src/simd/**"], flags = [
 ```
 
 - **The table form accepts exactly** `implies`, `forward`, `defines`, `sources`,
-  `flags`, `requires`, `provides`, `tools`, `description`. Anything else is reported as a schema warning
-  and ignored (mcpp 2026.9.1.1+); `deps` is reported separately as reserved and
-  points at `[feature-deps.<name>]`. Before that release `[features]` was
-  the one structured section with no schema check at all, so a misplaced
-  `include_dirs` inside a feature built successfully with no diagnostic while
-  the identical mistake in `[build]` was reported.
+  `include_dirs`, `flags`, `requires`, `provides`, `tools`, `description`. Anything else is
+  reported as a schema warning and ignored (mcpp 2026.9.1.1+); `deps` is reported separately
+  as reserved and points at `[feature-deps.<name>]`.
+- **A feature table takes the `[build]` keys whose values add up and that speak of the
+  package's own tree:** `sources`, `defines`, `flags` and `include_dirs`. Link flags and
+  free-form compile flags are not among them, since two consumers that enable different
+  features share one build of the package; link flags come from a provider dependency (see
+  *`provides` / `requires`* below), not from a feature.
 - `defines` are **bare** macro names (no `-D`); each desugars to `-D<x>` on the
   package's own compile when the feature is active — exactly like `[targets.*]
-  defines`. They are restricted by convention to the package's **own** namespaced
-  macros: a feature does **not** inject free-form package-wide `cflags`/`ldflags`,
-  which would break the additive feature-union model. Link flags come from a
-  provider dependency (see *`provides` / `requires`* below), not from a feature.
+  defines` — and reaches its consumers, restricted by convention to the package's
+  **own** namespaced macros.
+- `include_dirs` (mcpp 2026.12.21.1+) are the package's include directories while the
+  feature is active, written as `[build] include_dirs` writes them. They join the
+  package's own entries after them, features in name order, each directory once, and from
+  then on are the package's entries: the same expansion, `private_include_dirs` withholds
+  them, and they reach consumers along the edges the package's other directories travel.
+  The active set is the one that decides `defines` — the union of the features requested of
+  the package across the graph, after mutex groups are resolved — so the headers and the
+  macros a consumer sees belong to one configuration. A directory that stands in for another
+  package's headers (a compatibility layer) is exclusive for the whole program, which
+  `provides` and an exclusive capability state, not the reach of a directory:
+
+  ```toml
+  [features.asio]
+  defines      = ["WOLFSSL_ASIO"]
+  sources      = ["src/wolfio_asio.c"]
+  include_dirs = ["wolfssl"]
+  ```
 - The automatic `-DMCPP_FEATURE_<NAME>` is still defined for every active feature,
   so `defines` are additive to it.
 - `flags` (mcpp 0.0.101+) is the same ordered array-of-inline-tables grammar as

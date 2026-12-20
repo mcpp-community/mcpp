@@ -1277,10 +1277,12 @@ int run(int argc, char** argv) {
             // `--output` is an object of a compile: it is kept when the
             // compiler writes the bytes it had.
             if (option == "--object") { object = true; continue; }
+            // `--output` is the program's standard output (a scan program's record).
+            if (option == "--stdout-record") { reading.stdoutRecord = true; continue; }
             if ((option != "--sem" && option != "--cap" && option != "--output" && option != "--depfile"
                  && option != "--bmi" && option != "--relocate" && option != "--source-dependencies"
                  && option != "--text") || i + 1 >= argc) {
-                std::println(libc::stderr(), "error: __compiler-cap: expected --sem <dir> [--cap <N>] [--object] [--bmi <file>] [--relocate <naming>] [--source-dependencies <file>] [--text console] -- <compiler>...");
+                std::println(libc::stderr(), "error: __compiler-cap: expected --sem <dir> [--cap <N>] [--object] [--stdout-record] [--bmi <file>] [--relocate <naming>] [--source-dependencies <file>] [--text console] -- <compiler>...");
                 return 2;
             }
             const std::string_view value = argv[++i];

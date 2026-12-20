@@ -77,6 +77,7 @@ import mcpp.ui;
 import mcpp.ui.terminal;   // a streamed launch envelope is the protocol stream's last line
 import mcpp.toolchain.msvc_coroutines;
 import mcpp.build.progress;
+import mcpp.libs.copy;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
@@ -267,7 +268,7 @@ std::expected<void, std::string> write(const Manifest& m, const std::vector<Copy
             return std::unexpected(std::format("'{}' leaves the test archive", c.dest));
         const auto to = root / c.dest;
         fs::create_directories(to.parent_path(), ec);
-        fs::copy_file(c.source, to, fs::copy_options::overwrite_existing, ec);
+        ec = mcpp::libs::copy::file(c.source, to);
         if (ec) return std::unexpected(std::format("cannot copy {} into the test archive: {}",
                                                    c.source.string(), ec.message()));
     }
@@ -1429,12 +1430,12 @@ prepare_run_dir(const std::filesystem::path& outputDir, std::string_view id, con
                 if (!e.is_regular_file(ec)) continue;
                 const auto rel = e.path().lexically_relative(f.from);
                 fs::create_directories((to / rel).parent_path(), ec);
-                fs::copy_file(e.path(), to / rel, fs::copy_options::overwrite_existing, ec);
+                ec = mcpp::libs::copy::file(e.path(), to / rel);
                 if (ec) return std::unexpected(std::format("cannot copy {}: {}", e.path().string(), ec.message()));
                 out.files.emplace_back((fs::path(f.to) / rel).generic_string(), to / rel);
             }
         } else {
-            fs::copy_file(f.from, to, fs::copy_options::overwrite_existing, ec);
+            ec = mcpp::libs::copy::file(f.from, to);
             if (ec) return std::unexpected(std::format("cannot copy {}: {}", f.from.string(), ec.message()));
             out.files.emplace_back(f.to, to);
         }

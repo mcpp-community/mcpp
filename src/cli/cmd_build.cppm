@@ -216,6 +216,7 @@ import mcpp.pack.compress;         // the compression a test archive's name stat
 import mcpp.toolchain.fingerprint;
 import mcpp.ui;
 import mcpp.wire;
+import mcpp.libs.copy;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
@@ -2299,7 +2300,7 @@ int cmd_platform_step(const mcpplibs::cmdline::ParsedArgs& parsed,
         const std::vector<std::string> needed(rest.begin() + 2, rest.end());
         auto tmp = artifact;
         tmp += ".tmp";
-        fs::copy_file(linked, tmp, fs::copy_options::overwrite_existing, ec);
+        ec = mcpp::libs::copy::file(linked, tmp);
         if (ec) {
             std::println(libc::stderr(), "error: cannot copy {} to {}: {}", linked.string(), tmp.string(), ec.message());
             return 1;

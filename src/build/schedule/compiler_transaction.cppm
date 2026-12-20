@@ -12,6 +12,7 @@ import mcpp.buildopt.keep;
 import mcpp.toolchain.fingerprint;
 import mcpp.home.files;   // contention_point (SPEC-017 O12)
 import mcpp.libs.path_identity;
+import mcpp.libs.copy;
 
 export namespace mcpp::build::schedule::transaction {
 namespace fs = std::filesystem;
@@ -122,7 +123,7 @@ struct Attempt {
             }
         }
         if(source.empty())return {};
-        std::error_code ec;fs::copy_file(source,backup(),fs::copy_options::overwrite_existing,ec);
+        std::error_code ec=mcpp::libs::copy::file(source,backup());
         if(ec)return std::unexpected("cannot copy the previous BMI");
         const auto time=fs::last_write_time(source,ec);if(ec)return std::unexpected("cannot read the previous BMI time");
         fs::last_write_time(backup(),time,ec);if(ec)return std::unexpected("cannot retain the previous BMI time");
@@ -486,7 +487,7 @@ std::optional<Fields> identity(const fs::path& path) {
 
 bool copy_atomic(const fs::path& from,const fs::path& to) {
     std::error_code ec;const auto temp=suffix(to,".mcpp-restore");
-    fs::copy_file(from,temp,fs::copy_options::overwrite_existing,ec);if(ec)return false;
+    ec=mcpp::libs::copy::file(from,temp);if(ec)return false;
     const auto time=fs::last_write_time(from,ec);if(ec)return false;
     fs::last_write_time(temp,time,ec);if(ec)return false;
     // The host namespace, as for every record of this module (the copy was

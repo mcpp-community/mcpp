@@ -12,6 +12,7 @@ import mcpp.manifest;
 import mcpp.source_kind;
 import mcpp.modgraph.scanner;
 import mcpp.pm.mangle;
+import mcpp.libs.copy;
 
 namespace mcpp::build {
 
@@ -116,9 +117,7 @@ std::expected<void, std::string> stage_with_rewrite(
                 if (ec) continue;
                 auto dst = dstRoot / rel;
                 std::filesystem::create_directories(dst.parent_path(), ec);
-                std::filesystem::copy_file(
-                    entry.path(), dst,
-                    std::filesystem::copy_options::overwrite_existing, ec);
+                ec = mcpp::libs::copy::file(entry.path(), dst);
                 if (ec) return std::unexpected(std::format(
                     "stage: cannot copy '{}': {}",
                     entry.path().string(), ec.message()));

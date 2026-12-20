@@ -224,6 +224,18 @@ std::string read_engine_binding(const std::filesystem::path& ninjaPath) {
         while (!value.empty() && value.front() == ' ') value.remove_prefix(1);
         while (!value.empty() && (value.back() == '\r' || value.back() == ' '))
             value.remove_suffix(1);
+        // The first word is the engine's program: an ok image's engine is two words, its
+        // runner and the image (design 2026-12-21 D10). A word ends at a space that is
+        // neither ninja-escaped (`$ `) nor quoted.
+        {
+            char quote = 0;
+            for (std::size_t i = 0; i < value.size(); ++i) {
+                if (value[i] == '$') { ++i; continue; }
+                if (quote) { if (value[i] == quote) quote = 0; continue; }
+                if (value[i] == '\'' || value[i] == '"') { quote = value[i]; continue; }
+                if (value[i] == ' ') { value = value.substr(0, i); break; }
+            }
+        }
         // The inverse of the emitter's `ninja_tool_word`: ninja's `$` escape,
         // then the host's quoting. A graph written before the word was quoted
         // used `$ ` and `$:`, which the first step reads as well.

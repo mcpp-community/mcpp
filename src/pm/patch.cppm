@@ -80,6 +80,7 @@ module :private;
 
 import mcpp.pack.distribution;   // sha256
 import mcpp.libs.path_identity;
+import mcpp.libs.copy;
 
 namespace mcpp::pm::patch {
 
@@ -376,7 +377,7 @@ std::expected<void, std::string> materialize(const fs::path& source,
     // other build reads. Links are followed, so the variant's tree is its own.
     if (!fs::exists(source, ec))
         return std::unexpected(std::format("the source '{}' cannot be resolved: it does not exist", source.string()));
-    fs::copy(mcpp::libs::path_identity::resolved(source), work, fs::copy_options::recursive, ec);
+    ec = mcpp::libs::copy::tree(mcpp::libs::path_identity::resolved(source), work, /*followLinks=*/true);
     if (ec) return std::unexpected(std::format("the source '{}' cannot be copied for its variant: {}",
                                                source.string(), ec.message()));
     for (auto const& p : patches) {

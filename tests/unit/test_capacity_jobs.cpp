@@ -71,6 +71,43 @@ UTest unknown_memory_bounds_nothing{"RecommendedJobs/UnknownMemoryBoundsNothing"
     expect(eq(recommended_jobs(cap), 1));
 }};
 
+// A system that states no memory available, with the total known, has none: a
+// group past its limit. One job, not the processors' count.
+UTest stated_zero_is_none{"RecommendedJobs/StatedZeroIsNone", [] {
+    HostCapacity cap{.logicalCores = 16, .physicalCores = 16, .heterogeneous = false,
+                     .totalBytes = 8 * GiB, .availableBytes = 0};
+    expect(mcpp::build::capacity::memory_known(cap));
+    expect(eq(recommended_jobs(cap), 1));
+}};
+
+// What bounds the count is stated with it.
+UTest budget_names_its_bound{"RecommendedJobs/BudgetNamesItsBound", [] {
+    using mcpp::build::capacity::Bound;
+    using mcpp::build::capacity::budget;
+    HostCapacity cap{.logicalCores = 16, .physicalCores = 16, .heterogeneous = false,
+                     .totalBytes = 64 * GiB, .availableBytes = 60 * GiB};
+    expect(budget(cap).bound == Bound::processors && eq(budget(cap).jobs, 16));
+    cap.availableBytes = 5 * GiB;   // (5 - 2) / 0.75 = 4
+    expect(budget(cap).bound == Bound::memory && eq(budget(cap).jobs, 4));
+    cap = {.logicalCores = 256, .physicalCores = 256, .totalBytes = 1024 * GiB, .availableBytes = 1000 * GiB};
+    expect(budget(cap).bound == Bound::ceiling && eq(budget(cap).jobs, 64));
+    cap = {.logicalCores = 16, .physicalCores = 16};   // the memory not known
+    expect(budget(cap).bound == Bound::processors && eq(budget(cap).jobs, 16));
+}};
+
+// `build/memory` is said when the memory is not known, unless the job count is
+// stated and the wait is turned off.
+UTest unknown_memory_report{"RecommendedJobs/UnknownMemoryReport", [] {
+    using mcpp::build::capacity::memory_unknown_matters;
+    const HostCapacity unknown{.logicalCores = 4, .physicalCores = 4};
+    const HostCapacity known{.logicalCores = 4, .physicalCores = 4, .totalBytes = 8 * GiB, .availableBytes = 4 * GiB};
+    expect(memory_unknown_matters(unknown, 0, GiB)) << "no count stated";
+    expect(memory_unknown_matters(unknown, 8, GiB)) << "a count stated, the wait on";
+    expect(memory_unknown_matters(unknown, 0, 0)) << "the wait off, no count stated";
+    expect(!memory_unknown_matters(unknown, 8, 0)) << "a count stated and the wait off";
+    expect(!memory_unknown_matters(known, 0, GiB)) << "the memory known";
+}};
+
 UTest never_returns_zero{"RecommendedJobs/NeverReturnsZero", [] {
     HostCapacity cap{.logicalCores = 0, .physicalCores = 0, .heterogeneous = false,
                      .totalBytes = 0, .availableBytes = 0};

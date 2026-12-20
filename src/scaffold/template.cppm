@@ -214,6 +214,7 @@ module :private;
 
 import mcpp.libs.toml;
 import mcpp.manifest;
+import mcpp.libs.copy;
 
 namespace mcpp::scaffold {
 
@@ -621,9 +622,7 @@ instantiate(const std::filesystem::path& templateDir,
                 return written;
         } else {
             ec.clear();
-            std::filesystem::copy_file(
-                e.path(), dest,
-                std::filesystem::copy_options::overwrite_existing, ec);
+            ec = mcpp::libs::copy::file(e.path(), dest);
             if (ec) {
                 return std::unexpected(std::format(
                     "copy '{}' failed: {}", rel.string(), ec.message()));

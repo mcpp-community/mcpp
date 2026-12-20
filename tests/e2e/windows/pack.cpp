@@ -132,6 +132,25 @@ E2E pack{"pack", s::home_fixture, [] {
         expect(fatal(legs.size() == 1)) << "more than one leg" << std::vector<std::string>(legs.begin(), legs.end());
         expect(fatal(legs.begin()->ends_with("lib/x86_64-windows-gnu"))) << "the PE build did not take the PE leg: " << *legs.begin();
     };
+
+    "1194 a windows package packs again over itself"_test[s::msvc] = [] {
+        // mcpp#1113 (design 2026-12-21 §5.2): the released engine is an ok image, whose C
+        // library changes no mode, and the standard library's copy over an existing file
+        // changes the mode of the file it opened (`fchmod`): packing over a previous package
+        // failed with "Function not implemented". A: the vendored directory form packs, and
+        // packs again over the first; B: its program starts. In the `full` tier the program
+        // under test is the release form.
+        auto app = s::project::scaffold("winagain");
+        const std::vector<std::string> args{"pack", "--pkg-format", "dir", "--output", "audit"};
+        auto r = app.mcpp(args);
+        expect(fatal(e2e::succeeded(r))) << "A: the directory form did not pack\n" << s::text(r);
+        r = app.mcpp(args);
+        expect(fatal(e2e::succeeded(r))) << "A: packing again over the first package failed\n" << s::text(r);
+        const auto exe = s::find_file(app.at("target/dist/audit"), "winagain.exe");
+        expect(fatal(exe.has_value())) << "B: no winagain.exe in the package";
+        r = s::run(*exe);
+        expect(fatal(e2e::succeeded(r) && e2e::contains(s::text(r), "Hello"))) << "B: the packed program did not start\n" << s::text(r);
+    };
 }};
 
 }  // namespace

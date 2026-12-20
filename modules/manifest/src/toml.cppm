@@ -441,13 +441,15 @@ read_local_toolchain(const mcpp::libs::toml::Value& val) {
             for (auto const& [role, prog] : v.as_table()) {
                 if (!prog.is_string())
                     return std::unexpected(std::format("tools.{} must be a string", role));
+                // `scan-deps` (design 2026-12-21 D5): the program that writes a unit's
+                // P1689 record, given clang-scan-deps' command line.
                 static constexpr std::string_view kRoles[] = {
-                    "cc", "cxx", "ld", "ar", "ranlib", "nm", "objcopy", "strip", "as",
+                    "cc", "cxx", "ld", "ar", "ranlib", "nm", "objcopy", "strip", "as", "scan-deps",
                 };
                 if (std::ranges::find(kRoles, std::string_view(role)) == std::end(kRoles))
                     return std::unexpected(std::format(
                         "tools.{} is not a tool role; the roles are cc, cxx, ld, "
-                        "ar, ranlib, nm, objcopy, strip and as", role));
+                        "ar, ranlib, nm, objcopy, strip, as and scan-deps", role));
                 lt.tools.emplace_back(role, prog.as_string());
             }
             continue;
@@ -1565,6 +1567,7 @@ void validate_feature_mutex_groups(Manifest& m) {
     for (auto const& [f, _] : m.featureDeps) declared.insert(f);
     for (auto const& [f, _] : m.buildConfig.featureDefines) declared.insert(f);
     for (auto const& [f, _] : m.buildConfig.featureSources) declared.insert(f);
+    for (auto const& [f, _] : m.buildConfig.featureIncludeDirs) declared.insert(f);
     for (auto const& [f, _] : m.buildConfig.featureFlags) declared.insert(f);
     for (auto const& [f, _] : m.featureProvides) declared.insert(f);
     for (auto const& [f, _] : m.featureRequires) declared.insert(f);
@@ -2066,6 +2069,12 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 std::vector<std::string> fsrcs;
                 read_str_array(ft, "sources", fsrcs);
                 if (!fsrcs.empty()) m.buildConfig.featureSources[fname] = std::move(fsrcs);
+                // The package's include directories while the feature is active
+                // (design 2026-12-21 D7): the `include_dirs` of `[build]`, joined to
+                // the package's own when the feature is.
+                std::vector<std::string> fincs;
+                read_str_array(ft, "include_dirs", fincs);
+                if (!fincs.empty()) m.buildConfig.featureIncludeDirs[fname] = std::move(fincs);
                 std::vector<std::string> reqs, provs;
                 read_str_array(ft, "requires", reqs);
                 read_str_array(ft, "provides", provs);
@@ -2188,7 +2197,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             // property #515 measured for `[build] private_include_dirs`.
             if (fval.is_table()) {
                 static constexpr std::string_view kKnownFeatureKeys[] = {
-                    "defines", "flags", "forward", "implies", "provides",
+                    "defines", "flags", "forward", "implies", "include_dirs", "provides",
                     "requires", "requires_abi", "sources",
                     // THE TWO RULE-PACKAGE KEYS, WHICH THIS PARSER READS ABOUT
                     // FORTY LINES ABOVE AND THEN REPORTED AS UNSUPPORTED.

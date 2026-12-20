@@ -562,6 +562,13 @@ library the target provides and this machine does not have is named in
 `[pack.bundle-project] also_skip`. The modes that bundle nothing (`system`,
 `static`) state no closure.
 
+**A file copied into the tree keeps whether it may be started, and a pack
+replaces what an earlier one left** (mcpp 2026.12.21.1+). The program, the
+loader of `self-contained` and the launcher may be started in the package; a
+copy is writable whatever its source is; packing again into the same output
+replaces the earlier files by a rename. The native mcpp and its ok image behave
+alike.
+
 ### Mode `static`
 
 ```

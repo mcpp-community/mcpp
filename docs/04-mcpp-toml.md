@@ -1244,7 +1244,14 @@ single module interface compile peaks at 0.5–1.0 GB. Where the system does not
 tell the memory, the processors alone give the count, and the build says so
 (`build/memory`, 2026.12.21.1+; before it, an unknown memory read as none and one
 compiler ran at a time, which an ok image of 2026.12.20.1 and 2026.12.20.2 met:
-mcpplibs.os before 0.4.18 told an image no memory). A malformed value
+mcpplibs.os before 0.4.18 told an image no memory). The processors and the memory
+are what this program is allowed, the same in the native mcpp and its ok image
+(2026.12.21.1+): on Linux the processors it may run on (its affinity mask)
+bounded by its control groups' CPU quota, and the memory bounded by their
+limits, with a group's reclaimable file cache not counted as used.
+`mcpp build --verbose` states the figures, the budget and the one that bounds it
+(`machine: 16 processors, 34.0 GiB available of 59.4 GiB; budget 16 (bound by
+the processors); compilers at once 16`). A malformed value
 is **reported, never silently treated as the default** — a typo that quietly
 restores the default is a build slower than requested, with no indication why.
 
@@ -1368,7 +1375,10 @@ already running to end; it ends none. The engine's value is 1 GiB, since one
 module interface compile peaks at 0.5–1.0 GB (above). The value is taken from
 `MCPP_MEMORY_THRESHOLD`, this key, `[build] memory_threshold` in
 `~/.mcpp/config.toml`, and the engine, in that order; a value that is not a size
-is reported and the next one holds. Where the system does not tell the available
+is reported and the next one holds. The available memory is what this program
+can be given now: on Linux the kernel's estimate, or a control group's limit less
+its working set where smaller, so a group's file cache does not hold compilers
+back (2026.12.21.1+). Where the system does not tell the available
 memory, the executor does not wait, and the build says so (`build/memory`). After a minute below it the executor says so
 on standard error and starts the compiler: memory that no compiler of this machine
 holds would be waited for forever ([SPEC-004 §9](specs/manifest-semantics.md)

@@ -92,16 +92,29 @@ jobs:
 
       # The set of cases this run runs (design 2026-11-12 §5.11): a pull
       # request's push runs `pr`, the cases its change affects; a pull request
-      # labelled `ci:full`, a push to main and a run started by hand run `full`.
+      # labelled `ci:full`, one that changes the version (a release: design
+      # 2026-12-21 D8, the release form's invariants and the upgrade channels
+      # run in `full` only), a push to main and a run started by hand run `full`.
       # The label is read when a push starts the run, as `ci:bench` is.
       - name: The set of this run
         id: set
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           set=full
-          if [ "$EVENT" = pull_request ] && [[ " $LABELS " != *" ci:full "* ]]; then set=pr; fi
+          if [ "$EVENT" = pull_request ] && [[ " $LABELS " != *" ci:full "* ]]; then
+            set=pr
+            # A file the pull request changes that cannot be listed leaves the set as the label says.
+            if gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' 2>/dev/null \
+                 | grep -qx 'modules/versioning/src/version.cppm'; then
+              set=full
+              echo "the pull request changes the version: a release runs the whole set"
+            fi
+          fi
           # The tiers widen to jobs (design 2026-11-20 §7.2): `pr` runs each host's build, gates,
           # unit shards and the e2e the change affects; the other toolchains' and targets' jobs, the
           # bootstrap and the newest macOS image run at a checkpoint (`full`).
@@ -287,6 +300,9 @@ jobs:
 
       - name: Paths are resolved to their canonical form no more often than the baseline states
         run: bash .github/tools/check_path_identity.sh
+
+      - name: The host calls of host-calls.tsv are made through their primitives
+        run: bash .github/tools/check_host_calls.sh
 
       - name: Only the adapter and the composition root name the provider
         run: python3 .github/tools/check_provider_boundary.py

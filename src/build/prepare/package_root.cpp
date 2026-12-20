@@ -134,9 +134,16 @@ std::expected<mcpp::modgraph::PackageRoot, std::string> makePackageRoot(
             // conditional manifest can legitimately name a directory that
             // exists on one platform only. Refusing here would be stricter
             // than the list this one filters.
+            // A feature's directories join `include_dirs` when it is active
+            // (joinFeatureIncludeDirs), so an entry naming one withholds it then.
+            std::vector<std::filesystem::path> featureEntries;
+            for (auto const& [feature, entries] : manifest.buildConfig.featureIncludeDirs)
+                featureEntries.insert(featureEntries.end(), entries.begin(), entries.end());
+            const auto featureDirs = expandEntries(state, packageRoot, featureEntries);
             for (auto const& want : privateExpanded) {
                 if (std::ranges::find(pkg.privateBuild.includeDirs, want)
-                    != pkg.privateBuild.includeDirs.end())
+                    != pkg.privateBuild.includeDirs.end()
+                    || std::ranges::find(featureDirs, want) != featureDirs.end())
                     continue;
                 mcpp::diag::warning("manifest", std::format(
                     "package '{}': `private_include_dirs` names '{}', which is "
@@ -152,6 +159,38 @@ std::expected<mcpp::modgraph::PackageRoot, std::string> makePackageRoot(
         pkg.publicUsage.includeDirsAfter = pkg.privateBuild.includeDirsAfter;
         pkg.linkUsage.ldflags = manifest.buildConfig.ldflags;
         return pkg;
+}
+
+// THE ACTIVE FEATURES' INCLUDE DIRECTORIES JOIN THE PACKAGE'S (design 2026-12-21 D7):
+// after its own entries, features in the order given (name order), each directory once,
+// through the same expansion, and `private_include_dirs` withholds them as it withholds
+// the package's own. From here on they are package entries: the manifest's list (which
+// the scanner and the build lines read), the package's compile lines and, published,
+// every consumer's, along the edges `include_dirs` travels.
+void joinFeatureIncludeDirs(PrepareState& state, mcpp::modgraph::PackageRoot& pkg,
+                            const std::vector<std::string>& activeInOrder)
+{
+        std::vector<std::filesystem::path> entries;
+        for (auto const& f : activeInOrder)
+            if (auto it = pkg.manifest.buildConfig.featureIncludeDirs.find(f);
+                it != pkg.manifest.buildConfig.featureIncludeDirs.end())
+                entries.insert(entries.end(), it->second.begin(), it->second.end());
+        if (entries.empty()) return;
+        auto& listed = pkg.manifest.buildConfig.includeDirs;
+        for (auto const& e : entries)
+            if (std::ranges::find(listed, std::filesystem::path(e)) == listed.end()) listed.push_back(e);
+        const bool published = !pkg.publicUsage.includeDirs.empty() || !pkg.publicUsage.includeDirsAfter.empty();
+        const auto privateExpanded = expandPrivateIncludeDirs(state, pkg.root, pkg.manifest);
+        for (auto const& d : expandEntries(state, pkg.root, entries)) {
+            if (!state.appendUniquePath(pkg.privateBuild.includeDirs, d)) continue;
+            if (std::ranges::find(privateExpanded, d) == privateExpanded.end())
+                pkg.publicUsage.includeDirs.push_back(d);
+        }
+        const auto& m = pkg.manifest;
+        if (!published && !pkg.publicUsage.includeDirs.empty())
+            pkg.publicUsage.interfacePackages.push_back(
+                m.package.namespace_.empty() || m.package.name.starts_with(m.package.namespace_ + ".")
+                    ? m.package.name : m.package.namespace_ + "." + m.package.name);
 }
 
 } // namespace mcpp::build

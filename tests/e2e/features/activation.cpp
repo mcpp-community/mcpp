@@ -689,6 +689,94 @@ namespaced-interface = "implementation"
         expect(e2e::succeeded(r)) << "qualified provider pin did not bind\n" << s::text(r);
     };
 
+    "1196 a feature's include directories join the package's while it is active"_test = [] {
+        // Design 2026-12-21 D7: a feature table takes `include_dirs`, the `[build]` key, and an
+        // active feature's directories join the package's own; from then on they are the
+        // package's entries. A: off, no consumer sees them; B: requested, the consumer sees the
+        // header and the macro together, and the package its own feature's directory; C: a
+        // default feature, and a mutex group's default member, the same; D: of two consumers,
+        // the one that does not request the feature sees what the one that does sees (one
+        // build, one configuration); E: `private_include_dirs` withholds a feature's
+        // directory from consumers; F: a public edge carries them on.
+        const auto tmp = s::case_dir();
+        const auto widget_toml = [](std::string_view features) {
+            return std::format(R"toml([package]
+name    = "widget"
+version = "0.1.0"
+
+[features]
+inner = {{ include_dirs = ["internal"] }}
+{}
+
+[build]
+include_dirs         = ["include"]
+private_include_dirs = ["internal"]
+
+[targets.widget]
+kind = "lib"
+)toml", features);
+        };
+        const std::string off = "default = []\nasio  = { defines = [\"WIDGET_ASIO=1\"], include_dirs = [\"asio\"] }";
+        s::project widget{tmp / "widget", {
+            {"mcpp.toml", widget_toml(off)},
+            {"include/widget.hpp", "#pragma once\ninline int widget_base() { return 1; }\n"},
+            {"asio/widget_asio.hpp", "#pragma once\ninline int widget_asio() { return 2; }\n"},
+            {"internal/widget_internal.hpp", "#pragma once\n#define WIDGET_INTERNAL 1\n"},
+            {"src/widget.cppm", "module;\n#if defined(MCPP_FEATURE_INNER) && !__has_include(<widget_internal.hpp>)\n"
+                                "#error \"the package does not see its own feature's directory\"\n#endif\n"
+                                "export module widget;\nexport int widget_anchor() { return 0; }\n"}}};
+        // 7: the feature off; 0: the header and the macro, together.
+        const std::string probe = R"cpp(#pragma once
+#include <widget.hpp>
+#if __has_include(<widget_internal.hpp>)
+#error "a private directory reached a consumer"
+#endif
+#if __has_include(<widget_asio.hpp>)
+#include <widget_asio.hpp>
+#ifndef WIDGET_ASIO
+#error "the feature's header without its macro"
+#endif
+inline int seen() { return widget_asio() == 2 ? 0 : 4; }
+#else
+#ifdef WIDGET_ASIO
+#error "the feature's macro without its header"
+#endif
+inline int seen() { return 7; }
+#endif
+)cpp";
+        s::project mid{tmp / "mid", {
+            {"mcpp.toml", "[package]\nname    = \"mid\"\nversion = \"0.1.0\"\n\n[dependencies]\nwidget = { path = \"../widget\", visibility = \"public\" }\n\n[targets.mid]\nkind = \"lib\"\n"},
+            {"src/probe.hpp", probe},
+            {"src/mid.cppm", "export module mid;\nexport int mid_seen();\n"},
+            {"src/mid.cpp", "module;\n#include \"probe.hpp\"\nmodule mid;\nint mid_seen() { return seen(); }\n"}}};
+        const auto app_toml = [](std::string_view widget_edge) {
+            return std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = {{ path = \"../mid\" }}\n{}\n", widget_edge);
+        };
+        s::project app{tmp / "app", {
+            {"mcpp.toml", app_toml("widget = { path = \"../widget\" }")},
+            {"src/probe.hpp", probe},
+            {"src/main.cpp", "#include \"probe.hpp\"\n#include <cstdio>\nimport mid;\nint main() { std::printf(\"app %d mid %d\\n\", seen(), mid_seen()); return 0; }\n"}}};
+        const auto outcome = [&](std::string_view what) {
+            app.remove("target");
+            const auto r = app.mcpp({"build"});
+            expect(fatal(e2e::succeeded(r))) << what << ": the build failed\n" << s::text(r);
+            return s::text(run_app(app));
+        };
+        expect(fatal(e2e::contains(outcome("A"), "app 7 mid 7"))) << "A: a directory of a feature that is off was seen";
+        app.write("mcpp.toml", app_toml("widget = { path = \"../widget\", features = [\"asio\", \"inner\"] }"));
+        expect(fatal(e2e::contains(outcome("B, D"), "app 0 mid 0")))
+            << "B, D: the requesting consumer, or the one that does not request, misses the feature's directory";
+        app.write("mcpp.toml", app_toml("widget = { path = \"../widget\" }"));
+        widget.write("mcpp.toml", widget_toml("default = [\"asio\"]\nasio  = { defines = [\"WIDGET_ASIO=1\"], include_dirs = [\"asio\"] }"));
+        expect(fatal(e2e::contains(outcome("C"), "app 0 mid 0"))) << "C: a default feature's directory was not joined";
+        widget.write("mcpp.toml", widget_toml("default = []\nasio  = { defines = [\"WIDGET_ASIO=1\"], include_dirs = [\"asio\"] }\n"
+                                              "none  = {}\n\n[feature-mutex-groups.backend]\nmembers = [\"asio\", \"none\"]\ndefault = \"asio\""));
+        expect(fatal(e2e::contains(outcome("C"), "app 0 mid 0"))) << "C: a mutex group's default member's directory was not joined";
+        // F: the app reaches widget only through mid's public edge.
+        app.write("mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = { path = \"../mid\" }\n");
+        expect(fatal(e2e::contains(outcome("F"), "app 0 mid 0"))) << "F: a public edge did not carry the feature's directory";
+    };
+
     "1019 a later edge walks the feature deps it activates"_test = [] {
         // `s` asks `v` for `x`, whose [feature-deps.x] asks `a` for `f2` (#897): with `v`
         // selected beside `s`, in either order, `x`'s feature-deps reach the graph and `a` is

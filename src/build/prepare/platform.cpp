@@ -266,7 +266,7 @@ void define_platform(const mp::Statement& s, std::string_view shortName, std::st
                                  .family = set.keep(pl.family), .serves = set.keep(pl.serves),
                                  .hosts = set.keep(pl.hosts), .frontendDir = set.keep(pl.frontendDir),
                                  .frontends = set.keep(pl.frontends), .buildsFor = set.keep(pl.buildsFor),
-                                 .familyVersion = pl.familyVersion });
+                                 .familyVersion = pl.familyVersion, .tools = set.keep(pl.tools) });
     // A platform the engine's own providers name (openkal-platform) is served by
     // those; its shorthands are not registered twice.
     const bool builtin = std::ranges::any_of(mcpp::toolchain::builtin::kProviders, [&](auto const& b) {

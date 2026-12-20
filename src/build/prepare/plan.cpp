@@ -1139,12 +1139,13 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
             mcpp::diag::warning("build", std::format(
                 "ignoring invalid job count '{}' (expected a positive number or 'auto')", bad));
         }, globalDefaultJobs);
-        const int machineJobs = mcpp::build::capacity::recommended_jobs(capacity);
+        const auto machineBudget = mcpp::build::capacity::budget(capacity);
+        const int machineJobs = machineBudget.jobs;
         // THE MEMORY NOT KNOWN bounds nothing (capacity.cppm): compilers start without
         // waiting for it, and the default count is the processors'. Said, since the two
         // bounds a machine short of memory relies on are gone; a stated count and a
         // threshold of 0 state that neither is wanted.
-        if (!mcpp::build::capacity::memory_known(capacity) && (statedJobs <= 0 || ctx.plan.memoryThreshold > 0))
+        if (mcpp::build::capacity::memory_unknown_matters(capacity, statedJobs, ctx.plan.memoryThreshold))
             mcpp::diag::degraded("build/memory",
                 std::format("the memory available is not known here: compilers start without waiting "
                             "for it, and the default job count is the processors' ({})", machineJobs),
@@ -1171,6 +1172,26 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
         ctx.plan.scheduleCompilerCap = decision.compilerCap;
         mcpp::log::verbose("build", std::format("schedule: {} — {}",
                                                 ctx.plan.scheduleTag, decision.reason));
+        // WHERE THE COUNT COMES FROM (design 2026-12-21 §5.1): the facts the budget read,
+        // the bound among them, and the compilers that run at once. The facts are what this
+        // program is allowed (its processors, its control groups' limits), the same in the
+        // native engine and its ok image.
+        {
+            namespace cap = mcpp::build::capacity;
+            constexpr double GiB = 1024.0 * 1024.0 * 1024.0;
+            const std::string memory = cap::memory_known(capacity)
+                ? std::format("{:.1f} GiB available of {:.1f} GiB", capacity.availableBytes / GiB,
+                              capacity.totalBytes / GiB)
+                : std::string("the memory not known");
+            const std::string_view bound = machineBudget.bound == cap::Bound::memory ? "the memory"
+                                         : machineBudget.bound == cap::Bound::ceiling ? "the ceiling"
+                                         : "the processors";
+            mcpp::log::verbose("build", std::format(
+                "machine: {} processors{}, {}; budget {} (bound by {}); compilers at once {}{}",
+                capacity.heterogeneous ? capacity.physicalCores : capacity.logicalCores,
+                capacity.heterogeneous ? " (physical cores)" : "", memory, machineJobs, bound,
+                ctx.plan.scheduleCompilerCap, statedJobs > 0 ? " (the stated job count)" : ""));
+        }
 
     }
     // THE ARTIFACT'S RUNTIME: the stated base's, when one re-derived it
@@ -1334,8 +1355,8 @@ static std::expected<void, std::string> step13_build_graph_actions(PrepareState&
             // configuration's compile database; see `write_build_contract`.
             rep("${mcpp.contract}",   (ctx.plan.outputDir / "mcpp-contract.json").generic_string());
             // The engine, absolute (2026.9.13.1+): the build directory's link to
-            // it (mcpp.build.graph_engine), a program whether mcpp is one or an
-            // ok image a runner starts (design 2026-12-18 D9). An action
+            // it (mcpp.build.graph_engine); as a whole argument of an ok image's
+            // engine, its runner and image (design 2026-12-21 D10, below). An action
             // whose command is an argv with no shell has no portable way to
             // copy, touch or compare a file, and the engine is the one
             // program present wherever a build runs -- the reason a `check`
@@ -1440,7 +1461,18 @@ static std::expected<void, std::string> step13_build_graph_actions(PrepareState&
                 };
                 for (auto& x : a.inputs)  x = sub(x);
                 for (auto& x : a.outputs) x = sub(x);
-                for (auto& x : a.command) x = sub(x);
+                // `${mcpp.self}` as a whole argument is the words that start the engine:
+                // where it is an ok image, its runner and the image (design 2026-12-21 D10).
+                {
+                    const auto engine = mcpp::build::graph_engine::words(mcpp::build::graph_engine::link(
+                        ctx.plan.outputDir, mcpp::build::cache_key::kCacheEpoch));
+                    std::vector<std::string> command;
+                    for (auto& x : a.command) {
+                        if (x != "${mcpp.self}" || engine.size() < 2) { command.push_back(sub(std::move(x))); continue; }
+                        for (auto const& w : engine) command.push_back(w.generic_string());
+                    }
+                    a.command = std::move(command);
+                }
                 // Same closed vocabulary as outputs — a depfile commonly
                 // wants to live at `${mcpp.out_dir}/<name>.d`, beside the
                 // output it describes, and `prepare_actions` above
@@ -1621,12 +1653,10 @@ static std::expected<void, std::string> step13_assembly_units(PrepareState& stat
     // target, and the programs its link and seal run located. After `make
     // plan`, which builds the plan this belongs to.
     if (auto r = step13_finish_platform(state, ctx); !r) return std::unexpected(r.error());
-    // Clang: discover clang-scan-deps for P1689 dyndep scanning.
-    if (mcpp::toolchain::is_clang(*state.tc)) {
-        if (auto sd = mcpp::toolchain::clang::find_scan_deps(*state.tc)) {
-            ctx.plan.scanDepsPath = *sd;
-        }
-    }
+    // The dependency scan's program, where one answers the toolchain's `scan-deps` role
+    // (stated, else clang-scan-deps beside clang): the program driver of the P1689 backend
+    // (design 2026-12-21 D5). A stated program that is not there leaves the static path.
+    if (auto sd = mcpp::toolchain::clang::scan_program(*state.tc).program) ctx.plan.scanDepsPath = *sd;
 
     // ─── Assembly units: validate + resolve the assembler ─────────────
     // .S/.s ride the C driver (GAS) — the MSVC dialect has no such path.

@@ -121,17 +121,28 @@ simd       = { sources = ["src/simd/**"], flags = [
                  { glob = "src/simd/**/*.avx2.cpp", cxxflags = ["-mavx2"] } ] }
 ```
 
-- **表形式恰好接受** `implies`、`forward`、`defines`、`sources`、`flags`、
+- **表形式恰好接受** `implies`、`forward`、`defines`、`sources`、`include_dirs`、`flags`、
   `requires`、`provides`、`tools`、`description`。其余键会被报为一条 schema warning 并忽略
   (mcpp 2026.9.1.1+);`deps` 单独报为"保留"，并指向 `[feature-deps.<name>]`。
-  该版本之前，`[features]` 是唯一一个完全没有 schema 检查的结构化段落 ——
-  把 `include_dirs` 误写进 feature 里会零诊断地构建成功，而同样的错误写在
-  `[build]` 里会被报出来。
+- **特性表接受 `[build]` 中值可叠加、且只说包自己的树的键：** `sources`、`defines`、`flags` 与
+  `include_dirs`。链接参数与自由的编译参数不在其中，因为启用不同特性的两个使用者共享同一份包的构建；
+  链接旗标来自 provider 依赖（见下文 *`provides` / `requires`*），而不是来自 feature。
 - `defines` 是**裸**宏名（不带 `-D`）;feature 激活时，每个都在该包自己的编译上
-  脱糖为 `-D<x>` —— 与 `[targets.*] defines` 完全一致。按约定，它们仅限于包
-  **自有**的、带命名空间的宏：feature **不**注入自由的包级 `cflags`/`ldflags`,
-  否则会破坏可加的 feature 并集模型。链接旗标来自 provider 依赖（见下文
-  *`provides` / `requires`*），而不是来自 feature。
+  脱糖为 `-D<x>` —— 与 `[targets.*] defines` 完全一致 —— 并到达它的使用者；按约定仅限于包
+  **自有**的、带命名空间的宏。
+- `include_dirs`（mcpp 2026.12.21.1+）是特性激活时包的头文件目录，写法与 `[build] include_dirs` 相同。
+  它们排在包自己的条目之后并入，特性之间按特性名的次序，同一目录只出现一次；此后与包级条目没有区别：
+  同一展开规则，`private_include_dirs` 可以扣除它们，并沿包的其他目录所走的边到达使用者。启用的集合就是
+  决定 `defines` 的那个集合（图中向该包请求的特性并集，互斥组解析之后），因此使用者看到的头文件与宏属于
+  同一个配置。一个目录若顶替另一个包的头文件（兼容层），它对整个程序是排他的，这由 `provides` 与排他的
+  能力表达，而不由目录的传播范围表达：
+
+  ```toml
+  [features.asio]
+  defines      = ["WOLFSSL_ASIO"]
+  sources      = ["src/wolfio_asio.c"]
+  include_dirs = ["wolfssl"]
+  ```
 - 每个激活的 feature 仍会得到自动的 `-DMCPP_FEATURE_<NAME>`,`defines` 叠加在
   它之上。
 - `flags`（mcpp 0.0.101+）与 `[build].flags`（[04 §2.3](04-mcpp-toml.md)）共用

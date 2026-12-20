@@ -354,6 +354,26 @@ E2E emscripten{"emscripten", s::home_fixture, [] {
         expect(s::has_line(s::text(r), "^val 42$")) << "a changed --js-library file did not relink the program\n" << s::text(r);
     };
 
+    "1197 the web row scans its units and archives with the payload's archiver"_test[s::elf] = [] {
+        // Design 2026-12-21 D5: emsdk's built-in entry states its tools by role, `scan-deps`
+        // (emscripten/emscan-deps) and `ar` (bin/llvm-ar), since neither is beside em++. A: a unit
+        // whose import stands in an `#ifdef` block builds for wasm32-emscripten, read by the scan;
+        // B: the graph scans through emscan-deps and archives with the payload's llvm-ar.
+        if (!have_emsdk()) skip("no emsdk payload");
+        auto lib = s::project({{"lib/mcpp.toml", "[package]\nname    = \"wlib\"\nversion = \"0.1.0\"\n\n[targets.wlib]\nkind = \"lib\"\n"},
+                               {"lib/src/wlib.cppm", "export module wlib;\nexport int wlib_value() { return 7; }\n"},
+                               {"app/mcpp.toml", "[package]\nname    = \"wapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nwlib = { path = \"../lib\" }\n\n[build]\ndefines = [\"USE_LIB\"]\n"},
+                               {"app/src/main.cpp", "#ifdef USE_LIB\nimport wlib;\n#endif\nint main() {\n#ifdef USE_LIB\n    return wlib_value() == 7 ? 0 : 1;\n#else\n    return 0;\n#endif\n}\n"}});
+        const auto app = lib.at("app");
+        auto r = s::mcpp({"build", "--target", "wasm32-emscripten"}, app);
+        expect(fatal(e2e::succeeded(r))) << "A: the web build of a conditional import failed\n" << s::text(r);
+        const auto graph = s::find_file(app / "target", "build.ninja");
+        expect(fatal(graph.has_value())) << "no build.ninja";
+        const auto text = s::read_file(*graph);
+        expect(fatal(e2e::contains(text, "emscan-deps"))) << "B: the graph does not scan through emscan-deps";
+        expect(fatal(e2e::contains(text, "llvm-ar"))) << "B: the graph does not archive with the payload's llvm-ar";
+    };
+
     "1079 an emscripten rows longjmp model round trips"_test[s::elf] = [] {
         // `longjmp = "wasm"` makes a non-local exit over two call levels round-trip; on a Linux
         // row it is refused naming that row's os.

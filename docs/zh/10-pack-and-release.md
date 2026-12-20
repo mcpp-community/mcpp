@@ -470,6 +470,10 @@ tarball 的内容包在一个顶层目录里，该目录的名字与 tarball 文
 `[pack.bundle-project] also_skip`。不打包任何东西的 mode（`system`、
 `static`）不记录闭包。
 
+**复制进树的文件保留能否启动，再次打包替换上一次留下的文件**（mcpp 2026.12.21.1+）。
+包里的程序、`self-contained` 的加载器与启动器可以启动；副本可写，不论源是否只读；
+在同一输出上再打包一次，以改名替换先前的文件。原生的 mcpp 与它的 ok 映像行为相同。
+
 ### Mode `static`
 
 ```

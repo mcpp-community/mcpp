@@ -368,6 +368,7 @@ import mcpp.freestanding.linkline;
 import mcpp.source_kind;
 import mcpp.build.distribution;
 import mcpp.build.graph_shape;
+import mcpp.build.graph_engine;
 import mcpp.build.link_line;
 import mcpp.build.loader_contract;
 import mcpp.build.flags;
@@ -420,6 +421,13 @@ namespace {
 // engine's own path where the planner named none.
 std::filesystem::path graph_engine_of(const BuildPlan& plan) {
     return plan.engine.empty() ? mcpp_exe_path() : plan.engine;
+}
+
+// The words a step starts it with: the engine, and where it is an ok image the image
+// its runner starts (mcpp.build.graph_engine, design 2026-12-21 D10).
+std::vector<std::filesystem::path> graph_engine_words(const BuildPlan& plan) {
+    return plan.engine.empty() ? std::vector<std::filesystem::path>{mcpp_exe_path()}
+                               : mcpp::build::graph_engine::words(plan.engine);
 }
 
 
@@ -1915,12 +1923,11 @@ void sweep_stale_placements(const std::filesystem::path& outputDir,
 std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                               mcpp::build::progress::Attribution* attribution,
                               std::vector<std::filesystem::path>* placed) {
-    // dyndep requires P1689 scanning capability:
-    //   GCC: built-in -fdeps-format=p1689r5
-    //   Clang: external clang-scan-deps tool (same P1689 output format)
-    //   (MSVC /scanDependencies is the future third driver — scanner design §3a)
-    auto caps = mcpp::toolchain::capabilities_for(plan.toolchain);
-    bool has_scanner = caps.has_builtin_p1689_scan || !plan.scanDepsPath.empty();
+    // dyndep requires a P1689 scan, from one of the backend's three drivers
+    // (p1689::scan_driver, design 2026-12-21 D5): GCC's and cl.exe's own scans, or
+    // the program in the toolchain's `scan-deps` role.
+    const auto scanDriver = mcpp::modgraph::p1689::scan_driver(plan.toolchain, !plan.scanDepsPath.empty());
+    bool has_scanner = scanDriver != mcpp::modgraph::p1689::ScanDriver::none;
     bool dyndep = dyndep_mode_enabled() && has_scanner;
     auto traits = mcpp::toolchain::bmi_traits(plan.toolchain);
     // The module-edge shape, decided once in prepare (mcpp.build.schedule).
@@ -1965,6 +1972,13 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         ? std::format("$mcpp __compiler-cap --sem $sched_dir --output $out --depfile $out.d{}{} -- ",
                       relocation.relocatable ? " --relocate none" : "", textWord)
         : std::string{};
+    // THE PROGRAM DRIVER'S RECORD IS ITS STANDARD OUTPUT, AND THE EXECUTOR PUBLISHES IT
+    // (design 2026-12-21 §5.3): written under a scratch name and renamed onto `$out` after
+    // the scan succeeds, so a failed scan leaves the record a build had. Always through
+    // the executor, which holds the stream; no shell redirection, whose `cmd /c` on Windows
+    // caps a command line at 8191 characters (#261).
+    const std::string programScanPrefix = std::format(
+        "$mcpp __compiler-cap --sem $sched_dir --output $out --depfile $out.d --stdout-record{} -- ", textWord);
     // The same executor for an edge that writes a BMI: it holds the previous
     // BMI while the compiler runs and puts it back when the new one is
     // equivalent (`mcpp.buildopt.keep`), which is what lets `restat` end the rebuild at
@@ -2315,8 +2329,11 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // `$mcpp` is needed by stage_file in EVERY configuration (dyndep or not),
     // so the binding cannot live inside the `if (dyndep)` below.
     // The engine the planner chose for this directory (mcpp.build.graph_engine).
-    append(std::format("mcpp      = {}\n",
-                       ninja_tool_word(graph_engine_of(plan))));
+    {
+        std::string engine;
+        for (auto const& w : graph_engine_words(plan)) engine += (engine.empty() ? "" : " ") + ninja_tool_word(w);
+        append(std::format("mcpp      = {}\n", engine));
+    }
     if (dyndep) {
         if (!plan.scanDepsPath.empty()) {
             append(std::format("scan_deps = {}{}\n", toolEnv, ninja_tool_word(plan.scanDepsPath)));
@@ -3176,51 +3193,27 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     append("\n");
 
     if (dyndep) {
-        // Scan rule: produce P1689 .ddi for one TU.
-        // GCC: built-in -fdeps-format=p1689r5 flags during preprocessing.
-        // Clang: external clang-scan-deps tool with -format=p1689.
+        // Scan rule: produce P1689 .ddi for one TU, from the backend's one assembler
+        // (p1689::scan_words): GCC's scan while it preprocesses, cl.exe's
+        // `/scanDependencies`, or the `scan-deps` program given the compile.
+        //
+        // GCC's `-o` IS A FILE OF THE SCAN'S OWN. The driver creates it, empty,
+        // whatever `-M` leaves it to write, and it used to be the unit's object:
+        // every scan of a unit emptied the object the unit had (mcpp#946 O5). What
+        // the dyndep file names is `-fdeps-target`.
         append("rule cxx_scan\n");
         // The scan command is strictly LONGER than the compile command for
         // the same TU (it wraps it), so it carries the same unbounded
         // include payload through the same response file (#261).
         const std::string scanPayload = " $local_includes";
-        if (msvcDialect) {
-            // MSVC: compiler-integrated P1689 via /scanDependencies (scan
-            // only — no codegen); /TP because our module units are .cppm.
-            append(std::format("  command = {}$cxx_driver{} $cxxflags $unit_cxxflags "
-                   "/scanDependencies $out /TP /c $in /Fo:$compile_target\n",
-                   scanPrefix, rsp_ref(scanPayload)));
-            // No $unit_lang here: /TP above already applies to every input,
-            // and cl has no per-suffix recognition problem to fix — a module
-            // interface is identified by /interface at COMPILE time, which
-            // the scan does not do.
-        } else if (plan.scanDepsPath.empty()) {
-            // GCC path: compiler-integrated P1689 scanning.
-            //
-            // `-o` IS A FILE OF THE SCAN'S OWN. The driver creates it, empty,
-            // whatever `-M` leaves it to write, and it used to be the unit's
-            // object: every scan of a unit emptied the object the unit had.
-            // Nothing read that object before its compile ran again, so
-            // nothing failed -- and the compile then had no previous object
-            // to find its output equal to (mcpp#946 O5). What the dyndep file
-            // names is `-fdeps-target`.
-            append(std::format("  command = {}\n", mcpp::modgraph::p1689::scan_command({
-                .prefix = scanPrefix, .driver = "$cxx_driver" + rsp_ref(scanPayload),
-                .flags = {"$cxxflags", "$unit_cxxflags"}, .lang = {"$unit_lang"}, .in = "$in", .out = "$out",
-                .depsTarget = "$deps_target", .depFile = "$out.dep", .scratch = "$out.scan"})));
-        } else {
-            // Clang path: clang-scan-deps writes the P1689 JSON itself via -o
-            // (LLVM 17+), like the GCC and MSVC branches above write theirs
-            // via -fdeps-file= / /scanDependencies. Shell redirection would
-            // force a `cmd /c` wrapper on Windows, and cmd.exe caps a command
-            // line at 8191 chars — a quarter of the 32767 ninja gets from
-            // CreateProcess — which any package with a large include-dir list
-            // overruns (#261: 48 -I entries at a deep consumer path).
-            append(std::format("  command = {}\n", mcpp::modgraph::p1689::scan_command({
-                .prefix = scanPrefix, .driver = "$cxx_driver" + rsp_ref(scanPayload),
-                .scanDeps = "$scan_deps", .flags = {"$cxxflags", "$unit_cxxflags"}, .lang = {"$unit_lang"},
-                .in = "$in", .out = "$out", .compileTarget = "$compile_target"})));
-        }
+        const bool program = scanDriver == mcpp::modgraph::p1689::ScanDriver::program;
+        append(std::format("  command = {}\n", mcpp::modgraph::p1689::scan_command({
+            .kind = scanDriver, .prefix = program ? programScanPrefix : scanPrefix,
+            .driver = "$cxx_driver" + rsp_ref(scanPayload), .scanDeps = "$scan_deps",
+            .flags = {"$cxxflags", "$unit_cxxflags"},
+            .lang = msvcDialect ? std::vector<std::string>{} : std::vector<std::string>{"$unit_lang"},
+            .in = "$in", .out = "$out", .depsTarget = "$deps_target", .depFile = "$out.dep",
+            .scratch = "$out.scan", .compileTarget = "$compile_target"})));
         append_rspfile(scanPayload);
         append("  description = SCAN $out\n\n");
 
@@ -4590,8 +4583,9 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             const auto q = [](const std::string& v) {
                 return shell_quote_arg(escape_ninja_chars(v));
             };
-            std::string wrapped = q(graph_engine_of(plan).string())
-                + (named ? " __action" : " __action-stamp");
+            std::string wrapped;
+            for (auto const& w : graph_engine_words(plan)) wrapped += (wrapped.empty() ? "" : " ") + q(w.string());
+            wrapped += named ? " __action" : " __action-stamp";
             if (a.progress) wrapped += " --progress " + q(
                 mcpp::build::progress::normalise(a.outputs.front()));
             for (auto const& e : a.env) wrapped += " --env " + q(e);

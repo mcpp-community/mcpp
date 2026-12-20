@@ -172,27 +172,27 @@ static void build_private_fragments_as_units(PrepareState& state,
 // CONDITION (mcpp#1026). The unit's declaration and imports under its compile:
 // the standard and the graph's dialect words, the target's compile side, its
 // package's include directories and words (defines, features, the conditional
-// sections already merged). The scan command is the one the build's scan edge
-// runs (p1689::scan_command); MSVC's `/scanDependencies` is not asked here, and
-// such a unit is refused under it with that reason.
+// sections already merged). The scan is the one the build's scan edge runs, from
+// the same assembler and driver (p1689::scan_words, design 2026-12-21 D5), with
+// the toolchain's environment: every row answers here, cl.exe included.
 static std::expected<mcpp::modgraph::SourceUnit, std::string>
 compiler_scan(PrepareState& state, const std::vector<mcpp::modgraph::PackageRoot>& packages,
               const mcpp::modgraph::SourceUnit& u) {
     const auto& tc = *state.tc;
-    if (tc.compiler == mcpp::toolchain::CompilerId::MSVC)
+    const auto program = mcpp::toolchain::clang::scan_program(tc);
+    mcpp::modgraph::p1689::ScanTool tool;
+    tool.driver = mcpp::modgraph::p1689::scan_driver(tc, program.program.has_value());
+    if (program.program) tool.program = *program.program;
+    for (auto const& ev : tc.envOverrides) tool.env.emplace_back(ev.key, ev.value);
+    if (tool.driver == mcpp::modgraph::p1689::ScanDriver::none) {
+        const auto why = !program.stated.empty()
+            ? std::format("its `scan-deps` role names {}, which is not there", program.stated.generic_string())
+            : std::format("{} has no dependency scan", tc.label());
         return std::unexpected(std::format(
-            "an import or a module declaration stands inside a preprocessor condition, which mcpp reads with "
-            "the compiler's dependency scan; {} is not asked for one while the graph is planned.\n"
+            "an import or a module declaration stands inside a preprocessor condition, which mcpp reads "
+            "with the toolchain's dependency scan, and {}.\n"
             "       help: state the unit's modules in [build] scan_overrides, or move the condition out of "
-            "the import", tc.label()));
-    std::filesystem::path scanDeps;
-    if (mcpp::toolchain::is_clang(tc)) {
-        auto sd = mcpp::toolchain::clang::find_scan_deps(tc);
-        if (!sd)
-            return std::unexpected(std::format(
-                "an import or a module declaration stands inside a preprocessor condition, which mcpp reads "
-                "with the compiler's dependency scan, and {} has no clang-scan-deps", tc.label()));
-        scanDeps = *sd;
+            "the import", why));
     }
     const mcpp::manifest::Manifest* owner = nullptr;
     for (auto const& p : packages)
@@ -200,12 +200,18 @@ compiler_scan(PrepareState& state, const std::vector<mcpp::modgraph::PackageRoot
     const auto extTable = owner
         ? mcpp::extension_table_for(owner->buildConfig.moduleExtensions, owner->buildConfig.deviceExtensions)
         : mcpp::extension_table_for({}, {});
+    // The system and after directories in the dialect's words, as the compile's
+    // (ninja_backend local_include_flags): cl.exe spells them `/external:I` and `/I`.
+    const bool msvc = tool.driver == mcpp::modgraph::p1689::ScanDriver::msvc;
     std::vector<std::string> words = state.m->buildConfig.dialectCxxflags;
+    if (msvc && !u.localIncludeDirsSystem.empty()) words.push_back("/external:W0");
     for (auto const& d : u.localIncludeDirsSystem) {
+        if (msvc) { words.push_back("/external:I" + d.string()); continue; }
         words.push_back("-isystem");
         words.push_back(d.string());
     }
     for (auto const& d : u.localIncludeDirsAfter) {
+        if (msvc) { words.push_back("/I" + d.string()); continue; }
         words.push_back("-idirafter");
         words.push_back(d.string());
     }
@@ -214,7 +220,7 @@ compiler_scan(PrepareState& state, const std::vector<mcpp::modgraph::PackageRoot
     static const auto tmp = std::filesystem::temp_directory_path()
                           / std::format("mcpp-scan-{:x}", std::random_device{}());
     auto scanned = mcpp::modgraph::p1689::scan_file(u.path, u.packageName, tc, tmp, u.localIncludeDirs,
-                                                    state.stdWords, extTable, words, scanDeps);
+                                                    state.stdWords, extTable, words, tool);
     if (!scanned) return std::unexpected(scanned.error());
     mcpp::log::info("scan", std::format("{}: imports read by the compiler's scan ({} module(s))",
                                         u.path.generic_string(), scanned->requires_.size()));

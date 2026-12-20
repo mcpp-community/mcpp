@@ -720,6 +720,10 @@ struct PrepareState {
     // individual fields below, so it stays valid regardless of which phase's
     // stack frame created it (see the PrepareState comment above).
     std::filesystem::path explicit_compiler;
+    // The tools the payload of `explicit_compiler` states by role (its descriptor's, else its
+    // built-in entry's; design 2026-12-21 D5), given to the toolchain under the roles a project
+    // stated (step2_apply_payload_tools).
+    std::vector<mcpp::toolchain::Toolchain::ToolOverride> payloadTools;
     std::optional<mcpp::config::GlobalConfig> cfg_opt;
     bool bootstrap_checked = false;
     std::function<std::expected<mcpp::config::GlobalConfig*, std::string>(bool)> get_cfg;
@@ -1307,6 +1311,10 @@ void step4b_note_exact_pin(PrepareState& state, const WorkItem& item, const mcpp
 std::expected<mcpp::modgraph::PackageRoot, std::string> makePackageRoot(
         PrepareState& state, const std::filesystem::path& packageRoot,
         const mcpp::manifest::Manifest& manifest);
+// The include directories of `pkg`'s active features joined to its own, in the order
+// given (package_root.cpp; design 2026-12-21 D7).
+void joinFeatureIncludeDirs(PrepareState& state, mcpp::modgraph::PackageRoot& pkg,
+                            const std::vector<std::string>& activeInOrder);
 // THE IDENTITY OF A PACKAGE'S SOURCES (mcpp#974): what names the bytes a
 // package's build reads where its version does not. An index package's version
 // does, its payload being immutable: empty. A `git` package's resolved commit:

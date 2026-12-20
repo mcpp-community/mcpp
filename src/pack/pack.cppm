@@ -668,6 +668,7 @@ import mcpp.toolchain.base;
 import mcpp.diag;
 import mcpp.runtime.elf;
 import mcpp.libs.path_identity;
+import mcpp.libs.copy;
 
 namespace mcpp::pack {
 
@@ -1354,10 +1355,8 @@ strip_staged_library(const Plan& plan,
     if (!plan.strip) return {};
     std::error_code ec;
     if (std::filesystem::equivalent(source, staged, ec)) return {};
-    // A copy of a read-only store file is read-only too, and a strip tool
-    // rewrites the file it is given.
-    std::filesystem::permissions(staged, std::filesystem::perms::owner_write,
-                                 std::filesystem::perm_options::add, ec);
+    // A staged copy is writable whatever its source is (mcpp.libs.copy), so the
+    // strip tool, which rewrites the file it is given, writes it.
     auto r = mcpp::pack::strip_artifact(staged,
                                         mcpp::pack::ArtifactShape::SharedLibrary,
                                         plan.stripTools, debugDir);
@@ -1376,9 +1375,7 @@ bundle_libs(const std::vector<ResolvedDep>& deps,
     std::filesystem::create_directories(libDir, ec);
     for (auto& d : deps) {
         auto target = libDir / d.soname;
-        std::filesystem::copy_file(d.path, target,
-            std::filesystem::copy_options::overwrite_existing
-          | std::filesystem::copy_options::skip_symlinks, ec);
+        ec = mcpp::libs::copy::file(d.path, target);
         if (ec) return std::unexpected(std::format(
             "failed to copy {} → {}: {}", d.path.string(), target.string(),
             ec.message()));
@@ -1398,11 +1395,7 @@ write_executable_script(const std::filesystem::path& path,
     os << body;
     os.close();
     std::error_code ec;
-    std::filesystem::permissions(path,
-        std::filesystem::perms::owner_exec
-      | std::filesystem::perms::group_exec
-      | std::filesystem::perms::others_exec,
-        std::filesystem::perm_options::add, ec);
+    ec = mcpp::libs::copy::mark_executable(path);
     if (ec) return std::unexpected(std::format(
         "chmod +x {} failed: {}", path.string(), ec.message()));
     return {};
@@ -1523,7 +1516,7 @@ std::vector<std::string> collect_bundled_licenses(const std::vector<ResolvedDep>
                 if (!std::filesystem::is_regular_file(src, ec)) continue;
                 const auto dst = outRoot / d.soname / name;
                 std::filesystem::create_directories(dst.parent_path(), ec);
-                std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
+                ec = mcpp::libs::copy::file(src, dst);
                 found = true;
             }
             if (dir == dir.root_path()) break;
@@ -1540,8 +1533,7 @@ void copy_if_exists(const std::filesystem::path& src,
     std::error_code ec;
     if (!std::filesystem::exists(src, ec)) return;
     std::filesystem::create_directories(dstDir, ec);
-    std::filesystem::copy_file(src, dstDir / src.filename(),
-        std::filesystem::copy_options::overwrite_existing, ec);
+    ec = mcpp::libs::copy::file(src, dstDir / src.filename());
 }
 
 // The runtime files the build placed relative to the executable (#615), copied
@@ -1564,8 +1556,7 @@ stage_runtime_files(const Plan& plan, const std::filesystem::path& stagedExeDir,
                 "runtime file '{}' is not beside the built executable (looked at '{}')",
                 rel.generic_string(), src.string())});
         std::filesystem::create_directories(dst.parent_path(), ec);
-        std::filesystem::copy_file(src, dst,
-            std::filesystem::copy_options::overwrite_existing, ec);
+        ec = mcpp::libs::copy::file(src, dst);
         if (ec) return std::unexpected(Error{std::format(
             "failed to copy {} -> {}: {}", src.string(), dst.string(), ec.message())});
     }
@@ -1633,15 +1624,10 @@ stage_declared(const Plan& plan)
         "cannot create staging '{}': {}", plan.stagingRoot.string(), ec.message())});
 
     auto bundledBinary = plan.stagingRoot / "bin" / plan.binaryName;
-    std::filesystem::copy_file(plan.builtBinary, bundledBinary,
-        std::filesystem::copy_options::overwrite_existing, ec);
+    ec = mcpp::libs::copy::file(plan.builtBinary, bundledBinary);
     if (ec) return std::unexpected(Error{std::format(
         "copy binary failed: {}", ec.message())});
-    std::filesystem::permissions(bundledBinary,
-        std::filesystem::perms::owner_exec
-      | std::filesystem::perms::group_exec
-      | std::filesystem::perms::others_exec,
-        std::filesystem::perm_options::add, ec);
+    ec = mcpp::libs::copy::mark_executable(bundledBinary);
 
     if (auto r = stage_runtime_files(plan, bundledBinary.parent_path()); !r)
         return std::unexpected(r.error());
@@ -1743,8 +1729,7 @@ stage_closure(const Plan& plan, const ClosureRead& read,
         // case source and destination are the same file.
         if (!std::filesystem::equivalent(m.source, dst, ec)) {
             std::error_code cec;
-            std::filesystem::copy_file(m.source, dst,
-                std::filesystem::copy_options::overwrite_existing, cec);
+            cec = mcpp::libs::copy::file(m.source, dst);
             if (cec) return std::unexpected(Error{std::format(
                 "failed to copy {} -> {}: {}",
                 m.source.string(), dst.string(), cec.message())});
@@ -1820,7 +1805,7 @@ std::expected<std::vector<std::string>, Error> stage_included(const Plan& plan) 
     for (auto const& f : files) {
         const auto to = plan.stagingRoot / f.lexically_relative(plan.projectRoot);
         fs::create_directories(to.parent_path(), ec);
-        fs::copy_file(f, to, fs::copy_options::overwrite_existing, ec);
+        ec = mcpp::libs::copy::file(f, to);
         if (ec) return std::unexpected(Error{std::format("[pack] include: cannot stage {}: {}",
                                                          f.string(), ec.message())});
         staged.push_back(f.lexically_relative(plan.projectRoot).generic_string());
@@ -2394,8 +2379,7 @@ run_pe(const Plan& plan)
         "cannot create staging '{}': {}", plan.stagingRoot.string(), ec.message())});
 
     auto stagedExe = plan.stagingRoot / plan.binaryName;
-    std::filesystem::copy_file(plan.builtBinary, stagedExe,
-        std::filesystem::copy_options::overwrite_existing, ec);
+    ec = mcpp::libs::copy::file(plan.builtBinary, stagedExe);
     if (ec) return std::unexpected(Error{std::format(
         "copy binary failed: {}", ec.message())});
     if (auto r = stage_runtime_files(plan, stagedExe.parent_path()); !r)
@@ -2482,8 +2466,7 @@ run_wasm(const Plan& plan)
         "cannot create staging '{}': {}", plan.stagingRoot.string(), ec.message())});
 
     auto stagedJs = plan.stagingRoot / "bin" / plan.binaryName;
-    std::filesystem::copy_file(plan.builtBinary, stagedJs,
-        std::filesystem::copy_options::overwrite_existing, ec);
+    ec = mcpp::libs::copy::file(plan.builtBinary, stagedJs);
     if (ec) return std::unexpected(Error{std::format(
         "copy launcher failed: {}", ec.message())});
 
@@ -2500,9 +2483,7 @@ run_wasm(const Plan& plan)
         auto family = mcpp::pack::emscripten_stem_family(builtDir, launcher);
         for (auto const& name : family.siblings) {
             std::error_code fec;
-            std::filesystem::copy_file(builtDir / name,
-                plan.stagingRoot / "bin" / name,
-                std::filesystem::copy_options::overwrite_existing, fec);
+            fec = mcpp::libs::copy::file(builtDir / name, plan.stagingRoot / "bin" / name);
             if (fec) return std::unexpected(Error{std::format(
                 "failed to copy {} -> {}: {}", (builtDir / name).string(),
                 (plan.stagingRoot / "bin" / name).string(), fec.message())});
@@ -2972,7 +2953,7 @@ run_loaded(const Plan& plan)
         "cannot create staging '{}': {}", plan.stagingRoot.string(), ec.message())});
     auto copy = [&](const fs::path& from, const fs::path& to) -> std::expected<void, Error> {
         fs::create_directories(to.parent_path(), ec);
-        fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+        ec = mcpp::libs::copy::file(from, to);
         if (ec) return std::unexpected(Error{std::format("copy {} failed: {}", from.string(), ec.message())});
         return {};
     };
@@ -3000,8 +2981,7 @@ run_loaded(const Plan& plan)
                 fs::path(plan.binaryName).stem().string(), std::string(host_system()),
                 arch_of(plan.triple), false });
             if (!packed) return std::unexpected(packed.error());
-            fs::copy(*packed, plan.stagingRoot / "bin",
-                     fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+            ec = mcpp::libs::copy::tree(*packed, plan.stagingRoot / "bin", /*followLinks=*/true);
             staged = plan.stagingRoot / "bin"
                    / (fs::path(plan.binaryName).stem().string() + std::string(mcpplibs::os::conventions().exe_suffix));
         } else {
@@ -3056,8 +3036,7 @@ run_loaded(const Plan& plan)
                     const auto into = plan.stagingRoot / "libexec" / launch.loader
                                     / std::format("{}-{}", system, leg.arch);
                     fs::create_directories(into, ec);
-                    fs::copy(*packed, into,
-                             fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+                    ec = mcpp::libs::copy::tree(*packed, into, /*followLinks=*/true);
                     if (ec) return std::unexpected(Error{std::format(
                         "cannot place the runner for {}-{}: {}", system, leg.arch, ec.message())});
                 }
@@ -3078,9 +3057,7 @@ run_loaded(const Plan& plan)
                 std::ofstream out(posix, std::ios::binary | std::ios::trunc);
                 out << mcpp::pack::distribution::posix_launcher(launch);
             }
-            fs::permissions(posix, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec
-                                   | fs::perms::others_read | fs::perms::others_exec,
-                            fs::perm_options::replace, ec);
+            ec = mcpp::libs::copy::mark_executable(posix);
             // The Windows launcher, a program (design 2026-10-29 §4.3): built for
             // x86_64 Windows, which an arm64 Windows machine also runs. A host
             // that builds no program for that row leaves it out, says so, and
@@ -3118,8 +3095,7 @@ run_loaded(const Plan& plan)
                                                              dir.string())});
                 auto packed = pack_generated_program(dir, row);
                 if (!packed) return std::unexpected(packed.error());
-                fs::copy_file(*packed / (launch.name + ".exe"), plan.stagingRoot / "bin" / (launch.name + ".exe"),
-                              fs::copy_options::overwrite_existing, ec);
+                ec = mcpp::libs::copy::file(*packed / (launch.name + ".exe"), plan.stagingRoot / "bin" / (launch.name + ".exe"));
                 if (ec) return std::unexpected(Error{std::format("cannot place the Windows launcher: {}",
                                                                  ec.message())});
             }
@@ -3198,8 +3174,7 @@ run_shared_program(const Plan& plan)
         std::filesystem::create_directories(leg.dir, dec);
         if (dec) return std::unexpected(Error{std::format(
             "cannot create staging '{}': {}", leg.dir.string(), dec.message())});
-        std::filesystem::copy_file(leg.artifact, leg.dir / plan.binaryName,
-            std::filesystem::copy_options::overwrite_existing, dec);
+        dec = mcpp::libs::copy::file(leg.artifact, leg.dir / plan.binaryName);
         if (dec) return std::unexpected(Error{std::format(
             "copy binary failed: {}", dec.message())});
 
@@ -3240,10 +3215,7 @@ run_shared_program(const Plan& plan)
         const auto legDebugDir = (plan.debugDir.empty() || leg.abi.empty())
             ? plan.debugDir : plan.debugDir / leg.abi;
         if (plan.strip) {
-            const auto stagedProgram = leg.dir / plan.binaryName;
-            std::error_code pec;
-            std::filesystem::permissions(stagedProgram, std::filesystem::perms::owner_write,
-                                         std::filesystem::perm_options::add, pec);
+            const auto stagedProgram = leg.dir / plan.binaryName;   // a copy, writable
             auto r = mcpp::pack::strip_artifact(stagedProgram,
                                                 mcpp::pack::ArtifactShape::SharedLibrary,
                                                 plan.stripTools, legDebugDir);
@@ -3744,9 +3716,7 @@ run(const Plan& plan, const mcpp::config::GlobalConfig& cfg)
                             if (!std::filesystem::is_directory(from, cec)) return false;
                             const auto to = plan.stagingRoot / "lib" / std::string(sub);
                             std::filesystem::create_directories(to, cec);
-                            std::filesystem::copy(from, to,
-                                std::filesystem::copy_options::recursive
-                                | std::filesystem::copy_options::overwrite_existing, cec);
+                            cec = mcpp::libs::copy::tree(from, to, /*followLinks=*/true);
                             return !cec;
                         };
                         localeData = copy_dir("locale");
@@ -4069,7 +4039,7 @@ std::expected<std::vector<std::filesystem::path>, Error> single_file(const Plan&
                     return std::unexpected(Error{std::format("cannot read {}", program.string())});
                 const auto kept = polyglotDir / std::format("{}-{}-{}{}", stem, f.system, f.arch, suffix);
                 fs::create_directories(polyglotDir, ec);
-                fs::copy_file(program, kept, fs::copy_options::overwrite_existing, ec);
+                ec = mcpp::libs::copy::file(program, kept);
                 // Each system's program is signed as the row's file is, before
                 // the file is assembled; the Windows program is not, since the
                 // assembled file is it and is signed whole (SPEC-014 §7).
@@ -4092,7 +4062,7 @@ std::expected<std::vector<std::filesystem::path>, Error> single_file(const Plan&
             const auto out = output_for(std::format("{}-{}", f.system, f.arch), suffix);
             fs::create_directories(out.parent_path(), ec);
             if (auto e = detail::clear_staged_tree(out); !e.empty()) return std::unexpected(Error{e});
-            fs::copy_file(program, out, fs::copy_options::overwrite_existing, ec);
+            ec = mcpp::libs::copy::file(program, out);
             if (ec) return std::unexpected(Error{std::format("cannot write {}: {}", out.string(), ec.message())});
             written.push_back(out);
         }
@@ -4108,8 +4078,7 @@ std::expected<std::vector<std::filesystem::path>, Error> single_file(const Plan&
                 o.write(file->data(), static_cast<std::streamsize>(file->size()));
                 if (!o) return std::unexpected(Error{std::format("cannot write {}", out.string())});
             }
-            fs::permissions(out, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
-                            fs::perm_options::add, ec);
+            ec = mcpp::libs::copy::mark_executable(out);
             std::string held;
             for (auto const& p : carried) held += (held.empty() ? "" : ", ") + std::format("{}-{}", p.system, p.arch);
             mcpp::ui::info("Assembled", std::format("{} programs into one file ({})", carried.size(), held));
@@ -4167,7 +4136,7 @@ std::expected<std::vector<std::filesystem::path>, Error> single_file(const Plan&
         const auto out = output_for(t ? t->str() : plan.triple, suffix);
         fs::create_directories(out.parent_path(), ec);
         if (auto e = detail::clear_staged_tree(out); !e.empty()) return std::unexpected(Error{e});
-        fs::copy_file(program, out, fs::copy_options::overwrite_existing, ec);
+        ec = mcpp::libs::copy::file(program, out);
         if (ec) return std::unexpected(Error{std::format("cannot write {}: {}", out.string(), ec.message())});
         written.push_back(out);
     }

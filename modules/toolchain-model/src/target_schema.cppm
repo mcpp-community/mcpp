@@ -139,6 +139,11 @@ struct Payload {
     // a request naming it is the family for its target, and `toolchain list`
     // shows it. False where the version is the payload's own SDK's (emsdk).
     bool             familyVersion = true;
+    // Its tools by role, each a program under the payload root, in pairs of role and
+    // program (design 2026-12-21 D5): the same table as a project's `[toolchain] tools`
+    // and a payload descriptor's `tools`, the answer where the payload's descriptor states
+    // none. `scan-deps` names the dependency scan's program.
+    std::span<const std::string_view> tools;
 };
 
 // A payload `toolchain list --available` offers on the hosts it matches.

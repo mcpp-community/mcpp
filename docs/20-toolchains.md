@@ -600,7 +600,7 @@ prefix   = "aarch64-none-linux-gnu-"
 sysroot  = "/opt/acme-sysroot"
 family   = "gcc"                                 # checked against the drivers
 launcher = "ccache"                              # prefixes every compile
-tools    = { ar = "/opt/acme-gcc/bin/gcc-ar" }   # cc, cxx, ar, ranlib, nm, objcopy, strip, as
+tools    = { ar = "/opt/acme-gcc/bin/gcc-ar" }   # cc, cxx, ar, ranlib, nm, objcopy, strip, as, scan-deps
 ```
 
 Or for one build, without editing the manifest:
@@ -614,7 +614,12 @@ MCPP_TOOLCHAIN=path:/opt/llvm-trunk mcpp build
 two is present, and the version, the target triple, the standard library and
 whether `import std` is available are read from the driver itself. The tools
 beside them are found as `<prefix><tool>`, then `llvm-<tool>`, then `<tool>`;
-`tools` names any the tree does not have.
+`tools` names any the tree does not have. `scan-deps` (2026.12.21.1+) is the
+program that writes a unit's P1689 record on its standard output, given
+clang-scan-deps' command line; unstated, it is `clang-scan-deps` beside a clang
+driver. A payload states the same table of itself, in its descriptor
+(`.mcpp-toolchain.json`, `tools`) or in its built-in entry, and a role the
+project states wins over both.
 
 `tools = { ld = … }` is read by a clang tree, which hands the linker to the
 driver by its address, in the form the target's link reads
@@ -1034,6 +1039,20 @@ macos_deployment_target = "14.0" # Apple
 One NDK serves a range of API levels, so the level is a project decision and
 naming `android-ndk@<version>` does not pin one. Left out, mcpp reads the floor
 the NDK itself declares in `meta/platforms.json`.
+
+### The dependency scan and the archiver of emsdk
+
+emsdk keeps `em++` in `emscripten/` and LLVM's programs in `bin/`, so neither
+its scan program nor its archiver is beside its frontend. Its built-in entry
+states both by role (2026.12.21.1+): `scan-deps` is `emscripten/emscan-deps`
+(emsdk 4.0.3 and later), clang-scan-deps given em++'s command line, and `ar`
+and `ranlib` are the payload's `bin/llvm-ar` and `bin/llvm-ranlib`. The
+`wasm32-emscripten` row therefore scans each unit as the other clang rows do,
+and a unit whose imports stand inside a preprocessor condition is read by the
+scan; a static library is archived by the payload's archiver. A payload without
+the program builds as before, without a scan edge, and such a unit is refused
+naming the path the role states and `[build] scan_overrides`.
+`MCPP_NINJA_DYNDEP=0` builds without the scan edges on every row.
 
 ### Running what they produce
 

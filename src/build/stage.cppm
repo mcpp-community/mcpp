@@ -116,6 +116,8 @@ Verify parse_verify(std::string_view value);
 
 module :private;
 
+import mcpp.libs.copy;
+
 namespace mcpp::build::stage {
 
 namespace {
@@ -164,7 +166,7 @@ std::error_code write_once(const std::filesystem::path& src,
         linked = !lec;
     }
     if (!linked)
-        std::filesystem::copy_file(src, tmp, std::filesystem::copy_options::overwrite_existing, ec);
+        ec = mcpp::libs::copy::file(src, tmp);
     if (!ec) {
         std::error_code rec;
         std::filesystem::rename(tmp, dst, rec);
@@ -187,8 +189,7 @@ std::error_code write_once(const std::filesystem::path& src,
     if (const auto links = std::filesystem::hard_link_count(dst, nec); !nec && links > 1)
         return ec;
 
-    std::error_code cec;
-    std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, cec);
+    const std::error_code cec = mcpp::libs::copy::file(src, dst);
     if (!cec) return {};
     return cec;
 }

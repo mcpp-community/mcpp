@@ -318,6 +318,18 @@ UTest the_quoted_word_is_read_back{"ReadEngineBinding/TheQuotedWordIsReadBack", 
     expect(eq(read_engine_binding(tmp.path / "build.ninja"), "C:/Program Files/mcpp/mcpp.exe"));
 }};
 
+// An ok image's engine is two words, its runner and the image (design 2026-12-21 D10): the
+// engine's program is the first.
+UTest the_runner_of_an_image_is_read_back{"ReadEngineBinding/TheRunnerOfAnImageIsReadBack", [] {
+    Tmp tmp;
+    write_file(tmp.path / "build.ninja",
+               "mcpp      = '/tmp/mc probe/engine/epoch-4/okrun' '/tmp/mc probe/engine/epoch-4/mcpp.okb'\n");
+    expect(eq(read_engine_binding(tmp.path / "build.ninja"), "/tmp/mc probe/engine/epoch-4/okrun"));
+    write_file(tmp.path / "build.ninja",
+               "mcpp      = \"C:/b d/engine/epoch-4/okrun.exe\" \"C:/b d/engine/epoch-4/mcpp.okb\"\n");
+    expect(eq(read_engine_binding(tmp.path / "build.ninja"), "C:/b d/engine/epoch-4/okrun.exe"));
+}};
+
 UTest a_graph_without_the_binding_says_nothing{"ReadEngineBinding/AGraphWithoutTheBindingSaysNothing", [] {
     Tmp tmp;
     write_file(tmp.path / "build.ninja", "cxx = clang++\nmcpp_extra = x\nrule cxx\n");
