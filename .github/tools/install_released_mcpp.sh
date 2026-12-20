@@ -56,7 +56,7 @@
 #    per-edge skew is visible.
 #
 # Usage:  bash .github/tools/install_released_mcpp.sh <version> [repo_dir]
-# stdout: the resolved binary path; diagnostics go to stderr.
+# stdout: the resolved binary path; diagnostics go to stderr. The mirror is GLOBAL afterwards.
 set -euo pipefail
 
 VER="${1:?usage: install_released_mcpp.sh <version> [repo_dir]}"
@@ -156,4 +156,9 @@ fi
   exit 1; }
 
 echo "version under test: $MCPP ($GOT)" >&2
+
+# The mirror of the home the released mcpp installs through. An mcpp that xlings installed
+# (2026.12.20.1+) reuses this xlings' home, whose mirror is xlings': `mcpp self config --mirror`
+# refuses there (`provider-not-owned`, docs/25), so the mirror is stated through xlings.
+"$XL" config --mirror GLOBAL >&2
 echo "$MCPP"

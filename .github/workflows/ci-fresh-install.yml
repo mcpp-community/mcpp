@@ -234,7 +234,6 @@ jobs:
           # for the three defects the inline version had (workspace pin, no
           # activation, and waiting on the wrong index channel).
           bash .github/tools/install_released_mcpp.sh "${MCPP_PIN}" "$(pwd)"
-          mcpp self config --mirror GLOBAL
 
           echo "mcpp debug info:"
           which mcpp
@@ -380,7 +379,6 @@ jobs:
           # for the three defects the inline version had (workspace pin, no
           # activation, and waiting on the wrong index channel).
           bash .github/tools/install_released_mcpp.sh "${MCPP_PIN}" "$(pwd)"
-          mcpp self config --mirror GLOBAL
 
       - name: "Regression: new → run (loader env must not crash /bin/sh)"
         run: |
@@ -551,7 +549,6 @@ jobs:
           # for the three defects the inline version had (workspace pin, no
           # activation, and waiting on the wrong index channel).
           bash .github/tools/install_released_mcpp.sh "${MCPP_PIN}" "$(pwd)"
-          mcpp self config --mirror GLOBAL
 
           echo "mcpp debug info:"
           which mcpp
@@ -799,7 +796,6 @@ jobs:
           # for the three defects the inline version had (workspace pin, no
           # activation, and waiting on the wrong index channel).
           bash .github/tools/install_released_mcpp.sh "${MCPP_PIN}" "$(pwd)"
-          mcpp self config --mirror GLOBAL
 
           cat "$USERPROFILE/.xlings/.xlings.json" || true
 
@@ -886,7 +882,6 @@ jobs:
           # for the three defects the inline version had (workspace pin, no
           # activation, and waiting on the wrong index channel).
           bash .github/tools/install_released_mcpp.sh "${MCPP_PIN}" "$(pwd)"
-          mcpp self config --mirror GLOBAL
 
       - name: The released mcpp
         shell: bash

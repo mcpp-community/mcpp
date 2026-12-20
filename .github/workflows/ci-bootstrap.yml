@@ -143,7 +143,6 @@ jobs:
           # Makes the released version the one the shim runs here, over the
           # checkout's own pin, and asserts it.
           bash .github/tools/install_released_mcpp.sh "${{ steps.cmp.outputs.latest }}" "$(pwd)"
-          mcpp self config --mirror GLOBAL
           mcpp build --strict
           built=$(find target -type f -name mcpp -path '*/bin/*' | grep -v '/dist/' || true)
           [ "$(printf '%s\n' "$built" | grep -c .)" = 1 ] || {
