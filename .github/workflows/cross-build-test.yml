@@ -388,7 +388,9 @@ jobs:
   windows-host-linux-cross:
     name: windows→linux cross-build (windows host)
     runs-on: windows-latest
-    timeout-minutes: 60
+    # A build of the whole tree from nothing (no job restores target/): on 2026-12-20 the build
+    # alone still ran after 58 minutes on windows-latest, its units progressing, and 60 stopped it.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       # No job restores target/ any more. This one was the first to stop: a

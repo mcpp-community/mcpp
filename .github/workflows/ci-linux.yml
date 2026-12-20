@@ -157,7 +157,9 @@ jobs:
     # push's (design 2026-11-20 §7.2).
     if: inputs.set == 'full'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Two builds of the whole tree, each from nothing (`mcpp clean`): on 2026-12-20 the musl build
+    # took 32 minutes and the LLVM build was half done when 45 stopped the job.
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/bootstrap-mcpp
