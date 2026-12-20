@@ -711,31 +711,40 @@ unsigned long long value{0}() {{ constexpr auto v = spin{0}(); return v; }}
             for (const auto& f : s::find_files(app.at("target"), R"(\.ninja_log)"))
                 if (!log && f.generic_string().find("/.build-mcpp/") == std::string::npos) log = f;
             expect(fatal(log.has_value())) << label << ": no .ninja_log was written";
-            // Each edge on the log's absolute clock: it ended when its output was written (the
-            // third column, in nanoseconds) and began its duration (end - start, ms) before. A
-            // command may run ninja twice (mcpp test: the program, then the tests), each run
-            // with its own relative clock, so the relative columns alone do not compare across runs.
-            struct edge { long long start, end; std::string out; };
+            // The first two columns are the edge's process, start and end in milliseconds on its
+            // ninja run's clock; two edges of one run compare on them exactly. A command may run
+            // ninja twice (mcpp test: the program, then the tests), each run with a clock of its
+            // own, so an edge is first placed in its run. The third column is the output's
+            // write, in nanoseconds on the file system's clock, and the write less the edge's
+            // end on its run's clock is the run's start, early by the time the edge spent after
+            // the write. That time varies: on a CI runner a compile ran 130 ms longer after its
+            // object was written than the compile before it (mcpp#1103, run 50589086241), so
+            // the write alone placed two compiles run one after the other over each other.
+            // Edges whose run starts lie within 200 ms are one run; two runs of one command
+            // start at least a run's compiles apart. A run whose edges spread wider is read as
+            // several, which can miss an overlap and never invents one.
+            struct edge { long long start, end, run_start; std::string out; };
             std::vector<edge> edges;
             const auto lines = lines_of(s::read_file(*log));
             for (std::size_t i = 1; i < lines.size(); ++i) {
                 std::vector<std::string> f;
                 for (auto part : std::views::split(lines[i], '\t')) f.emplace_back(part.begin(), part.end());
                 if (f.size() >= 4 && std::regex_search(f[3], std::regex{R"(\.o(bj)?$)"})) {
-                    const long long end = std::stoll(f[2]) / 1000000, duration = std::stoll(f[1]) - std::stoll(f[0]);
-                    edges.push_back({end - duration, end, f[3]});
+                    const long long start = std::stoll(f[0]), end = std::stoll(f[1]);
+                    edges.push_back({start, end, std::stoll(f[2]) / 1000000 - end, f[3]});
                 }
             }
             expect(fatal(edges.size() >= 4u)) << label << ": expected at least four compiles in .ninja_log, found " << edges.size();
-            // The output's write precedes its process's exit by a few milliseconds, which the
-            // duration counts, so two compiles run one after the other may read as touching
-            // within that margin; two run at once overlap by most of a compile (~300 ms here).
-            constexpr long long margin = 50;
+            std::ranges::sort(edges, {}, &edge::run_start);
+            std::vector<std::size_t> run(edges.size(), 0);
+            for (std::size_t i = 1; i < edges.size(); ++i)
+                run[i] = run[i - 1] + (edges[i].run_start - edges[i - 1].run_start > 200 ? 1 : 0);
             for (std::size_t i = 0; i < edges.size(); ++i)
                 for (std::size_t j = i + 1; j < edges.size(); ++j)
-                    expect(fatal(!(edges[i].start + margin < edges[j].end && edges[j].start + margin < edges[i].end)))
+                    expect(fatal(run[i] != run[j] || !(edges[i].start < edges[j].end && edges[j].start < edges[i].end)))
                         << label << ": " << edges[i].out << " [" << edges[i].start << "," << edges[i].end << "] overlaps "
-                        << edges[j].out << " [" << edges[j].start << "," << edges[j].end << "]";
+                        << edges[j].out << " [" << edges[j].start << "," << edges[j].end << "] in one ninja run\n"
+                        << s::read_file(*log);
         };
         auto r = app.mcpp({"pack", "--pkg-format", "tar"});
         expect(fatal(e2e::succeeded(r))) << "A: pack failed\n" << s::text(r);
