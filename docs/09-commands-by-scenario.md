@@ -602,6 +602,12 @@ the named runners (`--runner`).
 - A program that ends by a signal is seen by the caller as ending by that
   signal, as in a direct run: a shell reports `128+n`, and Python's
   `subprocess` reports `-n`.
+- The released ok image (the openkal bundle) cannot be replaced by another
+  program. There `mcpp` runs the program bound to itself, holding the
+  terminal's foreground, and passes on a request to end `mcpp` (a `timeout`'s
+  TERM) to the program. `mcpp` ends as the program ended: as the request ends a
+  program when it passed one on, and otherwise with `128+n` for a program a
+  signal ended (2026.12.20.2; earlier the bare `n`).
 - On Windows, the program runs in the same console and process group, and
   `mcpp` returns its exit code.
 - A notice concerning the whole command (a `tip:` line, for example an index

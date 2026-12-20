@@ -451,6 +451,7 @@ mcpp run --target x86_64-uefi --file tests/t.bat=TEST.BAT -- /c TEST.BAT
 
 - 在 Linux 与 macOS 上，构建完成后 `mcpp` 被程序替换。程序以 shell 启动的进程号运行，`mcpp` 不再留存：`timeout` 或关闭终端直接作用于程序。
 - 因信号结束的程序，调用方看到的同样是该信号，与直接运行一致：shell 报告 `128+n`，Python 的 `subprocess` 报告 `-n`。
+- 发布的 ok 镜像（openkal bundle）不能被另一个程序替换。此时 `mcpp` 以与自身绑定的方式运行程序，持有终端的前台，并把对 `mcpp` 的结束请求（`timeout` 的 TERM）转交给程序。`mcpp` 按程序的结束方式结束：转交了请求时按该请求结束，否则对因信号结束的程序给出 `128+n`（2026.12.20.2 起；此前为裸的 `n`）。
 - 在 Windows 上，程序在同一控制台与同一进程组中运行，`mcpp` 返回其退出码。
 - 关于整条命令的提示（`tip:` 行，例如要求更新 mcpp 的索引）在 `Running` 行之前输出，因为程序之后不再有 `mcpp` 的输出。
 
