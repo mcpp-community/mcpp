@@ -45,7 +45,13 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       version: ${{ steps.resolve.outputs.version }}
     env:
+      # Two homes. The pinned bootstrap mcpp builds this tree's engine in MCPP_HOME, and the engine
+      # packs in PACK_HOME. With one cached home for both, the bootstrap's index refresh failed in
+      # the home the engine had opened in an earlier run (exit 127, 2026-12-20), so it kept the
+      # cache's index and did not find mcpplibs.os 0.4.16, published after it. An engine that
+      # reuses the machine's xlings records `[xlings] home`, which 2026.12.13.2 refuses (V9).
       MCPP_HOME: /home/runner/.mcpp
+      PACK_HOME: /home/runner/.mcpp-pack
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,13 +71,21 @@ jobs:
           echo "version=${TAG#v}"   >> "$GITHUB_OUTPUT"
           echo "Resolved tag: $TAG (commit $(git rev-parse --short HEAD))"
 
-      - name: Cache mcpp sandbox
+      - name: Cache the bootstrap's home
         uses: actions/cache@v4
         with:
           path: ~/.mcpp
-          key: mcpp-sandbox-${{ runner.os }}-release-openkal-${{ hashFiles('mcpp.toml', '.xlings.json') }}
+          key: mcpp-sandbox-${{ runner.os }}-release-bootstrap-${{ hashFiles('mcpp.toml', '.xlings.json') }}
           restore-keys: |
-            mcpp-sandbox-${{ runner.os }}-release-openkal-
+            mcpp-sandbox-${{ runner.os }}-release-bootstrap-
+
+      - name: Cache the engine's home
+        uses: actions/cache@v4
+        with:
+          path: ~/.mcpp-pack
+          key: mcpp-sandbox-${{ runner.os }}-release-pack-${{ hashFiles('mcpp.toml', '.xlings.json') }}
+          restore-keys: |
+            mcpp-sandbox-${{ runner.os }}-release-pack-
 
       # The xlings that installs the pinned bootstrap mcpp (.xlings.json); the release carries none.
       # The newest release: the index serves a client only at or above its floor.
@@ -95,15 +109,16 @@ jobs:
           set -euo pipefail
           V="${{ steps.resolve.outputs.version }}"
           # The engine of this tree packs the release, so the pack code ships in the release that
-          # exercised it. MCPP_HOME is stated: an engine under target/ takes no home from its place.
+          # exercised it. Its home is stated (PACK_HOME): an engine under target/ takes no home from
+          # its place.
           ENGINE=$(bash .github/tools/built_artifact.sh "$MCPP" mcpp)
           test -n "$ENGINE"
           "$ENGINE" --version | grep -qx "mcpp $V"
           mkdir -p dist
-          MCPP_HOME="$MCPP_HOME" "$ENGINE" pack --target x86_64-openkal --target aarch64-openkal \
+          MCPP_HOME="$PACK_HOME" "$ENGINE" pack --target x86_64-openkal --target aarch64-openkal \
               --mode self-contained --systems linux,macos,windows --pkg-format tar \
               -o "$PWD/dist/mcpp-$V-openkal-bundle.tar.gz"
-          MCPP_HOME="$MCPP_HOME" "$ENGINE" pack --target x86_64-openkal --target aarch64-openkal \
+          MCPP_HOME="$PACK_HOME" "$ENGINE" pack --target x86_64-openkal --target aarch64-openkal \
               --pkg-format okb -o "$PWD/dist/mcpp-$V.okb"
           # The versionless alias install.sh asks the newest release for.
           cp "dist/mcpp-$V-openkal-bundle.tar.gz" dist/mcpp-openkal-bundle.tar.gz
