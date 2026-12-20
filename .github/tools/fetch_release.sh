@@ -35,9 +35,14 @@ dest="${2:?usage: fetch_release.sh <url> <dest>}"
 
 attempts="${FETCH_ATTEMPTS:-5}"
 
+# GNU tar reads an archive name with a colon before its first slash as a file on a remote host:
+# Git Bash's tar took `D:\a\_temp/...` for host `D` ("Cannot connect to D: resolve failed",
+# the Windows upgrade lane of 2026-12-20). The archive is named to tar by its POSIX spelling.
+tar_name() { if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf '%s' "$1"; fi; }
+
 verify() {
     case "$dest" in
-        *.tar.gz|*.tgz) tar -tzf "$dest"  >/dev/null 2>&1 ;;
+        *.tar.gz|*.tgz) tar -tzf "$(tar_name "$dest")"  >/dev/null 2>&1 ;;
         *.zip)          bash "$(dirname "${BASH_SOURCE[0]}")/unzip.sh" -t "$dest" >/dev/null 2>&1 ;;
         # Nothing to open: fall back to "it is not empty", which still catches
         # the zero-byte result an interrupted transfer leaves behind.
@@ -92,7 +97,7 @@ for i in $(seq 1 "$attempts"); do
         if [ "$i" -eq 1 ]; then
             case "$dest" in
                 *.zip)          bash "$(dirname "${BASH_SOURCE[0]}")/unzip.sh" -t "$dest" 2>&1 | head -3 >&2 || true ;;
-                *.tar.gz|*.tgz) tar -tzf "$dest" 2>&1 >/dev/null | head -3 >&2 || true ;;
+                *.tar.gz|*.tgz) tar -tzf "$(tar_name "$dest")" 2>&1 >/dev/null | head -3 >&2 || true ;;
             esac
         fi
     else

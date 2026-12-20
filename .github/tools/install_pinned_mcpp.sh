@@ -98,7 +98,9 @@ if [ "$installed" = no ]; then
     bundle="mcpp-$PIN-openkal-bundle.tar.gz" zip="mcpp-$PIN-windows-x86_64.zip"
     mkdir -p "$prefix"
     if FETCH_ATTEMPTS=2 bash "$REPO_DIR/.github/tools/fetch_release.sh" "$base/$bundle" "$prefix/$bundle" >&2; then
-      tar -xzf "$prefix/$bundle" -C "$prefix" --strip-components=1 && rm -f "$prefix/$bundle"
+      # The archive by its POSIX spelling: GNU tar reads `D:\a\_temp/...` as a file on host `D`.
+      # The prefix stays native: its bin directory is written to GITHUB_PATH.
+      tar -xzf "$(cygpath -u "$prefix/$bundle")" -C "$prefix" --strip-components=1 && rm -f "$prefix/$bundle"
       MCPP="$prefix/bin/mcpp.exe"
     else
       bash "$REPO_DIR/.github/tools/fetch_release.sh" "$base/$zip" "$prefix/$zip" >&2
