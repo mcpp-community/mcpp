@@ -112,6 +112,44 @@ UTest an_importer_names_a_bmi_by_its_producer{"UnitCache/AnImporterNamesABmiByIt
     expect(!third.serve(user)) << "a BMI without its producer's key served by name";
 }};
 
+UTest a_bmi_whose_publication_is_undecided_is_not_kept{"UnitCache/ABmiWhosePublicationIsUndecidedIsNotKept", [] {
+    // A relocated attempt wrote its BMI at a place of its own; phase 1 has not published it, and
+    // the published BMI is still the previous compile's, which phase 1 keeps when the two are
+    // equivalent. Kept, the previous bytes went under this compile's manifest (2026-12-20).
+    Tmp t;
+    const auto store = t.dir / "store", build = t.dir / "build";
+    write(store / "bin/g++", "compiler");
+    write(t.dir / "src/m.cppm", "export module m;");
+    uc::Unit module{{(store / "bin/g++").string(), "-MF", "obj/m.o.d", "-c", (t.dir / "src/m.cppm").string(), "-o", "obj/m.o"},
+                    build, "obj/m.o", "gcm.cache/m.gcm"};
+    module.placeBmi = ".mcpp-attempts/1/out/gcm.cache/m.gcm";
+    write(build / "obj/m.o", "M");
+    write(build / "obj/m.o.d", std::format("obj/m.o gcm.cache/m.gcm: {}\n", (t.dir / "src/m.cppm").generic_string()));
+    write(build / "gcm.cache/m.gcm", "BMI-PREVIOUS");
+    write(build / "gcm.cache/m.gcm.mcpp-unit", "previous/producer");
+    write(build / module.placeBmi, "BMI-ATTEMPT");
+    uc::Cache cache(t.dir / "cache", {store}, build);
+    cache.keep(module);
+    expect(!fs::exists(build / "gcm.cache/m.gcm.mcpp-unit")) << "the published BMI keeps a producer it may not have";
+    expect(!cache.serve(module)) << "a compile whose BMI was undecided was kept";
+    // Published: the bytes an importer reads are decided, and those are kept.
+    fs::remove(build / module.placeBmi);
+    write(build / "gcm.cache/m.gcm", "BMI-ATTEMPT");
+    cache.keep(module);
+    expect(fatal(fs::exists(build / "gcm.cache/m.gcm.mcpp-unit"))) << "a published BMI was not kept";
+    // A hit placed where the attempt writes, beside a published BMI: the producer is not named.
+    uc::Cache again(t.dir / "cache", {store}, build);
+    expect(fatal(again.serve(module))) << "the kept compile was not served";
+    expect(eq(read(build / module.placeBmi), std::string("BMI-ATTEMPT")));
+    expect(!fs::exists(build / "gcm.cache/m.gcm.mcpp-unit")) << "a hit named the producer of a BMI phase 1 may keep";
+    // Nothing published yet: the hit's bytes are what phase 1 publishes.
+    fs::remove(build / "gcm.cache/m.gcm");
+    fs::remove(build / module.placeBmi);
+    uc::Cache third(t.dir / "cache", {store}, build);
+    expect(fatal(third.serve(module)));
+    expect(fs::exists(build / "gcm.cache/m.gcm.mcpp-unit")) << "a hit with nothing published named no producer";
+}};
+
 UTest a_unit_travels_as_a_record_and_its_imports_are_read_from_the_scan{"UnitCache/AUnitTravelsAsARecord", [] {
     uc::Unit u{uc::split_command(R"(/store/g++ -x c++ "-DNAME=a b" -c /w/a.cppm -o obj/a.o)"), "/build", "obj/a.o", "gcm.cache/a.gcm"};
     expect(eq(u.argv[3], std::string("-DNAME=a b")));

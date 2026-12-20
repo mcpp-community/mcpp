@@ -214,6 +214,12 @@
   libstdc++, libc++ and MSVC. Records the release form (libc++) wrote were read by an engine built
   with libstdc++ as other files, and the recovery of the run withdrew every output of a successful
   build. A unit an interrupted build of an earlier release left certified is compiled again.
+- The unit cache keeps a module's BMI only once the bytes its importers read are decided. A
+  relocated compile writes its BMI at a place of its own and the split schedule publishes it
+  later, keeping the previous BMI when the two are equivalent; a compile that ended first kept the
+  previous BMI under its own manifest, and every later build served that entry failed with
+  `CRC mismatch`. Such a BMI is now not kept, and a hit placed beside a published BMI does not name
+  its producer: an importer names that BMI by its bytes.
 - `mcpp pack --pkg-format polyglot` over legs of two architectures with `--systems all` leads the file with
   x86_64's Windows program, which Windows 11 on ARM64 runs translated, and reports `windows-aarch64` as not
   covered, naming `--pkg-format single-file` for it; with openkal-platform 0.33.5's Windows ARM64 runner
