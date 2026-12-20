@@ -31,6 +31,7 @@ import mcpp.config;
 import mcpp.fetcher.progress;      // bootstrap progress for load_or_init
 import mcpp.manifest;             // kDefaultNamespace alias
 import mcpp.lockfile;             // load / write (still via shim)
+import mcpp.pm.lock_io;           // parse_git_source: the branch an entry names
 import mcpp.toolchain.platform;
 import mcpp.pm.dep_spec;          // DependencyCoordinate
 import mcpp.pm.dependency_selector; // same candidates the manifest parser derives
@@ -141,7 +142,9 @@ int add_tool(const std::filesystem::path& manifestPath, const mcpp::pm::FoundPac
         return 2;
     }
     if (!write_manifest(manifestPath, *edited)) return 2;
-    mcpp::ui::status("Added", std::format("{} {} to [xlings.workspace]{}", id, version,
+    const auto written = mcpp::manifest::parse_string(*edited);
+    mcpp::ui::status("Added", std::format("{} {} to [xlings.{}]{}", id, version,
+                                          written ? written->xlings.table : std::string("dependencies"),
                                           when ? std::format(" (when {})", *when) : std::string{}));
     mcpp::diag::closing("add", "mcpp build installs it for the build programs, the tests and mcpp run");
     return 0;
@@ -319,7 +322,7 @@ int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
         // `[indices] path = …` is whatever the user has on disk.
         const bool registryInvolved = std::ranges::any_of(selector.candidates,
             [&](const mcpp::pm::DependencyCoordinate& c) {
-                auto* idx = route.find_for_ns(c.namespace_);
+                auto* idx = route.find_for(c);
                 return !idx || idx->is_builtin();
             });
 
@@ -489,7 +492,9 @@ int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
             return 2;
         } else if (*tool) {
             if (!detail::write_manifest(manifestPath, **tool)) return 2;
-            mcpp::ui::status("Removed", std::format("{} from [xlings.workspace]", name));
+            const auto before = mcpp::manifest::parse_string(text);
+            mcpp::ui::status("Removed", std::format("{} from [xlings.{}]", name,
+                                                    before ? before->xlings.table : std::string("dependencies")));
             return 0;
         }
     }
@@ -626,8 +631,20 @@ int cmd_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
         if (std::filesystem::exists(lockPath)) {
             auto lock = mcpp::lockfile::load(lockPath);
             if (lock) {
-                std::erase_if(lock->packages,
-                    [&](const auto& p) { return p.name == *only; });
+                // A branch is one commit for every package of its repository in
+                // a resolution (mcpp#1089), so the entries of the same branch
+                // are dropped with the one named, and the branch advances for all.
+                std::optional<mcpp::pm::LockedGitSource> branch;
+                for (auto const& p : lock->packages)
+                    if (p.name == *only)
+                        if (auto g = mcpp::pm::parse_git_source(p.source); g && g->refKind == "branch")
+                            branch = std::move(*g);
+                std::erase_if(lock->packages, [&](const auto& p) {
+                    if (p.name == *only) return true;
+                    if (!branch) return false;
+                    auto g = mcpp::pm::parse_git_source(p.source);
+                    return g && g->url == branch->url && g->refKind == "branch" && g->ref == branch->ref;
+                });
                 // A toolchain by its request (`xim:gcc@16`) or its package
                 // (`gcc`): the next build resolves it again.
                 std::erase_if(lock->toolchains, [&](const auto& t) {

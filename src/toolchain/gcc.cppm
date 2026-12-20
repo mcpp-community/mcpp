@@ -125,6 +125,15 @@ std::optional<std::filesystem::path> find_std_module_source(
         }
     }
 
+    // The library's own answer, where neither layout above holds: libstdc++
+    // installs `libstdc++.modules.json` beside its libraries (GCC 15 and
+    // later), and the driver places it as it places them. Measured: Arm's GCC
+    // for aarch64-w64-mingw32 keeps its headers, std.cc among them, under
+    // lib/gcc/<triple>/<version>/include/c++/, a layout no guess here names.
+    if (const auto manifest = mcpp::toolchain::ask_driver(cxx_binary, {}, "-print-file-name=libstdc++.modules.json");
+        !manifest.empty())
+        if (auto p = mcpp::toolchain::manifest_module_source(manifest, "std")) return p;
+
     // Version-dir scan fallback: the header dir doesn't always equal the
     // full driver version (e.g. distro / MinGW-w64 builds using the major
     // version, or a patched banner). Any bits/std.cc under include/c++ is
@@ -228,7 +237,7 @@ static std::string module_source_command(const Toolchain& tc,
     std::string bFlag;
     if (auto binutilsBin = binutils_prefix_dir(tc); !binutilsBin.empty())
         bFlag = std::format(" -B{}", mcpp::build::command_line::quote(binutilsBin.string()));
-    const char* cd = mcpplibs::os::is_windows ? "cd /d" : "cd";
+    const char* cd = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "cd /d" : "cd";
     return std::format(
         "{} {} && {}{} {} -fmodules -O2{}{} -c {} -o {} 2>&1",
         cd,
@@ -265,7 +274,7 @@ std::string std_module_build_command(const Toolchain& tc,
 
     // Windows (MinGW): cmd.exe needs `/d` to change DRIVE (project on D:,
     // BMI cache on C: is the real CI layout — same-drive runs masked this).
-    const char* cd = mcpplibs::os::is_windows ? "cd /d" : "cd";
+    const char* cd = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "cd /d" : "cd";
     return std::format(
         "{} {} && {}{} {} -fmodules -O2{}{} -c {} -o std.o 2>&1",
         cd,

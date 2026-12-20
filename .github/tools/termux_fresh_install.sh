@@ -15,8 +15,11 @@
 #                             where link(2) is refused -- the half that made
 #                             every install of the managed glibc fail.
 #
-# <tarball> is a release archive (`mcpp-<v>-linux-<arch>.tar.gz`) or a URL.
-# Exits non-zero unless the program built and printed its line.
+# <tarball> is a release archive or a URL: the openkal bundle (2026.12.20.1 on,
+# whose bin/mcpp starts the Linux runner with the image), or a platform archive
+# (`mcpp-<v>-linux-<arch>.tar.gz`) of a release before it. Several, separated by
+# spaces, are tried in order. Exits non-zero unless the program built and printed
+# its line.
 set -euo pipefail
 MODE="${1:?mode}"
 WORK="${RUNNER_TEMP:-/tmp}/termux-fresh"
@@ -24,11 +27,16 @@ mkdir -p "$WORK/logs"
 S="${GITHUB_STEP_SUMMARY:-/dev/null}"
 WANT="hello from termux"
 
-fetch() {  # $1 = tarball path or URL, $2 = destination
-    case "$1" in
-        http*) curl -fsSL --retry 3 -o "$2" "$1" ;;
-        *) cp "$1" "$2" ;;
-    esac
+fetch() {  # $1 = tarball paths or URLs, the first that answers; $2 = destination
+    local src
+    for src in $1; do
+        case "$src" in
+            http*) curl -fsSL --retry 3 -o "$2" "$src" && { echo "fetched $src"; return 0; } ;;
+            *) cp "$src" "$2" && return 0 ;;
+        esac
+    done
+    echo "none of these could be fetched: $1" >&2
+    return 1
 }
 
 # The script that runs inside Termux. POSIX sh: under run-as there is only the

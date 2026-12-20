@@ -9,6 +9,7 @@ import std;
 import mcpp.provider;
 
 import mcpp.provider.xlings;
+import mcpp.provider.xlings.inprocess;
 import mcpp.provider.xlings.subos_info;
 
 export namespace mcpp::provider {
@@ -59,18 +60,22 @@ resolve_env(const runtime_info::Info& info, const std::filesystem::path& environ
             const std::function<std::optional<std::string>(std::string_view)>& ambient = {});
 
 // What the provider program at `binary` says it is, and why it cannot serve
-// this mcpp (empty: it can) -- the handshake every provider source passes
-// (design §12).
+// this mcpp (empty: it can) -- the handshake the machine's xlings passes, against
+// the requirement table, never against a version (design 2026-12-18 §5.4). An
+// empty `binary` is the linked library, whose answer is known when mcpp is built.
 ProviderInfo describe(const std::filesystem::path& binary);
 std::string unmet(const ProviderInfo& info);
+// The home the machine's xlings at `binary` uses for the person running mcpp, as it answers.
+std::optional<std::filesystem::path> home_answered(const std::filesystem::path& binary);
+// The provider's home of this process, as the configuration decided it (design 2026-12-18 D22):
+// what `home_store` and the payload lookups read.
+void use_home(const std::filesystem::path& home);
 
 // The provider's name, as a reader is told it.
 inline constexpr std::string_view kName = "xlings";
-// The provider version this mcpp ships with and requires at least.
-inline constexpr std::string_view kPinnedVersion = mcpp::provider::xlings::pinned::kXlingsVersion;
 // The pinned tools mcpp provisions through the provider.
-inline constexpr std::string_view kPatchelfVersion = mcpp::provider::xlings::pinned::kPatchelfVersion;
-inline constexpr std::string_view kNinjaVersion    = mcpp::provider::xlings::pinned::kNinjaVersion;
+inline const std::string_view kPatchelfVersion = mcpp::provider::xlings::pinned::kPatchelfVersion;
+inline const std::string_view kNinjaVersion    = mcpp::provider::xlings::pinned::kNinjaVersion;
 inline constexpr std::string_view kNasmVersion     = mcpp::provider::xlings::pinned::kNasmVersion;
 
 // The provider's error lines of a failed run, the last `limit`.
@@ -183,9 +188,18 @@ resolve_env(const runtime_info::Info& info, const std::filesystem::path& environ
     return mcpp::provider::xlings::subos::resolve_env(info, environment, ambient);
 }
 
-ProviderInfo describe(const std::filesystem::path& binary) { return mcpp::provider::xlings::describe(binary); }
+ProviderInfo describe(const std::filesystem::path& binary) {
+    if (binary.empty()) return mcpp::provider::xlings::inprocess::info();
+    return mcpp::provider::xlings::describe(binary);
+}
 
 std::string unmet(const ProviderInfo& info) { return mcpp::provider::xlings::unmet(info); }
+
+std::optional<std::filesystem::path> home_answered(const std::filesystem::path& binary) {
+    return mcpp::provider::xlings::home_answered(binary);
+}
+
+void use_home(const std::filesystem::path& home) { mcpp::provider::xlings::paths::use_home(home); }
 
 std::vector<std::string> error_tail(std::string_view text, std::size_t limit) {
     return mcpp::provider::xlings::stderr_error_tail(text, limit);

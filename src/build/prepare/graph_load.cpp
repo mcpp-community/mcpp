@@ -304,11 +304,6 @@ static void step4a_define_split_and_identity_closures(PrepareState& state) {
     state.index_route = [&](mcpp::config::GlobalConfig* cfg = nullptr) {
         return mcpp::pm::IndexRoute{ &state.m->indices, state.projectIndexRoot(), cfg };
     };
-    state.findIndexForNs = [&](const std::string& ns)
-        -> const mcpp::pm::IndexSpec*
-    {
-        return state.index_route(nullptr).find_for_ns(ns);
-    };
 
     // SemVer constraint resolver, shared across the worklist so transitive
     // deps with caret/range constraints (`^1.0`) also get pinned to a
@@ -380,7 +375,7 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
             // index's namespace when package.namespace is omitted; preserve
             // the same owner context during this second, stricter check.
             const auto route = state.index_route(nullptr);
-            const auto* owner = route.find_for_ns(coord.namespace_);
+            const auto* owner = route.find_for(coord);
             const std::string_view ownerNs = owner
                 ? std::string_view{owner->name} : std::string_view{};
             return mcpp::manifest::xpkg_lua_identity_matches(
@@ -495,7 +490,7 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
                 // refutes (#315 INV-3).
                 const auto route = state.index_route(*cfgR);
                 if (std::ranges::none_of(candidates, [&](const mcpp::pm::DependencyCoordinate& c) {
-                        const auto* idx = route.find_for_ns(c.namespace_);
+                        const auto* idx = route.find_for(c);
                         return route.authoritative_for(c.namespace_) && (!idx || idx->is_builtin());
                     }))
                     break;
@@ -696,7 +691,7 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
                 // the project's own (`[indices]`), which is on disk and answered.
                 const bool servedByProjectIndex = std::ranges::all_of(candidates,
                     [&](const mcpp::pm::DependencyCoordinate& c) {
-                        return state.index_route(nullptr).find_for_ns(c.namespace_) != nullptr;
+                        return state.index_route(nullptr).find_for(c) != nullptr;
                     });
                 if (mcpp::effects::offline_mode() && !servedByProjectIndex) {
                     if (auto cfgO = state.get_cfg(true);
@@ -843,9 +838,17 @@ struct InstallHookScope {
 static std::expected<void, std::string>
 step4a_load_version_dep_locate(PrepareState& state, LoadVersionDepCtx& ctx) {
         // ─── Routing: check if this dep's namespace maps to a custom index ──
-        ctx.idxSpec = state.findIndexForNs(ctx.ns);
+        // An overlay answers for what it holds and the published index for
+        // the rest of the namespace (D18); an identity both serve is refused.
+        const mcpp::pm::DependencyCoordinate coord{ .namespace_ = ctx.ns, .shortName = ctx.shortName };
+        ctx.idxSpec = state.index_route(nullptr).find_for(coord);
+        if (ctx.idxSpec && ctx.idxSpec->overlay)
+            if (auto cfg = state.get_cfg(true); cfg)
+                if (auto conflict = state.index_route(*cfg).overlay_conflict(coord))
+                    return std::unexpected(std::format("dependency '{}': {}", ctx.depName, *conflict));
 
         ctx.useProjectEnv = ctx.idxSpec && !ctx.idxSpec->is_builtin();
+        if (ctx.useProjectEnv) state.projectEnvironmentInstalled = true;
 
         ctx.luaContent = step4a_read_lua_content(state, ctx);
         if (ctx.idxSpec && ctx.idxSpec->is_local() && !ctx.luaContent) {
@@ -1218,17 +1221,16 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
             if (r->exitCode != 0) {
                 // #238: the opaque `fetch failed (exit 1)` hid the actionable
                 // context mcpp actually has. Reconstruct it: the target, the
-                // configured index repos (read back from the seeded
-                // .xlings.json — project scope when useProjectEnv, else the
-                // global xlings home), any child error text we captured, plus
+                // configured index repos (as the provider lists them -- the
+                // project's scope when useProjectEnv, else the home's), any
+                // child error text we captured, plus
                 // a hint about the known ≥2-repo xlings resolution gap. The
                 // real fix lives in openxlings/xlings; this only surfaces WHY.
                 const auto projectRoot = state.overrides.project_index_root.empty()
                     ? state.workRoot : state.overrides.project_index_root;
-                auto xlingsJson = mcpp::provider::open(ctx.useProjectEnv
+                auto indexRepos = mcpp::provider::open(ctx.useProjectEnv
                         ? mcpp::config::make_project_xlings_env(**cfg, projectRoot)
-                        : mcpp::config::make_xlings_env(**cfg))->config_file();
-                auto indexRepos = mcpp::pm::read_seeded_index_repos(xlingsJson);
+                        : mcpp::config::make_xlings_env(**cfg))->repos();
                 std::string childErr = capturedChildError;
                 if (attempted.size() > 1 && !firstError.empty()) {
                     if (!childErr.empty()) childErr += "; ";
@@ -1322,6 +1324,12 @@ step4a_load_version_dep_read_manifest(PrepareState& state, LoadVersionDepCtx& ct
         if (loaded->inlineForm) warn_unknown_xpkg_keys(loaded->manifest, depName);
         std::optional<mcpp::manifest::Manifest> manifest = std::move(loaded->manifest);
         std::filesystem::path effRoot = loaded->root;
+        // The archive this payload unpacks (D12): a path edge inside it names
+        // the archive's member, whichever entry's copy it was read from.
+        for (auto const& e : mcpp::manifest::list_xpkg_version_entries(*ctx.luaContent, *state.targetPlatform))
+            if (e.version == version && !e.alias && !e.sha256.empty())
+                state.archiveOfRoot.insert_or_assign(effRoot.lexically_normal(),
+                                                     PrepareState::SourceArchive{ e.sha256, verRoot });
 
         if (auto r = materialize_generated_files(effRoot, *manifest); !r) {
             return std::unexpected(std::format(

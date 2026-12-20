@@ -15,6 +15,7 @@ import mcpp.invocation;
 import mcpp.source_kind;
 import mcpp.surface;
 import mcpp.libs.toml;
+import mcpp.libs.json_fields;   // append_json_string: a TOML string as JSON
 import mcpp.toolchain.triple;
 import mcpp.pm.dep_spec;
 import mcpp.version_req;
@@ -131,18 +132,7 @@ std::string version_req_problem(std::string_view spec) {
 // has one JSON spelling; nothing is interpreted.
 void append_json_string(std::string& out, std::string_view s) {
     out += '"';
-    for (unsigned char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (c < 0x20) out += std::format("\\u{:04x}", static_cast<unsigned>(c));
-                else          out += static_cast<char>(c);
-        }
-    }
+    out += mcpp::libs::json_fields::escaped(s);
     out += '"';
 }
 
@@ -239,7 +229,7 @@ struct LoadContext {
 // draft of this section hand-rolled both, which is the second copy of a rule
 // this file exists to avoid.
 inline std::string_view host_platform_key() {
-    return mcpp::toolchain::platform::xpkg_platform;
+    return mcpp::toolchain::platform::xpkg_platform();
 }
 
 // Split `<scope>:<rest>` on the FIRST colon. xlings writes a namespace this
@@ -1129,7 +1119,7 @@ std::filesystem::path absolute_sysroot_path(const std::filesystem::path& origin,
                                             const std::string& written) {
     std::filesystem::path p(written);
     if (written == "~" || written.starts_with("~/")) {
-        if (auto h = mcpp::invocation::get(mcpplibs::os::is_windows ? "USERPROFILE" : "HOME"))
+        if (auto h = mcpp::invocation::get((mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "USERPROFILE" : "HOME"))
             p = std::filesystem::path(*h) / (written.size() > 2 ? written.substr(2) : std::string{});
     }
     if (p.is_relative()) {
@@ -1275,6 +1265,8 @@ bool define_suffix_ok(std::string_view s) {
 std::optional<mcpp::pm::DefineValue> define_literal(const t::Value& v) {
     if (v.is_int()) return mcpp::pm::DefineValue{.integer = true, .integerValue = v.as_int()};
     if (v.is_string()) return mcpp::pm::DefineValue{.text = v.as_string()};
+    // `false`: the macro is not defined (mcpp#1096). TOML has no null.
+    if (v.is_bool() && !v.as_bool()) return mcpp::pm::DefineValue{.undefined = true};
     return std::nullopt;
 }
 
@@ -1340,8 +1332,11 @@ parse_assignable_define(std::string_view name, const t::Table& table) {
     auto literal = define_literal(def->second);
     if (!literal)
         return std::unexpected(std::format(
-            "[defines.{}] default is an integer or a string [define-owner]", name));
-    if (out.type == "integer") {
+            "[defines.{}] default is an integer, a string, or false (not defined) [define-owner]", name));
+    if (literal->undefined) {
+        // Undefined unless an edge writes a value: the declaration's domain
+        // holds `false`, and the type states what a value is.
+    } else if (out.type == "integer") {
         if (!literal->integer)
             return std::unexpected(std::format(
                 "[defines.{}] default is an integer [define-owner]", name));
@@ -1349,7 +1344,7 @@ parse_assignable_define(std::string_view name, const t::Table& table) {
         return std::unexpected(std::format(
             "[defines.{}] default is a string [define-owner]", name));
     }
-    if (out.type == "enum"
+    if (out.type == "enum" && !literal->undefined
         && std::ranges::find(out.values, literal->text) == out.values.end())
         return std::unexpected(std::format(
             "[defines.{}] default is one of its values [define-owner]", name));
@@ -1368,7 +1363,7 @@ parse_assignable_define(std::string_view name, const t::Table& table) {
     if (out.hasMin && out.hasMax && out.min > out.max)
         return std::unexpected(std::format(
             "[defines.{}] min is greater than max [define-owner]", name));
-    if (out.type == "integer") {
+    if (out.type == "integer" && !out.defaultValue.undefined) {
         if (out.hasMin && out.defaultValue.integerValue < out.min)
             return std::unexpected(std::format(
                 "[defines.{}] default is below min [define-owner]", name));
@@ -1400,9 +1395,10 @@ parse_define_patch(std::string_view where, const t::Table& table, std::string_vi
     }
     if (auto it = table.find("default"); it != table.end()) {
         auto literal = define_literal(it->second);
-        if (!literal)
+        if (!literal || literal->undefined)
             return std::unexpected(std::format(
-                "{} default is an integer or a string [define-owner]", where));
+                "{} default is an integer or a string; whether the macro may be undefined is the "
+                "declaration's [define-owner]", where));
         if (type == "integer" && !literal->integer)
             return std::unexpected(std::format("{} default is an integer [define-owner]", where));
         if (type != "integer" && literal->integer)
@@ -1632,6 +1628,89 @@ void validate_feature_mutex_groups(Manifest& m) {
 // document; the workspace layer gives it the document under `workspace.`
 // (`[workspace.toolchain]` read as `[toolchain]`, ...), whose values keep
 // the lines they were written on.
+// THE INHERITABLE KEYS OF `[build]`, READ ONE WAY (mcpp#1091). `[build]` and
+// `[workspace.build]` call this for the rows of `kWorkspaceBuildKeys`: a value
+// is read, checked and refused the same in both, and the table form of
+// `cxx_runtime` (`{ default, tests, shared }`) reaches both. A key written with
+// a value of the wrong type is a load error; it used to be read as absent,
+// which is how `[workspace.build] cxx_runtime = { shared = ... }` was ignored.
+std::expected<void, ManifestError>
+read_inheritable_build(const t::Document& doc, std::string_view table, BuildConfig& b,
+                       const std::filesystem::path& origin) {
+    const auto where = [&](std::string_view key) { return std::format("[{}].{}", table, key); };
+    for (auto const& row : kWorkspaceBuildKeys) {
+        const auto path = std::format("{}.{}", table, row.key);
+        const t::Value* val = doc.get(path);
+        if (!val || row.key == "cxx_runtime") continue;
+        // `linkage` of a package is `[target.<sel>] linkage`; under `[build]`
+        // it is an unknown key, reported by the known-key check and not read.
+        if (row.key == "linkage" && table == "build") continue;
+        const bool list = !std::holds_alternative<std::string BuildConfig::*>(row.field);
+        if (list) {
+            auto v = doc.get_string_array(path);
+            if (!v)
+                return std::unexpected(error(origin, std::format(
+                    "{} must be a list of strings", where(row.key))));
+            if (auto const* strings = std::get_if<std::vector<std::string> BuildConfig::*>(&row.field))
+                b.**strings = *v;
+            else
+                for (auto& d : *v)
+                    (b.**std::get_if<std::vector<std::filesystem::path> BuildConfig::*>(&row.field)).emplace_back(d);
+            continue;
+        }
+        if (!val->is_string())
+            return std::unexpected(error(origin, std::format("{} must be a string", where(row.key))));
+        const auto s = val->as_string();
+        if (row.key == "target" && mcpp::toolchain::target_set::is_set_spelling(s))
+            // One target: `build`, `run` and `test` act on it by default, and a
+            // default that built every architecture would charge each build for
+            // all of them (SPEC-015 §3.3).
+            return std::unexpected(error(origin, std::format(
+                "{} = '{}' names a target set; [build] target names one target "
+                "(`x86_64-openkal`). A set is written in [pack] targets, or as `--target {}`",
+                where(row.key), s, s)));
+        // #519: the vocabulary is closed, and a typo that reached the
+        // resolver would silently mean "static".
+        if (row.key == "dependency_linkage" && s != "static" && s != "shared")
+            return std::unexpected(error(origin, std::format(
+                "{} = '{}' is invalid; expected 'static' or 'shared'", where(row.key), s)));
+        b.**std::get_if<std::string BuildConfig::*>(&row.field) = s;
+    }
+    // #336 -- cxx_runtime. Two spellings for one field, cargo-style: a string
+    // for every role, or `{ default, tests, shared }` per role. Rejecting an
+    // unknown value here lets flags.cppm parse it later with `value_or` and no
+    // second validation path.
+    auto check = [&](std::string_view at, const std::string& v) -> std::optional<ManifestError> {
+        static constexpr std::string_view kOk[] = { "self-contained", "toolchain-coupled", "host-coupled" };
+        for (auto k : kOk) if (v == k) return std::nullopt;
+        return error(origin, std::format(
+            "{} = '{}' is invalid; expected one of \"self-contained\", "
+            "\"toolchain-coupled\", \"host-coupled\"", at, v));
+    };
+    const t::Value* val = doc.get(std::format("{}.cxx_runtime", table));
+    if (!val) return {};
+    if (val->is_string()) {
+        if (auto e = check(where("cxx_runtime"), val->as_string())) return std::unexpected(*e);
+        b.cxxRuntime = val->as_string();
+        return {};
+    }
+    if (!val->is_table())
+        return std::unexpected(error(origin, std::format("{} must be a string or a table", where("cxx_runtime"))));
+    for (auto& [key, v] : val->as_table()) {
+        if (key != "default" && key != "tests" && key != "shared")
+            return std::unexpected(error(origin, std::format(
+                "{} has unsupported key '{}'; expected 'default', 'tests' or 'shared'", where("cxx_runtime"), key)));
+        if (!v.is_string())
+            return std::unexpected(error(origin, std::format("{}.{} must be a string", where("cxx_runtime"), key)));
+        const auto s = v.as_string();
+        if (auto e = check(std::format("{}.{}", where("cxx_runtime"), key), s)) return std::unexpected(*e);
+        if (key == "tests")       b.cxxRuntimeTests  = s;
+        else if (key == "shared") b.cxxRuntimeShared = s;
+        else                      b.cxxRuntime       = s;
+    }
+    return {};
+}
+
 std::expected<Manifest, ManifestError> parse_document(const t::Document& document,
                                                       const std::filesystem::path& origin,
                                                       LoadContext ctx) {
@@ -1680,11 +1759,13 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         // 2026-10-29 §4.5): the platform reader type-checks every entry.
         "platform.carrier",
         "target.*.carrier",
-        // `[[platform.define]]`, `[[platform.provider]]` and `[[platform.system]]`
-        // (SPEC-016 §2, §2.3, §3): the platform reader type-checks every entry.
+        // `[[platform.define]]`, `[[platform.provider]]`, `[[platform.system]]` and
+        // `[[platform.payload]]` (SPEC-016 §2, §2.3, §3, §5): the platform reader
+        // type-checks every entry.
         "platform.define",
         "platform.provider",
         "platform.system",
+        "platform.payload",
     };
     if (auto badPath = find_disallowed_array_of_tables(doc->root(), "", kAllowedArraysOfTables)) {
         return std::unexpected(error(origin, std::format(
@@ -1693,6 +1774,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             "[[features.<name>.flags]], [[runtime.requirements]], "
             "[[runtime.artifacts]], [[runtime.deploy]], [[platform.link.inputs]], "
             "[[platform.carrier]], [[platform.define]], [[platform.provider]], [[platform.system]], "
+            "[[platform.payload]], "
             "[[test.files]] and [xlings] deps entries",
             *badPath, *badPath)));
     }
@@ -1851,20 +1933,14 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     if (auto v = doc->get_string_array("modules.exports")) m.modules.exports_ = *v;
     if (auto v = doc->get_bool("modules.strict"))          m.modules.strict   = *v;
 
-    // [build].include_dirs (M5.0 new field)
-    if (auto v = doc->get_string_array("build.include_dirs")) {
-        for (auto& s : *v) m.buildConfig.includeDirs.emplace_back(s);
-    }
-    // [build].include_dirs_after (#249) — searched after system dirs (-idirafter).
-    if (auto v = doc->get_string_array("build.include_dirs_after")) {
-        for (auto& s : *v) m.buildConfig.includeDirsAfter.emplace_back(s);
-    }
-    // [build].private_include_dirs — of `include_dirs`, the ones a consumer
-    // must NOT receive. See BuildInputs::privateIncludeDirs for why it is a
-    // subset of that list rather than a second ordered list.
-    if (auto v = doc->get_string_array("build.private_include_dirs")) {
-        for (auto& s : *v) m.buildConfig.privateIncludeDirs.emplace_back(s);
-    }
+    // The inheritable keys of [build] -- include_dirs (M5.0),
+    // include_dirs_after (#249, searched after system dirs), private_include_dirs
+    // (of `include_dirs`, the ones a consumer must NOT receive; see
+    // BuildInputs::privateIncludeDirs), the flags, c_standard, target,
+    // cxx_runtime, dependency_linkage and the deployment targets -- read by the
+    // reader `[workspace.build]` uses (mcpp#1091).
+    if (auto r = read_inheritable_build(*doc, "build", m.buildConfig, origin); !r)
+        return std::unexpected(r.error());
 
     // [targets.*] — M5.0: now optional. If absent, defer to auto-inference (in load()).
     // [profile.<name>] — bundled build settings.
@@ -2087,9 +2163,17 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 else
                     localImplies.push_back(std::move(tok));
             }
-            for (auto& tok : forwardTokens)
-                if (auto fwd = mcpp::pm::split_feature_forward_token(tok))
-                    m.featureForwards[fname].push_back(std::move(*fwd));
+            // A `forward` token that names no dependency feature was dropped
+            // without a word: the feature built, and the dependency's feature
+            // stayed off.
+            for (auto& tok : forwardTokens) {
+                auto fwd = mcpp::pm::split_feature_forward_token(tok);
+                if (!fwd)
+                    return std::unexpected(error(origin, std::format(
+                        "features.{}.forward: '{}' is not `<dependency>/<feature>`; a feature "
+                        "of this package is named in `implies`", fname, tok)));
+                m.featureForwards[fname].push_back(std::move(*fwd));
+            }
             m.featuresMap[fname] = std::move(localImplies);
 
             // #540: the table form is the ONE structured manifest section that
@@ -3265,15 +3349,15 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         if (auto it = sub.find("defines"); it != sub.end()) {
             if (!it->second.is_table()) {
                 spec.defineValueErrors.push_back(std::format(
-                    "[{}.\"{}\"] defines is a table of macro names to integers "
-                    "or strings [define-value]", section, fqName));
+                    "[{}.\"{}\"] defines is a table of macro names to integers, "
+                    "strings or false [define-value]", section, fqName));
             } else {
                 for (auto const& [name, val] : it->second.as_table()) {
                     if (auto literal = define_literal(val))
                         spec.defines.emplace(name, *literal);
                     else
                         spec.defineValueErrors.push_back(std::format(
-                            "[{}.\"{}\"] defines.{} is an integer or a string [define-value]",
+                            "[{}.\"{}\"] defines.{} is an integer, a string or false [define-value]",
                             section, fqName, name));
                 }
             }
@@ -3737,50 +3821,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // [build] — backend tunables
     if (auto v = doc->get_bool("build.static_stdlib")) m.buildConfig.staticStdlib = *v;
     if (auto v = doc->get_string("build.compiler_runtime_dir")) m.buildConfig.compilerRuntimeDir = *v;
-    // #336 — [build] cxx_runtime. Two spellings for one field, cargo-style:
-    //   cxx_runtime = "host-coupled"                                  (all roles)
-    //   cxx_runtime = { default = "...", tests = "...", shared = "..." }
-    //                                                                 (per role)
-    // Rejecting an unknown value here is what lets flags.cppm parse it later
-    // with `value_or` and no second validation path.
-    {
-        auto check = [&](std::string_view where, const std::string& v)
-            -> std::optional<ManifestError>
-        {
-            static constexpr std::string_view kOk[] = {
-                "self-contained", "toolchain-coupled", "host-coupled" };
-            for (auto k : kOk) if (v == k) return std::nullopt;
-            return error(origin, std::format(
-                "{} = '{}' is invalid; expected one of \"self-contained\", "
-                "\"toolchain-coupled\", \"host-coupled\"", where, v));
-        };
-        if (auto* val = doc->get("build.cxx_runtime")) {
-            if (val->is_string()) {
-                auto s = val->as_string();
-                if (auto e = check("[build].cxx_runtime", s)) return std::unexpected(*e);
-                m.buildConfig.cxxRuntime = s;
-            } else if (val->is_table()) {
-                for (auto& [key, v] : val->as_table()) {
-                    if (key != "default" && key != "tests" && key != "shared")
-                        return std::unexpected(error(origin, std::format(
-                            "[build].cxx_runtime has unsupported key '{}'; "
-                            "expected 'default', 'tests' or 'shared'", key)));
-                    if (!v.is_string())
-                        return std::unexpected(error(origin, std::format(
-                            "[build].cxx_runtime.{} must be a string", key)));
-                    auto s = v.as_string();
-                    if (auto e = check(std::format("[build].cxx_runtime.{}", key), s))
-                        return std::unexpected(*e);
-                    if (key == "tests")       m.buildConfig.cxxRuntimeTests  = s;
-                    else if (key == "shared") m.buildConfig.cxxRuntimeShared = s;
-                    else                      m.buildConfig.cxxRuntime       = s;
-                }
-            } else {
-                return std::unexpected(error(origin,
-                    "[build].cxx_runtime must be a string or a table"));
-            }
-        }
-    }
     if (auto v = doc->get_bool("build.allow_host_libs")) m.buildConfig.allowHostLibs = *v;
     if (doc->contains("build.allow_host_tools")) {
         auto v = doc->get_string_array("build.allow_host_tools");
@@ -3798,9 +3838,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         if (!v) return std::unexpected(error(origin, "[build].offline must be true or false"));
         m.buildConfig.offline = *v;
     }
-    if (auto v = doc->get_string_array("build.cflags"))   m.buildConfig.cflags   = *v;
-    if (auto v = doc->get_string_array("build.cxxflags")) m.buildConfig.cxxflags = *v;
-    if (auto v = doc->get_string_array("build.defines"))  m.buildConfig.defines  = *v;
     // `[defines.<MACRO>]` — a finite assignment a consumer may write on an
     // edge. A bad declaration is kept and the build records `define-owner`.
     if (auto* defines = doc->get_table("defines")) {
@@ -3860,9 +3897,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // Module-graph-global dialect flags (issue #210) — see types.cppm
     // dialect_flags(); this key is the explicit escape hatch for flags the
     // known-list doesn't recognize yet.
-    if (auto v = doc->get_string_array("build.dialect_cxxflags"))
-        m.buildConfig.dialectCxxflags = *v;
-    if (auto v = doc->get_string_array("build.ldflags"))  m.buildConfig.ldflags  = *v;
     // [build] flags = [{ glob = "...", cflags/cxxflags/asmflags/defines }]
     // Per-glob compile flags (G4). An ARRAY of inline tables — TOML tables
     // are sorted maps, so only the array form can carry declaration order,
@@ -3923,18 +3957,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         }
         m.buildConfig.buildProgramTimeoutSecs = static_cast<int>(secs);
     }
-    if (auto v = doc->get_string("build.c_standard"))     m.buildConfig.cStandard = *v;
-    if (auto v = doc->get_string("build.target")) {
-        // One target: `build`, `run` and `test` act on it by default, and a
-        // default that built every architecture would charge each build for
-        // all of them (SPEC-015 §3.3).
-        if (mcpp::toolchain::target_set::is_set_spelling(*v))
-            return std::unexpected(error(origin, std::format(
-                "[build].target = '{}' names a target set; [build] target names one target "
-                "(`x86_64-openkal`). A set is written in [pack] targets, or as `--target {}`",
-                *v, *v)));
-        m.buildConfig.target = *v;
-    }
     // `jobs` accepts a number or "auto"; both arrive as text and are validated
     // where they are used, so a bad value warns at build time instead of making
     // the whole manifest unloadable. (A published package carrying an unknown
@@ -3969,29 +3991,32 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // a build mode resolved much later, "static" and "shared" are the whole
     // domain, and a typo that reaches the resolver would silently mean
     // "static".
-    if (auto v = doc->get_string("build.dependency_linkage")) {
-        if (*v != "static" && *v != "shared")
-            return std::unexpected(error(origin, std::format(
-                "[build] dependency_linkage = '{}' is invalid; expected "
-                "'static' or 'shared'", *v)));
-        m.buildConfig.dependencyLinkage = *v;
-    }
 
-    // [xlings] — the project's environment, in the vocabulary of xlings' local
-    // project mechanism. `[xlings.workspace]` is the one table: an entry names
-    // a package the project uses and the version it uses it at, and mcpp both
-    // provisions it and materialises it as a resolution pin.
-    if (auto* wt = doc->get_table("xlings.workspace")) {
+    // [xlings] — the project's environment, in the vocabulary of xlings' project file. The table of
+    // its packages is `[xlings.dependencies]`, xlings.toml's name, or `[xlings.workspace]`, the
+    // earlier name of the same table (design 2026-12-18 D10): an entry names a package the
+    // project uses and the version it uses it at, and mcpp both provisions it and declares it.
+    // One manifest writes one of the two names.
+    m.xlings.stated = doc->get_table("xlings") != nullptr;
+    const auto* depsTable = doc->get_table("xlings.dependencies");
+    const auto* earlierTable = doc->get_table("xlings.workspace");
+    if (depsTable && earlierTable)
+        return std::unexpected(error(origin,
+            "[xlings.dependencies] and [xlings.workspace] are one table under two names (the second is "
+            "its earlier name); write every entry under [xlings.dependencies]"));
+    if (auto* wt = depsTable ? depsTable : earlierTable) {
+        m.xlings.table = depsTable ? "dependencies" : "workspace";
+        const std::string tableName = std::format("[xlings.{}]", m.xlings.table);
         // target → the spelling it was written under, so a duplicate can name
         // both rather than pick one.
         std::map<std::string, std::string> writtenAs;
         for (auto& [k, val] : *wt) {
             auto scoped = split_when(val);
             if (!scoped) return std::unexpected(error(origin,
-                std::format("[xlings.workspace] {}: {}", k, scoped.error())));
+                std::format("{} {}: {}", tableName, k, scoped.error())));
             auto vals = platform_values(*scoped->value);
             if (!vals) return std::unexpected(error(origin,
-                std::format("[xlings.workspace] {}: {}", k, vals.error())));
+                std::format("{} {}: {}", tableName, k, vals.error())));
             // Every platform, for the descriptor emitter. Resolved per
             // platform rather than stored raw: the emitter wants the answer,
             // and `default` is part of producing it.
@@ -4000,18 +4025,18 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 if (!v) continue;
                 auto e = make_xlings_entry(k, *v);
                 if (!e) return std::unexpected(error(origin,
-                    std::format("[xlings.workspace] {}: {}", k, e.error())));
+                    std::format("{} {}: {}", tableName, k, e.error())));
                 m.xlings.workspaceByPlatform[std::string(plat)].push_back(e->address());
             }
             auto hostValue = value_for_platform(*vals, host_platform_key());
             if (!hostValue) continue;   // not declared on this host
             auto entry = make_xlings_entry(k, *hostValue);
             if (!entry) return std::unexpected(error(origin,
-                std::format("[xlings.workspace] {}: {}", k, entry.error())));
+                std::format("{} {}: {}", tableName, k, entry.error())));
             if (auto prev = writtenAs.find(entry->target); prev != writtenAs.end())
                 return std::unexpected(error(origin, std::format(
-                    "[xlings.workspace] names '{}' twice, as '{}' and as '{}'; "
-                    "write it once", entry->target, prev->second, k)));
+                    "{} names '{}' twice, as '{}' and as '{}'; "
+                    "write it once", tableName, entry->target, prev->second, k)));
             writtenAs.emplace(entry->target, k);
             m.xlings.workspace[entry->target] = entry->pin();
             m.xlings.deps.push_back(entry->address());
@@ -4102,9 +4127,32 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         m.xlings.archives = *v;
         m.xlings.archivesStated = true;
     }
-    if (doc->get("xlings.subos")) {
+    if (const auto* subos = doc->get("xlings.subos")) {
         m.xlings.subosDeclared = true;
         if (auto v = doc->get_string("xlings.subos")) m.xlings.subos = *v;
+        else if (subos->is_table()) {
+            // `subos = { path = "xlings.toml" }` (design 2026-12-18 D11): the SubOS a project file of
+            // xlings declares, its default (`xlings.toml`) or a variant (`xlings.<name>.toml`),
+            // beside it or below the manifest's directory.
+            for (auto const& [k, _] : subos->as_table())
+                if (k != "path")
+                    return std::unexpected(error(origin, std::format(
+                        "[xlings] subos = {{ ... }} has the key '{}'; it states `path`, the xlings.toml (or "
+                        "xlings.<name>.toml) that declares the environment", k)));
+            const auto path = doc->get_string("xlings.subos.path");
+            const auto file = path ? std::filesystem::path(*path).filename().string() : std::string{};
+            const bool named = file == "xlings.toml"
+                || (file.starts_with("xlings.") && file.ends_with(".toml") && file.size() > 12);
+            if (!path || path->empty() || !named)
+                return std::unexpected(error(origin, std::format(
+                    "[xlings] subos = {{ path = ... }} names {}; it names a project file of xlings: "
+                    "\"xlings.toml\", or a variant \"xlings.<name>.toml\"",
+                    path ? std::format("\"{}\"", *path) : std::string("nothing"))));
+            m.xlings.subosFile = *path;
+        } else {
+            return std::unexpected(error(origin,
+                "[xlings] subos is an environment's name (\"dev\"), or { path = \"xlings.toml\" }"));
+        }
     }
     // `deps` is the pre-2026.9.3 spelling of the same statement. It is still
     // honoured, and reported: refusing it would reach a DEPENDENCY's manifest,
@@ -4113,6 +4161,8 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     if (auto* arr = doc->get("xlings.deps"); arr && arr->is_array()) {
         std::size_t i = 0;
         std::string replacement;
+        // The table this manifest writes, or the canonical name when it writes neither (D10).
+        const std::string table = m.xlings.table.empty() ? "dependencies" : m.xlings.table;
         for (auto& el : arr->as_array()) {
             auto r = resolve_host_value(el, host_platform_key());
             if (!r) return std::unexpected(error(origin,
@@ -4138,10 +4188,10 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                     return p.empty() ? std::string("unconstrained") : p;
                 };
                 return std::unexpected(error(origin, std::format(
-                    "'{}' is named in both [xlings] deps ({}) and "
-                    "[xlings.workspace] ({}); keep the [xlings.workspace] line "
+                    "'{0}' is named in both [xlings] deps ({1}) and "
+                    "[xlings.{3}] ({2}); keep the [xlings.{3}] line "
                     "and delete the other",
-                    entry.target, say(entry.pin()), say(pinned->second))));
+                    entry.target, say(entry.pin()), say(pinned->second), table)));
             }
             m.xlings.deps.push_back(**r);
             // Show the author the line to write, in the recommended spelling.
@@ -4149,9 +4199,9 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         }
         if (!replacement.empty())
             m.schemaWarnings.push_back(std::format(
-                "[xlings] deps is superseded by [xlings.workspace] and will stop "
+                "[xlings] deps is superseded by [xlings.{0}] and will stop "
                 "being read. It is honoured for now. Write instead:\n"
-                "       [xlings.workspace]{}", replacement));
+                "       [xlings.{0}]{1}", table, replacement));
     }
     // `envs` is refused. It was materialised into `.xlings.json` and read by
     // nobody: every `envs` consumer in xlings is either a program's own shim
@@ -4165,10 +4215,6 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             "never reached the tool environment:\n"
             "       a program's environment is declared by its own package, "
             "and a SubOS's by that SubOS."));
-    if (auto v = doc->get_string("build.macos_deployment_target"))
-        m.buildConfig.macosDeploymentTarget = *v;
-    if (auto v = doc->get_string("build.ios_deployment_target"))
-        m.buildConfig.iosDeploymentTarget = *v;
 
     // Surface unsupported [build] keys instead of silently dropping them.
     // #296 is #131's footgun one section over: `[build] defines` on an mcpp
@@ -5954,15 +6000,21 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             };
             if (auto xit = body.find("xlings");
                 xit != body.end() && xit->second.is_table()) {
+                // The one table under its two names, as at the top level (D10).
+                if (xit->second.as_table().contains("dependencies") && xit->second.as_table().contains("workspace"))
+                    return std::unexpected(error(origin, std::format(
+                        "[target.{0}.xlings.dependencies] and [target.{0}.xlings.workspace] are one table "
+                        "under two names (the second is its earlier name); write every entry under "
+                        "[target.{0}.xlings.dependencies]", triple)));
                 for (auto& [k, v] : xit->second.as_table()) {
-                    if (k == "workspace") {
+                    if (k == "dependencies" || k == "workspace") {
                         if (!v.is_table())
                             return std::unexpected(error(origin, std::format(
-                                "[target.{}.xlings.workspace] must be a table "
-                                "of package = version", triple)));
+                                "[target.{}.xlings.{}] must be a table "
+                                "of package = version", triple, k)));
                         std::vector<XlingsEntry> entries;
                         if (auto r = read_xlings_table(
-                                std::format("[target.{}.xlings.workspace]", triple),
+                                std::format("[target.{}.xlings.{}]", triple, k),
                                 v.as_table(), entries);
                             !r) return std::unexpected(r.error());
                         for (auto const& e : entries) {
@@ -6006,7 +6058,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                     return std::unexpected(error(origin, std::format(
                         "[target.{}.xlings] does not accept '{}'. A tool this "
                         "target needs is declared under "
-                        "[target.{}.xlings.workspace] as `\"<package>\" = "
+                        "[target.{}.xlings.dependencies] as `\"<package>\" = "
                         "\"<version>\"`, and is installed only when this target "
                         "is built; where it comes from instead is "
                         "[target.{}.xlings.overrides]. `subos` names the "
@@ -6129,20 +6181,8 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         if (auto* wbuild = doc->get_table("workspace.build")) {
             auto& b = m.workspace.inherited.build;
             m.workspace.inherited.buildPresent = true;
-            for (auto const& row : kWorkspaceBuildKeys) {
-                const auto path = std::format("workspace.build.{}", row.key);
-                if (auto const* strings = std::get_if<
-                        std::vector<std::string> BuildConfig::*>(&row.field)) {
-                    if (auto v = doc->get_string_array(path)) b.**strings = *v;
-                } else if (auto const* paths = std::get_if<
-                        std::vector<std::filesystem::path> BuildConfig::*>(&row.field)) {
-                    if (auto v = doc->get_string_array(path))
-                        for (auto& d : *v) (b.**paths).emplace_back(d);
-                } else if (auto const* scalar = std::get_if<
-                        std::string BuildConfig::*>(&row.field)) {
-                    if (auto v = doc->get_string(path)) b.**scalar = *v;
-                }
-            }
+            if (auto r = read_inheritable_build(*doc, "workspace.build", b, origin); !r)
+                return std::unexpected(r.error());
             auto known = [](std::string_view key) {
                 return std::ranges::any_of(kWorkspaceBuildKeys,
                     [&](const WorkspaceBuildKey& row) { return row.key == key; });
@@ -6432,6 +6472,25 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 if (auto it = sub.find("path");   it != sub.end() && it->second.is_string()) spec.path   = it->second.as_string();
                 if (auto it = sub.find("artifact"); it != sub.end() && it->second.is_string()) spec.artifact = it->second.as_string();
                 if (auto it = sub.find("source");   it != sub.end() && it->second.is_string()) spec.source   = it->second.as_string();
+                for (auto const& [entryKey, _] : sub) {
+                    static constexpr std::string_view kIndexKeys[] = {
+                        "url", "rev", "tag", "branch", "path", "artifact", "source", "overlay" };
+                    if (std::ranges::find(kIndexKeys, entryKey) == std::end(kIndexKeys))
+                        m.schemaWarnings.push_back(std::format(
+                            "[indices].{} has the key '{}', which is not a key of an index (ignored); "
+                            "an index states url, rev, tag, branch, path, artifact, source and overlay",
+                            k, entryKey));
+                }
+                if (auto it = sub.find("overlay"); it != sub.end()) {
+                    if (!it->second.is_bool())
+                        return std::unexpected(error(origin, std::format(
+                            "[indices].{}.overlay must be true or false", k)));
+                    spec.overlay = it->second.as_bool();
+                    if (spec.overlay && spec.path.empty())
+                        return std::unexpected(error(origin, std::format(
+                            "[indices].{}: `overlay = true` is a property of a `path` index; a git index "
+                            "replaces its namespace", k)));
+                }
                 if (spec.url.empty() && spec.path.empty()) {
                     return std::unexpected(error(origin, std::format(
                         "[indices].{} must specify 'url' or 'path'", k)));
@@ -7160,7 +7219,11 @@ upsert_workspace_text(std::string_view source, std::string_view index, std::stri
     const auto line = when.empty() ? std::format("\"{}\" = \"{}\"", key, version)
                                    : std::format("\"{}\" = {{ version = \"{}\", when = \"{}\" }}", key, version, when);
     std::string text(source);
-    if (auto section = find_section(text, "[xlings.workspace]")) {
+    // The table the manifest has, under whichever of its two names it is written (D10); a new
+    // one is `[xlings.dependencies]`.
+    auto section = find_section(text, "[xlings.dependencies]");
+    if (!section) section = find_section(text, "[xlings.workspace]");
+    if (section) {
         std::optional<KeyLine> existing;
         for (auto const& k : key_lines(text, *section))
             if (k.key == key || k.key == name) existing = k;
@@ -7168,13 +7231,13 @@ upsert_workspace_text(std::string_view source, std::string_view index, std::stri
         else          insert_ordered(text, *section, key, line);
     } else {
         if (!text.empty() && text.back() != '\n') text += '\n';
-        text += std::format("\n[xlings.workspace]\n{}\n", line);
+        text += std::format("\n[xlings.dependencies]\n{}\n", line);
     }
     auto reparsed = parse_string(text);
     if (!reparsed)
         return std::unexpected(std::format("the edit produced an invalid manifest: {}", reparsed.error().format()));
     if (!reparsed->xlings.workspace.contains(std::string(name)))
-        return std::unexpected(std::format("the edit did not state {} in [xlings.workspace]", key));
+        return std::unexpected(std::format("the edit did not state {} in [xlings.{}]", key, reparsed->xlings.table));
     return text;
 }
 
@@ -7183,7 +7246,9 @@ remove_workspace_text(std::string_view source, std::string_view index, std::stri
     if (auto original = parse_string(source); !original)
         return std::unexpected(std::format("invalid manifest before the edit: {}", original.error().format()));
     std::string text(source);
-    auto section = find_section(text, "[xlings.workspace]");
+    std::string_view header = "[xlings.dependencies]";
+    auto section = find_section(text, header);
+    if (!section) section = find_section(text, header = "[xlings.workspace]");
     if (!section) return std::optional<std::string>{};
     const auto key = std::format("{}:{}", index, name);
     std::optional<KeyLine> existing;
@@ -7193,7 +7258,7 @@ remove_workspace_text(std::string_view source, std::string_view index, std::stri
     auto end = existing->end;
     if (end < text.size() && text[end] == '\n') ++end;
     text.erase(existing->start, end - existing->start);
-    if (auto after = find_section(text, "[xlings.workspace]"); after && key_lines(text, *after).empty()) {
+    if (auto after = find_section(text, header); after && key_lines(text, *after).empty()) {
         bool comments = false;
         for (std::size_t at = after->bodyStart; at < after->sectionEnd;) {
             const auto nl = std::min(text.find('\n', at), after->sectionEnd);

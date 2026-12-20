@@ -67,6 +67,13 @@ struct Object {
 // nullopt when `p` does not exist or its identity cannot be read.
 std::optional<Object> object(const std::filesystem::path& p);
 
+// The spelling a stream is opened by when the name may be long: a native Windows program reaches
+// past MAX_PATH with the `\\?\` form; an ok image names the file as the loader's opener reads it
+// (a drive and its path, resolved against the volumes it was given), which does not read that form
+// (measured: the image's dyndep step failed to open a `.ddi` it had just been told of, spelled
+// `\\?\C:\...`), so the address itself stands and the opener's own long-name support serves it.
+std::filesystem::path opened(const std::filesystem::path& p);
+
 // The physical spelling of a path, for a diagnostic only; the address when it cannot be read.
 std::string describe(const std::filesystem::path& p);
 
@@ -87,6 +94,7 @@ void on_undecided(void (*report)(std::string_view question));
 module :private;
 
 import mcpplibs.os.fs;
+import mcpplibs.os.platform;
 
 namespace mcpp::libs::path_identity {
 namespace {
@@ -225,6 +233,11 @@ std::optional<Object> object(const fs::path& p) {
     const auto id = ofs::identity_of(given(p));
     if (!id) return std::nullopt;
     return Object{id->volume, id->index};
+}
+
+fs::path opened(const fs::path& p) {
+    if constexpr (mcpplibs::os::is_image) return p;
+    else return ofs::extended(p);
 }
 
 std::string describe(const fs::path& p) {

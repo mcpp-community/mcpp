@@ -35,6 +35,8 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 module :private;
 
+import mcpp.libs.json_fields;   // the document's strings
+
 import mcpp.lockfile;
 import mcpp.version;
 import mcpp.manifest;
@@ -43,27 +45,7 @@ import mcpp.ui;
 
 namespace {
 
-// JSON string escaping, kept local: the values here are package names,
-// versions and URLs, and pulling a JSON library in for six characters would be
-// a dependency this module does not otherwise need.
-std::string esc(std::string_view s) {
-    std::string o;
-    o.reserve(s.size() + 8);
-    for (char c : s) {
-        switch (c) {
-            case '"':  o += "\\\""; break;
-            case '\\': o += "\\\\"; break;
-            case '\n': o += "\\n";  break;
-            case '\r': o += "\\r";  break;
-            case '\t': o += "\\t";  break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20)
-                    o += std::format("\\u{:04x}", static_cast<unsigned char>(c));
-                else o += c;
-        }
-    }
-    return o;
-}
+using mcpp::libs::json_fields::escaped;
 
 // One segment of a package URL: the purl specification percent-encodes all but
 // the unreserved characters and `:`. `+` is the one that occurs here, in a
@@ -107,7 +89,7 @@ std::string licence_block(std::string_view spdx) {
         return R"(      "licenses": [ { "license": { "name": "NOASSERTION" } } ],)";
     return std::format(
         "      \"licenses\": [ {{ \"license\": {{ \"id\": \"{}\" }} }} ],",
-        esc(spdx));
+        escaped(spdx));
 }
 
 }  // namespace
@@ -167,14 +149,14 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed) {
     out += "  \"version\": 1,\n";
     out += "  \"metadata\": {\n";
     out += "    \"tools\": [ { \"name\": \"mcpp\", \"version\": \""
-         + esc(std::string(mcpp::MCPP_VERSION)) + "\" } ],\n";
+         + escaped(std::string(mcpp::MCPP_VERSION)) + "\" } ],\n";
     out += "    \"component\": {\n";
     out += "      \"type\": \"application\",\n";
-    out += "      \"bom-ref\": \"" + esc(rootPurl) + "\",\n";
-    out += "      \"name\": \"" + esc(p.name) + "\",\n";
-    out += "      \"version\": \"" + esc(p.version) + "\",\n";
+    out += "      \"bom-ref\": \"" + escaped(rootPurl) + "\",\n";
+    out += "      \"name\": \"" + escaped(p.name) + "\",\n";
+    out += "      \"version\": \"" + escaped(p.version) + "\",\n";
     out += licence_block(p.license) + "\n";
-    out += "      \"purl\": \"" + esc(rootPurl) + "\"\n";
+    out += "      \"purl\": \"" + escaped(rootPurl) + "\"\n";
     out += "    }\n";
     out += "  },\n";
     out += "  \"components\": [";
@@ -185,11 +167,11 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed) {
         first = false;
         out += "    {\n";
         out += "      \"type\": \"library\",\n";
-        out += "      \"bom-ref\": \"" + esc(purl(d)) + "\",\n";
-        out += "      \"name\": \"" + esc(mcpp::pm::package_name(d)) + "\",\n";
-        out += "      \"version\": \"" + esc(d.version) + "\",\n";
+        out += "      \"bom-ref\": \"" + escaped(purl(d)) + "\",\n";
+        out += "      \"name\": \"" + escaped(mcpp::pm::package_name(d)) + "\",\n";
+        out += "      \"version\": \"" + escaped(d.version) + "\",\n";
         if (!d.namespace_.empty())
-            out += "      \"group\": \"" + esc(d.namespace_) + "\",\n";
+            out += "      \"group\": \"" + escaped(d.namespace_) + "\",\n";
         out += licence_block({}) + "\n";
         // The integrity value the lock recorded. `fnv1a:` entries are mcpp's
         // own resolution digest rather than a content hash, so they are emitted
@@ -199,7 +181,7 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed) {
         std::vector<std::pair<std::string, std::string>> properties;
         if (d.hash.starts_with("sha256:")) {
             out += "      \"hashes\": [ { \"alg\": \"SHA-256\", \"content\": \""
-                 + esc(d.hash.substr(7)) + "\" } ],\n";
+                 + escaped(d.hash.substr(7)) + "\" } ],\n";
         } else if (!d.hash.empty()) {
             properties.emplace_back("mcpp:resolution-digest", d.hash);
         }
@@ -215,7 +197,7 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed) {
                 const auto at = patch.rfind("#sha256:");
                 const auto path = at == std::string::npos ? patch : patch.substr(0, at);
                 out += std::format("{} {{ \"type\": \"unofficial\", \"diff\": {{ \"url\": \"{}\" }} }}",
-                                   firstPatch ? "" : ",", esc(path));
+                                   firstPatch ? "" : ",", escaped(path));
                 firstPatch = false;
                 properties.emplace_back("mcpp:patch", patch);
             }
@@ -230,13 +212,13 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed) {
             out += "      \"properties\": [";
             for (std::size_t i = 0; i < properties.size(); ++i)
                 out += std::format("{} {{ \"name\": \"{}\", \"value\": \"{}\" }}", i ? "," : "",
-                                   esc(properties[i].first), esc(properties[i].second));
+                                   escaped(properties[i].first), escaped(properties[i].second));
             out += " ],\n";
         }
         if (!d.source.empty())
             out += "      \"externalReferences\": [ { \"type\": \"distribution\","
-                   " \"url\": \"" + esc(d.source) + "\" } ],\n";
-        out += "      \"purl\": \"" + esc(purl(d)) + "\"\n";
+                   " \"url\": \"" + escaped(d.source) + "\" } ],\n";
+        out += "      \"purl\": \"" + escaped(purl(d)) + "\"\n";
         out += "    }";
     }
     out += first ? "]\n" : "\n  ]\n";

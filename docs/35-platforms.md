@@ -311,6 +311,7 @@ targets   = ["x86_64-openkal", "aarch64-openkal"]
 toolchain = "llvm@23.1.3"
 runner    = {
     cmd   = ["okrun", "{}"],
+    argv0 = ["--argv0={}"],
     host  = "same-arch",
     hosts = ["linux-x86_64", "linux-aarch64", "macos-aarch64", "windows-x86_64"],
 }
@@ -436,7 +437,16 @@ refused when its exact `exports` say a host loads it by name. A row that states
 none is not checked; the built-in glibc rows state 512. A machine
 runs another architecture's programs only where the execution table states it
 (`[[platform.executes]]`, SPEC-016 §2.4); there a `same-arch` runner is built for
-the artifact's architecture and started on this machine.
+the artifact's architecture and started on this machine, where its `hosts` state
+that pair or state none (2026.12.20.1; otherwise the artifact is built, not run).
+
+**A runner's `argv0` (since 2026.12.20.1).** The words that tell the artifact the name it
+was started under, `{}` being the name: `argv0 = ["--argv0={}"]`. A package's
+launcher places them after the runner's program with the name it was itself
+started under, so a program that dispatches by its name (a multi-call program, a
+package manager's shims) runs through a link to the launcher
+([10](10-pack-and-release.md)). They belong to the command: a statement that
+replaces `cmd` replaces them.
 
 **A defined row is read as a built-in one (2026.11.10.1+).** Its `march` and
 `link-emulation` reach the compile and an `ld.lld` link (`mcpp why flags` marks them
@@ -565,6 +575,31 @@ build. `mcpp why platform` lists the rows the platform defines and the
 identities it serves, each with its provider and priority: in the platform's
 directory its own, in a project the one its target selects (`--target`;
 `--format json`).
+
+### The package behind a toolchain (2026.12.20.1+)
+
+A provider names its toolchain by family and version (`toolchain = "gcc@17.0.0-2026.12.19"`);
+which package of the index that is for a row on a host is a toolchain payload entry.
+A platform states its own with the keys of the engine's table
+([20 — Toolchains](20-toolchains.md)):
+
+```toml
+[[platform.payload]]
+name       = "toy-mingw-gcc"            # the package of the index
+family     = "gcc"                      # gcc, llvm or msvc
+serves     = ["aarch64-windows-gnu"]    # the rows it is the family's toolchain for
+hosts      = ["linux-aarch64"]          # the machines it runs on; unset: any
+frontends  = ["aarch64-w64-mingw32-g++"]
+builds-for = "aarch64-windows-gnu"      # what a request naming it builds for
+```
+
+`name`, `family`, `serves` and `frontends` are required; `aliases`, `frontend-dir`
+and `family-version` are as in the engine's table. A build that selects the platform
+asks its entries before the built-in ones: the platform is the package's tier, above
+the engine's data, and the built-in table ends in entries that serve every row.
+Without the platform the built-in table answers as before. With the platform
+selected and the package not installed, `--offline` refuses the build naming the
+package (`toy-mingw-gcc@17.0.0-2026.12.19`).
 
 ## Inspecting a configuration
 

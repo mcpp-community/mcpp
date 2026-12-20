@@ -21,7 +21,8 @@ DOCS = ["docs/01-getting-started.md", "docs/zh/01-getting-started.md",
 # A machine of each host pattern of the built-in table's toolchain defaults: the
 # rows are the table's (modules/toolchain-model/data/builtin.toml), not a copy.
 MACHINE = {"linux-x86_64": ("Linux", "x86_64"), "linux-aarch64": ("Linux", "aarch64"),
-           "linux-*": ("Linux", "riscv64"), "macos-*": ("Darwin", "arm64"), "windows-*": ("Windows", "AMD64")}
+           "linux-*": ("Linux", "riscv64"), "macos-*": ("Darwin", "arm64"), "windows-*": ("Windows", "AMD64"),
+           "windows-aarch64": ("Windows", "ARM64")}
 
 
 def default_rows() -> list[tuple[str, str, str]]:

@@ -23,8 +23,9 @@ jobs:
       matrix:
         include:
           # THE BUILD-HOST AXIS IS THE SET mcpp SHIPS FOR, NOT THE SET THAT
-          # WAS CONVENIENT. `release.yml` publishes four: linux-x86_64,
-          # linux-aarch64, macosx-arm64, windows-x86_64. A host mcpp is
+          # WAS CONVENIENT. The release's bundle runs on linux-x86_64,
+          # linux-aarch64, macos-arm64, macos-x86_64 (verified by the
+          # release's candidate run, not scanned) and windows-x86_64. A host mcpp is
           # distributed for and never scanned is a host whose target table is
           # a claim nobody checked.
           #
@@ -58,7 +59,6 @@ jobs:
         run: |
           set -euo pipefail
           export MCPP="$MCPP_UNDER_TEST"
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           "$MCPP" self config --mirror GLOBAL 2>/dev/null || true
           # These four read mcpp's MACHINE interface, so jq is not optional
           # here. Without it each one takes its own "nothing to compare" exit —
@@ -83,7 +83,6 @@ jobs:
         if: matrix.host == 'linux-aarch64'
         env:
           MCPP: ${{ env.MCPP_UNDER_TEST }}
-          MCPP_VENDORED_XLINGS: ${{ env.XLINGS_BIN }}
         run: bash .github/tools/check_aarch64_llvm_payload.sh
 
       - uses: actions/upload-artifact@v4
@@ -220,8 +219,9 @@ jobs:
       matrix:
         include:
           # THE BUILD-HOST AXIS IS THE SET mcpp SHIPS FOR, NOT THE SET THAT
-          # WAS CONVENIENT. `release.yml` publishes four: linux-x86_64,
-          # linux-aarch64, macosx-arm64, windows-x86_64. A host mcpp is
+          # WAS CONVENIENT. The release's bundle runs on linux-x86_64,
+          # linux-aarch64, macos-arm64, macos-x86_64 (verified by the
+          # release's candidate run, not scanned) and windows-x86_64. A host mcpp is
           # distributed for and never scanned is a host whose target table is
           # a claim nobody checked.
           #
@@ -255,7 +255,6 @@ jobs:
         run: |
           set -uo pipefail
           export MCPP="$MCPP_UNDER_TEST"
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           want="$(awk -F'\t' -v h='${{ matrix.host }}' \
                     'NF>=11 && $2==h {print $4}' tests/matrix/expected.tsv \
                   | sort -u)"
@@ -281,7 +280,6 @@ jobs:
         run: |
           set -euo pipefail
           export MCPP="$MCPP_UNDER_TEST"
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           "$MCPP" self config --mirror GLOBAL 2>/dev/null || true
           # 编译器轴跟着**声明**走,不跟着「这台机器上装了什么」走。
           #
@@ -347,7 +345,7 @@ jobs:
           home=$(mktemp -d); work=$(mktemp -d); decoy=$(mktemp -d)
           printf '#!/bin/sh\necho "DECOY-NODE-WAS-RUN" >&2\nexit 97\n' > "$decoy/node"
           chmod +x "$decoy/node"
-          export MCPP_HOME="$home" MCPP_VENDORED_XLINGS="$XLINGS_BIN"
+          export MCPP_HOME="$home"
           "$MCPP_UNDER_TEST" self config --mirror GLOBAL >/dev/null 2>&1 || true
           mkdir -p "$work/src"
           printf '[package]\nname = "w"\nversion = "0.1.0"\n' > "$work/mcpp.toml"
@@ -463,13 +461,19 @@ jobs:
           # a claim nobody checked; a host that is scanned and never shipped is
           # coverage spent on a machine no user has.
           #
-          # Derived from release-build.yml's asset names rather than restated here, so
-          # adding a fifth host to the release fails this step until the matrix
-          # covers it.
-          ship=$(grep -oE 'mcpp-\$\{?[A-Za-z_{}. ]*\}?-(linux|macosx|windows)-(x86_64|aarch64|arm64)' \
+          # Derived from release-build.yml rather than restated here: the hosts
+          # the openkal bundle carries a runner for (its check of the bundle's
+          # files, `libexec/okrun/<os>-<arch>/okrun`), so a runner added to the
+          # release fails this step until the matrix covers it. macOS x86_64 is
+          # carried and verified by the release's candidate run on an Intel
+          # runner, and not scanned here: the matrix has no Intel macOS row.
+          # Windows on ARM64 (2026.12.20.1) is carried and verified the same way,
+          # by the candidate run on Windows 11 Arm; the matrix has no row of it.
+          UNSCANNED="macos-x86_64 windows-aarch64"
+          ship=$(grep -oE 'libexec/okrun/(linux|macos|windows)-(x86_64|aarch64)/okrun' \
                    .github/workflows/release-build.yml \
-                 | sed -E 's/.*-(linux|macosx|windows)-/\1-/' \
-                 | sed 's/^macosx-/macos-/' | sort -u)
+                 | sed -E 's#libexec/okrun/##; s#/okrun##; s/^macos-aarch64$/macos-arm64/' \
+                 | grep -vxF -f <(tr ' ' '\n' <<<"$UNSCANNED") | sort -u)
           scanned=$(awk -F'\t' 'NF>=11 {print $2}' tests/matrix/expected.tsv | sort -u)
           echo "release publishes: $(echo $ship)"
           echo "matrix declares:   $(echo $scanned)"

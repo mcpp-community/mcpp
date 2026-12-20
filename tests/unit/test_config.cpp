@@ -7,7 +7,7 @@ import mcpplibs.mtest;
 import mcpp.config;
 import mcpp.home.files;
 import mcpplibs.os.fs;
-import mcpp.fallback.config_migration;
+import mcpp.compat.config_migration;
 import mcpp.pm.index_spec;
 
 using namespace mcpplibs::mtest;
@@ -75,7 +75,9 @@ UTest one_location_is_one_index{"Config/OneLocationIsOneIndex", [] {
     expect(twice(Map{local("a", "../one"), local("b", "../two")}).empty());
 }};
 
-UTest project_index_json_escapes_local_index_path{"Config/ProjectIndexJsonEscapesLocalIndexPath", [] {
+// The project's declaration is TOML (design 2026-12-18 §5.7): a name and a URL keep their quotes and
+// backslashes as TOML's escapes.
+UTest project_declaration_escapes_local_index_path{"Config/ProjectDeclarationEscapesLocalIndexPath", [] {
     auto project = make_tempdir("mcpp-config-json-escape");
     auto index = project / "local" / "index";
     std::filesystem::create_directories(index / "pkgs");
@@ -95,13 +97,13 @@ UTest project_index_json_escapes_local_index_path{"Config/ProjectIndexJsonEscape
     mcpp::config::GlobalConfig cfg;
     expect(fatal(bool(mcpp::config::ensure_project_index_dir(cfg, project, indices))));
 
-    std::ifstream is(project / ".mcpp" / ".xlings.json");
+    std::ifstream is(project / ".mcpp" / "xlings.toml");
     expect(fatal(bool(is)));
     std::stringstream ss;
     ss << is.rdbuf();
     auto content = ss.str();
 
-    expect(ne(content.find(R"("name": "local\"dev")"), std::string::npos))
+    expect(ne(content.find(R"(name = "local\"dev")"), std::string::npos))
         << content;
     expect(ne(content.find(index.generic_string()), std::string::npos))
         << content;
@@ -238,11 +240,11 @@ UTest migrate_config_toml_rewrites_org_url_idempotently{"ConfigIndexMigration/Mi
         os << "[index]\ndefault = \"mcpplibs\"\n\n[index.repos.\"mcpplibs\"]\n"
               "url = \"https://github.com/mcpp-community/mcpp-index.git\"\n";
     }
-    expect(bool(mcpp::fallback::migrate_config_toml_index_names(p)));
+    expect(bool(mcpp::compat::migrate_config_toml_index_names(p)));
     auto text = read_all(p);
     expect(ne(text.find("github.com/mcpplibs/mcpp-index.git"), std::string::npos));
     expect(eq(text.find("mcpp-community/mcpp-index"), std::string::npos));
-    expect(!mcpp::fallback::migrate_config_toml_index_names(p));  // idempotent
+    expect(!mcpp::compat::migrate_config_toml_index_names(p));  // idempotent
     expect(eq(read_all(p), text));
     std::filesystem::remove_all(dir);
 }};
@@ -284,7 +286,7 @@ UTest xlings_json_heals_pretty_legacy_entry{"ConfigIndexMigration/XlingsJsonHeal
               "\"https://github.com/mcpp-community/mcpp-index.git\" }\n"
               "  ],\n  \"subos\": \"default\",\n  \"mirror\": \"auto\"\n}\n";
     }
-    expect(bool(mcpp::fallback::migrate_xlings_json_index_names(p)));
+    expect(bool(mcpp::compat::migrate_xlings_json_index_names(p)));
     auto text = read_all(p);
     expect(ne(text.find(
         "\"url\": \"https://github.com/mcpplibs/mcpp-index.git\", "
@@ -292,7 +294,7 @@ UTest xlings_json_heals_pretty_legacy_entry{"ConfigIndexMigration/XlingsJsonHeal
         "\"CN\": \"https://gitcode.com/xlings-res/mcpp-index\" }"), std::string::npos)) << text;
     expect(ne(text.find("\"subos\": \"default\""), std::string::npos));
     expect(eq(text.find("mcpp-community/mcpp-index"), std::string::npos));
-    expect(!mcpp::fallback::migrate_xlings_json_index_names(p));  // idempotent
+    expect(!mcpp::compat::migrate_xlings_json_index_names(p));  // idempotent
     expect(eq(read_all(p), text));
     std::filesystem::remove_all(dir);
 }};
@@ -306,14 +308,14 @@ UTest xlings_json_heals_compact_legacy_name_and_url{"ConfigIndexMigration/Xlings
               "\"url\":\"https://github.com/mcpp-community/mcpp-index.git\"}],"
               "\"mirror\":\"auto\"}";
     }
-    expect(bool(mcpp::fallback::migrate_xlings_json_index_names(p)));
+    expect(bool(mcpp::compat::migrate_xlings_json_index_names(p)));
     auto text = read_all(p);
     expect(ne(text.find("\"name\":\"mcpplibs\""), std::string::npos));
     expect(ne(text.find(
         "\"url\":\"https://github.com/mcpplibs/mcpp-index.git\", "
         "\"artifact\": { \"GLOBAL\": \"https://github.com/xlings-res/mcpp-index\", "
         "\"CN\": \"https://gitcode.com/xlings-res/mcpp-index\" }"), std::string::npos)) << text;
-    expect(!mcpp::fallback::migrate_xlings_json_index_names(p));
+    expect(!mcpp::compat::migrate_xlings_json_index_names(p));
     std::filesystem::remove_all(dir);
 }};
 
@@ -330,11 +332,11 @@ UTest xlings_json_upgrades_the_flat_default_artifact_to_the_region_object{"Confi
               "\"artifact\": \"https://github.com/xlings-res/mcpp-index\" }\n"
               "  ]\n}\n";
     }
-    expect(bool(mcpp::fallback::migrate_xlings_json_index_names(p)));
+    expect(bool(mcpp::compat::migrate_xlings_json_index_names(p)));
     auto text = read_all(p);
     expect(ne(text.find("\"artifact\": { \"GLOBAL\": \"https://github.com/xlings-res/mcpp-index\", "
         "\"CN\": \"https://gitcode.com/xlings-res/mcpp-index\" }"), std::string::npos)) << text;
-    expect(!mcpp::fallback::migrate_xlings_json_index_names(p));
+    expect(!mcpp::compat::migrate_xlings_json_index_names(p));
     expect(eq(read_all(p), text));
     std::filesystem::remove_all(dir);
 }};
@@ -353,7 +355,7 @@ UTest xlings_json_leaves_a_user_artifact_base_alone{"ConfigIndexMigration/Xlings
         std::ofstream os(p);
         os << body;
     }
-    expect(!mcpp::fallback::migrate_xlings_json_index_names(p));
+    expect(!mcpp::compat::migrate_xlings_json_index_names(p));
     expect(eq(read_all(p), body));
     std::filesystem::remove_all(dir);
 }};

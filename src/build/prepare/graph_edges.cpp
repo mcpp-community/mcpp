@@ -269,6 +269,25 @@ void define_usage_requirements(PrepareState& state) {
             const auto consumer = state.dependencyEdges[i].consumerPackageIndex;
             return consumer < depth.size() ? depth[consumer] : std::size_t{0};
         });
+        // A DEPENDENCY WHOSE SOURCE IS IMMUTABLE (an index version, a git
+        // commit) reaches its consumers' compiles as system headers (design
+        // 2026-12-18 D17, mcpp#1095): its directories, and those it carries,
+        // are not this project's code. A path dependency is the project's own
+        // code, so its directories stay `-I` and the ones it carries keep the
+        // attribute they arrived with.
+        auto immutable = [&](std::size_t i) {
+            if (i == 0 || i - 1 >= state.dep_cache_identities.size()) return false;
+            const auto& kind = state.dep_cache_identities[i - 1].sourceKind;
+            return kind == "version" || kind == "git";
+        };
+        // `to` receives what `from` publishes, by the attribute above.
+        auto receive = [&](mcpp::modgraph::UsageRequirements& to,
+                           const mcpp::modgraph::UsageRequirements& from, bool system) {
+            bool grew = state.appendUniquePaths(system ? to.includeDirsSystem : to.includeDirs,
+                                                from.includeDirs);
+            grew = state.appendUniquePaths(to.includeDirsSystem, from.includeDirsSystem) || grew;
+            return grew;
+        };
         bool changed = true;
         while (changed) {
             changed = false;
@@ -296,10 +315,10 @@ void define_usage_requirements(PrepareState& state) {
                 // reaches the test units and neither the consumer's own
                 // sources nor the consumer's users, so those sources compile
                 // under `mcpp test` as under `mcpp build`.
+                const bool system = immutable(edge.dependencyPackageIndex);
                 if (edge.devTable) {
                     auto& tests = consumer.testBuild;
-                    changed = state.appendUniquePaths(tests.includeDirs, dependency.publicUsage.includeDirs)
-                              || changed;
+                    changed = receive(tests, dependency.publicUsage, system) || changed;
                     changed = state.appendUniquePaths(tests.includeDirsAfter,
                                                       dependency.publicUsage.includeDirsAfter)
                               || changed;
@@ -310,9 +329,7 @@ void define_usage_requirements(PrepareState& state) {
 
                 if (edge.visibility == mcpp::modgraph::DependencyVisibility::Private
                     || edge.visibility == mcpp::modgraph::DependencyVisibility::Public) {
-                    changed = state.appendUniquePaths(consumer.privateBuild.includeDirs,
-                                                dependency.publicUsage.includeDirs)
-                              || changed;
+                    changed = receive(consumer.privateBuild, dependency.publicUsage, system) || changed;
                     // #249: after-dirs ride the same edges but keep their
                     // after-ness — consumers receive them as -idirafter,
                     // never upgraded to -I.
@@ -335,9 +352,7 @@ void define_usage_requirements(PrepareState& state) {
                 }
                 if (edge.visibility == mcpp::modgraph::DependencyVisibility::Public
                     || edge.visibility == mcpp::modgraph::DependencyVisibility::Interface) {
-                    changed = state.appendUniquePaths(consumer.publicUsage.includeDirs,
-                                                dependency.publicUsage.includeDirs)
-                              || changed;
+                    changed = receive(consumer.publicUsage, dependency.publicUsage, system) || changed;
                     changed = state.appendUniquePaths(consumer.publicUsage.includeDirsAfter,
                                                 dependency.publicUsage.includeDirsAfter)
                               || changed;

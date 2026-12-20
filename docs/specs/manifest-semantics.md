@@ -5,10 +5,10 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.35 |
-| **最后修改** | 2026-12-16 |
+| **版本** | 1.36 |
+| **最后修改** | 2026-12-20 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -218,14 +218,14 @@ feature-deps          feature-xlings         ← 限定词是门
 
 ### 4.3 两条轴的写法
 
-`[target.<selector>.xlings.workspace]` 与
+`[target.<selector>.xlings.dependencies]` 与
 `[target.<selector>.feature-xlings.<f>]` 被接受,并按**目标**解析:
 
 ```toml
-[xlings.workspace]
+[xlings.dependencies]
 "xim:dpcpp" = "7.1.0"              # 宿主轴:它在这台机器上执行
 
-[target.'cfg(os = "linux")'.xlings.workspace]
+[target.'cfg(os = "linux")'.xlings.dependencies]
 "xim:glibc"         = ""           # 目标轴:产物编译时对着它
 "xim:linux-headers" = ""
 ```
@@ -387,6 +387,29 @@ feature-deps          feature-xlings         ← 限定词是门
 **状态:已实现**(mcpp 2026.11.19.1,mcpp#956)。此前只属于构建程序的包的表也由目标读取:交叉到 macOS 时,构建程序的库
 请求了 macOS 的内核层实现,而它实际链接的 Linux 实现在主解析之外解析,不在锁中。e2e
 `openkal::platforms/956 a build program's library reads its tables by this machine's row`。
+
+### 4.9 `[xlings]` 的表名与 xlings 的工程文件
+
+`[xlings]` 的子表沿用 xlings 工程文件 `xlings.toml` 的词(设计 2026-12-18 D10、D11):
+
+1. 环境中的包写在 `[xlings.dependencies]`。`[xlings.workspace]` 是同一张表的早先名字,**必须**照旧
+   读取,不设移除期(§5.2)。一份清单**禁止**同时写两个名字:顶层的两张表并存,或同一选择器下
+   `[target.<selector>.xlings.dependencies]` 与 `[target.<selector>.xlings.workspace]` 并存,**必须**在
+   加载时被拒绝,消息给出应当保留的写法。同一张图里不同的清单可以各用各的名字,合并时是同一张表。
+   `mcpp add <索引>:<名>` 写进清单已有的那张表;两张都没有时写 `[xlings.dependencies]`。
+2. `subos` 的值是环境的名字,或表 `{ path = "<文件>" }`;表只有 `path` 一个键,其文件名**必须**是
+   `xlings.toml` 或变体 `xlings.<名>.toml`,路径相对于清单所在目录,**禁止**离开该目录。此时工程的
+   环境是该文件声明的 SubOS:文件的每张表都生效;清单自己的 `[xlings.dependencies]` 是图陈述的工具,
+   按载荷路径排在环境的 `bin` 之前,**禁止**写进那个环境的状态或该文件。
+3. 实现**禁止**写该文件与它的锁。文件不存在、读不了,或锁不满足它时,构建**必须**在安装任何东西之前
+   拒绝,理由 `environment-declaration`,并给出 `xlings install`;没有锁时按约束解析,**禁止**写锁。
+4. 该 SubOS 的状态属于写它的 home:provider 是机器上的 xlings 时在文件旁的 `.xlings/`,与在该目录中
+   运行的 xlings 命令同一份;provider 是 mcpp 的 registry 时在 `<工程>/.mcpp/.xlings/`。规划
+   (`mcpp emit build-database`)**禁止**写进工程。
+5. 工程根目录有 `xlings.toml` 而清单没有 `[xlings]` 表时,它**禁止**被当作构建的环境;实现**必须**
+   说明一次(`xlings-toml-unused`)并给出采用它的写法。
+
+**状态:已实现**(mcpp >= 2026.12.20.1,设计 2026-12-18 §5.7)。
 
 ## 5. 命名规约
 
@@ -594,11 +617,11 @@ mcpp 2026.9.26.2,#703)。**
 
 ### 8.2 可赋值宏
 
-`[defines.<MACRO>]` 声明一个可赋值宏。`MACRO` **必须**是 C 标识符。表的键是 `type`、`default`、`suffix`、`min`、`max`、`scope`、`values`。`type` **必须**是 `integer`、`string` 或 `enum`。`default` **必须**写出。`suffix` 只用于 `integer`,**必须**匹配 `[A-Za-z][A-Za-z0-9]*`。`min` 与 `max` 是闭区间,只用于 `integer`,`min` **禁止**大于 `max`。`scope` 是 `interface`(缺省)或 `private`。`enum` **必须**写出 `values`,`default` **必须**是其中之一。
+`[defines.<MACRO>]` 声明一个可赋值宏。`MACRO` **必须**是 C 标识符。表的键是 `type`、`default`、`suffix`、`min`、`max`、`scope`、`values`。`type` **必须**是 `integer`、`string` 或 `enum`。`default` **必须**写出;它是该类型的值,或 `false`:宏的值域含「未定义」,无人赋值时不定义(mcpp >= 2026.12.20.1,mcpp#1096)。`suffix` 只用于 `integer`,**必须**匹配 `[A-Za-z][A-Za-z0-9]*`。`min` 与 `max` 是闭区间,只用于 `integer`,`min` **禁止**大于 `max`。`scope` 是 `interface`(缺省)或 `private`。`enum` **必须**写出 `values`,`default` **必须**是其中之一。
 
 `[build] defines`、feature 的 `defines` 与 `[target.<selector>.build] defines` 仍是 §8 的固定宏数组。可赋值宏的名字与这些条目的宏名相同是 `define-owner`。
 
-依赖边上的 `defines` 是宏名到值的表。值是 TOML 整数或字符串。未写出的宏不参加合并。包未声明该宏是 `define-unknown`。类型不符、超出 `min` 或 `max`、渲染后的词含空格、制表符或换行,是 `define-value`。字符串内的 `=` 保留。
+依赖边上的 `defines` 是宏名到值的表。值是 TOML 整数、字符串或 `false`(不定义该宏)。`false` 只对缺省为 `false` 的宏成立;缺省是一个值的宏总被定义,对它写 `false` 是 `define-value`(mcpp >= 2026.12.20.1)。「未定义」与其它值一样参加相等的合并。未写出的宏不参加合并。包未声明该宏是 `define-unknown`。类型不符、超出 `min` 或 `max`、渲染后的词含空格、制表符或换行,是 `define-value`。字符串内的 `=` 保留。
 
 `[target.<selector>.defines.<MACRO>]` **可以**改写 `default`、`min`、`max`,**禁止**改写其余键;改写其余键是 `define-owner`。未命中的条件不参加合并。多个命中的补丁以后一个为准。声明本身不成立(类型、缺省、`suffix`、`scope`、`min` 与 `max`)是 `define-owner`,即使该宏没有进入声明表。
 
@@ -616,11 +639,11 @@ mcpp 2026.9.26.2,#703)。**
 
 整数渲染为十进制数字与 `suffix` 的拼接。字符串与枚举渲染为声明的文本。诊断里的整数不带 `suffix`,字符串加引号;`mcpp why` 打印渲染后的词。
 
-解析在目标侧阶段结束时完成,在模块扫描与实例摘要之前。每个宏以一个词 `-DNAME=text` 进入该包自己的 C 与 C++ 编译,包括缺省。同一宏名上已有的单词 `-D` 或 `/D` 被替换。`scope` 为 `interface` 且渲染结果不同于缺省时,同一词进入使用需求;缺省或 `private` 不进入。然后使用需求按既有规则重算一次。
+解析在目标侧阶段结束时完成,在模块扫描与实例摘要之前。每个宏以一个词 `-DNAME=text` 进入该包自己的 C 与 C++ 编译,包括缺省。同一宏名上已有的单词 `-D` 或 `/D` 被替换。解析为未定义的宏不写 `-D`,同名已有的 `-D` 或 `/D` 被移除(mcpp >= 2026.12.20.1)。`scope` 为 `interface` 且解析结果不同于缺省时,同一词进入使用需求;缺省、未定义或 `private` 不进入。然后使用需求按既有规则重算一次。
 
 锁文件不增加字段。`--locked` 仍核对解析,不核对这张表。
 
-`mcpp why defines` 是文本:每个已解析的宏一行,写包的限定名、宏、渲染后的词与来源(`default`、`decision`、`request`);没有可赋值宏时写 `(no assignable macro)`。它不进入 `all`。JSON 仍没有这张表的形状。
+`mcpp why defines` 是文本:每个已解析的宏一行,写包的限定名、宏、渲染后的词(未定义写作 `false`)与来源(`default`、`decision`、`request`);没有可赋值宏时写 `(no assignable macro)`。它不进入 `all`。JSON 仍没有这张表的形状。
 
 发布时,不相等的决定拒绝发布(`define-decision`);边上的值不合法拒绝发布(`define-value`)。已经相等的决定,只在成员自己的边的文本与工作空间不同时写到成员的边上。
 
@@ -660,9 +683,11 @@ mcpp 2026.9.26.2,#703)。**
 1. 工作空间成员**必须**恰好接收一次 `[workspace.package]`、`[workspace.build]` 与
    `x.workspace = true` 条目的继承,无论它是命令构建的包、带 `[package]` 的工作空间根
    自己的 `path` 依赖所到达的成员、另一个成员的 `path` 依赖、通过 `git` 引用的托管在
-   git 上的工作空间的成员,还是索引包归档内的成员(描述符的 `mcpp` 字段指向该成员的
-   清单)。后两种情况按该成员所在仓库或归档的工作空间根继承,相对路径以该根为锚点;
-   在归档内查找工作空间根时**禁止**越出该版本的安装根。工作空间的上下文(它是哪个
+   git 上的工作空间的成员,索引包归档内的成员(描述符的 `mcpp` 字段指向该成员的
+   清单),还是工作空间之外的工程或构建程序经 `path` 到达的成员。后三种情况按成员自己的
+   工作空间继承:自成员的目录向上、在它的容器(git 检出,索引归档的安装根,否则文件系统)
+   之内最近的、`members` 列出它的工作空间根,相对路径以该根为锚点;在归档内查找工作空间根时
+   **禁止**越出该版本的安装根(经 `path` 到达的成员 mcpp >= 2026.12.20.1,mcpp#1099)。工作空间的上下文(它是哪个
    工作空间、工作空间根在哪里)取决于清单**在哪里**,与命令走的是哪条分支无关——带
    `[package]` 的工作空间根按自身构建时,同样要在解析任何依赖之前建立这一上下文。
    `-p`/`--package` 首先按成员的包身份(限定名 `<namespace>.<name>`,其次是裸包名)
@@ -675,7 +700,9 @@ mcpp 2026.9.26.2,#703)。**
 3. 继承**必须**在 `defines` 展开之前、在清单被固定进构建图之前完成。实现**必须**拒绝
    把含有未展开 `defines` 的清单固定进构建图,并报告内部错误。
 4. 可继承的 `[build]` 键集合只陈述一次。解析、已知键检查与报错文本**必须**取自同一
-   陈述。
+   陈述。`[workspace.build]` 与 `[build]` 的这些键**必须**由同一个读取函数读取:一种写法在两张表里
+   同样成立(`cxx_runtime` 的表形式及其按角色的值随继承到达成员),值的类型不对是加载错误,**禁止**
+   当作未写出(mcpp >= 2026.12.20.1,mcpp#1091)。
 5. 读取成员清单的每一条命令**必须**读取继承后的有效清单。
 6. 一个包的私有构建需求,包括它的 `include_dirs` 与 `include_dirs_after`,**禁止**到达
    另一个包的编译单元。使用需求只从依赖流向它的消费者,**禁止**从消费者流入依赖。
@@ -736,6 +763,9 @@ mcpp 2026.9.26.2,#703)。**
     `mcpp index update`)**必须**拒绝,只读索引文件的 `mcpp add` 不登记,不受此限。消息写出两项、该位置与修正,原因
     token 为 `index-location-named-twice`(docs/50)。**已实现**(mcpp >= 2026.11.22.1;此前到提供者安装时
     才以 ambiguous 失败,不指明两项)。
+    `[indices]` 的一项以 `path` 指向一个目录时,它提供整个命名空间;写 `overlay = true` 时它只提供
+    目录所含的包,命名空间的其余部分按没有这一项时的来源回答,两处都提供的包**必须**被拒绝,点名该项
+    (mcpp >= 2026.12.20.1,mcpp#1080)。`overlay` 只属于 `path` 项;索引项之外的键**必须**被报告。
 13. **按位置读取(兼容,自 mcpp 2026.10.10.1 弃用,自 mcpp 2027.1 移除;docs/51 的弃用登记表,
     `workspace-position`)。** 工作空间根上没有 `[workspace.X]` 写法的 `[toolchain]`、
     `[indices]`、`[profile.<name>]`、`[target.<triple>]` 标量行与 `[xlings]`、
@@ -759,7 +789,9 @@ mcpp 2026.9.26.2,#703)。**
     `obj/<包>/<摘要>/`,BMI 在 BMI 目录的 `<包>/<摘要>/`。摘要**必须**是包的配置的函数:声明的
     标志与宏、展开后的包含目录、按 glob 的规则(以规则本身,而不以它匹配到的单元)、生效的特性、
     语言标准,以及它所导入模块的各包的摘要;单元的集合与单元的输出路径**禁止**进入,版本与编译器
-    的构建号**禁止**进入。实例目录的摘要与缓存键的配置部分由同一个函数产生(2026.11.21.1,mcpp#986)。
+    的构建号**禁止**进入。包的构建程序写出的单元,其所在的程序输出目录以第 18 条的角色写法进入摘要
+    (mcpp >= 2026.12.20.1,mcpp#1101):两个选择给程序两个目录时,包是两个实例,一个 BMI 路径不会由两处的
+    分区写出。实例目录的摘要与缓存键的配置部分由同一个函数产生(2026.11.21.1,mcpp#986)。
     可赋值宏解析后的词是这些标志之一,在采样之前折入(§8.2)。
     因此不同命令或选择对同一个包请求的不同 feature 各自占有一个实例,交替执行时不重新编译;特性
     相同时 `mcpp build` 与 `mcpp test` 共用一个实例。实现以 `instances.tsv` 记录每个实例最近被
@@ -811,6 +843,13 @@ mcpp 2026.9.26.2,#703)。**
     要求,C 单元之间没有这种耦合,包的 C 编译词是包自己的。profile 中这些键与 `opt`、`debug`、`lto`、`strip`、
     `ndebug`、`trim_paths`、`bmi_cutoff`、`split_debuginfo`、`dependency_linkage`、`dependency_debug` 之外的键
     **必须**被报告并忽略。使用 `dialect_cxxflags` 的清单应当陈述 mcpp 下限:更早的版本不读这个键。
+25. **依赖头目录的属性由来源决定(mcpp >= 2026.12.20.1,mcpp#1095)。** 来源不可变的依赖(索引的版本、git 的提交)的
+    包含目录,与它经使用需求带来的目录,以系统头进入消费方的编译:GCC 与 clang 为 `-isystem`,`cl.exe` 为
+    `/external:I` 加 `/external:W0`,排在全部 `-I` 之后;层的供给者的目录同为系统头,排在依赖的之后、工具链
+    自带的之前,标准库模块的预编译用同一组目录。路径依赖与工作空间成员是工程自己的代码,保持 `-I`,它带来的
+    目录保持到达时的属性。没有新键;要看依赖头文件中的诊断,在 `[build]` 中写 `-Wsystem-headers`。系统目录
+    中有工程自己的树(经路径读入的层的供给者)时,该单元的依赖文件记录系统头(`-MD`),这些头文件的改动
+    仍使单元重新编译。
 
 **状态:已实现(第 1 至 7 条 mcpp 2026.9.25.1;第 8 至 10 条 mcpp 2026.9.27.1,mcpp#713、
 #714、#710;第 10 条的 `dialect_cxxflags` 为 mcpp 2026.9.28.1,#717;第 1 条的根包、第 10 条的
@@ -1045,7 +1084,7 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
    **规范形式**(mcpp#1043,2026.12.6.1 起):同一张表中一个键在点号边界上是另一个键的真前缀时,较短的键写为带引号的键,
    其余的键不加引号;`a.b` 与 `a.b.c`、`a.b.x` 共存时只有 `"a.b"` 加引号。`mcpp add` 写出这一形式,必要时改写表中已有的
    前缀键;此前写出的、给较长的键加引号的形式照常读取。`mcpp add <索引>:<名>`(提供者的包,如 `xim:fx`)写入
-   `[xlings.workspace]`,`--when <build|run|dev>` 写出该条目的 `when`;`--dev`、`--build` 用于提供者的包,`--when` 用于
+   清单已有的 `[xlings.dependencies]` 或 `[xlings.workspace]`,两张都没有时写入 `[xlings.dependencies]`(§4.9),`--when <build|run|dev>` 写出该条目的 `when`;`--dev`、`--build` 用于提供者的包,`--when` 用于
    mcpp 包,都是用法错误。不带版本时写入索引为本系统发布的最新版本的确切版本号;`<名>@` 陈述了版本却没有给出,是用法
    错误(退出码 2)。
 3. 清单是 TOML 1.0:同一个键定义两次、点号键或表头伸入内联表、一个键既是值又是另一个键的表,都**必须**作为错误
@@ -1064,6 +1103,20 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 
 **状态:已实现**(mcpp 2026.11.27.1,mcpp#962、#964、#993;第 2 条的完整身份与名字次序 mcpp 2026.12.4.1;第 2 条的
 规范形式与提供者的包、第 3 条的重复定义 mcpp 2026.12.6.1,mcpp#1043)。
+
+## 18. 特性向依赖的转发
+
+1. 特性以 `<依赖>/<特性>` 记号打开本包某个依赖的特性,按第一个 `/` 切分。`<依赖>` 是本清单某张依赖表所写的键
+   (`[dependencies]`、`[build-dependencies]`、`[dev-dependencies]`、`[feature-deps.<f>]`,任一行),不是包的规范名。
+   表形式的 `forward` 只容纳此类记号;两种形式的隐含特性中带 `/` 的记号是同一个转发,不是本包的特性。
+2. `forward` 中不含 `/`、或任一半为空的记号**必须**在加载时被拒绝,并指名该特性。
+3. 转发只在其特性激活时生效:被转发的特性在依赖解析之前加入通往该依赖的边的请求,因此该依赖为这个特性声明的
+   `[feature-deps]` 与转发同样展开;边上的 `default-features = false` 不抑制它。转发**禁止**把依赖引入依赖图:只在
+   `[feature-deps.<f>]` 下声明的依赖,在 `<f>` 未激活时不受指向它的转发影响。
+4. 键不被任何依赖表声明时报告,`--strict` 下拒绝;依赖声明了 `[features]` 而未声明被转发的特性时,按请求未声明特性的
+   规则报告。
+
+**状态:已实现**(转发 mcpp#243;依赖表的全集 mcpp#647;第 2 条 mcpp 2026.12.20.1)。
 
 ## 变更记录
 
@@ -1104,4 +1157,6 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.33 | 2026-12-06 | mcpp 2026.12.6.2(mcpp#1045):§12 第 3 条根的 `override = true` 包括本次构建选中的成员的依赖表,两处不同的覆盖拒绝。 |
 | 1.34 | 2026-12-09 | mcpp 2026.12.9.1(mcpp#1066、#1065):新增 §8.2 可赋值宏;§9 第 15 条 `defines` 被继承;第 17 条解析后的词进入实例摘要;第 18 条继承的 `PATH` 后缀不进入 home 输出目录的键,点名的变量进入。§7 补第 24、25 条判据。 |
 | 1.35 | 2026-12-16 | mcpp 2026.12.18.1(mcpp#1071):新增 §8.3 互斥特性组(`[feature-mutex-groups.*]`、`[target.<selector>.feature-mutex-groups.*]`、`override = true` 裁决与 `[decisions]`,延迟 `[feature-deps]` 展开与五类拒绝记号);§12 第 3 条补充根级 `override = true` 的相对 `path` 锚点与同源不同 `features` 条目保留规则;§7 补第 26 条判据。 |
+| 1.36 | 2026-12-18 | mcpp 2026.12.20.1:§8.2 的值域可以含「未定义」,写作 `false`;未定义的宏不写 `-D`,对缺省为值的宏写 `false` 是 `define-value`(mcpp#1096);§9 第 4 条:`[workspace.build]` 与 `[build]` 由同一个读取函数读取,类型不对是加载错误(mcpp#1091);§9 第 1 条:经 `path` 到达而不属于构建所在工作空间的成员,按它自己的工作空间继承(mcpp#1099);§9 第 17 条:构建程序的输出目录进入实例摘要(mcpp#1101);§9 第 25 条:依赖头目录的属性由来源决定(mcpp#1095);§9 第 12 条:`[indices]` 的覆盖项(mcpp#1080);§18:特性向依赖的转发成文,`forward` 中不是 `<依赖>/<特性>` 的记号在加载时被拒绝。 |
+| 1.37 | 2026-12-19 | mcpp 2026.12.20.1(设计 2026-12-18 §5.7):新增 §4.9,`[xlings.dependencies]` 为规范表名,`[xlings.workspace]` 是同一张表的早先名字;`subos = { path }` 以 xlings 的工程文件为环境,实现不写该文件与锁,状态随 provider;根目录的 `xlings.toml` 不被猜测采用。§17 第 2 条随之更正。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |

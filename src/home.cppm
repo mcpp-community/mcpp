@@ -105,7 +105,7 @@ namespace {
 
 std::filesystem::path default_home() {
     // Windows: %USERPROFILE%\.mcpp   POSIX: $HOME/.mcpp
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (auto e = mcpp::invocation::get("USERPROFILE"))
             return std::filesystem::path(*e) / ".mcpp";
     }
@@ -118,19 +118,27 @@ std::filesystem::path default_home() {
 
 // Resolve MCPP_HOME, in priority order:
 //   1. $MCPP_HOME env var (explicit override — used by CI / dev / multi-instance)
-//   2. <binary-dir>/.. — self-contained mode, when mcpp lives at
-//      <root>/bin/mcpp. Release tarballs and `xlings install mcpp`
-//      use this layout; the unpacked tree IS the home. Dev builds
-//      live under target/<triple>/<fp>/bin/mcpp, which is the same
-//      "in a bin/ dir" shape — so we additionally exclude any path
+//   2. the tree a package unpacked — self-contained mode, when mcpp lives
+//      at <root>/bin/mcpp, or, as an ok image a runner starts, at
+//      <root>/lib/<arch>/mcpp.oke beside the launcher in <root>/bin (the
+//      openkal bundle, design 2026-12-18 §5.6). The unpacked tree IS the
+//      home. Dev builds live under target/<triple>/<fp>/bin/mcpp, which is
+//      the same "in a bin/ dir" shape — so we additionally exclude any path
 //      with a "target" ancestor as mcpp's own dev convention.
 //   3. fallback to $HOME/.mcpp (%USERPROFILE%\.mcpp on Windows).
 namespace {
+// The root of the tree this mcpp was unpacked in, by its own file's place; empty when it is in none.
+std::filesystem::path unpacked_root(const std::filesystem::path& exe) {
+    const auto dir = exe.parent_path();
+    if (dir.filename() == "bin") return dir.parent_path();
+    const bool image = mcpp::invocation::self_command().size() > 1;
+    if (image && dir.parent_path().filename() == "lib") return dir.parent_path().parent_path();
+    return {};
+}
+
 std::filesystem::path portable_root() {
     auto exe = mcpp::invocation::self_exe_path();
-    if (exe.has_parent_path() && exe.parent_path().filename() == "bin") {
-        auto candidate = exe.parent_path().parent_path();
-
+    if (auto candidate = unpacked_root(exe); !candidate.empty()) {
         // Disqualify self-contained mode for two cases:
         //   a) Dev builds: .../target/<triple>/<fp>/bin/<exe>
         //   b) xlings packages: .../data/xpkgs/xim-x-mcpp/<ver>/bin/mcpp
@@ -207,7 +215,7 @@ std::expected<std::filesystem::path, std::string> absolute_home(const std::files
 bool contains_path(const std::filesystem::path& parent, const std::filesystem::path& child) {
     // Case folding matters even for a not-yet-created Windows destination.
     auto p = spelling(parent), c = spelling(child);
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // Existing ancestors use filesystem identity, including Unicode case
         // and directory aliases; ASCII folding alone does not cover those.
         for (auto ancestor = child; !ancestor.empty();) {
@@ -287,7 +295,7 @@ std::expected<Selection, std::string> choose(const std::filesystem::path& target
     if (target.empty()) return std::unexpected("--home requires a non-empty directory");
     if (original_source() == "user") {
         auto user = mcpp::invocation::get("HOME");
-        if constexpr (mcpplibs::os::is_windows) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             if (auto profile = mcpp::invocation::get("USERPROFILE")) user = profile;
         }
         if (!user)
@@ -344,7 +352,7 @@ std::expected<void, std::string> save(const Selection& selected) {
 
 std::filesystem::path system_config_file() {
     if (auto e = mcpp::invocation::get("MCPP_SYSTEM_CONFIG")) return std::filesystem::path(*e);
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         return std::filesystem::path(mcpp::invocation::get("ProgramData").value_or("C:\\ProgramData")) / "mcpp" / "config.toml";
     }
     return "/etc/mcpp/config.toml";
@@ -379,10 +387,10 @@ std::string toml_string(const std::filesystem::path& file, std::string_view tabl
 
 std::filesystem::path system_root() {
     if (auto h = toml_string(system_config_file(), "system", "home"); !h.empty()) return std::filesystem::path(h);
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         return std::filesystem::path(mcpp::invocation::get("ProgramData").value_or("C:\\ProgramData")) / "mcpp";
     }
-    if constexpr (mcpplibs::os::is_macos) return "/Library/Application Support/mcpp";
+    if (mcpplibs::os::host() == mcpplibs::os::platform::macos) return "/Library/Application Support/mcpp";
     return "/var/lib/mcpp";
 }
 

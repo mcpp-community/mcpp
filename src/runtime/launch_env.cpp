@@ -14,7 +14,7 @@ namespace mcpp::runtime::launch_env {
 
 namespace os = mcpplibs::os;
 
-std::string path_list_separator() { return std::string(1, os::path_list_separator); }
+std::string path_list_separator() { return std::string(1, os::conventions().path_list_separator); }
 
 const std::string& inherited_path() {
     static const std::string path = os::env::get("PATH").value_or("");
@@ -22,14 +22,14 @@ const std::string& inherited_path() {
 }
 
 std::string runtime_library_path_key() {
-    if constexpr (os::is_windows) return "PATH";
-    else if constexpr (os::is_linux) return "LD_LIBRARY_PATH";
+    if (os::host() == os::platform::windows) return "PATH";
+    else if (os::host() == os::platform::linux) return "LD_LIBRARY_PATH";
     else return "";
 }
 
 std::string host_tool_runtime_library_path_key() {
-    if constexpr (os::is_macos) return "DYLD_LIBRARY_PATH";
-    else if constexpr (os::is_linux) return "LD_LIBRARY_PATH";
+    if (os::host() == os::platform::macos) return "DYLD_LIBRARY_PATH";
+    else if (os::host() == os::platform::linux) return "LD_LIBRARY_PATH";
     else return "";
 }
 

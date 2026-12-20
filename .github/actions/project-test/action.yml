@@ -59,6 +59,17 @@ runs:
         restore-keys: |
           mcpp-project-home-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}-
 
+    # A runner that already has xlings keeps it; otherwise the newest release.
+    - name: Look for xlings
+      id: xlings-present
+      shell: bash
+      run: |
+        if command -v xlings > /dev/null 2>&1; then echo "found=true" >> "$GITHUB_OUTPUT"; else echo "found=false" >> "$GITHUB_OUTPUT"; fi
+
+    - name: Install xlings
+      if: steps.xlings-present.outputs.found != 'true'
+      uses: openxlings/setup-xlings@v1
+
     - name: Install mcpp
       shell: bash
       env:
@@ -66,11 +77,6 @@ runs:
         XLINGS_NON_INTERACTIVE: '1'
       run: |
         set -euo pipefail
-        if ! command -v xlings > /dev/null 2>&1; then
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
-          echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.xlings/subos/current/bin:$PATH"
-        fi
         spec=mcpp; [ "$VERSION" = latest ] || spec="mcpp@$VERSION"
         for attempt in 1 2 3; do
           xlings update > /dev/null 2>&1 || true

@@ -34,6 +34,13 @@ mcpp 把所有工具链装进同一个沙盒目录（`~/.mcpp/registry/data/xpkg
   静态链接），说明 MSVC ABI 缺的是哪一半（Visual Studio 的 C++ 工具或 Windows SDK）
   以及查找过的位置，并把这一对记为本机默认值。两半都齐备之后，
   `mcpp toolchain default llvm@23.1.3` 把本机切换到 MSVC ABI。
+- ARM64 上的 Windows *（2026.12.20.1+）* 有可用 MSVC 时使用 `msvc@system`，即 Visual Studio
+  自己的编译器（`Hostarm64/arm64`），面向 MSVC ABI（`aarch64-windows-msvc`）：clang 23.1.3
+  对该目标预编译不了 Visual Studio 2026 的 STL（MSVC 14.52）的 `std` 模块（`declaration of
+  '_alloca' in the global module follows declaration in module std`，LLVM 的缺陷）；同一 STL
+  面向 x86_64 可以构建。没有可用 MSVC 时使用原生的 `llvm@23.1.3`，
+  target 为 `aarch64-windows-gnu`（MinGW-w64 base 包：UCRT、libc++，默认静态链接）；除非声明
+  （`gcc@17.0.0-<日期>`，见下文），那里不使用 GCC 载荷。
 - Android（Termux）使用 GNU/Linux 在同一架构上的默认值：aarch64 上为
   `llvm@23.1.3` 加受管 glibc。需要 Android 10 或更高版本（shell 以 `/bin/sh` 取得），
   以及 xlings 2026.10.10.2 或更高版本，它在不能创建硬链接的应用沙箱中解包载荷。
@@ -111,8 +118,14 @@ $ mcpp toolchain install llvm 23.1.3
 族名（`gcc@16.1.0`、`llvm@23.1.3`）是简写。它在某台主机上为某个目标安装索引里的哪个包，是数据：
 `modules/toolchain-model/data/builtin.toml` 的 `[[toolchain.payload]]` 条目，按序尝试，取第一条在本机服务该目标的。
 Linux x86_64 上为 `x86_64-linux-musl` 的 `gcc` 是 `musl-gcc`，其他主机上是 `x86_64-linux-musl-gcc`；为
-`x86_64-windows-gnu` 的 `gcc` 在 Windows 上是 `mingw-gcc`，其他主机上是 `mingw-cross-gcc`。条目陈述的载荷名
+`x86_64-windows-gnu` 的 `gcc` 在 Windows 上是 `mingw-gcc`，其他主机上是 `mingw-cross-gcc`；为 `aarch64-windows-gnu` 的
+`gcc` 是 `arm-mingw-gcc`，即 Arm 的 Windows on Arm64 GNU 工具链（周快照，以版本 `gcc@17.0.0-<日期>` 固定；异常为 SJLJ），
+在 Windows on ARM64 上运行；Arm 为 Linux 与 macOS arm64 构建的交叉工具链依赖宿主的库（glibc 2.38、libz 与 libzstd；
+Homebrew 的 libzstd），不作为载荷 *（2026.12.20.1+）*。条目陈述的载荷名
 （`musl-gcc@16.1.0`、`emsdk@6.0.9`）可直接使用，`mcpp toolchain list` 也经同一组条目识别已安装的载荷。
+
+平台包以同样的键陈述自己的条目（`[[platform.payload]]`，[35 —— 平台](35-platforms.md)）；选择了该平台的构建先询问它的条目，
+再询问内置条目，因此一个编译器的发行版不需要新的 mcpp 即可服务一个目标 *（2026.12.20.1+）*。
 
 族的版本属于索引而不属于引擎：索引发布之后，清单或 `--toolchain` 直接写它，不需要新的 mcpp。部分版本取该系列最新的正式版
 （`gcc@16.2` 即 16.2.0）。主干快照按 GCC 自报的形式写作 `<major>.0.0-<YYYYMMDD>`；日期是预发布段，因此 `gcc@17` 不选中它，
@@ -1067,18 +1080,19 @@ mcpp build --managed-only          # 或 MCPP_MANAGED_ONLY=1
 
 | 项 | 到达方式 | 不在生态里的理由 |
 |---|---|---|
-| **xlings 自己** | 随 mcpp 自己的载荷捆绑（`[xlings] binary = "bundled"`，默认值）。`"system"` 才会去查 PATH。 | 自举：总得有东西去取第一个包。默认是捆绑的那份，所以走宿主是用户主动做出的一个选择，不是一次兜底。 |
+| **机器上的 xlings** | 仅当一个 home 的提供者是它时（`[xlings] provider = "xlings"`，在 home 初始化时决定一次；[25](25-home-indices-and-store.md) §5）。否则 registry 由 mcpp 链入的 libxlings 写，没有 xlings 程序参与 *（2026.12.20.1 起）*。 | 用户自己的 xlings home 被复用，而不是再建一份。这个决定被记录，程序在每次运行时按 mcpp 的需求表核对。 |
 | **一个 Apple SDK** | 经 `xcrun` 定位，从不安装 | 不可再分发。没有东西可以打包，而拒绝会在解析任何载荷之前就点名它。 |
 | **iOS 模拟器运行时** | `simctl`，经由 `xim:apple-simulator-tools` | 同上。 |
 | **一个汇编器（`nasm`）** | 先取被钉住的 `xim:nasm`；只有那条路服务不了时才取宿主的，且**在构建报告里点名**用到的是哪一个 | 一台离线、但本来就装了可用汇编器的机器仍然能构建。它此前是反过来的——见下文。 |
 | **PATH 上的 C++ 编译器（`$CXX`，否则 `g++`）** | 只有 `mcpp self env` | 那个命令的职责就是报告宿主的状况。`mcpp self doctor` 报告的是当前目录下构建解析出的工具链（2026.10.17.1）。构建这条路上，在每一个到得了这个探针的分支上都从解析出的载荷设定编译器，载荷解析不了时**拒绝**，而不是落到 PATH。 |
-| **一个命令解释器（`/bin/sh`，Windows 上是 `cmd.exe`）** | `[hooks]` 走 `run_shell_deadline`，xlings CLI 走 `run_streaming_bounded`，还有一个分离式的代码生成命令 | 一条 hook 是**用户自己**用 shell 语法写下的那一行。自带一个 shell 会改变那一行被解读所用的语言，所以这里依赖的不是一个能打包的工具，而是宿主对那一行含义的约定。 |
+| **一个命令解释器（`/bin/sh`，Windows 上是 `cmd.exe`）** | `[hooks]` 走 `run_shell_deadline`，xlings CLI 走 `run_streaming_bounded`，还有 POSIX 上分离式的代码生成命令（Windows 上它与 ninja 的规则一样直接交给 CreateProcess，2026.12.20.1 起） | 一条 hook 是**用户自己**用 shell 语法写下的那一行。自带一个 shell 会改变那一行被解读所用的语言，所以这里依赖的不是一个能打包的工具，而是宿主对那一行含义的约定。 |
 | **MSVC 工具集与 Windows SDK** | 用户点名的 `msvc@system`；在机器上找到的 pin 版本 `msvc@<toolset>`；或者一个受管工具集旁边没有 SDK 载荷时 | 不可再分发，与 Apple SDK 同一类。受管工具集**绑定**自己的 SDK，即使 `WindowsSdkDir` 被设置也不理会——一个环境能覆盖的 pin 就不是 pin；回落到机器自己那份能用，但不可复现，因此会带一句说明（`SdkChoice::note`，调用方必须把它呈现出来）。 |
 
 这张表意在穷举，而它是**推导出来的**，不是靠记忆写出来的。四次扫描 `src/`
-与 `modules/` 就能重新得到它。每一处 `fs::which` 调用——恰好五处，每一处都
-对应上面的一行：`toolchain/probe` 取 `$CXX`，`config` 与
-`fallback/xlings_binary` 里的两处取 xlings，`xlings/xlings` 取汇编器。每一个
+与 `modules/` 就能重新得到它。每一处按 PATH 的查找（`invocation::which`）——
+或对应上面的一行，或是 `[build] allow_host_tools` 准许的工具（ninja、patchelf），
+或是用户以名字写出的程序（本地工具链、程序来源、运行器）：`toolchain/probe` 取
+`$CXX`，`provider/decision` 取 xlings，`xlings/xlings` 取汇编器。每一个
 以 `/usr`、`/bin`、`/opt`、`/etc` 为根的字符串字面量。每一处 `cmd.exe` 与
 `COMSPEC` 的使用。以及每一个读取宿主工具链所设变量的
 `getenv`——`CXX`、`SDKROOT`、`WindowsSdkDir`、`WindowsSdkVersion`、
@@ -1144,15 +1158,17 @@ cxxflags = ["-idirafter", "/usr/include"]
 
 ### 这条路新增的宿主面，具名且有界
 
-两项，都只在 macOS 上，都落在「一个只存在于它自己那个操作系统上的专有运行时」
-这一类里：
+四项，都只在 macOS 上，都落在「一个只存在于它自己那个操作系统上的专有运行时」
+这一类里；后两项只服务真机行：
 
 | 项 | 经由 | 被允许的依据 |
 |---|---|---|
 | iPhoneOS / iPhoneSimulator SDK | `xcrun` | 不可再分发；没有东西可以打包 |
 | 模拟器运行时 | `simctl`，经由 `xim:apple-simulator-tools` | 同上 |
+| 签名（真机行） | `codesign`，经由插件 `dist-apple` | 同上：Apple 的工具，开发者身份在钥匙串里 |
+| 设备 | `devicectl`，经由 `xim:apple-device-tools`（`devicectl-run`） | 同上；属于 Xcode |
 
-其余一切都来自生态：编译器、C++ 运行时、链接器与打包。这两项都不是通过一次
+其余一切都来自生态：编译器、C++ 运行时、链接器与打包。这几项都不是通过一次
 兜底到达的——每一项都是被有意请求的，而它的缺失会是一次点名它的拒绝：
 
 ```
@@ -1255,6 +1271,12 @@ mcpp 向 clang 驱动询问 `std` 模块源码的位置：先问模块清单
 目录）或目标基底之内的答案；`[build] allow_host_libs = true` 时任何答案都被采用，宿主的编译器
 （既非托管、也非以路径点名）不受此限。落在其外的答案不被采用，转问下一个问题；没有答案被采用时，
 `import std` 被拒绝，并列出每个未被采用的答案（2026.12.4.1+）。
+
+GCC 的 `std` 模块源码先在驱动上一级的 `include/c++/<version>/` 下查找，驱动名为
+`<triple>-g++` 时再在 `<triple>/include/c++/` 下查找；两处都没有时，向驱动询问 libstdc++
+的模块清单（`-print-file-name=libstdc++.modules.json`，GCC 15 及之后），由其 `source-path`
+给出该文件（2026.12.20.1+）。头文件位于 `lib/gcc/<triple>/<version>/include/c++/` 的工具链
+由清单回答，Arm 为 `aarch64-windows-gnu` 提供的 GCC 即是如此。
 
 ## 项目级版本锁定
 
@@ -1607,9 +1629,12 @@ libstdc++ 符号被抢占。因此在 ELF 上，一个没有人为它声明契�
 捕获，两个 `std::error_code` 的 category 比较也不相等；当所有角色都写
 `cxx_runtime = "host-coupled"` 时，两者都成立。默认值不变——它是今天每个
 macOS 构建的形态——但当一次构建的程序加载了本次构建产出的 C++ dylib 时，
-会被告知一次（`build/cxx-runtime-identity`）：当对象以异常的形式、或以
-按身份比较的 libc++ 值的形式跨越这条边界时，应当为整个进程声明同一份
-运行时。
+会被告知一次（`build/cxx-runtime-identity`）：让这类对象留在一个映像之内。
+`host-coupled` 让整个进程只有一份运行时，但它以工具链的 libc++ 头文件编译、
+链接系统的 `libc++.1.dylib`，于是用到系统 libc++ 没有的东西的程序链接失败
+（mcpp#1091，LLVM 23）。SDK 自己的头文件构建不了工具链的 `std` 模块（Xcode 16.4
+与 LLVM 23：缺 `<flat_map>`），所以在 macOS 上没有一个契约让同一份运行时配上它
+自己的头文件；提示写出 host-coupled 及其限制，而不把它当作出路 *(2026.12.20.1 起)*。
 
 **依赖的共享库之上，C++ 运行时是一个包时**(mcpp
 2026.9.15.2+）。当依赖图中有一个包提供 C++ 层（`llvm.libcxx`，见

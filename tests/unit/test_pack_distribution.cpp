@@ -251,7 +251,10 @@ UTest the_windows_launcher_is_a_program{"PackDistribution/TheWindowsLauncherIsAP
     const auto src = d::exe_launcher_main(l);
     expect(ne(src.find("import mcpplibs.os;"), std::string::npos)) << src;
     expect(ne(src.find("os::env::image()"), std::string::npos)) << src;
-    expect(ne(src.find("PROCESSOR_ARCHITEW6432"), std::string::npos)) << src;
+    // The machine's architecture is the system's answer (IsWow64Process2), not the
+    // environment a translated program is given on Windows on ARM64.
+    expect(ne(src.find("os::machine::arch()"), std::string::npos)) << src;
+    expect(eq(src.find("PROCESSOR_ARCHITE"), std::string::npos)) << src;
     expect(ne(src.find("R\"mcpp(--say=\"50%\")mcpp\""), std::string::npos)) << src;
     // One program for every set of legs: the entry's name, the architectures
     // the directories under `lib/`.
@@ -301,6 +304,33 @@ UTest a_posix_launcher_runs_through_a_link{"PackDistribution/APosixLauncherRunsT
     // (macOS's temporary directory is under a link, /var -> /private/var).
     expect(eq(slurp(out), std::format("--image={}|a b|c|",
                                       (fs::canonical(pkg) / "lib" / arch / "hello.oke").string())));
+    // mcpp#1090: with the runner's `argv0` words the runner is told the name the
+    // launcher was started under -- the link's, not the launcher's own.
+    l.argv0 = { "--argv0={}" };
+    write(pkg / "bin/hello", d::posix_launcher(l));
+    fs::permissions(pkg / "bin/hello", fs::perms::owner_all, fs::perm_options::add);
+    const auto named = std::system(std::format("PATH='{}':\"$PATH\" '{}' x > '{}' 2>&1",
+                                               (t.path / "path").string(), (t.path / "elsewhere/hello").string(),
+                                               out.string()).c_str());
+    expect(eq(named, 0)) << slurp(out);
+    expect(eq(slurp(out), std::format("--argv0={}|--image={}|x|", (t.path / "elsewhere/hello").string(),
+                                      (fs::canonical(pkg) / "lib" / arch / "hello.oke").string())));
+}};
+
+// The Windows launcher states the runner's `argv0` words and tells them its
+// own argv[0] (mcpp#1090); without them it passes no name.
+UTest the_windows_launcher_passes_the_name_it_was_started_under{"PackDistribution/TheWindowsLauncherPassesTheNameItWasStartedUnder", [] {
+    d::Launch l;
+    l.name = "hello";
+    l.entry = { { "x86_64", "hello.oke" } };
+    l.runner = { "okrun", "{}" };
+    l.loader = "okrun";
+    expect(ne(d::exe_launcher_main(l).find("constexpr std::string_view kArgv0[] = {\n    std::string_view{},"),
+              std::string::npos)) << d::exe_launcher_main(l);
+    l.argv0 = { "--argv0={}" };
+    const auto src = d::exe_launcher_main(l);
+    expect(ne(src.find("R\"mcpp(--argv0={})mcpp\""), std::string::npos)) << src;
+    expect(ne(src.find("argc > 0 && argv[0] ? std::string(argv[0])"), std::string::npos)) << src;
 }};
 
 // A shared object is `.so` or `.so.<version>`; a name that merely holds `.so`
@@ -497,6 +527,38 @@ UTest a_zip_creates_nothing_outside_its_root{"PackUnpack/AZipCreatesNothingOutsi
     if (auto&& failed = expect(fatal(bool(ok))); !failed) failed << ok.error();
     expect(fs::is_symlink(*ok / "l"));
     expect(eq(slurp(*ok / "l/x"), "content"));
+}};
+
+// Two members that differ in case alone: a package refuses them, as a file
+// system that ignores case holds them as one; an archive read on this machine
+// alone holds both where this file system tells them apart (a test archive a
+// writer before 2026.12.20.1 made, with mwrap's `LICENSE.txt` and `LICENSE.TXT`).
+UTest names_that_differ_in_case_alone{"PackUnpack/NamesThatDifferInCaseAlone", [] {
+    Tmp t;
+    write(t.path / "lower", "imgui");
+    write(t.path / "upper", "freetype");
+    const auto zip = zip_of(t.path, "case.zip", { { "pkg/LICENSE.txt", t.path / "lower", false, {} },
+                                                  { "pkg/LICENSE.TXT", t.path / "upper", false, {} } });
+    auto portable = d::unpack(zip, t.path / "portable");
+    expect(fatal(!portable));
+    if (auto&& failed = expect(ne(portable.error().find("in case alone"), std::string::npos)); !failed)
+        failed << portable.error();
+    expect(fs::is_empty(t.path / "portable")) << "something was written";
+
+    // This file system's answer, read here as a file named in capitals asked for in small letters.
+    write(t.path / "probe" / "A", "");
+    const bool ignoresCase = fs::exists(t.path / "probe" / "a");
+    auto here = d::unpack(zip, t.path / "here", d::Names::here);
+    if (ignoresCase) {
+        expect(fatal(!here));
+        expect(ne(here.error().find("in case alone"), std::string::npos)) << here.error();
+        expect(fs::is_empty(t.path / "here")) << "something was written";
+    } else {
+        if (auto&& failed = expect(fatal(bool(here))); !failed) failed << here.error();
+        expect(eq(slurp(*here / "LICENSE.txt"), "imgui"));
+        expect(eq(slurp(*here / "LICENSE.TXT"), "freetype"));
+        expect(!fs::exists(t.path / "here" / ".MCPP-CASE-PROBE")) << "the probe was left behind";
+    }
 }};
 
 // Every truncation of a zip, and every byte of it changed, is an error or a

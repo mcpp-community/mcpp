@@ -732,8 +732,8 @@ void print_compat_hint(const ToolchainSpec& spec) {
 // `windows-x86_64`. Not the target -- a Linux x86_64 machine building for
 // aarch64 still reads `linux-x86_64`.
 std::string ndk_host_tag() {
-    if constexpr (mcpplibs::os::is_windows) return "windows-x86_64";
-    else if constexpr (mcpplibs::os::is_macos) return "darwin-x86_64";
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) return "windows-x86_64";
+    else if (mcpplibs::os::host() == mcpplibs::os::platform::macos) return "darwin-x86_64";
     else return "linux-x86_64";
 }
 
@@ -1181,7 +1181,7 @@ bool host_can_serve(const triple::Triple& target) {
     // graph is known. Which hosts a payload exists for is a fact of the index,
     // written once beside the provider; this function names no system and no
     // architecture.
-    const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name,
+    const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(),
                                                          mcpp::toolchain::platform::host_arch);
     const auto identity = target.str();
     for (auto const* p : mcpp::toolchain::target::providers())
@@ -1231,7 +1231,7 @@ std::filesystem::path binutils_tool(const Toolchain& tc, std::string_view name) 
         for (auto const& cand : {tc.toolPrefix + std::string(name),
                                  std::string("llvm-") + std::string(name),
                                  std::string(name)}) {
-            auto p = dir / (cand + std::string(mcpplibs::os::exe_suffix));
+            auto p = dir / (cand + std::string(mcpplibs::os::conventions().exe_suffix));
             if (std::filesystem::exists(p, ec)) return p;
         }
         return {};
@@ -1240,7 +1240,7 @@ std::filesystem::path binutils_tool(const Toolchain& tc, std::string_view name) 
     // Clang ships the whole family as `llvm-<name>` beside the frontend.
     if (is_clang(tc)) {
         auto llvmTool = dir / (std::string("llvm-") + std::string(name)
-                               + std::string(mcpplibs::os::exe_suffix));
+                               + std::string(mcpplibs::os::conventions().exe_suffix));
         if (std::filesystem::exists(llvmTool, ec)) return llvmTool;
         return {};
     }
@@ -1253,7 +1253,7 @@ std::filesystem::path binutils_tool(const Toolchain& tc, std::string_view name) 
         if (r->gccTriple.empty() || (r->gccTriple != tc.targetTriple && r->triple != tc.targetTriple))
             continue;
         const auto base = std::string(r->gccTriple) + "-" + std::string(name);
-        if constexpr (mcpplibs::os::is_windows) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             if (auto exe = dir / (base + ".exe"); std::filesystem::exists(exe, ec)) return exe;
         }
         if (auto p = dir / base; std::filesystem::exists(p, ec)) return p;
@@ -1288,7 +1288,7 @@ std::filesystem::path binutils_tool(const Toolchain& tc, std::string_view name) 
     // Same `.exe` reasoning as the frontend candidates above: a windows-hosted
     // musl cross payload ships `<triple>-ar.exe`. Try it first, then the bare
     // name (which is what every ELF host has).
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         auto muslExe = dir / (crossName + ".exe");
         if (std::filesystem::exists(muslExe, ec)) return muslExe;
     }

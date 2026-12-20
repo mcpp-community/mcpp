@@ -275,6 +275,24 @@ int main() {
         expect(e2e::contains(p.read("compile_commands.json"), "--target=arm64-apple-macos13.0")) << "3: --target=arm64-apple-macos13.0 absent with the environment's value set";
     };
 
+    "an ios sdk and deployment target in the environment do not reach the host graph"_test[s::macos] = [] {
+        // Design 2026-12-18 §5.11 item 2, V13: Xcode's build phase exports the iOS SDK (`SDKROOT`)
+        // and `IPHONEOS_DEPLOYMENT_TARGET` to the script that runs mcpp. The host graph -- the build
+        // program and the program built for this Mac -- is compiled for macOS by the triple, the
+        // floor and the SDK mcpp states, whatever the environment names: both build and run.
+        const auto sdk = s::run("/usr/bin/xcrun", {"--sdk", "iphoneos", "--show-sdk-path"});
+        if (!e2e::succeeded(sdk) || s::last_line(sdk.out).empty()) skip("this Mac has no iPhoneOS SDK (xcrun --sdk iphoneos)");
+        s::project p({{"mcpp.toml", "[package]\nname = \"xcodeenv\"\nversion = \"0.1.0\"\n"},
+                      {"build.mcpp", "#include <cstdio>\nint main() { std::puts(\"mcpp:rerun-if-changed=build.mcpp\"); "
+                                     "std::FILE* f = std::fopen(\"helper-ran\", \"w\"); if (!f) return 2; std::fclose(f); return 0; }\n"},
+                      {"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"xcodeenv-ok\"); return 0; }\n"}});
+        auto r = p.mcpp({"run"}, {.env = {{"SDKROOT", s::last_line(sdk.out)}, {"IPHONEOS_DEPLOYMENT_TARGET", "17.0"},
+                                          {"MACOSX_DEPLOYMENT_TARGET", std::nullopt}}});
+        expect(fatal(e2e::succeeded(r))) << "the iOS SDK in the environment reached the host graph: " << s::text(r);
+        expect(e2e::contains(r.out, "xcodeenv-ok")) << s::text(r);
+        expect(p.exists("helper-ran")) << "the build program did not run";
+    };
+
     "928 an apple sdk is located on any host"_test[s::unix_shell] = [] {
         // SDKROOT is read on every host (design 2026-10-23 §4.4, D18, S12): without it the
         // refusal says where it looked and how to produce one off macOS; with it the SDK gate

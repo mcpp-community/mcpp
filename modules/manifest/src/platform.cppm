@@ -133,6 +133,14 @@ struct Runner {
     std::map<std::string, std::string> builtAs;
     // The packages the runner is installed from on the first run.
     std::vector<std::string> requires_;
+    // THE WORDS THAT TELL THE ARTIFACT THE NAME IT WAS STARTED UNDER (mcpp#1090),
+    // `{}` being the name: `argv0 = ["--argv0={}"]`. A package's launcher places
+    // them after the runner's program, with the name it was itself started
+    // under, so a program that dispatches by its name (a multi-call program, a
+    // package manager's shims) can be started through a link to the launcher.
+    // Part of the command, as `requires` is: a statement that replaces `cmd`
+    // states it anew.
+    std::vector<std::string> argv0;
     // WHETHER THE RUNNER IS USED (R1, design 2026-11-15 §5.1). A runner whose
     // first use fetches a whole machine image or an emulator, or leaves state
     // outside the build tree and the package store, is stated `enabled = false`
@@ -324,6 +332,16 @@ struct SystemSpec {
     Origin origin;
 };
 
+// A TOOLCHAIN PAYLOAD (`[[platform.payload]]`, SPEC-016 §5): the package a
+// family's toolchain is for the targets it serves on the hosts it names, with
+// the keys and meaning of the engine's own `[[toolchain.payload]]` table.
+struct PayloadSpec {
+    std::string name, family, frontendDir, buildsFor;
+    std::vector<std::string> aliases, serves, hosts{"*"}, frontends;
+    bool familyVersion = true;
+    Origin origin;
+};
+
 struct Statement {
     // [platform]
     Words                         targets;
@@ -364,6 +382,7 @@ struct Statement {
     std::vector<RowSpec>          defines;
     std::vector<ProviderSpec>     providers;
     std::vector<SystemSpec>       systems;
+    std::vector<PayloadSpec>      payloads;
     int                           priority = 100;
     bool                          prioritySet = false;
 
@@ -374,7 +393,7 @@ struct Statement {
             && !link.driver.set && !link.flags.set && !link.start.set && !link.script.set
             && !link.inputsSet && !link.exe.set && !link.shared.set && !link.sealSet
             && versions.empty() && !hosted.set && defines.empty() && providers.empty()
-            && systems.empty();
+            && systems.empty() && payloads.empty();
     }
 };
 
@@ -409,7 +428,7 @@ constexpr bool is_layer(std::string_view k) {
 inline constexpr std::string_view kPlatformKeys[] = {
     "targets", "toolchain", "sysroot", "runner", "runners", "carrier", "plugin",
     "universal", "descriptor_keys", "layers", "tools", "build", "link", "versions", "hosted",
-    "define", "provider", "system", "priority",
+    "define", "provider", "system", "payload", "priority",
 };
 inline constexpr std::string_view kDefineKeys[] = {
     "triple", "tier", "note", "standard", "exact", "clang-triple", "gcc-triple", "object-format", "family",
@@ -424,6 +443,10 @@ inline constexpr std::string_view kProviderKeys[] = {
 inline constexpr std::string_view kSystemKeys[] = {
     "name", "uname", "resources", "command-scripts", "object-format", "exe-suffix", "shared-suffix",
     "kernel-abi", "interfaces",
+};
+inline constexpr std::string_view kPayloadKeys[] = {
+    "name", "aliases", "family", "serves", "hosts", "frontend-dir", "frontends", "builds-for",
+    "family-version",
 };
 inline constexpr std::string_view kSystemKernelAbiKeys[] = {
     "header", "version", "packed", "include", "arch-include", "package",

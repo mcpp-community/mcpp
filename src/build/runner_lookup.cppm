@@ -144,7 +144,7 @@ namespace mcpp::build::runner_lookup::detail {
 bool executable_file(const std::filesystem::path& p) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(p, ec)) return false;
-    if constexpr (mcpplibs::os::is_windows) return true;
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) return true;
     auto perms = std::filesystem::status(p, ec).permissions();
     using P = std::filesystem::perms;
     return (perms & (P::owner_exec | P::group_exec | P::others_exec)) != P::none;
@@ -177,7 +177,7 @@ Lookup locate(std::string_view argv0,
     // format error`, 2026-11-14). A name with a directory follows the same
     // rule (design 2026-11-15 R2, A3): `../tools/x` could not be started.
     auto program_at = [&](const std::filesystem::path& c) -> std::optional<std::filesystem::path> {
-        if constexpr (mcpplibs::os::is_windows) {
+        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             if (!c.has_extension()) {
                 for (auto ext : { ".exe", ".cmd", ".bat" })
                     if (auto s = std::filesystem::path(c.string() + ext); detail::executable_file(s)) return s;
@@ -198,7 +198,7 @@ Lookup locate(std::string_view argv0,
         out.searched.push_back(d);
         if (auto c = in_dir(d)) { out.program = *c; return out; }
     }
-    constexpr char sep = mcpplibs::os::is_windows ? ';' : ':';
+    const char sep = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? ';' : ':';
     for (auto part : std::views::split(pathEnv, sep)) {
         std::string_view sv(part.begin(), part.end());
         if (sv.empty()) continue;
@@ -226,7 +226,7 @@ std::string not_found_message(std::string_view triple, std::string_view argv0,
     return std::format(
         "runner '{}' for '{}' was not found on any search path.\n"
         "       Searched:{}\n"
-        "       Declare the package that provides it under [xlings.workspace], or "
+        "       Declare the package that provides it under [xlings.dependencies], or "
         "install it on PATH.\n"
         "       Pass --no-runner to execute the artifact directly on this host.",
         argv0, triple, dirs);

@@ -260,24 +260,6 @@ static void injectForwards(
         }
 }
 
-static bool declaresDependencyKey(const mcpp::manifest::Manifest& pm,
-                                  const std::string& key) {
-        auto inFeatureDeps = [&](const auto& byFeature) {
-            for (auto const& [f, deps] : byFeature)
-                if (deps.contains(key)) return true;
-            return false;
-        };
-        if (pm.dependencies.contains(key) || pm.devDependencies.contains(key)
-            || pm.buildDependencies.contains(key) || inFeatureDeps(pm.featureDeps))
-            return true;
-        for (auto const& cc : pm.conditionalConfigs)
-            if (cc.dependencies.contains(key) || cc.devDependencies.contains(key)
-                || cc.buildDependencies.contains(key)
-                || inFeatureDeps(cc.featureDeps))
-                return true;
-        return false;
-}
-
     // #243: a forward whose active feature targets a dependency that is not
     // declared is a manifest bug — name it instead of silently dropping. Only
     // active features' forwards are checked (lazy, like the
@@ -301,7 +283,7 @@ std::expected<void, std::string> validateForwards(
             auto it = parent.featureForwards.find(f);
             if (it == parent.featureForwards.end()) continue;
             for (auto const& [depKey, depFeat] : it->second) {
-                if (declaresDependencyKey(parent, depKey)) continue;
+                if (mcpp::manifest::declares_dependency(parent, depKey)) continue;
                 auto msg = std::format(
                     "feature '{}' of '{}' forwards to dependency '{}' (as "
                     "'{}/{}') which no dependency table declares ([dependencies], "
@@ -319,24 +301,61 @@ std::expected<void, std::string> validateForwards(
     // trip: a `branch` reference is compared by name here, and the two
     // clones it may eventually resolve to are a question `resolveSemver`-style
     // ANSWERING code, not this IDENTITY code, would have to ask.
+// A key that names another identity than the manifest it reaches declares
+// (D14): recorded once per consumer and key, and judged after the walk.
+static void note_key_adoption(PrepareState& state, const WorkItem& item, const ResolvedKey& written,
+                              const ResolvedKey& declared) {
+    const auto consumer = packageIndexForConsumer(item.consumerDepIndex);
+    for (auto const& a : state.keyAdoptions)
+        if (a.consumerPackage == consumer && a.key == item.name) return;
+    const auto& s = item.spec;
+    const auto source = s.isGit()
+        ? std::format("{{ git = \"{}\", {} = \"{}\" }}", s.git, s.gitRefKind, s.gitRev)
+        : std::format("{{ path = \"{}\" }}", std::filesystem::path(s.path).generic_string());
+    state.keyAdoptions.push_back({ .key = item.name, .written = written, .declared = declared,
+                                   .consumerPackage = consumer,
+                                   .example = std::format("{}.{} = {}", declared.ns, declared.shortName, source),
+                                   .bare = s.namespaceOmitted });
+}
+
+// An archive's member as a source (D12): the archive by its sha256 and the
+// member's directory relative to the copy's root, so the copies of one archive
+// that several entries unpack apart name one source.
+static std::string archive_member_ref(const PrepareState::SourceArchive& a, const std::filesystem::path& rel) {
+    return std::format("archive:{}/{}", a.sha256, rel.lexically_normal().generic_string());
+}
+
+// The archive member the package in `slot` is, when it was read from an archive.
+static std::optional<std::string> slot_archive_ref(const PrepareState& state, std::size_t slot) {
+    const auto a = state.archiveOfSlot.find(slot);
+    if (a == state.archiveOfSlot.end() || slot + 1 >= state.packages.size()) return std::nullopt;
+    const auto rel = mcpp::libs::path_identity::beneath(state.packages[slot + 1].root, a->second.root);
+    if (!rel) return std::nullopt;
+    return archive_member_ref(a->second, *rel);
+}
+
 static std::string sourceRefOf(
         PrepareState& state,
         const std::string& kind,
         const mcpp::manifest::DependencySpec& s,
-        const std::filesystem::path& resolveRoot,
-        const std::string& originalConstraint) {
+        const WorkItem& item) {
         if (kind == "git") {
             return std::format("{}#{}={}", s.git, s.gitRefKind, s.gitRev);
         }
         if (kind == "path") {
             std::filesystem::path p = s.path;
-            auto base = resolveRoot.empty() ? *state.root : resolveRoot;
+            auto base = item.resolveRoot.empty() ? *state.root : item.resolveRoot;
             if (p.is_relative()) p = base / p;
+            // Inside the archive its consumer was read from, a path names the
+            // archive's member (D12), not the copy's directory.
+            if (auto a = state.archiveOfSlot.find(item.consumerDepIndex); a != state.archiveOfSlot.end())
+                if (auto rel = mcpp::libs::path_identity::beneath(p, a->second.root))
+                    return archive_member_ref(a->second, *rel);
             return mcpp::libs::path_identity::key(mcpp::libs::path_identity::resolved(p));
         }
         // "version": the constraint as authored; empty means unconstrained,
         // matching `addrset::unify`'s treatment of a bare-name claim.
-        return originalConstraint.empty() ? std::string("*") : originalConstraint;
+        return item.originalConstraint.empty() ? std::string("*") : item.originalConstraint;
 }
 
 // The worklist's per-item locals that cross a step boundary within one
@@ -527,8 +546,7 @@ step4b_resolve_identity(PrepareState& state, WorklistItemCtx& ctx) {
         // A second key over a source that is already resolved takes the
         // identity resolved there; its manifest is not loaded again.
         if (sourceKind != "version") {
-            const auto source = sourceRefOf(state, sourceKind, spec, item.resolveRoot,
-                                            item.originalConstraint);
+            const auto source = sourceRefOf(state, sourceKind, spec, item);
             // A key naming another package of the same repository is that
             // member, not a second key over the root's identity (#649 E7).
             bool namesMember = false;
@@ -555,6 +573,7 @@ step4b_resolve_identity(PrepareState& state, WorklistItemCtx& ctx) {
                         item.requestedBy, state.qualifiedKey(key),
                         declaring.path, declaring.path));
                 }
+                note_key_adoption(state, item, key, bySource->second);
                 state.reportAdoption(item, key, bySource->second);
                 key = bySource->second;
                 key.scope = item.scope;
@@ -735,6 +754,11 @@ step4b_replace_slot_version(PrepareState& state, WorklistItemCtx& ctx,
         makePackageRoot(state, newRoot, *state.dep_manifests[it->second.depIndex]);
     if (!mergedPackage) return std::unexpected(mergedPackage.error());
     state.packages[it->second.depIndex + 1] = std::move(*mergedPackage);
+    // The version merged to is read from its own archive (D12).
+    if (auto a = state.archiveOfRoot.find(newRoot.lexically_normal()); a != state.archiveOfRoot.end())
+        state.archiveOfSlot.insert_or_assign(it->second.depIndex, a->second);
+    else
+        state.archiveOfSlot.erase(it->second.depIndex);
     if (auto sm = sync_mutex_group_target_manifest(state, it->second.depIndex + 1); !sm)
         return std::unexpected(sm.error());
     recordDependencyEdge(state, item.consumerDepIndex,
@@ -1159,6 +1183,37 @@ step4b_widen_features(PrepareState& state, std::size_t depIndex, const WorkItem&
     return {};
 }
 
+// Whether a request of one kind names the archive member the record of the
+// other kind holds (D12): a path edge inside an index archive and the record of
+// a version whose payload is that member, or a request by version whose
+// constraint admits the version of a path record's member and whose entry for
+// that version is the same archive.
+static bool archive_member_answers(PrepareState& state, const WorklistItemCtx& ctx,
+                                   const ResolvedRecord& rec) {
+    const auto& item = ctx.item;
+    if (ctx.sourceKind == "path" && rec.source == "version") {
+        const auto held = slot_archive_ref(state, rec.depIndex);
+        return held && *held == sourceRefOf(state, "path", item.spec, item);
+    }
+    constexpr std::string_view kArchive = "archive:";
+    if (ctx.sourceKind != "version" || rec.source != "path" || !rec.sourceRef.starts_with(kArchive)
+        || rec.depIndex >= state.dep_manifests.size() || !state.dep_manifests[rec.depIndex])
+        return false;
+    const auto& version = state.dep_manifests[rec.depIndex]->package.version;
+    if (!item.originalConstraint.empty()) {
+        const auto req = mcpp::version_req::parse_req(item.originalConstraint);
+        const auto ver = mcpp::version_req::parse_version(version);
+        if (!req || !ver || !mcpp::version_req::matches(*req, *ver)) return false;
+    }
+    const auto sha = rec.sourceRef.substr(kArchive.size(), rec.sourceRef.find('/') - kArchive.size());
+    const auto lua = state.readStrictLuaForCandidate({
+        .namespace_ = ctx.key.ns.empty() ? std::string(mcpp::pm::kDefaultNamespace) : ctx.key.ns,
+        .shortName = ctx.key.shortName });
+    if (!lua) return false;
+    return std::ranges::any_of(mcpp::manifest::list_xpkg_version_entries(*lua, *state.targetPlatform),
+        [&](const auto& e) { return e.version == version && e.sha256 == sha; });
+}
+
 static std::expected<void, std::string>
 step4b_handle_already_resolved(PrepareState& state, WorklistItemCtx& ctx,
                                 std::map<ResolvedKey, ResolvedRecord>::iterator it) {
@@ -1175,6 +1230,17 @@ step4b_handle_already_resolved(PrepareState& state, WorklistItemCtx& ctx,
             // A package is dev-only until some non-dev consumer wants it. Order
             // of arrival must not decide, so this is an AND over every request.
             it->second.devOnly = it->second.devOnly && item.devOnly;
+            // ONE ARCHIVE MEMBER BY VERSION AND BY PATH (D12, mcpp#1098): a
+            // path edge inside an index archive and a request by version whose
+            // entry is that archive name one source; the slot that holds it
+            // answers both, as for two requests of one kind.
+            if (it->second.source != sourceKind && archive_member_answers(state, ctx, it->second)) {
+                if (it->second.depIndex + 1 < state.packages.size())
+                    recordDependencyEdge(state, item.consumerDepIndex, it->second.depIndex + 1,
+                                         spec, item.fromBuildTable, name, item.targetRowOnly, item.scope,
+                                         item.mutexGroupInstance);
+                return step4b_widen_features(state, it->second.depIndex, item, spec);
+            }
             // Conflict detection: a KIND clash (`path`/`git`/`version` differ).
             // Rows 4 and 5 of the decision table in the 2026-09-13-630 record
             // §2.2. Two non-root requesters keep the outright refusal (row
@@ -1270,8 +1336,7 @@ step4b_handle_already_resolved(PrepareState& state, WorklistItemCtx& ctx,
                     sourceKind, item.requestedBy,
                     sourceKind == "version" ? item.originalConstraint
                                             : sourceRefOf(state, sourceKind, spec,
-                                                          item.resolveRoot,
-                                                          item.originalConstraint)),
+                                                          item)),
                     std::format("declare '{}{}{}' in the root to choose the other.",
                         key.ns, key.ns.empty() ? "" : ".", key.shortName));
 
@@ -1299,7 +1364,7 @@ step4b_handle_already_resolved(PrepareState& state, WorklistItemCtx& ctx,
             // order").
             if (sourceKind != "version") {
                 const std::string incomingRef =
-                    sourceRefOf(state, sourceKind, spec, item.resolveRoot, item.originalConstraint);
+                    sourceRefOf(state, sourceKind, spec, item);
                 if (incomingRef != it->second.sourceRef) {
                     const bool existingIsRoot = it->second.fromRoot;
                     const bool incomingIsRoot = state.declaredByRoot(item.consumerDepIndex);
@@ -1374,7 +1439,7 @@ step4b_adopt_slot(PrepareState& state, WorklistItemCtx& ctx) {
     const auto& key = ctx.key;
     const auto& spec = item.spec;
     const std::string source = ctx.sourceKind == "version" ? std::string{}
-        : sourceRefOf(state, ctx.sourceKind, spec, item.resolveRoot, item.originalConstraint);
+        : sourceRefOf(state, ctx.sourceKind, spec, item);
     const ResolvedRecord* held = nullptr;
     for (auto const& [k, r] : state.resolved) {
         if (k.scope == key.scope || k.ns != key.ns || k.shortName != key.shortName
@@ -1412,13 +1477,318 @@ step4b_adopt_slot(PrepareState& state, WorklistItemCtx& ctx) {
     return true;
 }
 
+// A git dependency's source: its commit and its clone, then the member it names and the patched
+// variant it is read from (dep_root).
+static std::expected<void, std::string>
+step4b_acquire_git_source(PrepareState& state, WorklistItemCtx& ctx) {
+    auto& item = ctx.item;
+    auto& name = item.name;
+    auto& spec = item.spec;
+    auto& key = ctx.key;
+    auto& sourceCommit = ctx.sourceCommit;
+    auto& gitMember = ctx.gitMember;
+    auto& gitMemberCloneRoot = ctx.gitMemberCloneRoot;
+    auto& dep_root = ctx.dep_root;
+    // Git-based (M4 #5): clone into ~/.mcpp/git/<hash>/ and treat
+    // as a path dep from there.
+    //
+    // Two independent questions, each answered by at most one network
+    // operation and therefore guarded by exactly one --offline gate:
+    //
+    //   1. WHICH COMMIT?  `tag`/`rev` name one outright. A `branch` is
+    //      floating: mcpp.lock answers it, else `git ls-remote` does.
+    //   2. IS IT ON DISK? The commit selects the cache directory, so a
+    //      miss — or a clone parked on the wrong commit — is a clone.
+    //
+    // mcpp.lock is authoritative for (1), not a hint that (2) has to
+    // confirm: a recorded commit is used whether or not the clone
+    // survived, so evicting ~/.mcpp/git can never quietly move a build
+    // onto a newer branch tip. `mcpp update <dep>` drops the entry and
+    // stays the one way a branch advances.
+    auto mcppHome = mcpp::home::root();   // single resolver (#311)
+
+    const bool remoteIsLocal = is_local_git_remote(spec.git);
+    auto refuse_offline = [&](std::string_view need,
+                              std::string_view why,
+                              std::string_view verb) {
+        refusal::record(refusal::Code::OfflineDownloadRequired);
+        return std::unexpected(std::format(
+            "offline mode: git dependency '{}' needs {} of '{}'\n"
+            "       {}\n"
+            "       {} to {} it, or bring the clone with `mcpp fetch --to <dir>` and `mcpp fetch --from <dir>`",
+            name, need, spec.git, why, mcpp::effects::offline_remedy(), verb));
+    };
+    const bool offline =
+        !remoteIsLocal && mcpp::effects::offline_mode();
+
+    // ── 1. which commit ──
+    std::string resolvedGitRev = spec.gitRev;
+    bool fromLock = false;
+    // The key a lock line is written under: the declaring manifest's
+    // map key for a dependency the root declares, the qualified
+    // identity for one reached through another package.
+    const bool rootDeclared = state.declaredByRoot(item.consumerDepIndex);
+    const std::string lockKey = rootDeclared ? name
+        : mcpp::pm::compat::qualified_name(
+              spec.namespace_, spec.shortName.empty() ? name : spec.shortName);
+    // THE DEFAULT BRANCH (SPEC-001 §5): a git reference that names no
+    // `tag`, `rev` or `branch` follows the remote's default branch,
+    // whose name the remote announces (`git ls-remote --symref`); the
+    // lock's entry for the same remote answers it offline. A remote
+    // that announces none is tried for `main`, then `master`.
+    if (spec.gitRefKind == "branch" && spec.gitRev.empty()) {
+        if (auto it = state.gitLockAnchors.find(lockKey);
+            it != state.gitLockAnchors.end() && it->second.url == spec.git
+            && it->second.refKind == "branch" && !it->second.ref.empty())
+            spec.gitRev = it->second.ref;
+        else if (offline)
+            return refuse_offline("`git ls-remote`",
+                "its default branch is resolved from the remote, and mcpp.lock records none",
+                "resolve");
+        else {
+            auto head = run_with_network_retry({ "git", "ls-remote", "--symref", spec.git, "HEAD" });
+            if (head.exit_code == 0)
+                if (auto p = head.output.find("ref: refs/heads/"); p != std::string::npos) {
+                    const auto from = p + 16;
+                    const auto end = head.output.find_first_of("\t \r\n", from);
+                    spec.gitRev = head.output.substr(from, end == std::string::npos ? end : end - from);
+                }
+            for (auto candidate : { "main", "master" }) {
+                if (!spec.gitRev.empty()) break;
+                auto r = run_with_network_retry({ "git", "ls-remote", spec.git,
+                                                  std::format("refs/heads/{}", candidate) });
+                if (r.exit_code == 0 && !r.output.empty()) spec.gitRev = candidate;
+            }
+            if (spec.gitRev.empty())
+                return std::unexpected(std::format(
+                    "git dependency '{}': '{}' announces no default branch and has neither "
+                    "`main` nor `master`; name one with tag, rev or branch", name, spec.git));
+            mcpp::ui::info("Resolved", std::format("{}: the default branch of {} is {}",
+                                                   name, spec.git, spec.gitRev));
+        }
+    }
+    // A branch is answered once per resolution (mcpp#1089): by the
+    // lock's entry of this package, else by the lock's entry of any
+    // package of the same branch, else by the remote; every later
+    // package of the branch takes that commit. Answered per package,
+    // a lock that held one package of a repository and not another,
+    // or a branch that moved between two `ls-remote`s, put two
+    // checkouts of one repository in one graph, and a path edge inside
+    // one of them no longer reached the git dependency on its target.
+    const std::string branchKey = std::format("{}#branch={}", spec.git, spec.gitRev);
+    const auto lockedFor = [&](const mcpp::pm::LockedGitSource& a) {
+        return a.url == spec.git && a.refKind == spec.gitRefKind
+            && a.ref == spec.gitRev && a.resolvedCommit;
+    };
+    const mcpp::pm::LockedGitSource* locked = nullptr;
+    if (spec.gitRefKind == "branch" && !state.gitBranchCommits.contains(branchKey)) {
+        if (auto it = state.gitLockAnchors.find(lockKey);
+            it != state.gitLockAnchors.end() && lockedFor(it->second))
+            locked = &it->second;
+        for (auto const& [_, anchor] : state.gitLockAnchors)
+            if (!locked && lockedFor(anchor)) locked = &anchor;
+    }
+    if (spec.gitRefKind == "branch") {
+        if (auto held = state.gitBranchCommits.find(branchKey);
+            held != state.gitBranchCommits.end()) {
+            resolvedGitRev = held->second.commit;
+            fromLock = held->second.fromLock;
+        } else if (locked) {
+            resolvedGitRev = *locked->resolvedCommit;
+            fromLock = true;
+        } else {
+            if (offline)
+                return refuse_offline("`git ls-remote`",
+                    std::format("mcpp.lock records no commit for branch "
+                                "'{}'", spec.gitRev),
+                    "resolve");
+            // The FIRST network step of a git dependency, and therefore
+            // the one a transient fault is most likely to meet.
+            auto r = run_with_network_retry({ "git", "ls-remote", spec.git,
+                                              std::format("refs/heads/{}", spec.gitRev) });
+            if (r.exit_code != 0)
+                return std::unexpected(std::format(
+                    "git ls-remote of '{}' failed:\n{}",
+                    spec.git, r.output));
+            // Cleared first: `operator>>` leaves the target untouched
+            // when the stream is already at EOF, which would otherwise
+            // let the declared branch name pass the emptiness check.
+            resolvedGitRev.clear();
+            std::istringstream is(r.output);
+            is >> resolvedGitRev;
+            if (resolvedGitRev.empty())
+                return std::unexpected(std::format(
+                    "git branch '{}' not found in '{}'",
+                    spec.gitRev, spec.git));
+        }
+        state.gitBranchCommits.try_emplace(branchKey,
+            PrepareState::BranchCommit{ resolvedGitRev, fromLock });
+    }
+
+    // ── 2. is it on disk ──
+    // Cache key: hash(url + refkind + declared ref + resolved commit).
+    // For fixed rev/tag deps the declared ref is also the resolved ref.
+    // Deterministic across hosts: `std::hash` is not (see the note on
+    // mcpp::pm::index_package_digest). This key names the git cache
+    // directory AND the lock hash below, so a host-dependent hash made
+    // both the cache directory and mcpp.lock differ by platform.
+    auto H = [](std::string_view s) -> std::string {
+        return mcpp::toolchain::hash_string(s);
+    };
+    auto gitRoot = mcppHome / "git" / H(spec.git + "|" + spec.gitRefKind
+          + "|" + spec.gitRev + "|" + resolvedGitRev);
+    std::error_code ec;
+    std::filesystem::create_directories(gitRoot.parent_path(), ec);
+
+    // A branch's resolved rev is always a sha by now, so the clone can
+    // be checked against it — catching one killed between `git clone`
+    // and `git checkout`, which would otherwise serve the wrong commit
+    // from a correctly-named directory forever. tag/rev keep their ref
+    // name as the identity, so there is nothing to compare.
+    bool cachePresent = std::filesystem::exists(gitRoot / ".git");
+    if (cachePresent && spec.gitRefKind == "branch"
+        && git_cache_head(gitRoot) != resolvedGitRev) {
+        std::filesystem::remove_all(gitRoot, ec);
+        cachePresent = false;
+    }
+
+    // Reported before the clone, not instead of it: when the cache is
+    // gone this line is the whole explanation for why the build is on
+    // an older commit than the branch now points at.
+    if (fromLock)
+        mcpp::ui::info("Resolved",
+            std::format("{} (branch = {}) from mcpp.lock",
+                spec.git, spec.gitRev));
+
+    if (!cachePresent) {
+        if (offline)
+            return refuse_offline("a clone",
+                std::format("no cached clone at {}", gitRoot.string()),
+                "fetch");
+        mcpp::ui::info("Cloning",
+            std::format("{} ({} = {})", spec.git, spec.gitRefKind, spec.gitRev));
+        // A commit taken from the lock may sit behind the branch tip,
+        // and a tag/rev may sit anywhere in history — both need full
+        // history before the checkout. Only a tip just read from
+        // ls-remote is guaranteed present in a depth-1 clone.
+        //
+        // AND ONLY WHILE THE BRANCH STAYS WHERE ls-remote SAW IT. A push
+        // between the two leaves the clone at a newer tip without the
+        // commit the build resolved; the commit is then fetched by its
+        // name, or, from a server that refuses that, the branch's whole
+        // history. Measured in mcpp's own CI: a push to mcpplibs.os
+        // between ls-remote and the clone ended the build with
+        // "unable to read tree (787988c…)".
+        //
+        // `git -C` rather than a working directory: every step names
+        // the clone it acts on.
+        const auto dir = gitRoot.string();
+        auto git_in = [&](std::vector<std::string> args) {
+            args.insert(args.begin(), { "git", "-C", dir });
+            return args;
+        };
+        const bool tipJustRead = spec.gitRefKind == "branch" && !fromLock;
+        auto cloneArgv = tipJustRead
+            ? std::vector<std::string>{ "git", "clone", "--progress", "--depth", "1",
+                                        "--branch", spec.gitRev, spec.git, dir }
+            : std::vector<std::string>{ "git", "clone", "--progress", spec.git, dir };
+        // See `run_with_network_retry` for why, and for what the
+        // callback is removing between attempts.
+        auto r = run_with_network_retry(cloneArgv, [&] {
+            std::filesystem::remove_all(gitRoot, ec);
+        }, spec.git);
+        if (r.exit_code == 0) {
+            auto checkout = mcpp::run::execute(git_in({ "checkout", "--quiet", resolvedGitRev }));
+            if (checkout.exit_code != 0 && tipJustRead) {
+                // The commit by its name, else the branch's whole history.
+                auto fetched = run_with_network_retry(
+                    git_in({ "fetch", "--quiet", "--depth", "1", "origin", resolvedGitRev }));
+                if (fetched.exit_code != 0)
+                    fetched = run_with_network_retry(
+                        git_in({ "fetch", "--quiet", "--unshallow", "origin" }));
+                if (fetched.exit_code == 0)
+                    checkout = mcpp::run::execute(git_in({ "checkout", "--quiet", resolvedGitRev }));
+                else
+                    checkout.output += fetched.output;
+            }
+            r.exit_code = checkout.exit_code;
+            r.output += checkout.output;
+        }
+        if (r.exit_code != 0) {
+            std::filesystem::remove_all(gitRoot, ec);
+            return std::unexpected(std::format(
+                "git clone of '{}' failed:\n{}", spec.git, r.output));
+        }
+    }
+    // A selected workspace member's own git dependencies are locked
+    // as a root's are (workspace design 2026-09-29 §15).
+    //
+    // AND ONE REACHED THROUGH ANOTHER PACKAGE, under its qualified
+    // identity. Until 2026.10.26.2 only the root's were written, so a
+    // branch two edges away had no anchor: every build asked `git
+    // ls-remote` again, and an offline build stopped at it. Measured
+    // in mcpp's own CI: the platform member depends on mcpplibs.os by
+    // branch, os on openkal by branch, and `--offline test` refused
+    // with "mcpp.lock records no commit for branch 'openkal-0.17.0'".
+    {
+        auto source = std::format("git+{}#{}={}",
+            spec.git, spec.gitRefKind, spec.gitRev);
+        if (spec.gitRefKind == "branch") source += "@" + resolvedGitRev;
+        auto& identities = rootDeclared ? state.root_git_lock_identities
+                                        : state.transitive_git_lock_identities;
+        identities.try_emplace(lockKey, GitLockIdentity{
+            .source = std::move(source),
+            .hash = "fnv1a:" + H(spec.git + "|"
+                + spec.gitRefKind + "|" + spec.gitRev + "|"
+                + resolvedGitRev),
+        });
+    }
+    sourceCommit = resolvedGitRev;
+    dep_root = gitRoot;
+    // A clone this run used (`mcpp fetch --to` carries it).
+    mcpp::effects::note_git_used({spec.git, resolvedGitRev, gitRoot});
+    state.gitCloneBySource.try_emplace(
+        sourceRefOf(state, "git", spec, item),
+        GitClone{ gitRoot, spec.git, spec.gitRefKind, spec.gitRev });
+    if (auto member = state.gitMemberDeclaring(gitRoot, key)) {
+        gitMember = *member;
+        gitMemberCloneRoot = gitRoot;
+        dep_root = gitRoot / *member;
+    }
+    // A git dependency's variant: the checkout copied and patched under
+    // the mcpp home, and read from there (design 2026-11-02 §14.1).
+    if (!spec.patches.empty()) {
+        auto cfg = state.get_cfg(true);
+        if (!cfg) return std::unexpected(cfg.error());
+        const auto variant = (*cfg)->metaCacheDir / "src"
+            / (key.ns.empty() ? key.shortName : key.ns + "." + key.shortName)
+            / mcpp::pm::patch::variant_dir_name(resolvedGitRev.substr(0, 12), spec.patchesDigest);
+        if (std::filesystem::path(spec.patchRoot).lexically_normal().generic_string().starts_with(".."))
+            return std::unexpected(std::format(
+                "dependency '{}': patch_root '{}' leaves the package's source", name, spec.patchRoot));
+        std::vector<std::string> notes;
+        // A MEMBER IS PATCHED IN A COPY OF ITS WHOLE CLONE, so its `path` edges keep
+        // their targets (design 2026-11-10 E6); `+repo` keeps it apart from an older copy.
+        const bool member = !gitMember.empty();
+        const auto tree = member ? variant.parent_path() / (variant.filename().string() + "+repo") : variant;
+        const auto patchRoot = member
+            ? (std::filesystem::path(gitMember) / spec.patchRoot).lexically_normal().generic_string()
+            : spec.patchRoot;
+        if (auto r = mcpp::pm::patch::materialize(member ? gitMemberCloneRoot : dep_root, spec.patches,
+                                                  spec.patchesDigest, tree, patchRoot, &notes); !r)
+            return std::unexpected(std::format("dependency '{}': {}", name, r.error()));
+        for (auto const& n : notes) mcpp::diag::note("build", std::format("dependency '{}': {}", name, n));
+        dep_root = member ? tree / gitMember : tree;
+    }
+    return {};
+}
+
 static std::expected<void, std::string>
 step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
     auto& item = ctx.item;
     auto& name = item.name;
     auto& spec = item.spec;
     auto& key = ctx.key;
-    auto& sourceCommit = ctx.sourceCommit;
     auto& gitMember = ctx.gitMember;
     auto& gitMemberCloneRoot = ctx.gitMemberCloneRoot;
 
@@ -1433,275 +1803,7 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
             if (dep_root.is_relative()) dep_root = base / dep_root;
             dep_root = mcpp::libs::path_identity::given(dep_root);
         } else if (spec.isGit()) {
-            // Git-based (M4 #5): clone into ~/.mcpp/git/<hash>/ and treat
-            // as a path dep from there.
-            //
-            // Two independent questions, each answered by at most one network
-            // operation and therefore guarded by exactly one --offline gate:
-            //
-            //   1. WHICH COMMIT?  `tag`/`rev` name one outright. A `branch` is
-            //      floating: mcpp.lock answers it, else `git ls-remote` does.
-            //   2. IS IT ON DISK? The commit selects the cache directory, so a
-            //      miss — or a clone parked on the wrong commit — is a clone.
-            //
-            // mcpp.lock is authoritative for (1), not a hint that (2) has to
-            // confirm: a recorded commit is used whether or not the clone
-            // survived, so evicting ~/.mcpp/git can never quietly move a build
-            // onto a newer branch tip. `mcpp update <dep>` drops the entry and
-            // stays the one way a branch advances.
-            auto mcppHome = mcpp::home::root();   // single resolver (#311)
-
-            const bool remoteIsLocal = is_local_git_remote(spec.git);
-            auto refuse_offline = [&](std::string_view need,
-                                      std::string_view why,
-                                      std::string_view verb) {
-                refusal::record(refusal::Code::OfflineDownloadRequired);
-                return std::unexpected(std::format(
-                    "offline mode: git dependency '{}' needs {} of '{}'\n"
-                    "       {}\n"
-                    "       {} to {} it, or bring the clone with `mcpp fetch --to <dir>` and `mcpp fetch --from <dir>`",
-                    name, need, spec.git, why, mcpp::effects::offline_remedy(), verb));
-            };
-            const bool offline =
-                !remoteIsLocal && mcpp::effects::offline_mode();
-
-            // ── 1. which commit ──
-            std::string resolvedGitRev = spec.gitRev;
-            bool fromLock = false;
-            // The key a lock line is written under: the declaring manifest's
-            // map key for a dependency the root declares, the qualified
-            // identity for one reached through another package.
-            const bool rootDeclared = state.declaredByRoot(item.consumerDepIndex);
-            const std::string lockKey = rootDeclared ? name
-                : mcpp::pm::compat::qualified_name(
-                      spec.namespace_, spec.shortName.empty() ? name : spec.shortName);
-            // THE DEFAULT BRANCH (SPEC-001 §5): a git reference that names no
-            // `tag`, `rev` or `branch` follows the remote's default branch,
-            // whose name the remote announces (`git ls-remote --symref`); the
-            // lock's entry for the same remote answers it offline. A remote
-            // that announces none is tried for `main`, then `master`.
-            if (spec.gitRefKind == "branch" && spec.gitRev.empty()) {
-                if (auto it = state.gitLockAnchors.find(lockKey);
-                    it != state.gitLockAnchors.end() && it->second.url == spec.git
-                    && it->second.refKind == "branch" && !it->second.ref.empty())
-                    spec.gitRev = it->second.ref;
-                else if (offline)
-                    return refuse_offline("`git ls-remote`",
-                        "its default branch is resolved from the remote, and mcpp.lock records none",
-                        "resolve");
-                else {
-                    auto head = run_with_network_retry({ "git", "ls-remote", "--symref", spec.git, "HEAD" });
-                    if (head.exit_code == 0)
-                        if (auto p = head.output.find("ref: refs/heads/"); p != std::string::npos) {
-                            const auto from = p + 16;
-                            const auto end = head.output.find_first_of("\t \r\n", from);
-                            spec.gitRev = head.output.substr(from, end == std::string::npos ? end : end - from);
-                        }
-                    for (auto candidate : { "main", "master" }) {
-                        if (!spec.gitRev.empty()) break;
-                        auto r = run_with_network_retry({ "git", "ls-remote", spec.git,
-                                                          std::format("refs/heads/{}", candidate) });
-                        if (r.exit_code == 0 && !r.output.empty()) spec.gitRev = candidate;
-                    }
-                    if (spec.gitRev.empty())
-                        return std::unexpected(std::format(
-                            "git dependency '{}': '{}' announces no default branch and has neither "
-                            "`main` nor `master`; name one with tag, rev or branch", name, spec.git));
-                    mcpp::ui::info("Resolved", std::format("{}: the default branch of {} is {}",
-                                                           name, spec.git, spec.gitRev));
-                }
-            }
-            if (spec.gitRefKind == "branch") {
-                auto it = state.gitLockAnchors.find(lockKey);
-                if (it != state.gitLockAnchors.end()
-                    && it->second.url     == spec.git
-                    && it->second.refKind == spec.gitRefKind
-                    && it->second.ref     == spec.gitRev
-                    && it->second.resolvedCommit) {
-                    resolvedGitRev = *it->second.resolvedCommit;
-                    fromLock = true;
-                } else {
-                    if (offline)
-                        return refuse_offline("`git ls-remote`",
-                            std::format("mcpp.lock records no commit for branch "
-                                        "'{}'", spec.gitRev),
-                            "resolve");
-                    // The FIRST network step of a git dependency, and therefore
-                    // the one a transient fault is most likely to meet.
-                    auto r = run_with_network_retry({ "git", "ls-remote", spec.git,
-                                                      std::format("refs/heads/{}", spec.gitRev) });
-                    if (r.exit_code != 0)
-                        return std::unexpected(std::format(
-                            "git ls-remote of '{}' failed:\n{}",
-                            spec.git, r.output));
-                    // Cleared first: `operator>>` leaves the target untouched
-                    // when the stream is already at EOF, which would otherwise
-                    // let the declared branch name pass the emptiness check.
-                    resolvedGitRev.clear();
-                    std::istringstream is(r.output);
-                    is >> resolvedGitRev;
-                    if (resolvedGitRev.empty())
-                        return std::unexpected(std::format(
-                            "git branch '{}' not found in '{}'",
-                            spec.gitRev, spec.git));
-                }
-            }
-
-            // ── 2. is it on disk ──
-            // Cache key: hash(url + refkind + declared ref + resolved commit).
-            // For fixed rev/tag deps the declared ref is also the resolved ref.
-            // Deterministic across hosts: `std::hash` is not (see the note on
-            // mcpp::pm::index_package_digest). This key names the git cache
-            // directory AND the lock hash below, so a host-dependent hash made
-            // both the cache directory and mcpp.lock differ by platform.
-            auto H = [](std::string_view s) -> std::string {
-                return mcpp::toolchain::hash_string(s);
-            };
-            auto gitRoot = mcppHome / "git" / H(spec.git + "|" + spec.gitRefKind
-                  + "|" + spec.gitRev + "|" + resolvedGitRev);
-            std::error_code ec;
-            std::filesystem::create_directories(gitRoot.parent_path(), ec);
-
-            // A branch's resolved rev is always a sha by now, so the clone can
-            // be checked against it — catching one killed between `git clone`
-            // and `git checkout`, which would otherwise serve the wrong commit
-            // from a correctly-named directory forever. tag/rev keep their ref
-            // name as the identity, so there is nothing to compare.
-            bool cachePresent = std::filesystem::exists(gitRoot / ".git");
-            if (cachePresent && spec.gitRefKind == "branch"
-                && git_cache_head(gitRoot) != resolvedGitRev) {
-                std::filesystem::remove_all(gitRoot, ec);
-                cachePresent = false;
-            }
-
-            // Reported before the clone, not instead of it: when the cache is
-            // gone this line is the whole explanation for why the build is on
-            // an older commit than the branch now points at.
-            if (fromLock)
-                mcpp::ui::info("Resolved",
-                    std::format("{} (branch = {}) from mcpp.lock",
-                        spec.git, spec.gitRev));
-
-            if (!cachePresent) {
-                if (offline)
-                    return refuse_offline("a clone",
-                        std::format("no cached clone at {}", gitRoot.string()),
-                        "fetch");
-                mcpp::ui::info("Cloning",
-                    std::format("{} ({} = {})", spec.git, spec.gitRefKind, spec.gitRev));
-                // A commit taken from the lock may sit behind the branch tip,
-                // and a tag/rev may sit anywhere in history — both need full
-                // history before the checkout. Only a tip just read from
-                // ls-remote is guaranteed present in a depth-1 clone.
-                //
-                // AND ONLY WHILE THE BRANCH STAYS WHERE ls-remote SAW IT. A push
-                // between the two leaves the clone at a newer tip without the
-                // commit the build resolved; the commit is then fetched by its
-                // name, or, from a server that refuses that, the branch's whole
-                // history. Measured in mcpp's own CI: a push to mcpplibs.os
-                // between ls-remote and the clone ended the build with
-                // "unable to read tree (787988c…)".
-                //
-                // `git -C` rather than a working directory: every step names
-                // the clone it acts on.
-                const auto dir = gitRoot.string();
-                auto git_in = [&](std::vector<std::string> args) {
-                    args.insert(args.begin(), { "git", "-C", dir });
-                    return args;
-                };
-                const bool tipJustRead = spec.gitRefKind == "branch" && !fromLock;
-                auto cloneArgv = tipJustRead
-                    ? std::vector<std::string>{ "git", "clone", "--progress", "--depth", "1",
-                                                "--branch", spec.gitRev, spec.git, dir }
-                    : std::vector<std::string>{ "git", "clone", "--progress", spec.git, dir };
-                // See `run_with_network_retry` for why, and for what the
-                // callback is removing between attempts.
-                auto r = run_with_network_retry(cloneArgv, [&] {
-                    std::filesystem::remove_all(gitRoot, ec);
-                }, spec.git);
-                if (r.exit_code == 0) {
-                    auto checkout = mcpp::run::execute(git_in({ "checkout", "--quiet", resolvedGitRev }));
-                    if (checkout.exit_code != 0 && tipJustRead) {
-                        // The commit by its name, else the branch's whole history.
-                        auto fetched = run_with_network_retry(
-                            git_in({ "fetch", "--quiet", "--depth", "1", "origin", resolvedGitRev }));
-                        if (fetched.exit_code != 0)
-                            fetched = run_with_network_retry(
-                                git_in({ "fetch", "--quiet", "--unshallow", "origin" }));
-                        if (fetched.exit_code == 0)
-                            checkout = mcpp::run::execute(git_in({ "checkout", "--quiet", resolvedGitRev }));
-                        else
-                            checkout.output += fetched.output;
-                    }
-                    r.exit_code = checkout.exit_code;
-                    r.output += checkout.output;
-                }
-                if (r.exit_code != 0) {
-                    std::filesystem::remove_all(gitRoot, ec);
-                    return std::unexpected(std::format(
-                        "git clone of '{}' failed:\n{}", spec.git, r.output));
-                }
-            }
-            // A selected workspace member's own git dependencies are locked
-            // as a root's are (workspace design 2026-09-29 §15).
-            //
-            // AND ONE REACHED THROUGH ANOTHER PACKAGE, under its qualified
-            // identity. Until 2026.10.26.2 only the root's were written, so a
-            // branch two edges away had no anchor: every build asked `git
-            // ls-remote` again, and an offline build stopped at it. Measured
-            // in mcpp's own CI: the platform member depends on mcpplibs.os by
-            // branch, os on openkal by branch, and `--offline test` refused
-            // with "mcpp.lock records no commit for branch 'openkal-0.17.0'".
-            {
-                auto source = std::format("git+{}#{}={}",
-                    spec.git, spec.gitRefKind, spec.gitRev);
-                if (spec.gitRefKind == "branch") source += "@" + resolvedGitRev;
-                auto& identities = rootDeclared ? state.root_git_lock_identities
-                                                : state.transitive_git_lock_identities;
-                identities.try_emplace(lockKey, GitLockIdentity{
-                    .source = std::move(source),
-                    .hash = "fnv1a:" + H(spec.git + "|"
-                        + spec.gitRefKind + "|" + spec.gitRev + "|"
-                        + resolvedGitRev),
-                });
-            }
-            sourceCommit = resolvedGitRev;
-            dep_root = gitRoot;
-            // A clone this run used (`mcpp fetch --to` carries it).
-            mcpp::effects::note_git_used({spec.git, resolvedGitRev, gitRoot});
-            state.gitCloneBySource.try_emplace(
-                sourceRefOf(state, "git", spec, item.resolveRoot, item.originalConstraint),
-                GitClone{ gitRoot, spec.git, spec.gitRefKind, spec.gitRev });
-            if (auto member = state.gitMemberDeclaring(gitRoot, key)) {
-                gitMember = *member;
-                gitMemberCloneRoot = gitRoot;
-                dep_root = gitRoot / *member;
-            }
-            // A git dependency's variant: the checkout copied and patched under
-            // the mcpp home, and read from there (design 2026-11-02 §14.1).
-            if (!spec.patches.empty()) {
-                auto cfg = state.get_cfg(true);
-                if (!cfg) return std::unexpected(cfg.error());
-                const auto variant = (*cfg)->metaCacheDir / "src"
-                    / (key.ns.empty() ? key.shortName : key.ns + "." + key.shortName)
-                    / mcpp::pm::patch::variant_dir_name(resolvedGitRev.substr(0, 12), spec.patchesDigest);
-                if (std::filesystem::path(spec.patchRoot).lexically_normal().generic_string().starts_with(".."))
-                    return std::unexpected(std::format(
-                        "dependency '{}': patch_root '{}' leaves the package's source", name, spec.patchRoot));
-                std::vector<std::string> notes;
-                // A MEMBER IS PATCHED IN A COPY OF ITS WHOLE CLONE, so its `path` edges keep
-                // their targets (design 2026-11-10 E6); `+repo` keeps it apart from an older copy.
-                const bool member = !gitMember.empty();
-                const auto tree = member ? variant.parent_path() / (variant.filename().string() + "+repo") : variant;
-                const auto patchRoot = member
-                    ? (std::filesystem::path(gitMember) / spec.patchRoot).lexically_normal().generic_string()
-                    : spec.patchRoot;
-                if (auto r = mcpp::pm::patch::materialize(member ? gitMemberCloneRoot : dep_root, spec.patches,
-                                                          spec.patchesDigest, tree, patchRoot, &notes); !r)
-                    return std::unexpected(std::format("dependency '{}': {}", name, r.error()));
-                for (auto const& n : notes) mcpp::diag::note("build", std::format("dependency '{}': {}", name, n));
-                dep_root = member ? tree / gitMember : tree;
-            }
+            if (auto r = step4b_acquire_git_source(state, ctx); !r) return r;
         }
         // (version-source: dep_root + manifest are loaded together via
         // loadVersionDep below since the index entry drives both.)
@@ -1735,9 +1837,27 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
                 state.wsManifest && !state.runtimeWorkspaceRoot.empty()
                 && mcpp::project::is_workspace_member(
                        *state.wsManifest, state.runtimeWorkspaceRoot, dep_root);
+            // A PATH PACKAGE INHERITS FROM ITS OWN WORKSPACE (design
+            // 2026-12-18 D13, mcpp#1099): the nearest one whose `members`
+            // list it, searched upward within its container --- the archive
+            // or the checkout it was read from, else the file system --- the
+            // function an index archive's member is read with. A member a
+            // build program imports, or a project outside the workspace takes
+            // by path, was refused for `x.workspace = true`, because only the
+            // workspace planning the build was asked.
+            std::optional<mcpp::pm::WorkspaceListing> ownWorkspace;
+            if (spec.isPath() && !depIsMember) {
+                std::filesystem::path bound = dep_root.root_path();
+                if (auto a = state.archiveOfSlot.find(item.consumerDepIndex);
+                    a != state.archiveOfSlot.end() && mcpp::libs::path_identity::beneath(dep_root, a->second.root))
+                    bound = a->second.root;
+                for (auto const& [_, clone] : state.gitCloneBySource)
+                    if (mcpp::libs::path_identity::beneath(dep_root, clone.root)) bound = clone.root;
+                ownWorkspace = mcpp::pm::workspace_listing(dep_root, bound);
+            }
             auto dm = mcpp::manifest::load(
                 dep_root / "mcpp.toml",
-                {.insideWorkspace = depIsMember || !gitMember.empty()});
+                {.insideWorkspace = depIsMember || !gitMember.empty() || ownWorkspace.has_value()});
             if (!dm) {
                 return std::unexpected(std::format(
                     "dependency '{}' (at '{}'): {}",
@@ -1775,6 +1895,9 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
                     if (auto bad = inheritAsMember(*rm, gitMemberCloneRoot, /*reportPosition=*/true))
                         return std::unexpected(*bad);
                 }
+            } else if (ownWorkspace) {
+                if (auto bad = inheritAsMember(ownWorkspace->manifest, ownWorkspace->root, /*reportPosition=*/true))
+                    return std::unexpected(*bad);
             }
             if (auto bad = mcpp::project::unresolved_workspace_dependency_error(
                     *dep_manifest, dep_root))
@@ -1855,6 +1978,7 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
             ResolvedKey declared{ ctx.dep_manifest->package.namespace_,
                                   declaredName.shortName, {}, key.scope };
             if (!(declared == key)) {
+                note_key_adoption(state, item, key, declared);
                 state.reportAdoption(item, key, declared);
                 state.stateAdoptedIdentity(item, declared);
                 if (state.resolved.contains(declared)) {
@@ -1958,6 +2082,16 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
         // by depIndex (the SemVer merger needs to overwrite the slot).
         state.dep_manifests.push_back(
             std::make_unique<mcpp::manifest::Manifest>(std::move(*ctx.dep_manifest)));
+        // The archive the package was read from (D12): a version dependency's
+        // own, or its consumer's when a path edge stays inside that archive.
+        if (sourceKind == "version") {
+            if (auto a = state.archiveOfRoot.find(ctx.dep_root.lexically_normal()); a != state.archiveOfRoot.end())
+                state.archiveOfSlot.insert_or_assign(state.dep_manifests.size() - 1, a->second);
+        } else if (sourceKind == "path") {
+            if (auto a = state.archiveOfSlot.find(item.consumerDepIndex);
+                a != state.archiveOfSlot.end() && mcpp::libs::path_identity::beneath(ctx.dep_root, a->second.root))
+                state.archiveOfSlot.insert_or_assign(state.dep_manifests.size() - 1, a->second);
+        }
         state.dep_cache_identities.push_back({
             .indexName   = state.cache_index_name(key.ns),
             .packageName = name,
@@ -2019,7 +2153,7 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
             auto identity = key;
             identity.scope.clear();
             state.identityBySource.emplace(
-                sourceRefOf(state, sourceKind, spec, item.resolveRoot, item.originalConstraint)
+                sourceRefOf(state, sourceKind, spec, item)
                     + (gitMember.empty() ? std::string{} : "#member=" + gitMember),
                 identity);
             state.declaringManifest[identity] = DeclaringManifest{ manifestPath, namespaceDeclared };
@@ -2029,8 +2163,7 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
             .constraint        = sourceKind == "version" ? item.originalConstraint : "",
             .requestedBy       = item.requestedBy,
             .source            = sourceKind,
-            .sourceRef         = sourceRefOf(state, sourceKind, spec, item.resolveRoot,
-                                             item.originalConstraint),
+            .sourceRef         = sourceRefOf(state, sourceKind, spec, item),
             .fromRoot          = state.declaredByRoot(item.consumerDepIndex),
             .fromSelectedMember = item.consumerDepIndex != kMainConsumer
                                   && state.declaredByRoot(item.consumerDepIndex),
@@ -2060,44 +2193,6 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
         state.depFeatureRequests[selfIdx] = {spec.features, spec.defaultFeatures};
         return step4b_walk_slot(state, item, selfIdx, record_label(key, state.resolved.at(key)),
                                 ctx.dep_root, selectedMember);
-}
-
-
-static std::expected<void, std::string> step4b_cycle_check(PrepareState& state) {
-    // ONE PLACE DETECTS A CYCLE OF PACKAGES, AND IT IS HERE, WHERE THE GRAPH
-    // IS RESOLVED (#649 E6). The build-cache key walk was the only reader that
-    // noticed, and it runs for the global cache only, so the same manifest was
-    // refused by default and built under `--cache=local`. Every edge counts,
-    // build-only ones included, as the key walk counts them -- but the root's
-    // own `[dev-dependencies]`: they serve its tests, which no package
-    // depends on, so a framework that uses the package under test reaches its
-    // library and not back through the tests (names_the_root, graph_edges.cpp).
-    {
-        mcpp::graph::AdjacencyList deps(state.packages.size());
-        for (auto const& e : state.dependencyEdges) {
-            if (e.consumerPackageIndex >= deps.size()) continue;
-            if (e.consumerPackageIndex == 0 && e.devTable) continue;
-            if (e.dependencyPackageIndex >= state.packages.size()) continue;
-            deps[e.consumerPackageIndex].push_back(e.dependencyPackageIndex);
-        }
-        if (auto order = mcpp::graph::topological_order(deps); !order) {
-            std::string path;
-            for (auto p : order.error().cycle) {
-                if (!path.empty()) path += " -> ";
-                path += std::format("'{}'",
-                    mcpp::build::qualified_package_name(state.packages[p].manifest));
-            }
-            refusal::record(refusal::Code::PackageCycle);
-            return std::unexpected(std::format(
-                "dependency cycle: {}.\n"
-                "       A package cannot reach itself through its own dependencies.\n"
-                "       fix: remove one of these edges. A program that depends on the "
-                "package requesting it builds without a cycle when its package "
-                "declares only `kind = \"bin\"` targets: it is then built by its "
-                "own tool sub-build.", path));
-        }
-    }
-    return {};
 }
 
 
@@ -2179,7 +2274,7 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
         if (!fwd)
             msg = std::format("--features requests '{}', which names neither a "
                               "feature nor `<dependency>/<feature>`", tok);
-        else if (!declaresDependencyKey(*state.m, fwd->first))
+        else if (!mcpp::manifest::declares_dependency(*state.m, fwd->first))
             msg = std::format("--features requests '{}', and no dependency table "
                               "of '{}' declares '{}'", tok, state.m->package.name,
                               fwd->first);
@@ -2382,6 +2477,7 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
         return r;
 
     if (auto r = step4b_cycle_check(state); !r) return std::unexpected(r.error());
+    if (auto r = step4b_key_identities(state); !r) return r;
 
     state.emitAdoptionWarnings();
     state.computeUsageRequirements();

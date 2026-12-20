@@ -14,7 +14,8 @@ than repeats — and every field a manifest may hold, which is
 
 ## Installation
 
-Supported hosts are Linux x86_64 / aarch64, macOS ARM64, and Windows x86_64.
+Supported hosts are Linux x86_64 / aarch64, macOS ARM64, and Windows x86_64 / ARM64
+(ARM64 from 2026.12.20.1).
 GCC, xlings and every other build dependency are installed by mcpp; none of them
 has to be there first.
 
@@ -28,9 +29,12 @@ xlings install mcpp -y
 <details>
 <summary>Other ways: the standalone script, and what the first run installs</summary>
 
-On Linux x86_64/aarch64 or macOS ARM64 a one-line installer bundles xlings and
-puts everything under `~/.mcpp/`. It does not support Windows, where the
-PowerShell xlings command in the README is the way in.
+On Linux x86_64/aarch64 or macOS (Apple silicon and Intel) a one-line installer
+unpacks mcpp's openkal bundle into `~/.mcpp/`, which is then mcpp's home: mcpp
+as an ok image, and the runner of each system it supports (2026.12.20.1+;
+before it, a per-platform archive with xlings inside). It does not support
+Windows, where the PowerShell xlings command in the README is the way in; the
+bundle's `bin\mcpp.exe` also starts mcpp where the archive is unpacked by hand.
 
 ```bash
 curl -fsSL https://github.com/mcpp-community/mcpp/releases/latest/download/install.sh | bash
@@ -47,6 +51,8 @@ the host:
 | macOS | `llvm@23.1.3` |
 | Windows with usable MSVC | `llvm@23.1.3` |
 | Windows without it | `gcc@16.2.0` for `x86_64-windows-gnu` |
+| Windows on ARM64 with usable MSVC | `msvc@system` |
+| Windows on ARM64 without it | `llvm@23.1.3` for `aarch64-windows-gnu` |
 
 The Linux aarch64 default applies from 2026.10.8.1, and gcc 16.2.0 from
 2026.11.21.1. Existing configured toolchains and targets remain in effect; a

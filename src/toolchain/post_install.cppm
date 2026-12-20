@@ -246,7 +246,7 @@ bool starts_through_its_home(const std::filesystem::path& root) {
 
 std::string_view runtime_payload_kind(const XimToolchainPackage& pkg,
                                              const std::filesystem::path& root) {
-    if constexpr (mcpplibs::os::is_windows) return {};
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) return {};
     if (pkg.needsGccPostInstallFixup) return "gcc";
     if (pkg.ximName == "llvm")        return "llvm";
     if (!root.empty() && starts_through_its_home(root)) return "elf";

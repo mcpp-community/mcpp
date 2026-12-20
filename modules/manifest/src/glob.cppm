@@ -375,6 +375,8 @@ std::string escaped_spelling(const std::filesystem::path& p) {
 }
 
 std::string no_utf8_spelling_reason() {
+    // Native Windows only: an ok image reaches no Win32 function, and mcpplibs.os leaves the
+    // code pages, long paths, the registry and the drives undefined there (okrun's affair).
     if constexpr (mcpplibs::os::is_windows) {
         const unsigned acp = mcpplibs::os::windows::code_page();
         if (acp != 65001)
@@ -382,12 +384,12 @@ std::string no_utf8_spelling_reason() {
                 "This process runs in the ANSI code page {} rather than UTF-8: "
                 "mcpp.exe declares UTF-8, which Windows 10 version 1903 and "
                 "later honour, and `chcp` changes neither.", acp);
+    }
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows)
         return "On Windows only a name that is not valid Unicode (an unpaired "
                "surrogate) has none.";
-    } else {
-        return "The name's bytes are not UTF-8, and build.ninja and "
-               "compile_commands.json hold UTF-8 text.";
-    }
+    return "The name's bytes are not UTF-8, and build.ninja and "
+           "compile_commands.json hold UTF-8 text.";
 }
 
 namespace {

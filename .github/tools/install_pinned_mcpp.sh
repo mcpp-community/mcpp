@@ -92,12 +92,19 @@ if [ "$installed" = no ]; then
   echo "::warning::xlings could not install mcpp $PIN; taking the release itself" >&2
   prefix="${RUNNER_TEMP:-$(mktemp -d)}/mcpp-release-$PIN"
   if [ -n "$EXE" ]; then
-    zip="mcpp-$PIN-windows-x86_64.zip"
+    # The openkal bundle (2026.12.20.1 on; its bin/mcpp.exe starts the runner with the image),
+    # else the platform archive of a version released before it.
+    base="https://github.com/mcpp-community/mcpp/releases/download/v$PIN"
+    bundle="mcpp-$PIN-openkal-bundle.tar.gz" zip="mcpp-$PIN-windows-x86_64.zip"
     mkdir -p "$prefix"
-    bash "$REPO_DIR/.github/tools/fetch_release.sh" \
-      "https://github.com/mcpp-community/mcpp/releases/download/v$PIN/$zip" "$prefix/$zip" >&2
-    bash "$REPO_DIR/.github/tools/unzip.sh" "$prefix/$zip" "$prefix" && rm -f "$prefix/$zip"
-    MCPP=$(find "$prefix" -type f -name "mcpp.exe" -path '*/bin/*' | head -1)
+    if FETCH_ATTEMPTS=2 bash "$REPO_DIR/.github/tools/fetch_release.sh" "$base/$bundle" "$prefix/$bundle" >&2; then
+      tar -xzf "$prefix/$bundle" -C "$prefix" --strip-components=1 && rm -f "$prefix/$bundle"
+      MCPP="$prefix/bin/mcpp.exe"
+    else
+      bash "$REPO_DIR/.github/tools/fetch_release.sh" "$base/$zip" "$prefix/$zip" >&2
+      bash "$REPO_DIR/.github/tools/unzip.sh" "$prefix/$zip" "$prefix" && rm -f "$prefix/$zip"
+      MCPP=$(find "$prefix" -type f -name "mcpp.exe" -path '*/bin/*' | head -1)
+    fi
   else
     MCPP_VERSION="$PIN" MCPP_PREFIX="$prefix" MCPP_NO_PATH=1 bash "$REPO_DIR/install.sh" >&2
     MCPP="$prefix/bin/mcpp"

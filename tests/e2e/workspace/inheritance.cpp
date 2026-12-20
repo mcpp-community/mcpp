@@ -402,6 +402,79 @@ cxxflags = ["-DWS_FLAG=1"]
         expect(fatal(s::lacks(s::text(r), "Manifest"))) << "an unchanged manifest was reported as normalised: " << s::text(r);
     };
 
+    "1091 the workspace's cxx_runtime table reaches its members and a key of the wrong type is refused"_test[s::gcc] = [] {
+        // mcpp#1091: [workspace.build] is read by [build]'s own reader, so the per-role form
+        // `cxx_runtime = { shared = ... }` reaches a member (the published manifest states it) and
+        // a key whose value has the wrong type is a load error in both tables, not a key read as
+        // absent.
+        const auto tmp = s::case_dir();
+        s::project repo(tmp / "repo", {
+            {"mcpp.toml", R"([workspace]
+members = ["lib"]
+
+[workspace.package]
+version = "0.1.0"
+license = "MIT"
+repo    = "https://github.com/example/probe"
+
+[workspace.build]
+cxx_runtime = { shared = "self-contained" }
+)"},
+            {"lib/mcpp.toml", "[package]\nnamespace = \"probe\"\nname = \"lib\"\n\n[targets.probe_lib]\nkind = \"lib\"\n"},
+            {"lib/src/lib.cppm", "export module probe.lib;\nexport int lib_value() { return 1; }\n"},
+        });
+        commit_all(repo.dir());
+        auto r = repo.mcpp_in("lib", {"publish", "--dry-run", "--allow-dirty"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto archive = repo.at("lib/target/dist/probe.lib-0.1.0.tar.gz");
+        expect(fatal(fs::is_regular_file(archive))) << "no archive at " << archive << ": " << s::text(r);
+        const auto lib_toml = archived(archive, "probe.lib-0.1.0/mcpp.toml");
+        expect(e2e::contains(lib_toml, "cxx_runtime") && e2e::contains(lib_toml, R"(shared = "self-contained")"))
+            << "the member did not receive the workspace's per-role cxx_runtime:\n" << lib_toml;
+
+        const std::string head = "[workspace]\nmembers = [\"lib\"]\n\n[workspace.package]\nversion = \"0.1.0\"\n";
+        repo.write("mcpp.toml", head + "\n[workspace.build]\ncflags = \"-O2\"\n");
+        r = repo.mcpp_in("lib", {"build"});
+        expect(fatal(failed(r))) << "a [workspace.build] key of the wrong type was read as absent: " << s::text(r);
+        expect(e2e::contains(s::text(r), "[workspace.build].cflags must be a list of strings")) << s::text(r);
+        repo.write("mcpp.toml", head);
+        repo.write("lib/mcpp.toml", repo.read("lib/mcpp.toml") + "\n[build]\ncflags = \"-O2\"\n");
+        r = repo.mcpp_in("lib", {"build"});
+        expect(fatal(failed(r))) << "a [build] key of the wrong type was read as absent: " << s::text(r);
+        expect(e2e::contains(s::text(r), "[build].cflags must be a list of strings")) << s::text(r);
+    };
+
+    "1099 a path package inherits from the workspace that lists it, however it is reached"_test[s::gcc] = [] {
+        // mcpp#1099, design 2026-12-18 D13. `rules` writes `ws.lib.workspace = true` and its
+        // workspace lists it and declares `ws.lib`. A member's build program imports `rules`, and a
+        // project outside the workspace takes it by path: both were refused, because only the
+        // workspace planning the build was asked. A package no workspace lists keeps the refusal.
+        const auto tmp = s::case_dir();
+        s::project ws{tmp / "ws", {
+            {"mcpp.toml", "[workspace]\nmembers = [\"lib\", \"rules\", \"app\"]\n[workspace.dependencies]\nws.lib = { path = \"lib\" }\n"},
+            {"lib/mcpp.toml", "[package]\nnamespace = \"ws\"\nname      = \"lib\"\nversion   = \"0.1.0\"\n[targets.lib]\nkind = \"lib\"\n"},
+            {"lib/src/lib.cppm", "export module ws.lib;\nexport int answer() { return 42; }\n"},
+            {"rules/mcpp.toml", "[package]\nnamespace = \"ws\"\nname      = \"rules\"\nversion   = \"0.1.0\"\n[targets.rules]\nkind = \"lib\"\n[dependencies]\nws.lib.workspace = true\n"},
+            {"rules/src/rules.cppm", "export module ws.rules;\nimport ws.lib;\nexport int rule() { return answer(); }\n"},
+            {"app/mcpp.toml", "[package]\nnamespace = \"ws\"\nname      = \"app\"\nversion   = \"0.1.0\"\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n[build-dependencies]\nws.rules = { path = \"../rules\", host-module = true }\n"},
+            {"app/src/main.cpp", "int main() { return 0; }\n"},
+            {"app/build.mcpp", "import mcpp;\nimport std;\nimport ws.rules;\nint main() { return rule() == 42 ? 0 : 1; }\n"}}};
+        auto a = ws.mcpp({"build", "-p", "app"});
+        expect(e2e::succeeded(a)) << "A: a member's build program over an inheriting member: " << s::text(a);
+        s::project consumer{tmp / "consumer", {
+            {"mcpp.toml", "[package]\nname    = \"consumer\"\nversion = \"0.1.0\"\n[targets.consumer]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n[dependencies]\nws.rules = { path = \"../ws/rules\" }\n"},
+            {"src/main.cpp", "import ws.rules;\nint main() { return rule() == 42 ? 0 : 1; }\n"}}};
+        auto b = consumer.mcpp({"run"});
+        expect(e2e::succeeded(b)) << "B: a project outside the workspace over an inheriting member: " << s::text(b);
+        // The same package copied where no workspace lists it.
+        fs::create_directories(tmp / "alone");
+        fs::copy(ws.at("rules"), tmp / "alone/rules", fs::copy_options::recursive);
+        consumer.write("mcpp.toml", "[package]\nname    = \"consumer\"\nversion = \"0.1.0\"\n[targets.consumer]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n[dependencies]\nws.rules = { path = \"../alone/rules\" }\n");
+        auto c = consumer.mcpp({"build"});
+        expect(fatal(failed(c))) << "C: a package no workspace lists inherited";
+        expect(e2e::contains(s::text(c), "but no workspace declares 'ws.lib'")) << "C: the refusal changed: " << s::text(c);
+    };
+
     "773 commands outside the build read the effective manifest"_test[s::gcc] = [] {
         // `toolchain list` in a member without [toolchain] reports the workspace's (the root and
         // a member with its own are the controls); `pack` in a member that leaves version to the

@@ -59,8 +59,10 @@ at once. `--lock-wait` bounds the wait.
 
 ## Build programs and plugins
 
-A `build.mcpp` beside `mcpp.toml` is a C++ program the build runs first; it
-imports `mcpp` and prints what the build needs. A plugin is a library it
+A `build.mcpp` beside `mcpp.toml` is a C++ program the build runs first. It is
+written with `import mcpp;` (the engine's interface, which matches the mcpp that
+runs it) and `import std;` (the standard library module the build already has):
+no `#include` of a standard header and no hand-printed `mcpp:` line. A plugin is a library it
 imports: the official ones are `mcpp.plugins`, one member per feature
 (https://github.com/mcpp-community/mcpp-plugins).
 
@@ -71,6 +73,7 @@ mcpp.plugins = { version = "0.27.0", features = ["rules-spirv"] }
 
 ```cpp
 import mcpp;
+import std;
 import mcpp.rules.spirv;
 int main() {
     mcpp::cxxflag("-DUSE_SIMD");

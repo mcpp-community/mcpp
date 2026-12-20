@@ -14,9 +14,6 @@ jobs:
     timeout-minutes: 30
     env:
       XLINGS_NON_INTERACTIVE: '1'
-      # Dormant (workflow_dispatch only), but kept in step with the rest —
-      # check_version_pins.sh holds it there; the pin is also the floor.
-      XLINGS_VERSION: '2026.12.5.3'
     steps:
       - uses: actions/checkout@v4
 
@@ -27,16 +24,7 @@ jobs:
           xcrun --show-sdk-path
 
       - name: Install xlings
-        run: |
-          WORK=$(mktemp -d)
-          tarball="xlings-${XLINGS_VERSION}-macosx-arm64.tar.gz"
-          bash "$GITHUB_WORKSPACE/.github/tools/fetch_release.sh" \
-            "https://github.com/d2learn/xlings/releases/download/v${XLINGS_VERSION}/${tarball}" \
-            "${WORK}/${tarball}"
-          tar -xzf "${WORK}/${tarball}" -C "${WORK}"
-          "${WORK}/xlings-${XLINGS_VERSION}-macosx-arm64/subos/default/bin/xlings" self install
-          echo "$HOME/.xlings/subos/default/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.xlings/bin" >> "$GITHUB_PATH"
+        uses: openxlings/setup-xlings@v1
 
       - name: Install LLVM + xmake
         run: |

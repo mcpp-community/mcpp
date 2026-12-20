@@ -6,6 +6,7 @@ import std;
 import mcpplibs.mtest;
 import mcpp.toolchain.target_schema;
 import mcpp.toolchain.target_select;
+import mcpp.toolchain.triple;
 
 using namespace mcpplibs::mtest;
 namespace target = mcpp::toolchain::target;
@@ -77,6 +78,33 @@ UTest a_declared_family_keeps_the_providers_it_pairs_with{"TargetSelect/ADeclare
     auto g = on("linux-x86_64", {"x86_64-windows-gnu", "x86_64", "windows", "gnu", true}, llvm);
     expect(eq(g.identity(), "x86_64-windows-gnu"));
     expect(eq(provider_of(g), "mingw"));
+}};
+
+UTest a_gcc_serves_windows_on_arm64_beside_the_mingw_base{"TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase", [] {
+    // Without a declared family the MinGW-w64 base serves, as llvm's default does; a declared
+    // gcc (Arm's toolchain, or another named by `path:`) takes the provider that pairs with it,
+    // which Windows on ARM64 alone has (W-F14).
+    const Ask arm{"aarch64-windows-gnu", "aarch64", "windows", "gnu", true};
+    expect(eq(provider_of(on("windows-aarch64", arm)), "mingw-llvm"));
+    target::Context gcc;
+    gcc.family = "gcc";
+    auto g = on("windows-aarch64", arm, gcc);
+    expect(eq(g.identity(), "aarch64-windows-gnu"));
+    expect(eq(provider_of(g), "mingw-gcc-aarch64"));
+    // Where no provider is available, the declared family still chooses: the GCC provider is
+    // taken, unavailable, not mingw-llvm, whose C library a GCC was refused for lacking.
+    auto off = on("linux-aarch64", arm, gcc);
+    expect(eq(provider_of(off), "mingw-gcc-aarch64"));
+    expect(std::ranges::none_of(off.candidates, [](auto const& c) { return c.available; }));
+    target::Context llvm;
+    llvm.family = "llvm";
+    expect(eq(provider_of(on("windows-aarch64", arm, llvm)), "mingw-llvm"));
+    // The row's providers pair with two families between them, so its pin is a convention a
+    // declared gcc may replace, not a capability; a row whose providers pair with one stays one.
+    namespace tr = mcpp::toolchain::triple;
+    expect(!tr::parse("aarch64-windows-gnu")->pin_is_capability());
+    expect(tr::parse("wasm32-emscripten")->pin_is_capability());
+    expect(tr::parse("riscv64-none-elf")->pin_is_capability());
 }};
 
 UTest an_explicit_identity_is_not_replaced{"TargetSelect/AnExplicitIdentityIsNotReplaced", [] {

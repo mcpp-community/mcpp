@@ -49,10 +49,10 @@ tag from `mcpp.toml`) does all of this:
 
 ```
 find: the tag's commit and tree, and the ci.yml run that verified the tree
-  → promote that run's four archives (checksums and version checked)
-    or, without such a run, build ×4 at once (linux x86_64 / linux aarch64 / macOS ARM64 / Windows x64)
+  → promote that run's release-openkal artifact (checksums and version checked)
+    or, without such a run, release-build: pack on one Linux machine, candidates on five hosts
   [canaries beside them, when started by hand with `canaries`]
-  → create-release: GitHub Release v<version> with every archive + .sha256 sidecars
+  → create-release: GitHub Release v<version> with the bundle, its alias, the okb + .sha256 sidecars
   → recompute every payload hash and publish immutable mcpp-release.json
   → mirror to xlings-res/mcpp on GitHub
   → open the index PR against openxlings/xim-pkgindex from the sealed manifest
@@ -63,7 +63,7 @@ find: the tag's commit and tree, and the ci.yml run that verified the tree
 GitCode is mirrored by the release only when it is started with `gitcode`
 (`gh workflow run release.yml -f gitcode=true`; 2026.11.14.1+). A GitHub runner
 uploads to GitCode at about 0.012 MB/s: v2026.11.13.1 spent 713 s there, 604 s
-per archive, against 64 s for all eight assets on GitHub. Otherwise the owner
+per archive, against 64 s for all eight assets on GitHub (the platform archives of that release). Otherwise the owner
 mirrors GitCode from a host with a usable route, with the same script, and
 merges the index PR after that (§3):
 
@@ -86,23 +86,43 @@ with the digest of the bytes uploaded. That verification, not an HTTP status,
 is the gate. The run is repeatable, and `MIRROR_HOSTS=gtc` is refused with the
 new value.
 
-**Promoted or built (2026.11.21.1+).** The four builds are
-`release-build.yml`, which `ci.yml` also runs in its `full` tier; there its
-Linux unit and C++ e2e shards test the program of the Linux archive. A `full`
-run that passes leaves the artifact `verified-<tree>`. `find` reads the tag's
-tree: when a run verified it and still keeps its four `release-*` archives
-(seven days), `promote` takes them, checks each `.sha256` sidecar and the
-version the Linux program reports, and the release ships the archives that run
-tested. Otherwise the four builds run. The run's summary states which it did.
+**The two forms (2026.12.20.1+).** A release is mcpp's ok images in two
+containers (design 2026-12-18 §5.6):
+
+| Asset | Contents | Installed by |
+| --- | --- | --- |
+| `mcpp-<version>-openkal-bundle.tar.gz` | the images of x86_64 and aarch64 (`lib/<arch>/mcpp.oke`), the runner of each host (`libexec/okrun/<os>-<arch>/okrun`: Linux and macOS on both architectures, Windows on x86_64) and the launchers `bin/mcpp` (POSIX) and `bin/mcpp.exe` | `install.sh`, Homebrew, the AUR `mcpp-bin`, Nix, PyPI (cut per host) |
+| `mcpp-openkal-bundle.tar.gz` | the same bytes, the versionless name `install.sh` asks the latest release for | `install.sh` |
+| `mcpp-<version>.okb` | the images as one ok package | xlings (`xim:mcpp`) |
+
+Each has a `.sha256` sidecar. A release before it published an archive per
+platform (`mcpp-<version>-<platform>-<arch>.tar.gz|.zip`).
+
+**Promoted or built (2026.11.21.1+).** `release-build.yml` makes both forms,
+and `ci.yml` runs it in its `full` tier. Its `pack` job builds this tree's
+engine natively with the pinned bootstrap, packs the bundle
+(`--target x86_64-openkal --target aarch64-openkal --mode self-contained
+--systems linux,macos,windows`) and the okb with it on one Linux machine, checks
+the bundle's files and that the images carry no path of the machine that built
+them, and keeps everything as the artifact `release-openkal`. Its `candidate`
+job installs the bundle on Linux x86_64 and aarch64, macOS arm64 and x86_64 and
+Windows x86_64 (`.github/tools/candidate_smoke.sh`): over the previous release
+where one served the host, the launcher answers the version, the unpacked tree
+is the home, a new project builds and runs, and this host's runner runs the
+okb. A `full` run that passes leaves the artifact `verified-<tree>`. `find`
+reads the tag's tree: when a run verified it and still keeps its
+`release-openkal` artifact (seven days), `promote` takes it, checks each
+`.sha256` sidecar, and the release ships what that run tested. Otherwise
+`release-build` runs. The run's summary states which it did.
 
 A push to main whose tree a run verified runs no test: its `register` job names
 that run as main's (`.github/tools/main_run.sh`). The release pull request
 therefore passes a `ci:full` run before it is merged, and nothing moves main
 between that run and the merge; main's run is not cancelled.
 
-The four builds start together and keep their archives as artifacts;
-`create-release` creates the release with all of them once every build has
-passed, so no release exists with a platform missing (2026.11.13.1+). The
+`create-release` creates the release with every asset once the pack and every
+candidate have passed, so no release exists with a form or a host missing
+(2026.11.13.1+). The
 ecosystem canaries (xlings, mcppls; `.github/release-canaries.toml`) build with
 the candidate only in a release started by hand with `canaries`
 (`gh workflow run release.yml -f canaries=true`), and then gate the creation of
@@ -112,37 +132,47 @@ project's own CI validates the release after it.
 ### 2.1 The immutable release manifest
 
 `release-manifest` waits for `create-release`. It downloads the
-final non-draft, non-prerelease GitHub Release, recomputes each versioned
-platform payload's SHA256, verifies the corresponding `.sha256` sidecar, and
-publishes `mcpp-release.json` schema 1:
+final non-draft, non-prerelease GitHub Release, recomputes the SHA256 of each
+form, verifies the corresponding `.sha256` sidecar, and publishes
+`mcpp-release.json` schema 2 (2026.12.20.1+):
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "version": "<version>",
   "tag": "v<version>",
   "commit": "<full-tag-commit>",
   "assets": [
     {
-      "platform": "linux",
-      "arch": "x86_64",
-      "name": "mcpp-<version>-linux-x86_64.tar.gz",
+      "form": "bundle",
+      "name": "mcpp-<version>-openkal-bundle.tar.gz",
+      "sha256": "<recomputed-sha256>",
+      "hosts": ["linux-aarch64", "linux-x86_64", "macos-aarch64", "macos-x86_64", "windows-x86_64"],
+      "arches": ["aarch64", "x86_64"]
+    },
+    {
+      "form": "okb",
+      "name": "mcpp-<version>.okb",
       "sha256": "<recomputed-sha256>"
     }
   ]
 }
 ```
 
-The array is sorted by platform, architecture, and name. It contains every
-versioned platform payload, including the required Linux x86_64, Linux aarch64,
-macOS ARM64, and Windows x86_64 assets. Versionless aliases and the source
-archive are intentionally not desired-state rows.
+The array holds the bundle, then the okb, both required. `hosts` and `arches`
+are read from the bundle itself: the hosts it has a runner for and the
+architectures it has an image of. The versionless alias and the source archive
+are intentionally not desired-state rows. Schema 1, which releases up to
+2026.12.18.1 carry, listed one row per platform archive (`platform`, `arch`,
+`name`, `sha256`).
 
 The workflow then downloads the public release again, regenerates the manifest,
 and requires a byte-for-byte match. A workflow rerun accepts an existing
 manifest only when it is already byte-identical; it never overwrites different
 bytes for the same tag. Downstream release consumers (notably the `mcpp-bin`
-AUR reconciler and the `mcpp-bin` PyPI wheel builder in `tools/pypi/`) must consume this manifest instead of guessing completeness
+AUR reconciler, the `mcpp-bin` PyPI wheel builder in `tools/pypi/`, the index
+entry (`index_pr.py`), the package notification (`tools/release/notify_packages.py`)
+and the Nix flake) must consume this manifest instead of guessing completeness
 from a moving workspace or from a subset of release assets.
 
 Two steps are **not** automated:
@@ -154,7 +184,13 @@ Two steps are **not** automated:
 The index PR is written by the release itself (`.github/tools/index_pr.py`,
 2026.11.14.1+; it used to ask the index's updater, which waited for both
 mirrors): branch `auto/bump-xim-mcpp`, commits by `mcpp-release`, the digests
-those of the sealed `mcpp-release.json`, and a diff that is invariably +22/-3.
+those of the sealed `mcpp-release.json`, and a diff that is invariably +32/-3:
+each platform table gains the version as an okb entry -- the GLOBAL and CN urls
+of `mcpp-<version>.okb` and one digest for every architecture the bundle runs
+that system on (two for Linux and macOS, one for Windows), the shape xlings'
+release writes for `xim:xlings` -- and the recipe's `install` keeps the okb as
+`mcpp.okb` and registers it with `format = "ok"`, which the index's client floor
+(xlings 2026.12.18.1) reads.
 Its body starts with the updater's marker
 (`<!-- xpkgindex-update: {"id":"xim:mcpp","candidate":"<version>"} -->`), by
 which the updater makes no proposal of its own, and states whether the run
@@ -194,16 +230,17 @@ are the ones that do not trust a sidecar:
 
 ```bash
 V=<version>
-# both hosts serve every platform, byte-exact
-for a in linux-x86_64.tar.gz linux-aarch64.tar.gz macosx-arm64.tar.gz windows-x86_64.zip; do
+# both hosts serve both forms, byte-exact
+for a in openkal-bundle.tar.gz okb; do
+  n="mcpp-$V-$a"; [ "$a" = okb ] && n="mcpp-$V.okb"
   for h in github.com gitcode.com; do
-    curl -fsSL -o /dev/null -w "$h $a %{http_code} %{size_download}\n" \
-      "https://$h/xlings-res/mcpp/releases/download/$V/mcpp-$V-$a"
+    curl -fsSL -o /dev/null -w "$h $n %{http_code} %{size_download}\n" \
+      "https://$h/xlings-res/mcpp/releases/download/$V/$n"
   done
 done
-# the index's sha256 values match the payloads (recompute; do not read the sidecar)
-curl -fsSL -o /tmp/p.tgz "https://github.com/xlings-res/mcpp/releases/download/$V/mcpp-$V-linux-x86_64.tar.gz"
-sha256sum /tmp/p.tgz   # compare against pkgs/m/mcpp.lua in xim-pkgindex
+# the index's sha256 values match the okb (recompute; do not read the sidecar)
+curl -fsSL -o /tmp/p.okb "https://github.com/xlings-res/mcpp/releases/download/$V/mcpp-$V.okb"
+sha256sum /tmp/p.okb   # compare against pkgs/m/mcpp.lua in xim-pkgindex
 ```
 
 To repeat the release gate locally against the public GitHub inventory:
@@ -235,7 +272,7 @@ Then a real install, in a **clean-room `XLINGS_HOME`** — never the machine's o
 export XLINGS_HOME=$(mktemp -d)
 xlings update
 xlings install mcpp@$V -y
-$(find "$XLINGS_HOME" -name mcpp -type f -path '*/bin/*' | head -1) --version
+"$XLINGS_HOME/subos/default/bin/mcpp" --version   # the shim starts the okb with the runner
 ```
 
 **Index propagation is not instant.** `xim-pkgindex` reaches clients as a CDN
@@ -378,10 +415,10 @@ would again let the gate and the installed version drift apart.
 [ ] merge to main with no later change; main's run registers the verified run
 [ ] gh workflow run release.yml --ref main
 [ ] release.yml green; its summary says "Promoted" (else it built, and says why)
-[ ] release.yml green (4 archives + immutable manifest + publish-ecosystem)
+[ ] release.yml green (the bundle, its alias and the okb + immutable manifest + publish-ecosystem)
 [ ] downloaded mcpp-release.json regenerates byte-identically from public assets
 [ ] GitCode mirrored (release started with `gitcode`, or `MIRROR_HOSTS=gitcode mirror_res.sh` locally: it ends with the anonymous digest verification)
-[ ] mirrors serve all four platforms on BOTH hosts, sha256 recomputed
+[ ] mirrors serve the bundle and the okb on BOTH hosts, sha256 recomputed
 [ ] merge the xim-pkgindex index PR
 [ ] index `latest` resolves to the new version in all three platform tables
 [ ] the `xim` `index_version` of xim-index-pointers.json equals xim-pkgindex `main`

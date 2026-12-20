@@ -52,6 +52,10 @@ bool is_polyglot(std::string_view head);
 // loader starts by itself (`uefi`, `dos`) is no program of such a file.
 bool holds(std::string_view system);
 
+// Whether the program of `system` leads the file as its PE: a stated system
+// without a `uname` (Windows). A file holds at most one such program.
+bool leads(std::string_view system);
+
 } // namespace mcpp::pack::polyglot
 
 module :private;
@@ -152,6 +156,10 @@ bool holds(std::string_view system) {
     return !uname_of(system).empty() || mcpp::toolchain::target::find_system(system) != nullptr;
 }
 
+bool leads(std::string_view system) {
+    return uname_of(system).empty() && mcpp::toolchain::target::find_system(system) != nullptr;
+}
+
 bool is_polyglot(std::string_view head) {
     return head.starts_with("MZqFpD='\n") || head.starts_with("#!/bin/sh\n" "o=$0;");
 }
@@ -164,7 +172,7 @@ std::expected<std::string, std::string> assemble(std::string_view name, const st
     for (auto const& p : programs) {
         if (!uname_of(p.system).empty()) {
             posix.push_back(p);
-        } else if (mcpp::toolchain::target::find_system(p.system)) {
+        } else if (leads(p.system)) {
             // A system that states no `uname` is not selected by the script:
             // its program is the PE the file leads with.
             if (windows)

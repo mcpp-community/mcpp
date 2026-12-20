@@ -84,26 +84,14 @@ std::vector<Record> kept();
 module :private;
 
 import nlohmann.json;
+import mcpp.libs.json_fields;
 
 namespace mcpp::build::record {
 
 namespace {
 using json = nlohmann::json;
 
-std::string text_of(const json& j, const char* key) {
-    auto it = j.find(key);
-    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string{};
-}
-std::optional<double> number_of(const json& j, const char* key) {
-    auto it = j.find(key);
-    if (it == j.end() || !it->is_number()) return std::nullopt;
-    return it->get<double>();
-}
-std::optional<std::uint64_t> bytes_of(const json& j, const char* key) {
-    auto it = j.find(key);
-    if (it == j.end() || !it->is_number()) return std::nullopt;
-    return it->get<std::uint64_t>();
-}
+namespace jf = mcpp::libs::json_fields;
 // Each complete line of `text` that is a JSON object.
 std::vector<json> objects(std::string_view text) {
     std::vector<json> out;
@@ -130,12 +118,12 @@ std::string usage_line(const Usage& u) {
 std::vector<Usage> parse_usage(std::string_view text) {
     std::vector<Usage> out;
     for (const auto& j : objects(text)) {
-        Usage u{text_of(j, "output")};
+        Usage u{jf::text(j, "output")};
         if (u.output.empty()) continue;
-        u.startedUnixMs = static_cast<long long>(number_of(j, "started").value_or(0));
-        u.endedUnixMs = static_cast<long long>(number_of(j, "ended").value_or(0));
-        u.cpuMs = number_of(j, "cpu_ms");
-        u.peakBytes = bytes_of(j, "peak_bytes");
+        u.startedUnixMs = static_cast<long long>(jf::number(j, "started").value_or(0));
+        u.endedUnixMs = static_cast<long long>(jf::number(j, "ended").value_or(0));
+        u.cpuMs = jf::number(j, "cpu_ms");
+        u.peakBytes = jf::count(j, "peak_bytes");
         if (auto s = j.find("served"); s != j.end() && s->is_boolean()) u.served = s->get<bool>();
         out.push_back(std::move(u));
     }
@@ -178,17 +166,17 @@ std::string to_ndjson(const Record& r) {
 std::vector<Record> from_ndjson(std::string_view text) {
     std::vector<Record> out;
     for (const auto& j : objects(text)) {
-        const auto id = text_of(j, "build");
+        const auto id = jf::text(j, "build");
         auto at = std::ranges::find(out, id, &Record::id);
         if (at == out.end()) at = out.insert(out.end(), Record{id});
         if (auto c = j.find("cached"); c != j.end() && c->is_boolean() && c->get<bool>()) {
-            at->cached.push_back({text_of(j, "package"),
-                                  static_cast<std::size_t>(number_of(j, "units").value_or(0))});
+            at->cached.push_back({jf::text(j, "package"),
+                                  static_cast<std::size_t>(jf::number(j, "units").value_or(0))});
             continue;
         }
-        at->edges.push_back({text_of(j, "output"), text_of(j, "package"), text_of(j, "program"),
-                             number_of(j, "started_ms").value_or(0), number_of(j, "ms").value_or(0),
-                             number_of(j, "cpu_ms"), bytes_of(j, "peak_bytes"),
+        at->edges.push_back({jf::text(j, "output"), jf::text(j, "package"), jf::text(j, "program"),
+                             jf::number(j, "started_ms").value_or(0), jf::number(j, "ms").value_or(0),
+                             jf::number(j, "cpu_ms"), jf::count(j, "peak_bytes"),
                              j.value("served", false), j.value("staged", false)});
     }
     return out;

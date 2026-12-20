@@ -30,7 +30,7 @@ COMMIT = "a" * 40
 
 def manifest():
     return {
-        "schema": 1, "tag": TAG, "version": VERSION, "commit": COMMIT,
+        "schema": 2, "tag": TAG, "version": VERSION, "commit": COMMIT,
         "assets": [{"name": name, "sha256": "b" * 64}
                    for name in sorted(notify.required_primary_assets(VERSION))],
     }
@@ -66,7 +66,7 @@ class Resolve(unittest.TestCase):
             notify.resolve(manifest(), "v2026.10.16.3", "all")
 
     def test_rejects_invalid_identity_and_schema(self):
-        for key, value in [("schema", 2), ("schema", True), ("version", "1\nx=y"),
+        for key, value in [("schema", 1), ("schema", True), ("version", "1\nx=y"),
                            ("version", "2026.10.17.1-rc1"), ("tag", "vOTHER"),
                            ("commit", "short"), ("commit", None)]:
             with self.subTest(key=key, value=value):

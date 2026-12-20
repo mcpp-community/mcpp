@@ -157,7 +157,7 @@ std::string run_capture_trimmed(std::vector<std::string> argv) {
 } // namespace
 
 bool has_xcode_clt() {
-    if constexpr (mcpplibs::os::is_macos) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::macos) {
         return !run_capture_trimmed({"xcode-select", "-p"}).empty();
     } else {
         return false;
@@ -210,7 +210,7 @@ bool sdkroot_answers(const std::filesystem::path& candidate,
 }
 
 std::optional<std::string> sdk_version(std::string_view sdk) {
-    if constexpr (mcpplibs::os::is_macos) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::macos) {
         auto v = run_capture_trimmed({"xcrun", "--sdk", std::string(sdk), "--show-sdk-version"});
         if (v.empty()) return std::nullopt;
         return v;
@@ -234,7 +234,7 @@ std::optional<std::filesystem::path> sdk_path(std::string_view sdk) {
         std::filesystem::path p(*env);
         if (std::filesystem::exists(p) && sdkroot_answers(p, sdk)) return p;
     }
-    if constexpr (mcpplibs::os::is_macos) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::macos) {
         // 2. xcrun — the canonical query. The named form is the only one that can
         //    answer for a specific SDK; the generic form returns the ACTIVE
         //    default, so it is tried only for the default request, where it is

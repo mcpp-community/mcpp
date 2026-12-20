@@ -14,7 +14,7 @@ manifest 可以写的每一个字段，那是
 
 ## 安装
 
-支持的宿主为 Linux x86_64 / aarch64、macOS ARM64 与 Windows x86_64。
+支持的宿主为 Linux x86_64 / aarch64、macOS ARM64 与 Windows x86_64 / ARM64（ARM64 自 2026.12.20.1 起）。
 GCC、xlings 以及其余构建依赖都由 mcpp 安装，都不需要预先具备。
 
 **推荐方式是 [xlings](https://xlings.d2learn.org)**，它让 mcpp 与系统
@@ -27,9 +27,10 @@ xlings install mcpp -y
 <details>
 <summary>其它方式：独立安装脚本，以及首次运行会装什么</summary>
 
-在 Linux x86_64/aarch64 或 macOS ARM64 上，有一个内置 xlings 的一键脚本，
-把一切装到 `~/.mcpp/` 下。它不支持 Windows——那里的入口是 README 中的
-PowerShell xlings 命令。
+在 Linux x86_64/aarch64 或 macOS（Apple 芯片与 Intel）上，一键脚本把 mcpp 的 openkal bundle
+展开到 `~/.mcpp/`，那里随即就是 mcpp 的 home：mcpp 是一个 ok 镜像，并带有它所支持的每个系统的运行器
+（2026.12.20.1+；此前是内置 xlings 的按平台归档）。它不支持 Windows——那里的入口是 README 中的
+PowerShell xlings 命令；手工展开归档时，bundle 的 `bin\mcpp.exe` 同样能启动 mcpp。
 
 ```bash
 curl -fsSL https://github.com/mcpp-community/mcpp/releases/latest/download/install.sh | bash
@@ -45,6 +46,8 @@ mcpp 首次运行时会把一条默认工具链装进 `~/.mcpp/`，按宿主选�
 | macOS | `llvm@23.1.3` |
 | 有可用 MSVC 的 Windows | `llvm@23.1.3` |
 | 没有 MSVC 的 Windows | 面向 `x86_64-windows-gnu` 的 `gcc@16.2.0` |
+| 有可用 MSVC 的 ARM64 Windows | `msvc@system` |
+| 没有 MSVC 的 ARM64 Windows | 面向 `aarch64-windows-gnu` 的 `llvm@23.1.3` |
 
 Linux aarch64 默认值适用于 2026.10.8.1 起的版本，gcc 16.2.0 适用于 2026.11.21.1 起的版本。
 已配置的工具链与目标保持有效；以先前的默认值构建过的工程会被提示一次（20 —— 工具链，「解析与锁」）。

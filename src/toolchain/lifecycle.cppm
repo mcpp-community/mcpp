@@ -561,7 +561,7 @@ EffectiveDefault effective_default_toolchain(const mcpp::config::GlobalConfig& c
         // the toolchain the build resolves rather than the global default.
         if (auto e = mcpp::project::load_effective_manifest(mpath.parent_path())) {
             auto const* m = &e->manifest;
-            if (auto t = m->toolchain.for_platform(mcpp::toolchain::platform::name);
+            if (auto t = m->toolchain.for_platform(mcpp::toolchain::platform::name());
                 t && !t->empty())
                 return { *t, true };
         }
@@ -726,7 +726,7 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
     // section of its own: to a client, "a compiler I can select" is one list,
     // and where mcpp found it is a property of the entry, not a reason for a
     // second array.
-    if (mcpplibs::os::is_windows && json) {
+    if ((mcpplibs::os::host() == mcpplibs::os::platform::windows) && json) {
         if (auto inst = mcpp::toolchain::msvc::detect_installation())
             // `version` MUST BE WHAT `--toolchain` ACCEPTS, AND THIS EMITTED
             // WHAT cl.exe REPORTS.
@@ -751,7 +751,7 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
                             && defSpec->family == mcpp::toolchain::Family::Msvc},
                 {"source",  "system"},
             });
-    } else if (mcpplibs::os::is_windows) {
+    } else if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (auto inst = mcpp::toolchain::msvc::detect_installation()) {
             bool isDefault = defSpec
                 && defSpec->family == mcpp::toolchain::Family::Msvc;
@@ -1074,7 +1074,7 @@ std::expected<bool, std::string>
 ensure_declared_runtime(const mcpp::config::GlobalConfig& cfg,
                         mcpp::runtime::RuntimeBinding& binding) {
     namespace rt = mcpp::runtime;
-    if constexpr (!mcpplibs::os::is_linux) return false;
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) return false;
     if (rt::runtime_provider(binding.runtimeId) != "glibc") return false;
     // The toolchains the provider installs run on this runtime (design
     // 2026-10-16 §7.2), not on whatever it installs newest; pinned once its
@@ -1139,7 +1139,7 @@ int toolchain_install(const mcpp::config::GlobalConfig& cfg,
         // (msvc@<toolset> is NOT a system spec and falls through to the xim
         // package path below, like every other family.)
         if (mcpp::toolchain::is_system_toolchain(*spec)) {
-            if (!mcpplibs::os::is_windows) return msvc_wrong_host();
+            if (mcpplibs::os::host() != mcpplibs::os::platform::windows) return msvc_wrong_host();
             if (auto inst = mcpp::toolchain::msvc::detect_installation()) {
                 msvc_print_detected(*inst);
                 mcpp::ui::line("");
@@ -1321,7 +1321,7 @@ int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
         // stable spec (never a concrete version — config survives VS
         // updates). A versioned msvc spec is a payload and falls through.
         if (mcpp::toolchain::is_system_toolchain(*spec)) {
-            if (!mcpplibs::os::is_windows) return msvc_wrong_host();
+            if (mcpplibs::os::host() != mcpplibs::os::platform::windows) return msvc_wrong_host();
             auto inst = mcpp::toolchain::msvc::detect_installation();
             if (!inst) {
                 mcpp::ui::error(mcpp::toolchain::msvc::install_guidance());
@@ -1352,7 +1352,7 @@ int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
         // A PINNED TOOLSET THIS MACHINE HAS NEEDS NO PACKAGE, which is what the
         // same spelling means to a build (`msvc@<toolset>` takes an installed
         // toolset first). `xim:` asks for the package and skips this.
-        if (mcpplibs::os::is_windows
+        if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)
             && spec->family == mcpp::toolchain::Family::Msvc
             && !spec->ecosystemOnly) {
             if (auto inst = mcpp::toolchain::msvc::system_installation_matching(

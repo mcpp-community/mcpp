@@ -150,6 +150,7 @@ static void build_private_fragments_as_units(PrepareState& state,
             to.localIncludeDirs = from.localIncludeDirs;
             to.localIncludeDirs.insert(to.localIncludeDirs.begin(), written.parent_path());
             to.localIncludeDirsAfter = from.localIncludeDirsAfter;
+            to.localIncludeDirsSystem = from.localIncludeDirsSystem;
             to.packageCflags = from.packageCflags;
             to.packageCxxflags = from.packageCxxflags;
             to.packageAsmflags = from.packageAsmflags;
@@ -200,6 +201,10 @@ compiler_scan(PrepareState& state, const std::vector<mcpp::modgraph::PackageRoot
         ? mcpp::extension_table_for(owner->buildConfig.moduleExtensions, owner->buildConfig.deviceExtensions)
         : mcpp::extension_table_for({}, {});
     std::vector<std::string> words = state.m->buildConfig.dialectCxxflags;
+    for (auto const& d : u.localIncludeDirsSystem) {
+        words.push_back("-isystem");
+        words.push_back(d.string());
+    }
     for (auto const& d : u.localIncludeDirsAfter) {
         words.push_back("-idirafter");
         words.push_back(d.string());
@@ -268,10 +273,16 @@ static std::expected<bool, std::string> step11_scan_sources(PrepareState& state)
             mcpp::manifest::GlobFlags gf;
             gf.embedded = true;
             gf.glob = (dep.root.lexically_normal().generic_string()) + "/**";
-            for (auto const& inc : dep.privateBuild.includeDirs) {
-                gf.cflags.push_back("-I" + inc.generic_string());
-                gf.cxxflags.push_back("-I" + inc.generic_string());
-            }
+            // The embedded package's units are compiled among its consumer's
+            // and search its directories before the consumer's own, so every
+            // one of them is `-I` here, the system ones included (D17 concerns
+            // a package's consumers, and these are its own units).
+            const auto attributed = mcpp::modgraph::unit_include_dirs(dep);
+            for (auto const* dirs : {&attributed.local, &attributed.system})
+                for (auto const& inc : *dirs) {
+                    gf.cflags.push_back("-I" + inc.generic_string());
+                    gf.cxxflags.push_back("-I" + inc.generic_string());
+                }
             for (auto const& f : dep.manifest.buildConfig.cflags)   gf.cflags.push_back(f);
             for (auto const& f : dep.manifest.buildConfig.cxxflags) gf.cxxflags.push_back(f);
             consumer.buildConfig.globFlags.push_back(std::move(gf));

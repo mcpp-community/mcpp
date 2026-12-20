@@ -88,6 +88,9 @@ the rows of this table (mcpp 2026.10.11.1+).
 | `reopened-dotted-table`: a table that a `[header]` reopens after dotted keys defined it (`[dependencies.compat]` after `compat.libpng = ...` under `[dependencies]`), which TOML 1.0 refuses | 2026.11.27.1 | 2027.3 | the header's entries as dotted keys of the table they extend, `compat.zlib = ...`; the next `mcpp add` to that table writes them so |
 | `implicit-default-environment`: for a project that states no environment, the union of what the machine's default environment has installed: its libraries on the run-time search path and the link's `--sysroot`, its `bin` on a test's PATH outside Windows | 2026.11.27.1 | 2027.3 | a dependency on the package that provides the library or tool, or `[xlings] subos = "default"` to state the shared environment |
 | `unmatched-exact-export`: an `exports` entry without a wildcard that names a symbol the shared image does not define, dropped from the published set without a word | 2026.11.27.1 | 2027.3 | the name the image defines (its mangled form for a C++ name, or the function declared `extern "C"`), or the entry under the `[target.<selector>]` that defines it |
+| `path-dependency-by-name`: a bare dependency key (`i18n = { path = ... }`) whose `path` or `git` manifest declares a namespace other than the default one, taken by the name it shares with the declared identity | 2026.12.20.1 | 2027.3 | the key as the identity the manifest declares, `<namespace>.<name> = { path = ... }` |
+| `config-xlings-binary`: `[xlings] binary` in config.toml, an xlings program run against mcpp's registry (the registry is written by the libxlings mcpp links); ignored, with a warning | 2026.12.20.1 | 2027.3 | `[xlings] provider = "xlings"` with `[xlings] home = "<its home>"`, or `mcpp self init --provider xlings` |
+| `vendored-xlings-env`: the environment variable `MCPP_VENDORED_XLINGS`, an xlings program run instead of mcpp's own; ignored, with a warning | 2026.12.20.1 | 2027.3 | `MCPP_XLINGS_PROVIDER=xlings` with `MCPP_XLINGS_HOME=<its home>` |
 
 ## Reproducing a build
 
@@ -135,7 +138,7 @@ and not for one that has never been built.
 ## Default versions (2026.11.21.1+)
 
 A default — the toolchain a first run installs, the bootstrap tools (ninja,
-patchelf) — is the newest release of its upstream when mcpp is released,
+patchelf, and okrun, the entry of mcpp's registry *(2026.12.20.1+)*) — is the newest release of its upstream when mcpp is released,
 verified by mcpp's CI and canaries. A newer or an experimental version is
 stated by the user (`[toolchain]`, an xlings package); mcpp does not default to
 one. The defaults are the `[[default]]` entries of the built-in table

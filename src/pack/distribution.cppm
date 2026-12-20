@@ -50,8 +50,21 @@ std::expected<void, std::string> write_zip(const std::filesystem::path& root,
 // CRC-32 checked; a member whose path is absolute or holds `..`, one that lies
 // under a link member, and a link whose target leaves the tree are refused,
 // before anything is written; the links are made after every file.
+//
+// Two members whose paths differ in case alone are one file on a file system
+// that ignores case (APFS, NTFS). `portable` refuses them, as a package is
+// installed on such machines too; `here` refuses them only where the file
+// system of `into` holds them as one, for an archive read on this machine alone
+// (a test archive: the one a writer before 2026.12.20.1 made, holding mwrap's
+// `LICENSE.txt` and `LICENSE.TXT` beside one test, runs on Linux).
+enum class Names { portable, here };
 std::expected<std::filesystem::path, std::string>
-unpack(const std::filesystem::path& package, const std::filesystem::path& into);
+unpack(const std::filesystem::path& package, const std::filesystem::path& into, Names names = Names::portable);
+
+// A member path as `unpack` compares it: two paths that differ in case alone
+// are one member, as a file system that ignores case (APFS, NTFS) sees them.
+// A writer that places files asks it, so it writes nothing `unpack` refuses.
+std::string member_key(std::string_view path);
 
 // ─── launchers (SPEC-014 §4.3) ────────────────────────────────────────────
 
@@ -61,6 +74,9 @@ struct Launch {
     // first `{}` of a word is the image (`{}`, `--image={}`), and the image is
     // appended when no word holds one.
     std::vector<std::string>           runner;
+    // The runner's `argv0` (mcpp#1090): the words placed after its program that
+    // tell the image the name the launcher was started under, `{}` that name.
+    std::vector<std::string>           argv0;
     std::map<std::string, std::string> entry;    // arch -> the entry image's file name
     // The loader a self-contained package carries under
     // `libexec/<loader>/<os>-<arch>/`; empty when it carries none.
@@ -91,7 +107,7 @@ std::string exe_launcher_main(const Launch& l);
 // When the two shared one resolution, this had to be the release the plugin
 // linked (0.4.5, through mcpp.plugins 0.26.1): 0.4.4 and 0.4.6 were refused as
 // irreconcilable (e2e 988, the canaries' pack cells).
-inline constexpr std::string_view kLauncherOs = "0.4.9";
+inline constexpr std::string_view kLauncherOs = "0.4.16";
 
 // ─── mcpp-package.json (SPEC-014 §4.5) ────────────────────────────────────
 
@@ -112,6 +128,7 @@ struct Package {
     std::vector<std::string>           legs;       // canonical triples
     std::vector<std::string>           systems;    // `<os>-<arch>` of the loaders under libexec/
     std::vector<std::string>           runner;     // empty for a native package
+    std::vector<std::string>           argv0;      // the runner's `argv0` words (mcpp#1090)
     std::map<std::string, std::string> entry;      // arch -> path of the entry (a tree of images)
     std::string                        program;    // the program's path (one native leg)
     // WHERE THE PACKAGE RUNS (design 2026-10-29 §4.4), computed once when it
@@ -336,7 +353,7 @@ bool spit(const fs::path& p, std::string_view bytes) {
 // (`#!`), which are the files a POSIX host's linkers and launcher writer leave
 // executable; the tree's bytes are then the same on every host.
 bool executable_file(const fs::path& p) {
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         std::ifstream in(p, std::ios::binary);
         char head[4]{};
         in.read(head, sizeof head);
@@ -859,18 +876,40 @@ std::expected<std::vector<Member>, std::string> tar_members(std::string_view b) 
     return out;
 }
 
+// Whether the file system of `dir`, an empty directory, holds two names that
+// differ in case alone as one file: a probe named in capitals, asked for in
+// small letters. A probe that cannot be written answers yes, the portable answer.
+bool ignores_case(const fs::path& dir) {
+    const auto upper = dir / ".MCPP-CASE-PROBE";
+    if (!spit(upper, "")) return true;
+    const bool one = mcpp::libs::path_identity::same(upper, dir / ".mcpp-case-probe");
+    std::error_code ec;
+    fs::remove(upper, ec);
+    return one;
+}
+
 // The members created under `into`, and nothing outside it. Every path is
 // checked before anything is written: none twice, none under a link member,
 // no link whose target leaves the tree. Then the directories and the files
 // are written, and the links made last, so no member is written through one.
-std::expected<void, std::string> place(const std::vector<Member>& members, const fs::path& into) {
-    // Compared `folded`: on a file system that ignores case `A/B` is `a/b`.
+std::expected<void, std::string> place(const std::vector<Member>& members, const fs::path& into, Names names) {
+    // A path is compared as spelled, then `folded`: on a file system that
+    // ignores case `A/B` is `a/b`, and `names` says whether that is every
+    // machine's or this one's. A link, and what lies under it, are compared
+    // folded on every machine.
     std::set<std::string> paths, links;
+    std::map<std::string, std::string_view> byFold;
+    std::optional<std::pair<std::string_view, std::string_view>> caseAlone;
     for (auto const& m : members) {
-        if (!paths.insert(folded(m.path)).second)
+        if (!paths.insert(m.path).second)
             return std::unexpected(std::format("'{}' is in the archive twice", m.path));
+        if (auto [at, fresh] = byFold.emplace(folded(m.path), m.path); !fresh && !caseAlone)
+            caseAlone.emplace(at->second, m.path);
         if (m.kind == 'l') links.insert(folded(m.path));
     }
+    if (caseAlone && (names == Names::portable || ignores_case(into)))
+        return std::unexpected(std::format("'{}' is in the archive twice: '{}' differs from it in case alone",
+                                           caseAlone->second, caseAlone->first));
     for (auto const& m : members) {
         for (auto slash = m.path.find('/'); slash != std::string::npos; slash = m.path.find('/', slash + 1))
             if (links.contains(folded(m.path.substr(0, slash))))
@@ -917,7 +956,7 @@ std::expected<void, std::string> place(const std::vector<Member>& members, const
 
 }  // namespace
 
-std::expected<fs::path, std::string> unpack(const fs::path& package, const fs::path& into) {
+std::expected<fs::path, std::string> unpack(const fs::path& package, const fs::path& into, Names names) {
     std::error_code ec;
     if (fs::is_directory(package, ec)) return package;
     if (!fs::is_regular_file(package, ec))
@@ -964,7 +1003,7 @@ std::expected<fs::path, std::string> unpack(const fs::path& package, const fs::p
         members = tar_members(plain);
     }
     if (!members) return std::unexpected(std::format("{}: {}", name, members.error()));
-    if (auto r = place(*members, into); !r) return std::unexpected(std::format("{}: {}", name, r.error()));
+    if (auto r = place(*members, into, names); !r) return std::unexpected(std::format("{}: {}", name, r.error()));
     // The archive's one top-level directory (a link there is none).
     std::vector<fs::path> tops;
     for (auto const& e : fs::directory_iterator(into, ec))
@@ -974,6 +1013,8 @@ std::expected<fs::path, std::string> unpack(const fs::path& package, const fs::p
                                            name, tops.size()));
     return tops.front();
 }
+
+std::string member_key(std::string_view path) { return folded(path); }
 
 // ─── launchers ────────────────────────────────────────────────────────────
 
@@ -1062,6 +1103,16 @@ std::string posix_launcher(const Launch& l) {
         find = "runner=$image\n";
     } else {
         args = runner_args(l.runner, { sh_word, "\"$image\"", "" }) + args;
+        // The name this script was started under (`$0`, a link's name where a
+        // link was started), as the runner's `argv0` words state it.
+        std::string named;
+        for (auto const& w : l.argv0) {
+            const auto at = w.find("{}");
+            named += at == std::string::npos ? " " + sh_word(w)
+                   : std::format(" {}\"$0\"{}", at > 0 ? sh_word(w.substr(0, at)) : std::string(),
+                                 at + 2 < w.size() ? sh_word(w.substr(at + 2)) : std::string());
+        }
+        args = named + args;
         find = std::format("runner={}\n", sh_word(l.runner.front()));
         // A PACKAGE THAT CARRIES ITS RUNNER RUNS IT, OR SAYS WHICH IT HOLDS.
         // A runner of another release found on PATH is not this package's
@@ -1149,6 +1200,8 @@ std::string exe_launcher_main(const Launch& l) {
     std::string words;
     const std::string entry = l.entry.empty() ? std::string() : l.entry.begin()->second;
     for (auto const& w : l.runner) words += std::format("    {},\n", cxx(w));
+    std::string named;
+    for (auto const& w : l.argv0) named += std::format("    {},\n", cxx(w));
     std::string also;
     for (auto const& e : mcpp::toolchain::target::execution_relations())
         for (auto a : e.arches) also += std::format("    {{{}, {}}},\n", cxx(e.host), cxx(a));
@@ -1168,6 +1221,11 @@ constexpr std::string_view kRunner[] = {{
 constexpr std::pair<std::string_view, std::string_view> kAlso[] = {{
 {5}    {{}},
 }};
+// The runner's `argv0` words: the name this program was started under, `{{}}`
+// in them, told to the image (mcpp#1090).
+constexpr std::string_view kArgv0[] = {{
+{6}    std::string_view{{}},
+}};
 
 int main(int argc, char** argv) {{
     // The package is the parent of the directory this program is in, found
@@ -1179,11 +1237,11 @@ int main(int argc, char** argv) {{
     std::string me = self ? self->string() : std::string();
     std::ranges::replace(me, '\\', '/');
     const fs::path top = self ? fs::path(me).parent_path().parent_path() : fs::current_path();
-    std::string machine = os::env::get("PROCESSOR_ARCHITEW6432").value_or(
-                          os::env::get("PROCESSOR_ARCHITECTURE").value_or(""));
-    for (auto& c : machine) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    std::string arch = machine == "AMD64" || machine == "X86_64" ? "x86_64"
-                           : machine == "ARM64" || machine == "AARCH64" ? "aarch64" : machine;
+    // The machine's architecture, not this program's: the launcher is an x86_64
+    // program, which Windows 11 on ARM64 runs translated, and the machine is
+    // asked of the system (IsWow64Process2, through mcpplibs.os), not read from
+    // the environment the translation is given (design 2026-12-18 §11.1, W4).
+    std::string arch = os::machine::arch();
     std::error_code dec;
     // An architecture this machine also executes (the execution table, N23).
     for (auto const& [host, also] : kAlso)
@@ -1228,6 +1286,12 @@ int main(int argc, char** argv) {{
             }}
         }}
         first = 1;
+        const std::string started = argc > 0 && argv[0] ? std::string(argv[0]) : std::string(kName);
+        for (std::size_t i = 0; !kArgv0[i].empty(); ++i) {{
+            std::string w(kArgv0[i]);
+            if (auto at = w.find("{{}}"); at != std::string::npos) w.replace(at, 2, started);
+            args.push_back(std::move(w));
+        }}
     }}
     for (std::size_t i = first; !kRunner[i].empty(); ++i) {{
         std::string w(kRunner[i]);
@@ -1247,7 +1311,7 @@ int main(int argc, char** argv) {{
     std::println(std::cerr, "{{}}: cannot start {{}}", kName, program);
     return 127;
 }}
-)MCPP", l.name, cxx(l.name), cxx(l.loader), cxx(entry), words, also);
+)MCPP", l.name, cxx(l.name), cxx(l.loader), cxx(entry), words, also, named);
 }
 
 // ─── mcpp-package.json ────────────────────────────────────────────────────
@@ -1351,6 +1415,7 @@ std::string to_json(const Package& p) {
     nlohmann::json launch = nlohmann::json::object();
     if (!p.runner.empty()) {
         launch["runner"] = p.runner;
+        if (!p.argv0.empty()) launch["argv0"] = p.argv0;
         nlohmann::json entry = nlohmann::json::object();
         for (auto const& [arch, path] : p.entry) entry[arch] = path;
         launch["entry"] = std::move(entry);
@@ -1425,6 +1490,7 @@ std::expected<Package, std::string> read(const fs::path& root) {
         if (j.contains("launch")) {
             auto const& l = j["launch"];
             if (l.contains("runner")) p.runner = l["runner"].get<std::vector<std::string>>();
+            if (l.contains("argv0")) p.argv0 = l["argv0"].get<std::vector<std::string>>();
             if (l.contains("entry") && l["entry"].is_object())
                 for (auto it = l["entry"].begin(); it != l["entry"].end(); ++it)
                     p.entry[it.key()] = it.value().get<std::string>();
@@ -1620,7 +1686,7 @@ std::optional<std::string> extract(const fs::path& into) {
 bool own(const fs::path& dir) {
     std::error_code ec;
     if (!fs::is_directory(fs::symlink_status(dir, ec))) return false;
-    if constexpr (os::is_posix) return os::fs::owner_of(dir) == os::fs::owner::this_user;
+    if (os::host() != os::platform::windows) return os::fs::owner_of(dir) == os::fs::owner::this_user;
     else return true;
 }
 
@@ -1640,7 +1706,7 @@ int main(int argc, char** argv) {
     if (!own(base.parent_path())) return foreign(base.parent_path());
     if (!own(base)) return foreign(base);
     if (!fs::exists(root / ".mcpp-complete", ec)) {
-        if constexpr (os::is_posix)
+        if (os::host() != os::platform::windows)
             fs::permissions(base, fs::perms::owner_all, fs::perm_options::replace, ec);
         const auto self = os::process::self();
         const fs::path tmp = base / std::format(".{}-{}", kDigest,
@@ -2350,6 +2416,7 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
         Launch launch;
         launch.name = launcherName;
         launch.runner = merged.runner;
+        launch.argv0 = merged.argv0;
         // The package states each entry's path; the launcher names its file.
         for (auto const& [arch, path] : merged.entry) launch.entry[arch] = fs::path(path).filename().string();
         if (merged.mode == "self-contained") launch.loader = fs::path(merged.runner.front()).stem().string();

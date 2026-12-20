@@ -112,7 +112,7 @@ step2_parse_toolchain_spec(PrepareState& state, ToolchainResolveCtx& ctx) {
       // of that version unpacks the same installer payloads Visual Studio does,
       // so an installed copy is the same toolset without a download. `xim:`
       // opts out: it asks for the package, whose SDK is pinned with it.
-      if constexpr (mcpplibs::os::is_windows) {
+      if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
           if (ctx.parsedSpec && !state.tcSpecIsMsvc
               && ctx.parsedSpec->family == mcpp::toolchain::Family::Msvc
               && !ctx.parsedSpec->ecosystemOnly && !ctx.parsedSpec->version.empty())
@@ -134,7 +134,7 @@ step2_use_installed_pin(PrepareState& state, ToolchainResolveCtx& ctx) {
 
 static std::expected<void, std::string>
 step2_use_system_msvc(PrepareState& state) {
-        if (!mcpplibs::os::is_windows) {
+        if (mcpplibs::os::host() != mcpplibs::os::platform::windows) {
             return std::unexpected(std::format(
                 "toolchain '{}' is only available on Windows hosts", *state.tcSpec));
         }
@@ -510,7 +510,7 @@ step2_offline_refusal(PrepareState& state) {
         // that default resolves to clang targeting the MSVC ABI, which is
         // exactly what this machine cannot build. Name the toolchain that
         // will actually work there instead.
-        if (mcpplibs::os::is_windows
+        if ((mcpplibs::os::host() == mcpplibs::os::platform::windows)
             && !state.msvc_usable_either_origin()) {
             refusal::record(refusal::Code::OfflineDownloadRequired);
             return std::unexpected(std::format(
@@ -533,6 +533,34 @@ step2_offline_refusal(PrepareState& state) {
             "         mcpp toolchain default {}\n"
             "       {}",
             pins::install_words(use), use, release));
+}
+
+// A DEFAULT THE MACHINE HAS IS RECORDED, NOT INSTALLED: Windows on ARM64 with a
+// usable MSVC answers `msvc@system` (builtin.toml says why), whose compiler is
+// Visual Studio's. Nothing is downloaded, so it is also the answer offline.
+static bool first_run_default_is_system(PrepareState& state) {
+    auto parsed = mcpp::toolchain::parse_toolchain_spec(state.native_first_run_spec());
+    return parsed && mcpp::toolchain::origin_of(*parsed) == mcpp::toolchain::Origin::SystemMsvc;
+}
+
+static std::expected<void, std::string>
+step2_first_run_system_default(PrepareState& state) {
+        const std::string defaultSpec = state.native_first_run_spec();
+        mcpp::ui::info("First run", std::format(
+            "no toolchain configured — using {} (the MSVC ABI, Visual Studio's compiler) as default",
+            defaultSpec));
+        state.tcSpec = defaultSpec;
+        state.tcSpecIsMsvc = true;
+        if (auto r = step2_use_system_msvc(state); !r) return std::unexpected(r.error());
+        if (auto cfg = state.get_cfg(true); cfg) {
+            if (mcpp::config::write_default_toolchain(**cfg, defaultSpec)) {
+                (*cfg)->defaultToolchain = defaultSpec;
+                mcpp::ui::status("Default", std::format("set to {}", defaultSpec));
+            }
+        }
+        state.tcOrigin = TcOrigin::FirstRun;
+        state.firstRunNeedsTargetPass = !state.overrides.target_triple.empty();
+        return {};
 }
 
 static std::expected<void, std::string>
@@ -571,7 +599,7 @@ step2_first_run_auto_install(PrepareState& state) {
         bool muslDefault = defaultParsed->target.is_musl();
         auto defaultPkg = mcpp::toolchain::to_xim_package(*defaultParsed);
 
-        if constexpr (mcpplibs::os::is_macos || mcpplibs::os::is_windows) {
+        if ((mcpplibs::os::host() == mcpplibs::os::platform::macos) || (mcpplibs::os::host() == mcpplibs::os::platform::windows)) {
             mcpp::ui::info("First run",
                 std::format("no toolchain configured — installing {} (LLVM/Clang) as default",
                             defaultSpec));
@@ -828,7 +856,7 @@ step2_msvc_abi_without_msvc_repair(PrepareState& state) {
               && !userChoseMsvcItself
               && !mcpp::effects::offline_mode()
               && !mcpp::effects::no_auto_install()
-              && mcpplibs::os::is_windows;
+              && (mcpplibs::os::host() == mcpplibs::os::platform::windows);
           if (!mayRepair) {
               return std::unexpected(msvc_unavailable_guidance(*state.tc));
           }
@@ -988,6 +1016,8 @@ std::expected<void, std::string> phase2_define_toolchain_resolver(PrepareState& 
         if (auto r = step2_resolve_explicit_spec(state, ctx); !r) return std::unexpected(r.error());
       } else if (state.tcSpec.has_value() && *state.tcSpec == "system") {
         if (auto r = step2_system_toolchain_refusal(state); !r) return std::unexpected(r.error());
+      } else if (first_run_default_is_system(state)) {
+        if (auto r = step2_first_run_system_default(state); !r) return std::unexpected(r.error());
       } else if (mcpp::effects::install_sources() == mcpp::effects::InstallSources::None
                || mcpp::effects::no_auto_install()) {
         if (auto r = step2_offline_refusal(state); !r) return std::unexpected(r.error());

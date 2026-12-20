@@ -14,4 +14,4 @@ license     = "Apache-2.0"
 [dependencies]
 mcpp.invocation = { path = "../invocation" }
 
-mcpplibs.mwrap.libc = "17.0.0"
+mcpplibs.mwrap = { version = "2026.12.17.1", features = ["libc"] }

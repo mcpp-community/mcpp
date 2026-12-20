@@ -972,6 +972,12 @@ make_plan(const mcpp::manifest::Manifest& manifest,
     // matches what GUI extractors create on click and what `tar -xzf`
     // produces on the CLI.
     p.stagingRoot = distDir / detail::wrapper_dirname_from_archive(p.archivePath);
+    // A dispatched format's product is the provider's file, and its tree is staged beside it: a
+    // name no archive suffix ends is staged without its extension, so the tree and the file are
+    // two paths (measured: `-o mcpp-<v>.okb` staged the tree at the path okld then could not write).
+    if (opts.format == Format::Dispatched && p.stagingRoot.filename() == p.archivePath.filename()
+        && p.archivePath.has_extension())
+        p.stagingRoot = distDir / p.archivePath.stem();
     // A single file takes the tree's name in `target/dist`; its tree is
     // staged outside it.
     if (opts.format == Format::SingleFile)
@@ -1864,6 +1870,7 @@ std::expected<void, Error> finalize_tree(const Plan& plan) {
     d::Stated stated;
     if (plan.opts.tree) {
         pkg.runner = plan.platform.fields.runner.cmd;
+        pkg.argv0 = plan.platform.fields.runner.argv0;
         const auto stem = fs::path(plan.binaryName).stem().string();
         stated.role["bin/" + stem] = "launcher";
         stated.role["bin/" + stem + ".exe"] = "launcher";
@@ -1888,7 +1895,7 @@ std::expected<void, Error> finalize_tree(const Plan& plan) {
         pkg.program = plan.targetIsPe ? plan.binaryName : "bin/" + plan.binaryName;
         if (plan.targetIsLoaded && plan.opts.mode == Mode::BundleAll)
             pkg.program = "bin/" + fs::path(plan.binaryName).stem().string()
-                        + std::string(mcpplibs::os::exe_suffix);
+                        + std::string(mcpplibs::os::conventions().exe_suffix);
         stated.role[pkg.program] = "program";
         // The carrier that is the program says which system it is a program
         // of; an index entry reads it there (SPEC-014 §8).
@@ -2557,7 +2564,7 @@ std::string dependency_entry(const mcpp::manifest::platform::PackageRef& r) {
 }
 
 // The system names a package speaks of, and this machine's.
-constexpr std::string_view host_system() { return mcpp::toolchain::platform::name; }
+constexpr std::string_view host_system() { return mcpp::toolchain::platform::name(); }
 
 // The triple a program of `system` on `arch` is built for, and the mode it
 // is packed in: a Linux program is static (musl), the one form that runs on
@@ -2728,10 +2735,12 @@ pack_generated_program(const std::filesystem::path& dir, const ProgramRow& row) 
     std::error_code ec;
     const auto out = packed_tree(dir);
     fs::remove_all(out, ec);
-    std::vector<std::string> argv{ mcpp::invocation::self_exe_path().string(), "pack",
-                                   "--pkg-format", "dir", "-o", "packed",
-                                   "--platform", row.platform.empty() ? std::string("none") : row.platform,
-                                   "--mode", row.mode };
+    // This mcpp again: its program, or the runner and the image (design 2026-12-18 D9).
+    std::vector<std::string> argv;
+    for (const auto& word : mcpp::invocation::self_command()) argv.push_back(word.string());
+    argv.insert(argv.end(), { "pack", "--pkg-format", "dir", "-o", "packed",
+                              "--platform", row.platform.empty() ? std::string("none") : row.platform,
+                              "--mode", row.mode });
     if (!row.triple.empty()) argv.insert(argv.end(), { "--target", row.triple });
     int spawnError = 0;
     auto built = mcpp::run::capture_exec(argv, {}, dir.string(), &spawnError);
@@ -2824,15 +2833,13 @@ struct CarrierBuild {
 std::optional<std::string> unbuilt_carrier(const mcpp::platform::Resolved& platform,
                                            std::string_view system, std::string_view arch,
                                            bool single) {
-    const auto row = program_row(system, arch, single, &platform);
-    if (!row_is_built(row, &platform))
-        return std::format("{}'s carrier is built as a program of {}-{} ({}), and this mcpp builds "
-                           "no program for that row", platform.display(), system, arch, row.triple);
     // A CARRIER THAT NAMES NO HOSTS EXISTS WHERE THE PLATFORM'S RUNNER DOES: it is
     // the runner's program with an image inside, and `runner.hosts` states where
     // the platform's programs exist. A row this mcpp builds is not thereby a
-    // system the platform implements (aarch64-windows-gnu builds; openkal-windows
-    // is an x86_64 implementation).
+    // system the platform implements (i686-windows-msvc builds; openkal-windows
+    // implements x86_64 and, from openkal-platform 0.33.5, aarch64). Asked first,
+    // since it is the reason where both hold (mcpp#1085: an i686 leg on Windows
+    // named the unbuilt row).
     const auto pair = std::format("{}-{}", system, arch);
     auto const* c = platform.active ? mcpp::manifest::platform::carrier_for(platform.fields, pair) : nullptr;
     auto const& run = platform.fields.runner;
@@ -2842,6 +2849,10 @@ std::optional<std::string> unbuilt_carrier(const mcpp::platform::Resolved& platf
         return std::format("{}'s carrier states no hosts, and its runner exists for {}, not {} "
                            "(runner.hosts)", platform.display(), hosts, pair);
     }
+    const auto row = program_row(system, arch, single, &platform);
+    if (!row_is_built(row, &platform))
+        return std::format("{}'s carrier is built as a program of {}-{} ({}), and this mcpp builds "
+                           "no program for that row", platform.display(), system, arch, row.triple);
     return std::nullopt;
 }
 
@@ -2992,7 +3003,7 @@ run_loaded(const Plan& plan)
             fs::copy(*packed, plan.stagingRoot / "bin",
                      fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
             staged = plan.stagingRoot / "bin"
-                   / (fs::path(plan.binaryName).stem().string() + std::string(mcpplibs::os::exe_suffix));
+                   / (fs::path(plan.binaryName).stem().string() + std::string(mcpplibs::os::conventions().exe_suffix));
         } else {
             staged = plan.stagingRoot / "bin" / plan.binaryName;
             if (auto r = copy(plan.builtBinary, staged); !r) return r;
@@ -3014,6 +3025,7 @@ run_loaded(const Plan& plan)
         mcpp::pack::distribution::Launch launch;
         launch.name = fs::path(plan.binaryName).stem().string();
         launch.runner = runner.cmd;
+        launch.argv0 = runner.argv0;
         for (auto const& leg : legs) launch.entry[leg.arch] = leg.artifact.filename().string();
         if (plan.opts.mode == Mode::BundleAll) launch.loader = fs::path(runner.cmd.front()).stem().string();
         for (auto const& leg : legs) {
@@ -3372,7 +3384,7 @@ run(const Plan& plan, const mcpp::config::GlobalConfig& cfg)
         return ClosureResult{true, {}, std::move(needs)};
     }
 
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // STEP 4, second mechanism: a NON-PE artifact on a Windows host — a cross
         // build to Linux or macOS. The closure would be resolved by running the
         // binary under its own dynamic linker, which this machine cannot do — so
@@ -3888,6 +3900,20 @@ std::vector<SingleFileRow> single_file_rows(const Plan& plan) {
                                         "and {} starts a program of its own (--pkg-format single-file)", system);
             rows.push_back(std::move(r));
         }
+    // `all` in one polyglot file: one program leads it as its PE, x86_64's where
+    // a leg has that architecture, since Windows 11 on ARM64 runs it translated
+    // (design 2026-12-18 W-F8, W12); another leg's Windows program is a single
+    // file of its own.
+    if (all && plan.opts.polyglot) {
+        auto leading = [](const SingleFileRow& r) { return r.skipped.empty() && polyglot::leads(r.system); };
+        auto first = std::ranges::find_if(rows, [&](const SingleFileRow& r) { return leading(r) && r.arch == "x86_64"; });
+        if (first == rows.end()) first = std::ranges::find_if(rows, leading);
+        for (auto& r : rows)
+            if (leading(r) && &r != &*first)
+                r.skipped = std::format("a polyglot file leads with one Windows program, {}-{}'s, which Windows "
+                                        "on ARM64 runs translated (--pkg-format single-file writes this one)",
+                                        first->system, first->arch);
+    }
     return rows;
 }
 

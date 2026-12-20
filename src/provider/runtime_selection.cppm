@@ -14,11 +14,18 @@ import mcpp.manifest;
 export namespace mcpp::provider::runtime {
 
 struct RuntimeSelection {
-    enum class Mode { McppDefault, NamedSubos } mode = Mode::McppDefault;
+    // ProjectFile: the SubOS a project file of xlings declares (`[xlings] subos = { path }`, design
+    // 2026-12-18 D11), its state where the provider keeps it (`stateRoot`).
+    enum class Mode { McppDefault, NamedSubos, ProjectFile } mode = Mode::McppDefault;
     enum class Source { DefaultPolicy, Manifest } source = Source::DefaultPolicy;
 
     std::string subosName = "default";
     std::filesystem::path ownerRoot;
+    // ProjectFile: the declaration (`xlings.toml`, or `xlings.<variant>.toml`), and the directory of
+    // the project's state, which the provider decides (mcpp.config.project_file_scope); the
+    // environment is its `subos/_`.
+    std::filesystem::path declaration;
+    std::filesystem::path stateRoot;
 };
 
 namespace detail {
@@ -73,6 +80,22 @@ select_runtime(
         ? workspaceRoot : projectRoot;
 
     if (!owner.xlings.subosDeclared) return out;
+
+    if (!owner.xlings.subosFile.empty()) {
+        // Below the owner's directory: the file is the project's, as its manifest is. A root of
+        // either kind leaves it: on Windows `/etc/x` and `C:x` are not absolute and are not below it.
+        const auto relative = std::filesystem::path(owner.xlings.subosFile).lexically_normal();
+        if (relative.has_root_path() || relative.empty() || *relative.begin() == "..")
+            return std::unexpected(std::format(
+                "[xlings] subos = {{ path = \"{}\" }} names a file outside the project; it names the "
+                "project's xlings.toml (or xlings.<name>.toml), relative to {}",
+                owner.xlings.subosFile, out.ownerRoot.string()));
+        out.mode = RuntimeSelection::Mode::ProjectFile;
+        out.source = RuntimeSelection::Source::Manifest;
+        out.declaration = (out.ownerRoot / relative).lexically_normal();
+        out.subosName = out.declaration.filename().string();
+        return out;
+    }
 
     if (!detail::valid_subos_name(owner.xlings.subos)) {
         return std::unexpected(std::format(

@@ -93,7 +93,8 @@ int run_exec(const std::vector<std::string>& argv, const Env& extraEnv = {},
 // replaced), so it owns the terminal, its signals and its exit status as it
 // would if the shell had started it. Returns only when it could not be
 // started: 127, under the contract above. Elsewhere the program is started in
-// a unit bound to mcpp and mcpp ends with its status.
+// a unit bound to mcpp, a request to end mcpp is passed on to it, and mcpp ends
+// with its status.
 int run_foreground(const std::vector<std::string>& argv, const Env& extraEnv = {},
                    int* spawn_error = nullptr);
 
@@ -173,6 +174,12 @@ struct Options {
 };
 RunResult execute(const std::vector<std::string>& argv, const Options& options = {});
 
+// The environment `execute` gives a program started with `options`, over mcpp's own: this
+// invocation's statements, the inherited loader search paths made safe, and the options' additions
+// and removals. For work that is not a started program -- a library mcpp links, which states it
+// for the programs it starts.
+std::vector<std::pair<std::string, std::optional<std::string>>> started_environment(const Options& options);
+
 // ─── A command for the command interpreter ───────────────────────────────
 
 // The argument vector that runs `command` through the host's interpreter:
@@ -184,6 +191,13 @@ struct Shell {
     bool one_string = false;
 };
 Shell shell(std::string_view command);
+
+// The argument vector that runs a build rule's command as ninja runs it: `shell` on POSIX; on
+// Windows the line CreateProcess is given, its first word the program and the rest read by the
+// program's own argument rules, with no command interpreter between, whose line ends at 8191
+// characters (mcpp.build.cmdlimits; measured: a split module compile's 8965-character line,
+// `The command line is too long.`).
+Shell rule_command(std::string_view command);
 
 // A command line mcpp composed as text and records as such (a std module's
 // build commands, kept in its metadata): its standard output read, its own
@@ -271,6 +285,8 @@ std::map<int, std::function<void()>>& cleanups() {
 }
 
 std::atomic<bool> g_finishing{false};
+// mcpp has become the program `run_foreground' started: a request to end is that program's.
+std::atomic<bool> g_handedOver{false};
 
 // A started program, ended with mcpp at a request for as long as this lives.
 // One that ends while mcpp ends at a request (it was asked to, below) leaves
@@ -467,7 +483,7 @@ std::optional<std::filesystem::path> program_of(const std::string& name) {
 // syntax: the refusal, or empty. Decided before the start, so the argument is
 // neither rewritten nor run as a command (design 2026-11-15 R2, A3).
 std::string command_script_refusal(const std::filesystem::path& program, std::span<const std::string> args) {
-    auto const* sys = mcpp::toolchain::target::find_system(mcpp::toolchain::platform::name);
+    auto const* sys = mcpp::toolchain::target::find_system(mcpp::toolchain::platform::name());
     if (!sys || sys->commandScripts.empty()) return {};
     auto ext = program.extension().string();
     for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -710,6 +726,11 @@ void install() {
     if (!os::interrupt::available()) return;
     std::thread([] {
         while (!os::interrupt::wait()) {}
+        // WHERE NO IMAGE IS REPLACED (an ok image, Windows) mcpp waits for the program it became,
+        // and `os::process::exec' passes the request on to it and ends as it ended. Ending here
+        // first left the program running where the system binds no lifetime (macOS; candidate V4):
+        // a replaced image takes this thread with it, and so does nothing.
+        if (g_handedOver.load()) return;
         finish();
         os::interrupt::end_as_requested();
     }).detach();
@@ -746,7 +767,7 @@ void remove_cleanup(int handle) {
 }
 
 void end_for_closed_output() {
-    if constexpr (os::is_windows) return;   // the write is refused and mcpp goes on
+    if (os::host() == os::platform::windows) return;   // the write is refused and mcpp goes on
     finish();
     os::interrupt::end_as_output_closed();
 }
@@ -778,7 +799,10 @@ int run_foreground(const std::vector<std::string>& argv, const Env& extraEnv, in
         o.in = o.out = o.err = os::process::stdio::inherit;
         std::fflush(libc::stdout());
         std::fflush(libc::stderr());
+        g_handedOver.store(true);
         auto r = os::process::exec(o);   // returns only when the program could not be started
+        g_handedOver.store(false);
+        end_if_requested();              // a request that came while it was being started
         error = r ? static_cast<int>(std::errc::io_error) : errno_of(r.error().code);
         if (!r) detail = detail_of(r.error());
         if (!r && r.error().code == os::errc::no_space && !spawn_error) {
@@ -850,6 +874,10 @@ int stream_exec(const std::vector<std::string>& argv, const Env& extraEnv,
 
 // ─── Any program, as the caller states ───────────────────────────────────
 
+std::vector<std::pair<std::string, std::optional<std::string>>> started_environment(const Options& options) {
+    return child_env(options.env, options.host_tool, options.unset);
+}
+
 RunResult execute(const std::vector<std::string>& argv, const Options& opt) {
     // A program whose text is not UTF-8 is read as UTF-8 from here on.
     std::optional<os::text::decoder> decode;
@@ -895,13 +923,23 @@ RunResult execute(const std::vector<std::string>& argv, const Options& opt) {
 // ─── A command for the command interpreter ───────────────────────────────
 
 Shell shell(std::string_view command) {
-    if constexpr (os::is_windows) {
+    if (os::host() == os::platform::windows) {
         Shell sh{ { "cmd.exe" }, true };
         for (auto& a : mcpp::build::command_line::windows_shell_arguments(command)) sh.argv.push_back(std::move(a));
         return sh;
     } else {
         return { { posix_shell(), "-c", std::string(command) }, false };
     }
+}
+
+Shell rule_command(std::string_view command) {
+    auto sh = shell(command);
+    // Where the interpreter reads its line as one string (Windows), CreateProcess is given the line
+    // itself; a line with no program is the interpreter's to refuse, with its own words.
+    if (!sh.one_string) return sh;
+    auto line = mcpp::build::command_line::windows_program_line(command);
+    if (line.empty()) return sh;
+    return { std::move(line), true };
 }
 
 RunResult capture_shell(std::string_view command, const Env& extraEnv, os::text::encoding text) {

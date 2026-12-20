@@ -27,7 +27,17 @@ export namespace mcpp::provider {
 struct Location {
     std::filesystem::path binary;
     std::filesystem::path home;
+    // A project's scope: the directory of its declaration (`xlings.toml`, or `xlings.<variant>.toml`
+    // when `variant` names one) and where its state is -- empty: the provider's canonical `.xlings`
+    // beside the declaration; mcpp names another only for the registry it makes (design 2026-12-18
+    // §5.7 rule 4).
     std::filesystem::path projectDir;
+    std::string variant;
+    std::filesystem::path state;
+    // What is installed here is used by its path, never through a selection (mcpp's scope in a
+    // reused home, design 2026-12-18 §5.13): an install selects no version, so no command of that
+    // home's environments changes.
+    bool byPath = false;
 };
 
 // ─── A package address ──────────────────────────────────────────────
@@ -324,7 +334,13 @@ public:
     // home, and the file an environment describes itself in (its changes
     // mark the environment changed).
     virtual std::filesystem::path environment(const std::filesystem::path& home, std::string_view name) const = 0;
+    // Every runtime environment a home holds (a project's provider home's
+    // among them): the directories `environment` names, in no order.
+    virtual std::vector<std::filesystem::path> environments(const std::filesystem::path& home) const = 0;
     virtual std::filesystem::path project_home(const std::filesystem::path& projectRoot) const = 0;
+    // The environment of the declaration mcpp generates for a project (design 2026-12-18 §5.7): the
+    // project's own, beside its state under project_home.
+    virtual std::filesystem::path project_environment(const std::filesystem::path& projectRoot) const = 0;
     virtual std::filesystem::path description(const std::filesystem::path& environment) const = 0;
     // The index directories under a data root, whether any index has data
     // there, and where a provider-index package's descriptor may be (in the
@@ -430,6 +446,8 @@ public:
     virtual NetworkReport check_network(std::chrono::milliseconds budget = std::chrono::seconds(5)) const = 0;
     virtual std::filesystem::path data_root() const = 0;   // where its indexes are
     virtual std::filesystem::path config_file() const = 0; // the home's own configuration
+    // The indexes the scope reads, as the provider lists them ("name -> url"); empty when it cannot say.
+    virtual std::vector<std::string> repos() const = 0;
     // THE REAL DIRECTORY OF THE STATE ITS INSTALLS WRITE (the environments'
     // descriptions), every link resolved: the homes that reach one state --
     // a home whose `registry` or whose `registry/subos` is a link -- name one
@@ -458,6 +476,11 @@ public:
     // work tree or any other directory is the home's own and is kept.
     // "placed", "kept", or "unknown" for an index this home does not declare.
     virtual std::string adopt_index_snapshot(std::string_view name, const std::filesystem::path& snapshot) const = 0;
+    // A home not made yet made from the bundle `dir` (a directory `download_to` wrote): what its
+    // creation asks of an index -- the runtime its default environment binds to -- is answered by the
+    // bundle's snapshots, which are then adopted. A home that is made, or that another program makes
+    // (a reused xlings), is left as it is. Whether the home is there afterwards.
+    virtual bool make_from_bundle(const std::filesystem::path& dir) const = 0;
     // The command line that runs the provider program here (diagnostics and
     // the few commands a person is told to run).
     virtual std::string command_prefix() const = 0;
@@ -486,6 +509,8 @@ public:
     virtual void pin_runtime(std::string_view runtimeId, bool relink) const = 0;
     virtual void ensure_patchelf(bool quiet, const BootstrapProgressCallback& cb) const = 0;
     virtual void ensure_ninja(bool quiet, const BootstrapProgressCallback& cb) const = 0;
+    // The entry of a registry mcpp makes (design 2026-12-18 D3); a reused home's is its own.
+    virtual void ensure_runner(bool quiet, const BootstrapProgressCallback& cb) const = 0;
     virtual std::filesystem::path usable_nasm() const = 0;   // empty: none
     virtual std::filesystem::path placed_nasm() const = 0;
     virtual bool nasm_is_from_host(const std::filesystem::path& bin) const = 0;
@@ -493,10 +518,6 @@ public:
     // ── indexes ──
     // Every directory an index of this scope keeps its data in, sorted.
     virtual std::vector<std::filesystem::path> index_roots() const = 0;
-    // Take over the indices mcpp owns (`dir`, `store` set): their places
-    // recorded in the provider's configuration, data the provider kept at its
-    // own place moved there once.
-    virtual void own_indices(std::span<const SeedRepo> owned) const = 0;
     virtual IndexStatus default_index_status(std::int64_t ttlSeconds) const = 0;
     virtual IndexStatus official_index_status(std::int64_t ttlSeconds) const = 0;
     virtual bool index_fresh(std::int64_t ttlSeconds) const = 0;

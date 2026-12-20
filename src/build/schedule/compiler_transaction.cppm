@@ -55,7 +55,11 @@ std::expected<fs::path,std::string> output_identity(const fs::path& path);
 std::string spelling(const fs::path& path);
 fs::path named(std::string_view path);
 fs::path suffix(const fs::path& path,std::string_view tail);
+// A file time in nanoseconds since 1970, whatever the standard library's file clock; nothing when
+// it does not fit a record's signed 64 bits.
 std::optional<long long> journal_time(fs::file_time_type time);
+// A regular file's identity in a record: its size and its modification time in nanoseconds since
+// 1970, so that engines built with different standard libraries name one file alike.
 std::optional<Fields> identity(const fs::path& path);
 bool copy_atomic(const fs::path& from,const fs::path& to);
 struct Attempt {
@@ -378,6 +382,17 @@ Opened open_settled(std::ifstream& input,const fs::path& path) {
     }
 }
 
+// THE COMPLETION CERTIFICATE'S SCHEMA. v2: its times are nanoseconds since 1970 (`journal_time`).
+// A v1 certificate, whose times were an earlier engine's standard-library file-clock ticks, was
+// written by another engine in this directory: it authorizes nothing, and what it certified is
+// compiled again.
+constexpr std::string_view kCompleted="mcpp-completed-unit-v2";
+constexpr std::string_view kCompletedEarlier="mcpp-completed-unit-v1";
+bool earlier_certificate(const fs::path& path) {
+    const auto earlier=read(path,kCompletedEarlier);
+    return earlier&&earlier->has_value();
+}
+
 Record read(const fs::path& path, std::string_view tag) {
     std::ifstream input;
     const auto opened=open_settled(input,path);
@@ -426,17 +441,36 @@ fs::path named(std::string_view path) { return mcpp::home::from_utf8(path); }
 
 fs::path suffix(const fs::path& path,std::string_view tail) { return named(spelling(path)+std::string(tail)); }
 
-std::optional<long long> journal_time(fs::file_time_type time) {
-    // libc++ uses a wider file-clock representation. The v1 journal accepts
-    // signed 64-bit ticks; never truncate a timestamp into a different identity.
-    using Rep=fs::file_time_type::duration::rep;
-    const Rep ticks=time.time_since_epoch().count();
-    if constexpr(std::numeric_limits<Rep>::digits>std::numeric_limits<long long>::digits) {
-        if(ticks>static_cast<Rep>(std::numeric_limits<long long>::max()))return {};
-        if constexpr(std::numeric_limits<Rep>::is_signed)
-            if(ticks<static_cast<Rep>(std::numeric_limits<long long>::min()))return {};
+// A file clock's time on the system clock. libstdc++ and libc++ give `to_sys`; MSVC gives `to_utc`,
+// whose clock gives `to_sys`. Every name below depends on the clock, so a library without
+// `utc_clock` (libc++) never looks one up.
+template<class Clock>
+auto system_time_of(const typename Clock::time_point& t) {
+    if constexpr(requires { Clock::to_sys(t); }) {
+        return Clock::to_sys(t);
+    } else {
+        const auto utc=Clock::to_utc(t);
+        return std::remove_cvref_t<decltype(utc)>::clock::to_sys(utc);
     }
-    return static_cast<long long>(ticks);
+}
+
+std::optional<long long> journal_time(fs::file_time_type time) {
+    // THE SYSTEM CLOCK'S EPOCH, NOT THE FILE CLOCK'S. libstdc++'s file clock has an epoch of its
+    // own, libc++'s ticks are 128-bit nanoseconds since 1970, and MSVC's are FILETIME's 100 ns
+    // since 1601. The release form (libc++, an ok image) certified its outputs in its ticks, a root
+    // built with libstdc++ read the same files in its own, and recovery withdrew every output of a
+    // successful run (DetachLifetime/ActualGccMixedCapacityUsesOwnedUnits, 2026-12-20). The time
+    // is the one std::filesystem reads: mcpplibs.os `stamp_of` asks Windows by name, and an output
+    // just renamed into place answered differently to the unit and to the root.
+    const auto sys=system_time_of<fs::file_time_type::clock>(time);
+    const auto since=sys.time_since_epoch();
+    using Rep=typename std::remove_cvref_t<decltype(since)>::rep;
+    using Ns=std::chrono::duration<Rep,std::nano>;
+    const auto ns=std::chrono::duration_cast<Ns>(since).count();
+    if(ns>static_cast<Rep>(std::numeric_limits<long long>::max()))return {};
+    if constexpr(std::numeric_limits<Rep>::is_signed)
+        if(ns<static_cast<Rep>(std::numeric_limits<long long>::min()))return {};
+    return static_cast<long long>(ns);
 }
 
 std::optional<Fields> identity(const fs::path& path) {
@@ -446,8 +480,8 @@ std::optional<Fields> identity(const fs::path& path) {
     if(ec||status.type()!=fs::file_type::regular)return {};
     const auto size=fs::file_size(path,ec);if(ec)return {};
     const auto time=fs::last_write_time(path,ec);if(ec)return {};
-    const auto ticks=journal_time(time);if(!ticks)return {};
-    return Fields{std::to_string(size),std::to_string(*ticks)};
+    const auto ns=journal_time(time);if(!ns)return {};
+    return Fields{std::to_string(size),std::to_string(*ns)};
 }
 
 bool copy_atomic(const fs::path& from,const fs::path& to) {
@@ -735,7 +769,7 @@ std::expected<bool,std::string> recover(const Attempt& attempt,ObserverMap* held
         }
     } else if(!attempt.bmi.empty()) {
         const auto object=identity(attempt.object),bmi=identity(attempt.bmi);
-        if(!object||!bmi||!publish(suffix(attempt.slot,".completed"),"mcpp-completed-unit-v1",{
+        if(!object||!bmi||!publish(suffix(attempt.slot,".completed"),kCompleted,{
             spelling(attempt.bmi),spelling(attempt.object),(*object)[0],(*object)[1],(*bmi)[0],(*bmi)[1]}))
             return std::unexpected("cannot retain the verified compiler cache result");
         // Carried baselines are obsolete only after a verified successful
@@ -756,7 +790,21 @@ std::expected<bool,std::string> recover(const Attempt& attempt,ObserverMap* held
 }
 
 std::expected<std::optional<int>,std::string> cached_result(const fs::path& slot,const fs::path& requested_object) {
-    auto completed=read(suffix(slot,".completed"),"mcpp-completed-unit-v1");
+    auto completed=read(suffix(slot,".completed"),kCompleted);
+    if(!completed&&earlier_certificate(suffix(slot,".completed"))) {
+        // An earlier engine's certificate authorizes nothing (kCompleted): it is invalidated as a
+        // changed BMI is, its BMI and the slot's status removed, and the edges run again.
+        auto earlier=read(suffix(slot,".completed"),kCompletedEarlier);
+        auto object=output_identity(requested_object);
+        if(!earlier||!*earlier||(**earlier).size()!=6||!object||(**earlier)[1]!=spelling(*object)
+            ||!named((**earlier)[0]).is_absolute())
+            return std::unexpected("invalid completed compiler output identity");
+        std::error_code ec;
+        for(const auto& path:{named((**earlier)[0]),suffix(slot,".rc"),suffix(slot,".completed")}) {
+            fs::remove(path,ec);if(ec)return std::unexpected("cannot invalidate an earlier compiler completion certificate");
+        }
+        return std::optional<int>{1};
+    }
     if(!completed)return std::unexpected(completed.error());
     if(!*completed)return std::optional<int>{};
     const auto& v=**completed;
@@ -874,33 +922,47 @@ bool publish(const fs::path& path,std::string_view tag,const Fields& fields) {
 namespace {
 std::expected<void,std::string> admit_completed(const fs::path& certificate,
                                                const fs::path& output_directory) {
-    auto record=read(certificate,"mcpp-completed-unit-v1");
-    if(!record||!*record)return std::unexpected("cannot read a cached compiler completion certificate");
-    const auto& v=**record;
-    if(v.size()!=6||!decimal<std::uintmax_t>(v[2])||!decimal<long long>(v[3])
-        ||!decimal<std::uintmax_t>(v[4])||!decimal<long long>(v[5]))
-        return std::unexpected("invalid cached compiler completion fields");
     const auto name=spelling(certificate);
     const auto slot=named(std::string_view(name).substr(0,name.size()-std::string_view(".completed").size()));
-    const auto object=named(std::string_view(name).substr(0,name.size()-std::string_view(".sched.completed").size()));
-    if(named(v[1])!=object) {
-        // A certificate of another directory's object: the directory was taken over,
-        // moved or restored elsewhere. It authorizes nothing here, so the slot's
-        // records go and the object is compiled again; nothing it names is touched.
+    // A certificate that authorizes nothing here: the slot's records go and the object is compiled
+    // again; nothing it names is touched.
+    const auto drop_slot=[&] {
         std::error_code rec;
         const auto prefix=spelling(slot.filename())+".";
         std::vector<fs::path> records;
         for(const auto& e:fs::directory_iterator(slot.parent_path(),rec))
             if(spelling(e.path().filename()).starts_with(prefix))records.push_back(e.path());
         for(const auto& r:records){std::error_code one;fs::remove(r,one);}
-        return {};
-    }
+    };
+    auto record=read(certificate,kCompleted);
+    const bool earlier=!record&&earlier_certificate(certificate);
+    if(earlier)record=read(certificate,kCompletedEarlier);
+    if(!record||!*record)return std::unexpected("cannot read a cached compiler completion certificate");
+    const auto& v=**record;
+    if(v.size()!=6||!decimal<std::uintmax_t>(v[2])||!decimal<long long>(v[3])
+        ||!decimal<std::uintmax_t>(v[4])||!decimal<long long>(v[5]))
+        return std::unexpected("invalid cached compiler completion fields");
+    const auto object=named(std::string_view(name).substr(0,name.size()-std::string_view(".sched.completed").size()));
+    // A certificate of another directory's object: the directory was taken over, moved or restored
+    // elsewhere.
+    if(named(v[1])!=object) {drop_slot();return {};}
     const auto bmi=named(v[0]);const auto cache=output_directory/"gcm.cache";
     const auto relative=bmi.lexically_relative(cache);
     if(!bmi.is_absolute()||bmi!=bmi.lexically_normal()||relative.empty()||relative.is_absolute()
         ||*relative.begin()==".."||relative==".")
         return std::unexpected("cached compiler certificate names a BMI outside this configuration");
     std::error_code ec;
+    if(earlier) {
+        // AN EARLIER ENGINE'S CERTIFICATE of this configuration's object and BMI states times this
+        // engine does not read (kCompleted): both go with the slot's records, and ninja runs the
+        // BMI edge and the object edge again. An object left without its certificate would be
+        // refused when its edge ran ("no verified completed compiler state").
+        for(const auto& path:{object,bmi}) {
+            fs::remove(path,ec);if(ec)return std::unexpected("cannot retire an earlier compiler output");
+        }
+        drop_slot();
+        return {};
+    }
     const bool present=fs::exists(object,ec);
     if(ec)return std::unexpected("cannot inspect a cached compiler object");
     if(present)return {};

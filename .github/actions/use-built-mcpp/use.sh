@@ -14,25 +14,23 @@ case "$host" in
     *)         exe=mcpp ;;
 esac
 
-# The release form: the program of the host's versioned archive, as install.sh
-# unpacks it, placed where the built binary would be.
+# The release form: the launcher of the openkal bundle, as install.sh unpacks it. It starts this
+# host's runner with the image of its architecture, both found beside it, so it is used where it
+# was unpacked (design 2026-12-18 §5.6).
+release_bin=""
 if [ "$form" = release ]; then
     rel="$RUNNER_TEMP/mcpp-release"
     [ "${host#windows-}" != "$host" ] && rel="$(cygpath -u "$rel")"
-    archive=$(find "$rel" -maxdepth 1 -type f \( -name 'mcpp-*-*.tar.gz' -o -name 'mcpp-*-*.zip' \) \
-                | grep -E '/mcpp-[0-9][^/]*-[a-z]' | head -1 || true)
-    [ -n "$archive" ] || { echo "::error::the release archive of $host is not in the artifact"; ls -la "$rel" || true; exit 1; }
+    archive=$(find "$rel" -maxdepth 1 -type f -name 'mcpp-[0-9]*-openkal-bundle.tar.gz' | head -1 || true)
+    [ -n "$archive" ] || { echo "::error::the release's bundle is not in the artifact"; ls -la "$rel" || true; exit 1; }
     unpacked="$RUNNER_TEMP/mcpp-release-root"
-    mkdir -p "$unpacked" "$dir"
-    case "$archive" in
-        *.zip) bash "$(dirname "${BASH_SOURCE[0]}")/../../tools/unzip.sh" "$archive" "$unpacked" ;;
-        *)     tar -xzf "$archive" -C "$unpacked" ;;
-    esac
-    wrapper="$(basename "$archive")"; wrapper="${wrapper%.tar.gz}"; wrapper="${wrapper%.zip}"
-    cp "$unpacked/$wrapper/bin/$exe" "$dir/$exe"
+    mkdir -p "$unpacked"
+    tar -xzf "$archive" -C "$unpacked"
+    wrapper="$(basename "$archive")"; wrapper="${wrapper%.tar.gz}"
+    release_bin="$unpacked/$wrapper/bin/$exe"
     echo "the program under test is the release form: $(basename "$archive")"
 fi
-bin="$dir/$exe"
+bin="${release_bin:-$dir/$exe}"
 if [ ! -f "$bin" ]; then
     echo "::error::the artifact mcpp-built-$host holds no $exe"
     ls -la "$dir" || true
@@ -92,7 +90,7 @@ echo "this commit's mcpp: $out ($bin)"
 if [ -n "${XLINGS_BIN:-}" ]; then
     "$XLINGS_BIN" config --mirror "$mirror" 2>/dev/null || true
 fi
-MCPP_VENDORED_XLINGS="${XLINGS_BIN:-}" "$bin" self config --mirror "$mirror"
+"$bin" self config --mirror "$mirror"
 
 # THE RECIPES OF THE CURRENT INDEX. A restored sandbox keeps the index it was
 # saved with, and the tests' homes read this home's index and name this home an
@@ -100,7 +98,7 @@ MCPP_VENDORED_XLINGS="${XLINGS_BIN:-}" "$bin" self config --mirror "$mirror"
 # xim-pkgindex c0023dd wrote its `config()` hook through an upstream's link
 # entry: measured, gcc's specs and binutils' ld wrapper of this home named a
 # case's deleted home after one case, and every later link through them failed.
-MCPP_VENDORED_XLINGS="${XLINGS_BIN:-}" "$bin" index update
+"$bin" index update
 
 # THE TOOLCHAIN THE BUILD USED IS INSTALLED, AS IT WAS WHEN EVERY JOB BUILT.
 # A job that built mcpp itself installed this toolchain as a side effect, and
@@ -112,7 +110,7 @@ MCPP_VENDORED_XLINGS="${XLINGS_BIN:-}" "$bin" index update
 # toolchain is present.
 tc="$(manifest_toolchain)"
 if [ -n "$tc" ]; then
-    MCPP_VENDORED_XLINGS="${XLINGS_BIN:-}" "$bin" toolchain install "${tc%@*}" "${tc#*@}"
+    "$bin" toolchain install "${tc%@*}" "${tc#*@}"
 fi
 
 {
@@ -120,5 +118,4 @@ fi
     echo "MCPP_BOOT=${MCPP_BOOT:-$boot}"
     echo "MCPP=$bin"
     echo "MCPP_FRESH=$bin"
-    if [ -n "${XLINGS_BIN:-}" ]; then echo "MCPP_VENDORED_XLINGS=$XLINGS_BIN"; fi
 } >> "$GITHUB_ENV"

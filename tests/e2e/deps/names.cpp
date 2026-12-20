@@ -122,7 +122,7 @@ E2E names{"names", s::home_fixture, [] {
     "163 identity first resolution"_test = [] {
         // SPEC-001 §3.4, §6: a package is found by its declared identity (namespace, name), not
         // its file name, and addressed on the wire by its literal `package.name`; two namespaces
-        // may hold one short name (with xlings >= 0.4.69, #381). The fixture is the registry's
+        // may hold one short name (#381). The fixture is the registry's
         // asio descriptor, renamed.
         const auto asio = s::shared_home() / "indices/mcpplibs/pkgs/c/chriskohlhoff.asio.lua";
         if (!fs::is_regular_file(asio))
@@ -148,30 +148,13 @@ E2E names{"names", s::home_fixture, [] {
         mkidx("idx3", "z/totally-unrelated-name.lua", "acme", "widget");
         mkapp("app3", "acme", "../idx3", "acme", "widget");
         expect(e2e::succeeded(root.mcpp_in("app3", {"build"}))) << "descriptor must be discoverable by identity, not filename";
-        // Step 4 needs the sandbox's xlings at 0.4.69 or later.
-        std::string version;
-        if (const auto xl = s::shared_home() / "registry/bin/xlings"; fs::is_regular_file(xl)) {
-            std::smatch m;
-            const auto out = s::run(xl, {"--version"}).out;
-            const auto first = out.substr(0, out.find('\n'));
-            if (std::regex_search(first, m, std::regex(R"([0-9]+\.[0-9]+\.[0-9]+)"))) version = m.str();
-        }
-        auto at_least = [](const std::string& v) {
-            int a = 0, b = 0, c = 0;
-            if (std::sscanf(v.c_str(), "%d.%d.%d", &a, &b, &c) != 3) return false;
-            return std::tuple{a, b, c} >= std::tuple{0, 4, 69};
-        };
-        if (!at_least(version)) {
-            std::println("step 4 skipped: sandbox xlings {} < 0.4.69", version.empty() ? "unknown" : version);
-            return;
-        }
         mkidx("idx4", "a/alpha.widget.lua", "alpha", "widget");
         mkidx("idx4", "b/beta.widget.lua", "beta", "widget");
         mkapp("app4a", "alpha", "../idx4", "alpha", "widget");
         expect(fatal(e2e::succeeded(root.mcpp_in("app4a", {"build"}))));
         expect(root.exists("app4a/.mcpp/.xlings/data/xpkgs/alpha-x-widget")) << "alpha:widget should land in alpha-x-widget";
         mkapp("app4b", "beta", "../idx4", "beta", "widget");
-        expect(fatal(e2e::succeeded(root.mcpp_in("app4b", {"build"})))) << "beta:widget unreachable — needs xlings >= 0.4.69 (#381)";
+        expect(fatal(e2e::succeeded(root.mcpp_in("app4b", {"build"})))) << "beta:widget unreachable (#381)";
         expect(root.exists("app4b/.mcpp/.xlings/data/xpkgs/beta-x-widget")) << "beta:widget should land in beta-x-widget";
     };
 

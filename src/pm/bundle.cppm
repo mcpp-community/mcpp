@@ -97,6 +97,7 @@ import mcpp.libs.toml;
 import mcpp.diag;
 import mcpp.ui;
 import mcpp.version;
+import mcpp.upgrade;
 
 namespace mcpp::pm::bundle {
 
@@ -236,7 +237,7 @@ std::vector<std::string> missing_from(const Bundle& m, const fs::path& projectRo
 } // namespace
 
 std::string this_host() {
-    return std::format("{}-{}", mcpp::toolchain::platform::xpkg_platform, mcpp::toolchain::platform::host_arch);
+    return std::format("{}-{}", mcpp::toolchain::platform::xpkg_platform(), mcpp::toolchain::platform::host_arch);
 }
 
 std::expected<Written, std::string>
@@ -303,7 +304,8 @@ open(const fs::path& dirIn, const fs::path& projectRoot, std::span<const std::st
                                            mcpp::home::spelling(dir)));
     if (m->format > kFormat)
         return std::unexpected(std::format("{} was written by a newer mcpp (bundle format {}, this one reads {})\n"
-                                           "  help: `mcpp self update`", mcpp::home::spelling(dir), m->format, kFormat));
+                                           "  help: `{}`", mcpp::home::spelling(dir), m->format, kFormat,
+                                           mcpp::upgrade::command()));
     for (auto const& ix : m->indices)
         if (!inside(dir, ix.path))
             return std::unexpected(std::format("{}/bundle.toml: index `{}` names {}, outside the bundle",
@@ -344,6 +346,11 @@ std::vector<std::string> adopt_indices(const Bundle& b, const mcpp::config::Glob
                                        const fs::path& projectRoot) {
     std::vector<std::string> placed;
     const auto provider = mcpp::provider::open(location_for(cfg, projectRoot));
+    // A registry not made yet is made from the bundle: its default environment binds to the runtime
+    // the snapshots it then adopts name, not to the value a creation without a network falls back to.
+    if (!provider->make_from_bundle(b.dir))
+        mcpp::diag::degraded("bundle/registry", std::format("the registry could not be made from {}", mcpp::home::spelling(b.dir)),
+                             "its first operation makes it without the bundle's indexes");
     for (auto const& ix : b.indices)
         if (auto snapshot = inside(b.dir, ix.path); snapshot && provider->adopt_index_snapshot(ix.name, *snapshot) == "placed")
             placed.push_back(ix.name);

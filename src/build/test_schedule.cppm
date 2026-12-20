@@ -101,6 +101,7 @@ std::optional<Failures> last_failures(const std::filesystem::path& store);
 module :private;
 
 import nlohmann.json;
+import mcpp.libs.json_fields;
 
 namespace mcpp::build::test_schedule {
 
@@ -119,15 +120,9 @@ std::vector<json> read_lines(const std::filesystem::path& file) {
     return out;
 }
 
-double number(const json& j, const char* key) {
-    auto it = j.find(key);
-    return it != j.end() && it->is_number() ? it->get<double>() : -1;
-}
-
-std::string text(const json& j, const char* key) {
-    auto it = j.find(key);
-    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string{};
-}
+using mcpp::libs::json_fields::text;
+// A record's duration, or -1 when it states none.
+double ms_of(const json& j) { return mcpp::libs::json_fields::number(j, "ms").value_or(-1); }
 
 // The runs of the index, newest first; a run listed twice (a store imported
 // into another) is one run. `started` is stated to the second, and two runs of
@@ -174,7 +169,7 @@ History read_history(const std::filesystem::path& store, std::size_t maxRuns,
             const auto divides = text(p, "divides");
             if (!divides.empty()) dividesOf[text(p, "name")] = divides;
             const auto status = text(p, "status");
-            const double ms = number(p, "ms");
+            const double ms = ms_of(p);
             // A test built and not run, or not run, measured nothing.
             if (ms < 0 || status == "built" || status == "not-run") continue;
             h.programs.try_emplace(text(p, "name"), ms);
@@ -185,7 +180,7 @@ History read_history(const std::filesystem::path& store, std::size_t maxRuns,
         }
         for (const auto& [key, ms] : longest) h.divided.try_emplace(key, ms);
         for (const auto& c : read_lines(dir / "cases.ndjson")) {
-            const double ms = number(c, "ms");
+            const double ms = ms_of(c);
             if (ms < 0 || text(c, "status") == "skip") continue;
             const auto record = text(c, "program");
             const auto of = programOf.find(record);

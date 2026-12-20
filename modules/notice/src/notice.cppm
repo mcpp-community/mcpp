@@ -28,6 +28,7 @@ inline constexpr Kind kKinds[] = {
     {"machine-path-in-manifest",      Policy::Once, "docs/25-home-indices-and-store.md, \"Archive directories\""},
     {"toolchain/tree-holds-two-families", Policy::Once, "docs/20-toolchains.md, \"`{ path = … }`\""},
     {"xlings/package-at-two-versions",    Policy::Once, "docs/23-the-project-environment.md, \"`[xlings]`\""},
+    {"xlings-toml-unused",            Policy::Once, "docs/23-the-project-environment.md, \"A project file of xlings\""},
     {"bundle-lacks-target",           Policy::Always, "docs/05-dependencies.md, \"Offline builds and mcpp fetch\""},
     {"build/msvc-nostdlib",           Policy::Once, "docs/20-toolchains.md, \"On the MSVC runtime\""},
 };

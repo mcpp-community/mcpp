@@ -20,6 +20,9 @@ constexpr std::string_view kWinGnuTarget = pins::first_run_target("windows", "x8
 constexpr std::string_view kLinuxX86_64  = pins::first_run("linux", "x86_64");
 constexpr std::string_view kLinuxAarch64 = pins::first_run("linux", "aarch64");
 constexpr std::string_view kLinuxOther   = pins::first_run("linux", "riscv64");
+constexpr std::string_view kWinArmMsvc   = pins::first_run("windows", "aarch64", "msvc");
+constexpr std::string_view kWinArmGnu    = pins::first_run("windows", "aarch64", "no-msvc");
+constexpr std::string_view kWinArmGnuTarget = pins::first_run_target("windows", "aarch64", "no-msvc");
 }  // namespace hosts
 
 // ── has_usable_msvc() ───────────────────────────────────────────────────────
@@ -93,6 +96,25 @@ UTest gnu_fallback_target_is_verified_and_pin_agrees{"WindowsDefaults/GnuFallbac
     expect(fatal(ne(known, nullptr))) << hosts::kWinGnuTarget;
     expect(eq(known->tier, "verified"));
     expect(eq(known->pin, hosts::kWinGnu));
+}};
+
+// WINDOWS ON ARM64 (design 2026-12-18 §11.1): without MSVC, llvm over the MinGW-w64 base for
+// the machine's own architecture -- no GCC payload runs there, and the x86_64 row's winlibs GCC
+// builds for another one; with MSVC, the MSVC ABI by Visual Studio's compiler, because clang
+// 23.1.3 does not precompile the MSVC STL's std module for aarch64 (VW5, mcpp#1027). Both targets
+// are rows.
+UTest windows_arm64_defaults{"WindowsDefaults/Arm64TakesLlvmOverTheMingwBase", [] {
+    namespace triple = mcpp::toolchain::triple;
+    expect(eq(hosts::kWinArmGnu, std::string_view("llvm@23.1.3")));
+    expect(eq(hosts::kWinArmGnuTarget, std::string_view("aarch64-windows-gnu")));
+    expect(eq(hosts::kWinArmMsvc, std::string_view("msvc@system")));
+    expect(eq(hosts::kWinMsvc, std::string_view("llvm@23.1.3"))) << "the x86_64 row is unchanged";
+    expect(eq(hosts::kWinGnuTarget, std::string_view("x86_64-windows-gnu"))) << "the x86_64 row is unchanged";
+    for (auto row : {"aarch64-windows-gnu", "aarch64-windows-msvc"}) {
+        auto t = triple::parse(row);
+        expect(fatal(t.has_value())) << row;
+        expect(ne(triple::find_known_target(*t), nullptr)) << row << " is not a row";
+    }
 }};
 
 // ── Intent classification ───────────────────────────────────────────────────

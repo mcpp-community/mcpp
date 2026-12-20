@@ -206,6 +206,7 @@ module :private;
 
 import mcpp.toolchain.target_rows;   // the execution relations (N23)
 import mcpp.invocation;
+import mcpp.libs.json_fields;      // q(): a string in the plan event's JSON
 
 // ── implementation ──────────────────────────────────────────────────────────
 
@@ -230,25 +231,7 @@ void append(std::vector<std::string>& to, const std::vector<std::string>& from) 
     to.insert(to.end(), from.begin(), from.end());
 }
 
-std::string json_escape(std::string_view s) {
-    std::string o;
-    o.reserve(s.size() + 2);
-    for (char c : s) {
-        switch (c) {
-            case '"':  o += "\\\""; break;
-            case '\\': o += "\\\\"; break;
-            case '\n': o += "\\n"; break;
-            case '\t': o += "\\t"; break;
-            case '\r': o += "\\r"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) o += std::format("\\u{:04x}", int(c));
-                else o += c;
-        }
-    }
-    return o;
-}
-
-std::string q(std::string_view s) { return "\"" + json_escape(s) + "\""; }
+std::string q(std::string_view s) { return "\"" + mcpp::libs::json_fields::escaped(s) + "\""; }
 
 // An option that takes the next argument as its value (`--with`, `-L`): no
 // `=` and no `{}` of its own.
@@ -369,6 +352,7 @@ void merge_runner(mp::Runner& b, const mp::Runner& o) {
     if (o.set) {
         b.cmd = o.cmd;
         b.requires_ = o.requires_;
+        b.argv0 = o.argv0;
         b.origin = o.origin;
         b.set = true;
         b.enabled = o.enabledSet ? o.enabled : true;
@@ -672,8 +656,15 @@ RunnerReach runner_reach(const mp::Runner& runner, std::string_view targetArch,
     // platform's runner built for that architecture, started here, as it is
     // handed to a named execution host. An x86_64 Linux machine runs an i386
     // image through the i686 runner; its own runner refuses the image.
-    if (mcpp::toolchain::target::executes(
-            mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name, hostArch), targetArch))
+    // AND ONLY WHERE THE PLATFORM STATES THAT RUNNER (mcpp#1085): `hosts` lists
+    // the pairs its program exists for. A Windows x86_64 machine executes i686
+    // (WOW64), and a platform whose runner is stated for `linux-i686` and not
+    // `windows-i686` has no program to start here: the artifact is built, not
+    // run, as before the execution table.
+    const auto pair = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(), targetArch);
+    const bool stated = !runner.hostsSet || runner.hosts.empty() || std::ranges::contains(runner.hosts, pair);
+    if (stated && mcpp::toolchain::target::executes(
+            mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(), hostArch), targetArch))
         return RunnerReach::TargetArchitecture;
     return executionHostNamed ? RunnerReach::TargetArchitecture : RunnerReach::Refused;
 }

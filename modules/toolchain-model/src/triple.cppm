@@ -662,11 +662,25 @@ inline bool Triple::c_library_by_platform() const {
 // nothing else emits the target (bare metal, ok images, PE with musl, wasm) or
 // supplies its system (bionic). A provider that pairs with several families
 // (MinGW: gcc and clang) states a convention among them.
+// A ROW'S PIN IS A CAPABILITY WHEN ITS PROVIDERS PAIR WITH ONE FAMILY BETWEEN
+// THEM, not when its first one does: `aarch64-windows-gnu` is llvm's over the
+// MinGW-w64 base and gcc's through `mingw-gcc-aarch64`, so a declared gcc
+// chooses a provider rather than contradicting the pin (design 2026-12-18 W10).
+// A provider that names no family pairs with any.
 inline bool Triple::pin_is_capability() const {
     const auto s = str();
-    for (auto const& k : kKnownTargets)
-        if (k.canonical == s) return k.provider && k.provider->pairs.size() == 1;
-    return is_freestanding() || is_openkal() || (is_pe() && is_musl()) || is_wasm() || is_android();
+    const auto known = std::ranges::find(kKnownTargets, s, &TargetInfo::canonical);
+    if (known == std::ranges::end(kKnownTargets))
+        return is_freestanding() || is_openkal() || (is_pe() && is_musl()) || is_wasm() || is_android();
+    if (!known->provider) return false;
+    std::vector<std::string_view> families;
+    for (auto const* p : mcpp::toolchain::target::providers()) {
+        if (!mcpp::toolchain::target::serves(*p, s)) continue;
+        if (p->pairs.empty()) return false;
+        for (auto f : p->pairs)
+            if (std::ranges::find(families, f) == families.end()) families.push_back(f);
+    }
+    return families.size() == 1;
 }
 
 inline const TargetInfo* find_known_target(const Triple& t) {
@@ -741,7 +755,7 @@ std::optional<std::string> did_you_mean(std::string_view input);
 inline Triple host_triple() {
     Triple t;
     t.arch = std::string(mcpp::toolchain::platform::host_arch);
-    t.os   = std::string(mcpp::toolchain::platform::name);
+    t.os   = std::string(mcpp::toolchain::platform::name());
     // Derived from the machine rather than written by anyone, so it states no
     // request: a host build must not be refused for "contradicting" a C library
     // its own triple never asked for.
@@ -766,12 +780,12 @@ namespace pins {
     // time. The names below are the hosts' answers that messages and the
     // first run name; each is a lookup, so no version is written in code.
     // Why each host has its answer is stated beside its entry in the data.
-    consteval std::string_view first_run(std::string_view os, std::string_view arch, std::string_view when = {}) {
+    constexpr std::string_view first_run(std::string_view os, std::string_view arch, std::string_view when = {}) {
         auto const* d = mcpp::toolchain::target::default_of(mcpp::toolchain::builtin::kDefaults,
                                                             "toolchain", os, arch, when);
         return d ? d->use : std::string_view{};
     }
-    consteval std::string_view first_run_target(std::string_view os, std::string_view arch, std::string_view when) {
+    constexpr std::string_view first_run_target(std::string_view os, std::string_view arch, std::string_view when) {
         auto const* d = mcpp::toolchain::target::default_of(mcpp::toolchain::builtin::kDefaults,
                                                             "toolchain", os, arch, when);
         return d ? d->target : std::string_view{};
@@ -780,15 +794,16 @@ namespace pins {
     // of the engine (AGENTS.md §2): `when` is `msvc` or `no-msvc` where a row
     // is conditioned on a usable MSVC, and a row that states no condition
     // answers either. A host with no row of its own takes its family's
-    // (`linux-*`).
-    inline constexpr std::string_view kFirstRunMsvc =
-        first_run(mcpp::toolchain::platform::name, mcpp::toolchain::platform::host_arch, "msvc");
-    inline constexpr std::string_view kFirstRunNoMsvc =
-        first_run(mcpp::toolchain::platform::name, mcpp::toolchain::platform::host_arch, "no-msvc");
+    // (`linux-*`). Constant in a build for a system; an ok image answers when
+    // it is loaded, from the system it runs on.
+    inline const std::string_view kFirstRunMsvc =
+        first_run(mcpp::toolchain::platform::name(), mcpp::toolchain::platform::host_arch, "msvc");
+    inline const std::string_view kFirstRunNoMsvc =
+        first_run(mcpp::toolchain::platform::name(), mcpp::toolchain::platform::host_arch, "no-msvc");
     // The target the first run without MSVC builds for, where its row states
     // one (the MinGW row: `x86_64-windows-gnu`); empty elsewhere.
-    inline constexpr std::string_view kFirstRunNoMsvcTarget =
-        first_run_target(mcpp::toolchain::platform::name, mcpp::toolchain::platform::host_arch, "no-msvc");
+    inline const std::string_view kFirstRunNoMsvcTarget =
+        first_run_target(mcpp::toolchain::platform::name(), mcpp::toolchain::platform::host_arch, "no-msvc");
 
     // `mcpp toolchain install`'s words for a default: `llvm@23.1.3` is
     // `llvm 23.1.3`.
@@ -799,9 +814,9 @@ namespace pins {
     }
 
     // A bootstrap tool's version on this machine.
-    consteval std::string_view tool_version(std::string_view tool) {
+    constexpr std::string_view tool_version(std::string_view tool) {
         auto const* d = mcpp::toolchain::target::default_of(mcpp::toolchain::builtin::kDefaults, tool,
-                                                            mcpp::toolchain::platform::name,
+                                                            mcpp::toolchain::platform::name(),
                                                             mcpp::toolchain::platform::host_arch);
         return d ? mcpp::toolchain::target::version_of(d->use) : std::string_view{};
     }

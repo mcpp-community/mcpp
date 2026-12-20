@@ -22,7 +22,7 @@ mcpp::toolchain::target::Context target_context(std::span<const mp::Override> pr
                                                 std::string family, std::string provider,
                                                 std::function<bool()> msvcInstalled) {
     mcpp::toolchain::target::Context ctx;
-    ctx.host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name,
+    ctx.host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(),
                                                   mcpp::toolchain::platform::host_arch);
     ctx.probe = [msvc = std::move(msvcInstalled)](std::string_view p) {
         return p == "msvc" && msvc && msvc();

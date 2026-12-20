@@ -52,6 +52,8 @@ import mcpp.pm.dep_spec;
 import mcpp.pm.dependency_selector;
 import mcpp.pm.lock_io;
 import mcpp.ui;
+import mcpp.home;
+import mcpp.provider.runtime_selection;
 import mcpp.log;
 
 namespace mcpp::build {
@@ -250,7 +252,7 @@ step3_define_host_tc_closures_and_refresh_index(PrepareState& state) {
         // index (design 2026-11-07 §4.1.3). The build program is located the
         // way a native build locates the same spec.
         if (mcpp::toolchain::origin_of(*spec) == mcpp::toolchain::Origin::SystemMsvc) {
-            if constexpr (!mcpplibs::os::is_windows) {
+            if (mcpplibs::os::host() != mcpplibs::os::platform::windows) {
                 return std::unexpected(std::format(
                     "host toolchain for build.mcpp ('{}') is only available on Windows hosts", hostSpecText));
             }
@@ -474,6 +476,17 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
                 targetSysroot = stmt->text;
         }
     }
+    // NOT GUESSED (design 2026-12-18 §5.7 rule 5): a project file of xlings beside a manifest
+    // without `[xlings]` changes nothing about the build, and is said once with how to take it.
+    if (!state.runtimeOwnerManifest->xlings.stated && !state.overrides.inherited_runtime_binding) {
+        const auto file = state.runtimeSelection.ownerRoot / "xlings.toml";
+        if (std::error_code fec; std::filesystem::is_regular_file(file, fec))
+            mcpp::diag::notice(mcpp::diag::Severity::Note, "xlings-toml-unused", mcpp::home::spelling(file),
+                std::format("{} is not this build's environment: mcpp.toml has no [xlings]", mcpp::home::spelling(file)),
+                "take it with `[xlings] subos = { path = \"xlings.toml\" }` in mcpp.toml");
+    }
+    const bool fileEnvironment = state.runtimeSelection.mode
+        == mcpp::provider::runtime::RuntimeSelection::Mode::ProjectFile;
     const bool materializeRootRuntime =
         !state.overrides.inherited_runtime_binding
         && (!state.runtimeOwnerManifest->xlings.empty() || !targetSysroot.empty());
@@ -493,7 +506,9 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
                     parse_feature_request(state.overrides.features));
             }
             mcpp::provider::ProjectEnv penv;
-            if (materializeRootRuntime) {
+            // A project file's environment is the file's: mcpp generates no declaration of it, and
+            // the manifest's own entries are tools of the graph, by their payloads' paths (rule 2).
+            if (materializeRootRuntime && !fileEnvironment) {
                 penv.deps  = state.runtimeOwnerManifest->xlings.deps;
                 // Appended, never substituted: a project may legitimately
                 // declare other xim packages, and a target sysroot is one more
@@ -637,7 +652,7 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
             if (materializeRootRuntime && !declaredDeps.empty()) {
                 if (auto pv = provision_xlings_addresses(
                         **cfg2, declaredDeps, state.runtimeSelection.ownerRoot,
-                        "[xlings.workspace] entries");
+                        "[xlings.dependencies] entries");
                     !pv) return std::unexpected(pv.error());
             }
 

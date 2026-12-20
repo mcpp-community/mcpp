@@ -16,7 +16,7 @@
 [xlings]
 subos = "tools"
 
-[xlings.workspace]
+[xlings.dependencies]
 "xim:qemu-riscv" = "9.2.4-1"
 ```
 
@@ -35,10 +35,12 @@ SubOS 是一个承载用户空间的目录：它有自己的 `bin`、自己的�
 |---|---|---|
 | 不声明 | mcpp 初始化的 `subos/default` | 这台机器上的每个工程 |
 | `subos = "default"` | 同一目录，显式点名 | 这台机器上的每个工程 |
-| `subos = "<name>"` | `<project>/.mcpp/.xlings/subos/<name>/` | 不共享 |
+| `subos = "<name>"` | `<project>/.mcpp/.xlings/subos/_/` | 不共享 |
+| `subos = { path = "xlings.toml" }` | 该文件声明的 SubOS，状态在 provider 保存它的位置 | provider 是机器上的 xlings 时，与在该目录中运行的 xlings 命令共享 |
 
 第三行是隔离的那一种。它属于工程本身，与 manifest 放在一起，
-删除工程也就删除了它。
+删除工程也就删除了它。第四行是一个 xlings 工程文件声明的环境 *（2026.12.20.1 起）*，
+见下文「xlings 的工程文件」。
 
 ## 2. 这条声明的决定范围
 
@@ -53,7 +55,7 @@ SubOS 是一个承载用户空间的目录：它有自己的 `bin`、自己的�
 PATH=<the tools the graph states>:<the declared environment's bin>:<the PATH mcpp itself was started with>
 ```
 
-第一段是依赖图的 `[xlings.workspace]` 条目（工程的与其依赖的）所安装的每个载荷的 `bin`；第二段只在工程声明了环境
+第一段是依赖图的 `[xlings.dependencies]` 条目（工程的与其依赖的）所安装的每个载荷的 `bin`；第二段只在工程声明了环境
 时存在。因此，构建程序写下裸名 `qemu-system-riscv64` 时，拿到的是依赖图或声明环境所陈述的那一份；测试运行一个以
 `when = "run"` 陈述的工具时，在每个宿主上都能找到它。2026.11.27.1 之前，构建程序的 `PATH` 只有后两段，测试的
 `PATH` 只在 Linux 上把工具链所在环境的 `bin` 放在最前面（mcpp#926）。第 7 章讲述这一点所依赖的契约。
@@ -76,14 +78,14 @@ PATH=<the tools the graph states>:<the declared environment's bin>:<the PATH mcp
 
 ### 2.1 生效的版本钉（2026.9.3+）
 
-点名一个环境同时改变了工具版本的来源。工程自己 `[xlings.workspace]` 中的
+点名一个环境同时改变了工具版本的来源。工程自己 `[xlings.dependencies]` 中的
 条目永远胜出——既胜过这里的环境，也按第 3 节的规则胜过依赖的声明——
 不同的是它们各自叠加在什么之上：
 
 | 工程的声明 | 它未点名的工具，其版本来自 |
 |---|---|
-| `[xlings.workspace]`，不带 `subos` | 机器自身的环境 |
-| `[xlings.workspace]` 且 `subos = "<name>"` | 该环境自己的 workspace；机器的不生效 |
+| `[xlings.dependencies]`，不带 `subos` | 机器自身的环境 |
+| `[xlings.dependencies]` 且 `subos = "<name>"` | 该环境自己的 workspace；机器的不生效 |
 
 第二行就是「隔离」的含义。一个具名环境有它自己已安装的集合，
 把机器的版本带进去只会点名一些根本不在那里的版本——因此工程一旦点名一个环境，
@@ -94,7 +96,7 @@ PATH=<the tools the graph states>:<the declared environment's bin>:<the PATH mcp
 
 ## 3. 这条声明不决定的部分
 
-`[xlings.workspace]` 点名环境中应当存在的包，而每个包的 payload 目录会
+`[xlings.dependencies]` 点名环境中应当存在的包，而每个包的 payload 目录会
 另行以 `MCPP_XPKG_<NAME>_DIR` 的形式交付。这是与 `PATH` 不同的问题，
 答案也不同：需要一个包的数据文件（比如 protoc 内置的那些 `.proto` 文件）的
 构建程序去问目录，需要*运行*一个程序的构建程序去问 `PATH`。
@@ -119,7 +121,7 @@ workspace 根拥有这项选择；一个成员自己的 `[xlings]` 只在该成�
 mcpp 解析一个声明的名字，并读取它找到的内容。一个解析不出的名字是硬错误：
 
 ```
-error: selected SubOS 'tools' does not exist at …/.mcpp/.xlings/subos/tools;
+error: selected SubOS 'tools' does not exist at …/.mcpp/.xlings/subos/_;
 create/bootstrap that environment instead of falling back to active/default
 ```
 
@@ -144,7 +146,7 @@ create/bootstrap that environment instead of falling back to active/default
   其中一个工程要吃亏；私有环境让这个问题根本不出现。
 
 反过来看：一个隔离的环境是一个必须被创建并填充的目录，代价由第一次构建承担。
-自 2026.8.29 起，mcpp 负责这项工作——一个声明的 `[xlings.workspace]` 条目
+自 2026.8.29 起，mcpp 负责这项工作——一个声明的 `[xlings.dependencies]` 条目
 在第一次用到时被置备，一个尚不存在的具名 `[xlings] subos` 被创建而不是被拒绝——
 但代价是真实的：干净机器上的第一次构建，会在编译任何东西之前先下载并安装。
 一个工具寻常、版本无关紧要的工程，更适合什么都不声明，直接继承机器的环境。
@@ -163,7 +165,7 @@ create/bootstrap that environment instead of falling back to active/default
 则把一个条目挂在某个 feature 上。工程用不到的工具就不会被下载：见本章。
 省略层级即为历史行为。
 
-**runner。** `[xlings.workspace]` 下的一个程序，也是
+**runner。** `[xlings.dependencies]` 下的一个程序，也是
 `[target.<triple>].runner` 为它的第一个元素最先查找的地方，先于 `PATH`
 （[04 §2.7.3](04-mcpp-toml.md)）。这两个键合在一起，在 CI 宿主上置备一个
 用户态模拟器，并通过它执行一个交叉构建出的产物，而 manifest 不必点名该
@@ -176,18 +178,18 @@ payload 的路径。
 | 程序链接的一个库 | `[dependencies]` |
 | 编译器 | `[toolchain]`，第 3 章 |
 | 依赖产出的一个宿主工具 | `tools = [...]`，第 7 章 |
-| 环境中存在的一个工具 | `[xlings.workspace]` |
+| 环境中存在的一个工具 | `[xlings.dependencies]` |
 | 只有某一个命令或某一个 feature 需要的工具 | `when = "run"`、`[feature-xlings.<f>]` |
 | 使用哪一个环境 | `[xlings] subos` |
 
-`[toolchain]` 与 `[xlings.workspace]` 可以以两个版本点名同一个包（`llvm@23.1.6` 与 `llvm = "22"`）：
+`[toolchain]` 与 `[xlings.dependencies]` 可以以两个版本点名同一个包（`llvm@23.1.6` 与 `llvm = "22"`）：
 前者编译这次构建，后者在构建启动的程序的 `PATH` 上。两者都被供给，这一对每个工程说明一次
 （`xlings/package-at-two-versions`，2026.12.4.1+）。
 
 ## 7. `[xlings]` —— manifest 键
 
 ```toml
-[xlings.workspace]                 # what this project's environment contains
+[xlings.dependencies]                 # what this project's environment contains
 cmake                    = "3.28"
 "xim:picolibc-riscv"     = "1.8.12"        # a namespaced package - quotes required
 code                     = ""              # present; version unconstrained
@@ -199,13 +201,19 @@ llvm                     = { macosx = "20", default = "22" }
 subos = "dev"                      # a named, isolated environment
 ```
 
-`[xlings]` 是 mcpp 对**xlings 本地工程机制**的表面：即给一个目录赋予自己环境的
-那份工程 `.xlings.json`。子表的名字及其含义都来自那份文件，mcpp 不加任何转译层，
-把它们原样物化进 `<project>/.mcpp/.xlings.json`。
+`[xlings]` 是 mcpp 对**xlings 工程机制**的表面：即给一个目录赋予自己环境的工程文件
+`xlings.toml`。表的名字及其含义都来自那份文件。mcpp 在每次构建时由它们生成工程的声明
+`<project>/.mcpp/xlings.toml`，状态在它旁边；人编辑的是 `mcpp.toml`，从不编辑生成的文件
+*（2026.12.20.1 起）*；此前是 `<project>/.mcpp/.xlings.json`，此后的第一次构建将其删除。
 
-**`[xlings.workspace]` 是唯一的一张表。** 一个条目点名一个包，以及本工程使用它的
-版本。mcpp 置备它——机器上没有就安装，有就映射——并把它物化为一个解析 pin，
-使工程点名的版本正是其工具最终解析到的版本。
+**`[xlings.dependencies]` 是唯一的一张表。** 一个条目点名一个包，以及本工程使用它的
+版本。mcpp 置备它——机器上没有就安装，有就映射——并把它声明为一个解析 pin，
+使工程点名的版本正是其工具最终解析到的版本。这个名字是 `xlings.toml` 的 *（2026.12.20.1 起）*。
+**`[xlings.workspace]` 是同一张表的早先名字**：照旧读取，不设移除期。一份清单只写其中一个
+名字；两个都写的清单在加载时被拒绝，目标选择器下 `[target.<selector>.xlings.dependencies]`
+与 `[target.<selector>.xlings.workspace]` 并存也一样。同一张图里的两份清单可以各用各的名字：
+它们是同一张表。`mcpp add xim:<名>` 写进清单已有的那张表，两张都没有的清单得到
+`[xlings.dependencies]`。
 
 ### 条目的形式
 
@@ -222,7 +230,7 @@ TOML 裸键不能包含冒号。这是推荐写法，也是每个官方包采用
 一个条目点名一个包，然后说明它的哪个版本，因此命名空间归属于名字。
 
 命名空间也可以写在版本那一侧（`picolibc-riscv = "xim:1.8.12"`），因为
-物化后的 `.xlings.json` 正是这样携带它的——那里的一个键是一个 xvm target，
+xlings 早先的工程文件 `.xlings.json` 正是这样携带它的——那里的一个键是一个 xvm target，
 而 scope 限定了版本。两套词汇，一个条目。在两侧各写一次且值不同是错误，
 在两种拼法下重复点名同一个包也是错误。
 
@@ -241,17 +249,17 @@ TOML 裸键不能包含冒号。这是推荐写法，也是每个官方包采用
 
 | 写法 | 轴 | 解析对象 |
 |---|---|---|
-| `[xlings.workspace]`，取值中的平台键 | 宿主 | 运行构建的机器 |
-| `[target.<selector>.xlings.workspace]` | 目标 | 已解析的目标（`--target`，否则是宿主） |
+| `[xlings.dependencies]`，取值中的平台键 | 宿主 | 运行构建的机器 |
+| `[target.<selector>.xlings.dependencies]` | 目标 | 已解析的目标（`--target`，否则是宿主） |
 
 两种写法都正确，谁也不取代谁。在构建机器上执行的工具属于宿主轴；
 被产出代码编译或链接所依赖的 payload 属于目标轴。
 
 ```toml
-[xlings.workspace]
+[xlings.dependencies]
 "xim:dpcpp" = "7.1.0"              # a compiler, and it runs here
 
-[target.'cfg(os = "linux")'.xlings.workspace]
+[target.'cfg(os = "linux")'.xlings.dependencies]
 "xim:glibc"         = ""           # what the device units are compiled against
 "xim:linux-headers" = ""
 ```
@@ -282,7 +290,7 @@ TOML 裸键不能包含冒号。这是推荐写法，也是每个官方包采用
 并像其他任何条目一样被安装。
 
 ```toml
-[target.'cfg(accelerator = "cuda")'.xlings.workspace]
+[target.'cfg(accelerator = "cuda")'.xlings.dependencies]
 "xim:cuda-nvcc"   = "12.9.86"
 "xim:cuda-cudart" = "12.9.79"
 ```
@@ -299,7 +307,7 @@ TOML 裸键不能包含冒号。这是推荐写法，也是每个官方包采用
 是把同一件事说了两遍，会被拒绝，并同时指出两侧：
 
 ```
-[target.cfg(os = "linux").xlings.workspace] xim:tool: the value carries platform
+[target.cfg(os = "linux").xlings.dependencies] xim:tool: the value carries platform
 keys (linux, macosx), but [target.cfg(os = "linux")] already says which targets
 this applies to.
 ```
@@ -313,7 +321,7 @@ this applies to.
 操作系统的选择器就是一个平台**:`cfg(linux)`、`cfg(os = "linux")`
 以及 windows/macos/unix 的等价写法，会折叠进对应的
 `xpm.<platform>.deps` 块，而不只是引发那条提示。这个包的**消费方**
-另外会安装什么，来自顶层的 `[xlings.workspace]`；目标轴对这个包自己的
+另外会安装什么，来自顶层的 `[xlings.dependencies]`；目标轴对这个包自己的
 构建所编译依赖的内容，仍然是准确的。
 
 这两条轴所属的一般规则，见 [SPEC-004](../specs/manifest-semantics.md)。
@@ -321,7 +329,7 @@ this applies to.
 ### `when` —— 需要这个工具的命令（mcpp 2026.9.4.2+）
 
 ```toml
-[xlings.workspace]
+[xlings.dependencies]
 "xim:qemu-arm"  = "9.2.4-1"                             # every build, as before
 "xim:codegen"   = { version = "1.0",    when = "build" }
 "xim:probe-rs"  = { version = "0.24.0", when = "run"   }
@@ -438,6 +446,43 @@ archives = ["vendor/archives"]     # 相对于 mcpp.toml
 目录（例如随工程提交的目录）在每台机器上都成立；工程之外的目录提示一次（25 —— home、
 索引与 store，「归档目录」）。
 
+### xlings 的工程文件 *（2026.12.20.1 起）*
+
+一个工程有自己的 `xlings.toml`——人为 `xlings install` 写的那份文件，含 `[dependencies]`、
+`[envs]`、`[policy]`、`[runners]`、`[bindings]` 与 `[[index]]`——时，把它陈述为构建的环境：
+
+```toml
+[xlings]
+subos = { path = "xlings.toml" }   # or a variant, "xlings.ci.toml"
+```
+
+路径相对于清单所在目录，且不离开工程。规则：
+
+1. **环境是该文件的。** 文件的每张表都生效，因为生效的是它声明的 SubOS。provider 在构建解析
+   运行时之前，把那个 SubOS 做成该文件及其所基于的文件所声明的样子，版本取它们的锁所保持的；
+   它的 `bin` 是子进程 `PATH` 的第二段（第 2 节）。
+2. **清单自己的条目是图的工具。** `mcpp.toml` 中的 `[xlings.dependencies]` 与任何工程一样被置备，
+   按载荷的路径排在环境的 `bin` 之前到达子进程。它不写进文件的环境或其状态，因此在该目录中的
+   shell 看到的是文件声明的内容，没有构建加上的东西。
+3. **mcpp 既不写该文件，也不写它的锁。** `xlings.toml` 与 `xlings.lock` 由人与 xlings 的命令写。
+   文件不存在，或它的锁不满足它（一个声明的包没有行，锁定的版本不再满足约束）时，构建在安装
+   任何东西之前被拒绝，理由为 `environment-declaration`（[50](50-machine-output.md)）；在该目录中
+   执行 `xlings install` 即可解决。没有锁时按约束解析，不写锁。
+4. **状态属于写它的 home。**
+
+| Provider（[25](25-home-indices-and-store.md)） | 文件所声明的 SubOS 的状态 |
+|---|---|
+| 机器上的 xlings | `<文件所在目录>/.xlings/`：在该目录中运行的 xlings 命令读写的同一份状态；子进程得到 `XLINGS_PROJECT_DIR`，变体还有 `XLINGS_PROJECT_SUBOS`，与进入了该工程的 shell 相同 |
+| mcpp 的 registry | `<project>/.mcpp/.xlings/`：没有别的程序写它，以后安装的 xlings 也不与 registry 共享它 |
+
+   `mcpp emit build-database` 不向工程写任何东西：使用 registry 时状态在其私有工作目录中，
+   使用机器上的 xlings 时按原样读取状态。
+5. **不猜。** 工程根目录有 `xlings.toml` 而 `mcpp.toml` 没有 `[xlings]` 表时，它不是构建的环境。
+   构建说明一次（`xlings-toml-unused`），并给出采用它的写法。
+
+在 `mcpp.toml` 中声明工具的工程照旧如此；文件形式用于环境本来就是一个 xlings 工程的工程，
+使工程目录中的 shell 与它的构建看到同一个环境。
+
 ### 规则包自带它的环境（2026.9.6.6+）
 
 上面这张表，是工程有主张时要写的内容。大多数工程没有主张，
@@ -479,7 +524,7 @@ mcpp.plugins = { version = "0.3.0", features = ["rules-cuda"] }
 
 ```toml
 # the project, when it does have an opinion
-[target.'cfg(accelerator = "cuda")'.xlings.workspace]
+[target.'cfg(accelerator = "cuda")'.xlings.dependencies]
 "xim:cuda-nvcc" = "13.3.33"
 ```
 
@@ -517,8 +562,8 @@ error: `xim:cuda-nvcc` is pinned to 12.0.0 by this project, and mcpp:plugins
 
 | 工程的声明 | 版本来自 |
 |---|---|
-| `[xlings.workspace]`，不带 `subos` | 机器自身的环境，工程自己的条目叠加在其上 |
-| `[xlings.workspace]` 且 `subos = "<name>"` | 该环境自己的 workspace；机器的不生效 |
+| `[xlings.dependencies]`，不带 `subos` | 机器自身的环境，工程自己的条目叠加在其上 |
+| `[xlings.dependencies]` 且 `subos = "<name>"` | 该环境自己的 workspace；机器的不生效 |
 | 两者都不写 | 机器自身的环境 |
 
 中间一行不是遗漏。一个具名环境有它自己已安装的集合，把机器的版本带进去
@@ -531,8 +576,8 @@ error: `xim:cuda-nvcc` is pinned to 12.0.0 by this project, and mcpp:plugins
 ### `deps`，已被取代
 
 `deps = ["xim:qemu-riscv@9.2.4-1"]` 是同一句陈述在 2026.9.3 之前的写法。
-它仍然被采纳，并被报告一次，同时给出应当改写成的 `[xlings.workspace]`
-那一行。它不会被拒绝，因为拒绝会触及*依赖*的 manifest，
+它仍然被采纳，并被报告一次，同时给出在清单已有的那张表下应当写的那一行（两张都没有时为
+`[xlings.dependencies]`）。它不会被拒绝，因为拒绝会触及*依赖*的 manifest，
 而钉住了那个包某个精确版本的工程无法编辑它。
 
 ### `envs`，已移除

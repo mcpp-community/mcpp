@@ -1,10 +1,10 @@
 # AUR packaging
 
-Arch Linux packaging for mcpp. Three packages, same runtime layout:
+Arch Linux packaging for mcpp. Three packages, one wrapper and one per-user home:
 
 | Package | What it installs | Pick it when |
 | --- | --- | --- |
-| [`mcpp-bin`](mcpp-bin/) | the **prebuilt** release binary (what [`install.sh`](../../install.sh) downloads) | you just want mcpp, fast |
+| [`mcpp-bin`](mcpp-bin/) | the **prebuilt** release: the openkal bundle [`install.sh`](../../install.sh) downloads | you just want mcpp, fast |
 | [`mcpp-m`](mcpp-m/) | mcpp **built from source**, bootstrapped with `mcpp-bin` | you want a from-source build of a release |
 | [`mcpp-git`](mcpp-git/) | mcpp **built from the git master**, bootstrapped with `mcpp-bin` | you want to track master (rolling) and never lag the index floor |
 
@@ -29,28 +29,30 @@ preprocessor, not both.
 
 ## Layout & why the wrapper exists
 
-mcpp ships as a single self-contained tree. At runtime it **writes** into
-`MCPP_HOME` — the registry sandbox, BMI/metadata caches, logs, and every
-toolchain it downloads. That has to be per-user and writable, so it cannot live
-under a root-owned system prefix.
+mcpp ships as a self-contained tree. At runtime it **writes** into
+`MCPP_HOME` — the registry, BMI/metadata caches, logs, and every toolchain it
+downloads. That has to be per-user and writable, so it cannot live under a
+root-owned system prefix.
 
-mcpp resolves `MCPP_HOME` from the running binary's *real* path
-(`/proc/self/exe`, which resolves symlinks). A plain `/usr/bin/mcpp` symlink
-would therefore make `MCPP_HOME` resolve into the read-only install dir and
-every command would fail to write. So all three packages split the tree:
+mcpp takes `MCPP_HOME` from the directory it was installed into, so a plain
+`/usr/bin/mcpp` symlink would make `MCPP_HOME` resolve into the read-only
+install dir and every command would fail to write. So the packages split the
+tree. `mcpp-bin` installs from the release's openkal bundle (design 2026-12-18
+§5.6) what this machine runs:
 
 | Path | Contents | Mode |
 | --- | --- | --- |
-| `/opt/mcpp/bin/mcpp` | the mcpp binary | shared, read-only |
-| `/opt/mcpp/registry/bin/xlings` | bundled xlings | shared, read-only |
+| `/opt/mcpp/bin/mcpp` | the bundle's launcher | shared, read-only |
+| `/opt/mcpp/lib/<arch>/mcpp.oke` | mcpp, the ok image of this architecture | shared, read-only |
+| `/opt/mcpp/libexec/okrun/linux-<arch>/okrun` | the platform's runner for Linux | shared, read-only |
 | `/usr/bin/mcpp` | [`mcpp.sh`](mcpp-bin/mcpp.sh) launcher | on PATH |
-| `~/.mcpp/` | registry sandbox, caches, toolchains | per-user, writable |
+| `~/.mcpp/` | registry, caches, toolchains | per-user, writable |
 
-`mcpp.sh` exports `MCPP_HOME=${MCPP_HOME:-$HOME/.mcpp}` and
-`MCPP_VENDORED_XLINGS=${MCPP_VENDORED_XLINGS:-/opt/mcpp/registry/bin/xlings}`,
-then execs the real binary. mcpp copies the vendored xlings into
-`~/.mcpp/registry/bin/xlings` on first run. Both env vars defer to a value the
-user already exported, so a custom home or xlings still works.
+`mcpp.sh` exports `MCPP_HOME=${MCPP_HOME:-$HOME/.mcpp}` and execs the bundle's
+launcher, which starts the runner with the image. A value the user already
+exported is kept, so a custom home still works. `mcpp-m` and `mcpp-git` build
+mcpp from source and install the native program at `/opt/mcpp/bin/mcpp` behind
+the same wrapper.
 
 First `mcpp build`/`mcpp run` bootstraps the sandbox (downloads ninja, patchelf
 and the default toolchain into `~/.mcpp`) — expected, and only once per user.
@@ -100,8 +102,8 @@ tools/aur/update.sh                 # latest complete stable release
 tools/aur/update.sh 2026.8.10.1      # accepted only if it is that exact latest tag
 ```
 
-The renderer downloads both Linux payloads and sidecars, recomputes their
-SHA256 values against the manifest, rewrites only `mcpp-bin`, runs
+The renderer downloads the openkal bundle and its sidecar, recomputes its
+SHA256 against the manifest (schema 2), rewrites only `mcpp-bin`, runs
 `makepkg --printsrcinfo`, and then runs `makepkg --verifysource`. There is no
 version-from-worktree fallback and no downgrade override.
 
@@ -136,8 +138,10 @@ variable `AUR_AUTOPUBLISH` is set — see
 
 Every trigger follows the same state machine:
 
-1. Select the latest complete, non-draft, non-prerelease manifest.
-2. Validate both Linux payloads and sidecars and render in a clean directory.
+1. Select the latest complete, non-draft, non-prerelease manifest. When that
+   release predates the openkal bundle (manifest schema 1), the run is a no-op
+   that says so, and the package already published stays.
+2. Validate the bundle and its sidecar and render in a clean directory.
 3. Generate `.SRCINFO` and verify sources as a non-root user in Arch.
 4. Query AUR RPC and clone the known `mcpp-bin` repo over HTTPS.
 5. Compare versions with Arch `vercmp` and print the exact diff before the SSH

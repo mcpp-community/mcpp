@@ -41,9 +41,6 @@ E2E bundle{"bundle", s::home_fixture, [] {
         auto unshare = s::on_path("unshare");
         if (!git) skip("990 -- no git on PATH");
         if (unshare && !e2e::succeeded(s::run(*unshare, {"-rn", "true"}))) unshare.reset();
-        const auto xlings = s::shared_home() / "registry" / "bin" / "xlings";
-        if (!e2e::contains(s::run(xlings, {"download", "--help"}).out + s::run(xlings, {"download", "--help"}).err, "--to"))
-            skip("990 -- the shared home's xlings writes no bundle (xlings 2026.11.21.1 does)");
 
         const auto tmp = s::case_dir();
         library_repository(*git, tmp / "gd", "gd", 7);
@@ -73,7 +70,7 @@ E2E bundle{"bundle", s::home_fixture, [] {
         fs::rename(tmp / "gd", tmp / "gd.gone");
         fs::rename(tmp / "gb", tmp / "gb.gone");
 
-        // A fresh home, its xlings the shared home's (as a release ships one), offline and, where
+        // A fresh home, its registry written by the libxlings this mcpp links, offline and, where
         // the machine allows it, in a network namespace of its own.
         const auto home = s::another_home(s::home::fresh);
         s::project q(tmp / "q", {});
@@ -81,8 +78,7 @@ E2E bundle{"bundle", s::home_fixture, [] {
         q.write("src/main.cpp", main_cpp);
         q.write("build.mcpp", build_mcpp);
         q.write("mcpp.lock", p.read("mcpp.lock"));
-        const s::options there{.env = {{"MCPP_HOME", home.string()}, {"MCPP_VENDORED_XLINGS", xlings.string()},
-                                       {"MCPP_OFFLINE", std::nullopt}, {"MCPP_ARCHIVES", std::nullopt}}};
+        const s::options there{.env = {{"MCPP_HOME", home.string()}, {"MCPP_OFFLINE", std::nullopt}, {"MCPP_ARCHIVES", std::nullopt}}};
         auto without_network = [&](std::vector<std::string> args, s::options o) {
             if (unshare) o.wrap = {unshare->string(), "-rn"};
             return q.mcpp(std::move(args), o);

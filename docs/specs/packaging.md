@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-014 |
 | 标题 | 打包与分发:链接、闭包、容器三个维度与构建腿,腿的合并,暂存树与包元数据,运行覆盖、单文件、容器列表、签名、压缩、合并与分发描述 |
-| 状态 | 评审中 v2.11 |
-| 版本 | 2.11 |
-| 最后修改 | 2026-12-16 |
-| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)mcpp >= 2026.12.7.1;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)mcpp >= 2026.12.18.1 |
+| 状态 | 评审中 v2.12 |
+| 版本 | 2.12 |
+| 最后修改 | 2026-12-20 |
+| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)mcpp >= 2026.12.7.1;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)mcpp >= 2026.12.18.1;v2.12 条款(§4.3 启动名、§4.5 `launch.argv0`)mcpp >= 2026.12.20.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`(§5)、`.agents/docs/2026-10-30-ecosystem-part2-ide-and-language-service-design.md`(§19.6)、`.agents/docs/2026-10-29-ecosystem-target-sets-packaging-and-editors-design.md`(§4、§13)、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`(§2–§7、§14)、`.agents/docs/2026-10-28-platforms-design.md`(§4.7)、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md`(§2.2、§2.6) |
 | 相关 issue | mcpp#847、mcpp#849、mcpp#860 |
 | 相关规范 | [SPEC-007](build-plugins.md)(包格式提供者、artifact action)、[SPEC-011](concurrency.md)(原子发布)、[SPEC-013](platforms.md)(平台、运行器、载体)、[SPEC-015](target-sets.md)(目标集合与腿) |
@@ -231,7 +231,9 @@ openkal 目标上 `static` 为一个 `.oke`、无 `.okso`,`shared` 为 `.oke` �
   `x86_64`、`amd64`、`AMD64` → `x86_64`,`aarch64`、`arm64`、`ARM64` → `aarch64`;没有对应目录时以状态 126 退出,
   写出本机架构与包含的架构。
 - 运行 `runner.cmd`,与 `mcpp run` 的展开相同:含 `{}` 的词中 `{}` 替换为所选架构目录中的入口映像,没有词含 `{}`
-  时映像追加在末尾;其余词原样传递,随后是启动器自己的参数。携带运行器的包(`libexec/<runner>/` 存在)只运行
+  时映像追加在末尾;其余词原样传递,随后是启动器自己的参数。运行器陈述 `argv0`(SPEC-013 §10)时,它的词紧跟在运行器的
+  程序之后,其中的 `{}` 为启动器被启动时的名字:POSIX 启动器的 `"$0"`(经链接启动时是链接的名字),Windows 启动器自己的
+  `argv[0]`;没有陈述时不传名字(mcpp >= 2026.12.20.1,mcpp#1090)。携带运行器的包(`libexec/<runner>/` 存在)只运行
   `libexec/<runner>/<os>-<arch>/` 中的运行器,本机没有时以状态 126 退出,写出本机的 `<os>-<arch>` 与包所含的各项;
   不携带运行器的包在 `PATH` 上找(2026.11.16.1:此前携带运行器的包也回落到 `PATH`,运行的是另一版本的运行器)。
 - `<os>` 取系统表(SPEC-016 §2.3)中 `uname` 一列与 `uname -s` 相等的系统名;表中没有的系统取 `uname -s` 的小写
@@ -293,7 +295,7 @@ openkal 目标上 `static` 为一个 `.oke`、无 `.okso`,`shared` 为 `.oke` �
 | `mode` | §1.2 的模式:`system`、`vendored`、`self-contained`;`--mode static` 的原生包为 `static`,映像为 `self-contained` |
 | `legs` | 腿的规范三元组 |
 | `systems` | 包携带的运行器的 `<os>-<arch>`,即 `libexec/<runner>/` 中的;无运行器时为空。它是输入的记录,`runs_on` 是答案 |
-| `launch` | 树为 `runner`(平台的 argv)与每个架构的 `entry`;系统程序的包为 `program`(程序的相对路径) |
+| `launch` | 树为 `runner`(平台的 argv)、运行器陈述时的 `argv0`(mcpp >= 2026.12.20.1)与每个架构的 `entry`;系统程序的包为 `program`(程序的相对路径) |
 | `runs_on` | 包在哪里运行(§4.7):`self` 与 `with.<runner>`,各为 `<os>-<arch>` 的列表 |
 | `files` | 树中每个文件(符号链接除外):`path`(相对于树根,`/` 分隔)、`role`、`leg`(所属的腿,共用文件为 `null`)、`sha256` |
 
@@ -402,7 +404,9 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 1. **范围**:只用于 ok 映像的目标;它把 §5.2 的映像单文件(每条腿 × `--systems` 的每个系统;未给出 `--systems` 与
    `[pack] systems` 时为 `all`)组装为一个文件 `<name>-<version>.exe`;不含 Windows 程序时为 `<name>-<version>`。
    `runs_on.self` 为各单文件的 `<os>-<arch>` 之并;本 mcpp 不构建的行写为未覆盖(§4.7)。
-2. **布局**:至多一个 Windows 程序(PE32+,未签名)在前:其 DOS 头写为 `MZqFpD='` 开头的 shell 赋值,PE 头按文件对齐
+2. **布局**:至多一个 Windows 程序(PE32+,未签名)在前;`--systems all` 而腿有两种架构时为 x86_64 腿的程序,其余腿的
+   Windows 程序写为未覆盖,原因写明它由 `--pkg-format single-file` 单独写出(Windows 11 on ARM64 以转译运行 x86_64 的程序;
+   v2.12):其 DOS 头写为 `MZqFpD='` 开头的 shell 赋值,PE 头按文件对齐
    后移,节表、`SizeOfHeaders`、符号表与调试目录中的文件偏移随之修正,PE 本身的字节不变;其余系统的单文件原样依次附在
    PE 之后;最后是 POSIX 脚本。头部的脚本只读取文件末尾的脚本并求值。不含 Windows 程序时文件以 `#!/bin/sh` 开头,其余相同。
 3. **启动**:Windows 把文件作为 PE 启动。POSIX 上文件**不能**被直接 execve(ENOEXEC),经 `sh <文件>` 启动,或由把被拒绝的
@@ -603,3 +607,4 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 | 2.9 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27 §3.3、§3.12):§2.2 增加 `descriptions`;新增 §8.1 库包的描述:`mcpp-package.json`、每条腿的 `.pc` 与 `.cps`、条目对环境的一面。 |
 | 2.10 | 2026-12-06 | mcpp 2026.12.7.1(mcpp#1052):§2.1 打包管线向其构建传递 `--verbose`,不改变分发构建的继续策略。 |
 | 2.11 | 2026-12-16 | mcpp 2026.12.18.1(mcpp#1097):库目标交给包格式提供者:库包暂存树、`mcpp-package.json` 与兄弟暂存清单在第二遍准备中交给提供者;§1.5 拒绝库目标与 `single-file`/`polyglot` 及多腿库包的提供者格式;§4.5.1 库包许可证放在 `share/licenses/<包>/`;§6 库目标规则、各腿格式并集与提供者安装契约;§8.1 暂存树与描述形状为规范契约;§9 库包机器输出字段与解析后的格式;判据 15、16。 |
+| 2.12 | 2026-12-20 | §4.3 启动器按运行器的 `argv0` 传递自己被启动时的名字;§4.5 `launch.argv0`(mcpp#1090);§5.3 第 2 条 `all` 的 polyglot 以 x86_64 腿的 Windows 程序在前,其余腿的写为未覆盖(e2e 992)。 |

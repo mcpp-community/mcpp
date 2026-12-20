@@ -38,6 +38,15 @@ std::string ask_driver(const std::filesystem::path& compiler, const std::vector<
 // `clang::tree_roots`). An empty list declares none and holds every file.
 bool inside_roots(const std::filesystem::path& file, const std::vector<std::filesystem::path>& roots);
 
+// The source of the module `logical` (`std`, `std.compat`) that a library's
+// module manifest names (`libc++.modules.json`, `libstdc++.modules.json`): its
+// `source-path`, read from the manifest's directory when relative. Empty when
+// the manifest cannot be read, names no such module, or names a file that is
+// not there. The manifest is the library's own answer to where its module
+// sources lie, whatever layout the toolchain was installed with.
+std::optional<std::filesystem::path> manifest_module_source(const std::filesystem::path& manifest,
+                                                            std::string_view logical);
+
 // Whether a build with this compiler can write compressed debug sections
 // (`-gz=zlib`): the linker its driver runs must read them. An `ld.lld` built
 // without zlib refuses `--compress-debug-sections` while clang says nothing
@@ -146,6 +155,7 @@ import mcpp.home;                    // the probe cache lives under the home's c
 import mcpp.libs.path_identity;      // inside_roots: a file and a root compared as the same object
 import mcpp.toolchain.fingerprint;   // hash_string
 import mcpp.fallback.probe_sysroot;
+import nlohmann.json;                // manifest_module_source: a library's module manifest
 
 namespace mcpp::toolchain {
 
@@ -159,11 +169,11 @@ std::vector<std::filesystem::path> llvm_runtime_lib_dirs(const std::filesystem::
     auto add = [&](const std::filesystem::path& p) {
         if (std::filesystem::exists(p, ec)) dirs.push_back(p);
     };
-    if constexpr (mcpplibs::os::is_linux) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
         add(root / "lib" / "x86_64-unknown-linux-gnu");
         add(root / "lib" / "aarch64-unknown-linux-gnu");
         add(root / "lib" / "aarch64-linux-gnu");
-    } else if constexpr (mcpplibs::os::is_macos) {
+    } else if (mcpplibs::os::host() == mcpplibs::os::platform::macos) {
         add(root / "lib" / "aarch64-apple-darwin");
         add(root / "lib" / "darwin");
     }
@@ -493,6 +503,28 @@ bool inside_roots(const std::filesystem::path& file, const std::vector<std::file
     });
 }
 
+std::optional<std::filesystem::path> manifest_module_source(const std::filesystem::path& manifest,
+                                                            std::string_view logical) {
+    std::ifstream is(manifest, std::ios::binary);
+    if (!is) return std::nullopt;
+    const auto j = nlohmann::json::parse(is, nullptr, false);
+    if (!j.is_object() || !j.contains("modules") || !j["modules"].is_array()) return std::nullopt;
+    for (auto const& m : j["modules"]) {
+        if (!m.is_object()) continue;
+        const auto name = m.find("logical-name");
+        const auto src = m.find("source-path");
+        if (name == m.end() || src == m.end() || !name->is_string() || !src->is_string()
+            || name->get<std::string>() != logical)
+            continue;
+        auto p = mcpp::home::from_utf8(src->get<std::string>());
+        if (p.is_relative()) p = manifest.parent_path() / p;
+        p = mcpp::libs::path_identity::given(p);
+        std::error_code ec;
+        if (std::filesystem::exists(p, ec)) return p;
+    }
+    return std::nullopt;
+}
+
 std::expected<std::string, DetectError> run_capture(const std::vector<std::string>& argv,
                                                     const mcpp::run::Env& env, bool withErrors) {
     const auto key = probe_cache_key(argv, env, withErrors);
@@ -679,7 +711,7 @@ discover_link_runtime_dirs(const std::filesystem::path& compilerBin,
         append_existing_unique(dirs, d);
     append_existing_unique(dirs, root / "lib");
 
-    if constexpr (mcpplibs::os::is_linux) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
         if (auto rt = mcpp::provider::beside_tool(compilerBin, "gcc-runtime")) {
             append_existing_unique(dirs, *rt / "lib64");
             append_existing_unique(dirs, *rt / "lib");
@@ -689,7 +721,7 @@ discover_link_runtime_dirs(const std::filesystem::path& compilerBin,
 }
 
 mcpp::run::Env compiler_env(const Toolchain& tc) {
-    if constexpr (!mcpplibs::os::is_linux) return {};
+    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) return {};
     if (tc.compilerRuntimeDirs.empty()) return {};
     std::string joined;
     for (auto const& d : tc.compilerRuntimeDirs) {

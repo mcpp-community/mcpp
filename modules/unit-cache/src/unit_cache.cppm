@@ -438,6 +438,20 @@ std::string Cache::identity(const fs::path& file) {
 }
 
 namespace {
+// WHETHER THE BYTES AN IMPORTER WILL READ ARE DECIDED. A relocated attempt writes its BMI at a
+// place of its own, and phase 1 of the split schedule publishes it: it keeps the previous BMI when
+// the two are equivalent (`bmi_cutoff`, SPEC-018), else replaces it. While a previous BMI is
+// published and the attempt's is not yet, the published file is the previous compile's: kept under
+// this compile's manifest, an entry served a BMI whose imports' checksums were another build's,
+// and every later build it was served to failed with `CRC mismatch` (`luban.okelf:layout`,
+// 2026-12-20). Such a BMI is not kept and its producer is not named; an importer names it by its
+// bytes. `attempt`: where the attempt's BMI is, written by the compiler or about to be placed by a
+// hit.
+bool publication_undecided(const fs::path& published, const fs::path& attempt) {
+    std::error_code ec;
+    return !attempt.empty() && attempt != published && fs::exists(published, ec);
+}
+
 void write_producer(const fs::path& bmi, std::string_view key) {
     if (bmi.empty()) return;
     auto producer = bmi;
@@ -506,6 +520,10 @@ bool Cache::serve(const Unit& u) {
         }
         if (!holds || !any) continue;
         const auto out = m.path();
+        // Asked before a hit places the BMI where the attempt writes it.
+        const bool undecided = !u.bmi.empty() && !u.placeBmi.empty()
+            && publication_undecided(u.bmi.is_absolute() ? u.bmi : u.cwd / u.bmi,
+                                     u.placeBmi.is_absolute() ? u.placeBmi : u.cwd / u.placeBmi);
         // Each output, unless it already holds the bytes (so ninja's restat sees no change).
         // A place the compiler would have written is written whatever it holds: the executor
         // watches it for the compile's outputs.
@@ -525,7 +543,11 @@ bool Cache::serve(const Unit& u) {
             auto dwo = u.placeObject.empty() ? u.object : u.placeObject;
             if (!put(out / "dwo", dwo.replace_extension(".dwo"), !u.placeObject.empty())) return false;
         }
-        if (!u.bmi.empty()) write_producer(u.bmi.is_absolute() ? u.bmi : u.cwd / u.bmi, key + "/" + out.filename().string());
+        if (!u.bmi.empty()) {
+            const auto published = u.bmi.is_absolute() ? u.bmi : u.cwd / u.bmi;
+            if (undecided) forget(u);
+            else write_producer(published, key + "/" + out.filename().string());
+        }
         // Its last use, which `mcpp cache gc` collects by.
         fs::last_write_time(out / "manifest.tsv", fs::file_time_type::clock::now(), ec);
         return true;
@@ -588,6 +610,9 @@ void Cache::keep(const Unit& u) {
     // A BMI the unit provides: where it is published, else where the compiler wrote it (phase 1
     // of the split schedule may not have published it yet). Neither: not kept, a hit would place none.
     const auto written = u.placeBmi.empty() ? fs::path{} : (u.placeBmi.is_absolute() ? u.placeBmi : u.cwd / u.placeBmi);
+    // The compiler's BMI not yet published (publication moves or removes it).
+    std::error_code pending;
+    if (!bmi.empty() && fs::exists(written, pending) && publication_undecided(bmi, written)) return forget(u);
     const auto bmiBytes = bmi.empty() ? fs::path{} : fs::exists(bmi) ? bmi : (!written.empty() && fs::exists(written)) ? written : fs::path{};
     if (!bmi.empty() && bmiBytes.empty()) return forget(u);
     const auto manifest = manifest_of(u, read).value_or("");

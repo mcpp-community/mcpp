@@ -352,6 +352,36 @@ about emulators or probes; `mcpp::has_feature` already existed. That the
 question is answerable without adding anything is the layering working as
 specified.
 
+## An iOS device (aarch64-ios)
+
+The device row is built by mcpp; signing, the application bundle and the
+device run are the `dist-apple` plugin's and `xim:apple-device-tools`'. Two
+ways of working are supported:
+
+| way | command | prerequisites |
+|---|---|---|
+| mcpp alone | `mcpp run --target aarch64-ios --pkg-format app`: build, pack the bundle, sign, install and start through the runner `app` | Xcode (the iPhoneOS SDK, `codesign`, `devicectl`), a development identity in the keychain, a provisioning profile, the `dist-apple` plugin |
+| Xcode as the shell | a build phase of the Xcode project runs `mcpp build --target aarch64-ios`; Xcode signs, archives and installs | Xcode and the project's own signing settings |
+
+In the second way the build phase's environment carries Xcode's settings
+(several hundred variables, among them `SDKROOT` and
+`IPHONEOS_DEPLOYMENT_TARGET`). mcpp starts its programs with such an
+environment, and the host graph -- the build programs and their tools -- is
+compiled for macOS by the triple, the floor and the SDK mcpp states, whatever
+those variables name (e2e: `run/environment`, `macos/rows`).
+
+The row is `preview`. It becomes `verified` when the device script
+(`tests/e2e/1180_an_app_runs_on_an_attached_ios_device.sh`, capability
+`ios-device`: a connected device that `devicectl` lists, a development identity
+and a provisioning profile) passes on a Mac with a device attached. No hosted
+runner has one: the script is listed in `coverage-exceptions.tsv`; mcpp's CI
+builds and links the device row, and the plugin's CI plans its bundle and checks
+the signing command line without running it. `mcpp test` on a device is not
+provided: a test program would first have to become a signed bundle, and no
+contract for running tests as a package exists (the Android device rows lack it
+as well); `mcpp test --target aarch64-ios --no-run` builds a device row's tests
+and states that none ran.
+
 ## Current limitations
 
 - **Exactly one dependency may supply a given runner name.** A second is an

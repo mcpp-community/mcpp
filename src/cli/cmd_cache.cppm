@@ -101,7 +101,7 @@ int cmd_cache_gc(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
     // A home's roots before its first collection: without them, the provider
     // would remove every payload a build of this home uses.
-    if (!mcpp::provider::roots::seed()) {
+    if (!cfg->reused && !mcpp::provider::roots::seed()) {
         mcpp::ui::error("the store is not collected: its roots could not be registered (see the warning above)");
         return 1;
     }

@@ -78,6 +78,7 @@ struct Reader {
     std::expected<Statement, std::string> statement(const mcpp::libs::toml::Table& t) const;
     std::expected<RowSpec, std::string> define(const mcpp::libs::toml::Table& t, std::string_view where) const;
     std::expected<ProviderSpec, std::string> provider(const mcpp::libs::toml::Table& t, std::string_view where) const;
+    std::expected<PayloadSpec, std::string> payload(const mcpp::libs::toml::Table& t, std::string_view where) const;
 
     // The platform part of one `[target.<selector>]` table (the keys of
     // `kOverrideKeys`, plus `runner` and `runners`, which the table already
@@ -313,6 +314,13 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
                 auto w = strings(val, key);
                 if (!w) return std::unexpected(w.error());
                 r.requires_ = std::move(*w);
+            } else if (k == "argv0") {
+                auto w = strings(val, key);
+                if (!w) return std::unexpected(w.error());
+                if (std::ranges::none_of(*w, [](const std::string& s) { return s.find("{}") != std::string::npos; }))
+                    return std::unexpected(std::format(
+                        "{} must place the name with `{{}}`, for example [\"--argv0={{}}\"]", key));
+                r.argv0 = std::move(*w);
             } else if (k == "built-as") {
                 if (!val.is_table())
                     return std::unexpected(std::format(
@@ -328,7 +336,7 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
             } else {
                 warn(std::format(
                     "{}: '{}' is not a key of a runner (ignored); the keys are cmd, host, hosts, "
-                    "exclusive, requires, enabled, longlived, built-as", where, k));
+                    "exclusive, requires, argv0, enabled, longlived, built-as", where, k));
             }
         }
     } else {
@@ -788,6 +796,40 @@ std::expected<ProviderSpec, std::string> Reader::provider(const toml::Table& t, 
     return p;
 }
 
+std::expected<PayloadSpec, std::string> Reader::payload(const toml::Table& t, std::string_view where) const {
+    PayloadSpec p;
+    p.origin = Origin{ tier, file.generic_string(), 0, std::string(where) };
+    for (auto const& [k, v] : t) {
+        const auto key = std::format("{}.{}", where, k);
+        if (!contains(kPayloadKeys, k)) {
+            warn(std::format("{}: '{}' is not a key of a payload (ignored); the keys are {}", where, k,
+                             list_of(kPayloadKeys)));
+        } else if (k == "aliases" || k == "serves" || k == "hosts" || k == "frontends") {
+            auto w = strings(v, key);
+            if (!w) return std::unexpected(w.error());
+            (k == "aliases" ? p.aliases : k == "serves" ? p.serves : k == "hosts" ? p.hosts : p.frontends)
+                = std::move(*w);
+        } else if (k == "family-version") {
+            if (!v.is_bool()) return std::unexpected(std::format("{} must be true or false", key));
+            p.familyVersion = v.as_bool();
+        } else {
+            if (!v.is_string() || v.as_string().empty())
+                return std::unexpected(std::format("{} must be a non-empty string", key));
+            (k == "name" ? p.name : k == "family" ? p.family : k == "frontend-dir" ? p.frontendDir
+                                                                                 : p.buildsFor) = v.as_string();
+        }
+    }
+    if (p.name.empty())
+        return std::unexpected(std::format("{} names no package: write name = \"<package>\"", where));
+    if (p.family != "gcc" && p.family != "llvm" && p.family != "msvc")
+        return std::unexpected(std::format("{}.family is gcc, llvm or msvc", where));
+    if (p.serves.empty())
+        return std::unexpected(std::format("{} serves nothing: write serves = [\"<triple>\", ...]", where));
+    if (p.frontends.empty())
+        return std::unexpected(std::format("{} names no frontend: write frontends = [\"<program>\", ...]", where));
+    return p;
+}
+
 std::expected<Statement, std::string> Reader::statement(const toml::Table& t) const {
     Statement s;
     for (auto const& [k, v] : t) {
@@ -943,7 +985,7 @@ std::expected<Statement, std::string> Reader::statement(const toml::Table& t) co
                     return std::unexpected(std::format("{} names no system: write name = \"<os>\"", where));
                 s.systems.push_back(std::move(sys));
             }
-        } else if (k == "define" || k == "provider") {
+        } else if (k == "define" || k == "provider" || k == "payload") {
             if (!v.is_array())
                 return std::unexpected(std::format(
                     "{} is an array of tables: write [[platform.{}]]", key, k));
@@ -955,6 +997,10 @@ std::expected<Statement, std::string> Reader::statement(const toml::Table& t) co
                     auto r = define(e.as_table(), where);
                     if (!r) return std::unexpected(r.error());
                     s.defines.push_back(std::move(*r));
+                } else if (k == "payload") {
+                    auto r = payload(e.as_table(), where);
+                    if (!r) return std::unexpected(r.error());
+                    s.payloads.push_back(std::move(*r));
                 } else {
                     auto r = provider(e.as_table(), where);
                     if (!r) return std::unexpected(r.error());

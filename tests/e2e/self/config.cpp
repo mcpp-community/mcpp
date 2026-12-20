@@ -29,8 +29,10 @@ nlohmann::json mcpplibs_entry(const fs::path& xj) {
 E2E config{"config", s::home_fixture, [] {
     "10 env command"_test = [] {
         // `self env` does not initialise a cold home; `self init --offline` lays it out (bin,
-        // registry, build-cache/v1, cache, config.toml, a seeded .xlings.json with mcpplibs and
-        // no awesome, the xlings binary); `self env` names MCPP_HOME, the xlings binary, mcpplibs.
+        // registry, build-cache/v1, cache, config.toml, mcpp's record of the registry's statement
+        // with mcpplibs and no awesome) and places no xlings program: the registry is written by
+        // the libxlings mcpp links (design 2026-12-18 D4) when an operation first needs it, online;
+        // `self env` names MCPP_HOME, that provider, mcpplibs.
         const cold_home h;
         const auto env = h.mcpp({"self", "env"});
         expect(fatal(!fs::exists(h.dir))) << "self env initialized a cold home";
@@ -39,12 +41,12 @@ E2E config{"config", s::home_fixture, [] {
         for (std::string_view d : {"bin", "registry", "build-cache/v1", "cache"})
             expect(fatal(fs::is_directory(h.dir / d))) << "missing " << d << "/";
         expect(fatal(fs::is_regular_file(h.dir / "config.toml"))) << "missing config.toml";
-        expect(fatal(fs::is_regular_file(h.dir / "registry/.xlings.json"))) << "missing seeded .xlings.json";
-        expect(fatal(fs::is_regular_file(h.dir / s::exe("registry/bin/xlings")))) << "xlings binary not acquired";
-        const auto xj = h.read("registry/.xlings.json");
-        expect(fatal(e2e::contains(xj, "\"name\": \"mcpplibs\""))) << "seeded .xlings.json missing mcpplibs";
-        expect(fatal(s::lacks(xj, "\"name\": \"awesome\""))) << "seeded .xlings.json should NOT contain awesome";
-        for (std::string_view w : {"MCPP_HOME", "xlings binary", "mcpplibs"})
+        expect(fatal(fs::is_regular_file(h.dir / "registry/.mcpp-registry.json"))) << "missing the registry's record";
+        expect(fatal(!fs::exists(h.dir / s::exe("registry/bin/xlings")))) << "an xlings program was placed in the registry";
+        const auto xj = h.read("registry/.mcpp-registry.json");
+        expect(fatal(e2e::contains(xj, "\"name\": \"mcpplibs\""))) << "the record misses mcpplibs: " << xj;
+        expect(fatal(s::lacks(xj, "\"name\": \"awesome\""))) << "the record should NOT contain awesome: " << xj;
+        for (std::string_view w : {"MCPP_HOME", "builtin (libxlings", "mcpplibs"})
             expect(fatal(e2e::contains(s::text(env), w))) << "no " << w << " in env output: " << s::text(env);
     };
 
@@ -58,14 +60,16 @@ E2E config{"config", s::home_fixture, [] {
         expect(fatal(!fs::exists(h.dir))) << "reading configuration initialized the home";
         r = h.mcpp({"self", "config", "--mirror", "auto"});
         expect(fatal(e2e::succeeded(r))) << "self config --mirror auto failed: " << s::text(r);
-        const auto inferred = s::json_file(h.dir / "registry/.xlings.json").value("mirror", "");
-        expect(fatal(inferred == "CN" || inferred == "GLOBAL")) << "auto wrote " << inferred << ": " << h.read("registry/.xlings.json");
+        // The registry is made when an operation first needs it; until then mcpp's record of its
+        // statement holds the mirror it is made with.
+        const auto inferred = s::json_file(h.dir / "registry/.mcpp-registry.json").value("mirror", "");
+        expect(fatal(inferred == "CN" || inferred == "GLOBAL")) << "auto wrote " << inferred << ": " << h.read("registry/.mcpp-registry.json");
         expect(fatal(h.read("registry/.mcpp-mirror").starts_with(inferred + ": "))) << "no basis for the inferred value: " << h.read("registry/.mcpp-mirror");
         expect(fatal(e2e::contains(s::text(r), std::format("xlings mirror = {} (", inferred)))) << s::text(r);
         for (auto [arg, want] : {std::pair{"GLOBAL", "GLOBAL"}, {"cn", "CN"}}) {
             r = h.mcpp({"self", "config", "--mirror", arg});
             expect(fatal(e2e::succeeded(r))) << "self config --mirror " << arg << " failed: " << s::text(r);
-            expect(fatal(e2e::contains(h.read("registry/.xlings.json"), std::format("\"mirror\": \"{}\"", want)))) << "mirror should be " << want << ": " << h.read("registry/.xlings.json");
+            expect(fatal(e2e::contains(h.read("registry/.mcpp-registry.json"), std::format("\"mirror\": \"{}\"", want)))) << "mirror should be " << want << ": " << h.read("registry/.mcpp-registry.json");
             expect(fatal(!fs::exists(h.dir / "registry/.mcpp-mirror"))) << "a stated mirror kept the inferred basis";
         }
         r = h.mcpp({"self", "config"});
@@ -83,8 +87,10 @@ E2E config{"config", s::home_fixture, [] {
         const cold_home h;
         auto r = h.mcpp({"--offline", "self", "init"});
         expect(fatal(r.started && (r.status == 0 || r.status == 1))) << s::text(r);
+        // The registry as the provider made it: the mirror mcpp stated, and what the provider keeps
+        // of its own.
         const auto record = h.dir / "registry/.xlings.json";
-        auto doc = s::json_file(record);
+        nlohmann::json doc{{"mirror", s::json_file(h.dir / "registry/.mcpp-registry.json").value("mirror", "")}};
         doc["knownProjects"] = {{"/a/private/project", {{"lastSeen", "2026-12-05T00:00:00Z"}}}};
         doc["versions"] = {{"xim:a-payload", {{"versions", {"1.0.0"}}}}};
         s::project(h.dir, {{"registry/.xlings.json", doc.dump(2)}});
@@ -139,8 +145,8 @@ E2E config{"config", s::home_fixture, [] {
             const auto h = at(std::format("home-{}-{}", tz.substr(tz.find('/') + 1), lang.substr(0, 5)), tz, lang);
             auto r = h.mcpp({"--offline", "self", "init"});
             expect(fatal(r.started && (r.status == 0 || r.status == 1))) << s::text(r);
-            expect(fatal(s::json_file(h.dir / "registry/.xlings.json").value("mirror", "") == mirror))
-                << tz << ", " << lang << ": " << h.read("registry/.xlings.json");
+            expect(fatal(s::json_file(h.dir / "registry/.mcpp-registry.json").value("mirror", "") == mirror))
+                << tz << ", " << lang << ": " << h.read("registry/.mcpp-registry.json");
             expect(fatal(h.read("registry/.mcpp-mirror") == std::format("{}: {}\n", mirror, basis))) << h.read("registry/.mcpp-mirror");
             expect(fatal(s::lacks(s::text(r), "self config --mirror"))) << "the choice was advised without a problem: " << s::text(r);
             r = h.mcpp({"self", "config"});
@@ -158,9 +164,7 @@ E2E config{"config", s::home_fixture, [] {
         // A home naming the legacy mcpp-index has its config.toml and .xlings.json migrated to
         // mcpplibs by `self config --mirror auto`, and `self config` shows mcpplibs only.
         const auto home = s::case_home(s::home::inherited);
-        s::options o{.where = s::home::inherited};
-        if (!s::env("MCPP_VENDORED_XLINGS") && fs::exists(s::shared_home() / "registry/bin/xlings"))
-            o.env.emplace_back("MCPP_VENDORED_XLINGS", (s::shared_home() / "registry/bin/xlings").string());
+        const s::options o{.where = s::home::inherited};
         s::project(home, {{"config.toml", "[xlings]\nbinary = \"bundled\"\nhome   = \"\"\n\n[index]\ndefault = \"mcpp-index\"\n\n[index.repos.\"mcpp-index\"]\nurl = \"https://github.com/mcpp-community/mcpp-index.git\"\n\n[cache]\nsearch_ttl_seconds = 3600\n\n[build]\ndefault_jobs    = 0\n"},
                           {"registry/.xlings.json", R"({
   "activeSubos": "default",
@@ -194,39 +198,43 @@ E2E config{"config", s::home_fixture, [] {
     };
 
     "46 self config mirror no bootstrap"_test = [] {
-        // On a fresh home, `self config --mirror GLOBAL` writes the mirror without a bootstrap or
-        // a sandbox, and CN round-trips.
+        // On a fresh home, `self config --mirror GLOBAL` states the mirror without making the
+        // registry, a bootstrap or a sandbox: the registry is made when an operation first needs
+        // it (design 2026-12-18 §5.13), with the mirror stated, so its first fetch goes there. CN
+        // round-trips.
         const cold_home h;
         expect(fatal(!fs::exists(h.dir / "registry/.xlings.json"))) << "precondition: registry/.xlings.json already exists";
         auto r = h.mcpp({"self", "config", "--mirror", "GLOBAL"});
         expect(fatal(e2e::succeeded(r))) << "'self config --mirror GLOBAL' exited non-zero on a fresh MCPP_HOME: " << s::text(r);
-        expect(fatal(e2e::contains(h.read("registry/.xlings.json"), "\"mirror\": \"GLOBAL\""))) << h.read("registry/.xlings.json");
+        expect(fatal(e2e::contains(s::text(r), "xlings mirror = GLOBAL"))) << s::text(r);
         expect(fatal(s::no_line(s::text(r), "Initialize|Bootstrap|Fetching"))) << "mirror selection attempted a bootstrap: " << s::text(r);
-        expect(fatal(!fs::exists(h.dir / "registry/subos/default"))) << "mirror selection created a sandbox";
+        expect(fatal(!fs::exists(h.dir / "registry/.xlings.json") && !fs::exists(h.dir / "registry/subos/default")))
+            << "mirror selection made the registry";
         r = h.mcpp({"self", "config", "--mirror", "CN"});
         expect(fatal(e2e::succeeded(r))) << "switching back to CN failed: " << s::text(r);
-        expect(fatal(e2e::contains(h.read("registry/.xlings.json"), "\"mirror\": \"CN\""))) << "the round-trip to CN did not stick: " << h.read("registry/.xlings.json");
+        expect(fatal(e2e::contains(s::text(r), "xlings mirror = CN"))) << s::text(r);
+        expect(fatal(e2e::contains(h.read("registry/.mcpp-registry.json"), "\"mirror\": \"CN\"")))
+            << "the mirror the registry is to be made with is not recorded: " << h.read("registry/.mcpp-registry.json");
     };
 
     "88 xlings environment"_test = [] {
-        // A project's [xlings] deps and subos and its [xlings.workspace] are materialised once in
-        // .mcpp/.xlings.json (no envs, no mirror: the home's applies), with an advisory naming
-        // [xlings.workspace].
+        // A project's [xlings] deps and subos and its [xlings.workspace] are declared once in the
+        // generated .mcpp/xlings.toml (design 2026-12-18 D24: no envs, no mirror -- the home's
+        // applies -- and no .mcpp/.xlings.json), with an advisory naming [xlings.workspace]. The
+        // environment the declaration names is there, as a bootstrapped one is.
         s::project app(s::case_dir() / "app", {
             {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[xlings]\ndeps = [\"ninja@1.12.1\"]\nsubos = \"dev\"\n\n[xlings.workspace]\nninja = \"1.12.1\"\n"},
             {"src/main.cpp", "int main() { return 0; }\n"},
-            {".mcpp/.xlings/subos/dev/.xlings.json", s::read_file(s::shared_home() / "registry/subos/default/.xlings.json")}});
+            {".mcpp/.xlings/subos/_/.xlings.json", s::read_file(s::shared_home() / "registry/subos/default/.xlings.json")}});
         auto r = app.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "build errored: " << s::text(r);
-        expect(fatal(app.exists(".mcpp/.xlings.json"))) << ".mcpp/.xlings.json was not written";
-        const auto j = app.read(".mcpp/.xlings.json");
-        for (std::string_view w : {"\"deps\"", "ninja@1.12.1", "\"subos\": \"dev\"", "\"workspace\"", "\"ninja\": \"1.12.1\""})
-            expect(fatal(e2e::contains(j, w))) << "not materialized: " << w << "\n" << j;
-        expect(fatal(s::lacks(j, "\"envs\""))) << "envs is materialized and nothing reads it: " << j;
-        expect(fatal(s::lacks(j, "\"mirror\""))) << "a project states a mirror, which replaces the home's: " << j;
-        std::size_t n = 0;
-        for (auto at = j.find("ninja@1.12.1"); at != std::string::npos; at = j.find("ninja@1.12.1", at + 1)) ++n;
-        expect(fatal(n == 1u)) << "the same statement was materialized " << n << " times";
+        expect(fatal(app.exists(".mcpp/xlings.toml"))) << ".mcpp/xlings.toml was not written";
+        expect(fatal(!app.exists(".mcpp/.xlings.json"))) << "the provider's state file was written by mcpp";
+        const auto j = app.read(".mcpp/xlings.toml");
+        for (std::string_view w : {"[subos]", "name = \"dev\"", "[dependencies]", "ninja = \"1.12.1\""})
+            expect(fatal(e2e::contains(j, w))) << "not declared: " << w << "\n" << j;
+        expect(fatal(s::lacks(j, "envs") && s::lacks(j, "mirror"))) << "a project states envs or a mirror: " << j;
+        expect(fatal(s::count_lines(j, "ninja = ") == 1u)) << "the same statement was declared more than once:\n" << j;
         expect(fatal(e2e::contains(s::text(r), "[xlings.workspace]"))) << "no advisory for [xlings] deps: " << s::text(r);
     };
 
@@ -274,11 +282,17 @@ E2E config{"config", s::home_fixture, [] {
             expect(fatal(e2e::succeeded(r))) << s::text(r);
         };
         heal();
+        // A registry not made yet is stated in mcpp's record; it is made by the first operation
+        // that needs it (design 2026-12-18 §5.13).
+        const auto record = h.dir / "registry/.mcpp-registry.json";
+        nlohmann::json seeded;
+        for (const auto& r : s::json_file(record)["indexes"])
+            if (r["name"] == "mcpplibs") seeded = r;
         expect(fatal(e2e::contains(s::read_file(cfg), std::format("url      = \"{}\"", new_url)))) << "config.toml missing the new url: " << s::read_file(cfg);
         expect(fatal(e2e::contains(s::read_file(cfg), std::format("artifact = {{ GLOBAL = \"{}\", CN = \"{}\" }}", art, art_cn)))) << "config.toml missing the region artifact: " << s::read_file(cfg);
-        expect(fatal(e2e::contains(s::read_file(xj), std::format("\"url\": \"{}\"", new_url)))) << "seeded .xlings.json missing the new url: " << s::read_file(xj);
-        expect(fatal(mcpplibs_entry(xj)["artifact"] == region)) << "seeded .xlings.json missing the region artifact: " << s::read_file(xj);
-        expect(fatal(s::lacks(s::read_file(cfg) + s::read_file(xj), "mcpp-community/mcpp-index"))) << "the old org URL leaked into a fresh seed";
+        expect(fatal(seeded.value("url", "") == new_url)) << "the record misses the new url: " << s::read_file(record);
+        expect(fatal(seeded.value("artifact", nlohmann::json{}) == region)) << "the record misses the region artifact: " << s::read_file(record);
+        expect(fatal(s::lacks(s::read_file(cfg) + s::read_file(record), "mcpp-community/mcpp-index"))) << "the old org URL leaked into a fresh seed";
 
         s::project(h.dir, {{"config.toml", std::format("[xlings]\nbinary = \"bundled\"\nhome   = \"\"\n\n[index]\ndefault = \"mcpplibs\"\n\n[index.repos.\"mcpplibs\"]\nurl = \"{}\"\n", old_url)},
                            {"registry/.xlings.json", std::format("{{\n  \"index_repos\": [\n    {{ \"name\": \"mcpplibs\", \"url\": \"{}\" }}\n  ],\n  \"subos\": \"default\",\n  \"lang\": \"en\",\n  \"mirror\": \"auto\"\n}}\n", old_url)}});
@@ -286,7 +300,7 @@ E2E config{"config", s::home_fixture, [] {
         expect(fatal(e2e::contains(s::read_file(cfg), std::format("url = \"{}\"", new_url)))) << "config.toml url not healed: " << s::read_file(cfg);
         auto e = mcpplibs_entry(xj);
         expect(fatal(e.value("url", "") == new_url && e.value("artifact", nlohmann::json{}) == region)) << ".xlings.json not healed: " << s::read_file(xj);
-        expect(fatal(e2e::contains(s::read_file(xj), "\"subos\": \"default\""))) << "an unrelated .xlings.json key was lost";
+        expect(fatal(e2e::contains(s::read_file(xj), "\"lang\": \"en\""))) << "an unrelated .xlings.json key was lost: " << s::read_file(xj);
         expect(fatal(s::lacks(s::read_file(cfg) + s::read_file(xj), "mcpp-community/mcpp-index"))) << "the old org URL survived the heal";
         const auto cfg1 = s::read_file(cfg), xj1 = s::read_file(xj);
         heal();

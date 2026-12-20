@@ -749,10 +749,17 @@ defines = ["LEVEL=2", "!TRACE"]       # Windows 上：-DLEVEL=2，且不定义 T
 编译报告缺少某个头文件、而该文件存在于消费者的头文件目录中时，mcpp 会在编译器的
 报错之后指出那个目录。
 
+依赖的来源不可变（索引的版本或 git 的提交）时，消费者以系统头收到它的目录；目标侧的层的供给者的目录
+同样如此 *（2026.12.20.1 起）*：GCC 与 clang 为 `-isystem`，`cl.exe` 为 `/external:I` 加 `/external:W0`，排在全部
+`-I` 之后。以 `-Wall -Werror` 编译的消费者不会因这些头文件失败；要看它们的诊断，在 `[build] cxxflags` 中写
+`-Wsystem-headers`。路径依赖与工作空间成员是工程自己的代码，目录保持 `-I`。层的供给者经路径读入时，
+它的头文件仍记入单元的依赖文件，改动它们会使单元重新编译。
+
 #### 可赋值宏 *(mcpp 2026.12.9.1+)*
 
 库以宏名为键的表声明一个依赖可以赋值的宏。`type` 是 `integer`、`string` 或
-`enum`。表写出 `default`。整数可以写出 `suffix`、`min` 与 `max`。`scope` 是
+`enum`。表写出 `default`：该类型的一个值，或 `false`，即在有边赋值之前宏不被定义（自 2026.12.20.1 起），
+对应以 `#ifdef USER_CONFIG` 判断、定义时才读取其值的库。整数可以写出 `suffix`、`min` 与 `max`。`scope` 是
 `interface`（缺省）或 `private`。枚举写出 `values`。
 
 ```toml
@@ -775,7 +782,9 @@ max     = 256
 与两个值；成员不覆盖工作空间。没有决定时，相等的请求就是该值，两处请求不同则
 拒绝（`define-conflict`），直到根写下唯一的值。缺省不是请求。与决定不同的请求
 是一条 note。包没有声明的名字是 `define-unknown`。类型不符、超出 `min` 与
-`max`，或渲染后的词含空白，是 `define-value`。
+`max`，或渲染后的词含空白，是 `define-value`。边写 `false` 表示不定义该宏；它与其它值一样
+参加合并，只对缺省为 `false` 的宏成立（缺省是一个值的宏总被定义，对它写 `false` 是 `define-value`）。
+未定义的宏不在任何编译上写 `-D`，同名已有的 `-D` 被移除。
 `[target.<selector>.defines.<MACRO>]` 可以改写 `default`、`min` 与 `max`。
 
 `mcpp why defines` 打印每个解析后的词，以及它来自缺省、决定还是请求。声明了

@@ -1,5 +1,5 @@
 // The repository's own files agree with one another (formerly tests/e2e/45 and 616): install.sh
-// maps each machine to an asset the release publishes; the examples the documentation links and
+// installs the bundle the release publishes, on machines the bundle has a runner for; the examples the documentation links and
 // the examples on disk are the same set. They read files and build nothing.
 import std;
 import mcpplibs.mtest;
@@ -24,19 +24,23 @@ bool any_line(const std::string& text, const std::regex& re) {
 }
 
 UTest install_platform_mapping{"RepoConsistency/InstallScriptNamesThePublishedAssets", [] {
-    // install.sh's platform ids are the assets the release publishes: macOS arm64 is
-    // `macosx-arm64`, Linux aarch64 (also reported as arm64) is `linux-aarch64`, and no macOS
-    // x86_64 asset is advertised, since none is published.
+    // install.sh installs the openkal bundle the release publishes (design 2026-12-18 §5.6): the
+    // versioned name for a pinned version, the versionless alias for the latest; every machine it
+    // accepts has a runner the release's own check requires the bundle to hold.
     const auto install = read(repository() / "install.sh");
-    // The archives are built by release-build.yml, which release.yml and ci.yml's `full` tier call.
+    // The bundle is packed by release-build.yml, which release.yml and ci.yml's `full` tier call.
     const auto release = read(repository() / ".github/workflows/release-build.yml");
     expect(fatal(!install.empty() && !release.empty())) << "install.sh or release-build.yml is missing";
-    expect(any_line(install, std::regex(R"(Darwin-arm64\).*PLAT="macosx-arm64")"))) << "Darwin-arm64 must map to the released macosx-arm64 asset";
-    expect(any_line(install, std::regex(R"(Linux-aarch64 \| Linux-arm64\).*PLAT="linux-aarch64")"))) << "Linux-aarch64 must map to the released linux-aarch64 asset";
-    expect(!any_line(install, std::regex(R"(Darwin-x86_64\).*PLAT=)"))) << "install.sh advertises Darwin-x86_64, but release CI publishes no macOS x86_64 asset";
-    expect(install.contains("Currently supported: linux-x86_64, linux-aarch64, macosx-arm64")) << "the supported platform message must match the published install assets";
-    expect(release.contains("mcpp-macosx-arm64.tar.gz")) << "the release workflow must publish the macosx-arm64 alias install.sh uses";
-    expect(release.contains("mcpp-linux-aarch64.tar.gz")) << "the release workflow must publish the linux-aarch64 alias install.sh uses";
+    expect(install.contains("mcpp-${VERSION}-openkal-bundle.tar.gz")) << "install.sh must fetch the versioned bundle";
+    expect(install.contains("mcpp-openkal-bundle.tar.gz")) << "install.sh must fetch the latest release's bundle by its alias";
+    expect(release.contains("dist/mcpp-openkal-bundle.tar.gz")) << "the release must publish the alias install.sh uses";
+    for (auto [machine, runner] : {std::pair{"Linux-x86_64", "linux-x86_64"}, {"Linux-aarch64", "linux-aarch64"},
+                                   {"Darwin-arm64", "macos-aarch64"}, {"Darwin-x86_64", "macos-x86_64"}}) {
+        expect(any_line(install, std::regex(std::string(R"(^\s*)") + machine + R"([ )|])")))
+            << "install.sh does not accept " << machine;
+        expect(release.contains(std::string("libexec/okrun/") + runner + "/okrun"))
+            << "install.sh accepts " << machine << ", but the release does not check that the bundle holds its runner";
+    }
 }};
 
 UTest examples_and_their_index{"RepoConsistency/ExamplesAndTheirIndexAgree", [] {

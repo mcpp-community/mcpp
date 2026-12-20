@@ -106,7 +106,7 @@ what every `else` branch in the tree assumes. So the format is now one answer:
 |---|---|
 | `x86_64-linux-gnu`, `aarch64-linux-android`, `riscv64-none-elf`, `x86_64-openkal` | ELF |
 | `aarch64-macos`, `aarch64-ios` | Mach-O |
-| `x86_64-windows-gnu`, `x86_64-windows-msvc`, `i686-windows-msvc` | PE |
+| `x86_64-windows-gnu`, `x86_64-windows-msvc`, `i686-windows-msvc`, `aarch64-windows-msvc` | PE |
 | `wasm32-emscripten` | wasm |
 
 It is **not** the same question as "is there an operating system to link
@@ -180,6 +180,15 @@ built-in provider by name with `platform = "builtin:<name>"`. A written
 identity is never replaced: `--target x86_64-linux-gnu` builds that identity or
 is refused naming what is missing. `mcpp.lock` records the identity each
 request was given, and `--locked` refuses a build that selects another.
+
+A declared compiler family keeps the providers that pair with it, also when
+none of them is available here (2026.12.20.1+): the candidate taken is then the
+first that pairs with the family, and the refusal lists every candidate with
+the reason it is not available (`host-cannot-serve`). A toolchain named by path
+(`path:<dir>`, `{ path = … }`) is not refused for that reason: like
+`[target.<triple>] toolchain`, it is a toolchain the project supplies for the
+target, so `--toolchain path:<dir> --target aarch64-windows-gnu` with Arm's GCC
+in `<dir>` builds on a host the `mingw-gcc-aarch64` provider does not list.
 
 When the dependency graph supplies the C library (`mcpp:c-abi`) and the request
 names none, the identity is the C library's: `x86_64-linux` over a graph's musl
@@ -552,6 +561,7 @@ provider's runner ([41](41-devices.md)).
 | `x86_64-windows-musl` | preview | `llvm@23.1.3` | graph | graph | graph | payload |
 | `x86_64-windows-msvc` | verified | — | — | — | — | system |
 | `i686-windows-msvc` | preview | — | — | — | — | system |
+| `aarch64-windows-msvc` | preview | — | — | — | — | system |
 | `aarch64-macos` | verified | — | — | — | SDK | — |
 | `x86_64-macos` | planned | — | planned | planned | planned | planned |
 | `aarch64-macos-musl` | preview | `llvm@23.1.3` | graph | graph | graph | graph |
@@ -596,11 +606,12 @@ vocabulary, nothing wired yet.
 | `*-linux-musl` | Linux (any arch), Windows (same arch only) | the musl payloads are self-contained |
 | `*-linux-gnu` | Linux, same arch only | additionally needs the host-native `xim:glibc` / `xim:linux-headers` |
 | `x86_64-windows-gnu` | Linux and Windows by the gcc payload; every host by the MinGW-w64 base package | one identity, host-split at the distribution layer; the `mingw-llvm` provider serves it with clang and `xim:mingw-w64-sysroot` (llvm-mingw's target side: MinGW-w64 on UCRT, libc++, compiler-rt) where no gcc payload exists |
-| `aarch64-windows-gnu` | every host | the MinGW-w64 base package alone; no gcc payload targets it |
+| `aarch64-windows-gnu` | every host by the MinGW-w64 base package under llvm; with a declared gcc, Windows on ARM64 by the `arm-mingw-gcc` payload | the `mingw-gcc-aarch64` provider (*2026.12.20.1+*) serves gcc there: Arm's GNU toolchain for Windows on Arm64, or another GCC of its own arrangement named by `path:` |
 | `*-freebsd` | every host, through a platform | the rows are built-in; a platform names each identity's FreeBSD base package (`xim:x86_64-freebsd-sysroot`, `xim:aarch64-freebsd-sysroot`) and is selected with `[target.<row>] platform`, or by any selector the row meets (`[target.freebsd]`, `cfg(os = "freebsd")`); another platform package's provider does not compete with the chosen platform |
 | `*-freebsd-musl` | every host, through the graph | openkal-platform's hosted part (0.28.0): openkal-musl over openkal-freebsd standalone, one static program; a request of `<arch>-freebsd` with no platform selected for it takes this identity (2026.11.10.2+), as `aarch64-macos` takes the musl identity on a host that is not a Mac |
 | `x86_64-windows-msvc` | Windows | MSVC is located on the machine |
 | `i686-windows-msvc` | Windows | the same; x86_64 Windows runs the programs (WOW64), and under clang 23 its `import std` builds at C++20 only ([20](20-toolchains.md)) |
+| `aarch64-windows-msvc` | Windows | the same: the toolset's `Hostarm64/arm64` on an ARM64 machine, `Hostx64/arm64` from an x86_64 one *(2026.12.20.1+)* |
 | `x86_64-windows-musl` | Windows by payload; anywhere by graph | no gcc emits PE+musl, and LLVM cannot spell the triple |
 | `aarch64-macos` | macOS | the SDK is the machine's |
 | `*-none-elf` | every host | clang and lld are cross-compilers by construction |
@@ -629,6 +640,13 @@ under qemu-user over the system image's own bionic, which is the route that
 works from an x86_64 host -- the platform emulator refuses a foreign guest
 (`QEMU2 emulator does not support arm64 CPU architecture`). A tier states that
 an artefact was built and RUN; it does not state which emulator ran it.
+
+**`aarch64-ios` is `preview`: CI builds and links it, and nothing runs it.** An
+iOS device starts only a signed bundle, and no emulator runs the device row's
+artefact. The row becomes `verified` when
+`tests/e2e/1180_an_app_runs_on_an_attached_ios_device.sh` passes on a Mac with a
+device attached: the bundle is signed, installed and started, its output and
+exit status return, and its `.ipa` verifies ([41](41-devices.md)).
 
 **Both `*-openkal` rows are `verified` (2026.11.8.1).** Every host builds both
 rows, and each system runs the image of its own architecture: Linux and Windows

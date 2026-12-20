@@ -1886,6 +1886,21 @@ base = []
     expect(eq(m->featureForwards["b"][1].second, "z"));
 }};
 
+// A `forward` token names a feature of a dependency; one that does not is
+// refused at load rather than dropped.
+UTest a_forward_that_names_no_dependency_feature_is_refused{
+    "Manifest/AForwardThatNamesNoDependencyFeatureIsRefused", [] {
+    for (std::string_view tok : {"calib", "dep/", "/calib"}) {
+        auto src = std::format("[package]\nname = \"x\"\nversion = \"0.1.0\"\n[features]\n"
+                               "opencv = []\nopencv-calib = {{ implies = [\"opencv\"], forward = [\"{}\"] }}\n",
+                               tok);
+        auto m = mcpp::manifest::parse_string(src);
+        expect(fatal(!m.has_value())) << tok << " was accepted";
+        expect(ne(m.error().format().find("features.opencv-calib.forward"), std::string::npos))
+            << m.error().format();
+    }
+}};
+
 // The Lua descriptor surface splits `dep/feat` tokens the same way (one shared
 // split point, two grammars).
 UTest feature_forward_parse{"SynthesizeFromXpkgLua/FeatureForwardParse", [] {
@@ -5635,7 +5650,7 @@ deps = ["xim:qemu-riscv@9.2.4-1"]
     if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
     expect(eq(m->xlings.deps.at(0), "xim:qemu-riscv@9.2.4-1"));
     expect(fatal(eq(m->schemaWarnings.size(), 1u)));
-    if (auto&& failed = expect(ne(m->schemaWarnings[0].find("[xlings.workspace]"), std::string::npos)); !failed) failed << m->schemaWarnings[0];
+    if (auto&& failed = expect(ne(m->schemaWarnings[0].find("[xlings.dependencies]"), std::string::npos)); !failed) failed << m->schemaWarnings[0];
     // The message shows the line to write, in the RECOMMENDED spelling: the
     // namespace on the key, which is what an author writes and what every
     // official package uses.
@@ -6324,7 +6339,7 @@ version = "0.1.0"
     expect(fatal(!m.has_value()));
     if (auto&& failed = expect(ne(m.error().message.find(
                   "[target.aarch64-ios-sim.xlings] does not accept 'xim:apple-simulator-tools'"), std::string::npos)); !failed) failed << m.error().message;
-    if (auto&& failed = expect(ne(m.error().message.find("[target.aarch64-ios-sim.xlings.workspace]"), std::string::npos)); !failed) failed << m.error().message;
+    if (auto&& failed = expect(ne(m.error().message.find("[target.aarch64-ios-sim.xlings.dependencies]"), std::string::npos)); !failed) failed << m.error().message;
 }};
 
 // ─── `linkage` beside `kind`: a library's default form (#642 E1) ────────────
@@ -7770,7 +7785,7 @@ UTest the_workspace_table_takes_a_tool_and_gives_it_back{"ManifestEditor/TheWork
     const std::string source = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
     auto always = mcpp::manifest::upsert_workspace_text(source, "xim", "fx", "39.2.0");
     if (auto&& failed = expect(fatal(always.has_value())); !failed) failed << always.error();
-    expect(ne(always->find("[xlings.workspace]\n\"xim:fx\" = \"39.2.0\""), std::string::npos)) << *always;
+    expect(ne(always->find("[xlings.dependencies]\n\"xim:fx\" = \"39.2.0\""), std::string::npos)) << *always;
     auto run = mcpp::manifest::upsert_workspace_text(*always, "xim", "fx", "39.2.0", "run");
     if (auto&& failed = expect(fatal(run.has_value())); !failed) failed << run.error();
     expect(ne(run->find("\"xim:fx\" = { version = \"39.2.0\", when = \"run\" }"), std::string::npos)) << *run;
@@ -7778,8 +7793,58 @@ UTest the_workspace_table_takes_a_tool_and_gives_it_back{"ManifestEditor/TheWork
     auto removed = mcpp::manifest::remove_workspace_text(*run, "xim", "fx");
     if (auto&& failed = expect(fatal(removed.has_value() && removed->has_value())); !failed) failed << *run;
     expect(eq((*removed)->find("xim:fx"), std::string::npos)) << **removed;
-    expect(eq((*removed)->find("[xlings.workspace]"), std::string::npos)) << **removed;
+    expect(eq((*removed)->find("[xlings.dependencies]"), std::string::npos)) << **removed;
     auto absent = mcpp::manifest::remove_workspace_text(source, "xim", "fx");
     expect(fatal(absent.has_value()));
     expect(!absent->has_value());
+    // A manifest that writes the earlier name receives the entry there (design 2026-12-18 D10).
+    const std::string earlier = source + "\n[xlings.workspace]\ncmake = \"4.0.2\"\n";
+    auto into = mcpp::manifest::upsert_workspace_text(earlier, "xim", "fx", "39.2.0");
+    if (auto&& failed = expect(fatal(into.has_value())); !failed) failed << into.error();
+    expect(ne(into->find("[xlings.workspace]\ncmake = \"4.0.2\"\n\"xim:fx\" = \"39.2.0\""), std::string::npos)) << *into;
+    expect(eq(into->find("[xlings.dependencies]"), std::string::npos)) << *into;
+    auto out = mcpp::manifest::remove_workspace_text(*into, "xim", "fx");
+    expect(fatal(out.has_value() && out->has_value()));
+    expect(eq((*out)->find("xim:fx"), std::string::npos)) << **out;
+}};
+
+// The environment's table has two names, one per manifest; `subos` names an environment or a
+// project file of xlings (design 2026-12-18 D10, D11; SPEC-004 §4.9).
+UTest the_environment_table_has_two_names_one_per_manifest{"Manifest/TheEnvironmentTableHasTwoNamesOnePerManifest", [] {
+    constexpr std::string_view head = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+    auto canonical = mcpp::manifest::parse_string(std::string(head) + "[xlings.dependencies]\ncmake = \"4.0.2\"\n");
+    if (auto&& failed = expect(fatal(canonical.has_value())); !failed) failed << canonical.error().format();
+    expect(eq(canonical->xlings.table, std::string("dependencies")));
+    expect(eq(canonical->xlings.workspace.size(), 1u));
+    expect(canonical->xlings.stated);
+    auto earlier = mcpp::manifest::parse_string(std::string(head) + "[xlings.workspace]\ncmake = \"4.0.2\"\n");
+    if (auto&& failed = expect(fatal(earlier.has_value())); !failed) failed << earlier.error().format();
+    expect(eq(earlier->xlings.table, std::string("workspace")));
+    expect(eq(earlier->xlings.workspace, canonical->xlings.workspace));
+    auto both = mcpp::manifest::parse_string(std::string(head) + "[xlings.dependencies]\na = \"1\"\n[xlings.workspace]\nb = \"1\"\n");
+    expect(fatal(!both.has_value()));
+    expect(ne(both.error().message.find("one table under two names"), std::string::npos)) << both.error().message;
+    auto selector = mcpp::manifest::parse_string(std::string(head)
+        + "[target.'cfg(os = \"linux\")'.xlings.dependencies]\na = \"1\"\n[target.'cfg(os = \"linux\")'.xlings.workspace]\nb = \"1\"\n");
+    expect(fatal(!selector.has_value()));
+    expect(ne(selector.error().message.find("are one table"), std::string::npos)) << selector.error().message;
+    auto none = mcpp::manifest::parse_string(std::string(head));
+    expect(fatal(none.has_value()));
+    expect(!none->xlings.stated);
+}};
+
+UTest subos_names_an_environment_or_a_project_file{"Manifest/SubosNamesAnEnvironmentOrAProjectFile", [] {
+    constexpr std::string_view head = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[xlings]\n";
+    auto file = mcpp::manifest::parse_string(std::string(head) + "subos = { path = \"xlings.toml\" }\n");
+    if (auto&& failed = expect(fatal(file.has_value())); !failed) failed << file.error().format();
+    expect(eq(file->xlings.subosFile, std::string("xlings.toml")));
+    expect(file->xlings.subosDeclared);
+    auto variant = mcpp::manifest::parse_string(std::string(head) + "subos = { path = \"env/xlings.ci.toml\" }\n");
+    if (auto&& failed = expect(fatal(variant.has_value())); !failed) failed << variant.error().format();
+    expect(eq(variant->xlings.subosFile, std::string("env/xlings.ci.toml")));
+    for (std::string_view bad : {"subos = { path = \"env.toml\" }", "subos = { path = \"\" }",
+                                 "subos = { path = \"xlings.toml\", name = \"x\" }", "subos = 3"}) {
+        auto refused = mcpp::manifest::parse_string(std::string(head) + std::string(bad) + "\n");
+        expect(!refused.has_value()) << bad;
+    }
 }};

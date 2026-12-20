@@ -58,6 +58,7 @@ jobs:
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       publish: ${{ steps.resolve.outputs.publish }}
+      wheels: ${{ steps.resolve.outputs.wheels }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -115,28 +116,48 @@ jobs:
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "mcpp-bin $version from $tag; publish=$publish" >> "$GITHUB_STEP_SUMMARY"
 
+          # Wheels are cut from a release's openkal bundle, which its manifest names from
+          # schema 2 on (design 2026-12-18 §5.6). A pull request measured against a release
+          # before the bundle runs the contract tests above and builds no wheel.
+          schema=$(curl -fsSL --retry 3 --retry-all-errors \
+                     "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/mcpp-release.json" \
+                   | python3 -c 'import json,sys; print(json.load(sys.stdin).get("schema"))' || echo none)
+          wheels=true
+          if [[ "$schema" != 2 ]]; then
+            if [[ "$TRIGGER" != pull_request ]]; then
+              echo "::error::$tag has release manifest schema $schema; wheels are cut from a schema 2 release"; exit 1
+            fi
+            wheels=false
+            echo "::notice::$tag predates the openkal bundle (manifest schema $schema): the builder's contract tests ran, and no wheel is built or installed for this pull request."
+          fi
+          echo "wheels=$wheels" >> "$GITHUB_OUTPUT"
+
       - name: Build wheels from the release manifest
+        if: steps.resolve.outputs.wheels == 'true'
         run: python3 tools/pypi/build_wheels.py --tag "${{ steps.resolve.outputs.tag }}" --out dist
 
       - name: Check metadata
+        if: steps.resolve.outputs.wheels == 'true'
         run: |
           python3 -m pip install --quiet twine
           python3 -m twine check --strict dist/*.whl
 
       - uses: actions/upload-artifact@v4
+        if: steps.resolve.outputs.wheels == 'true'
         with:
           name: mcpp-bin-wheels
           path: dist/*.whl
           if-no-files-found: error
 
   # pip, not this workflow, picks the wheel: each runner installs from the
-  # directory of all four, so a wrong platform tag fails here rather than on a
-  # user's machine. The run then checks the two properties the launcher exists
-  # for: the per-user home is outside the Python environment, and the bundled
-  # xlings is the one seeded into it.
+  # directory of all five, so a wrong platform tag fails here rather than on a
+  # user's machine. The run then checks the property the launcher exists for:
+  # the per-user home is outside the Python environment, and initialising it
+  # writes there.
   smoke:
     name: pip install (${{ matrix.os }})
     needs: build
+    if: needs.build.outputs.wheels == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -162,7 +183,7 @@ jobs:
           "$py" -m pip install --quiet --no-index --find-links dist mcpp-bin
           home="$RUNNER_TEMP/home"; mkdir -p "$home"
           export HOME="$home" USERPROFILE="$home"
-          unset MCPP_HOME MCPP_VENDORED_XLINGS
+          unset MCPP_HOME
           out="$("$bin/mcpp" --version)"
           echo "$out"
           [[ "$out" == *"$VERSION"* ]] || { echo "::error::expected $VERSION, got: $out"; exit 1; }
@@ -177,12 +198,8 @@ jobs:
           [[ ! -e "$home/.mcpp/registry" ]] \
             || { echo "::error::self env initialized the registry"; exit 1; }
           "$bin/mcpp" self init
-          # On Windows mcpp runs the vendored xlings in place (src/config.cppm,
-          # make_xlings_env), so the seeded copy is checked on POSIX only.
-          if [[ "$RUNNER_OS" != "Windows" ]]; then
-            ls "$home/.mcpp/registry/bin/" | grep -q '^xlings' \
-              || { echo "::error::the bundled xlings was not seeded into the home"; exit 1; }
-          fi
+          [[ -d "$home/.mcpp/registry" ]] \
+            || { echo "::error::self init wrote no registry into the per-user home"; exit 1; }
 
   publish:
     name: publish to PyPI

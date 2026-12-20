@@ -723,7 +723,7 @@ int run_to_completion(std::string_view command,
     log.flush();
     if(!log)return 2;
     if(!owner.active())return 130;
-    auto sh = mcpp::run::shell(command);
+    auto sh = mcpp::run::rule_command(command);
     auto r = mcpp::run::execute(sh.argv, {
         .should_stop = [&] { return !owner.active(); }, .one_string = sh.one_string,
         .declared_unit = unit });

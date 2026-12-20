@@ -96,7 +96,7 @@ LLVM 词表里「非 MSVC 那套 ABI」的标签，继承自 MinGW，而 clang �
 |---|---|
 | `x86_64-linux-gnu`、`aarch64-linux-android`、`riscv64-none-elf`、`x86_64-openkal` | ELF |
 | `aarch64-macos`、`aarch64-ios` | Mach-O |
-| `x86_64-windows-gnu`、`x86_64-windows-msvc`、`i686-windows-msvc` | PE |
+| `x86_64-windows-gnu`、`x86_64-windows-msvc`、`i686-windows-msvc`、`aarch64-windows-msvc` | PE |
 | `wasm32-emscripten` | wasm |
 
 它与「有没有一个操作系统可供链接」**不是**同一个问题。一个裸机 RISC-V
@@ -159,6 +159,11 @@ mcpp build --target riscv64-none      # = riscv64-none-elf
 `[target.<选择器>.priority] <提供者> = <n>` 改变顺序，或以 `platform = "builtin:<名>"` 指名一个内置提供者。写全的身份
 从不被替换：`--target x86_64-linux-gnu` 构建该身份，或被拒绝并写出所缺之物。`mcpp.lock` 记录每个请求得到的身份，
 `--locked` 拒绝选到另一身份的构建。
+
+声明的编译器族只保留与之配对的提供者，其中没有一个在本机可得时也是如此（2026.12.20.1+）：此时取第一个与该族配对的
+候选，拒绝列出每个候选及其不可得的原因（`host-cannot-serve`）。以路径指名的工具链（`path:<dir>`、`{ path = … }`）不因
+此被拒绝：它与 `[target.<triple>] toolchain` 一样，是项目为该目标自带的工具链，因此 `<dir>` 为 Arm 的 GCC 时，
+`--toolchain path:<dir> --target aarch64-windows-gnu` 在 `mingw-gcc-aarch64` 提供者未列出的宿主上也能构建。
 
 依赖图提供 C 库（`mcpp:c-abi`）而请求未写 C 库时，身份取该 C 库：依赖 musl 的 `x86_64-linux` 构建为
 `x86_64-linux-musl`。写出而与图矛盾的段被报告并保留。
@@ -502,6 +507,7 @@ docs/22。
 | `x86_64-windows-musl` | preview | `llvm@23.1.3` | 图 | 图 | 图 | 载荷 |
 | `x86_64-windows-msvc` | verified | — | — | — | — | 系统 |
 | `i686-windows-msvc` | preview | — | — | — | — | 系统 |
+| `aarch64-windows-msvc` | preview | — | — | — | — | 系统 |
 | `aarch64-macos` | verified | — | — | — | SDK | — |
 | `x86_64-macos` | planned | — | planned | planned | planned | planned |
 | `aarch64-macos-musl` | preview | `llvm@23.1.3` | 图 | 图 | 图 | 图 |
@@ -544,11 +550,12 @@ system · `系统` 在机器上被找到，不是 mcpp 安装的 · `SDK` 平台
 | `*-linux-musl` | Linux（任意架构）、Windows（仅同架构） | musl 的 payload 是自包含的 |
 | `*-linux-gnu` | Linux，且仅同架构 | 还需要本机架构的 `xim:glibc` / `xim:linux-headers` |
 | `x86_64-windows-gnu` | Linux 与 Windows 经 gcc 载荷；每一台宿主经 MinGW-w64 基座包 | 一个身份，只在分发层按宿主拆分；没有 gcc 载荷之处，`mingw-llvm` 提供者以 clang 与 `xim:mingw-w64-sysroot`（llvm-mingw 的目标侧：UCRT 上的 MinGW-w64、libc++、compiler-rt）服务它 |
-| `aarch64-windows-gnu` | 每一台宿主 | 只由 MinGW-w64 基座包服务；没有 gcc 载荷以它为目标 |
+| `aarch64-windows-gnu` | llvm：每一台宿主经 MinGW-w64 基座包；声明 gcc 时：Windows on ARM64 经 `arm-mingw-gcc` 载荷 | 那里的 gcc 由 `mingw-gcc-aarch64` 提供者服务（*2026.12.20.1+*）：Arm 的 Windows on Arm64 GNU 工具链，或以 `path:` 指名的其他自有排布的 GCC |
 | `*-freebsd` | 每一台宿主，经平台 | 行是内置的；平台为每个身份指名 FreeBSD 基座包（`xim:x86_64-freebsd-sysroot`、`xim:aarch64-freebsd-sysroot`），以 `[target.<行>] platform` 或该行满足的任一选择器（`[target.freebsd]`、`cfg(os = "freebsd")`）选择；其他平台包的提供者不与所选平台竞争 |
 | `*-freebsd-musl` | 每一台宿主，经依赖图 | openkal-platform 的 hosted 部分（0.28.0）：openkal-freebsd 的 standalone 形态之上的 openkal-musl，一个静态程序；未为 `<arch>-freebsd` 选平台时，该请求取这一身份（2026.11.10.2+），正如非 Mac 宿主上的 `aarch64-macos` 取 musl 身份 |
 | `x86_64-windows-msvc` | Windows | MSVC 是在机器上被找到的 |
 | `i686-windows-msvc` | Windows | 同上；x86_64 Windows 运行其程序（WOW64），clang 23 下 `import std` 只能以 C++20 构建（[20](20-toolchains.md)） |
+| `aarch64-windows-msvc` | Windows | 同上：ARM64 机器上用工具集的 `Hostarm64/arm64`，x86_64 机器上用 `Hostx64/arm64` *（2026.12.20.1+）* |
 | `x86_64-windows-musl` | payload 只在 Windows 上；图则任意宿主 | 没有 gcc 能发出 PE + musl，且 LLVM 拼不出这个三元组 |
 | `aarch64-macos` | macOS | SDK 是那台机器自己的 |
 | `*-none-elf` | 每一台宿主 | clang 与 lld 按构造就是交叉编译器 |
@@ -577,6 +584,11 @@ system · `系统` 在机器上被找到，不是 mcpp 安装的 · `SDK` 平台
 模拟器会直接拒绝异构 guest（`QEMU2 emulator does not support arm64 CPU
 architecture`）。一个档位断言的是产物**被构建并运行**过；它不断言是
 哪个模拟器运行的。
+
+**`aarch64-ios` 是 `preview`：CI 构建并链接它，没有运行它。** iOS 设备只启动签名的
+bundle，也没有模拟器能运行真机行的产物。`tests/e2e/1180_an_app_runs_on_an_attached_ios_device.sh`
+在一台连接了设备的 Mac 上通过时，这一行升为 `verified`：bundle 被签名、安装并启动，
+它的输出与退出状态返回，它的 `.ipa` 通过校验（[41](41-devices.md)）。
 
 **两个 `*-openkal` 行都是 `verified`（2026.11.8.1）。** 每台宿主构建两行，每个系统运行
 自身架构的映像：Linux 与 Windows x86_64 运行 `x86_64-openkal`，macOS arm64 运行

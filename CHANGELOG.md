@@ -4,7 +4,331 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [Unreleased]
+## [2026.12.20.1] - 2026-12-20
+
+### Added
+
+- Windows on ARM64 (design 2026-12-18 §11.1): `aarch64-windows-msvc` is a preview row the msvc probe
+  serves (`Hostarm64/arm64` on an ARM64 machine, `Hostx64/arm64` from an x86_64 one), and a
+  `windows-aarch64` host defaults to `msvc@system`, Visual Studio's own compiler, for the MSVC ABI, or,
+  without a usable MSVC, to `llvm@23.1.3`, natively, for `aarch64-windows-gnu` over the MinGW-w64 base
+  (SPEC-016 §2.2 v1.12). clang 23.1.3 does not precompile the `std` module of Visual Studio 2026's STL
+  (MSVC 14.52) for `aarch64-pc-windows-msvc` (`declaration of '_alloca' in the global module follows
+  declaration in module std`, an LLVM defect registered in mcpp#1027), and the failure says so with
+  the two remedies; a default the machine has is recorded on the first run, not installed. A
+  package's Windows launcher picks the image and runner of the machine's architecture as the system names it (`IsWow64Process2`),
+  not the one the environment gives a translated program. `gcc` for `aarch64-windows-gnu` is
+  `arm-mingw-gcc`, Arm's GNU toolchain for Windows on Arm64 (`gcc@17.0.0-2026.12.19`, a weekly snapshot named by Arm's release,
+  its own MinGW-w64 CRT and libstdc++, exceptions by SJLJ), on Windows on ARM64; another such GCC
+  is named by `path:`. The `mingw-gcc-aarch64`
+  provider serves them, below `mingw-llvm`, so a build that names no GCC keeps llvm over the
+  MinGW-w64 base (mcpp#1108). The x86_64 MinGW GCC payloads build for `x86_64-windows-gnu` alone. A
+  GCC whose headers lie outside the layouts mcpp looks under, as Arm's lie under
+  `lib/gcc/<triple>/<version>/include/c++/`, has its `std` module source read from libstdc++'s module
+  manifest (`-print-file-name=libstdc++.modules.json`), the one reader clang's manifest goes through.
+  The released bundle carries the runner for `windows-aarch64` (openkal-platform 0.33.5, okrun 0.8.3),
+  and the release candidate is installed and run on Windows 11 Arm.
+- A build that stops after a failure names what it waits for: five seconds into `Stopping`, each step
+  still running is written once, with its process (mcpp#1094).
+- `mcpp test '!<text>'` leaves out the tests and parts whose name contains `<text>`: beside other
+  patterns it narrows them, alone it selects every other test. A program whose own name is left out is
+  not built, and a selection that leaves nothing is refused as a pattern that matches nothing is
+  (SPEC-017 P4.4; mcpp#1087).
+- A platform's runner states `argv0 = ["--argv0={}"]`, the words that tell the artifact the name it
+  was started under. A package's launcher places them after the runner's program with the name it was
+  itself started under -- the POSIX launcher's `$0`, a link's name when a link was started, and the
+  Windows launcher's own `argv[0]` -- and `mcpp-package.json` records them as `launch.argv0`, so a
+  program that dispatches by its name runs through a link to its launcher (SPEC-013 §10, SPEC-014
+  §4.3; mcpp#1090). An older mcpp reading the key warns that it is not a runner's key and starts the
+  runner as before.
+- `[defines.<MACRO>] default = false` puts "undefined" in a macro's domain: nobody writes it, and
+  no `-D` reaches any compile; an edge writes a value, or `false` to keep it undefined, and `false` is
+  a value like any other in the merge (`define-conflict`, `define-decision`, the root's decision). A
+  macro whose default is a value is always defined, and `false` for it is `define-value` (SPEC-004
+  §8.2; mcpp#1096).
+- `[indices] <namespace> = { path = "...", overlay = true }` (and `[workspace.indices]`) serves the
+  packages the directory holds and leaves the rest of the namespace to the published index, so a
+  repository stages a descriptor before the index publishes it; a package both serve is refused. A
+  path index without the key still serves the whole namespace. A key an index entry does not have is
+  reported (docs/25; mcpp#1080).
+- A home's provider is decided once, at its initialization: the builtin registry, written by the
+  xlings library mcpp links, or this machine's xlings and its home, reused (`[xlings] provider` and
+  `[xlings] home`; `MCPP_XLINGS_PROVIDER`, `MCPP_XLINGS_HOME`; `mcpp self init --provider
+  builtin|xlings [--xlings-home <path>]`). An xlings is reused when its handshake meets mcpp's
+  requirement table, it names the home it uses, that home is trusted and the person can install into
+  it; otherwise a note says once what it lacks (`provider-not-adopted`). A home initialized before
+  records `builtin`. A reused xlings is checked on every run (`provider-unavailable`, with the two
+  ways out); mcpp installs into its scope `<MCPP_HOME>/scope/` without selecting a version, so no
+  command of that home changes; the home's mirror and collection are that xlings' (`provider-not-owned`,
+  `xlings self clean`); a failure of it ends with `mcpp self doctor` and `mcpp self init --provider
+  builtin` (`provider-home-problem`, `provider-payload-unusable`). A payload removed from that home
+  is installed again by the next build that needs it, and a state of the scope that xlings could not
+  read and rebuilt (xlings 2026.12.19.1, `scope.state_rebuilt`) is said once in its words. The
+  bootstrap line names the pinned ninja installed beside the home's own ninja, whose selection stays.
+  A reused xlings needs `install_keep_selection` (xlings protocol 1.23), `install_declared`
+  (protocol 1.24) and `diagnostics` (protocol 1.20); a network problem's advice names `xlings
+  config --mirror` in such a home (docs/25 §5).
+- `[xlings.dependencies]` is the table of a project's environment, the name of xlings.toml's table;
+  `[xlings.workspace]` is the earlier name of the same table and is read as before. One manifest
+  writes one of the two names, a target selector's included; both are refused when the manifest is
+  loaded. `mcpp add xim:<name>` writes into the table the manifest has, `[xlings.dependencies]` when
+  it has neither (SPEC-004 §4.9).
+- `[xlings] subos = { path = "xlings.toml" }` (or a variant, `xlings.<name>.toml`) makes the SubOS a
+  project file of xlings declares the build's environment: the provider makes it what the file and
+  the files it is built on declare, with the versions their locks keep, and mcpp writes neither the
+  file nor its lock. A file that is not there, or whose lock does not satisfy it, is refused before
+  anything is installed (`environment-declaration`, with `xlings install`). Its state is the
+  machine's xlings' beside the file, which the xlings commands in that directory share, or
+  `<project>/.mcpp/.xlings/` for mcpp's registry. An `xlings.toml` beside a manifest without
+  `[xlings]` is not taken, and is said once (`xlings-toml-unused`) (docs/23, SPEC-004 §4.9).
+- `mcpp self update` updates an mcpp xlings installed: it runs `xlings update mcpp -y` with the
+  xlings of the home whose store holds the running mcpp (else the one on `PATH`), in that home and
+  with `XLINGS_HOME` naming it, and exits with the status of xlings; `--format json` writes the
+  `mcpp.self.update` envelope. An mcpp another channel installed (Homebrew, Nix, PyPI, a system
+  package, the release bundle's install script, a development build) is refused with
+  `self-update-other-channel`, naming the channel and the steps to xlings; an mcpp with no xlings to
+  update it is refused with `self-update-no-xlings` and the host's xlings installer (docs/25 §7,
+  SPEC-010 §7).
+- A command that refreshed the package index says once, on a terminal, that the provider's index
+  offers a newer mcpp and that `mcpp self update` installs it: for an mcpp xlings installed and no
+  project of xlings chose, at most once in seven days for one release, never under `CI`, `--quiet`
+  or a machine-readable output, with no network access of its own. `[notices] update`
+  (`mcpp self config --update-notice true|false`) and `MCPP_UPDATE_NOTICE=0|1` decide it
+  (docs/25 §7).
+- A platform package states which package a family's toolchain is for the rows it serves:
+  `[[platform.payload]]` takes the keys of the engine's `[[toolchain.payload]]` table (`name`,
+  `aliases`, `family`, `serves`, `hosts`, `frontend-dir`, `frontends`, `builds-for`, `family-version`),
+  and a build that selects the platform asks its entries before the built-in ones. A distribution of a
+  compiler reaches a target through a platform, without a new mcpp (SPEC-016 §5 v1.12, SPEC-013 §1;
+  docs/35).
+
+### Changed
+
+- The linked libxlings is xlings 2026.12.20.1's: a package the registry installs with no version
+  named, a range or `latest` is answered among the versions of the machine's architecture, and a
+  program registered under a flavor (`gcc 16.1.0-musl`, `java 25.0.4-zulu`) is told from the
+  unflavored line of its name (libxpkg 0.0.79, xpkg §4.4 and §7.2).
+
+- The JSON mcpp reads from other programs and writes as text has one reader and one escaping,
+  `mcpp.libs.json_fields` over `nlohmann.json`: xlings' events (one parse per line, the typed event every
+  consumer reads), a test program's protocol, the test schedule, build records, a library's module
+  manifest, and the escaping of the machine output, the SBOM, the xpkg payload and the plan's platform
+  objects, where six field readers and five escapers had been written by hand. A generated manifest's
+  strings are written by the TOML escaping `mcpp.libs.toml` already had.
+
+- On Mach-O, the note of a program that loads a C++ dylib of its own (`build/cxx-runtime-identity`)
+  no longer recommends `cxx_runtime = "host-coupled"`: that contract compiles against the
+  toolchain's libc++ headers and links the system's libc++, so a program that uses what the system's
+  libc++ lacks fails to link, and the SDK's headers do not build the toolchain's `std` module
+  (measured with Xcode 16.4 and LLVM 23). The note says to keep such objects within one image and
+  names host-coupled with that limit (docs/20; mcpp#1091).
+- Every diagnostic that asks for a newer mcpp names `mcpp self update`: the index floor (`E0006`,
+  its closing tip and `self doctor`), a `build.mcpp` directive or protocol this mcpp does not know,
+  and a bundle of a newer format. The install layout no longer chooses between the install script's
+  one-liner, an AUR helper and xlings.
+- The supervisor of a split module compile runs its command as ninja runs a rule's: on Windows
+  through CreateProcess, not `cmd.exe`, whose line ends at 8191 characters (a cross compile to
+  `x86_64-linux-musl` from Windows reached 8965).
+- mcpp builds as an ok image (`x86_64-openkal`, `aarch64-openkal`) from the same sources as the
+  native program: every fact of the host (its system, the executable suffix, the list separator,
+  the library names) is asked of `mcpplibs.os` when the program runs, and `src/native/` is gone.
+  The facts a native Windows program reads from Win32 (code pages, long paths, the registry, the
+  drives a user writes to) are the native build's; an image takes the fallback beside each, and
+  `mcpp self doctor` says that long paths are not known to it. `--system` in an image says that it
+  cannot set the creation mask (`home/creation-mask`).
+- An engine that is an ok image starts its own steps through the build directory's link: the link
+  is the runner, the image is beside it, and the runner's launch record (`mcpp.okrun`) names it,
+  so a graph's commands are the same in both forms. Measured: the engine starts in 1.4 ms as an
+  image and 1.1 ms natively (median of 30). `${mcpp.self}` is that link.
+- mcpp's file locks are `mcpplibs.os`'s lock over the whole file on every target, so a native mcpp
+  and an image exclude each other and both exclude earlier releases (`flock` on Linux and macOS,
+  the first byte on Windows). On Linux this needs openkal-linux 0.28.2, whose lock over the whole
+  file also takes `flock`.
+- mcpp's module wrappers are the `mcpplibs.mwrap` collection's features (`libc`, `zlib`, `zstd`,
+  `xz`) instead of the four archived per-library packages; `mcpplibs.cmdline` is 0.6.0 and
+  `mcpplibs.os` 0.4.16. The openkal rows' default platform is `mcpplibs.openkal-platform@0.33.5`, the
+  openkal 0.27 group that `mcpplibs.os` 0.4.16 is built over, with openkal-image 0.8.3 (okrun starts
+  what a name's launch record states; the runner states `argv0`; the runner exists on Windows on
+  ARM64), openkal-linux 0.28.2 (a lock over a whole file also takes `flock`) and openkal-windows
+  0.24.2, and a package's launchers are built over that release of
+  `mcpplibs.os`. mcpp is built from source by 2026.12.13.2 or later.
+- docs/30 and the agent sheet write every `build.mcpp` with `import mcpp;` and `import std;`: no
+  standard header and no hand-printed `mcpp:` line, as the chapter recommends (mcpp#1083).
+- A dependency key that names another identity than the `path` or `git` manifest it reaches declares
+  is refused with `[dependency-key-identity]` where the graph holds a second package of that name:
+  `i18n = { path = "modules/i18n" }` over `xlings.i18n`, beside `luban.i18n`, took the package by the
+  name the two bear and lost one of them at the link. The refusal names both identities and the key
+  to write (SPEC-001 §5.4; mcpp#1088).
+- A dependency whose source is immutable (an index version, a git commit) reaches its consumers'
+  compiles as system headers, and so do the target side's layer suppliers: `-isystem` (`/external:I`
+  with `/external:W0` for `cl.exe`) after every `-I`, so a consumer's `-Wall -Werror` no longer fails
+  on a third-party header. Path dependencies and workspace members stay `-I`. A unit whose system
+  headers include the project's own tree (a layer supplier read by path) records them in its depfile
+  (`-MD`) and is compiled again when they change (SPEC-004 §9 item 25; mcpp#1095).
+- The builtin registry is written by the libxlings mcpp links, in mcpp's own process: mcpp no
+  longer acquires an xlings program, and its pinned version is replaced by a requirement table the
+  linked library meets by construction. A call states the variables of the programs it starts
+  (libxlings' `Call::variables`): an install hook reads `MCPP_*` (#613) and the run's `XLINGS_*`
+  sources and limits as the out-of-process provider's program did. mcpp writes none of the
+  provider's state files: the registry's indexes are recorded in `registry/.mcpp-registry.json`, a
+  project's environment is declared in a generated `.mcpp/xlings.toml` with its state in
+  `.mcpp/.xlings/`, and an earlier `.mcpp/.xlings.json` is removed once.
+- The builtin registry's entry is the pinned okrun (`okrun@0.8.3`, a `[[default]]` of the built-in
+  table): every name an environment of the registry provides is a link to okrun with a launch record
+  beside it, and the registry holds no xlings program. A registry an earlier mcpp made takes the
+  entry on its first run: okrun is installed, the names follow it, and `registry/bin/xlings` is
+  removed. A made registry is brought to config.toml's statement when the statement changes, not on
+  every run, so a build no longer waits for an install in the same home to state an unchanged list.
+  2026.12.13.2 shares such a home; an mcpp before 2026.10.16.1 does not: the xlings it ships answers
+  from the home's record and installs nothing, its build fails with `xpkg payload missing`, and a
+  payload without a top-level `bin`, `lib` or `include` is removed (docs/25).
+- A release is mcpp's ok images in two forms, packed on one Linux machine: the openkal bundle
+  `mcpp-<version>-openkal-bundle.tar.gz` (the images of x86_64 and aarch64, the runner of Linux and
+  macOS on both architectures and of Windows on x86_64, and the launchers), also under the
+  versionless name `mcpp-openkal-bundle.tar.gz`, and the okb `mcpp-<version>.okb`. The per-platform
+  archives are no longer published. The candidate is installed and run on those five hosts before
+  the release is created. `install.sh` installs the bundle (and an earlier version's archive), also
+  on Intel Macs; Homebrew, the AUR `mcpp-bin`, Nix and PyPI install it, the wheels cut one per host;
+  the xim index's entry is the okb, which the client starts with its runner. `mcpp-release.json` is
+  schema 2: each asset has a `form`, and the bundle lists the hosts it has a runner for and the
+  architectures it has an image of (docs/92).
+
+### Deprecated
+
+- `path-dependency-by-name`: a bare dependency key whose `path` or `git` manifest declares a namespace
+  other than the default one (`fw = { path = "../fw" }` over `huxdemo.fw`) is warned where the manifest
+  can be edited, with the key to write, `huxdemo.fw = { path = "../fw" }`; it is removed from 2027.3
+  (docs/51).
+- `config-xlings-binary` and `vendored-xlings-env`: `[xlings] binary` in config.toml and
+  `MCPP_VENDORED_XLINGS` are ignored with a warning, naming `[xlings] provider = "xlings"` with its
+  home; they are removed from 2027.3 (docs/51).
+
+### Fixed
+
+- On Windows, a build in a reused xlings home registers the roots of the payloads it names. The
+  home was kept as xlings names it (`C:\Users\...\.xlings`) and the graph named the toolchain with
+  `/`, so the store was not found in the graph and no root was registered; the store is now found
+  as Windows compares names (`\` and `/` alike, letters without regard to case).
+- A compiler unit's records name its output by its size and its modification time in nanoseconds
+  since 1970, in place of the standard library's file clock, whose epoch and ticks differ between
+  libstdc++, libc++ and MSVC. Records the release form (libc++) wrote were read by an engine built
+  with libstdc++ as other files, and the recovery of the run withdrew every output of a successful
+  build. A unit an interrupted build of an earlier release left certified is compiled again.
+- The unit cache keeps a module's BMI only once the bytes its importers read are decided. A
+  relocated compile writes its BMI at a place of its own and the split schedule publishes it
+  later, keeping the previous BMI when the two are equivalent; a compile that ended first kept the
+  previous BMI under its own manifest, and every later build served that entry failed with
+  `CRC mismatch`. Such a BMI is now not kept, and a hit placed beside a published BMI does not name
+  its producer: an importer names that BMI by its bytes.
+- `mcpp pack --pkg-format polyglot` over legs of two architectures with `--systems all` leads the file with
+  x86_64's Windows program, which Windows 11 on ARM64 runs translated, and reports `windows-aarch64` as not
+  covered, naming `--pkg-format single-file` for it; with openkal-platform 0.33.5's Windows ARM64 runner
+  the pack had been refused as holding two Windows programs (SPEC-014 §5.3 v2.12).
+- A GCC named by `path:` for `aarch64-windows-gnu` is built with: a row's pin is a capability only when the
+  providers that serve the row pair with one family between them, and this row's pair with llvm and gcc.
+  Where no provider of the target is available, the selection takes the first that pairs with the declared
+  family: it took `mingw-llvm`, and the GCC was refused for lacking that provider's C library.
+- A `[features]` `forward` token that is not `<dependency>/<feature>` is refused at load, naming the feature:
+  it was dropped without a diagnostic, and the dependency's feature stayed off. Chapter 06 states `forward`,
+  its difference from `implies`, and its use with `[feature-deps]`.
+- A message of several lines from xlings is written as its lines: its line breaks were read as the
+  letter `n` (`synced 0 seconds agon  xim's snapshot was published …`).
+- A build program over a paired system is told its sysroot: `MCPP_TOOLCHAIN_SYSROOT`
+  (`mcpp::toolchain_sysroot()`) is the `--sysroot` mcpp gives its own compiler, the MinGW-w64 base of
+  `aarch64-windows-gnu` and `x86_64-windows-gnu` under llvm included, where it was empty. A program that
+  asks whether that base carries what it would otherwise supply (openkal-windows' import libraries)
+  reads the answer there; okrun cross-built for `aarch64-windows-gnu` lacked 37 names before.
+- A test archive whose tests carry two files of one name in different case (`LICENSE.txt` beside
+  `LICENSE.TXT`, as the mwrap collection's notices do) keeps both, under the rule the archive's reader
+  compares names by: the reader refused the archive as holding one file twice. The reader of a test
+  archive refuses two names that differ in case alone only where the file system it unpacks into
+  holds them as one, so an archive an earlier release wrote runs on Linux; a package is refused
+  for them on every system, as before.
+- The released form, an ok image, reuses a machine's xlings: who owns its home is asked of the system
+  (`mcpplibs.os` 0.4.16), where the image answered "not known" for every directory and the home was
+  refused as one whose owner cannot be read; a `[xlings] upstream` was refused the same way.
+- A toolchain release installed beside another release of its package that serves the binding group
+  is installed, its programs left to `xlings use`: a program only the new release ships (MinGW GCC
+  16.2.0's `pccritic.exe` beside 16.1.0) was asked to be in effect, and the install failed with
+  `<program> has no version in effect` (libxlings of xlings 2026.12.19.1, openxlings/xlings#781).
+- `[xlings] subos = { path = "/etc/xlings.toml" }` is refused on Windows as on the other hosts: a path
+  with a root directory and no drive left the project there.
+- `mcpp pack --pkg-format okb -o <file>` (any provider's format) writes its one product to `<file>`:
+  the product stayed in `target/dist/` and nothing was written where `-o` pointed, and with
+  `-o <name>.okb` the tree was staged at the output's own path, which okld then could not write; the
+  tree is now staged as `<name>`. A format that writes several products refuses `-o <file>` and names
+  `-o <directory>/`.
+- The build directory's link to a native engine on Windows carries the libraries beside the engine:
+  a graph whose steps start the link failed with 0xC0000135 where the engine's own C++ runtime sat
+  beside it and the system held none.
+- `mcpp fetch --from <bundle>` on a new home makes mcpp's registry from the bundle's index snapshots:
+  the default environment binds to the runtime the snapshots name. Made at the first adoption
+  instead, its runtime was the built-in one where there was no network, which the bundle does not
+  carry, and online the index artifacts were fetched although the run was offline (xlings
+  `home_create_bundle`; an offline index sync fetches no artifact).
+- The builtin registry is made when an operation first needs it, not when the configuration is
+  read: making it fetches the index, so `mcpp self config --mirror` on a new home went to the
+  network for as long as it answered, and an offline `mcpp self init` fetched it through a proxy.
+  Until it is made, the indexes, the mirror and the upstreams mcpp states are its record
+  (`registry/.mcpp-registry.json`), and the registry is made with them; an offline run makes none,
+  and a run that makes one offline states the unreachable network to it.
+- `mcpp fetch --from <dir> --offline` into a new home installs again: the index snapshots the
+  bundle carries are read by the install that follows in the same run.
+- A version the index does not have reaches the refresh policy again: xlings 2026.12.17.1 states it
+  only as a `diagnostic` record (`xvm.constraint_unsatisfied`), whose call ends with `E_INTERNAL`, so
+  the miss was taken for a failure of the provider and the index was neither refreshed nor said to
+  predate the version. Such a record is the interface's `E_NOT_FOUND` on either transport, and the
+  linked library's observer hears it as the interface writes it.
+- A test archive carries two files a test reads above its own directory under one name: the first
+  beside the test, as a shared library must be, the second under its path below the test's
+  directory; `mcpp test --archive` refused the archive (`LICENSE.txt is in the archive twice`).
+- `[workspace.build]` is read by `[build]`'s own reader: `cxx_runtime = { default, tests, shared }`
+  reaches every member (it was read as absent, and a member linking a shared library over a
+  provider C++ runtime was refused as if nothing were written), and the published member states
+  it. A key of `[build]` or `[workspace.build]` written with a value of the wrong type is a load
+  error, not a key read as absent (mcpp#1091).
+- A branch of a git repository is one commit in a resolution: the lock's commit of any package of
+  that branch, else the commit the first package read from the remote, for every package of it. A
+  lock written by a selection (`-p`) held one package of a repository; after the branch moved, a
+  second package of it was resolved at the new tip, and a path edge inside its checkout was refused
+  as a second source of the first. `mcpp update <package>` drops the entries of the package's branch
+  together, so the branch advances for all of them (SPEC-001 §5.6; mcpp#1089).
+- A package read from an index archive is that archive's member at a relative path, whichever copy
+  it was read from: two entries of one repository name one archive and each is unpacked apart, and
+  a path edge between two members reached two directories, reported as a source override per
+  member. A request by version and a path edge inside the archive name one package when the entry
+  of that version is the same archive (SPEC-001 §5.6; mcpp#1098).
+- A member of a workspace reached by `path` from a project outside the workspace, or from a member's
+  build program, inherits from its own workspace: the nearest one above it whose `members` list it,
+  within its checkout or archive when it lies in one. Its `x.workspace = true` entries were refused
+  there, because only the workspace planning the build was asked (SPEC-004 §9 item 1; mcpp#1099).
+- A package whose build program writes sources is one instance per directory its program ran in:
+  two selections, or two values of a variable the program names, that gave it two directories wrote
+  one BMI path from two places, and an importer compiled under the other selection then failed with
+  `CRC mismatch`. The program's directory is part of the instance digest (SPEC-004 §9 item 17;
+  mcpp#1101).
+- A package of a project's own index is installed through the project's environment, and so are its
+  run-time dependencies; that environment's library view now follows the machine's on the run-time
+  search the link writes and the validation reads. A library such as `libGL.so.1` was reported
+  unreachable 72 times (an error under `--strict`) and was not found when the program ran
+  (docs/25; mcpp#1081).
+- A descriptor added, edited or removed in a project's own path index is seen by the next build: the
+  fast path compares the index's files with the graph as it compares the sources, and the plan made
+  before the edit is no longer replayed.
+- A graph-supplied C++ runtime on a PE row of the MSVC ABI no longer compiles with
+  `-fdwarf-exceptions` and `-femulated-tls`: clang refused the first for `x86_64-pc-windows-msvc`, and
+  the MSVC runtime defines no `__emutls_get_address`. The two flags are the MinGW-style PE rows' only
+  (mcpp#1100).
+- A host that executes the artifact's architecture (`windows-x86_64` executes `i686`) runs it through
+  the platform's runner for that architecture only where the runner's `hosts` state
+  `<system>-<arch>`; an i686 image leg on x86_64 Windows over a platform whose runner exists for
+  `linux-i686` alone is built, not run, as before 2026.11.22.1, instead of failing the leg. A carrier
+  that cannot be built names the runner's stated hosts before the unbuilt row (mcpp#1085).
+- A program mcpp's image starts for `mcpp run` holds the terminal's foreground and ends with mcpp on
+  Ctrl-C or a termination of mcpp, on macOS as on Linux and Windows: `mcpplibs.os` 0.4.15 gives the
+  program's unit the foreground and passes the request on where the kernel binds no lifetime
+  (launchers build on it as well), and mcpp's own watcher no longer ends mcpp before the request
+  reaches the program.
 
 ## [2026.12.18.1] - 2026-12-18
 

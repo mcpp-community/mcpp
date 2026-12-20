@@ -1,7 +1,7 @@
 # mcpp-bin
 
-The prebuilt [mcpp](https://github.com/mcpp-community/mcpp) {version} release
-binary, packaged for `pip`. mcpp is a module-first build tool for modern C++:
+The prebuilt [mcpp](https://github.com/mcpp-community/mcpp) {version} release,
+packaged for `pip`. mcpp is a module-first build tool for modern C++:
 `import std`, module interface units and partitions, a package index,
 toolchain management and cross-compilation from one command.
 
@@ -14,8 +14,10 @@ The package installs the `mcpp` command. The PyPI name is `mcpp-bin` because
 `mcpp` belongs to an unrelated project.
 
 Wheels are published for Linux x86_64 and aarch64 (fully static, glibc or
-musl), macOS 14+ on Apple silicon, and Windows x86_64. Each wheel carries the
-same release payload as `install.sh`, Homebrew and the AUR `mcpp-bin` package.
+musl), macOS 14+ on Apple silicon and Intel, and Windows x86_64. Each wheel
+carries mcpp's ok image for its architecture and the runner for its host, cut
+from the same openkal bundle `install.sh`, Homebrew and the AUR `mcpp-bin`
+package install.
 
 mcpp keeps its registry sandbox, caches and downloaded toolchains in
 `~/.mcpp` (`%USERPROFILE%\.mcpp` on Windows), not in the Python environment.

@@ -223,7 +223,7 @@ jobs:
         env:
           XLINGS_NON_INTERACTIVE: '1'
         run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.3
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.19.1
           echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
 
       - name: Install mcpp and config mirror
@@ -362,7 +362,7 @@ jobs:
 
       - name: Install xlings + mcpp
         run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.3
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.19.1
           # Deliberately NOT writing to $GITHUB_PATH here. On container
           # images that declare no PATH in their config (opensuse/
           # tumbleweed), appending a single dir to GITHUB_PATH makes the
@@ -425,8 +425,9 @@ jobs:
       - name: "Default: mcpp new → run"
         run: |
           V="${{ needs.gate.outputs.version }}"
+          R="https://github.com/mcpp-community/mcpp/releases/download/v$V"
           bash .github/tools/termux_fresh_install.sh docker \
-            "https://github.com/mcpp-community/mcpp/releases/download/v$V/mcpp-$V-linux-aarch64.tar.gz"
+            "$R/mcpp-$V-openkal-bundle.tar.gz $R/mcpp-$V-linux-aarch64.tar.gz"
 
   termux-emulator:
     needs: [gate]
@@ -444,8 +445,9 @@ jobs:
       - name: Download Termux and mcpp
         run: |
           V="${{ needs.gate.outputs.version }}"
+          R="https://github.com/mcpp-community/mcpp/releases/download/v$V"
           bash .github/tools/termux_fresh_install.sh emulator-download \
-            "https://github.com/mcpp-community/mcpp/releases/download/v$V/mcpp-$V-linux-x86_64.tar.gz"
+            "$R/mcpp-$V-openkal-bundle.tar.gz $R/mcpp-$V-linux-x86_64.tar.gz"
       - name: "Default: mcpp new → run, in the app sandbox"
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -456,6 +458,33 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: bash .github/tools/termux_fresh_install.sh emulator-run
+
+  # ──────────────────────────────────────────────────────────────────
+  # The install script of the release: its openkal bundle (design 2026-12-18
+  # §5.6), unpacked into the home it is, then `mcpp new` → `mcpp run` with the
+  # default toolchain, on each runner host the script accepts.
+  # ──────────────────────────────────────────────────────────────────
+  install-script:
+    needs: [gate]
+    name: install.sh (${{ matrix.os }})
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - name: "install.sh → mcpp new → run"
+        env:
+          V: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://github.com/mcpp-community/mcpp/releases/download/v$V/install.sh" \
+            | MCPP_VERSION="$V" MCPP_NO_PATH=1 bash
+          mcpp="$HOME/.mcpp/bin/mcpp"
+          [ "$("$mcpp" --version)" = "mcpp $V" ] || { echo "::error::install.sh did not install mcpp $V"; exit 1; }
+          cd "$(mktemp -d)" && "$mcpp" new hello && cd hello && "$mcpp" run
 
   macos-fresh:
     needs: [gate]
@@ -511,7 +540,7 @@ jobs:
           #             (older ones carry minos=15 and refuse to start).
           #   v0.4.51+: in-process sha256 — this image has no sha256sum
           #             binary, so pinned fetches failed before it.
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.3
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.19.1
           echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
 
       - name: Install mcpp and config mirror
@@ -702,8 +731,8 @@ jobs:
           test "$(mcpp --version)" = "mcpp $MCPP_PIN"
 
       # ⑤ The only assertion a user actually cares about: it builds and runs.
-      #    Exercises the launcher's MCPP_HOME/MCPP_VENDORED_XLINGS pinning,
-      #    the bundled xlings, and a real toolchain bootstrap.
+      #    Exercises the launcher's MCPP_HOME pinning,
+      #    mcpp's own xlings, and a real toolchain bootstrap.
       - name: "Real use: mcpp new → run (toolchain bootstrap)"
         run: |
           set -euo pipefail
@@ -901,6 +930,7 @@ jobs:
       - linux-distro-matrix
       - termux-docker
       - termux-emulator
+      - install-script
       - macos-fresh
       - macos-brew-fresh
       - windows-fresh

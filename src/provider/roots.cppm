@@ -23,6 +23,18 @@ inline constexpr std::string_view kOwner = "mcpp";
 // escapes undone), each once, as `<store-name>/<version>`.
 std::vector<std::string> named_in(std::string_view text);
 
+// How the host compares names: whether `\` separates components as `/` does,
+// and whether letters compare without regard to case.
+struct NameRules {
+    bool backslashSeparates = false;
+    bool caseInsensitive = false;
+};
+
+// The payloads of `store` that `text` names, as above: the store is found as
+// `rules` compare names, and the two components are read as the text spells
+// them.
+std::vector<std::string> named_in(std::string_view text, const std::filesystem::path& store, NameRules rules);
+
 // Hold the payloads of the build in `outputDir`: with `graphText`, the ones
 // it names, recorded in `roots.list` beside it; without, the ones the record
 // names (a build that reuses its graph). Each root is registered or renewed.
@@ -60,6 +72,7 @@ import mcpp.provider.select;
 import mcpp.diag;
 import mcpplibs.os.error;
 import mcpplibs.os.fs;
+import mcpplibs.os.platform;
 
 namespace mcpp::provider::roots {
 
@@ -154,17 +167,43 @@ fs::path root_name(const fs::path& storeName, const fs::path& version) {
 } // namespace
 
 std::vector<std::string> named_in(std::string_view text) {
-    std::vector<std::string> out;
     const auto s = store();
-    if (!s) return out;
+    if (!s) return {};
+    // The host's rules as mcpplibs.os reads them, asked when mcpp runs (an ok
+    // image runs on several systems).
+    const NameRules rules{
+        .backslashSeparates = mcpplibs::os::fs::generic("a\\b") == "a/b",
+        .caseInsensitive = mcpplibs::os::conventions().case_insensitive_names,
+    };
+    return named_in(text, *s, rules);
+}
+
+std::vector<std::string> named_in(std::string_view text, const fs::path& store, NameRules rules) {
+    std::vector<std::string> out;
     const auto plain = unescape_ninja(text);
+    // ONE STORE HAS SEVERAL SPELLINGS IN ONE GRAPH where `\` separates. mcpp as
+    // an ok image on Windows keeps the reused home as the machine's xlings
+    // names it (`C:\Users\...\.xlings`) and joins `/data/xpkgs` to it, while
+    // the graph names the toolchain `C:/Users/.../.xlings/data/xpkgs/...`: no
+    // root was registered (ci-reuse, windows-2025, 2026-12-20). The store is
+    // looked for as the host compares names; folding keeps every byte's
+    // offset, so the payload is read from the graph's own text.
+    const auto fold = [rules](std::string t) {
+        for (auto& c : t) {
+            if (rules.backslashSeparates && c == '\\') c = '/';
+            else if (rules.caseInsensitive && c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return t;
+    };
+    const auto searched = fold(plain);
     std::set<std::string> seen;
     // The graph's text is UTF-8 (2026.11.19.1); the store is named in it with
     // either separator.
-    const auto native = s->u8string();
+    const auto native = store.u8string();
     const std::string nativeText(reinterpret_cast<const char*>(native.data()), native.size());
-    for (const auto& prefix : {utf8_of(*s) + "/", nativeText + std::string(1, static_cast<char>(fs::path::preferred_separator))}) {
-        for (auto at = plain.find(prefix); at != std::string::npos; at = plain.find(prefix, at + prefix.size())) {
+    for (const auto& prefix : {fold(utf8_of(store) + "/"),
+                               fold(nativeText + std::string(1, static_cast<char>(fs::path::preferred_separator)))}) {
+        for (auto at = searched.find(prefix); at != std::string::npos; at = searched.find(prefix, at + prefix.size())) {
             auto p = payload_at(plain, at + prefix.size());
             if (!p.empty() && seen.insert(p).second) out.push_back(std::move(p));
         }

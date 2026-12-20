@@ -64,6 +64,20 @@ def expected_phrases(spec: str, os_name: str, arch: str) -> dict[str, list[str]]
             "docs/20-toolchains.md": [f"- macOS uses {s}."],
             "docs/zh/20-toolchains.md": [f"- macOS 使用 {s}。"],
         }
+    if os_name.startswith(("Windows", "MINGW", "MSYS", "CYGWIN")) and arch.lower() in ("aarch64", "arm64"):
+        if spec.startswith("msvc@"):
+            return {
+                "docs/01-getting-started.md": [f"| Windows on ARM64 with usable MSVC | {s} |"],
+                "docs/zh/01-getting-started.md": [f"| 有可用 MSVC 的 ARM64 Windows | {s} |"],
+                "docs/20-toolchains.md": [f"- Windows on ARM64 *(2026.12.20.1+)* with a usable MSVC uses {s}"],
+                "docs/zh/20-toolchains.md": [f"- ARM64 上的 Windows *（2026.12.20.1+）* 有可用 MSVC 时使用 {s}"],
+            }
+        return {
+            "docs/01-getting-started.md": [f"| Windows on ARM64 without it | {s} for `aarch64-windows-gnu` |"],
+            "docs/zh/01-getting-started.md": [f"| 没有 MSVC 的 ARM64 Windows | 面向 `aarch64-windows-gnu` 的 {s} |"],
+            "docs/20-toolchains.md": [f"Without usable MSVC it uses {s}, native, with target `aarch64-windows-gnu`"],
+            "docs/zh/20-toolchains.md": [f"没有可用 MSVC 时使用原生的 {s}"],
+        }
     if os_name.startswith(("Windows", "MINGW", "MSYS", "CYGWIN")):
         if spec.startswith("gcc@"):
             return {

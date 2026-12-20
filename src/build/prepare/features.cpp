@@ -1218,7 +1218,7 @@ static std::expected<void, std::string> step6_xlings_workspace_from_graph(Prepar
                 if (auto cfg = state.get_cfg(true)) {
                     if (auto pv = provision_xlings_addresses(
                             **cfg, fromGraph, *state.root,
-                            "[xlings.workspace] entries declared by dependencies");
+                            "[xlings.dependencies] entries declared by dependencies");
                         !pv) return std::unexpected(pv.error());
                 }
             }
@@ -1643,7 +1643,7 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
 
     ctx.cacheRoot = mcpp::home::cache_root();
     ctx.entry     = mcpp::build::tool_store::entry_dir(ctx.cacheRoot, ctx.key);
-    const auto exeSuffix = std::string(mcpplibs::os::exe_suffix);
+    const auto exeSuffix = std::string(mcpplibs::os::conventions().exe_suffix);
     ctx.binOut    = mcpp::build::tool_store::bin_path(
         ctx.entry, ctx.toolName, exeSuffix);
 

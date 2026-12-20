@@ -14,24 +14,23 @@ namespace {
 
 using env_list = std::vector<std::pair<std::string, std::optional<std::string>>>;
 
+bool failed(const e2e::outcome& r) { return r.started && r.status != 0; }
+
 // The home of the case over the machine's payloads (_inherit_toolchain.sh), with `more` set.
 s::options inherited(env_list more = {}) { return {.where = s::home::inherited, .env = std::move(more)}; }
 
-// `[xlings] binary` and `home` in the home's config.toml, as the scripts wrote it. The default
-// toolchain is the one the home already has (a first build persisted it), else the gcc this machine
-// holds: the fake xlings installs nothing but the package a case asks for.
-void fake_xlings_config(const fs::path& home, const fs::path& binary, const fs::path& xlings_home) {
+// The home reuses the stand-in xlings of `xlings_home` (design 2026-12-18 D22), which runs `body`
+// (s::stand_in_xlings): `[xlings] provider` and `home` in its config.toml. The default toolchain is
+// the one the home already has (a first build persisted it), else the gcc this machine holds: the
+// stand-in installs nothing but the package a case asks for.
+void reuse_stand_in(const fs::path& home, const fs::path& xlings_home, std::string_view body) {
     std::string toolchain = std::format("gcc@{}", s::gcc_version());
     if (fs::exists(home / "config.toml")) {
         const auto text = s::read_file(home / "config.toml");
         std::smatch m;
         if (std::regex_search(text, m, std::regex{R"re(\[toolchain\][^\[]*\ndefault *= *"([^"]+)")re"})) toolchain = m[1].str();
     }
-    s::project(home, {{"config.toml", std::format(R"([xlings]
-binary = "{}"
-home = "{}"
-
-[index]
+    s::project(home, {{"config.toml", std::format(R"([index]
 default = "mcpplibs"
 
 [index.repos."mcpplibs"]
@@ -45,10 +44,16 @@ default_jobs = 0
 
 [toolchain]
 default = "{}"
-)", binary.generic_string(), xlings_home.generic_string(), toolchain)}});
+)", toolchain)}});
+    s::reuse_xlings(home, xlings_home);
+    s::stand_in_xlings(xlings_home, body);
 }
 
-constexpr std::string_view handshake = R"HS([[ "${1:-}" == "interface" && "${2:-}" == "--version" ]] && { echo '{"protocol_version":"1.13","version":"9999.1.1.1","capabilities":["install_packages"],"home_layouts":[2],"features":["index_dir","index_store","upstreams","payload_status","sync_index","payload_currency","binding_state","network_diagnostics","download_socket_budgets","read_only_queries","store_roots","step_outcomes","hook_notices"]}'; exit 0; })HS";
+// A command of the case once its home reuses the stand-in.
+s::options reused(env_list more = {}) {
+    more.push_back(s::reusing);
+    return inherited(std::move(more));
+}
 
 std::string lua_package(std::string_view name, std::string_view version, std::string_view description, std::string_view mcpp_segment) {
     return std::format(R"(package = {{
@@ -88,8 +93,8 @@ E2E local{"local", s::home_fixture, [] {
         // compat:compat.cfg@1.0.0, refreshing no builtin index and writing no xim index.
         const auto tmp = s::case_dir();
         const auto home = s::case_home(s::home::inherited);
-        // A real runtime contract for the fake xlings to report: the user's, which the case's home
-        // names as an upstream; the case's own subos holds one only after an install.
+        // A real runtime contract for the reused stand-in's home to hold: the user's, which the case's
+        // home names as an upstream; the case's own subos holds one only after an install.
         const auto seed = s::shared_home() / "registry/subos/default/.xlings.json";
         expect(fatal(fs::is_regular_file(seed))) << "the shared home has no default SubOS runtime contract";
         s::project index(tmp / "local-index", {{"pkgs/c/compat.cfg.lua", lua_package("compat.cfg", "1.0.0", "Namespaced local path index package", c_lib_segment("src/*.c", "cfg"))}});
@@ -119,14 +124,7 @@ E2E local{"local", s::home_fixture, [] {
 )"}});
         if (fs::is_directory(s::shared_home() / "registry/data/xpkgs"))
             fs::create_directory_symlink(s::shared_home() / "registry/data/xpkgs", fake_registry / "data/xpkgs");
-        s::write_executable(tmp / "fake-bin/xlings", std::string("#!/usr/bin/env bash\n# The handshake mcpp asks of every xlings (docs/25 §5).\n") + std::string(handshake) + R"SH(
-set -e
-if [[ "${1:-}" == "self" && "${2:-}" == "init" ]]; then
-    mkdir -p "${XLINGS_HOME:?}/subos/default"
-    cp "${FAKE_XLINGS_SUBOS_INFO:?}" \
-       "$XLINGS_HOME/subos/default/.xlings.json"
-    exit 0
-fi
+        const std::string_view stand_in = R"SH(set -e
 if [[ "${1:-}" == "update" || ( "${1:-}" == "interface" && "${2:-}" == "update_packages" ) ]]; then
     printf 'update\n' > "${FAKE_XLINGS_UPDATE_LOG:?}"
     exit 0
@@ -167,14 +165,15 @@ if [[ "${1:-}" == "install" ]]; then
     exit 0
 fi
 exit 0
-)SH");
-        fake_xlings_config(home, tmp / "fake-bin/xlings", fake_registry);
+)SH";
+        s::project(fake_registry / "subos/default", {{".xlings.json", s::read_file(seed)}});
+        reuse_stand_in(home, fake_registry, stand_in);
         s::project clean(tmp / "project/clean", {
             {"src/clean.cpp", "extern \"C\" int cfg_value(void);\nint clean_value(void) {\n    return cfg_value();\n}\n"},
             {"mcpp.toml", "[package]\nname = \"clean\"\nversion = \"0.1.0\"\n\n" + indices + "\n[targets.clean]\nkind = \"lib\"\n"}});
         const auto log = tmp / "fake-xlings.log", direct = tmp / "fake-xlings-direct.log", update = tmp / "fake-xlings-update.log";
-        r = clean.mcpp({"build"}, inherited({{"FAKE_XLINGS_LOG", log.string()}, {"FAKE_XLINGS_DIRECT_LOG", direct.string()},
-                                             {"FAKE_XLINGS_UPDATE_LOG", update.string()}, {"FAKE_XLINGS_SUBOS_INFO", seed.string()}}));
+        r = clean.mcpp({"build"}, reused({{"FAKE_XLINGS_LOG", log.string()}, {"FAKE_XLINGS_DIRECT_LOG", direct.string()},
+                                          {"FAKE_XLINGS_UPDATE_LOG", update.string()}}));
         expect(fatal(e2e::succeeded(r))) << "clean local path dependency install failed: " << s::text(r);
         expect(fatal(!fs::exists(update))) << "a local path index dependency should not refresh the builtin package index: " << s::text(r);
         expect(fatal(!fs::exists(direct))) << "a project local path install should use the NDJSON interface, not direct xlings install: " << (fs::exists(direct) ? s::read_file(direct) : "");
@@ -252,6 +251,99 @@ exit 0
         expect(fatal(e2e::contains(s::text(r), "mcpp = \"*/mcpp.toml\""))) << "the refusal does not state the line to write: " << s::text(r);
     };
 
+    "1080 an overlay index adds packages to its namespace"_test[s::gcc][s::fresh_sandbox] = [] {
+        // mcpp#1080, design 2026-12-18 D18. A project stages `compat.staged` in a path index and
+        // uses `compat.zlib` from the published one. As a plain path index the directory serves the
+        // whole namespace and `compat.zlib` is not found; with `overlay = true` it serves what it
+        // holds and the published index the rest. A package both serve is refused, naming the
+        // overlay. `overlay` belongs to a path index, and a key an index entry lacks is reported.
+        (void)s::case_home(s::home::inherited);
+        const auto staged = R"lua(package = {
+    spec = "1",
+    namespace = "compat",
+    name = "staged",
+    description = "a descriptor staged before the index publishes it",
+    licenses = {"MIT"},
+    type = "package",
+    xpm = {
+        linux   = { ["1.0.0"] = { url = "https://example.invalid/staged.tar.gz" } },
+        macosx  = { ["1.0.0"] = { url = "https://example.invalid/staged.tar.gz" } },
+        windows = { ["1.0.0"] = { url = "https://example.invalid/staged.zip" } },
+    },
+    mcpp = {
+        language = "c++23",
+        import_std = false,
+        sources = { "src/staged.cppm" },
+        targets = { ["staged"] = { kind = "lib" } },
+        deps = {},
+    },
+}
+)lua";
+        s::project app({{"idx/pkgs/s/compat.staged.lua", staged},
+                        {".mcpp/.xlings/data/xpkgs/compat.staged/1.0.0/src/staged.cppm",
+                         "export module staged;\nexport int staged_value() { return 7; }\n"},
+                        {"src/main.cpp", "#include <zlib.h>\nimport staged;\nint main() { return staged_value() == 7 && zlibVersion() ? 0 : 1; }\n"}});
+        auto manifest = [&](std::string_view entry) {
+            app.write("mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {}\n\n"
+                                               "[dependencies]\ncompat.staged = \"1.0.0\"\ncompat.zlib = \"1.3.2\"\n", entry));
+        };
+        manifest(R"({ path = "idx" })");
+        auto plain = app.mcpp({"build"}, inherited());
+        expect(failed(plain)) << "A: a plain path index served a package it does not hold";
+
+        manifest(R"({ path = "idx", overlay = true })");
+        auto overlay = app.mcpp({"run"}, inherited());
+        expect(fatal(e2e::succeeded(overlay))) << "B: the overlay did not leave compat.zlib to the published index: " << s::text(overlay);
+
+        app.write("idx/pkgs/z/compat.zlib.lua", std::regex_replace(std::string(staged), std::regex(R"(name = "staged")"), R"(name = "zlib")"));
+        auto both = app.mcpp({"build"}, inherited());
+        expect(failed(both)) << "C: a package both indices serve was taken";
+        expect(e2e::contains(s::text(both), "[indices] compat is an overlay, and it holds compat.zlib")) << "C: " << s::text(both);
+        app.remove("idx/pkgs/z/compat.zlib.lua");
+
+        manifest(R"({ url = "https://example.invalid/idx.git", overlay = true })");
+        auto git = app.mcpp({"build"}, inherited());
+        expect(failed(git) && e2e::contains(s::text(git), "`overlay = true` is a property of a `path` index")) << "D: " << s::text(git);
+        manifest(R"({ path = "idx", overlay = true, mirror = "x" })");
+        auto unknown = app.mcpp({"build"}, inherited());
+        expect(e2e::contains(s::text(unknown), "[indices].compat has the key 'mirror', which is not a key of an index")) << "E: " << s::text(unknown);
+    };
+
+    "1081 a project index's environment is on the run-time search"_test[s::gcc][s::elf][s::fresh_sandbox] = [] {
+        // mcpp#1081. A package of the project's own index is installed through the project's
+        // environment, and so are its run-time dependencies; that environment's library view
+        // follows the machine's on the run-time search the link writes (and the validation reads).
+        (void)s::case_home(s::home::inherited);
+        s::project app({{"idx/pkgs/w/acme.wdg.lua", R"lua(package = {
+    spec = "1",
+    namespace = "acme",
+    name = "wdg",
+    description = "a package of the project's own index",
+    licenses = {"MIT"},
+    type = "package",
+    xpm = { linux = { ["1.0.0"] = { url = "https://example.invalid/wdg.tar.gz" } } },
+    mcpp = {
+        language = "c++23",
+        import_std = false,
+        sources = { "src/wdg.cppm" },
+        targets = { ["wdg"] = { kind = "lib" } },
+        deps = {},
+    },
+}
+)lua"},
+                        {".mcpp/.xlings/data/xpkgs/acme.wdg/1.0.0/src/wdg.cppm", "export module wdg;\nexport int wdg_value() { return 3; }\n"},
+                        {".mcpp/.xlings/subos/_/lib/.keep", ""},
+                        {"src/main.cpp", "import wdg;\nint main() { return wdg_value() == 3 ? 0 : 1; }\n"},
+                        {"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\nacme = { path = \"idx\" }\n\n"
+                                      "[dependencies]\nacme.wdg = \"1.0.0\"\n"}});
+        auto r = app.mcpp({"build"}, inherited());
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto binary = s::find_file(app.at("target"), "app");
+        expect(fatal(binary.has_value())) << "no program";
+        const auto runpath = s::read_header(*binary).runpath;
+        expect(e2e::contains(runpath, "/.mcpp/.xlings/subos/_/lib")) << "the project environment's library view is not on the run-time search: " << runpath;
+    };
+
     "60 stale xpkg cache reinstall"_test[s::gcc][s::fresh_sandbox] = [] {
         // A payload directory without its marker is installed again (through the interface,
         // never direct), mcpp writes no marker into the payload, and the program runs on the
@@ -259,13 +351,7 @@ exit 0
         const auto tmp = s::case_dir();
         const auto home = s::case_home(s::home::inherited);
         s::project index(tmp / "local-index", {{"pkgs/c/compat.stale.lua", lua_package("compat.stale", "1.0.0", "stale cache reinstall test package", c_lib_segment("src/stale.c", "stale"))}});
-        s::write_executable(tmp / "fake-bin/xlings", std::string("#!/usr/bin/env bash\n") + std::string(handshake) + R"SH(
-set -e
-if [[ "${1:-}" == "self" && "${2:-}" == "init" ]]; then
-    mkdir -p "${XLINGS_HOME:?}/subos/default"
-    printf '{}\n' > "$XLINGS_HOME/subos/default/.xlings.json"
-    exit 0
-fi
+        const std::string_view stand_in = R"SH(set -e
 if [[ "${1:-}" == "update" || ( "${1:-}" == "interface" && "${2:-}" == "update_packages" ) ]]; then
     exit 0
 fi
@@ -290,23 +376,23 @@ if [[ "${1:-}" == "install" ]]; then
     exit 31
 fi
 exit 0
-)SH");
-        // The sandbox's tools before the fake xlings stands in: the case's home installs them from
-        // its upstreams on its first build, which the fake cannot do.
+)SH";
+        // The sandbox's tools before the home reuses the stand-in: the case's home installs them
+        // from its upstreams on its first build, which the stand-in cannot do.
         auto primer = s::project::scaffold("primer");
         expect(fatal(e2e::succeeded(primer.mcpp({"build"}, inherited())))) << "the case's home did not bootstrap";
-        fake_xlings_config(home, tmp / "fake-bin/xlings", home / "registry");
+        reuse_stand_in(home, home / "registry", stand_in);
         const std::string payload = ".mcpp/.xlings/data/xpkgs/compat-x-compat.stale/1.0.0";
         s::project app(tmp / "project/app", {
             {payload + "/stale-1.0.0/src/stale.c", "int stale_value(void) {\n    return 13;\n}\n"},
             {"src/main.cpp", "extern \"C\" int stale_value(void);\nint main() {\n    return stale_value() == 42 ? 0 : 1;\n}\n"},
             {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n[dependencies.compat]\nstale = \"1.0.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", index.dir().generic_string())}});
         const auto log = tmp / "fake-install.log";
-        auto r = app.mcpp({"build"}, inherited({{"FAKE_INSTALL_LOG", log.string()}}));
+        auto r = app.mcpp({"build"}, reused({{"FAKE_INSTALL_LOG", log.string()}}));
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(fatal(fs::exists(log) && e2e::contains(s::read_file(log), "compat:compat.stale@1.0.0"))) << "a stale unmarked xpkg directory should trigger reinstall: " << s::text(r);
         expect(fatal(!app.exists(payload + "/.mcpp_ok"))) << "mcpp wrote a marker into the payload";
-        r = app.mcpp({"run"}, inherited({{"FAKE_INSTALL_LOG", log.string()}}));
+        r = app.mcpp({"run"}, reused({{"FAKE_INSTALL_LOG", log.string()}}));
         expect(fatal(e2e::succeeded(r))) << s::text(r);
     };
 
@@ -373,13 +459,7 @@ exit 0
         s::project index(tmp / "local-index", {
             {"pkgs/c/compat.one.lua", lua_package("compat.one", "1.0.0", "first of a wave", c_lib_segment("src/one.c", "one"))},
             {"pkgs/c/compat.two.lua", lua_package("compat.two", "1.0.0", "second of a wave", c_lib_segment("src/two.c", "two"))}});
-        s::write_executable(tmp / "fake-bin/xlings", std::string("#!/usr/bin/env bash\n") + std::string(handshake) + R"SH(
-set -e
-if [[ "${1:-}" == "self" && "${2:-}" == "init" ]]; then
-    mkdir -p "${XLINGS_HOME:?}/subos/default"
-    printf '{}\n' > "$XLINGS_HOME/subos/default/.xlings.json"
-    exit 0
-fi
+        const std::string_view stand_in = R"SH(set -e
 if [[ "${1:-}" == "update" || ( "${1:-}" == "interface" && "${2:-}" == "update_packages" ) ]]; then
     exit 0
 fi
@@ -411,18 +491,18 @@ if [[ "${1:-}" == "install" ]]; then
     exit 31
 fi
 exit 0
-)SH");
-        // The sandbox's tools before the fake xlings stands in (see 60).
+)SH";
+        // The sandbox's tools before the home reuses the stand-in (see 60).
         auto primer = s::project::scaffold("primer");
         expect(fatal(e2e::succeeded(primer.mcpp({"build"}, inherited())))) << "the case's home did not bootstrap";
-        fake_xlings_config(home, tmp / "fake-bin/xlings", home / "registry");
+        reuse_stand_in(home, home / "registry", stand_in);
         s::project app(tmp / "project/app", {
             {"src/main.cpp", "extern \"C\" int one_value(void);\nextern \"C\" int two_value(void);\nint main() { return one_value() + two_value() == 2 ? 0 : 1; }\n"},
             {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n"
                                       "[dependencies.compat]\none = \"1.0.0\"\ntwo = \"1.0.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n",
                                       index.dir().generic_string())}});
         const auto log = tmp / "fake-install.log";
-        auto c = s::mcpp_command({"build"}, app.dir(), inherited({{"FAKE_INSTALL_LOG", log.string()}}));
+        auto c = s::mcpp_command({"build"}, app.dir(), reused({{"FAKE_INSTALL_LOG", log.string()}}));
         s::spawn sp{.argv = c.argv, .cwd = app.dir(), .env = c.env};
         sp.out = sp.err = s::stream::terminal;
         sp.session = true;
@@ -445,7 +525,7 @@ exit 0
         expect(s::count_lines(shown, "note: compat:compat.one@1.0.0: a word for its user (its install hook)") == 1u)
             << "what the package's hook said was not stated once:\n" << shown;
 
-        auto again = app.mcpp({"build"}, inherited({{"FAKE_INSTALL_LOG", log.string()}}));
+        auto again = app.mcpp({"build"}, reused({{"FAKE_INSTALL_LOG", log.string()}}));
         expect(fatal(e2e::succeeded(again))) << s::text(again);
         expect(s::count_lines(s::read_file(log), "{") == 1u) << "the second build called the provider:\n" << s::read_file(log);
         expect(s::lacks(s::text(again), "Downloading")) << "the second build fetched: " << s::text(again);
@@ -456,7 +536,7 @@ exit 0
             {"src/main.cpp", app.read("src/main.cpp")},
             {"mcpp.toml", app.read("mcpp.toml") + "\n[build]\nbatch_fetch = \"each\"\n"}});
         const auto eachLog = tmp / "fake-install-each.log";
-        auto one = each.mcpp({"build"}, inherited({{"FAKE_INSTALL_LOG", eachLog.string()}}));
+        auto one = each.mcpp({"build"}, reused({{"FAKE_INSTALL_LOG", eachLog.string()}}));
         expect(fatal(e2e::succeeded(one))) << s::text(one);
         const auto eachCalls = s::read_file(eachLog);
         expect(fatal(s::count_lines(eachCalls, "{") >= 1u)) << "the dependencies were not fetched:\n" << eachCalls;
@@ -475,13 +555,7 @@ exit 0
         const auto home = s::case_home(s::home::inherited);
         s::project index(tmp / "local-index", {
             {"pkgs/c/compat.slow.lua", lua_package("compat.slow", "1.0.0", "a slow download", c_lib_segment("src/slow.c", "slow"))}});
-        s::write_executable(tmp / "fake-bin/xlings", std::string("#!/usr/bin/env bash\n") + std::string(handshake) + R"SH(
-set -e
-if [[ "${1:-}" == "self" && "${2:-}" == "init" ]]; then
-    mkdir -p "${XLINGS_HOME:?}/subos/default"
-    printf '{}\n' > "$XLINGS_HOME/subos/default/.xlings.json"
-    exit 0
-fi
+        const std::string_view stand_in = R"SH(set -e
 if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
     root="${XLINGS_PROJECT_DIR:?}/.xlings/data/xpkgs/compat-x-compat.slow/1.0.0"
     mkdir -p "$root/src"
@@ -494,19 +568,20 @@ if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
     exit 0
 fi
 exit 0
-)SH");
+)SH";
         auto primer = s::project::scaffold("primer");
         expect(fatal(e2e::succeeded(primer.mcpp({"build"}, inherited())))) << "the case's home did not bootstrap";
-        fake_xlings_config(home, tmp / "fake-bin/xlings", home / "registry");
+        reuse_stand_in(home, home / "registry", stand_in);
         s::project app(tmp / "project/app", {
             {"src/main.cpp", "extern \"C\" int slow_value(void);\nint main() { return slow_value() == 1 ? 0 : 1; }\n"},
             {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n"
                                       "[dependencies.compat]\nslow = \"1.0.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n",
                                       index.dir().generic_string())}});
-        auto r = app.mcpp({"build"}, inherited());
+        auto r = app.mcpp({"build"}, reused());
         expect(fatal(e2e::succeeded(r))) << "a slow download interrupted the build: " << s::text(r);
         expect(s::count_lines(r.err, "warning: downloads are slow: ") == 1u) << "not one warning: " << r.err;
-        expect(s::count_lines(r.err, "help: check the network or proxy, or choose a mirror: mcpp self config --mirror <CN|GLOBAL> (now ") == 1u)
+        // The home reuses the machine's xlings, and the mirror is that xlings' (D25): the advice names its command.
+        expect(s::count_lines(r.err, "help: check the network or proxy, or choose a mirror: xlings config --mirror <CN|GLOBAL> (now GLOBAL)") == 1u)
             << "the advice does not name the command and the mirror in effect: " << r.err;
         std::string last;
         for (auto&& part : std::views::split(std::string_view(r.err), '\n'))

@@ -27,7 +27,6 @@ unset XLINGS_SHIM_DEPTH XLINGS_SUBOS_LIB XLINGS_BIN
 printf 'phase=%s version=%s XLINGS_HOME=%s sandbox_HOME=%s\n' "$phase" "$version" "$base" "$HOME"
 cat /proc/self/mountinfo > "$work/subos-mountinfo.txt"
 export MCPP_HOME="$work/mcpp-home"
-export MCPP_VENDORED_XLINGS="$xl"
 export MCPP_E2E_MIRROR=CN MCPP_E2E_LLVM_VERSION=23.1.3 MCPP_E2E_EXPECT_ARCH=aarch64
 unset LD_LIBRARY_PATH LD_PRELOAD MCPP_TOOLCHAIN
 "$xl" config --mirror CN
@@ -131,7 +130,7 @@ PY
 # the graph. Foreign artifacts are inspected here; target OS execution is a
 # separate acceptance gate, never implied by this Linux sandbox.
 cd "$work"
-git clone --depth 1 --branch "${OPENKAL_SOURCE_REF:-main}" https://github.com/mcpplibs/openkal-llvm-runtime openkal-source
+git clone --depth 1 --branch "${OPENKAL_SOURCE_REF:-main}" https://github.com/openkal-org/openkal-llvm-runtime openkal-source
 git -C openkal-source rev-parse HEAD | tee "$work/openkal-source-sha.txt"
 cp "$work/openkal-source-sha.txt" "$work/source-sha.txt"
 cd "$work/openkal-source/examples/same-source"

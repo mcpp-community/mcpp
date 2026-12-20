@@ -402,6 +402,21 @@ UTest pe_takes_dwarf_exceptions_and_emulated_tls{"GraphRuntimeFlags/PeTakesDwarf
     expect(bool(has(f, "-femulated-tls")));
 }};
 
+// A PE row of the MSVC ABI takes neither (mcpp#1100): a graph package there
+// replaces the C++ standard library and nothing below it, so exceptions stay
+// SEH and a `thread_local` the loader's TLS. clang refuses the DWARF model for
+// the target, and the MSVC runtime defines no `__emutls_get_address`.
+UTest msvc_pe_keeps_seh_and_native_tls{"GraphRuntimeFlags/MsvcPeKeepsSehAndNativeTls", [] {
+    for (auto triple : {"x86_64-windows-msvc", "x86_64-pc-windows-msvc", "aarch64-windows-msvc"}) {
+        auto tc = graph_tc(triple);
+        tc.cAbiPrebuilt = true;
+        auto f = mcpp::toolchain::graph_runtime_compile_flags(tc);
+        expect(!has(f, "-fdwarf-exceptions"));
+        expect(!has(f, "-femulated-tls"));
+    }
+    expect(bool(has(mcpp::toolchain::graph_runtime_compile_flags(graph_tc("x86_64-windows-gnu")), "-fdwarf-exceptions")));
+}};
+
 // Mach-O: the exception mechanism is already DWARF, so only the thread-local
 // one applies — `_tlv_bootstrap` is the loader-bootstrapped name there. The
 // visibility pair is present because on this format a default-visibility weak

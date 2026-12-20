@@ -1,0 +1,60 @@
+name: ci-reuse
+
+# This commit's mcpp, as its bundle installs it, on a machine whose xlings a released setup-xlings
+# installed (design .agents/docs/2026-12-18-image-release-libxlings-and-source-identity-design.md
+# §8, V16, V18, V21). Every other lane makes its home with mcpp's own registry, so the decision to
+# reuse the machine's xlings, the one store, the person's selection left as it was, and each fault
+# of that home ran only against a stand-in. .github/tools/reuse_lane.sh holds the steps and the
+# assertions.
+#
+# The cells: the release below the requirement table (the home records the builtin registry and
+# says why), the first release that meets it, and the newest -- on Linux with every fault, on macOS
+# and Windows the decision, the store and the selection.
+#
+# Called by ci.yml in the `full` tier, after release-form packed the bundle.
+
+on:
+  workflow_call:
+
+jobs:
+  reuse:
+    name: reuse the machine's xlings (${{ matrix.host }}, xlings ${{ matrix.xlings }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: linux-x86_64,   runs-on: ubuntu-24.04, xlings: 2026.12.18.1, faults: 'false' }
+          - { host: linux-x86_64,   runs-on: ubuntu-24.04, xlings: 2026.12.19.1, faults: 'true' }
+          - { host: linux-x86_64,   runs-on: ubuntu-24.04, xlings: latest,       faults: 'true' }
+          - { host: macos-arm64,    runs-on: macos-15,     xlings: latest,       faults: 'false' }
+          - { host: windows-x86_64, runs-on: windows-2025, xlings: latest,       faults: 'false' }
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 60
+    env:
+      XLINGS_NON_INTERACTIVE: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install xlings ${{ matrix.xlings }}
+        id: xlings
+        uses: openxlings/setup-xlings@v1
+        with:
+          version: ${{ matrix.xlings }}
+          update-index: 'true'
+
+      - name: Download this commit's release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-openkal
+          path: ${{ runner.temp }}/mcpp-release
+
+      - name: The machine's xlings is reused, or the home says why not; its faults are said and recovered
+        shell: bash
+        run: bash .github/tools/reuse_lane.sh "${{ runner.temp }}/mcpp-release" "${{ steps.xlings.outputs.home }}" "${{ matrix.faults }}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reuse-lane-${{ matrix.host }}-${{ matrix.xlings }}
+          path: ${{ runner.temp }}/reuse-lane/*.log
+          if-no-files-found: ignore

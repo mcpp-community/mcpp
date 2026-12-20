@@ -43,25 +43,13 @@ jobs:
         os: [ubuntu-24.04, macos-15, windows-2025]
     env:
       XLINGS_NON_INTERACTIVE: '1'
-      XLINGS_VERSION: '2026.12.5.3'
     steps:
       - uses: actions/checkout@v4
 
+      # The newest xlings: the index serves a client only at or above its floor, which never
+      # exceeds the newest release; the pin this job holds to is the mcpp of .xlings.json.
       - name: Install xlings
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.3
-          echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.xlings/bin" >> "$GITHUB_PATH"
-
-      - name: Install xlings
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 | iex
-          "$env:USERPROFILE\.xlings\subos\current\bin" | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
+        uses: openxlings/setup-xlings@v1
 
       - name: Install the mcpp .xlings.json names, in this project
         shell: bash
@@ -140,13 +128,12 @@ jobs:
             *) echo "::error::whether the index serves $latest cannot be determined ($reason); see .github/tools/index_serves.py"; exit 1 ;;
           esac
 
+      # The newest xlings release: the index serves a release only to a client at or above its
+      # floor (`requires.xlings.min`), which never exceeds the newest xlings. Measured: under the
+      # pinned 2026.12.5.3 the index answered from an older snapshot without mcpp 2026.12.18.1.
       - name: Install xlings
         if: steps.cmp.outputs.run == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.3
-          echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
+        uses: openxlings/setup-xlings@v1
 
       - name: Install the newest release and build the tree with it (mcpp build --strict)
         if: steps.cmp.outputs.run == 'true'

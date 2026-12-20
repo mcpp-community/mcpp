@@ -2,7 +2,9 @@
 //
 // data/builtin.toml states which package a family's toolchain is for a target
 // on a host (`[[toolchain.payload]]`) and which packages a host is offered
-// (`[[toolchain.offer]]`). This module answers the three questions the engine
+// (`[[toolchain.offer]]`); a platform package adds entries of the first table
+// with the same keys (`[[platform.payload]]`, SPEC-016 §5), read before the
+// built-in ones (`target::payloads`). This module answers the three questions the engine
 // asks of those tables -- which payload a request takes, what an installed
 // package is, and what a host is offered -- so that the forward and the reverse
 // reading cannot disagree and no other code names a payload.
@@ -156,14 +158,15 @@ std::optional<std::string> capture(std::string_view pattern, std::string_view na
 } // namespace
 
 Host this_host() {
-    return { std::string(mcpp::toolchain::platform::name), std::string(mcpp::toolchain::platform::host_arch),
-             std::string(mcpplibs::os::exe_suffix) };
+    return { std::string(mcpp::toolchain::platform::name()), std::string(mcpp::toolchain::platform::host_arch),
+             std::string(mcpplibs::os::conventions().exe_suffix) };
 }
 
 std::optional<Resolved> choose(std::string_view family, std::string_view named, const triple::Triple& target,
                                const Host& host, const Vars& extra) {
     const auto v = vars_for(target, host, extra);
-    for (auto const& p : mcpp::toolchain::builtin::kPayloads) {
+    for (auto const* e : t::payloads()) {
+        auto const& p = *e;
         if (p.family != family) continue;
         if (!named.empty() ? p.name != named
                            : !(serves(p, target) && t::hosts_allow(p.hosts, host.pair(), target.arch)))
@@ -177,7 +180,8 @@ std::optional<Identity> identify(std::string_view package, const Host& host) {
     // A name an entry states whole is read before a pattern's: `musl-gcc` is
     // not the cross GCC of a triple called `musl`.
     for (bool patterns : { false, true })
-        for (auto const& p : mcpp::toolchain::builtin::kPayloads) {
+        for (auto const* e : t::payloads()) {
+            auto const& p = *e;
             if (!p.familyVersion || (p.name.find('{') != std::string_view::npos) != patterns) continue;
             auto value = capture(p.name, package);
             if (!value) continue;
@@ -199,18 +203,18 @@ std::optional<Identity> identify(std::string_view package, const Host& host) {
 }
 
 std::optional<Identity> named(std::string_view package, const Host& host) {
-    for (auto const& p : mcpp::toolchain::builtin::kPayloads)
-        if (p.name == package || std::ranges::find(p.aliases, package) != p.aliases.end())
-            return Identity{ std::string(p.name), std::string(p.family),
-                             builds_for(p.buildsFor, host).value_or(triple::Triple{}), p.familyVersion };
+    for (auto const* p : t::payloads())
+        if (p->name == package || std::ranges::find(p->aliases, package) != p->aliases.end())
+            return Identity{ std::string(p->name), std::string(p->family),
+                             builds_for(p->buildsFor, host).value_or(triple::Triple{}), p->familyVersion };
     return std::nullopt;
 }
 
 std::vector<std::string> names() {
     std::vector<std::string> out;
-    for (auto const& p : mcpp::toolchain::builtin::kPayloads) {
-        if (p.name.find('{') != std::string_view::npos || p.name == p.family) continue;
-        if (std::ranges::find(out, p.name) == out.end()) out.emplace_back(p.name);
+    for (auto const* p : t::payloads()) {
+        if (p->name.find('{') != std::string_view::npos || p->name == p->family) continue;
+        if (std::ranges::find(out, p->name) == out.end()) out.emplace_back(p->name);
     }
     return out;
 }

@@ -22,6 +22,7 @@ mcpp self config --mirror CN
 mcpp self config --keep-days 7
 mcpp self completion bash
 mcpp self store dedupe
+mcpp self update
 ```
 
 `self env` prints the home, the toolchains and the configuration; with
@@ -29,10 +30,14 @@ mcpp self store dedupe
 prints mcpp's keys and the provider they choose (`mcpp.config` as JSON).
 `self completion` writes the shell's completion script into the home and
 prints the line that loads it.
+`self update` updates an mcpp xlings installed, with that xlings
+(`xlings update mcpp -y`); another channel's mcpp is refused, naming the
+channel, and without an xlings the message gives the host's installer.
 
 ## Reads, writes, network
 
-`init` and `config` write the home; `doctor` and `env` read it; `--system`
+`init` and `config` write the home; `doctor` and `env` read it; `update`
+downloads through xlings; `--system`
 maintains the machine's system home. Needs no project. `doctor` checks the
 network in one line; a network problem in any command is one warning that names
 `mcpp self config --mirror <CN|GLOBAL>` and the mirror in effect.

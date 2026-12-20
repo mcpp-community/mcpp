@@ -8,8 +8,9 @@ import std;
 import mcpp.provider;
 import mcpp.provider.xlings;
 import mcpp.provider.xlings.subos_info;
-import mcpp.provider.xlings.legacy_dirs;
+import mcpp.compat.legacy_dirs;
 import nlohmann.json;
+import mcpp.libs.json_fields;
 import mcpplibs.os.fs;
 
 export namespace mcpp::provider::xlings {
@@ -49,7 +50,7 @@ public:
     std::string legacy_install_dir(const std::filesystem::path& store, std::string_view qualifiedName,
                                    std::string_view shortName,
                                    const std::vector<std::string>& prefixes) const override {
-        return scan_legacy_install_dirs(store, qualifiedName, shortName, prefixes).value_or(std::string{});
+        return mcpp::compat::scan_legacy_install_dirs(store, qualifiedName, shortName, prefixes).value_or(std::string{});
     }
     std::filesystem::path store_of_home(const std::filesystem::path& home) const override {
         return home / "data" / "xpkgs";
@@ -124,8 +125,23 @@ public:
     std::filesystem::path environment(const std::filesystem::path& home, std::string_view name) const override {
         return home / "subos" / std::string(name);
     }
+    std::vector<std::filesystem::path> environments(const std::filesystem::path& home) const override {
+        std::vector<std::filesystem::path> out;
+        std::error_code ec;
+        for (auto it = std::filesystem::directory_iterator(home / "subos", ec);
+             !ec && it != std::filesystem::directory_iterator{}; it.increment(ec)) {
+            // `current` names another environment of the same home.
+            if (it->path().filename() == "current" || !it->is_directory(ec)) continue;
+            out.push_back(it->path());
+        }
+        return out;
+    }
     std::filesystem::path project_home(const std::filesystem::path& projectRoot) const override {
         return projectRoot / ".mcpp" / ".xlings";
+    }
+    // A project's own environment is `_` (xlings.toml XT-2, a project scope's `subos/_`).
+    std::filesystem::path project_environment(const std::filesystem::path& projectRoot) const override {
+        return project_home(projectRoot) / "subos" / "_";
     }
     std::filesystem::path description(const std::filesystem::path& environment) const override {
         return environment / ".xlings.json";
@@ -261,18 +277,15 @@ public:
             if (d.dataKind != "payload_status") continue;
             auto j = nlohmann::json::parse(d.payloadJson, nullptr, false);
             if (!j.is_object() || !j.contains("targets") || !j["targets"].is_array()) continue;
-            const auto str = [](const nlohmann::json& o, const char* k) {
-                return o.contains(k) && o[k].is_string() ? o[k].get<std::string>() : std::string{};
-            };
             for (const auto& t : j["targets"]) {
                 mcpp::provider::PayloadStatus ps;
-                ps.request = str(t, "request");
-                ps.ns = str(t, "namespace");
-                ps.name = str(t, "name");
-                ps.version = str(t, "version");
+                ps.request = mcpp::libs::json_fields::text(t, "request");
+                ps.ns = mcpp::libs::json_fields::text(t, "namespace");
+                ps.name = mcpp::libs::json_fields::text(t, "name");
+                ps.version = mcpp::libs::json_fields::text(t, "version");
                 if (t.contains("revision") && t["revision"].is_number_integer()) ps.revision = t["revision"].get<int>();
-                ps.dir = str(t, "payload_dir");
-                ps.origin = str(t, "origin");
+                ps.dir = mcpp::libs::json_fields::text(t, "payload_dir");
+                ps.origin = mcpp::libs::json_fields::text(t, "origin");
                 if (t.contains("installed_revision") && t["installed_revision"].is_number_integer())
                     ps.installedRevision = t["installed_revision"].get<int>();
                 ps.complete = t.value("complete", false);
@@ -285,7 +298,7 @@ public:
                 // behaviour it had.
                 ps.usable = t.contains("usable") ? t.value("usable", false) : ps.complete;
                 ps.current = t.contains("current") ? t.value("current", false) : ps.complete;
-                ps.error = str(t, "error");
+                ps.error = mcpp::libs::json_fields::text(t, "error");
                 out.push_back(std::move(ps));
             }
         }
@@ -303,6 +316,17 @@ public:
         return (env_.projectDir.empty() ? env_.home : env_.projectDir) / ".xlings.json";
     }
     std::filesystem::path state_dir() const override { return xlings::state_dir(env_); }
+    std::vector<std::string> repos() const override {
+        std::vector<std::string> out;
+        auto r = xlings::capability_record(env_, "list_repos", nlohmann::json::object(), "repo_list");
+        if (!r || !r->contains("repos") || !(*r)["repos"].is_array()) return out;
+        for (const auto& row : (*r)["repos"]) {
+            if (!row.is_object()) continue;
+            const auto name = row.value("name", std::string{}), url = row.value("url", std::string{});
+            if (!name.empty()) out.push_back(url.empty() ? name : std::format("{} -> {}", name, url));
+        }
+        return out;
+    }
 
     std::expected<mcpp::provider::CallResult, std::string>
     call(std::string_view operation, std::string_view argsJson, mcpp::provider::EventHandler* handler) const override {
@@ -322,6 +346,9 @@ public:
         return xlings::install_from(env_, dir, refs);
     }
     int collect_store(bool dryRun) const override { return xlings::collect_store(env_, dryRun); }
+    bool make_from_bundle(const std::filesystem::path& dir) const override {
+        return xlings::make_registry(env_, dir);
+    }
     std::string adopt_index_snapshot(std::string_view name, const std::filesystem::path& snapshot) const override {
         return xlings::adopt_index_snapshot(env_, name, snapshot);
     }
@@ -335,71 +362,11 @@ public:
         seed_xlings_json(env_, repos, mirror, penv);
     }
     void set_upstreams(std::span<const mcpp::provider::Upstream> upstreams) const override {
-        const auto file = env_.home / ".xlings.json";
-        std::ifstream in(file);
-        if (!in) return;
-        auto j = nlohmann::json::parse(in, nullptr, false);
-        in.close();
-        if (!j.is_object()) return;
-        nlohmann::json list = nlohmann::json::array();
-        for (const auto& u : upstreams) {
-            nlohmann::json e{{"home", u.home.generic_string()}};
-            if (!u.store.empty()) e["store"] = u.store.generic_string();
-            if (!u.namespaces.empty()) e["namespaces"] = u.namespaces;
-            list.push_back(std::move(e));
-        }
-        if (list.empty() ? !j.contains("upstreams") : (j.contains("upstreams") && j["upstreams"] == list)) return;
-        if (list.empty()) j.erase("upstreams");
-        else j["upstreams"] = std::move(list);
-        auto tmp = file;
-        tmp += std::format(".mcpp-{:x}", std::random_device{}());
-        { std::ofstream(tmp) << j.dump(2) << "\n"; }
-        std::error_code ec;
-        std::filesystem::rename(tmp, file, ec);
-        if (ec) std::filesystem::remove(tmp, ec);
+        xlings::set_upstreams(env_, upstreams);
     }
-    std::vector<mcpp::provider::Duplicate> duplicates() const override {
-        std::vector<mcpp::provider::Duplicate> out;
-        std::ifstream in(env_.home / ".xlings.json");
-        auto j = nlohmann::json::parse(in, nullptr, false);
-        if (!j.is_object() || !j.contains("upstreams") || !j["upstreams"].is_array()) return out;
-        std::error_code ec;
-        for (const auto& store : paths::stores(env_)) {
-            for (const auto& entry : XlingsLayout{}.entries(store)) {
-                if (std::filesystem::is_symlink(entry.dir, ec) || std::filesystem::is_empty(entry.dir, ec)) continue;
-                const auto mine = paths::installed_revision(entry.dir);
-                if (!mine) continue;
-                for (const auto& u : j["upstreams"]) {
-                    if (!u.is_object() || !u.contains("home") || !u["home"].is_string()) continue;
-                    if (u.contains("namespaces") && u["namespaces"].is_array() && !u["namespaces"].empty()
-                        && std::ranges::none_of(u["namespaces"], [&](const nlohmann::json& n) { return n == entry.ns; }))
-                        continue;
-                    const std::filesystem::path home = u["home"].get<std::string>();
-                    const std::filesystem::path ustore = u.contains("store") && u["store"].is_string()
-                        ? std::filesystem::path(u["store"].get<std::string>()) : home / "data" / "xpkgs";
-                    const auto candidate = ustore / entry.dir.parent_path().filename() / entry.dir.filename();
-                    if (!std::filesystem::is_directory(candidate, ec) || std::filesystem::is_empty(candidate, ec)) continue;
-                    if (paths::installed_revision(candidate) != mine) continue;
-                    out.push_back({entry.dir, candidate});
-                    break;
-                }
-            }
-        }
-        return out;
-    }
+    std::vector<mcpp::provider::Duplicate> duplicates() const override { return xlings::duplicates(env_); }
     std::string link_to_upstream(const mcpp::provider::Duplicate& d) const override {
-        std::error_code ec;
-        auto link = d.local;
-        link += std::format(".mcpp-link-{:x}", std::random_device{}());
-        if (!mcpplibs::os::fs::create_link(d.upstream, link, true).has_value())
-            return std::format("cannot link {} to {}", link.string(), d.upstream.string());
-        if (auto swapped = mcpplibs::os::fs::exchange(link, d.local); !swapped) {
-            std::filesystem::remove(link, ec);
-            return swapped.error().message();
-        }
-        // The copy this home installed, now at the scratch name.
-        std::filesystem::remove_all(link, ec);
-        return {};
+        return xlings::link_to_upstream(env_, d);
     }
     int set_mirror(std::string_view mirror, bool quiet) const override { return config_set_mirror(env_, mirror, quiet); }
     std::string mirror() const override { return configured_mirror(env_); }
@@ -407,22 +374,10 @@ public:
         return network_check(env_, budget);
     }
     void ensure_initialized(bool quiet) const override { ensure_init(env_, quiet); }
-    void pin_runtime(std::string_view runtimeId, bool relink) const override {
-        // `.xlings.json` `runtime: {"glibc": "2.44.3"}` is the pin; set
-        // through xlings itself, and only when it says otherwise or the
-        // links must be made again: `config --runtime` makes <home>/abi
-        // (the loader a toolchain names) point at the pinned payload, and
-        // installing that payload alone does not.
-        const auto at = runtimeId.find('@');
-        if (at == std::string_view::npos) return;
-        const std::string family(runtimeId.substr(0, at)), version(runtimeId.substr(at + 1));
-        std::ifstream in(env_.home / ".xlings.json");
-        auto j = nlohmann::json::parse(in, nullptr, false);
-        std::error_code ec;
-        if (!relink && std::filesystem::exists(std::filesystem::symlink_status(env_.home / "abi", ec))
-            && j.is_object() && j.contains("runtime") && j["runtime"].is_object()
-            && j["runtime"].value(family, std::string{}) == version)
-            return;
+    void pin_runtime(std::string_view runtimeId, bool /*relink*/) const override {
+        // The home's pin is the provider's (`pin_runtime`), which writes nothing when it is already
+        // in force. A reused home's runtime is its owner's (design 2026-12-18 §5.13).
+        if (!env_.binary.empty()) return;
         mcpp::provider::Location global = env_;
         global.projectDir.clear();
         select_runtime(global, runtimeId);
@@ -433,14 +388,14 @@ public:
     void ensure_ninja(bool quiet, const mcpp::provider::BootstrapProgressCallback& cb) const override {
         xlings::ensure_ninja(env_, quiet, cb);
     }
+    void ensure_runner(bool quiet, const mcpp::provider::BootstrapProgressCallback& cb) const override {
+        xlings::ensure_runner(env_, quiet, cb);
+    }
     std::filesystem::path usable_nasm() const override { return find_usable_nasm(env_).value_or(std::filesystem::path{}); }
     std::filesystem::path placed_nasm() const override { return find_sandbox_nasm(env_).value_or(std::filesystem::path{}); }
     bool nasm_is_from_host(const std::filesystem::path& bin) const override { return xlings::nasm_is_from_host(env_, bin); }
 
     std::vector<std::filesystem::path> index_roots() const override { return paths::index_roots(env_); }
-    void own_indices(std::span<const mcpp::provider::SeedRepo> owned) const override {
-        paths::own_indices(env_, owned);
-    }
     mcpp::provider::IndexStatus default_index_status(std::int64_t ttlSeconds) const override {
         return xlings::default_index_status(env_, ttlSeconds);
     }

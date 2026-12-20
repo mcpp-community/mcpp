@@ -287,15 +287,9 @@ private:
 // user with an opaque exit code and no next step. The child emits
 // {"exitCode":1,"kind":"result"} with NO error event (see
 // mcpp.fetcher.progress), so mcpp must reconstruct actionable context from
-// what IT knows: the target, the configured index repos, and whatever the
-// child DID log. The two helpers below are pure/self-contained so the message
+// what IT knows: the target, the configured index repos (the provider's
+// `repos()`), and whatever the child DID log. The helper below are pure/self-contained so the message
 // shape is unit-testable without a live xlings.
-
-// Read the `index_repos` entry names out of a seeded `.xlings.json`. Returns
-// the entries as "name" (or "name -> url" when a url is present). Missing or
-// unreadable file yields an empty vector — callers treat "unknown" gracefully.
-std::vector<std::string>
-read_seeded_index_repos(const std::filesystem::path& xlingsJson);
 
 // Compose the enriched, actionable error for an install_packages exit!=0.
 //   target      : "<ns.name>@<version>" (or index-scoped "idx:ns.name@ver")
@@ -338,6 +332,7 @@ import mcpp.pm.index_spec;
 import mcpp.provider.select;
 import mcpp.provider.network;
 import nlohmann.json;
+import mcpp.libs.json_fields;
 
 namespace mcpp::pm {
 
@@ -360,10 +355,7 @@ namespace {
 // A field of a data event's JSON: a string, or an object/array as compact
 // JSON text (what the readers below walk). Empty when absent.
 std::string extract_string(std::string_view text, std::string_view key) {
-    auto j = nlohmann::json::parse(text, nullptr, false);
-    if (!j.is_object()) return {};
-    auto it = j.find(std::string(key));
-    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string{};
+    return mcpp::libs::json_fields::text(nlohmann::json::parse(text, nullptr, false), key);
 }
 std::string extract_object(std::string_view text, std::string_view key) {
     auto j = nlohmann::json::parse(text, nullptr, false);
@@ -385,83 +377,6 @@ std::string Fetcher::build_command(std::string_view capability,
 }
 
 // ─── install_packages failure diagnostics (#238) ────────────────────
-
-std::vector<std::string>
-read_seeded_index_repos(const std::filesystem::path& xlingsJson)
-{
-    std::vector<std::string> out;
-    std::error_code ec;
-    if (!std::filesystem::exists(xlingsJson, ec)) return out;
-    std::ifstream in(xlingsJson, std::ios::binary);
-    if (!in) return out;
-    std::string text((std::istreambuf_iterator<char>(in)),
-                     std::istreambuf_iterator<char>());
-
-    // The array is emitted by seed_xlings_json as:
-    //   "index_repos": [ { "name": "..", "url": ".." }, ... ]
-    // Parse just the slice between "index_repos": [ ... matching ] and pull
-    // each object's name/url. Cheap hand-roll (matches the module's existing
-    // manual-JSON style); tolerant of missing url.
-    auto key = text.find("\"index_repos\"");
-    if (key == std::string::npos) return out;
-    auto lb = text.find('[', key);
-    if (lb == std::string::npos) return out;
-    // find matching ']' at the same bracket depth.
-    std::size_t p = lb + 1;
-    int depth = 1;
-    std::size_t rb = std::string::npos;
-    bool in_str = false;
-    for (; p < text.size(); ++p) {
-        char c = text[p];
-        if (in_str) {
-            if (c == '\\' && p + 1 < text.size()) { ++p; continue; }
-            if (c == '"') in_str = false;
-            continue;
-        }
-        if (c == '"') in_str = true;
-        else if (c == '[') ++depth;
-        else if (c == ']') { if (--depth == 0) { rb = p; break; } }
-    }
-    if (rb == std::string::npos) return out;
-    std::string_view arr(text.data() + lb + 1, rb - lb - 1);
-
-    // Whitespace-tolerant field reader: seed_xlings_json PRETTY-prints the
-    // objects (`"name": "value"` — space after the colon), whereas the shared
-    // extract_string assumes compact NDJSON (`"name":"value"`). Reusing it here
-    // silently matched nothing. Read `"key"` then skip ws/`:` then the quoted
-    // value ourselves. (Repo names/urls carry no escaped quotes.)
-    auto field = [](std::string_view obj, std::string_view key) -> std::string {
-        std::string needle = std::format("\"{}\"", key);
-        auto p = obj.find(needle);
-        if (p == std::string_view::npos) return "";
-        p += needle.size();
-        while (p < obj.size() && (obj[p] == ' ' || obj[p] == '\t' || obj[p] == ':'))
-            ++p;
-        if (p >= obj.size() || obj[p] != '"') return "";
-        ++p;
-        std::string out;
-        while (p < obj.size() && obj[p] != '"') out.push_back(obj[p++]);
-        return out;
-    };
-
-    // Walk each { ... } object inside the array.
-    std::size_t q = 0;
-    while (q < arr.size()) {
-        auto ob = arr.find('{', q);
-        if (ob == std::string_view::npos) break;
-        auto oe = arr.find('}', ob);
-        if (oe == std::string_view::npos) break;
-        auto obj = arr.substr(ob, oe - ob + 1);
-        auto name = field(obj, "name");
-        auto url  = field(obj, "url");
-        if (!name.empty()) {
-            out.push_back(url.empty() ? name
-                                      : std::format("{} -> {}", name, url));
-        }
-        q = oe + 1;
-    }
-    return out;
-}
 
 std::string
 format_install_failure_diagnostic(std::string_view target,
@@ -1224,6 +1139,18 @@ std::string install_failure_hint(const std::optional<mcpp::provider::ErrorEvent>
            "installation); retry, or `mcpp self init --force`";
 }
 
+// A failure of the machine's xlings ends the same way (design 2026-12-18 §5.13, D25): what xlings
+// said, as it said it (`said`: its command, when it gave one); then how to check, and the way out that
+// depends on no part of that home. `code` is the refusal the failure is.
+std::string reused_failure(mcpp::build::refusal::Code code, std::string_view said) {
+    mcpp::build::refusal::record(code);
+    return std::format(" [{}]\n{}  check: mcpp self doctor\n"
+                       "  or use mcpp's own registry: mcpp self init --provider builtin "
+                       "(for one run: MCPP_XLINGS_PROVIDER=builtin)",
+                       mcpp::build::refusal::name(code),
+                       said.empty() ? std::string{} : std::format("  help: {}\n", said));
+}
+
 } // namespace
 
 std::expected<Fetcher::XpkgPayload, CallError>
@@ -1374,6 +1301,11 @@ Fetcher::resolve_xpkg_path(std::string_view target,
         if (auto dir = satisfied()) return make_payload(*dir);
         // Reported a success and left nothing complete (mcpp#533's shape):
         // said, not stamped over.
+        if (cfg_.reused)
+            return std::unexpected(CallError{std::format(
+                "'{}' reported a successful install, but its payload is not complete{}", targets[0],
+                reused_failure(mcpp::build::refusal::Code::ProviderPayloadUnusable,
+                               inst->error ? inst->error->hint : std::string{}))});
         return std::unexpected(CallError{std::format(
             "'{}' reported a successful install, but its payload is not complete\n"
             "  help: {}", targets[0], install_failure_hint(inst->error, cfg_.xlingsHome(), provider->mirror()))});
@@ -1420,6 +1352,13 @@ Fetcher::resolve_xpkg_path(std::string_view target,
                 "{}\n  packaging revision {} is still installed and in use\n  help: {}",
                 installError, after.installed, install_failure_hint(inst->error, cfg_.xlingsHome(), provider->mirror()))});
     }
+    // The machine's xlings refused or failed the change in its own home: a download that failed, a
+    // full disk or a damaged archive is the install's, the rest is that home's to answer for.
+    const bool homesOwn = code != "E_NETWORK" && code != "E_DISK_FULL" && code != "E_INVALID_INPUT"
+                       && code != "E_NOT_FOUND";
+    if (cfg_.reused && homesOwn)
+        return std::unexpected(CallError{installError + reused_failure(
+            mcpp::build::refusal::Code::ProviderHomeProblem, inst->error ? inst->error->hint : std::string{})});
     return std::unexpected(CallError{std::format(
         "{}\n  help: {}", installError,
         install_failure_hint(inst->error, cfg_.xlingsHome(), provider->mirror()))});
@@ -1507,7 +1446,7 @@ Fetcher::install_path(std::string_view ns, std::string_view shortName,
         // with a matching short name -- `ocornut:imgui` resolving to
         // `compat-x-imgui` -- and install_path's contract is "the verdir for
         // THIS package", so the install was skipped and another package's
-        // tree read in its place. See the header of mcpp.fallback.legacy_dirs
+        // tree read in its place. See the header of mcpp.compat.legacy_dirs
         // for why version alignment is what made it reachable.
         if (auto legacy = mcpp::provider::layout().legacy_install_dir(base, qname, shortName, acceptedPrefixes);
             !legacy.empty())

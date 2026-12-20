@@ -769,7 +769,9 @@ target/dist/hello-0.1.0-openkal/
 
 其余的腿逐条规划、一起构建（`Packed leg <triple>`）。启动器由平台的 `runner` 生成：POSIX 脚本以自身目录的上一级为
 包的根，按 `uname -m`（`x86_64`、`amd64` → `x86_64`；`aarch64`、`arm64` → `aarch64`）选择架构目录，Git Bash、MSYS 与
-Cygwin 的 shell 交给 `bin/<name>.exe`，以该目录中的映像与自身的参数启动运行器。携带运行器的包启动
+Cygwin 的 shell 交给 `bin/<name>.exe`，以该目录中的映像与自身的参数启动运行器。平台的运行器陈述 `argv0` 时（2026.12.20.1；
+docs/35），启动器把自己被启动时的名字告诉映像：POSIX 脚本的 `$0`（经链接启动时是链接的名字），Windows 启动器自己的
+`argv[0]`，因而按名字分派的程序可以经启动器的链接运行。携带运行器的包启动
 `libexec/<runner>/<os>-<arch>/` 中的运行器，本机没有时以状态 126 退出，写出本机与包所含的系统；不携带运行器的包在
 `PATH` 上查找。`<os>` 是系统表中 `uname -s` 一列与之相等的系统（`linux`、`macos`、`freebsd` 等）。`--all-programs`
 时包中每个程序都有自己的一对启动器 `bin/<name>` 与 `bin/<name>.exe`。Windows 启动器是为 `x86_64-windows-gnu` 构建的引擎的程序：从自身路径找到包，选本机
@@ -781,10 +783,15 @@ Cygwin 的 shell 交给 `bin/<name>.exe`，以该目录中的映像与自身的�
 `linux-aarch64` 取一个组合；`all`；缺省为本机系统），mcpp 构建不携带任何内容的平台载体 —— 一个像 `okrun` 一样运行
 其第一个参数所指映像的程序 —— 放入 `libexec/<runner>/<os>-<arch>/`。每个运行器在其行（`<arch>-linux-musl`、
 `<arch>-macos`、`<arch>-windows-gnu`）上以平台的托管安排构建，因此无论在哪台机器上打包结果都是同一个程序，不需要
-该系统的 SDK 与 C 运行时；Linux 的运行器为静态。本 mcpp 不构建程序的行（`x86_64-macos` 为 planned），以及平台的载体
-不存在的系统，不放入包并给出警告：未写 `hosts` 的载体就是运行器的程序，存在于运行器存在之处（`runner.hosts`；
+该系统的 SDK 与 C 运行时；Linux 的运行器为静态。平台服务的 planned 行（`x86_64-macos`）为它构建。本 mcpp 不构建程序的行，
+以及平台的载体不存在的系统，不放入包并给出警告：未写 `hosts` 的载体就是运行器的程序，存在于运行器存在之处（`runner.hosts`；
 openkal-platform 的不含 `windows-aarch64`，因此本 mcpp 能构建的 `aarch64-windows-gnu` 行不从它得到运行器）。在 Windows 主机上构建的映像与其他主机上的字节不同
 （#850）：树在 Linux 或 macOS 上打包。
+
+mcpp 自己的发布就是这种形态（2026.12.20.1+；[92](92-release.md)）：在一台 Linux 机器上
+`mcpp pack --target x86_64-openkal --target aarch64-openkal --mode self-contained --systems linux,macos,windows`
+得到 `mcpp-<version>-openkal-bundle.tar.gz`，即 `install.sh`、Homebrew、AUR、Nix 与 PyPI 安装的树；`--pkg-format okb`
+得到 `mcpp-<version>.okb`，即 xim 索引所指的包。
 
 **`all` 所指的是系统表（mcpp 2026.11.12.1+）。** 表中陈述的每个系统（`[[platform.system]]`，内置的或平台的），加上平台为该
 架构定义了行的系统。没有程序可构建的对写为未覆盖并附原因，其余照常打包。引擎不持有约定的系统，其程序按平台运行器为该宿主
@@ -795,8 +802,7 @@ openkal-platform 的不含 `windows-aarch64`，因此本 mcpp 能构建的 `aarc
 
 ```
       Packed target/dist/hello-0.1.0-openkal-bundle-all
-     Runs on linux-aarch64, linux-x86_64, macos-aarch64, windows-x86_64
- Not covered macos-x86_64 (no runner row: this mcpp builds no program for x86_64-macos)
+     Runs on linux-aarch64, linux-x86_64, macos-aarch64, macos-x86_64, windows-x86_64
 ```
 
 平台未声明 `runner.hosts` 时按每个系统 × 每个架构读取。在任何地方都不能运行的树（不携带运行器，平台的运行器组合
@@ -812,7 +818,8 @@ openkal-platform 的不含 `windows-aarch64`，因此本 mcpp 能构建的 `aarc
 从它写出各容器。列表只含同一棵树的容器 —— `tar`、`zip` 与提供者的格式 —— 不含 `dir` 与 `single-file`；列表要求
 `-o` 为目录；`--compress` 作用于其中的引擎容器，并以 `MCPP_PACK_COMPRESS` 传给提供者的格式（2026.11.3.1）：openkal-platform 的 `okb`
 在 `gzip` 下压缩存放其映像——磁盘上小的 okb，okrun 首次运行时展开到缓存——其余情况原样存放。okb 只含映像，因此格式只有 okb 的 self-contained 树被拒绝
-（`--pkg-format tar,okb`）。`mcpp run --pkg-format` 只接受一个格式。
+（`--pkg-format tar,okb`）。`mcpp run --pkg-format` 只接受一个格式。单独一个提供者的格式接受 `-o <文件>`，
+它唯一的产物以那个名字写出（2026.12.20.1+）；写出多个产物的提供者要求 `-o <目录>/`，给 `-o <文件>` 时被拒绝并写明这一点。
 
 ### 单文件包
 
@@ -852,7 +859,9 @@ mcpp pack --target openkal --pkg-format polyglot -o dist/
 # Runs on linux-x86_64, windows-x86_64, linux-aarch64, macos-aarch64
 ```
 
-Windows 程序在前，其 DOS 头中是一段 POSIX shell 脚本；其余系统的程序原样附在其后。Windows 把该文件作为程序本身启动，
+Windows 程序在前，其 DOS 头中是一段 POSIX shell 脚本；其余系统的程序原样附在其后。一个文件只含一个 Windows 程序：
+两种架构的腿与 `--systems all` 时为 x86_64 的程序，Windows 11 on ARM64 以转译运行它，`windows-aarch64` 被报告为未覆盖；
+`--pkg-format single-file` 把那个程序写为单独的文件（2026.12.20.1+）。Windows 把该文件作为程序本身启动，
 Authenticode 可以签名它。Linux 与 macOS 经 shell 启动它：`sh pg-0.1.0.exe`，或在 shell 中输入 `./pg-0.1.0.exe`（shell
 把内核拒绝执行的文件作为脚本运行）；直接以 `execve` 启动它的程序得到 `Exec format error`。脚本把本系统的程序复制到单文件
 缓存 `<cache>/mcpp/single-file/<程序的 sha256>/`，规则与原生单文件相同（独立的临时名、`.mcpp-complete`、不替换的改名、

@@ -40,7 +40,7 @@ export namespace mcpp::pm {
 // xpkg.lua's `xpm.<key>` uses these names. (Distinct from
 // `kCurrentPlatform` in cli.cppm, which is the [toolchain] table key —
 // "macos" vs "macosx".)
-inline constexpr std::string_view kXpkgPlatform = mcpp::toolchain::platform::xpkg_platform;
+inline const std::string_view kXpkgPlatform = mcpp::toolchain::platform::xpkg_platform();
 
 // Returns true if `v` is a SemVer constraint (caret, tilde, range, glob,
 // `*`, or empty) rather than a literal exact version. Empty counts as
@@ -131,7 +131,7 @@ resolve_semver(std::string_view ns, std::string_view shortName,
         // registry (or a not-yet-cloned git index) is what would have answered.
         // A project `[indices] path = …` is whatever the user has on disk, and
         // telling them to refresh it sends them nowhere.
-        auto* idx = route.find_for_ns(ns);
+        auto* idx = route.find_for({ .namespace_ = std::string(ns), .shortName = std::string(shortName) });
         const bool refreshable = !idx || idx->is_builtin() || !idx->is_local();
         return std::unexpected(std::format(
             "dependency '{}' has SemVer constraint '{}' but no readable index "

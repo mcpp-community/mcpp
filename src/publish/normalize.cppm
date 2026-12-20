@@ -230,13 +230,15 @@ struct Walk {
                 defs = cur->second.as_table();
             bool write = false;
             for (auto const& [name, value] : s.defines) {
-                t::Value want = value.integer ? t::Value{value.integerValue}
+                t::Value want = value.undefined ? t::Value{false}
+                              : value.integer ? t::Value{value.integerValue}
                                               : t::Value{value.text};
                 auto have = defs.find(name);
                 const bool same = have != defs.end()
-                    && ((value.integer && have->second.is_int()
-                         && have->second.as_int() == value.integerValue)
-                        || (!value.integer && have->second.is_string()
+                    && ((value.undefined && have->second.is_bool() && !have->second.as_bool())
+                        || (!value.undefined && value.integer && have->second.is_int()
+                            && have->second.as_int() == value.integerValue)
+                        || (!value.undefined && !value.integer && have->second.is_string()
                             && have->second.as_string() == value.text));
                 if (!same) {
                     defs[name] = std::move(want);
@@ -448,6 +450,19 @@ normalize_for_publish(const std::filesystem::path&           packageDir,
                     if (!bt) return std::unexpected(std::format(
                         "{}: `build` is not a table", manifestPath.string()));
                     (*bt)[key] = string_array(dirs);
+                    changed = true;
+                } else if (key == "cxx_runtime"
+                           && (!w.cxxRuntimeTests.empty() || !w.cxxRuntimeShared.empty())) {
+                    // The per-role form the workspace wrote (mcpp#1091), as a table.
+                    auto* bt = build_table();
+                    if (!bt) return std::unexpected(std::format(
+                        "{}: `build` is not a table", manifestPath.string()));
+                    if (bt->contains(key)) continue;
+                    t::Table roles;
+                    if (!b.cxxRuntime.empty())       roles["default"] = t::Value{b.cxxRuntime};
+                    if (!b.cxxRuntimeTests.empty())  roles["tests"]   = t::Value{b.cxxRuntimeTests};
+                    if (!b.cxxRuntimeShared.empty()) roles["shared"]  = t::Value{b.cxxRuntimeShared};
+                    (*bt)[key] = t::Value{std::move(roles)};
                     changed = true;
                 } else if (auto const* f = std::get_if<std::string BC::*>(&row.field)) {
                     if ((w.**f).empty()) continue;

@@ -39,9 +39,6 @@ std::optional<std::filesystem::path> find_msvc_tools_dir();
 // Find MSVC STL's std.ixx module source file.
 std::optional<std::filesystem::path> find_std_module_source();
 
-// Find cl.exe (for future MSVC toolchain support).
-std::optional<std::filesystem::path> find_cl();
-
 // Lowest -std= level MSVC STL builds the `std` module at.
 //
 // microsoft/STL#3945 ("Supporting `import std;` in C++20") was fixed by
@@ -579,40 +576,27 @@ std::optional<ToolsetChoice> default_system_choice() {
 } // namespace
 
 std::optional<std::filesystem::path> find_vs_install_path() {
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (auto c = default_system_choice()) return c->vsRoot;
     }
     return std::nullopt;
 }
 
 std::optional<std::filesystem::path> find_msvc_tools_dir() {
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (auto c = default_system_choice()) return c->toolsDir;
     }
     return std::nullopt;
 }
 
 std::optional<std::filesystem::path> find_std_module_source() {
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         auto tools = find_msvc_tools_dir();
         if (!tools) return std::nullopt;
 
         auto stdIxx = *tools / "modules" / "std.ixx";
         if (std::filesystem::exists(stdIxx))
             return stdIxx;
-    }
-    return std::nullopt;
-}
-
-std::optional<std::filesystem::path> find_cl() {
-    if constexpr (mcpplibs::os::is_windows) {
-        auto tools = find_msvc_tools_dir();
-        if (!tools) return std::nullopt;
-
-        // cl.exe is at <tools>/bin/Hostx64/x64/cl.exe
-        auto cl = *tools / "bin" / "Hostx64" / "x64" / "cl.exe";
-        if (std::filesystem::exists(cl))
-            return cl;
     }
     return std::nullopt;
 }
@@ -1090,7 +1074,7 @@ std::vector<VsInstance> parse_vswhere_text(std::string_view text) {
 
 std::vector<VsInstance> enumerate_vs_instances() {
     std::vector<VsInstance> out;
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         auto add = [&](VsInstance inst) {
             for (auto const& e : out)
                 if (same_root(e.root, inst.root)) return;
@@ -1130,7 +1114,7 @@ std::vector<VsInstance> enumerate_vs_instances() {
 
 MsvcEnvSnapshot msvc_env_snapshot() {
     MsvcEnvSnapshot env;
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (auto v = mcpp::invocation::get("VCToolsInstallDir")) env.vcToolsInstallDir = *v;
         if (auto v = mcpp::invocation::get("VSINSTALLDIR")) {
             env.vsInstallDir = *v;
@@ -1166,14 +1150,13 @@ system_installation_matching(std::string_view version, const ToolsetNeeds& needs
 }
 
 std::optional<MsvcInstallation> detect_installation() {
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         auto choice = select_system_toolset(enumerate_vs_instances(), msvc_env_snapshot(),
                                             "system", ToolsetNeeds{});
         if (!choice) return std::nullopt;
         return installation_from_tools_dir(choice->vsRoot, choice->toolsDir);
-    } else {
-        return std::nullopt;
     }
+    return std::nullopt;
 }
 
 std::vector<std::filesystem::path>
@@ -1349,6 +1332,8 @@ std::vector<std::filesystem::path> machine_sdk_roots() {
             if (e.lexically_normal() == n) return;
         out.push_back(std::move(n));
     };
+    // Native Windows only: an ok image reaches no Win32 function, and mcpplibs.os leaves the
+    // code pages, long paths, the registry and the drives undefined there (okrun's affair).
     if constexpr (mcpplibs::os::is_windows)
         add(mcpplibs::os::windows::machine_registry_path(L"SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots",
                                                          L"KitsRoot10"));
@@ -1361,7 +1346,7 @@ std::vector<std::filesystem::path> machine_sdk_roots() {
 
 MsvcProbe probe_msvc() {
     MsvcProbe p;
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         for (auto const& inst : enumerate_vs_instances()) p.visualStudio.push_back(inst.root);
         p.stl = find_std_module_source().has_value();
         p.sdk = find_windows_sdk();
@@ -1461,18 +1446,17 @@ SdkChoice resolve_sdk_for(const std::filesystem::path& clPath) {
 }
 
 bool has_usable_msvc() {
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // Both, deliberately — see the declaration for why either half alone is
         // a trap. Order matters only for cost: the STL probe short-circuits the
         // SDK directory scan on machines with no Visual Studio at all.
         return find_std_module_source().has_value() && find_windows_sdk().has_value();
-    } else {
-        return false;
     }
+    return false;
 }
 
 bool msvc_available_here([[maybe_unused]] const std::filesystem::path& pkgsDir) {
-    if constexpr (mcpplibs::os::is_windows) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         if (has_usable_msvc()) return true;
         // A managed toolset is just as usable, and asking the machine about it
         // gets the wrong answer. Any installed version whose cl.exe resolves
@@ -1487,9 +1471,8 @@ bool msvc_available_here([[maybe_unused]] const std::filesystem::path& pkgsDir) 
                                 /*identifyVersion=*/false)) return true;
         }
         return false;
-    } else {
-        return false;
     }
+    return false;
 }
 
 std::vector<EnvVar> build_env_for_cl(const std::filesystem::path& clPath,

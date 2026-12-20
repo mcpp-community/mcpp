@@ -153,7 +153,7 @@ jobs:
           RETRY="$GITHUB_WORKSPACE/.github/tools/git_clone_retry.sh"
           index=$("$RETRY" --rev main https://github.com/mcpp-community/mcpp-index)
           runtime=$("$RETRY" --rev "$OPENKAL_BRANCH" \
-            https://github.com/mcpplibs/openkal-llvm-runtime)
+            https://github.com/openkal-org/openkal-llvm-runtime)
           # The `run` job's comparison already refuses a SHA that is not 40 hex;
           # this refuses to PIN one, so a mis-resolution fails here, in 10
           # seconds, rather than as four builds of four different trees.
@@ -270,7 +270,7 @@ jobs:
           # for the run that paid for it.
           "$GITHUB_WORKSPACE/.github/tools/git_clone_retry.sh" \
             --commit "$RUNTIME_SHA" \
-            https://github.com/mcpplibs/openkal-llvm-runtime "$RUNNER_TEMP/okl"
+            https://github.com/openkal-org/openkal-llvm-runtime "$RUNNER_TEMP/okl"
           "$GITHUB_WORKSPACE/.github/tools/git_clone_retry.sh" \
             --commit "$INDEX_SHA" \
             https://github.com/mcpp-community/mcpp-index "$RUNNER_TEMP/openkal-index"
@@ -663,7 +663,6 @@ jobs:
         run: |
           set -euo pipefail
           export MCPP="$MCPP_UNDER_TEST"
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           # Directly rather than through run_all.sh: it accepts no filter, and
           # it exits 0 on a skip — which is the condition this job exists to
           # detect.
@@ -771,7 +770,6 @@ jobs:
 
       - name: Native platform and graph stack
         env:
-          MCPP_VENDORED_XLINGS: ${{ env.XLINGS_BIN }}
           MCPP_E2E_EXPECT_ARCH: aarch64
           MCPP_E2E_LLVM_VERSION: 23.1.3
         run: |

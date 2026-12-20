@@ -369,6 +369,69 @@ main = "src/main.c"
         expect(e2e::contains(s::text(why), "(no assignable macro)")) << s::text(why);
     };
 
+    "a macro whose default is false is undefined until an edge writes it"_test = [] {
+        // mcpp#1096: `default = false` puts "undefined" in the macro's domain. Nobody writes
+        // it: no -D on the library or the consumer. An edge writes a value: the library and the
+        // consumer (interface) are compiled with it. A macro whose default is a value is always
+        // defined, so `false` for it is refused.
+        const auto tmp = s::case_dir();
+        s::project lib{tmp / "cfgh", {{"src/cfgh.cppm", R"(export module cfgh;
+export int configured() {
+#ifdef USER_CONFIG
+    return 1;
+#else
+    return 0;
+#endif
+}
+)"}}};
+        lib.write("mcpp.toml", R"([package]
+name    = "cfgh"
+version = "0.1.0"
+
+[defines.USER_CONFIG]
+type    = "string"
+default = false
+scope   = "interface"
+
+[targets.cfgh]
+kind = "lib"
+)");
+        const auto main = R"(import cfgh;
+int main() {
+#ifdef USER_CONFIG
+    return configured() == 1 ? 0 : 1;
+#else
+    return configured() == 0 ? 0 : 1;
+#endif
+}
+)";
+        s::project app{tmp / "app", {{"mcpp.toml", app_manifest("cfgh = { path = \"../cfgh\" }\n")},
+                                     {"src/main.cpp", main}}};
+        expect(fatal(e2e::succeeded(app.mcpp({"build"}, cdb)))) << "the undefined default did not build";
+        expect(!has_word(command_of(app, "cfgh.cppm"), "USER_CONFIG")) << "an undefined macro was defined";
+        expect(!has_word(command_of(app, "main.cpp"), "USER_CONFIG")) << "an undefined macro was published";
+        expect(e2e::succeeded(run_built(app))) << "the library observed a definition";
+        auto why = app.mcpp({"why", "defines"});
+        expect(fatal(e2e::succeeded(why))) << s::text(why);
+        expect(e2e::contains(s::text(why), "mcpplibs.cfgh USER_CONFIG = false  (default)")) << s::text(why);
+
+        app.write("mcpp.toml", app_manifest("cfgh = { path = \"../cfgh\", defines = { USER_CONFIG = \"custom\" } }\n"));
+        expect(fatal(e2e::succeeded(app.mcpp({"build"}, cdb)))) << "the written value did not build";
+        expect(has_word(command_of(app, "cfgh.cppm"), "USER_CONFIG=custom")) << "the library missed the value";
+        expect(has_word(command_of(app, "main.cpp"), "USER_CONFIG=custom")) << "the consumer missed the value";
+        expect(e2e::succeeded(run_built(app))) << "the library did not observe the definition";
+
+        write_buf(tmp / "buf", "interface");
+        s::project refused{tmp / "refused", {{"src/main.cpp", "int main() { return 0; }\n"}}};
+        refused.write("mcpp.toml", app_manifest("buf = { path = \"../buf\", defines = { BUF = false } }\n"));
+        e2e::expect_diagnostic("\\[define-value\\]");
+        auto value = refused.mcpp({"build"});
+        expect(fatal(failed(value))) << s::text(value);
+        expect(e2e::contains(s::text(value), "[define-value] app writes BUF = false for mcpplibs.buf, and its "
+                                             "default is a value, so it is always defined"))
+            << s::text(value);
+    };
+
     "an unknown macro, a value outside its range, and a type the package cannot own"_test = [] {
         const auto tmp = s::case_dir();
         write_buf(tmp / "buf", "interface");

@@ -910,6 +910,66 @@ int main() {
         expect(eq(val(*again, "runtime"), std::string("host-coupled"))) << "B6: the stated contract";
     };
 
+    "1101 a build program's output directory names its package's instance"_test[s::gcc] = [] {
+        // mcpp#1101, design 2026-12-18 D15. A package outside the project whose build program
+        // writes a partition runs in a directory of the home named by what the program read; two
+        // values of a variable it names are two directories. Compiled in the project, the package
+        // was one instance whatever directory its partition came from: one BMI path written from
+        // two places, which an importer compiled against the other read with a CRC mismatch. The
+        // program's directory names the instance, so the two values have two BMI directories.
+        //
+        // The program names its variable on its first run, and a program is held in the directory
+        // of the values it named once the name list exists (design 2026-12-08, mcpp#1065): the
+        // first run's directory does not carry the value, the later ones do. Three runs (a, b, a)
+        // in a new home are three directories, two of them a's; in a home that already holds the
+        // list they are two. The case has a home of its own, and states what D15 holds: no
+        // instance is written from two values, and the two values are two instances.
+        s::own_home(s::home::linked);
+        const auto tmp = s::case_dir();
+        s::project{tmp / "gen", {
+            {"mcpp.toml", "[package]\nname    = \"s1101gen\"\nversion = \"0.1.0\"\n[targets.s1101gen]\nkind = \"lib\"\n"},
+            {"src/gen.cppm", "export module s1101gen;\nexport import :part;\nexport int gen_v() { return part_v(); }\n"},
+            {"build.mcpp", R"cpp(import std;
+import mcpp;
+int main() {
+    mcpp::rerun_if_env_changed("S1101_FLAVOR");
+    const char* flavor = std::getenv("S1101_FLAVOR");
+    const std::string p = std::string(mcpp::out_dir()) + "/part.cppm";
+    std::ofstream(p) << "export module s1101gen:part;\nexport int part_v() { return "
+                     << (flavor && std::string_view(flavor) == "b" ? 2 : 1) << "; }\n";
+    mcpp::generated(p.c_str());
+    return 0;
+}
+)cpp"}}};
+        s::project app{tmp / "app", {
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ns1101gen = { path = \"../gen\" }\n"},
+            {"src/main.cpp", "import s1101gen;\nimport std;\nint main() { std::println(\"value {}\", gen_v()); }\n"}}};
+        for (auto [flavor, value] : {std::pair{"a", "value 1"}, std::pair{"b", "value 2"}, std::pair{"a", "value 1"}}) {
+            auto r = app.mcpp({"run"}, {.env = {{"S1101_FLAVOR", flavor}, {"MCPP_BUILD_CACHE", "local"}}});
+            expect(fatal(e2e::succeeded(r))) << flavor << ": " << s::text(r);
+            expect(e2e::contains(r.out, value)) << flavor << ": " << s::text(r);
+        }
+        // The value each instance's partition was compiled from: the source a GCC BMI names in its
+        // README, which is the program directory's part.cppm.
+        std::map<std::string, std::set<std::string>> values;
+        std::string found;
+        for (const auto& f : s::find_files(app.at("target"), "s1101gen-part\\.gcm")) {
+            const auto bytes = s::read_file(f);
+            const auto at = bytes.find("source: ");
+            const auto source = at == std::string::npos ? std::string() : bytes.substr(at + 8, bytes.find('\0', at) - at - 8);
+            expect(fatal(!source.empty() && fs::is_regular_file(source))) << f.generic_string() << " names no source it was compiled from";
+            const auto value = s::read_file(source).contains("return 2") ? "b" : "a";
+            values[f.parent_path().filename().generic_string()].insert(value);
+            found += "\n  " + f.generic_string() + " <- " + source + " (" + value + ")";
+        }
+        std::set<std::string> seen;
+        for (const auto& [instance, of] : values) {
+            expect(eq(of.size(), std::size_t{1})) << "instance " << instance << " was written from two values:" << found;
+            seen.insert(of.begin(), of.end());
+        }
+        expect(eq(seen, std::set<std::string>{"a", "b"})) << "the two values are not two instances:" << found;
+    };
+
     "958 a build program runs again when its output is gone"_test[s::gcc] = [] {
         // A cached run is replayed only while what the program wrote is there: with its include
         // directory deleted, a replay would hand the compile an empty directory, so the program

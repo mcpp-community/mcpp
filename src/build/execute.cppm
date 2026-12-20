@@ -26,6 +26,7 @@ import mcpp.build.refusal;         // a set member its platform does not serve
 import mcpp.freestanding.runner;
 import mcpp.platform;
 import nlohmann.json;   // the plan event's platform objects
+import mcpp.libs.json_fields;      // the --message-format json records' strings
 import mcpp.build.runner_lookup;    // #544: where the runner's program is
 import mcpp.home;                   // config.toml, for the machine's default toolchain
 import mcpp.libs.toml;
@@ -50,6 +51,7 @@ import mcpp.build.runtime_validation;
 import mcpp.bmi_cache;
 import mcpp.bmi_cache.maintenance;  // dir_size + human_bytes, for `clean --stale`
 import mcpp.manifest;
+import mcpp.config;               // a project's path index, which the fast path sweeps
 import mcpp.source_kind;
 import mcpp.modgraph.scanner;
 import mcpp.toolchain.post_install;
@@ -286,7 +288,7 @@ std::expected<Opened, std::string> open(const fs::path& archive, const fs::path&
         return std::unexpected(std::format("no test archive at {}", archive.string()));
     fs::remove_all(into, ec);
     fs::create_directories(into, ec);
-    auto root = mcpp::pack::distribution::unpack(archive, into);
+    auto root = mcpp::pack::distribution::unpack(archive, into, mcpp::pack::distribution::Names::here);
     if (!root) return std::unexpected(root.error());
     std::ifstream in(*root / std::string(kManifestName), std::ios::binary);
     auto doc = nlohmann::json::parse(in, nullptr, false);
@@ -1202,7 +1204,7 @@ enum class Child { Test, Run };
 std::vector<std::filesystem::path> child_path_dirs(const mcpp::build::BuildContext& ctx, Child child) {
     auto dirs = ctx.xlingsDepBinDirs;
     auto environmentBin = ctx.statedEnvironmentBin;
-    if constexpr (!mcpplibs::os::is_windows)
+    if (mcpplibs::os::host() != mcpplibs::os::platform::windows)
         if (environmentBin.empty() && child == Child::Test)
             if (auto environment = mcpp::provider::environment_of(ctx.tc.binaryPath))
                 if (std::error_code ec; std::filesystem::exists(*environment / "bin", ec))
@@ -1580,7 +1582,7 @@ bool runner_exists_here(const mcpp::manifest::platform::Runner& r) {
     if (!r.hostsSet || r.origin.tier == T::Manifest || r.origin.tier == T::Config
         || r.origin.tier == T::Env)
         return true;
-    const auto here = std::format("{}-{}", mcpp::toolchain::platform::name,
+    const auto here = std::format("{}-{}", mcpp::toolchain::platform::name(),
                                                          mcpp::toolchain::platform::host_arch);
     return std::ranges::contains(r.hosts, here) || std::ranges::contains(r.hosts, std::string("*"));
 }
@@ -1620,7 +1622,7 @@ ExecutionHost locate_run_under(const mcpp::build::BuildContext& ctx, std::string
     if (!found.program) {
         h.error = std::format(
             "{}\n       `run_under` comes from {}. Install the program (for example through "
-            "[xlings.workspace]), override it on this machine with {}=<argv>, or clear it "
+            "[xlings.dependencies]), override it on this machine with {}=<argv>, or clear it "
             "with {}=none.",
             mcpp::build::runner_lookup::not_found_message(tripleKey, h.prefix.front(), found.searched),
             ctx.runUnderOrigin, std::format("MCPP_TARGET_{}_RUN_UNDER", [&] {
@@ -1863,7 +1865,7 @@ std::string other_hosts_note(const RunnerChoice& c) {
     for (auto const& h : c.otherHosts) hosts += (hosts.empty() ? "" : ", ") + h;
     return std::format("\n       The runner stated for {} exists for {}, not for this {} host (runner.hosts).",
                        c.tripleKey, hosts,
-                       std::format("{}-{}", mcpp::toolchain::platform::name,
+                       std::format("{}-{}", mcpp::toolchain::platform::name(),
                                                           mcpp::toolchain::platform::host_arch));
 }
 std::optional<std::string> unreachable_execution(const mcpp::build::BuildContext& ctx,
@@ -2547,12 +2549,72 @@ bool patches_newer_than(const std::filesystem::path& manifestPath,
     return false;
 }
 
+// A project's own path index is read where it is (docs/25), and no edge of
+// build.ninja reads it: a descriptor added, edited or removed there changes
+// what the plan resolves -- an overlay serves what it holds (mcpp#1080) --
+// and the fast path replayed the plan made before the edit. A file or a
+// directory newer than the graph falls through to prepare.
+bool indices_newer_than(const std::filesystem::path& projectRoot,
+                        std::filesystem::file_time_type ninjaTime) {
+    const auto manifestPath = projectRoot / "mcpp.toml";
+    {
+        std::ifstream in(manifestPath, std::ios::binary);
+        if (!in) return false;
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        if (text.find("indices") == std::string::npos) return false;
+    }
+    auto m = mcpp::manifest::load(manifestPath, {.insideWorkspace = true});
+    if (!m) return true;   // prepare_build reports it
+    std::error_code ec;
+    for (auto const& [name, spec] : m->indices) {
+        if (!spec.is_local()) continue;
+        const auto root = mcpp::config::resolve_project_index_path(projectRoot, spec);
+        if (std::filesystem::last_write_time(root, ec) > ninjaTime && !ec) return true;
+        ec.clear();
+        for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
+             !ec && it != std::filesystem::recursive_directory_iterator{}; it.increment(ec))
+            if (std::filesystem::last_write_time(it->path(), ec) > ninjaTime) return true;
+        ec.clear();
+    }
+    return false;
+}
+
+// A project file of xlings is the environment (`[xlings] subos = { path }`, design 2026-12-18 §5.7):
+// the declaration and its lock are read by prepare -- a lock that no longer satisfies the file is
+// refused there -- and no edge of build.ninja reads them. The files, and their directory (a lock
+// written or removed), newer than the graph fall through to prepare.
+bool environment_file_newer_than(const std::filesystem::path& projectRoot,
+                                 std::filesystem::file_time_type ninjaTime) {
+    const auto manifestPath = projectRoot / "mcpp.toml";
+    {
+        std::ifstream in(manifestPath, std::ios::binary);
+        if (!in) return false;
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        // `subos` is mcpp's own manifest key (`[xlings] subos`), tested before the manifest is read.
+        if (text.find("subos") == std::string::npos) return false;  // provider-boundary-ok: a manifest key
+    }
+    auto m = mcpp::manifest::load(manifestPath, {.insideWorkspace = true});
+    if (!m) return true;   // prepare_build reports it
+    if (m->xlings.subosFile.empty()) return false;
+    const auto declaration = (projectRoot / m->xlings.subosFile).lexically_normal();
+    std::error_code ec;
+    for (const auto& f : {declaration, declaration.parent_path(),
+                          declaration.parent_path() / (declaration.stem().string() + ".lock")}) {
+        const auto at = std::filesystem::last_write_time(f, ec);
+        if (!ec && at > ninjaTime) return true;
+        ec.clear();
+    }
+    return false;
+}
+
 bool sources_newer_than(const std::filesystem::path& projectRoot,
                         std::filesystem::file_time_type ninjaTime,
                         const std::vector<std::filesystem::path>& resourceScripts,
                         const mcpp::ExtensionTable& extTable) {
     std::error_code ec;
     if (patches_newer_than(projectRoot / "mcpp.toml", ninjaTime)) return true;
+    if (indices_newer_than(projectRoot, ninjaTime)) return true;
+    if (environment_file_newer_than(projectRoot, ninjaTime)) return true;
     // The root build.mcpp is a build input too — its directives shape
     // build.ninja (flags, generated/selected sources). A changed program must
     // abandon the fast path and fall through to prepare_build, where the
@@ -4167,6 +4229,7 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
             childEnv.push_back(std::move(kv));
     // The child's PATH, as a build program's and a test's (mcpp#926).
     if (auto pathVal = child_path_of(ctx, Child::Run); !pathVal.empty()) childEnv.emplace_back("PATH", pathVal);
+    for (auto const& kv : ctx.statedEnvironmentVars) childEnv.push_back(kv);
     if (choice.tmpl.empty() && host.prefix.empty() && !print_launch_flag())
         note_missing_interpreter(ctx, exe, childEnv);
     run_separator();
@@ -4445,7 +4508,7 @@ export int build_run_target(const std::optional<std::string>& targetName,
         }
         const auto file = outcome.artifacts.front();
         std::vector<std::string> argv;
-        if (format == "polyglot" && !mcpplibs::os::is_windows) argv.push_back("sh");
+        if (format == "polyglot" && (mcpplibs::os::host() != mcpplibs::os::platform::windows)) argv.push_back("sh");
         argv.push_back(file.string());
         for (auto const& a : passthrough) argv.push_back(a);
         yield_terminal();
@@ -4792,28 +4855,6 @@ export struct WorkspaceTestHooks {
     std::function<void(std::size_t, const std::string&, int, const TestRunSummary&)> end;
 };
 
-// Minimal JSON string escaping for the --message-format json records. Same
-// shape as json_escape in cmd_xpkg.cppm — kept local (15 lines) rather than
-// shared across the cli/build module boundary.
-static std::string test_json_escape(std::string_view s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n";  break;
-            case '\r': out += "\\r";  break;
-            case '\t': out += "\\t";  break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20)
-                    out += std::format("\\u{:04x}", static_cast<unsigned char>(c));
-                else out += c;
-        }
-    }
-    return out;
-}
-
 // A test's result, as the records and the summary read it.
 struct TestResult {
     std::string name;
@@ -5011,7 +5052,7 @@ void write_mtest_store(const std::filesystem::path& dir, const std::vector<TestR
     }
     json run{{"schema", "mtest.run/1"}, {"id", id}, {"started", iso(started)}, {"finished", iso(finished)},
              {"status", failed ? "fail" : "pass"},
-             {"system", std::string(mcpplibs::os::name(mcpplibs::os::PLATFORM))},
+             {"system", std::string(mcpplibs::os::name(mcpplibs::os::host()))},
              {"arch", std::string(mcpplibs::os::name(mcpplibs::os::ARCH))}, {"machine", machine_class()},
              {"processors", mcpplibs::os::machine::processors().logical},
              {"memory", mcpplibs::os::machine::memory().value_or(0)}, {"budget", jobs},
@@ -5273,20 +5314,45 @@ static std::string part_label(const std::filesystem::path& root, const std::file
     return file.stem().generic_string();
 }
 
-static bool test_matches(const LinkUnit& lu, const std::vector<std::string>& filters) {
-    if (filters.empty()) return true;
-    const auto root = part_root(lu.ownSources);
-    return std::ranges::any_of(filters, [&](const std::string& filter) {
-        if (lu.targetName.find(filter) != std::string::npos) return true;
-        return std::ranges::any_of(lu.ownSources, [&](const std::filesystem::path& f) {
-            return std::format("{}/{}", lu.targetName, part_label(root, f)).find(filter) != std::string::npos;
-        });
+// THE PATTERNS OF A SELECTION (SPEC-017 §2). A pattern selects the tests and
+// parts whose name contains it; a pattern that begins with `!` leaves out those
+// whose name contains the rest (mcpp#1087), as a `!` glob of `[test] discover`
+// leaves out files. Beside other patterns it narrows what they select; alone it
+// selects everything else. A program whose own name is left out is not built.
+static bool excludes(std::string_view f) { return f.size() > 1 && f.front() == '!'; }
+
+static bool left_out(const std::vector<std::string>& filters, std::string_view name) {
+    return std::ranges::any_of(filters, [&](const std::string& f) {
+        return excludes(f) && name.find(std::string_view(f).substr(1)) != std::string_view::npos;
     });
 }
 
-// Whether `name` is selected: one of the patterns is a substring of it, or there is none.
+// The patterns that select (`!` ones are not among them); none: every name.
+static bool named_by(const std::vector<std::string>& filters, std::string_view name) {
+    bool any = false;
+    for (const auto& f : filters) {
+        if (excludes(f)) continue;
+        any = true;
+        if (name.find(f) != std::string_view::npos) return true;
+    }
+    return !any;
+}
+
+static bool test_matches(const LinkUnit& lu, const std::vector<std::string>& filters) {
+    if (filters.empty()) return true;
+    if (left_out(filters, lu.targetName)) return false;
+    if (named_by(filters, lu.targetName)) return true;
+    const auto root = part_root(lu.ownSources);
+    return std::ranges::any_of(lu.ownSources, [&](const std::filesystem::path& f) {
+        const auto part = std::format("{}/{}", lu.targetName, part_label(root, f));
+        return !left_out(filters, part) && named_by(filters, part);
+    });
+}
+
+// Whether `name` is selected: no `!` pattern leaves it out, and one of the
+// other patterns is a substring of it, or there is none.
 static bool selected_by(const std::vector<std::string>& filters, std::string_view name) {
-    return filters.empty() || std::ranges::any_of(filters, [&](const std::string& f) { return name.find(f) != std::string_view::npos; });
+    return !left_out(filters, name) && named_by(filters, name);
 }
 
 // The patterns as a command line wrote them, for a message and the store's record.
@@ -5561,7 +5627,7 @@ static int select_by_change(TestBuild& tb, const TestOptions& testOpts, bool jso
         std::string tests;
         for (auto const& [name, why] : a.tests)
             tests += std::format("{}{{\"test\":\"{}\",\"why\":\"{}\"}}", tests.empty() ? "" : ",",
-                                 test_json_escape(name), test_json_escape(why));
+                                 mcpp::libs::json_fields::escaped(name), mcpp::libs::json_fields::escaped(why));
         std::println("{{\"affected\":[{}],\"of\":{},\"changed\":{}}}", tests, total, paths.size());
     } else {
         mcpp::ui::info("Affected", std::format("{} of {} test{} by {} changed path{}", a.tests.size(), total,
@@ -5797,7 +5863,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
     // test needing `[runtime] library_dirs` passes on Linux/Windows and fails
     // here with a dyld error that names neither the cause nor the platform —
     // so say it out loud rather than leaving the difference silent.
-    if constexpr (mcpplibs::os::is_macos) {
+    if (mcpplibs::os::host() == mcpplibs::os::platform::macos) {
         if (runtimeEnvKey.empty() && hasRuntimeDirs) {
             mcpp::diag::warning("test/runtime-path",
                 "macOS does not inject a runtime library path for test binaries "
@@ -6549,6 +6615,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
 
         // The child's PATH, as a build program's and a run's (mcpp#926).
         if (auto pathVal = child_path_of(*ctx, Child::Test); !pathVal.empty()) childEnv.emplace_back("PATH", pathVal);
+        for (auto const& kv : ctx->statedEnvironmentVars) childEnv.push_back(kv);
 
         // Said once for the build, before any test runs: every test of one
         // build is executed the same way, so one script's missing interpreter
@@ -6965,7 +7032,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                         const std::vector<std::string> whose{within};
                         part.declaredSecs = declared(within.empty() ? &ids : &whose);
                     }
-                    if (!whole && !selected_by(testOpts.filters, part.name)) continue;
+                    if (left_out(testOpts.filters, part.name) || (!whole && !selected_by(testOpts.filters, part.name))) continue;
                     part.protocolDir = r.protocolDir / "split" / std::to_string(n++);
                     std::error_code ec;
                     std::filesystem::create_directories(part.protocolDir, ec);
@@ -7061,8 +7128,8 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                      "\"not_run\":{},\"not_run_reason\":\"{}\","
                      "\"built\":{},"
                      "\"elapsed_ms\":{},\"build_ms\":{},\"run_ms\":{}{}}}}}",
-                     test_json_escape(memberName), passed, failed,
-                     notRun, test_json_escape(notRunReason), built,
+                     mcpp::libs::json_fields::escaped(memberName), passed, failed,
+                     notRun, mcpp::libs::json_fields::escaped(notRunReason), built,
                      summary.elapsedMs, summary.buildMs, summary.runMs, group);
         std::fflush(libc::stdout());
         return rc;
@@ -7223,11 +7290,24 @@ int write_test_archive(const TestOptions& o, std::span<const ArchiveLeg> legs) {
             // The files of the test's member, placed in its product directory.
             std::vector<std::pair<std::string, fs::path>> carried;
             with_member(*l.ctx, lu.memberOf, [&] { carried = runtime_files_for(*l.ctx, exe, lu.memberOf); });
+            std::set<std::string> placed;
             for (auto const& [dest, source] : carried) {
                 // A file the program reads above its own directory goes beside
-                // it under its own name: the archive keeps one directory per test.
+                // it under its own name, as a shared library must: the archive
+                // keeps one directory per test. A second file of that name (two
+                // packages' `licenses/<package>/LICENSE.txt`) keeps its path less
+                // the steps up, below the test's directory. A name is the same
+                // as the archive's reader compares it, case aside: mwrap's
+                // notices hold `LICENSE.txt` (imgui) and `LICENSE.TXT`
+                // (freetype), and the archive refused itself as holding one twice.
                 const bool above = dest.starts_with("../");
-                const auto where = above ? fs::path(dest).filename().generic_string() : dest;
+                std::string where = above ? fs::path(dest).filename().generic_string() : dest;
+                if (above && placed.contains(mcpp::pack::distribution::member_key(where))) {
+                    std::string_view below = dest;
+                    while (below.starts_with("../")) below.remove_prefix(3);
+                    where = std::string(below);
+                }
+                placed.insert(mcpp::pack::distribution::member_key(where));
                 t.files.push_back(ta::test_dest(l.triple, lu.targetName, where));
                 copies.push_back({source, t.files.back()});
             }
@@ -7283,7 +7363,7 @@ export int run_test_archive(std::span<const std::string> passthrough, BuildOverr
     int passed = 0, failed = 0, notRun = 0, notReached = 0;
     std::vector<std::string> reasons;
     for (auto const& leg : opened->manifest.legs) {
-        if (json) std::println("{{\"leg\":{{\"triple\":\"{}\"}}}}", test_json_escape(leg.triple));
+        if (json) std::println("{{\"leg\":{{\"triple\":\"{}\"}}}}", mcpp::libs::json_fields::escaped(leg.triple));
         else mcpp::ui::info("Testing", std::format("on {} (from {})", leg.triple, testOpts.archive.string()));
         auto ctx = prepare_configuration(leg.triple, PrepareIntent::RunBuilt);
         if (!ctx) {
@@ -7335,9 +7415,9 @@ export int run_test_archive(std::span<const std::string> passthrough, BuildOverr
             // parts the run divides and selects after listing; an archive does not carry the
             // files a part is named by (design 2026-11-20 §5.14).
             const bool names_part = std::ranges::any_of(testOpts.filters, [&](const std::string& f) {
-                return f.starts_with(t.name + "/");
+                return !excludes(f) && f.starts_with(t.name + "/");
             });
-            if (!names_part && !selected_by(testOpts.filters, t.name)) continue;
+            if (left_out(testOpts.filters, t.name) || (!names_part && !selected_by(testOpts.filters, t.name))) continue;
             TestRunnable r;
             r.name = t.name;
             r.program = (opened->root / t.program).lexically_normal();
@@ -7751,8 +7831,8 @@ export int run_tests(std::span<const std::string> passthrough,
                            .lexically_normal().generic_string();
             if (json)
                 std::println("{{\"member\":\"{}\",\"test\":\"{}\",\"main\":\"{}\"}}",
-                             test_json_escape(memberName),
-                             test_json_escape(t.name), test_json_escape(abs));
+                             mcpp::libs::json_fields::escaped(memberName),
+                             mcpp::libs::json_fields::escaped(t.name), mcpp::libs::json_fields::escaped(abs));
             else
                 std::println("{}", t.name);
         }
@@ -7904,7 +7984,7 @@ export int run_tests(std::span<const std::string> passthrough,
         if (!any) {
             if (json)
                 std::println("{{\"error\":\"no-tests-matched\",\"filter\":\"{}\"}}",
-                             test_json_escape(patterns_text(testOpts.filters)));
+                             mcpp::libs::json_fields::escaped(patterns_text(testOpts.filters)));
             mcpp::ui::error(std::format("no tests match '{}'", patterns_text(testOpts.filters)));
             return 2;
         }
@@ -7930,7 +8010,7 @@ export int run_tests(std::span<const std::string> passthrough,
         std::fflush(libc::stdout());
         if (json)
             std::println("{{\"error\":\"package\",\"compile_output\":\"{}\"}}",
-                         test_json_escape(a->diagnosticOutput));
+                         mcpp::libs::json_fields::escaped(a->diagnosticOutput));
         // Surface the compiler/linker stderr (parity with run_build_plan) —
         // otherwise `mcpp test` failures show only "build failed" with no
         // diagnostic, which is undebuggable (notably on CI). A failed step
@@ -8127,7 +8207,7 @@ export int run_test_legs(std::span<const std::string> passthrough,
     legOpts.unreachableIsBuilt = true;
     for (auto& lp : legs) {
         auto& l = *lp;
-        if (json) std::println("{{\"leg\":{{\"triple\":\"{}\"}}}}", test_json_escape(l.triple));
+        if (json) std::println("{{\"leg\":{{\"triple\":\"{}\"}}}}", mcpp::libs::json_fields::escaped(l.triple));
         else mcpp::ui::info("Testing", std::format("on {}", l.triple));
         if (l.programsFailed) {
             mcpp::ui::error(std::format("the {} leg: the package's programs did not build", l.triple));
@@ -8138,7 +8218,7 @@ export int run_test_legs(std::span<const std::string> passthrough,
         if (l.packageError) {
             if (json)
                 std::println("{{\"error\":\"package\",\"compile_output\":\"{}\"}}",
-                             test_json_escape(l.packageError->diagnosticOutput));
+                             mcpp::libs::json_fields::escaped(l.packageError->diagnosticOutput));
             // A build error reported as it happened is named again here, where the
             // leg's section would otherwise be empty.
             if (!l.packageError->reported)
@@ -8515,7 +8595,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
             std::string list;
             for (auto i : who) {
                 if (!list.empty()) list += ',';
-                list += std::format("\"{}\"", test_json_escape(members[i].path));
+                list += std::format("\"{}\"", mcpp::libs::json_fields::escaped(members[i].path));
             }
             std::println("{{\"group_build\":{{\"group\":{},\"members\":[{}],\"build_ms\":{}}}}}",
                          s, list, tb.buildMs);
@@ -8556,7 +8636,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         } else if (slot.noMatch) {
             if (json)
                 std::println("{{\"error\":\"no-tests-matched\",\"filter\":\"{}\"}}",
-                             test_json_escape(patterns_text(testOpts.filters)));
+                             mcpp::libs::json_fields::escaped(patterns_text(testOpts.filters)));
             mcpp::ui::error(std::format("no tests match '{}'", patterns_text(testOpts.filters)));
             rc = 2;
         } else if (!slot.note.empty()) {
@@ -8570,7 +8650,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
                 sum.elapsedMs = tb.prepareMs + tb.buildMs;
                 if (json)
                     std::println("{{\"error\":\"package\",\"member\":\"{}\",\"compile_output\":\"{}\"}}",
-                                 test_json_escape(m.path), test_json_escape(slot.packageOutput));
+                                 mcpp::libs::json_fields::escaped(m.path), mcpp::libs::json_fields::escaped(slot.packageOutput));
                 mcpp::ui::error(std::format(
                     "member '{}': its package did not build, so its tests did not run", m.path));
                 if (!json && !slot.packageOutputShown) mcpp::ui::block(slot.packageOutput);

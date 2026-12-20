@@ -329,7 +329,8 @@ mcpplibs::mtest::run_fixture shared_home_fixture{"home", [](mcpplibs::mtest::ser
     std::error_code ec;
     fs::create_directories(scratch, ec);
     std::vector<std::pair<std::string, std::optional<std::string>>> env{{"MCPP_HOME", home.string()},
-                                                                        {"MCPP_VERBOSE", std::nullopt}};
+                                                                        {"MCPP_VERBOSE", std::nullopt},
+                                                                        {"MCPP_XLINGS_PROVIDER", "builtin"}};
     auto made = e2e::run({.argv = {mcpp_path(), "new", "filling"}, .cwd = scratch, .env = env,
                           .timeout = std::chrono::minutes{10}});
     auto built = made ? e2e::run({.argv = {mcpp_path(), "build"}, .cwd = scratch / "filling", .env = env,
@@ -394,6 +395,9 @@ e2e::command mcpp_command(std::vector<std::string> args, const fs::path& cwd, co
     // A case reads mcpp's default output: the runner's MCPP_VERBOSE (a CI job sets it for its other
     // steps) is not the case's, which states its own.
     c.env.emplace_back("MCPP_VERBOSE", std::nullopt);
+    // A case's home uses mcpp's own registry (design 2026-12-18 D22): its outcome does not depend on
+    // whether the machine has an xlings. A case that verifies reuse states the provider itself.
+    c.env.emplace_back("MCPP_XLINGS_PROVIDER", "builtin");
     for (const auto& kv : o.env) c.env.push_back(kv);
     c.input = o.input;
     // A COMMAND HAS THE TIME ITS CASE HAS LEFT (design 2026-11-20 §5.8, K1). The kit also held each
@@ -486,7 +490,8 @@ void inherit(const fs::path& h, bool whole) {
     // Measured: under a second, and the user's homes unwritten.
     std::vector<std::pair<std::string, std::optional<std::string>>> env{{"MCPP_HOME", h.string()},
                                                                         {"MCPP_VERBOSE", std::nullopt},
-                                                                        {"MCPP_OFFLINE", std::nullopt}};
+                                                                        {"MCPP_OFFLINE", std::nullopt},
+                                                                        {"MCPP_XLINGS_PROVIDER", "builtin"}};
     const auto init = e2e::run({.argv = {mcpp_path(), "self", "init"}, .cwd = h, .env = env,
                                 .timeout = std::chrono::minutes{5}});
     if (!init)
@@ -731,6 +736,51 @@ void write_executable(const fs::path& file, std::string_view content) {
     std::error_code ec;
     fs::permissions(file, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
                               fs::perms::others_read | fs::perms::others_exec, ec);
+}
+
+std::string_view xlings_handshake() {
+    // mcpp's requirement table (src/provider/xlings/xlings.cppm, kRequiredFeatures and
+    // kRequiredCapabilities): a feature mcpp comes to need is added there and here.
+    return R"({"version":"2099.1.1","protocol_version":"1.24","home_layouts":[1],)"
+           R"("capabilities":["install_packages","install_declared","payload_status","sync_index","environment_info",)"
+           R"("index_status","index_mirror","system_status","network_endpoints","probe_url"],)"
+           R"("features":["index_dir","index_store","payload_status","sync_index","payload_currency","binding_state",)"
+           R"("network_diagnostics","download_socket_budgets","read_only_queries","store_roots","step_outcomes",)"
+           R"("hook_notices","diagnostics","capability_records","environment_info","index_status","index_mirror",)"
+           R"("store_bundle","install_keep_selection","install_declared"]})";
+}
+
+fs::path stand_in_xlings(const fs::path& xlings_home, std::string_view body) {
+    const auto program = xlings_home / "bin" / "xlings";
+    write_executable(program, std::format(R"SH(#!/usr/bin/env bash
+case "${{1:-}} ${{2:-}}" in
+  "interface --version") printf '%s\n' '{}'; exit 0 ;;
+  "interface env") printf '%s\n' '{{"kind":"data","dataKind":"env","payload":{{"xlingsHome":"{}"}}}}' '{{"kind":"result","exitCode":0}}'; exit 0 ;;
+  "interface index_mirror") printf '%s\n' '{{"kind":"data","dataKind":"index_mirror","payload":{{"mirror":"GLOBAL"}}}}' '{{"kind":"result","exitCode":0}}'; exit 0 ;;
+esac
+{})SH", xlings_handshake(), xlings_home.generic_string(), body));
+    std::error_code ec;
+    fs::create_directories(xlings_home / "subos/default", ec);
+    fs::create_directories(xlings_home / "data/xpkgs", ec);
+    if (!fs::exists(xlings_home / "subos/default/.xlings.json", ec)) std::ofstream(xlings_home / "subos/default/.xlings.json") << "{}\n";
+    return program;
+}
+
+void reuse_xlings(const fs::path& mcpp_home, const fs::path& xlings_home) {
+    // The [xlings] table is the reuse's alone: the registry's keys (binary, upstream) do not apply.
+    std::error_code ec;
+    const auto text = fs::exists(mcpp_home / "config.toml", ec) ? read_file(mcpp_home / "config.toml") : std::string{};
+    std::string out;
+    bool inXlings = false;
+    for (auto part : std::views::split(text, '\n')) {
+        std::string l(part.begin(), part.end());
+        if (l.starts_with('[')) inXlings = l.starts_with("[xlings]");
+        if (!inXlings) out += l + "\n";
+    }
+    while (out.ends_with("\n\n")) out.pop_back();
+    out += std::format("\n[xlings]\nprovider = \"xlings\"\nhome = \"{}\"\n", xlings_home.generic_string());
+    fs::create_directories(mcpp_home, ec);
+    std::ofstream(mcpp_home / "config.toml", std::ios::binary) << out;
 }
 
 e2e::outcome run(const fs::path& program, std::vector<std::string> args, const fs::path& cwd,

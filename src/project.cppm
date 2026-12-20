@@ -369,6 +369,7 @@ module :private;
 import mcpp.ui;
 import mcpp.diag;
 import mcpp.libs.path_identity;
+import mcpp.libs.toml;
 import mcpp.pm.dep_spec;   // DefineDisagreement, recorded when workspace and member differ
 
 namespace mcpp::project {
@@ -391,13 +392,23 @@ std::filesystem::path find_workspace_root(const std::filesystem::path& memberRoo
     auto p = memberRoot.parent_path();
     while (true) {
         if (std::filesystem::exists(p / "mcpp.toml")) {
+            auto rel = std::filesystem::relative(memberRoot, p);
             auto m = mcpp::manifest::load(p / "mcpp.toml");
             if (m && m->workspace.present) {
                 // Verify memberRoot is in members list
-                auto rel = std::filesystem::relative(memberRoot, p);
                 for (auto& member : m->workspace.members) {
                     if (rel == std::filesystem::path(member)) return p;
                 }
+            } else if (!m) {
+                // A ROOT THAT DOES NOT LOAD IS STILL THE ROOT (mcpp#1091): its
+                // `[workspace] members` read as TOML list this member, so the
+                // caller loads it and reports its error. Skipping it made the
+                // member a package of its own, refused for what the workspace
+                // was to give it (`missing required field 'package.version'`).
+                if (auto doc = mcpp::libs::toml::parse_file(p / "mcpp.toml"))
+                    if (auto members = doc->get_string_array("workspace.members"))
+                        for (auto const& member : *members)
+                            if (rel == std::filesystem::path(member)) return p;
             }
         }
         auto parent = p.parent_path();
@@ -971,6 +982,9 @@ void inherit_workspace_build(mcpp::manifest::Manifest& member,
         if (b.linkage.empty())              b.linkage              = w.linkage;
         if (b.target.empty())               b.target               = w.target;
         if (b.cxxRuntime.empty())           b.cxxRuntime           = w.cxxRuntime;
+        // The per-role values of `cxx_runtime = { tests, shared }` (mcpp#1091).
+        if (b.cxxRuntimeTests.empty())      b.cxxRuntimeTests      = w.cxxRuntimeTests;
+        if (b.cxxRuntimeShared.empty())     b.cxxRuntimeShared     = w.cxxRuntimeShared;
         // The keys of the whole run (SPEC-004 §2): the member's statement,
         // else the workspace's.
         if (!b.offline)                     b.offline              = w.offline;

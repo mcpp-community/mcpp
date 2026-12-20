@@ -4,6 +4,8 @@ import mcpplibs.mtest;
 import mcpp.toolchain.clang;
 import mcpp.toolchain.gcc;
 import mcpp.toolchain.model;
+import mcpp.toolchain.probe;
+import mcpplibs.os.platform;
 
 using namespace mcpplibs::mtest;
 
@@ -159,4 +161,79 @@ UTest a_package_provided_module_still_states_the_machine_exactly_once{"Toolchain
     expect(ne(cmds[0].find("-isystem /pkg/include"), std::string::npos))
         << cmds[0];
     if (auto&& failed = expect(eq(cmds[1].find("-isystem /pkg/include"), std::string::npos)); !failed) failed << cmds[1];
+}};
+
+namespace {
+
+struct ManifestTmp {
+    std::filesystem::path path;
+    ManifestTmp() {
+        path = std::filesystem::temp_directory_path()
+             / std::format("mcpp_stdmod_manifest_{}", std::random_device{}());
+        std::filesystem::create_directories(path);
+    }
+    ~ManifestTmp() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+};
+
+void write_file(const std::filesystem::path& p, std::string_view body) {
+    std::filesystem::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary) << body;
+}
+
+// libstdc++'s manifest as Arm's GCC for aarch64-w64-mingw32 installs it
+// (2026.12.19): beside the libraries, its sources relative to it.
+constexpr std::string_view kLibstdcxxManifest = R"({
+  "version": 1,
+  "revision": 1,
+  "modules": [
+    { "logical-name": "std", "source-path": "include/c++/bits/std.cc", "is-std-library": true },
+    { "logical-name": "std.compat", "source-path": "include/c++/bits/std.compat.cc", "is-std-library": true }
+  ]
+})";
+
+}  // namespace
+
+UTest a_module_manifest_names_its_sources_from_its_directory{"ToolchainStdmod/AModuleManifestNamesItsSourcesFromItsDirectory", [] {
+    ManifestTmp t;
+    const auto lib = t.path / "lib" / "gcc" / "aarch64-w64-mingw32" / "17.0.0";
+    write_file(lib / "libstdc++.modules.json", kLibstdcxxManifest);
+    write_file(lib / "include" / "c++" / "bits" / "std.cc", "export module std;\n");
+    write_file(lib / "include" / "c++" / "bits" / "std.compat.cc", "export module std.compat;\n");
+
+    const auto manifest = lib / "libstdc++.modules.json";
+    auto std_ = mcpp::toolchain::manifest_module_source(manifest, "std");
+    expect(fatal(std_.has_value()));
+    expect(eq(std_->generic_string(), (lib / "include" / "c++" / "bits" / "std.cc").lexically_normal().generic_string()));
+    auto compat = mcpp::toolchain::manifest_module_source(manifest, "std.compat");
+    expect(fatal(compat.has_value()));
+    expect(eq(compat->filename().string(), std::string{"std.compat.cc"}));
+    // A name the manifest does not hold, a source not there, a manifest not there: no answer.
+    expect(!mcpp::toolchain::manifest_module_source(manifest, "std.extra").has_value());
+    std::filesystem::remove(lib / "include" / "c++" / "bits" / "std.cc");
+    expect(!mcpp::toolchain::manifest_module_source(manifest, "std").has_value());
+    expect(!mcpp::toolchain::manifest_module_source(t.path / "none.json", "std").has_value());
+}};
+
+UTest gcc_asks_its_librarys_manifest_where_no_layout_holds{"ToolchainStdmod/GccAsksItsLibrarysManifestWhereNoLayoutHolds", [] {
+    if constexpr (mcpplibs::os::is_windows) skip("the stand-in driver is a shell script");
+    ManifestTmp t;
+    // Arm's layout: no include/c++ under the prefix, no <triple>/include/c++;
+    // the headers and std.cc under lib/gcc/<triple>/<version>/include/c++/.
+    const auto lib = t.path / "lib" / "gcc" / "aarch64-w64-mingw32" / "17.0.0";
+    write_file(lib / "libstdc++.modules.json", kLibstdcxxManifest);
+    write_file(lib / "include" / "c++" / "bits" / "std.cc", "export module std;\n");
+    const auto driver = t.path / "bin" / "aarch64-w64-mingw32-g++";
+    // The driver places the manifest as GCC does, through its own bin/..; any
+    // other name it echoes back, as GCC does for a file it cannot place.
+    write_file(driver, std::format(
+        "#!/bin/sh\ncase \"$1\" in\n"
+        "  -print-file-name=libstdc++.modules.json) echo '{}' ;;\n"
+        "  -print-file-name=*) echo \"${{1#-print-file-name=}}\" ;;\n"
+        "esac\n",
+        (t.path / "bin" / ".." / "lib" / "gcc" / "aarch64-w64-mingw32" / "17.0.0" / "libstdc++.modules.json").string()));
+    std::filesystem::permissions(driver, std::filesystem::perms::owner_all, std::filesystem::perm_options::add);
+
+    auto p = mcpp::toolchain::gcc::find_std_module_source(driver, "17.0.0");
+    expect(fatal(p.has_value()));
+    expect(eq(p->generic_string(), (lib / "include" / "c++" / "bits" / "std.cc").lexically_normal().generic_string()));
 }};

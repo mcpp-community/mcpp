@@ -26,21 +26,26 @@ directives augment the build.
 
 ```cpp
 // build.mcpp
-#include <cstdio>
-#include <fstream>
+import mcpp;
+import std;
 
 int main() {
     // Generate a source the main build will compile + link.
     std::ofstream("src/generated.cpp") << "const char* banner() { return \"hi\"; }\n";
 
-    std::puts("mcpp:generated=src/generated.cpp");   // add it to the build
-    std::puts("mcpp:cxxflag=-DHAVE_BANNER=1");        // define a macro for all C++ TUs
+    mcpp::generated("src/generated.cpp");      // add it to the build
+    mcpp::cxxflag("-DHAVE_BANNER=1");          // define a macro for all C++ TUs
 
-    if (std::getenv("USE_FAST")) std::puts("mcpp:cxxflag=-DFAST_PATH=1");
-    std::puts("mcpp:rerun-if-env-changed=USE_FAST");  // re-run me when USE_FAST changes
-    return 0;
+    if (std::getenv("USE_FAST")) mcpp::cxxflag("-DFAST_PATH=1");
+    mcpp::rerun_if_env_changed("USE_FAST");     // re-run me when USE_FAST changes
 }
 ```
+
+`import mcpp;` is the engine's interface, bundled with the mcpp that runs the
+program, and `import std;` the standard library as the module the main build
+already built: every example in this chapter is written so. The `mcpp:` lines
+those functions print are the protocol below them, described where a directive
+is listed.
 
 ```bash
 mcpp build      # compiles + runs build.mcpp, then builds the project
@@ -453,9 +458,9 @@ works:
 
 ```cpp
 if (std::string_view(mcpp::cxx_stdlib()) == "libc++") {
-    std::fprintf(stderr,
+    std::println(std::cerr,
         "this feature does not compile under libc++; select a libstdc++ "
-        "toolchain, or turn the feature off\n");
+        "toolchain, or turn the feature off");
     return 1;
 }
 ```
@@ -1003,7 +1008,7 @@ reached from a build program:
 
 ```cpp
 import mcpp;
-#include <string>
+import std;
 
 int main() {
     const std::string qtPrefix = locate_qt_prefix();   // however this
@@ -1046,7 +1051,7 @@ exactly this:
 
 ```cpp
 import mcpp;
-#include <string>
+import std;
 
 int main() {
     const std::string prefix = std::string(mcpp::out_dir()) + "/vcpkg-install";
@@ -1118,8 +1123,7 @@ A provider has two halves, and they must not be merged:
 
 ```cpp
 import mcpp;
-#include <string>
-#include <string_view>
+import std;
 
 int main() {
     // Half one, unconditional.
@@ -1255,7 +1259,7 @@ none to rely on), and the only interpolations are a closed set:
 | `${mcpp.objects:<name>}` *(2026.11.19.1+)* | the absolute path of a file listing the files the link of target `<name>` takes as explicit inputs — its objects, the objects of statically linked dependencies and of the standard module, not the libraries named by `-l` — one absolute path per line, in link order. `artifact` and `check` roles only; the list and every file in it are inputs of the action, so a recompiled object runs it again. `mcpp::objects_of("<name>")` returns the token (protocol 20) |
 | `${mcpp.objects_rsp:<name>}` *(2026.11.19.1+)* | the same list in response-file quoting, for a tool that reads `@file` (`ar`, `llvm-ar`, `lib.exe`); a path with a space is quoted. `mcpp::objects_rsp_of("<name>")` returns the token |
 | `${mcpp.stage_dir}` *(2026.9.11.1+)* | the tree `mcpp pack` staged, absolute. `artifact` role only, and only under `mcpp pack --pkg-format <name>` |
-| `${mcpp.self}` *(2026.9.13.1+)* | the engine's own executable, absolute. An action's command is an argv with no shell, so a build program has no portable way to copy a file; the engine is present wherever a build runs, and `${mcpp.self} stage --verify content --output <dst> <src>` copies one file, creates the destination's parent, and writes only when the bytes differ. That argument shape is a contract from 2026.9.13.1 on; a build program that names it declares that release as its floor. `${mcpp.self} write --output <file> [--append <file>]... -- <line>...` *(2026.11.19.1+)* writes the lines after `--`, each followed by a newline, then the bytes of each `--append` file (declare them as the action's inputs), and writes only when the bytes differ |
+| `${mcpp.self}` *(2026.9.13.1+)* | the engine, absolute: the build directory's link to it *(2026.12.20.1; before, the engine's own executable)*, which is a program whether mcpp is a native program or an ok image a runner starts. An action's command is an argv with no shell, so a build program has no portable way to copy a file; the engine is present wherever a build runs, and `${mcpp.self} stage --verify content --output <dst> <src>` copies one file, creates the destination's parent, and writes only when the bytes differ. That argument shape is a contract from 2026.9.13.1 on; a build program that names it declares that release as its floor. `${mcpp.self} write --output <file> [--append <file>]... -- <line>...` *(2026.11.19.1+)* writes the lines after `--`, each followed by a newline, then the bytes of each `--append` file (declare them as the action's inputs), and writes only when the bytes differ |
 
 The engine's own commands are bounded by one criterion (SPEC-007 R3.17): one
 output, whose content the declared inputs and the argv decide, the same on every
@@ -1541,7 +1545,7 @@ The running program receives the build context as `MCPP_*` variables
 | `MCPP_HOST` | `mcpp::host()` | the host triple |
 | `MCPP_PROFILE` | `mcpp::profile()` | effective profile name (`dev`/`release`/…) |
 | `MCPP_TARGET_SDK` *(2026.11.14.1+)* | `mcpp::target_sdk()` | the SDK the link names with `-isysroot` (a Mach-O link on a macOS host); empty when it names none. A package that supplies a stub of a system library supplies it only where this is empty: elsewhere the SDK's complete library is on the link |
-| `MCPP_TOOLCHAIN_SYSROOT` *(2026.9.5.2+)* | `mcpp::toolchain_sysroot()` | the `--sysroot` mcpp passes to its own compiler; empty when it passes none. For a rule package that runs a **second** compiler — see "Driving a second compiler" above |
+| `MCPP_TOOLCHAIN_SYSROOT` *(2026.9.5.2+)* | `mcpp::toolchain_sysroot()` | the `--sysroot` mcpp passes to its own compiler, a paired system's base included (the MinGW-w64 base under llvm, 2026.12.20.1+); empty when it passes none. For a rule package that runs a **second** compiler — see "Driving a second compiler" above |
 | `MCPP_TOOLCHAIN_BINUTILS_DIR` *(2026.9.5.2+)* | `mcpp::toolchain_binutils_dir()` | the directory mcpp names with `-B`; empty when it names none (a musl or MinGW payload brings its own assembler and linker) |
 | `MCPP_CXX_STDLIB` *(2026.9.6.3+)* | `mcpp::cxx_stdlib()` | the C++ standard library the resolved toolchain uses — `libstdc++`, `libc++`, `msvc-stl`; empty when no toolchain resolved. A different question from `MCPP_TARGET_LIBC`, which is the C library |
 | `MCPP_ACCEL` *(2026.9.5.2+)* | `mcpp::accel()` | the device axis of this build, resolved — `--accel` / `--no-accel` over `[build] accel` — in the wire form `cuda12.9+{sm_89} ptx>=89`; empty when the build asks for no accelerator. A rule package derives its own flags (`-gencode`, `--offload-arch`) from it, so the architecture set is written once, in the manifest. The same value feeds the `cfg(accelerator = "…")` layer key |

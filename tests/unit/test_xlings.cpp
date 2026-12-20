@@ -2,6 +2,7 @@
 import std;
 import mcpplibs.mtest;
 import mcpplibs.os.platform;
+import mcpp.provider;
 import mcpp.provider.xlings;
 import mcpp.invocation;
 import mcpp.effects;
@@ -502,30 +503,35 @@ UTest finds_payload_under_non_xim_prefix{"XlingsHomeTool/FindsPayloadUnderNonXim
     std::filesystem::remove_all(tmp);
 }};
 
-// ─── seed_xlings_json — per-repo artifact/source emission (#269) ──────
+// ─── A project's generated declaration (#269; design 2026-12-18 §5.7) ────
 
 namespace {
 
-std::string read_seeded(const std::filesystem::path& home) {
+std::string read_declaration(const std::filesystem::path& projectDir) {
     std::stringstream ss;
-    ss << std::ifstream(home / ".xlings.json").rdbuf();
+    ss << std::ifstream(projectDir / "xlings.toml").rdbuf();
     return ss.str();
+}
+
+// A project scope: the declaration under `<dir>/.mcpp`, the registry beside it.
+mcpp::provider::xlings::Env project_env(const std::filesystem::path& dir) {
+    mcpp::provider::xlings::Env env;
+    env.home = dir / "registry";
+    env.projectDir = dir / ".mcpp";
+    return env;
 }
 
 }  // namespace
 
 UTest plain_repo_emission_is_byte_stable{"XlingsSeed/PlainRepoEmissionIsByteStable", [] {
-    // Zero-diff gate: repos without artifact/source must serialize exactly
-    // as before the SeedRepo extension.
+    // A repository without artifact or source states its name and URL alone.
     auto dir = make_tempdir("mcpp-seed-plain");
-    mcpp::provider::xlings::Env env;
-    env.home = dir;
+    const auto env = project_env(dir);
     std::vector<mcpp::provider::xlings::SeedRepo> repos{
         { "mcpplibs", "https://x.git", "", "" } };
     mcpp::provider::xlings::seed_xlings_json(env, repos);
-    auto text = read_seeded(dir);
-    expect(ne(text.find(
-        "    { \"name\": \"mcpplibs\", \"url\": \"https://x.git\" }\n"), std::string::npos)) << text;
+    auto text = read_declaration(env.projectDir);
+    expect(ne(text.find("\n[[index]]\nname = \"mcpplibs\"\nurl = \"https://x.git\"\n"), std::string::npos)) << text;
     expect(eq(text.find("artifact"), std::string::npos));
     expect(eq(text.find("source"), std::string::npos));
     std::filesystem::remove_all(dir);
@@ -533,25 +539,46 @@ UTest plain_repo_emission_is_byte_stable{"XlingsSeed/PlainRepoEmissionIsByteStab
 
 UTest artifact_and_source_emitted_when_set{"XlingsSeed/ArtifactAndSourceEmittedWhenSet", [] {
     auto dir = make_tempdir("mcpp-seed-art");
-    mcpp::provider::xlings::Env env;
-    env.home = dir;
-    std::vector<mcpp::provider::xlings::SeedRepo> repos{
-        { "mcpplibs", "https://x.git",
-          "https://github.com/xlings-res/mcpp-index", "auto" } };
+    const auto env = project_env(dir);
+    mcpp::provider::xlings::SeedRepo repo{ "mcpplibs", "https://x.git",
+                                           "https://github.com/xlings-res/mcpp-index", "auto" };
+    repo.artifactCn = "https://gitcode.com/xlings-res/mcpp-index";
+    std::vector<mcpp::provider::xlings::SeedRepo> repos{ repo };
     mcpp::provider::xlings::seed_xlings_json(env, repos);
-    auto text = read_seeded(dir);
-    expect(ne(text.find(
-        "\"url\": \"https://x.git\", \"artifact\": "
-        "\"https://github.com/xlings-res/mcpp-index\", \"source\": \"auto\""), std::string::npos)) << text;
+    auto text = read_declaration(env.projectDir);
+    expect(ne(text.find("source = \"auto\"\n"), std::string::npos)) << text;
+    expect(ne(text.find("artifact = { GLOBAL = \"https://github.com/xlings-res/mcpp-index\", "
+                        "CN = \"https://gitcode.com/xlings-res/mcpp-index\" }\n"), std::string::npos)) << text;
+    std::filesystem::remove_all(dir);
+}};
+
+UTest a_declaration_states_the_environment{"XlingsSeed/ADeclarationStatesTheEnvironment", [] {
+    // `[xlings]` of mcpp.toml as the declaration's tables: the named environment, and each package
+    // once, bare for the default index and quoted with its index otherwise.
+    auto dir = make_tempdir("mcpp-seed-env");
+    const auto env = project_env(dir);
+    mcpp::provider::xlings::ProjectEnv penv;
+    penv.subos = "app";
+    penv.workspace = {{"gcc", "16.1.0"}, {"myteam:tools", "1.2"}};
+    penv.deps = {"xim:mesa@25.0.1", "gcc@16.1.0", "xim:ninja"};
+    mcpp::provider::xlings::seed_xlings_json(env, {}, {}, penv);
+    auto text = read_declaration(env.projectDir);
+    expect(ne(text.find("[subos]\nname = \"app\"\n"), std::string::npos)) << text;
+    expect(ne(text.find("[dependencies]\ngcc = \"16.1.0\"\n\"myteam:tools\" = \"1.2\"\nmesa = \"25.0.1\"\nninja = \"latest\"\n"),
+              std::string::npos)) << text;
+    // A declaration that says the same is not written again.
+    const auto before = std::filesystem::last_write_time(env.projectDir / "xlings.toml");
+    mcpp::provider::xlings::seed_xlings_json(env, {}, {}, penv);
+    expect(eq(std::filesystem::last_write_time(env.projectDir / "xlings.toml"), before));
     std::filesystem::remove_all(dir);
 }};
 
 // ─── Indices mcpp owns: their places (design 2026-10-16 §5) ──────────────
 
 UTest seed_names_its_data_and_store{"XlingsOwnedIndex/SeedNamesItsDataAndStore", [] {
+    // Read back from mcpp's own declaration, never from the provider's configuration.
     auto dir = make_tempdir("mcpp-seed-owned");
-    mcpp::provider::xlings::Env env;
-    env.home = dir / "registry";
+    const auto env = project_env(dir);
     mcpp::provider::xlings::SeedRepo repo{ "mcpplibs", "https://x.git", "", "" };
     repo.dir = dir / "indices" / "mcpplibs";
     repo.store = dir / "xpkgs";
@@ -575,45 +602,12 @@ UTest a_home_serves_its_default_and_its_configured_indexes{"XlingsOwnedIndex/AHo
     expect(mcpp::provider::xlings::paths::indices_of(dir).empty());   // not a provider home
     std::ofstream(dir / ".xlings.json") << "{}";
     expect(eq(mcpp::provider::xlings::paths::indices_of(dir), std::vector<std::string>{"xim"}));
+    // A registry an earlier mcpp stated: its configuration, read once by the compatibility reader.
     std::ofstream(dir / ".xlings.json") << R"({"index_repos":[{"name":"mcpp-index","url":"u"},{"name":"xim","url":"v"}]})";
     expect(eq(mcpp::provider::xlings::paths::indices_of(dir), (std::vector<std::string>{"xim", "mcpp-index"})));
-    std::filesystem::remove_all(dir);
-}};
-
-UTest a_home_from_before_has_its_index_moved_once{"XlingsOwnedIndex/AHomeFromBeforeHasItsIndexMovedOnce", [] {
-    auto dir = make_tempdir("mcpp-own-indices");
-    mcpp::provider::xlings::Env env;
-    env.home = dir / "registry";
-    std::vector<mcpp::provider::xlings::SeedRepo> plain{ { "mcpplibs", "https://x.git", "", "" } };
-    mcpp::provider::xlings::seed_xlings_json(env, plain);
-    const auto old = env.home / "data" / "mcpplibs";
-    std::filesystem::create_directories(old / "pkgs" / "f");
-    { std::ofstream(old / "pkgs" / "f" / "foo.lua") << "package = {}\n"; }
-    std::filesystem::create_directories(env.home / "data" / "xim-pkgindex" / "pkgs");
-
-    mcpp::provider::xlings::SeedRepo owned{ "mcpplibs", "https://x.git", "", "" };
-    owned.dir = dir / "indices" / "mcpplibs";
-    owned.store = dir / "xpkgs";
-    std::vector<mcpp::provider::xlings::SeedRepo> repos{ owned };
-    mcpp::provider::xlings::paths::own_indices(env, repos);
-    expect(!std::filesystem::exists(old));
-    expect(std::filesystem::exists(owned.dir / "pkgs" / "f" / "foo.lua"));
-    const auto declared = mcpp::provider::xlings::paths::declared_indices(env);
-    expect(fatal(eq(declared.size(), 1u)));
-    expect(bool(declared[0].owned));
-    // Read from both places: the provider's data dir and the owned one.
-    const auto roots = mcpp::provider::xlings::paths::index_roots(env);
-    expect(ne(std::ranges::find(roots, owned.dir.lexically_normal()), roots.end()));
-    expect(ne(std::ranges::find(roots, env.home / "data" / "xim-pkgindex"), roots.end()));
-
-    // Once: data that reappears at the old place is not moved over the new.
-    std::filesystem::create_directories(old / "pkgs");
-    mcpp::provider::xlings::paths::own_indices(env, repos);
-    expect(std::filesystem::exists(old));
-    expect(std::filesystem::exists(owned.dir / "pkgs" / "f" / "foo.lua"));
-    // And it is not read as a second index.
-    const auto again = mcpp::provider::xlings::paths::index_roots(env);
-    expect(eq(std::ranges::find(again, old), again.end()));
+    // mcpp's record of its statement, once written, is what is read.
+    std::ofstream(dir / mcpp::provider::xlings::kRegistryRecord) << R"({"indexes":[{"name":"mcpplibs","url":"u"}]})";
+    expect(eq(mcpp::provider::xlings::paths::indices_of(dir), (std::vector<std::string>{"xim", "mcpplibs"})));
     std::filesystem::remove_all(dir);
 }};
 
@@ -621,11 +615,10 @@ UTest a_payload_is_found_in_its_index_store_then_in_the_homes{"XlingsOwnedIndex/
     auto dir = make_tempdir("mcpp-owned-payload");
     mcpp::provider::xlings::Env env;
     env.home = dir / "registry";
-    mcpp::provider::xlings::SeedRepo owned{ "mcpplibs", "https://x.git", "", "" };
-    owned.dir = dir / "indices" / "mcpplibs";
-    owned.store = dir / "xpkgs";
-    std::vector<mcpp::provider::xlings::SeedRepo> repos{ owned };
-    mcpp::provider::xlings::seed_xlings_json(env, repos);
+    std::filesystem::create_directories(env.home);
+    std::ofstream(env.home / mcpp::provider::xlings::kRegistryRecord)
+        << std::format(R"({{"indexes":[{{"name":"mcpplibs","url":"https://x.git","dir":"{}","store":"{}"}}]}})",
+                       (dir / "indices" / "mcpplibs").generic_string(), (dir / "xpkgs").generic_string());
     // One installed before the index had a store of its own, one after.
     std::filesystem::create_directories(env.home / "data" / "xpkgs" / "compat-x-zlib" / "1.3.1" / "lib");
     std::filesystem::create_directories(dir / "xpkgs" / "mcpplibs-x-cmdline" / "0.0.1" / "src");
@@ -735,6 +728,23 @@ UTest keeps_the_last_lines_up_to_the_limit{"XlingsStderrTail/KeepsTheLastLinesUp
     expect(eq(mcpp::provider::xlings::stderr_error_tail(text, 2), (std::vector<std::string>{"error 28", "error 29"})));
     expect(mcpp::provider::xlings::stderr_error_tail("").empty());
     expect(eq(mcpp::provider::xlings::stderr_error_tail("error without a newline"), (std::vector<std::string>{"error without a newline"})));
+}};
+
+// A version the index does not have is said by the provider as a `diagnostic` record
+// (xvm.constraint_unsatisfied), on either transport; the call's error is then E_NOT_FOUND, which
+// the refresh policy answers. A note of that code, or a record of another, is no miss.
+UTest a_constraint_record_is_a_miss{"XlingsCall/AConstraintRecordIsAMiss", [] {
+    using mcpp::provider::DataEvent;
+    const auto record = [](std::string_view level, std::string_view code) {
+        return DataEvent{"diagnostic", std::format(R"({{"level":"{}","code":"{}","summary":"no version of mcpplibs:laterpkg satisfies \"1.0.1\""}})", level, code)};
+    };
+    const std::vector<DataEvent> missed{{"install_plan", "{}"}, record("error", "xvm.constraint_unsatisfied")};
+    const auto summary = mcpp::provider::xlings::not_found_record(missed);
+    expect(fatal(summary.has_value()));
+    expect(eq(*summary, std::string(R"(no version of mcpplibs:laterpkg satisfies "1.0.1")")));
+    expect(!mcpp::provider::xlings::not_found_record({record("note", "xvm.constraint_unsatisfied")}).has_value());
+    expect(!mcpp::provider::xlings::not_found_record({record("error", "xim.download_refused")}).has_value());
+    expect(!mcpp::provider::xlings::not_found_record({{"diagnostic", "not json"}}).has_value());
 }};
 
 // ─── invocation_env and the started xlings (#614) ─────────────────────
@@ -848,12 +858,12 @@ UTest the_windows_prefix_starts_in_the_home{"XlingsInvocationEnv/TheWindowsPrefi
 UTest the_posix_prefix_renders_the_decision{"XlingsInvocationEnv/ThePosixPrefixRendersTheDecision", [] {
     if constexpr (mcpplibs::os::is_windows) skip("the POSIX spelling");
     auto global = mcpp::provider::xlings::build_command_prefix(xlings_env(""));
-    expect(ne(global.find("env -u XLINGS_PROJECT_DIR -u XLINGS_ACTIVE_SUBOS PATH="), std::string::npos)) << global;
+    expect(ne(global.find("env -u XLINGS_PROJECT_DIR -u XLINGS_PROJECT_SUBOS -u XLINGS_ACTIVE_SUBOS PATH="), std::string::npos)) << global;
     expect(eq(global.find("XLINGS_PROJECT_DIR="), std::string::npos)) << global;
 
     auto project = mcpp::provider::xlings::build_command_prefix(xlings_env("/work/proj"));
     expect(eq(project.find("-u XLINGS_PROJECT_DIR"), std::string::npos)) << project;
-    expect(ne(project.find("env -u XLINGS_ACTIVE_SUBOS PATH="), std::string::npos)) << project;
+    expect(ne(project.find("env -u XLINGS_PROJECT_SUBOS -u XLINGS_ACTIVE_SUBOS PATH="), std::string::npos)) << project;
     expect(ne(project.find("XLINGS_PROJECT_DIR="), std::string::npos)) << project;
     expect(ne(project.find("/work/proj"), std::string::npos)) << project;
 }};

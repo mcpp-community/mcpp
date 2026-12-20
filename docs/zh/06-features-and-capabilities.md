@@ -35,20 +35,57 @@ extra   = []
 - **严格校验**：目标包声明了 `[features]` 表时，请求一个未声明的 feature 会产生
   warning，在 `--strict` 下是错误。不声明 `[features]` 的包接受任意请求（纯宏用法）。
 
-### 依赖的 feature
+### 依赖的 feature —— `forward`
 
-`<依赖>/<feature>` 形式的记号，打开某个依赖的一个 feature。依赖以消费方 manifest
-所写的键命名（`spike.fw`、`compat.opencv`），记号是可加的：它只打开依赖更多的
-部分，从不把依赖本身拉进来。
+feature 以 `<依赖>/<feature>` 形式的记号打开本包某个依赖的一个 feature。`<依赖>` 是
+manifest 在某张依赖表里所写的键（`spike.fw`、`compat.opencv`、
+`mcpplibs.mwrap.opencv`），而不是该包的规范名；`<feature>` 是该依赖声明的 feature。
+表形式把这类记号写在 `forward` 下；两种形式中，隐含 feature 里带 `/` 的记号都是同一
+个转发。
 
 ```toml
 [dependencies]
 spike.fw = { path = "../fw" }
 
 [features]
-windows-installer = ["spike.fw/installer"]   # the same as `forward = [...]` in the table form
+windows-installer = { forward = ["spike.fw/installer"] }
+# The same forward in the array form:
+# windows-installer = ["spike.fw/installer"]
 ```
 
+`implies` 与 `forward` 的区别在于所指名的对象：
+
+| 键 | 指名 | feature 激活时 |
+|---|---|---|
+| `implies = ["opencv"]` | 同一个包的另一个 feature | 该 feature 一并激活，连同它的源、宏与 `[feature-deps]` |
+| `forward = ["mcpplibs.mwrap.opencv/calib"]` | 某个依赖的 feature | 通往该依赖的边请求这个 feature，效果与边上写 `features = ["calib"]` 相同 |
+
+转发只打开依赖更多的部分，从不把依赖引入依赖图。只在 `[feature-deps.<name>]` 下
+声明的依赖在 `<name>` 激活时才被解析，指向它的转发也只在那时生效。因此，一个既引入
+可选依赖、又打开其 feature 的 feature 两者都要写：
+
+```toml
+[features]
+opencv       = []
+opencv-calib = { implies = ["opencv"], forward = ["mcpplibs.mwrap.opencv/calib"] }
+
+[feature-deps.opencv]
+mcpplibs.mwrap.opencv = "5.0.0.1"
+```
+
+`opencv-calib` 激活时，`opencv` 随之激活，`mcpplibs.mwrap.opencv` 被解析，它的
+feature `calib` 被激活。
+
+- **请求先于依赖的解析。** 被转发的 feature 在依赖解析之前加到边上，因此依赖针对该
+  feature 的 `[feature-deps]` 与转发同样被展开，转发沿依赖图逐级传递（根、中间包、
+  叶子）。边上的 `default-features = false` 不抑制被转发的 feature。
+- **依赖按校验任何请求的方式校验该 feature：** 声明了 `[features]` 却未声明被转发
+  feature 的依赖会报告它，`--strict` 下报告为错误。
+- **`forward` 中不含 `/` 或有一半为空的记号在加载时被拒绝**(mcpp 2026.12.20.1+),
+  报告中指名该 feature；同一个包的 feature 写在 `implies` 中。该版本之前，这样的记号
+  被丢弃且没有诊断。
+- `mcpp why features` 把一个 feature 的转发列在 `enables` 之后，
+  `mcpp search --format json` 以 `enables` 给出它们。
 - **命令行上**(mcpp 2026.9.16.1+),`mcpp build --features spike.fw/installer` 为
   一条命令打开同一个 feature，效果与根的转发相同；`run`、`test`、`pack`、
   `emit build-database` 与 `why deps` 同样接受这个记号。它从不是根自己的 feature,

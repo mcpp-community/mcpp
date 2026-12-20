@@ -1150,7 +1150,7 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
     if (opts.linkage == mcpp::pack::Linkage::Static) {
         // This machine's row only when the project names no target of its own.
         if (triples.empty() && projectTarget.empty()) {
-            if constexpr (mcpplibs::os::is_linux)
+            if (mcpplibs::os::host() == mcpplibs::os::platform::linux)
                 triples.push_back(std::format("{}-linux-musl", mcpp::toolchain::platform::host_arch));
         } else {
             for (auto& t : triples)

@@ -5,12 +5,15 @@ release-publication §1.2 B2).
     index_pr.py --manifest mcpp-release.json [--gitcode pending|absent] [--dry-run]
     index_pr.py --manifest mcpp-release.json --edit <recipe.lua>     # edit a file in place, no PR
 
-Reads the sealed release manifest (`mcpp-release.json`: version, and each
-platform archive with its sha256), appends the version to the recipe's
-`linux`, `macosx` and `windows` tables of openxlings/xim-pkgindex
-`pkgs/<p>/<project>.lua` -- the GLOBAL url on github.com/xlings-res, the CN url
-on gitcode.com/xlings-res -- moves each table's `latest` to it, and opens a pull
-request from the branch `auto/bump-xim-<project>`.
+Reads the sealed release manifest (`mcpp-release.json`, schema 2: the okb and
+its sha256, and the hosts the bundle carries a runner for), appends the version
+to the recipe's `linux`, `macosx` and `windows` tables of
+openxlings/xim-pkgindex `pkgs/<p>/<project>.lua` as an okb entry -- the GLOBAL
+url on github.com/xlings-res, the CN url on gitcode.com/xlings-res, one digest
+for every architecture a table lists, since the `.okb` is one file for all of
+them (the shape xlings' release writes for xim:xlings) -- moves each table's
+`latest` to it, and opens a pull request from the branch
+`auto/bump-xim-<project>`.
 
 The digests are the sealed manifest's: nothing is downloaded or computed
 again. The pull request body starts with the index updater's marker
@@ -35,40 +38,62 @@ from pathlib import Path
 
 INDEX_REPO = os.environ.get("INDEX_REPO", "openxlings/xim-pkgindex")
 RES_OWNER = "xlings-res"
-# The manifest's platform and architecture words, as the recipe's tables name them.
+# The manifest's system words, as the recipe's tables name them.
 TABLE = {"linux": "linux", "macos": "macosx", "windows": "windows"}
-ARCH = {"arm64": "aarch64"}
 
 
-def entries(manifest: dict) -> dict[str, list[tuple[str, str, str]]]:
-    """Each recipe table's (arch, asset, sha256), in the manifest's order."""
-    out: dict[str, list[tuple[str, str, str]]] = {}
-    for a in manifest["assets"]:
-        table = TABLE[a["platform"]]
-        out.setdefault(table, []).append((ARCH.get(a["arch"], a["arch"]), a["name"], a["sha256"]))
+def entries(manifest: dict) -> dict[str, tuple[list[str], str]]:
+    """Each recipe table's architectures and the okb's digest: a table for each system the
+    bundle carries a runner for, an architecture for each of its runners there."""
+    if manifest.get("schema") != 2:
+        raise SystemExit(f"index_pr: expected release manifest schema 2, got {manifest.get('schema')!r}")
+    forms = {a["form"]: a for a in manifest["assets"]}
+    okb, bundle = forms["okb"], forms["bundle"]
+    out: dict[str, tuple[list[str], str]] = {}
+    for host in bundle["hosts"]:
+        system, arch = host.split("-", 1)
+        out.setdefault(TABLE[system], ([], okb["sha256"]))[0].append(arch)
     return out
 
 
-def version_block(project: str, version: str, rows: list[tuple[str, str, str]]) -> str:
-    lines = [f'            ["{version}"] = {{']
-    for arch, asset, sha in rows:
-        lines += [
-            f"                {arch} = {{",
-            "                    url = {",
-            f'                        GLOBAL = "https://github.com/{RES_OWNER}/{project}/releases/download/{version}/{asset}",',
-            f'                        CN = "https://gitcode.com/{RES_OWNER}/{project}/releases/download/{version}/{asset}",',
-            "                    },",
-            f'                    sha256 = "{sha}",',
-            "                },",
-        ]
-    lines.append("            },")
+def version_block(project: str, version: str, arches: list[str], sha: str) -> str:
+    base = f"releases/download/${{version}}/${{name}}-${{version}}.okb"
+    lines = [
+        f'            ["{version}"] = {{',
+        "                url = {",
+        f'                    GLOBAL = "https://github.com/{RES_OWNER}/{project}/{base}",',
+        f'                    CN = "https://gitcode.com/{RES_OWNER}/{project}/{base}",',
+        "                },",
+        "                sha256 = {",
+    ]
+    lines += [f'                    {arch} = "{sha}",' for arch in sorted(arches)]
+    lines += ["                },", "            },"]
     return "\n".join(lines) + "\n"
 
 
-def edit(text: str, project: str, version: str, tables: dict[str, list[tuple[str, str, str]]]) -> str:
-    """The recipe with the version appended to each table and `latest` moved to it.
-    A table that already holds the version is left as it is."""
-    for table, rows in tables.items():
+def served(text: str) -> dict[str, set[str]]:
+    """The architectures each table of the recipe serves, as its autoupdate URL table (the
+    first, GLOBAL) states them: a client the index's xlings has no build for cannot install the
+    package (xlings has no door for macOS x86_64, where mcpp's bundle has a runner). Empty: the
+    recipe states none, and every architecture the bundle runs on is written."""
+    head = text.split("    xpm = {", 1)[0]
+    out: dict[str, set[str]] = {}
+    for table in TABLE.values():
+        m = re.search(rf"^\s+{table} = \{{\n((?:\s+\w+ = \"https?://[^\"]+\",\n)+)\s+\}}", head, re.M)
+        if m:
+            out[table] = set(re.findall(r"^\s+(\w+) = ", m.group(1), re.M))
+    return out
+
+
+def edit(text: str, project: str, version: str, tables: dict[str, tuple[list[str], str]]) -> str:
+    """The recipe with the version appended to each table and `latest` moved to it, for the
+    architectures the recipe serves. A table that already holds the version is left as it is."""
+    serves = served(text)
+    for table, (arches, sha) in tables.items():
+        if table in serves:
+            arches = [a for a in arches if a in serves[table]]
+        if not arches:
+            continue
         start = re.search(rf"^        {table} = \{{\n", text, re.M)
         if not start:
             raise SystemExit(f"index_pr: the recipe has no `{table}` table")
@@ -77,7 +102,7 @@ def edit(text: str, project: str, version: str, tables: dict[str, list[tuple[str
         if f'["{version}"] = {{' in body:
             continue
         body = re.sub(r'\["latest"\] = \{ ref = "[^"]*" \}', f'["latest"] = {{ ref = "{version}" }}', body, count=1)
-        body += version_block(project, version, rows)
+        body += version_block(project, version, arches, sha)
         text = text[:start.end()] + body + text[end:]
     return text
 
@@ -134,12 +159,12 @@ def main() -> int:
         cn = ("The release run mirrors GitCode after this pull request: merge once its "
               "`publish-ecosystem` job is green." if a.gitcode == "pending" else
               "The release run did not mirror GitCode (the `gitcode` input): the CN urls are "
-              "served once the archives are uploaded there (`MIRROR_HOSTS=gitcode .github/tools/mirror_res.sh`, which uses gitany). "
+              "served once the okb is uploaded there (`MIRROR_HOSTS=gitcode .github/tools/mirror_res.sh`, which uses gitany). "
               "Merge after that.")
         body = "\n".join([
             marker(a.project, version),
-            f"Append `xim:{a.project}@{version}` to the linux, macosx and windows tables and move "
-            "`latest` to it. Existing versions are unchanged.",
+            f"Append `xim:{a.project}@{version}`, the release's okb, to the linux, macosx and windows "
+            "tables and move `latest` to it. Existing versions are unchanged.",
             "",
             f"The digests are those of the sealed release manifest (`mcpp-release.json` of "
             f"{manifest.get('tag', version)}, commit {manifest.get('commit', '?')}).",

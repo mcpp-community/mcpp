@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-016 |
 | 标题 | 目标与提供者：行、提供者、选择、平台定义的行、报告与锁 |
-| 状态 | 评审中 v1.10 |
-| 版本 | 1.10 |
-| 最后修改 | 2026-11-27 |
-| 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1 |
+| 状态 | 评审中 v1.12 |
+| 版本 | 1.12 |
+| 最后修改 | 2026-12-20 |
+| 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1；v1.12 条款 mcpp >= 2026.12.20.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`、`.agents/docs/2026-11-09-target-model-design.md`、`.agents/docs/2026-11-10-cross-platform-ecosystem-design.md`、`.agents/docs/2026-11-12-ecosystem-architecture-optimization-design.md`、`.agents/docs/2026-11-22-kernel-interface-and-derived-state-ecosystem-design.md` |
 | 相关 issue | mcpp#911、mcpp#913 |
 | 相关规范 | [SPEC-001](package-identity.md)（引用文法）、[SPEC-002](target-side.md)（层与能力）、[SPEC-013](platforms.md)（平台的语句）、[SPEC-014](packaging.md)（打包）、[SPEC-015](target-sets.md)（目标集合） |
@@ -92,6 +92,12 @@
   `aarch64-freebsd-musl`）由 openkal 提供者经 openkal-platform 服务（0.26.0 起，openkal-freebsd 0.1.0 发布后，mcpp >= 2026.11.10.2；mcpp 2026.11.12.1 钉 0.27.1）。
 - 32 位 hosted 行（`i686-linux-musl`、`i686-linux-gnu`、`i686-openkal`）为 planned（v1.1）：请求按 planned 拒绝，而非按
   未知目标；显式的 `[target.<身份>] toolchain` 可提前启用。
+- ARM64 的 Windows（v1.12）：`aarch64-windows-msvc` 为 preview 行，由 msvc 提供者服务，与 `x86_64-windows-msvc`、
+  `i686-windows-msvc` 同一探测；`aarch64-windows-gnu` 由 `mingw-llvm` 服务，声明的编译器族为 gcc 时由 `mingw-gcc-aarch64` 服务（优先级在 `mingw-llvm` 之下，只与 gcc 配对，宿主为 Windows on ARM64（Arm 的交叉工具链依赖宿主的库，不作为载荷）；工具链 `arm-mingw-gcc` 载荷，即 Arm 的 Windows on Arm64 GNU 工具链的周快照，自带 MinGW-w64 CRT 与 libstdc++，异常为 SJLJ；也可以 `path:` 指名其他自有排布的 GCC）。x86_64 的 MinGW GCC 载荷（`mingw-gcc`、`mingw-cross-gcc`）只为 `x86_64-windows-gnu` 构建。没有 `aarch64-windows-musl` 行：openkal-musl
+  的 C 环境（`presents = "posix"`、LP64）在 PE 上靠 clang 的 `x86_64-pc-cygwin`，clang 23 在 aarch64 COFF 上没有 LP64 的
+  环境，该身份不能实现。宿主 `windows-aarch64` 的缺省工具链：有可用 MSVC 时是 `msvc@system`（MSVC ABI，Visual Studio
+  自己的编译器；clang 23.1.3 对 aarch64 预编译不了 Visual Studio 2026 的 STL 的 `std` 模块），否则是 `llvm@23.1.3`，
+  以 `aarch64-windows-gnu` 为目标。
 
 ### 2.3 系统表（v1.2）
 
@@ -160,7 +166,7 @@
 | `runner` | 该安排的产物怎样启动：`{ cmd = [argv], hosts = [...], requires = [...] }`（§6）（v1.2） |
 
 - 引擎不含提供者的类别，也不含实现名；所有提供者同一结构，只有数据不同。
-- 内置提供者：glibc 载荷、musl-gcc、MinGW-w64（与 gcc、llvm 配对）、`mingw-llvm`（v1.1）、MSVC、Apple SDK、Android NDK、
+- 内置提供者：glibc 载荷、musl-gcc、MinGW-w64（与 gcc、llvm 配对）、`mingw-llvm`（v1.1）、`mingw-gcc-aarch64`（v1.12）、MSVC、Apple SDK、Android NDK、
   Emscripten SDK、裸机、openkal-platform（ok 映像，及 `*-linux-musl`、`*-windows-musl`、`*-macos-musl` 的 hosted 部分）。
 - 与声明的编译器族配对的提供者提供系统：例如 llvm 与 MinGW-w64 配对时，该提供者的载荷是 clang 的 sysroot、C 库与 C++ 运行时
   （libstdc++）。
@@ -188,7 +194,9 @@
 3. **顺序是数据。** 候选（行与服务它的提供者）按 `priority` 从大到小，相同者按行的顺序，再按提供者名排序。
    `[target.<selector>.priority] <provider> = <n>` 改写所匹配行上的优先级；项目先于 config。
 4. **取第一个可得者。** 提供者服务该行、在本宿主可得（`hosts`）、探测成立（MSVC）、与声明的编译器族配对，即为可得。皆不可得
-   时取第一个候选，由缺少之处拒绝，拒绝写出各候选及其不可得的原因（`host-cannot-serve`）。
+   时取第一个与声明的族配对的候选（未声明族时为第一个候选；v1.12），由缺少之处拒绝，拒绝写出各候选及其不可得的原因
+   （`host-cannot-serve`）。以路径指名的工具链与 `[target.<T>] toolchain` 同为项目自带的工具链，**禁止**因皆不可得被拒绝
+   （v1.12）。
 5. **身份随 C 库。** 依赖图提供 C 库（`mcpp:c-abi`）而请求未写 env 时，身份取实际 C 库的行，重新准备一次。写出的 env 是项目的
    拼写，不被替换；与图不一致时报告（目标报告的 `asks for the … C ABI`），不拒绝。
 
@@ -210,6 +218,12 @@
   libc++ 头文件、运行时目录、编译器运行时目录、宿主的 `-L` 与 RPATH——不进入该行的编译与链接；本机加载器的闭包与符号检查
   只在该行的执行系统为本机系统时进行。
 - 首次遇到只在索引中的平台时，请求以临时行进入第一次准备，平台取得后重新准备。
+- **平台陈述的工具链载荷（v1.12）。** 平台包以 `[[platform.payload]]` 陈述一个族的工具链在其服务的身份与宿主上是哪个包，
+  键与引擎内置数据的 `[[toolchain.payload]]` 相同：`name`、`aliases`、`family`（`gcc`、`llvm`、`msvc`）、`serves`、`hosts`、
+  `frontend-dir`、`frontends`、`builds-for`、`family-version`；`name`、`family`、`serves` 与 `frontends` **必须**写出，否则清单被拒绝，
+  并指名该键；其他键为警告。读取了该平台的进程中，平台陈述的条目先于内置条目被询问：平台是被选择的包，它的陈述是包这一档，
+  高于引擎的数据（SPEC-004 §2），而内置表以服务任一身份的条目结尾。没有读取平台的进程只询问内置表，既有请求的回答不变。
+  请求写出该条目的名字或别名时，与内置条目的名字一样解作该族与其目标，再由同一张表按宿主决定包。
 
 ## 6. C 环境、链接与执行
 
@@ -290,3 +304,4 @@
 | 1.10 | 2026-11-27 | mcpp 2026.11.27.1（mcpp#907）：行的 `dlopen-static-tls`；内置 glibc 行为 512 |
 | 1.9 | 2026-11-23 | mcpp 2026.11.23.1（设计 2026-11-22 §3.4、§3.17）：系统表的 `kernel-abi`（测量、载荷布局、包）与 `interfaces`；`MCPP_KERNEL_ABI_INTERFACES` 在系统供给该层时取系统表的 `interfaces`；裸机行的 `--target` 取 `clang-triple`，平台定义的裸机行不写机器描述时也给出目标（mcpp#1006）；平台定义的行取其提供者的 `linkage` |
 | 1.11 | 2026-12-13 | `[package] observes = ["mcpp:kernel-abi"]`：构建程序被告知该层而不需求它；`MCPP_KERNEL_ABI` 与 `MCPP_KERNEL_ABI_PROVIDER` |
+| 1.12 | 2026-12-20 | mcpp 2026.12.20.1（设计 2026-12-18 §11.1）：`aarch64-windows-msvc` 为 preview 行；宿主 `windows-aarch64` 的缺省工具链；`aarch64-windows-musl` 不能实现的理由；`aarch64-windows-gnu` 上与 gcc 配对的 `mingw-gcc-aarch64` 提供者（§2.2；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`）；平台陈述的工具链载荷 `[[platform.payload]]`，先于内置条目被询问（§5；unit `PlatformManifest/APayloadIsRead`、`PlatformMerge/APlatformsPayloadIsReadBeforeTheTable`，e2e `targets/1108 a platform states the package its toolchain is`）；皆不可得时取与声明的族配对的候选，以路径指名的工具链不因此被拒绝（§4 第 4 条；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`） |

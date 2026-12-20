@@ -43,7 +43,7 @@ std::string origin_place(const SourceDecision& d, const fs::path& relativeTo) {
         if (!ec && !rel.empty() && !rel.generic_string().starts_with(".."))
             shown = rel.generic_string();
     }
-    if (auto home = mcpp::invocation::get(mcpplibs::os::is_windows ? "USERPROFILE" : "HOME")) {
+    if (auto home = mcpp::invocation::get((mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "USERPROFILE" : "HOME")) {
         const auto h = fs::path(*home).generic_string();
         if (shown.starts_with(h + "/")) shown = "~" + shown.substr(h.size());
     }
@@ -353,7 +353,7 @@ std::optional<std::string> dependency_override_refusal(const PrepareState& state
             "`{}` states [xlings.overrides] ({}), and it is a dependency of this build.\n"
             "       Where a payload comes from is stated by the project being built, its\n"
             "       environment (MCPP_XLINGS_OVERRIDE_<NS>_<NAME>) or config.toml; a\n"
-            "       package states which payloads it needs, in [xlings.workspace] or\n"
+            "       package states which payloads it needs, in [xlings.dependencies] or\n"
             "       [feature-xlings.<feature>].",
             pkg.manifest.package.name, keys);
     }

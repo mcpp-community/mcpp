@@ -182,7 +182,9 @@ tier     = "verified"
 note     = "PE"
 standard = true
 
-# Served by the MinGW-w64 base package alone (E9); no gcc payload targets it.
+# Served by the MinGW-w64 base package (E9) under llvm, and under gcc by Arm's GNU toolchain
+# for Windows on Arm64 (the `arm-mingw-gcc` payload) or another GCC named by `path:` (the
+# `mingw-gcc-aarch64` provider).
 [[platform.define]]
 triple   = "aarch64-windows-gnu"
 tier     = "preview"
@@ -212,6 +214,15 @@ standard = true
 # `<generator>` under llvm and mcpp says why (mcpp.toolchain.msvc_coroutines).
 [[platform.define]]
 triple   = "i686-windows-msvc"
+tier     = "preview"
+note     = "PE"
+standard = true
+
+# The ARM64 Microsoft ABI (design 2026-12-18 §11.1). The msvc probe answers it as
+# it answers x86_64 (`Host*/arm64`): natively on an ARM64 machine, from an
+# x86_64 one through the toolset's `Hostx64/arm64`.
+[[platform.define]]
+triple   = "aarch64-windows-msvc"
 tier     = "preview"
 note     = "PE"
 standard = true
@@ -675,9 +686,23 @@ sysroot   = "xim:mingw-w64-sysroot@20261104-2"
 linkage   = "static"
 runner    = { cmd = ["wine", "{}"], host = "same-arch", hosts = ["linux-x86_64"], requires = ["xim:wine@11.0"], enabled = false }
 
+# GCC for Windows on ARM64 (design 2026-12-18 §11.1, W-F12): a compiler of its own arrangement --
+# its own MinGW-w64 CRT, libstdc++ and binutils, exceptions by SJLJ -- Arm's GNU toolchain for
+# Windows on Arm64 (the `arm-mingw-gcc` payload), or another named by `path:`. It pairs with gcc
+# alone and stands below `mingw-llvm`, so a build that names no GCC keeps the base package and llvm.
+# Windows on ARM64 alone: Arm's cross toolchains need the host's libraries (W-F14).
+[[platform.provider]]
+name      = "mingw-gcc-aarch64"
+serves    = ["aarch64-windows-gnu"]
+priority  = 1
+hosts     = ["windows-aarch64"]
+toolchain = "gcc@17.0.0-2026.12.19"
+pairs     = ["gcc"]
+linkage   = "static"
+
 [[platform.provider]]
 name     = "msvc"
-serves   = ["x86_64-windows-msvc", "i686-windows-msvc"]
+serves   = ["x86_64-windows-msvc", "i686-windows-msvc", "aarch64-windows-msvc"]
 priority = 100
 hosts    = ["windows-*"]
 probe    = "msvc"
@@ -781,7 +806,7 @@ hosts     = ["*"]
 toolchain = "llvm@23.1.3"
 pairs     = ["llvm"]
 linkage   = "static"
-platform  = "mcpplibs.openkal-platform@0.32.3"
+platform  = "mcpplibs.openkal-platform@0.33.5"
 
 [[platform.provider]]
 name      = "openkal"
@@ -791,7 +816,7 @@ hosts     = ["*"]
 toolchain = "llvm@23.1.3"
 pairs     = ["llvm"]
 linkage   = "static"
-platform  = "mcpplibs.openkal-platform@0.32.3"
+platform  = "mcpplibs.openkal-platform@0.33.5"
 
 # The same arrangement on Windows, whose own interfaces a resource script
 # compiles against: their headers are the MinGW-w64 base's, which states them
@@ -804,7 +829,7 @@ hosts          = ["*"]
 toolchain      = "llvm@23.1.3"
 pairs          = ["llvm"]
 linkage        = "static"
-platform       = "mcpplibs.openkal-platform@0.32.3"
+platform       = "mcpplibs.openkal-platform@0.33.5"
 system-headers = "xim:mingw-w64-sysroot@20261104-2"
 
 # ── Systems ──────────────────────────────────────────────────────────────────
@@ -961,13 +986,25 @@ serves    = ["*-linux-musl"]
 hosts     = ["*"]
 frontends = ["{triple}-g++{exe}", "{triple}-g++", "g++{exe}", "g++"]
 
+# Arm's GNU toolchain for Windows on Arm64 (design 2026-12-18 §11.1, W-F12): GCC for
+# `aarch64-windows-gnu` with its own MinGW-w64 CRT and libstdc++, exceptions by SJLJ, a weekly
+# pre-release snapshot pinned by its version (`17.0.0-<date>`): Windows on ARM64's own GCC, also
+# for a build for the machine itself. Read before the x86_64 MinGW GCCs below.
+[[toolchain.payload]]
+name       = "arm-mingw-gcc"
+family     = "gcc"
+serves     = ["aarch64-windows-gnu", "host"]
+hosts      = ["windows-aarch64"]
+frontends  = ["g++{exe}", "aarch64-w64-mingw32-g++{exe}"]
+builds-for = "aarch64-windows-gnu"
+
 # MinGW: Windows' own GCC on Windows (also for a build for the machine itself),
-# the cross GCC elsewhere.
+# the cross GCC elsewhere. Both build for x86_64 alone.
 [[toolchain.payload]]
 name       = "mingw-gcc"
 aliases    = ["mingw"]
 family     = "gcc"
-serves     = ["*-windows-gnu", "host"]
+serves     = ["x86_64-windows-gnu", "host"]
 hosts      = ["windows-*"]
 frontends  = ["g++{exe}", "g++"]
 builds-for = "x86_64-windows-gnu"
@@ -976,7 +1013,7 @@ builds-for = "x86_64-windows-gnu"
 name       = "mingw-cross-gcc"
 aliases    = ["mingw-cross"]
 family     = "gcc"
-serves     = ["*-windows-gnu"]
+serves     = ["x86_64-windows-gnu"]
 hosts      = ["*", "!windows-*"]
 frontends  = ["x86_64-w64-mingw32-g++"]
 builds-for = "x86_64-windows-gnu"
@@ -1057,7 +1094,7 @@ hosts = ["linux-x86_64"]
 #
 # Default keys (`[[default]]`)
 #   of        `toolchain` (the first run's, recorded as the machine's default)
-#             or a bootstrap tool (`ninja`, `patchelf`)
+#             or a bootstrap tool (`ninja`, `patchelf`, `okrun`)
 #   use       `<package>@<version>`
 #   hosts     `<os>-<arch>` patterns of the machine; the last entry that
 #             matches stands, so a general entry precedes the narrower ones
@@ -1103,12 +1140,36 @@ use   = "llvm@23.1.3"
 hosts = ["windows-*"]
 when  = "msvc"
 
+# Windows on ARM64 with a usable MSVC: the same ABI, by Visual Studio's own compiler
+# (`Hostarm64/arm64`). clang 23.1.3 does not precompile the std module of Visual Studio 2026's STL
+# (MSVC 14.52.37025) for aarch64-pc-windows-msvc: "declaration of '_alloca' in the global module
+# follows declaration in module std" at the UCRT's malloc.h, which the STL's <exception> includes
+# in the module's purview and which declares _alloca once (an LLVM defect, mcpp#1027). The same
+# headers build for x86_64, and Visual Studio 2022's build for aarch64 (design 2026-12-18 VW5,
+# measured on windows-11-arm, windows-2025 and windows-2022); on windows-11-arm cl.exe builds and
+# runs a program that imports std and throws across it, and so does llvm for aarch64-windows-gnu.
+[[default]]
+of    = "toolchain"
+use   = "msvc@system"
+hosts = ["windows-aarch64"]
+when  = "msvc"
+
 [[default]]
 of     = "toolchain"
 use    = "gcc@16.2.0"
 hosts  = ["windows-*"]
 when   = "no-msvc"
 target = "x86_64-windows-gnu"
+
+# Windows on ARM64 without a usable MSVC: llvm over the MinGW-w64 base (the
+# `mingw-llvm` provider), native; no GCC payload runs there (design 2026-12-18
+# §11.1, W3).
+[[default]]
+of     = "toolchain"
+use    = "llvm@23.1.3"
+hosts  = ["windows-aarch64"]
+when   = "no-msvc"
+target = "aarch64-windows-gnu"
 
 # The bootstrap tools. ninja carries the correction of ninja-build/ninja#2662
 # as an mcpp revision (`<upstream>-mcpp.<n>`); patchelf is installed where
@@ -1121,4 +1182,11 @@ hosts = ["*"]
 [[default]]
 of    = "patchelf"
 use   = "patchelf@0.19.3"
+hosts = ["*"]
+
+# The builtin registry's entry: each name an environment of the registry provides is a link to
+# okrun with a launch record beside it, which okrun reads when it is started under that name.
+[[default]]
+of    = "okrun"
+use   = "okrun@0.8.3"
 hosts = ["*"]

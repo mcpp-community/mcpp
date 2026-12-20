@@ -59,15 +59,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The one writer of the caches (R3): ~/.xlings is saved by setup-xlings inside these
+      # actions on a push to main, the sandbox by the step below.
       - id: boot
         if: ${{ !startsWith(inputs.host, 'macos-') }}
         uses: ./.github/actions/bootstrap-mcpp
+        with:
+          save-xlings-cache: ${{ github.event_name == 'push' }}
 
       - id: mac
         if: ${{ startsWith(inputs.host, 'macos-') }}
         uses: ./.github/actions/setup-macos-llvm
         with:
           image: ${{ inputs.runs-on }}
+          save-xlings-cache: ${{ github.event_name == 'push' }}
 
       # THE UNITS MAIN'S BUILDS COMPILED (design 2026-11-20 §5.3, CI5): a compile whose command,
       # compiler and the contents of the files it read are those of a compile main kept is placed
@@ -90,7 +95,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           "$XLINGS_BIN" config --mirror GLOBAL 2>/dev/null || true
           "$MCPP" self config --mirror GLOBAL 2>/dev/null || true
           # --strict: a key this bootstrap mcpp does not know is an error, not
@@ -127,7 +131,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           # shellcheck disable=SC2086 -- the input is a list of test paths
           "$MCPP" test ${{ inputs.gate }}
 
@@ -151,7 +154,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export MCPP_VENDORED_XLINGS="$XLINGS_BIN"
           # shellcheck disable=SC2086 -- the input is a list of test paths
           "$MCPP" test ${{ inputs.tests }} --no-run --archive "dist/mcpp-tests.tar.gz"
 
@@ -189,13 +191,6 @@ jobs:
           path: ~/.mcpp
           key: ${{ steps.boot.outputs.sandbox-key }}
 
-      - name: Save the xlings cache
-        if: ${{ github.event_name == 'push' && steps.boot.outcome == 'success' && steps.boot.outputs.xlings-hit != 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.xlings
-          key: ${{ steps.boot.outputs.xlings-key }}
-
       - name: Keep the units this job used
         if: ${{ github.event_name == 'push' }}
         shell: bash
@@ -216,13 +211,3 @@ jobs:
         with:
           path: ~/.mcpp/build-cache/v1/unit
           key: mcpp-units-${{ inputs.host }}-${{ github.sha }}
-
-      # macOS keeps no sandbox cache: setup-macos-llvm builds the sandbox from
-      # the freshly resolved LLVM on every run, which is what the macOS jobs
-      # exist to prove. Its xlings cache has this job as its writer.
-      - name: Save the xlings cache (macOS)
-        if: ${{ github.event_name == 'push' && steps.mac.outcome == 'success' && steps.mac.outputs.xlings-hit != 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.xlings
-          key: ${{ steps.mac.outputs.xlings-key }}

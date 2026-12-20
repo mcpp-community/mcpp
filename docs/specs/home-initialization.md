@@ -4,9 +4,9 @@
 |---|---|
 | 规范编号 | SPEC-010 |
 | 标题 | home 的入口、实际目录、初始化阶段与网络边界 |
-| 状态 | 草案 v0.4 |
-| 最后修改 | 2026-12-06 |
-| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1 |
+| 状态 | 草案 v0.5 |
+| 最后修改 | 2026-12-19 |
+| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.20.1 |
 | 相关设计文档 | `.agents/docs/2026-10-19-first-run-home-and-network-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §9.1、§10.3（D18）、`.agents/docs/2026-11-27-ecosystem-boundary-design.md` §3.13（D28 至 D31） |
 | 相关 issue | mcpp#822；openxlings/xlings#683、openxlings/xlings#707 |
 | 使用文档 | [25 — home、索引与存储](../zh/25-home-indices-and-store.md) |
@@ -153,10 +153,30 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
    提供者调用 xlings 时，按 mcpp home 中记录的提供者位置调用，与用户自己的 xlings home
    选择无关。
 
+## 7. mcpp 自身的更新 已实现（mcpp >= 2026.12.20.1）
+
+1. 较新的 mcpp **必须**经 xlings 安装。`mcpp self update` 运行 `xlings update mcpp -y`：xlings 依次取
+   这个 mcpp 所在 home（可执行文件位于 `<home>/data/xpkgs/xim-x-mcpp/<版本>/` 之下）的
+   `subos/current/bin/xlings`、该 home 的 `bin/xlings`、`PATH` 上的 `xlings`；以该 home 为工作目录、
+   以 `XLINGS_HOME` 指名该 home 运行，**禁止**在某个 xlings 工程的作用域内运行；退出码**必须**与 xlings 的相同。
+2. 这个 mcpp 由其他渠道安装（Homebrew、Nix、PyPI、系统的包、发布 bundle 的安装脚本、开发构建）时，`self update`
+   **必须**以理由 `self-update-other-channel` 拒绝，写明渠道与改用 xlings 的步骤，**禁止**另装一份 mcpp。
+   由 xlings 安装而找不到 xlings 时，**必须**以理由 `self-update-no-xlings` 拒绝，写明本平台的 xlings
+   安装命令与之后的 `xlings install mcpp`。
+3. 要求较新 mcpp 的诊断（索引的下限 E0006、`build.mcpp` 的指令协议、bundle 的格式）给出的升级命令**必须**是
+   `mcpp self update`。
+4. 一次运行刷新了提供者的包索引，且索引为本机给出的最新 `mcpp` 高于运行中的版本时，命令结束后**应当**在标准错误写一行
+   说明与 `mcpp self update`。这一行**禁止**为此单独联网，**禁止**出现在以下情形：标准错误不是终端；请求了机器
+   可读的输出；`--quiet`；环境变量 `CI` 非空；这个 mcpp 不是 xlings 安装的；运行处于声明里点名 mcpp 的 xlings
+   工程（`XLINGS_PROJECT_DIR`）；`[notices] update = false` 而 `MCPP_UPDATE_NOTICE` 不为 `1`；
+   `MCPP_UPDATE_NOTICE=0`。同一版本七天内**禁止**再说一次；比上次说过的更新的版本立即说。所说的版本与时间记在
+   `$MCPP_HOME/state/notices.json`。
+
 ## 变更记录
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.5 | 2026-12-19 | 新增 §7：`mcpp self update` 经 xlings 更新、其他渠道与无 xlings 的拒绝、诊断的升级命令、新版本的提示 |
 | v0.4 | 2026-12-06 | §5：查询的联网，四条规则与逐命令的表（`search`、`info`、`info --fetch`、包的说明、`add`、`new`） |
 | v0.3 | 2026-11-21 | §5：离线时引导工具取自归档目录；引导工具在用到时检查，构建不要求 patchelf；来自目录的 home（`mcpp fetch --from`，mcpp#990） |
 | v0.2 | 2026-10-26 | 新增 §6：mcpp 与 xlings 的单次运行 `--home`、与 `self init --home` 的组合规则、xlings 的入口文件 |

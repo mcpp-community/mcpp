@@ -391,9 +391,10 @@ jobs:
       # The Windows cases the MinGW cross job runs (the run stage's `cases`).
       tests: e2e/windows
 
-  # THE ARCHIVES A RELEASE OF THIS TREE WOULD SHIP (design 2026-11-20 §5.22, CI2), in the `full`
-  # tier: release.yml's own builds. The Linux shards test the program of the Linux archive, and a
-  # release of a tree this run verifies promotes the four archives instead of building them.
+  # THE ASSETS A RELEASE OF THIS TREE WOULD SHIP (design 2026-11-20 §5.22, CI2; 2026-12-18 §5.6),
+  # in the `full` tier: release.yml's own pack and candidates. The Linux shards test the bundle's
+  # launcher, mcpp as the ok image a release ships, and a release of a tree this run verifies
+  # promotes the bundle and the okb instead of packing them.
   release-form:
     needs: changes
     if: ${{ needs.changes.outputs.code == 'true' && needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
@@ -523,6 +524,12 @@ jobs:
     needs: [build-linux, build-linux-arm, build-macos, build-windows, changes]
     if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
     uses: ./.github/workflows/ci-upgrade.yml
+
+  # The machine's xlings, a release of it, reused by this commit's bundle (design 2026-12-18 §8).
+  reuse:
+    needs: [release-form, changes]
+    if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    uses: ./.github/workflows/ci-reuse.yml
 
   offline:
     needs: [build-linux, changes]
@@ -658,7 +665,7 @@ jobs:
     name: verdict
     needs: [changes, docs, build-linux, build-linux-arm, build-macos, build-windows, bootstrap,
             unit-linux-archive, unit-linux, linux, linux-e2e, macos, macos-e2e, macos-ios, windows,
-            windows-e2e, windows-msvc-xlings, cross, target-matrix, upgrade, offline, openkal, e2e-coverage,
+            windows-e2e, windows-msvc-xlings, cross, target-matrix, upgrade, reuse, offline, openkal, e2e-coverage,
             test-report, release-form, register]
     if: ${{ always() }}
     runs-on: ubuntu-24.04

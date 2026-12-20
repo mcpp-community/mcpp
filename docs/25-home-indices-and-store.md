@@ -24,8 +24,9 @@ stated on the build's own command lines.
   config.toml
   indices/<name>/           the data of each index mcpp serves (mcpplibs, [index.repos.<name>])
   xpkgs/                    the payloads those indices serve
-  registry/                 the provider's own home: its index (xim), its runtime environments, its store
+  registry/                 the builtin provider's home: its index (xim), its runtime environments, its store, its entry (okrun)
     data/xpkgs/             toolchains and tools; an entry may be a link to an upstream's payload
+  scope/                    mcpp's scope in a reused xlings home (§5): xlings.toml and its state
   build-cache/  cache/  provisioned/ …
 
 <project>/.mcpp/
@@ -53,6 +54,25 @@ not name it.
 Ownership follows the index. An index mcpp serves keeps its data and its
 payloads in mcpp's home; the provider's own indexes (`xim` and the ones it adds)
 stay under `registry/`. A local path index (`path = "…"`) is read where it is.
+
+A project's `[indices] <namespace> = { path = "…" }` serves the whole namespace
+from that directory: the published index is not read for it. With
+`overlay = true` *(2026.12.20.1+)* the directory serves the packages it holds and
+the rest of the namespace comes from where it would come without the entry, so a
+repository can stage a descriptor before the index publishes it. A package both
+serve is refused, naming the overlay: an overlay adds packages and does not
+replace one. `[workspace.indices]` takes the same key. `overlay` belongs to a
+`path` index; with `url` it is refused. A key an index entry does not have is
+reported. An earlier mcpp does not read `overlay` and serves the namespace from
+the directory alone; a manifest that relies on it states the floor in
+`[package] mcpp`.
+
+A package of a project's own index is installed through the project's
+environment, and so is what it needs at run time (its descriptor's
+`deps.runtime`). That environment's library view follows the machine's on the
+run-time search a link writes and the post-link validation reads *(2026.12.20.1+)*;
+before, a library installed there was reported unreachable and was not found
+when the program ran.
 
 A home created by an earlier mcpp keeps working. Its index data moves to
 `indices/<name>` once, on the first run; payloads already installed under
@@ -124,6 +144,12 @@ module that prints it in a diagnostic.
 without installing tools. `self config --mirror CN|GLOBAL|auto` updates only local
 configuration, so it remains usable while the network is broken.
 
+The builtin registry is made when an operation first needs it, never by reading
+the configuration: making it fetches the index. Until then, the indexes, the
+mirror and the upstreams mcpp states are its record,
+`registry/.mcpp-registry.json`, and the registry is made with them, so its first
+download goes to the mirror chosen. An offline run makes no registry.
+
 The mirror is the region downloads are taken from first: `CN` (GitCode) or
 `GLOBAL` (GitHub), each falling back to the other. It is chosen once, when the
 home is made *(2026.12.4.1+)*: `CN` where the time zone, or the locale's region
@@ -137,7 +163,8 @@ run with no network problem says nothing about it.
 The network check of a new home is one line, `Network  4/4 reachable`; each
 source it asked is listed under `--verbose`. A network problem is said once,
 with `help: check the network or proxy, or choose a mirror: mcpp self config
---mirror <CN|GLOBAL> (now GLOBAL)`, and the run ends with one `tip:` line; it
+--mirror <CN|GLOBAL> (now GLOBAL)` (`xlings config --mirror` in a home that
+reuses the machine's xlings, §5), and the run ends with one `tip:` line; it
 never stops a download. The problems are a source the check did not reach and
 a download that stopped (`MCPP_NETWORK_UNREACHABLE`), downloads below 100 KB/s
 over 30 s (`MCPP_NETWORK_SLOW`), and an install that failed on the network.
@@ -391,27 +418,99 @@ The table takes `sysroot` and `run_under` and nothing else: everything else
 about a target belongs to the project. See [20 — Toolchains](20-toolchains.md)
 and [04 — mcpp.toml](04-mcpp-toml.md).
 
-## 5. The provider program
+## 5. The provider
 
-`[xlings] binary` chooses the xlings mcpp runs: `"bundled"` (the one mcpp
-ships, the default), `"system"` (the one on `PATH`) or a path. Whichever it is,
-mcpp asks it what it is (`xlings interface --version`): its version, its
-protocol and the features mcpp relies on. One that cannot serve this mcpp gives
-way to the bundled one, with a note naming why.
+A home's provider is one of two, decided once, when the home is initialized
+*(2026.12.20.1+)*:
 
-The bundled xlings is 2026.12.5.3 (protocol 1.20), and a provider below it is
-not used: the index's snapshots require 2026.12.5.2, and 2026.12.5.3 places a
-file no link can reach (a project on another volume than the home) as a copy
-it records. A package the
-provider refuses on this machine (no artifact for it, a recipe newer than the
-provider) fails its install with the provider's reason and is not retried.
-What a package's install hooks say to the user is stated after the install, as
-`note: <package>: <text> (its <hook> hook)`, at most eight lines a package; the
-rest is in the hook's log, which the last line names.
+| `[xlings] provider` | The provider's home | Its writer |
+|---|---|---|
+| `"builtin"` | `registry/` of the mcpp home, or the directory `[xlings] home` names | the xlings library mcpp links, in mcpp's own process |
+| `"xlings"` | the home of this machine's xlings, `[xlings] home` | that xlings, asked through `xlings interface` |
 
-`[xlings] home` moves the registry; it names a home mcpp made. A home mcpp did
-not make (an `~/.xlings`) is refused there: reusing its packages is what
-`upstream` is for (§3).
+At initialization mcpp looks for an xlings: the one of the home whose store holds
+the running mcpp, else `xlings` on `PATH`, else the one of `~/.xlings`. It is
+reused when its handshake (`xlings interface --version`) meets mcpp's
+requirement table, it names the home it uses for the person (`xlings interface
+env`), that home belongs to the person or to the system and nobody else can
+write it, and the person can install into it. Otherwise the home uses the
+builtin registry, and a note says once what was found and what it lacks
+(`provider-not-adopted`). The decision is written into `config.toml`. A home
+initialized before the key existed records `provider = "builtin"` and behaves as
+before.
+
+`MCPP_XLINGS_PROVIDER` and `MCPP_XLINGS_HOME` state the two keys for a run;
+`mcpp self init --provider builtin|xlings [--xlings-home <path>]` changes them.
+`--provider builtin` asks nothing of the machine's xlings, so it works whatever
+state that home is in; toolchains are then downloaded once more, which naming
+the earlier home as an upstream avoids (§3).
+
+**The registry's entry** *(2026.12.20.1+)*. The builtin registry's entry is okrun,
+at the version the built-in table pins (`[[default]] of = "okrun"`), installed
+with the registry: every name an environment of the registry provides is a link
+to okrun with a launch record beside it (`<name>.okrun`), which okrun reads when
+it is started under that name. The registry holds no xlings program. A registry
+an earlier mcpp made takes the entry on its first run: okrun is installed, the
+names follow it, and `registry/bin/xlings` is removed. A host for which okrun is
+not published keeps a registry without an entry, said once (`provider/runner`):
+its environments provide no program by name, and builds, which use payloads by
+their paths, are unaffected. The release before this one (2026.12.13.2) shares
+the home: it puts its own xlings program back and installs through it. An mcpp
+before 2026.10.16.1 does not: it takes a payload without `.mcpp_ok` for an
+interrupted install and installs through the xlings it ships, which answers from
+the home's record and installs nothing, so the build fails with `xpkg payload
+missing`; a payload without a top-level `bin`, `lib` or `include` is removed on
+the way, and the next run of this release installs it again.
+
+**Reuse.** Every run checks the recorded xlings: its entry `<home>/bin/xlings`,
+its handshake against the requirement table (kept by the program's identity)
+and its home. One that is not there is the error `provider-unavailable`, naming
+which and the two ways out: update or reinstall xlings, or `mcpp self init
+--provider builtin` (`MCPP_XLINGS_PROVIDER=builtin` for one run). mcpp does not
+fall back by itself: that would move every payload without anyone deciding.
+
+What mcpp installs for the machine goes into its scope, `<MCPP_HOME>/scope/`: a
+generated `xlings.toml` declares mcpp's indexes, their data and payloads in the
+mcpp home, and the scope's state is beside it. An install there selects no
+version, since mcpp uses a payload by its path, so no command of the reused
+home's environments changes. Into that home mcpp writes payloads and their
+version records, through xlings, and its roots (`data/roots/mcpp/`). The
+builtin registry is mcpp's own: what mcpp installs there is selected in its
+default environment, whose programs the install hooks of later packages run.
+
+The operations on the home itself are its xlings':
+
+| | builtin | xlings |
+|---|---|---|
+| creating and upgrading the home | mcpp, through the library | xlings |
+| the mirror | `mcpp self config --mirror` | refused (`provider-not-owned`), naming `xlings config --mirror` |
+| collecting the store | `mcpp cache gc` | `mcpp cache gc` names `xlings self clean` |
+| `[xlings] upstream`, `[index.repos.<a provider index>]` | used | not used, said each run (`upstream-not-applicable`) |
+
+A failure of the reused xlings ends with what xlings said, `mcpp self doctor`,
+and `mcpp self init --provider builtin`: an install it failed in its home is
+`provider-home-problem`, a payload still incomplete after its install
+`provider-payload-unusable`. `mcpp self env` shows the provider and the scope;
+`mcpp self doctor` checks the program, the handshake, the home's trust and the
+scope. A payload removed from that home is installed again by the next build
+that needs it. The scope's state is derived: one that xlings cannot read
+(xlings 2026.12.19.1+) is kept beside itself as `.xlings.json.unreadable` and
+rebuilt as installs register their payloads again, without a download, and the
+run says so once.
+
+`[xlings] binary` and `MCPP_VENDORED_XLINGS` are deprecated and ignored
+*(2026.12.20.1+)*: the registry is written by the library mcpp links
+([51](51-supported-versions.md)).
+
+A package the provider refuses on this machine (no artifact for it, a recipe
+newer than the provider) fails its install with the provider's reason and is not
+retried. What a package's install hooks say to the user is stated after the
+install, as `note: <package>: <text> (its <hook> hook)`, at most eight lines a
+package; the rest is in the hook's log, which the last line names.
+
+With the builtin provider, `[xlings] home` moves the registry; it names a home
+mcpp made. A home mcpp did not make (an `~/.xlings`) is refused there: reusing
+its packages is what `provider = "xlings"` and `upstream` are for (§3).
 A registry that already exists keeps the places of its indices as the home that
 made it recorded them: a second home that names it reads those indices and
 stores and records none of its own there (2026.11.10.1). A home whose
@@ -436,6 +535,51 @@ setting; `mcpp self doctor` reports it.
 
 A program's own manifest states whether it is long-path aware:
 `windows_long_paths` ([04](04-mcpp-toml.md)).
+
+## 7. Updating mcpp (2026.12.20.1+)
+
+A newer mcpp is installed through xlings. `mcpp self update` runs
+`xlings update mcpp -y` with the xlings of the home whose store holds the running
+mcpp (`<home>/data/xpkgs/xim-x-mcpp/<version>/`): that home's
+`subos/current/bin/xlings`, then its `bin/xlings`, else `xlings` on `PATH`. The
+command runs in that home, with `XLINGS_HOME` naming it and outside any project
+of xlings, and exits with the status of xlings. `--format json` writes the
+`mcpp.self.update` envelope ([50](50-machine-output.md)).
+
+| The running mcpp | `mcpp self update` |
+|---|---|
+| installed by xlings | runs `xlings update mcpp -y` |
+| installed by xlings, no xlings found | refused (`self-update-no-xlings`): the message gives the host's xlings installer and `xlings install mcpp` |
+| installed by another channel: Homebrew, Nix, PyPI, a system package (a distribution's or the AUR's), the release bundle's install script, a development build | refused (`self-update-other-channel`): the message names the channel, which updates that copy, and the steps to an mcpp xlings installs |
+
+| Host | xlings installer |
+|---|---|
+| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh \| bash` |
+| Windows | `irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 \| iex` |
+
+A diagnostic that asks for a newer mcpp names `mcpp self update`: an index that
+requires a newer mcpp (`E0006`), a `build.mcpp` directive or protocol this mcpp
+does not know, and a bundle of a newer format.
+
+**The notice of a newer release.** At the end of a command that refreshed the
+package index (`mcpp index update`, the first initialization of a home, a
+resolution that refreshed), mcpp reads the newest `mcpp` the provider's index
+offers the host. When that release is newer than the running mcpp, one line is
+written to standard error:
+
+```
+tip: mcpp 2026.12.21.1 is available (this is mcpp 2026.12.20.1); `mcpp self update` installs it
+```
+
+The line is written only when standard error is a terminal, no machine-readable
+output was asked for (`--format json`, `--message-format json`), `--quiet` is
+absent and `CI` is empty; when the running mcpp was installed by xlings and no
+project of xlings whose declaration names mcpp chose it (`XLINGS_PROJECT_DIR`);
+and when that release was not told in the last seven days (a release newer than
+the last one told is told at once). The release told and its time are kept in
+`$MCPP_HOME/state/notices.json`. The notice makes no network access of its own.
+`[notices] update = false` in `config.toml` (`mcpp self config --update-notice
+false`) turns it off; `MCPP_UPDATE_NOTICE=0` or `1` decides for one run.
 
 ## Current limitations
 
