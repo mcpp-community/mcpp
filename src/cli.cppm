@@ -1218,7 +1218,6 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .option(cl::Option("bmi").takes_value().value_name("PATH").help("BMI this unit publishes"))
             .option(cl::Option("object").takes_value().value_name("PATH"))
             .option(cl::Option("slot").takes_value().value_name("PATH").help("where .log/.rc are kept"))
-            .option(cl::Option("self").takes_value().value_name("PATH").help("path to mcpp, re-invoked as supervisor"))
             .option(cl::Option("sem").takes_value().value_name("DIR").help("concurrency token directory"))
             .option(cl::Option("cap").takes_value().value_name("N").help("max concurrent compilers"))
             .option(cl::Option("command-file").takes_value().value_name("PATH").help("file holding the compiler command line"))

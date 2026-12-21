@@ -124,9 +124,10 @@ struct CompileRequest {
     std::filesystem::path object;
     // `<slot>.log` and `<slot>.rc` live beside this path.
     std::filesystem::path slot;
-    // Absolute path to the mcpp binary, re-invoked as the supervisor. A spawn
-    // rather than a fork is what keeps this portable.
-    std::filesystem::path self;
+    // The words that start this engine again as the supervisor: its program, and
+    // where it is an ok image the runner and the image (design 2026-12-21 D10). A
+    // spawn rather than a fork is what keeps this portable.
+    std::vector<std::filesystem::path> self;
     // Standalone permit directory. Managed drives use their generation's
     // stable slots; no compiler acquires a second permit (hazard 2).
     std::filesystem::path semaphore;
@@ -1195,9 +1196,10 @@ int compile_release_at_bmi(const CompileRequest& req) {
     // The supervisor reads the SAME argv file rather than receiving the command
     // on its own command line: one representation, no re-quoting, and no limit
     // on how long a compiler command may be.
-    std::vector<std::string> sup{actual.self.string(), "bmi-supervise",
-                                 "--slot", actual.slot.string(),
-                                 "--command-file", actual.commandFile.string()};
+    std::vector<std::string> sup;
+    for (const auto& word : actual.self) sup.push_back(word.string());
+    sup.insert(sup.end(), {"bmi-supervise", "--slot", actual.slot.string(),
+                           "--command-file", actual.commandFile.string()});
     if (!actual.semaphore.empty()) { sup.push_back("--sem"); sup.push_back(actual.semaphore.string()); }
     if (actual.maxCompilers > 0) { sup.push_back("--cap"); sup.push_back(std::to_string(actual.maxCompilers)); }
     if (!actual.object.empty()) { sup.push_back("--object"); sup.push_back(actual.object.string()); }

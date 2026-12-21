@@ -2680,7 +2680,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // wrong in this file before.
         append("rule cxx_module_bmi\n");
         append(std::format("  command = $mcpp bmi-compile --bmi $bmi_out --slot $slot"
-               " --self $mcpp --sem $sched_sem --object $obj_out"
+               " --sem $sched_sem --object $obj_out"
                " --command-file $out.cmd --dep-from $scan_dep --dep-to $out.d{}\n", relocateWord));
         append(std::format(
             "  rspfile = $out.cmd\n"

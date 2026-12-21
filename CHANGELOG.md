@@ -74,6 +74,12 @@
   holds it, so the bundle's runners mark what the image copies and unpacks on NFS, Ceph, Lustre,
   GPFS, GFS2, OCFS2 and eCryptfs and make the names it asks for (docs/50). CI builds a project on an
   NFSv3 export with the candidate bundle, installed beside it and installed there.
+- A package's BMI staged from the package cache no longer keeps the producer key of the BMI it
+  replaces (mcpp#1119). An importer names a BMI by the key of the compile that wrote it, kept beside
+  it; a BMI staged over one compiled in the same directory kept that key, importers took the staged
+  BMI for the compiled one, the unit cache served units compiled against the other, and every later
+  build failed with `CRC mismatch`. Staging new bytes removes the key, and importers name the staged
+  BMI by its bytes.
 
 ### Changed
 

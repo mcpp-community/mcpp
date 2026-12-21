@@ -117,6 +117,7 @@ Verify parse_verify(std::string_view value);
 module :private;
 
 import mcpp.libs.copy;
+import mcpp.build.unit_cache;
 
 namespace mcpp::build::stage {
 
@@ -297,6 +298,14 @@ std::expected<StageOutcome, StageError> stage_file(const std::filesystem::path& 
             return StageOutcome{.copied = false};
         }
     }
+
+    // THE BYTES CHANGE, SO THE NAME OF THE COMPILE THAT WROTE THE OLD ONES GOES FIRST (mcpp#1119).
+    // An importer names a BMI by the producer key beside it when there is one; a package's BMI
+    // staged from the package cache over one compiled here kept that key, importers took the
+    // staged BMI for the compiled one, the unit cache served units compiled against the other,
+    // and every later build failed with `CRC mismatch`. Removed before the write: a write that
+    // fails leaves the old bytes named by their content, which is a miss and not a wrong hit.
+    mcpp::build::unit_cache::Cache::placed(dst);
 
     auto delay = opts.backoff;
     std::error_code last;

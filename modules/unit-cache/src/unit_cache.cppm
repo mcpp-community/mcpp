@@ -121,6 +121,10 @@ public:
     void keep(const Unit& u);
     // A compile the cache did not keep: its BMI has no producer key.
     static void forget(const Unit& u);
+    // A BMI about to be replaced by bytes no compile of this build wrote (a package's BMI staged
+    // from the package cache): the producer key beside it names the bytes it held, and is removed
+    // so that an importer names the new BMI by its bytes (mcpp#1119).
+    static void placed(const std::filesystem::path& bmi);
     // Before a compile whose reads are known: its BMI's producer key, beside the published BMI, so
     // that an importer that starts once the BMI is published reads it (the split schedule
     // publishes a BMI while its object is still being compiled).
@@ -463,7 +467,12 @@ void write_producer(const fs::path& bmi, std::string_view key) {
 
 void Cache::forget(const Unit& u) {
     if (u.bmi.empty()) return;
-    auto producer = u.bmi.is_absolute() ? u.bmi : u.cwd / u.bmi;
+    placed(u.bmi.is_absolute() ? u.bmi : u.cwd / u.bmi);
+}
+
+void Cache::placed(const fs::path& bmi) {
+    if (bmi.empty()) return;
+    auto producer = bmi;
     producer += kProducerSuffix;
     std::error_code ec;
     fs::remove(producer, ec);

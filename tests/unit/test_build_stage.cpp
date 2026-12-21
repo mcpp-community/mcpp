@@ -188,6 +188,33 @@ UTest replacing_a_linked_placement_leaves_the_earlier_source_intact{"BuildStage/
     expect(eq(read_file(first), "version one"));
 }};
 
+// mcpp#1119: a package's BMI staged from the package cache over one compiled here. The producer
+// key beside the destination named the compiled bytes; once the bytes change it names nothing, and
+// an importer that read it took the staged BMI for the compiled one (`CRC mismatch`). New bytes
+// remove it; equal bytes are the bytes it names, and keep it.
+UTest a_staged_bmi_drops_the_producer_key_of_the_bytes_it_replaces{
+    "BuildStage/AStagedBmiDropsTheProducerKeyOfTheBytesItReplaces", [] {
+    Tmp tmp;
+    auto src = tmp.path / "cache" / "p.gcm";
+    auto dst = tmp.path / "gcm.cache" / "p" / "0a1b2c3d" / "p.gcm";
+    auto key = dst; key += ".mcpp-unit";
+    write_file(src, "the package cache's BMI");
+    write_file(dst, "a BMI compiled here");
+    write_file(key, "producer-of-the-compiled-bmi");
+
+    auto r = stage_file(src, dst, no_retry(Verify::Size));
+    if (auto&& failed = expect(fatal(r.has_value())); !failed) failed << (r ? "" : r.error().message);
+    expect(bool(r->copied));
+    expect(eq(read_file(dst), "the package cache's BMI"));
+    expect(!std::filesystem::exists(key)) << "the producer key of the replaced bytes is removed";
+
+    write_file(key, "producer-of-these-bytes");
+    auto again = stage_file(src, dst, no_retry(Verify::Size));
+    expect(fatal(again.has_value()));
+    expect(!again->copied);
+    expect(eq(read_file(key), "producer-of-these-bytes")) << "equal bytes keep the key that names them";
+}};
+
 UTest missing_source_is_an_error{"BuildStage/MissingSourceIsAnError", [] {
     Tmp tmp;
     auto r = stage_file(tmp.path / "nope.bin", tmp.path / "dst.bin", no_retry());

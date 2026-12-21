@@ -5,11 +5,11 @@ status: active
 
 # 发布形态的宿主语义：2026.12.21.1 的跨仓库修正
 
-**日期：** 2026-12-21 · **状态：** 已评审，实施中（修订 12） ·
+**日期：** 2026-12-21 · **状态：** 已评审，实施中（修订 13） ·
 **相关规范：** SPEC-004（§9 第 19 条、特性）、SPEC-014（打包）、SPEC-011（并发与等待的报告）、SPEC-016（目标、提供者与工具链载荷的数据）；
 mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）与 `fs.h` 的 `KAL_INFO_EXECUTABLE` ·
 **相关用法：** docs/04、06、10、20、21、30、32 及其中文对照 ·
-**作为证据的 issue：** mcpp#1113、#1111、#1106（#522 的既有决定）、#1114（mcpp 一侧）、#1115、xlings#790 ·
+**作为证据的 issue：** mcpp#1113、#1111、#1106（#522 的既有决定）、#1114（mcpp 一侧）、#1115、#1119、xlings#790 ·
 **相关 PR：** mcpp#1112（复用为 2026.12.21.1 的发布 PR）、mcpplibs/os#40（0.4.19）、mcpplibs/mcpp-index#1114（以任一发布清扫索引）、mcpp-community/setup-mcpp#4、mcpplibs/mwrap#57、openkal-org/openkal-linux#6、#7、#9、mcpplibs/mcpp-index#1121、openkal-org/openkal-platform（0.33.6） ·
 **对照：** 设计 2026-12-18（镜像发布、libxlings 与来源身份）；设计 2026-07-08（扫描后端：一个后端、按工具链选驱动）
 
@@ -28,6 +28,7 @@ mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）�
 | 10 | 2026-12-21 | 并入 xlings#790：单文件入口把 home 作为映像读取的覆盖值交给映像（`__entry-home`），命令行的 `--home` 只设环境变量而被覆盖值压过，隔离的运行写进了用户的 home；`--home` 撤去入口交来的覆盖值，作为原始 home 经定位文件解析，与 `XLINGS_HOME` 相同（§2 第 18 条，§5.8，E5）。运行器换版本时名字随之改指也在 E5（xlings 2026.12.21.2） |
 | 11 | 2026-12-21 | 本机 e2e 的发现（§5.8「布置名字的库」）：注册表只在声明改变时重新布置，布置规则由所链接的库给出；库改变而入口不变时，已有的偏差无人修正。记录增加 `layout`，较新的库重新布置一次；e2e 用例随之 |
 | 12 | 2026-12-21 | 完整 CI 的两个发现（§5.9）：复制经 openkal 的可执行属性后，openkal-linux 对表外的格式（NFS 等）不声明该属性，NFS 上复制出的程序不能启动，原生与映像相同；openkal-linux 0.28.4 为记录模式的网络与集群格式声明它，0.28.5 再声明链接与第二个名字，openkal-platform 0.33.6 把它纳入版本组，xlings 的 door 写明下限，mcpp 的缺省平台随之，候选 bundle 在 NFSv3 上构建（G6、G7、B9、V20）。bootstrap（2026.12.13.2）的 home 缓存不随 xlings 的版本区分，恢复出的注册表副本只能启动它自己那一版的映像；键写明 xlings 的版本与钉版（B9） |
+| 13 | 2026-12-21 | 完整 CI 与 #1119 的两个发现（§5.10）：映像形态下拆分 BMI 的编译把监督进程当作一个程序启动，图中的 `--self $mcpp` 在映像里是运行器与映像两个词，监督进程只得到运行器，立即结束（`ActualGccMixedCapacityUsesOwnedUnits`，本机可复现）；改为以引擎自己的启动词启动。#1119 并入：从包缓存放置的 BMI 保留了此前在同一位置编译的 BMI 的生产者键，导入者把它当作编译的那一个，单元缓存给出按另一个编译的单元（`CRC mismatch`）；放置新的字节时先删去该键（B10、V21） |
 | 6 | 2026-12-21 | 实施中的测量写回：V10 在原生与 openkal-musl 的宿主安排下都不成立，os 增加 `fs::remove_tree`（§2 第 9、16 条）；复制的代价按测量写为界（§2 第 13 条）；`config.toml` 的私有模式一处列为例外。#1114 的 mcpp 一侧并入：A1 即 #1113；A4 的机制已测得，构建目录的引擎改为「以角色命名的运行器加映像」（D10、§5.6）；A2、A3 本机不复现，由新发布在索引清扫中的结果决定（WP-H）。配置一侧（B1、C）不在本文。新增 WP-H：mcpp-index 升级到 2026.12.21.1 并清扫验证 |
 
 ## 1. 范围
@@ -568,6 +569,27 @@ OCFS2、eCryptfs；0.28.5 为同一组格式声明链接与第二个名字（`KA
 与 bootstrap-mcpp 一样写明 xlings 的版本与钉版（`.xlings.json`）；空的 home 中 bootstrap 以当前的入口重新保存副本，
 本机测得通过。
 
+### 5.10 拆分 BMI 的监督进程；包缓存放置的 BMI 的名字（#1119）
+
+**监督进程。** gcc 的拆分调度（detach codegen）中，`bmi-compile` 在 BMI 发布后返回，编译由一个分离的监督进程
+（`bmi-supervise`）跑完。监督进程是引擎再次启动，原先取图中 `--self $mcpp` 的一个路径；D10 之后映像形态的
+`$mcpp` 是运行器与映像两个词，`--self` 只取到运行器，运行器把 `bmi-supervise` 当作映像，立即结束，等待方报告
+「supervisor ended, status absent, log absent」。测量：#1112 的完整 CI 中 release 形态的
+`DetachLifetime/ActualGccMixedCapacityUsesOwnedUnits` 失败，本机以本树的 bundle 复现，换回旧的运行器仍失败，
+说明原因在映像一侧而非 openkal-linux。改为：监督进程以引擎自己的启动词启动（`mcpp::invocation::self_command()`：
+原生为程序本身，映像为运行器与映像），规则不再写 `--self`。图由新引擎重写，旧图不会交给新引擎执行。
+**用例**：上述单元用例以本树的 bundle 通过（本机）；e2e `modules/bmi` 直接调用 `bmi-compile` 不再传 `--self`。
+
+**包缓存放置的 BMI（#1119）。** 导入者以「写出 BMI 的那次编译的键」（BMI 旁的 `.mcpp-unit`）称呼一个 BMI，
+没有键时以字节称呼（GCC 的 BMI 每次编译字节不同）。从包缓存放置（stage）的 BMI 不是本次构建中任何一次编译写的，
+放在此前编译出的 BMI 的位置上时，旧的键留在旁边，导入者把放置的 BMI 当作编译的那一个，单元缓存给出按另一个
+BMI 编译的单元，此后每次构建都以 `CRC mismatch` 失败（报告：2026.12.13.2）。修正在放置一侧：写入新字节之前
+删去目的地旁的生产者键（`unit_cache::Cache::placed`），写入失败时旧字节以内容称呼，只会未命中而不会错命中；
+字节相同则跳过写入，键仍然称呼这些字节，保留。报告中的另一项建议（实例目录再以传播的定义区分）不采用：本树的
+实例目录摘要取每个包编译命令携带的标志，即广播之后的 `privateBuild`（`-D__OPENKAL__` 与目标侧的头文件目录在其中），
+报告中两种配置共用一个实例目录的情形未在本树复现（本机：工作区中 a 依赖 mcpplibs.cmdline，b 依赖 a 与
+mcpplibs.os，`build -p a` 与 `build -p b` 得到两个构建目录、两个 cmdline 实例目录）；键的修正对任何「放置的字节替换编译的字节」都成立。**用例**：单元 `BuildStage/AStagedBmiDropsTheProducerKeyOfTheBytesItReplaces`。
+
 ## 6. 实施方案
 
 ### 6.1 工作包与任务
@@ -650,6 +672,7 @@ OCFS2、eCryptfs；0.28.5 为同一组格式声明链接与第二个名字（`KA
 | G4 | mcpp-community/setup-mcpp：声明了 mcpp 的检出（D16） | — | ●（setup-mcpp#4，v1.0.3，`v1` 随之） |
 | G5 | openkal-org/openkal-image 0.8.4：启动记录所指的程序以自己的路径为第一个参数（D17）；发布的二进制、GitCode `xlings-res/okrun`、xim-pkgindex 的 `okrun` 条目；mcpp `builtin.toml` 的入口 `okrun@0.8.4` 随 B6 | — | ●（openkal-image#8 合入 6e3c182；0.8.4 已发布，GitCode 已补，xim-pkgindex#2187） |
 | G2 | openkal-org/openkal-linux：`kal_memory_info` 取 §5.1 的定义（0.28.3） | A2 的定义 | ◐（openkal-linux#6） |
+| B10 | mcpp：拆分 BMI 的监督进程以引擎自己的启动词启动；从包缓存放置的 BMI 删去被替换字节的生产者键（#1119）（§5.10） | B9 | ◐ |
 | G6 | openkal-org/openkal-linux 0.28.4 与 0.28.5：记录模式的网络与集群格式声明可执行属性、链接与第二个名字（§5.9）；GitCode `mcpp-res/openkal-linux`；mcpp-index 条目 | — | ◐（#7 合入 d7353c3、#9 合入 353f2c3，标签与 GitCode 已补；mcpp-index#1121） |
 | G7 | openkal-org/openkal-platform 0.33.6：版本组取 openkal-linux 0.28.5；GitCode、mcpp-index 条目 | G6 发布 | ○ |
 | G8 | openxlings/xlings：door（Linux 上 bundle 的运行器）的清单写明 openkal-linux `>=0.28.5`，发布 2026.12.21.3；GitCode；xim-pkgindex | G6 发布 | ○ |
@@ -723,6 +746,7 @@ mcpp 只有 P5 运行一次完整集合。P5 之前，B1 以本地的原生构�
 | V17 | Windows 的名字（D14） | 发布形态在 Windows 上以 `--strict` 构建一个位于路径依赖之下的项目 | B8，P5 |
 | V19 | 启动记录的第一个参数（D17） | 经注册表的名字启动的 CMake 配置一个工程；本机 e2e「库包向其他构建系统描述自己」通过 | G5，F3 |
 | V20 | 网络卷（§5.9） | openkal-linux 的 NFS 用例在 CI 中运行并通过；mcpp 的 `e2e nfs` 通过；候选 bundle 在 NFS 上构建并运行，装在 NFS 上的 bundle 同样 | G6，B9 |
+| V21 | 监督进程与放置的 BMI（§5.10） | release 形态的 `ActualGccMixedCapacityUsesOwnedUnits` 通过；放置新字节删去旧键、相同字节保留 | B10 |
 | V18 | 失败的说明（D15） | std 预编译失败时，消息含编译器的诊断；UP-18 的诊断带说明 | B8 |
 
 ## 8. 不采用的方案

@@ -133,7 +133,7 @@ int lifetime_driver(const std::vector<std::string>& argv) {
         std::ofstream("phase.pid") << mcpplibs::os::process::self()->id;
         detach::CompileRequest request;
         request.bmi = "published.gcm"; request.object = "module.o";
-        request.slot = "unit"; request.self = self;
+        request.slot = "unit"; request.self = {self};
         request.semaphore = "permits"; request.maxCompilers = 1;
         request.commandFile = "compile.command";
         std::ifstream in(request.commandFile);
