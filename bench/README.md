@@ -855,7 +855,15 @@ These cannot be removed, so they are stated rather than hidden.
   runs rather than a first-run artefact — but it is a real difference in
   workload, not a difference in engine speed. Compare `cold` across engines on
   the FIXTURE, which has no third-party dependencies at all; on xlings, compare
-  the incremental scenarios, where no arm rebuilds a dependency.
+  the incremental scenarios, where no arm rebuilds a dependency. The mcpp arm
+  builds with `MCPP_BUILD_CACHE=local` (below), so its `cold` compiles those
+  sources in the project's `target/`, as the cmake and bazel arms do.
+* **The mcpp arm reads nothing from the home's build cache.** Since mcpp
+  2026.11.21.1 that cache keeps the units and the dependency builds of every
+  project across a removed `target/`; a `cold` cell after its seed build placed
+  every unit and compiled none (0.36 s against a 0.22 s `noop`). The adapter
+  therefore runs every mcpp build with `MCPP_BUILD_CACHE=local`, mcpp's
+  documented no-sharing build, and `clean` still removes `target/` only.
 * **bazel's cold is not a cold machine.** It keeps a warm server and an action
   cache outside the workspace. `clean` here is deliberately *not* `--expunge`,
   which would also discard the toolchain and turn the measurement into

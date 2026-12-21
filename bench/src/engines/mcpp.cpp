@@ -68,16 +68,22 @@ platform::RunResult McppEngine::build(const Job& job) const {
             if (auto tc = toolchain_for(job.compiler); !tc.empty())
                 scoped.push_back(std::make_unique<platform::ScopedEnv>("MCPP_TOOLCHAIN", tc));
         }
+        // THE HOME'S BUILD CACHE (mcpp 2026.11.21.1+) keeps the units and the
+        // dependency builds of every project across a removed `target/`, so a
+        // `cold` cell after its seed build placed every unit and compiled none:
+        // 0.36s against a 0.22s noop. `local` is mcpp's documented no-sharing
+        // build: nothing is read from the home's cache, `cold` compiles every
+        // unit and every dependency source, as the cmake and bazel arms do.
+        scoped.push_back(std::make_unique<platform::ScopedEnv>("MCPP_BUILD_CACHE", "local"));
         for (const auto& [k, v] : env_)
             scoped.push_back(std::make_unique<platform::ScopedEnv>(k, v));
         return platform::run(argv, job.project_dir, job.log_path, job.timeout_s);
     }
 
 void McppEngine::clean(const Job& job) const {
-        // Artifacts only. ~/.mcpp holds the toolchain and the dependency cache;
-        // removing those would measure provisioning, which is a different
-        // question, and would make "cold" mean something else for this engine
-        // than for the others.
+        // Artifacts only. ~/.mcpp holds the toolchain and the home's build
+        // cache; removing those would measure provisioning, which is a
+        // different question. build() keeps the cache from serving instead.
         platform::remove_tree(job.project_dir / "target");
     }
 

@@ -238,7 +238,7 @@ job: the cell still runs, and its note says what to distrust.
 
 | scenario | perturbation | the question |
 |---|---|---|
-| `cold` | no build dir | full graph construction + every compile |
+| `cold` | no build dir, and no cache outside it that places a unit | full graph construction + every compile |
 | `noop` | nothing | how cheap is "already up to date" |
 | `touch-hub` | mtime bump on a widely-imported unit, **content unchanged** | can the engine prove the interface did not change? |
 | `edit-comment` | a comment inserted into that same unit | the bytes *did* change but the interface did not — only an engine that compares the produced BMI avoids the cascade |
