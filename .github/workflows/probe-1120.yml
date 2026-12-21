@@ -1,0 +1,67 @@
+# Temporary probe: in the Termux app sandbox (Android 14 emulator, x86_64), every release since
+# 2026.12.20.1 refuses the default toolchain's download with "not enough space … 48.0 MB free
+# under <home>/…", while 2026.12.18.1 installed it on the same runner and disk (ci-fresh-install).
+# Here the system's own answer for the home beside mcpp's, and the same run with the space check
+# off. Prints and never asserts. Not to be merged.
+name: probe-1120
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [on, off]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    name: termux app, space check ${{ matrix.check }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: mcpp-community/mcpp
+          ref: main
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: the inside script, with the measurement
+        run: |
+          f=.github/tools/termux_fresh_install.sh
+          python3 - "$f" "${{ matrix.check }}" <<'EOF'
+          import sys
+          p, check = sys.argv[1], sys.argv[2]
+          s = open(p).read()
+          probe = ('echo "--- df -k"; df -k "$HOME" "$HOME/dist" /data 2>&1\n'
+                   'echo "--- stat -f"; stat -f "$HOME" 2>&1\n'
+                   'echo "--- mount"; grep -E " /data " /proc/mounts 2>&1\n')
+          if check == 'off':
+              probe += 'export XLINGS_DOWNLOAD_SPACE_CHECK=off\n'
+          anchor = '"$MCPP" --version\n'
+          assert s.count(anchor) == 1
+          s = s.replace(anchor, anchor + probe)
+          s = s.replace('timeout 5400 "$MCPP" run\n',
+                        'timeout 5400 "$MCPP" run\necho "--- after"; df -k "$HOME" 2>&1\n')
+          open(p, 'w').write(s)
+          EOF
+          grep -n -A8 'MCPP" --version' "$f"
+      - name: Download Termux and mcpp
+        run: |
+          V=2026.12.22.1
+          R="https://github.com/mcpp-community/mcpp/releases/download/v$V"
+          bash .github/tools/termux_fresh_install.sh emulator-download "$R/mcpp-$V-openkal-bundle.tar.gz"
+      - name: mcpp new, run in the app sandbox
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disk-size: 14G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash .github/tools/termux_fresh_install.sh emulator-run
