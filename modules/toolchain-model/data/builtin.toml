@@ -1198,5 +1198,5 @@ hosts = ["*"]
 # okrun with a launch record beside it, which okrun reads when it is started under that name.
 [[default]]
 of    = "okrun"
-use   = "okrun@0.8.3"
+use   = "okrun@0.8.4"
 hosts = ["*"]

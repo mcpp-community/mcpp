@@ -1,7 +1,8 @@
 // A home's SubOS and index tables: a SubOS without its description degrades and says so, a
 // missing one fails, the doctor offline initialises nothing, [index.repos.<name>] reaches the
-// registry and leaves it with its table, and the shell's active SubOS redirects nothing (formerly
-// tests/e2e/221, 237, 604, 681, 686).
+// registry and leaves it with its table, the shell's active SubOS redirects nothing, and a
+// registry an earlier release of xlings' library laid out has its names laid out again
+// (formerly tests/e2e/221, 237, 604, 681, 686).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -196,6 +197,52 @@ E2E subos{"subos", s::home_fixture, [] {
         auto v = s::run(ninja, {"--version"}, s::case_dir());
         expect(fatal(v.started && v.status == 0 && e2e::contains(v.out, "1.13"))) << "C: the name did not start ninja through the entry: " << v.out << v.err;
         expect(fatal(!fs::exists(home / "registry/bin" / s::exe("xlings")))) << "D: the registry holds an xlings program";
+    };
+
+    "a registry an earlier release of xlings' library laid out has its names laid out again"_test[s::fresh_sandbox] = [] {
+        // The registry's record states which release of the linked library laid its names out
+        // (design 2026-12-21 §5.8). A run whose record is current lays nothing out; a record from
+        // an earlier release has the names laid out again, and a name left on another version of
+        // the entry's package the registry holds starts the entry afterwards.
+        const auto home = s::case_dir() / "mcpp-home";
+        auto init = [&] { return s::mcpp({"self", "init"}, s::case_dir(), {.env = {{"MCPP_HOME", home.string()}}}); };
+        auto r = init();
+        const auto registry = home / "registry";
+        const auto record = registry / ".mcpp-registry.json";
+        expect(fatal(fs::exists(record))) << "the registry was not initialised: " << s::text(r);
+        auto stated = s::json_file(record);
+        const fs::path entry = stated.value("runner", "");
+        expect(fatal(fs::is_regular_file(entry))) << "the record names no entry: " << s::read_file(record);
+        const auto laid = stated.value("layout", "");
+        expect(fatal(!laid.empty())) << "A: the record does not state the release that laid the names out: " << s::read_file(record);
+        // Another version of the entry's package, its program one byte longer, so that a copy of it
+        // is told from a copy of the entry where the system makes no link.
+        const auto store = registry / "data/xpkgs";
+        const auto rel = entry.lexically_relative(store);
+        const std::vector<fs::path> parts(rel.begin(), rel.end());
+        expect(fatal(parts.size() >= 3u && parts.front() != "..")) << "the entry is not in the registry's store: " << entry;
+        fs::copy(store / parts[0] / parts[1], store / parts[0] / "0.0.1", fs::copy_options::recursive);
+        auto former = store / parts[0] / "0.0.1";
+        for (std::size_t i = 2; i < parts.size(); ++i) former /= parts[i];
+        std::ofstream(former, std::ios::binary | std::ios::app) << '\n';
+        const auto name = registry / "subos/default/bin" / s::exe("ninja");
+        auto point_at = [&](const fs::path& target) {
+            std::error_code ec;
+            fs::remove(name, ec);
+            fs::create_symlink(target, name, ec);
+            if (ec) fs::copy_file(target, name, ec);
+            return !ec;
+        };
+        expect(fatal(point_at(former))) << "the name could not be pointed at another version";
+        r = init();
+        expect(fatal(s::read_file(name) == s::read_file(former))) << "B: a run whose record is current laid the names out again: " << s::text(r);
+        stated["layout"] = "2026.1.1.1";
+        std::ofstream(record, std::ios::binary) << stated.dump(2) << '\n';
+        r = init();
+        expect(fatal(s::read_file(name) == s::read_file(entry))) << "C: the name was left on another version of the entry: " << s::text(r);
+        expect(fatal(s::json_file(record).value("layout", "") == laid)) << "C: the record does not state this release: " << s::read_file(record);
+        auto v = s::run(name, {"--version"}, s::case_dir());
+        expect(fatal(v.started && v.status == 0 && e2e::contains(v.out, "1.13"))) << "C: the name does not start ninja through the entry: " << v.out << v.err;
     };
 }};
 

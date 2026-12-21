@@ -51,6 +51,15 @@
   empty output and the notes for the Windows on ARM64 `_alloca` defect and for a non-ASCII path were
   never printed, from a build program or otherwise. Both streams are kept; the message holds them and
   the note.
+- A program the registry provides by name finds what it ships beside itself. The registry's names
+  are links to okrun with a launch record beside each, and okrun 0.8.1 to 0.8.3 told the program
+  the link's path as its first argument: CMake, which finds its modules from that argument, stopped
+  with `Could not find CMAKE_ROOT`. The registry's entry is okrun 0.8.4, which tells a program its
+  own path, as xlings' native names do. An existing registry takes it at its next start: its names,
+  links to the okrun it was made with, are pointed at the new one (xlings 2026.12.21.2), where they
+  went on starting the old one before. The registry's record states the release of xlings' library
+  that laid the names out, and a newer one lays them out again on its first run, so a registry an
+  earlier mcpp left with names on an older okrun is mended without a change of entry (docs/25).
 - mcpp's calls into xlings no longer take a project from the working directory, and the download
   bounds mcpp states reach the transfer (mcpp#1115; xlings 2026.12.21.1). A build below a checkout
   whose `xlings.toml` declared indices or packages had its installs read in that project; a source

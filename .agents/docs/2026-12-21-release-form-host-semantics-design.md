@@ -5,11 +5,11 @@ status: active
 
 # 发布形态的宿主语义：2026.12.21.1 的跨仓库修正
 
-**日期：** 2026-12-21 · **状态：** 已评审，实施中（修订 8） ·
+**日期：** 2026-12-21 · **状态：** 已评审，实施中（修订 11） ·
 **相关规范：** SPEC-004（§9 第 19 条、特性）、SPEC-014（打包）、SPEC-011（并发与等待的报告）、SPEC-016（目标、提供者与工具链载荷的数据）；
 mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）与 `fs.h` 的 `KAL_INFO_EXECUTABLE` ·
 **相关用法：** docs/04、06、10、20、21、30、32 及其中文对照 ·
-**作为证据的 issue：** mcpp#1113、#1111、#1106（#522 的既有决定）、#1114（mcpp 一侧）、#1115 ·
+**作为证据的 issue：** mcpp#1113、#1111、#1106（#522 的既有决定）、#1114（mcpp 一侧）、#1115、xlings#790 ·
 **相关 PR：** mcpp#1112（复用为 2026.12.21.1 的发布 PR）、mcpplibs/os#40（0.4.19）、mcpplibs/mcpp-index#1114（以任一发布清扫索引）、mcpp-community/setup-mcpp#4、mcpplibs/mwrap#57、openkal-org/openkal-linux#6 ·
 **对照：** 设计 2026-12-18（镜像发布、libxlings 与来源身份）；设计 2026-07-08（扫描后端：一个后端、按工具链选驱动）
 
@@ -24,6 +24,9 @@ mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）�
 | 5 | 2026-12-21 | 评审结论写入 §10：六项全部采纳。程序驱动的记录去向按性能、合理性、稳定性、架构与演进比较后定为「取自标准输出，由执行器发布」，理由与测量写入 §5.3 与 §2 第 5 条 |
 | 7 | 2026-12-21 | #1115 并入（§2 第 17 条、§5.7、D12 至 D16）：持有 home 的程序里，库调用按进程的工作目录推断项目、传输层从进程环境读下载界限，两者都违背「作用域与设置由调用写明」；映像中名字的根与父目录按 POSIX 规则解析，Windows 上丢失盘符；std 预编译只读标准输出，已知原因的说明永远读不到诊断；setup-mcpp 在声明了 mcpp 的检出中只装到 home。mwrap 的库根保留在树中（D6 的调整，§5.3） |
 | 8 | 2026-12-21 | mcpplibs.os 的版本为 0.4.19：#40 与 #41（任意 IPv4、IPv6 地址的 TCP）一起合入，一次发布，不发布中间的 0.4.18；各处钉版与文中的版本随之改为 0.4.19 |
+| 9 | 2026-12-21 | 验证中的两个发现（§2 第 18 条，D17，§5.8）：base 的「树下复制」在非 Linux 与映像中失去了标准库复制碰巧给出的两条读法（放进目录；树内指向树外的链接被拒绝），按 `isolation.cppm` 写明的规则补上（base#12）；okrun 按启动记录启动系统的程序时把链接的名字作为第一个参数，CMake 由此找不到自己的根，改为程序自己的路径（openkal-image 0.8.4），注册表的入口随之 |
+| 10 | 2026-12-21 | 并入 xlings#790：单文件入口把 home 作为映像读取的覆盖值交给映像（`__entry-home`），命令行的 `--home` 只设环境变量而被覆盖值压过，隔离的运行写进了用户的 home；`--home` 撤去入口交来的覆盖值，作为原始 home 经定位文件解析，与 `XLINGS_HOME` 相同（§2 第 18 条，§5.8，E5）。运行器换版本时名字随之改指也在 E5（xlings 2026.12.21.2） |
+| 11 | 2026-12-21 | 本机 e2e 的发现（§5.8「布置名字的库」）：注册表只在声明改变时重新布置，布置规则由所链接的库给出；库改变而入口不变时，已有的偏差无人修正。记录增加 `layout`，较新的库重新布置一次；e2e 用例随之 |
 | 6 | 2026-12-21 | 实施中的测量写回：V10 在原生与 openkal-musl 的宿主安排下都不成立，os 增加 `fs::remove_tree`（§2 第 9、16 条）；复制的代价按测量写为界（§2 第 13 条）；`config.toml` 的私有模式一处列为例外。#1114 的 mcpp 一侧并入：A1 即 #1113；A4 的机制已测得，构建目录的引擎改为「以角色命名的运行器加映像」（D10、§5.6）；A2、A3 本机不复现，由新发布在索引清扫中的结果决定（WP-H）。配置一侧（B1、C）不在本文。新增 WP-H：mcpp-index 升级到 2026.12.21.1 并清扫验证 |
 
 ## 1. 范围
@@ -178,6 +181,22 @@ libxlings 链接进 mcpp 的进程，它对宿主的调用与 mcpp 自己的在�
       （`set_child_environment`），luban.http 以 `std::getenv` 读它们，读不到，回到连接 30 s 与读取 30 s 的缺省；
       一个不发字节的来源因此超过 mcpp 自己的 45 s 看门狗，安装停在第一个来源，CN 镜像未被尝试（日志中的
       「attempt 1」）。来源列表中镜像本在其后。
+18. **验证中的发现（修订 9）。**
+    - xlings#789 的 CI：base 的 `copy_into_beneath`（`isolation_none.cpp`：macOS、Windows、ok 映像；xlings 的
+      Linux 发布是 okb）改走 os 的复制后，`subos cp a box:/tmp/` 报 `is a directory`：标准库的 `copy` 把一个是目录的
+      目的地读作「放进去」，os 的复制替换所给的名字。同一处，经树内指向树外的链接复制本应被拒绝，旧实现的拒绝
+      只因该链接恰好指回源文件（标准库拒绝把文件复制到它自己），os 的复制写临时名再改名，复制得以完成
+      （`DomainProducer` 验收）。`isolation_linux.cpp` 以 `openat2` 持有 `isolation.cppm` 写明的规则，`isolation_none`
+      没有。
+    - 本机 e2e「库包向其他构建系统描述自己」：经 mcpp 注册表的名字启动的 CMake 4.5.1 报 `Could not find CMAKE_ROOT`，
+      所找的模块目录在 okrun 的目录下。注册表的每个名字是指向 okrun 的链接，旁边是启动记录；okrun 0.8.1 至 0.8.3
+      启动记录所指的系统程序时以名字（链接）为第一个参数（openkal-image `docs/names.md`），CMake 由第一个参数求自己
+      的根。经同一记录启动 Python，`sys.orig_argv[0]` 为链接；经 xlings 原生的 shim 启动，为程序自己的路径。两种 shim
+      对同一个问题有两个回答。
+    - xlings#790：单文件入口启动映像时以 `__entry-home <dir>` 把 home 交给映像，映像据此设置 `Config::override_home`；
+      命令行的 `--home <DIR>` 只设置 `XLINGS_HOME`，而覆盖值优先于环境变量，`--home` 被静默忽略。测量：
+      `xlings __entry-home <A> --home <B> self init` 修正前布置的是 A。同一个问题（本次运行的 home）有两个写入者，
+      优先的一方不知道另一方。
 
 ## 3. 根问题：三个不完整的模型与一道缺失的门
 
@@ -233,6 +252,7 @@ libxlings 链接进 mcpp 的进程，它对宿主的调用与 mcpp 自己的在�
 | D14 | 名字的根与父目录按宿主的规则：os 增加 `fs::root`、`fs::parent`；`path_identity` 在映像形态中以它们分解名字，原生形态保持标准库（其规则即宿主的） | 规则只有一份（os 已有 `generic`、`within`）；原生形态的拼写不变，不扩大改动面 |
 | D15 | std 预编译读两个流；已知原因的说明由一个函数（`precompile_failure_note`）按诊断给出；成功时的标准错误照旧显示 | 说明附在失败产生的一处，每条调用路径都得到它 |
 | D16 | setup-mcpp 遇到声明了 mcpp 的检出：所声明的版本装到 home 与项目（检出中 `xlings install`），两处检查；`version` 只能是该版本或 `latest` | 两个作用域按设计分开，action 负责两者一致；`projectScope: false` 的文件不构成项目 |
+| D17 | 两处「同一个问题两个回答」按已写明的一方统一：base 的树下复制在每个宿主上持有 `isolation.cppm` 的规则（逐级检查路径，放进目录如 cp）；okrun 启动记录所指的系统程序时以程序自己的路径为第一个参数，映像仍得名字；mcpp 注册表的入口取 okrun 0.8.4，注册表的记录写明布置名字的库版本，较新的库重新布置一次（§5.8） | 规则早已写明，缺的是一方的实现；程序观察到的第一个参数与直接以路径启动它时相同，shim 才是透明的 |
 | D11 | 发布之后 mcpp-index 升级到 2026.12.21.1，以它的全量清扫（含 ubuntu-26.04 的 llvm 分片）验证；#1114 的 A2、A3 由清扫的结果决定：仍失败则在本轮定位并修正 | 本机不复现，清扫是报告者的环境；结论以测量为准，不以推测修改 |
 
 ## 5. 设计
@@ -484,6 +504,41 @@ UP-18 的诊断原文与 gcc 的 `INCLUDE-TRANSLATE` 诊断各得到说明，其
 
 **不在本文。** W4 中 `compat.xorgproto` 的来源是 mwrap 描述符的事；UP-18 本身已在 #1027。
 
+### 5.8 树下复制的规则与启动记录的第一个参数（D17）
+
+**树下复制。** `isolation.cppm` 写明：树内的路径不经任何一级链接解析，目的地上的链接被替换，路上的链接目录被拒绝，
+复制出来的链接仍是链接；一个以分隔符结尾、或名为树中目录的目的地把文件收进去。`isolation_none.cpp` 以逐级检查
+路径的各部分持有同一组规则：路上一部分是链接或 `..` 即拒绝；文件复制到以分隔符结尾或为目录的目的地时放进去；
+宿主的源照旧跟随链接，复制出来的源保留链接。**用例**：base `tests/unit/test_platform_copy_beneath.cpp`（四例，
+Linux 上为 `isolation_linux`，macOS 与 Windows 上为 `isolation_none`；不能建链接的用户报告跳过）；xlings 的
+`SubosExec.Cp…` 与 `DomainProducer` 验收（okb、Windows）。
+
+**启动记录的第一个参数。** okrun 0.8.4 启动记录所指的系统程序时，第一个参数是程序自己的路径，与直接以该路径启动
+时相同，也与 xlings 原生的 shim 相同；映像仍得到启动它的名字，xlings 的映像据此作为 shim 回答。规范：openkal-image
+`docs/names.md`。mcpp 注册表的入口是数据（`builtin.toml` 的 `[[default]] of = "okrun"`），改为 `okrun@0.8.4`；已有的
+注册表在下一次启动时按新的路径重新写明入口（`ensure_runner`），home 的布局随之重建名字表。运行器不是 xlings 的构建，
+旧版本的链接原先被读作他人的程序而保留，名字继续启动旧版本（测量：2026.12.20.2 做的注册表交给新的 mcpp 后，
+`runner_entry` 已是 0.8.4，名字仍链接 0.8.3）；xlings 2026.12.21.2 把 home 持有的运行器其他版本列为先前的入口，指向它们
+的链接（或无链接系统上的副本）随入口改指。**用例**：xlings `ShimIdentity.NamesOfAPreviousRunnerVersionFollowTheRunner`；
+本机以 2026.12.20.2 做注册表、再以新的 mcpp 启动一次，`ninja`、`patchelf`、`okrun` 改指 0.8.4。openkal-image `tools/tests/names.py`（每个
+宿主：程序的第一个参数是它自己的路径）；mcpp e2e「库包向其他构建系统描述自己」在注册表提供 CMake 的机器上通过。
+
+**布置名字的库。** 注册表只在声明改变时重新布置，布置本身由 mcpp 链接的 libxlings 完成；布置的规则改变而入口不变时，
+已有的偏差无人修正。测量：链接 xlings 2026.12.21.1 的 mcpp 把本机共享注册表的入口改为 okrun 0.8.4，该版本把指向
+0.8.1 的名字读作他人的程序而保留；此后入口不变，链接 2026.12.21.2 的 mcpp 也不再布置，CMake 仍经 0.8.1 启动。
+mcpp 的注册表记录（`.mcpp-registry.json`）增加 `layout`，即最后一次布置名字的库版本；`ensure_runner` 在入口相同且
+记录的版本不低于所链接的库时不布置，否则与入口改变时一样重新布置一次。只比较高低而不比较相等，两个版本的 mcpp
+共用一个注册表时不会轮流重布。**用例**：mcpp e2e `subos/a registry an earlier release of xlings' library laid out has
+its names laid out again`（记录写明版本；记录为当前版本时名字不动；记录为更早的版本时，指向同一包另一版本的名字
+改指入口并经入口启动 ninja）；本机共享注册表由新的 mcpp 第一次运行修正，e2e/pack 51 例通过。
+
+**本次运行的 home（xlings#790）。** 本次运行的 home 只有一个回答：命令行的 `--home` 撤去单文件入口交来的覆盖值，
+并设置 `XLINGS_HOME`，因而与该变量一样是原始 home，其定位文件照常生效，由本次运行启动的程序也看到同一个 home。
+首次修正把 `--home` 直接写为覆盖值，跳过了定位文件，xlings 的 `HomeContext` 单元测试在 Linux 上因此失败；
+e2e 直接以 `__entry-home` 调用，在被测程序就是入口的 Windows 上失败。**用例**：xlings e2e
+`CliGrammar.TheStatedHomeWinsOverTheEntrysHome`（`--home <DIR>` 与 `--home=<DIR>` 各布置所述的 home，入口的
+home 不变；条款 `CLI-HOME-STATED`）。
+
 ## 6. 实施方案
 
 ### 6.1 工作包与任务
@@ -500,7 +555,7 @@ UP-18 的诊断原文与 gcc 的 `INCLUDE-TRANSLATE` 诊断各得到说明，其
 | A4 | `copy_file`、`copy_tree` 改形：去掉 `keep_time` 与同步，签名与 `rename` 同形，不替换经 `place`；补硬链接、符号链接、耗时三例 | — | §5.2 语义 1 至 6 在原生与 `x86_64-openkal` 下通过；macOS 三个任务通过 | ●（`copy_tree` 接受任一种节点，与标准库的 `copy` 同义） |
 | A5 | 只读树的删除测试（V10）；不通过时增加 `fs::remove_tree` | — | 三个宿主、两种形态各有结论 | ●（原生亦失败：增加 `fs::remove_tree`） |
 | A7 | `fs::root`、`fs::parent`（D14），`fs_test` 的断言，CHANGELOG 与契约表 | — | 两种形态、四个宿主通过 | ● |
-| A6 | CHANGELOG、版本；CI 23 项全过后自审、合入、标签、GitHub release、GitCode `mcpp-res/os` | A1–A5、A7 | release 的资源在两处可取 | ○ |
+| A6 | CHANGELOG、版本；CI 23 项全过后自审、合入、标签、GitHub release、GitCode `mcpp-res/os` | A1–A5、A7 | release 的资源在两处可取 | ●（#41、#40 合入，0.4.19 指向 045cdbb，两处 sha256 相同） |
 
 **WP-B　mcpp-community/mcpp #1112，版本 2026.12.21.1**（B1 至 B5 与 WP-A、C、D、E 并行，本地以路径依赖验证）
 
@@ -514,30 +569,32 @@ UP-18 的诊断原文与 gcc 的 `INCLUDE-TRANSLATE` 诊断各得到说明，其
 | B5 | 门：版本文件的改动选择 `full`；V10 通过时的例外清单一行，或改走 `fs::remove_tree` | A5 的结论 | 不带标签而改版本的 PR 运行 `full` | ● |
 | B7 | 构建目录的引擎（D10）：运行器以角色命名、映像为参数；图、动作包装、`${mcpp.self}` 与绑定的读取；e2e 与单元测试 | — | `$HOME` 无 xlings 时映像形态的构建成功 | ● |
 | B8 | #1115：`path_identity` 按宿主规则分解名字（D14，SPEC-020 v1.2 §2.5）；std 预编译读两个流、`precompile_failure_note`（D15）；e2e 1199 与单元测试；CHANGELOG | A7 | 单元测试通过；完整集合中 Windows 腿的 1199 通过 | ◐ |
-| B6 | 收尾：os 0.4.19（6 处）、libxlings `v2026.12.21.1`、版本（2 处）、CHANGELOG；去掉本地的路径依赖；以 gcc 与 llvm 各构建一次；推送、`full` 集合、自审、压缩合入 | B1–B5、B7、B8，E3 | 除「以最新发布构建本树」外全绿 | ○ |
+| B6 | 收尾：os 0.4.19（6 处）、libxlings `v2026.12.21.2`、版本（2 处）、CHANGELOG；去掉本地的路径依赖；以 gcc 与 llvm 各构建一次；推送、`full` 集合、自审、压缩合入 | B1–B5、B7、B8，E3 | 除「以最新发布构建本树」外全绿 | ○ |
 
 **WP-C　mcpplibs/mcpp-index**
 
 | 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
 |---|---|---|---|---|
-| C1 | os 0.4.19 的条目；合入后 `xlings-res/mcpp-index` 的指针更新 | A6 | 索引提供 0.4.19 | ○ |
+| C1 | os 0.4.19 的条目；合入后 `xlings-res/mcpp-index` 的指针更新 | A6 | 索引提供 0.4.19 | ●（mcpp-index#1116，与 openkal-linux 0.28.3） |
 
 **WP-D　luban-os/base**
 
 | 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
 |---|---|---|---|---|
 | D1 | os 0.4.19 的钉版（9 个清单） | C1 | — | ●（本地提交） |
-| D2 | 19 处复制改走原语；12 处模式写入逐一归类（改走 `set_executable`、删去或列入例外）；`check_host_calls.sh` 与数据 | A4 | 检查为零；CI 通过；合入 | ◐（改造与检查已完成） |
+| D2 | 19 处复制改走原语；12 处模式写入逐一归类（改走 `set_executable`、删去或列入例外）；`check_host_calls.sh` 与数据 | A4 | 检查为零；CI 通过；合入 | ●（base#11） |
 | D3 | luban.http 的下载界限是值（D13） | — | base 的测试与 xlings 的下载器测试通过 | ● |
+| D4 | 树下复制持有 `isolation.cppm` 的规则（D17，base#12） | D2 | 四例在三个宿主上通过；xlings#789 的两项通过 | ●（base#11 → 673ff09a，base#12 → 8f1be8ed） |
 
 **WP-E　openxlings/xlings，版本 2026.12.21.1**
 
 | 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
 |---|---|---|---|---|
-| E1 | base 的修订（10 个清单）、os 0.4.19（3 处） | D2 | — | ○ |
-| E2 | 38 处复制改走原语；9 处模式写入归类（5 处改走 `set_executable` 与 `remove_tree`，4 处列入例外）；`tools/lint_host_calls.sh` 与数据；V9 改造前后各测一次 | E1 | 检查为零；V9 通过；`tools/lint_*.sh` 通过 | ◐（改造与检查已完成） |
+| E1 | base 的修订（10 个清单）、os 0.4.19（3 处） | D2 | — | ●（base 8f1be8ed，os 0.4.19） |
+| E2 | 38 处复制改走原语；9 处模式写入归类（5 处改走 `set_executable` 与 `remove_tree`，4 处列入例外）；`tools/lint_host_calls.sh` 与数据；V9 改造前后各测一次 | E1 | 检查为零；V9 通过；`tools/lint_*.sh` 通过 | ●（xlings#789） |
 | E4 | #1115：库调用不推断项目（D12）；下载器写明界限（D13）；消费者测试与下载器测试 | D3 | 修正前红、修正后绿；`unit`、`libxlings` 全过 | ● |
-| E3 | 版本（4 处）；CI、自审、合入；标签 `v2026.12.21.1`、release、GitCode；xim-pkgindex 的 xlings 条目 | E2、E4 | 标签存在，索引提供 | ○ |
+| E5 | 运行器的新版本：home 的名字随入口改指（D17）；命令行的 `--home` 是本次运行的 home（xlings#790）；2026.12.21.2 | G5 | 单元测试；本机升级注册表；e2e `CliGrammar.TheStatedHomeWinsOverTheEntrysHome` 修正前红、修正后绿 | ●（xlings#791 合入 33bf33a0；`v2026.12.21.2` 已发布，GitCode 已补，xim-pkgindex#2188 合入 f93cdfa9） |
+| E3 | 版本（4 处）；CI、自审、合入；标签 `v2026.12.21.1`、release、GitCode；xim-pkgindex 的 xlings 条目 | E2、E4 | 标签存在，索引提供 | ●（xlings#789 合入 1068234c；`v2026.12.21.1` 已发布，GitCode 已补，xim-pkgindex#2188） |
 
 **WP-F　发布与验证**
 
@@ -560,8 +617,9 @@ UP-18 的诊断原文与 gcc 的 `INCLUDE-TRANSLATE` 诊断各得到说明，其
 
 | 任务 | 内容 | 依赖 | 状态 |
 |---|---|---|---|
-| G1 | mcpplibs/mwrap：总模块的库表由 `build.mcpp` 生成（D6） | — | ◐（mwrap#57） |
+| G1 | mcpplibs/mwrap：总模块的库表由 `build.mcpp` 生成（D6） | — | ●（mwrap#57，v2026.12.21.1，GitCode `mcpp-res/mwrap`；索引条目随 H1） |
 | G4 | mcpp-community/setup-mcpp：声明了 mcpp 的检出（D16） | — | ●（setup-mcpp#4，v1.0.3，`v1` 随之） |
+| G5 | openkal-org/openkal-image 0.8.4：启动记录所指的程序以自己的路径为第一个参数（D17）；发布的二进制、GitCode `xlings-res/okrun`、xim-pkgindex 的 `okrun` 条目；mcpp `builtin.toml` 的入口 `okrun@0.8.4` 随 B6 | — | ●（openkal-image#8 合入 6e3c182；0.8.4 已发布，GitCode 已补，xim-pkgindex#2187） |
 | G2 | openkal-org/openkal-linux：`kal_memory_info` 取 §5.1 的定义（0.28.3） | A2 的定义 | ◐（openkal-linux#6） |
 | G3 | mcpplibs/openkal-windows：以 POSIX 语义的删除忽略只读属性 | 仅当 A5 的结论要求 | —（A5 的结论是 `fs::remove_tree`，不需要） |
 
@@ -630,6 +688,7 @@ mcpp 只有 P5 运行一次完整集合。P5 之前，B1 以本地的原生构�
 | V15 | 索引清扫（D11） | mcpp-index 以 2026.12.21.1 全量清扫通过；#1114 的 A1 至 A4 逐项有结论 | H2 |
 | V16 | 作用域与界限（D12、D13） | 发布的 mcpp 在声明了项目的检出下方构建，检出不变；安装期间一个停滞的来源在 45 s 内让位于下一个 | E4，F3 |
 | V17 | Windows 的名字（D14） | 发布形态在 Windows 上以 `--strict` 构建一个位于路径依赖之下的项目 | B8，P5 |
+| V19 | 启动记录的第一个参数（D17） | 经注册表的名字启动的 CMake 配置一个工程；本机 e2e「库包向其他构建系统描述自己」通过 | G5，F3 |
 | V18 | 失败的说明（D15） | std 预编译失败时，消息含编译器的诊断；UP-18 的诊断带说明 | B8 |
 
 ## 8. 不采用的方案
