@@ -31,9 +31,13 @@ esac
 machine=$(uname -m)
 # Git Bash on Windows 11 Arm is an x86_64 program, and `uname -m` names the architecture it is
 # translated to (measured: PROCESSOR_ARCHITECTURE=AMD64 there); the machine's is the system's.
+# Not RuntimeInformation.OSArchitecture: the PowerShell started from that shell runs translated
+# too and answered X64 on windows-11-arm, and the okb was run by the x86_64 runner. The system's
+# environment in the registry names the machine's architecture to every process.
 if [[ "$os" == windows ]]; then
   machine=$(powershell.exe -NoProfile -NonInteractive -Command \
-    '[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture' | tr -d '\r')
+    "(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment').PROCESSOR_ARCHITECTURE" \
+    | tr -d '\r')
 fi
 case "$machine" in
   x86_64|amd64|AMD64|X64)    arch=x86_64 ;;

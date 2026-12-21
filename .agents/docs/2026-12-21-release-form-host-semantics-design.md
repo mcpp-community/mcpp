@@ -30,7 +30,7 @@ mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）�
 | 12 | 2026-12-21 | 完整 CI 的两个发现（§5.9）：复制经 openkal 的可执行属性后，openkal-linux 对表外的格式（NFS 等）不声明该属性，NFS 上复制出的程序不能启动，原生与映像相同；openkal-linux 0.28.4 为记录模式的网络与集群格式声明它，0.28.5 再声明链接与第二个名字，openkal-platform 0.33.6 把它纳入版本组，xlings 的 door 写明下限，mcpp 的缺省平台随之，候选 bundle 在 NFSv3 上构建（G6、G7、B9、V20）。bootstrap（2026.12.13.2）的 home 缓存不随 xlings 的版本区分，恢复出的注册表副本只能启动它自己那一版的映像；键写明 xlings 的版本与钉版（B9） |
 | 13 | 2026-12-21 | 完整 CI 与 #1119 的两个发现（§5.10）：映像形态下拆分 BMI 的编译把监督进程当作一个程序启动，图中的 `--self $mcpp` 在映像里是运行器与映像两个词，监督进程只得到运行器，立即结束（`ActualGccMixedCapacityUsesOwnedUnits`，本机可复现）；改为以引擎自己的启动词启动。#1119 并入：从包缓存放置的 BMI 保留了此前在同一位置编译的 BMI 的生产者键，导入者把它当作编译的那一个，单元缓存给出按另一个编译的单元（`CRC mismatch`）；放置新的字节时先删去该键（B10、V21） |
 | 14 | 2026-12-22 | #1120 并入（§5.11，D18、D19）：映像在 Windows 上对存储之外以路径命名的工具链停在规划。映像中的标准库把 `D:/` 读作卷与根目录、它自己的父目录，`root_path` 却合成 `/`；从编译器向上找存储的遍历以「名字等于 `root_path`」结束，在 `D:/` 处不结束。向上的遍历以「名字是它自己的父目录」结束，根取自路径模块，门禁止路径模块之外的 `root_path`；#1115 所述原因随之更正。以路径命名的工具链在 `--target` 为它本来的目标时编译构建程序（B11、G9、V22） |
-| 15 | 2026-12-22 | 完整 CI 的一个发现：bench 的 mcpp 臂在 home 的构建缓存上测 `cold`。自 2026.11.21.1 起该缓存跨删除的 `target/` 放置工程的单元，种子构建之后的 `cold` 格不编译任何单元（0.36 s，`noop` 为 0.22 s），harness 的不变量（`cold` ≥ 2 倍 `noop`）随机器的快慢时过时不过，此前的发布引擎同样复现。适配器以 `MCPP_BUILD_CACHE=local` 运行每一次 mcpp 构建（B12） |
+| 15 | 2026-12-22 | 完整 CI 的一个发现：bench 的 mcpp 臂在 home 的构建缓存上测 `cold`。自 2026.11.21.1 起该缓存跨删除的 `target/` 放置工程的单元，种子构建之后的 `cold` 格不编译任何单元（0.36 s，`noop` 为 0.22 s），harness 的不变量（`cold` ≥ 2 倍 `noop`）随机器的快慢时过时不过，此前的发布引擎同样复现。适配器以 `MCPP_BUILD_CACHE=local` 运行每一次 mcpp 构建（B12）。windows-aarch64 的候选用例由转译运行的 PowerShell 取架构，得到 X64，okb 由 x86_64 的运行器运行；改取注册表中系统环境的 `PROCESSOR_ARCHITECTURE`（B12） |
 | 6 | 2026-12-21 | 实施中的测量写回：V10 在原生与 openkal-musl 的宿主安排下都不成立，os 增加 `fs::remove_tree`（§2 第 9、16 条）；复制的代价按测量写为界（§2 第 13 条）；`config.toml` 的私有模式一处列为例外。#1114 的 mcpp 一侧并入：A1 即 #1113；A4 的机制已测得，构建目录的引擎改为「以角色命名的运行器加映像」（D10、§5.6）；A2、A3 本机不复现，由新发布在索引清扫中的结果决定（WP-H）。配置一侧（B1、C）不在本文。新增 WP-H：mcpp-index 升级到 2026.12.21.1 并清扫验证 |
 
 ## 1. 范围
@@ -718,7 +718,7 @@ e2e 1200「以路径命名的工具链在它本来的目标下编译构建程序
 | G2 | openkal-org/openkal-linux：`kal_memory_info` 取 §5.1 的定义（0.28.3） | A2 的定义 | ◐（openkal-linux#6） |
 | B10 | mcpp：拆分 BMI 的监督进程以引擎自己的启动词启动；从包缓存放置的 BMI 删去被替换字节的生产者键（#1119）（§5.10） | B9 | ◐ |
 | B11 | mcpp：名字的根取自路径模块、向上的遍历以「名字是它自己的父目录」结束（六处）、门；以路径命名的工具链在它本来的目标下编译构建程序；SPEC-020 v1.3、SPEC-006 v0.16、docs/20 中英文、CHANGELOG；候选 bundle 的 Windows 用例（§5.11） | B10 | ◐ |
-| B12 | bench：mcpp 臂以 `MCPP_BUILD_CACHE=local` 构建，`cold` 编译每一个单元与依赖源码；bench/SPEC.md 的 `cold` 行、bench/README 中英文（修订 15） | — | ◐ |
+| B12 | bench：mcpp 臂以 `MCPP_BUILD_CACHE=local` 构建，`cold` 编译每一个单元与依赖源码；bench/SPEC.md 的 `cold` 行、bench/README 中英文；候选用例在 Windows 上取系统环境的架构（修订 15） | — | ◐ |
 | G9 | openkal-org/openkal-llvm-runtime：OPENKAL 下 `root_path` 取原样的根（卷与根目录），补丁版本；openkal-platform 的下一版取用（§5.11） | — | ○ |
 | G6 | openkal-org/openkal-linux 0.28.4 与 0.28.5：记录模式的网络与集群格式声明可执行属性、链接与第二个名字（§5.9）；GitCode `mcpp-res/openkal-linux`；mcpp-index 条目 | — | ◐（#7 合入 d7353c3、#9 合入 353f2c3，标签与 GitCode 已补；mcpp-index#1121） |
 | G7 | openkal-org/openkal-platform 0.33.6：版本组取 openkal-linux 0.28.5；GitCode、mcpp-index 条目 | G6 发布 | ○ |
