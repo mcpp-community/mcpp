@@ -34,6 +34,8 @@ struct Resolved {
     std::string name, family, frontendDir;
     std::vector<std::string> frontends;
     bool glibcFixup = false;
+    // The entry's tools by role, programs under the payload root (design 2026-12-21 D5).
+    std::vector<std::pair<std::string, std::string>> tools;
 };
 
 // The payload a family's toolchain is for `target` (empty: the host's) on
@@ -131,6 +133,9 @@ std::optional<Resolved> resolve(const t::Payload& p, const Vars& v) {
     for (auto f : p.frontends)
         if (auto name = fill(f, v); name && std::ranges::find(r.frontends, *name) == r.frontends.end())
             r.frontends.push_back(*name);
+    for (std::size_t i = 0; i + 1 < p.tools.size(); i += 2)
+        if (auto program = fill(p.tools[i + 1], v))
+            r.tools.emplace_back(std::string(p.tools[i]), *program);
     return r;
 }
 

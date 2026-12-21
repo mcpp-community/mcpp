@@ -48,6 +48,7 @@ import mcpp.diag;
 import mcpp.manifest;
 import mcpp.modgraph.scanner;
 import mcpp.ui;
+import mcpp.libs.copy;
 
 namespace mcpp::pack {
 
@@ -88,7 +89,7 @@ std::expected<void, std::string> stage_license_files(
     for (auto const& [from, name] : files) {
         const auto to = stagingRoot / "share" / "licenses" / source.package / name;
         fs::create_directories(to.parent_path(), ec);
-        fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+        ec = mcpp::libs::copy::file(from, to);
         if (ec) return std::unexpected(std::format(
             "cannot stage the license file {}: {}", from.string(), ec.message()));
     }

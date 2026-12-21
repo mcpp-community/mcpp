@@ -108,17 +108,12 @@ Install install_of(const fs::path& given) {
     std::ranges::replace(spelled, '\\', '/');
     const fs::path exe = spelled;
     const auto names = names_of(exe);
-    // `<home>/data/xpkgs/xim-x-mcpp/<version>/...`: the store of an xlings home.
-    for (std::size_t i = 2; i + 1 < names.size(); ++i)
-        if (names[i] == "xim-x-mcpp" && names[i - 1] == "xpkgs" && names[i - 2] == "data") {
-            auto home = exe.root_path();
-            std::size_t n = 0;
-            for (const auto& part : exe.relative_path()) {
-                if (n++ == i - 2) break;
-                home /= part;
-            }
-            return {Channel::xlings, home};
-        }
+    // `<home>/data/xpkgs/xim-x-mcpp/<version>/...`: the store of an xlings home, whose home is the
+    // spelling before those names. Not a root joined to the names: an ok image's `root_path` of
+    // `C:/Users` is `/`, and the home lost its drive (SPEC-020 §2.5, mcpp#1120).
+    static constexpr std::string_view store = "/data/xpkgs/xim-x-mcpp/";
+    if (const auto at = lower(spelled).find(store); at != std::string::npos && spelled.size() > at + store.size())
+        return {Channel::xlings, fs::path(at == 0 ? std::string("/") : spelled.substr(0, at))};
     const auto has = [&](std::string_view name) { return std::ranges::find(names, name) != names.end(); };
     if (has("target")) return {Channel::development, {}};
     if (names.size() > 1 && names[0] == "nix" && names[1] == "store") return {Channel::nix, {}};

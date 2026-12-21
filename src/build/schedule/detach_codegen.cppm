@@ -124,9 +124,10 @@ struct CompileRequest {
     std::filesystem::path object;
     // `<slot>.log` and `<slot>.rc` live beside this path.
     std::filesystem::path slot;
-    // Absolute path to the mcpp binary, re-invoked as the supervisor. A spawn
-    // rather than a fork is what keeps this portable.
-    std::filesystem::path self;
+    // The words that start this engine again as the supervisor: its program, and
+    // where it is an ok image the runner and the image (design 2026-12-21 D10). A
+    // spawn rather than a fork is what keeps this portable.
+    std::vector<std::filesystem::path> self;
     // Standalone permit directory. Managed drives use their generation's
     // stable slots; no compiler acquires a second permit (hazard 2).
     std::filesystem::path semaphore;
@@ -198,10 +199,14 @@ int await_unit(const std::filesystem::path& slot, const std::filesystem::path& o
 // that is not the Make rule `depfile` (cl.exe's `/sourceDependencies`, given to
 // ninja as lines of this executor's output once the compile succeeds), and the
 // encoding of the compiler's text when it is not UTF-8, in which case its two
-// streams are read through one pipe and written on as UTF-8.
+// streams are read through one pipe and written on as UTF-8. `stdoutRecord`:
+// the program's standard output is `output` (the P1689 record of a scan
+// program, design 2026-12-21 §5.3), written under a scratch name and renamed
+// onto it once the program succeeds; a failed run leaves `output` as it was.
 struct Reading {
     std::filesystem::path         sourceDependencies;
     mcpplibs::os::text::encoding  text = mcpplibs::os::text::encoding::utf8;
+    bool                          stdoutRecord = false;
 };
 int run_capped(const std::vector<std::string>& argv,
                const std::filesystem::path& semaphore, int maxCompilers,
@@ -230,6 +235,7 @@ import mcpp.invocation;
 import mcpp.toolchain.fingerprint;
 import mcpp.libs.path_identity;
 import mcpplibs.os.dirs;
+import mcpp.libs.copy;
 
 // ---------------------------------------------------------------------------
 
@@ -1165,8 +1171,7 @@ int compile_release_at_bmi(const CompileRequest& req) {
         const auto backup = suffixed(actual.bmi, ".bak");
         std::filesystem::remove(backup, ec);
         if (before.present) {
-            std::filesystem::copy_file(
-                actual.bmi, backup, std::filesystem::copy_options::overwrite_existing, ec);
+            ec = mcpp::libs::copy::file(actual.bmi, backup);
             // AND CARRY THE MTIME ACROSS. `copy_file` stamps the copy with
             // the time of the copy, and `settle_bmi` restores this file when the
             // new BMI turns out equivalent — precisely so the mtime does NOT
@@ -1191,9 +1196,10 @@ int compile_release_at_bmi(const CompileRequest& req) {
     // The supervisor reads the SAME argv file rather than receiving the command
     // on its own command line: one representation, no re-quoting, and no limit
     // on how long a compiler command may be.
-    std::vector<std::string> sup{actual.self.string(), "bmi-supervise",
-                                 "--slot", actual.slot.string(),
-                                 "--command-file", actual.commandFile.string()};
+    std::vector<std::string> sup;
+    for (const auto& word : actual.self) sup.push_back(word.string());
+    sup.insert(sup.end(), {"bmi-supervise", "--slot", actual.slot.string(),
+                           "--command-file", actual.commandFile.string()});
     if (!actual.semaphore.empty()) { sup.push_back("--sem"); sup.push_back(actual.semaphore.string()); }
     if (actual.maxCompilers > 0) { sup.push_back("--cap"); sup.push_back(std::to_string(actual.maxCompilers)); }
     if (!actual.object.empty()) { sup.push_back("--object"); sup.push_back(actual.object.string()); }
@@ -1587,7 +1593,7 @@ struct Previous {
             std::filesystem::rename(of, to, ec);
             if (ec) return;
         } else {
-            std::filesystem::copy_file(of, to, std::filesystem::copy_options::overwrite_existing, ec);
+            ec = mcpp::libs::copy::file(of, to);
             if (ec) return;
             const auto time = std::filesystem::last_write_time(of, ec);
             if (!ec) std::filesystem::last_write_time(to, time, ec);
@@ -1684,6 +1690,34 @@ void write_line(std::string_view line) {
 
 }  // namespace
 
+namespace {
+// The program's two streams: a record on standard output is read, its errors shown;
+// else as the compile's text asks (`console`: both through one pipe, decoded).
+mcpp::run::Streams streams_for(bool decoding, const Reading& reading) {
+    if (reading.stdoutRecord) return mcpp::run::Streams::output_error_shown;
+    return decoding ? mcpp::run::Streams::merged : mcpp::run::Streams::inherit;
+}
+
+// The record the program wrote on its standard output, published at `output`: under a
+// scratch name of this attempt beside it, then renamed onto it, as `copy_file` replaces a
+// name. Not made durable: the record is a build's own, made again by its edge.
+std::expected<void, std::string> publish_record(const Reading& reading, const std::filesystem::path& output,
+                                                std::string_view record) {
+    if (!reading.stdoutRecord) return {};
+    if (record.empty()) return std::unexpected(std::string("the scan program wrote no record"));
+    const auto name = attempt_name();
+    if (!name) return std::unexpected(std::string("this process's identifier or birth cannot be read"));
+    const auto scratch = suffixed(output, ".tmp-" + *name);
+    if (auto w = mcpplibs::os::fs::write(scratch, record); !w) return std::unexpected(w.error().message());
+    if (auto r = mcpplibs::os::fs::rename(scratch, output); !r) {
+        std::error_code ec;
+        std::filesystem::remove(scratch, ec);
+        return std::unexpected(r.error().message());
+    }
+    return {};
+}
+} // namespace
+
 int run_capped(const std::vector<std::string>& argv,
                const std::filesystem::path& semaphore, int maxCompilers,
                const std::filesystem::path& output, const std::filesystem::path& depfile,
@@ -1777,14 +1811,17 @@ int run_capped(const std::vector<std::string>& argv,
         if(!transactions::publish(attempt.directory/"admitted","mcpp-admitted-v1",{}))
             return ended(2,"recording the compiler's admission","its record cannot be written");
         const auto result=mcpp::run::execute(command,{
-            .input=mcpp::run::Input::inherit,.streams=decoding?mcpp::run::Streams::merged:mcpp::run::Streams::inherit,
-            .on_line=decoding?std::function<void(std::string_view)>(write_line):nullptr,
+            .input=mcpp::run::Input::inherit,.streams=streams_for(decoding,reading),
+            .on_line=decoding&&!reading.stdoutRecord?std::function<void(std::string_view)>(write_line):nullptr,
             .should_stop=[&] {return !actor->owner.active();},.declared_unit=unit.get(),.text=reading.text});
         if(auto retired=retire_owned(*unit,actor->owner);!retired)
             return ended(1,"retiring the compiler unit",retired.error());
         // A compile whose record cannot be given to ninja failed: files it
         // read that ninja does not know of would leave the edge untracked.
-        const int status=read_inputs(result.exit_code);
+        int status=read_inputs(result.exit_code);
+        if(status==0&&actor->owner.active())
+            if(auto published=publish_record(reading,output,result.output);!published)
+                status=ended(1,"publishing the scan's record",published.error());
         if(auto settled=settle(status==0&&actor->owner.active());!settled)
             return ended(1,"publishing the compile's outputs",settled.error());
         if(!attempt.retired(status)||!attempt.result(status))
@@ -1795,7 +1832,10 @@ int run_capped(const std::vector<std::string>& argv,
     }
     // An interrupted compile in place leaves no output a later build would
     // take for complete; a relocated one leaves its own directory only.
-    const auto withdrawn = plan.relocated() ? plan.directory : output;
+    // A record from standard output is written only once the program succeeds: there is
+    // no partial one to withdraw, and the record a build had stays.
+    const auto withdrawn = plan.relocated() ? plan.directory
+                         : reading.stdoutRecord ? std::filesystem::path{} : output;
     InterruptCleanup cleanup{mcpp::run::add_cleanup([actor, withdrawn] {
         std::error_code ec;
         if (!withdrawn.empty()) std::filesystem::remove_all(withdrawn, ec);
@@ -1805,8 +1845,8 @@ int run_capped(const std::vector<std::string>& argv,
     if (!actor->owner.active()) return 130;
     const auto result = mcpp::run::execute(command, {
         .input = mcpp::run::Input::inherit,
-        .streams = decoding ? mcpp::run::Streams::merged : mcpp::run::Streams::inherit,
-        .on_line = decoding ? std::function<void(std::string_view)>(write_line) : nullptr,
+        .streams = streams_for(decoding, reading),
+        .on_line = decoding && !reading.stdoutRecord ? std::function<void(std::string_view)>(write_line) : nullptr,
         .should_stop = [&] { return !actor->owner.active(); },
         .text = reading.text});
     const int status = read_inputs(result.exit_code);
@@ -1815,6 +1855,8 @@ int run_capped(const std::vector<std::string>& argv,
         if (!withdrawn.empty()) std::filesystem::remove_all(withdrawn, ec);
         return actor->owner.active() ? status : 130;
     }
+    if (auto published = publish_record(reading, output, result.output); !published)
+        return ended(1, "publishing the scan's record", published.error());
     if (auto settled = settle(true); !settled) return ended(1, "publishing the compile's outputs", settled.error());
     return status;
 }

@@ -157,6 +157,9 @@ struct XimToolchainPackage {
     // package is built from a spec that has a family, so carrying it is free
     // and removes an argument that could disagree with `pkg`.
     Family                          family = Family::Gcc;
+    // The entry's tools by role, under the payload root (`[[toolchain.payload]] tools`,
+    // design 2026-12-21 D5): read where the payload's descriptor states none.
+    std::vector<std::pair<std::string, std::string>> tools;
 };
 
 std::expected<ToolchainSpec, std::string>
@@ -208,6 +211,13 @@ std::filesystem::path toolchain_frontend(const std::filesystem::path& binDir,
 std::expected<std::filesystem::path, std::string>
 payload_frontend(const std::filesystem::path& payloadRoot,
                  const XimToolchainPackage& pkg);
+
+// THE PAYLOAD'S TOOLS BY ROLE (design 2026-12-21 D5), as absolute programs: its
+// descriptor's `tools` where it states them, else its built-in entry's, with the
+// standing `frontend-dir` has. The roles a toolchain states win over its layout
+// (`binutils_tool`, `clang::scan_program`).
+std::vector<Toolchain::ToolOverride> payload_tools(const std::filesystem::path& payloadRoot,
+                                                   const XimToolchainPackage& pkg);
 
 // ─── A payload describes itself ──────────────────────────────────────────────
 //
@@ -820,7 +830,22 @@ XimToolchainPackage to_xim_package(const ToolchainSpec& spec) {
     pkg.frontendSubdir = r->frontendDir;
     pkg.frontendCandidates = std::move(r->frontends);
     pkg.needsGccPostInstallFixup = r->glibcFixup;
+    pkg.tools = std::move(r->tools);
     return pkg;
+}
+
+std::vector<Toolchain::ToolOverride> payload_tools(const std::filesystem::path& payloadRoot,
+                                                   const XimToolchainPackage& pkg) {
+    std::vector<Toolchain::ToolOverride> out;
+    // The payload's own answer first, as for its frontend; a malformed descriptor has
+    // been refused by `payload_frontend` already.
+    if (auto d = read_payload_descriptor(payloadRoot); d && *d && !(*d)->tools.empty()) {
+        for (auto const& [role, p] : (*d)->tools)
+            if (role != "cxx") out.push_back({role, payloadRoot / p});
+        return out;
+    }
+    for (auto const& [role, p] : pkg.tools) out.push_back({role, payloadRoot / p});
+    return out;
 }
 
 ToolchainSpec with_resolved_xim_version(const ToolchainSpec& spec,

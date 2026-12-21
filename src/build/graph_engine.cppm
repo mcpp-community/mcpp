@@ -16,10 +16,14 @@
 // it, and every edge runs again.
 //
 // An engine that is an ok image (design 2026-12-18 D9) is started by a runner:
-// the link is then the runner, the image is beside it under the link's name, and
-// the runner's launch record (`mcpp.okrun`, `image mcpp.oke`) names it, so a
-// graph starts `<dir>/engine/epoch-<N>/mcpp` in either form and its commands do
-// not change with the runner's path either.
+// the link is then the runner under the name of its role, `okrun`, with the
+// image beside it, and a step starts the two words `<okrun> <image>` (design
+// 2026-12-21 D10). A runner chooses its role by the name it is started under:
+// xlings' entry program started as `mcpp` is a shim, which hands the call to
+// the xlings image of `$HOME` and fails where there is none (mcpp#1114 A4), and
+// okrun 0.8.3 started as `mcpp` reads no launch record. Started as `okrun` with
+// the image as its first argument, every runner runs the image. The commands
+// do not change with the runner's path either.
 export module mcpp.build.graph_engine;
 
 import std;
@@ -27,8 +31,13 @@ import mcpplibs.os;
 
 export namespace mcpp::build::graph_engine {
 
-// The link a build directory's graph names: `<dir>/engine/epoch-<N>/mcpp`.
+// The link a build directory's graph names: `<dir>/engine/epoch-<N>/mcpp`, or
+// where this engine is an ok image, the runner `<dir>/engine/epoch-<N>/okrun`.
 std::filesystem::path link(const std::filesystem::path& outputDir, int epoch);
+
+// The words a step starts the engine with, the link first: the link alone, or
+// where this engine is an ok image the runner and the image beside it.
+std::vector<std::filesystem::path> words(const std::filesystem::path& link);
 
 // Makes the link this engine -- a hard link where the file system makes one,
 // else a copy, with the libraries a native engine on Windows loads from its own
@@ -57,6 +66,7 @@ module :private;
 import mcpp.diag;
 import mcpp.invocation;
 import mcpp.toolchain.platform;
+import mcpp.libs.copy;
 
 namespace mcpp::build::graph_engine {
 
@@ -86,30 +96,31 @@ Running running() {
     return r;
 }
 
-// Beside the link of an engine that is an image: the image, under the link's
-// name with its own extension, and the runner's launch record naming it.
+// Beside the runner of an engine that is an image: the image, as `mcpp` with its
+// own extension.
 fs::path image_beside(const fs::path& link, const fs::path& image) {
     return link.parent_path() / ("mcpp" + image.extension().string());
-}
-fs::path record_beside(const fs::path& link) { return link.parent_path() / "mcpp.okrun"; }
-std::string record_text(const fs::path& image) {
-    return "# The engine of this build directory: an ok image this runner starts (mcpp, design 2026-12-18 D9).\n"
-           "image " + image_beside(fs::path("mcpp"), image).filename().generic_string() + "\n";
 }
 
 bool same_engine(const fs::path& link, const Running& r) {
     if (!same_file(link, r.program)) return false;
     if (r.image.empty()) return true;
-    if (!same_file(image_beside(link, r.image), r.image)) return false;
-    std::ifstream in(record_beside(link), std::ios::binary);
-    const std::string written{std::istreambuf_iterator<char>(in), {}};
-    return written == record_text(r.image);
+    return same_file(image_beside(link, r.image), r.image);
 }
 } // namespace
 
 std::filesystem::path link(const std::filesystem::path& outputDir, int epoch) {
+    const std::string_view role = running().image.empty() ? "mcpp" : "okrun";
     return outputDir / "engine" / std::format("epoch-{}", epoch)
-         / (std::string("mcpp") + std::string(mcpplibs::os::conventions().exe_suffix));
+         / (std::string(role) + std::string(mcpplibs::os::conventions().exe_suffix));
+}
+
+std::vector<std::filesystem::path> words(const std::filesystem::path& link) {
+    const auto r = running();
+    if (r.image.empty()) return {link};
+    // The engine's own runner and image where no link could be made.
+    if (link == r.program) return {r.program, r.image};
+    return {link, image_beside(link, r.image)};
 }
 
 bool is_this_engine(const std::filesystem::path& named) {
@@ -143,15 +154,12 @@ std::error_code link_or_copy(const fs::path& self, const fs::path& to, bool star
     if (from == self) fs::create_hard_link(from, to, ec);
     if (from != self || ec) {
         ec.clear();
-        fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+        ec = mcpp::libs::copy::file(from, to);
         if (!ec && from == self) fs::last_write_time(to, fs::last_write_time(self, ec), ec);
-        // A copy made by an ok image carries no mode (measured: the runner's copy was not
-        // executable), so the program is marked where the volume records it.
-        if (!ec) {
-            const auto marked = mcpplibs::os::fs::set_executable(to, true);
-            if (!marked && marked.error().code != mcpplibs::os::errc::not_supported)
-                ec = std::make_error_code(std::errc::permission_denied);
-        }
+        // The copy keeps whether its source may be started, and the source may be the
+        // image the runner loaded, which is not itself a program: the copy is marked as the
+        // program it is, where the volume records it.
+        if (!ec) ec = mcpp::libs::copy::mark_executable(to);
     }
     return ec;
 }
@@ -187,12 +195,6 @@ std::filesystem::path place(const std::filesystem::path& to) {
     if (!ec && !image && !mcpp::toolchain::platform::supports_rpath())
         ec = libraries_beside(r.program, to);
     if (!ec && image) ec = link_or_copy(r.image, image_beside(to, r.image), image);
-    if (!ec && image) {
-        std::ofstream out(record_beside(to), std::ios::binary | std::ios::trunc);
-        out << record_text(r.image);
-        out.close();
-        if (!out) ec = std::make_error_code(std::errc::io_error);
-    }
     if (!ec) return to;
     std::error_code rec;
     fs::remove(to, rec);

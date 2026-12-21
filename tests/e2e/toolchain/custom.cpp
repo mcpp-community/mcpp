@@ -504,6 +504,33 @@ int main() {{
             expect(fatal(std::ranges::any_of(ninja_lines, [](const std::string& l) { return l.contains("/ninja"); }))) << "FAIL: MCPP_NINJA is not an absolute ninja: " << env;
     };
 
+    "1200 a toolchain named by path builds the build programs under the target it builds for"_test[s::musl][s::elf][s::symlink] = [] {
+        // mcpp#1120: `--target <the triple the toolchain builds for>` names a target of this machine,
+        // and the build programs are compiled with the toolchain named by path, as without --target.
+        // Every --target refused it as "invalid for the build.mcpp host resolve". The musl gcc, as a
+        // tree whose drivers carry no prefix, builds for a triple that is not the host's default, so
+        // the target is not read away as the host's own (e2e 295).
+        const auto root = s::payload_root("xim-x-musl-gcc", s::musl_gcc_version());
+        const auto drivers = s::glob(root / "bin", "*-linux-musl-g++");
+        if (drivers.empty()) skip(std::format("no musl gcc driver in {}", (root / "bin").string()));
+        auto own = s::text(s::run(drivers.front(), {"-dumpmachine"}));
+        while (!own.empty() && (own.back() == '\n' || own.back() == '\r')) own.pop_back();
+        expect(fatal(!own.empty())) << "the musl gcc names no triple";
+        const auto work = s::case_dir();
+        const auto tree = work / "musl-gcc";
+        fs::create_directories(tree / "bin");
+        for (const auto& f : fs::directory_iterator(root / "bin"))
+            if (const auto n = f.path().filename().string(); n.starts_with(own + "-"))
+                fs::create_symlink(f.path(), tree / "bin" / n.substr(own.size() + 1));
+        s::project p(work / "app",
+                     {{"mcpp.toml", "[package]\nname = \"owntarget\"\nversion = \"0.1.0\"\n"},
+                      {"build.mcpp", "import std;\nimport mcpp;\nint main() { mcpp::define(\"OWN_TARGET_PROGRAM_RAN\"); }\n"},
+                      {"src/main.cpp", "#ifndef OWN_TARGET_PROGRAM_RAN\n#error the build program did not run\n#endif\nint main() { return 0; }\n"}});
+        auto r = p.mcpp({"build", "--toolchain", "path:" + tree.string(), "--target", own});
+        expect(fatal(e2e::succeeded(r))) << "the build under the toolchain's own target failed\n" << s::text(r);
+        expect(fatal(s::lacks(s::text(r), "invalid for the build.mcpp host resolve"))) << s::text(r);
+    };
+
     "1139 a toolchain for this system is refused for a target of another"_test[s::gcc][s::elf] = [] {
         // A gcc named by path builds for the system it targets: asked for x86_64-windows-gnu it is
         // refused, naming both systems, and nothing is substituted.

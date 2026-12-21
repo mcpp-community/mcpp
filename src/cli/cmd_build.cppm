@@ -216,6 +216,7 @@ import mcpp.pack.compress;         // the compression a test archive's name stat
 import mcpp.toolchain.fingerprint;
 import mcpp.ui;
 import mcpp.wire;
+import mcpp.libs.copy;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
@@ -2299,7 +2300,7 @@ int cmd_platform_step(const mcpplibs::cmdline::ParsedArgs& parsed,
         const std::vector<std::string> needed(rest.begin() + 2, rest.end());
         auto tmp = artifact;
         tmp += ".tmp";
-        fs::copy_file(linked, tmp, fs::copy_options::overwrite_existing, ec);
+        ec = mcpp::libs::copy::file(linked, tmp);
         if (ec) {
             std::println(libc::stderr(), "error: cannot copy {} to {}: {}", linked.string(), tmp.string(), ec.message());
             return 1;
@@ -2767,8 +2768,7 @@ std::string opt_value(const mcpplibs::cmdline::ParsedArgs& parsed, std::string_v
 
 int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed) {
     mcpp::build::schedule::detach::CompileRequest req;
-    // Every file path this edge opens goes through `file_path`; `--self` does
-    // not, because it names an executable to spawn rather than a file to open.
+    // Every file path this edge opens goes through `file_path`.
     const auto file_path = [&](std::string_view name) {
         return mcpp::libs::path_identity::opened(
             std::filesystem::path{opt_value(parsed, name)});
@@ -2779,7 +2779,12 @@ int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed) {
     req.objectTarget = opt_value(parsed, "object");
     req.relocate  = opt_value(parsed, "relocate");
     req.slot      = file_path("slot");
-    req.self      = std::filesystem::path{opt_value(parsed, "self")};
+    // The supervisor is this engine started again by the words that started it: the
+    // graph's link, and where the engine is an ok image the runner and the image beside
+    // it (design 2026-12-21 D10). One path given on the command line named the runner
+    // alone, which took the supervisor's subcommand for its image and ended at once:
+    // the BMI's compile reported a supervisor that ended without a status.
+    req.self      = mcpp::invocation::self_command();
     req.semaphore = file_path("sem");
     req.maxCompilers = 0;
     if (const auto cap = opt_value(parsed, "cap"); !cap.empty())

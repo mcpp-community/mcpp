@@ -290,10 +290,12 @@ scan_cell() {
     if [ "$st" = refused ]; then
         # `other` 是「拒绝了而这一处分支还没有名字」。它是一句可见的承认,
         # 而承认之后要能查 —— 否则下一个人看到的仍是一个没有原因的 unsupported。
-        # 拒绝的**消息**在信封的 diagnostics 里,这里把它打出来。
+        # 拒绝的**消息**在信封的 diagnostics 里,这里把它打出来。构建程序所需
+        # 工具的子构建失败时,消息的前三行是链与草稿目录,内层构建的诊断在
+        # 其后;只打三行,日志里就只剩「build failed」。
         if [ "$rs" = other ]; then
             echo "scan: $t × $tc 无名拒绝:" >&2
-            jq_get '.diagnostics[0].message // "(无消息)"' | head -3 | sed 's/^/    /' >&2
+            jq_get '.diagnostics[0].message // "(无消息)"' | head -60 | sed 's/^/    /' >&2
         fi
         emit "$MODE" "$HOST" "$t" "$tc" "$tri" "$clib" "$cabi" "$cxxabi" "$okpkg" \
              unsupported "$rs"

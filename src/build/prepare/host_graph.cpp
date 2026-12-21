@@ -58,6 +58,7 @@ import mcpp.toolchain.triple;
 import mcpp.ui;
 import mcpp.version;
 import mcpp.invocation;
+import mcpp.libs.copy;
 
 namespace mcpp::build {
 
@@ -663,7 +664,7 @@ static void place_program_copy(const PrepareState& state, std::size_t i, const f
     // group's binary, and a copy beside every record doubled each one (mcpp#874).
     fs::remove(dest, ec);
     fs::create_hard_link(bin, dest, ec);
-    if (ec) fs::copy_file(bin, dest, fs::copy_options::overwrite_existing, ec);
+    if (ec) ec = mcpp::libs::copy::file(bin, dest);
     if (!ec) fs::last_write_time(dest, src, ec);
     if (ec) mcpp::log::verbose("build-program", std::format(
         "cannot place {} beside its record: {}", path_text(dest), ec.message()));

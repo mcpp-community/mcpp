@@ -1,0 +1,5 @@
+# The direct calls host-calls.tsv admits, a row a file and pattern, each with its reason.
+#
+# file	pattern	reason
+src/pack/distribution.cppm	(std::filesystem|[^a-z_:]fs)::permissions\(	a cache directory and a scratch directory made the owner's alone (0700) before anything is placed in them; in the image the refusal leaves the host's default mode, and the owner check that follows holds in both forms
+src/home/files.cppm	(std::filesystem|[^a-z_:]fs)::permissions\(	the mode of a rewritten configuration file (one kept private) carried over to its replacement; the image creates a file with the host's default mode and refuses the change, and openkal states no mode to keep

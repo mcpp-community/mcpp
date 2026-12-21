@@ -5,6 +5,7 @@ import mcpp.toolchain.clang;
 import mcpp.toolchain.gcc;
 import mcpp.toolchain.model;
 import mcpp.toolchain.probe;
+import mcpp.toolchain.stdmod;
 import mcpplibs.os.platform;
 
 using namespace mcpplibs::mtest;
@@ -236,4 +237,21 @@ UTest gcc_asks_its_librarys_manifest_where_no_layout_holds{"ToolchainStdmod/GccA
     auto p = mcpp::toolchain::gcc::find_std_module_source(driver, "17.0.0");
     expect(fatal(p.has_value()));
     expect(eq(p->generic_string(), (lib / "include" / "c++" / "bits" / "std.cc").lexically_normal().generic_string()));
+}};
+
+// mcpp#1115 W3: a precompile's diagnostics are on the compiler's standard error, and the note that
+// names a known cause is decided from them: both streams are read, on every path that precompiles
+// the std module (a build program's as the project's).
+UTest a_known_cause_is_named_after_the_diagnostics{"ToolchainStdmod/AKnownCauseIsNamedAfterTheDiagnostics", [] {
+    const auto alloca_note = mcpp::toolchain::precompile_failure_note(
+        "C:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/ucrt/malloc.h:55:15: error: declaration of "
+        "'_alloca' in the global module follows declaration in module std",
+        "clang++.exe -std=c++23 --precompile std.ixx");
+    expect(alloca_note.find("mcpp#1027") != std::string::npos
+           && alloca_note.find("msvc@system") != std::string::npos
+           && alloca_note.find("aarch64-windows-gnu") != std::string::npos) << alloca_note;
+    expect(mcpp::toolchain::precompile_failure_note("error: something else", "clang++ std.cppm").empty());
+    const auto ascii = mcpp::toolchain::precompile_failure_note(
+        "error: malformed string in INCLUDE-TRANSLATE", "g++ -I/tmp/\xe5\xae\xb6/include std.cc");
+    expect(ascii.find("outside ASCII") != std::string::npos) << ascii;
 }};

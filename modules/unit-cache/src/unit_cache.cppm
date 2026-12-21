@@ -121,6 +121,10 @@ public:
     void keep(const Unit& u);
     // A compile the cache did not keep: its BMI has no producer key.
     static void forget(const Unit& u);
+    // A BMI about to be replaced by bytes no compile of this build wrote (a package's BMI staged
+    // from the package cache): the producer key beside it names the bytes it held, and is removed
+    // so that an importer names the new BMI by its bytes (mcpp#1119).
+    static void placed(const std::filesystem::path& bmi);
     // Before a compile whose reads are known: its BMI's producer key, beside the published BMI, so
     // that an importer that starts once the BMI is published reads it (the split schedule
     // publishes a BMI while its object is still being compiled).
@@ -146,6 +150,7 @@ private:
 module :private;
 
 import mcpp.toolchain.fingerprint;
+import mcpp.libs.copy;
 
 namespace mcpp::build::unit_cache {
 
@@ -164,7 +169,7 @@ bool place(const fs::path& from, const fs::path& to) {
     if (to.has_parent_path()) fs::create_directories(to.parent_path(), ec);
     auto tmp = to;
     tmp += std::format(".mcpp-unit-{:x}", std::random_device{}());
-    fs::copy_file(from, tmp, fs::copy_options::overwrite_existing, ec);
+    ec = mcpp::libs::copy::file(from, tmp);
     if (ec) return false;
     fs::rename(tmp, to, ec);
     if (ec) fs::remove(tmp, ec);
@@ -462,7 +467,12 @@ void write_producer(const fs::path& bmi, std::string_view key) {
 
 void Cache::forget(const Unit& u) {
     if (u.bmi.empty()) return;
-    auto producer = u.bmi.is_absolute() ? u.bmi : u.cwd / u.bmi;
+    placed(u.bmi.is_absolute() ? u.bmi : u.cwd / u.bmi);
+}
+
+void Cache::placed(const fs::path& bmi) {
+    if (bmi.empty()) return;
+    auto producer = bmi;
     producer += kProducerSuffix;
     std::error_code ec;
     fs::remove(producer, ec);
@@ -628,13 +638,13 @@ void Cache::keep(const Unit& u) {
     if (ec) return;
     bool ok = static_cast<bool>(std::ofstream(staging / "manifest.tsv", std::ios::binary) << manifest);
     ok = ok && fs::exists(object, ec);
-    if (ok) fs::copy_file(object, staging / "object", ec), ok = !ec;
-    if (ok && !bmiBytes.empty()) fs::copy_file(bmiBytes, staging / "bmi", ec), ok = !ec;
-    if (ok && !depfile.empty()) fs::copy_file(depfile, staging / "depfile", ec), ok = !ec;
+    if (ok) ec = mcpp::libs::copy::file(object, staging / "object"), ok = !ec;
+    if (ok && !bmiBytes.empty()) ec = mcpp::libs::copy::file(bmiBytes, staging / "bmi"), ok = !ec;
+    if (ok && !depfile.empty()) ec = mcpp::libs::copy::file(depfile, staging / "depfile"), ok = !ec;
     if (ok && shape->splitDebug) {
         auto dwo = object;
         dwo.replace_extension(".dwo");
-        if (fs::exists(dwo, ec)) fs::copy_file(dwo, staging / "dwo", ec), ok = !ec;
+        if (fs::exists(dwo, ec)) ec = mcpp::libs::copy::file(dwo, staging / "dwo"), ok = !ec;
     }
     // Published whole by one rename; a compile of the same key that got there first wins.
     if (ok) fs::rename(staging, entry / name, ec);

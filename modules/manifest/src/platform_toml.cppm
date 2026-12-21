@@ -812,6 +812,16 @@ std::expected<PayloadSpec, std::string> Reader::payload(const toml::Table& t, st
         } else if (k == "family-version") {
             if (!v.is_bool()) return std::unexpected(std::format("{} must be true or false", key));
             p.familyVersion = v.as_bool();
+        } else if (k == "tools") {
+            // The table of a project's `[toolchain] tools`, under the payload root
+            // (design 2026-12-21 D5).
+            if (!v.is_table()) return std::unexpected(std::format("{} must be a table of role = program", key));
+            for (auto const& [role, prog] : v.as_table()) {
+                if (!prog.is_string() || prog.as_string().empty())
+                    return std::unexpected(std::format("{}.{} must be a non-empty string", key, role));
+                p.tools.push_back(role);
+                p.tools.push_back(prog.as_string());
+            }
         } else {
             if (!v.is_string() || v.as_string().empty())
                 return std::unexpected(std::format("{} must be a non-empty string", key));

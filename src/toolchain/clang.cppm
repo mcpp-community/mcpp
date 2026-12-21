@@ -66,6 +66,17 @@ std::vector<std::string> std_compat_build_commands(const Toolchain& tc,
 // Locate clang-scan-deps in the same bin/ directory as clang++.
 std::optional<std::filesystem::path> find_scan_deps(const Toolchain& tc);
 
+// THE DEPENDENCY SCAN'S PROGRAM (design 2026-12-21 D5): the toolchain's `scan-deps` role
+// where it states one (the project's `[toolchain] tools`, the payload's descriptor or its
+// built-in entry), else `clang-scan-deps` beside a clang frontend. A program that takes
+// clang-scan-deps' command line and writes the P1689 record on its standard output.
+// `stated` with `program` absent: the role names a program that is not there.
+struct ScanProgram {
+    std::optional<std::filesystem::path> program;
+    std::filesystem::path                stated;
+};
+ScanProgram scan_program(const Toolchain& tc);
+
 // The file the driver links for `archive` (`libc++.a`, `libc++abi.a`,
 // `libunwind.a`) under `driverFlags`, which carry the target the link names.
 // Empty when the driver cannot place it. Asked once per process for each
@@ -442,6 +453,19 @@ std::optional<std::filesystem::path> find_scan_deps(const Toolchain& tc) {
         (std::string("clang-scan-deps") + std::string(mcpplibs::os::conventions().exe_suffix));
     if (std::filesystem::exists(p)) return p;
     return std::nullopt;
+}
+
+ScanProgram scan_program(const Toolchain& tc) {
+    // A ROLE WRITTEN DOWN WINS, as for every tool (binutils_tool): the layout guess is for
+    // a payload that says nothing. A stated program that is not there is said, not guessed
+    // around: emsdk before 4.0.3 has no emscan-deps.
+    if (auto const* stated = tc.tool_override("scan-deps")) {
+        std::error_code ec;
+        if (std::filesystem::exists(*stated, ec)) return {*stated, *stated};
+        return {std::nullopt, *stated};
+    }
+    if (tc.compiler != CompilerId::Clang) return {};
+    return {find_scan_deps(tc), {}};
 }
 
 // THE DRIVER KNOWS WHERE ITS ARCHIVES ARE FOR A TARGET, AND A DIRECTORY

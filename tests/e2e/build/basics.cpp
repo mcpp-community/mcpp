@@ -681,6 +681,91 @@ cxxflags = ["-fno-plt"]
         expect(fatal(e2e::succeeded(opt.mcpp({"build", "--dev"}, cdb)))) << "--dev errored";
         expect(e2e::contains(cc(opt), "-O0")) << "--dev did not override project default to -O0\n" << cc(opt);
     };
+    "1195 the compilers at once are what the machine allows"_test[s::gcc] = [] {
+        // Design 2026-12-21 §5.5 (the release form's invariant): with no job count stated, the
+        // compilers that run at once are the budget, and on a machine of more than one
+        // processor with room for two compilers beyond the reserve the budget is more than one.
+        // The released engine of 2026.12.20.x, an ok image told no memory, ran one compiler at
+        // a time. A: the verbose plan states the machine, the budget and its bound; B: the
+        // compilers at once equal the budget; C: the budget is more than one where the
+        // machine has room. No time is measured. In the `full` tier the program under test is
+        // the release form.
+        auto app = s::project::scaffold("jobsapp");
+        const s::options o{.env = {{"MCPP_JOBS", std::nullopt}}};
+        const auto r = app.mcpp({"build", "--verbose", "--no-cache"}, o);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto lines = s::lines_with(s::text(r), "machine: ");
+        expect(fatal(lines.size() == 1)) << "A: no machine line in the verbose plan\n" << s::text(r);
+        const std::regex shape(R"(machine: (\d+) processors[^,]*, (?:([0-9.]+) GiB available of [0-9.]+ GiB|the memory not known); budget (\d+) \(bound by [a-z ]+\); compilers at once (\d+))");
+        std::smatch m;
+        expect(fatal(std::regex_search(lines[0], m, shape))) << "A: the machine line's shape: " << lines[0];
+        const int processors = std::stoi(m[1].str()), budget = std::stoi(m[3].str()), at_once = std::stoi(m[4].str());
+        // The machine's config.toml may state a count (`[build] default_jobs`): then the count is
+        // the machine's, not the budget, and the invariant is not observable in its home.
+        if (e2e::contains(lines[0], "(the stated job count)"))
+            skip("1195 -- the machine's config.toml states a job count");
+        expect(fatal(at_once == budget)) << "B: compilers at once differ from the budget: " << lines[0];
+        const bool room = !m[2].matched || std::stod(m[2].str()) >= 2.0 + 2 * 0.75;
+        if (processors > 1 && room)
+            expect(fatal(budget > 1)) << "C: one compiler at a time on a machine with room: " << lines[0];
+    };
+
+    "1198 the build directory's engine starts without the machine's xlings"_test[s::gcc] = [] {
+        // Design 2026-12-21 D10 (mcpp#1114 A4): the graph starts the build directory's engine. An
+        // ok image's engine is its runner under the name of its role, `okrun`, and the image beside
+        // it; named `mcpp`, xlings' entry program read itself as a shim and handed the call to the
+        // xlings of `$HOME`, which failed where there was none. A: a build, its tests and its pack
+        // succeed with a `$HOME` that holds no xlings; B: the graph's engine is below the build
+        // directory, and an image's is the runner and the image. In the `full` tier the program
+        // under test is the release form.
+        auto app = s::project::scaffold("noxlings");
+        const auto bare = s::case_dir() / "bare-home";
+        fs::create_directories(bare);
+        const s::options o{.env = {{"HOME", bare.string()}, {"USERPROFILE", bare.string()}}};
+        for (auto args : {std::vector<std::string>{"build"}, std::vector<std::string>{"test"}}) {
+            const auto r = app.mcpp(args, o);
+            expect(fatal(e2e::succeeded(r))) << "A: `mcpp " << args.front() << "` with no xlings in $HOME\n" << s::text(r);
+        }
+        const auto graph = s::find_file(app.at("target"), "build.ninja");
+        expect(fatal(graph.has_value())) << "no build.ninja";
+        const auto line = s::last_starting(s::read_file(*graph), "mcpp      = ");
+        expect(fatal(e2e::contains(line, "/engine/epoch-"))) << "B: the graph's engine is not the build directory's: " << line;
+        if (e2e::contains(line, "mcpp.ok"))
+            expect(fatal(e2e::contains(line, "/okrun"))) << "B: an image's engine is not started by its runner as okrun: " << line;
+    };
+
+    "1199 a project below its path dependency builds strictly"_test[s::gcc] = [] {
+        // mcpp#1115 W1, W2b: a template built inside the checkout it depends on by path, as a
+        // collection's CI builds its templates. On Windows the release form asked whether the
+        // checkout lay within the project with a name that had lost its drive (an image's standard
+        // library reads names by POSIX's rules) and `--strict` failed on the degradation; with an
+        // xlings project file in the checkout, the installs of the build took the checkout's
+        // project. A: `mcpp build --strict` succeeds; B: no question of identity is left
+        // undecided; C: nothing in the checkout outside `target/` changes. In the `full` tier the
+        // program under test is the release form.
+        const auto top = s::case_dir() / "checkout";
+        s::project co(top, {{"mcpp.toml", "[package]\nname    = \"dep\"\nversion = \"0.1.0\"\n\n[targets.dep]\nkind = \"lib\"\n"},
+                            {"src/dep.cppm", "export module dep1199;\nexport int dep_value() { return 7; }\n"},
+                            {"xlings.toml", "[dependencies]\n"}});
+        s::project q(top / "target" / "templates" / "q",
+                     {{"mcpp.toml", "[package]\nname    = \"q\"\nversion = \"0.1.0\"\n\n[targets.q]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n\n"
+                                    "[dependencies]\ndep = { path = \"../../..\" }\n"},
+                      {"src/main.cpp", "import std;\nimport dep1199;\nint main() { std::println(\"{}\", dep_value()); }\n"}});
+        const auto listing = [&] {
+            std::set<std::string> names;
+            for (auto it = fs::recursive_directory_iterator(top); it != fs::recursive_directory_iterator(); ++it) {
+                if (it->path().filename() == "target") { it.disable_recursion_pending(); continue; }
+                names.insert(it->path().lexically_relative(top).generic_string());
+            }
+            return names;
+        };
+        const auto before = listing();
+        const auto r = q.mcpp({"build", "--strict"});
+        expect(fatal(e2e::succeeded(r))) << "A: a project below its path dependency does not build strictly\n" << s::text(r);
+        expect(s::lacks(s::text(r), "could not be read")) << "B: a question of identity was left undecided\n" << s::text(r);
+        expect(listing() == before) << "C: the checkout changed outside target/";
+    };
+
     "861 concurrent compiles plan what serial compiles plan"_test[s::unix_shell] = [] {
         // A workspace built at -j 4 writes the same build.ninja files and build-program caches
         // as at -j 1 (A), runs the same three build programs in the same order (B), core's first,

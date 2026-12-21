@@ -201,6 +201,29 @@ step3_define_host_tc_closures_and_refresh_index(PrepareState& state) {
                 as_host(*state.tc)};
         if (state.hostTcCache)
             return std::pair{state.hostTcCache->first, as_host(state.hostTcCache->second)};
+        // THE PROJECT'S TOOLCHAIN NAMED BY PATH, UNDER A TARGET ITS PROGRAMS RUN ON HERE (mcpp#1120).
+        // A directory is no spec the resolution below installs, and every --target refused it as
+        // "invalid for the build.mcpp host resolve" -- also the target that toolchain builds for
+        // anyway (`--target aarch64-windows-gnu` beside Arm's GCC for Windows on Arm64; measured on
+        // windows-11-arm and windows-2025 with the toolchains xlings installs: without --target
+        // the project built, with its own triple it was refused). A target of this machine's
+        // architecture and system runs its build programs here, as a native build's do (e2e 295:
+        // naming the target a build uses anyway changes nothing). A toolchain named by path that
+        // builds for another machine is no host's, and `[toolchain] bootstrap` names the one that is.
+        if (state.bootstrapSpec.empty() && state.tcSpec && state.tcSpec->starts_with("path:")
+            && state.host_spec_for_build_program() == *state.tcSpec) {
+            const auto made = mcpp::toolchain::triple::parse(state.tc->targetTriple);
+            const auto here = mcpp::toolchain::triple::host_triple();
+            if (made && made->arch == here.arch && made->os == here.os)
+                return std::pair{
+                    state.explicit_compiler.empty() ? state.tc->binaryPath : state.explicit_compiler,
+                    as_host(*state.tc)};
+            refusal::record(refusal::Code::HostToolToolchain);
+            return std::unexpected(std::format(
+                "build.mcpp is compiled and run on this machine ({}), and the toolchain named by path ({}) "
+                "builds for {}\n  help: name the toolchain of the build programs: [toolchain] bootstrap = \"<toolchain>\"",
+                here.str(), state.tcSpec->substr(5), state.tc->targetTriple));
+        }
         if (!state.tcSpec || *state.tcSpec == "system" || state.tcSpecIsMsvc) {
             // A READABLE REFUSAL THAT HAD NO CODE, so the target matrix
             // recorded four identical `other` cells for it. The sentence was

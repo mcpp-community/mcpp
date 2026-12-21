@@ -107,7 +107,7 @@ std::string exe_launcher_main(const Launch& l);
 // When the two shared one resolution, this had to be the release the plugin
 // linked (0.4.5, through mcpp.plugins 0.26.1): 0.4.4 and 0.4.6 were refused as
 // irreconcilable (e2e 988, the canaries' pack cells).
-inline constexpr std::string_view kLauncherOs = "0.4.17";
+inline constexpr std::string_view kLauncherOs = "0.4.19";
 
 // ─── mcpp-package.json (SPEC-014 §4.5) ────────────────────────────────────
 
@@ -263,6 +263,7 @@ import mcpp.toolchain.triple;   // the system of a package's leg (§8)
 import mcpp.libs.toml;          // a generated manifest quotes its keys (mcpp#911 B1)
 import mcpp.diag;                 // emit: a note about a package of two legs for one system
 import mcpp.libs.path_identity;
+import mcpp.libs.copy;
 
 namespace mcpp::pack::distribution {
 
@@ -931,8 +932,7 @@ std::expected<void, std::string> place(const std::vector<Member>& members, const
         if (!data) return std::unexpected(data.error());
         if (!spit(target, *data)) return std::unexpected(std::format("cannot write '{}'", target.string()));
         if (m.executable)
-            fs::permissions(target, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
-                            fs::perm_options::add, ec);
+            ec = mcpp::libs::copy::mark_executable(target);
     }
     for (auto const& m : members) {
         if (m.kind != 'l') continue;
@@ -2397,7 +2397,7 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
             stated.role[f.path] = f.role;
             if (!f.leg.empty()) stated.leg[f.path] = f.leg;
             fs::create_directories((out / f.path).parent_path(), ec);
-            fs::copy_file(root / f.path, out / f.path, fs::copy_options::overwrite_existing, ec);
+            ec = mcpp::libs::copy::file(root / f.path, out / f.path);
             if (ec) return std::unexpected(std::format("cannot copy '{}': {}", f.path, ec.message()));
         }
     }
@@ -2424,15 +2424,13 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
         fs::create_directories(script.parent_path(), ec);
         if (!spit(script, posix_launcher(launch)))
             return std::unexpected(std::format("cannot write '{}'", script.string()));
-        fs::permissions(script, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec
-                                | fs::perms::others_read | fs::perms::others_exec,
-                        fs::perm_options::replace, ec);
+        ec = mcpp::libs::copy::mark_executable(script);
     }
     if (auto d = describe(out, merged, stated); !d) return std::unexpected(d.error());
 
     if (format == "dir") {
         fs::create_directories(dest.parent_path(), ec);
-        fs::copy(out, dest, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+        ec = mcpp::libs::copy::tree(out, dest);
         if (ec) return std::unexpected(std::format("cannot write '{}': {}", dest.string(), ec.message()));
         return dest;
     }

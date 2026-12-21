@@ -16,6 +16,7 @@ license     = "Apache-2.0"
 
 [dependencies]
 mcpp.toolchain-model = { path = "../toolchain-model" }
+mcpp.libs            = { path = "../libs" }   # copies that keep whether a file may be started
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.3"

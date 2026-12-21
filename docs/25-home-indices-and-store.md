@@ -451,7 +451,12 @@ with the registry: every name an environment of the registry provides is a link
 to okrun with a launch record beside it (`<name>.okrun`), which okrun reads when
 it is started under that name. The registry holds no xlings program. A registry
 an earlier mcpp made takes the entry on its first run: okrun is installed, the
-names follow it, and `registry/bin/xlings` is removed. A host for which okrun is
+names follow it, and `registry/bin/xlings` is removed. A change of the entry's
+version, or an xlings library linked into mcpp newer than the one that last laid
+out the names *(2026.12.22.1+; the record beside the registry states it)*, has
+the names laid out again on the first run: a name that is a link to another
+version of okrun the registry holds follows the entry. A run that changes
+neither lays nothing out. A host for which okrun is
 not published keeps a registry without an entry, said once (`provider/runner`):
 its environments provide no program by name, and builds, which use payloads by
 their paths, are unaffected. The release before this one (2026.12.13.2) shares
@@ -568,7 +573,7 @@ offers the host. When that release is newer than the running mcpp, one line is
 written to standard error:
 
 ```
-tip: mcpp 2026.12.21.1 is available (this is mcpp 2026.12.20.1); `mcpp self update` installs it
+tip: mcpp 2026.12.22.1 is available (this is mcpp 2026.12.20.1); `mcpp self update` installs it
 ```
 
 The line is written only when standard error is a terminal, no machine-readable

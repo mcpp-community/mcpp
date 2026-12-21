@@ -31,6 +31,29 @@ std::optional<fs::path> program(const s::project& p, std::string_view name) {
     return std::nullopt;
 }
 
+// A program whose import stands inside `#ifdef USE_LIB`, built and run, its module edited and
+// built again (e2e 1197): the importer follows the edit. `extra` are words of `mcpp build`;
+// `program` says the row scans through a program driver (clang-scan-deps' command line).
+void conditional_import_rebuilds(std::vector<std::string> extra, bool program) {
+    s::project p({{"src/main.cpp", "#include <cstdio>\n#ifdef USE_LIB\nimport lib;\n#endif\nint main() {\n#ifdef USE_LIB\n    std::printf(\"lib %d\\n\", lib_value());\n#endif\n    return 0;\n}\n"},
+                  {"src/lib.cppm", "export module lib;\nexport int lib_value() { return 42; }\n"},
+                  {"mcpp.toml", "[package]\nname    = \"condscan\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/*.cpp\", \"src/*.cppm\"]\n"
+                                "defines = [\"USE_LIB\"]\n\n[targets.condscan]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}});
+    auto args = std::vector<std::string>{"run"};
+    args.insert(args.end(), extra.begin(), extra.end());
+    auto r = p.mcpp(args);
+    expect(fatal(e2e::succeeded(r) && e2e::contains(s::text(r), "lib 42"))) << "A: the conditional import did not build and run\n" << s::text(r);
+    const auto graph = s::find_file(p.at("target"), "build.ninja");
+    expect(fatal(graph.has_value())) << "no build.ninja";
+    const auto text = s::read_file(*graph);
+    if (program)
+        expect(fatal(e2e::contains(text, "--stdout-record -- $scan_deps -format=p1689 --")))
+            << "B: the program driver's record is not taken from its standard output\n" << text;
+    p.write("src/lib.cppm", "export module lib;\nexport int lib_value() { return 43; }\n");
+    r = p.mcpp(args);
+    expect(fatal(e2e::succeeded(r) && e2e::contains(s::text(r), "lib 43"))) << "C: the edit did not reach the importer\n" << s::text(r);
+}
+
 E2E scanner{"scanner", s::home_fixture, [] {
     "113 scanner mcpp dir prune"_test[s::gcc] = [] {
         // `.mcpp` is pruned from a glob walk: a file reachable only through its index link is not
@@ -334,6 +357,21 @@ sources = ["src/target/unix/target.cppm"]
         r = p.mcpp({"build"});
         expect(fatal(!e2e::succeeded(r))) << "a header unit in a conditional block was accepted";
         expect(e2e::contains(s::text(r), "header units")) << s::text(r);
+    };
+
+    "1197 a conditional import is read by the row's scan and an edit rebuilds it"_test[s::llvm] = [] {
+        // Design 2026-12-21 D5: one P1689 backend, three drivers from one assembler, used at plan
+        // time and on the scan edges. On a clang row the program driver's record is its standard
+        // output, published by the compiler executor (no `-o` in the scan command). A: a unit
+        // whose import stands in an `#ifdef` block builds and runs; B: the scan rule takes the
+        // record from standard output; C: an edit of the imported module rebuilds its importer.
+        conditional_import_rebuilds({"--toolchain", "llvm@" + s::llvm_version()}, true);
+    };
+
+    "1197 a conditional import is read by cl.exe's scan at plan time"_test[s::msvc] = [] {
+        // The same on the MSVC row: `/scanDependencies` from the same assembler, with the
+        // toolchain's environment, where the plan refused such a unit before.
+        conditional_import_rebuilds({"--toolchain", "msvc"}, false);
     };
 
     "1103 a conditional import is scanned for the target it is built for"_test[s::llvm] = [] {

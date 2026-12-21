@@ -249,6 +249,7 @@ module :private;
 
 import mcpp.home.files;
 import mcpp.toolchain.fingerprint;   // hash_file, hash_string: an entry's interfaces by content
+import mcpp.libs.copy;
 
 namespace mcpp::bmi_cache {
 
@@ -259,8 +260,7 @@ bool copy_one(const std::filesystem::path& from,
               std::error_code& ec)
 {
     std::filesystem::create_directories(to.parent_path(), ec);
-    std::filesystem::copy_file(from, to,
-        std::filesystem::copy_options::overwrite_existing, ec);
+    ec = mcpp::libs::copy::file(from, to);
     return !ec;
 }
 

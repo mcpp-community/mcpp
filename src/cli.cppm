@@ -1218,7 +1218,6 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .option(cl::Option("bmi").takes_value().value_name("PATH").help("BMI this unit publishes"))
             .option(cl::Option("object").takes_value().value_name("PATH"))
             .option(cl::Option("slot").takes_value().value_name("PATH").help("where .log/.rc are kept"))
-            .option(cl::Option("self").takes_value().value_name("PATH").help("path to mcpp, re-invoked as supervisor"))
             .option(cl::Option("sem").takes_value().value_name("DIR").help("concurrency token directory"))
             .option(cl::Option("cap").takes_value().value_name("N").help("max concurrent compilers"))
             .option(cl::Option("command-file").takes_value().value_name("PATH").help("file holding the compiler command line"))
@@ -1277,10 +1276,12 @@ int run(int argc, char** argv) {
             // `--output` is an object of a compile: it is kept when the
             // compiler writes the bytes it had.
             if (option == "--object") { object = true; continue; }
+            // `--output` is the program's standard output (a scan program's record).
+            if (option == "--stdout-record") { reading.stdoutRecord = true; continue; }
             if ((option != "--sem" && option != "--cap" && option != "--output" && option != "--depfile"
                  && option != "--bmi" && option != "--relocate" && option != "--source-dependencies"
                  && option != "--text") || i + 1 >= argc) {
-                std::println(libc::stderr(), "error: __compiler-cap: expected --sem <dir> [--cap <N>] [--object] [--bmi <file>] [--relocate <naming>] [--source-dependencies <file>] [--text console] -- <compiler>...");
+                std::println(libc::stderr(), "error: __compiler-cap: expected --sem <dir> [--cap <N>] [--object] [--stdout-record] [--bmi <file>] [--relocate <naming>] [--source-dependencies <file>] [--text console] -- <compiler>...");
                 return 2;
             }
             const std::string_view value = argv[++i];

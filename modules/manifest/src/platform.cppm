@@ -338,6 +338,7 @@ struct SystemSpec {
 struct PayloadSpec {
     std::string name, family, frontendDir, buildsFor;
     std::vector<std::string> aliases, serves, hosts{"*"}, frontends;
+    std::vector<std::string> tools;   // role and program under the payload root, in pairs
     bool familyVersion = true;
     Origin origin;
 };
@@ -446,7 +447,7 @@ inline constexpr std::string_view kSystemKeys[] = {
 };
 inline constexpr std::string_view kPayloadKeys[] = {
     "name", "aliases", "family", "serves", "hosts", "frontend-dir", "frontends", "builds-for",
-    "family-version",
+    "family-version", "tools",
 };
 inline constexpr std::string_view kSystemKernelAbiKeys[] = {
     "header", "version", "packed", "include", "arch-include", "package",

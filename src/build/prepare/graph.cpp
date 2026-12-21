@@ -1847,7 +1847,10 @@ step4b_acquire_dependency_source(PrepareState& state, WorklistItemCtx& ctx) {
             // workspace planning the build was asked.
             std::optional<mcpp::pm::WorkspaceListing> ownWorkspace;
             if (spec.isPath() && !depIsMember) {
-                std::filesystem::path bound = dep_root.root_path();
+                // The volume's root by the host's rules: an ok image's `root_path` of `D:/a` is `/`,
+                // beneath which no name on `D:` lies, and the search stopped before it began
+                // (SPEC-020 §2.5, mcpp#1120).
+                std::filesystem::path bound = mcpp::libs::path_identity::root(dep_root);
                 if (auto a = state.archiveOfSlot.find(item.consumerDepIndex);
                     a != state.archiveOfSlot.end() && mcpp::libs::path_identity::beneath(dep_root, a->second.root))
                     bound = a->second.root;

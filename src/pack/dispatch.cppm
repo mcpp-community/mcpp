@@ -94,6 +94,7 @@ void report_packed(const std::vector<std::filesystem::path>& outputs,
 module :private;
 
 import mcpp.log;
+import mcpp.libs.copy;
 
 namespace mcpp::pack {
 
@@ -159,7 +160,8 @@ std::string copy_distributable(const std::filesystem::path& product,
     for (auto const& [from, to] : copies) {
         fs::remove_all(to, ec);
         if (to.has_parent_path()) fs::create_directories(to.parent_path(), ec);
-        fs::copy(from, to, fs::copy_options::recursive, ec);
+        const bool directory = fs::is_directory(from, ec);
+        ec = directory ? mcpp::libs::copy::tree(from, to, /*followLinks=*/true) : mcpp::libs::copy::file(from, to);
         if (ec) return std::format("cannot write {}: {}", to.string(), ec.message());
     }
     return {};

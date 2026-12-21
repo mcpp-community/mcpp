@@ -971,9 +971,11 @@ UTest root_package_cxxflags_are_emitted_once_per_unit{"NinjaBackend/RootPackageC
 // mcpp#261: the clang scan rule used shell redirection (`> $out`), which on
 // Windows forced a `cmd /c` wrapper and with it cmd.exe's 8191-char command
 // line ceiling — a quarter of what ninja's CreateProcess path allows. Any
-// package with a large include-dir list overran it. clang-scan-deps has -o
-// (LLVM 17+), so the redirect and the wrapper are both unnecessary.
-UTest clang_scan_rule_writes_via_dash_o_without_shell_redirection{"NinjaBackend/ClangScanRuleWritesViaDashOWithoutShellRedirection", [] {
+// package with a large include-dir list overran it. The record is the
+// program's standard output, which the compiler executor holds and publishes
+// onto `$out` (design 2026-12-21 §5.3): no redirect, no wrapper, and no `-o`,
+// which a stand-in such as emscan-deps joins into `-ox`.
+UTest clang_scan_rule_takes_the_record_from_standard_output{"NinjaBackend/ClangScanRuleTakesTheRecordFromStandardOutput", [] {
     auto plan = minimal_plan();
     plan.toolchain.compiler = mcpp::toolchain::CompilerId::Clang;
     plan.toolchain.binaryPath = "/usr/bin/clang++";
@@ -994,7 +996,9 @@ UTest clang_scan_rule_writes_via_dash_o_without_shell_redirection{"NinjaBackend/
     expect(fatal(ne(scanEnd, std::string::npos))) << ninja;
     auto rule = ninja.substr(scanRule, scanEnd - scanRule);
 
-    expect(ne(rule.find("-format=p1689 -o $out --"), std::string::npos)) << rule;
+    expect(ne(rule.find("--stdout-record"), std::string::npos)) << rule;
+    expect(ne(rule.find("$scan_deps -format=p1689 --"), std::string::npos)) << rule;
+    expect(eq(rule.find("-format=p1689 -o"), std::string::npos)) << rule;
     expect(eq(rule.find("> $out"), std::string::npos))
         << "scan rule must not use shell redirection: " << rule;
 }};

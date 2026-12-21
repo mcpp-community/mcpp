@@ -192,6 +192,7 @@ import mcpp.diag;
 import mcpp.cps;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.target_rows;
+import mcpp.libs.copy;
 
 namespace mcpp::pack {
 
@@ -208,8 +209,7 @@ std::expected<void, LibraryPackError> copy_into(const std::filesystem::path& src
 {
     std::error_code ec;
     std::filesystem::create_directories(dst.parent_path(), ec);
-    std::filesystem::copy_file(src, dst,
-        std::filesystem::copy_options::overwrite_existing, ec);
+    ec = mcpp::libs::copy::file(src, dst);
     if (ec) return std::unexpected(LibraryPackError{ std::format(
         "cannot copy '{}' -> '{}': {}", src.string(), dst.string(), ec.message()) });
     return {};

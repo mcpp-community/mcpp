@@ -1131,6 +1131,16 @@ struct BuildConfig : BuildInputs {
     // would break feature-union composition. See
     // .agents/docs/2026-06-29-feature-capability-model-design.md.
     std::map<std::string, std::vector<std::string>> featureDefines;
+    // feature name → include directories of the package, entries as `include_dirs`
+    // writes them (design 2026-12-21 D7). A feature table takes the `[build]` keys
+    // whose values add up and that speak of the package's own tree; while the
+    // feature is active these join the package's `include_dirs` after its own
+    // entries, features in name order, and from then on are package entries like
+    // any other: one expansion, `private_include_dirs` withholds them, and they
+    // reach consumers as the package's other directories do. The active set is the
+    // one that decides `featureDefines`, so the headers and the macros a consumer
+    // sees belong to one configuration.
+    std::map<std::string, std::vector<std::string>> featureIncludeDirs;
     // #253: feature name → per-glob compile flags gated by that feature. Same
     // ordered GlobFlags model as `globFlags` below; when the feature is active
     // the entries are appended AFTER the base globFlags (prepare_build), so a

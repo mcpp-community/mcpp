@@ -4,11 +4,11 @@
 |---|---|
 | 规范编号 | SPEC-006 |
 | 标题 | 工具链管理:身份、来源、选择与载荷契约 |
-| 状态 | 草案 v0.15 |
-| 最后修改 | 2026-12-07 |
+| 状态 | 草案 v0.16 |
+| 最后修改 | 2026-12-22 |
 | 对应实现 | 逐条标注;标为「已实现」的条款对应 mcpp >= 2026.9.24.1。标为「未实现」的条款计划与下一批 LLVM 工具链一同落地,届时按实测修订本规范 |
 | 相关设计文档 | `.agents/docs/2026-10-23-target-base-and-execution-host-design.md`、`.agents/docs/2026-09-24-toolchain-selection-and-payload-trust-design.md`、`.agents/docs/2026-09-24-685-687-msvc-stl-and-toolchain-payloads.md`、`.agents/docs/2026-09-28-ecosystem-design-and-optimisation-plan.md`、`.agents/docs/2026-10-02-pr-ci-acceleration-and-the-toolchain-specification-design.md`、`.agents/docs/2026-11-21-offline-host-inputs-and-toolchain-defaults-design.md` |
-| 相关 issue | mcpp#685、mcpp#687、mcpp#718、mcpp#755、mcpp#832、mcpp#988 |
+| 相关 issue | mcpp#685、mcpp#687、mcpp#718、mcpp#755、mcpp#832、mcpp#988、mcpp#1120 |
 | 使用文档 | [docs/20 - 工具链](../zh/20-toolchains.md)、[docs/32 - 编写载荷](../zh/32-authoring-a-payload.md)、[docs/91 - 工具链内部](../zh/91-toolchain-internals.md) |
 
 本规范定义 mcpp 对工具链的命名、选择和使用方式,以及一个工具链载荷在发布前必须满足的条件。
@@ -68,6 +68,13 @@
 `tool.<角色>` 同时出现时**必须**被拒绝,拒绝信息点名这些键。
 
 **状态:已实现**(mcpp 2026.10.1.3,mcpp#755)。
+
+`--target` 的架构与系统是本机的时,以路径命名、为该目标构建的工具链**必须**编译构建程序,与不写
+`--target` 时相同:构建程序在本机运行,命名构建本来就使用的目标不改变任何事。以路径命名、为另一台机器
+构建的工具链**禁止**被用作构建程序的宿主工具链,拒绝信息点名 `bootstrap`(原因 `host-tool-toolchain`)。
+目录不是安装解析能接受的写法,不得交给它。
+
+**状态:已实现**(mcpp 2026.12.22.1,mcpp#1120)。
 
 ### 2.3 生态包前缀 已实现
 
@@ -486,6 +493,7 @@ doctor 如实报告这一点。它同时报告 mcpp 的包 home 中指向不存�
 | v0.13 | 2026-11-22 | 随 mcpp 2026.11.22.1:§2.9 配套载荷的声明依次取自载荷安装时的描述文件与索引的描述文件,取 store 持有的第一个。 |
 | v0.14 | 2026-11-23 | 随 mcpp 2026.11.23.1(设计 2026-11-22 内核接口与派生状态 §3.3、§3.11):§2.9 内核头文件是目标的 `kernel-abi` 层;基座不带时缺省取工具链载荷的声明,没有声明时拒绝;引擎不向共享视图写入内核头文件。新增 §2.10 存储的根。 |
 | v0.15 | 2026-12-07 | 随 mcpp 2026.12.7.1(设计 2026-12-07 路径的用途 §4.4):新增 §3.12,clang 工具链的链接器是一项事实,以地址交给驱动,参数按链接路线;MSVC ABI 上名为 `link` 或 `lld` 的被陈述链接器被拒绝。 |
+| v0.16 | 2026-12-22 | 随 mcpp 2026.12.22.1(mcpp#1120):§2.2.1 以路径命名的工具链在 `--target` 为本机的架构与系统、且它为该目标构建时编译构建程序;为另一台机器构建时拒绝并点名 `bootstrap`。 |
 | v0.9 | 2026-10-17 | 随 mcpp 2026.10.17.1:新增 §4.7,已安装的修订在构建中继续使用,`floor` 决定是否必须替换,`toolchain install` 取当前修订;§6.4 doctor 只读,报告构建实际使用的工具链与包 home 的一致性。 |
 
 ---

@@ -53,7 +53,9 @@ std::vector<Root> of_build(const std::vector<mcpp::modgraph::PackageRoot>& packa
         if (from.empty() || !from.is_absolute()) return;
         from = from.lexically_normal();
         while (from.has_relative_path() && from.filename().empty()) from = from.parent_path();
-        if (from == from.root_path()) return;   // never `/` itself
+        // Never a root itself (`/`, `D:/`): a root is its own parent, whose `root_path` an ok image
+        // answers as `/` for `D:/` (SPEC-020 §2.5, mcpp#1120).
+        if (from.parent_path() == from) return;
         if (std::ranges::any_of(out, [&](auto const& r) { return r.path == from; })) return;
         out.push_back({kind, std::move(from), std::move(name)});
     };

@@ -1,0 +1,8 @@
+# Calls on the host that the engine makes through mcpplibs.os, not the standard library
+# (design 2026-12-21 D4). One row a call: the pattern (an extended regular expression over
+# a line of src/ and modules/), the primitive that replaces it, and why. A call a file must
+# make directly is listed in host-calls-allowed.tsv with its reason.
+#
+# pattern	replacement	reason
+(std::filesystem|[^a-z_:]fs)::(copy_file|copy|copy_symlink)\(	mcpp::libs::copy::file, mcpp::libs::copy::tree	the standard library's copy carries a POSIX mode, which the released ok image does not keep: a copied program cannot be started there, and a copy over an existing file fails (fchmod, ENOSYS; mcpp#1113)
+(std::filesystem|[^a-z_:]fs)::permissions\(	mcpp::libs::copy::mark_executable, mcpplibs::os::fs::remove_tree	the image's C library accepts no mode word but "every class may start it" and "none may": a mode replaced with 0755, a write bit added to a read-only node and a directory's mode are refused (ENOSYS)

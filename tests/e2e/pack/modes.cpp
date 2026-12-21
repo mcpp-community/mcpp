@@ -159,6 +159,37 @@ E2E modes{"modes", s::home_fixture, [] {
         says_hello(sys / "bin/myapp", "system: extracted binary");
         pack({"--mode", "bundle-project"}, "alias bundle-project");
     };
+    "1193 a self-contained directory starts after it is moved and packs again over itself"_test[s::pack][s::patchelf][s::elf] = [] {
+        // mcpp#1113 (design 2026-12-21 §5.2): the released engine is an ok image, whose C
+        // library keeps no POSIX mode, and the standard library's copies left the bundled
+        // loader without its execute bit (`run.sh: exec: Permission denied`, 126) and failed
+        // over a previous package (`Function not implemented`). A: the directory form packs, and
+        // packs again over the first; B: its loader, program and launcher may be started; C: the
+        // directory moved elsewhere starts through run.sh. In the `full` tier the program under
+        // test is the release form.
+        const auto tmp = s::case_dir();
+        auto app = s::project::scaffold("myapp");
+        app.write("mcpp.toml", app.read("mcpp.toml") + "\n[toolchain]\nlinux = \"gcc@16.1.0\"\n");
+        const std::vector<std::string> args{"pack", "--mode", "self-contained", "--pkg-format", "dir", "--output", "audit"};
+        auto r = app.mcpp(args);
+        expect(fatal(e2e::succeeded(r))) << "A: the directory form did not pack\n" << s::text(r);
+        r = app.mcpp(args);
+        expect(fatal(e2e::succeeded(r))) << "A: packing again over the first package failed\n" << s::text(r);
+        const auto dir = app.at("target/dist/audit");
+        std::optional<fs::path> loader;
+        for (const auto& e : entries(dir / "lib"))
+            if (e.filename().string().starts_with("ld-linux")) loader = e;
+        expect(fatal(loader.has_value())) << "B: no loader under lib/";
+        expect(fatal(executable(*loader))) << "B: the loader may not be started: " << loader->string();
+        for (std::string_view entry : {"run.sh", "myapp"})
+            expect(fatal(executable(dir / entry))) << "B: " << entry << " may not be started";
+        const auto moved = tmp / "moved";
+        fs::rename(dir, moved);
+        r = s::run(moved / "run.sh");
+        expect(fatal(e2e::succeeded(r))) << "C: the moved package did not start\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "Hello"))) << "C: the program's output is missing\n" << s::text(r);
+    };
+
     "215 pack has no build machine paths"_test[s::pack][s::patchelf][s::elf][s::python3] = [] {
         // A bundle does not depend on the machine that built it: no bundled object's search
         // path names the build machine's store; the executable carries DT_RPATH and each

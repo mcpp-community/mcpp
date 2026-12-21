@@ -46,6 +46,17 @@ struct DdiRule {
 // Tolerates the slightly unstable GCC formatting (variable whitespace).
 std::expected<DdiRule, std::string> parse_ddi(std::string_view body);
 
+// THE SCAN'S DRIVER (design 2026-07-08 §3a, 2026-12-21 D5): one P1689 backend,
+// three drivers. GCC's compiler scans while it preprocesses (`-fdeps-format`) and
+// cl.exe with `/scanDependencies`, each writing the record to a file it is told;
+// a program in the toolchain's `scan-deps` role (clang-scan-deps, or a stand-in
+// such as emsdk's emscan-deps) is given the compile and writes the record on its
+// standard output, which the engine publishes. An engine fact, from the
+// toolchain's family and whether a scan program answers its role: a stated
+// program drives the scan of any family, else clang's beside its frontend.
+enum class ScanDriver { none, gnu, msvc, program };
+ScanDriver scan_driver(const mcpp::toolchain::Toolchain& tc, bool hasProgram);
+
 // THE DEPENDENCY SCAN OF ONE UNIT, ITS WORDS IN ORDER, CONSTRUCTED IN ONE
 // PLACE for the two times it runs: the build's scan edge, whose words are
 // ninja expressions (`$in`, `$out`, `$cxxflags`) joined into its command, and
@@ -53,20 +64,22 @@ std::expected<DdiRule, std::string> parse_ddi(std::string_view body);
 // preprocessor condition and hands the words to the program as its arguments.
 // No shell stands between: a shell's quoting is its host's (cmd.exe reads no
 // single quotes, measured: Windows error 123 for the quoted program), and an
-// argument vector has none. GCC scans with the compiler itself; Clang with
-// clang-scan-deps, given the compile.
+// argument vector has none; the program driver's record is the program's
+// standard output, published by the executor that runs it, so no redirection
+// is written either.
 struct ScanWords {
+    ScanDriver  kind = ScanDriver::gnu;
     std::string prefix;                // the edge's launcher, with its space; not an argument
     std::string driver;                // the compiler
-    std::string scanDeps;              // clang-scan-deps; empty: the compiler scans
+    std::string scanDeps;              // the program driver's program
     std::vector<std::string> flags;    // the unit's compile words
     std::vector<std::string> lang;     // the language flag of a module interface; may be empty
     std::string in;                    // the source
-    std::string out;                   // the P1689 record written
+    std::string out;                   // the P1689 record written (GCC, MSVC)
     std::string depsTarget;            // GCC: the target the record names
     std::string depFile;               // GCC: the make-style list of the files the scan read
     std::string scratch;               // GCC: the `-o` the driver creates, which nothing reads
-    std::string compileTarget;         // Clang: the object the compile it is given would write
+    std::string compileTarget;         // MSVC, program: the object the compile it is given would write
 };
 std::vector<std::string> scan_words(const ScanWords& w);
 // The words joined after the prefix: the build's scan edge.
@@ -78,7 +91,13 @@ std::string scan_command(const ScanWords& w);
 //              (empty: -std=c++23)
 //   flags    : the unit's own compile words, after the standard and the
 //              include directories (its package's, the graph's dialect words)
-//   scanDeps : clang-scan-deps for a Clang toolchain; empty for GCC
+//   tool     : the driver, the program driver's program, and the toolchain's
+//              environment (cl.exe's INCLUDE); defaults to GCC's scan
+struct ScanTool {
+    ScanDriver                                       driver = ScanDriver::gnu;
+    std::filesystem::path                            program;
+    std::vector<std::pair<std::string, std::string>> env;
+};
 std::expected<SourceUnit, std::string>
 scan_file(const std::filesystem::path&        source,
           const std::string&                  packageName,
@@ -88,7 +107,7 @@ scan_file(const std::filesystem::path&        source,
           std::span<const std::string>        stdWords,
           const mcpp::ExtensionTable&         extTable,
           const std::vector<std::string>&     flags = {},
-          const std::filesystem::path&        scanDeps = {});
+          const ScanTool&                     tool = {});
 
 } // namespace mcpp::modgraph::p1689
 
@@ -96,6 +115,8 @@ module :private;
 
 import mcpp.run;
 import mcpp.toolchain.linkmodel;
+import mcpp.toolchain.provider;
+import mcpp.toolchain.dialect;
 
 namespace mcpp::modgraph::p1689 {
 
@@ -345,6 +366,15 @@ std::string argument(const std::filesystem::path& p) { return p.string(); }
 
 } // namespace
 
+ScanDriver scan_driver(const mcpp::toolchain::Toolchain& tc, bool hasProgram) {
+    if (hasProgram) return ScanDriver::program;
+    if (tc.compiler == mcpp::toolchain::CompilerId::MSVC) return ScanDriver::msvc;
+    if (tc.compiler == mcpp::toolchain::CompilerId::GCC
+        && mcpp::toolchain::capabilities_for(tc).has_builtin_p1689_scan)
+        return ScanDriver::gnu;
+    return ScanDriver::none;
+}
+
 std::vector<std::string> scan_words(const ScanWords& w) {
     std::vector<std::string> out;
     auto add = [&](std::string_view word) {
@@ -353,7 +383,21 @@ std::vector<std::string> scan_words(const ScanWords& w) {
     auto add_all = [&](const std::vector<std::string>& words) {
         for (auto const& word : words) add(word);
     };
-    if (w.scanDeps.empty()) {
+    if (w.kind == ScanDriver::msvc) {
+        // Scan only, no codegen; /TP because a module unit's suffix is .cppm. No
+        // language word: cl.exe recognises no suffix to correct, and `/interface` is
+        // a compile's word, not the scan's.
+        add(w.driver);
+        add_all(w.flags);
+        add("/scanDependencies");
+        add(w.out);
+        add("/TP");
+        add("/c");
+        add(w.in);
+        add("/Fo:" + w.compileTarget);
+        return out;
+    }
+    if (w.kind != ScanDriver::program) {
         add(w.driver);
         add_all(w.flags);
         add("-fmodules");
@@ -371,10 +415,11 @@ std::vector<std::string> scan_words(const ScanWords& w) {
         add(w.scratch);
         return out;
     }
+    // The record on standard output: every version of clang-scan-deps writes it there
+    // (`-o` is LLVM 17's), and a stand-in that passes the compile on (emscan-deps)
+    // joins `-o x` into `-ox`, which clang-scan-deps refuses (design 2026-12-21 §5.3).
     add(w.scanDeps);
     add("-format=p1689");
-    add("-o");
-    add(w.out);
     add("--");
     add(w.driver);
     add_all(w.flags);
@@ -405,7 +450,7 @@ scan_file(const std::filesystem::path&        source,
           std::span<const std::string>        stdWords,
           const mcpp::ExtensionTable&         extTable,
           const std::vector<std::string>&     flags,
-          const std::filesystem::path&        scanDeps)
+          const ScanTool&                     tool)
 {
     std::error_code ec;
     std::filesystem::create_directories(tmpDir, ec);
@@ -426,14 +471,20 @@ scan_file(const std::filesystem::path&        source,
     auto dep = base; dep += ".dep";
     auto obj = base; obj += ".o";
 
+    const auto& dialect = mcpp::toolchain::dialect_for(tc);
     std::vector<std::string> words;
+    // The words every compile of the dialect carries (cl.exe's `/nologo /EHsc /utf-8`:
+    // its sources read as UTF-8, as the build's compile reads them).
+    for (auto word : dialect.alwaysFlagsArgv) words.emplace_back(word);
     // The target the compile is for: a cross leg's words (`-ffixed-x18` on aarch64-openkal) were
     // read for the host's target without it, and refused (xlings' aarch64 image, mcpp#1026's scan).
     if (!tc.crossTargetFlag.empty()) words.push_back(tc.crossTargetFlag);
     for (auto& word : mcpp::toolchain::driver_self_words(tc)) words.push_back(std::move(word));
-    if (stdWords.empty()) words.emplace_back("-std=c++23");
+    if (stdWords.empty()) words.push_back(std::string(dialect.stdPrefix) + "c++23");
     else words.insert(words.end(), stdWords.begin(), stdWords.end());
-    if (tc.base.stated()) {
+    if (tool.driver == ScanDriver::msvc) {
+        // cl.exe reads its headers' directories from INCLUDE (`tool.env`) and has no sysroot.
+    } else if (tc.base.stated()) {
         // A stated target base: the compile side the link model renders for
         // it (its sysroot, multiarch, or payload headers), as every compile
         // of this build is given.
@@ -443,7 +494,7 @@ scan_file(const std::filesystem::path&        source,
     } else if (!tc.base.root.empty()) {
         words.push_back("--sysroot=" + argument(tc.base.root));
     }
-    for (auto const& dir : includeDirs) words.push_back("-I" + argument(dir));
+    for (auto const& dir : includeDirs) words.push_back(std::string(dialect.includePrefix) + argument(dir));
     words.insert(words.end(), flags.begin(), flags.end());
     // Same suffix-recognition problem the ninja scan edge has: a driver that
     // does not know this source's extension hands it to the linker and exits 0
@@ -455,9 +506,12 @@ scan_file(const std::filesystem::path&        source,
                              | std::views::split(' '))
             if (!word.empty()) lang.emplace_back(word.begin(), word.end());
     auto scratch = base; scratch += ".scan";
+    if (tool.driver == ScanDriver::none)
+        return std::unexpected(std::format("p1689 scan of '{}': {} has no dependency scan", source.string(), tc.label()));
     const auto argv = scan_words({
+        .kind = tool.driver,
         .driver = argument(tc.binaryPath),
-        .scanDeps = scanDeps.empty() ? std::string{} : argument(scanDeps),
+        .scanDeps = argument(tool.program),
         .flags = std::move(words),
         .lang = std::move(lang),
         .in = argument(source),
@@ -468,15 +522,26 @@ scan_file(const std::filesystem::path&        source,
         .compileTarget = argument(obj),
     });
 
-    int spawnError = 0;
-    auto run = mcpp::run::capture_exec(argv, {}, {}, &spawnError);
-    if (spawnError != 0 || run.exit_code != 0 || !std::filesystem::exists(ddi)) {
-        return std::unexpected(std::format(
-            "p1689 scan failed for '{}':\n{}", source.string(), run.output));
+    // The program driver's record is its standard output, read apart from its errors; the
+    // compilers write theirs to the file they are told. The toolchain's environment is the
+    // build's (cl.exe finds its headers through INCLUDE).
+    std::string body;
+    if (tool.driver == ScanDriver::program) {
+        auto run = mcpp::run::execute(argv, {.env = tool.env, .streams = mcpp::run::Streams::output_error_kept});
+        if (run.spawn_error != 0 || run.exit_code != 0 || run.output.empty())
+            return std::unexpected(std::format(
+                "p1689 scan failed for '{}':\n{}", source.string(), run.error_output));
+        body = std::move(run.output);
+    } else {
+        int spawnError = 0;
+        auto run = mcpp::run::capture_exec(argv, tool.env, {}, &spawnError);
+        if (spawnError != 0 || run.exit_code != 0 || !std::filesystem::exists(ddi)) {
+            return std::unexpected(std::format(
+                "p1689 scan failed for '{}':\n{}", source.string(), run.output));
+        }
+        std::ifstream is(ddi);
+        body.assign(std::istreambuf_iterator<char>(is), {});
     }
-
-    std::ifstream is(ddi);
-    std::string body((std::istreambuf_iterator<char>(is)), {});
     auto rule = parse_ddi(body);
     if (!rule) {
         return std::unexpected(std::format(

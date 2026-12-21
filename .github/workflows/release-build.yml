@@ -71,13 +71,29 @@ jobs:
           echo "version=${TAG#v}"   >> "$GITHUB_OUTPUT"
           echo "Resolved tag: $TAG (commit $(git rev-parse --short HEAD))"
 
+      # The xlings that installs the pinned bootstrap mcpp (.xlings.json); the release carries none.
+      # The newest release: the index serves a client only at or above its floor.
+      - name: Install xlings
+        id: xlings
+        uses: openxlings/setup-xlings@v1
+        with:
+          cache: 'true'
+          cache-key: release-${{ hashFiles('.xlings.json') }}
+
+      # The bootstrap's home is restored only from one the same pinned mcpp made under the same
+      # xlings release: the key names both. The bootstrap keeps in its registry a copy of the xlings
+      # program it found on PATH, and that copy starts only the image of its own release in $HOME.
+      # Under the earlier prefix every key restored a home saved under xlings 2026.12.20.3; under
+      # 2026.12.21.2 its copy answered "no xlings image found" (exit 127), the bootstrap's index
+      # refresh failed, and the tree that names mcpplibs.os 0.4.19 found no such package
+      # (2026-12-21). The bootstrap-mcpp action's key holds the same two.
       - name: Cache the bootstrap's home
         uses: actions/cache@v4
         with:
           path: ~/.mcpp
-          key: mcpp-sandbox-${{ runner.os }}-release-bootstrap-${{ hashFiles('mcpp.toml', '.xlings.json') }}
+          key: mcpp-sandbox-${{ runner.os }}-release-bootstrap2-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('.xlings.json') }}-${{ hashFiles('mcpp.toml') }}
           restore-keys: |
-            mcpp-sandbox-${{ runner.os }}-release-bootstrap-
+            mcpp-sandbox-${{ runner.os }}-release-bootstrap2-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('.xlings.json') }}-
 
       - name: Cache the engine's home
         uses: actions/cache@v4
@@ -86,14 +102,6 @@ jobs:
           key: mcpp-sandbox-${{ runner.os }}-release-pack-${{ hashFiles('mcpp.toml', '.xlings.json') }}
           restore-keys: |
             mcpp-sandbox-${{ runner.os }}-release-pack-
-
-      # The xlings that installs the pinned bootstrap mcpp (.xlings.json); the release carries none.
-      # The newest release: the index serves a client only at or above its floor.
-      - name: Install xlings
-        uses: openxlings/setup-xlings@v1
-        with:
-          cache: 'true'
-          cache-key: release-${{ hashFiles('.xlings.json') }}
 
       - name: Bootstrap mcpp via xlings
         env:
@@ -226,6 +234,22 @@ jobs:
         with:
           name: release-openkal
           path: assets
+      # A network volume for candidate_smoke.sh (an NFSv3 export of this runner): the image marks
+      # the programs it copies and unpacks there through its runner's openkal.
+      - name: An NFSv3 export of this machine, mounted
+        if: matrix.host == 'linux-x86_64'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends nfs-kernel-server nfs-common
+          sudo mkdir -p /srv/nfs /mnt/nfs
+          sudo chown "$(id -u):$(id -g)" /srv/nfs
+          echo "/srv/nfs 127.0.0.1(rw,sync,no_subtree_check,no_root_squash)" | sudo tee /etc/exports
+          sudo exportfs -ra
+          sudo systemctl restart nfs-kernel-server
+          sudo mount -t nfs -o vers=3,nolock 127.0.0.1:/srv/nfs /mnt/nfs
+          test "$(stat -f -c %T /mnt/nfs)" = nfs
+          echo "CANDIDATE_NETWORK_DIR=/mnt/nfs" >> "$GITHUB_ENV"
       - name: The bundle and the okb on ${{ matrix.host }}
         shell: bash
         run: |

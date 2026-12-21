@@ -178,6 +178,7 @@ import mcpp.provider.roots;
 import mcpp.fetcher;
 import mcpp.fetcher.progress;
 import mcpp.manifest;
+import mcpplibs.os.fs;
 import mcpplibs.os.platform;
 import mcpp.toolchain.platform;
 import mcpp.project;
@@ -405,19 +406,15 @@ bool remove_payload_tree(const std::filesystem::path& root,
     std::filesystem::remove_all(root, ec);
     if (!ec) return true;
 
-    // Second pass: make everything writable, then try again.
+    // Second pass: every node made writable, then removed again (a payload unpacked with
+    // its modes has read-only directories; on Windows a read-only file is not removed).
+    // mcpplibs.os does it in both forms: the released image's C library refuses a mode
+    // change that adds a write bit (design 2026-12-21 §5.2, V10).
     std::error_code ignore;
-    for (auto it = std::filesystem::recursive_directory_iterator(
-             root, std::filesystem::directory_options::skip_permission_denied,
-             ignore);
-         it != std::filesystem::recursive_directory_iterator{}; it.increment(ignore)) {
-        std::filesystem::permissions(it->path(), std::filesystem::perms::owner_write,
-                                     std::filesystem::perm_options::add, ignore);
-    }
     for (int attempt = 0; attempt < 10; ++attempt) {
-        ec.clear();
-        std::filesystem::remove_all(root, ec);
-        if (!ec) return true;
+        const auto removed = mcpplibs::os::fs::remove_tree(root);
+        if (removed) { ec.clear(); return true; }
+        ec = std::make_error_code(std::errc::io_error);
         std::this_thread::sleep_for(std::chrono::milliseconds{300});
     }
     if (!std::filesystem::exists(root, ignore)) return true;

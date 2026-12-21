@@ -490,7 +490,14 @@ ninja 早已决定不链接它。在生成的 fixture 上,同一个跳过表现�
   xrepo 早先构建好的库,`cold` 里**不含**它们。`xmake clean` 不会清 xrepo 的包
   缓存,所以这不是首次运行的假象,而是稳定存在的**工作量差异**,不是引擎快慢。
   跨引擎比 `cold`,请用**生成的 fixture**(它完全没有第三方依赖);在 xlings 上
-  请比增量场景,那里没有任何一条臂会重建依赖。
+  请比增量场景,那里没有任何一条臂会重建依赖。mcpp 臂以 `MCPP_BUILD_CACHE=local`
+  构建(见下条),所以它的 `cold` 和 cmake、bazel 两条臂一样,在工程的 `target/`
+  里编这些源码。
+* **mcpp 臂不从 home 的构建缓存读取任何东西。** 自 mcpp 2026.11.21.1 起,这个缓存
+  跨工程、跨一次删除的 `target/` 保存编译单元与依赖构建;于是 `cold` 格在种子构建
+  之后放置了全部单元而没有编译任何一个(0.36 s,而 `noop` 为 0.22 s)。因此适配器
+  以 `MCPP_BUILD_CACHE=local`(mcpp 文档所述的不共享构建)运行每一次 mcpp 构建,
+  `clean` 仍只删除 `target/`。
 * **`+schedule=on` 那条臂是同一个二进制,不是另一个引擎。** 它是被测工程 manifest
   里的一个键,由 harness 经 `MCPP_BMI_SCHEDULE` 打开,标签写作
  `mcpp@<ver>+schedule=on`,和默认配置放在同一组行里一起读。

@@ -516,7 +516,7 @@ prefix   = "aarch64-none-linux-gnu-"
 sysroot  = "/opt/acme-sysroot"
 family   = "gcc"                                 # 与驱动核对
 launcher = "ccache"                              # 前置于每次编译
-tools    = { ar = "/opt/acme-gcc/bin/gcc-ar" }   # cc、cxx、ar、ranlib、nm、objcopy、strip、as
+tools    = { ar = "/opt/acme-gcc/bin/gcc-ar" }   # cc、cxx、ar、ranlib、nm、objcopy、strip、as、scan-deps
 ```
 
 或者只对一次构建生效，不改清单：
@@ -528,7 +528,9 @@ MCPP_TOOLCHAIN=path:/opt/llvm-trunk mcpp build
 **布局。** 驱动在 `<path>/bin`：`clang++`（llvm）或 `g++`（gcc），有 `prefix` 时带上它。
 族由其中哪一个存在决定，版本、目标三元组、标准库以及是否支持 `import std` 都由探测该驱动
 得到。旁边的工具按 `<prefix><tool>`、`llvm-<tool>`、`<tool>` 查找；`tools` 点名树里没有的
-那些。
+那些。`scan-deps`（2026.12.22.1+）是接受 clang-scan-deps 的命令行、把单元的 P1689 记录写到
+标准输出的程序；未写明时是 clang 驱动旁边的 `clang-scan-deps`。载荷可以在自述
+（`.mcpp-toolchain.json` 的 `tools`）或内置条目中写出同一张表，项目写明的角色优先于二者。
 
 `tools = { ld = … }` 只对 clang 的树成立：被陈述的链接器以地址交给驱动，写法取目标的链接所
 读的形式（[SPEC-006 §3.12](../specs/toolchain-management.md)）。MSVC ABI 上文件名为 `link` 或
@@ -582,6 +584,11 @@ bootstrap = "llvm@23.1.3"
 `bootstrap` 命名做这件事的工具链 —— 当它不应当是构建工程的那一个时，例如一个正在开发的
 工具链，它必须能在不妨碍选择它的那个程序运行的前提下失败。不写 `bootstrap` 时行为不变：
 原生构建用自己的工具链，交叉构建解析一个宿主的。
+
+`--target` 是本机的架构与系统时，对构建程序而言不是交叉构建：以路径命名、为该目标构建的
+工具链编译它们，与不写 `--target` 时相同（2026.12.22.1+）。在 Windows on Arm64 上用 Arm 的
+GCC 时写 `--target aarch64-windows-gnu`，命名的正是该 GCC 本来就为之构建的目标。以路径命名、
+为另一台机器构建的工具链编译不出在本机运行的程序，拒绝信息会指出 `bootstrap`。
 
 ### `{ configure = "build.mcpp" }` —— 由构建程序陈述工具链（2026.10.1.3+）
 
@@ -894,6 +901,15 @@ macos_deployment_target = "14.0" # Apple
 一个 NDK 服务一段 API level 的区间，所以这个级别是工程自己的决定，点名
 `android-ndk@<version>` 并不会钉住其中任何一个。不写这个键时，mcpp 读 NDK
 自己在 `meta/platforms.json` 里声明的下限。
+
+### emsdk 的依赖扫描与归档器
+
+emsdk 把 `em++` 放在 `emscripten/`，LLVM 的程序放在 `bin/`，扫描程序与归档器都不在前端旁边。
+它的内置条目按角色写明二者（2026.12.22.1+）：`scan-deps` 是 `emscripten/emscan-deps`（emsdk 4.0.3
+起），即接受 em++ 命令行的 clang-scan-deps；`ar` 与 `ranlib` 是载荷的 `bin/llvm-ar` 与
+`bin/llvm-ranlib`。于是 `wasm32-emscripten` 行与其余 clang 行一样逐单元扫描，导入写在预处理条件
+里的单元由扫描读出；静态库由载荷的归档器归档。没有该程序的载荷照旧构建，不走扫描边，这类单元被
+拒绝，消息写出角色指向的路径与 `[build] scan_overrides`。`MCPP_NINJA_DYNDEP=0` 使每一行都不走扫描边。
 
 ### 产物的运行方式
 

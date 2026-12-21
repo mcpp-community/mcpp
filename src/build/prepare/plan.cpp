@@ -426,16 +426,18 @@ static std::expected<void, std::string> step13_link_forms(PrepareState& state, B
     {
         namespace lf = mcpp::build::linkage_form;
 
-        // A non-root edge that writes the key gets its request IGNORED, and
-        // says so — a silently dropped knob is how a knob becomes decoration.
-        // A selected workspace member's edges are the root's, and honoured.
+        // An edge of a package outside the project that writes the key gets its
+        // request IGNORED, and says so — a silently dropped knob is how a knob
+        // becomes decoration. The members of the root's workspace are the
+        // project, selected or reached (`statesLinkForms`), and honoured.
         for (std::size_t i = 1; i < state.packages.size(); ++i) {
-            if (state.packages[i].selectedMember) continue;
+            if (state.statesLinkForms(i)) continue;
             for (auto const& [depName, spec] : state.packages[i].manifest.dependencies)
                 if (!spec.linkage.empty())
                     mcpp::diag::warning("build/dependency-linkage", std::format(
-                        "'{}' asks for dependency '{}' to be linked as '{}'; only "
-                        "the root project decides link forms, so this is ignored",
+                        "'{}' asks for dependency '{}' to be linked as '{}'; link forms "
+                        "are the project's (the root and the members of its workspace), "
+                        "so this is ignored",
                         state.packages[i].manifest.package.name, depName, spec.linkage));
         }
 
@@ -1134,6 +1136,23 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     // graph records the tag, and `mcpp build --verbose` prints the reason — all
     // three read this, none of them re-derives it.
     {
+        const auto capacity = mcpp::build::capacity::host_capacity();
+        const int statedJobs = mcpp::build::schedule::resolve_jobs(*state.m, [](std::string_view bad) {
+            mcpp::diag::warning("build", std::format(
+                "ignoring invalid job count '{}' (expected a positive number or 'auto')", bad));
+        }, globalDefaultJobs);
+        const auto machineBudget = mcpp::build::capacity::budget(capacity);
+        const int machineJobs = machineBudget.jobs;
+        // THE MEMORY NOT KNOWN bounds nothing (capacity.cppm): compilers start without
+        // waiting for it, and the default count is the processors'. Said, since the two
+        // bounds a machine short of memory relies on are gone; a stated count and a
+        // threshold of 0 state that neither is wanted.
+        if (mcpp::build::capacity::memory_unknown_matters(capacity, statedJobs, ctx.plan.memoryThreshold))
+            mcpp::diag::degraded("build/memory",
+                std::format("the memory available is not known here: compilers start without waiting "
+                            "for it, and the default job count is the processors' ({})", machineJobs),
+                "a machine short of memory for that many compilers pages instead of running fewer",
+                "state the job count (--jobs, [build] jobs) and [build] memory_threshold = \"0\"");
         const auto decision = mcpp::build::schedule::decide(
             ctx.plan.toolchain,
             // Warned HERE and not at the fingerprint call above, which reads the
@@ -1144,22 +1163,37 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
                 mcpp::diag::warning("build", std::format(
                     "ignoring invalid bmi_schedule '{}' (expected \"auto\", \"on\" or \"off\")", bad));
             }),
-            mcpp::build::schedule::resolve_jobs(*state.m, [](std::string_view bad) {
-                mcpp::diag::warning("build", std::format(
-                    "ignoring invalid job count '{}' (expected a positive number or 'auto')", bad));
-            }, globalDefaultJobs),
+            statedJobs,
             // What this machine would pick if asked. Impure, so it is resolved
-            // here and handed to the pure `decide`. Only DetachCodegen uses it,
-            // and only when the user gave no job count — without it that
-            // strategy ships `sched_cap = 0`, which disables the semaphore that
-            // is its ONLY bound on how many compilers run at once.
-            mcpp::build::capacity::recommended_jobs(
-                mcpp::build::capacity::host_capacity()));
+            // here and handed to the pure `decide`. When the user gave no job
+            // count it is the compiler executor's cap under every strategy
+            // (2026.11.7.1), so a budget of one runs one compiler at a time.
+            machineJobs);
         ctx.plan.scheduleTag         = std::string(mcpp::build::schedule::to_string(decision.strategy));
         ctx.plan.scheduleNinjaJobs   = decision.ninjaJobs;
         ctx.plan.scheduleCompilerCap = decision.compilerCap;
         mcpp::log::verbose("build", std::format("schedule: {} — {}",
                                                 ctx.plan.scheduleTag, decision.reason));
+        // WHERE THE COUNT COMES FROM (design 2026-12-21 §5.1): the facts the budget read,
+        // the bound among them, and the compilers that run at once. The facts are what this
+        // program is allowed (its processors, its control groups' limits), the same in the
+        // native engine and its ok image.
+        {
+            namespace cap = mcpp::build::capacity;
+            constexpr double GiB = 1024.0 * 1024.0 * 1024.0;
+            const std::string memory = cap::memory_known(capacity)
+                ? std::format("{:.1f} GiB available of {:.1f} GiB", capacity.availableBytes / GiB,
+                              capacity.totalBytes / GiB)
+                : std::string("the memory not known");
+            const std::string_view bound = machineBudget.bound == cap::Bound::memory ? "the memory"
+                                         : machineBudget.bound == cap::Bound::ceiling ? "the ceiling"
+                                         : "the processors";
+            mcpp::log::verbose("build", std::format(
+                "machine: {} processors{}, {}; budget {} (bound by {}); compilers at once {}{}",
+                capacity.heterogeneous ? capacity.physicalCores : capacity.logicalCores,
+                capacity.heterogeneous ? " (physical cores)" : "", memory, machineJobs, bound,
+                ctx.plan.scheduleCompilerCap, statedJobs > 0 ? " (the stated job count)" : ""));
+        }
 
     }
     // THE ARTIFACT'S RUNTIME: the stated base's, when one re-derived it
@@ -1323,8 +1357,8 @@ static std::expected<void, std::string> step13_build_graph_actions(PrepareState&
             // configuration's compile database; see `write_build_contract`.
             rep("${mcpp.contract}",   (ctx.plan.outputDir / "mcpp-contract.json").generic_string());
             // The engine, absolute (2026.9.13.1+): the build directory's link to
-            // it (mcpp.build.graph_engine), a program whether mcpp is one or an
-            // ok image a runner starts (design 2026-12-18 D9). An action
+            // it (mcpp.build.graph_engine); as a whole argument of an ok image's
+            // engine, its runner and image (design 2026-12-21 D10, below). An action
             // whose command is an argv with no shell has no portable way to
             // copy, touch or compare a file, and the engine is the one
             // program present wherever a build runs -- the reason a `check`
@@ -1429,7 +1463,18 @@ static std::expected<void, std::string> step13_build_graph_actions(PrepareState&
                 };
                 for (auto& x : a.inputs)  x = sub(x);
                 for (auto& x : a.outputs) x = sub(x);
-                for (auto& x : a.command) x = sub(x);
+                // `${mcpp.self}` as a whole argument is the words that start the engine:
+                // where it is an ok image, its runner and the image (design 2026-12-21 D10).
+                {
+                    const auto engine = mcpp::build::graph_engine::words(mcpp::build::graph_engine::link(
+                        ctx.plan.outputDir, mcpp::build::cache_key::kCacheEpoch));
+                    std::vector<std::string> command;
+                    for (auto& x : a.command) {
+                        if (x != "${mcpp.self}" || engine.size() < 2) { command.push_back(sub(std::move(x))); continue; }
+                        for (auto const& w : engine) command.push_back(w.generic_string());
+                    }
+                    a.command = std::move(command);
+                }
                 // Same closed vocabulary as outputs — a depfile commonly
                 // wants to live at `${mcpp.out_dir}/<name>.d`, beside the
                 // output it describes, and `prepare_actions` above
@@ -1610,12 +1655,10 @@ static std::expected<void, std::string> step13_assembly_units(PrepareState& stat
     // target, and the programs its link and seal run located. After `make
     // plan`, which builds the plan this belongs to.
     if (auto r = step13_finish_platform(state, ctx); !r) return std::unexpected(r.error());
-    // Clang: discover clang-scan-deps for P1689 dyndep scanning.
-    if (mcpp::toolchain::is_clang(*state.tc)) {
-        if (auto sd = mcpp::toolchain::clang::find_scan_deps(*state.tc)) {
-            ctx.plan.scanDepsPath = *sd;
-        }
-    }
+    // The dependency scan's program, where one answers the toolchain's `scan-deps` role
+    // (stated, else clang-scan-deps beside clang): the program driver of the P1689 backend
+    // (design 2026-12-21 D5). A stated program that is not there leaves the static path.
+    if (auto sd = mcpp::toolchain::clang::scan_program(*state.tc).program) ctx.plan.scanDepsPath = *sd;
 
     // ─── Assembly units: validate + resolve the assembler ─────────────
     // .S/.s ride the C driver (GAS) — the MSVC dialect has no such path.

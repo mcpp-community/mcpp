@@ -4,6 +4,124 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.22.1] - 2026-12-22
+
+### Fixed
+
+- The released ok image builds with as many compilers at once as the machine allows again.
+  2026.12.20.1 and 2026.12.20.2 ran one compiler at a time: the image was told no memory
+  (mcpplibs.os before 0.4.19), and the job budget read the unknown memory as less than its reserve. A
+  build of 33 translation units took 48 s where the native engine took 6.7 s on the same 16
+  processors, and building this tree with 2026.12.20.2 exceeded CI's 45 minutes. The processors and
+  the memory are now what this program is allowed, one definition in the native engine and the image
+  (mcpplibs.os 0.4.19): on Linux the processors it may run on, bounded by its control groups' CPU
+  quota, and the memory bounded by their limits, with a group's reclaimable file cache not counted as
+  used. Where a system does not tell the memory, the processors alone give the count, the compiler
+  executor does not wait for memory, and the build says so (`build/memory`) unless the job count is
+  stated and the threshold is `0`. `mcpp build --verbose` states the figures, the budget and the one
+  that bounds it (SPEC-004 §9 item 19; docs/04).
+- A package keeps whether its files may be started, and packing again over an earlier package
+  succeeds (mcpp#1113). The released image's standard-library copies kept no POSIX mode: the loader of
+  `--mode self-contained --pkg-format dir` lost its execute bit (`run.sh: exec: Permission denied`),
+  and a copy over an existing file failed with "Function not implemented" on Windows. Every copy of
+  the engine goes through mcpplibs.os's `copy_file` and `copy_tree`, which keep whether a file may
+  be started and replace a name by a rename; a payload tree with read-only directories is removed
+  through `remove_tree`. `.github/tools/check_host_calls.sh` holds the engine to it from a table of
+  calls (`host-calls.tsv`) and their admitted exceptions (SPEC-014 §3; docs/10).
+- The build directory's engine starts without the machine's xlings (mcpp#1114). The released image's
+  build directory held its runner under the name `mcpp`, which xlings' entry program reads as a shim
+  and handed to the xlings of `$HOME`: with none there the first compile failed with "no xlings image
+  found", and with one it ran the installed mcpp rather than the directory's. The runner is now held
+  under its role's name, `okrun`, and started with the image beside it; `${mcpp.self}` as an argument
+  of a build program's command is the two words (SPEC-007 R3.18; docs/30).
+- Every target row scans its units with one P1689 backend. emsdk's built-in entry states its tools by
+  role: `scan-deps` is `emscripten/emscan-deps` (emsdk 4.0.3 and later) and `ar` and `ranlib` are its
+  `bin/llvm-ar` and `bin/llvm-ranlib`, so `wasm32-emscripten` builds through scan edges as the other
+  clang rows do, reads a unit whose imports stand inside a preprocessor condition (mcpp#1111), and
+  archives with the payload's archiver rather than `ar` from PATH. On the MSVC row the plan reads such
+  a unit with `cl /scanDependencies` and the toolchain's environment, where it refused it before.
+- On Windows the released image takes a path apart by Windows' rules again (mcpp#1115). Its standard
+  library reads `D:/a/b` by POSIX rules, where the name has no root, so a question of whether one
+  directory lies within another lost the drive and was asked of `/a/b`: `mcpp build --strict` of a
+  project below its path dependency failed with "could not be read". `mcpp.libs.path_identity` takes
+  the root and the parent of a name from mcpplibs.os (`fs::root`, `fs::parent`, 0.4.19), which follow
+  the host in both forms (SPEC-020).
+- A failing `std` module precompile reports the compiler's diagnostics and names a known cause
+  (mcpp#1115). The precompile's standard error reached only the terminal, so the message carried an
+  empty output and the notes for the Windows on ARM64 `_alloca` defect and for a non-ASCII path were
+  never printed, from a build program or otherwise. Both streams are kept; the message holds them and
+  the note.
+- A program the registry provides by name finds what it ships beside itself. The registry's names
+  are links to okrun with a launch record beside each, and okrun 0.8.1 to 0.8.3 told the program
+  the link's path as its first argument: CMake, which finds its modules from that argument, stopped
+  with `Could not find CMAKE_ROOT`. The registry's entry is okrun 0.8.4, which tells a program its
+  own path, as xlings' native names do. An existing registry takes it at its next start: its names,
+  links to the okrun it was made with, are pointed at the new one (xlings 2026.12.21.2), where they
+  went on starting the old one before. The registry's record states the release of xlings' library
+  that laid the names out, and a newer one lays them out again on its first run, so a registry an
+  earlier mcpp left with names on an older okrun is mended without a change of entry (docs/25).
+- mcpp's calls into xlings no longer take a project from the working directory, and the download
+  bounds mcpp states reach the transfer (mcpp#1115; xlings 2026.12.21.1). A build below a checkout
+  whose `xlings.toml` declared indices or packages had its installs read in that project; a source
+  that sent no byte held an install for 45 s and failed it before the next source was tried, because
+  the bounds were given to child processes only.
+- A program copied or unpacked onto NFS may be started. Copies keep whether a file may be started
+  through openkal's property, which openkal-linux before 0.28.4 claimed for none of the network and
+  cluster formats: on an NFSv3 project the build directory's engine was refused at its first step
+  (`Permission denied`), natively and in the image; the image's second names (`link`) were refused
+  there as well until 0.28.5. A native build resolves openkal-linux 0.28.5 within mcpplibs.os's
+  range, and the openkal rows' default platform is `mcpplibs.openkal-platform@0.33.6`, whose group
+  holds it, so the bundle's runners mark what the image copies and unpacks on NFS, Ceph, Lustre,
+  GPFS, GFS2, OCFS2 and eCryptfs and make the names it asks for (docs/50). CI builds a project on an
+  NFSv3 export with the candidate bundle, installed beside it and installed there.
+- A package's BMI staged from the package cache no longer keeps the producer key of the BMI it
+  replaces (mcpp#1119). An importer names a BMI by the key of the compile that wrote it, kept beside
+  it; a BMI staged over one compiled in the same directory kept that key, importers took the staged
+  BMI for the compiled one, the unit cache served units compiled against the other, and every later
+  build failed with `CRC mismatch`. Staging new bytes removes the key, and importers name the staged
+  BMI by its bytes.
+- On Windows the released image no longer spins in `Planning` for a toolchain named by a path
+  outside every store (mcpp#1120). The image's standard library reads `D:/` as a volume and its root
+  directory and is its own parent there, while its `root_path` joins the two as POSIX joins names and
+  answers `/`. The walk from a compiler to the store above it ended where a name equalled its
+  `root_path`, so beneath `D:/` it never ended (`MCPP_TOOLCHAIN=path:D:/a/_temp/msys64/ucrt64`, and
+  Arm's GCC on Windows on Arm64). Every walk upward ends where a name is its own parent, a name's root
+  is taken from the path module by the host's rules, and `check_path_identity.sh` refuses
+  `root_path` outside it (SPEC-020 §2.5). The same join had made a path dependency beneath a drive
+  search no workspace above it and an okb in an xlings store name its home without the drive. On
+  Windows the candidate bundle probes a toolchain named by such a path to its end.
+- A toolchain named by path compiles the build programs under a `--target` it builds for (mcpp#1120).
+  Every `--target` refused it as "invalid for the build.mcpp host resolve", also the triple the
+  toolchain builds for anyway (`--target aarch64-windows-gnu` beside Arm's GCC for Windows on Arm64).
+  A target of this machine's architecture and system compiles them with that toolchain, as without
+  `--target`; a toolchain named by path that builds for another machine is refused for them, naming
+  `[toolchain] bootstrap` (SPEC-006 §2.2.1; docs/20).
+- In a workspace a dependency takes one link form whichever members a command selects (mcpp#1122).
+  `linkage` on a member's dependency edge was honoured only when the command selected that member;
+  a member another member reached was read as a dependency and its request reported as ignored, so
+  `-p X` and `--workspace` built one package in two forms (a library a shared member keeps to itself
+  became a shared library of its own under `-p`). Link forms are the project's: the root and every
+  member the build holds state them, and two different statements about one package are refused,
+  naming both. A package outside the workspace states none (SPEC-004 §3.1.1 v1.40; docs/04, 05, 07).
+
+### Changed
+
+- The dependency scan's program is a role of `tools` (`scan-deps`): a project's `[toolchain] tools`,
+  a payload's descriptor and a built-in or platform payload entry state it, and a stated role wins
+  over the frontend directory's layout. The program's P1689 record is taken from its standard output
+  on every clang row and published by the compiler executor once the scan succeeds; the scan command
+  names no `-o`. `MCPP_NINJA_DYNDEP=0` builds without scan edges (SPEC-016 v1.13; docs/20).
+- A pull request that changes the version runs CI's whole set, as one labelled `ci:full` does.
+
+### Added
+
+- A feature table takes `include_dirs` (mcpp#1106): while the feature is active its directories join
+  the package's `include_dirs`, after the package's own, and are from then on the package's entries,
+  withheld by `private_include_dirs` and reaching consumers along the same edges. The active set is
+  the one that decides the feature's `defines`. A feature table takes the `[build]` keys whose values
+  add up and that speak of the package's own tree; link flags and free-form compile flags stay out
+  (SPEC-004 §19; docs/06).
+
 ## [2026.12.20.2] - 2026-12-20
 
 ### Fixed

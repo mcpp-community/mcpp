@@ -520,7 +520,7 @@ bmi_schedule = "on"
         std::ofstream(pub / "command.txt", std::ios::binary) << std::format("\"{}\" publish.sh\n", bash);
         // Given a semaphore and a cap, as a driver other than the graph's states them, the
         // compile takes its permit there.
-        (void)s::mcpp({"bmi-compile", "--bmi", "published.gcm", "--slot", "unit", "--self", s::mcpp_path(),
+        (void)s::mcpp({"bmi-compile", "--bmi", "published.gcm", "--slot", "unit",
                        "--sem", "permits", "--cap", "1", "--command-file", "command.txt"}, pub);
         const bool published = fs::is_regular_file(pub / "published.gcm");
         (void)s::mcpp({"bmi-await", "--slot", "unit", "--object", "unit.o"}, pub);
@@ -528,7 +528,7 @@ bmi_schedule = "on"
         expect(fatal(fs::exists(pub / "permits/slot-0.lock"))) << "the compile given a semaphore took no permit in it";
         expect(fatal(s::read_file(pub / "published.gcm") == "new BMI")) << "phase 1 did not wait for the new BMI";
         std::ofstream(pub / "command.txt", std::ios::binary) << std::format("\"{}\" -c \"rm published.gcm\"\n", bash);
-        r = s::mcpp({"bmi-compile", "--bmi", "published.gcm", "--slot", "unit", "--self", s::mcpp_path(), "--command-file", "command.txt"}, pub);
+        r = s::mcpp({"bmi-compile", "--bmi", "published.gcm", "--slot", "unit", "--command-file", "command.txt"}, pub);
         expect(fatal(failed(r))) << "a successful compiler without a BMI was accepted";
         expect(fatal(s::has_line(s::text(r), "compiler reported success but.*is missing"))) << "the missing BMI was not diagnosed\n" << s::text(r);
         expect(fatal(s::read_file(pub / "published.gcm") == "new BMI")) << "the previous BMI was not restored after missing publication";

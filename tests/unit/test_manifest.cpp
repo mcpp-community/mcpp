@@ -1258,12 +1258,12 @@ UTest an_unknown_feature_key_is_reported{"Manifest/AnUnknownFeatureKeyIsReported
 name = "x"
 version = "0.1.0"
 [features]
-fast = { implies = [], include_dirs = ["nope"] }
+fast = { implies = [], cxxflags = ["-O3"] }
 )";
     auto m = mcpp::manifest::parse_string(src);
     if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
     expect(fatal(eq(m->schemaWarnings.size(), 1u)));
-    if (auto&& failed = expect(ne(m->schemaWarnings[0].find("include_dirs"), std::string::npos)); !failed) failed << m->schemaWarnings[0];
+    if (auto&& failed = expect(ne(m->schemaWarnings[0].find("cxxflags"), std::string::npos)); !failed) failed << m->schemaWarnings[0];
     expect(ne(m->schemaWarnings[0].find("fast"), std::string::npos))
         << "the message must name WHICH feature carries the key";
 }};
@@ -1493,6 +1493,51 @@ accel    = { defines = ["APP_ACCEL=1", "APP_FAST"], implies = ["base"] }
 
     // A feature with no defines contributes no featureDefines entry.
     expect(!(m->buildConfig.featureDefines.contains("base")));
+}};
+
+// Design 2026-12-21 D7: a feature table takes `include_dirs`, the `[build]` key, in both
+// grammars; it is known (no schema warning) and declares the feature.
+UTest feature_include_dirs_toml{"ParseManifest/FeatureIncludeDirs", [] {
+    constexpr auto src = R"(
+[package]
+name    = "wolfssl"
+version = "5.8.0"
+[targets.wolfssl]
+kind = "lib"
+[features]
+default = []
+asio    = { defines = ["WOLFSSL_ASIO"], include_dirs = ["wolfssl", "wolfssl/wolfcrypt"] }
+)";
+    auto m = mcpp::manifest::parse_string(src);
+    if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
+    expect(fatal(m->buildConfig.featureIncludeDirs.contains("asio")));
+    expect(fatal(eq(m->buildConfig.featureIncludeDirs["asio"].size(), 2u)));
+    expect(eq(m->buildConfig.featureIncludeDirs["asio"][1], "wolfssl/wolfcrypt"));
+    for (auto const& w : m->schemaWarnings)
+        expect(w.find("include_dirs") == std::string::npos) << "reported as unknown: " << w;
+}};
+
+UTest feature_include_dirs_xpkg{"SynthesizeFromXpkgLua/FeatureIncludeDirs", [] {
+    constexpr auto lua = R"(
+package = {
+    spec = "1",
+    name = "compat.wolfssl",
+    xpm  = { linux = { ["5.8.0"] = { url = "u", sha256 = "h" } } },
+    mcpp = {
+        sources  = { "*/src/*.c" },
+        targets  = { ["wolfssl"] = { kind = "lib" } },
+        features = {
+            ["asio"] = { defines = { "WOLFSSL_ASIO" }, include_dirs = { "*/wolfssl" } },
+        },
+    },
+}
+)";
+    auto m = mcpp::manifest::synthesize_from_xpkg_lua(lua, "compat.wolfssl", "5.8.0", mcpp::toolchain::platform::HostPlatform::current());
+    if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
+    expect(fatal(m->buildConfig.featureIncludeDirs.contains("asio")));
+    expect(eq(m->buildConfig.featureIncludeDirs["asio"][0], "*/wolfssl"));
+    for (auto const& k : m->xpkgUnknownKeys)
+        expect(k.find("include_dirs") == std::string::npos) << "recorded as unknown: " << k;
 }};
 
 // Feature System v2 Stage 3: capabilities. A feature may `requires`/`provides`
@@ -1962,7 +2007,7 @@ package = {
     expect(eq(m->xpkgUnknownKeys[0], "dependencies"));
 }};
 
-// A feature's UNKNOWN sub-key (e.g. an unsupported `include_dirs`) is recorded
+// A feature's UNKNOWN sub-key (e.g. an unsupported `cxxflags`) is recorded
 // as `features.<name>.<sub>` instead of being silently swallowed — the
 // adoption-site warning (warn_unknown_xpkg_keys) then names it. Known sub-keys
 // keep parsing around it.
@@ -1976,7 +2021,7 @@ package = {
         targets = { ["x"] = { kind = "lib" } },
         features = {
             ["opt"] = {
-                include_dirs = { "inc" },
+                cxxflags = { "-O3" },
                 defines = { "OPT_ON" },
             },
         },
@@ -1986,7 +2031,7 @@ package = {
     auto m = mcpp::manifest::synthesize_from_xpkg_lua(lua, "x", "1.0.0", mcpp::toolchain::platform::HostPlatform::current());
     if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
     expect(fatal(eq(m->xpkgUnknownKeys.size(), 1u)));
-    expect(eq(m->xpkgUnknownKeys[0], "features.opt.include_dirs"));
+    expect(eq(m->xpkgUnknownKeys[0], "features.opt.cxxflags"));
     // the known sub-key after the unknown one still parsed.
     expect(fatal(m->buildConfig.featureDefines.contains("opt")));
     expect(eq(m->buildConfig.featureDefines.at("opt").size(), 1u));

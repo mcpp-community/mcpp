@@ -158,3 +158,18 @@ UTest no_way_by_names_is_no_document_path{"PathIdentity/NoWayByNamesIsNoDocument
     expect(!pi::document(c, fs::path("D:\\b")).has_value());
     expect(eq(pi::document(c, fs::path("C:\\b")).value_or("-"), std::string("../a/p.patch")));
 }};
+
+// SPEC-020 §2.5, mcpp#1120: the root a name begins with, by the host's rules. A root is its own
+// parent, which is where a walk upward ends; a relative name has no root.
+UTest a_root_is_the_hosts_and_its_own_parent{"PathIdentity/ARootIsTheHostsAndItsOwnParent", [] {
+    expect(pi::root(fs::path("a/b")).empty());
+    const fs::path abs = fs::temp_directory_path() / "a" / "b";
+    const auto r = pi::root(abs);
+    expect(!r.empty());
+    expect(r.parent_path() == r) << r.generic_string() << " is not its own parent";
+    expect(abs.generic_string().starts_with(r.generic_string()));
+    const fs::path drive = "C:\\a\\b";
+    if (!drive.has_root_name()) return;   // a host with one root: the volume's case is Windows'
+    expect(eq(pi::root(drive).generic_string(), std::string("C:/")));
+    expect(eq(pi::root(fs::path("C:/a")).generic_string(), std::string("C:/")));
+}};

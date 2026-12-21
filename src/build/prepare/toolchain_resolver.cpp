@@ -373,6 +373,7 @@ step2_resolve_explicit_spec(PrepareState& state, ToolchainResolveCtx& ctx) {
             // a different repair.
             if (!frontendR) return std::unexpected(frontendR.error());
             state.explicit_compiler = *frontendR;
+            state.payloadTools = mcpp::toolchain::payload_tools(payload->root, pkg);
             if (!std::filesystem::exists(state.explicit_compiler)) {
                 return std::unexpected(std::format(
                     "toolchain payload '{}' has no known C++ frontend in {}",
@@ -627,6 +628,7 @@ step2_first_run_auto_install(PrepareState& state) {
             mcpp::toolchain::payload_frontend(payload->root, defaultPkg);
         if (!defaultFrontendR) return std::unexpected(defaultFrontendR.error());
         state.explicit_compiler = *defaultFrontendR;
+        state.payloadTools = mcpp::toolchain::payload_tools(payload->root, defaultPkg);
         if (!std::filesystem::exists(state.explicit_compiler)) {
             return std::unexpected(std::format(
                 "default toolchain payload {} has no known C++ frontend in {}",
@@ -731,6 +733,17 @@ step2_windows_gnu_first_run_persist(PrepareState& state) {
         }
         state.tcOrigin = TcOrigin::FirstRun;
       }
+}
+
+// THE PAYLOAD'S TOOLS BY ROLE (design 2026-12-21 D5), under the roles the project stated: a
+// role written in `[toolchain] tools` wins, the payload's own statement comes next, and the
+// layout guess (`binutils_tool`, `clang::scan_program`) answers what neither states. emsdk's
+// built-in entry states its archiver and its scan program this way; its frontend's directory
+// has neither.
+static void step2_apply_payload_tools(PrepareState& state) {
+      if (!state.tc) return;
+      for (auto const& t : state.payloadTools)
+          if (!state.tc->tool_override(t.role)) state.tc->toolOverrides.push_back(t);
 }
 
 static std::expected<void, std::string>
@@ -902,6 +915,7 @@ step2_msvc_abi_without_msvc_repair(PrepareState& state) {
               mcpp::toolchain::payload_frontend(payloadR->root, gnuPkg);
           if (!gnuFrontendR) return std::unexpected(gnuFrontendR.error());
           state.explicit_compiler = *gnuFrontendR;
+          state.payloadTools = mcpp::toolchain::payload_tools(payloadR->root, gnuPkg);
           if (!std::filesystem::exists(state.explicit_compiler)) {
               return std::unexpected(std::format(
                   "MinGW-w64 payload {} has no known C++ frontend in {}",
@@ -1071,6 +1085,7 @@ std::expected<void, std::string> phase2_define_toolchain_resolver(PrepareState& 
 
       if (auto r = step2_detect_toolchain(state); !r) return std::unexpected(r.error());
       if (auto r = step2_apply_local_toolchain(state); !r) return std::unexpected(r.error());
+      step2_apply_payload_tools(state);
       if (auto r = step2_retarget_for_retargetable_driver(state); !r) return std::unexpected(r.error());
       if (auto r = step2_stated_companions(state); !r) return std::unexpected(r.error());
       if (auto r = step2_paired_system(state); !r) return std::unexpected(r.error());

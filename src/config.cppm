@@ -415,6 +415,7 @@ import mcpp.compat.project_environment;
 import mcpp.pm.compat.registry;
 import mcpp.provider.decision;
 import mcpp.build.refusal;
+import mcpp.libs.copy;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
@@ -850,8 +851,7 @@ void adopt_legacy_index_data(const std::filesystem::path& registry, std::span<co
         std::filesystem::rename(old, r.dir, ec);
         if (!ec) continue;
         ec.clear();
-        std::filesystem::copy(old, r.dir, std::filesystem::copy_options::recursive
-                                              | std::filesystem::copy_options::copy_symlinks, ec);
+        ec = mcpp::libs::copy::tree(old, r.dir);
         if (!ec) std::filesystem::remove_all(old, ec);
         else std::filesystem::remove_all(r.dir, ec);
     }
@@ -1884,12 +1884,8 @@ bool ensure_project_index_dir(
             return;
         }
         ec2.clear();
-        std::filesystem::copy(
-            source,
-            target,
-            std::filesystem::copy_options::recursive
-                | std::filesystem::copy_options::skip_existing,
-            ec2);
+        // The target was removed above; links are followed, as the standard library's copy did.
+        ec2 = mcpp::libs::copy::tree(source, target, /*followLinks=*/true);
     };
 
     for (auto& [name, spec] : indices) {

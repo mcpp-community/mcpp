@@ -2221,12 +2221,15 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
                     } else {
                     // Feature subfields that carry a string array. `sources`
                     // gates source globs; `defines` carries package-owned macros
-                    // (Stage 1); `requires`/`provides` declare capabilities
+                    // (Stage 1); `include_dirs` the package's include directories
+                    // while the feature is active (design 2026-12-21 D7);
+                    // `requires`/`provides` declare capabilities
                     // (Stage 3). All share the `{ "...", ... }` shape.
                     std::vector<std::string>* arr =
                         sub == "implies"  ? &m.featuresMap[fname]
                       : sub == "sources"  ? &m.buildConfig.featureSources[fname]
                       : sub == "defines"  ? &m.buildConfig.featureDefines[fname]
+                      : sub == "include_dirs" ? &m.buildConfig.featureIncludeDirs[fname]
                       : sub == "requires" ? &m.featureRequires[fname]
                       : sub == "provides" ? &m.featureProvides[fname]
                       : nullptr;
@@ -2278,7 +2281,7 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
                         // the adoption-site diagnostic (warn_unknown_xpkg_keys,
                         // prepare.cppm) can name it: a descriptor author writing
                         // an unsupported per-feature key (e.g.
-                        // `features.X.include_dirs`) used to be silently
+                        // `features.X.ldflags`) used to be silently
                         // swallowed, leaving the feature half-configured with
                         // no signal.
                         m.xpkgUnknownKeys.push_back(

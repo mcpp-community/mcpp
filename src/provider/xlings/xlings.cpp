@@ -592,10 +592,15 @@ recorded_payload(const Env& env, const XpkgRef& ref) {
 
 std::optional<std::filesystem::path>
 xpkgs_from_compiler(const std::filesystem::path& compilerBin) {
-    for (auto p = compilerBin.parent_path();
-         p.has_parent_path() && p != p.root_path();
-         p = p.parent_path()) {
+    // UP TO THE ROOT, WHICH IS ITS OWN PARENT (SPEC-020 §2.5). Ended where a name equalled its
+    // `root_path`, the walk never ended in an ok image for a compiler outside every store named
+    // beneath a drive (`path:D:/a/_temp/msys64/ucrt64`): `D:/` is its own parent there and its
+    // `root_path` is `/`, and the plan spun here (mcpp#1120, Windows x64 and Arm64).
+    for (auto p = compilerBin.parent_path(); !p.empty();) {
         if (p.filename() == "xpkgs") return p;
+        auto up = p.parent_path();
+        if (up == p) break;
+        p = std::move(up);
     }
     return std::nullopt;
 }
@@ -1947,6 +1952,7 @@ struct Statement_ {
     std::string mirror;
     nlohmann::json upstreams = nlohmann::json::array();   // as `set_store_upstreams` takes them
     std::filesystem::path runner;                         // the registry's entry (design 2026-12-18 D3)
+    std::string layout;                                   // the library release that laid out its names
 };
 
 Statement_ recorded_statement_(const std::filesystem::path& home) {
@@ -1956,6 +1962,7 @@ Statement_ recorded_statement_(const std::filesystem::path& home) {
     if (!j.is_object()) return out;
     out.mirror = j.value("mirror", std::string{});
     out.runner = j.value("runner", std::string{});
+    out.layout = j.value("layout", std::string{});
     if (j.contains("upstreams") && j["upstreams"].is_array()) out.upstreams = j["upstreams"];
     if (!j.contains("indexes") || !j["indexes"].is_array()) return out;
     for (const auto& e : j["indexes"]) {
@@ -1991,6 +1998,7 @@ bool record_statement_(const std::filesystem::path& home, const Statement_& s) {
     if (!s.mirror.empty()) doc["mirror"] = s.mirror;
     if (!s.upstreams.empty()) doc["upstreams"] = s.upstreams;
     if (!s.runner.empty()) doc["runner"] = s.runner.generic_string();
+    if (!s.layout.empty()) doc["layout"] = s.layout;
     const auto text = doc.dump(2) + "\n";
     std::ifstream in(home / kRegistryRecord, std::ios::binary);
     const std::string have{std::istreambuf_iterator<char>(in), {}};
@@ -2251,7 +2259,15 @@ void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& 
     };
     auto statement = recorded_statement_(env.home);
     auto runner = program();
-    if (!runner.empty() && statement.runner == runner) return;
+    // The names are laid out by the library this mcpp links, so a registry an earlier release of it
+    // laid out is laid out again, as one whose entry changed; a later release's layout stands, so
+    // two mcpp sharing the registry do not take turns. Measured: a registry whose entry an mcpp
+    // linking xlings 2026.12.21.1 moved to okrun 0.8.4 kept its names on okrun 0.8.1, which that
+    // release read as another program's, and no later run with the entry unchanged mended it.
+    const auto layout = inprocess::info().version;
+    if (!runner.empty() && statement.runner == runner
+        && mcpp::xpkg_version::compare_keys(statement.layout, layout) >= 0)
+        return;
     if (runner.empty()) {
         if (!quiet) print_status("Bootstrap", "okrun, the entry of mcpp's registry (one-time)");
         mcpp::log::ScopedTimer _t("init", std::format("bootstrap okrun@{}", pinned::kOkrunVersion));
@@ -2269,6 +2285,7 @@ void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& 
     }
     const auto recorded = statement;
     statement.runner = runner;
+    statement.layout = layout;
     record_statement_(env.home, statement);
     // A registry not made yet is made with it.
     if (!inprocess::holds_home(env.home)) return;

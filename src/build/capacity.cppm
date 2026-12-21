@@ -31,25 +31,56 @@ struct HostCapacity {
     // efficiency). Recorded rather than inferred: every parallelism figure has
     // to be read against it.
     bool          heterogeneous  = false;
-    unsigned long long totalBytes     = 0;
-    unsigned long long availableBytes = 0;   // falls back to total when unknown
+    unsigned long long totalBytes     = 0;   // what this program is allowed (mcpplibs.os 0.4.19)
+    unsigned long long availableBytes = 0;   // the total when only it is known; 0 is "none" when it is
 };
 
 HostCapacity host_capacity();
 
+// Whether the system told the memory at all: neither the available memory nor
+// the total is zero where it did. Not known is not none. An ok image before
+// mcpplibs.os 0.4.19 was told no memory, and a budget that read the zero as
+// "less than the reserve" ran one compiler at a time (33 units: 48 s, against
+// 6.7 s at the processors' count). Unknown memory bounds nothing.
+inline bool memory_known(const HostCapacity& cap) { return cap.totalBytes > 0 || cap.availableBytes > 0; }
+
+// Whether the plan says that the memory is not known (`build/memory`): the two bounds a
+// machine short of memory relies on, the memory's share of the default job count and the
+// wait before each compiler, are then gone, unless the job count is stated and the wait
+// is turned off (a threshold of 0).
+inline bool memory_unknown_matters(const HostCapacity& cap, int statedJobs,
+                                   unsigned long long memoryThreshold) {
+    return !memory_known(cap) && (statedJobs <= 0 || memoryThreshold > 0);
+}
+
+// What bounds the job count for `auto`, stated in `mcpp build --verbose`: the processors
+// (`heterogeneous`: the physical cores), the memory available less the reserve, or the
+// ceiling.
+enum class Bound { processors, memory, ceiling };
+struct Budget {
+    int   jobs  = 1;
+    Bound bound = Bound::processors;
+};
+
 // Job count for `auto`. See the module comment for why this is not `nproc`.
 //
 //   cpu_budget = heterogeneous ? physicalCores : logicalCores
-//   mem_budget = (available - reserve) / per_job
+//   mem_budget = (available - reserve) / per_job, where the memory is known
 //   jobs       = clamp(min(cpu, mem), 1, ceiling)
 //
 // `perJobBytes` and `reserveBytes` are parameters rather than constants so a
 // project whose translation units are heavier (or lighter) than mcpp's can say
 // so without patching this file.
-int recommended_jobs(const HostCapacity& cap,
-                     unsigned long long perJobBytes  = 768ull * 1024 * 1024,
-                     unsigned long long reserveBytes = 2ull * 1024 * 1024 * 1024,
-                     int ceiling = 64);
+Budget budget(const HostCapacity& cap,
+              unsigned long long perJobBytes  = 768ull * 1024 * 1024,
+              unsigned long long reserveBytes = 2ull * 1024 * 1024 * 1024,
+              int ceiling = 64);
+inline int recommended_jobs(const HostCapacity& cap,
+                            unsigned long long perJobBytes  = 768ull * 1024 * 1024,
+                            unsigned long long reserveBytes = 2ull * 1024 * 1024 * 1024,
+                            int ceiling = 64) {
+    return budget(cap, perJobBytes, reserveBytes, ceiling).jobs;
+}
 
 } // namespace mcpp::build::capacity
 
@@ -60,8 +91,8 @@ import mcpplibs.os.machine;
 
 namespace mcpp::build::capacity {
 
-int recommended_jobs(const HostCapacity& cap, unsigned long long perJobBytes,
-                     unsigned long long reserveBytes, int ceiling) {
+Budget budget(const HostCapacity& cap, unsigned long long perJobBytes,
+              unsigned long long reserveBytes, int ceiling) {
     // A heterogeneous machine's logical count is not a count of equal workers,
     // so fall back to physical cores there rather than pretending E-cores and
     // SMT siblings are whole CPUs.
@@ -69,7 +100,9 @@ int recommended_jobs(const HostCapacity& cap, unsigned long long perJobBytes,
     if (cpuBudget < 1) cpuBudget = 1;
 
     int memBudget = cpuBudget;
-    if (perJobBytes > 0 && cap.availableBytes > reserveBytes) {
+    if (!memory_known(cap)) {
+        // Nothing to divide: the processors alone bound the count.
+    } else if (perJobBytes > 0 && cap.availableBytes > reserveBytes) {
         const unsigned long long usable = cap.availableBytes - reserveBytes;
         const unsigned long long fits   = usable / perJobBytes;
         memBudget = fits > 0 ? static_cast<int>(fits > 1000000 ? 1000000 : fits) : 1;
@@ -79,10 +112,11 @@ int recommended_jobs(const HostCapacity& cap, unsigned long long perJobBytes,
         memBudget = 1;
     }
 
-    int jobs = cpuBudget < memBudget ? cpuBudget : memBudget;
-    if (jobs < 1) jobs = 1;
-    if (ceiling > 0 && jobs > ceiling) jobs = ceiling;
-    return jobs;
+    Budget b{.jobs = cpuBudget, .bound = Bound::processors};
+    if (memBudget < cpuBudget) b = {.jobs = memBudget, .bound = Bound::memory};
+    if (b.jobs < 1) b.jobs = 1;
+    if (ceiling > 0 && b.jobs > ceiling) b = {.jobs = ceiling, .bound = Bound::ceiling};
+    return b;
 }
 
 } // namespace mcpp::build::capacity
@@ -90,7 +124,9 @@ int recommended_jobs(const HostCapacity& cap, unsigned long long perJobBytes,
 namespace mcpp::build::capacity {
 
 // The measurements are mcpplibs.os's (machine::processors, memory and
-// memory_available); the budget above is this module's.
+// memory_available): what this program is allowed, the same natively and in the
+// ok image (0.4.19); the budget above is this module's. An available memory the
+// system states as 0 is none, not unknown: a group past its limit has no room.
 HostCapacity host_capacity() {
     namespace machine = mcpplibs::os::machine;
     HostCapacity cap;
@@ -100,7 +136,6 @@ HostCapacity host_capacity() {
     cap.heterogeneous = p.heterogeneous;
     cap.totalBytes     = machine::memory().value_or(0);
     cap.availableBytes = machine::memory_available().value_or(cap.totalBytes);
-    if (cap.availableBytes == 0) cap.availableBytes = cap.totalBytes;
     return cap;
 }
 

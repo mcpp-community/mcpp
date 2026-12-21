@@ -44,6 +44,9 @@ TC=llvm@23.1.3
 
 unset MCPP_VENDORED_XLINGS MCPP MCPP_FRESH MCPP_BOOT XLINGS_HOME XLINGS_PROJECT_DIR XLINGS_ACTIVE_SUBOS
 W="${RUNNER_TEMP:-/tmp}/upgrade-lane"
+# GNU tar reads `D:\a\_temp/...` as a file on host `D`: under Git Bash the lane's directory is
+# spelled as POSIX, as reuse_lane.sh spells its own (native programs receive it converted).
+[[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] && W=$(cygpath -u "$W")
 rm -rf "$W"; mkdir -p "$W"
 export MCPP_HOME="$W/home"
 REG="$MCPP_HOME/registry"

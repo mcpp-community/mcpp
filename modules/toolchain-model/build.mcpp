@@ -35,6 +35,11 @@ constexpr std::string_view kObjectFormats[] = { "elf", "mach-o", "pe", "wasm", "
 constexpr std::string_view kExecutesKeys[] = { "host", "arches" };
 constexpr std::string_view kPayloadKeys[] = {
     "name", "aliases", "family", "serves", "hosts", "frontend-dir", "frontends", "builds-for", "glibc-fixup", "family-version",
+    "tools",
+};
+// The roles a payload's `tools` states, the roles of a project's `[toolchain] tools`.
+constexpr std::string_view kToolRoles[] = {
+    "cc", "cxx", "ld", "ar", "ranlib", "nm", "objcopy", "strip", "as", "scan-deps",
 };
 constexpr std::string_view kOfferKeys[] = { "name", "hosts" };
 constexpr std::string_view kDefaultKeys[] = { "of", "use", "hosts", "when", "target" };
@@ -323,6 +328,25 @@ bool flag(const toml::Table& t, std::string_view key, bool fallback, std::string
     return it->second.as_bool();
 }
 
+// `tools = { <role> = "<program under the payload root>", ... }` (design 2026-12-21 D5),
+// flattened into role and program in pairs.
+std::vector<std::string> tool_pairs(const toml::Table& t, std::string_view where) {
+    std::vector<std::string> out;
+    auto it = t.find("tools");
+    if (it == t.end()) return out;
+    if (!it->second.is_table()) throw Failure{std::format("{}: `tools` is not a table of role = program", where)};
+    for (auto const& [role, prog] : it->second.as_table()) {
+        if (std::ranges::find(kToolRoles, std::string_view(role)) == std::end(kToolRoles))
+            throw Failure{std::format("{}: tools.{} is not a tool role", where, role)};
+        if (!prog.is_string() || prog.as_string().empty() || prog.as_string().front() == '/'
+            || prog.as_string().find("..") != std::string::npos)
+            throw Failure{std::format("{}: tools.{} is a path under the payload root", where, role)};
+        out.push_back(role);
+        out.push_back(prog.as_string());
+    }
+    return out;
+}
+
 std::string payload_entry(const toml::Table& t, Arrays& arrays) {
     known_keys(t, kPayloadKeys, "[[toolchain.payload]]");
     const auto name = text(t, "name", "[[toolchain.payload]]");
@@ -336,10 +360,10 @@ std::string payload_entry(const toml::Table& t, Arrays& arrays) {
     if (hosts.empty()) throw Failure{std::format("{}: `hosts` names no host", where)};
     return std::format(
         "    {{ .name = {}, .aliases = {}, .family = {}, .serves = {}, .hosts = {}, .frontendDir = {}, .frontends = {}, "
-        ".buildsFor = {}, .glibcFixup = {}, .familyVersion = {} }},\n",
+        ".buildsFor = {}, .glibcFixup = {}, .familyVersion = {}, .tools = {} }},\n",
         lit(name), arrays.add(words(t, "aliases", where)), lit(family), arrays.add(serves), arrays.add(hosts), lit(text(t, "frontend-dir", where)),
         arrays.add(words(t, "frontends", where)), lit(text(t, "builds-for", where)),
-        flag(t, "glibc-fixup", false, where), flag(t, "family-version", true, where));
+        flag(t, "glibc-fixup", false, where), flag(t, "family-version", true, where), arrays.add(tool_pairs(t, where)));
 }
 
 std::string offer_entry(const toml::Table& t, Arrays& arrays) {

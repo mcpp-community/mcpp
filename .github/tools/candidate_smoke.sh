@@ -9,7 +9,10 @@
 # build's steps start the engine through the build directory's runner and launch record (D9). With
 # a previous version, that release is installed first into the same prefix and builds the project,
 # and the candidate then builds it over that home. The okb: this host's runner of the bundle runs
-# it and it answers the version, and placed in an xlings store it reads its channel as xlings.
+# it and it answers the version, and placed in an xlings store it reads its channel as xlings. With
+# CANDIDATE_NETWORK_DIR, a directory on a network volume, a project there builds and runs, and the
+# bundle installed there builds it as well. On Windows a toolchain named by a path outside every
+# store is probed to its end (mcpp#1120).
 set -euo pipefail
 fail() { echo "candidate: $*" >&2; exit 1; }
 
@@ -28,9 +31,13 @@ esac
 machine=$(uname -m)
 # Git Bash on Windows 11 Arm is an x86_64 program, and `uname -m` names the architecture it is
 # translated to (measured: PROCESSOR_ARCHITECTURE=AMD64 there); the machine's is the system's.
+# Not RuntimeInformation.OSArchitecture: the PowerShell started from that shell runs translated
+# too and answered X64 on windows-11-arm, and the okb was run by the x86_64 runner. The system's
+# environment in the registry names the machine's architecture to every process.
 if [[ "$os" == windows ]]; then
   machine=$(powershell.exe -NoProfile -NonInteractive -Command \
-    '[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture' | tr -d '\r')
+    "(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment').PROCESSOR_ARCHITECTURE" \
+    | tr -d '\r')
 fi
 case "$machine" in
   x86_64|amd64|AMD64|X64)    arch=x86_64 ;;
@@ -98,6 +105,24 @@ else
   grep -q 'hello from the candidate' "$work/spaced.log" || { cat "$work/spaced.log"; fail "the spaced project's output is missing"; }
   echo "candidate: a project under a path with a space built and ran"
 
+  # A toolchain named by a path outside every store, spelled with `/` after its drive (mcpp#1120):
+  # the plan walks the compiler's ancestors to the drive's root and goes on. The image's walk ended
+  # where a name equalled its `root_path`, which beneath `D:/` it never did, and the plan spun
+  # without end. The driver here is a program that is no compiler, so the plan ends refusing it.
+  if [[ "$os" == windows ]]; then
+    named="$work/named-by-path"
+    mkdir -p "$named/bin"
+    cp "$(cygpath -u "$SYSTEMROOT")/System32/hostname.exe" "$named/bin/g++.exe"
+    set +e
+    ( cd "$project" && MCPP_TOOLCHAIN="path:$(cygpath -m "$named")" timeout 180 env -u MCPP_HOME "$prefix/bin/mcpp$exe" build ) \
+      > "$work/named.log" 2>&1
+    rc=$?
+    set -e
+    [[ $rc -ne 124 ]] || { cat "$work/named.log"; fail "a toolchain named by a path outside every store: the plan did not end in 180 s"; }
+    [[ $rc -ne 0 ]] || { cat "$work/named.log"; fail "a driver that is no compiler was accepted"; }
+    echo "candidate: a toolchain named by a path outside every store is probed to its end (exit $rc)"
+  fi
+
   # The image and the end of a run (V4): Ctrl-C reaches the program the image started, and a
   # termination of mcpp alone does not leave it behind. POSIX hosts; a job of its own process group,
   # as a shell runs it.
@@ -128,6 +153,28 @@ else
     }
     interrupt "Ctrl-C" INT group
     interrupt "a termination of mcpp alone" TERM leader
+  fi
+
+  # The image on a network volume (CANDIDATE_NETWORK_DIR, a directory on NFS): a project there
+  # builds and runs, the build directory's runner copied onto the volume and marked as a program;
+  # the bundle installed there builds it too, every payload unpacked onto the volume. The image
+  # marks a file through its runner's openkal, which claimed nothing on NFS before openkal-linux
+  # 0.28.4 (a copied program was refused at its start).
+  if [[ -n "${CANDIDATE_NETWORK_DIR:-}" ]]; then
+    net=$(mktemp -d "$CANDIDATE_NETWORK_DIR/candidate.XXXXXX")
+    mkdir -p "$net/hello/src"
+    cp "$project/mcpp.toml" "$net/hello/"; cp "$project/src/main.cpp" "$net/hello/src/"
+    ( cd "$net/hello" && env -u MCPP_HOME "$prefix/bin/mcpp$exe" run ) > "$work/net.log" 2>&1 \
+      || { cat "$work/net.log"; fail "a project on the network volume did not build and run"; }
+    grep -q 'hello from the candidate' "$work/net.log" || { cat "$work/net.log"; fail "the network volume's project printed nothing"; }
+    echo "candidate: a project on the network volume built and ran"
+    MCPP_BUNDLE="$bundle" MCPP_PREFIX="$net/mcpp" MCPP_NO_PATH=1 bash "$(dirname "$0")/../../install.sh"
+    rm -rf "$net/hello/target"
+    ( cd "$net/hello" && env -u MCPP_HOME "$net/mcpp/bin/mcpp$exe" run ) > "$work/net-home.log" 2>&1 \
+      || { cat "$work/net-home.log"; fail "the bundle installed on the network volume did not build and run the project"; }
+    grep -q 'hello from the candidate' "$work/net-home.log" || { cat "$work/net-home.log"; fail "the network volume's home printed nothing"; }
+    echo "candidate: the bundle installed on the network volume built and ran the project there"
+    rm -rf "$net"
   fi
 fi
 
