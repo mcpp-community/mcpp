@@ -79,10 +79,13 @@ jobs:
             echo "::error::the built binary says '$got', mcpp.toml says $want"; exit 1; }
           echo "built $got"
 
+  # A release of the ok image form builds the tree without a cache in more time than the native
+  # pin: 2026.12.20.2 had taken 1830 of 2234 steps at 45 minutes where 2026.12.13.2 builds all of
+  # them in 27 (2026-12-21); the bound leaves room for that.
   latest:
     name: the newest release builds the tree (linux, when the pin lags it)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 80
     env:
       XLINGS_NON_INTERACTIVE: '1'
     steps:

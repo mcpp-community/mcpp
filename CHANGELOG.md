@@ -65,6 +65,15 @@
   whose `xlings.toml` declared indices or packages had its installs read in that project; a source
   that sent no byte held an install for 45 s and failed it before the next source was tried, because
   the bounds were given to child processes only.
+- A program copied or unpacked onto NFS may be started. Copies keep whether a file may be started
+  through openkal's property, which openkal-linux before 0.28.4 claimed for none of the network and
+  cluster formats: on an NFSv3 project the build directory's engine was refused at its first step
+  (`Permission denied`), natively and in the image; the image's second names (`link`) were refused
+  there as well until 0.28.5. A native build resolves openkal-linux 0.28.5 within mcpplibs.os's
+  range, and the openkal rows' default platform is `mcpplibs.openkal-platform@0.33.6`, whose group
+  holds it, so the bundle's runners mark what the image copies and unpacks on NFS, Ceph, Lustre,
+  GPFS, GFS2, OCFS2 and eCryptfs and make the names it asks for (docs/50). CI builds a project on an
+  NFSv3 export with the candidate bundle, installed beside it and installed there.
 
 ### Changed
 

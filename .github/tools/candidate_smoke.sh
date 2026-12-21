@@ -9,7 +9,9 @@
 # build's steps start the engine through the build directory's runner and launch record (D9). With
 # a previous version, that release is installed first into the same prefix and builds the project,
 # and the candidate then builds it over that home. The okb: this host's runner of the bundle runs
-# it and it answers the version, and placed in an xlings store it reads its channel as xlings.
+# it and it answers the version, and placed in an xlings store it reads its channel as xlings. With
+# CANDIDATE_NETWORK_DIR, a directory on a network volume, a project there builds and runs, and the
+# bundle installed there builds it as well.
 set -euo pipefail
 fail() { echo "candidate: $*" >&2; exit 1; }
 
@@ -128,6 +130,28 @@ else
     }
     interrupt "Ctrl-C" INT group
     interrupt "a termination of mcpp alone" TERM leader
+  fi
+
+  # The image on a network volume (CANDIDATE_NETWORK_DIR, a directory on NFS): a project there
+  # builds and runs, the build directory's runner copied onto the volume and marked as a program;
+  # the bundle installed there builds it too, every payload unpacked onto the volume. The image
+  # marks a file through its runner's openkal, which claimed nothing on NFS before openkal-linux
+  # 0.28.4 (a copied program was refused at its start).
+  if [[ -n "${CANDIDATE_NETWORK_DIR:-}" ]]; then
+    net=$(mktemp -d "$CANDIDATE_NETWORK_DIR/candidate.XXXXXX")
+    mkdir -p "$net/hello/src"
+    cp "$project/mcpp.toml" "$net/hello/"; cp "$project/src/main.cpp" "$net/hello/src/"
+    ( cd "$net/hello" && env -u MCPP_HOME "$prefix/bin/mcpp$exe" run ) > "$work/net.log" 2>&1 \
+      || { cat "$work/net.log"; fail "a project on the network volume did not build and run"; }
+    grep -q 'hello from the candidate' "$work/net.log" || { cat "$work/net.log"; fail "the network volume's project printed nothing"; }
+    echo "candidate: a project on the network volume built and ran"
+    MCPP_BUNDLE="$bundle" MCPP_PREFIX="$net/mcpp" MCPP_NO_PATH=1 bash "$(dirname "$0")/../../install.sh"
+    rm -rf "$net/hello/target"
+    ( cd "$net/hello" && env -u MCPP_HOME "$net/mcpp/bin/mcpp$exe" run ) > "$work/net-home.log" 2>&1 \
+      || { cat "$work/net-home.log"; fail "the bundle installed on the network volume did not build and run the project"; }
+    grep -q 'hello from the candidate' "$work/net-home.log" || { cat "$work/net-home.log"; fail "the network volume's home printed nothing"; }
+    echo "candidate: the bundle installed on the network volume built and ran the project there"
+    rm -rf "$net"
   fi
 fi
 

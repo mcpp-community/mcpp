@@ -5,12 +5,12 @@ status: active
 
 # 发布形态的宿主语义：2026.12.21.1 的跨仓库修正
 
-**日期：** 2026-12-21 · **状态：** 已评审，实施中（修订 11） ·
+**日期：** 2026-12-21 · **状态：** 已评审，实施中（修订 12） ·
 **相关规范：** SPEC-004（§9 第 19 条、特性）、SPEC-014（打包）、SPEC-011（并发与等待的报告）、SPEC-016（目标、提供者与工具链载荷的数据）；
 mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）与 `fs.h` 的 `KAL_INFO_EXECUTABLE` ·
 **相关用法：** docs/04、06、10、20、21、30、32 及其中文对照 ·
 **作为证据的 issue：** mcpp#1113、#1111、#1106（#522 的既有决定）、#1114（mcpp 一侧）、#1115、xlings#790 ·
-**相关 PR：** mcpp#1112（复用为 2026.12.21.1 的发布 PR）、mcpplibs/os#40（0.4.19）、mcpplibs/mcpp-index#1114（以任一发布清扫索引）、mcpp-community/setup-mcpp#4、mcpplibs/mwrap#57、openkal-org/openkal-linux#6 ·
+**相关 PR：** mcpp#1112（复用为 2026.12.21.1 的发布 PR）、mcpplibs/os#40（0.4.19）、mcpplibs/mcpp-index#1114（以任一发布清扫索引）、mcpp-community/setup-mcpp#4、mcpplibs/mwrap#57、openkal-org/openkal-linux#6、#7、#9、mcpplibs/mcpp-index#1121、openkal-org/openkal-platform（0.33.6） ·
 **对照：** 设计 2026-12-18（镜像发布、libxlings 与来源身份）；设计 2026-07-08（扫描后端：一个后端、按工具链选驱动）
 
 ## 修订记录
@@ -27,6 +27,7 @@ mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）�
 | 9 | 2026-12-21 | 验证中的两个发现（§2 第 18 条，D17，§5.8）：base 的「树下复制」在非 Linux 与映像中失去了标准库复制碰巧给出的两条读法（放进目录；树内指向树外的链接被拒绝），按 `isolation.cppm` 写明的规则补上（base#12）；okrun 按启动记录启动系统的程序时把链接的名字作为第一个参数，CMake 由此找不到自己的根，改为程序自己的路径（openkal-image 0.8.4），注册表的入口随之 |
 | 10 | 2026-12-21 | 并入 xlings#790：单文件入口把 home 作为映像读取的覆盖值交给映像（`__entry-home`），命令行的 `--home` 只设环境变量而被覆盖值压过，隔离的运行写进了用户的 home；`--home` 撤去入口交来的覆盖值，作为原始 home 经定位文件解析，与 `XLINGS_HOME` 相同（§2 第 18 条，§5.8，E5）。运行器换版本时名字随之改指也在 E5（xlings 2026.12.21.2） |
 | 11 | 2026-12-21 | 本机 e2e 的发现（§5.8「布置名字的库」）：注册表只在声明改变时重新布置，布置规则由所链接的库给出；库改变而入口不变时，已有的偏差无人修正。记录增加 `layout`，较新的库重新布置一次；e2e 用例随之 |
+| 12 | 2026-12-21 | 完整 CI 的两个发现（§5.9）：复制经 openkal 的可执行属性后，openkal-linux 对表外的格式（NFS 等）不声明该属性，NFS 上复制出的程序不能启动，原生与映像相同；openkal-linux 0.28.4 为记录模式的网络与集群格式声明它，0.28.5 再声明链接与第二个名字，openkal-platform 0.33.6 把它纳入版本组，xlings 的 door 写明下限，mcpp 的缺省平台随之，候选 bundle 在 NFSv3 上构建（G6、G7、B9、V20）。bootstrap（2026.12.13.2）的 home 缓存不随 xlings 的版本区分，恢复出的注册表副本只能启动它自己那一版的映像；键写明 xlings 的版本与钉版（B9） |
 | 6 | 2026-12-21 | 实施中的测量写回：V10 在原生与 openkal-musl 的宿主安排下都不成立，os 增加 `fs::remove_tree`（§2 第 9、16 条）；复制的代价按测量写为界（§2 第 13 条）；`config.toml` 的私有模式一处列为例外。#1114 的 mcpp 一侧并入：A1 即 #1113；A4 的机制已测得，构建目录的引擎改为「以角色命名的运行器加映像」（D10、§5.6）；A2、A3 本机不复现，由新发布在索引清扫中的结果决定（WP-H）。配置一侧（B1、C）不在本文。新增 WP-H：mcpp-index 升级到 2026.12.21.1 并清扫验证 |
 
 ## 1. 范围
@@ -539,6 +540,34 @@ e2e 直接以 `__entry-home` 调用，在被测程序就是入口的 Windows 上
 `CliGrammar.TheStatedHomeWinsOverTheEntrysHome`（`--home <DIR>` 与 `--home=<DIR>` 各布置所述的 home，入口的
 home 不变；条款 `CLI-HOME-STATED`）。
 
+### 5.9 网络卷上的可执行属性；bootstrap 的 home 与 xlings 的版本
+
+**网络卷。** 复制经 mcpplibs.os 的 `copy_file`，可执行属性经 openkal 的 `kal_fs_set_executable_at`（D3、D4）。openkal-linux
+按内核报告的格式回答卷的属性，表外的格式取保守集合，其中没有 `KAL_FS_PROP_EXECUTABLE`：NFS 上设置该属性答
+`kal_err_not_supported`，查询不报告它，`mark_executable` 按约定把「卷不记录」当作无事可做。测量：#1112 的完整 CI 中，
+NFSv3 上的项目构建在第一步失败，构建目录的引擎（从本地盘复制到 NFS）`Permission denied`；原生形态此前经标准库复制，
+模式随之复制，这是本轮引入的回归。映像形态经 bundle 的运行器取得 openkal，运行器由平台的版本组构建（0.33.5 为
+openkal-linux 0.28.2），2026.12.20.x 的映像在任何卷上都不保留该属性（#1113），NFS 上至此仍然如此。
+
+修在事实的来源：openkal-linux 0.28.4 为在存储处保留节点模式的格式声明该属性——NFS、Ceph、Lustre、GPFS、GFS2、
+OCFS2、eCryptfs；0.28.5 为同一组格式声明链接与第二个名字（`KAL_FS_PROP_LINKS`、`MAKE_LINKS`、`HARD_LINKS`），内核在
+那里做得到，未声明时 `kal_fs_hard_link` 在 NFS 上答 `kal_err_not_supported`，映像里经 C 库 `link` 以第二个名字发布的
+程序被拒绝，而为 Linux 构建的同一程序不会；其余回答仍取保守集合（NFS 对打开着的名字改名而非删除；由服务器决定的
+大小写与不替换的改名不能从类型得知）。FUSE、CIFS、9p 的模式由挂载选项或用户态程序决定，类型不能说明，不声明。原生构建在 os 的范围
+（`>=0.28.1, <0.29.0`）内取得 0.28.5；openkal-platform 0.33.6 把它纳入版本组，mcpp 三个 openkal 提供者行的缺省平台
+改为 0.33.6，bundle 的运行器（平台的 carrier）由此构建。xlings 的 bundle 在 Linux 上以 door 为运行器，door 按
+`x86_64-linux-musl` 构建，openkal-linux 经 openkal-run 的缺省实现按范围解析；door 的清单写明 `>=0.28.5` 的下限，
+发布 2026.12.21.3（G8）。**用例**：openkal-linux `a_network_volume_records_whether_a_node_may_be_started` 与
+`a_network_volume_makes_links_and_second_names`（CI 挂载本机的 NFSv3 导出，以内核的记录为证；跳过即失败）；mcpp 的 `e2e nfs`（原生）；`candidate_smoke.sh` 在
+`CANDIDATE_NETWORK_DIR` 下以候选 bundle 构建 NFS 上的项目，再把 bundle 装在 NFS 上构建一次（linux-x86_64）。
+
+**bootstrap 的 home 与 xlings 的版本。** 钉版的 bootstrap（2026.12.13.2）在注册表中保存它在 `PATH` 上找到的 xlings 程序的
+副本；2026.12.20 起该程序是 xlings 的入口，只启动 `$HOME` 中同一版本的映像。测量：2026.12.20.3 的入口在 `$HOME` 为
+2026.12.21.2 时答「no xlings image found」（退出码 127）。release-form 与 hermetic 两个任务的 home 缓存以不含 xlings 版本
+的前缀恢复，setup-xlings 取到 2026.12.21.2 后，bootstrap 的索引刷新失败，树要求的 mcpplibs.os 0.4.19 无从安装。两处的键
+与 bootstrap-mcpp 一样写明 xlings 的版本与钉版（`.xlings.json`）；空的 home 中 bootstrap 以当前的入口重新保存副本，
+本机测得通过。
+
 ## 6. 实施方案
 
 ### 6.1 工作包与任务
@@ -621,6 +650,10 @@ home 不变；条款 `CLI-HOME-STATED`）。
 | G4 | mcpp-community/setup-mcpp：声明了 mcpp 的检出（D16） | — | ●（setup-mcpp#4，v1.0.3，`v1` 随之） |
 | G5 | openkal-org/openkal-image 0.8.4：启动记录所指的程序以自己的路径为第一个参数（D17）；发布的二进制、GitCode `xlings-res/okrun`、xim-pkgindex 的 `okrun` 条目；mcpp `builtin.toml` 的入口 `okrun@0.8.4` 随 B6 | — | ●（openkal-image#8 合入 6e3c182；0.8.4 已发布，GitCode 已补，xim-pkgindex#2187） |
 | G2 | openkal-org/openkal-linux：`kal_memory_info` 取 §5.1 的定义（0.28.3） | A2 的定义 | ◐（openkal-linux#6） |
+| G6 | openkal-org/openkal-linux 0.28.4 与 0.28.5：记录模式的网络与集群格式声明可执行属性、链接与第二个名字（§5.9）；GitCode `mcpp-res/openkal-linux`；mcpp-index 条目 | — | ◐（#7 合入 d7353c3、#9 合入 353f2c3，标签与 GitCode 已补；mcpp-index#1121） |
+| G7 | openkal-org/openkal-platform 0.33.6：版本组取 openkal-linux 0.28.5；GitCode、mcpp-index 条目 | G6 发布 | ○ |
+| G8 | openxlings/xlings：door（Linux 上 bundle 的运行器）的清单写明 openkal-linux `>=0.28.5`，发布 2026.12.21.3；GitCode；xim-pkgindex | G6 发布 | ○ |
+| B9 | mcpp：三个 openkal 提供者行的缺省平台 0.33.6（docs/50 中英文、目标行快照、CHANGELOG）；候选 bundle 在 NFSv3 上构建；release-form 与 hermetic 的缓存键写明 xlings 的版本与钉版；「以最新发布构建本树」的时限 80 分钟 | G7 发布 | ◐ |
 | G3 | mcpplibs/openkal-windows：以 POSIX 语义的删除忽略只读属性 | 仅当 A5 的结论要求 | —（A5 的结论是 `fs::remove_tree`，不需要） |
 
 ### 6.2 依赖与关键路径
@@ -689,6 +722,7 @@ mcpp 只有 P5 运行一次完整集合。P5 之前，B1 以本地的原生构�
 | V16 | 作用域与界限（D12、D13） | 发布的 mcpp 在声明了项目的检出下方构建，检出不变；安装期间一个停滞的来源在 45 s 内让位于下一个 | E4，F3 |
 | V17 | Windows 的名字（D14） | 发布形态在 Windows 上以 `--strict` 构建一个位于路径依赖之下的项目 | B8，P5 |
 | V19 | 启动记录的第一个参数（D17） | 经注册表的名字启动的 CMake 配置一个工程；本机 e2e「库包向其他构建系统描述自己」通过 | G5，F3 |
+| V20 | 网络卷（§5.9） | openkal-linux 的 NFS 用例在 CI 中运行并通过；mcpp 的 `e2e nfs` 通过；候选 bundle 在 NFS 上构建并运行，装在 NFS 上的 bundle 同样 | G6，B9 |
 | V18 | 失败的说明（D15） | std 预编译失败时，消息含编译器的诊断；UP-18 的诊断带说明 | B8 |
 
 ## 8. 不采用的方案
