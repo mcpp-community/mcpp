@@ -592,10 +592,15 @@ recorded_payload(const Env& env, const XpkgRef& ref) {
 
 std::optional<std::filesystem::path>
 xpkgs_from_compiler(const std::filesystem::path& compilerBin) {
-    for (auto p = compilerBin.parent_path();
-         p.has_parent_path() && p != p.root_path();
-         p = p.parent_path()) {
+    // UP TO THE ROOT, WHICH IS ITS OWN PARENT (SPEC-020 §2.5). Ended where a name equalled its
+    // `root_path`, the walk never ended in an ok image for a compiler outside every store named
+    // beneath a drive (`path:D:/a/_temp/msys64/ucrt64`): `D:/` is its own parent there and its
+    // `root_path` is `/`, and the plan spun here (mcpp#1120, Windows x64 and Arm64).
+    for (auto p = compilerBin.parent_path(); !p.empty();) {
         if (p.filename() == "xpkgs") return p;
+        auto up = p.parent_path();
+        if (up == p) break;
+        p = std::move(up);
     }
     return std::nullopt;
 }

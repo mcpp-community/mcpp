@@ -80,6 +80,22 @@
   BMI for the compiled one, the unit cache served units compiled against the other, and every later
   build failed with `CRC mismatch`. Staging new bytes removes the key, and importers name the staged
   BMI by its bytes.
+- On Windows the released image no longer spins in `Planning` for a toolchain named by a path
+  outside every store (mcpp#1120). The image's standard library reads `D:/` as a volume and its root
+  directory and is its own parent there, while its `root_path` joins the two as POSIX joins names and
+  answers `/`. The walk from a compiler to the store above it ended where a name equalled its
+  `root_path`, so beneath `D:/` it never ended (`MCPP_TOOLCHAIN=path:D:/a/_temp/msys64/ucrt64`, and
+  Arm's GCC on Windows on Arm64). Every walk upward ends where a name is its own parent, a name's root
+  is taken from the path module by the host's rules, and `check_path_identity.sh` refuses
+  `root_path` outside it (SPEC-020 §2.5). The same join had made a path dependency beneath a drive
+  search no workspace above it and an okb in an xlings store name its home without the drive. On
+  Windows the candidate bundle probes a toolchain named by such a path to its end.
+- A toolchain named by path compiles the build programs under a `--target` it builds for (mcpp#1120).
+  Every `--target` refused it as "invalid for the build.mcpp host resolve", also the triple the
+  toolchain builds for anyway (`--target aarch64-windows-gnu` beside Arm's GCC for Windows on Arm64).
+  A target of this machine's architecture and system compiles them with that toolchain, as without
+  `--target`; a toolchain named by path that builds for another machine is refused for them, naming
+  `[toolchain] bootstrap` (SPEC-006 §2.2.1; docs/20).
 
 ### Changed
 

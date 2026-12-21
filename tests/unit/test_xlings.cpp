@@ -352,6 +352,18 @@ UTest metadata_only_husk_is_not_content{"XlingsSiblingPackage/MetadataOnlyHuskIs
     std::filesystem::remove_all(tmp);
 }};
 
+// mcpp#1120: the store above a compiler, found by a walk that ends at the root, which is its own
+// parent. A compiler outside every store is answered by nothing: in an ok image the walk ended where a
+// name equalled its `root_path`, which never held beneath `D:/`, and the plan spun.
+UTest the_store_above_a_compiler_ends_at_the_root{"XlingsStore/TheStoreAboveACompilerEndsAtTheRoot", [] {
+    namespace xp = mcpp::provider::xlings::paths;
+    const std::filesystem::path in = "/h/.xlings/data/xpkgs/xim-x-gcc/16.2.0/bin/g++";
+    expect(eq(xp::xpkgs_from_compiler(in).value_or("-").generic_string(), std::string("/h/.xlings/data/xpkgs")));
+    expect(!xp::xpkgs_from_compiler("/opt/gcc/bin/g++").has_value());
+    expect(!xp::xpkgs_from_compiler("gcc/bin/g++").has_value());
+    expect(!xp::xpkgs_from_compiler("D:/a/_temp/msys64/ucrt64/bin/g++.exe").has_value());
+}};
+
 UTest skips_husk_and_finds_payload_under_other_prefix{"XlingsSiblingPackage/SkipsHuskAndFindsPayloadUnderOtherPrefix", [] {
     auto tmp = make_tempdir("mcpp-husk");
     auto xpkgs = tmp / "xpkgs";

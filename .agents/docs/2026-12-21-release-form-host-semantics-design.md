@@ -5,11 +5,11 @@ status: active
 
 # 发布形态的宿主语义：2026.12.21.1 的跨仓库修正
 
-**日期：** 2026-12-21 · **状态：** 已评审，实施中（修订 13） ·
+**日期：** 2026-12-21 · **状态：** 已评审，实施中（修订 14） ·
 **相关规范：** SPEC-004（§9 第 19 条、特性）、SPEC-014（打包）、SPEC-011（并发与等待的报告）、SPEC-016（目标、提供者与工具链载荷的数据）；
 mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）与 `fs.h` 的 `KAL_INFO_EXECUTABLE` ·
 **相关用法：** docs/04、06、10、20、21、30、32 及其中文对照 ·
-**作为证据的 issue：** mcpp#1113、#1111、#1106（#522 的既有决定）、#1114（mcpp 一侧）、#1115、#1119、xlings#790 ·
+**作为证据的 issue：** mcpp#1113、#1111、#1106（#522 的既有决定）、#1114（mcpp 一侧）、#1115、#1119、#1120、xlings#790 ·
 **相关 PR：** mcpp#1112（复用为 2026.12.21.1 的发布 PR）、mcpplibs/os#40（0.4.19）、mcpplibs/mcpp-index#1114（以任一发布清扫索引）、mcpp-community/setup-mcpp#4、mcpplibs/mwrap#57、openkal-org/openkal-linux#6、#7、#9、mcpplibs/mcpp-index#1121、openkal-org/openkal-platform（0.33.6） ·
 **对照：** 设计 2026-12-18（镜像发布、libxlings 与来源身份）；设计 2026-07-08（扫描后端：一个后端、按工具链选驱动）
 
@@ -29,6 +29,7 @@ mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）�
 | 11 | 2026-12-21 | 本机 e2e 的发现（§5.8「布置名字的库」）：注册表只在声明改变时重新布置，布置规则由所链接的库给出；库改变而入口不变时，已有的偏差无人修正。记录增加 `layout`，较新的库重新布置一次；e2e 用例随之 |
 | 12 | 2026-12-21 | 完整 CI 的两个发现（§5.9）：复制经 openkal 的可执行属性后，openkal-linux 对表外的格式（NFS 等）不声明该属性，NFS 上复制出的程序不能启动，原生与映像相同；openkal-linux 0.28.4 为记录模式的网络与集群格式声明它，0.28.5 再声明链接与第二个名字，openkal-platform 0.33.6 把它纳入版本组，xlings 的 door 写明下限，mcpp 的缺省平台随之，候选 bundle 在 NFSv3 上构建（G6、G7、B9、V20）。bootstrap（2026.12.13.2）的 home 缓存不随 xlings 的版本区分，恢复出的注册表副本只能启动它自己那一版的映像；键写明 xlings 的版本与钉版（B9） |
 | 13 | 2026-12-21 | 完整 CI 与 #1119 的两个发现（§5.10）：映像形态下拆分 BMI 的编译把监督进程当作一个程序启动，图中的 `--self $mcpp` 在映像里是运行器与映像两个词，监督进程只得到运行器，立即结束（`ActualGccMixedCapacityUsesOwnedUnits`，本机可复现）；改为以引擎自己的启动词启动。#1119 并入：从包缓存放置的 BMI 保留了此前在同一位置编译的 BMI 的生产者键，导入者把它当作编译的那一个，单元缓存给出按另一个编译的单元（`CRC mismatch`）；放置新的字节时先删去该键（B10、V21） |
+| 14 | 2026-12-22 | #1120 并入（§5.11，D18、D19）：映像在 Windows 上对存储之外以路径命名的工具链停在规划。映像中的标准库把 `D:/` 读作卷与根目录、它自己的父目录，`root_path` 却合成 `/`；从编译器向上找存储的遍历以「名字等于 `root_path`」结束，在 `D:/` 处不结束。向上的遍历以「名字是它自己的父目录」结束，根取自路径模块，门禁止路径模块之外的 `root_path`；#1115 所述原因随之更正。以路径命名的工具链在 `--target` 为它本来的目标时编译构建程序（B11、G9、V22） |
 | 6 | 2026-12-21 | 实施中的测量写回：V10 在原生与 openkal-musl 的宿主安排下都不成立，os 增加 `fs::remove_tree`（§2 第 9、16 条）；复制的代价按测量写为界（§2 第 13 条）；`config.toml` 的私有模式一处列为例外。#1114 的 mcpp 一侧并入：A1 即 #1113；A4 的机制已测得，构建目录的引擎改为「以角色命名的运行器加映像」（D10、§5.6）；A2、A3 本机不复现，由新发布在索引清扫中的结果决定（WP-H）。配置一侧（B1、C）不在本文。新增 WP-H：mcpp-index 升级到 2026.12.21.1 并清扫验证 |
 
 ## 1. 范围
@@ -256,6 +257,8 @@ libxlings 链接进 mcpp 的进程，它对宿主的调用与 mcpp 自己的在�
 | D16 | setup-mcpp 遇到声明了 mcpp 的检出：所声明的版本装到 home 与项目（检出中 `xlings install`），两处检查；`version` 只能是该版本或 `latest` | 两个作用域按设计分开，action 负责两者一致；`projectScope: false` 的文件不构成项目 |
 | D17 | 两处「同一个问题两个回答」按已写明的一方统一：base 的树下复制在每个宿主上持有 `isolation.cppm` 的规则（逐级检查路径，放进目录如 cp）；okrun 启动记录所指的系统程序时以程序自己的路径为第一个参数，映像仍得名字；mcpp 注册表的入口取 okrun 0.8.4，注册表的记录写明布置名字的库版本，较新的库重新布置一次（§5.8） | 规则早已写明，缺的是一方的实现；程序观察到的第一个参数与直接以路径启动它时相同，shim 才是透明的 |
 | D11 | 发布之后 mcpp-index 升级到 2026.12.21.1，以它的全量清扫（含 ubuntu-26.04 的 llvm 分片）验证；#1114 的 A2、A3 由清扫的结果决定：仍失败则在本轮定位并修正 | 本机不复现，清扫是报告者的环境；结论以测量为准，不以推测修改 |
+| D18 | 名字的根取自路径模块（`path_identity::root`，映像中为 os 的 `fs::root`）；向上的遍历在名字等于它的父目录处结束；`check_path_identity.sh` 拒绝路径模块之外的 `root_path` | 根是它自己的父目录，在任何规则下成立；映像中标准库的 `root_path` 丢卷名，以它为条件的遍历与推导都错 |
+| D19 | 以路径命名的工具链在 `--target` 为本机的架构与系统、且它为该目标构建时编译构建程序；为另一台机器构建时以 `host-tool-toolchain` 拒绝并点名 `bootstrap` | 命名构建本来就用的目标不改变任何事（e2e 295）；目录不是安装解析的写法 |
 
 ## 5. 设计
 
@@ -590,6 +593,46 @@ BMI 编译的单元，此后每次构建都以 `CRC mismatch` 失败（报告：
 报告中两种配置共用一个实例目录的情形未在本树复现（本机：工作区中 a 依赖 mcpplibs.cmdline，b 依赖 a 与
 mcpplibs.os，`build -p a` 与 `build -p b` 得到两个构建目录、两个 cmdline 实例目录）；键的修正对任何「放置的字节替换编译的字节」都成立。**用例**：单元 `BuildStage/AStagedBmiDropsTheProducerKeyOfTheBytesItReplaces`。
 
+### 5.11 存储之外以路径命名的工具链：向上的遍历与名字的根（#1120）
+
+**现象。** 2026.12.20.2 的 bundle 在 Windows x64（MSYS2 UCRT64 的 GCC，`MCPP_TOOLCHAIN=path:D:/a/_temp/msys64/ucrt64`）
+与 Windows on Arm64（Arm 的 GCC，`D:/a/_temp/arm-gcc-*`）上停在 `Planning`，okrun 报告主任务「不在任何等待的调用中」；
+Linux 上同一工程构建成功。
+
+**测量（mcpp#1121，临时的探测 PR）。** 本机 wine 不能复现：openkal-windows 以对目录句柄的 `NtLockFile` 判断锁，wine 9 与
+wine 11 都答「未实现」，home 无法加锁。windows-2025 与 windows-11-arm 上，以 xlings 安装的 GCC（`mingw-gcc` 16.1.0，
+`arm-mingw-gcc` 17.0.0）：留在 store 中时 20.2 与本 PR 的候选都完成规划；复制到 store 之外并以 `D:/…` 命名时，两版、
+两种架构都停住。okrun 进程中一个线程持续运行（240 s 内约 4 分钟处理器时间），没有子进程；debug 日志止于
+`probe: explicit compiler`。以 cdb 对该线程的指令指针取样 12 次，按 20.2 映像的符号表还原，全部落在
+`mcpp::provider::xlings::paths::xpkgs_from_compiler` 与它调用的 `path::__parent_path`、`PathParser::increment`。
+
+**原因。** openkal-llvm-runtime（0.19.1 起）的 libc++ 把「盘符、冒号、分隔符」开头的名字读作卷与根目录：`D:/a` 的
+父目录是 `D:/`，`D:/` 是它自己的父目录；`root_path` 却在非 Win32 的分支里写成 `root_name().append("/")`，按 POSIX 的
+拼接 `"/"` 替换前者，`D:/` 的根成为 `/`。遍历的条件是 `p.has_parent_path() && p != p.root_path()`，在 `D:/` 处恒真。
+本机以同一个 libc++ 的映像（x86_64-openkal，Linux）复现：`D:/a/_temp/gcc-tree/bin` 走到 `D:/` 后不再前进，
+`root_path` 为 `/`；`D:\a\…` 的拼写在 `D:\` 处结束，这是 home 的同形遍历（拼写取自启动器给出的 argv0）未停住的原因。
+#1115 中「`D:/a` 的父目录退到 `D:`、所问的名字失去盘符」的原因是同一个 `root_path`：`resolved` 以它为起点拼接各级名字，
+得到 `/a/…`；SPEC-020 §2.5 的叙述按此更正（v1.3）。
+
+**决定。** D18：名字的根取自路径模块，向上的遍历在名字等于它的父目录处结束（根的定义，在原生与映像中都成立，且保持给定的
+拼写）。引擎中以 `root_path` 判断或推导根的六处随之改正：`xpkgs_from_compiler`（停住的一处）、home 判定便携模式的遍历、
+构建的根目录表（「不是根本身」）、打包时向上找许可文件、path 依赖查找自己的工作区时的上界（以 `/` 为界，`D:` 上的名字
+都不在其下，查找未开始）、升级通道由 okb 的路径推出 xlings 的 home（失去盘符；改为取 `/data/xpkgs/xim-x-mcpp/` 之前的拼写）。
+`check_path_identity.sh` 拒绝路径模块之外的 `.root_path()`。libc++ 的 `root_path` 在 openkal-llvm-runtime 中改正（G9），
+作为它自己的补丁版本发布；openkal-platform 的下一个版本（另一条工作线已发布 0.33.7）取用它，本次发布钉 0.33.6，不级联：
+引擎不再以 `root_path` 判断任何事，这一改正不改变本版的行为。
+
+D19：探测中另一个结果——不写 `--target` 时以路径命名的 GCC 在两种架构上构建并运行带构建程序的工程，写上它本来的三元组
+（`--target aarch64-windows-gnu`、`x86_64-windows-gnu`）时被拒绝：「toolchain spec 'path:…' is invalid for the build.mcpp
+host resolve」。构建程序的宿主解析只认生态的写法，目录交给它只能失败。命名构建本来就用的目标不改变任何事（e2e 295），
+因此 `--target` 为本机的架构与系统、且该工具链为它构建时，构建程序由它编译，与原生构建相同；为另一台机器构建时以
+`host-tool-toolchain` 拒绝并点名 `bootstrap`（SPEC-006 §2.2.1 v0.16）。
+
+**用例。** 候选 bundle 在 Windows 的两种架构上以 `D:/…` 拼写、store 之外的目录命名一个驱动（一个不是编译器的程序），
+规划须在 180 s 内结束并拒绝它；单元 `PathIdentity/ARootIsTheHostsAndItsOwnParent`、
+`XlingsStore/TheStoreAboveACompilerEndsAtTheRoot`、`Upgrade/AWindowsStorePathNamesItsHome`（不再拼接根）；
+e2e 1200「以路径命名的工具链在它本来的目标下编译构建程序」。
+
 ## 6. 实施方案
 
 ### 6.1 工作包与任务
@@ -673,6 +716,8 @@ mcpplibs.os，`build -p a` 与 `build -p b` 得到两个构建目录、两个 cm
 | G5 | openkal-org/openkal-image 0.8.4：启动记录所指的程序以自己的路径为第一个参数（D17）；发布的二进制、GitCode `xlings-res/okrun`、xim-pkgindex 的 `okrun` 条目；mcpp `builtin.toml` 的入口 `okrun@0.8.4` 随 B6 | — | ●（openkal-image#8 合入 6e3c182；0.8.4 已发布，GitCode 已补，xim-pkgindex#2187） |
 | G2 | openkal-org/openkal-linux：`kal_memory_info` 取 §5.1 的定义（0.28.3） | A2 的定义 | ◐（openkal-linux#6） |
 | B10 | mcpp：拆分 BMI 的监督进程以引擎自己的启动词启动；从包缓存放置的 BMI 删去被替换字节的生产者键（#1119）（§5.10） | B9 | ◐ |
+| B11 | mcpp：名字的根取自路径模块、向上的遍历以「名字是它自己的父目录」结束（六处）、门；以路径命名的工具链在它本来的目标下编译构建程序；SPEC-020 v1.3、SPEC-006 v0.16、docs/20 中英文、CHANGELOG；候选 bundle 的 Windows 用例（§5.11） | B10 | ◐ |
+| G9 | openkal-org/openkal-llvm-runtime：OPENKAL 下 `root_path` 取原样的根（卷与根目录），补丁版本；openkal-platform 的下一版取用（§5.11） | — | ○ |
 | G6 | openkal-org/openkal-linux 0.28.4 与 0.28.5：记录模式的网络与集群格式声明可执行属性、链接与第二个名字（§5.9）；GitCode `mcpp-res/openkal-linux`；mcpp-index 条目 | — | ◐（#7 合入 d7353c3、#9 合入 353f2c3，标签与 GitCode 已补；mcpp-index#1121） |
 | G7 | openkal-org/openkal-platform 0.33.6：版本组取 openkal-linux 0.28.5；GitCode、mcpp-index 条目 | G6 发布 | ○ |
 | G8 | openxlings/xlings：door（Linux 上 bundle 的运行器）的清单写明 openkal-linux `>=0.28.5`，发布 2026.12.21.3；GitCode；xim-pkgindex | G6 发布 | ○ |
@@ -747,6 +792,7 @@ mcpp 只有 P5 运行一次完整集合。P5 之前，B1 以本地的原生构�
 | V19 | 启动记录的第一个参数（D17） | 经注册表的名字启动的 CMake 配置一个工程；本机 e2e「库包向其他构建系统描述自己」通过 | G5，F3 |
 | V20 | 网络卷（§5.9） | openkal-linux 的 NFS 用例在 CI 中运行并通过；mcpp 的 `e2e nfs` 通过；候选 bundle 在 NFS 上构建并运行，装在 NFS 上的 bundle 同样 | G6，B9 |
 | V21 | 监督进程与放置的 BMI（§5.10） | release 形态的 `ActualGccMixedCapacityUsesOwnedUnits` 通过；放置新字节删去旧键、相同字节保留 | B10 |
+| V22 | 存储之外以路径命名的工具链（§5.11） | 候选 bundle 在 windows-x86_64 与 windows-aarch64 上对 `D:/…` 命名的驱动在 180 s 内结束规划；e2e 1200 通过；探测 PR 中报告者的工程以 store 之外的 GCC 完成规划 | B11 |
 | V18 | 失败的说明（D15） | std 预编译失败时，消息含编译器的诊断；UP-18 的诊断带说明 | B8 |
 
 ## 8. 不采用的方案

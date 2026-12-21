@@ -145,15 +145,18 @@ std::filesystem::path portable_root() {
         //      Creating a nested xlings sandbox inside the xpkgs directory
         //      breaks toolchain installation (nested XLINGS_HOME) and loses
         //      installed toolchains when the mcpp package version is upgraded.
+        // Up to the root, which is its own parent (SPEC-020 §2.5): an ok image answers `/` for the
+        // `root_path` of `D:/`, and a walk that ended there did not end (mcpp#1120).
         bool disqualified = false;
-        for (auto p = candidate;
-             p.has_parent_path() && p != p.root_path();
-             p = p.parent_path()) {
+        for (auto p = candidate; !p.empty();) {
             if (p.filename() == "target") { disqualified = true; break; }
             if (p.filename() == "xpkgs") {  // provider-boundary-ok: mcpp.home sits below the port (the adapter imports it)
                 auto parent = p.parent_path().filename().string();
                 if (parent == "data") { disqualified = true; break; }
             }
+            auto up = p.parent_path();
+            if (up == p) break;
+            p = std::move(up);
         }
         if (!disqualified)
             return candidate;

@@ -1519,7 +1519,7 @@ std::vector<std::string> collect_bundled_licenses(const std::vector<ResolvedDep>
                 ec = mcpp::libs::copy::file(src, dst);
                 found = true;
             }
-            if (dir == dir.root_path()) break;
+            if (dir.parent_path() == dir) break;   // a root is its own parent (SPEC-020 §2.5)
             dir = dir.parent_path();
         }
         if (!found) without.push_back(d.soname);

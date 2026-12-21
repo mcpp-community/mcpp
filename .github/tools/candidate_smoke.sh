@@ -11,7 +11,8 @@
 # and the candidate then builds it over that home. The okb: this host's runner of the bundle runs
 # it and it answers the version, and placed in an xlings store it reads its channel as xlings. With
 # CANDIDATE_NETWORK_DIR, a directory on a network volume, a project there builds and runs, and the
-# bundle installed there builds it as well.
+# bundle installed there builds it as well. On Windows a toolchain named by a path outside every
+# store is probed to its end (mcpp#1120).
 set -euo pipefail
 fail() { echo "candidate: $*" >&2; exit 1; }
 
@@ -99,6 +100,24 @@ else
     || { cat "$work/spaced.log"; fail "a project under a path with a space did not build and run"; }
   grep -q 'hello from the candidate' "$work/spaced.log" || { cat "$work/spaced.log"; fail "the spaced project's output is missing"; }
   echo "candidate: a project under a path with a space built and ran"
+
+  # A toolchain named by a path outside every store, spelled with `/` after its drive (mcpp#1120):
+  # the plan walks the compiler's ancestors to the drive's root and goes on. The image's walk ended
+  # where a name equalled its `root_path`, which beneath `D:/` it never did, and the plan spun
+  # without end. The driver here is a program that is no compiler, so the plan ends refusing it.
+  if [[ "$os" == windows ]]; then
+    named="$work/named-by-path"
+    mkdir -p "$named/bin"
+    cp "$(cygpath -u "$SYSTEMROOT")/System32/hostname.exe" "$named/bin/g++.exe"
+    set +e
+    ( cd "$project" && MCPP_TOOLCHAIN="path:$(cygpath -m "$named")" timeout 180 env -u MCPP_HOME "$prefix/bin/mcpp$exe" build ) \
+      > "$work/named.log" 2>&1
+    rc=$?
+    set -e
+    [[ $rc -ne 124 ]] || { cat "$work/named.log"; fail "a toolchain named by a path outside every store: the plan did not end in 180 s"; }
+    [[ $rc -ne 0 ]] || { cat "$work/named.log"; fail "a driver that is no compiler was accepted"; }
+    echo "candidate: a toolchain named by a path outside every store is probed to its end (exit $rc)"
+  fi
 
   # The image and the end of a run (V4): Ctrl-C reaches the program the image started, and a
   # termination of mcpp alone does not leave it behind. POSIX hosts; a job of its own process group,

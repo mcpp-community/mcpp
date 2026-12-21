@@ -77,6 +77,12 @@ std::filesystem::path opened(const std::filesystem::path& p);
 // The physical spelling of a path, for a diagnostic only; the address when it cannot be read.
 std::string describe(const std::filesystem::path& p);
 
+// The root a name begins with, by the host's rules (SPEC-020 §2.5): `D:/` for `D:/a` on Windows,
+// `/` for `/a`, empty for a relative name. Not the standard library's `root_path`, which in an ok
+// image answers `/` for `D:/a`: the root directory without the volume (mcpp#1120). A walk upward
+// needs no root: it ends where a name is its own parent.
+std::filesystem::path root(const std::filesystem::path& p);
+
 // A path as a document writes it: the way from the directory `base` to `target`, both taken as
 // addresses (`given`), by spelling alone (`.` for `base` itself, `..` for each level up), with
 // `/` separators on every host. nullopt when there is no way from one to the other by names:
@@ -120,9 +126,10 @@ bool present(const fs::path& p) {
 
 // A NAME'S ROOT, PARENT AND COMPONENTS IN THE HOST'S RULES. A native build's standard library
 // reads names by the rules of the system it was built for, which is the host's; an ok image's
-// reads them by POSIX's on every system, where `D:/a` has no root and its parents end at `D:`, so
-// there they are mcpplibs.os's (mcpp#1115 W1: asked whether a directory lay within another on
-// Windows, the walk reached `/a/...`, a name without its drive).
+// is built for one system everywhere: it reads `D:/` as a volume and its root directory, and its
+// `root_path` joins the two as POSIX joins names, so `D:/a`'s root is `/` (mcpp#1115 W1: asked
+// whether a directory lay within another on Windows, the walk reached `/a/...`, a name without its
+// drive; mcpp#1120 measured the join). There they are mcpplibs.os's.
 fs::path root_of(const fs::path& p) {
     if constexpr (mcpplibs::os::is_image) return ofs::from_utf8(ofs::root(p));
     else return p.root_path();
@@ -278,6 +285,8 @@ std::string describe(const fs::path& p) {
     if (!present(at)) return text(at);
     return text(ofs::canonical(at));
 }
+
+fs::path root(const fs::path& p) { return root_of(p); }
 
 std::optional<std::string> document(const fs::path& target, const fs::path& base) {
     const auto way = given(target).lexically_relative(given(base));

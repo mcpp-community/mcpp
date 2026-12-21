@@ -691,6 +691,13 @@ development, say, which has to be able to fail without stopping the program that
 chose it. With no `bootstrap` the behaviour is unchanged: a native build uses
 its own toolchain, and a cross build resolves a host one.
 
+A `--target` of this machine's architecture and system is no cross build for the
+build programs: a toolchain named by path that builds for it compiles them, as
+it does without `--target` (2026.12.21.1+). `--target aarch64-windows-gnu` beside
+Arm's GCC for Windows on Arm64 names the target that GCC builds for anyway. A
+toolchain named by path that builds for another machine cannot compile programs
+that run here, and the refusal names `bootstrap`.
+
 ### `{ configure = "build.mcpp" }` — the build program states the toolchain (2026.10.1.3+)
 
 A toolchain a manifest cannot express — parts from several places, a vendor
