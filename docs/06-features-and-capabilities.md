@@ -151,7 +151,7 @@ simd       = { sources = ["src/simd/**"], flags = [
   package's own compile when the feature is active — exactly like `[targets.*]
   defines` — and reaches its consumers, restricted by convention to the package's
   **own** namespaced macros.
-- `include_dirs` (mcpp 2026.12.21.1+) are the package's include directories while the
+- `include_dirs` (mcpp 2026.12.22.1+) are the package's include directories while the
   feature is active, written as `[build] include_dirs` writes them. They join the
   package's own entries after them, features in name order, each directory once, and from
   then on are the package's entries: the same expansion, `private_include_dirs` withholds

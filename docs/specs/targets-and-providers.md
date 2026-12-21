@@ -7,7 +7,7 @@
 | 状态 | 评审中 v1.13 |
 | 版本 | 1.13 |
 | 最后修改 | 2026-12-21 |
-| 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1；v1.12 条款 mcpp >= 2026.12.20.1；v1.13 条款 mcpp >= 2026.12.21.1 |
+| 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1；v1.12 条款 mcpp >= 2026.12.20.1；v1.13 条款 mcpp >= 2026.12.22.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`、`.agents/docs/2026-11-09-target-model-design.md`、`.agents/docs/2026-11-10-cross-platform-ecosystem-design.md`、`.agents/docs/2026-11-12-ecosystem-architecture-optimization-design.md`、`.agents/docs/2026-11-22-kernel-interface-and-derived-state-ecosystem-design.md` |
 | 相关 issue | mcpp#911、mcpp#913 |
 | 相关规范 | [SPEC-001](package-identity.md)（引用文法）、[SPEC-002](target-side.md)（层与能力）、[SPEC-013](platforms.md)（平台的语句）、[SPEC-014](packaging.md)（打包）、[SPEC-015](target-sets.md)（目标集合） |
@@ -317,4 +317,4 @@
 | 1.9 | 2026-11-23 | mcpp 2026.11.23.1（设计 2026-11-22 §3.4、§3.17）：系统表的 `kernel-abi`（测量、载荷布局、包）与 `interfaces`；`MCPP_KERNEL_ABI_INTERFACES` 在系统供给该层时取系统表的 `interfaces`；裸机行的 `--target` 取 `clang-triple`，平台定义的裸机行不写机器描述时也给出目标（mcpp#1006）；平台定义的行取其提供者的 `linkage` |
 | 1.11 | 2026-12-13 | `[package] observes = ["mcpp:kernel-abi"]`：构建程序被告知该层而不需求它；`MCPP_KERNEL_ABI` 与 `MCPP_KERNEL_ABI_PROVIDER` |
 | 1.12 | 2026-12-20 | mcpp 2026.12.20.1（设计 2026-12-18 §11.1）：`aarch64-windows-msvc` 为 preview 行；宿主 `windows-aarch64` 的缺省工具链；`aarch64-windows-musl` 不能实现的理由；`aarch64-windows-gnu` 上与 gcc 配对的 `mingw-gcc-aarch64` 提供者（§2.2；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`）；平台陈述的工具链载荷 `[[platform.payload]]`，先于内置条目被询问（§5；unit `PlatformManifest/APayloadIsRead`、`PlatformMerge/APlatformsPayloadIsReadBeforeTheTable`，e2e `targets/1108 a platform states the package its toolchain is`）；皆不可得时取与声明的族配对的候选，以路径指名的工具链不因此被拒绝（§4 第 4 条；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`） |
-| 1.13 | 2026-12-21 | mcpp 2026.12.21.1（设计 2026-12-21 D5）：§5 载荷的工具按角色，角色 `scan-deps`，载荷条目的 `tools`（emsdk 写明 `scan-deps`、`ar`、`ranlib`）；扫描后端的三种驱动由一个组装器给出，规划与构建共用，MSVC 在规划时扫描，程序驱动的记录取自标准输出（unit `P1689Scan/*`；e2e `modules/1197`） |
+| 1.13 | 2026-12-21 | mcpp 2026.12.22.1（设计 2026-12-21 D5）：§5 载荷的工具按角色，角色 `scan-deps`，载荷条目的 `tools`（emsdk 写明 `scan-deps`、`ar`、`ranlib`）；扫描后端的三种驱动由一个组装器给出，规划与构建共用，MSVC 在规划时扫描，程序驱动的记录取自标准输出（unit `P1689Scan/*`；e2e `modules/1197`） |

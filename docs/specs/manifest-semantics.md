@@ -5,10 +5,10 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.39 |
-| **最后修改** | 2026-12-21 |
+| **版本** | 1.40 |
+| **最后修改** | 2026-12-22 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38、v1.39 条款 mcpp >= 2026.12.21.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -136,13 +136,17 @@
 
 `linkage = "static" | "shared"` 与 `kind` 并列,可写在 `[targets.<name>]` 与其按行形式中,
 陈述库目标的**默认**链接形态:它不收窄可选形态的集合,只在消费者没有陈述时给出答案。
-形态按以下顺序决定,前者优先:根工程依赖边上的 `linkage`,根工程写下的
-`dependency_linkage`,包的 `linkage`,`static`。与包默认值不同的显式陈述**必须**被遵从,
+形态按以下顺序决定,前者优先:工程依赖边上的 `linkage`,根工程写下的
+`dependency_linkage`,包的 `linkage`,`static`。工程是根包与这次构建包含的工作空间成员,成员被选中或被另一成员
+带入构建均属之;同一配置中工程对一个包的两条不同陈述**必须**被拒绝并点名双方;工程之外的包(索引、git、
+工作空间之外的路径依赖)依赖边上的 `linkage` **必须**被报告并忽略。与包默认值不同的显式陈述**必须**被遵从,
 且不得记为降级;实现**必须**输出一条同时点名两条陈述的信息。同一张表中 `kind = "shared"`
 与 `linkage` 并存、一行同时陈述 `kind` 与 `linkage`、`linkage` 写在程序目标上,均**必须**
 被拒绝;按行合并时后命中的陈述替换先前的陈述,无论两者各是 `kind` 还是 `linkage`。
 
-**状态:已实现**(mcpp 2026.9.14.2;`linkage` 为 2026.9.15.2;多个命中的条件表按具体程度生效为 2026.9.28.2,mcpp#728)。
+**状态:已实现**(mcpp 2026.9.14.2;`linkage` 为 2026.9.15.2;多个命中的条件表按具体程度生效为 2026.9.28.2,mcpp#728;
+被带入构建的工作空间成员的陈述为 2026.12.22.1,mcpp#1122,v1.40;此前只有根与被选中的成员陈述,同一工作空间的形态随
+选择而变)。
 
 按行形式也可以陈述程序目标或入口目标的起点(§14):`main`(文件或 `{ from }`)与
 `start`。一行要么陈述库的形态(`kind` 或 `linkage`),要么陈述起点,两者并存**必须**被拒绝;
@@ -1136,7 +1140,7 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 4. 一个目录若顶替另一个包的头文件(兼容层),它对整个程序是排他的,由 `provides` 与能力的排他检查表达,不由目录的
    传播范围表达。
 
-**状态:已实现**(第 1 条的 `sources`、`defines`、`flags` 见 mcpp 0.0.95、0.0.101;`include_dirs` mcpp 2026.12.21.1,v1.39)。
+**状态:已实现**(第 1 条的 `sources`、`defines`、`flags` 见 mcpp 0.0.95、0.0.101;`include_dirs` mcpp 2026.12.22.1,v1.39)。
 
 ## 变更记录
 
@@ -1179,6 +1183,7 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.35 | 2026-12-16 | mcpp 2026.12.18.1(mcpp#1071):新增 §8.3 互斥特性组(`[feature-mutex-groups.*]`、`[target.<selector>.feature-mutex-groups.*]`、`override = true` 裁决与 `[decisions]`,延迟 `[feature-deps]` 展开与五类拒绝记号);§12 第 3 条补充根级 `override = true` 的相对 `path` 锚点与同源不同 `features` 条目保留规则;§7 补第 26 条判据。 |
 | 1.36 | 2026-12-18 | mcpp 2026.12.20.1:§8.2 的值域可以含「未定义」,写作 `false`;未定义的宏不写 `-D`,对缺省为值的宏写 `false` 是 `define-value`(mcpp#1096);§9 第 4 条:`[workspace.build]` 与 `[build]` 由同一个读取函数读取,类型不对是加载错误(mcpp#1091);§9 第 1 条:经 `path` 到达而不属于构建所在工作空间的成员,按它自己的工作空间继承(mcpp#1099);§9 第 17 条:构建程序的输出目录进入实例摘要(mcpp#1101);§9 第 25 条:依赖头目录的属性由来源决定(mcpp#1095);§9 第 12 条:`[indices]` 的覆盖项(mcpp#1080);§18:特性向依赖的转发成文,`forward` 中不是 `<依赖>/<特性>` 的记号在加载时被拒绝。 |
 | 1.37 | 2026-12-19 | mcpp 2026.12.20.1(设计 2026-12-18 §5.7):新增 §4.9,`[xlings.dependencies]` 为规范表名,`[xlings.workspace]` 是同一张表的早先名字;`subos = { path }` 以 xlings 的工程文件为环境,实现不写该文件与锁,状态随 provider;根目录的 `xlings.toml` 不被猜测采用。§17 第 2 条随之更正。 |
-| 1.38 | 2026-12-21 | mcpp 2026.12.21.1:§9 第 19 条:系统不告知内存时执行器不等待,`auto` 与未写明的并发数只由处理器给出,未知的内存不读作没有内存,并以 `build/memory` 说明;此前 ok 映像(mcpplibs.os 0.4.19 之前不告知映像内存)一次只运行一个编译器。 |
-| 1.39 | 2026-12-21 | mcpp 2026.12.21.1(设计 2026-12-21 D7):新增 §19 特性的贡献:特性表接受 `[build]` 中可叠加且只说包自己的树的键,`include_dirs` 在其中;特性启用时并入包的 `include_dirs`,与 `defines` 由同一个启用集合决定。§9 第 19 条:处理器与内存是程序被允许使用的量,`--verbose` 写出预算的来源。 |
+| 1.38 | 2026-12-21 | mcpp 2026.12.22.1:§9 第 19 条:系统不告知内存时执行器不等待,`auto` 与未写明的并发数只由处理器给出,未知的内存不读作没有内存,并以 `build/memory` 说明;此前 ok 映像(mcpplibs.os 0.4.19 之前不告知映像内存)一次只运行一个编译器。 |
+| 1.39 | 2026-12-21 | mcpp 2026.12.22.1(设计 2026-12-21 D7):新增 §19 特性的贡献:特性表接受 `[build]` 中可叠加且只说包自己的树的键,`include_dirs` 在其中;特性启用时并入包的 `include_dirs`,与 `defines` 由同一个启用集合决定。§9 第 19 条:处理器与内存是程序被允许使用的量,`--verbose` 写出预算的来源。 |
+| 1.40 | 2026-12-22 | mcpp 2026.12.22.1(设计 2026-12-21 D20,mcpp#1122):§3.1.1 链接形态由工程陈述,工程是根包与这次构建包含的工作空间成员(被选中或被带入);此前被另一成员带入的成员与第三方包同等,它的陈述被忽略,形态随 `-p` 与 `--workspace` 而变。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |

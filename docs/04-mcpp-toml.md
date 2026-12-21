@@ -997,7 +997,7 @@ linkage = "shared"                   # the form a silent consumer receives
 linkage = "shared"                   # the same, on the rows the selector matches
 ```
 
-- The form is decided, most specific statement first, by the root's
+- The form is decided, most specific statement first, by the project's
   `linkage` on the dependency's edge, the root's `dependency_linkage` when it
   is written (in `[build]` or in the active profile), the package's
   `linkage`, and `static`.
@@ -1028,10 +1028,15 @@ error. `mcpp why deps` reports each dependency's form and the reason for it:
 `row-kind`, `packaged`, `no-sources`, `prebuilt-inputs`, `no-loader` or
 `static-libc` (2026.9.14.2+).
 
-A per-dependency `linkage` is honoured **only in the root project's**
-`[dependencies]`. A package deep in the graph does not get to decide how the
-final program is laid out; one that genuinely must be a single shared copy says
-so on its own target instead.
+A per-dependency `linkage` is honoured **only in the project's**
+`[dependencies]`: the root's, and in a workspace those of every member the
+build holds, whether the command selected it or another member reached it
+(2026.12.22.1+; before, a member reached through another member was read as a
+dependency, and one workspace built a package in one form under `-p` and in the
+other under `--workspace`). Two different statements about one package are
+refused, naming both. A package outside the project does not get to decide how
+the final program is laid out, and its request is reported and ignored; one
+that genuinely must be a single shared copy says so on its own target instead.
 
 #### A static package under a shared library *(mcpp 2026.9.16.1+)*
 
@@ -1242,11 +1247,11 @@ core count on a heterogeneous CPU (a 13900K is 8 P-cores + 16 E-cores, so its 32
 threads are not 32 equal workers) and clamps that by free memory, because a
 single module interface compile peaks at 0.5–1.0 GB. Where the system does not
 tell the memory, the processors alone give the count, and the build says so
-(`build/memory`, 2026.12.21.1+; before it, an unknown memory read as none and one
+(`build/memory`, 2026.12.22.1+; before it, an unknown memory read as none and one
 compiler ran at a time, which an ok image of 2026.12.20.1 and 2026.12.20.2 met:
 mcpplibs.os before 0.4.19 told an image no memory). The processors and the memory
 are what this program is allowed, the same in the native mcpp and its ok image
-(2026.12.21.1+): on Linux the processors it may run on (its affinity mask)
+(2026.12.22.1+): on Linux the processors it may run on (its affinity mask)
 bounded by its control groups' CPU quota, and the memory bounded by their
 limits, with a group's reclaimable file cache not counted as used.
 `mcpp build --verbose` states the figures, the budget and the one that bounds it
@@ -1378,7 +1383,7 @@ module interface compile peaks at 0.5–1.0 GB (above). The value is taken from
 is reported and the next one holds. The available memory is what this program
 can be given now: on Linux the kernel's estimate, or a control group's limit less
 its working set where smaller, so a group's file cache does not hold compilers
-back (2026.12.21.1+). Where the system does not tell the available
+back (2026.12.22.1+). Where the system does not tell the available
 memory, the executor does not wait, and the build says so (`build/memory`). After a minute below it the executor says so
 on standard error and starts the compiler: memory that no compiler of this machine
 holds would be waited for forever ([SPEC-004 §9](specs/manifest-semantics.md)

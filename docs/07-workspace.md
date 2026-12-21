@@ -645,11 +645,17 @@ member that several members use is compiled once.
   and each switch recompiled it, mcpp#953).
 - **The root's declarations.** Each selected member declares as the root did
   when it was planned alone: its `path` or `git` override of a dependency wins
-  over another package's declaration, `linkage` on its dependency edges is
-  honoured, and its registry dependencies are considered for the index
-  refresh (2026.9.30.2+). Two selected members that disagree about one
-  dependency's checkout (its kind or its reference) or its link form are
-  refused, naming both. See
+  over another package's declaration, and its registry dependencies are
+  considered for the index refresh (2026.9.30.2+). Two selected members that
+  disagree about one dependency's checkout (its kind or its reference) are
+  refused, naming both.
+- **Link forms are the workspace's.** `linkage` on a member's dependency edge
+  is honoured whether the command selected the member or another member
+  reached it, so `-p X`, a build in X's directory and `--workspace` give a
+  package one form (2026.12.22.1+; before, a reached member's request was
+  reported as ignored). Two members that ask for two forms of one package are
+  refused, naming both, a selected one and a reached one alike. A package
+  outside the workspace states no form. See
   [05 — When two declarations of one dependency disagree](05-dependencies.md#when-two-declarations-of-one-dependency-disagree).
 - **Hooks.** The `[hooks]` of every selected member run around the build, in
   member order.

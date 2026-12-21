@@ -4,7 +4,7 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [2026.12.21.1] - 2026-12-21
+## [2026.12.22.1] - 2026-12-22
 
 ### Fixed
 
@@ -96,6 +96,13 @@
   A target of this machine's architecture and system compiles them with that toolchain, as without
   `--target`; a toolchain named by path that builds for another machine is refused for them, naming
   `[toolchain] bootstrap` (SPEC-006 §2.2.1; docs/20).
+- In a workspace a dependency takes one link form whichever members a command selects (mcpp#1122).
+  `linkage` on a member's dependency edge was honoured only when the command selected that member;
+  a member another member reached was read as a dependency and its request reported as ignored, so
+  `-p X` and `--workspace` built one package in two forms (a library a shared member keeps to itself
+  became a shared library of its own under `-p`). Link forms are the project's: the root and every
+  member the build holds state them, and two different statements about one package are refused,
+  naming both. A package outside the workspace states none (SPEC-004 §3.1.1 v1.40; docs/04, 05, 07).
 
 ### Changed
 

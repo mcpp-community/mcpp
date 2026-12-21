@@ -426,16 +426,18 @@ static std::expected<void, std::string> step13_link_forms(PrepareState& state, B
     {
         namespace lf = mcpp::build::linkage_form;
 
-        // A non-root edge that writes the key gets its request IGNORED, and
-        // says so — a silently dropped knob is how a knob becomes decoration.
-        // A selected workspace member's edges are the root's, and honoured.
+        // An edge of a package outside the project that writes the key gets its
+        // request IGNORED, and says so — a silently dropped knob is how a knob
+        // becomes decoration. The members of the root's workspace are the
+        // project, selected or reached (`statesLinkForms`), and honoured.
         for (std::size_t i = 1; i < state.packages.size(); ++i) {
-            if (state.packages[i].selectedMember) continue;
+            if (state.statesLinkForms(i)) continue;
             for (auto const& [depName, spec] : state.packages[i].manifest.dependencies)
                 if (!spec.linkage.empty())
                     mcpp::diag::warning("build/dependency-linkage", std::format(
-                        "'{}' asks for dependency '{}' to be linked as '{}'; only "
-                        "the root project decides link forms, so this is ignored",
+                        "'{}' asks for dependency '{}' to be linked as '{}'; link forms "
+                        "are the project's (the root and the members of its workspace), "
+                        "so this is ignored",
                         state.packages[i].manifest.package.name, depName, spec.linkage));
         }
 

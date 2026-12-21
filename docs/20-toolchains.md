@@ -614,7 +614,7 @@ MCPP_TOOLCHAIN=path:/opt/llvm-trunk mcpp build
 two is present, and the version, the target triple, the standard library and
 whether `import std` is available are read from the driver itself. The tools
 beside them are found as `<prefix><tool>`, then `llvm-<tool>`, then `<tool>`;
-`tools` names any the tree does not have. `scan-deps` (2026.12.21.1+) is the
+`tools` names any the tree does not have. `scan-deps` (2026.12.22.1+) is the
 program that writes a unit's P1689 record on its standard output, given
 clang-scan-deps' command line; unstated, it is `clang-scan-deps` beside a clang
 driver. A payload states the same table of itself, in its descriptor
@@ -693,7 +693,7 @@ its own toolchain, and a cross build resolves a host one.
 
 A `--target` of this machine's architecture and system is no cross build for the
 build programs: a toolchain named by path that builds for it compiles them, as
-it does without `--target` (2026.12.21.1+). `--target aarch64-windows-gnu` beside
+it does without `--target` (2026.12.22.1+). `--target aarch64-windows-gnu` beside
 Arm's GCC for Windows on Arm64 names the target that GCC builds for anyway. A
 toolchain named by path that builds for another machine cannot compile programs
 that run here, and the refusal names `bootstrap`.
@@ -1051,7 +1051,7 @@ the NDK itself declares in `meta/platforms.json`.
 
 emsdk keeps `em++` in `emscripten/` and LLVM's programs in `bin/`, so neither
 its scan program nor its archiver is beside its frontend. Its built-in entry
-states both by role (2026.12.21.1+): `scan-deps` is `emscripten/emscan-deps`
+states both by role (2026.12.22.1+): `scan-deps` is `emscripten/emscan-deps`
 (emsdk 4.0.3 and later), clang-scan-deps given em++'s command line, and `ar`
 and `ranlib` are the payload's `bin/llvm-ar` and `bin/llvm-ranlib`. The
 `wasm32-emscripten` row therefore scans each unit as the other clang rows do,

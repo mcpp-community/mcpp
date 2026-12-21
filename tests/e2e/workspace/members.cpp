@@ -1,6 +1,7 @@
 // Which members a command takes: a workspace built from its root, `run -p` and `build -p` by
 // package and by directory, a selected member that declares as the root, a repeated `-p`, and
-// `run` with one member and `--exclude` (formerly tests/e2e/35, 122, 806, 850, 852, 853).
+// `run` with one member and `--exclude`; the members a build holds state link forms
+// (formerly tests/e2e/35, 122, 806, 850, 852, 853; 1201).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -233,7 +234,7 @@ E2E members{"members", s::home_fixture, [] {
             shared = shared || n.starts_with("liblibs.so") || (n.starts_with("liblibs") && n.ends_with(".dylib")) || n == "libs.dll" || n == "liblibs.dll";
         }
         expect(fatal(shared)) << "D: the dependency is not a shared library beside the member's program: " << s::text(r);
-        expect(fatal(s::lacks(s::text(r), "only the root project decides link forms"))) << "D: the member's request was reported as ignored";
+        expect(fatal(s::lacks(s::text(r), "asks for dependency 'libs'"))) << "D: the member's request was reported as ignored";
         expect(fatal(output_of(tool) == "7")) << "D: the program does not run";
         expect(fatal(e2e::contains(s::text(r), "index: libs:"))) << "F: the index refresh did not consider the member's own dependency: " << s::text(r);
 
@@ -252,6 +253,61 @@ E2E members{"members", s::home_fixture, [] {
             << "E: the refusal does not name both members and both forms: " << e;
         r = ws3.mcpp({"build", "-p", "tool2"});
         expect(fatal(e2e::succeeded(r))) << "E: one member alone did not build: " << s::text(r);
+    };
+
+    "1201 a member another member reaches states its dependencies link forms"_test[s::elf] = [] {
+        // mcpp#1122, design 2026-12-21 §5.12. A shared member `halo` keeps `quill` static in its own
+        // image while the workspace's default is shared; `host` reaches `halo`. A: `-p halo-host`
+        // honours halo's request, with no report of it as ignored: `epcd` is a shared library and
+        // `quill` is not. B: `--workspace` gives the same forms. C: the selected member asking the
+        // other form of `quill` is refused, naming both members. D: a package outside the
+        // workspace that states a form is reported and ignored, and the workspace's default holds.
+        s::project ws({
+            {"mcpp.toml", "[workspace]\nmembers = [\"core\", \"host\"]\n\n[workspace.build]\ndependency_linkage = \"shared\"\n"},
+            {"third_party/epcd/mcpp.toml", "[package]\nname    = \"epcd\"\nversion = \"0.2.1\"\n\n[targets.epcd]\nkind = \"lib\"\n"},
+            {"third_party/epcd/src/epcd.cpp", "int epcd_value() { return 3; }\n"},
+            {"third_party/quill/mcpp.toml", "[package]\nname    = \"quill\"\nversion = \"13.1.0\"\n\n[targets.quill]\nkind = \"lib\"\n"},
+            {"third_party/quill/src/quill.cpp", "int quill_value() { return 4; }\n"},
+            {"core/mcpp.toml", "[package]\nname    = \"halo\"\nversion = \"0.1.0\"\n\n[targets.halo]\nkind = \"shared\"\n\n[dependencies]\n"
+                               "epcd  = { path = \"../third_party/epcd\" }\nquill = { path = \"../third_party/quill\", linkage = \"static\" }\n"},
+            {"core/src/halo.cpp", "int epcd_value();\nint quill_value();\nint halo_value() { return epcd_value() + quill_value(); }\n"},
+            {"host/mcpp.toml", "[package]\nname    = \"halo-host\"\nversion = \"0.1.0\"\n\n[targets.halo-host]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n\n"
+                               "[dependencies]\nhalo = { path = \"../core\" }\n"},
+            {"host/src/main.cpp", "#include <cstdio>\nint halo_value();\nint main() { std::printf(\"%d\\n\", halo_value()); }\n"},
+        });
+        auto shared = [&](std::string_view name) { return !s::find_files(ws.at("target"), std::format("lib{}\\.so.*", name)).empty(); };
+        auto forms = [&](std::string_view leg, const e2e::outcome& r) {
+            expect(fatal(e2e::succeeded(r))) << leg << ": the workspace did not build: " << s::text(r);
+            expect(fatal(s::lacks(s::text(r), "asks for dependency 'quill'"))) << leg << ": halo's request was reported as ignored: " << s::text(r);
+            expect(fatal(shared("epcd"))) << leg << ": epcd is not a shared library under the workspace's default";
+            expect(fatal(!shared("quill"))) << leg << ": quill is a shared library although halo states it static";
+            expect(fatal(output_of(bin_of(ws.at("target"), "halo-host")) == "7")) << leg << ": the program does not run";
+        };
+        forms("A", ws.mcpp({"build", "-p", "halo-host"}));
+        fs::remove_all(ws.at("target"));
+        forms("B", ws.mcpp({"build", "--workspace"}));
+
+        const auto host = ws.read("host/mcpp.toml");
+        ws.write("host/mcpp.toml", host + "quill = { path = \"../third_party/quill\", linkage = \"shared\" }\n");
+        auto r = ws.mcpp({"build", "-p", "halo-host"});
+        expect(fatal(failed(r))) << "C: two members asking two forms of quill were accepted: " << s::text(r);
+        const auto c = s::text(r);
+        expect(fatal(s::has_line(c, "quill' is to be linked as '(shared|static)' by '(halo|halo-host)' and as '(shared|static)' by '(halo|halo-host)'")
+                     && e2e::contains(c, "'halo'") && e2e::contains(c, "'halo-host'")))
+            << "C: the refusal does not name both members and both forms: " << c;
+        ws.write("host/mcpp.toml", host);
+
+        ws.write("third_party/fmtlite/mcpp.toml", "[package]\nname    = \"fmtlite\"\nversion = \"1.0.0\"\n\n[targets.fmtlite]\nkind = \"lib\"\n");
+        ws.write("third_party/fmtlite/src/fmtlite.cpp", "int fmt_width() { return 0; }\n");
+        ws.write("third_party/quill/mcpp.toml", ws.read("third_party/quill/mcpp.toml") + "\n[dependencies]\nfmtlite = { path = \"../fmtlite\", linkage = \"static\" }\n");
+        ws.write("third_party/quill/src/quill.cpp", "int fmt_width();\nint quill_value() { return 4 + fmt_width(); }\n");
+        fs::remove_all(ws.at("target"));
+        r = ws.mcpp({"build", "--workspace"});
+        expect(fatal(e2e::succeeded(r))) << "D: the workspace did not build: " << s::text(r);
+        expect(fatal(s::has_line(s::text(r), "'quill' asks for dependency 'fmtlite' to be linked as 'static'; link forms are the project's")))
+            << "D: quill's request was not reported as ignored: " << s::text(r);
+        expect(fatal(shared("fmtlite"))) << "D: fmtlite did not take the workspace's default";
+        expect(fatal(!shared("quill"))) << "D: quill is a shared library although halo states it static";
     };
 
     "852 a repeated dash p selects every member it names"_test[s::unix_shell] = [] {

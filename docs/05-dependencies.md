@@ -258,9 +258,11 @@ its own root, so a member's `path` override of a dependency that another
 package requests by `version` wins, with the warning above. Two selected
 members that declare one identity by two kinds, or by two references of one
 kind, are refused, naming both: one configuration builds one checkout of a
-package. The same holds for `linkage`
-on a selected member's dependency edges, which is honoured, and refused when
-two selected members ask for two forms of one package.
+package. `linkage` is the project's rather than the selection's: it is honoured
+on the edges of every member the build holds, selected or reached through
+another member, and two members that ask for two forms of one package are
+refused, naming both (2026.12.22.1+; before, only the selected members' edges
+were read).
 
 **A later edge that asks more features (mcpp 2026.11.7.1+).** A package is
 built with the union of the features its edges ask. When an edge reaches a

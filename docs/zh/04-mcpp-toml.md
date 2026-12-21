@@ -875,7 +875,7 @@ linkage = "shared"                   # the form a silent consumer receives
 linkage = "shared"                   # the same, on the rows the selector matches
 ```
 
-- 形态的决定按以下顺序、以最具体的陈述优先：根包在这条依赖边上写的
+- 形态的决定按以下顺序、以最具体的陈述优先：工程在这条依赖边上写的
   `linkage`，根包写出的 `dependency_linkage`（在 `[build]` 或当前生效
   的 profile 里），包自己的 `linkage`，以及 `static`。
 - 一处与包默认值不同的显式陈述会被遵从。这不算一种降级，所以
@@ -901,9 +901,12 @@ linkage = "shared"                   # the same, on the rows the selector matche
 `package-kind`、`row-kind`、`packaged`、`no-sources`、
 `prebuilt-inputs`、`no-loader` 或 `static-libc`（2026.9.14.2+）。
 
-按依赖设置的 `linkage`，**只**在根工程自己的 `[dependencies]` 里被
-遵从。图深处的某个包无权决定最终程序如何布局；真正必须是单一共享拷贝
-的包，应该在自己的目标上这样声明。
+按依赖设置的 `linkage`，**只**在工程的 `[dependencies]` 里被遵从：根的，
+以及工作空间中这次构建包含的每个成员的，无论成员是被命令选中，还是被另一个
+成员带入（2026.12.22.1+；此前被另一个成员带入的成员被当作依赖读，同一个工作
+空间在 `-p` 与 `--workspace` 下把一个包构建成两种形态）。对同一个包的两条不同
+陈述被拒绝，并点名双方。工程之外的包无权决定最终程序如何布局，它的请求被报告
+并忽略；真正必须是单一共享拷贝的包，应该在自己的目标上这样声明。
 
 #### 共享库之下的静态包 *(mcpp 2026.9.16.1+)*
 
@@ -1098,9 +1101,9 @@ bmi_schedule = "off"     # auto (default, = off) | on | off
 13900K 是 8 个 P-core + 16 个 E-core，所以它的 32 个线程不是 32 个
 等价的工作者），并按空闲内存夹紧这个数字，因为单次模块接口编译峰值
 占用 0.5–1.0 GB。系统不告知内存时，这个数字只由处理器给出，构建会说明这一点
-（`build/memory`，2026.12.21.1+；此前未知的内存被读作没有内存，一次只运行一个编译器，
+（`build/memory`，2026.12.22.1+；此前未知的内存被读作没有内存，一次只运行一个编译器，
 2026.12.20.1 与 2026.12.20.2 的 ok 映像即遇到这种情形：0.4.19 之前的 mcpplibs.os 不告知映像内存）。
-处理器与内存取的是这个程序被允许使用的量，原生的 mcpp 与它的 ok 映像相同（2026.12.21.1+）：在 Linux 上，
+处理器与内存取的是这个程序被允许使用的量，原生的 mcpp 与它的 ok 映像相同（2026.12.22.1+）：在 Linux 上，
 处理器是它可以运行的那些（亲和掩码），再以控制组的 CPU 配额为界；内存以控制组的上限为界，组内可回收的
 文件缓存不算作已用。`mcpp build --verbose` 写出这些数、预算与起约束的一项（`machine: 16 processors, 34.0 GiB
 available of 59.4 GiB; budget 16 (bound by the processors); compilers at once 16`）。
@@ -1200,7 +1203,7 @@ memory_threshold = "2GiB"   # 大小（"512MiB"、"1.5GB"）或字节数；"0" �
 引擎的取值为 1 GiB，因为一次模块接口的编译峰值为 0.5–1.0 GB（见上）。取值依次来自 `MCPP_MEMORY_THRESHOLD`、本键、
 `~/.mcpp/config.toml` 的 `[build] memory_threshold` 与引擎；不是大小的值被报告，由下一层取值。可用内存是此刻能给
 这个程序的量：在 Linux 上是内核的估计，或控制组的上限减去其工作集（取较小者），组的文件缓存因此不使编译器等待
-（2026.12.21.1+）。系统不告知可用内存时，
+（2026.12.22.1+）。系统不告知可用内存时，
 执行器不等待，构建会说明这一点（`build/memory`）。低于该值满一分钟时，执行器在
 标准错误上说明并启动编译器：本机没有编译器占用的内存永远等不到（[SPEC-004 §9](../specs/manifest-semantics.md)
 第 19 项）。

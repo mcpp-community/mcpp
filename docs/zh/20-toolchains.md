@@ -528,7 +528,7 @@ MCPP_TOOLCHAIN=path:/opt/llvm-trunk mcpp build
 **布局。** 驱动在 `<path>/bin`：`clang++`（llvm）或 `g++`（gcc），有 `prefix` 时带上它。
 族由其中哪一个存在决定，版本、目标三元组、标准库以及是否支持 `import std` 都由探测该驱动
 得到。旁边的工具按 `<prefix><tool>`、`llvm-<tool>`、`<tool>` 查找；`tools` 点名树里没有的
-那些。`scan-deps`（2026.12.21.1+）是接受 clang-scan-deps 的命令行、把单元的 P1689 记录写到
+那些。`scan-deps`（2026.12.22.1+）是接受 clang-scan-deps 的命令行、把单元的 P1689 记录写到
 标准输出的程序；未写明时是 clang 驱动旁边的 `clang-scan-deps`。载荷可以在自述
 （`.mcpp-toolchain.json` 的 `tools`）或内置条目中写出同一张表，项目写明的角色优先于二者。
 
@@ -586,7 +586,7 @@ bootstrap = "llvm@23.1.3"
 原生构建用自己的工具链，交叉构建解析一个宿主的。
 
 `--target` 是本机的架构与系统时，对构建程序而言不是交叉构建：以路径命名、为该目标构建的
-工具链编译它们，与不写 `--target` 时相同（2026.12.21.1+）。在 Windows on Arm64 上用 Arm 的
+工具链编译它们，与不写 `--target` 时相同（2026.12.22.1+）。在 Windows on Arm64 上用 Arm 的
 GCC 时写 `--target aarch64-windows-gnu`，命名的正是该 GCC 本来就为之构建的目标。以路径命名、
 为另一台机器构建的工具链编译不出在本机运行的程序，拒绝信息会指出 `bootstrap`。
 
@@ -905,7 +905,7 @@ macos_deployment_target = "14.0" # Apple
 ### emsdk 的依赖扫描与归档器
 
 emsdk 把 `em++` 放在 `emscripten/`，LLVM 的程序放在 `bin/`，扫描程序与归档器都不在前端旁边。
-它的内置条目按角色写明二者（2026.12.21.1+）：`scan-deps` 是 `emscripten/emscan-deps`（emsdk 4.0.3
+它的内置条目按角色写明二者（2026.12.22.1+）：`scan-deps` 是 `emscripten/emscan-deps`（emsdk 4.0.3
 起），即接受 em++ 命令行的 clang-scan-deps；`ar` 与 `ranlib` 是载荷的 `bin/llvm-ar` 与
 `bin/llvm-ranlib`。于是 `wasm32-emscripten` 行与其余 clang 行一样逐单元扫描，导入写在预处理条件
 里的单元由扫描读出；静态库由载荷的归档器归档。没有该程序的载荷照旧构建，不走扫描边，这类单元被

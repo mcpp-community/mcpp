@@ -252,7 +252,7 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         // (`item.consumerDepIndex == kMainConsumer` at the time the record
         // was created). Bounds the root's privilege to override a
         // conflicting declaration of the SAME identity the way
-        // `DependencySpec::linkage` is honoured only on the root's own
+        // `DependencySpec::linkage` is honoured only on the project's
         // edges — see dep_spec.cppm.
         bool        fromRoot = false;
         // True when that declaration is a selected workspace member's own:
@@ -611,14 +611,26 @@ struct PrepareState {
     // rule that read only its edges treated a rooted workspace's own
     // declarations as a dependency's. Every privilege the root's own edges
     // hold asks this one question: the dependency kind clash and the
-    // reference clash, the git lock, the identity a declaration adopts, a
-    // declared `linkage`, which target-side candidates are direct, and the
-    // index refresh. (The refusal to mangle the root's sources stays with the
-    // root alone; see the multi-version branch in graph.cpp.)
+    // reference clash, the git lock, the identity a declaration adopts,
+    // which target-side candidates are direct, and the index refresh. A
+    // declared `linkage` is the project's and asks `statesLinkForms`. (The
+    // refusal to mangle the root's sources stays with the root alone; see the
+    // multi-version branch in graph.cpp.)
     bool declaredByRoot(std::size_t consumerDepIndex) const {
         if (consumerDepIndex == kMainConsumer) return true;
         const auto i = consumerDepIndex + 1;
         return i < packages.size() && packages[i].selectedMember;
+    }
+    // A package whose edges state the project's link forms (SPEC-004 §3.1.1, mcpp#1122): the root,
+    // a selected member, and a member of the root's workspace the build reaches. A member's code is
+    // in the images this build makes whether the command selected it or another member reached it,
+    // and a form its code needs holds in both; a package outside the workspace states none.
+    bool statesLinkForms(std::size_t i) const {
+        if (i == 0) return true;
+        if (i >= packages.size() || packages[i].hostInstance) return false;
+        if (packages[i].selectedMember) return true;
+        return wsManifest && !runtimeWorkspaceRoot.empty()
+            && mcpp::project::is_workspace_member(*wsManifest, runtimeWorkspaceRoot, packages[i].root);
     }
     // The refusal of two selected members that point one dependency at two
     // checkouts, `first` and `second` each saying how and by whom: neither

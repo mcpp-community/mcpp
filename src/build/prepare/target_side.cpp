@@ -1664,14 +1664,16 @@ static std::expected<void, std::string> step9_dependency_link_forms(PrepareState
         if (auto parsed = lf::parse(state.m->buildConfig.dependencyLinkage))
             request.whole = *parsed;
         request.wholeIsExplicit = !state.m->buildConfig.dependencyLinkage.empty();
-        // ONLY THE ROOT MANIFEST'S EDGES. See DependencySpec::linkage — a
-        // package deep in the graph imposing a whole-image layout on its
-        // consumer is a supply-chain property, not a convenience. In a
-        // workspace plan the root's edges are the selected members' own
-        // (`PrepareState::declaredByRoot`): the virtual root declares nothing
-        // but the members, so reading only its edges ignored every request.
-        // One configuration builds a package in one form, so two members
-        // that ask for two forms of one package are refused, naming both.
+        // ONLY THE PROJECT'S EDGES. See DependencySpec::linkage — a package
+        // deep in the graph imposing a whole-image layout on its consumer is a
+        // supply-chain property, not a convenience. The project is the root
+        // and the members of its workspace this build holds, selected or
+        // reached (`PrepareState::statesLinkForms`, mcpp#1122): a member
+        // reached through another member was read as a dependency, and one
+        // workspace built a package in one form under `-p` and in the other
+        // under `--workspace`. One configuration builds a package in one
+        // form, so two members that ask for two forms of one package are
+        // refused, naming both.
         //
         // Compared by the identity each declaration resolved to (its
         // namespace and name, written back after resolution), not by the key
@@ -1706,7 +1708,7 @@ static std::expected<void, std::string> step9_dependency_link_forms(PrepareState
         if (auto r = requestEdges(*state.m, state.m->package.name); !r)
             return std::unexpected(r.error());
         for (std::size_t i = 1; i < state.packages.size(); ++i) {
-            if (!state.packages[i].selectedMember) continue;
+            if (!state.statesLinkForms(i)) continue;
             if (auto r = requestEdges(state.packages[i].manifest,
                                       state.packages[i].manifest.package.name); !r)
                 return std::unexpected(r.error());

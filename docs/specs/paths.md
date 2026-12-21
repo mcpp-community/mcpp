@@ -7,7 +7,7 @@
 | 状态 | 评审中 v1.3 |
 | 版本 | 1.3 |
 | 最后修改 | 2026-12-22 |
-| 对应实现 | mcpp >= 2026.12.7.1；§2 的 home 部分 mcpp >= 2026.11.27.1；§10 mcpp >= 2026.12.7.2；§2.5 mcpp >= 2026.12.21.1 |
+| 对应实现 | mcpp >= 2026.12.7.1；§2 的 home 部分 mcpp >= 2026.11.27.1；§10 mcpp >= 2026.12.7.2；§2.5 mcpp >= 2026.12.22.1 |
 | 相关设计文档 | `.agents/docs/2026-12-07-path-uses-roots-and-tool-addresses-design.md`；`.agents/docs/2026-12-07-index-readiness-and-document-paths-design.md` §4；`.agents/docs/2026-11-27-stated-closure-single-reader-and-feature-designs.md` §4.6 |
 | 相关 issue | #1024、#1032、#1048、#1049、#1050、#1053、#1063、#1115、#1120 |
 | 使用文档 | [25 — home、索引与 store](../zh/25-home-indices-and-store.md) 的路径一节；[20 — 工具链](../zh/20-toolchains.md) 的链接器一节 |
