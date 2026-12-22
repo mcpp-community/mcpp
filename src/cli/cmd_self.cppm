@@ -349,7 +349,8 @@ int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {
         notice = *v == "true";
     }
     return mcpp::doctor::self_config(parsed.option_or_empty("mirror").value(),
-                                     days("cache-unused-days"), days("keep-days"), json, notice);
+                                     days("cache-unused-days"), days("keep-days"), json, notice,
+                                     parsed.is_flag_set("yes"));
 }
 
 int cmd_self_store(const mcpplibs::cmdline::ParsedArgs& parsed) {

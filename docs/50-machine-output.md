@@ -817,7 +817,7 @@ a program classifying the outcome reads `reason`:
 | `provider-unavailable` | the provider of this home is the machine's xlings, and its program, its handshake against the requirement table, or its home is not there; the message names which and the two ways out *(2026.12.20.1+)* |
 | `provider-home-problem` | the machine's xlings failed an install in its own home; what it said, `mcpp self doctor` and `mcpp self init --provider builtin` follow *(2026.12.20.1+)* |
 | `provider-payload-unusable` | a payload of the machine's xlings is still incomplete after its install *(2026.12.20.1+)* |
-| `provider-not-owned` | an operation on the provider's home (its mirror) was asked while that home is the machine's xlings'; the message names the xlings command *(2026.12.20.1+)* |
+| `provider-not-owned` | a change of the provider's home (its mirror) was asked without a terminal and without `-y`, and that home is the machine's xlings'; the message names both ways to make it *(2026.12.20.1+; `-y` since 2026.12.22.2)* |
 | `self-update-no-xlings` | `mcpp self update` found no xlings, neither in the home whose store holds this mcpp nor on `PATH`; the message gives the host's xlings installer *(2026.12.20.1+)* |
 | `self-update-other-channel` | `mcpp self update` was asked of an mcpp another channel installed; the message names the channel and the steps to an mcpp xlings installs *(2026.12.20.1+)* |
 | `other` | a refusal whose branch has not been given a token yet |

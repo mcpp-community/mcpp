@@ -20,6 +20,17 @@
   `mcpplibs.openkal-platform@0.33.8`, which a `<arch>-openkal` target without a stated platform takes).
 - A tool of the registry started by its name takes as many arguments as it is given. More than about
   500 ended with status 127, as an archiver given every object of a large library (okrun 0.8.5).
+- `mcpp pack --pkg-format dir -o <directory>/<name>` writes the tree to that place. It took the name
+  only and wrote the tree below `target/dist`, without saying so. A directory at that place which
+  `mcpp pack` did not write is refused before the build and kept (SPEC-014 §1.4).
+
+### Changed
+
+- `mcpp self config --mirror` works in a home that reuses the machine's xlings, after a confirmation:
+  it states that xlings' home, the present value and the new one, and asks `[y/N]`; `-y` (`--yes`)
+  confirms in advance. Without a terminal and without `-y` it is refused as before
+  (`provider-not-owned`), and a value that is in effect already succeeds without a change
+  (docs/25).
 
 ## [2026.12.22.1] - 2026-12-22
 

@@ -98,6 +98,9 @@ include_dirs = ["include"]
 kind = "lib"
 )cpp"}}};
         auto r = lib.mcpp({"pack", "mathkit"});
+        const auto placed = lib.mcpp({"pack", "mathkit", "--pkg-format", "dir", "-o", (tmp / "out/mathkit").string()});
+        expect(eq(placed.status, 0)) << s::text(placed);
+        expect(fs::is_regular_file(tmp / "out/mathkit/mcpp.toml")) << s::text(placed);
         expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
         r = lib.mcpp({"pack", "mathkit", "--pkg-format", "tar", "--compress", "zstd"});
         expect(fatal(e2e::succeeded(r))) << "pack --compress zstd failed\n" << s::text(r);

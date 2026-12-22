@@ -4,9 +4,9 @@
 |---|---|
 | 规范编号 | SPEC-010 |
 | 标题 | home 的入口、实际目录、初始化阶段与网络边界 |
-| 状态 | 草案 v0.5 |
-| 最后修改 | 2026-12-19 |
-| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.20.1 |
+| 状态 | 草案 v0.6 |
+| 最后修改 | 2026-12-22 |
+| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.20.1；§5 复用的 xlings 的镜像 mcpp >= 2026.12.22.2 |
 | 相关设计文档 | `.agents/docs/2026-10-19-first-run-home-and-network-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §9.1、§10.3（D18）、`.agents/docs/2026-11-27-ecosystem-boundary-design.md` §3.13（D28 至 D31） |
 | 相关 issue | mcpp#822；openxlings/xlings#683、openxlings/xlings#707 |
 | 使用文档 | [25 — home、索引与存储](../zh/25-home-indices-and-store.md) |
@@ -82,6 +82,10 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
 检查在该区域不可达而另一区域可达时改用另一区域。选择的依据**必须**可由 `self config` 与 `self doctor` 读到。
 `self config --mirror CN|GLOBAL` 写明的值**禁止**被改动；`--mirror auto` 重新选择；写着 `auto` 的 home 被改写一次。项目的提供者
 配置**禁止**写 mirror，home 的值因此生效。
+
+**复用的 xlings 的镜像（mcpp >= 2026.12.22.2）。** home 复用本机 xlings 时，`self config --mirror` 改动的是使用那份 xlings 的
+全部程序的设置，**必须**经确认：终端中写出那份 home、当前的值与新的值并询问，缺省为否；`-y`（`--yes`）预先确认；没有终端且没有
+`-y` 时**必须**以 `provider-not-owned` 拒绝。请求的值已是当前的值时不改动，退出码为 0。使用 mcpp 自己的 registry 时不询问。
 
 **网络问题的提示（mcpp >= 2026.12.4.1）。** 网络检查**必须**为一行（可达的来源数与检查的来源数），每个来源只在 `--verbose`
 下列出。检查未到达的来源、中止的下载、以提供者的时间计 30 秒内低于 100 KB/s 的下载各为一条警告（`MCPP_NETWORK_UNREACHABLE`、
@@ -177,6 +181,7 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | v0.5 | 2026-12-19 | 新增 §7：`mcpp self update` 经 xlings 更新、其他渠道与无 xlings 的拒绝、诊断的升级命令、新版本的提示 |
+| v0.6 | 2026-12-22 | §5：复用本机 xlings 的 home 中，镜像的改动须经确认（`-y` 预先确认） |
 | v0.4 | 2026-12-06 | §5：查询的联网，四条规则与逐命令的表（`search`、`info`、`info --fetch`、包的说明、`add`、`new`） |
 | v0.3 | 2026-11-21 | §5：离线时引导工具取自归档目录；引导工具在用到时检查，构建不要求 patchelf；来自目录的 home（`mcpp fetch --from`，mcpp#990） |
 | v0.2 | 2026-10-26 | 新增 §6：mcpp 与 xlings 的单次运行 `--home`、与 `self init --home` 的组合规则、xlings 的入口文件 |

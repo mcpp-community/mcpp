@@ -729,7 +729,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `provider-unavailable` | 这个 home 的提供者是本机的 xlings，而它的程序、它的握手对需求表的满足或它的 home 不在；消息写明是哪一项与两条出路 *(2026.12.20.1 起)* |
 | `provider-home-problem` | 本机的 xlings 在它自己的 home 中安装失败；随后是它的回答、`mcpp self doctor` 与 `mcpp self init --provider builtin` *(2026.12.20.1 起)* |
 | `provider-payload-unusable` | 本机 xlings 的一个载荷在安装之后仍不完整 *(2026.12.20.1 起)* |
-| `provider-not-owned` | 提供者的 home 属于本机的 xlings 时，请求了这个 home 上的操作（它的镜像）；消息写出 xlings 的命令 *(2026.12.20.1 起)* |
+| `provider-not-owned` | 提供者的 home 属于本机的 xlings 时，在没有终端且没有 `-y` 的情形下请求改动它（它的镜像）；消息写出两种做法 *(2026.12.20.1 起；`-y` 自 2026.12.22.2)* |
 | `self-update-no-xlings` | `mcpp self update` 找不到 xlings：这个 mcpp 所在的 home 与 `PATH` 上都没有；消息给出本平台的 xlings 安装命令 *(2026.12.20.1 起)* |
 | `self-update-other-channel` | 对其他渠道安装的 mcpp 请求了 `mcpp self update`；消息写明渠道与改用 xlings 安装的步骤 *(2026.12.20.1 起)* |
 | `other` | 一个尚未被赋予记号的拒绝分支 |

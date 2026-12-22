@@ -590,6 +590,12 @@ std::vector<SingleFileRow> single_file_rows(const Plan& plan);
 // writes each under it with its default name.
 bool output_names_directory(const std::filesystem::path& output);
 
+// The place a `dir` pack's `-o <path>` names, absolute: the tree itself, an
+// archive's suffix left out of its name. A pack replaces the tree at that place,
+// so a directory that holds something else is refused, not emptied. A bare name
+// is one in `target/dist` and is answered as given.
+std::expected<std::filesystem::path, std::string> tree_output(const std::filesystem::path& output);
+
 // The `<os>-<arch>` of the loaders a package carries (`systems` of its
 // `mcpp-package.json` and of the `mcpp.pack` envelope, SPEC-014 §4.5): a
 // self-contained tree's under `libexec/<runner>/`, and for a
@@ -973,6 +979,9 @@ make_plan(const mcpp::manifest::Manifest& manifest,
     // matches what GUI extractors create on click and what `tar -xzf`
     // produces on the CLI.
     p.stagingRoot = distDir / detail::wrapper_dirname_from_archive(p.archivePath);
+    // The tree of a `dir` pack is its product: it is written where `-o` says.
+    if (opts.format == Format::Dir && opts.output.has_parent_path())
+        p.stagingRoot = opts.output;
     // A dispatched format's product is the provider's file, and its tree is staged beside it: a
     // name no archive suffix ends is staged without its extension, so the tree and the file are
     // two paths (measured: `-o mcpp-<v>.okb` staged the tree at the path okld then could not write).
@@ -3893,6 +3902,23 @@ bool output_names_directory(const std::filesystem::path& output) {
     if (text.back() == '/' || text.back() == '\\') return true;
     std::error_code ec;
     return std::filesystem::is_directory(output, ec);
+}
+
+std::expected<std::filesystem::path, std::string> tree_output(const std::filesystem::path& output) {
+    namespace fs = std::filesystem;
+    if (!output.has_parent_path()) return output;
+    std::error_code ec;
+    auto tree = fs::absolute(output, ec).lexically_normal();
+    if (ec) return std::unexpected(std::format("-o {}: {}", output.string(), ec.message()));
+    if (!tree.has_filename()) tree = tree.parent_path();
+    tree = tree.parent_path() / detail::wrapper_dirname_from_archive(tree);
+    if (!fs::exists(tree, ec)) return tree;
+    const bool ours = fs::is_regular_file(mcpp::pack::stage_manifest_path(tree), ec)
+                   || fs::is_regular_file(tree / mcpp::pack::distribution::kFileName, ec);
+    if (ours || (fs::is_directory(tree, ec) && fs::is_empty(tree, ec))) return tree;
+    return std::unexpected(std::format(
+        "-o {} names the tree `--pkg-format dir` writes, and what is there was not written by mcpp pack\n"
+        "  use: a path that does not exist yet, as -o {}", output.string(), (output / "<name>").string()));
 }
 
 std::string unbuilt_row(std::string_view system, std::string_view arch,

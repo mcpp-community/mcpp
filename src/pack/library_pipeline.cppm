@@ -178,6 +178,15 @@ int build_and_pack_library(const std::string& targetName,
     std::filesystem::path outputDir;
     if (dispatched && !opts.output.empty() && mcpp::pack::output_names_directory(opts.output))
         outputDir = std::filesystem::path(opts.output);
+    std::filesystem::path tree;
+    if (opts.format == mcpp::pack::Format::Dir && !opts.output.empty()) {
+        auto named = mcpp::pack::tree_output(opts.output);
+        if (!named) {
+            mcpp::ui::error(named.error());
+            return 2;
+        }
+        tree = *named;
+    }
     LibraryPackPlan plan;
     plan.builtBy      = std::string(mcpp::MCPP_VERSION);
     plan.writeArchive = opts.format == mcpp::pack::Format::Tar
@@ -715,7 +724,8 @@ int build_and_pack_library(const std::string& targetName,
         }
         plan.compression = {};
     }
-    plan.stagingRoot = plan.projectRoot / "target" / "dist" / dirName;
+    // `dist / <absolute>` is the absolute path; a bare name is one in `target/dist`.
+    plan.stagingRoot = plan.projectRoot / "target" / "dist" / (tree.empty() ? std::filesystem::path(dirName) : tree);
     plan.archivePath = plan.projectRoot / "target" / "dist"
                      / (dirName + (zip ? std::string(".zip")
                                        : std::string(mcpp::pack::compress::tar_extension(

@@ -216,6 +216,7 @@ mcpp pack --mode self-contained                  # alias: --mode bundle-all
 mcpp pack --target x86_64-linux-musl             # equivalent to --mode static
 mcpp pack --target aarch64-linux-musl            # ARM64 equivalent
 mcpp pack --pkg-format dir                       # output as a directory, no tarball
+mcpp pack --pkg-format dir -o out/app             # the tree is out/app, replaced by the next pack (mcpp 2026.12.22.2+)
 mcpp pack --pkg-format appimage                  # a format a package in the graph provides
 mcpp pack -o myapp.tar.gz                        # filename only: lands at target/dist/myapp.tar.gz
 mcpp pack -o /abs/path/myapp.tar.gz              # includes a directory: output to the literal path

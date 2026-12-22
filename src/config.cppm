@@ -598,7 +598,7 @@ void check_inferred_mirror(const std::filesystem::path& xlingsHome, const mcpp::
     }
     const auto chosen = net::checked(current, reached, otherReached);
     if (chosen == current) return;
-    if (provider.set_mirror(chosen, /*quiet=*/true) != 0) return;
+    if (!provider.set_mirror(chosen)) return;
     write_mirror_basis(xlingsHome, chosen, std::format("{}; {} was not reached and {} was",
                        basis->substr(current.size() + 2), net::host(current), net::host(chosen)));
 }
@@ -909,7 +909,7 @@ void state_registry(const GlobalConfig& cfg, std::string_view initialMirror, boo
     if (!fresh && provider->mirror() == "auto") {
         const auto at = mcpp::provider::network::this_machine();
         const auto inferred = mcpp::provider::network::prior(at);
-        if (provider->set_mirror(inferred, /*quiet=*/true) == 0)
+        if (provider->set_mirror(inferred))
             write_mirror_basis(registry, inferred, mcpp::provider::network::basis(at) + "; was auto");
     }
 }

@@ -62,6 +62,34 @@ std::string trimmed(std::string s) {
 }
 
 E2E formats{"formats", s::home_fixture, [] {
+    "a dir pack writes its tree where the output says"_test = [] {
+        // Design 2026-12-22 §5.1: a path with a directory names the tree itself, a bare name one in
+        // target/dist; the next pack replaces it, and a directory that holds something else is kept.
+        const auto tmp = s::case_dir();
+        s::project app{tmp / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"1.0.0\"\n"},
+                                     {"src/main.cpp", "int main() { return 0; }\n"}}};
+        const auto pack = [&](std::string output) {
+            return app.mcpp({"pack", "--mode", "system", "--pkg-format", "dir", "-o", std::move(output)});
+        };
+        const auto tree = tmp / "out" / "tree";
+        for (int i = 0; i < 2; ++i) {
+            const auto r = pack(i == 0 ? tree.string() : tree.string() + "/");
+            expect(fatal(eq(r.status, 0))) << s::text(r);
+            expect(fs::is_regular_file(tree / "mcpp-package.json")) << s::text(r);
+        }
+        expect(!fs::exists(app.at("target/dist/tree"))) << "the tree was written in target/dist as well";
+
+        auto r = pack("named");
+        expect(fatal(eq(r.status, 0))) << s::text(r);
+        expect(fs::is_regular_file(app.at("target/dist/named/mcpp-package.json"))) << s::text(r);
+
+        s::write_executable(tmp / "mine" / "notes.txt", "kept\n");
+        e2e::expect_diagnostic("was not written by mcpp pack");
+        r = pack((tmp / "mine").string());
+        expect(eq(r.status, 2)) << s::text(r);
+        expect(eq(s::read_file(tmp / "mine/notes.txt"), std::string("kept\n")));
+    };
+
     "638 pack format dispatch"_test[s::gcc] = [] {
         // `--pkg-format <name>` dispatches to a format the resolved graph provides; a plain
         // build's graph is dist=none and makes no distributable; an unknown format is refused

@@ -368,7 +368,7 @@ public:
     std::string link_to_upstream(const mcpp::provider::Duplicate& d) const override {
         return xlings::link_to_upstream(env_, d);
     }
-    int set_mirror(std::string_view mirror, bool quiet) const override { return config_set_mirror(env_, mirror, quiet); }
+    std::expected<void, std::string> set_mirror(std::string_view mirror) const override { return config_set_mirror(env_, mirror); }
     std::string mirror() const override { return configured_mirror(env_); }
     mcpp::provider::NetworkReport check_network(std::chrono::milliseconds budget) const override {
         return network_check(env_, budget);

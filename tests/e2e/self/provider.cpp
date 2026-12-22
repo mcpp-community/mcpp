@@ -50,12 +50,33 @@ case "$1 $2" in
       printf '%s\n' '{"kind":"data","dataKind":"diagnostic","payload":{"level":"note","code":"scope.state_rebuilt","summary":"scope/.xlings/.xlings.json could not be read; it is kept as .xlings.json.unreadable and rebuilt as installs register their packages again","source":"scope/.xlings/.xlings.json","facts":[],"actions":[]}}'
     fi
     printf '%s\n' '{"kind":"result","exitCode":0}'; exit 0 ;;
+  "interface set_index_mirror")
+    if [ "$FAKE_MIRROR" = fail ]; then
+      printf '%s\n' '{"kind":"error","code":"E_INTERNAL","message":"the home is read-only","recoverable":false}' '{"kind":"result","exitCode":1}'
+      exit 1
+    fi
+    printf '%s\n' "$4" >> "$here/mirror.asked"
+    printf '%s\n' '{"kind":"data","dataKind":"index_mirror","payload":{"mirror":"CN"}}' '{"kind":"result","exitCode":0}'; exit 0 ;;
   "interface "*)
     printf '%s\n' '{"kind":"result","exitCode":0}'; exit 0 ;;
 esac
 exit 0
 )SH");
     return root;
+}
+
+// `mcpp self config --mirror <value>` on a terminal, `typed` answered at its prompt: the status and
+// what the terminal showed.
+std::pair<int, std::string> config_on_a_terminal(const fs::path& cwd, const env_list& env, std::string_view typed) {
+    auto c = s::mcpp_command({"self", "config", "--mirror", "CN"}, cwd, {.env = env});
+    s::spawn sp{.argv = c.argv, .cwd = cwd, .env = c.env};
+    sp.in = sp.out = sp.err = s::stream::terminal;
+    sp.session = true;
+    auto proc = s::process::start(sp);
+    if (!proc.wait_for(R"(Change it\? \[y/N\]:)", std::chrono::minutes{1})) return {-1, proc.terminal()};
+    proc.send(typed);
+    const int status = proc.wait(std::chrono::minutes{1});
+    return {status, s::strip_escapes(proc.terminal())};
 }
 
 std::string config_line(const fs::path& home, std::string_view key) {
@@ -99,10 +120,12 @@ E2E provider{"provider", s::home_fixture, [] {
         expect(eq(fs::path(config_line(b, "home")).lexically_normal(), home.lexically_normal()));
         expect(fatal(fs::is_regular_file(b / "scope/xlings.toml"))) << "B: mcpp's scope was not declared";
 
-        // C: the mirror is that xlings'.
+        // C: the mirror is that xlings', and a run without a terminal does not change it unasked.
         r = s::mcpp({"self", "config", "--mirror", "CN"}, root, {.env = reuse});
         expect(fatal(r.status != 0)) << "C: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "[provider-not-owned]"))) << "C: " << s::text(r);
+        expect(eq(r.status, 2)) << "C: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "mcpp self config --mirror CN -y"))) << "C: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "xlings config --mirror CN"))) << "C: " << s::text(r);
 
         // D: an install the xlings fails in its home, and one it reports done with nothing placed, end
@@ -144,6 +167,60 @@ E2E provider{"provider", s::home_fixture, [] {
         r = s::mcpp({"self", "init", "--provider", "builtin"}, root, {.env = reuse});
         expect(eq(config_line(b, "provider"), std::string("builtin"))) << "F: " << s::text(r);
         expect(eq(config_line(b, "home"), std::string(""))) << "F: " << s::text(r);
+    };
+
+    "the mirror of a reused xlings changes when the user agrees"_test[s::unix_shell] = [] {
+        // Design 2026-12-22 §5.1: the value it has already, `-y`, the prompt's three answers, a failure
+        // in the xlings' words, and `-y` where the registry is mcpp's own.
+        const auto root = s::case_dir();
+        const auto home = xlings_home(root / "xlings-home");
+        const auto asked = home / "mirror.asked";
+        const env_list env{{"MCPP_HOME", (root / "home").string()}, s::reusing, {"MCPP_OFFLINE", "1"}};
+        e2e::expect_diagnostic("init incomplete: ninja missing from sandbox");
+        auto r = s::mcpp({"self", "init", "--provider", "xlings", "--xlings-home", home.string()}, root, {.env = env});
+        expect(fatal(e2e::contains(s::text(r), "the machine's xlings, home"))) << s::text(r);
+
+        r = s::mcpp({"self", "config", "--mirror", "GLOBAL"}, root, {.env = env});
+        expect(eq(r.status, 0)) << s::text(r);
+        expect(e2e::contains(s::text(r), "is GLOBAL already")) << s::text(r);
+        expect(!fs::exists(asked)) << "a value it has already was set again";
+
+        // Declined: Enter, and any answer but yes.
+        for (const auto* typed : {"\n", "n\n", "\x04"}) {
+            const auto [status, text] = config_on_a_terminal(root, env, typed);
+            expect(eq(status, 1)) << text;
+            expect(e2e::contains(text, "GLOBAL -> CN")) << text;
+            expect(e2e::contains(text, "Unchanged")) << text;
+        }
+        expect(!fs::exists(asked)) << "a declined change was made";
+
+        const auto [status, text] = config_on_a_terminal(root, env, "y\n");
+        expect(eq(status, 0)) << text;
+        expect(e2e::contains(text, home.filename().string())) << text;
+        expect(fatal(fs::exists(asked))) << text;
+        expect(e2e::contains(s::read_file(asked), "\"mirror\":\"CN\"")) << s::read_file(asked);
+
+        fs::remove(asked);
+        r = s::mcpp({"self", "config", "--mirror", "CN", "-y"}, root, {.env = env});
+        expect(eq(r.status, 0)) << s::text(r);
+        expect(e2e::contains(s::text(r), "the mirror of the machine's xlings")) << s::text(r);
+        expect(fs::exists(asked)) << s::text(r);
+
+        auto failing = env;
+        failing.emplace_back("FAKE_MIRROR", "fail");
+        e2e::expect_diagnostic("did not take the mirror CN");
+        r = s::mcpp({"self", "config", "--mirror", "CN", "--yes"}, root, {.env = failing});
+        expect(eq(r.status, 1)) << s::text(r);
+        expect(e2e::contains(s::text(r), "the home is read-only")) << s::text(r);
+
+        // mcpp's own registry asks nothing, with `-y` or without.
+        const env_list own{{"MCPP_HOME", (root / "own").string()}, {"MCPP_OFFLINE", "1"}};
+        for (const auto& args : {std::vector<std::string>{"self", "config", "--mirror", "CN"},
+                                 std::vector<std::string>{"self", "config", "--mirror", "GLOBAL", "-y"}}) {
+            r = s::mcpp(args, root, {.env = own});
+            expect(eq(r.status, 0)) << s::text(r);
+            expect(e2e::contains(s::text(r), std::format("xlings mirror = {}", args[3]))) << s::text(r);
+        }
     };
 
     "the registry vendors no xlings, and what named one is ignored"_test = [] {

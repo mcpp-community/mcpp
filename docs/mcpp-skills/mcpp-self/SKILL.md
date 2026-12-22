@@ -40,12 +40,14 @@ channel, and without an xlings the message gives the host's installer.
 downloads through xlings; `--system`
 maintains the machine's system home. Needs no project. `doctor` checks the
 network in one line; a network problem in any command is one warning that names
-`mcpp self config --mirror <CN|GLOBAL>` and the mirror in effect.
+`mcpp self config --mirror <CN|GLOBAL>` and the mirror in effect. In a home that
+reuses the machine's xlings, a change of the mirror asks first; `-y` confirms it.
 
 ## Refusals
 
 `self init --home` on a path that cannot be written: the message names the
-path. `self doctor` reports problems and their remedies; it refuses nothing.
+path. `self config --mirror` on a reused xlings, without a terminal and without
+`-y`: `provider-not-owned`. `self doctor` reports problems and their remedies; it refuses nothing.
 
 ## Waits
 

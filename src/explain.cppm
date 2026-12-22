@@ -312,8 +312,10 @@ constexpr Entry kEntries[] = {
              "Run the repair xlings gave. `mcpp self doctor` checks the provider;\n"
              "`mcpp self init --provider builtin` uses mcpp's own registry."},
     {"provider-not-owned", Kind::Reason,
-             "an operation on the provider's home (its mirror) was asked while that home is the machine's xlings'; the message names the xlings command",
-             "Run the xlings command the message gives, in that home."},
+             "a change of the provider's home (its mirror) was asked without a terminal and without `-y`, and that home is the machine's xlings'; the message names both ways to make it",
+             "Confirm it with `mcpp self config --mirror <CN|GLOBAL> -y`, or run the\n"
+             "xlings command the message gives. Every program that uses that xlings\n"
+             "sees the change."},
     {"self-update-no-xlings", Kind::Reason,
              "`mcpp self update` found no xlings, neither in the home whose store holds this mcpp nor on `PATH`; the message gives the host's xlings installer",
              "Install xlings with the command the message gives for this host, then `xlings install mcpp`."},
