@@ -158,6 +158,14 @@ After a failure run the failed jobs again in the mirror, then `mirror-result`.
 The mirror's branch of a pull request is removed by the next `sync` after that pull request is
 closed; the runs, their logs and their artifacts stay.
 
+### A job no machine took
+
+GitHub cancels a job that gets no hosted machine within 15 minutes; it happens to macOS jobs, and
+says nothing about the code. `follow` waits eight minutes before it takes such a run for over, so a
+mirror that starts these jobs again is followed to its end.
+[`ci-again.yml`](../../workflows/ci-again.yml) is the workflow that does so in mcpp, for either
+repository; GitHub reads it from the default branch.
+
 ### A pull request in the mirror
 
 With `pull_request = true` the mirror opens a draft pull request for each branch it is given: one page

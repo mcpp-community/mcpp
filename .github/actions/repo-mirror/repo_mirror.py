@@ -26,6 +26,7 @@ import tomllib
 from pathlib import Path
 
 ROUND = 60  # seconds between two readings of the mirror's run
+AGAIN = 8   # readings after which a run that lost a job to no machine is not started again
 BAD = ("failure", "cancelled", "timed_out", "startup_failure", "action_required")
 STARTS = r"contains\(fromJSON\(needs\.[\w-]+\.outputs\.lanes \|\| '\[\]'\), '([^']+)'\)"
 STARTING_EVENTS = {"schedule", "push", "pull_request", "pull_request_target", "workflow_run", "release", "issue_comment"}
@@ -266,15 +267,21 @@ def table(jobs: list[dict], url: str) -> str:
     return "\n".join(rows)
 
 
+def unserved(jobs: list[dict]) -> list[str]:
+    """The jobs GitHub cancelled because no hosted machine took them within 15 minutes. The mirror
+    may start them again (README, "A job no machine took"), so a run with one is not over yet."""
+    return [j["name"] for j in jobs if j["conclusion"] == "cancelled" and not j.get("runner_name")]
+
+
 def follow(config: dict, root: Path, run: str, sha: str, context: str) -> int:
     here, mirror = os.environ["GITHUB_REPOSITORY"], config["repositories"]["mirror"]
     url, context = f"https://github.com/{mirror}/actions/runs/{run}", context or mirror.partition("/")[2]
     lanes = select(config, config["split"]["shared"], "mirror")
-    expected, said = workflow_jobs(root, config["split"]["workflow"]), {}
+    expected, said, waited = workflow_jobs(root, config["split"]["workflow"]), {}, 0
     while True:
         state = ask(f"repos/{mirror}/actions/runs/{run}", "--jq", "[.status, .conclusion]")
         listed = ask("--paginate", f"repos/{mirror}/actions/runs/{run}/jobs?per_page=40", "--jq",
-                     ".jobs[] | {id, name, status, conclusion, html_url, started_at, completed_at}")
+                     ".jobs[] | {id, name, status, conclusion, html_url, started_at, completed_at, runner_name}")
         if state is None or listed is None:
             print(f"::error::the mirror's run cannot be read: {url}")
             return 1
@@ -288,8 +295,12 @@ def follow(config: dict, root: Path, run: str, sha: str, context: str) -> int:
             if ask("-X", "POST", f"repos/{here}/statuses/{sha}", "-f", f"state={now['state']}", "-f", f"context={context} / {lane}",
                    "-f", f"description={now['description']}", "-f", f"target_url={now['url'] or url}", attempts=3) is None:
                 print(f"::warning::the status of {lane} could not be written (the job needs `statuses: write`)")
-        if status == "completed":
+        if status != "completed":
+            waited = 0
+        elif conclusion == "success" or waited == AGAIN or not unserved(jobs):
             break
+        else:
+            waited += 1
         time.sleep(ROUND)
     summarise(table(jobs, url))
     if conclusion == "success":

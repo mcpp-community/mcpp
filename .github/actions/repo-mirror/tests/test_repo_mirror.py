@@ -218,6 +218,46 @@ class Statuses(Project):
         self.assertEqual(self.state(self.job("macos-27 / two", "failure"))["state"], "pending")
 
 
+class Again(unittest.TestCase):
+    """A run that lost a job to no machine is followed through its second attempt."""
+
+    def follow(self, *readings):
+        """`readings`: the run's state and its one job's conclusion and machine, one a reading; the last stays."""
+        left, posted = list(readings), []
+
+        def ask(*args, attempts=10):
+            if "POST" in args:
+                posted.append(args[args.index("-f") + 1])
+                return ""
+            now = left[0]
+            if args[-1] == "[.status, .conclusion]":
+                return json.dumps(now[0])
+            if len(left) > 1:
+                left.pop(0)
+            return json.dumps({"id": 1, "name": "macos", "html_url": "u", "started_at": None, "completed_at": None,
+                               "status": now[0][0], "conclusion": now[1], "runner_name": now[2]})
+        config = {"repositories": {"main": "a/b", "mirror": "c/d"}, "lanes": {"macos": {"in": "mirror", "sets": ["full"]}},
+                  "split": {"shared": "full", "workflow": "ci.yml"}}
+        with mock.patch.object(rm, "ask", ask), mock.patch.object(rm, "workflow_jobs", lambda *_: {}), \
+                mock.patch.object(rm.time, "sleep") as slept, mock.patch.object(rm.subprocess, "run"), \
+                mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "a/b"}), contextlib.redirect_stdout(io.StringIO()):
+            return rm.follow(config, Path("."), "7", "sha", ""), posted, slept.call_count
+
+    LOST = (["completed", "cancelled"], "cancelled", "")
+
+    def test_the_second_attempt_is_the_result(self):
+        code, posted, _ = self.follow(self.LOST, (["in_progress", None], None, ""), (["completed", "success"], "success", "m"))
+        self.assertEqual((code, posted[-1]), (0, "state=success"))
+
+    def test_a_run_nobody_starts_again_is_over(self):
+        code, _, slept = self.follow(self.LOST)
+        self.assertEqual((code, slept), (1, rm.AGAIN))
+
+    def test_a_failure_of_its_own_is_over_at_once(self):
+        code, _, slept = self.follow((["completed", "failure"], "failure", "m"))
+        self.assertEqual((code, slept), (1, 0))
+
+
 class Actions(unittest.TestCase):
     def test_every_action_can_be_read(self):
         import yaml

@@ -1,0 +1,51 @@
+name: ci-again
+
+# A JOB NO MACHINE TOOK IS STARTED AGAIN. GitHub cancels a job that gets no hosted machine within 15
+# minutes ("The job was not acquired by Runner"), and says that macOS on ARM64 has too few: each of
+# the four full sets of 2026-12-22 lost one to three jobs so, in either repository. Such a job tested
+# nothing, so the failed jobs of its run start again, three times at most. The mirror's part is
+# followed through it (.github/actions/repo-mirror, `follow`).
+#
+# GitHub reads this file from the default branch, in the mirror as here.
+
+on:
+  workflow_run:
+    workflows: [ ci ]
+    types: [ completed ]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  again:
+    name: the jobs no machine took
+    if: >-
+      contains(fromJSON('["mcpp-community/mcpp", "speak-agent/mcpp-mirror"]'), github.repository)
+      && github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+      WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+      EVENT: ${{ github.event.workflow_run.event }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+    steps:
+      - name: Start them again
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          lost=0
+          for job in $(gh api --paginate "$api/runs/$RUN/jobs?per_page=40" \
+                         --jq '.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "") | .id'); do
+            if gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" --jq '.[].message' | grep -q 'not acquired by Runner'; then
+              lost=$((lost + 1))
+            fi
+          done
+          [ "$lost" != 0 ] || { echo "a machine took every job: what failed is the run's own"; exit 0; }
+          # Started again, a superseded run would cancel the one that replaced it.
+          newest=$(gh api -X GET "$api/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" -f per_page=1 --jq '.workflow_runs[0].id')
+          [ "$newest" = "$RUN" ] || { echo "the run $newest replaced it"; exit 0; }
+          gh api -X POST "$api/runs/$RUN/rerun-failed-jobs"
+          echo "$lost job(s) no machine took: the failed jobs of the run $RUN start again" | tee -a "$GITHUB_STEP_SUMMARY"
