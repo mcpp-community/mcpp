@@ -955,8 +955,13 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
             }
         }
 
+        // A PAYLOAD WITHOUT THE PROVIDER'S RECORD MAY BE ONE THAT IS BEING PLACED: the record is
+        // written last. It is looked at again under the turn; when nothing is being installed the
+        // turn is free, and the payload (of an xlings before 2026.9.27.1) is used as it is.
+        const bool unrecorded = ctx.installed && !mcpp::provider::revision_of(*ctx.installed);
         std::optional<mcpp::home::Turn> turn;
-        if (!ctx.installed && mcpp::effects::install_sources() != mcpp::effects::InstallSources::None) {
+        if ((!ctx.installed || unrecorded)
+            && mcpp::effects::install_sources() != mcpp::effects::InstallSources::None) {
             bool waited = false;
             const auto provider = mcpp::provider::open(ctx.useProjectEnv
                 ? mcpp::config::make_project_xlings_env(**cfg, state.projectIndexRoot())
@@ -965,10 +970,11 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
                          mcpp::home::LockRequest{.resource = "the install state of this home",
                                                  .doing = std::format("installing {}@{}", depName, version)},
                          &waited);
-            if (turn->failure())
+            if (turn->failure() && !ctx.installed)
                 return std::unexpected(mcpp::build::dirlock::refused(*turn->failure()));
             if (waited)
                 if (auto again = step4a_load_version_dep_locate(state, ctx); !again) return again;
+            if (ctx.installed) turn.reset();
         }
         if (!ctx.installed) {
             if (ctx.luaContent) {
@@ -1065,6 +1071,9 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
             // download, named as the manifest names the dependency, and its
             // completion replaces it. A payload replaced because the entry's
             // revision changed says so with its verb.
+            if (ctx.luaContent)
+                if (const auto left = step4a_find_raw_installed(state, ctx))
+                    mcpp::pm::withdraw_generated(*ctx.luaContent, *left, shortName, version, *state.targetPlatform);
             const mcpp::fetcher::DownloadLabel label{
                 std::format("{} v{}{}", displayName, version,
                             ctx.reinstallFrom && ctx.recipeRevision

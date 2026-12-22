@@ -20,6 +20,11 @@
   `mcpplibs.openkal-platform@0.33.8`, which a `<arch>-openkal` target without a stated platform takes).
 - A tool of the registry started by its name takes as many arguments as it is given. More than about
   500 ended with status 127, as an archiver given every object of a large library (okrun 0.8.5).
+- A package whose recipe generates files is installed when its directory is there and empty, as an
+  interrupted install leaves it, or as another mcpp is about to fill it. The generated files counted
+  as the package: mcpp wrote them into that directory, the package was never installed, and every
+  later build of the home failed for a missing header (`zlib.h`). Such a home repairs itself at the
+  next build (SPEC-001 §10.3).
 - `mcpp pack --pkg-format dir -o <directory>/<name>` writes the tree to that place. It took the name
   only and wrote the tree below `target/dist`, without saying so. A directory at that place which
   `mcpp pack` did not write is refused before the build and kept (SPEC-014 §1.4).

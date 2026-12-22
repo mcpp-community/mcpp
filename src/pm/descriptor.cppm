@@ -42,10 +42,19 @@ bool descriptor_is_inline(std::string_view lua);
 // of an installed payload before it is used, since one that does not goes back
 // to the provider. A pointer is answered by any match --- two matches are a
 // descriptor's error, reported when the manifest is read, and reinstalling
-// does not repair them.
+// does not repair them. An inline one is answered by a source or an include
+// directory of the package's own: a file mcpp generates says nothing of it.
 bool descriptor_payload_present(std::string_view lua, const std::filesystem::path& versionDir,
                                 std::string_view name, std::string_view version,
                                 const mcpp::toolchain::platform::PlatformKey& platform);
+
+// Removes from `versionDir` what mcpp generated there, before the provider is
+// asked to fill it: the provider takes a directory with files in it for an
+// installed payload, and an mcpp before 2026.12.22.2 wrote the generated files
+// into one the provider had made and not filled.
+void withdraw_generated(std::string_view lua, const std::filesystem::path& versionDir,
+                        std::string_view name, std::string_view version,
+                        const mcpp::toolchain::platform::PlatformKey& platform);
 
 // The manifest `lua` states for the payload installed at `versionDir`. The
 // error names what was looked for and where, without the package's name: the
@@ -59,6 +68,7 @@ descriptor_manifest(std::string_view lua, const std::filesystem::path& versionDi
 
 module :private;
 
+import mcpp.modgraph.glob;      // path_matches_glob
 import mcpp.modgraph.scanner;   // expand_glob
 
 // mcpp.pm.descriptor --- the two forms of a descriptor's `mcpp` field, decided
@@ -69,6 +79,42 @@ import mcpp.modgraph.scanner;   // expand_glob
 // module that reaches it (`import mcpp.cli;` in src/main.cpp).
 
 namespace mcpp::pm {
+namespace {
+
+namespace fs = std::filesystem;
+
+// The paths below `root` mcpp writes for this manifest: the generated files and the directories
+// that lead to them.
+std::set<fs::path> generated_paths(const mcpp::manifest::Manifest& m, const fs::path& root) {
+    std::set<fs::path> out;
+    for (auto const& [generated, _] : m.buildConfig.generatedFiles)
+        for (auto p = (root / generated).lexically_normal(); p.has_relative_path() && p != root; p = p.parent_path())
+            out.insert(p);
+    return out;
+}
+
+// Whether a list of globs names something of the package's own, and whether `root` holds it.
+// What mcpp generates is no evidence: it is written into whatever is there, a directory the
+// provider made and has not filled yet, or never did, among them.
+struct Evidence { bool wanted = false; bool found = false; };
+
+template <class Globs, class Expand>
+Evidence own_files(const Globs& globs, const std::set<fs::path>& generated, const fs::path& root, Expand expand) {
+    Evidence out;
+    for (auto const& entry : globs) {
+        const std::string glob = fs::path(entry).generic_string();
+        if (glob.empty() || glob.front() == '!') continue;
+        const bool ours = glob == "." || std::ranges::any_of(generated, [&](const fs::path& g) {
+            return mcpp::modgraph::path_matches_glob(g, root, glob); });
+        for (auto const& p : expand(root, glob))
+            if (p != root && !generated.contains(p.lexically_normal())) out.found = true;
+        // `*/include` matches a generated directory and asks for the archive's.
+        out.wanted = out.wanted || !ours || glob.front() == '*';
+    }
+    return out;
+}
+
+} // namespace
 
 bool descriptor_is_inline(std::string_view lua) {
     return mcpp::manifest::extract_mcpp_field(lua).kind == mcpp::manifest::McppField::TableBody;
@@ -83,17 +129,34 @@ bool descriptor_payload_present(std::string_view lua, const std::filesystem::pat
     if (field.kind == mcpp::manifest::McppField::TableBody) {
         auto inlined = mcpp::manifest::synthesize_from_xpkg_lua(lua, name, version, platform);
         if (!inlined) return false;
-        for (auto const& [generatedPath, _] : inlined->buildConfig.generatedFiles)
-            if (!generatedPath.empty()) return true;
-        for (auto const& glob : inlined->modules.sources) {
-            if (!glob.empty() && glob.front() == '!') continue;
-            if (!mcpp::modgraph::expand_glob(versionDir, glob).empty()) return true;
-        }
-        return false;
+        // A package without generated files states sources, and one of them is there or it is not.
+        // One with them may hold nothing else, or an archive whose headers alone are used: what of
+        // it is the package's own says which.
+        const auto root = versionDir.lexically_normal();
+        const auto generated = generated_paths(*inlined, root);
+        const auto sources = own_files(inlined->modules.sources, generated, root, mcpp::modgraph::expand_glob);
+        if (sources.found) return true;
+        if (generated.empty()) return false;
+        const auto includes = own_files(inlined->buildConfig.includeDirs, generated, root,
+                                        mcpp::modgraph::expand_dir_glob);
+        return includes.found || (!sources.wanted && !includes.wanted);
     }
     for (auto pattern : { "mcpp.toml", "*/mcpp.toml" })
         if (!mcpp::modgraph::expand_glob(versionDir, pattern).empty()) return true;
     return false;
+}
+
+void withdraw_generated(std::string_view lua, const std::filesystem::path& versionDir,
+                        std::string_view name, std::string_view version,
+                        const mcpp::toolchain::platform::PlatformKey& platform) {
+    if (!descriptor_is_inline(lua)) return;
+    const auto inlined = mcpp::manifest::synthesize_from_xpkg_lua(lua, name, version, platform);
+    if (!inlined) return;
+    const auto root = versionDir.lexically_normal();
+    std::error_code ec;
+    // From the longest path up: a file, then the directories it leaves empty (`remove` refuses
+    // another).
+    for (auto const& p : generated_paths(*inlined, root) | std::views::reverse) fs::remove(p, ec);
 }
 
 std::expected<DescriptorManifest, std::string>

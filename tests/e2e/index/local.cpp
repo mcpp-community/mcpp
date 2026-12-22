@@ -1,5 +1,5 @@
 // A project's local path index and a home's own index: namespace-aware file names, the name a
-// cached dependency is reported by, a payload directory without its marker reinstalled, a
+// cached dependency is reported by, a payload directory without its payload filled, a
 // custom namespace filed under a non-canonical file name (formerly tests/e2e/52, 53, 60, 76), and
 // what a fetch says on a terminal and when its download is slow.
 import std;
@@ -178,6 +178,59 @@ exit 0
         expect(fatal(!fs::exists(update))) << "a local path index dependency should not refresh the builtin package index: " << s::text(r);
         expect(fatal(!fs::exists(direct))) << "a project local path install should use the NDJSON interface, not direct xlings install: " << (fs::exists(direct) ? s::read_file(direct) : "");
         expect(fatal(fs::exists(log) && e2e::contains(s::read_file(log), "compat:compat.cfg@1.0.0"))) << "the install target should name the full package: " << (fs::exists(log) ? s::read_file(log) : "(nothing recorded)") << "\n" << s::text(r);
+    };
+
+    "1123 a directory with the generated files alone is no payload"_test[s::gcc][s::fresh_sandbox] = [] {
+        // The provider makes a version directory before it fills it. A second mcpp took it for the
+        // payload of a package with generated files, wrote those into it, and the provider, which
+        // takes a directory with files in it for an installed payload, never filled it: every
+        // later build failed for a header (Windows, four processes over one empty home). The
+        // stand-in answers as the provider does. The directory is filled, the build succeeds, and
+        // the next one asks for nothing.
+        const auto tmp = s::case_dir();
+        const auto home = s::case_home(s::home::inherited);
+        const auto seed = s::shared_home() / "registry/subos/default/.xlings.json";
+        expect(fatal(fs::is_regular_file(seed))) << "the shared home has no default SubOS runtime contract";
+        s::project index(tmp / "local-index", {{"pkgs/c/compat.hdr.lua", lua_package("compat.hdr", "1.0.0", "Headers with a generated source", R"(
+    mcpp = {
+        language = "c++23",
+        import_std = false,
+        sources = { "mcpp_generated/anchor.c" },
+        include_dirs = { "*/include" },
+        generated_files = { ["mcpp_generated/anchor.c"] = "int hdr_anchor(void) { return 0; }\n" },
+        targets = { ["hdr"] = { kind = "lib" } },
+        deps = {},
+    },)")}});
+        const auto registry = tmp / "fake-registry";
+        s::project(registry / "subos/default", {{".xlings.json", s::read_file(seed)}});
+        fs::create_directories(registry / "data");
+        if (fs::is_directory(s::shared_home() / "registry/data/xpkgs"))   // ninja and the toolchain
+            fs::create_directory_symlink(s::shared_home() / "registry/data/xpkgs", registry / "data/xpkgs");
+        reuse_stand_in(home, registry, R"SH(set -e
+if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
+    echo asked >> "${FAKE_XLINGS_LOG:?}"
+    root="${XLINGS_PROJECT_DIR:?}/.xlings/data/xpkgs/compat-x-compat.hdr/1.0.0"
+    if [[ -z "$(ls -A "$root" 2>/dev/null)" ]]; then
+        mkdir -p "$root/hdr-1.0/include"
+        echo '#define HDR_VALUE 42' > "$root/hdr-1.0/include/hdr.h"
+    fi
+    printf '{"kind":"result","exitCode":0}\n'
+fi
+exit 0
+)SH");
+        s::project app(tmp / "project/app", {
+            {".mcpp/.xlings/data/xpkgs/compat-x-compat.hdr/1.0.0/mcpp_generated/anchor.c", "int hdr_anchor(void) { return 0; }\n"},
+            {"src/main.cpp", "#include <hdr.h>\nint main() { return HDR_VALUE == 42 ? 0 : 1; }\n"},
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n"
+                                      "[dependencies.compat]\nhdr = \"1.0.0\"\n", index.dir().generic_string())}});
+        const auto log = tmp / "asked.log";
+        auto r = app.mcpp({"build"}, reused({{"FAKE_XLINGS_LOG", log.string()}}));
+        expect(fatal(e2e::succeeded(r))) << "the directory was taken for the payload: " << s::text(r);
+        expect(fatal(s::read_file(log) == "asked\n")) << s::read_file(log);
+        fs::remove_all(app.at("target"));
+        r = app.mcpp({"build"}, reused({{"FAKE_XLINGS_LOG", log.string()}}));
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::read_file(log) == "asked\n") << "a payload that is there was asked for again";
     };
 
     "53 namespaced cache label"_test[s::gcc][s::fresh_sandbox] = [] {
