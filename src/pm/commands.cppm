@@ -311,38 +311,11 @@ int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
             }
         }
 
-        auto found = mcpp::pm::lookup_descriptor(route, selector.candidates);
+        // The same policy as `mcpp build`: debounce, offline and the opt-out cannot differ.
+        auto found = mcpp::pm::lookup_or_refresh(route, selector.candidates, *cfg, canonicalSelector);
         if (!found.error.empty()) {
             mcpp::ui::error(found.error);
             return 2;
-        }
-
-        // Does the shared registry answer for any identity we tried? It is the
-        // only index a refresh can do anything about — a project
-        // `[indices] path = …` is whatever the user has on disk.
-        const bool registryInvolved = std::ranges::any_of(selector.candidates,
-            [&](const mcpp::pm::DependencyCoordinate& c) {
-                auto* idx = route.find_for(c);
-                return !idx || idx->is_builtin();
-            });
-
-        // Only pay for a refresh when the answer was "no" and the registry is
-        // the thing that would have answered — a package already on disk costs
-        // zero network round-trips. This site had the right shape before #315;
-        // it now shares the decision with `mcpp build` instead of re-deriving
-        // it, so the two cannot drift on debounce, offline or opt-out.
-        if (!found.hit && found.conclusive && registryInvolved) {
-            auto xlEnv = mcpp::config::make_xlings_env(*cfg);
-            auto d = mcpp::pm::decide_for_miss(
-                mcpp::pm::policy_for(*cfg), xlEnv, canonicalSelector);
-            if (auto r = mcpp::pm::apply(d, xlEnv); !r)
-                mcpp::diag::warning("pm", r.error());
-            if (d.shouldRefresh)
-                found = mcpp::pm::lookup_descriptor(route, selector.candidates);
-            if (!found.error.empty()) {
-                mcpp::ui::error(found.error);
-                return 2;
-            }
         }
 
         // One-release bare-name migration, mirroring build-time resolution.
@@ -394,7 +367,7 @@ int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
                 hint = "\n  a package with this name exists under another "
                        "namespace:" + hint;
             }
-            if (registryInvolved) {
+            if (mcpp::pm::routes_to_builtin(route, {.candidates = selector.candidates})) {
                 hint += "\n  help: `mcpp index update` if it was published "
                         "recently";
             }

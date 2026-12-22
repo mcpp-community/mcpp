@@ -197,6 +197,22 @@ UTest two_missing_certified_objects_are_invalidated_in_one_admission{"CompilerTr
     expect(fatal(bool(tx::recover(second).value_or(false))));fs::remove(first.object);fs::remove(second.object);
     expect(fatal(bool(tx::admit_cached_outputs(t.root))));expect(!fs::exists(first.bmi));expect(!fs::exists(second.bmi));
 }};
+// The compilers of a killed build outlive it for a moment and remove their temporary files while the
+// next build is admitted (e2e signals/1016).
+UTest a_file_that_goes_during_admission_is_no_state{"CompilerTransaction/AFileThatGoesDuringAdmissionIsNoState", [] {
+    Transaction t;configuration_outputs(t);
+    std::jthread compiler{[dir=t.object.parent_path()](std::stop_token stop) {
+        for(int round=0;!stop.stop_requested();++round) {
+            const auto left=dir/std::format("unit-{}.tmp",round%16);
+            std::error_code ec;
+            if(!fs::remove(left,ec))std::ofstream(left)<<"unfinished";
+        }
+    }};
+    std::string refused;
+    for(int round=0;round<4000&&refused.empty();++round)
+        if(auto admitted=tx::admit_cached_outputs(t.root);!admitted)refused=admitted.error();
+    expect(refused.empty())<<refused;
+}};
 UTest corrupt_or_foreign_certificate_cannot_authorize_admission_recovery{"CompilerTransaction/CorruptOrForeignCertificateCannotAuthorizeAdmissionRecovery", [] {
     Transaction t;configuration_outputs(t);auto a=t.prepare();expect(fatal(bool(a.prepare_backup())));t.completed(a);
     expect(fatal(bool(tx::recover(a).value_or(false))));fs::remove(t.object);

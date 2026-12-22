@@ -998,6 +998,9 @@ std::expected<void,std::string> admit_cached_outputs(const fs::path& output_dire
         const auto path=entries->path();
         const bool certificate=spelling(path.filename()).ends_with(".sched.completed");
         const auto state=entries->symlink_status(ec);
+        // The compilers of a killed build end after it and remove their temporary files while the
+        // next build enumerates: a file that has gone since it was listed holds no state.
+        if(state.type()==fs::file_type::not_found){ec.clear();continue;}
         if(ec)return std::unexpected("cannot inspect cached compiler state");
         if(fs::is_symlink(state)) {
             if(certificate||entries->is_directory(ec))

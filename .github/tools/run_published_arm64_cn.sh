@@ -11,15 +11,9 @@ base=${XLINGS_HOME:?cold isolated home required}
 [[ ! -e "$base" ]] || { echo 'home must be cold'; exit 1; }
 mkdir -p "$base/bootstrap" "$base/reports"
 cd "$base"
-# Derive the client version from the repository's existing single pin.
-xl_version=$(python3 - "$repo/src/provider/xlings/xlings.cppm" <<'PY'
-import pathlib,re,sys
-s=pathlib.Path(sys.argv[1]).read_text()
-m=re.search(r'kXlingsVersion\s*=\s*"([0-9.]+)"',s)
-assert m,s[:100]
-print(m[1])
-PY
-)
+# The client is the xlings CI runs with, pinned once (.github/ci.toml).
+xl_version=$(sed -nE 's/^xlings = "([0-9.]+)"$/\1/p' "$repo/.github/ci.toml")
+[[ "$xl_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no xlings pin in ci.toml"; exit 1; }
 gh api "repos/mcpp-community/mcpp/releases/tags/v$version" > "$base/reports/release.json"
 python3 - "$base/reports/release.json" "$version" <<'PY'
 import json,sys
@@ -31,13 +25,13 @@ git init -q "$base/reports/release-tag"
 git -C "$base/reports/release-tag" remote add origin https://github.com/mcpp-community/mcpp
 git -C "$base/reports/release-tag" fetch --depth 1 origin "refs/tags/v$version"
 git -C "$base/reports/release-tag" rev-parse 'FETCH_HEAD^{commit}' | tee "$base/reports/release-tag-sha.txt"
-archive="xlings-$xl_version-linux-aarch64.tar.gz"
+archive="xlings-$xl_version-openkal-bundle.tar.gz"
 expected=$(gh api "repos/xlings-res/xlings/releases/tags/$xl_version" --jq ".assets[] | select(.name==\"$archive\") | .digest")
 [[ "$expected" == sha256:* ]] || { echo 'published client digest absent'; exit 1; }
 curl -fL "https://gitcode.com/xlings-res/xlings/releases/download/$xl_version/$archive" -o "$base/bootstrap/$archive"
 printf '%s  %s\n' "${expected#sha256:}" "$base/bootstrap/$archive" | sha256sum -c -
 tar -xzf "$base/bootstrap/$archive" -C "$base/bootstrap"
-xl="$base/bootstrap/xlings-$xl_version-linux-aarch64/bin/xlings"
+xl="$base/bootstrap/xlings-$xl_version-openkal-bundle/bin/xlings"
 "$xl" --version | tee "$base/reports/xlings-version.txt"
 "$xl" config --mirror CN
 "$xl" update
@@ -55,17 +49,13 @@ if [[ "$backend" == bwrap ]]; then
     "$xl" self doctor --isolation --fix -y | tee "$base/reports/isolation-doctor.txt"
     "$xl" self doctor --isolation --json > "$base/reports/isolation-doctor.json"
 fi
-# Independently prove the exact mcpp archive is available through public CN.
-mcpp_archive="mcpp-$version-linux-aarch64.tar.gz"
+# Independently prove the exact ok package, the file xlings installs, is available through public CN.
+mcpp_archive="mcpp-$version.okb"
 mcpp_digest=$(gh api "repos/xlings-res/mcpp/releases/tags/$version" --jq ".assets[] | select(.name==\"$mcpp_archive\") | .digest")
 [[ "$mcpp_digest" == sha256:* ]] || exit 1
 curl -fL "https://gitcode.com/xlings-res/mcpp/releases/download/$version/$mcpp_archive" -o "$base/reports/$mcpp_archive"
 printf '%s  %s\n' "${mcpp_digest#sha256:}" "$base/reports/$mcpp_archive" | sha256sum -c -
-mkdir "$base/reports/mcpp-cn-archive"
-tar -xzf "$base/reports/$mcpp_archive" -C "$base/reports/mcpp-cn-archive"
-mapfile -t archive_binaries < <(find "$base/reports/mcpp-cn-archive" -path '*/bin/mcpp' -type f)
-[[ "${#archive_binaries[@]}" == 1 ]] || exit 1
-mcpp_binary_sha=$(sha256sum "${archive_binaries[0]}" | cut -d ' ' -f 1)
+mcpp_binary_sha=${mcpp_digest#sha256:}
 printf '%s\n' "$mcpp_binary_sha" > "$base/reports/mcpp-cn-binary.sha256"
 "$xl" subos new cn-arm64-published
 "$xl" subos runtime glibc@2.44.3 cn-arm64-published

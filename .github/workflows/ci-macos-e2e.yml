@@ -132,7 +132,7 @@ jobs:
           path: tests/e2e/.mtest
           include-hidden-files: true
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 90
 
       # One file, no glob: the report the e2e-coverage job of ci.yml reads. A
       # glob upload once hung a macOS job for ten minutes, and cancelling it lost

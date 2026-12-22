@@ -531,7 +531,7 @@ jobs:
         env:
           XLINGS_NON_INTERACTIVE: '1'
         run: |
-          # Pinned to kXlingsVersion like every other bootstrap (see
+          # Pinned like every other bootstrap to the xlings of .github/ci.toml (see
           # .github/tools/check_version_pins.sh). Two floors this image needs,
           # both long satisfied — do not pin below them:
           #   v0.4.50+: first xlings whose macosx binary runs on macOS 14
@@ -556,7 +556,9 @@ jobs:
 
       - name: The installed mcpp declares the macOS 14 floor
         run: |
-          bin=$(mcpp self env --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["program"])')
+          # The program is an ok image, which has no load commands of the system: what the system
+          # loads is okrun, which the name on PATH links to.
+          bin=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$(command -v mcpp)")
           otool -l "$bin" | grep -A4 LC_BUILD_VERSION | grep -q "minos 14.0" \
             || { otool -l "$bin" | grep -A4 LC_BUILD_VERSION; echo "::error::$bin does not declare minos 14.0"; exit 1; }
 

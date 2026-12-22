@@ -4,6 +4,27 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.22.3] - 2026-12-22
+
+### Fixed
+
+- `mcpp new <name> --template <package>` works as the first command on a machine. A home without the
+  package index answered "template package not found" and named `mcpp index update`; it now fetches
+  the index, as `mcpp build` and `mcpp add` do, and so does an index older than the package. Offline
+  and with `auto_refresh = false` nothing is fetched (SPEC-010 §5).
+- Downloads work on openSUSE and SUSE Linux Enterprise. Their file of trusted roots,
+  `/etc/ssl/ca-bundle.pem`, was not among those tried, and every connection was refused for want of a
+  root (tinyhttps 0.3.8, libxlings 2026.12.22.2).
+- A build started while the compilers of a killed build are still ending is not refused. Their
+  temporary files go while the output directory is examined, and the build stopped with "cannot
+  inspect cached compiler state".
+
+### Repository
+
+- The checks of a published release read the form it has: the macOS floor is that of the runner on
+  `PATH`, and the CN check on ARM64 takes the bundle and the ok package. The stores of test times are
+  kept 90 days, as the record of a full set is; without them a full set divides its programs by count.
+
 ## [2026.12.22.2] - 2026-12-22
 
 ### Fixed

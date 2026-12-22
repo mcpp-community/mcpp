@@ -40,4 +40,4 @@ runs:
         path: ${{ env.MTEST_JOB_STORE }}
         include-hidden-files: true
         if-no-files-found: ignore
-        retention-days: 7
+        retention-days: 90
