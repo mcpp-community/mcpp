@@ -125,10 +125,10 @@ holds it to its candidates alone.
 
 **The full set runs in two repositories at once (2026.12.22.2+).** A pull request
 that changes the version runs it, as does one labelled `ci:full` and a run
-started by hand. `ci.yml` pushes the commit to `openmci/mcpp-ci`, whose run of
+started by hand. `ci.yml` pushes the commit to `speak-agent/mcpp-mirror`, whose run of
 the same file takes the lanes [`.github/ci.toml`](../.github/ci.toml) gives it;
 `mirror-result` shows each of those lanes on the pull request as the status
-`mcpp-ci / <lane>`, and only when both parts pass is the tree marked.
+`mcpp-mirror / <lane>`, and only when both parts pass is the tree marked.
 A job that failed in the mirror is run again there, and then `mirror-result`
 here. When the mirror cannot be used, every lane runs in the main repository and
 a warning says why. Nothing moves main between that run and the merge.

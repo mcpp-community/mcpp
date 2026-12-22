@@ -239,13 +239,15 @@ jobs:
           if-no-files-found: warn
 
   toolchains:
-    if: inputs.set != 'main'
     name: "toolchains + regressions (windows x64)"
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # A push to main runs the steps that compile, and saves what they compiled.
       - uses: ./.github/actions/bootstrap-mcpp
+        with:
+          compiled: self-host
 
       - uses: ./.github/actions/use-built-mcpp
         with:
@@ -279,6 +281,7 @@ jobs:
       # our pipe and block forever — caught by the timeout below. With the fix,
       # every subprocess stdin is redirected from NUL → no possibility of hang.
       - name: "Regression: mcpp survives open-empty-stdin (Windows hang fix)"
+        if: inputs.set != 'main'
         shell: pwsh
         timeout-minutes: 15
         run: |
@@ -358,6 +361,7 @@ jobs:
           Write-Host 'SUCCESS: mcpp completes with open-empty stdin → Windows seal_stdin fix verified.'
 
       - name: "Toolchain: LLVM — mcpp new → run"
+        if: inputs.set != 'main'
         shell: bash
         run: |
           TMP=$(mktemp -d)
@@ -371,6 +375,7 @@ jobs:
       # exe. Same flow as e2e 97 but as a visible CI step. Payload is cached
       # via the mcpp sandbox cache after the first run.
       - name: "Toolchain: MinGW — install → build → run (xim:mingw-gcc)"
+        if: inputs.set != 'main'
         uses: ./.github/actions/e2e-cases
         with:
           mcpp: ${{ env.MCPP_SELF }}
@@ -384,6 +389,7 @@ jobs:
       # Runs BEFORE the LLVM self-host rebuild: that step cleans + rebuilds
       # target/, invalidating this job's $MCPP_SELF fingerprint path.
       - name: "Toolchain: MSVC — detection & selection (msvc@system)"
+        if: inputs.set != 'main'
         shell: bash
         run: |
 
@@ -412,6 +418,7 @@ jobs:
       # e2e all run under clang, whose payload path has no spaces in it either.
       # Each case restores the default it changes.
       - name: "Toolchain: MSVC — native build and build.mcpp (e2e 99, 180)"
+        if: inputs.set != 'main'
         uses: ./.github/actions/e2e-cases
         with:
           mcpp: ${{ env.MCPP_SELF }}
@@ -427,6 +434,7 @@ jobs:
       # consumer of mcpp's text: Ninja's build file, the MSVC response files,
       # and the MinGW driver.
       - name: "Paths: non-ASCII project directories on every toolchain row (mcpp#693)"
+        if: inputs.set != 'main'
         shell: bash
         run: |
           MCPP="$MCPP_SELF" bash .github/tools/check_unicode_paths.sh
@@ -446,6 +454,7 @@ jobs:
       # half of a lane written for a host is the half that host never
       # exercises.
       - name: "Graphics: the offscreen example builds on this host"
+        if: inputs.set != 'main'
         shell: bash
         run: |
           set -e
@@ -543,5 +552,12 @@ jobs:
           cp "$MCPP_SELF" /tmp/mcpp-fresh.exe
           MCPP=/tmp/mcpp-fresh.exe
           "$MCPP" toolchain default llvm@23.1.3
-          "$MCPP" clean --bmi-cache
+          "$MCPP" clean
           "$MCPP" build 2>&1 | tee build.log; grep -q "Resolved llvm@23.1.3" build.log
+
+      - name: Keep what this job compiled
+        if: ${{ !cancelled() && inputs.writes != '' }}
+        uses: ./.github/actions/compile-cache
+        with:
+          step: save
+          name: self-host

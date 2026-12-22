@@ -113,7 +113,7 @@ gh pr create --title "chore: bump version to $NEW_VERSION" --body "..."
 ```
 
 要随这一版发布的 PR，合入前必须有一次完整集合。改动了版本的 PR 自己的运行就是完整集合（草稿除外），分在主仓库与镜像
-`openmci/mcpp-ci` 两处同时运行，结果在 PR 的检查中可见（见 mcpp-contributing 第 5 节）。
+`speak-agent/mcpp-mirror` 两处同时运行，结果在 PR 的检查中可见（见 mcpp-contributing 第 5 节）。
 
 完整集合通过时留下 `verified-<tree>`，它的 `release-form` 作业留下发布的两种形态（artifact `release-openkal`）。`release.yml` 拒绝
 没有这个标记的树，除非以 `-f unverified=true` 启动。

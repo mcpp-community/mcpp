@@ -133,21 +133,25 @@ jobs:
   # bootstrap build it. `mcpp test` is deliberately NOT repeated here; it would
   # be the same suite, toolchain and binary as `build-test`.
   toolchain-gcc:
-    name: "toolchain: gcc (cold self-host)"
+    name: "toolchain: gcc (self-host)"
     # Another toolchain's build of mcpp, or another project's: a checkpoint's (`full`), not each
     # push's (design 2026-11-20 §7.2).
-    if: inputs.set == 'full'
+    if: inputs.set != 'pr'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # What build.yml compiled is the bootstrap's and does not serve the engine under test (with it
+      # restored this build took 1767 s, 2026-12-22): the lane keeps what it compiled itself.
       - uses: ./.github/actions/bootstrap-mcpp
+        with:
+          compiled: self-host
 
       - uses: ./.github/actions/use-built-mcpp
         with:
           host: linux-x86_64
 
-      - name: "Toolchain: GCC — cold rebuild with the PR binary"
+      - name: "Toolchain: GCC — a build of the tree with the PR binary"
         run: |
           # The build's exit status is the assertion; the grep names the
           # toolchain that produced it (WS7, #729).
@@ -155,8 +159,16 @@ jobs:
           "$MCPP" clean
           "$MCPP" build 2>&1 | tee build.log; grep -q "Resolved gcc@16.1.0" build.log
 
+      - name: Keep what this job compiled
+        if: ${{ !cancelled() && inputs.writes != '' }}
+        uses: ./.github/actions/compile-cache
+        with:
+          step: save
+          name: self-host
+
   # The two rebuilds share one runner, each with this commit's binary as the
   # builder: a runner apiece would cost more in setup than it saves.
+
   toolchain-cross:
     name: "toolchain: musl + llvm"
     # Another toolchain's build of mcpp, or another project's: a checkpoint's (`full`), not each

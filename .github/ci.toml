@@ -17,7 +17,7 @@ windows-x86_64 = "mingw 16.2.0"
 # The mirror holds the same commits and keeps nothing of its own.
 [repositories]
 main   = "mcpp-community/mcpp"
-mirror = "openmci/mcpp-ci"
+mirror = "speak-agent/mcpp-mirror"
 
 # The sets, which ci.yml's `changes` decides:
 #   pr    a pull request: the tests its change affects, all of them in the main repository

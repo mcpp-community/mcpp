@@ -6,7 +6,7 @@ name: ci-weekly
 # defect of theirs comes with a release of mcpp or xlings, or a move of the pin in .xlings.json, so
 # they run weekly in the mirror (.github/ci.toml), and by hand:
 #
-#   gh workflow run ci-weekly.yml -R openmci/mcpp-ci
+#   gh workflow run ci-weekly.yml -R speak-agent/mcpp-mirror
 #
 # A failed run opens an issue in the repository it ran in, and the next run that passes closes it.
 
@@ -24,11 +24,11 @@ permissions:
 
 jobs:
   bootstrap:
-    if: github.event_name != 'schedule' || github.repository == 'openmci/mcpp-ci'
+    if: github.event_name != 'schedule' || github.repository == 'speak-agent/mcpp-mirror'
     uses: ./.github/workflows/ci-bootstrap.yml
 
   build-windows:
-    if: github.event_name != 'schedule' || github.repository == 'openmci/mcpp-ci'
+    if: github.event_name != 'schedule' || github.repository == 'speak-agent/mcpp-mirror'
     # A failed gate cancels the run (build.yml).
     permissions:
       contents: read
@@ -48,7 +48,7 @@ jobs:
   report:
     name: the issue of the weekly lanes
     needs: [bootstrap, build-windows, windows-cross]
-    if: ${{ !cancelled() && github.repository == 'openmci/mcpp-ci' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && github.repository == 'speak-agent/mcpp-mirror' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

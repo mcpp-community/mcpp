@@ -36,7 +36,7 @@ jobs:
     # Nightly in the mirror (.github/ci.toml), and here for a pull request that asks for them.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && github.repository == 'openmci/mcpp-ci') ||
+      (github.event_name == 'schedule' && github.repository == 'speak-agent/mcpp-mirror') ||
       (github.repository == 'mcpp-community/mcpp' && contains(github.event.pull_request.labels.*.name, 'ci:canaries'))
     uses: ./.github/workflows/build.yml
     with:
@@ -47,7 +47,7 @@ jobs:
     # Nightly in the mirror (.github/ci.toml), and here for a pull request that asks for them.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && github.repository == 'openmci/mcpp-ci') ||
+      (github.event_name == 'schedule' && github.repository == 'speak-agent/mcpp-mirror') ||
       (github.repository == 'mcpp-community/mcpp' && contains(github.event.pull_request.labels.*.name, 'ci:canaries'))
     uses: ./.github/workflows/build.yml
     with:
@@ -58,7 +58,7 @@ jobs:
     # Nightly in the mirror (.github/ci.toml), and here for a pull request that asks for them.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && github.repository == 'openmci/mcpp-ci') ||
+      (github.event_name == 'schedule' && github.repository == 'speak-agent/mcpp-mirror') ||
       (github.repository == 'mcpp-community/mcpp' && contains(github.event.pull_request.labels.*.name, 'ci:canaries'))
     uses: ./.github/workflows/build.yml
     with:

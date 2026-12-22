@@ -66,7 +66,7 @@ jobs:
   changes:
     name: what the change starts
     # The mirror's pull request of a branch is a page for its runs; the push of the branch starts them.
-    if: github.event_name != 'pull_request' || github.repository != 'openmci/mcpp-ci'
+    if: github.event_name != 'pull_request' || github.repository != 'speak-agent/mcpp-mirror'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -242,7 +242,7 @@ jobs:
 
   docs:
     name: documentation and repository checks
-    if: github.repository != 'openmci/mcpp-ci' # its commits are checked in the main repository
+    if: github.repository != 'speak-agent/mcpp-mirror' # its commits are checked in the main repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -649,7 +649,7 @@ jobs:
     uses: ./.github/workflows/openkal-cross.yml
 
   # THE MIRROR'S PART, followed from the start: each of its lanes is a commit status
-  # `mcpp-ci / <lane>` of the pull request. The records of its tests are kept here, so that the
+  # `mcpp-mirror / <lane>` of the pull request. The records of its tests are kept here, so that the
   # report, the ledgers and the coverage judge one set.
   mirror-result:
     name: the mirror's part

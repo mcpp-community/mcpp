@@ -98,7 +98,7 @@ MCPP=<abs path of fresh mcpp> bash tests/e2e/<NNN>_<sentence>.sh
 - [`.github/ci.toml`](.github/ci.toml) states what CI runs where, and with which xlings. An ordinary pull
   request runs the tests its change affects; a push to main compiles, saves the caches and tests nothing; the
   full set runs for a pull request that changes the version, one labelled `ci:full`, or by hand, half of it in
-  the mirror `openmci/mcpp-ci`. What a job does follows from `ci.yml`'s `changes` and `lanes`, never from the
+  the mirror `speak-agent/mcpp-mirror`. What a job does follows from `ci.yml`'s `changes` and `lanes`, never from the
   event's name. [`repo-mirror`](.github/actions/repo-mirror/README.md) keeps the mirror, splits
   the set, and holds the file and the workflows together (`python3 .github/actions/repo-mirror/repo_mirror.py check`).
 

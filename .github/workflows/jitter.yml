@@ -51,7 +51,7 @@ jobs:
     # it, here.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && github.repository == 'openmci/mcpp-ci') ||
+      (github.event_name == 'schedule' && github.repository == 'speak-agent/mcpp-mirror') ||
       (github.repository == 'mcpp-community/mcpp' && github.event.workflow_run.conclusion == 'success')
     outputs:
       cases: ${{ steps.plan.outputs.cases }}
