@@ -110,9 +110,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # ONE SOURCE OF REUSE: main's test build, below. A compile cache of the lane's own beside it
+      # served a unit compiled against another build's BMI: in a build over an earlier one, a
+      # bootstrap before 2026.12.20.1 keeps the previous BMI under the new compile's key, and the
+      # first whole build that took the entry failed with `CRC mismatch` (2026-12-22, luban.http).
       - uses: ./.github/actions/bootstrap-mcpp
         with:
-          compiled: tests
+          compiled: none
 
       # THE PACKAGE'S PROGRAM IS BUILD.YML'S. `--no-programs` (2026.11.13.1)
       # plans the package's programs for their names and neither builds nor
@@ -244,13 +248,6 @@ jobs:
           list=$(seq -s, 1 "$n")
           echo "shards=[$list]" >> "$GITHUB_OUTPUT"
           echo "the last full run: $was shard(s), the longest $((longest / 1000)) s: $n shard(s)"
-
-      - name: Keep what the tests compiled
-        if: ${{ !cancelled() && inputs.writes != '' }}
-        uses: ./.github/actions/compile-cache
-        with:
-          step: save
-          name: tests
 
       - name: Upload the tests and their history
         if: steps.archive.outputs.archived != '0'
