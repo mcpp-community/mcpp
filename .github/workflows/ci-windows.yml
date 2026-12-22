@@ -227,6 +227,7 @@ jobs:
         uses: ./.github/actions/e2e-cases
         with:
           mcpp: ${{ env.MCPP_SELF }}
+          under-test: ${{ env.MCPP_SELF }}
           host: windows-x86_64
           cases: mingw/182 windows no msvc fallback
 
@@ -373,6 +374,7 @@ jobs:
         uses: ./.github/actions/e2e-cases
         with:
           mcpp: ${{ env.MCPP_SELF }}
+          under-test: ${{ env.MCPP_SELF }}
           host: windows-x86_64
           cases: mingw/97 mingw toolchain
 
@@ -413,6 +415,7 @@ jobs:
         uses: ./.github/actions/e2e-cases
         with:
           mcpp: ${{ env.MCPP_SELF }}
+          under-test: ${{ env.MCPP_SELF }}
           host: windows-x86_64
           cases: |
             msvc/99 msvc native build

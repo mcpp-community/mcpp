@@ -123,6 +123,14 @@ jobs:
           step: save
           name: build
 
+      # The tests below are the host's test lane's, built with its profile: it keeps what they compile.
+      - name: What the test lane compiled before
+        if: ${{ inputs.gate != '' || inputs.tests != '' }}
+        uses: ./.github/actions/compile-cache
+        with:
+          step: restore
+          name: ${{ startsWith(inputs.host, 'macos-') && format('tests-{0}', inputs.runs-on) || 'tests' }}
+
       # THE HOST'S GATE: a new program scaffolded, built and run by this
       # commit's mcpp (MCPP_BIN_MCPP), seconds of running. A red commit stops
       # here, before the shards and the jobs that need several builds start.
@@ -151,15 +159,15 @@ jobs:
       # The tests a host without a compiler runs (a Windows with Visual Studio
       # masked, a job with only a cross toolchain, the released mcpp of
       # ci-fresh-install): built here, where the package's programs already
-      # are, and run elsewhere from the archive with no build. The archive
-      # holds this build's mcpp, which its cases test (MCPP_BIN_MCPP).
+      # are, and run elsewhere from the archive with no build. The job names the
+      # mcpp its cases test (e2e-cases `under-test`).
       - name: Write the tests other jobs run
         if: ${{ inputs.tests != '' }}
         shell: bash
         run: |
           set -euo pipefail
           # shellcheck disable=SC2086 -- the input is a list of test paths
-          "$MCPP" test ${{ inputs.tests }} --no-run --archive "dist/mcpp-tests.tar.gz"
+          "$MCPP" test ${{ inputs.tests }} --profile ci --no-programs --no-run --archive "dist/mcpp-tests.tar.gz"
 
       - name: Upload the tests other jobs run
         if: ${{ inputs.tests != '' }}
