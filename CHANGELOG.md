@@ -4,6 +4,23 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.22.2] - 2026-12-22
+
+### Fixed
+
+- A package that both a project's index and the home's list is installed in the home when the home's is
+  asked for (mcpp#1114). The library mcpp installs through kept the catalog of the first scope it was
+  asked in: after a package of the project's own index, a package of the default index was looked up in
+  the project's, had no store to go to, and was written to `xpkgs` of the working directory; the build
+  stopped with "install path missing after fetch". The catalog follows the scope of each call
+  (libxlings 2026.12.22.1).
+- The free space mcpp reads before a download is that of the volume the home lies on, in the released
+  image too. It was that of `/`: in Termux and other Android apps, and wherever the home is a volume of
+  its own, a toolchain was refused for lack of space that was there (openkal-musl 0.31.1, through
+  `mcpplibs.openkal-platform@0.33.8`, which a `<arch>-openkal` target without a stated platform takes).
+- A tool of the registry started by its name takes as many arguments as it is given. More than about
+  500 ended with status 127, as an archiver given every object of a large library (okrun 0.8.5).
+
 ## [2026.12.22.1] - 2026-12-22
 
 ### Fixed
