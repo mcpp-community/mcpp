@@ -243,7 +243,7 @@ mcpp 的全部改动在一个拉取请求中，按提交分开；其他仓库各
 | C2 | `part`、`mirror`、`mirror-result`、退路 | B1、C1 | V4、V6 | ● |
 | D1 | `ci-weekly.yml`；定时工作流写明仓库；合入后 main 的首次同步 | C1 | V7；镜像的 main 完成一次构建 | ● |
 | E1 | AGENTS.md 第 5、6 节，docs/92，contributing 与 release 两个 skill，docs/08 的集合说明 | B、C、D | 文档检查通过 | ● |
-| F1 | 自审；清扫；压缩合入；发布；GitCode；xim-pkgindex；fresh-install、Termux 与 clean room | 全部 | §5.2 与 V8 | ●（第 12.2 节的四处另行修正） |
+| F1 | 自审；清扫；压缩合入；发布；GitCode；xim-pkgindex；fresh-install、Termux 与 clean room | 全部 | §5.2 与 V8 | ●（第 12.2 节各项另行修正） |
 | F2 | 关闭 issue 与探测用的拉取请求 #1121；更新两篇设计的状态 | F1 | — | ◐（随 2026.12.22.3） |
 
 ### 6.2 顺序与检查点
@@ -384,16 +384,17 @@ xlings 的钉版与全部缓存的键，属冷启动。
 |---|---|
 | `mcpp new --template <包>` 作为新机器上的第一条命令时失败：home 没有索引，查找没有命中即回答「不存在」。`add` 与 `build` 有刷新的规则，`new` 没有 | 查找与刷新合为一个函数 `lookup_or_refresh`，两处共用（SPEC-010 §5）；用例在旧版本上失败 |
 | openSUSE 上全部下载失败：信任的根证书在 `/etc/ssl/ca-bundle.pem`，tinyhttps 没有尝试它 | tinyhttps 0.3.8，经 luban 的 base 与 libxlings 进入 mcpp 与 xlings |
+| 索引清扫中 `compat.openmp` 在 Windows 上不能解开：路径达到 260 个字符的符号链接被拒绝。openkal-windows 去掉了名字的 `\\?\` 前缀再交给 `CreateSymbolicLinkW`。一次探测曾通过，因而被误认为只影响原生构建；对照运行表明旧实现在 Windows Server 2022、2025 与 Windows 11 ARM64 上都失败 | openkal-windows 0.24.4，经 openkal-platform 0.33.9 进入 mcpp 与 xlings |
 | 被终止的构建留下的编译器仍在结束时，下一次构建偶尔以「cannot inspect cached compiler state」失败：遍历输出目录时，列出的临时文件已被删除 | 已消失的文件不是状态，跳过；单元测试覆盖 |
 | 两项发布后的检查读取的是旧的发布形态：macOS 的最低版本取自映像而不是启动它的 okrun；ARM64 的 CN 检查寻找各平台的归档 | 检查改读现在的形态 |
 | 每周的 bootstrap 在镜像中读取镜像的最新发布，而镜像不发布 | 读取主仓库的发布 |
 | 测试历史的保留期（7、14 天）短于完整集合的记录（90 天）；完整集合只在发布时运行，历史因此可能先于记录过期 | 一律 90 天，由测试约束 |
 
-上述四处产品缺陷中，前两处自更早的版本就存在，在完整集合中都没有被发现：完整集合的用例使用已有索引的 home，发行版的检查只在
+上述五处产品缺陷中，前三处自更早的版本就存在，在完整集合中都没有被发现：完整集合的用例使用已有索引的 home，发行版的检查只在
 发布之后运行。
 
 ### 12.3 索引的清扫
 
-以发布的 2026.12.22.2 清扫 mcpp-index（mcpp-index#1114）。确定的失败只有两个：`huxerui.map@0.1.0` 与
-`huxerui.interaction@0.2.0` 的上游仓库已不存在，登记于 mcpp-index#1137。其余失败来自网络（个别镜像与上游站点的瞬时
+以发布的 2026.12.22.2 清扫 mcpp-index（mcpp-index#1114）。确定的失败有三个：`huxerui.map@0.1.0` 与
+`huxerui.interaction@0.2.0` 的上游仓库已不存在，登记于 mcpp-index#1137；`compat.openmp` 在 Windows 上的失败是第 12.2 节的缺陷。其余失败来自网络（个别镜像与上游站点的瞬时
 不可达），重新运行后通过。

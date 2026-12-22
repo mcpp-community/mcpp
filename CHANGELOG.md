@@ -15,6 +15,10 @@
 - Downloads work on openSUSE and SUSE Linux Enterprise. Their file of trusted roots,
   `/etc/ssl/ca-bundle.pem`, was not among those tried, and every connection was refused for want of a
   root (tinyhttps 0.3.8, libxlings 2026.12.22.2).
+- On Windows an archive that holds symbolic links unpacks below a long directory. A link whose path
+  reached 260 characters was refused ("No such file or directory"), and packages such as
+  `compat.openmp` could not be installed in a project (openkal-windows 0.24.4, through
+  `mcpplibs.openkal-platform@0.33.9`, which a `<arch>-openkal` target without a stated platform takes).
 - A build started while the compilers of a killed build are still ending is not refused. Their
   temporary files go while the output directory is examined, and the build stopped with "cannot
   inspect cached compiler state".
