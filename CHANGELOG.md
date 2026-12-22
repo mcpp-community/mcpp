@@ -18,7 +18,7 @@
 - On Windows an archive that holds symbolic links unpacks below a long directory. A link whose path
   reached 260 characters was refused ("No such file or directory"), and packages such as
   `compat.openmp` could not be installed in a project (openkal-windows 0.24.4, through
-  `mcpplibs.openkal-platform@0.33.9`, which a `<arch>-openkal` target without a stated platform takes).
+  `mcpplibs.openkal-platform@0.33.10`, which a `<arch>-openkal` target without a stated platform takes).
 - A build started while the compilers of a killed build are still ending is not refused. Their
   temporary files go while the output directory is examined, and the build stopped with "cannot
   inspect cached compiler state".
@@ -31,7 +31,11 @@
 - A package whose install hook failed is not taken for installed (mcpp#1115). The first build stopped
   at the hook, and the next one found the files, built without what the hook was to make, and passed.
 - In a console of Windows, a text longer than 4096 bytes is shown. It was dropped whole: the help of
-  the released `xlings` came out empty (openkal-windows 0.24.5, with `mcpplibs.openkal-platform@0.33.9`).
+  the released `xlings` came out empty (openkal-windows 0.24.5, with `mcpplibs.openkal-platform@0.33.10`).
+- Ctrl-C in the released mcpp, and in a program run as an ok image, leaves nothing of the runner's on
+  the screen. One line per task of the program was written there, beneath a progress display that
+  could no longer be erased. The lines are kept for a program that still runs a second after it was
+  asked to end, where its error stream is a file or a pipe (okrun 0.8.6).
 
 ### Changed
 

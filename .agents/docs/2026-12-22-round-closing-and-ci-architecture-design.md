@@ -384,7 +384,7 @@ xlings 的钉版与全部缓存的键，属冷启动。
 |---|---|
 | `mcpp new --template <包>` 作为新机器上的第一条命令时失败：home 没有索引，查找没有命中即回答「不存在」。`add` 与 `build` 有刷新的规则，`new` 没有 | 查找与刷新合为一个函数 `lookup_or_refresh`，两处共用（SPEC-010 §5）；用例在旧版本上失败 |
 | openSUSE 上全部下载失败：信任的根证书在 `/etc/ssl/ca-bundle.pem`，tinyhttps 没有尝试它 | tinyhttps 0.3.8，经 luban 的 base 与 libxlings 进入 mcpp 与 xlings |
-| 索引清扫中 `compat.openmp` 在 Windows 上不能解开：路径达到 260 个字符的符号链接被拒绝。openkal-windows 去掉了名字的 `\\?\` 前缀再交给 `CreateSymbolicLinkW`。一次探测曾通过，因而被误认为只影响原生构建；对照运行表明旧实现在 Windows Server 2022、2025 与 Windows 11 ARM64 上都失败 | openkal-windows 0.24.4，经 openkal-platform 0.33.9 进入 mcpp 与 xlings |
+| 索引清扫中 `compat.openmp` 在 Windows 上不能解开：路径达到 260 个字符的符号链接被拒绝。openkal-windows 去掉了名字的 `\\?\` 前缀再交给 `CreateSymbolicLinkW`。一次探测曾通过，因而被误认为只影响原生构建；对照运行表明旧实现在 Windows Server 2022、2025 与 Windows 11 ARM64 上都失败 | openkal-windows 0.24.4，经 openkal-platform 0.33.10 进入 mcpp 与 xlings |
 | 被终止的构建留下的编译器仍在结束时，下一次构建偶尔以「cannot inspect cached compiler state」失败：遍历输出目录时，列出的临时文件已被删除 | 已消失的文件不是状态，跳过；单元测试覆盖 |
 | 两项发布后的检查读取的是旧的发布形态：macOS 的最低版本取自映像而不是启动它的 okrun；ARM64 的 CN 检查寻找各平台的归档 | 检查改读现在的形态 |
 | 每周的 bootstrap 在镜像中读取镜像的最新发布，而镜像不发布 | 读取主仓库的发布 |
@@ -407,7 +407,8 @@ xlings 的钉版与全部缓存的键，属冷启动。
 | 安装钩子失败的包被当作已安装，第二次构建成功而缺少钩子应生成的内容（mcpp#1115） | 载荷目录存在即认作已安装；提供者在安装记录中写明的 `incomplete` 没有被读取 | 提供者接口增加 `install_failed`，读取该记录；此类载荷重新安装，仍失败则构建停止 |
 | `compat.glx-runtime` 与 `compat.libgbm` 在 CI 的机器上首次安装失败（「libGL.so.1 is not in this subos」），第二次通过（#1115 的 W5） | mcpp 使用机器上已有的 xlings 时只向其存储安装，不改动该 home 的 SubOS；钩子从 SubOS 的视图取库，视图中没有它们。第二次通过是上一条缺陷的结果。以 mcpp 自己的 registry 运行时不能复现 | 描述符取用已声明依赖的载荷目录，视图中有同名文件时以视图为准（mcpp-index#1144、mwrap#142）；在先安装 xlings 的空 home 中，旧描述符失败、新描述符通过 |
 | 没有 git 的机器不能使用 git 依赖与 git 索引；远端不能读取时只说「没有默认分支」 | mcpp 直接运行 PATH 上的 `git`；取默认分支的函数丢弃 git 的输出 | 缺少时由提供者安装 `xim:git`，并告知它本机信任的根证书所在；错误给出 git 的原文；用例覆盖，并在 PATH 不含 git 的空 home 中实际运行 |
-| Windows 控制台中，超过 4096 字节的一次写入全部丢失：发布的 `xlings --help` 没有输出（xlings#794） | openkal-windows 一次交给控制台的内容超过其上限时返回失败，而调用者认为已写出 | openkal-windows 0.24.5 分段写出，经 openkal-platform 0.33.9 进入 mcpp 与 xlings |
+| Windows 控制台中，超过 4096 字节的一次写入全部丢失：发布的 `xlings --help` 没有输出（xlings#794） | openkal-windows 一次交给控制台的内容超过其上限时返回失败，而调用者认为已写出 | openkal-windows 0.24.5 分段写出，经 openkal-platform 0.33.10 进入 mcpp 与 xlings |
+| 发布版中按 Ctrl-C，运行器在终端上写出每个任务所在的调用（约二十行），进度显示不能收回；程序本身在 0.12 s 内已结束 | okrun 0.7.0 起，每次结束请求都先写记录再交给镜像；记录是为不结束的程序准备的，而写出时没有区分。静态构建不经 okrun，本地因此没有发现，由 xlings 完整集合中的终端用例发现 | okrun 0.8.6：接管了请求的镜像先收到请求，一秒后仍在运行才写记录；错误流是终端时不写（openkal-image#10）；经 openkal-platform 0.33.10 与 `okrun@0.8.6` 进入 mcpp，经 `openkal-run` 0.8.6 进入 xlings |
 
 以库代替 git 程序在下一轮进行。`mwrap.libgit2`（mcpplibs/mwrap#141）已在 openkal 映像中验证：连接、列出引用、浅克隆、按提交取得与
 检出均成功。接入点只有 `mcpp.pm.git_checkout` 一个模块；HTTPS 经由 tinyhttps，使代理、证书与超时同其他下载一致；需要凭据的仓库退回到机器上的
