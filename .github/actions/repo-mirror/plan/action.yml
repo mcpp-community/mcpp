@@ -2,7 +2,8 @@ name: repo-mirror plan
 description: >
   Decides which lanes of the configuration this run starts (../README.md). For the shared set in the
   main repository it pushes the commit to the mirror and leaves the mirror its lanes once its run has
-  started; when that cannot be, every lane runs here and a warning says why. Check out with
+  started; when that cannot be, every lane runs here and a warning says why. In the mirror, with
+  [split] pull_request, it opens the branch's pull request (`pull-requests: write`). Check out with
   `fetch-depth: 0` before it when the set is the shared one.
 
 inputs:

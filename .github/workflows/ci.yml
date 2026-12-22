@@ -65,6 +65,8 @@ permissions:
 jobs:
   changes:
     name: what the change starts
+    # The mirror's pull request of a branch is a page for its runs; the push of the branch starts them.
+    if: github.event_name != 'pull_request' || github.repository != 'openmci/mcpp-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -162,6 +164,10 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write   # the mirror opens a pull request for the branch it runs
     outputs:
       part: ${{ steps.plan.outputs.part }}
       mirror: ${{ steps.plan.outputs.mirror }}
@@ -834,7 +840,7 @@ jobs:
             unit-linux-archive, unit-linux, linux, linux-e2e, macos, macos-e2e, macos-27, macos-27-e2e, macos-ios,
             windows, windows-e2e, windows-msvc-xlings, windows-cross, cross, target-matrix, upgrade, reuse,
             offline, openkal, e2e-coverage, test-report, release-form, mirror-result, mirror-main]
-    if: ${{ always() }}
+    if: ${{ always() && needs.changes.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

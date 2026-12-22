@@ -1,7 +1,8 @@
 name: repo-mirror sync
 description: >
   Pushes the commit that is checked out to a branch of the mirror (../README.md). Check out with
-  `fetch-depth: 0` before it: GitHub takes no push of a shallow history. In any repository but
+  `fetch-depth: 0` before it: GitHub takes no push of a shallow history. With lanes configured it
+  also removes the mirror's branches of shared sets that are over. In any repository but
   [repositories] main it does nothing.
 
 inputs:

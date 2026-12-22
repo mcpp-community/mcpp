@@ -35,6 +35,7 @@ STARTING_EVENTS = {"schedule", "push", "pull_request", "pull_request_target", "w
 def load(path: Path) -> dict:
     config = tomllib.loads(path.read_text(encoding="utf-8"))
     split = {"shared": "full", "separate": ["main"], "workflow": "ci.yml", "branches": "full/", "verdict": "",
+             "pull_request": False,
              **config.get("split", {})}
     return {**config, "split": split, "lanes": config.get("lanes", {})}
 
@@ -68,12 +69,12 @@ def ask(*args: str, attempts: int = 10) -> str | None:
     return None
 
 
-def push(mirror: str, refspec: str) -> bool:
-    """HEAD pushed to the mirror with its deploy key, github.com held to the host keys GitHub states."""
+def git(*argv: str) -> subprocess.CompletedProcess | None:
+    """git with the mirror's deploy key, github.com held to the host keys GitHub states."""
     hosts = ask("meta", "--jq", '.ssh_keys[] | "github.com \\(.)"')
     if hosts is None:
         print("::error::GitHub's host keys cannot be read")
-        return False
+        return None
     with tempfile.TemporaryDirectory() as directory:
         key, known = Path(directory, "key"), Path(directory, "known_hosts")
         key.touch(mode=0o600)
@@ -81,7 +82,12 @@ def push(mirror: str, refspec: str) -> bool:
         known.write_text(hosts, encoding="utf-8")
         ssh = f"ssh -i {key} -o IdentitiesOnly=yes -o UserKnownHostsFile={known}"
         env = {k: v for k, v in os.environ.items() if k != "REPO_MIRROR_KEY"} | {"GIT_SSH_COMMAND": ssh}
-        return subprocess.run(["git", "push", "--force", f"git@github.com:{mirror}.git", refspec], env=env).returncode == 0
+        return subprocess.run(["git", *argv], env=env, stdout=subprocess.PIPE, text=True)
+
+
+def push(mirror: str, *refspecs: str) -> bool:
+    done = git("push", "--force", f"git@github.com:{mirror}.git", *refspecs)
+    return done is not None and done.returncode == 0
 
 
 def output(**values: str) -> None:
@@ -108,7 +114,31 @@ def sync(config: dict, branch: str) -> int:
     if not os.environ.get("REPO_MIRROR_KEY", "").strip():
         print(f"::error::no key of {mirror}: state the input `key` (README, \"Setting it up\")")
         return 1
-    return 0 if push(mirror, f"HEAD:refs/heads/{branch}") else 1
+    if not push(mirror, f"HEAD:refs/heads/{branch}"):
+        return 1
+    if config["lanes"]:
+        tidy(main, mirror, config["split"]["branches"])
+    return 0
+
+
+def tidy(main: str, mirror: str, prefix: str) -> None:
+    """The branches of shared sets that are over are removed: a pull request's once it is closed, a
+    run's once it is complete. GitHub then closes the mirror's pull requests of them; the runs, their
+    logs and their artifacts stay."""
+    listed = git("ls-remote", "--heads", f"git@github.com:{mirror}.git", f"refs/heads/{prefix}*")
+    over = []
+    for line in (listed.stdout.splitlines() if listed and listed.returncode == 0 else []):
+        ref = line.split("\t")[1]
+        m = re.fullmatch(r"(pr|run)-(\d+)", ref.removeprefix(f"refs/heads/{prefix}"))
+        if not m:
+            continue
+        of = f"repos/{main}/pulls/{m[2]}" if m[1] == "pr" else f"repos/{main}/actions/runs/{m[2]}"
+        state = ask(of, "--jq", ".state // .status", attempts=2)
+        if state and state.strip() in ("closed", "completed"):
+            over.append(ref)
+    if over and not push(mirror, *(f":{ref}" for ref in over)):
+        print(f"::warning::{mirror}: {len(over)} branch(es) of sets that are over could not be removed")
+    print(f"{len(over)} branch(es) of sets that are over removed")
 
 
 # ── plan ─────────────────────────────────────────────────────────────────────
@@ -124,12 +154,35 @@ def find(mirror: str, workflow: str, sha: str) -> str:
     return ""
 
 
+def pull_request(main: str, mirror: str, branch: str, prefix: str) -> None:
+    """The mirror's own pull request of the branch it runs, opened by its own run: the key of the
+    main repository pushes and can open none. A draft, never merged; one a branch."""
+    if ask(f"repos/{mirror}/pulls?head={mirror.partition('/')[0]}:{branch}&state=open", "--jq", ".[0].number // empty") not in (None, "", "\n"):
+        return
+    kind, _, number = branch.removeprefix(prefix).partition("-")
+    title, of = f"{main}: run {number}", f"https://github.com/{main}/actions/runs/{number}"
+    if kind == "pr":
+        told = ask(f"repos/{main}/pulls/{number}", "--jq", ".title", attempts=3)
+        title, of = f"#{number} {told.strip()}" if told else f"#{number}", f"{main}#{number}"
+    body = (f"The mirror's part of {of}. Its lanes run here and are reported there.\n\n"
+            "Not to be merged: the branch follows that pull request, and is removed when it is closed.")
+    done = subprocess.run(["gh", "api", "-X", "POST", f"repos/{mirror}/pulls", "-f", f"title={title[:250]}", "-f", f"head={branch}",
+                           "-f", "base=main", "-f", f"body={body}", "-F", "draft=true", "--jq", ".html_url"], capture_output=True, text=True)
+    if done.returncode == 0:
+        print(f"the mirror's pull request: {done.stdout.strip()}")
+    else:
+        print(f"::warning::{mirror} opened no pull request for {branch}: {(done.stdout + done.stderr).strip()[:300]} (README, \"A pull request in the mirror\")")
+
+
 def plan(config: dict, chosen: str, branch: str, alone: bool) -> int:
     here, split = os.environ["GITHUB_REPOSITORY"], config["split"]
     main, mirror = config["repositories"]["main"], config["repositories"]["mirror"]
     part, run = "all", ""
     if here == mirror:
         part = "mirror"
+        ref = os.environ.get("GITHUB_REF", "").removeprefix("refs/heads/")
+        if split["pull_request"] and ref.startswith(split["branches"]):
+            pull_request(main, mirror, ref, split["branches"])
     elif here == main and chosen in split["separate"]:
         part = "main"
     elif here == main and chosen == split["shared"] and not alone:
@@ -319,6 +372,12 @@ def check(config: dict, root: Path, name: str) -> list[str]:
                 wrong.append(f"{ci_name}: no job starts by the lane {lane}")
             elif split["verdict"] and lane not in verdict:
                 wrong.append(f"{ci_name}: the job {split['verdict']} does not need the lane {lane}")
+        on = ci.get("on", ci.get(True)) or {}
+        if split["pull_request"] and "pull_request" in on:
+            for job, body in ci["jobs"].items():
+                if not body.get("needs") and "github.repository" not in str(body.get("if", "")):
+                    wrong.append(f"{ci_name}: the job {job} would start twice in the mirror, by the push and by the pull "
+                                 "request of its branch (if: github.event_name != 'pull_request' || github.repository == '...')")
         for path in sorted(called(root, ci)):
             for n, line in enumerate((root / path).read_text(encoding="utf-8").splitlines(), 1):
                 if "github.event_name" in line and not line.lstrip().startswith("#"):

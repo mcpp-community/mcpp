@@ -73,6 +73,7 @@ separate = ["main"]    # sets each repository runs its own lanes of, started by 
 workflow = "ci.yml"
 branches = "full/"     # the mirror's branches for the shared set
 verdict  = "verdict"   # the job that needs every lane
+pull_request = false   # a pull request in the mirror for each of those branches
 
 [lanes.build-linux]
 in   = "both"          # runs wherever a lane needs it
@@ -144,6 +145,29 @@ engine-ci / windows    failure: tests (x64)        → that job in the mirror
 ```
 
 After a failure run the failed jobs again in the mirror, then `mirror-result`.
+
+The mirror's branch of a pull request is removed by the next `sync` after that pull request is
+closed; the runs, their logs and their artifacts stay.
+
+### A pull request in the mirror
+
+With `pull_request = true` the mirror opens a draft pull request for each branch it is given: one page
+there for all runs of one pull request here, linked both ways, with every job among its checks. It is
+never merged, and closes when its branch is removed.
+
+- The mirror's own run opens it, with its own token: the key can push and nothing else. The job that
+  uses `plan` needs `pull-requests: write`, and the mirror's organisation and repository have to allow
+  it (*Settings → Actions → General → Allow GitHub Actions to create and approve pull requests*).
+- The mirror's main has to share the project's history, so the first one follows the first `sync`.
+- A later push to the branch is also an event of that pull request. Keep the workflow's first jobs from
+  starting twice:
+
+```yaml
+    if: github.event_name != 'pull_request' || github.repository == 'acme/engine'
+```
+
+  `check` names a job that lacks it. Where a pull request cannot be opened, the run goes on and a
+  warning says why.
 
 A workflow may keep values of its own in the configuration; `plan` gives the whole file as the output
 `config`, for `fromJSON`.

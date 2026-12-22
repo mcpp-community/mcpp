@@ -68,6 +68,7 @@ separate = ["main"]    # 每个仓库各自运行自己的线的集合，由自�
 workflow = "ci.yml"
 branches = "full/"     # 共同集合在镜像中的分支
 verdict  = "verdict"   # 需要全部线的任务
+pull_request = false   # 在镜像中为每个这样的分支打开一个拉取请求
 
 [lanes.build-linux]
 in   = "both"          # 哪边的线需要它，就在哪边运行
@@ -97,6 +98,24 @@ engine-ci / windows    failure: tests (x64)        → 镜像中的那个任务
 ```
 
 失败之后，先在镜像中重跑失败的任务，再重跑 `mirror-result`。
+
+主仓库的拉取请求关闭之后，下一次 `sync` 删除它在镜像中的分支；运行、日志与产物保留。
+
+### 镜像中的拉取请求
+
+`pull_request = true` 时，镜像为得到的每个分支打开一个草稿拉取请求：主仓库的一个拉取请求在镜像中的全部运行集中在一页，两边互相链接，
+每个任务都在它的检查中。它不会被合入，分支删除时随之关闭。
+
+- 由镜像自己的运行以自己的 token 打开：密钥只能推送。使用 `plan` 的任务需要 `pull-requests: write`，镜像的组织与仓库须允许
+  （*Settings → Actions → General → Allow GitHub Actions to create and approve pull requests*）。
+- 镜像的 main 须与项目有共同的历史，因此第一个拉取请求出现在第一次 `sync` 之后。
+- 之后对该分支的推送同时是这个拉取请求的事件。工作流最先启动的任务须写明条件，以免启动两次：
+
+```yaml
+    if: github.event_name != 'pull_request' || github.repository == 'acme/engine'
+```
+
+  `check` 指出缺少它的任务。不能打开拉取请求时，运行继续，并以警告说明原因。
 
 工作流可以把自己的值放在同一个配置文件中；`plan` 以输出 `config` 给出整个文件，供 `fromJSON` 读取。
 

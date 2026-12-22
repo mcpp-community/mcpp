@@ -29,6 +29,7 @@ separate = ["main"]
 workflow = "ci.yml"
 branches = "full/"
 verdict  = "verdict"
+pull_request = true
 
 # The builds of this commit's mcpp, one a host (build.yml). A lane that needs one starts it.
 

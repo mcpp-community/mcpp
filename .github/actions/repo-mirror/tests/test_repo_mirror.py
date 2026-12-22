@@ -46,7 +46,7 @@ START = "    if: ${{{{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), '{0
 def workflow(*lanes: str) -> str:
     text = "on:\n  push:\njobs:\n  lanes:\n    runs-on: x\n"
     for lane in lanes:
-        text += f"  {lane}:\n{START.format(lane)}    uses: ./.github/workflows/part.yml\n"
+        text += f"  {lane}:\n    needs: lanes\n{START.format(lane)}    uses: ./.github/workflows/part.yml\n"
     return text + f"  verdict:\n    needs: [{', '.join(lanes)}]\n    runs-on: x\n"
 
 
@@ -136,7 +136,7 @@ class Push(Project):
     def test_the_key_reaches_git_alone_and_is_removed(self):
         seen = {}
 
-        def git(argv, env):
+        def git(argv, env, **_):
             words = env["GIT_SSH_COMMAND"].split()
             key = Path(words[words.index("-i") + 1])
             seen.update(argv=argv, text=key.read_text(), mode=key.stat().st_mode & 0o777, path=key, env=env)
@@ -154,6 +154,37 @@ class Push(Project):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(rm.sync(self.config, "main"), 0)
         push.assert_not_called()
+
+
+class Branches(Project):
+    def test_the_branches_of_sets_that_are_over_are_removed(self):
+        heads = "".join(f"abc\trefs/heads/full/{b}\n" for b in ("pr-1", "pr-2", "run-8", "run-9", "kept"))
+        states = {"repos/acme/engine/pulls/1": "closed\n", "repos/acme/engine/pulls/2": "open\n",
+                  "repos/acme/engine/actions/runs/8": "completed\n", "repos/acme/engine/actions/runs/9": "in_progress\n"}
+        with mock.patch.object(rm, "git", return_value=mock.Mock(returncode=0, stdout=heads)), \
+                mock.patch.object(rm, "ask", side_effect=lambda path, *a, **k: states[path]), \
+                mock.patch.object(rm, "push", return_value=True) as push, contextlib.redirect_stdout(io.StringIO()):
+            rm.tidy("acme/engine", "acme-ci/engine-ci", "full/")
+        push.assert_called_once_with("acme-ci/engine-ci", ":refs/heads/full/pr-1", ":refs/heads/full/run-8")
+
+    def opened(self, *, config, ref, existing=""):
+        """The arguments of the pull request the mirror's run opens, or None."""
+        self.write("ci.toml", CONFIG.replace('verdict = "verdict"', f'verdict = "verdict"\npull_request = {config}'))
+        answers = lambda path, *a, **k: existing if "/pulls?" in path else "Faster links\n"
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "acme-ci/engine-ci", "GITHUB_REF": ref}), \
+                mock.patch.object(rm, "ask", side_effect=answers), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(rm.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="u", stderr="")) as run:
+            os.environ.pop("GITHUB_OUTPUT", None)
+            rm.plan(self.config, "full", "", False)
+        return run.call_args and " ".join(run.call_args.args[0])
+
+    def test_the_mirror_opens_one_pull_request_a_branch_when_asked(self):
+        said = self.opened(config="true", ref="refs/heads/full/pr-12")
+        for part in ("repos/acme-ci/engine-ci/pulls", "title=#12 Faster links", "head=full/pr-12", "base=main", "acme/engine#12", "draft=true"):
+            self.assertIn(part, said)
+        self.assertIsNone(self.opened(config="true", ref="refs/heads/full/pr-12", existing="3\n"))
+        self.assertIsNone(self.opened(config="true", ref="refs/heads/main"))
+        self.assertIsNone(self.opened(config="false", ref="refs/heads/full/pr-12"))
 
 
 class Statuses(Project):
@@ -199,6 +230,14 @@ class Check(Project):
 
     def test_a_mirror_without_a_split_needs_no_lanes(self):
         self.write("ci.toml", CONFIG[:CONFIG.index("[split]")])
+        self.assertEqual(self.wrong(), [])
+
+    def test_a_mirror_with_pull_requests_starts_its_jobs_once(self):
+        self.write("ci.toml", CONFIG.replace('verdict = "verdict"', 'verdict = "verdict"\npull_request = true'))
+        ci = workflow("build", "linux", "macos", "nightly").replace("  push:\n", "  push:\n  pull_request:\n")
+        self.write("workflows/ci.yml", ci)
+        self.assertIn("the job lanes would start twice in the mirror", "\n".join(self.wrong()))
+        self.write("workflows/ci.yml", ci.replace("  lanes:\n", "  lanes:\n    if: github.repository == 'acme/engine'\n"))
         self.assertEqual(self.wrong(), [])
 
     def test_each_fault_is_named(self):
