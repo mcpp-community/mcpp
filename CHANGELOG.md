@@ -63,7 +63,7 @@
   was stated as one for the build directory.
 - After an upgrade, a home whose package index is older than the new mcpp keeps the runner it has. Every
   command reported that the pinned okrun could not be installed and that programs of the registry would
-  not start, while they did. The index is refreshed once, and the version is asked for again after a day.
+  not start, while they did. The new version is installed once an update of the index lists it.
 
 ### Changed
 

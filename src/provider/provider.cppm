@@ -513,7 +513,7 @@ public:
     virtual void ensure_patchelf(bool quiet, const BootstrapProgressCallback& cb) const = 0;
     virtual void ensure_ninja(bool quiet, const BootstrapProgressCallback& cb) const = 0;
     // The entry of a registry mcpp makes (design 2026-12-18 D3); a reused home's is its own.
-    virtual void ensure_runner(bool mayRefresh, bool quiet, const BootstrapProgressCallback& cb) const = 0;
+    virtual void ensure_runner(bool quiet, const BootstrapProgressCallback& cb) const = 0;
     virtual std::filesystem::path usable_nasm() const = 0;   // empty: none
     virtual std::filesystem::path placed_nasm() const = 0;
     virtual bool nasm_is_from_host(const std::filesystem::path& bin) const = 0;

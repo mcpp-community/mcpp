@@ -2251,7 +2251,7 @@ void ensure_patchelf(const Env& env, bool quiet,
     }
 }
 
-void ensure_runner(const Env& env, bool mayRefresh, bool quiet, const BootstrapProgressCallback& cb) {
+void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& cb) {
     // THE BUILTIN REGISTRY'S ENTRY IS THE PINNED OKRUN (design 2026-12-18 D3): every name an
     // environment of the registry provides is a link to it with a launch record beside it, which
     // okrun reads when it is started under that name. A reused home's entry is its xlings'.
@@ -2279,10 +2279,11 @@ void ensure_runner(const Env& env, bool mayRefresh, bool quiet, const BootstrapP
         && mcpp::xpkg_version::compare_keys(statement.layout, layout) >= 0)
         return;
     if (runner.empty()) {
-        // THE PIN MOVED, AND THE ENTRY THE REGISTRY HAS STILL SERVES. An index older than this mcpp
-        // does not list the new version: it is refreshed for it, and while the version cannot be had
-        // the registry keeps its entry, asked again after a day as ninja's pin is (mcpp#945). Every
-        // command after an upgrade reported an error and that no program would start, though each did.
+        // THE PIN MOVED, AND THE ENTRY THE REGISTRY HAS STILL SERVES. Where the home's index does not
+        // list the new version yet, the entry stays until an update of the index brings it: the first
+        // run after an upgrade fetches no index. Where it is listed and cannot be installed, it is
+        // asked for again after a day, as ninja's pin is (mcpp#945). Every command after an upgrade
+        // reported an error and that no program would start, though each did.
         std::error_code ec;
         const auto text_of = [](const std::filesystem::path& p) {
             std::ifstream in(p);
@@ -2294,22 +2295,17 @@ void ensure_runner(const Env& env, bool mayRefresh, bool quiet, const BootstrapP
         const auto at = std::filesystem::last_write_time(attempt, ec);
         const bool asked = !ec && text_of(attempt) == pinned::kOkrunVersion
             && std::filesystem::file_time_type::clock::now() - at < std::chrono::hours(24);
-        const auto listed = [&] {
-            return text_of(official_package_file(env, "okrun")).contains(std::format("[\"{}\"]", pinned::kOkrunVersion));
-        };
-        if (!asked && mayRefresh && !listed()) (void)update_index(env, /*quiet=*/true);
+        const bool listed = text_of(official_package_file(env, "okrun"))
+            .contains(std::format("[\"{}\"]", pinned::kOkrunVersion));
         int rc = 1;
-        if (kept.empty() || (!asked && listed())) {
+        if (kept.empty() || (listed && !asked)) {
             if (!quiet) print_status("Bootstrap", "okrun, the entry of mcpp's registry (one-time)");
             mcpp::log::ScopedTimer _t("init", std::format("bootstrap okrun@{}", pinned::kOkrunVersion));
             rc = install_with_progress(env, std::format("xim:okrun@{}", pinned::kOkrunVersion), cb, quiet);
             runner = program();
+            if (runner.empty()) std::ofstream(attempt) << pinned::kOkrunVersion;
         }
         if (runner.empty()) {
-            if (!asked) {
-                std::filesystem::create_directories(attempt.parent_path(), ec);
-                std::ofstream(attempt) << pinned::kOkrunVersion;
-            }
             if (kept.empty()) {
                 if (!quiet)
                     mcpp::diag::degraded("provider/runner",
@@ -2319,8 +2315,8 @@ void ensure_runner(const Env& env, bool mayRefresh, bool quiet, const BootstrapP
                         "their payloads by path and are unaffected");
                 return;
             }
-            mcpp::log::info("provider", std::format("okrun {} is not to be had now; the registry keeps {}, and it is "
-                                                    "asked for again after a day", pinned::kOkrunVersion, kept.string()));
+            mcpp::log::info("provider", std::format("okrun {} is not to be had now; the registry keeps {}",
+                                                    pinned::kOkrunVersion, kept.string()));
             runner = kept;
         }
         if (statement.runner == runner && mcpp::xpkg_version::compare_keys(statement.layout, layout) >= 0) return;

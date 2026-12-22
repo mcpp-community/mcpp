@@ -255,9 +255,9 @@ E2E homes{"homes", s::home_fixture, [] {
     };
     "1124 a registry keeps its entry while the pinned one is not to be had"_test[s::unix_shell] = [] {
         // After an upgrade the pinned okrun is newer than the home's index. The registry's entry is a
-        // program that runs, so it stays, nothing is said of it, and it is not asked for again the
-        // same day. A registry without an entry reports it on every run. No network: the archives of
-        // an empty directory are the only source.
+        // program that runs, so it stays, nothing is said of it, and no index is fetched for it. A
+        // registry without an entry reports it on every run. No network: the archives of an empty
+        // directory are the only source.
         const auto work = s::case_dir();
         const auto home = work / "home";
         const auto store = home / "registry/data/xpkgs/xim-x-okrun";
@@ -275,7 +275,6 @@ E2E homes{"homes", s::home_fixture, [] {
             auto r = app.mcpp({"build"}, o);
             expect(fatal(s::lacks(s::text(r), "okrun"))) << "run " << run << ": " << s::text(r);
             expect(fatal(e2e::contains(stated(), entry.generic_string()))) << "the registry lost its entry: " << stated();
-            expect(fatal(fs::exists(store / ".pinned-attempt"))) << "the attempt is not recorded: " << s::text(r);
         }
         fs::remove_all(store / "0.0.1");
         auto r = app.mcpp({"build"}, o);

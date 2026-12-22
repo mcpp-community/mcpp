@@ -142,4 +142,4 @@ grep -q 'dependency `plain` declares standard = "c++23"' d.err \
     || fail "D: a statement that is not applied is no longer reported" d.err
 echo "ok: D an ordinary dependency's own unit has the level its package states by the key"
 
-echo "PASS: a package's implementation units are compiled at its own standard"
+echo "PASS: a C++-layer provider compiles its implementation units at its own standard"
