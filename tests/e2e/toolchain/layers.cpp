@@ -171,8 +171,9 @@ E2E layers{"layers", s::home_fixture, [] {
     "696 a cxx layer provider keeps its own standard"_test[s::llvm] = [] {
         // A C++-layer provider that states a standard compiles its implementation units at it
         // under a lower or a higher graph level, its std module at the graph's; one that states
-        // none keeps the graph's; an ordinary dependency keeps the one-standard rule and its
-        // warning.
+        // none keeps the graph's; an ordinary dependency has the same rule for the key
+        // (SPEC-004 §20), and its earlier spelling, `[language] standard`, is not applied and
+        // reported.
         const auto tmp = s::case_dir();
         const auto git = s::on_path("git");
         expect(fatal(git.has_value())) << "FAIL: cannot clone mcpplibs/libcxx 22.1.8.2 (no git)";
@@ -224,13 +225,20 @@ E2E layers{"layers", s::home_fixture, [] {
         app = first(c.at("target"), "*/*/bin/app");
         expect(fatal(app.has_value() && e2e::succeeded(s::run(*app)))) << "FAIL: C: the program exited non-zero";
         expect(fatal(output_of(*app) == "1-2")) << "FAIL: C: expected 1-2, got: " << output_of(*app);
-        s::project(tmp / "plain", {{"mcpp.toml", "[package]\nname     = \"plain\"\nversion  = \"0.1.0\"\nstandard = \"c++23\"\n\n[targets.plain]\nkind = \"lib\"\n"},
-                                   {"src/plain.cpp", "int plain_answer() { return 42; }\n"}});
+        s::project plain(tmp / "plain", {{"src/plain.cpp", "int plain_answer() { return 42; }\n"}});
         s::project d(tmp / "d", {{"mcpp.toml", "[package]\nname     = \"d\"\nversion  = \"0.1.0\"\nstandard = \"c++20\"\n\n[dependencies]\nplain = { path = \"../plain\" }\n"},
                                  {"src/main.cpp", "int plain_answer();\nint main() { return plain_answer() == 42 ? 0 : 1; }\n"}});
-        auto [ddb, derr] = emit(d, "D");
-        expect(fatal(tokens(ddb, "plain/src/plain.cpp") == " -std=c++20")) << "FAIL: D: an ordinary dependency's std tokens were '" << tokens(ddb, "plain/src/plain.cpp") << "', expected ' -std=c++20'";
-        expect(fatal(e2e::contains(derr, "dependency `plain` declares standard = \"c++23\""))) << "FAIL: D: the ordinary dependency's higher standard is no longer reported: " << derr;
+        auto stated_by = [&](std::string_view statement) {
+            plain.write("mcpp.toml", std::format("[package]\nname     = \"plain\"\nversion  = \"0.1.0\"\n{}\n[targets.plain]\nkind = \"lib\"\n", statement));
+            auto [db, err] = emit(d, "D");
+            return std::pair{tokens(db, "plain/src/plain.cpp"), err};
+        };
+        const auto [by_key, key_err] = stated_by("standard = \"c++23\"\n");
+        expect(fatal(by_key == " -std=c++20 -std=c++23")) << "FAIL: D: plain.cpp std tokens were '" << by_key << "', expected ' -std=c++20 -std=c++23'";
+        expect(fatal(s::lacks(key_err, "declares standard"))) << "FAIL: D: a statement that is applied was reported: " << key_err;
+        const auto [by_language, language_err] = stated_by("\n[language]\nstandard = \"c++23\"\n");
+        expect(fatal(by_language == " -std=c++20")) << "FAIL: D: under [language] plain.cpp std tokens were '" << by_language << "', expected ' -std=c++20'";
+        expect(fatal(e2e::contains(language_err, "dependency `plain` declares standard = \"c++23\""))) << "FAIL: D: a statement that is not applied is no longer reported: " << language_err;
         std::println("PASS: a C++-layer provider compiles its implementation units at its own standard");
     };
 
