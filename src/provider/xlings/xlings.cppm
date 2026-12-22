@@ -175,6 +175,10 @@ namespace paths {
     // predates the field. `nullopt` when there is no record at all.
     std::optional<int> installed_revision(const std::filesystem::path& payloadDir);
 
+    // Whether that record says the install did not complete (`"incomplete": true`, which xlings
+    // writes when an install hook failed). A payload with no record is an older one, not a failure.
+    bool install_failed(const std::filesystem::path& payloadDir);
+
     // From compiler binary, climb parent dirs to find "xpkgs" directory.
     // Replaces 3 duplicate implementations in flags.cppm, ninja_backend.cppm,
     // stdmod.cppm.

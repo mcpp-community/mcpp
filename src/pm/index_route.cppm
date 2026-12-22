@@ -5,7 +5,7 @@
 // indistinguishable from "this package does not exist":
 //
 //   [indices] <ns> = { path = "…" }  → read straight off the filesystem
-//   [indices] <ns> = { url  = "…" }  → a project-level clone under <root>/.mcpp
+//   [indices] <ns> = { url  = "…" }  → the project's copy, <root>/.mcpp/indices/<ns>
 //   builtin / default namespace      → the global registry in <XLINGS_HOME>/data
 //
 // `mcpp.build.prepare` has always dispatched on that rule while resolving
@@ -17,14 +17,13 @@
 //
 // The other half of the contract is `authoritative_for`. Refusing to write a
 // dependency is only correct when the index that would serve it is readable
-// and did not serve it. A custom git index is cloned lazily during install, so
-// while it is still absent it can neither serve nor refute anything; and a
+// and did not serve it. The copy of a project's git index is fetched by a build,
+// so while it is absent it can neither serve nor refute anything; and a
 // foreign namespace is outside the identity rules mcpp enforces at all (xim's
 // descriptors declare no `namespace` field, so `(xim, nasm)` can never match
 // the identity gate no matter how present the index is). In both cases a miss
 // is inconclusive and callers must fall through rather than hard-fail —
-// exactly the "keep the historical fall-through" rule prepare applies to lazy
-// git indices today.
+// the rule prepare applies to an index whose copy is absent.
 
 export module mcpp.pm.index_route;
 
@@ -58,7 +57,8 @@ struct IndexRoute {
     // The descriptor an overlay holds that the published index serves too, an
     // identity two indices answer for; empty when there is none.
     std::optional<std::string> overlay_conflict(const DependencyCoordinate& coord) const;
-    // A custom git index, not yet cloned: readable only after install runs.
+    // A project's git or artifact index whose copy is not here yet: a miss in
+    // it says nothing.
     bool lazy_git(std::string_view ns) const;
     // Can a miss in this namespace be taken as proof of absence?
     bool authoritative_for(std::string_view ns) const;
@@ -151,16 +151,18 @@ std::optional<std::string> IndexRoute::overlay_conflict(const DependencyCoordina
 
 bool IndexRoute::lazy_git(std::string_view ns) const {
     auto* idx = find_for_ns(ns);
-    return idx && !idx->is_builtin() && !idx->is_local();
+    if (!idx || idx->is_builtin() || idx->is_local()) return false;
+    std::error_code ec;
+    return !std::filesystem::is_directory(mcpp::config::project_index_copy(projectRoot, idx->name) / "pkgs", ec);
 }
 
 bool IndexRoute::authoritative_for(std::string_view ns) const {
     // An overlay proves nothing on its own: a package it lacks is the
     // published index's to answer.
     if (auto* idx = find_for_ns(ns); idx && !idx->overlay) {
-        // Declared index: readable now (local path / builtin registry) or
-        // cloned later (git), in which case it proves nothing yet.
-        return idx->is_local() || idx->is_builtin();
+        // Declared index: readable now, or its copy is still to be fetched,
+        // in which case it proves nothing yet.
+        return !lazy_git(ns);
     }
     if (!cfg) return false;   // global registry not even loaded
     // No [indices] entry, so the builtin registry answers. It is authoritative
@@ -199,7 +201,7 @@ std::string IndexRoute::describe(std::string_view ns) const {
             "builtin index '{}': registry {}", idx->name,
             cfg ? "available" : "unavailable");
     }
-    return std::format("git index '{}': checkout pending", idx->name);
+    return std::format("git index '{}': copy {}", idx->name, lazy_git(ns) ? "absent" : "present");
 }
 
 std::optional<std::string>

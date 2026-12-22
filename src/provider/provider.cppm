@@ -300,6 +300,9 @@ public:
     virtual std::filesystem::path environment_of(const std::filesystem::path& compiler) const = 0;
     // The packaging revision recorded in a payload; -1: no record.
     virtual int revision_of(const std::filesystem::path& payloadDir) const = 0;
+    // Whether the payload's last install is recorded as failed: its files are
+    // there and what its hooks were to do is not done.
+    virtual bool install_failed(const std::filesystem::path& payloadDir) const = 0;
     // The store of mcpp's own home, and a package found in it.
     virtual std::filesystem::path home_store() const = 0;
     virtual std::filesystem::path in_home_store(std::string_view name, std::string_view requiredRel) const = 0;

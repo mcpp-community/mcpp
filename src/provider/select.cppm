@@ -33,6 +33,7 @@ std::optional<std::filesystem::path> beside_binary(const std::filesystem::path& 
 std::optional<std::string> declared_dependency(const std::filesystem::path& path, std::string_view name);
 std::optional<std::filesystem::path> environment_of(const std::filesystem::path& compiler);
 std::optional<int> revision_of(const std::filesystem::path& payloadDir);
+bool install_failed(const std::filesystem::path& payloadDir);
 std::optional<std::filesystem::path> home_store();
 std::optional<std::filesystem::path> in_home_store(std::string_view name, std::string_view requiredRel = {});
 std::optional<std::string> index_revision(const std::filesystem::path& indexDir);
@@ -144,6 +145,8 @@ std::optional<int> revision_of(const std::filesystem::path& payloadDir) {
     if (r < 0) return std::nullopt;
     return r;
 }
+
+bool install_failed(const std::filesystem::path& payloadDir) { return layout().install_failed(payloadDir); }
 
 std::optional<std::filesystem::path> home_store() { return detail::some(layout().home_store()); }
 

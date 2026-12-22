@@ -783,6 +783,41 @@ void reuse_xlings(const fs::path& mcpp_home, const fs::path& xlings_home) {
     std::ofstream(mcpp_home / "config.toml", std::ios::binary) << out;
 }
 
+void reuse_stand_in(const fs::path& mcpp_home, const fs::path& xlings_home, std::string_view body) {
+    std::string toolchain = std::format("gcc@{}", gcc_version());
+    if (fs::exists(mcpp_home / "config.toml")) {
+        const auto text = read_file(mcpp_home / "config.toml");
+        std::smatch m;
+        if (std::regex_search(text, m, std::regex{R"re(\[toolchain\][^\[]*\ndefault *= *"([^"]+)")re"})) toolchain = m[1].str();
+    }
+    project(mcpp_home, {{"config.toml", std::format(R"([index]
+default = "mcpplibs"
+
+[index.repos."mcpplibs"]
+url = "https://github.com/mcpp-community/mcpp-index.git"
+
+[cache]
+search_ttl_seconds = 3600
+
+[build]
+default_jobs = 0
+
+[toolchain]
+default = "{}"
+)", toolchain)}});
+    reuse_xlings(mcpp_home, xlings_home);
+    stand_in_xlings(xlings_home, body);
+}
+
+void stand_in_store(const fs::path& xlings_home) {
+    const auto seed = shared_home() / "registry/subos/default/.xlings.json";
+    if (!fs::is_regular_file(seed)) mcpplibs::mtest::fail("the shared home has no default SubOS runtime contract");
+    project(xlings_home / "subos/default", {{".xlings.json", read_file(seed)}});
+    fs::create_directories(xlings_home / "data");
+    if (const auto store = shared_home() / "registry/data/xpkgs"; fs::is_directory(store))
+        fs::create_directory_symlink(store, xlings_home / "data/xpkgs");
+}
+
 e2e::outcome run(const fs::path& program, std::vector<std::string> args, const fs::path& cwd,
                  std::vector<std::pair<std::string, std::optional<std::string>>> env) {
     e2e::command c;

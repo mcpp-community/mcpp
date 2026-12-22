@@ -22,6 +22,23 @@
 - A build started while the compilers of a killed build are still ending is not refused. Their
   temporary files go while the output directory is examined, and the build stopped with "cannot
   inspect cached compiler state".
+- A project's git index is read at the reference its entry states. `rev`, `tag` and `branch` were
+  ignored and the repository was read at its head (mcpp#1116); after a change of `url` the old copy
+  kept answering (mcpp#1117); a copy that had been removed was not fetched again, and its packages were
+  not found (mcpp#1118). mcpp checks the repository out itself, as it does a git dependency, and the
+  copy says what it is of. The copy an earlier mcpp left is used where it is. `mcpp index pin <name>`
+  without a commit pins the one in use, and an update that fails ends with status 1 (SPEC-004 §9).
+- A package whose install hook failed is not taken for installed (mcpp#1115). The first build stopped
+  at the hook, and the next one found the files, built without what the hook was to make, and passed.
+- In a console of Windows, a text longer than 4096 bytes is shown. It was dropped whole: the help of
+  the released `xlings` came out empty (openkal-windows 0.24.5, with `mcpplibs.openkal-platform@0.33.9`).
+
+### Changed
+
+- On a machine without `git`, a build that needs one for a git dependency or a project's index is given
+  the provider's `xim:git`. A git dependency failed there.
+- A git remote whose default branch cannot be read is reported with git's own words. A wrong address, a
+  missing permission and an absent git were all "announces no default branch".
 
 ### Repository
 

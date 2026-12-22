@@ -15,7 +15,6 @@ export module mcpp.pm.bundle;
 import std;
 import mcpp.config;
 import mcpp.provider.select;
-import mcpp.run;
 import mcpp.pm.lock_io;
 import mcpp.toolchain.platform;
 import mcpp.build.refusal;
@@ -94,6 +93,7 @@ import mcpp.effects;
 import mcpp.home;
 import mcpp.home.files;
 import mcpp.libs.toml;
+import mcpp.pm.git_checkout;
 import mcpp.diag;
 import mcpp.ui;
 import mcpp.version;
@@ -150,14 +150,6 @@ std::uintmax_t size_of(const fs::path& dir) {
     for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
         if (it->is_regular_file(ec)) total += it->file_size(ec);
     return total;
-}
-
-std::string git_out(std::vector<std::string> argv) {
-    auto r = mcpp::run::capture_stdout(argv);
-    if (r.exit_code != 0) return {};
-    auto s = r.output;
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
-    return s;
 }
 
 struct Manifest : Bundle {
@@ -260,19 +252,19 @@ write(const fs::path& dirIn, const mcpp::config::GlobalConfig& cfg,
         return std::unexpected(std::format("writing the archives to {} failed (provider exit {})", mcpp::home::spelling(dir), rc));
 
     // Each clone at the commit the build used, as one file.
-    std::vector<GitEntry> git;
+    std::vector<GitEntry> clones;
     for (auto const& g : mcpp::effects::git_used()) {
-        const auto commit = git_out({"git", "-C", mcpp::home::spelling(g.clone), "rev-parse", "HEAD"});
+        const auto commit = git::head_commit(g.clone);
         if (commit.empty())
             return std::unexpected(std::format("{} is not a git clone mcpp can read", mcpp::home::spelling(g.clone)));
         const auto name = mcpp::home::spelling(g.clone.filename());
         const auto rel = std::format("git/{}.bundle", name);
         fs::create_directories(dir / "git", ec);
-        auto r = mcpp::run::execute({"git", "-C", mcpp::home::spelling(g.clone), "bundle", "create", "--quiet",
-                                     mcpp::home::spelling(dir / rel), "HEAD"});
+        auto r = git::run({"-C", mcpp::home::spelling(g.clone), "bundle", "create", "--quiet",
+                           mcpp::home::spelling(dir / rel), "HEAD"});
         if (r.exit_code != 0)
             return std::unexpected(std::format("`git bundle create` of {} failed:\n{}", g.url, r.output));
-        git.push_back({g.url, commit, name, rel});
+        clones.push_back({g.url, commit, name, rel});
     }
 
     // mcpp's tables after the provider's, replaced whole.
@@ -284,13 +276,13 @@ write(const fs::path& dirIn, const mcpp::config::GlobalConfig& cfg,
         kFormat, toml::escape_string(std::format("mcpp {}", mcpp::MCPP_VERSION)),
         toml::escape_string(this_host()), quoted_list(std::vector<std::string>(targets.begin(), targets.end())),
         quoted_list(refs));
-    for (auto const& g : git)
+    for (auto const& g : clones)
         own += std::format("\n[[git]]\nurl = {}\ncommit = {}\nclone = {}\nfile = {}\n",
                            toml::escape_string(g.url), toml::escape_string(g.commit),
                            toml::escape_string(g.clone), toml::escape_string(g.file));
     if (!mcpp::home::write_replacing(file, without_own_tables(text) + own))
         return std::unexpected(std::format("cannot write {}", mcpp::home::spelling(file)));
-    return Written{refs.size(), git.size(), size_of(dir)};
+    return Written{refs.size(), clones.size(), size_of(dir)};
 }
 
 std::expected<Bundle, std::string>
@@ -380,9 +372,9 @@ install(const Bundle& b, const mcpp::config::GlobalConfig& cfg, const fs::path& 
         if (fs::exists(dest / ".git", ec)) continue;
         fs::remove_all(dest, ec);
         fs::create_directories(dest.parent_path(), ec);
-        auto cl = mcpp::run::execute({"git", "clone", "--quiet", mcpp::home::spelling(file), mcpp::home::spelling(dest)});
-        if (cl.exit_code == 0) cl = mcpp::run::execute({"git", "-C", mcpp::home::spelling(dest), "checkout", "--quiet", g.commit});
-        if (cl.exit_code == 0) cl = mcpp::run::execute({"git", "-C", mcpp::home::spelling(dest), "remote", "set-url", "origin", g.url});
+        auto cl = git::run({"clone", "--quiet", mcpp::home::spelling(file), mcpp::home::spelling(dest)});
+        if (cl.exit_code == 0) cl = git::run({"-C", mcpp::home::spelling(dest), "checkout", "--quiet", g.commit});
+        if (cl.exit_code == 0) cl = git::run({"-C", mcpp::home::spelling(dest), "remote", "set-url", "origin", g.url});
         if (cl.exit_code != 0) {
             fs::remove_all(dest, ec);
             return std::unexpected(std::format("importing the clone of {} failed:\n{}", g.url, cl.output));

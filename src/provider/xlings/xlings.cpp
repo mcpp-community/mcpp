@@ -557,14 +557,24 @@ void record_resolutions(const Env& env, std::span<const ResolvedTarget> targets)
     }
 }
 
-std::optional<int> installed_revision(const std::filesystem::path& payloadDir) {
+namespace {
+// The provider's record in a payload; not an object: none there.
+nlohmann::json install_record(const std::filesystem::path& payloadDir) {
     std::ifstream in{payloadDir / ".xpkg-install.json", std::ios::binary};
-    if (!in) return std::nullopt;
-    std::string text{std::istreambuf_iterator<char>(in), {}};
-    auto j = nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false);
+    return nlohmann::json::parse(in, nullptr, /*allow_exceptions=*/false);
+}
+} // namespace
+
+std::optional<int> installed_revision(const std::filesystem::path& payloadDir) {
+    const auto j = install_record(payloadDir);
     if (!j.is_object()) return std::nullopt;
     if (!j.contains("revision") || !j["revision"].is_number_integer()) return 0;
     return j["revision"].get<int>();
+}
+
+bool install_failed(const std::filesystem::path& payloadDir) {
+    const auto j = install_record(payloadDir);
+    return j.is_object() && j.contains("incomplete") && j["incomplete"].is_boolean() && j["incomplete"].get<bool>();
 }
 
 std::optional<std::filesystem::path>

@@ -292,8 +292,8 @@ tip: the refreshed package index `mcpplibs` requires a newer mcpp; this run used
 一个目录，`mcpp fetch --from <dir>` 把该目录装入另一台机器的 home（2026.11.21.1 起；
 05 —— 依赖，「离线构建与 mcpp fetch」）。
 `--locked` 在解析结果与 `mcpp.lock` 不一致时失败，而不是改写它，这正是 CI
-作业需要的形状。`mcpp index pin <name> <rev>` 把一个自定义索引的某个
-commit 记进 `mcpp.toml`;`mcpp index unpin` 移除它。二者编辑写在一行之内的
+作业需要的形状。`mcpp index pin <name> [<rev>]` 把一个自定义索引的某个
+commit 记进 `mcpp.toml`，不写时为正在使用的提交 *（2026.12.22.3 起）*；`mcpp index unpin` 移除它。二者编辑写在一行之内的
 `[indices]` 条目；内联表跨多行的条目会被拒绝。
 
 ## 下载进度

@@ -8,6 +8,7 @@ import mcpp.build.prepare_inputs;
 
 import std;
 import mcpp.diag;
+import mcpp.effects;
 import mcpp.build.refusal;
 import mcpp.provider;
 import mcpp.provider.select;
@@ -43,6 +44,8 @@ import mcpp.toolchain.post_install;
 import mcpp.fetcher;
 import mcpp.fetcher.progress;
 import mcpp.pm.resolver;
+import mcpp.pm.git_checkout;
+import mcpp.pm.index_copy;
 import mcpp.pm.index_spec;
 import mcpp.pm.index_contract;
 import mcpp.pm.index_route;
@@ -57,6 +60,78 @@ import mcpp.provider.runtime_selection;
 import mcpp.log;
 
 namespace mcpp::build {
+
+using IndexMap = std::map<std::string, mcpp::pm::IndexSpec>;
+
+// WHY NEITHER OF THESE GOES THROUGH `decide_for_miss`/`apply`. Those answer "may this run refresh
+// the index that would resolve a dependency", and their debounce and one-sync-per-process guard
+// are about that one index. These make a copy that does not exist yet, of other repositories, and
+// nothing else makes it: under the guard, a refresh of the builtin index earlier in the run would
+// suppress a fetch the build cannot do without. The opt-outs alone are shared, read from the same
+// `policy_for`: offline, the packages the index serves are reported missing by resolution, and
+// `[index] auto_refresh = false` leaves the fetch to `mcpp index update` (docs/05).
+static std::string fetch_forbidden(std::string_view name) {
+    return std::format("the project's index `{}` has not been fetched, and [index] auto_refresh = false "
+                       "forbids fetching it implicitly\n"
+                       "       run `mcpp index update` once, then build again", name);
+}
+
+// The project's git indices, each at the reference its entry states (mcpp.pm.index_copy).
+static std::expected<void, std::string>
+provide_git_indices(const PrepareState& state, const mcpp::config::GlobalConfig& cfg, const IndexMap& indices) {
+    namespace copy = mcpp::pm::index_copy;
+    const auto policy = mcpp::pm::policy_for(cfg);
+    for (auto const& [name, spec] : indices) {
+        if (!copy::applies(spec)) continue;
+        const auto have = copy::inspect(state.projectIndexRoot(), spec);
+        const bool held = have.state == copy::State::Held;
+        if (state.overrides.describes()) {   // a planning pass writes nothing in the project
+            if (!held)
+                mcpp::diag::degraded("index/copy", std::format("the project holds no copy of its index `{}` at {}",
+                                                               name, copy::reference(spec)),
+                                     "the packages it serves are planned after the next build has fetched it");
+            continue;
+        }
+        if (held) {
+            if (!have.recorded) copy::record(have, spec);
+            continue;
+        }
+        const bool local = mcpp::pm::git::is_local_remote(spec.url);
+        if (!local && (policy.offline || !policy.autoRefresh)) {
+            // What the machine was given for use without the network (`mcpp fetch --from`).
+            if (have.state == copy::State::Unstated) continue;
+            if (!policy.offline) return std::unexpected(fetch_forbidden(name));
+            if (have.state == copy::State::Absent) continue;
+            refusal::record(refusal::Code::OfflineDownloadRequired);
+            return std::unexpected(std::format(
+                "offline mode: the project's index `{}` is declared at {} ({}), and the copy here is another one\n"
+                "       {} to fetch it", name, spec.url, copy::reference(spec), mcpp::effects::offline_remedy()));
+        }
+        mcpp::ui::status("Fetching", std::format("index `{}` ({}, {})", name, spec.url, copy::reference(spec)));
+        if (auto made = copy::fetch(state.projectIndexRoot(), spec); !made)
+            return std::unexpected(std::format("project index `{}`: {}", name, made.error()));
+    }
+    return {};
+}
+
+// The project's artifact indices: the provider fetches one the project does not hold yet.
+static std::expected<void, std::string>
+provide_artifact_indices(const PrepareState& state, const mcpp::config::GlobalConfig& cfg, const IndexMap& indices) {
+    const auto absent = std::ranges::find_if(indices, [&](auto const& entry) {
+        std::error_code ec;
+        return !entry.second.is_builtin() && entry.second.artifact_applicable()
+            && !std::filesystem::exists(mcpp::config::project_index_copy(state.projectIndexRoot(), entry.first) / "pkgs", ec);
+    });
+    const auto policy = mcpp::pm::policy_for(cfg);
+    if (absent == indices.end() || policy.offline || state.overrides.describes()) return {};
+    if (!policy.autoRefresh) return std::unexpected(fetch_forbidden(absent->first));
+    mcpp::ui::status("Fetching", std::format("index `{}` ({})", absent->first, absent->second.artifact));
+    auto projEnv = mcpp::config::make_project_xlings_env(cfg, state.projectIndexRoot());
+    if (mcpp::provider::open(projEnv)->update_index(/*quiet=*/true) != 0)
+        return std::unexpected(std::format("project index `{}` could not be fetched; `mcpp index update` "
+                                           "reports why", absent->first));
+    return {};
+}
 
 // STEP FUNCTION (mcpp#722 / T6 follow-on): materializing root
 // generated_files, the host-toolchain closures phase3 assigns onto
@@ -619,6 +694,8 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
                 refusal::record(refusal::Code::IndexLocationNamedTwice);
                 return std::unexpected(twice);
             }
+            if (auto held = provide_git_indices(state, **cfg2, indices); !held)
+                return std::unexpected(held.error());
             if (runtimeRoot == state.workRoot) {
                 mcpp::config::ensure_project_index_dir(
                     **cfg2, state.workRoot, indices, penv);
@@ -630,6 +707,8 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
                     mcpp::config::ensure_project_index_dir(
                         **cfg2, runtimeRoot, {}, penv);
             }
+            if (auto held = provide_artifact_indices(state, **cfg2, indices); !held)
+                return std::unexpected(held.error());
 
             // `[xlings] deps` are DECLARED above and, until now, nothing
             // installed them (mcpp-index #281 §9).
@@ -677,61 +756,6 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
                         **cfg2, declaredDeps, state.runtimeSelection.ownerRoot,
                         "[xlings.dependencies] entries");
                     !pv) return std::unexpected(pv.error());
-            }
-
-            // On first build, the project index data root may be empty because
-            // ensure_project_index_dir only writes .xlings.json but does not
-            // trigger clone/link creation. Local path indices are read directly;
-            // remote custom indices are synced quietly before dependency resolution.
-            bool hasCustomIndices = false;
-            for (auto& [idxName, spec] : state.m->indices) {
-                if (!spec.is_builtin()) {
-                    hasCustomIndices = true;
-                    break;
-                }
-            }
-            if (hasCustomIndices) {
-                bool needsClone = !mcpp::config::project_index_data_initialized(state.projectIndexRoot());
-                if (needsClone) {
-                    bool needsRemoteUpdate = false;
-                    for (auto& [idxName, spec] : state.m->indices) {
-                        if (spec.is_builtin() || spec.is_local()) continue;
-                        needsRemoteUpdate = true;
-                        break;
-                    }
-                    // A first sync is a refresh of an index that has no local
-                    // copy yet, and `[index] auto_refresh = false` means that no
-                    // refresh happens implicitly (docs/05). The opt-outs are the
-                    // policy's (#648 A5); offline, the sync is a no-op as before
-                    // and resolution reports what is missing.
-                    //
-                    // WHY THIS ONE DOES NOT GO THROUGH `decide_for_miss`/`apply`.
-                    // Those answer "may this run refresh the index that would
-                    // resolve a dependency", and their debounce and one-sync-per-
-                    // process guard are about that one index. This sync creates a
-                    // local copy that does not exist yet, of a DIFFERENT set of
-                    // repositories, and nothing else will create it: taking the
-                    // guard would let a refresh of the builtin index earlier in
-                    // the same run suppress a clone the build cannot proceed
-                    // without. Only the opt-outs are shared, and they are read
-                    // from the same `policy_for`.
-                    const auto refreshPolicy = mcpp::pm::policy_for(**cfg2);
-                    if (needsRemoteUpdate && !refreshPolicy.offline && !refreshPolicy.autoRefresh) {
-                        return std::unexpected(std::string(
-                            "the project's custom index repositories have never been synced, "
-                            "and [index] auto_refresh = false forbids syncing them implicitly\n"
-                            "       run `mcpp index update` once, then build again"));
-                    }
-                    if (needsRemoteUpdate && !refreshPolicy.offline) {
-                        mcpp::ui::status("Fetching", "custom index repos (first use)");
-                        auto projEnv = mcpp::config::make_project_xlings_env(**cfg2, state.projectIndexRoot());
-                        int rc = mcpp::provider::open(projEnv)->update_index(/*quiet=*/true);
-                        if (rc != 0) {
-                            return std::unexpected(
-                                "project custom index update failed; run `mcpp index update` for details");
-                        }
-                    }
-                }
             }
         }
     }

@@ -617,13 +617,11 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
                 }
             }
 
-            // A custom GIT index is cloned lazily by xlings during install, so
-            // at selection time its descriptors may legitimately not be on disk
-            // yet. "Not found" is therefore not conclusive for those namespaces
-            // — keep the historical fall-through rather than hard-failing on a
-            // package that would have materialized a moment later. Local path
-            // indices and the builtin index are both readable here, so they stay
-            // under the strict rule below.
+            // The project's copy of a git index is fetched before the graph is
+            // walked, but offline it may be absent. "Not found" is then not
+            // conclusive for its namespace: the install path says what is
+            // missing and why. Every index that is here stays under the strict
+            // rule below.
             anyLazyGitIndex = std::ranges::any_of(candidates,
                 [&](const mcpp::pm::DependencyCoordinate& c) {
                     return state.index_route(nullptr).lazy_git(c.namespace_);
@@ -904,6 +902,9 @@ step4a_load_version_dep_locate(PrepareState& state, LoadVersionDepCtx& ctx) {
         auto findCompleteInstalled = [&]() -> std::optional<std::filesystem::path> {
             auto p = step4a_find_raw_installed(state, ctx);
             if (!p) return std::nullopt;
+            // Its files alone cannot say that its install hook failed: the next build took such a
+            // payload as installed and built without what the hook was to make (mcpp#1115).
+            if (mcpp::provider::install_failed(*p)) return std::nullopt;
             if (!revisionIsCurrent(*p)) return std::nullopt;
             if (installedLayoutMatchesIndex(*p)) return p;
             return std::nullopt;

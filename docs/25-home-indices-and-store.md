@@ -55,6 +55,24 @@ Ownership follows the index. An index mcpp serves keeps its data and its
 payloads in mcpp's home; the provider's own indexes (`xim` and the ones it adds)
 stay under `registry/`. A local path index (`path = "…"`) is read where it is.
 
+A project's `[indices] <namespace> = { url = "…" }` names a repository, at a
+`rev`, a `tag` or a `branch`, or at the remote's default branch without one:
+
+```toml
+[indices]
+acme = { url = "https://git.example.org/acme/index.git", rev = "1a2b3c4" }
+```
+
+mcpp checks it out at that reference into `<project>/.mcpp/indices/<namespace>`
+*(2026.12.22.3+; earlier versions read the repository at its head)*, and the
+copy states which url and reference it is of. The first build that needs it fetches it, and so does one after the
+entry changed or the copy was removed. A build does not move a copy that is
+there: `mcpp index update` does, for an entry without a `rev` or a `tag`, and
+`mcpp index pin <name>` writes the commit in use into the entry. Offline, or
+with `auto_refresh = false`, the copy that is there serves when it is of the
+declared url and reference; another one is refused. A machine without `git` is
+given the provider's (`xim:git`) when a build first needs it.
+
 A project's `[indices] <namespace> = { path = "…" }` serves the whole namespace
 from that directory: the published index is not read for it. With
 `overlay = true` *(2026.12.20.1+)* the directory serves the packages it holds and

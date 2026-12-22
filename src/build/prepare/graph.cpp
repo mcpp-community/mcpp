@@ -48,6 +48,7 @@ import mcpp.build.backend;      // BuildOptions for the tool sub-build
 import mcpp.build.ninja;        // make_ninja_backend — driving that sub-build
 import mcpp.config;
 import mcpp.toolchain.post_install;
+import mcpp.pm.git_checkout;
 import mcpp.pm.patch;
 import mcpp.pm.resolver;
 import mcpp.pm.index_spec;
@@ -1507,7 +1508,7 @@ step4b_acquire_git_source(PrepareState& state, WorklistItemCtx& ctx) {
     // stays the one way a branch advances.
     auto mcppHome = mcpp::home::root();   // single resolver (#311)
 
-    const bool remoteIsLocal = is_local_git_remote(spec.git);
+    const bool remoteIsLocal = mcpp::pm::git::is_local_remote(spec.git);
     auto refuse_offline = [&](std::string_view need,
                               std::string_view why,
                               std::string_view verb) {
@@ -1546,23 +1547,9 @@ step4b_acquire_git_source(PrepareState& state, WorklistItemCtx& ctx) {
                 "its default branch is resolved from the remote, and mcpp.lock records none",
                 "resolve");
         else {
-            auto head = run_with_network_retry({ "git", "ls-remote", "--symref", spec.git, "HEAD" });
-            if (head.exit_code == 0)
-                if (auto p = head.output.find("ref: refs/heads/"); p != std::string::npos) {
-                    const auto from = p + 16;
-                    const auto end = head.output.find_first_of("\t \r\n", from);
-                    spec.gitRev = head.output.substr(from, end == std::string::npos ? end : end - from);
-                }
-            for (auto candidate : { "main", "master" }) {
-                if (!spec.gitRev.empty()) break;
-                auto r = run_with_network_retry({ "git", "ls-remote", spec.git,
-                                                  std::format("refs/heads/{}", candidate) });
-                if (r.exit_code == 0 && !r.output.empty()) spec.gitRev = candidate;
-            }
-            if (spec.gitRev.empty())
-                return std::unexpected(std::format(
-                    "git dependency '{}': '{}' announces no default branch and has neither "
-                    "`main` nor `master`; name one with tag, rev or branch", name, spec.git));
+            auto branch = mcpp::pm::git::default_branch(spec.git);
+            if (!branch) return std::unexpected(std::format("git dependency '{}': {}", name, branch.error()));
+            spec.gitRev = std::move(*branch);
             mcpp::ui::info("Resolved", std::format("{}: the default branch of {} is {}",
                                                    name, spec.git, spec.gitRev));
         }
@@ -1602,24 +1589,9 @@ step4b_acquire_git_source(PrepareState& state, WorklistItemCtx& ctx) {
                     std::format("mcpp.lock records no commit for branch "
                                 "'{}'", spec.gitRev),
                     "resolve");
-            // The FIRST network step of a git dependency, and therefore
-            // the one a transient fault is most likely to meet.
-            auto r = run_with_network_retry({ "git", "ls-remote", spec.git,
-                                              std::format("refs/heads/{}", spec.gitRev) });
-            if (r.exit_code != 0)
-                return std::unexpected(std::format(
-                    "git ls-remote of '{}' failed:\n{}",
-                    spec.git, r.output));
-            // Cleared first: `operator>>` leaves the target untouched
-            // when the stream is already at EOF, which would otherwise
-            // let the declared branch name pass the emptiness check.
-            resolvedGitRev.clear();
-            std::istringstream is(r.output);
-            is >> resolvedGitRev;
-            if (resolvedGitRev.empty())
-                return std::unexpected(std::format(
-                    "git branch '{}' not found in '{}'",
-                    spec.gitRev, spec.git));
+            auto tip = mcpp::pm::git::branch_tip(spec.git, spec.gitRev);
+            if (!tip) return std::unexpected(tip.error());
+            resolvedGitRev = std::move(*tip);
         }
         state.gitBranchCommits.try_emplace(branchKey,
             PrepareState::BranchCommit{ resolvedGitRev, fromLock });
@@ -1647,7 +1619,7 @@ step4b_acquire_git_source(PrepareState& state, WorklistItemCtx& ctx) {
     // name as the identity, so there is nothing to compare.
     bool cachePresent = std::filesystem::exists(gitRoot / ".git");
     if (cachePresent && spec.gitRefKind == "branch"
-        && git_cache_head(gitRoot) != resolvedGitRev) {
+        && mcpp::pm::git::head_commit(gitRoot) != resolvedGitRev) {
         std::filesystem::remove_all(gitRoot, ec);
         cachePresent = false;
     }
@@ -1667,58 +1639,12 @@ step4b_acquire_git_source(PrepareState& state, WorklistItemCtx& ctx) {
                 "fetch");
         mcpp::ui::info("Cloning",
             std::format("{} ({} = {})", spec.git, spec.gitRefKind, spec.gitRev));
-        // A commit taken from the lock may sit behind the branch tip,
-        // and a tag/rev may sit anywhere in history — both need full
-        // history before the checkout. Only a tip just read from
-        // ls-remote is guaranteed present in a depth-1 clone.
-        //
-        // AND ONLY WHILE THE BRANCH STAYS WHERE ls-remote SAW IT. A push
-        // between the two leaves the clone at a newer tip without the
-        // commit the build resolved; the commit is then fetched by its
-        // name, or, from a server that refuses that, the branch's whole
-        // history. Measured in mcpp's own CI: a push to mcpplibs.os
-        // between ls-remote and the clone ended the build with
-        // "unable to read tree (787988c…)".
-        //
-        // `git -C` rather than a working directory: every step names
-        // the clone it acts on.
-        const auto dir = gitRoot.string();
-        auto git_in = [&](std::vector<std::string> args) {
-            args.insert(args.begin(), { "git", "-C", dir });
-            return args;
-        };
         const bool tipJustRead = spec.gitRefKind == "branch" && !fromLock;
-        auto cloneArgv = tipJustRead
-            ? std::vector<std::string>{ "git", "clone", "--progress", "--depth", "1",
-                                        "--branch", spec.gitRev, spec.git, dir }
-            : std::vector<std::string>{ "git", "clone", "--progress", spec.git, dir };
-        // See `run_with_network_retry` for why, and for what the
-        // callback is removing between attempts.
-        auto r = run_with_network_retry(cloneArgv, [&] {
-            std::filesystem::remove_all(gitRoot, ec);
-        }, spec.git);
-        if (r.exit_code == 0) {
-            auto checkout = mcpp::run::execute(git_in({ "checkout", "--quiet", resolvedGitRev }));
-            if (checkout.exit_code != 0 && tipJustRead) {
-                // The commit by its name, else the branch's whole history.
-                auto fetched = run_with_network_retry(
-                    git_in({ "fetch", "--quiet", "--depth", "1", "origin", resolvedGitRev }));
-                if (fetched.exit_code != 0)
-                    fetched = run_with_network_retry(
-                        git_in({ "fetch", "--quiet", "--unshallow", "origin" }));
-                if (fetched.exit_code == 0)
-                    checkout = mcpp::run::execute(git_in({ "checkout", "--quiet", resolvedGitRev }));
-                else
-                    checkout.output += fetched.output;
-            }
-            r.exit_code = checkout.exit_code;
-            r.output += checkout.output;
-        }
-        if (r.exit_code != 0) {
-            std::filesystem::remove_all(gitRoot, ec);
-            return std::unexpected(std::format(
-                "git clone of '{}' failed:\n{}", spec.git, r.output));
-        }
+        if (auto cloned = mcpp::pm::git::clone_at({ .url = spec.git, .at = resolvedGitRev,
+                                                    .tipOf = tipJustRead ? spec.gitRev : std::string{} },
+                                                  gitRoot);
+            !cloned)
+            return std::unexpected(cloned.error());
     }
     // A selected workspace member's own git dependencies are locked
     // as a root's are (workspace design 2026-09-29 §15).
