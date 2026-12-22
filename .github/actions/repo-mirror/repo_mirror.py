@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""repo-mirror: a second repository that holds the same commits and, when asked, runs a part of the CI.
+
+    repo_mirror.py sync   --config F [--branch B]
+    repo_mirror.py plan   --config F --set S [--branch B] [--alone]
+    repo_mirror.py follow --config F --run R --sha C [--context NAME] [--artifacts GLOBS --path DIR]
+    repo_mirror.py check  --config F
+
+Each is one of the actions beside this file (`sync/`, `plan/`, `follow/`, `check/`); README.md says
+what they do and what the configuration states. The key of the mirror is read from
+REPO_MIRROR_KEY, the token from GH_TOKEN. It needs `git`, `gh`, Python 3.11 and PyYAML, which
+GitHub's Linux images hold.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from pathlib import Path
+
+ROUND = 60  # seconds between two readings of the mirror's run
+BAD = ("failure", "cancelled", "timed_out", "startup_failure", "action_required")
+STARTS = r"contains\(fromJSON\(needs\.[\w-]+\.outputs\.lanes \|\| '\[\]'\), '([^']+)'\)"
+STARTING_EVENTS = {"schedule", "push", "pull_request", "pull_request_target", "workflow_run", "release", "issue_comment"}
+
+
+# ── the configuration ────────────────────────────────────────────────────────
+
+def load(path: Path) -> dict:
+    config = tomllib.loads(path.read_text(encoding="utf-8"))
+    split = {"shared": "full", "separate": ["main"], "workflow": "ci.yml", "branches": "full/", "verdict": "",
+             **config.get("split", {})}
+    return {**config, "split": split, "lanes": config.get("lanes", {})}
+
+
+def select(config: dict, chosen: str, part: str) -> list[str]:
+    """The jobs a run starts: the lanes of the set `chosen` this part owns, and those they need."""
+    lanes, out = config["lanes"], []
+
+    def add(name: str) -> None:
+        if name not in out:
+            for needed in lanes.get(name, {}).get("needs", []):
+                add(needed)
+            out.append(name)
+
+    for name, lane in lanes.items():
+        if chosen in lane.get("sets", []) and (part == "all" or lane["in"] in (part, "both")):
+            add(name)
+    return out
+
+
+# ── GitHub and git ───────────────────────────────────────────────────────────
+
+def ask(*args: str, attempts: int = 10) -> str | None:
+    """`gh api`, asked again when it fails: a 502 is no answer about the run."""
+    for attempt in range(attempts):
+        done = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
+        if done.returncode == 0:
+            return done.stdout
+        if attempt + 1 < attempts:
+            time.sleep(ROUND / 2)
+    return None
+
+
+def push(mirror: str, refspec: str) -> bool:
+    """HEAD pushed to the mirror with its deploy key, github.com held to the host keys GitHub states."""
+    hosts = ask("meta", "--jq", '.ssh_keys[] | "github.com \\(.)"')
+    if hosts is None:
+        print("::error::GitHub's host keys cannot be read")
+        return False
+    with tempfile.TemporaryDirectory() as directory:
+        key, known = Path(directory, "key"), Path(directory, "known_hosts")
+        key.touch(mode=0o600)
+        key.write_text(os.environ["REPO_MIRROR_KEY"].strip() + "\n", encoding="utf-8")
+        known.write_text(hosts, encoding="utf-8")
+        ssh = f"ssh -i {key} -o IdentitiesOnly=yes -o UserKnownHostsFile={known}"
+        env = {k: v for k, v in os.environ.items() if k != "REPO_MIRROR_KEY"} | {"GIT_SSH_COMMAND": ssh}
+        return subprocess.run(["git", "push", "--force", f"git@github.com:{mirror}.git", refspec], env=env).returncode == 0
+
+
+def output(**values: str) -> None:
+    for key, value in values.items():
+        print(f"{key}={value}")
+    if "GITHUB_OUTPUT" in os.environ:
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            out.writelines(f"{k}={v}\n" for k, v in values.items())
+
+
+def summarise(text: str) -> None:
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+            out.write(text + "\n")
+
+
+# ── sync ─────────────────────────────────────────────────────────────────────
+
+def sync(config: dict, branch: str) -> int:
+    main, mirror = config["repositories"]["main"], config["repositories"]["mirror"]
+    if os.environ["GITHUB_REPOSITORY"] != main:
+        print(f"only {main} is mirrored: nothing to do in {os.environ['GITHUB_REPOSITORY']}")
+        return 0
+    if not os.environ.get("REPO_MIRROR_KEY", "").strip():
+        print(f"::error::no key of {mirror}: state the input `key` (README, \"Setting it up\")")
+        return 1
+    return 0 if push(mirror, f"HEAD:refs/heads/{branch}") else 1
+
+
+# ── plan ─────────────────────────────────────────────────────────────────────
+
+def find(mirror: str, workflow: str, sha: str) -> str:
+    """The run a push of `sha` started in the mirror, waited for two minutes."""
+    for _ in range(12):
+        run = ask(f"repos/{mirror}/actions/runs?head_sha={sha}&event=push&per_page=20", "--jq",
+                  f'[.workflow_runs[] | select(.path | startswith(".github/workflows/{workflow}"))][0].id // empty', attempts=1)
+        if run and run.strip():
+            return run.strip()
+        time.sleep(10)
+    return ""
+
+
+def plan(config: dict, chosen: str, branch: str, alone: bool) -> int:
+    here, split = os.environ["GITHUB_REPOSITORY"], config["split"]
+    main, mirror = config["repositories"]["main"], config["repositories"]["mirror"]
+    part, run = "all", ""
+    if here == mirror:
+        part = "mirror"
+    elif here == main and chosen in split["separate"]:
+        part = "main"
+    elif here == main and chosen == split["shared"] and not alone:
+        why = ""
+        if not os.environ.get("REPO_MIRROR_KEY", "").strip():
+            why = f"this run holds no key of {mirror} (a fork's pull request holds no secret)"
+        elif not push(mirror, f"HEAD:refs/heads/{branch}"):
+            why = f"{mirror} did not take the commit"
+        else:
+            sha = subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+            run = find(mirror, split["workflow"], sha)
+            why = "" if run else f"no run started in {mirror} within two minutes"
+        if run:
+            part = "main"
+            summarise(f"The mirror's part: https://github.com/{mirror}/actions/runs/{run}")
+        else:
+            print(f"::warning::{why}: every lane runs here")
+    output(part=part, mirror=mirror, run=run, lanes=json.dumps(select(config, chosen, part)),
+           config=json.dumps(config, separators=(",", ":")))
+    return 0
+
+
+# ── follow ───────────────────────────────────────────────────────────────────
+
+def workflow_jobs(root: Path, workflow: str) -> dict[str, list[re.Pattern]]:
+    """For each job that calls a workflow of the repository, the names of the jobs that one starts
+    (an expression in a name matches anything); for another job, none."""
+    import yaml
+    body = yaml.safe_load((root / ".github/workflows" / workflow).read_text(encoding="utf-8"))
+    out = {}
+    for job, spec in body["jobs"].items():
+        out[job] = []
+        if str(spec.get("uses", "")).startswith("./"):
+            called = yaml.safe_load((root / spec["uses"]).read_text(encoding="utf-8"))
+            out[job] = [re.compile(".*".join(re.escape(p) for p in re.split(r"\$\{\{.*?\}\}", str(j.get("name", i)))))
+                        for i, j in called["jobs"].items()]
+    return out
+
+
+def lane_states(lanes: list[str], expected: dict[str, list[re.Pattern]], jobs: list[dict], over: bool) -> dict[str, dict]:
+    """The status of each lane from the run's jobs. A job that waits for another of its workflow is
+    not listed before it starts, so a lane has passed when every job its workflow names is listed
+    and complete, or the run is over."""
+    states = {}
+    for lane in lanes:
+        mine = [(j["name"].partition(" / ")[2] or j["name"], j) for j in jobs
+                if j["name"] == lane or j["name"].startswith(lane + " / ")]
+        ran = [(n, j) for n, j in mine if j["conclusion"] != "skipped"]
+        bad = [(n, j) for n, j in ran if j["conclusion"] in BAD]
+        passed = sum(j["conclusion"] == "success" for _, j in ran)
+        waiting = [p for p in expected.get(lane, []) if not any(p.fullmatch(n) for n, _ in mine)]
+        url = None
+        if bad:
+            name, job = bad[0]
+            more = f" (+{len(bad) - 1})" if len(bad) > 1 else ""
+            state, text, url = "failure", f"{job['conclusion']}: {name}{more}", job["html_url"]
+        elif ran and passed == len(ran) and (over or not waiting):
+            state, text = "success", f"{passed} job{'s' if passed > 1 else ''} passed"
+        elif over:
+            state, text = "failure", "it did not run"
+        elif not mine:
+            state, text = "pending", "waits for the jobs it needs"
+        else:
+            running = next((j for _, j in ran if j["status"] == "in_progress"), None)
+            state, url = "pending", running and running["html_url"]
+            text = f"{passed} passed, {len(ran) - passed} to end" + (", more to start" if waiting else "")
+        states[lane] = {"state": state, "description": text[:140], "url": url}
+    return states
+
+
+def table(jobs: list[dict], url: str) -> str:
+    def seconds(stamp: str) -> float:
+        return time.mktime(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
+    rows = [f"## The mirror's part: [{url.rsplit('/', 1)[-1]}]({url})", "", "| job | result | minutes |", "|---|---|---|"]
+    for j in sorted((j for j in jobs if j["conclusion"] != "skipped"), key=lambda j: (j["conclusion"] == "success", j["name"])):
+        minutes = f"{(seconds(j['completed_at']) - seconds(j['started_at'])) / 60:.0f}" if j.get("completed_at") else ""
+        rows.append(f"| [{j['name']}]({j['html_url']}) | {j['conclusion'] or j['status']} | {minutes} |")
+    return "\n".join(rows)
+
+
+def follow(config: dict, root: Path, run: str, sha: str, context: str) -> int:
+    here, mirror = os.environ["GITHUB_REPOSITORY"], config["repositories"]["mirror"]
+    url, context = f"https://github.com/{mirror}/actions/runs/{run}", context or mirror.partition("/")[2]
+    lanes = select(config, config["split"]["shared"], "mirror")
+    expected, said = workflow_jobs(root, config["split"]["workflow"]), {}
+    while True:
+        state = ask(f"repos/{mirror}/actions/runs/{run}", "--jq", "[.status, .conclusion]")
+        listed = ask("--paginate", f"repos/{mirror}/actions/runs/{run}/jobs?per_page=40", "--jq",
+                     ".jobs[] | {id, name, status, conclusion, html_url, started_at, completed_at}")
+        if state is None or listed is None:
+            print(f"::error::the mirror's run cannot be read: {url}")
+            return 1
+        status, conclusion = json.loads(state)
+        jobs = [json.loads(line) for line in listed.splitlines()]
+        for lane, now in lane_states(lanes, expected, jobs, status == "completed").items():
+            if said.get(lane) == now:
+                continue
+            said[lane] = now
+            print(f"{lane}: {now['state']}: {now['description']}", flush=True)
+            if ask("-X", "POST", f"repos/{here}/statuses/{sha}", "-f", f"state={now['state']}", "-f", f"context={context} / {lane}",
+                   "-f", f"description={now['description']}", "-f", f"target_url={now['url'] or url}", attempts=3) is None:
+                print(f"::warning::the status of {lane} could not be written (the job needs `statuses: write`)")
+        if status == "completed":
+            break
+        time.sleep(ROUND)
+    summarise(table(jobs, url))
+    if conclusion == "success":
+        print(f"the mirror's run passed: {url}")
+        return 0
+    print(f"::error::the mirror's run ended as {conclusion}: {url} (run its failed jobs again there, then this job)")
+    for job in jobs:
+        if job["conclusion"] not in BAD:
+            continue
+        print(f"::error::{job['name']}: {job['conclusion']}: {job['html_url']}")
+        log = subprocess.run(["gh", "api", f"repos/{mirror}/actions/jobs/{job['id']}/logs"], capture_output=True, text=True, errors="replace")
+        if log.returncode == 0:
+            print("::group::the end of its log\n" + "\n".join(log.stdout.splitlines()[-60:]) + "\n::endgroup::")
+    return 1
+
+
+def take(mirror: str, run: str, globs: list[str], into: Path) -> int:
+    """The run's artifacts that match, one directory each below `into`. None is no fault."""
+    kept = ask("--paginate", f"repos/{mirror}/actions/runs/{run}/artifacts?per_page=100", "--jq",
+               ".artifacts[] | select(.expired | not) | .name")
+    if kept is None:
+        print(f"::error::the artifacts of the mirror's run {run} cannot be listed")
+        return 1
+    from fnmatch import fnmatchcase
+    names = [n for n in kept.splitlines() if any(fnmatchcase(n, g) for g in globs)]
+    into.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        for attempt in range(3):
+            if subprocess.run(["gh", "run", "download", run, "-R", mirror, "-n", name, "-D", str(into / name)]).returncode == 0:
+                break
+            time.sleep(15)
+        else:
+            print(f"::error::the mirror's artifact {name} cannot be downloaded")
+            return 1
+    print(f"{len(names)} artifact(s) of the mirror's run in {into}")
+    return 0
+
+
+# ── check ────────────────────────────────────────────────────────────────────
+
+def called(root: Path, body: dict) -> set[str]:
+    """The workflows of the repository a workflow calls, and those they call."""
+    import yaml
+    seen: set[str] = set()
+    todo = [body]
+    while todo:
+        for job in (todo.pop().get("jobs") or {}).values():
+            uses = str(job.get("uses", ""))
+            if uses.startswith("./") and uses not in seen:
+                seen.add(uses)
+                todo.append(yaml.safe_load((root / uses).read_text(encoding="utf-8")))
+    return seen
+
+
+def check(config: dict, root: Path, name: str) -> list[str]:
+    import yaml
+    wrong, lanes, split = [], config["lanes"], config["split"]
+    for key in ("main", "mirror"):
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", str(config.get("repositories", {}).get(key, ""))):
+            wrong.append(f"{name}: [repositories] {key} names no repository (<owner>/<name>)")
+    for lane, spec in lanes.items():
+        if spec.get("in") not in ("main", "mirror", "both"):
+            wrong.append(f"{name}: lane {lane} states no owner (in = \"main\", \"mirror\" or \"both\")")
+        if unknown := set(spec) - {"in", "sets", "needs", "macos"}:
+            wrong.append(f"{name}: lane {lane}: unknown key(s) {', '.join(sorted(unknown))}")
+        for needed in spec.get("needs", []):
+            if needed not in lanes:
+                wrong.append(f"{name}: lane {lane} needs {needed}, which is no lane")
+
+    workflows = root / ".github/workflows"
+    if lanes:
+        ci_name = f".github/workflows/{split['workflow']}"
+        ci = yaml.safe_load((root / ci_name).read_text(encoding="utf-8"))
+        starts = {job: m[1] for job, body in ci["jobs"].items() if (m := re.search(STARTS, str(body.get("if", ""))))}
+        for job, lane in starts.items():
+            if job != lane:
+                wrong.append(f"{ci_name}: the job {job} starts by the lane {lane}")
+            if job not in lanes:
+                wrong.append(f"{ci_name}: the job {job} is no lane of {name}")
+        verdict = ci["jobs"].get(split["verdict"], {}).get("needs", [])
+        for lane in lanes:
+            if lane not in starts:
+                wrong.append(f"{ci_name}: no job starts by the lane {lane}")
+            elif split["verdict"] and lane not in verdict:
+                wrong.append(f"{ci_name}: the job {split['verdict']} does not need the lane {lane}")
+        for path in sorted(called(root, ci)):
+            for n, line in enumerate((root / path).read_text(encoding="utf-8").splitlines(), 1):
+                if "github.event_name" in line and not line.lstrip().startswith("#"):
+                    wrong.append(f"{path[2:]}:{n}: reads github.event_name; the mirror's run is a push whatever it "
+                                 "verifies: pass what the job does as an input")
+    for path in sorted(workflows.glob("*.y*ml")):
+        body = yaml.safe_load(path.read_text(encoding="utf-8"))
+        on = body.get("on", body.get(True)) or {}
+        on = {on} if isinstance(on, str) else set(on)
+        if path.name == split["workflow"] or not on & STARTING_EVENTS:
+            continue
+        for job, spec in body["jobs"].items():
+            if not spec.get("needs") and "github.repository" not in str(spec.get("if", "")):
+                wrong.append(f".github/workflows/{path.name}: the job {job} starts without naming the repository it runs "
+                             "in (if: github.repository == '...'); the mirror holds this file too")
+    return wrong
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("command", choices=("sync", "plan", "follow", "check"))
+    parser.add_argument("--config", default=".github/ci.toml", type=Path)
+    parser.add_argument("--set", default="")
+    parser.add_argument("--branch", default="")
+    parser.add_argument("--alone", action="store_true")
+    parser.add_argument("--run", default="")
+    parser.add_argument("--sha", default="")
+    parser.add_argument("--context", default="")
+    parser.add_argument("--artifacts", default="")
+    parser.add_argument("--path", default="mirror-artifacts", type=Path)
+    args = parser.parse_args()
+    config = load(args.config)
+    if args.command == "sync":
+        return sync(config, args.branch)
+    if args.command == "plan":
+        return plan(config, args.set, args.branch, args.alone)
+    if args.command == "follow":
+        passed = follow(config, Path.cwd(), args.run, args.sha, args.context)
+        globs = args.artifacts.split()
+        return (take(config["repositories"]["mirror"], args.run, globs, args.path) if globs else 0) or passed
+    wrong = check(config, Path.cwd(), args.config.as_posix())
+    for w in wrong:
+        print(f"::error::{w}")
+    if not wrong:
+        shared = config["split"]["shared"]
+        for owner in ("main", "mirror"):
+            jobs = sum(l.get("macos", 0) for l in config["lanes"].values() if l["in"] in (owner, "both") and shared in l["sets"])
+            print(f"{owner}: {len(select(config, shared, owner))} lane(s) of the set {shared}, {jobs} macOS job(s)")
+        print(f"OK: {args.config} and the workflows agree")
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

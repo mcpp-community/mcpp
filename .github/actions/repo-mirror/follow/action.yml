@@ -1,0 +1,51 @@
+name: repo-mirror follow
+description: >
+  Follows the mirror's part of a run to its end (../README.md): each of its lanes is a commit status
+  `<context> / <lane>`, red as soon as one of its jobs fails and linked to that job; the summary
+  lists every job; the artifacts named are downloaded. Fails when the mirror's run did not pass. The
+  job needs `statuses: write`.
+
+inputs:
+  run:
+    description: the mirror's run (plan's output `run`)
+    required: true
+  sha:
+    description: the commit the statuses are of; the pull request's own, not its merge
+    required: false
+    default: ${{ github.event.pull_request.head.sha || github.sha }}
+  context:
+    description: what the statuses' names begin with; empty for the mirror's name without its owner
+    required: false
+    default: ''
+  artifacts:
+    description: the artifacts to download, patterns separated by spaces or lines; empty for none
+    required: false
+    default: ''
+  path:
+    description: where they are put, a directory each
+    required: false
+    default: mirror-artifacts
+  config:
+    description: the configuration
+    required: false
+    default: .github/ci.toml
+  token:
+    description: a token that writes this repository's commit statuses
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        CONFIG: ${{ inputs.config }}
+        RUN: ${{ inputs.run }}
+        SHA: ${{ inputs.sha }}
+        CONTEXT: ${{ inputs.context }}
+        ARTIFACTS: ${{ inputs.artifacts }}
+        INTO: ${{ inputs.path }}
+      run: >
+        python3 "$GITHUB_ACTION_PATH/../repo_mirror.py" follow --config "$CONFIG" --run "$RUN" --sha "$SHA"
+        --context "$CONTEXT" --artifacts "$ARTIFACTS" --path "$INTO"

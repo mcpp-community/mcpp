@@ -1,0 +1,73 @@
+name: repo-mirror plan
+description: >
+  Decides which lanes of the configuration this run starts (../README.md). For the shared set in the
+  main repository it pushes the commit to the mirror and leaves the mirror its lanes once its run has
+  started; when that cannot be, every lane runs here and a warning says why. Check out with
+  `fetch-depth: 0` before it when the set is the shared one.
+
+inputs:
+  set:
+    description: the set of this run, a name the lanes' `sets` use
+    required: true
+  key:
+    description: the private half of the mirror's deploy key; empty runs every lane here
+    required: false
+    default: ''
+  branch:
+    description: >
+      the mirror's branch for this commit, below [split] branches; empty for `<branches>pr-<number>`
+      of a pull request, else `<branches>run-<run id>`
+    required: false
+    default: ''
+  alone:
+    description: "'true': every lane runs here, and the mirror is not asked"
+    required: false
+    default: 'false'
+  config:
+    description: the configuration
+    required: false
+    default: .github/ci.toml
+  token:
+    description: a token, which reads the mirror's public runs
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  lanes:
+    description: the jobs to start, a JSON list
+    value: ${{ steps.plan.outputs.lanes }}
+  part:
+    description: "`all`, `main` or `mirror`: which lanes these are"
+    value: ${{ steps.plan.outputs.part }}
+  mirror:
+    description: the mirror's name
+    value: ${{ steps.plan.outputs.mirror }}
+  run:
+    description: the mirror's run that takes the other part; empty when there is none
+    value: ${{ steps.plan.outputs.run }}
+  config:
+    description: the whole configuration as JSON, for a workflow that keeps values of its own there
+    value: ${{ steps.plan.outputs.config }}
+
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        REPO_MIRROR_KEY: ${{ inputs.key }}
+        GH_TOKEN: ${{ inputs.token }}
+        CONFIG: ${{ inputs.config }}
+        SET: ${{ inputs.set }}
+        BRANCH: ${{ inputs.branch }}
+        ALONE: ${{ inputs.alone }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        prefix=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("split", {}).get("branches", "full/"))' "$CONFIG")
+        if [ -z "$BRANCH" ]; then
+          if [ -n "$PR" ]; then BRANCH="${prefix}pr-$PR"; else BRANCH="${prefix}run-$GITHUB_RUN_ID"; fi
+        fi
+        args=(--config "$CONFIG" --set "$SET" --branch "$BRANCH")
+        [ "$ALONE" != true ] || args+=(--alone)
+        python3 "$GITHUB_ACTION_PATH/../repo_mirror.py" plan "${args[@]}"

@@ -152,13 +152,10 @@ jobs:
           esac
           python3 .github/tools/classify_changes.py --github-output "$GITHUB_OUTPUT" < changed.txt
 
-  # WHERE EACH LANE RUNS. In a full set of the main repository the commit is pushed to the mirror
-  # first, and the lanes that .github/ci.toml gives it are left out here once its run has started
-  # (`part` is `main`). Without the key (a fork's pull request), or when the push or the run fails,
-  # every lane runs here, with a warning: the mirror saves time and is never required.
-  #
-  # The key writes to the mirror alone, and only the step that pushes reads it; that step runs git
-  # and no program of the repository.
+  # WHERE EACH LANE RUNS (.github/actions/repo-mirror, .github/ci.toml). In a full set of the main
+  # repository the commit is pushed to the mirror, whose run of this file takes the lanes it owns.
+  # Without the key (a fork's pull request), or when the push or the run fails, every lane runs here,
+  # with a warning.
   lanes:
     name: where the lanes run
     needs: changes
@@ -166,92 +163,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
-      part: ${{ steps.part.outputs.part }}
-      mirror: ${{ steps.part.outputs.mirror }}
-      mirror_run: ${{ steps.part.outputs.run }}
-      lanes: ${{ steps.lanes.outputs.lanes }}
-      toolchains_linux: ${{ steps.lanes.outputs.toolchains_linux_x86_64 }}
-      toolchains_linux_arm: ${{ steps.lanes.outputs.toolchains_linux_aarch64 }}
-      toolchains_windows: ${{ steps.lanes.outputs.toolchains_windows_x86_64 }}
+      part: ${{ steps.plan.outputs.part }}
+      mirror: ${{ steps.plan.outputs.mirror }}
+      mirror_run: ${{ steps.plan.outputs.run }}
+      lanes: ${{ steps.plan.outputs.lanes }}
+      config: ${{ steps.plan.outputs.config }}
     steps:
       - uses: actions/checkout@v4
         with:
           # A push to another repository needs the whole history.
           fetch-depth: ${{ needs.changes.outputs.set == 'full' && '0' || '1' }}
           persist-credentials: false
-
-      - name: The two repositories
-        id: repositories
-        env:
-          SET: ${{ needs.changes.outputs.set }}
-          WANTED: ${{ github.event_name != 'workflow_dispatch' || inputs.mirror }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          main=$(python3 .github/tools/ci_lanes.py get repositories.main)
-          mirror=$(python3 .github/tools/ci_lanes.py get repositories.mirror)
-          { echo "main=$main"; echo "mirror=$mirror"; } >> "$GITHUB_OUTPUT"
-          if [ -n "$PR" ]; then echo "branch=full/pr-$PR"; else echo "branch=full/run-$GITHUB_RUN_ID"; fi >> "$GITHUB_OUTPUT"
-          push=false
-          [ "$GITHUB_REPOSITORY" != "$main" ] || [ "$SET" != full ] || [ "$WANTED" != true ] || push=true
-          echo "push=$push" >> "$GITHUB_OUTPUT"
-
-      - name: The commit, pushed to the mirror
-        id: push
-        if: steps.repositories.outputs.push == 'true'
-        env:
-          KEY: ${{ secrets.MCPP_CI_DEPLOY_KEY }}
-          GH_TOKEN: ${{ github.token }}
-          MIRROR: ${{ steps.repositories.outputs.mirror }}
-          BRANCH: ${{ steps.repositories.outputs.branch }}
-        run: |
-          set -euo pipefail
-          if [ -z "$KEY" ]; then
-            echo "::warning::this run holds no key of $MIRROR (a fork's pull request): every lane runs here"; exit 0
-          fi
-          umask 077
-          dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
-          printf '%s\n' "$KEY" > "$dir/key"
-          gh api meta --jq '.ssh_keys[] | "github.com \(.)"' > "$dir/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts"
-          if git push --force "git@github.com:$MIRROR.git" "HEAD:refs/heads/$BRANCH"; then
-            echo "pushed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::$MIRROR did not take the commit: every lane runs here"
-          fi
-
-      - name: The part this run takes
-        id: part
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SET: ${{ needs.changes.outputs.set }}
-          MAIN: ${{ steps.repositories.outputs.main }}
-          MIRROR: ${{ steps.repositories.outputs.mirror }}
-          PUSHED: ${{ steps.push.outputs.pushed }}
-        run: |
-          set -euo pipefail
-          part=all run=
-          if [ "$GITHUB_REPOSITORY" = "$MIRROR" ]; then
-            part=mirror
-          elif [ "$GITHUB_REPOSITORY" = "$MAIN" ] && [ "$SET" = main ]; then
-            part=main
-          elif [ "$PUSHED" = true ]; then
-            run=$(python3 .github/tools/mirror_run.py find "$MIRROR" "$(git rev-parse HEAD)")
-            if [ -n "$run" ]; then
-              part=main
-              echo "The mirror's part: https://github.com/$MIRROR/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "::warning::no run started in $MIRROR within two minutes: every lane runs here"
-            fi
-          fi
-          { echo "part=$part"; echo "mirror=$MIRROR"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
-          echo "this run takes the part: $part"
-
-      - name: The lanes
-        id: lanes
-        run: >
-          python3 .github/tools/ci_lanes.py select --set "${{ needs.changes.outputs.set }}"
-          --part "${{ steps.part.outputs.part }}" --github-output "$GITHUB_OUTPUT"
+      - id: plan
+        uses: ./.github/actions/repo-mirror/plan
+        with:
+          set: ${{ needs.changes.outputs.set }}
+          key: ${{ secrets.MCPP_CI_DEPLOY_KEY }}
+          alone: ${{ github.event_name == 'workflow_dispatch' && !inputs.mirror }}
 
   # Each host's e2e shards, by the work its set gives it there (design
   # 2026-11-12 §5.11): `mtest ci plan` divides the selection by the measured
@@ -370,15 +298,22 @@ jobs:
       - name: The protocol table of SPEC-007 names the engine's protocol
         run: python3 tests/scripts/test_protocol_table.py
 
-      # The floor of the package index: below it the index answers from an older snapshot (measured
-      # with a pinned 2026.12.5.3). An index that cannot be read leaves the pin unjudged.
-      - name: The lanes, ci.yml and the xlings pin agree
+      - name: The mirror's actions pass their tests
         run: |
-          python3 tests/scripts/test_ci_lanes.py
+          python3 .github/actions/repo-mirror/tests/test_repo_mirror.py
+          python3 tests/scripts/test_ci_layout.py
+
+      - name: The lanes and the workflows agree
+        uses: ./.github/actions/repo-mirror/check
+
+      # Below the floor of the package index the index answers from an older snapshot (measured with
+      # a pinned 2026.12.5.3). An index that cannot be read leaves the pin unjudged.
+      - name: The xlings pin is one, and not below the index's floor
+        run: |
           floor=$(curl -fsS --retry 3 https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/index-compat.json \
                     | jq -r '.requires.xlings.min // empty') || floor=""
           [ -n "$floor" ] || echo "::warning::the package index's floor could not be read: the xlings pin is not judged"
-          python3 .github/tools/ci_lanes.py check ${floor:+--floor "$floor"}
+          python3 .github/tools/check_xlings_pin.py $floor
 
       - name: The target matrix names every refusal
         run: bash .github/tools/check_matrix_reasons.sh
@@ -439,7 +374,7 @@ jobs:
       # What the Linux consumers install beyond the build's own toolchain: the
       # first run's default (gcc 16.2.0), the e2e shards (musl, llvm,
       # mingw-cross), the toolchain legs (musl, llvm).
-      prewarm: ${{ needs.lanes.outputs.toolchains_linux }}
+      prewarm: ${{ fromJSON(needs.lanes.outputs.config).toolchains['linux-x86_64'] }}
       # The gate and the tests the Windows cases need are unit-linux-archive's
       # (ci-unit.yml), beside this build: with GCC the gate held this job 18.6
       # minutes after the binary was built, and every Linux job waited for it.
@@ -457,7 +392,7 @@ jobs:
       host: linux-aarch64
       runs-on: ubuntu-24.04-arm
       writes: ${{ needs.changes.outputs.writes }}
-      prewarm: ${{ needs.lanes.outputs.toolchains_linux_arm }}
+      prewarm: ${{ fromJSON(needs.lanes.outputs.config).toolchains['linux-aarch64'] }}
 
   build-macos:
     needs: [changes, lanes]
@@ -487,7 +422,7 @@ jobs:
       host: windows-x86_64
       runs-on: windows-latest
       # The MinGW payload every Windows e2e shard installs.
-      prewarm: ${{ needs.lanes.outputs.toolchains_windows }}
+      prewarm: ${{ fromJSON(needs.lanes.outputs.config).toolchains['windows-x86_64'] }}
       writes: ${{ needs.changes.outputs.writes }}
       gate: '' # as build-macos
       # The Windows cases the jobs with Visual Studio masked run (no compiler
@@ -555,7 +490,7 @@ jobs:
       shards: ${{ needs.unit-linux-archive.outputs.shards || '[1,2,3,4,5,6,7,8]' }}
       form: ${{ needs.release-form.result == 'success' && 'release' || 'host' }}
       # The toolchains whose capabilities the cases probe: build-linux's `prewarm`.
-      toolchains: ${{ needs.lanes.outputs.toolchains_linux }}
+      toolchains: ${{ fromJSON(needs.lanes.outputs.config).toolchains['linux-x86_64'] }}
       # The Windows cases only a MinGW cross toolchain runs, from Linux:
       # resources (windres -O coff, since GNU ld cannot consume a .res;
       # mcpp#365) on the GNU and clang + MinGW rows, a Windows program packed
@@ -707,11 +642,9 @@ jobs:
     if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'openkal') }}
     uses: ./.github/workflows/openkal-cross.yml
 
-  # THE MIRROR'S PART, followed from the start (.github/tools/mirror_run.py): each of its lanes is a
-  # commit status `mcpp-ci / <lane>` of the pull request, red as soon as one of its jobs fails and
-  # linked to that job, and this job's summary lists every job of it. The records of its tests are
-  # kept here, so that the report, the ledgers and the coverage judge one set. After a failure run
-  # the failed jobs again there, then this job.
+  # THE MIRROR'S PART, followed from the start: each of its lanes is a commit status
+  # `mcpp-ci / <lane>` of the pull request. The records of its tests are kept here, so that the
+  # report, the ledgers and the coverage judge one set.
   mirror-result:
     name: the mirror's part
     needs: [changes, lanes]
@@ -722,26 +655,22 @@ jobs:
       statuses: write
     runs-on: ubuntu-24.04
     timeout-minutes: 240
-    env:
-      GH_TOKEN: ${{ github.token }}
-      MIRROR: ${{ needs.lanes.outputs.mirror }}
-      RUN: ${{ needs.lanes.outputs.mirror_run }}
     steps:
       - uses: actions/checkout@v4
       - name: The mirror's run, lane by lane
-        env:
-          # The pull request's own commit: the run checks out its merge into main.
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 .github/tools/mirror_run.py follow "$MIRROR" "$RUN" "$SHA"
-      - name: The records of its tests
+        uses: ./.github/actions/repo-mirror/follow
+        with:
+          run: ${{ needs.lanes.outputs.mirror_run }}
+          artifacts: mtest-unit-* e2e-store-* e2e-report-*
+          path: mirror-records
+      # They are of the group of the mirror's workflow run; the report is over this one's.
+      - name: Its records join this run's
         if: ${{ !cancelled() }}
+        env:
+          RUN: ${{ needs.lanes.outputs.mirror_run }}
         run: |
           set -euo pipefail
-          for what in mtest-unit e2e-store e2e-report; do
-            bash .github/tools/run_artifacts.sh "$MIRROR@$RUN" "$what-*" "mirror-records/$what"
-          done
-          # Its runs are of the group of its own workflow run; the report is over this one's.
-          for store in mirror-records/mtest-unit/*/ mirror-records/e2e-store/*/; do
+          for store in mirror-records/*/; do
             [ -f "$store/index.ndjson" ] || continue
             python3 .github/tools/test_history.py regroup "$store" "$RUN" "$GITHUB_RUN_ID"
           done
@@ -779,7 +708,7 @@ jobs:
           path: mirror-records
 
       - name: One set of reports
-        run: find mirror-records -path '*/e2e-report/*' -name '*.tsv' -exec cp {} reports/ \; 2>/dev/null || true
+        run: find mirror-records -path '*/e2e-report-*' -name '*.tsv' -exec cp {} reports/ \; 2>/dev/null || true
 
       - name: Every test ran, is run by a dedicated job, or is excused
         run: python3 .github/tools/check_e2e_coverage.py --reports reports --timings-out timings
@@ -828,7 +757,7 @@ jobs:
           set -euo pipefail
           # In tests/e2e, whose mtest.toml states the budget and the ledgers the report judges.
           cd tests/e2e
-          for store in "$GITHUB_WORKSPACE"/stores/*/ "$GITHUB_WORKSPACE"/mirror-records/{mtest-unit,e2e-store}/*/; do
+          for store in "$GITHUB_WORKSPACE"/stores/*/ "$GITHUB_WORKSPACE"/mirror-records/*/; do
             [ -f "$store/index.ndjson" ] || continue
             "$MTEST" store import --from "$store"
           done
@@ -890,19 +819,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: main, pushed to the mirror
-        env:
-          KEY: ${{ secrets.MCPP_CI_DEPLOY_KEY }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          umask 077
-          dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
-          printf '%s\n' "$KEY" > "$dir/key"
-          gh api meta --jq '.ssh_keys[] | "github.com \(.)"' > "$dir/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts"
-          mirror=$(sed -n 's/^mirror *= *"\([^"]*\)".*/\1/p' .github/ci.toml)
-          git push --force "git@github.com:$mirror.git" HEAD:refs/heads/main
+      - uses: ./.github/actions/repo-mirror/sync
+        with:
+          key: ${{ secrets.MCPP_CI_DEPLOY_KEY }}
 
   # THE RUN'S VERDICT, one job a ruleset can require: every job it needs succeeded or was skipped
   # by the run's lanes. A full set that passes, both parts of it, leaves `verified-<tree>` (design

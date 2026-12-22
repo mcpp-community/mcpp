@@ -2,7 +2,7 @@ name: setup-xlings
 description: >
   The xlings CI runs with: the version .github/ci.toml pins (`xlings`), installed by
   openxlings/setup-xlings. A lane whose subject is a new user's machine calls that action itself
-  and takes the newest release (.github/tools/ci_lanes.py, UNPINNED).
+  and takes the newest release (.github/tools/check_xlings_pin.py, NEWEST).
 
   Before the pin every lane installed the newest release. The caches name the version, so a release
   of xlings emptied them: ten releases in five days, and a Linux build of 19 seconds with a cache
