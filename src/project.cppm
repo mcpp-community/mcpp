@@ -521,15 +521,9 @@ void inherit_workspace_package(mcpp::manifest::Manifest& member,
     // deliberately pins c++23 under a c++26 workspace must keep it, and that is
     // indistinguishable from the default without the bit.
     if (inh.standardDeclared && !member.package.standardDeclared) {
-        member.package.standard  = inh.standard;
-        member.language.standard = inh.standard;
-        member.package.standardDeclared = true;
-        // `cppStandard` was normalised by the parser from the member's own
-        // value; it has to be re-derived, or the inherited spelling would sit
-        // in `package.standard` while every build surface kept reading the
-        // default out of the normalised copy.
-        if (auto cfg = mcpp::manifest::normalize_cpp_standard(inh.standard))
-            member.cppStandard = *cfg;
+        // Every reading the parser derives from the key, from the one place that derives them:
+        // `cppStandard` once kept the default beside an inherited spelling.
+        (void)mcpp::manifest::state_standard(member, inh.standard);
     }
     if (member.package.version.empty())     member.package.version     = inh.version;
     if (member.package.license.empty())     member.package.license     = inh.license;

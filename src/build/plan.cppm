@@ -70,6 +70,11 @@ struct CompileUnit {
     // provides nothing, and on a unit built by hand, which then takes the name.
     std::string                     bmiFile;
     std::vector<std::string>        imports;           // logical names imported
+    // The standard its package states for its own units, where that is not the graph's, and whether
+    // this unit is compiled at it: a unit that provides or imports a module is not (SPEC-004 §20).
+    // What `mcpp why flags` says of the unit's `-std=`.
+    std::string                     ownStandard;
+    bool                            atOwnStandard = false;
     // A file of a test program (its `main` file, or another of its directory):
     // the one kind of unit `trim_paths` leaves its paths, since a test finds
     // its fixtures through `__FILE__` and runs where it was built.
@@ -2265,6 +2270,36 @@ trim_map(const std::vector<mcpp::modgraph::PackageRoot>& packages,
     return out;
 }
 
+// A PACKAGE'S OWN UNITS ARE COMPILED AT THE STANDARD IT STATES (SPEC-004 §20), over every unit of
+// the plan, the entries synthesized for its images among them. A unit that provides or imports a
+// module (`import std` included), or is part of one, reads or writes a BMI, and stays at the graph's
+// level. The level's word is appended to the unit's own flags, which the compile edge, the scan
+// edge, compile_commands.json and the build database all read after the graph's, so one value
+// reaches every command that names the unit and the later `-std=` is the one the driver takes.
+//
+// COMPAT(std-in-file-flags): a unit whose file flags carry a `-std=` keeps that one, the only way a
+// package had to state a level before.
+static void apply_own_standards(BuildPlan& plan, const std::vector<mcpp::modgraph::PackageRoot>& packages,
+                                const mcpp::toolchain::Toolchain& tc) {
+    std::map<std::string, mcpp::manifest::CppStandardConfig, std::less<>> own;
+    for (auto const& p : packages)
+        if (auto level = mcpp::manifest::implementation_standard(p.manifest); level && level->canonical != plan.cppStandard)
+            own.emplace(qualified_package_name(p.manifest), std::move(*level));
+    if (own.empty()) return;
+    for (auto& cu : plan.compileUnits) {
+        const auto it = own.find(cu.packageName);
+        if (it == own.end() || (cu.kind != mcpp::SourceKind::Cxx && cu.kind != mcpp::SourceKind::ModuleInterface)) continue;
+        cu.ownStandard = it->second.canonical;
+        if (cu.kind != mcpp::SourceKind::Cxx || !cu.providesModule.empty() || !cu.imports.empty()
+            || cu.declaration != mcpp::modgraph::ModuleDeclaration::None
+            || std::ranges::any_of(cu.packageCxxflags, mcpp::manifest::starts_with_std_flag))
+            continue;
+        cu.atOwnStandard = true;
+        cu.packageCxxflags.append_range(mcpp::toolchain::cppfly::own_level_flags(
+            tc, it->second.canonical, it->second.level, plan.dialectFlags));
+    }
+}
+
 std::expected<BuildPlan, std::string>
 make_plan(const mcpp::manifest::Manifest&         manifest,
          const mcpp::toolchain::Toolchain&       tc,
@@ -2916,40 +2951,14 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         return addr;
     };
 
-    // THE C++ LAYER'S OWN SOURCES KEEP THE LEVEL THEIR PACKAGE STATES.
-    //
-    // Keyed by the unit's package name (the scanner's qualified spelling) and
-    // holding the dialect's spelling of that level, present only for a
-    // provider whose level differs from the graph's. The flag is appended to
-    // the unit's own C++ flag vector, which the compile edge, the scan edge,
-    // compile_commands.json and the build database all read after the graph's
-    // flags, so one value reaches every command that names the unit and the
-    // later `-std=` is the one the driver takes. The std module itself is not
-    // a unit of the package (`std-module` is precompiled by the prebuild at
-    // the graph's level), so no BMI moves. See
-    // `mcpp::manifest::cxx_layer_implementation_standard` for why the
-    // exception exists and why it is scoped to this kind of package.
-    std::map<std::string, std::string, std::less<>> implementationStandardFlag;
-    {
-        const auto graphStandard =
-            mcpp::manifest::normalize_cpp_standard(manifest.package.standard);
-        for (auto const& p : packages) {
-            auto own = mcpp::manifest::cxx_layer_implementation_standard(p.manifest);
-            if (!own) continue;
-            if (graphStandard && own->canonical == graphStandard->canonical) continue;
-            implementationStandardFlag[qualified_package_name(p.manifest)] =
-                mcpp::toolchain::cppfly::std_flag(tc, own->canonical, own->level);
-        }
-    }
-
     // EVERY PACKAGE'S C UNITS COMPILE AT THAT PACKAGE'S OWN C STANDARD (#695).
     //
     // The file-level `$cflags` carries `kDefaultCStandard`. A package whose
     // effective standard differs gets the dialect's spelling appended to its C
     // units' own flags, which the `c_object` rule reads after `$cflags`, so the
     // later `-std=` is the one the driver takes. The root is one of `packages`,
-    // so its value reaches its own units and no one else's. This is the
-    // mechanism the C++ layer's implementation standard uses just above.
+    // so its value reaches its own units and no one else's. A package's own
+    // C++ standard is applied in the same way (`apply_own_standards`).
     //
     // cl.exe is left as it is. `/std:c11` and `/std:c17` also switch on the
     // conforming preprocessor, and no CI row builds the index with cl, so the
@@ -3030,16 +3039,6 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         cu.scanOverridden = u.scanOverridden;
         cu.writtenAs = u.writtenAs;
         cu.declaration    = u.declaration;
-        // A C++ unit of the provider that neither provides nor imports a
-        // module (`import std` included) and declares none: the one kind of
-        // unit that reads and writes no BMI.
-        if (auto it = implementationStandardFlag.find(cu.packageName);
-            it != implementationStandardFlag.end()
-            && cu.kind == mcpp::SourceKind::Cxx && cu.providesModule.empty()
-            && cu.imports.empty()
-            && cu.declaration == mcpp::modgraph::ModuleDeclaration::None) {
-            cu.packageCxxflags.push_back(it->second);
-        }
         apply_c_standard(cu);
         plan.compileUnits.push_back(std::move(cu));
     }
@@ -5335,6 +5334,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 if (lu.kind != LinkUnit::StaticLibrary) std::ranges::stable_partition(lu.objects, of_c_library);
     }
     for (auto& v : artifactVariants) plan.compileUnits.push_back(std::move(v));
+    apply_own_standards(plan, packages, tc);
 
     return plan;
 }

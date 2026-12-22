@@ -391,8 +391,8 @@ public:
     void ensure_ninja(bool quiet, const mcpp::provider::BootstrapProgressCallback& cb) const override {
         xlings::ensure_ninja(env_, quiet, cb);
     }
-    void ensure_runner(bool quiet, const mcpp::provider::BootstrapProgressCallback& cb) const override {
-        xlings::ensure_runner(env_, quiet, cb);
+    void ensure_runner(bool mayRefresh, bool quiet, const mcpp::provider::BootstrapProgressCallback& cb) const override {
+        xlings::ensure_runner(env_, mayRefresh, quiet, cb);
     }
     std::filesystem::path usable_nasm() const override { return find_usable_nasm(env_).value_or(std::filesystem::path{}); }
     std::filesystem::path placed_nasm() const override { return find_sandbox_nasm(env_).value_or(std::filesystem::path{}); }

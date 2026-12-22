@@ -819,10 +819,9 @@ std-module-flags = ["-D_GNU_SOURCE"]
 
 ### 标准库自身的语言级别（mcpp 2026.9.15.2+）
 
-一张模块图以同一个标准编译，即根包的标准（[07 —— 工作空间](07-workspace.md)
-§4.2）。供给 C++ 层的包（`hosted-standard-library` 或 `mcpp:c++-abi=<impl>`）
-是唯一的例外：它陈述了 `[package] standard` 时，它的每一个既不提供也不导入
-模块的 C++ 翻译单元都恰好以该级别编译，与图的级别无关。
+包中既不提供也不导入模块的单元按包陈述的标准编译（[04 —— mcpp.toml](04-mcpp-toml.md) §2.1），而供给 C++ 层
+的包（`hosted-standard-library` 或 `mcpp:c++-abi=<impl>`）是最先需要它的：标准库以自己的级别构建，并在其他
+任何级别下被使用。上游以 C++23 编译 libc++，而 libc++ 22 的源码在 C++20 下无法编译。
 
 ```toml
 [package]
@@ -830,16 +829,10 @@ standard = "c++23"
 provides = ["hosted-standard-library", "mcpp:c++-abi=libc++"]
 ```
 
-标准库以自己的级别构建，并在其他任何级别下被使用：上游以 C++23 编译
-libc++，而 libc++ 22 的源码在 C++20 下无法编译。这一例外是安全的，因为它
-覆盖的单元既不读也不写 BMI；该包的模块单元，包括 `std` 与 `std.compat`
-模块，仍按图的级别编译，因此没有任何模块被分裂。该级别被追加到每个被覆盖
-单元自己的 flag 中，因此同样到达编译命令、依赖扫描、`compile_commands.json`
-与 `mcpp emit build-database`。不陈述 `standard` 的供给者按图的级别编译。
-
-这一例外不推广到其他包。一个头文件若声明依赖于 `__cplusplus`，会使普通库的
-目标文件与其消费者的目标文件在没有诊断的情况下互不一致，而标准库正是其接口
-被设计为在另一级别下使用的那一类包。
+该包的模块单元，包括 `std` 与 `std.compat` 模块，仍按图的级别编译，因此没有任何模块被分裂。该级别被追加到
+每个被覆盖单元自己的 flag 中，因此同样到达编译命令、依赖扫描、`compile_commands.json` 与
+`mcpp emit build-database`。对供给 C++ 层的包，这个陈述也从该键之前的写法读取，即 `[language] standard` 与
+描述符的 `language`；不陈述的供给者按图的级别编译。
 
 ### 对已解析目标侧的适配
 

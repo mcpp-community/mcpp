@@ -572,7 +572,8 @@ void ensure_ninja(const Env& env, bool quiet,
                   const BootstrapProgressCallback& cb);
 
 // The builtin registry's entry, the pinned okrun: installed, and stated as the registry's entry.
-void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& cb);
+// `mayRefresh`: an index that does not list the pinned version may be refreshed for it.
+void ensure_runner(const Env& env, bool mayRefresh, bool quiet, const BootstrapProgressCallback& cb);
 
 // Fast, side-effect-free probe for a usable nasm (>= 2.16): PATH first (CI
 // images ship one), the mcpp sandbox second. NEVER triggers an install —

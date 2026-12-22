@@ -1,5 +1,6 @@
 // Homes and their tools: a home selection remembered once, the doctor's bounded resource checks
-// without a bootstrap, and a fresh home at a spaced or non-ASCII path (formerly tests/e2e/919, 920,
+// without a bootstrap, a fresh home at a spaced or non-ASCII path, and the entry a registry keeps
+// while the pinned one is not to be had (formerly tests/e2e/919, 920,
 // 932; 919's and 920's checks were tests/e2e/_home_selection.py and _doctor_network.py). 687, the
 // vendored xlings, is retired with it (design 2026-12-18 D4): self/provider states what replaced it.
 import std;
@@ -251,6 +252,34 @@ E2E homes{"homes", s::home_fixture, [] {
             expect(fatal(e2e::contains(s::text(r), "Hello"))) << "the program did not run: " << s::text(r);
         else
             expect(fatal(e2e::contains(s::text(r), "gcc's module mapper cannot carry a path outside ASCII"))) << "the non-ASCII home failed without naming the cause: " << s::text(r);
+    };
+    "1124 a registry keeps its entry while the pinned one is not to be had"_test[s::unix_shell] = [] {
+        // After an upgrade the pinned okrun is newer than the home's index. The registry's entry is a
+        // program that runs, so it stays, nothing is said of it, and it is not asked for again the
+        // same day. A registry without an entry reports it on every run. No network: the archives of
+        // an empty directory are the only source.
+        const auto work = s::case_dir();
+        const auto home = work / "home";
+        const auto store = home / "registry/data/xpkgs/xim-x-okrun";
+        const auto entry = store / "0.0.1/bin/okrun";
+        s::project files(home, {{"registry/data/xpkgs/xim-x-okrun/0.0.1/bin/okrun", "#!/bin/sh\nexit 0\n"},
+                                {"registry/data/xim-pkgindex/pkgs/o/okrun.lua", "package = { spec = \"1\", name = \"okrun\", xpm = { linux = { [\"0.0.1\"] = { url = \"u\", sha256 = \"h\" } } } }\n"},
+                                {"registry/.mcpp-registry.json", std::format("{{\"runner\": \"{}\", \"layout\": \"2026.12.22.1\"}}\n", entry.generic_string())},
+                                {"archives/none", ""}});
+        fs::permissions(entry, fs::perms::owner_all);
+        s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
+        const s::options o{.env = {{"MCPP_HOME", home.string()}, {"MCPP_XLINGS_PROVIDER", "builtin"}, {"MCPP_OFFLINE", "1"},
+                                   {"MCPP_ARCHIVES", (home / "archives").string()}, {"XLINGS_HOME", std::nullopt}}};
+        const auto stated = [&] { return s::read_file(home / "registry/.mcpp-registry.json"); };
+        for (int run = 0; run < 2; ++run) {
+            auto r = app.mcpp({"build"}, o);
+            expect(fatal(s::lacks(s::text(r), "okrun"))) << "run " << run << ": " << s::text(r);
+            expect(fatal(e2e::contains(stated(), entry.generic_string()))) << "the registry lost its entry: " << stated();
+            expect(fatal(fs::exists(store / ".pinned-attempt"))) << "the attempt is not recorded: " << s::text(r);
+        }
+        fs::remove_all(store / "0.0.1");
+        auto r = app.mcpp({"build"}, o);
+        expect(e2e::contains(s::text(r), "the entry of mcpp's registry, could not be installed")) << s::text(r);
     };
 }};
 

@@ -273,6 +273,10 @@ struct PackageAxes {
     // packages whose BMIs carry the spelling. A package of object files keeps
     // its key, and `kCacheEpoch` stays where it is.
     std::string bmiPathConvention;
+    // The level the package states for its own units (`implementation_standard`). In the key only
+    // where it is not the graph's, which `BuildAxes::cppStandard` holds: at that level the commands
+    // are those of a package that states none, and so is the key.
+    std::string ownStandard;
     // F — keys of direct dependencies, sorted
     std::vector<std::string> upstreamKeys;
 };
@@ -409,6 +413,8 @@ nlohmann::json to_json(const BuildAxes& b, const PackageAxes& p) {
     };
     if (!p.bmiPathConvention.empty())
         j["language"]["bmi_path_convention"] = p.bmiPathConvention;
+    if (!p.ownStandard.empty() && p.ownStandard != b.cppStandard)
+        j["language"]["own_standard"] = p.ownStandard;
     j["upstream"] = p.upstreamKeys;
     return j;
 }
@@ -469,6 +475,7 @@ std::string key_hex(const BuildAxes& b, const PackageAxes& p) {
     put_list(s, "modexts",   p.moduleExtensions);
     // Only when set, so the key of a package without one is unchanged.
     if (!p.bmiPathConvention.empty()) put(s, "bmipath", p.bmiPathConvention);
+    if (!p.ownStandard.empty() && p.ownStandard != b.cppStandard) put(s, "ownstd", p.ownStandard);
     // F
     put_list(s, "upstream",  p.upstreamKeys);
     return mcpp::toolchain::hash_string(s);
@@ -679,11 +686,14 @@ void fill_package_config(PackageAxes&                              out,
         own != mcpp::manifest::kDefaultCStandard) {
         out.cflags.push_back("__c_standard=" + own);
     }
-    // A C++-layer provider's own C++ level reaches its implementation units
-    // (`make_plan`), and the graph's level alone does not say which level
-    // that is. Appended only when there is one, so no other key moves.
-    if (auto own = mcpp::manifest::cxx_layer_implementation_standard(pkg.manifest))
-        out.cxxflags.push_back("__implementation_standard=" + own->canonical);
+    // The package's own C++ level reaches the units that touch no module (`make_plan`), and the
+    // graph's level alone does not say which level that is. A provider of the C++ layer has had it
+    // among its flags since 2026.9.15.2, and keeps the key it has.
+    if (auto own = mcpp::manifest::implementation_standard(pkg.manifest)) {
+        if (mcpp::manifest::provides_cxx_layer(pkg.manifest))
+            out.cxxflags.push_back("__implementation_standard=" + own->canonical);
+        else out.ownStandard = own->canonical;
+    }
 
     for (auto const& gf : bc.globFlags) {
         std::string one = "glob:" + gf.glob;

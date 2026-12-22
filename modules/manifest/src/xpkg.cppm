@@ -297,7 +297,7 @@ inline constexpr std::string_view kKnownXpkgKeys[] = {
     "language", "ldflags",
     "linux", "macosx", "modules", "provides", "requires", "runtime",
     "scan_overrides",
-    "schema", "sources", "target_cfg", "targets", "windows",
+    "schema", "sources", "standard", "target_cfg", "targets", "windows",
     "license_files", "agent_skill_doc",
     // The per-platform blocks of the rows that read their own (design
     // 2026-10-29 §5.1): the Web, Apple's phones, ok images, bare metal.
@@ -1659,6 +1659,7 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
     m.language.modules    = true;
     m.language.importStd  = true;
 
+    std::string stated;   // `standard`
     LuaCursor cur { body };
     cur.skip_ws_and_comments();
 
@@ -1696,6 +1697,9 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
                 m.package.standardDeclared = true;
             }
         }
+        // As `[package] standard`: the level of the package's own units. `language`, which nearly
+        // every descriptor carries as a generated line, keeps its reading beside it.
+        else if (key == "standard") { stated = cur.read_string(); }
         else if (key == "import_std") {
             auto v = cur.read_bareword();
             m.language.importStd = (v == "true");
@@ -2904,6 +2908,9 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
     m.cppStandard = *stdCfg;
     m.package.standard = m.cppStandard.canonical;
     m.language.standard = m.cppStandard.canonical;
+    if (!stated.empty())
+        if (auto own = state_standard(m, stated); !own)
+            return std::unexpected(ManifestError{own.error(), m.sourcePath, 0, 0});
 
     // `c-environment = "platform"` is INFERRED for a `mcpp:kernel-abi=<impl>`
     // provider — see the identical block, and its full reasoning, in

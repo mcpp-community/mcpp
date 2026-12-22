@@ -638,7 +638,7 @@ mcpp why platform [--target <t>] --format json
 | kind | field | content |
 |---|---|---|
 | `mcpp.why.target` | `target` | `{request, identity, provider, priority, fallback, why, candidates[]}`, each candidate `{identity, provider, priority, available, why}` (SPEC-016 §7) |
-| `mcpp.why.flags` | `flags` | `{identity, units[], link[]}`: each unit `{file, package, words[]}`, each word `{word, layer, detail}`, the layer one of compiler, row, platform, toolchain, package, engine |
+| `mcpp.why.flags` | `flags` | `{identity, units[], link[]}`: each unit `{file, package, words[]}`, each word `{word, layer, detail}`, the layer one of compiler, row, platform, toolchain, package, engine. Of a `-std=` word (`/std:`), `detail` states whose standard it is and why the unit has it (2026.12.22.3+); where a command carries two, the later one is taken |
 | `mcpp.why.platform` | `platform` | `{package, version, defines[], serves[], warnings[]}`, each served `{identity, provider, priority}`; `null` when the build uses no platform package |
 
 `engineModules` in `mcpp.env` is the directory of the engine interface package

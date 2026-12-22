@@ -4,7 +4,24 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [2026.12.22.3] - 2026-12-22
+## [2026.12.22.3] - 2026-12-23
+
+### Added
+
+- A package states the C++ standard of its own units: those that neither provide nor import a module are
+  compiled at its `[package] standard`, whatever the consumer's is (mcpp#1125, SPEC-004 §20). A
+  dependency's statement was discarded, and sources written for C++17 were compiled at C++23, where they
+  may compile and mean something else. `c++11`, `c++14`, `c++17` and their `gnu++` spellings are taken as
+  well, a descriptor writes the same key, and the statement reaches neither consumers nor dependencies.
+  Units that use modules stay at the one standard of the graph; a package that states none is compiled as
+  before, and so is one that says it by `language` or `[language] standard`.
+- `mcpp why flags` says of a unit's `-std=` whose standard it is and why the unit has it.
+
+### Deprecated
+
+- A `-std=` among the `cxxflags` of a `flags = [{ glob = ... }]` entry (`std-in-file-flags`, removed in
+  2027.3): `[package] standard` states it. The word was taken there in silence, while `[build] cxxflags`
+  and a target's refuse it.
 
 ### Fixed
 
@@ -36,6 +53,9 @@
   the screen. One line per task of the program was written there, beneath a progress display that
   could no longer be erased. The lines are kept for a program that still runs a second after it was
   asked to end, where its error stream is a file or a pipe (okrun 0.8.6).
+- After an upgrade, a home whose package index is older than the new mcpp keeps the runner it has. Every
+  command reported that the pinned okrun could not be installed and that programs of the registry would
+  not start, while they did. The index is refreshed once, and the version is asked for again after a day.
 
 ### Changed
 

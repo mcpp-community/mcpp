@@ -97,6 +97,26 @@ UTest every_table_row_is_parsed_and_inherited{"WorkspaceInheritance/EveryTableRo
     expect(eq(scalars, kSampleScalar.size()));
 }};
 
+// SPEC-004 §20: a member that states no standard has its workspace's, as if it had written the line:
+// the level of its own units, and beside it the level of its module units.
+UTest a_member_inherits_the_standard_of_its_own_units{"WorkspaceInheritance/AMemberInheritsTheStandardOfItsOwnUnits", [] {
+    auto ws = mcpp::manifest::parse_string("[workspace]\nmembers = [\"m\"]\n\n[workspace.package]\nversion = \"0.1.0\"\nstandard = \"c++17\"\n");
+    if (auto&& failed = expect(fatal(ws.has_value())); !failed) failed << ws.error().format();
+    const auto member = [&](std::string_view line) {
+        auto m = mcpp::manifest::parse_string(std::format("[package]\nname = \"m\"\n{}", line), "m/mcpp.toml", {.insideWorkspace = true});
+        if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
+        mcpp::project::inherit_workspace_package(*m, *ws);
+        return *m;
+    };
+    const auto silent = member("");
+    expect(silent.package.standardDeclared);
+    expect(eq(silent.package.ownStandard.canonical, "c++17"));
+    expect(eq(silent.package.standard, "c++23"));
+    expect(eq(silent.cppStandard.canonical, "c++23"));
+    expect(eq(member("standard = \"c++26\"\n").package.ownStandard.canonical, "c++26"));
+    expect(member("[language]\nstandard = \"c++26\"\n").package.ownStandard.canonical.empty());
+}};
+
 UTest unknown_key_error_lists_the_table{"WorkspaceInheritance/UnknownKeyErrorListsTheTable", [] {
     auto ws = mcpp::manifest::parse_string(
         "[workspace]\nmembers = [\"m\"]\n\n[workspace.build]\nno_such_key = []\n");

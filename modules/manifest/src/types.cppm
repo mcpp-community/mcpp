@@ -68,6 +68,13 @@ struct Package {
     // author asked for it" outside author-owned manifests — see the scope gate
     // in prepare.cppm.
     bool                        standardDeclared = false;
+    // What the `standard` key states: the level of this package's own units, those that neither
+    // provide nor import a module (SPEC-004 §20). `standard` above and `Manifest::cppStandard` are
+    // the level of its module units when it is the root, which is c++20 or later: a statement below
+    // that leaves them at the default. An empty canonical: the package states none. The spelling
+    // that came before the key, `[language] standard` and a descriptor's `language`, does not fill
+    // it: descriptor generators wrote that one for every package.
+    CppStandardConfig           ownStandard{ .canonical = {} };
     // The root of a workspace plan (workspace design 2026-09-29 §15): a
     // manifest the engine synthesises, never parsed, that holds the values
     // one plan shares and depends on the selected members. It has no sources,
@@ -2973,6 +2980,17 @@ struct ManifestError {
 
 std::expected<CppStandardConfig, std::string> normalize_cpp_standard(std::string_view raw);
 
+// The same for a level a package may state for its own units: c++11, c++14 and c++17 as well, with
+// their GNU spellings. No module is built at those.
+std::expected<CppStandardConfig, std::string> normalize_package_standard(std::string_view raw);
+
+// `standard = <raw>` of a package, or what its workspace states for it: its own level, and the
+// level of its module units (`Package::ownStandard`).
+std::expected<void, std::string> state_standard(Manifest& m, std::string_view raw);
+
+// The standard as the package states it, for a reader of the package.
+const std::string& stated_standard(const Package& p);
+
 // A CppStandardConfig::level back as the value users write ("c++23"). The
 // inverse of the whitelist above, so it lives next to it instead of becoming a
 // second table somewhere in the build layer.
@@ -3034,23 +3052,20 @@ bool declares_dependency(const Manifest& manifest, const std::string& key);
 // package is the standard library.
 bool provides_cxx_layer(const Manifest& manifest);
 
-// The level a C++-layer provider compiles its own implementation units at.
+// The level of a package's own C++ units: those that neither provide nor import a module.
 //
-// A MODULE GRAPH HAS ONE STANDARD, AND A STANDARD LIBRARY'S SOURCES ARE THE ONE
-// EXCEPTION THAT IS SAFE. The one-standard rule protects BMIs; a translation
-// unit that neither provides nor imports a module reads and writes none, so
-// compiling it at another level cannot split one. A standard library is, in
-// addition, built at its own level and consumed at every other: upstream
-// compiles libc++ at C++23 and supports consumers from C++03 on, and libc++
-// 22's sources do not compile at C++20 (`std::string::resize_and_overwrite`).
-// An ordinary library has no such contract, since a header whose declarations
-// depend on `__cplusplus` would make its objects and its consumers' disagree,
-// so the exception is scoped to the packages this predicate names.
+// ONE STANDARD IS A RULE ABOUT MODULES. A BMI is read only at the level it was written at, so every
+// unit that provides or imports one is compiled at the graph's level, the root's. The other units
+// read and write none, and a level imposed on them as well broke packages in silence: sources
+// written for C++17 compile at C++23 with other meanings (a C++20 compiler rewrites `a == b` into
+// `b == a`, and an `operator==` of a published library then called itself without end, mcpp#1125).
+// Which level is right is the author's knowledge, so it is taken where the package states it: a
+// library whose headers declare other things at other levels states none, and is compiled as its
+// consumer is.
 //
-// A value only when the package provides the C++ layer AND wrote `standard`;
-// a provider that states nothing is compiled at the graph's level, as before.
-std::optional<CppStandardConfig> cxx_layer_implementation_standard(
-    const Manifest& manifest);
+// The value of the `standard` key. A package that provides the C++ layer is read by the spelling
+// before it too, as since 2026.9.15.2: libc++ 22 does not compile below C++23.
+std::optional<CppStandardConfig> implementation_standard(const Manifest& manifest);
 
 // THE FEATURES A PACKAGE DECLARES, AS A READER SEES THEM (mcpp#992): one entry
 // per feature, by name, from whichever source the manifest came from (the
@@ -3296,6 +3311,36 @@ std::expected<CppStandardConfig, std::string> normalize_cpp_standard(std::string
         raw));
 }
 
+std::expected<CppStandardConfig, std::string> normalize_package_standard(std::string_view raw) {
+    std::string s(raw);
+    std::erase_if(s, [](unsigned char c) { return std::isspace(c); });
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (const int level : { 11, 14, 17 })
+        for (const std::string_view family : { "c++", "gnu++" })
+            if (s == std::format("{}{}", family, level))
+                return CppStandardConfig{ .canonical = s, .flag = "-std=" + s, .level = level,
+                                          .gnuDialect = family == "gnu++" };
+    auto known = normalize_cpp_standard(raw);
+    if (!known)
+        return std::unexpected(known.error() + "; c++11, c++14, c++17 and their gnu++ spellings are taken too, "
+                                               "for the units that use no module");
+    return known;
+}
+
+std::expected<void, std::string> state_standard(Manifest& m, std::string_view raw) {
+    auto own = normalize_package_standard(raw);
+    if (!own) return std::unexpected(own.error());
+    m.package.standardDeclared = true;
+    m.cppStandard = own->level < 20 ? CppStandardConfig{} : *own;
+    m.package.standard = m.language.standard = m.cppStandard.canonical;
+    m.package.ownStandard = std::move(*own);
+    return {};
+}
+
+const std::string& stated_standard(const Package& p) {
+    return p.ownStandard.canonical.empty() ? p.standard : p.ownStandard.canonical;
+}
+
 std::string cpp_standard_level_name(int level) {
     switch (level) {
         case 20: return "c++20";
@@ -3345,8 +3390,8 @@ bool provides_cxx_layer(const Manifest& manifest) {
     });
 }
 
-std::optional<CppStandardConfig> cxx_layer_implementation_standard(
-    const Manifest& manifest) {
+std::optional<CppStandardConfig> implementation_standard(const Manifest& manifest) {
+    if (!manifest.package.ownStandard.canonical.empty()) return manifest.package.ownStandard;
     if (!manifest.package.standardDeclared) return std::nullopt;
     if (!provides_cxx_layer(manifest)) return std::nullopt;
     auto level = normalize_cpp_standard(manifest.package.standard);

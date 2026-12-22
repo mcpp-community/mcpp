@@ -2,8 +2,8 @@
 // the flags, the compile database and the std BMI, dialect flags that reach the std BMI, `c++fly`
 // and `c++latest` on GCC, the freestanding import-std diagnostic's advice, c++20 as a first-class
 // level with its own std BMI, std.o only where std is reached, a dialect flag refused where it
-// would miss the std BMI, std.compat built when imported, and the platform's words on the std
-// module (formerly tests/e2e/59, 98, 100, 135, 175, 176, 235, 322, 886, 1010).
+// would miss the std BMI, std.compat built when imported, the platform's words on the std module,
+// and the level a package states for its own units (formerly tests/e2e/59, 98, 100, 135, 175, 176, 235, 322, 886, 1010).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -200,8 +200,8 @@ E2E standard{"standard", s::home_fixture, [] {
 
     "175 cpp20 import std"_test[s::gcc] = [] {
         // `standard = "c++20"` is a first-class level: import std works at it, -std=c++20 is on
-        // every command and the std BMI records it; gnu++20 reaches cxxflags; c++17 is refused,
-        // naming the c++20 floor.
+        // every command and the std BMI records it; gnu++20 reaches cxxflags; a level mcpp
+        // does not take is refused, naming the ones it takes.
         const auto home = s::case_home(s::home::inherited);
         const s::options o{.where = s::home::inherited, .env = {{"MCPP_COMPILE_COMMANDS", "compile_commands.json"}}};
         const auto tmp = s::case_dir();
@@ -224,11 +224,11 @@ E2E standard{"standard", s::home_fixture, [] {
         r = gnu.mcpp({"build", "--no-cache"}, o);
         expect(fatal(e2e::succeeded(r))) << "FAIL: gnu++20 build failed: " << s::text(r);
         expect(fatal(s::has_line(build_ninja(gnu.at("target")), R"(^cxxflags  = -std=gnu\+\+20)"))) << "FAIL: gnu++20 did not reach cxxflags";
-        s::project old(tmp / "old", {{"mcpp.toml", "[package]\nname     = \"olddemo\"\nversion  = \"0.1.0\"\nstandard = \"c++17\"\n"},
+        s::project old(tmp / "old", {{"mcpp.toml", "[package]\nname     = \"olddemo\"\nversion  = \"0.1.0\"\nstandard = \"c++98\"\n"},
                                      {"src/main.cpp", "int main() { return 0; }\n"}});
         r = old.mcpp({"build", "--no-cache"}, o);
-        expect(fatal(!r)) << "FAIL: standard = c++17 was accepted";
-        expect(fatal(e2e::contains(s::text(r), "c++20"))) << "FAIL: rejection message does not advertise the c++20 floor: " << s::text(r);
+        expect(fatal(!r)) << "FAIL: standard = c++98 was accepted";
+        expect(fatal(e2e::contains(s::text(r), "c++20"))) << "FAIL: the refusal does not name the levels: " << s::text(r);
     };
 
     "176 cpp20 std bmi isolation"_test[s::gcc] = [] {
@@ -375,6 +375,69 @@ E2E standard{"standard", s::home_fixture, [] {
         r = app.mcpp({"run"});
         expect(fatal(e2e::succeeded(r))) << "FAIL: the program did not run: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "std with the platform's words: 3"))) << "FAIL: the program's output: " << s::text(r);
+    };
+
+    "1125 a package's own units have the standard it states"_test[s::gcc] = [] {
+        // SPEC-004 §20. `legacy` states c++14, uses a name C++17 removed, and has a module beside
+        // it: its own unit is compiled at c++14 under a root of any level, c++fly included (GCC
+        // refuses the graph's -freflection there), its module and the units that import one at the
+        // graph's. Nothing is reported, `why flags` names each unit's reason, and the statement is
+        // in the key: raised, the unit is compiled again.
+        const auto tmp = s::case_dir();
+        const auto legacy_states = [](std::string_view line) {
+            return std::format("[package]\nname = \"legacy\"\nversion = \"0.1.0\"\n{}\n[targets.legacy]\nkind = \"lib\"\n", line);
+        };
+        s::project legacy{tmp / "legacy", {{"mcpp.toml", legacy_states("standard = \"c++14\"\n")},
+            {"src/own.cpp", "#include <functional>\nstruct twice : std::unary_function<int, int> { int operator()(int x) const { return 2 * x; } };\nlong legacy_own() { return twice{}(1) == 2 ? __cplusplus : 0; }\n"},
+            {"src/level.cppm", "export module legacy.level;\nexport long legacy_module() { return __cplusplus; }\n"}}};
+        const auto root = [&](std::string_view level) {
+            return std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\nstandard = \"{}\"\n\n[toolchain]\ndefault = \"gcc@16.1.0\"\n\n[dependencies]\nlegacy = {{ path = \"../legacy\" }}\n", level);
+        };
+        s::project app{tmp / "app", {{"mcpp.toml", root("c++23")},
+            {"src/main.cpp", "import std;\nimport legacy.level;\nlong legacy_own();\nint main() { std::println(\"own={} module={} root={}\", legacy_own(), legacy_module() == __cplusplus, __cplusplus >= 202302L); }\n"}}};
+        for (std::string_view level : {"c++23", "c++fly"}) {
+            app.write("mcpp.toml", root(level));
+            auto r = app.mcpp({"run"});
+            const auto out = s::text(r);
+            expect(fatal(e2e::succeeded(r))) << level << ": " << out;
+            expect(fatal(e2e::contains(out, "own=201402 module=true root=true"))) << level << ": " << out;
+            expect(s::lacks(out, "standard = ")) << "a statement that is applied was reported, " << level << ": " << out;
+        }
+        app.write("mcpp.toml", root("c++23"));
+        auto r = app.mcpp({"why", "flags", "own.cpp"});
+        expect(fatal(e2e::contains(s::text(r), "mcpplibs.legacy: [package] standard; this unit touches no module"))) << s::text(r);
+        r = app.mcpp({"why", "flags", "level.cppm"});
+        expect(fatal(e2e::contains(s::text(r), "which every unit that provides or imports a module has; mcpplibs.legacy states c++14"))) << s::text(r);
+        legacy.write("mcpp.toml", legacy_states("standard = \"c++11\"\n"));
+        r = app.mcpp({"run"});
+        expect(fatal(e2e::contains(s::text(r), "own=201103 module=true"))) << "the new statement did not reach the unit: " << s::text(r);
+
+        // A statement above the graph's level: the own unit has it, and the package's module, which
+        // cannot, is reported.
+        legacy.write("mcpp.toml", legacy_states("standard = \"c++26\"\n"));
+        legacy.write("src/own.cpp", "long legacy_own() { return __cplusplus > 202302L; }\n");
+        r = app.mcpp({"run"});
+        expect(fatal(e2e::contains(s::text(r), "own=1 module=true"))) << s::text(r);
+        expect(e2e::contains(s::text(r), "its units that provide or import a module are compiled at the graph's level")) << s::text(r);
+        legacy.remove("src/level.cppm");
+        app.write("src/main.cpp", "import std;\nlong legacy_own();\nint main() { std::println(\"own={}\", legacy_own()); }\n");
+        r = app.mcpp({"run"});
+        expect(fatal(e2e::contains(s::text(r), "own=1"))) << s::text(r);
+        expect(s::lacks(s::text(r), "declares standard")) << "a package without a module was reported: " << s::text(r);
+
+        // A level C++ has no module at is a project's as well.
+        s::project alone{tmp / "alone", {{"mcpp.toml", "[package]\nname = \"alone\"\nversion = \"0.1.0\"\nstandard = \"c++17\"\n\n[toolchain]\ndefault = \"gcc@16.1.0\"\n"},
+                                         {"src/main.cpp", "static_assert(__cplusplus == 201703L);\nint main() { return 0; }\n"}}};
+        r = alone.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+
+        // The way to state a level before the key, a word among the flags of single files: read as
+        // before, and reported with the key that states it.
+        alone.write("mcpp.toml", "[package]\nname = \"alone\"\nversion = \"0.1.0\"\n\n[toolchain]\ndefault = \"gcc@16.1.0\"\n\n[build]\nflags = [{ glob = \"src/main.cpp\", cxxflags = [\"-std=c++17\"] }]\n");
+        r = alone.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "flags of `src/main.cpp`: `-std=c++17` is deprecated")) << s::text(r);
+        expect(e2e::contains(s::text(r), "[package] standard")) << s::text(r);
     };
 }};
 

@@ -1635,7 +1635,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
         // The registry's entry, before the tools: their names are links to it. A registry another
         // home made, or the machine's xlings home, is its owner's to state.
         if (!cfg.registryBorrowed)
-            mcpp::provider::open(make_xlings_env(cfg))->ensure_runner(quiet, onBootstrapProgress);
+            mcpp::provider::open(make_xlings_env(cfg))->ensure_runner(cfg.indexAutoRefresh, quiet, onBootstrapProgress);
     } else if (!quiet) {
         // Once per process: the doctor loads the configuration more than once,
         // and the same sentence twice reads as two events.

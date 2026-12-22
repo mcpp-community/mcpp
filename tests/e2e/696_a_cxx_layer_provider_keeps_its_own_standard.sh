@@ -18,8 +18,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/_toolchain_env.sh"
 #   C. c++26 root: `new.cpp` ends on -std=c++23 (exactly the stated level, not
 #      the higher graph level) and `main.cpp` carries -std=c++26; the program
 #      builds and runs.
-#   D. A path dependency that states c++23 and is not a C++-layer provider keeps
-#      the graph's -std=c++20 and is still reported.
+#   D. A path dependency that is not a C++-layer provider has the same rule for the
+#      `standard` key (SPEC-004 §20): its unit ends on -std=c++23 and nothing is
+#      reported. Stated by the spelling before the key, `[language] standard`, the
+#      level is not applied, and that is reported.
 set -e
 
 TMP=$(mktemp -d)
@@ -123,15 +125,21 @@ echo "ok: C the c++26 program over the provider builds and runs"
 
 # --- D ----------------------------------------------------------------------
 mkdir -p plain/src d/src
-printf '[package]\nname     = "plain"\nversion  = "0.1.0"\nstandard = "c++23"\n\n[targets.plain]\nkind = "lib"\n' > plain/mcpp.toml
 printf 'int plain_answer() { return 42; }\n' > plain/src/plain.cpp
 printf '[package]\nname     = "d"\nversion  = "0.1.0"\nstandard = "c++20"\n\n[dependencies]\nplain = { path = "../plain" }\n' > d/mcpp.toml
 printf 'int plain_answer();\nint main() { return plain_answer() == 42 ? 0 : 1; }\n' > d/src/main.cpp
-( cd d && "$MCPP" emit build-database > ../d.json 2> ../d.err ) || fail "D: emit build-database failed" d.err
-got=$(std_tokens d.json "plain/src/plain.cpp")
-[ "$got" = " -std=c++20" ] || fail "D: an ordinary dependency's std tokens were '$got', expected ' -std=c++20'"
+plain_tokens() {   # $1 the package's statement
+    printf '[package]\nname     = "plain"\nversion  = "0.1.0"\n%b\n[targets.plain]\nkind = "lib"\n' "$1" > plain/mcpp.toml
+    ( cd d && "$MCPP" emit build-database > ../d.json 2> ../d.err ) || fail "D: emit build-database failed" d.err
+    std_tokens d.json "plain/src/plain.cpp"
+}
+got=$(plain_tokens 'standard = "c++23"\n')
+[ "$got" = " -std=c++20 -std=c++23" ] || fail "D: plain.cpp std tokens were '$got', expected ' -std=c++20 -std=c++23'" d.err
+grep -q 'declares standard' d.err && fail "D: a statement that is applied was reported" d.err
+got=$(plain_tokens '\n[language]\nstandard = "c++23"\n')
+[ "$got" = " -std=c++20" ] || fail "D: under [language] plain.cpp std tokens were '$got', expected ' -std=c++20'" d.err
 grep -q 'dependency `plain` declares standard = "c++23"' d.err \
-    || fail "D: the ordinary dependency's higher standard is no longer reported" d.err
-echo "ok: D an ordinary dependency keeps the one-standard rule and its warning"
+    || fail "D: a statement that is not applied is no longer reported" d.err
+echo "ok: D an ordinary dependency's own unit has the level its package states by the key"
 
-echo "PASS: a C++-layer provider compiles its implementation units at its own standard"
+echo "PASS: a package's implementation units are compiled at its own standard"
