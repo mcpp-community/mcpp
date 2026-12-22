@@ -23,7 +23,6 @@
 - `mcpp pack --pkg-format dir -o <directory>/<name>` writes the tree to that place. It took the name
   only and wrote the tree below `target/dist`, without saying so. A directory at that place which
   `mcpp pack` did not write is refused before the build and kept (SPEC-014 §1.4).
-
 - On Windows a project cross-built for Linux with GCC (`--target x86_64-linux-musl`) is linked by the
   toolchain's own linker. mcpp asked for `lld`, which that toolchain does not hold: the link took
   whatever `ld.lld` was on `PATH`, one without zlib refused every build with debug information (the

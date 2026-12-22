@@ -8,10 +8,9 @@
     repo_mirror.py check  --config F
 
 Each is one of the actions beside this file (`sync/`, `plan/`, `follow/`, `times/`,
-`check/`); README.md says
-what they do and what the configuration states. The key of the mirror is read from
-REPO_MIRROR_KEY, the token from GH_TOKEN. It needs `git`, `gh`, Python 3.11 and PyYAML, which
-GitHub's Linux images hold.
+`check/`); README.md says what they do and what the configuration states. The key of the mirror is
+read from REPO_MIRROR_KEY, the token from GH_TOKEN. It needs `git`, `gh`, Python 3.11 and PyYAML,
+which GitHub's Linux images hold.
 """
 from __future__ import annotations
 
