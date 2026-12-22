@@ -5,7 +5,7 @@ status: active
 
 # 本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合
 
-**日期：** 2026-12-22 · **状态：** 待评审（修订 2） ·
+**日期：** 2026-12-22 · **状态：** 待评审（修订 3） ·
 **前文：** [发布形态的宿主语义](2026-12-21-release-form-host-semantics-design.md)（第 5.13 节、WP-F、WP-H、WP-I）、
 [生态的测试与 CI 方案](2026-11-20-test-architecture-upgrade-design.md)、
 [CI 与发布的时间成本](2026-11-14-ci-and-release-time-cost-design.md)、
@@ -63,7 +63,7 @@ status: active
 | D3 | 第二个仓库 `openmci/mcpp-ci` 是 mcpp 的镜像，不另写 CI 文件：拉取请求自己的 `ci.yml` 在那里运行 |
 | D4 | 两个仓库之间只有 git 推送与公开的运行结果，不传产物，不要求发起工作流的 token |
 | D5 | CI 使用的 xlings 在一处钉住版本；编译缓存与沙箱分开，键不含 xlings 的版本 |
-| D6 | 合入 main 的推送只构建并写缓存；只有 main 写缓存 |
+| D6 | 合入 main 的推送只构建并写缓存；只有 main 写缓存。普通拉取请求默认不运行完整集合；可手动触发：拉取请求上的标签 `ci:full`，或在任一分支（含 main）上以 `workflow_dispatch` 启动，两者都分到两个仓库 |
 | D7 | bootstrap 与 Windows 宿主上 mcpp 自身的交叉构建移出完整集合，每周运行，可手动触发 |
 | D8 | 普通拉取请求在三个平台上运行受影响的测试（`mcpp test --since`，已有），不使用第二个仓库 |
 
@@ -168,7 +168,8 @@ openkal-platform 0.33.8。以下两项并入：
 ### 5.2 索引与 issue
 
 - mcpp-index 以本拉取请求的候选包全量清扫（`mcpp_version = run:<编号>`），通过之后才打标签。
-- `huxerui.map` 与 `huxerui.interaction` 的上游仓库已不存在，从 mcpp-index 移除。
+- `huxerui.map` 0.1.0 与 `huxerui.interaction` 0.2.0 的上游仓库返回 404，GitCode 没有镜像，这两个版本不能再安装。描述符保留，
+  两个版本登记到 `tests/versions-not-installing.tsv` 并写明原因：上游可能恢复，已安装的使用者仍要由描述符解析它们。
 - 关闭 mcpp#1106、#1111、#1113、#1115、#1119、#1120、#1122、#1114 与 xlings#790，各附一条说明版本的评论。
 
 ## 6. 实施
@@ -183,7 +184,7 @@ mcpp 的全部改动在一个拉取请求中，按提交分开；其他仓库各
 | A2 | openkal-platform 0.33.8；标签与 GitCode；mcpp-index 条目 | — | 索引提供 | ◐（openkal-platform#10 合入；mcpp-index#1136） |
 | A3 | mcpp：2026.12.22.2 的版本、依赖、用例 1202、文档 | A2 | 单元测试与 clang 构建通过 | ◐（本地已提交） |
 | A4 | §5.1 的两项：实现、e2e、docs/25、docs/50、打包章节的中英文、CHANGELOG | — | 用例通过 | ○ |
-| A5 | mcpp-index#1114：钉版、候选清扫、移除两个包 | A3 | 清扫全绿 | ◐（已变基） |
+| A5 | mcpp-index#1114：钉版、候选清扫、登记两个不能安装的版本 | A3 | 清扫全绿 | ◐（已变基） |
 | B1 | `.github/ci.toml`、读取它的工具与其测试、`check_ci_lanes` | — | 工具的测试通过 | ○ |
 | B2 | xlings 的钉版与本地 action；编译缓存与沙箱分开；仅 main 写入 | B1 | V1 | ○ |
 | B3 | 打包取用构建产物、两个架构并行 | B2 | V2；两次打包的内容与此前一致 | ○ |
@@ -229,7 +230,7 @@ A2 ─► A3 ─┬─► A4 ─────────────────
 | V5 | main 的推送 | 没有标记的合入只运行文档检查与四个构建 |
 | V6 | 失败与退路 | 镜像中一个任务失败时主仓库的 verdict 失败并给出链接；移除密钥后全部线在主仓库运行 |
 | V7 | 镜像不发布 | 镜像中发布与安装检查的工作流不执行任何步骤 |
-| V8 | 发布 | clean room、fresh-install 与 Termux 以 2026.12.22.2 通过；清扫除上游不存在的包外全绿 |
+| V8 | 发布 | clean room、fresh-install 与 Termux 以 2026.12.22.2 通过；清扫除已登记的版本外全绿 |
 | M1 | 部署密钥 | 能推送含工作流文件的提交，且推送触发运行 |
 | M2 | 跨仓库读取 | 主仓库的 `github.token` 能读取镜像仓库的运行结果；清扫能读取候选产物 |
 
