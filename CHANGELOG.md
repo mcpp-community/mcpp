@@ -53,6 +53,14 @@
   the screen. One line per task of the program was written there, beneath a progress display that
   could no longer be erased. The lines are kept for a program that still runs a second after it was
   asked to end, where its error stream is a file or a pipe (okrun 0.8.6).
+- A build directory that was archived, copied or restored is built on. GNU tar and the layers of a
+  container image keep the times of files in whole seconds; the records of the split compile name them in
+  nanoseconds, and once such a directory missed an object every build of it stopped with "cached BMI
+  identity changed outside its completed attempt". Whole seconds are read as the time they were cut from,
+  and an output its compiler did not leave is compiled again. Our own CI met this with the test build it
+  keeps between runs.
+- `Finished` names what was waited for as "another command": the time of a wait for a home's install state
+  was stated as one for the build directory.
 - After an upgrade, a home whose package index is older than the new mcpp keeps the runner it has. Every
   command reported that the pinned okrun could not be installed and that programs of the registry would
   not start, while they did. The index is refreshed once, and the version is asked for again after a day.
