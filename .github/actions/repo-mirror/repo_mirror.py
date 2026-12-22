@@ -4,9 +4,11 @@
     repo_mirror.py sync   --config F [--branch B]
     repo_mirror.py plan   --config F --set S [--branch B] [--alone]
     repo_mirror.py follow --config F --run R --sha C [--context NAME] [--artifacts GLOBS --path DIR]
+    repo_mirror.py times  --config F [--run R]
     repo_mirror.py check  --config F
 
-Each is one of the actions beside this file (`sync/`, `plan/`, `follow/`, `check/`); README.md says
+Each is one of the actions beside this file (`sync/`, `plan/`, `follow/`, `times/`,
+`check/`); README.md says
 what they do and what the configuration states. The key of the mirror is read from
 REPO_MIRROR_KEY, the token from GH_TOKEN. It needs `git`, `gh`, Python 3.11 and PyYAML, which
 GitHub's Linux images hold.
@@ -253,9 +255,11 @@ def lane_states(lanes: list[str], expected: dict[str, list[re.Pattern]], jobs: l
     return states
 
 
+def seconds(stamp: str) -> float:
+    return time.mktime(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
+
+
 def table(jobs: list[dict], url: str) -> str:
-    def seconds(stamp: str) -> float:
-        return time.mktime(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
     rows = [f"## The mirror's part: [{url.rsplit('/', 1)[-1]}]({url})", "", "| job | result | minutes |", "|---|---|---|"]
     for j in sorted((j for j in jobs if j["conclusion"] != "skipped"), key=lambda j: (j["conclusion"] == "success", j["name"])):
         minutes = f"{(seconds(j['completed_at']) - seconds(j['started_at'])) / 60:.0f}" if j.get("completed_at") else ""
@@ -322,6 +326,62 @@ def take(mirror: str, run: str, globs: list[str], into: Path) -> int:
             print(f"::error::the mirror's artifact {name} cannot be downloaded")
             return 1
     print(f"{len(names)} artifact(s) of the mirror's run in {into}")
+    return 0
+
+
+# ── times ────────────────────────────────────────────────────────────────────
+
+def clock(span: float) -> str:
+    minutes = round(span / 60)
+    return f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min"
+
+
+def times(parts: dict[str, list[dict]], now: float) -> str:
+    """What the parts of a run took. A job still running counts until now; a skipped one, and one
+    that never got a machine, count as no machine time."""
+    rows, everything = [], []
+    for name, jobs in parts.items():
+        ran = [{"part": name, "name": j["name"], "url": j["html_url"], "start": seconds(j["started_at"]),
+                "end": seconds(j["completed_at"]) if j.get("completed_at") else now,
+                "wait": max(0.0, seconds(j["started_at"]) - seconds(j["created_at"])),
+                "macos": any("macos" in l or "xcode" in l for l in j.get("labels") or [])}
+               for j in jobs if j["conclusion"] != "skipped" and j.get("started_at") and j.get("runner_name")]
+        rows.append((name, ran))
+        everything += ran
+    if not everything:
+        return ""
+    if len(rows) > 1:
+        rows.append(("**both**", everything))
+    first = min(j["start"] - j["wait"] for j in everything)
+    out = [f"## Time: {clock(max(j['end'] for j in everything) - first)}", "",
+           "| part | from start to end | machine time | jobs (macOS) | waited for a machine: median, longest |", "|---|---|---|---|---|"]
+    for name, ran in rows:
+        if not ran:
+            continue
+        waits = sorted(j["wait"] for j in ran)
+        out.append(f"| {name} | {clock(max(j['end'] for j in ran) - min(j['start'] - j['wait'] for j in ran))} "
+                   f"| {clock(sum(j['end'] - j['start'] for j in ran))} | {len(ran)} ({sum(j['macos'] for j in ran)}) "
+                   f"| {clock(waits[len(waits) // 2])}, {clock(waits[-1])} |")
+    out += ["", "| the longest jobs | part | took | started after |", "|---|---|---|---|"]
+    out += [f"| [{j['name']}]({j['url']}) | {j['part']} | {clock(j['end'] - j['start'])} | {clock(j['start'] - first)} |"
+            for j in sorted(everything, key=lambda j: j["start"] - j["end"])[:10]]
+    return "\n".join(out)
+
+
+def jobs_of(repo: str, run: str) -> list[dict]:
+    listed = ask("--paginate", f"repos/{repo}/actions/runs/{run}/jobs?per_page=40", "--jq",
+                 ".jobs[] | {name, conclusion, html_url, created_at, started_at, completed_at, runner_name, labels}", attempts=4)
+    return [json.loads(line) for line in (listed or "").splitlines()]
+
+
+def spent(config: dict, run: str, out: list[str]) -> int:
+    here, mirror = os.environ["GITHUB_REPOSITORY"], config["repositories"]["mirror"]
+    parts = {here: jobs_of(here, os.environ["GITHUB_RUN_ID"])}
+    if run:
+        parts[mirror] = jobs_of(mirror, run)
+    text = times({name: [j for j in jobs if j["name"] not in out] for name, jobs in parts.items()}, time.mktime(time.gmtime()))
+    print(text or "::warning::the jobs of this run cannot be read: its times are not reported")
+    summarise(text)
     return 0
 
 
@@ -398,7 +458,7 @@ def check(config: dict, root: Path, name: str) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("sync", "plan", "follow", "check"))
+    parser.add_argument("command", choices=("sync", "plan", "follow", "times", "check"))
     parser.add_argument("--config", default=".github/ci.toml", type=Path)
     parser.add_argument("--set", default="")
     parser.add_argument("--branch", default="")
@@ -407,6 +467,7 @@ def main() -> int:
     parser.add_argument("--sha", default="")
     parser.add_argument("--context", default="")
     parser.add_argument("--artifacts", default="")
+    parser.add_argument("--leave-out", default="")
     parser.add_argument("--path", default="mirror-artifacts", type=Path)
     args = parser.parse_args()
     config = load(args.config)
@@ -414,6 +475,8 @@ def main() -> int:
         return sync(config, args.branch)
     if args.command == "plan":
         return plan(config, args.set, args.branch, args.alone)
+    if args.command == "times":
+        return spent(config, args.run, args.leave_out.splitlines())
     if args.command == "follow":
         passed = follow(config, Path.cwd(), args.run, args.sha, args.context)
         globs = args.artifacts.split()

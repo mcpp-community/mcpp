@@ -21,9 +21,10 @@ GitHub 按组织计算并发任务数（免费组织为 20，其中 macOS 5 个�
 | [`sync`](sync/action.yml) | 把检出的提交推送到镜像的分支 |
 | [`plan`](plan/action.yml) | 决定一次运行的线，并把镜像的部分交给它 |
 | [`follow`](follow/action.yml) | 把镜像的每条线写为提交状态，取回它的产物；镜像失败时失败 |
+| [`times`](times/action.yml) | 把一次运行的耗时写入 summary：两个仓库各自的与合计的 |
 | [`check`](check/action.yml) | 核对配置与工作流一致 |
 
-只用 `sync` 就是一个普通的镜像；其余三个增加分工。
+只用 `sync` 就是一个普通的镜像；其余的增加分工。
 
 ## 配置步骤
 
@@ -88,7 +89,7 @@ macos = 3              # 它的 macOS 任务数，由 check 累计
 不是共同集合时，以及镜像不能使用时，主仓库运行全部线。镜像节省时间，但不是必需的。
 
 工作流的写法见[英文版](README.md#splitting-the-ci)的完整示例：`lanes` 任务使用 `plan`，每条线以
-`contains(fromJSON(needs.lanes.outputs.lanes || '[]'), '<线>')` 启动，`mirror-result` 任务使用 `follow`，`verdict` 需要全部任务。
+`contains(fromJSON(needs.lanes.outputs.lanes || '[]'), '<线>')` 启动，`mirror-result` 任务使用 `follow`，`verdict` 需要全部任务，并以 `times` 写出耗时。
 
 镜像的每条线在拉取请求上是一个随运行变化的状态：
 

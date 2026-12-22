@@ -218,6 +218,38 @@ class Statuses(Project):
         self.assertEqual(self.state(self.job("macos-27 / two", "failure"))["state"], "pending")
 
 
+class Actions(unittest.TestCase):
+    def test_every_action_can_be_read(self):
+        import yaml
+        found = sorted(PROGRAM.parent.glob("*/action.yml"))
+        self.assertEqual([p.parent.name for p in found], ["check", "follow", "plan", "sync", "times"])
+        for path in found:
+            body = yaml.safe_load(path.read_text(encoding="utf-8"))
+            self.assertEqual((body["name"], body["runs"]["using"]), (f"repo-mirror {path.parent.name}", "composite"))
+            self.assertIn(f"({path.parent.name}/action.yml)", (PROGRAM.parent / "README.md").read_text(encoding="utf-8"))
+
+
+class Times(unittest.TestCase):
+    def job(self, name, created, started, ended, label="ubuntu-24.04", **more):
+        at = lambda m: m is not None and f"2026-01-01T{m // 60:02}:{m % 60:02}:00Z" or None
+        return {"name": name, "conclusion": "success", "html_url": "u", "created_at": at(created), "started_at": at(started),
+                "completed_at": at(ended), "runner_name": "r", "labels": [label], **more}
+
+    def test_each_part_and_both(self):
+        main = [self.job("build", 1, 1, 11), self.job("tests", 11, 14, 34), self.job("none", 1, 1, 1, conclusion="skipped")]
+        mirror = [self.job("mac", 2, 12, 72, "macos-15"), self.job("lost", 2, 17, 17, "macos-15", conclusion="cancelled", runner_name="")]
+        text = rm.times({"acme/engine": main, "acme-ci/engine-ci": mirror}, 0)
+        self.assertIn("## Time: 1 h 11 min", text)
+        self.assertIn("| acme/engine | 33 min | 30 min | 2 (0) | 3 min, 3 min |", text)
+        self.assertIn("| acme-ci/engine-ci | 1 h 10 min | 1 h 00 min | 1 (1) | 10 min, 10 min |", text)
+        self.assertIn("| **both** | 1 h 11 min | 1 h 30 min | 3 (1) | 3 min, 10 min |", text)
+        self.assertIn("| [mac](u) | acme-ci/engine-ci | 1 h 00 min | 11 min |", text.splitlines()[10])
+
+    def test_one_part_has_no_sum_and_no_job_no_report(self):
+        self.assertNotIn("both", rm.times({"acme/engine": [self.job("build", 1, 1, 11)]}, 0))
+        self.assertEqual(rm.times({"acme/engine": []}, 0), "")
+
+
 class Check(Project):
     def wrong(self):
         return rm.check(self.config, self.root, "ci.toml")

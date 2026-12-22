@@ -854,6 +854,14 @@ jobs:
             echo "::error::the run did not pass:"; echo "$bad"; exit 1
           fi
           echo "every job passed or was not this run's"
+      - uses: actions/checkout@v4
+        if: ${{ always() }}
+      - name: What the run took, here and in the mirror
+        if: ${{ always() }}
+        uses: ./.github/actions/repo-mirror/times
+        with:
+          leave-out: the mirror's part
+          run: ${{ needs.lanes.outputs.mirror_run }}
       - name: The tree's mark
         if: ${{ needs.changes.outputs.set == 'full' && needs.lanes.outputs.part != 'mirror' }}
         env:

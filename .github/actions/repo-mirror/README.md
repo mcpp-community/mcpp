@@ -23,9 +23,10 @@ push to main ─► sync ─► the mirror's main
 | [`sync`](sync/action.yml) | pushes the checked-out commit to the mirror's branch |
 | [`plan`](plan/action.yml) | decides the lanes of a run, and hands the mirror its part |
 | [`follow`](follow/action.yml) | shows the mirror's lanes as commit statuses, collects its artifacts, and fails when it failed |
+| [`times`](times/action.yml) | writes what the run took, in each repository and in both, into the summary |
 | [`check`](check/action.yml) | holds the configuration and the workflows together |
 
-`sync` alone gives a plain mirror. The other three add the split.
+`sync` alone gives a plain mirror. The others add the split.
 
 ## Setting it up
 
@@ -133,8 +134,16 @@ jobs:
           artifacts: test-report-*   # optional
 
   verdict:
-    needs: [macos, mirror-result]    # and every other lane
+    needs: [lanes, macos, mirror-result]    # and every other lane
     if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, actions: read }
+    steps:
+      # fail when a needed job failed, then:
+      - uses: actions/checkout@v4
+      - uses: mcpp-community/mcpp/.github/actions/repo-mirror/times@<commit>
+        if: ${{ always() }}
+        with: { run: '${{ needs.lanes.outputs.run }}' }
 ```
 
 On the pull request each lane of the mirror is a status that changes as it runs:
