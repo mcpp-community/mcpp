@@ -236,7 +236,7 @@ jobs:
           elif [ "$GITHUB_REPOSITORY" = "$MAIN" ] && [ "$SET" = main ]; then
             part=main
           elif [ "$PUSHED" = true ]; then
-            run=$(bash .github/tools/mirror_run.sh find "$MIRROR" "$(git rev-parse HEAD)")
+            run=$(python3 .github/tools/mirror_run.py find "$MIRROR" "$(git rev-parse HEAD)")
             if [ -n "$run" ]; then
               part=main
               echo "The mirror's part: https://github.com/$MIRROR/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
@@ -703,25 +703,34 @@ jobs:
     if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'openkal') }}
     uses: ./.github/workflows/openkal-cross.yml
 
-  # THE MIRROR'S PART: its run awaited after this repository's own lanes, and the records of its
-  # tests kept here, so that the report, the ledgers and the coverage judge one set. A failure
-  # there fails this job with the jobs' pages; re-run them there, then this job.
+  # THE MIRROR'S PART, followed from the start (.github/tools/mirror_run.py): each of its lanes is a
+  # commit status `mcpp-ci / <lane>` of the pull request, red as soon as one of its jobs fails and
+  # linked to that job, and this job's summary lists every job of it. The records of its tests are
+  # kept here, so that the report, the ledgers and the coverage judge one set. After a failure run
+  # the failed jobs again there, then this job.
   mirror-result:
-    name: the mirror's part passed
-    needs: [changes, lanes, unit-linux, linux-e2e, cross, release-form, reuse, windows-e2e, macos, macos-e2e]
-    if: ${{ !cancelled() && needs.lanes.outputs.mirror_run != '' }}
+    name: the mirror's part
+    needs: [changes, lanes]
+    if: ${{ needs.lanes.outputs.mirror_run != '' }}
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       GH_TOKEN: ${{ github.token }}
       MIRROR: ${{ needs.lanes.outputs.mirror }}
       RUN: ${{ needs.lanes.outputs.mirror_run }}
     steps:
       - uses: actions/checkout@v4
-      - name: The mirror's run
-        run: bash .github/tools/mirror_run.sh wait "$MIRROR" "$RUN"
+      - name: The mirror's run, lane by lane
+        env:
+          # The pull request's own commit: the run checks out its merge into main.
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/tools/mirror_run.py follow "$MIRROR" "$RUN" "$SHA"
       - name: The records of its tests
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           for what in mtest-unit e2e-store e2e-report; do
@@ -733,7 +742,7 @@ jobs:
             python3 .github/tools/test_history.py regroup "$store" "$RUN" "$GITHUB_RUN_ID"
           done
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           name: mirror-records
           path: mirror-records/
@@ -898,7 +907,7 @@ jobs:
   # (.github/tools/tested_run.sh).
   verdict:
     name: verdict
-    needs: [changes, lanes, docs, build-linux, build-linux-arm, build-macos, build-windows,
+    needs: [changes, lanes, e2e-plan, docs, build-linux, build-linux-arm, build-macos, build-windows,
             unit-linux-archive, unit-linux, linux, linux-e2e, macos, macos-e2e, macos-27, macos-27-e2e, macos-ios,
             windows, windows-e2e, windows-msvc-xlings, windows-cross, cross, target-matrix, upgrade, reuse,
             offline, openkal, e2e-coverage, test-report, release-form, mirror-result, mirror-main]

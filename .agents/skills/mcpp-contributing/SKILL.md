@@ -213,7 +213,7 @@ gh run view <run-id> --log-failed  # 查看失败日志
 | `lanes` | 本次运行的线，取自 `.github/ci.toml`（`ci_lanes.py`）；完整集合把提交推送到镜像 `openmci/mcpp-ci`，两边各运行自己的线 |
 | `build-*` | 每个宿主构建一次 mcpp（`build.yml`），上传为 `mcpp-built-<host>` |
 | `linux` / `linux-e2e`、`macos` / `macos-e2e` / `macos-ios`、`windows` / `windows-e2e` / `windows-msvc-xlings`、`cross`、`windows-cross`、`target-matrix`、`openkal` 等 | 各领域的可复用工作流（原来的 `ci-*.yml`），通过 `.github/actions/use-built-mcpp` 使用上面那次构建，不再各自构建 |
-| `mirror-result` | 等待镜像的部分，取回它的测试记录，供报告与台账使用 |
+| `mirror-result` | 逐线写出镜像的部分（PR 上的状态 `mcpp-ci / <线>`，链接到那里的任务），并取回它的测试记录，供报告与台账使用 |
 | `e2e-coverage` | 每个 e2e 测试都在某个宿主上运行、由专门 job 运行，或在 `tests/e2e/coverage-exceptions.tsv` 中写明原因 |
 
 `ci-aarch64-fresh-install`、`measure-windows-tool-crt` 与 `pypi-publish` 仍是按路径触发的独立工作流。每周的 `ci-weekly.yml`
@@ -228,7 +228,7 @@ gh run view <run-id> --log-failed  # 查看失败日志
 改动（引擎的改动），先打 `ci:full` 标签，后推送：标签在 push 启动运行时读取。结果直接显示在 PR 的检查中，所以不要为同一个 PR 再手动启动
 一次。新增或移动一条线时改动 `.github/ci.toml` 与 `ci.yml`，`python3 .github/tools/ci_lanes.py check` 核对两者。
 
-**镜像中的失败。** 在 `openmci/mcpp-ci` 的那次运行中重跑失败的任务，然后在主仓库重跑 `mirror-result`。镜像不可用时，以
+**镜像中的失败。** PR 上变红的 `mcpp-ci / <线>` 直接链接到失败的任务。在那次运行中重跑它，然后在主仓库重跑 `mirror-result`，状态随之更新。镜像不可用时，以
 `gh workflow run ci.yml --ref <分支> -f mirror=false` 让全部线在主仓库运行。
 
 面的账本（`mcpp emit surface` 的每一项由通过的用例用到或豁免）是全部用例的性质，只由 `full` 的门禁判定；`pr` 的门禁

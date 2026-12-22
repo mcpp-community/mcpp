@@ -19,7 +19,7 @@ def module(name):
     return m
 
 
-lanes, caches = module("ci_lanes"), module("prune_caches")
+lanes, caches, mirror = module("ci_lanes"), module("prune_caches"), module("mirror_run")
 
 
 class Lanes(unittest.TestCase):
@@ -119,6 +119,46 @@ class CompileCache(unittest.TestCase):
             self.assertEqual(out.stdout.strip(), "new=1")
             left = sorted(p.parent.relative_to(cache).as_posix() for p in cache.rglob("*") if p.is_file())
             self.assertEqual(left, ["std/a", "unit/58/k/m"])
+
+
+class MirrorStatuses(unittest.TestCase):
+    """The lanes of the mirror's run as statuses of the pull request."""
+    expected = mirror.jobs_of(ROOT)
+
+    def job(self, name, conclusion=None, status=None):
+        return {"name": name, "conclusion": conclusion, "status": status or ("completed" if conclusion else "in_progress"),
+                "html_url": "https://x/" + name}
+
+    def state(self, lane, jobs, over=False):
+        s = mirror.lane_states([lane], self.expected, jobs, over)[lane]
+        return s["state"], s["description"]
+
+    def test_every_lane_of_the_mirror_has_a_workflow(self):
+        for lane in lanes.select(lanes.load(), "full", "mirror"):
+            self.assertTrue(self.expected.get(lane), lane)
+
+    def test_a_lane_waits_runs_and_passes(self):
+        self.assertEqual(self.state("offline", []), ("pending", "waits for its builds"))
+        name = "offline / mcpp builds from a bundle without a network (linux-x86_64)"
+        self.assertEqual(self.state("offline", [self.job(name)]), ("pending", "0 passed, 1 to end"))
+        self.assertEqual(self.state("offline", [self.job(name, "success")]), ("success", "1 job(s) passed"))
+
+    def test_a_lane_whose_later_jobs_are_not_listed_yet_has_not_passed(self):
+        jobs = [self.job(f"target-matrix / invariants ({h})", "success") for h in ("linux-x86_64", "macos-arm64")]
+        self.assertEqual(self.state("target-matrix", jobs), ("pending", "2 passed, 0 to end, more to start"))
+        self.assertEqual(self.state("target-matrix", jobs, over=True)[0], "success")
+
+    def test_a_failure_is_said_at_once_and_linked(self):
+        jobs = [self.job("target-matrix / invariants (macos-arm64)", "failure"), self.job("target-matrix / scan (linux-x86_64)")]
+        s = mirror.lane_states(["target-matrix"], self.expected, jobs, False)["target-matrix"]
+        self.assertEqual((s["state"], s["description"], s["url"]),
+                         ("failure", "failure: invariants (macos-arm64)", "https://x/target-matrix / invariants (macos-arm64)"))
+
+    def test_a_lane_that_never_ran_has_not_passed(self):
+        self.assertEqual(self.state("openkal", [], over=True), ("failure", "it did not run"))
+
+    def test_a_lane_is_not_the_one_its_name_begins(self):
+        self.assertEqual(self.state("macos-27", [self.job("macos-27-e2e / e2e suite 1/2", "failure")])[0], "pending")
 
 
 class Regroup(unittest.TestCase):
