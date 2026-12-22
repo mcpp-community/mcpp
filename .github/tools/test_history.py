@@ -6,6 +6,10 @@
     test_history.py own <store> <group>      the runs of <store> that are not of
                                               <group> (a workflow run) removed
 
+    test_history.py regroup <store> <from> <to>
+                                              the runs of group <from> made <to>'s: the
+                                              records of the mirror's part of a full set
+
 A store is the mtest store's form: `index.ndjson`, a line per run, and
 `runs/<id>/`. `take` gives a job the measured history of main's last run, so
 that its `mcpp test` orders the tests longest first and assigns its shards by
@@ -68,12 +72,32 @@ def own(store, group):
     print(f"{len(kept)} run(s) of group {group} kept, {dropped} removed from {store}")
 
 
+def regroup(store, old, new):
+    lines, changed = [], 0
+    for run, line in runs(store):
+        if str(run.get("group", "")) == old:
+            run["group"] = new
+            line = json.dumps(run, ensure_ascii=False, separators=(",", ":"))
+            record = store / "runs" / run["id"] / "run.json"
+            if record.is_file():
+                body = json.loads(record.read_text(encoding="utf-8"))
+                body["group"] = new
+                record.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            changed += 1
+        lines.append(line)
+    (store / "index.ndjson").write_text("".join(l + "\n" for l in lines), encoding="utf-8")
+    print(f"{changed} run(s) of group {old} made {new}'s in {store}")
+
+
 def main(argv):
     if len(argv) >= 3 and argv[1] == "take":
         take(pathlib.Path(argv[2]), [pathlib.Path(p) for p in argv[3:]])
         return 0
     if len(argv) == 4 and argv[1] == "own":
         own(pathlib.Path(argv[2]), argv[3])
+        return 0
+    if len(argv) == 5 and argv[1] == "regroup":
+        regroup(pathlib.Path(argv[2]), argv[3], argv[4])
         return 0
     print(__doc__, file=sys.stderr)
     return 2

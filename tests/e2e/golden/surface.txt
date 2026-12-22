@@ -224,6 +224,7 @@ flag self config --format
 flag self config --keep-days
 flag self config --mirror
 flag self config --update-notice
+flag self config --yes
 flag self env --format
 flag self env --host
 flag self env --host-platform

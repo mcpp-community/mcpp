@@ -50,7 +50,8 @@ tag from `mcpp.toml`) does all of this:
 ```
 find: the tag's commit and tree, and the ci.yml run that verified the tree
   → promote that run's release-openkal artifact (checksums and version checked)
-    or, without such a run, release-build: pack on one Linux machine, candidates on five hosts
+    or, with `unverified` or when its assets are gone, release-build: pack on one Linux machine, candidates on six hosts
+    or, without such a run, refuse
   [canaries beside them, when started by hand with `canaries`]
   → create-release: GitHub Release v<version> with the bundle, its alias, the okb + .sha256 sidecars
   → recompute every payload hash and publish immutable mcpp-release.json
@@ -99,8 +100,8 @@ Each has a `.sha256` sidecar. A release before it published an archive per
 platform (`mcpp-<version>-<platform>-<arch>.tar.gz|.zip`).
 
 **Promoted or built (2026.11.21.1+).** `release-build.yml` makes both forms,
-and `ci.yml` runs it in its `full` tier. Its `pack` job builds this tree's
-engine natively with the pinned bootstrap, packs the bundle
+and a full set of `ci.yml` runs it. Its `pack` job packs, with this tree's
+engine as `build.yml` built it, the bundle
 (`--target x86_64-openkal --target aarch64-openkal --mode self-contained
 --systems linux,macos,windows`) and the okb with it on one Linux machine, checks
 the bundle's files and that the images carry no path of the machine that built
@@ -109,16 +110,28 @@ job installs the bundle on Linux x86_64 and aarch64, macOS arm64 and x86_64 and
 Windows x86_64 (`.github/tools/candidate_smoke.sh`): over the previous release
 where one served the host, the launcher answers the version, the unpacked tree
 is the home, a new project builds and runs, and this host's runner runs the
-okb. A `full` run that passes leaves the artifact `verified-<tree>`. `find`
+okb. A full set that passes leaves the artifact `verified-<tree>`. `find`
 reads the tag's tree: when a run verified it and still keeps its
 `release-openkal` artifact (seven days), `promote` takes it, checks each
-`.sha256` sidecar, and the release ships what that run tested. Otherwise
-`release-build` runs. The run's summary states which it did.
+`.sha256` sidecar, and the release ships what that run tested. The run's summary
+states which it did.
 
-A push to main whose tree a run verified runs no test: its `register` job names
-that run as main's (`.github/tools/main_run.sh`). The release pull request
-therefore passes a `ci:full` run before it is merged, and nothing moves main
-between that run and the merge; main's run is not cancelled.
+**A tree no full set verified is refused (2026.12.22.2+).** An ordinary pull
+request runs the tests its change affects, and a push to main tests nothing, so
+no other run has exercised the release's forms and channels. The message names
+the two ways on: run the full set on that commit (`gh workflow run ci.yml --ref
+<ref>`), or start the release with `-f unverified=true`, which builds it and
+holds it to its candidates alone.
+
+**The full set runs in two repositories at once (2026.12.22.2+).** A pull request
+that changes the version runs it, as does one labelled `ci:full` and a run
+started by hand. `ci.yml` pushes the commit to `speak-agent/mcpp-mirror`, whose run of
+the same file takes the lanes [`.github/ci.toml`](../.github/ci.toml) gives it;
+`mirror-result` shows each of those lanes on the pull request as the status
+`mcpp-mirror / <lane>`, and only when both parts pass is the tree marked.
+A job that failed in the mirror is run again there, and then `mirror-result`
+here. When the mirror cannot be used, every lane runs in the main repository and
+a warning says why. Nothing moves main between that run and the merge.
 
 `create-release` creates the release with every asset once the pack and every
 candidate have passed, so no release exists with a form or a host missing
@@ -411,8 +424,8 @@ would again let the gate and the installed version drift apart.
 [ ] version bumped in mcpp.toml + fingerprint.cppm (one commit)
 [ ] CHANGELOG entry, in English (it is the release notes; commits and pull requests are English too)
 [ ] `bash .github/tools/check_version_pins.sh` passes (verifies `mcpp.toml` = `MCPP_VERSION`, and `.xlings.json` is not newer)
-[ ] the release pull request passes a `ci:full` run, its last commit included (it leaves `verified-<tree>`)
-[ ] merge to main with no later change; main's run registers the verified run
+[ ] the release pull request passes a full set, its last commit included (it leaves `verified-<tree>`)
+[ ] merge to main with no later change; main's run builds, saves the caches and pushes main to the mirror
 [ ] gh workflow run release.yml --ref main
 [ ] release.yml green; its summary says "Promoted" (else it built, and says why)
 [ ] release.yml green (the bundle, its alias and the okb + immutable manifest + publish-ecosystem)

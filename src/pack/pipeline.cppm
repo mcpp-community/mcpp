@@ -1914,6 +1914,14 @@ PackOutcome build_and_pack(Options opts, bool modeFromUser,
         // The directory is created when the pack writes its products, not here:
         // a pack refused before writing creates nothing (SPEC-014 §6).
     }
+    if (opts.format == mcpp::pack::Format::Dir && !opts.output.empty()) {
+        auto tree = mcpp::pack::tree_output(opts.output);
+        if (!tree) {
+            mcpp::ui::error(tree.error());
+            return {.rc = 2};
+        }
+        opts.output = *tree;
+    }
     run.opts         = std::move(opts);
     run.modeFromUser = modeFromUser;
     run.wantTarget   = wantTarget;

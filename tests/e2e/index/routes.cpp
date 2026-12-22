@@ -1,6 +1,6 @@
 // The routes an index takes into a build: [indices] at a workspace root and in a member, the
-// default namespace redirected to a local index, and a descriptor's per-OS features (formerly
-// tests/e2e/120, 121, 147).
+// default namespace redirected to a local index, a descriptor's per-OS features (formerly
+// tests/e2e/120, 121, 147), and the store a package is installed in when two indexes list it.
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -301,6 +301,46 @@ E2E routes{"routes", s::home_fixture, [] {
         expect(fatal(r.started && r.status != 0)) << "expected a miss inside the workspace member";
         expect(fatal(e2e::contains(s::text(r), route))) << "the inherited index was anchored somewhere unreadable: " << s::text(r);
         expect(fatal(s::lacks(s::text(r), tmp.string()) && s::lacks(s::text(r), tmp.generic_string()))) << "the route diagnostic leaked a filesystem path: " << s::text(r);
+    };
+
+    "1202 a package both the project's index and the home's list is installed in the home"_test[s::gcc][s::fresh_sandbox] = [] {
+        // `acme.teamlib` is the project index's; `compat.shared` is asked of the home's default
+        // index, and the project's index lists it too. The library answered the second call from the
+        // catalog of the first, with no project's store to place the payload in: it was written to
+        // `xpkgs` of the working directory, and the build stopped with "install path missing after
+        // fetch" (mcpp#1114; libxlings 2026.12.22.1). The packages have no archive: their hooks
+        // write the source.
+        const auto tmp = s::case_dir();
+        const auto home = tmp / "mcpp-home";
+        const auto descriptor = [](std::string_view ns, std::string_view name, std::string_view symbol, int value) {
+            return std::format(R"(package = {{
+    spec = "1", namespace = "{0}", name = "{1}", description = "one of two packages", licenses = {{"MIT"}}, type = "package",
+    xpm = {{ linux = {{ ["1.0.0"] = {{}} }}, macosx = {{ ["1.0.0"] = {{}} }}, windows = {{ ["1.0.0"] = {{}} }} }},
+    mcpp = {{ language = "c++23", import_std = false, sources = {{ "src/*.c" }}, targets = {{ ["{1}"] = {{ kind = "lib" }} }}, deps = {{}} }},
+}}
+import("xim.libxpkg.pkginfo")
+function install()
+    local dir = path.join(pkginfo.install_dir(), "src")
+    os.mkdir(dir)
+    io.writefile(path.join(dir, "value.c"), "int {2}(void) {{ return {3}; }}\n")
+    return true
+end
+)", ns, name, symbol, value);
+        };
+        const auto shared = descriptor("compat", "shared", "shared_value", 2);
+        s::project team(tmp / "team-index", {{"xim-indexrepos.lua", "xim_indexrepos = {}\n"},
+                                             {"pkgs/a/acme.teamlib.lua", descriptor("acme", "teamlib", "team_value", 40)},
+                                             {"pkgs/c/compat.shared.lua", shared}});
+        s::project global(tmp / "global-index", {{"xim-indexrepos.lua", "xim_indexrepos = {}\n"}, {"pkgs/c/compat.shared.lua", shared}});
+        s::project(home, {{"config.toml", std::format("[index]\ndefault = \"mcpplibs\"\n[index.repos.\"mcpplibs\"]\nurl = \"{}\"\n", global.dir().generic_string())}});
+        s::project app(tmp / "app", {
+            {"src/main.cpp", "extern \"C\" int team_value(void);\nextern \"C\" int shared_value(void);\nint main() { return team_value() + shared_value() == 42 ? 0 : 1; }\n"},
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\nacme = {{ path = \"{}\" }}\n\n"
+                                      "[dependencies.acme]\nteamlib = \"1.0.0\"\n\n[dependencies.compat]\nshared = \"1.0.0\"\n", team.dir().generic_string())}});
+        const auto r = app.mcpp({"run"}, {.env = {{"MCPP_HOME", home.string()}}});
+        expect(fatal(e2e::succeeded(r))) << "a package both indexes list did not install and build: " << s::text(r);
+        expect(fatal(!app.exists("xpkgs") && !app.exists("runtimedir"))) << "the install wrote into the working directory: " << s::text(r);
+        expect(fatal(fs::is_directory(home / "xpkgs/compat-x-shared/1.0.0"))) << "the home's store does not hold compat.shared: " << s::text(r);
     };
 
     "1146 one location under two index names is refused"_test[s::fresh_sandbox] = [] {

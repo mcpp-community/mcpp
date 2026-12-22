@@ -210,17 +210,26 @@ gh run view <run-id> --log-failed  # 查看失败日志
 |------|------|
 | `changes` | 按改动路径分类；只改了没有任何脚本、测试或源码读取的文档时，只跑 `docs` |
 | `docs` | 不需要二进制的检查（版本钉、文档风格与结构、工作流断言等） |
+| `lanes` | 本次运行的线，取自 `.github/ci.toml`（action [`repo-mirror`](../../../.github/actions/repo-mirror/README.md)）；完整集合把提交推送到镜像 `speak-agent/mcpp-mirror`，两边各运行自己的线 |
 | `build-*` | 每个宿主构建一次 mcpp（`build.yml`），上传为 `mcpp-built-<host>` |
-| `linux` / `linux-e2e`、`macos` / `macos-e2e` / `macos-ios`、`windows` / `windows-e2e` / `windows-msvc-xlings`、`cross`、`target-matrix`、`openkal` | 各领域的可复用工作流（原来的 `ci-*.yml`），通过 `.github/actions/use-built-mcpp` 使用上面那次构建，不再各自构建 |
+| `linux` / `linux-e2e`、`macos` / `macos-e2e` / `macos-ios`、`windows` / `windows-e2e` / `windows-msvc-xlings`、`cross`、`windows-cross`、`target-matrix`、`openkal` 等 | 各领域的可复用工作流（原来的 `ci-*.yml`），通过 `.github/actions/use-built-mcpp` 使用上面那次构建，不再各自构建 |
+| `mirror-result` | 逐线写出镜像的部分（PR 上的状态 `mcpp-mirror / <线>`，链接到那里的任务），并取回它的测试记录，供报告与台账使用 |
 | `e2e-coverage` | 每个 e2e 测试都在某个宿主上运行、由专门 job 运行，或在 `tests/e2e/coverage-exceptions.tsv` 中写明原因 |
 
-`ci-aarch64-fresh-install`、`measure-windows-tool-crt` 与 `pypi-publish` 仍是按路径触发的独立工作流。缓存只在 main 上由一个 job 保存；PR 只恢复。
+`ci-aarch64-fresh-install`、`measure-windows-tool-crt` 与 `pypi-publish` 仍是按路径触发的独立工作流。每周的 `ci-weekly.yml`
+运行从零构建的线（bootstrap、Windows 上 mcpp 的交叉构建）；改动 `.xlings.json` 的钉版时手动运行一次：
+`gh workflow run ci-weekly.yml -R speak-agent/mcpp-mirror`。
 
-**全集与选集。** PR 的 push 触发的运行，e2e 只跑 `pr` 集合，即改动影响到的用例；main 的 push 与手动启动的运行跑 `full`。
-合入前需要全集的 PR（引擎改动、要随下一版发布的改动），做法是给 PR 打上 `ci:full` 标签（要测量开销时再加
-`ci:bench`），然后推送。标签在 push 启动运行时读取，所以要先打标签、后推送。这样 PR 自己的运行就是全集，结果
-直接显示在 PR 的检查中。不要另外以 `gh workflow run ci.yml --ref <分支>` 启动一次运行，也不要取消 PR 的运行：
-分支上的运行不出现在 PR 的检查中，两次运行还会同时占用 runner。
+**缓存。** 沙箱（工具链与索引）只由 main 保存；编译的结果（`.github/actions/compile-cache`）由 main 与完整集合保存，按内容寻址，
+换沙箱或升 xlings 之后仍然有效。CI 使用的 xlings 钉在 `.github/ci.toml` 的 `xlings`；索引抬高下限时，`docs` 任务的检查点名这个键。
+
+**选集、完整集合与 main。** 普通 PR 只跑受改动影响的用例（`pr`）；合入 main 只构建并保存缓存（`main`）。完整集合（`full`）由以下三种
+情形启动：改动版本的 PR（发布，草稿除外）、带标签 `ci:full` 的 PR、手动 `gh workflow run ci.yml --ref <分支>`。合入前需要完整集合的
+改动（引擎的改动），先打 `ci:full` 标签，后推送：标签在 push 启动运行时读取。结果直接显示在 PR 的检查中，所以不要为同一个 PR 再手动启动
+一次。新增或移动一条线时改动 `.github/ci.toml` 与 `ci.yml`，`python3 .github/actions/repo-mirror/repo_mirror.py check` 核对两者。
+
+**镜像中的失败。** PR 上变红的 `mcpp-mirror / <线>` 直接链接到失败的任务。在那次运行中重跑它，然后在主仓库重跑 `mirror-result`，状态随之更新。镜像不可用时，以
+`gh workflow run ci.yml --ref <分支> -f mirror=false` 让全部线在主仓库运行。
 
 面的账本（`mcpp emit surface` 的每一项由通过的用例用到或豁免）是全部用例的性质，只由 `full` 的门禁判定；`pr` 的门禁
 判定失败与预算，并注明没有判定账本（mtest 0.11.3）。新增命令、选项、清单键或原因标记的 PR 以 `ci:full` 确认它有

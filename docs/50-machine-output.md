@@ -657,7 +657,7 @@ installation, which is located on the machine rather than installed by mcpp. A
 target row is `{target, note, toolchain, pin, status, default}`, and `status` is
 one of `installed` / `available` / `via dependency graph` / `planned`.
 A target row also carries `platform` (2026.10.27.1+): the platform package the
-target table selects for it (`mcpplibs.openkal-platform@0.33.6` from 2026.12.22.1, `@0.33.5` from 2026.12.20.1, `@0.32.3` from 2026.12.6.2, `@0.32.1` from 2026.11.23.1, `@0.31.2` from 2026.11.20.1, `@0.31.0` in 2026.11.19.1, `@0.29.2` in 2026.11.18.1, `@0.29.1` from 2026.11.17.2, `@0.28.0` from 2026.11.15.1, `@0.27.1` from 2026.11.12.1, `@0.26.0` in 2026.11.10.2, `@0.25.0` in 2026.11.10.1, `@0.24.4` from 2026.11.8.1, `@0.24.3` in 2026.11.7.2; the series `^0.24` in 2026.11.7.1), or `null`.
+target table selects for it (`mcpplibs.openkal-platform@0.33.8` from 2026.12.22.2, `@0.33.6` from 2026.12.22.1, `@0.33.5` from 2026.12.20.1, `@0.32.3` from 2026.12.6.2, `@0.32.1` from 2026.11.23.1, `@0.31.2` from 2026.11.20.1, `@0.31.0` in 2026.11.19.1, `@0.29.2` in 2026.11.18.1, `@0.29.1` from 2026.11.17.2, `@0.28.0` from 2026.11.15.1, `@0.27.1` from 2026.11.12.1, `@0.26.0` in 2026.11.10.2, `@0.25.0` in 2026.11.10.1, `@0.24.4` from 2026.11.8.1, `@0.24.3` in 2026.11.7.2; the series `^0.24` in 2026.11.7.1), or `null`.
 
 **`toolchain` and `pin` are not the same field twice.** `toolchain` is what
 the row is associated with — the installed payload on an installed row, the
@@ -817,7 +817,7 @@ a program classifying the outcome reads `reason`:
 | `provider-unavailable` | the provider of this home is the machine's xlings, and its program, its handshake against the requirement table, or its home is not there; the message names which and the two ways out *(2026.12.20.1+)* |
 | `provider-home-problem` | the machine's xlings failed an install in its own home; what it said, `mcpp self doctor` and `mcpp self init --provider builtin` follow *(2026.12.20.1+)* |
 | `provider-payload-unusable` | a payload of the machine's xlings is still incomplete after its install *(2026.12.20.1+)* |
-| `provider-not-owned` | an operation on the provider's home (its mirror) was asked while that home is the machine's xlings'; the message names the xlings command *(2026.12.20.1+)* |
+| `provider-not-owned` | a change of the provider's home (its mirror) was asked without a terminal and without `-y`, and that home is the machine's xlings'; the message names both ways to make it *(2026.12.20.1+; `-y` since 2026.12.22.2)* |
 | `self-update-no-xlings` | `mcpp self update` found no xlings, neither in the home whose store holds this mcpp nor on `PATH`; the message gives the host's xlings installer *(2026.12.20.1+)* |
 | `self-update-other-channel` | `mcpp self update` was asked of an mcpp another channel installed; the message names the channel and the steps to an mcpp xlings installs *(2026.12.20.1+)* |
 | `other` | a refusal whose branch has not been given a token yet |

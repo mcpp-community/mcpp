@@ -1,0 +1,56 @@
+name: setup-xlings
+description: >
+  The xlings CI runs with: the version .github/ci.toml pins (`xlings`), installed by
+  openxlings/setup-xlings. A lane whose subject is a new user's machine calls that action itself
+  and takes the newest release (.github/tools/check_xlings_pin.py, NEWEST).
+
+  Before the pin every lane installed the newest release. The caches name the version, so a release
+  of xlings emptied them: ten releases in five days, and a Linux build of 19 seconds with a cache
+  took 27 to 38 minutes without (measured 2026-12-22).
+
+inputs:
+  version:
+    description: another version than the pinned one
+    required: false
+    default: ''
+  cache-key:
+    description: what identifies the kept ~/.xlings beside the system and the version
+    required: false
+    default: ''
+  cache-save:
+    description: save ~/.xlings at the end of the job (true or false); every job restores it
+    required: false
+    default: 'false'
+
+outputs:
+  version:
+    description: the xlings release installed
+    value: ${{ steps.setup.outputs.version }}
+  home:
+    description: its home
+    value: ${{ steps.setup.outputs.home }}
+
+runs:
+  using: composite
+  steps:
+    - name: The xlings .github/ci.toml pins
+      id: pin
+      shell: bash
+      env:
+        WANTED: ${{ inputs.version }}
+        TOML: ${{ github.workspace }}/.github/ci.toml
+      run: |
+        set -euo pipefail
+        v="$WANTED"
+        # sed, not a TOML reader: the hermetic container has no Python.
+        [ -n "$v" ] || v=$(sed -n 's/^xlings *= *"\([^"]*\)".*/\1/p' "$TOML" | head -1)
+        [ -n "$v" ] || { echo "::error file=.github/ci.toml::no key 'xlings'"; exit 1; }
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+    - name: Set up xlings
+      id: setup
+      uses: openxlings/setup-xlings@v1
+      with:
+        version: ${{ steps.pin.outputs.version }}
+        cache: 'true'
+        cache-key: ${{ inputs.cache-key }}
+        cache-save: ${{ inputs.cache-save }}

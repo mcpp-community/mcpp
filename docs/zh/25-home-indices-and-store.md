@@ -358,9 +358,13 @@ home 本身的操作属于它的 xlings：
 | | builtin | xlings |
 |---|---|---|
 | 创建与升级 home | mcpp，经库 | xlings |
-| 镜像 | `mcpp self config --mirror` | 拒绝（`provider-not-owned`），写出 `xlings config --mirror` |
+| 镜像 | `mcpp self config --mirror` | 同一命令，须经确认：终端中询问，其他情形以 `-y` 确认 *（mcpp 2026.12.22.2+）* |
 | 回收 store | `mcpp cache gc` | `mcpp cache gc` 写出 `xlings self clean` |
 | `[xlings] upstream`、`[index.repos.<提供者的索引>]` | 使用 | 不使用，每次运行说明（`upstream-not-applicable`） |
+
+本机 xlings 的镜像属于使用它的全部程序。`mcpp self config --mirror` 因此写出那份 home、当前的值与新的值，并询问 `[y/N]`；
+`-y` 预先确认；没有终端时，不带 `-y` 的命令被拒绝（`provider-not-owned`）。已经生效的值不引起改动。使用 mcpp 自己的 registry
+时不询问，`-y` 不起作用。
 
 复用的 xlings 的失败以 xlings 的回答、`mcpp self doctor` 与 `mcpp self init --provider builtin` 结尾：它在自己 home 中失败的
 安装是 `provider-home-problem`，安装之后仍不完整的载荷是 `provider-payload-unusable`。`mcpp self env` 显示提供者与作用域；

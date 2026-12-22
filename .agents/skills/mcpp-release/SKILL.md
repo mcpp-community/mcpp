@@ -112,14 +112,14 @@ gh pr create --title "chore: bump version to $NEW_VERSION" --body "..."
 # CI 绿后合入；版本 bump 同样禁止直推 main（见 mcpp-contributing）
 ```
 
-要随这一版发布的 PR，合入前必须有一次全集的 CI。做法是给 PR 打上 `ci:full` 标签（需要测量时加 `ci:bench`），
-然后推送（标签在 push 启动运行时读取）。这样 PR 自己的运行就是全集，结果在 PR 的检查中可见。不要以
-`gh workflow run ci.yml --ref <分支>` 另开一次运行，也不要取消 PR 的运行（见 mcpp-contributing 第 5 节）。
+要随这一版发布的 PR，合入前必须有一次完整集合。改动了版本的 PR 自己的运行就是完整集合（草稿除外），分在主仓库与镜像
+`speak-agent/mcpp-mirror` 两处同时运行，结果在 PR 的检查中可见（见 mcpp-contributing 第 5 节）。
 
-全集运行通过时留下 `verified-<tree>`（设计 2026-11-20 §5.22），它的 `release-form` 作业留下发布的两种形态（artifact `release-openkal`）。
+完整集合通过时留下 `verified-<tree>`，它的 `release-form` 作业留下发布的两种形态（artifact `release-openkal`）。`release.yml` 拒绝
+没有这个标记的树，除非以 `-f unverified=true` 启动。
 版本号的两处、CHANGELOG 与文档中 `@NEXT@` 的替换都在这次运行之前提交：之后的任何改动都改变树，标记随之失效。
-合入（squash）之后 main 的树与被验证的树相同，main 的运行只登记、保存缓存，不再运行测试，**不取消它**。
-合入与打 tag 之间 main 移动过时，发布照常构建，摘要写明原因。
+合入（squash）之后 main 的树与被验证的树相同；main 的运行只构建、保存缓存并把 main 推送到镜像。为让发布先得到机器而取消它时，发布之后
+重新运行它：下一个 PR 的速度取决于它保存的缓存。合入与打 tag 之间 main 移动过时，树没有标记，发布被拒绝。
 
 ### 3. 创建并推送 tag
 

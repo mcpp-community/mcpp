@@ -539,8 +539,9 @@ void seed_xlings_json(const Env& env,
 // the provider's configuration is never read back (design 2026-12-18 D24).
 inline constexpr std::string_view kRegistryRecord = ".mcpp-registry.json";
 
-// The home's mirror, set and read through the provider (`set_index_mirror`, `index_mirror`).
-int config_set_mirror(const Env& env, std::string_view mirror, bool quiet = false);
+// The home's mirror, set and read through the provider (`set_index_mirror`, `index_mirror`); a
+// setting that failed answers with the provider's words.
+std::expected<void, std::string> config_set_mirror(const Env& env, std::string_view mirror);
 // The mirror the home downloads from; empty when it states none.
 std::string configured_mirror(const Env& env);
 

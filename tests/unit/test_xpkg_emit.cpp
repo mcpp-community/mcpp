@@ -84,6 +84,55 @@ UTest what_is_written_is_read{"XpkgEmit/WhatIsWrittenIsRead", [] {
     std::filesystem::remove_all(versionDir, ec);
 }};
 
+// A version directory is a payload when it holds something of the package's own. The provider makes
+// the directory before it fills it, and a file mcpp generates says nothing of what is there: a
+// process that took it for a payload wrote the generated file into it, and every later build found
+// no zlib.h (measured on Windows, four processes over one empty home, 2026-12-22).
+UTest a_generated_file_is_no_payload{"Descriptor/AGeneratedFileIsNoPayload", [] {
+    const auto recipe = [](std::string_view sources, std::string_view includes) {
+        return std::format(R"LUA(package = {{
+    spec = "1", namespace = "compat", name = "z",
+    xpm = {{ linux = {{ ["1.0.0"] = {{ url = "u", sha256 = "h" }} }}, macosx = {{ ["1.0.0"] = {{ url = "u", sha256 = "h" }} }},
+            windows = {{ ["1.0.0"] = {{ url = "u", sha256 = "h" }} }} }},
+    mcpp = {{ schema = "0.1", sources = {{ {} }}, include_dirs = {{ {} }},
+             generated_files = {{ ["mcpp_generated/include/config.h"] = "", ["mcpp_generated/anchor.c"] = "" }},
+             targets = {{ ["z"] = {{ kind = "lib" }} }} }},
+}}
+)LUA", sources, includes);
+    };
+    const auto host = mcpp::toolchain::platform::HostPlatform::current();
+    const auto dir = std::filesystem::temp_directory_path()
+        / std::format("mcpp-payload-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto write = [&](std::string_view relative) {
+        std::filesystem::create_directories((dir / relative).parent_path());
+        std::ofstream(dir / relative) << "\n";
+    };
+    const auto present = [&](const std::string& lua) {
+        return mcpp::pm::descriptor_payload_present(lua, dir, "z", "1.0.0", host);
+    };
+    const auto compiled = recipe(R"("*/z.c")", R"("*", "mcpp_generated/include")");
+    const auto headers  = recipe(R"("mcpp_generated/anchor.c")", R"("*/include")");
+    const auto nothing  = recipe(R"("mcpp_generated/*.c")", R"("mcpp_generated/include")");
+    std::filesystem::create_directories(dir);
+    expect(!present(compiled) && !present(headers)) << "an empty directory";
+    expect(present(nothing)) << "a package that is all generated";
+    write("mcpp_generated/include/config.h");
+    write("mcpp_generated/anchor.c");
+    expect(!present(compiled) && !present(headers)) << "a directory with the generated files alone";
+
+    // What mcpp generated goes before the provider is asked; what it did not stays.
+    write("z-1.0/z.c");
+    expect(present(compiled) && !present(headers));
+    mcpp::pm::withdraw_generated(compiled, dir, "z", "1.0.0", host);
+    expect(!std::filesystem::exists(dir / "mcpp_generated"));
+    expect(std::filesystem::exists(dir / "z-1.0" / "z.c"));
+    write("z-1.0/include/z.h");
+    expect(present(compiled) && present(headers));
+
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}};
+
 UTest rejects_lua_injection{"XpkgEmit/RejectsLuaInjection", [] {
     auto m = minimal_manifest();
     m.package.description = "evil\"injection";

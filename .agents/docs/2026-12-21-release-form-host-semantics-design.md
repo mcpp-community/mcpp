@@ -5,7 +5,7 @@ status: active
 
 # 发布形态的宿主语义：2026.12.22.1 的跨仓库修正
 
-**日期：** 2026-12-21 · **状态：** 已评审，实施中（修订 16） ·
+**日期：** 2026-12-21 · **状态：** 已评审，2026.12.22.1 已发布，后续修正为 2026.12.22.2（修订 17） ·
 **相关规范：** SPEC-004（§3.1.1 链接形态、§9 第 19 条、特性）、SPEC-014（打包）、SPEC-011（并发与等待的报告）、SPEC-016（目标、提供者与工具链载荷的数据）；
 mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）与 `fs.h` 的 `KAL_INFO_EXECUTABLE` ·
 **相关用法：** docs/04、06、10、20、21、30、32 及其中文对照 ·
@@ -32,6 +32,7 @@ mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）�
 | 14 | 2026-12-22 | #1120 并入（§5.11，D18、D19）：映像在 Windows 上对存储之外以路径命名的工具链停在规划。映像中的标准库把 `D:/` 读作卷与根目录、它自己的父目录，`root_path` 却合成 `/`；从编译器向上找存储的遍历以「名字等于 `root_path`」结束，在 `D:/` 处不结束。向上的遍历以「名字是它自己的父目录」结束，根取自路径模块，门禁止路径模块之外的 `root_path`；#1115 所述原因随之更正。以路径命名的工具链在 `--target` 为它本来的目标时编译构建程序（B11、G9、V22） |
 | 15 | 2026-12-22 | 完整 CI 的一个发现：bench 的 mcpp 臂在 home 的构建缓存上测 `cold`。自 2026.11.21.1 起该缓存跨删除的 `target/` 放置工程的单元，种子构建之后的 `cold` 格不编译任何单元（0.36 s，`noop` 为 0.22 s），harness 的不变量（`cold` ≥ 2 倍 `noop`）随机器的快慢时过时不过，此前的发布引擎同样复现。适配器以 `MCPP_BUILD_CACHE=local` 运行每一次 mcpp 构建（B12）。windows-aarch64 的候选用例由转译运行的 PowerShell 取架构，得到 X64，okb 由 x86_64 的运行器运行；改取注册表中系统环境的 `PROCESSOR_ARCHITECTURE`（B12） |
 | 16 | 2026-12-22 | #1122 并入（§5.12，D20）：工作空间中链接形态的陈述者是选中的成员，被另一成员带进构建的成员与第三方包同等，它依赖边上的 `linkage` 被忽略；同一工作空间按 `-p` 与 `--workspace` 构建出两种形态（本机：`-p halo-host` 产出 `libquill.so`，`--workspace` 把它静态链入 `libhalo.so`）。陈述者改为工程：根包与这次构建包含的工作空间成员（B13、V23）。发布版本随之为 2026.12.22.1 |
+| 17 | 2026-12-22 | 2026.12.22.1 发布之后的发现（§5.13，WP-I）：同一进程中两个作用域共用一个目录表，包被装进工作目录（索引清扫中的多数失败）；`statfs` 以根的卷作答，Android 应用沙箱里读到 48 MB；按名字启动的参数上限 516 个字。三处都在 mcpp 之外修正，2026.12.22.2 取用它们，并增加用例 1202；清扫以候选 bundle 在打标签之前进行 |
 | 6 | 2026-12-21 | 实施中的测量写回：V10 在原生与 openkal-musl 的宿主安排下都不成立，os 增加 `fs::remove_tree`（§2 第 9、16 条）；复制的代价按测量写为界（§2 第 13 条）；`config.toml` 的私有模式一处列为例外。#1114 的 mcpp 一侧并入：A1 即 #1113；A4 的机制已测得，构建目录的引擎改为「以角色命名的运行器加映像」（D10、§5.6）；A2、A3 本机不复现，由新发布在索引清扫中的结果决定（WP-H）。配置一侧（B1、C）不在本文。新增 WP-H：mcpp-index 升级到 2026.12.22.1 并清扫验证 |
 
 ## 1. 范围
@@ -667,6 +668,24 @@ e2e 1200「以路径命名的工具链在它本来的目标下编译构建程序
 共享库，Quill 的代码在宿主映像中、没有它的共享库）；被选中的成员与被带入的成员陈述不同形态时被拒绝并点名双方；工作空间
 之外的包的陈述被忽略并警告；e2e 850 的警告文字随之更新。
 
+### 5.13 发布之后的三处修正（修订 17）
+
+**作用域与目录表。** libxlings 在一个进程中只建一次包的目录表。命令行全程只有一个作用域；mcpp 作为库的使用者，
+先后以项目的作用域与 home 的作用域提问。项目的调用之后，home 的调用由项目的索引作答；此时没有项目的存储，存储的
+位置成为相对路径，包被写进工作目录的 `xpkgs/`，mcpp 报告「install path missing after fetch」。条件是注册表已存在、
+项目声明 `[indices]`，且项目的索引也列出向全局索引请求的包。2026.12.22.1 以两个本地索引即可复现。目录表现在随作用域
+重建（xlings#793，2026.12.22.1）；命令行仍只建一次。mcpp 的用例 1202 持有这一条件。
+
+**卷的容量。** openkal-musl 的 `statfs` 打开解析名字的根（通常是 `/`）而舍去名字，独立卷上的目录得到根卷的容量。
+Android 14 的应用沙箱中 `/data` 可用约 13 GB，mcpp 读到 48.0 MB，拒绝下载工具链。现在按名字所在的卷作答
+（openkal-musl 0.31.1），openkal-platform 0.33.8 取用它。
+
+**启动的参数。** okrun 按启动记录启动程序时，参数表是定长的 516 个字；GSL 的 libtool 把全部目标文件交给 `ar`，以状态 127
+结束。参数表按实际个数分配（openkal-image 0.8.5）。
+
+**门。** 三处都由发布之后的索引清扫或真实设备发现。清扫因此移到打标签之前：mcpp-index 的 `validate` 接受 `run:<编号>`，
+安装那次 CI 构建的候选 bundle，它就是发布时原样公布的文件。
+
 ## 6. 实施方案
 
 ### 6.1 工作包与任务
@@ -696,8 +715,8 @@ e2e 1200「以路径命名的工具链在它本来的目标下编译构建程序
 | B4 | 特性的 `include_dirs`：两处解析、键表、`features.cpp` 的合并；七个用例；surface 台账；SPEC-004 v1.39、docs/06 | — | 用例通过；台账的门通过 | ● |
 | B5 | 门：版本文件的改动选择 `full`；V10 通过时的例外清单一行，或改走 `fs::remove_tree` | A5 的结论 | 不带标签而改版本的 PR 运行 `full` | ● |
 | B7 | 构建目录的引擎（D10）：运行器以角色命名、映像为参数；图、动作包装、`${mcpp.self}` 与绑定的读取；e2e 与单元测试 | — | `$HOME` 无 xlings 时映像形态的构建成功 | ● |
-| B8 | #1115：`path_identity` 按宿主规则分解名字（D14，SPEC-020 v1.2 §2.5）；std 预编译读两个流、`precompile_failure_note`（D15）；e2e 1199 与单元测试；CHANGELOG | A7 | 单元测试通过；完整集合中 Windows 腿的 1199 通过 | ◐ |
-| B6 | 收尾：os 0.4.19（6 处）、libxlings `v2026.12.21.2`、版本（2 处）、CHANGELOG；去掉本地的路径依赖；以 gcc 与 llvm 各构建一次；推送、`full` 集合、自审、压缩合入 | B1–B5、B7、B8，E3 | 除「以最新发布构建本树」外全绿 | ○ |
+| B8 | #1115：`path_identity` 按宿主规则分解名字（D14，SPEC-020 v1.2 §2.5）；std 预编译读两个流、`precompile_failure_note`（D15）；e2e 1199 与单元测试；CHANGELOG | A7 | 单元测试通过；完整集合中 Windows 腿的 1199 通过 | ●（mcpp#1112 合入 96a26c21） |
+| B6 | 收尾：os 0.4.19（6 处）、libxlings `v2026.12.21.2`、版本（2 处）、CHANGELOG；去掉本地的路径依赖；以 gcc 与 llvm 各构建一次；推送、`full` 集合、自审、压缩合入 | B1–B5、B7、B8，E3 | 除「以最新发布构建本树」外全绿 | ●（mcpp#1112 合入 96a26c21） |
 
 **WP-C　mcpplibs/mcpp-index**
 
@@ -728,18 +747,29 @@ e2e 1200「以路径命名的工具链在它本来的目标下编译构建程序
 
 | 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
 |---|---|---|---|---|
-| F1 | 合入 #1112 后取消 main 的 CI，运行 release.yml；资源出来后以 gitany 补 GitCode | B6 | 两处资源齐全 | ○ |
-| F2 | xim-pkgindex 的 mcpp 条目合入；重跑 main 的 CI | F1 | main 全绿，含「以最新发布构建本树」（V2） | ○ |
-| F3 | 干净环境的验证 V1、V3、V8、V9、V12；mcpp-index 的 installed-template 检查 | F2 | 逐项记录结果 | ○ |
+| F1 | 合入 #1112 后取消 main 的 CI，运行 release.yml；资源出来后以 gitany 补 GitCode | B6 | 两处资源齐全 | ●（`v2026.12.22.1` 已发布，GitCode 已补） |
+| F2 | xim-pkgindex 的 mcpp 条目合入；重跑 main 的 CI | F1 | main 全绿，含「以最新发布构建本树」（V2） | ●（xim-pkgindex 提供 2026.12.22.1；main 的 CI 50893607948 全绿） |
+| F3 | 干净环境的验证 V1、V3、V8、V9、V12；mcpp-index 的 installed-template 检查 | F2 | 逐项记录结果 | ◐（clean room 11 项通过；余项随 2026.12.22.2） |
 | F4 | 以 speak-agent 评论并关闭 #1113、#1111、#1106；汇总报告 | F3 | — | ○ |
 
 **WP-H　mcpplibs/mcpp-index：升级到 2026.12.22.1 并清扫**
 
 | 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
 |---|---|---|---|---|
-| H1 | 一个 PR：`MCPP_VERSION` 与各处钉版移到 2026.12.22.1，并入 #1114 的「以任一发布清扫」；最低 mcpp 版本只在描述符需要时移动 | F2 | PR 的 CI 通过 | ○ |
-| H2 | 全量清扫（各平台、gcc 与 llvm 两条 Linux 腿、ubuntu-26.04 分片）；逐项记录 #1114 的 A1 至 A4：打包分片、钩子、`mcpp.plugins`、无 xlings 的 `$HOME` | H1 | 全绿；或失败项定位为 mcpp 的缺陷并在本轮修正后重跑 | ○ |
+| H1 | 一个 PR：`MCPP_VERSION` 与各处钉版移到 2026.12.22.1，并入 #1114 的「以任一发布清扫」；最低 mcpp 版本只在描述符需要时移动 | F2 | PR 的 CI 通过 | ◐（mcpp-index#1114；清扫可取候选 bundle：`mcpp_version = run:<编号>`） |
+| H2 | 全量清扫（各平台、gcc 与 llvm 两条 Linux 腿、ubuntu-26.04 分片）；逐项记录 #1114 的 A1 至 A4：打包分片、钩子、`mcpp.plugins`、无 xlings 的 `$HOME` | H1 | 全绿；或失败项定位为 mcpp 的缺陷并在本轮修正后重跑 | ◐（以 2026.12.22.1 清扫：失败归为 §5.13 的两项与两个上游已不存在的包；以 2026.12.22.2 的候选重扫） |
 | H3 | 结果写回 §2 与 #1114；合入；以 speak-agent 评论并关闭 #1114 的 mcpp 一侧 | H2 | — | ○ |
+
+**WP-I　2026.12.22.2**（§5.13）
+
+| 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
+|---|---|---|---|---|
+| I1 | openxlings/xlings#793：目录表随作用域重建；2026.12.22.1 | — | 消费者测试修正前红、修正后绿；标签与索引提供 | ◐（合入 2d660c92） |
+| I2 | openkal-org/openkal-musl 0.31.1；mcpp-index#1134 | — | routing-scratch 修正前红、修正后绿；索引提供 | ◐（合入 9b6bbfc，标签与 GitCode 已补） |
+| I3 | openkal-org/openkal-image 0.8.5；GitCode；xim-pkgindex#2192；mcpp-index#1133 | — | 名字启动的参数用例；索引提供 | ● |
+| I4 | openkal-org/openkal-platform 0.33.8：openkal-musl 0.31.1 与 openkal-image 0.8.5 | I2、I3 | CI 通过；索引提供 | ◐ |
+| I5 | mcpp：libxlings `v2026.12.22.1`，缺省平台 0.33.8，`okrun@0.8.5`，用例 1202，ci-fresh-install 的 xlings 钉版，docs/50 | I1、I4 | `full` 集合全绿 | ◐ |
+| I6 | mcpp-index 以 I5 的候选 bundle 全量清扫，然后打标签 | I5 | 除上游已不存在的包外全绿 | ○ |
 
 **WP-G　独立的 PR**（不在发布的依赖链上，可在任何时候合入）
 
@@ -749,15 +779,15 @@ e2e 1200「以路径命名的工具链在它本来的目标下编译构建程序
 | G4 | mcpp-community/setup-mcpp：声明了 mcpp 的检出（D16） | — | ●（setup-mcpp#4，v1.0.3，`v1` 随之） |
 | G5 | openkal-org/openkal-image 0.8.4：启动记录所指的程序以自己的路径为第一个参数（D17）；发布的二进制、GitCode `xlings-res/okrun`、xim-pkgindex 的 `okrun` 条目；mcpp `builtin.toml` 的入口 `okrun@0.8.4` 随 B6 | — | ●（openkal-image#8 合入 6e3c182；0.8.4 已发布，GitCode 已补，xim-pkgindex#2187） |
 | G2 | openkal-org/openkal-linux：`kal_memory_info` 取 §5.1 的定义（0.28.3） | A2 的定义 | ●（openkal-linux#6 合入 faa87be；0.28.3 已发布，mcpp-index#1116） |
-| B10 | mcpp：拆分 BMI 的监督进程以引擎自己的启动词启动；从包缓存放置的 BMI 删去被替换字节的生产者键（#1119）（§5.10） | B9 | ◐ |
-| B11 | mcpp：名字的根取自路径模块、向上的遍历以「名字是它自己的父目录」结束（六处）、门；以路径命名的工具链在它本来的目标下编译构建程序；SPEC-020 v1.3、SPEC-006 v0.16、docs/20 中英文、CHANGELOG；候选 bundle 的 Windows 用例（§5.11） | B10 | ◐ |
-| B12 | bench：mcpp 臂以 `MCPP_BUILD_CACHE=local` 构建，`cold` 编译每一个单元与依赖源码；bench/SPEC.md 的 `cold` 行、bench/README 中英文；候选用例在 Windows 上取系统环境的架构（修订 15） | — | ◐ |
-| B13 | mcpp：链接形态由工程陈述（`PrepareState::statesLinkForms`：根、选中的成员、被带入的工作空间成员）；SPEC-004 §3.1.1 v1.40；docs/07 §5.4 与 docs/05 中英文；CHANGELOG；e2e 1201、850（§5.12） | — | ◐ |
+| B10 | mcpp：拆分 BMI 的监督进程以引擎自己的启动词启动；从包缓存放置的 BMI 删去被替换字节的生产者键（#1119）（§5.10） | B9 | ●（mcpp#1112） |
+| B11 | mcpp：名字的根取自路径模块、向上的遍历以「名字是它自己的父目录」结束（六处）、门；以路径命名的工具链在它本来的目标下编译构建程序；SPEC-020 v1.3、SPEC-006 v0.16、docs/20 中英文、CHANGELOG；候选 bundle 的 Windows 用例（§5.11） | B10 | ●（mcpp#1112） |
+| B12 | bench：mcpp 臂以 `MCPP_BUILD_CACHE=local` 构建，`cold` 编译每一个单元与依赖源码；bench/SPEC.md 的 `cold` 行、bench/README 中英文；候选用例在 Windows 上取系统环境的架构（修订 15） | — | ●（mcpp#1112） |
+| B13 | mcpp：链接形态由工程陈述（`PrepareState::statesLinkForms`：根、选中的成员、被带入的工作空间成员）；SPEC-004 §3.1.1 v1.40；docs/07 §5.4 与 docs/05 中英文；CHANGELOG；e2e 1201、850（§5.12） | — | ●（mcpp#1112） |
 | G9 | openkal-org/openkal-llvm-runtime：OPENKAL 下 `root_path` 取原样的根（卷与根目录），补丁版本；openkal-platform 的下一版取用（§5.11） | — | ◐（openkal-llvm-runtime#5 合入 e4d0e7c；0.22.3 已发布，GitCode 已补；mcpp-index#1130；openkal-platform 的下一版未取用） |
 | G6 | openkal-org/openkal-linux 0.28.4 与 0.28.5：记录模式的网络与集群格式声明可执行属性、链接与第二个名字（§5.9）；GitCode `mcpp-res/openkal-linux`；mcpp-index 条目 | — | ●（#7 合入 d7353c3、#9 合入 353f2c3，标签与 GitCode 已补；mcpp-index#1121） |
 | G7 | openkal-org/openkal-platform 0.33.6：版本组取 openkal-linux 0.28.5；GitCode、mcpp-index 条目 | G6 发布 | ●（openkal-platform#7 合入 a7c43c8，CI 的修正 #8；mcpp-index#1123） |
 | G8 | openxlings/xlings：door（Linux 上 bundle 的运行器）的清单写明 openkal-linux `>=0.28.5`，发布 2026.12.21.3；GitCode；xim-pkgindex | G6 发布 | ●（xlings#792 合入 0312f3a；xim-pkgindex#2189） |
-| B9 | mcpp：三个 openkal 提供者行的缺省平台 0.33.6（docs/50 中英文、目标行快照、CHANGELOG）；候选 bundle 在 NFSv3 上构建；release-form 与 hermetic 的缓存键写明 xlings 的版本与钉版；「以最新发布构建本树」的时限 80 分钟 | G7 发布 | ◐ |
+| B9 | mcpp：三个 openkal 提供者行的缺省平台 0.33.6（docs/50 中英文、目标行快照、CHANGELOG）；候选 bundle 在 NFSv3 上构建；release-form 与 hermetic 的缓存键写明 xlings 的版本与钉版；「以最新发布构建本树」的时限 80 分钟 | G7 发布 | ●（mcpp#1112） |
 | G3 | mcpplibs/openkal-windows：以 POSIX 语义的删除忽略只读属性 | 仅当 A5 的结论要求 | —（A5 的结论是 `fs::remove_tree`，不需要） |
 
 ### 6.2 依赖与关键路径

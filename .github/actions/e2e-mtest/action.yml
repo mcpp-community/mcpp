@@ -1,10 +1,10 @@
 name: e2e-mtest
 description: >
   mtest for the e2e suite (design 2026-11-08 W8; tests/e2e/mtest.toml): the
-  release .github/versions.env pins (.github/actions/mtest), and the stores main's last
-  successful CI run kept for this host, taken into tests/e2e/.mtest so that
+  release .github/versions.env pins (.github/actions/mtest), and the stores the last full
+  CI run kept for this host, taken into tests/e2e/.mtest so that
   `--shard` divides the suite by measured time and a run orders its tests
-  longest first. Exports E2E_MTEST for run_all.sh. A run with no store of main
+  longest first. Exports E2E_MTEST for run_all.sh. A run with no such store
   divides by count, and its own store becomes the next run's history.
   Every shard computes its own part, so the parts cover the suite only when
   every shard reads the same history and the same coverage map: ci.yml's plan
@@ -22,7 +22,7 @@ inputs:
   history:
     description: >
       the run whose stores are the history (the plan's `history` output);
-      `none` when main has no such run; empty to resolve it here
+      `none` when there is no such run; empty to resolve it here
     required: false
     default: ''
   coverage:
@@ -60,7 +60,7 @@ runs:
       run: |
         git fetch --no-tags --depth=1 origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}" || true
         git fetch --no-tags --deepen=1 origin || true
-    - name: The stores of main's last CI run
+    - name: The stores of the last full CI run
       id: history
       shell: bash
       env:
@@ -70,19 +70,19 @@ runs:
       run: |
         set -euo pipefail
         # main's, or the run it registered (design 2026-11-20 §5.22)
-        [ -n "$RUN" ] || RUN=$(bash .github/tools/main_run.sh)
+        [ -n "$RUN" ] || RUN=$(bash .github/tools/tested_run.sh)
         [ -n "$RUN" ] || RUN=none
         echo "run=$RUN" >> "$GITHUB_OUTPUT"
-        if [ "$RUN" = none ]; then echo "no successful run of main: the suite is divided by count"; exit 0; fi
+        if [ "$RUN" = none ]; then echo "no full run kept its records: the suite is divided by count"; exit 0; fi
         rm -rf "$RUNNER_TEMP/e2e-stores"
         bash .github/tools/run_artifacts.sh "$RUN" "e2e-store-$HOST-*" "$RUNNER_TEMP/e2e-stores"
         if [ ! -d "$RUNNER_TEMP/e2e-stores" ]; then
-          echo "main's run $RUN kept no store for $HOST: the suite is divided by count"; exit 0
+          echo "run $RUN kept no store for $HOST: the suite is divided by count"; exit 0
         fi
         for store in "$RUNNER_TEMP"/e2e-stores/*/; do
           (cd tests/e2e && "$E2E_MTEST" store import --from "$store")
         done
-        echo "history of main's run $RUN: $(ls "$RUNNER_TEMP/e2e-stores" | wc -l) store(s)"
+        echo "history of run $RUN: $(ls "$RUNNER_TEMP/e2e-stores" | wc -l) store(s)"
     # The coverage map of the last nightly measurement (e2e-coverage.yml), on
     # the host it was measured on: the sources each test's run executed there.
     # What only another host runs (a Windows branch) runs on no Linux test, so
@@ -97,9 +97,11 @@ runs:
       run: |
         set -euo pipefail
         if [ -z "$RUN" ]; then
-          RUN=$(gh run list -R "$GITHUB_REPOSITORY" --workflow e2e-coverage.yml --status success --limit 1 \
-                  --json databaseId -q '.[0].databaseId')
-          [ -n "$RUN" ] || RUN=none
+          # The map is measured nightly in the mirror (.github/ci.toml).
+          mirror=$(sed -n 's/^mirror *= *"\([^"]*\)".*/\1/p' .github/ci.toml)
+          RUN=$(gh run list -R "$mirror" --workflow e2e-coverage.yml --status success --limit 1 \
+                  --json databaseId -q '.[0].databaseId // empty' || true)
+          if [ -n "$RUN" ]; then RUN="$mirror@$RUN"; else RUN=none; fi
         fi
         echo "run=$RUN" >> "$GITHUB_OUTPUT"
         if [ "$RUN" = none ]; then echo "no coverage map: every test is affected"; exit 0; fi

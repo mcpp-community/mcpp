@@ -18,7 +18,7 @@ superseded_by: 2026-09-07-....md  # when status is superseded
 ---
 ```
 
-382 records.
+383 records.
 
 ## By subject
 
@@ -189,6 +189,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### test
 
+- [本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合](2026-12-22-round-closing-and-ci-architecture-design.md) — active
 - [生态的测试与 CI 方案：mtest 的框架与运行控制、mcpp 自身的测试系统、CI 的形态（mcpp#986、#976、#927、#802）](2026-11-20-test-architecture-upgrade-design.md) — active
 
 ### toolchain
@@ -224,6 +225,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### 2026-12
 
+- [本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合](2026-12-22-round-closing-and-ci-architecture-design.md) — active
 - [发布形态的宿主语义：2026.12.22.1 的跨仓库修正](2026-12-21-release-form-host-semantics-design.md) — active
 - [生态架构升级：镜像发布、libxlings 与来源身份](2026-12-18-image-release-libxlings-and-source-identity-design.md) — active
 - [包实例的身份：可赋值宏与构建程序的环境](2026-12-08-package-identity-defines-and-program-env-design.md) — active

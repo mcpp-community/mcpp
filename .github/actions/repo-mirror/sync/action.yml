@@ -1,0 +1,34 @@
+name: repo-mirror sync
+description: >
+  Pushes the commit that is checked out to a branch of the mirror (../README.md). Check out with
+  `fetch-depth: 0` before it: GitHub takes no push of a shallow history. With lanes configured it
+  also removes the mirror's branches of shared sets that are over. In any repository but
+  [repositories] main it does nothing.
+
+inputs:
+  key:
+    description: the private half of the mirror's deploy key
+    required: true
+  branch:
+    description: the mirror's branch
+    required: false
+    default: main
+  config:
+    description: the configuration
+    required: false
+    default: .github/ci.toml
+  token:
+    description: a token, which reads GitHub's host keys
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REPO_MIRROR_KEY: ${{ inputs.key }}
+        GH_TOKEN: ${{ inputs.token }}
+        CONFIG: ${{ inputs.config }}
+        BRANCH: ${{ inputs.branch }}
+      run: python3 "$GITHUB_ACTION_PATH/../repo_mirror.py" sync --config "$CONFIG" --branch "$BRANCH"

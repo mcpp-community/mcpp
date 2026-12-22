@@ -1078,6 +1078,8 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                 .description("Show or change the configuration")
                 .option(cl::Option("mirror").takes_value().value_name("CN|GLOBAL|auto")
                     .help("Where downloads come from first"))
+                .option(cl::Option("yes").short_name('y')
+                    .help("Confirm a change of the machine's xlings' mirror in advance"))
                 .option(cl::Option("cache-unused-days").takes_value().value_name("days")
                     .help("Collect cache entries unused this long (default 30)"))
                 .option(cl::Option("keep-days").takes_value().value_name("days")

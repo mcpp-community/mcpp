@@ -24,7 +24,9 @@ name: ci-bootstrap
 # does not know, drops it and exits 0 (2026.9.24.1 against
 # `[test] windows_code_page`); under --strict that is an error.
 #
-# No cache, on purpose: the subject is a fresh clone.
+# No cache, on purpose: the subject is a fresh clone. That made these the longest jobs of every
+# full set, 38 and 56 minutes, so they run weekly (ci-weekly.yml; design 2026-12-22, D7), and by hand
+# when a change moves the pin.
 
 on:
   workflow_call:

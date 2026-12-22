@@ -2110,25 +2110,25 @@ std::string configured_mirror(const Env& env) {
     return r ? r->value("mirror", std::string{}) : std::string{};
 }
 
-int config_set_mirror(const Env& env, std::string_view mirror, bool quiet) {
-    if (mirror.empty()) return 0;
+std::expected<void, std::string> config_set_mirror(const Env& env, std::string_view mirror) {
+    if (mirror.empty()) return {};
     // A registry not made yet takes the mirror when it is made, and its first fetch goes there.
     if (env.binary.empty() && !inprocess::holds_home(env.home)) {
         auto statement = recorded_statement_(env.home);
         statement.mirror = std::string(mirror);
         record_statement_(env.home, statement);
-        return 0;
+        return {};
     }
     auto r = capability_record(env, "set_index_mirror", {{"mirror", std::string(mirror)}}, "index_mirror");
-    if (!r && !quiet) mcpp::log::warn("xlings", std::format("the mirror was not set: {}", r.error()));
+    if (!r) return std::unexpected(r.error());
     // The record follows a made registry: a later change of the indexes brings it forward with the
     // mirror it has, not the one recorded before.
-    if (r && env.binary.empty()) {
+    if (env.binary.empty()) {
         auto statement = recorded_statement_(env.home);
         statement.mirror = std::string(mirror);
         record_statement_(env.home, statement);
     }
-    return r ? 0 : 1;
+    return {};
 }
 
 void set_upstreams(const Env& env, std::span<const mcpp::provider::Upstream> upstreams) {

@@ -4,6 +4,50 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.22.2] - 2026-12-22
+
+### Fixed
+
+- A package that both a project's index and the home's list is installed in the home when the home's is
+  asked for (mcpp#1114). The library mcpp installs through kept the catalog of the first scope it was
+  asked in: after a package of the project's own index, a package of the default index was looked up in
+  the project's, had no store to go to, and was written to `xpkgs` of the working directory; the build
+  stopped with "install path missing after fetch". The catalog follows the scope of each call
+  (libxlings 2026.12.22.1).
+- The free space mcpp reads before a download is that of the volume the home lies on, in the released
+  image too. It was that of `/`: in Termux and other Android apps, and wherever the home is a volume of
+  its own, a toolchain was refused for lack of space that was there (openkal-musl 0.31.1, through
+  `mcpplibs.openkal-platform@0.33.8`, which a `<arch>-openkal` target without a stated platform takes).
+- A tool of the registry started by its name takes as many arguments as it is given. More than about
+  500 ended with status 127, as an archiver given every object of a large library (okrun 0.8.5).
+- A package whose recipe generates files is installed when its directory is there and empty, as an
+  interrupted install leaves it, or as another mcpp is about to fill it. The generated files counted
+  as the package: mcpp wrote them into that directory, the package was never installed, and every
+  later build of the home failed for a missing header (`zlib.h`). Such a home repairs itself at the
+  next build (SPEC-001 §10.3).
+- `mcpp pack --pkg-format dir -o <directory>/<name>` writes the tree to that place. It took the name
+  only and wrote the tree below `target/dist`, without saying so. A directory at that place which
+  `mcpp pack` did not write is refused before the build and kept (SPEC-014 §1.4).
+- On Windows a project cross-built for Linux with GCC (`--target x86_64-linux-musl`) is linked by the
+  toolchain's own linker. mcpp asked for `lld`, which that toolchain does not hold: the link took
+  whatever `ld.lld` was on `PATH`, one without zlib refused every build with debug information (the
+  default profile), and a machine without one could not link.
+
+### Changed
+
+- `mcpp self config --mirror` works in a home that reuses the machine's xlings, after a confirmation:
+  it states that xlings' home, the present value and the new one, and asks `[y/N]`; `-y` (`--yes`)
+  confirms in advance. Without a terminal and without `-y` it is refused as before
+  (`provider-not-owned`), and a value that is in effect already succeeds without a change
+  (docs/25).
+
+### Repository
+
+- `release.yml` refuses a tree that no full set of `ci.yml` verified, naming the two ways on; the input
+  `unverified` releases it on the word of its candidates (docs/92). The full set runs in two
+  repositories at once, a push to main tests nothing, and what CI runs where is stated in
+  `.github/ci.toml`.
+
 ## [2026.12.22.1] - 2026-12-22
 
 ### Fixed

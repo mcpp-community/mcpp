@@ -488,9 +488,15 @@ The operations on the home itself are its xlings':
 | | builtin | xlings |
 |---|---|---|
 | creating and upgrading the home | mcpp, through the library | xlings |
-| the mirror | `mcpp self config --mirror` | refused (`provider-not-owned`), naming `xlings config --mirror` |
+| the mirror | `mcpp self config --mirror` | the same command, after a confirmation: a prompt on a terminal, `-y` elsewhere *(mcpp 2026.12.22.2+)* |
 | collecting the store | `mcpp cache gc` | `mcpp cache gc` names `xlings self clean` |
 | `[xlings] upstream`, `[index.repos.<a provider index>]` | used | not used, said each run (`upstream-not-applicable`) |
+
+The mirror of the machine's xlings belongs to every program that uses it. `mcpp self
+config --mirror` therefore states that home, the present value and the new one, and asks
+`[y/N]`; `-y` confirms in advance, and without a terminal the command is refused
+(`provider-not-owned`) unless `-y` is given. A value that is in effect already changes
+nothing. With mcpp's own registry the command asks nothing, and `-y` has no effect.
 
 A failure of the reused xlings ends with what xlings said, `mcpp self doctor`,
 and `mcpp self init --provider builtin`: an install it failed in its home is

@@ -13,14 +13,22 @@ on:
     inputs:
       # The set of cases (ci.yml's changes job): `pr` runs the tests the
       # change affects (`mcpp test --since`), `full` every test.
+      # `main` builds the tests and mcpp, and saves what they compiled.
       set:
         type: string
         default: full
+      image:
+        type: string
+        default: macos-15
+      # The caches the run saves (ci.yml's changes job): empty for none.
+      writes:
+        type: string
+        default: ''
 
 jobs:
   macos-xlings-llvm:
-    name: macOS ARM64 — xlings LLVM end-to-end (${{ matrix.image }})
-    # Two images: macos-15, the image every other macOS job uses, and macOS 27,
+    name: macOS ARM64 — xlings LLVM end-to-end (${{ inputs.image }})
+    # Called for two images: macos-15, the image every other macOS job uses, and macOS 27,
     # the newest macOS release. The newest release is where a change of the SDK,
     # the system libc++ headers or the loader first shows; the packaged binaries
     # carry minos=14.0, and ci-fresh-install covers that floor.
@@ -30,17 +38,8 @@ jobs:
     # a job naming one waits for a runner that never comes. The "System info"
     # step prints the OS the label delivered.
     #
-    # Both images run on every pull request: while the line was on LLVM 22.1.8
-    # the xcode-27 leg was known red (#669, the arm64e.x1 .tbd stubs, gated
-    # behind an input so a PR that could not fix it held no green slot) — the
-    # 23.1.3 line move removed that cause, and a change can change the outcome
-    # here again.
-    # The newest image is a checkpoint's (`full`), not each push's (design 2026-11-20 §7.2).
-    strategy:
-      fail-fast: false
-      matrix:
-        image: ${{ fromJSON(inputs.set == 'full' && '["macos-15", "xcode-27"]' || '["macos-15"]') }}
-    runs-on: ${{ matrix.image }}
+    # The newest image is a full set's (`macos-27` of .github/ci.toml), not each push's.
+    runs-on: ${{ inputs.image }}
     # The C++ e2e programs run in this job (tests/e2e/*/, design 2026-11-12
     # section 5.9); a change to tests/support runs them all, measured at 40
     # minutes on xcode-27.
@@ -56,7 +55,7 @@ jobs:
           sw_vers
           # `xcode-27` names an Xcode, not an OS, and the image changed its base
           # OS once already; the leg exists for macOS 27, so it says so or fails.
-          if [ "${{ matrix.image }}" = xcode-27 ]; then
+          if [ "${{ inputs.image }}" = xcode-27 ]; then
             major=$(sw_vers -productVersion | cut -d. -f1)
             [ "$major" = 27 ] || { echo "::error::xcode-27 delivered macOS $(sw_vers -productVersion), not 27"; exit 1; }
           fi
@@ -65,7 +64,8 @@ jobs:
 
       - uses: ./.github/actions/setup-macos-llvm
         with:
-          image: ${{ matrix.image }}
+          image: ${{ inputs.image }}
+          compiled: tests-${{ inputs.image }}
 
       - name: Inspect LLVM package structure
         run: |
@@ -319,14 +319,15 @@ jobs:
       - name: Unit + integration tests via `mcpp test`
         uses: ./.github/actions/mcpp-unit
         with:
-          name: ${{ matrix.image }}
+          name: ${{ inputs.image }}
           # -O0 without debug information (mcpp.toml `[profile.ci]`): the
           # package's default is release, and its tests took twice the compiler
           # time with it (design 2026-11-14 §6).
           profile: ci
-          history: ${{ matrix.image }}
+          history: ${{ inputs.image }}
           since: ${{ env.MCPP_TEST_SINCE }}
-          patterns: ${{ (matrix.image == 'xcode-27' && inputs.set == 'pr') && 'unit e2e/basics e2e/build e2e/macos e2e/modules e2e/runtime e2e/toolchain' || '' }}
+          no-run: ${{ inputs.set == 'main' }}
+          patterns: ${{ (inputs.image == 'xcode-27' && inputs.set == 'pr') && 'unit e2e/basics e2e/build e2e/macos e2e/modules e2e/runtime e2e/toolchain' || '' }}
 
       # WS8: this host's row of docs/01 and docs/20 is checked against the
       # one answer the resolver gives (`self env --format json`).
@@ -403,6 +404,7 @@ jobs:
       # half of a lane written for a host is the half that host never
       # exercises.
       - name: "Graphics: the offscreen example builds on this host"
+        if: inputs.set != 'main'
         shell: bash
         run: |
           set -e
@@ -456,6 +458,7 @@ jobs:
       # the xlings store, not in `/usr/local/share/vulkan/icd.d`, and naming the
       # file is the one form that does not depend on where the loader looks.
       - name: "Graphics: the offscreen example RUNS on MoltenVK"
+        if: inputs.set != 'main'
         shell: bash
         run: |
           set -e
@@ -488,6 +491,7 @@ jobs:
       # $MCPP = /tmp/mcpp-fresh) builds & runs a real external C++ project —
       # xlings (openxlings/xlings ships its own mcpp.toml).
       - name: "Integration: mcpp builds & runs xlings (openxlings/xlings)"
+        if: inputs.set != 'main'
         env:
           XLINGS_NON_INTERACTIVE: '1'
         run: |
@@ -503,3 +507,11 @@ jobs:
           "$MCPP" self config --mirror GLOBAL
           "$MCPP" build
           "$MCPP" run
+
+      # A failed test loses nothing of what was compiled.
+      - name: Keep what this job compiled
+        if: ${{ !cancelled() && inputs.writes != '' }}
+        uses: ./.github/actions/compile-cache
+        with:
+          step: save
+          name: tests-${{ inputs.image }}

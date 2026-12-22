@@ -15,24 +15,26 @@ description: >
 
   `target/` is no longer cached. A restored `target/` made no build
   incremental: on an exact hit ninja still ran 830 of 830 edges, while the
-  caches themselves were up to 3.3 GB each.
+  caches themselves were up to 3.3 GB each. What was compiled is kept by its content
+  (.github/actions/compile-cache).
 
 inputs:
   xlings-version:
-    description: xlings release to bootstrap from, or latest
+    description: another xlings than the one .github/ci.toml pins
     required: false
-    # The newest release: the package index serves a client only at or above its floor
-    # (xim-pkgindex `index-compat.json`, `requires.xlings.min`), which never exceeds the newest
-    # xlings. Measured: a pinned 2026.12.5.3 fell below the floor and the index answered from an
-    # older snapshot without the newest mcpp. mcpp links libxlings and pins no xlings program; the
-    # bootstrap's own pin is the mcpp of .xlings.json.
-    default: 'latest'
+    default: ''
   save-xlings-cache:
     description: >
       Save ~/.xlings at the end of the job (true or false). One job per host writes it, the build
       job of .github/workflows/build.yml on a push to main (rule R3); every other job restores.
     required: false
     default: 'false'
+  compiled:
+    description: >
+      The compile cache the lane starts from (.github/actions/compile-cache `name`); `none` for a
+      lane that must compile everything.
+    required: false
+    default: build
 
 outputs:
   sandbox-key:
@@ -48,18 +50,15 @@ outputs:
 runs:
   using: composite
   steps:
-    # xlings first: its resolved release is part of the sandbox key below.
-    # openxlings/setup-xlings installs a release (the openkal bundle, or the archive of an older
-    # one), skips it when the restored home already holds it, and keeps ~/.xlings in the Actions
-    # cache by OS, architecture, release and the .xlings.json pin; `cache-save` keeps one writer.
+    # xlings first: its release is part of the sandbox key below. ~/.xlings is kept by system,
+    # architecture, release and the .xlings.json pin; `cache-save` keeps one writer.
     - name: Set up xlings
       id: xlings
-      uses: openxlings/setup-xlings@v1
+      uses: ./.github/actions/setup-xlings
       with:
         version: ${{ inputs.xlings-version }}
-        cache: 'true'
-        cache-save: ${{ inputs.save-xlings-cache }}
         cache-key: ci-${{ hashFiles('.xlings.json') }}
+        cache-save: ${{ inputs.save-xlings-cache }}
 
     # NOTE: the "-ci-" segment keeps this lineage disjoint from release.yml's
     # "-release-" caches. A bare "mcpp-sandbox-<os>-" restore prefix used to
@@ -69,24 +68,32 @@ runs:
       id: sandbox
       uses: actions/cache/restore@v4
       with:
-        path: ~/.mcpp
+        # The payloads and the indexes. What was compiled is a cache of its own (compile-cache),
+        # which a new sandbox leaves valid.
+        path: |
+          ~/.mcpp/*
+          !~/.mcpp/build-cache
         # `runner.arch` is part of every key: the caches hold installed binaries, and keyed on
         # `runner.os` alone `ubuntu-24.04-arm` restored what `ubuntu-24.04` stored
         # (`cannot execute binary file: Exec format error`, the first arm Linux run).
-        # ci.yml is part of the key because it names the toolchains the build
-        # job installs before it saves (`prewarm`): a sandbox saved under an
-        # unchanged key would never gain one added there.
-        # THE PREFIX IS `ci2`, NOT `ci` (2026-11-26). restore-keys hands the
-        # latest sandbox saved under the old prefix to every new key, and a run
-        # whose jobs fail saves nothing: after the index republished glibc 2.44.3
-        # at packaging revision 5, the restored sandbox kept revision 4, so an own
-        # home that inherits from it installed revision 5 beside a binding that
-        # names revision 4's path (`binding-own-home/200`), and every pack leg
-        # installed it again (test 992 reached its 600 s). A new prefix starts
-        # one sandbox from nothing, which installs what the index holds now.
-        key: mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci2-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('mcpp.toml', '.xlings.json', '.github/workflows/ci.yml') }}
+        # ci.toml is part of the key because it names the toolchains the build job installs before
+        # it saves: a sandbox saved under an unchanged key would never gain one added there.
+        # THE XLINGS RELEASE IS PART OF EVERY PREFIX: the bootstrap keeps in its registry a copy of
+        # the xlings it found, which starts only the image of its own release in $HOME, so a home
+        # restored under another one failed its index refresh (exit 127, 2026-12-21).
+        # A new prefix (`ci3`) starts from nothing: restore-keys hand the latest sandbox to every
+        # new key, and one kept glibc 2.44.3 at revision 4 after the index published revision 5
+        # (2026-11-26).
+        key: mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci3-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('mcpp.toml', '.xlings.json', '.github/ci.toml') }}
         restore-keys: |
-          mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci2-xl${{ steps.xlings.outputs.version }}-
+          mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci3-xl${{ steps.xlings.outputs.version }}-
+
+    - name: What was compiled before
+      if: inputs.compiled != 'none'
+      uses: ./.github/actions/compile-cache
+      with:
+        step: restore
+        name: ${{ inputs.compiled }}
 
     - name: Bootstrap mcpp via xlings
       shell: bash

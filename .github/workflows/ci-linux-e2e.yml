@@ -39,11 +39,15 @@ on:
         description: the run whose coverage map the plan read (`none` for none); empty to resolve it
         type: string
         default: ''
+      # The caches the run saves (ci.yml's changes job): empty for none.
+      writes:
+        type: string
+        default: ''
 
 jobs:
   e2e:
     name: e2e ${{ matrix.shard }}/${{ inputs.count }} (linux x86_64, self-host)
-    if: inputs.work
+    if: inputs.work && inputs.set != 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -174,6 +178,7 @@ jobs:
   # failed. mcpp measures what the filesystem does and publishes by it.
   nfs:
     name: e2e nfs (NFSv3 home and project)
+    if: inputs.set != 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -235,6 +240,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────
   baremetal:
     name: bare-metal e2e (riscv64-none-elf + cortex-m, qemu)
+    if: inputs.set != 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -373,6 +379,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────
   android:
     name: android e2e (NDK rows + x86_64 emulator)
+    if: inputs.set != 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -468,11 +475,11 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      # The newest xlings: the index serves a client only at or above its floor, which never
-      # exceeds the newest release.
       - name: Install xlings
         id: xlings
-        uses: openxlings/setup-xlings@v1
+        uses: ./.github/actions/setup-xlings
+        with:
+          cache-key: hermetic-${{ hashFiles('.xlings.json') }}
 
       # Payload cache (downloads only — the container still has no host
       # toolchain, which is the property under test). The key names the xlings
@@ -486,10 +493,18 @@ jobs:
         id: hermetic-cache
         uses: actions/cache/restore@v4
         with:
-          path: ~/.mcpp
-          key: mcpp-hermetic2-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('.xlings.json') }}-${{ hashFiles('mcpp.toml', '.github/workflows/ci-linux-e2e.yml') }}
+          path: |
+            ~/.mcpp/*
+            !~/.mcpp/build-cache
+          key: mcpp-hermetic3-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('.xlings.json') }}-${{ hashFiles('mcpp.toml', '.github/workflows/ci-linux-e2e.yml') }}
           restore-keys: |
-            mcpp-hermetic2-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('.xlings.json') }}-
+            mcpp-hermetic3-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('.xlings.json') }}-
+
+      # What the sandbox's compilers made here before; no host compiler wrote any of it.
+      - uses: ./.github/actions/compile-cache
+        with:
+          step: restore
+          name: hermetic
 
       - name: Bootstrap the released mcpp
         run: |
@@ -515,6 +530,7 @@ jobs:
           echo "MCPP=$MCPP" >> "$GITHUB_ENV"
 
       - name: "issue #195 reproduction: manifest llvm toolchain, fresh"
+        if: inputs.set != 'main'
         run: |
           cd "$(mktemp -d)"
           "$MCPP" new hello195
@@ -524,6 +540,7 @@ jobs:
           "$MCPP" run
 
       - name: Hermetic llvm e2e subset
+        if: inputs.set != 'main'
         run: |
           export PATH="$HOME/.xlings/subos/current/bin:$PATH"
           export MCPP
@@ -536,6 +553,7 @@ jobs:
       # line it prints only when it ran to the end, and to the line of the step
       # that runs a program (#641).
       - name: "C++ runtime e2e that needs llvm (663, 690, 696, 700)"
+        if: inputs.set != 'main'
         run: |
           set -o pipefail
           export PATH="$HOME/.xlings/subos/current/bin:$PATH"
@@ -568,12 +586,15 @@ jobs:
       # they run here. The bootstrap drives `mcpp test` so that the test build reuses the build of
       # the step above; the mcpp under test is that build's binary (MCPP_BIN_MCPP). Each case is
       # held to its `ok` line: a skip or a failure fails the step.
+      # The mcpp built above, and the tests with `ci`: with the default profile and the package's
+      # program this step compiled mcpp a second time, 718 s (2026-12-21).
       - name: "Compile database e2e that needs llvm (e2e/cdb, suite toolchains)"
+        if: inputs.set != 'main'
         run: |
           set -o pipefail
           export PATH="$HOME/.xlings/subos/current/bin:$PATH"
           log="$RUNNER_TEMP/cdb-toolchains.log"
-          "$MCPP_BOOT" test e2e/cdb --case toolchains 2>&1 | tee "$log"
+          MCPP_BIN_MCPP="$MCPP" "$MCPP_BOOT" test e2e/cdb --case toolchains --profile ci --no-programs 2>&1 | tee "$log"
           for line in \
               "  ok   toolchains/783 cdb switches whole with the configuration" \
               "  ok   toolchains/784 cdb replays from its directory" \
@@ -583,11 +604,20 @@ jobs:
             grep -qxF "$line" "$log" || { echo "::error::e2e/cdb toolchains did not print: $line"; exit 1; }
           done
 
+      - name: Keep what this job compiled
+        if: ${{ !cancelled() && inputs.writes != '' }}
+        uses: ./.github/actions/compile-cache
+        with:
+          step: save
+          name: hermetic
+
       # Last, so that the payloads the steps above installed are in it. This job
       # is the one writer of its cache, on main only (R3).
       - name: Save mcpp sandbox payloads
-        if: ${{ github.event_name == 'push' && steps.hermetic-cache.outputs.cache-hit != 'true' }}
+        if: ${{ inputs.writes == 'all' && steps.hermetic-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
-          path: ~/.mcpp
+          path: |
+            ~/.mcpp/*
+            !~/.mcpp/build-cache
           key: ${{ steps.hermetic-cache.outputs.cache-primary-key }}

@@ -41,6 +41,7 @@ concurrency:
 
 jobs:
   candidate:
+    if: github.repository == 'mcpp-community/mcpp'
     name: candidate mcpp (windows x64)
     runs-on: windows-latest
     timeout-minutes: 45

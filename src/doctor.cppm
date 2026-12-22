@@ -107,9 +107,10 @@ export int store_dedupe(bool apply);
 // retention of the shared build cache and of a project's build directories,
 // in config.toml. Negative values are refused; 0 keeps everything.
 // `--update-notice true|false`: `[notices] update` (design 2026-12-18 §5.15).
+// `confirmed` (`-y`): a change of the mirror of the machine's xlings asks nothing.
 export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays = {},
                        std::optional<std::int64_t> keepDays = {}, bool json = false,
-                       std::optional<bool> updateNotice = {});
+                       std::optional<bool> updateNotice = {}, bool confirmed = false);
 
 } // namespace mcpp::doctor
 
@@ -154,6 +155,7 @@ import mcpp.diag;
 import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.provider.network;
+import mcpp.ui.terminal;
 import mcpplibs.os.fs;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
@@ -2311,8 +2313,51 @@ int store_dedupe(bool apply) {
     return failed == 0 ? 0 : 1;
 }
 
+// The mirror of a reused home is that xlings' (design 2026-12-22 §5.1): every program that uses it
+// sees the change, so it is made only when the user agrees, at the prompt or with `-y`.
+int set_reused_mirror(const mcpp::config::GlobalConfig& cfg, mcpp::provider::Provider& provider,
+                      const std::string& mirror, bool confirmed) {
+    const auto home = mcpp::home::spelling(cfg.xlingsHome());
+    const auto now  = provider.mirror();
+    if (now == mirror) {
+        mcpp::ui::status("Configured", std::format("the mirror of the machine's xlings ({}) is {} already", home, now));
+        return 0;
+    }
+    if (!confirmed && !(mcpp::ui::terminal::input_is_terminal()
+                        && mcpp::ui::terminal::is_terminal(mcpp::ui::terminal::Stream::Err))) {
+        mcpp::build::refusal::record(mcpp::build::refusal::Code::ProviderNotOwned);
+        mcpp::ui::error(std::format(
+            "the mirror is the machine's xlings', whose home {} is this home's provider [provider-not-owned]\n"
+            "       Every program that uses that xlings sees the change. Confirm it: mcpp self config --mirror {} -y\n"
+            "       or set it there: xlings config --mirror {}", home, mirror, mirror));
+        return 2;
+    }
+    if (!confirmed) {
+        mcpp::ui::terminal::write(mcpp::ui::terminal::Stream::Err, std::format(
+            "      Mirror This home uses the machine's xlings, home {}\n"
+            "             {} -> {}, for every program that uses that xlings\n"
+            "      Change it? [y/N]: ", home, now.empty() ? "not stated" : now, mirror));
+        std::string answer;
+        std::getline(std::cin, answer);
+        while (!answer.empty() && (answer.back() == '\r' || answer.back() == ' ')) answer.pop_back();
+        answer = upper_ascii(std::move(answer));
+        if (answer != "Y" && answer != "YES") {
+            mcpp::ui::status("Unchanged", std::format("the mirror of the machine's xlings is {}",
+                                                      now.empty() ? "not stated" : now));
+            return 1;
+        }
+    }
+    if (auto set = provider.set_mirror(mirror); !set) {
+        mcpp::ui::error(std::format("the machine's xlings ({}) did not take the mirror {}: {}", home, mirror, set.error()));
+        return 1;
+    }
+    mcpp::ui::status("Configured", std::format("the mirror of the machine's xlings ({}) = {}", home, mirror));
+    return 0;
+}
+
 int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
-                       std::optional<std::int64_t> keepDays, bool json, std::optional<bool> updateNotice) {
+                       std::optional<std::int64_t> keepDays, bool json, std::optional<bool> updateNotice,
+                       bool confirmed) {
     if (cacheUnusedDays || keepDays || updateNotice) {
         auto cfg = mcpp::config::load_or_init(/*quiet=*/false, {}, {},
                                               mcpp::config::Initialization::Local);
@@ -2383,18 +2428,9 @@ int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
         return 0;
     }
 
-    // The mirror of a reused home is that xlings' (design 2026-12-18 §5.13): mcpp reads it and
-    // writes the command that changes it.
-    if (cfg->reused) {
-        mcpp::build::refusal::record(mcpp::build::refusal::Code::ProviderNotOwned);
-        mcpp::ui::error(std::format(
-            "the mirror is the machine's xlings', whose home {} is this home's provider [provider-not-owned]\n"
-            "       Set it there: xlings config --mirror {}", mcpp::home::spelling(cfg->xlingsHome()), mirror));
-        return 2;
-    }
-    auto rc = mcpp::provider::open(env)->set_mirror(mirror, /*quiet=*/true);
-    if (rc != 0) {
-        mcpp::ui::error(std::format("failed to set xlings mirror to {}", mirror));
+    if (cfg->reused) return set_reused_mirror(*cfg, *mcpp::provider::open(env), mirror, confirmed);
+    if (auto set = mcpp::provider::open(env)->set_mirror(mirror); !set) {
+        mcpp::ui::error(std::format("failed to set xlings mirror to {}: {}", mirror, set.error()));
         return 1;
     }
     if (infer) {

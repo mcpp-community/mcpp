@@ -1,0 +1,18 @@
+name: repo-mirror check
+description: >
+  Holds the configuration and the workflows together (../README.md, "What `check` holds"). It reads
+  the checkout and nothing else.
+
+inputs:
+  config:
+    description: the configuration
+    required: false
+    default: .github/ci.toml
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+      run: python3 "$GITHUB_ACTION_PATH/../repo_mirror.py" check --config "$CONFIG"

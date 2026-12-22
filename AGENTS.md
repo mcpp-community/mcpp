@@ -95,6 +95,13 @@ MCPP=<abs path of fresh mcpp> bash tests/e2e/<NNN>_<sentence>.sh
   labelled `ci:canaries` (`canaries.yml`). A row states `ok`, `fails` with its reason, or `n/a`; a
   cell that differs either way fails, and a change of behaviour corrects its row.
 
+- [`.github/ci.toml`](.github/ci.toml) states what CI runs where, and with which xlings. An ordinary pull
+  request runs the tests its change affects; a push to main compiles, saves the caches and tests nothing; the
+  full set runs for a pull request that changes the version, one labelled `ci:full`, or by hand, half of it in
+  the mirror `speak-agent/mcpp-mirror`. What a job does follows from `ci.yml`'s `changes` and `lanes`, never from the
+  event's name. [`repo-mirror`](.github/actions/repo-mirror/README.md) keeps the mirror, splits
+  the set, and holds the file and the workflows together (`python3 .github/actions/repo-mirror/repo_mirror.py check`).
+
 ## 6. Change workflow
 
 - Every change goes through a pull request from a branch; `main` is never pushed to directly.
@@ -102,6 +109,7 @@ MCPP=<abs path of fresh mcpp> bash tests/e2e/<NNN>_<sentence>.sh
   emoji or attribution trailers. Documentation is academic and declarative, and states only what is
   implemented ([docs style](.agents/skills/mcpp-docs-style/SKILL.md)).
 - One pull request does one thing; all required checks pass before merge.
-- A release changes `mcpp.toml` and `modules/versioning/src/version.cppm` in one commit;
+- A release is of a tree a full set verified; `release.yml` refuses another. It changes `mcpp.toml`
+  and `modules/versioning/src/version.cppm` in one commit;
   `.xlings.json` names only a version already released, mirrored and indexed
   ([release](.agents/skills/mcpp-release/SKILL.md)).
