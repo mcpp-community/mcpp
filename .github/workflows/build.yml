@@ -64,7 +64,8 @@ jobs:
   build:
     name: build mcpp (${{ inputs.host }})
     runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: 45
+    # A build from nothing, with every cache gone, took 25 minutes on macOS and 35 on Linux.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 

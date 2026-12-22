@@ -470,6 +470,9 @@ jobs:
     with:
       host: macos-arm64
       runs-on: macos-15
+      # The gate links the whole package, which its host's test lane compiles next and tests first:
+      # here it held every lane of the host for 7 to 18 minutes after the build (2026-12-22).
+      gate: ''
       writes: ${{ needs.changes.outputs.writes }}
 
   build-windows:
@@ -486,6 +489,7 @@ jobs:
       # The MinGW payload every Windows e2e shard installs.
       prewarm: ${{ needs.lanes.outputs.toolchains_windows }}
       writes: ${{ needs.changes.outputs.writes }}
+      gate: '' # as build-macos
       # The Windows cases the jobs with Visual Studio masked run (no compiler
       # there), and ci-fresh-install's released mcpp.
       tests: e2e/windows
