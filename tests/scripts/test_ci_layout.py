@@ -99,7 +99,7 @@ class CompileCache(unittest.TestCase):
             out = subprocess.run(["bash", tool, "trim", str(cache), state], check=True, capture_output=True, text=True)
             self.assertEqual(out.stdout.strip(), "new=1")
             left = sorted(p.parent.relative_to(cache).as_posix() for p in cache.rglob("*") if p.is_file())
-            self.assertEqual(left, ["std/a", "unit/58/k/m"])
+            self.assertEqual(left, ["std/a", "unit/58/k/m"])  # and no package
 
 
 class Regroup(unittest.TestCase):

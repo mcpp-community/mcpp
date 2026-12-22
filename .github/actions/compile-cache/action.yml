@@ -1,7 +1,7 @@
 name: compile-cache
 description: >
   What a lane compiled, kept for the next run (design 2026-12-22 §4.4): the home's
-  `build-cache/v1`, whose entries are named by their content, so a new release of xlings or a new
+  `build-cache/v1` without its packages, whose entries are named by their content, so a new release of xlings or a new
   sandbox leaves them valid.
 
   THE STANDARD MODULE IS KEPT WITH THE UNITS. GCC does not write a BMI twice alike, and a unit is
