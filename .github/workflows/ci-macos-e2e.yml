@@ -52,6 +52,10 @@ jobs:
     if: inputs.work
     strategy:
       fail-fast: false
+      # GitHub has few machines of the newest image, and cancels a job none took within 15 minutes:
+      # of five that asked at once two were cancelled (2026-12-22). A shard held back here asks for
+      # none.
+      max-parallel: ${{ inputs.image == 'macos-15' && 4 || 2 }}
       matrix:
         shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ${{ inputs.image }}

@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -90,10 +91,14 @@ class CompileCache(unittest.TestCase):
             for entry, record in records.items():
                 (cache / entry).mkdir(parents=True)
                 (cache / entry / record).write_text("x")
-                os.utime(cache / entry / record, (1e9, 1e9))
+                # Saved by a run an hour ago: mcpp states a use at most once in 12 hours.
+                os.utime(cache / entry / record, (time.time() - 3600,) * 2)
             subprocess.run(["bash", tool, "mark", str(cache), state], check=True, capture_output=True)
-            os.utime(state, (1.1e9, 1.1e9))
-            os.utime(cache / "std/a/std-module.json", (1.2e9, 1.2e9))
+            os.utime(state, (time.time() - 60,) * 2)
+            used = cache / "std/a/std-module.json"
+            self.assertGreater(time.time() - used.stat().st_mtime, 12 * 3600)
+            self.assertLess(time.time() - used.stat().st_mtime, 30 * 86400)  # not old enough to be collected
+            os.utime(used)
             (cache / "unit/58/k/m").mkdir(parents=True)
             (cache / "unit/58/k/m/manifest.tsv").write_text("x")
             out = subprocess.run(["bash", tool, "trim", str(cache), state], check=True, capture_output=True, text=True)
