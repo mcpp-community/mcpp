@@ -271,18 +271,17 @@ std::filesystem::path graph_link_sysroot(const std::filesystem::path& outputDir)
 // The generic branch is the one that consumes `link_toolchain_flags`, where
 // the target is named. Every target a host branch does not describe takes it.
 //
-// ONE EXCEPTION IS KEPT, AND IT IS STATED BY ITS INPUT. On a Windows host a
-// non-PE target whose driver is NOT told its target by a flag (a canadian GCC
-// cross, which names its target by its own prefix) keeps the PE-host line it
-// has always had: nothing on that line is wrong for such a driver, and the
-// cross build that uses it is verified in CI. A target named by `--target`
-// (an SDK such as the NDK, or a retargetable clang) is exactly the case the
-// host line cannot serve.
+// The Windows host once kept its PE line for a GCC that names its target by its
+// own prefix (the canadian cross to x86_64-linux-musl). That line asks for
+// `-fuse-ld=lld`, which such a payload does not hold -- its linker is GNU ld --
+// so the driver took whatever `ld.lld` was on PATH: another LLVM's, built
+// without zlib, refused every link with debug information
+// (`--compress-debug-sections`), and a machine without one has no linker at all.
 enum class LinkHost  { Linux, MacOS, Windows };
 enum class LinkShape { MsvcLinkExe, PeLld, AppleSdk, Generic };
 
 LinkShape link_shape(LinkHost host, mcpp::build::dist::Format targetFormat,
-                     bool msvcDialect, bool targetNamedByFlag);
+                     bool msvcDialect);
 
 // The host this binary was built for, in `link_shape`'s vocabulary.
 constexpr LinkHost current_link_host() {
@@ -787,13 +786,12 @@ std::string render_link_intent_flags(
 }
 
 LinkShape link_shape(LinkHost host, mcpp::build::dist::Format targetFormat,
-                     bool msvcDialect, bool targetNamedByFlag) {
+                     bool msvcDialect) {
     using mcpp::build::dist::Format;
     switch (host) {
         case LinkHost::Windows:
             if (msvcDialect)                return LinkShape::MsvcLinkExe;
-            if (targetFormat == Format::Pe) return LinkShape::PeLld;
-            return targetNamedByFlag ? LinkShape::Generic : LinkShape::PeLld;
+            return targetFormat == Format::Pe ? LinkShape::PeLld : LinkShape::Generic;
         case LinkHost::MacOS:
             return targetFormat == Format::MachO ? LinkShape::AppleSdk
                                                  : LinkShape::Generic;
@@ -832,7 +830,7 @@ dist::Format target_object_format(const mcpp::toolchain::Toolchain& tc) {
 }
 
 std::filesystem::path link_sdk(const mcpp::toolchain::Toolchain& tc) {
-    if (link_shape(current_link_host(), target_object_format(tc), false, false) != LinkShape::AppleSdk)
+    if (link_shape(current_link_host(), target_object_format(tc), false) != LinkShape::AppleSdk)
         return {};
     if (!tc.base.apple.root.empty()) return tc.base.apple.root;
     if (tc.base.stated() && tc.base.address == mcpp::toolchain::base::Address::AppleIsysroot)
@@ -2273,8 +2271,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // WHICH BRANCH, asked of the host AND the target (see `link_shape`). The
     // format is `targetObjectFormat`, the one the contract table reads.
     const LinkShape linkShape = link_shape(current_link_host(), targetObjectFormat,
-                                           isMsvcDialect,
-                                           !plan.toolchain.crossTargetFlag.empty());
+                                           isMsvcDialect);
     if (linkShape == LinkShape::MsvcLinkExe || linkShape == LinkShape::PeLld) {
         if (linkShape == LinkShape::MsvcLinkExe) {
             // Native cl.exe: link.exe does the link (SeparateLinker). Search

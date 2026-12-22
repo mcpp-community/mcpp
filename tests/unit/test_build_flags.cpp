@@ -184,33 +184,27 @@ using Fmt = mcpp::build::dist::Format;
 } // namespace
 
 UTest linux_host_takes_the_generic_line_for_every_target{"LinkShape/LinuxHostTakesTheGenericLineForEveryTarget", [] {
-    for (auto f : {Fmt::Elf, Fmt::MachO, Fmt::Pe, Fmt::Wasm}) {
-        expect(eq(link_shape(LinkHost::Linux, f, false, true), LinkShape::Generic));
-        expect(eq(link_shape(LinkHost::Linux, f, false, false), LinkShape::Generic));
-    }
+    for (auto f : {Fmt::Elf, Fmt::MachO, Fmt::Pe, Fmt::Wasm})
+        expect(eq(link_shape(LinkHost::Linux, f, false), LinkShape::Generic));
 }};
 
 UTest mac_os_host_keeps_the_apple_line_for_mach_o_only{"LinkShape/MacOSHostKeepsTheAppleLineForMachOOnly", [] {
     // macOS for macOS, and the iOS rows: the Apple SDK line, as before.
-    expect(eq(link_shape(LinkHost::MacOS, Fmt::MachO, false, false), LinkShape::AppleSdk));
-    expect(eq(link_shape(LinkHost::MacOS, Fmt::MachO, false, true), LinkShape::AppleSdk));
+    expect(eq(link_shape(LinkHost::MacOS, Fmt::MachO, false), LinkShape::AppleSdk));
     // x86_64-linux-android and wasm32-emscripten on a Mac: the line that
     // carries `--target`.
-    expect(eq(link_shape(LinkHost::MacOS, Fmt::Elf,  false, true), LinkShape::Generic));
-    expect(eq(link_shape(LinkHost::MacOS, Fmt::Wasm, false, true), LinkShape::Generic));
-    expect(eq(link_shape(LinkHost::MacOS, Fmt::Elf,  false, false), LinkShape::Generic));
-    expect(eq(link_shape(LinkHost::MacOS, Fmt::Pe,   false, true), LinkShape::Generic));
+    expect(eq(link_shape(LinkHost::MacOS, Fmt::Wasm, false), LinkShape::Generic));
+    expect(eq(link_shape(LinkHost::MacOS, Fmt::Elf,  false), LinkShape::Generic));
+    expect(eq(link_shape(LinkHost::MacOS, Fmt::Pe,   false), LinkShape::Generic));
 }};
 
-UTest windows_host_separates_pe_from_targets_named_by_flag{"LinkShape/WindowsHostSeparatesPeFromTargetsNamedByFlag", [] {
-    expect(eq(link_shape(LinkHost::Windows, Fmt::Pe,  true,  false), LinkShape::MsvcLinkExe));
-    expect(eq(link_shape(LinkHost::Windows, Fmt::Pe,  false, true), LinkShape::PeLld));
-    expect(eq(link_shape(LinkHost::Windows, Fmt::Pe,  false, false), LinkShape::PeLld));
-    // An SDK or retargetable clang aimed at an ELF row: named by `--target`.
-    expect(eq(link_shape(LinkHost::Windows, Fmt::Elf, false, true), LinkShape::Generic));
-    // The canadian GCC cross to x86_64-linux-musl names its target by prefix
-    // and keeps the line its CI job verifies.
-    expect(eq(link_shape(LinkHost::Windows, Fmt::Elf, false, false), LinkShape::PeLld));
+UTest windows_host_keeps_its_line_for_pe_only{"LinkShape/WindowsHostKeepsItsLineForPeOnly", [] {
+    expect(eq(link_shape(LinkHost::Windows, Fmt::Pe,  true),  LinkShape::MsvcLinkExe));
+    expect(eq(link_shape(LinkHost::Windows, Fmt::Pe,  false), LinkShape::PeLld));
+    // A retargetable clang or an SDK aimed at an ELF row, and the canadian GCC cross to
+    // x86_64-linux-musl: the PE line asks for an lld that GCC's payload does not hold.
+    expect(eq(link_shape(LinkHost::Windows, Fmt::Elf,  false), LinkShape::Generic));
+    expect(eq(link_shape(LinkHost::Windows, Fmt::Wasm, false), LinkShape::Generic));
 }};
 
 // ── c_abi_absent_facility_advice — the manifest reads back at the link ──────

@@ -24,6 +24,11 @@
   only and wrote the tree below `target/dist`, without saying so. A directory at that place which
   `mcpp pack` did not write is refused before the build and kept (SPEC-014 §1.4).
 
+- On Windows a project cross-built for Linux with GCC (`--target x86_64-linux-musl`) is linked by the
+  toolchain's own linker. mcpp asked for `lld`, which that toolchain does not hold: the link took
+  whatever `ld.lld` was on `PATH`, one without zlib refused every build with debug information (the
+  default profile), and a machine without one could not link.
+
 ### Changed
 
 - `mcpp self config --mirror` works in a home that reuses the machine's xlings, after a confirmation:
