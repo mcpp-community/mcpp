@@ -20,6 +20,8 @@ permissions:
 
 jobs:
   measure:
+    # Nightly in the mirror (.github/ci.toml).
+    if: github.event_name != 'schedule' || github.repository == 'openmci/mcpp-ci'
     name: e2e coverage (linux x86_64)
     runs-on: ubuntu-24.04
     timeout-minutes: 300

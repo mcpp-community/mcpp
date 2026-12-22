@@ -10,8 +10,8 @@ name: release-build
 #                                          install.sh unpacks it, the unpacked tree is the home
 #   mcpp-<version>.okb                     the images as one ok package, which xlings installs
 #
-# `pack` builds this release's engine natively with the pinned bootstrap and packs both forms with
-# it; `candidate` installs them on the six hosts and runs them. The artifact `release-openkal`
+# `pack` packs both forms with this release's engine, the native program of build.yml (or built here
+# with the pinned bootstrap, when the caller built none); `candidate` installs them on the six hosts and runs them. The artifact `release-openkal`
 # holds every asset; release.yml creates the release from it, from its own run or from the run
 # that verified the tree.
 
@@ -27,6 +27,20 @@ on:
         description: the commit to build; empty for the caller's
         type: string
         required: false
+        default: ''
+      built:
+        description: >
+          'true' when the caller's run built this commit (build.yml, `mcpp-built-linux-x86_64`):
+          that program packs the release. Otherwise this workflow builds it.
+        type: boolean
+        default: false
+      candidates:
+        description: install the packed forms on the six hosts and run them
+        type: boolean
+        default: true
+      # The caches the run saves (ci.yml's changes job): empty for none.
+      writes:
+        type: string
         default: ''
     outputs:
       tag:
@@ -71,55 +85,34 @@ jobs:
           echo "version=${TAG#v}"   >> "$GITHUB_OUTPUT"
           echo "Resolved tag: $TAG (commit $(git rev-parse --short HEAD))"
 
-      # The xlings that installs the pinned bootstrap mcpp (.xlings.json); the release carries none.
-      # The newest release: the index serves a client only at or above its floor.
-      - name: Install xlings
-        id: xlings
-        uses: openxlings/setup-xlings@v1
+      - uses: ./.github/actions/bootstrap-mcpp
+
+      # What the engine compiled for the images before: its home is PACK_HOME, so its compile cache
+      # is another path's.
+      - uses: ./.github/actions/compile-cache
         with:
-          cache: 'true'
-          cache-key: release-${{ hashFiles('.xlings.json') }}
+          step: restore
+          name: pack
+          path: ~/.mcpp-pack/build-cache/v1
 
-      # The bootstrap's home is restored only from one the same pinned mcpp made under the same
-      # xlings release: the key names both. The bootstrap keeps in its registry a copy of the xlings
-      # program it found on PATH, and that copy starts only the image of its own release in $HOME.
-      # Under the earlier prefix every key restored a home saved under xlings 2026.12.20.3; under
-      # 2026.12.21.2 its copy answered "no xlings image found" (exit 127), the bootstrap's index
-      # refresh failed, and the tree that names mcpplibs.os 0.4.19 found no such package
-      # (2026-12-21). The bootstrap-mcpp action's key holds the same two.
-      - name: Cache the bootstrap's home
-        uses: actions/cache@v4
+      - name: This commit's mcpp, as build.yml built it
+        if: inputs.built
+        uses: ./.github/actions/use-built-mcpp
         with:
-          path: ~/.mcpp
-          key: mcpp-sandbox-${{ runner.os }}-release-bootstrap2-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('.xlings.json') }}-${{ hashFiles('mcpp.toml') }}
-          restore-keys: |
-            mcpp-sandbox-${{ runner.os }}-release-bootstrap2-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('.xlings.json') }}-
+          host: linux-x86_64
 
-      - name: Cache the engine's home
-        uses: actions/cache@v4
-        with:
-          path: ~/.mcpp-pack
-          key: mcpp-sandbox-${{ runner.os }}-release-pack-${{ hashFiles('mcpp.toml', '.xlings.json') }}
-          restore-keys: |
-            mcpp-sandbox-${{ runner.os }}-release-pack-
-
-      - name: Bootstrap mcpp via xlings
-        env:
-          XLINGS_NON_INTERACTIVE: '1'
-        run: |
-          export PATH="$HOME/.xlings/subos/default/bin:$PATH"
-          # Pinned to .xlings.json, never a bare `xlings install mcpp` (install_pinned_mcpp.sh).
-          MCPP=$(bash "$GITHUB_WORKSPACE/.github/tools/install_pinned_mcpp.sh" "$GITHUB_WORKSPACE")
-          echo "MCPP=$MCPP" >> "$GITHUB_ENV"
-
-      - name: Build this release's engine and pack its two forms
+      - name: Pack the release's two forms
         run: |
           set -euo pipefail
           V="${{ steps.resolve.outputs.version }}"
           # The engine of this tree packs the release, so the pack code ships in the release that
           # exercised it. Its home is stated (PACK_HOME): an engine under target/ takes no home from
           # its place.
-          ENGINE=$(bash .github/tools/built_artifact.sh "$MCPP" mcpp)
+          if [ "${{ inputs.built }}" = true ]; then
+            ENGINE="$MCPP_FRESH"
+          else
+            ENGINE=$(bash .github/tools/built_artifact.sh "$MCPP" mcpp)
+          fi
           test -n "$ENGINE"
           "$ENGINE" --version | grep -qx "mcpp $V"
           mkdir -p dist
@@ -135,6 +128,14 @@ jobs:
           (cd dist && for f in "mcpp-$V-openkal-bundle.tar.gz" mcpp-openkal-bundle.tar.gz "mcpp-$V.okb"; do
              sha256sum "$f" > "$f.sha256"; done)
           ls -la dist/
+
+      - name: Keep what the engine compiled
+        if: ${{ !cancelled() && inputs.writes != '' }}
+        uses: ./.github/actions/compile-cache
+        with:
+          step: save
+          name: pack
+          path: ~/.mcpp-pack/build-cache/v1
 
       - name: Smoke-test the bundle on this machine
         run: |
@@ -209,6 +210,7 @@ jobs:
   # builds and runs a project; this host's runner of the bundle runs the okb.
   candidate:
     needs: pack
+    if: inputs.candidates
     name: candidate (${{ matrix.host }})
     strategy:
       fail-fast: false

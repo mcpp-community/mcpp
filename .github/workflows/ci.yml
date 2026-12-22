@@ -6,6 +6,12 @@ name: ci
 #
 #   changes   what the commit changed decides what runs (R2). A change of
 #             documentation that nothing reads runs `docs` and nothing else.
+#   lanes     the jobs of this run, from .github/ci.toml. A full set runs in two
+#             repositories at once: this workflow pushes its commit to the
+#             mirror, whose own run of this file takes the lanes ci.toml gives it
+#             (design 2026-12-22 §4). What a job does follows from the outputs
+#             of `changes` and `lanes`, never from the event: every run in the
+#             mirror is a push.
 #   docs      the checks that need no binary, on every change.
 #   build-*   this commit's mcpp, built ONCE per host (R1) by build.yml and
 #             uploaded as `mcpp-built-<host>`.
@@ -22,9 +28,11 @@ name: ci
 
 on:
   push:
-    branches: [ main ]
+    # `full/**`: a full set's commit, in the mirror. The main repository has no such branch.
+    branches: [ main, 'full/**' ]
   pull_request:
     branches: [ main ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
   # A merge queue's checks, when the repository enables one (design 2026-11-20 §5.22); without
   # one the event never comes.
   merge_group:
@@ -34,15 +42,18 @@ on:
         description: "measure the engine's own costs (bench/tests)"
         type: boolean
         default: false
+      mirror:
+        description: "run a part in the mirror (.github/ci.toml); off, every lane runs here"
+        type: boolean
+        default: true
 
-# A superseded pull-request run is cancelled. Every push to main runs to the
-# end, in a group of its own commit: its build jobs are the only writers of the
-# caches (R3), and a cancelled run saves nothing. A group shared by all pushes
-# to main would still lose runs, because GitHub keeps one pending run per group
-# and cancels the older pending one when a third arrives.
+# A superseded run of a branch or a pull request is cancelled. Every push to main runs to the
+# end, in a group of its own commit: its jobs are the only writers of the sandboxes (R3), and a
+# cancelled run saves nothing. A group shared by all pushes to main would still lose runs, because
+# GitHub keeps one pending run per group and cancels the older pending one when a third arrives.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -59,67 +70,48 @@ jobs:
     outputs:
       code: ${{ steps.classify.outputs.code }}
       set: ${{ steps.set.outputs.set }}
-      tree: ${{ steps.tree.outputs.tree }}
-      verified: ${{ steps.tree.outputs.verified }}
-      verified_run: ${{ steps.tree.outputs.verified_run }}
+      writes: ${{ steps.set.outputs.writes }}
+      tree: ${{ steps.set.outputs.tree }}
     steps:
       - uses: actions/checkout@v4
 
-      # A TREE IS VERIFIED ONCE (design 2026-11-20 §5.22). A `full` run that passes leaves the
-      # artifact `verified-<tree>` (the `verdict` job). A push to main whose tree has one -- the
-      # pull request was verified at its checkpoint and main has not moved since -- runs no test:
-      # it builds, which saves the caches only main's runs write (R3), and registers the verified
-      # run's stores as main's (`register`). Without one it runs `full`.
-      - name: The tree of this run, and whether a run verified it
-        id: tree
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          tree=$(git rev-parse 'HEAD^{tree}')
-          echo "tree=$tree" >> "$GITHUB_OUTPUT"
-          verified=false run=""
-          if [ "$EVENT" = push ]; then
-            run=$(gh api "repos/$REPO/actions/artifacts?name=verified-$tree&per_page=5" \
-                    --jq '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty' 2>/dev/null || true)
-            [ -n "$run" ] && verified=true
-          fi
-          echo "verified=$verified" >> "$GITHUB_OUTPUT"
-          echo "verified_run=$run" >> "$GITHUB_OUTPUT"
-          echo "tree $tree; verified by a run: $verified${run:+ ($run)}"
-
-      # The set of cases this run runs (design 2026-11-12 §5.11): a pull
-      # request's push runs `pr`, the cases its change affects; a pull request
-      # labelled `ci:full`, one that changes the version (a release: design
-      # 2026-12-21 D8, the release form's invariants and the upgrade channels
-      # run in `full` only), a push to main and a run started by hand run `full`.
+      # The set of this run (design 2026-12-22, D1, D6).
+      #   full  a pull request that changes the version (a release) and is no draft, one labelled
+      #         `ci:full`, a run started by hand, a merge queue's group, and a `full/**` branch, which
+      #         is the mirror's part of one of these. A full set that passes marks its tree
+      #         (`verdict`), and release.yml releases a marked tree.
+      #   pr    every other pull request: the tests the change affects.
+      #   main  a push to main: what was compiled and the sandboxes are saved, and nothing is tested.
       # The label is read when a push starts the run, as `ci:bench` is.
+      # `writes`: the caches the run saves -- `all`, `compiled` (what its lanes compiled, which the
+      # next run of the same pull request starts from), or none.
       - name: The set of this run
         id: set
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          DRAFT: ${{ github.event.pull_request.draft }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          set=full
-          if [ "$EVENT" = pull_request ] && [[ " $LABELS " != *" ci:full "* ]]; then
+          set -euo pipefail
+          set=full why="$EVENT of $GITHUB_REF_NAME"
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$EVENT" = push ]; then
+            set=main
+          elif [ "$EVENT" = pull_request ]; then
             set=pr
+            if [[ " $LABELS " == *" ci:full "* ]]; then
+              set=full why="the label ci:full"
             # A file the pull request changes that cannot be listed leaves the set as the label says.
-            if gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' 2>/dev/null \
-                 | grep -qx 'modules/versioning/src/version.cppm'; then
-              set=full
-              echo "the pull request changes the version: a release runs the whole set"
+            elif [ "$DRAFT" != true ] && gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' 2>/dev/null \
+                   | grep -qx 'modules/versioning/src/version.cppm'; then
+              set=full why="the pull request changes the version: a release"
             fi
           fi
-          # The tiers widen to jobs (design 2026-11-20 §7.2): `pr` runs each host's build, gates,
-          # unit shards and the e2e the change affects; the other toolchains' and targets' jobs, the
-          # bootstrap and the newest macOS image run at a checkpoint (`full`).
-          echo "set=$set" >> "$GITHUB_OUTPUT"
-          echo "the set of this run: $set"
+          case "$set" in main) writes=all ;; full) writes=compiled ;; *) writes= ;; esac
+          { echo "set=$set"; echo "writes=$writes"; echo "tree=$(git rev-parse 'HEAD^{tree}')"; } >> "$GITHUB_OUTPUT"
+          echo "the set of this run: $set ($why); the caches it saves: ${writes:-none}"
 
       - name: Classify the changed paths
         id: classify
@@ -143,6 +135,7 @@ jobs:
             merge_group)
               full "a merge queue's group"; exit 0 ;;
             push)
+              if [ "$GITHUB_REF" != refs/heads/main ]; then full "the part of a full set"; exit 0; fi
               if [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ]; then
                 full "a push with no previous commit"; exit 0
               fi
@@ -159,15 +152,117 @@ jobs:
           esac
           python3 .github/tools/classify_changes.py --github-output "$GITHUB_OUTPUT" < changed.txt
 
+  # WHERE EACH LANE RUNS. In a full set of the main repository the commit is pushed to the mirror
+  # first, and the lanes that .github/ci.toml gives it are left out here once its run has started
+  # (`part` is `main`). Without the key (a fork's pull request), or when the push or the run fails,
+  # every lane runs here, with a warning: the mirror saves time and is never required.
+  #
+  # The key writes to the mirror alone, and only the step that pushes reads it; that step runs git
+  # and no program of the repository.
+  lanes:
+    name: where the lanes run
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      part: ${{ steps.part.outputs.part }}
+      mirror: ${{ steps.part.outputs.mirror }}
+      mirror_run: ${{ steps.part.outputs.run }}
+      lanes: ${{ steps.lanes.outputs.lanes }}
+      toolchains_linux: ${{ steps.lanes.outputs.toolchains_linux_x86_64 }}
+      toolchains_linux_arm: ${{ steps.lanes.outputs.toolchains_linux_aarch64 }}
+      toolchains_windows: ${{ steps.lanes.outputs.toolchains_windows_x86_64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A push to another repository needs the whole history.
+          fetch-depth: ${{ needs.changes.outputs.set == 'full' && '0' || '1' }}
+          persist-credentials: false
+
+      - name: The two repositories
+        id: repositories
+        env:
+          SET: ${{ needs.changes.outputs.set }}
+          WANTED: ${{ github.event_name != 'workflow_dispatch' || inputs.mirror }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          main=$(python3 .github/tools/ci_lanes.py get repositories.main)
+          mirror=$(python3 .github/tools/ci_lanes.py get repositories.mirror)
+          { echo "main=$main"; echo "mirror=$mirror"; } >> "$GITHUB_OUTPUT"
+          if [ -n "$PR" ]; then echo "branch=full/pr-$PR"; else echo "branch=full/run-$GITHUB_RUN_ID"; fi >> "$GITHUB_OUTPUT"
+          push=false
+          [ "$GITHUB_REPOSITORY" != "$main" ] || [ "$SET" != full ] || [ "$WANTED" != true ] || push=true
+          echo "push=$push" >> "$GITHUB_OUTPUT"
+
+      - name: The commit, pushed to the mirror
+        id: push
+        if: steps.repositories.outputs.push == 'true'
+        env:
+          KEY: ${{ secrets.MCPP_CI_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          MIRROR: ${{ steps.repositories.outputs.mirror }}
+          BRANCH: ${{ steps.repositories.outputs.branch }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEY" ]; then
+            echo "::warning::this run holds no key of $MIRROR (a fork's pull request): every lane runs here"; exit 0
+          fi
+          umask 077
+          dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$KEY" > "$dir/key"
+          gh api meta --jq '.ssh_keys[] | "github.com \(.)"' > "$dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts"
+          if git push --force "git@github.com:$MIRROR.git" "HEAD:refs/heads/$BRANCH"; then
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::$MIRROR did not take the commit: every lane runs here"
+          fi
+
+      - name: The part this run takes
+        id: part
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SET: ${{ needs.changes.outputs.set }}
+          MAIN: ${{ steps.repositories.outputs.main }}
+          MIRROR: ${{ steps.repositories.outputs.mirror }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+        run: |
+          set -euo pipefail
+          part=all run=
+          if [ "$GITHUB_REPOSITORY" = "$MIRROR" ]; then
+            part=mirror
+          elif [ "$GITHUB_REPOSITORY" = "$MAIN" ] && [ "$SET" = main ]; then
+            part=main
+          elif [ "$PUSHED" = true ]; then
+            run=$(bash .github/tools/mirror_run.sh find "$MIRROR" "$(git rev-parse HEAD)")
+            if [ -n "$run" ]; then
+              part=main
+              echo "The mirror's part: https://github.com/$MIRROR/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::no run started in $MIRROR within two minutes: every lane runs here"
+            fi
+          fi
+          { echo "part=$part"; echo "mirror=$MIRROR"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
+          echo "this run takes the part: $part"
+
+      - name: The lanes
+        id: lanes
+        run: >
+          python3 .github/tools/ci_lanes.py select --set "${{ needs.changes.outputs.set }}"
+          --part "${{ steps.part.outputs.part }}" --github-output "$GITHUB_OUTPUT"
+
   # Each host's e2e shards, by the work its set gives it there (design
   # 2026-11-12 §5.11): `mtest ci plan` divides the selection by the measured
-  # history of main's stores (tests/e2e/mtest.toml [ci.plan]), so the shard
+  # history of the last full run's stores (tests/e2e/mtest.toml [ci.plan]), so the shard
   # count follows the work, and a host the set gives nothing starts no shard.
   # A plan that cannot be made gives every host three shards.
   e2e-plan:
     name: the e2e shards of each host
-    needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' && needs.changes.outputs.verified != 'true' }}
+    needs: [changes, lanes]
+    # Every e2e lane's name ends so (.github/ci.toml).
+    if: ${{ needs.changes.outputs.set != 'main' && contains(needs.lanes.outputs.lanes, '-e2e"') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -213,6 +308,7 @@ jobs:
 
   docs:
     name: documentation and repository checks
+    if: github.repository != 'openmci/mcpp-ci' # its commits are checked in the main repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -274,6 +370,16 @@ jobs:
       - name: The protocol table of SPEC-007 names the engine's protocol
         run: python3 tests/scripts/test_protocol_table.py
 
+      # The floor of the package index: below it the index answers from an older snapshot (measured
+      # with a pinned 2026.12.5.3). An index that cannot be read leaves the pin unjudged.
+      - name: The lanes, ci.yml and the xlings pin agree
+        run: |
+          python3 tests/scripts/test_ci_lanes.py
+          floor=$(curl -fsS --retry 3 https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/index-compat.json \
+                    | jq -r '.requires.xlings.min // empty') || floor=""
+          [ -n "$floor" ] || echo "::warning::the package index's floor could not be read: the xlings pin is not judged"
+          python3 .github/tools/ci_lanes.py check ${floor:+--floor "$floor"}
+
       - name: The target matrix names every refusal
         run: bash .github/tools/check_matrix_reasons.sh
 
@@ -319,8 +425,8 @@ jobs:
           python3 -m unittest discover -s tests/scripts -p test_toolchain_env.py
 
   build-linux:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'build-linux') }}
     # A failed gate cancels the run (build.yml).
     permissions:
       contents: read
@@ -329,18 +435,19 @@ jobs:
     with:
       host: linux-x86_64
       runs-on: ubuntu-24.04
+      writes: ${{ needs.changes.outputs.writes }}
       # What the Linux consumers install beyond the build's own toolchain: the
       # first run's default (gcc 16.2.0), the e2e shards (musl, llvm,
       # mingw-cross), the toolchain legs (musl, llvm).
-      prewarm: gcc 16.2.0; gcc 16.1.0-musl; llvm 23.1.3; mingw-cross 16.2.0
+      prewarm: ${{ needs.lanes.outputs.toolchains_linux }}
       # The gate and the tests the Windows cases need are unit-linux-archive's
       # (ci-unit.yml), beside this build: with GCC the gate held this job 18.6
       # minutes after the binary was built, and every Linux job waited for it.
       gate: ''
 
   build-linux-arm:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'build-linux-arm') }}
     # A failed gate cancels the run (build.yml).
     permissions:
       contents: read
@@ -349,11 +456,12 @@ jobs:
     with:
       host: linux-aarch64
       runs-on: ubuntu-24.04-arm
-      prewarm: llvm 23.1.3; gcc 16.1.0-musl
+      writes: ${{ needs.changes.outputs.writes }}
+      prewarm: ${{ needs.lanes.outputs.toolchains_linux_arm }}
 
   build-macos:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'build-macos') }}
     # A failed gate cancels the run (build.yml).
     permissions:
       contents: read
@@ -362,10 +470,11 @@ jobs:
     with:
       host: macos-arm64
       runs-on: macos-15
+      writes: ${{ needs.changes.outputs.writes }}
 
   build-windows:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'build-windows') }}
     # A failed gate cancels the run (build.yml).
     permissions:
       contents: read
@@ -375,32 +484,27 @@ jobs:
       host: windows-x86_64
       runs-on: windows-latest
       # The MinGW payload every Windows e2e shard installs.
-      prewarm: mingw 16.2.0
+      prewarm: ${{ needs.lanes.outputs.toolchains_windows }}
+      writes: ${{ needs.changes.outputs.writes }}
       # The Windows cases the jobs with Visual Studio masked run (no compiler
       # there), and ci-fresh-install's released mcpp.
       tests: e2e/windows
-
-  # The mcpp .xlings.json names builds the tree as a developer's clone does,
-  # and so does the newest release while the pin lags it (ci-bootstrap.yml).
-  bootstrap:
-    needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' && needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
-    uses: ./.github/workflows/ci-bootstrap.yml
 
   # THE LINUX UNIT AND C++ E2E TESTS, built once beside the build and run in
   # shards (ci-unit.yml; design 2026-11-14). The archive stage needs no build
   # of this commit: the bootstrap mcpp builds the tests, and not the package's
   # program; the gate and the shards run them against build-linux's mcpp.
   unit-linux-archive:
-    needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' && needs.changes.outputs.verified != 'true' }}
-    # main's measured history is read from its last run.
+    needs: [changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'unit-linux-archive') }}
+    # The measured history is read from the last full run.
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/ci-unit.yml
     with:
       stage: archive
+      writes: ${{ needs.changes.outputs.writes }}
       host: linux-x86_64
       name: linux
       runs-on: ubuntu-24.04
@@ -408,21 +512,27 @@ jobs:
       tests: e2e/windows
 
   # THE ASSETS A RELEASE OF THIS TREE WOULD SHIP (design 2026-11-20 §5.22, CI2; 2026-12-18 §5.6),
-  # in the `full` tier: release.yml's own pack and candidates. The Linux shards test the bundle's
-  # launcher, mcpp as the ok image a release ships, and a release of a tree this run verifies
-  # promotes the bundle and the okb instead of packing them.
+  # in a full set: release.yml's own pack, by this commit's mcpp, and candidates. The Linux shards
+  # test the bundle's launcher, mcpp as the ok image a release ships, and a release of a tree this
+  # run verifies promotes the bundle and the okb instead of packing them. A push to main packs them
+  # to save what the images compiled.
   release-form:
-    needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' && needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    needs: [build-linux, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'release-form') }}
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/release-build.yml
+    with:
+      built: true
+      candidates: ${{ needs.changes.outputs.set == 'full' }}
+      writes: ${{ needs.changes.outputs.writes }}
 
   unit-linux:
-    needs: [build-linux, unit-linux-archive, changes, release-form]
-    # The release form exists in the `full` tier alone: a skipped `release-form` does not skip the
+    needs: [build-linux, unit-linux-archive, changes, lanes, release-form]
+    # The release form exists in a full set alone: a skipped `release-form` does not skip the
     # shards, a failed one does.
-    if: ${{ !cancelled() && !failure() && needs.changes.outputs.verified != 'true' && needs.unit-linux-archive.result == 'success' }}
+    if: ${{ !cancelled() && !failure() && needs.unit-linux-archive.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'unit-linux') }}
     # A failed gate cancels the run (ci-unit.yml).
     permissions:
       contents: read
@@ -434,14 +544,14 @@ jobs:
       name: linux
       runs-on: ubuntu-24.04
       archived: ${{ needs.unit-linux-archive.outputs.archived }}
-      # The shards the archive stage planned from main's last run, its shards and
-      # the longest of them (four without a history): the measured run of
+      # The shards the archive stage planned from the last full run, its shards and
+      # the longest of them (eight without a history): the measured run of
       # 2026-11-13 reached 65 of its programs, 3970 s of work, in the 45 minutes
       # of one job of four workers.
-      shards: ${{ needs.unit-linux-archive.outputs.shards || '[1,2,3,4]' }}
+      shards: ${{ needs.unit-linux-archive.outputs.shards || '[1,2,3,4,5,6,7,8]' }}
       form: ${{ needs.release-form.result == 'success' && 'release' || 'host' }}
       # The toolchains whose capabilities the cases probe: build-linux's `prewarm`.
-      toolchains: gcc 16.2.0; gcc 16.1.0-musl; llvm 23.1.3; mingw-cross 16.2.0
+      toolchains: ${{ needs.lanes.outputs.toolchains_linux }}
       # The Windows cases only a MinGW cross toolchain runs, from Linux:
       # resources (windres -O coff, since GNU ld cannot consume a .res;
       # mcpp#365) on the GNU and clang + MinGW rows, a Windows program packed
@@ -455,20 +565,23 @@ jobs:
         pack/248 pack library fat pe leg
 
   linux:
-    needs: [build-linux, changes]
-    if: ${{ needs.changes.outputs.verified != 'true' }}
+    needs: [build-linux, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'linux') }}
     uses: ./.github/workflows/ci-linux.yml
     with:
       # A pull request's label is read when a push starts its run; a run
       # started by hand states it as an input.
-      bench: ${{ github.event_name == 'push' || inputs.bench == true || contains(github.event.pull_request.labels.*.name, 'ci:bench') }}
+      bench: ${{ needs.changes.outputs.set == 'full' || inputs.bench == true || contains(github.event.pull_request.labels.*.name, 'ci:bench') }}
       set: ${{ needs.changes.outputs.set }}
+      writes: ${{ needs.changes.outputs.writes }}
 
   linux-e2e:
-    needs: [build-linux, changes, e2e-plan]
-    if: ${{ needs.changes.outputs.verified != 'true' }}
+    needs: [build-linux, changes, lanes, e2e-plan]
+    # A push to main plans no shard, and builds the hermetic job's mcpp.
+    if: ${{ !cancelled() && !failure() && needs.build-linux.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'linux-e2e') }}
     uses: ./.github/workflows/ci-linux-e2e.yml
     with:
+      writes: ${{ needs.changes.outputs.writes }}
       set: ${{ needs.changes.outputs.set }}
       shards: ${{ needs.e2e-plan.outputs.linux || '[1,2,3]' }}
       count: ${{ needs.e2e-plan.outputs.linux_count || '3' }}
@@ -477,15 +590,16 @@ jobs:
       coverage: ${{ needs.e2e-plan.outputs.coverage }}
 
   macos:
-    needs: [build-macos, changes]
-    if: ${{ needs.changes.outputs.verified != 'true' }}
+    needs: [build-macos, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'macos') }}
     uses: ./.github/workflows/ci-macos.yml
     with:
+      writes: ${{ needs.changes.outputs.writes }}
       set: ${{ needs.changes.outputs.set }}
 
   macos-e2e:
-    needs: [build-macos, changes, e2e-plan]
-    if: ${{ needs.changes.outputs.verified != 'true' }}
+    needs: [build-macos, changes, lanes, e2e-plan]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'macos-e2e') }}
     uses: ./.github/workflows/ci-macos-e2e.yml
     with:
       set: ${{ needs.changes.outputs.set }}
@@ -495,21 +609,45 @@ jobs:
       history: ${{ needs.e2e-plan.outputs.history }}
       coverage: ${{ needs.e2e-plan.outputs.coverage }}
 
+  # The newest macOS (ci-macos.yml says why GitHub's label for it is `xcode-27`).
+  macos-27:
+    needs: [build-macos, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'macos-27') }}
+    uses: ./.github/workflows/ci-macos.yml
+    with:
+      image: xcode-27
+      set: ${{ needs.changes.outputs.set }}
+      writes: ${{ needs.changes.outputs.writes }}
+
+  macos-27-e2e:
+    needs: [build-macos, changes, lanes, e2e-plan]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'macos-27-e2e') }}
+    uses: ./.github/workflows/ci-macos-e2e.yml
+    with:
+      image: xcode-27
+      set: ${{ needs.changes.outputs.set }}
+      shards: ${{ needs.e2e-plan.outputs.macos || '[1,2,3]' }}
+      count: ${{ needs.e2e-plan.outputs.macos_count || '3' }}
+      work: ${{ needs.e2e-plan.outputs.macos_work != 'false' }}
+      history: ${{ needs.e2e-plan.outputs.history }}
+      coverage: ${{ needs.e2e-plan.outputs.coverage }}
+
   macos-ios:
-    needs: [build-macos, changes]
-    if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    needs: [build-macos, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'macos-ios') }}
     uses: ./.github/workflows/ci-macos-ios.yml
 
   windows:
-    needs: [build-windows, changes]
-    if: ${{ needs.changes.outputs.verified != 'true' }}
+    needs: [build-windows, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'windows') }}
     uses: ./.github/workflows/ci-windows.yml
     with:
+      writes: ${{ needs.changes.outputs.writes }}
       set: ${{ needs.changes.outputs.set }}
 
   windows-e2e:
-    needs: [build-windows, changes, e2e-plan]
-    if: ${{ needs.changes.outputs.verified != 'true' }}
+    needs: [build-windows, changes, lanes, e2e-plan]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'windows-e2e') }}
     uses: ./.github/workflows/ci-windows-e2e.yml
     with:
       set: ${{ needs.changes.outputs.set }}
@@ -520,48 +658,94 @@ jobs:
       coverage: ${{ needs.e2e-plan.outputs.coverage }}
 
   windows-msvc-xlings:
-    needs: [build-windows, changes]
-    if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    needs: [build-windows, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'windows-msvc-xlings') }}
     uses: ./.github/workflows/ci-windows-msvc-xlings.yml
 
   cross:
-    needs: [build-linux, build-windows, changes]
-    if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    needs: [build-linux, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'cross') }}
     uses: ./.github/workflows/cross-build-test.yml
+    with:
+      set: ${{ needs.changes.outputs.set }}
+      writes: ${{ needs.changes.outputs.writes }}
+
+  windows-cross:
+    needs: [build-windows, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'windows-cross') }}
+    uses: ./.github/workflows/windows-cross.yml
 
   target-matrix:
-    needs: [build-linux, build-linux-arm, build-macos, build-windows, changes]
-    if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'target-matrix') }}
     uses: ./.github/workflows/ci-target-matrix.yml
 
   # A home the previous release made, run by this commit's mcpp (D9 of the
   # 2026-10-17 upgrade-continuity design).
   upgrade:
-    needs: [build-linux, build-linux-arm, build-macos, build-windows, changes]
-    if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'upgrade') }}
     uses: ./.github/workflows/ci-upgrade.yml
 
   # The machine's xlings, a release of it, reused by this commit's bundle (design 2026-12-18 §8).
   reuse:
-    needs: [release-form, changes]
-    if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    needs: [release-form, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'reuse') }}
     uses: ./.github/workflows/ci-reuse.yml
 
   offline:
-    needs: [build-linux, changes]
-    if: ${{ needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    needs: [build-linux, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'offline') }}
     uses: ./.github/workflows/ci-offline.yml
 
-  # Pull requests and dispatch only, as when it was a workflow of its own.
   openkal:
-    needs: [build-linux, build-linux-arm, build-macos, build-windows, changes]
-    if: ${{ github.event_name != 'push' && needs.changes.outputs.verified != 'true' && needs.changes.outputs.set == 'full' }}
+    needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
+    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'openkal') }}
     uses: ./.github/workflows/openkal-cross.yml
+
+  # THE MIRROR'S PART: its run awaited after this repository's own lanes, and the records of its
+  # tests kept here, so that the report, the ledgers and the coverage judge one set. A failure
+  # there fails this job with the jobs' pages; re-run them there, then this job.
+  mirror-result:
+    name: the mirror's part passed
+    needs: [changes, lanes, unit-linux, linux-e2e, cross, release-form, reuse, windows-e2e, macos, macos-e2e]
+    if: ${{ !cancelled() && needs.lanes.outputs.mirror_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MIRROR: ${{ needs.lanes.outputs.mirror }}
+      RUN: ${{ needs.lanes.outputs.mirror_run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The mirror's run
+        run: bash .github/tools/mirror_run.sh wait "$MIRROR" "$RUN"
+      - name: The records of its tests
+        if: always()
+        run: |
+          set -euo pipefail
+          for what in mtest-unit e2e-store e2e-report; do
+            bash .github/tools/run_artifacts.sh "$MIRROR@$RUN" "$what-*" "mirror-records/$what"
+          done
+          # Its runs are of the group of its own workflow run; the report is over this one's.
+          for store in mirror-records/mtest-unit/*/ mirror-records/e2e-store/*/; do
+            [ -f "$store/index.ndjson" ] || continue
+            python3 .github/tools/test_history.py regroup "$store" "$RUN" "$GITHUB_RUN_ID"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mirror-records
+          path: mirror-records/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7
 
   e2e-coverage:
     name: every e2e test runs somewhere
-    needs: [changes, linux-e2e, windows-e2e, macos-e2e]
-    if: ${{ always() && needs.changes.outputs.code == 'true' && !cancelled() && needs.changes.outputs.verified != 'true' }}
+    needs: [changes, lanes, linux-e2e, windows-e2e, macos-e2e, macos-27-e2e, mirror-result]
+    # Over the whole set, in the main repository; a push to main tests nothing.
+    if: ${{ !cancelled() && needs.lanes.result == 'success' && needs.changes.outputs.set != 'main' && needs.lanes.outputs.part != 'mirror' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -573,6 +757,16 @@ jobs:
           pattern: e2e-report-*
           path: reports
           merge-multiple: true
+
+      - name: The mirror's reports
+        if: needs.lanes.outputs.mirror_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: mirror-records
+          path: mirror-records
+
+      - name: One set of reports
+        run: find mirror-records -path '*/e2e-report/*' -name '*.tsv' -exec cp {} reports/ \; 2>/dev/null || true
 
       - name: Every test ran, is run by a dedicated job, or is excused
         run: python3 .github/tools/check_e2e_coverage.py --reports reports --timings-out timings
@@ -595,8 +789,10 @@ jobs:
   # margins, the budget, the ledgers and the flips.
   test-report:
     name: the run's tests, reported
-    needs: [changes, linux, unit-linux, macos, windows, linux-e2e, macos-e2e, windows-e2e]
-    if: ${{ always() && needs.changes.outputs.code == 'true' && !cancelled() && needs.changes.outputs.verified != 'true' }}
+    needs: [changes, lanes, linux, unit-linux, macos, macos-27, windows, linux-e2e, macos-e2e,
+            macos-27-e2e, windows-e2e, mirror-result]
+    # Over the whole set, in the main repository; a push to main tests nothing.
+    if: ${{ !cancelled() && needs.lanes.result == 'success' && needs.changes.outputs.set != 'main' && needs.lanes.outputs.part != 'mirror' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -607,13 +803,19 @@ jobs:
         with:
           pattern: '{mtest-unit-*,e2e-store-*}'
           path: stores
+      - name: The stores of the mirror's jobs
+        if: needs.lanes.outputs.mirror_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: mirror-records
+          path: mirror-records
       - name: One report over every job
         shell: bash
         run: |
           set -euo pipefail
           # In tests/e2e, whose mtest.toml states the budget and the ledgers the report judges.
           cd tests/e2e
-          for store in "$GITHUB_WORKSPACE"/stores/*/; do
+          for store in "$GITHUB_WORKSPACE"/stores/*/ "$GITHUB_WORKSPACE"/mirror-records/{mtest-unit,e2e-store}/*/; do
             [ -f "$store/index.ndjson" ] || continue
             "$MTEST" store import --from "$store"
           done
@@ -643,46 +845,63 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # A PUSH TO MAIN WHOSE TREE IS VERIFIED (design 2026-11-20 §5.22) runs no test: the run that
-  # verified it is registered as main's, so that the stores, unit archives and build directories
-  # later runs read from main (.github/tools/main_run.sh) are that run's. The builds above still
-  # run, and save the caches only main's runs write (R3).
-  register:
-    name: the verified run is main's
-    needs: changes
-    if: ${{ needs.changes.outputs.verified == 'true' }}
+  # The generations of this ref's caches the lanes above replaced, and on main those of closed pull
+  # requests: the repository's 10 GB are kept for what a run restores.
+  caches:
+    name: the caches a run replaced
+    needs: [changes, lanes, build-linux, build-linux-arm, build-macos, build-windows, unit-linux-archive,
+            release-form, linux, linux-e2e, cross, macos, macos-27, windows]
+    if: ${{ !cancelled() && needs.lanes.result == 'success' && needs.changes.outputs.writes != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
     steps:
-      - name: The run that verified this tree
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/tools/prune_caches.py
+
+  # MAIN, PUSHED TO THE MIRROR: its default branch is what its own caches belong to, and what its
+  # scheduled lanes run (ci-weekly.yml, canaries.yml, e2e-coverage.yml).
+  mirror-main:
+    name: the mirror follows main
+    needs: changes
+    if: ${{ github.repository == 'mcpp-community/mcpp' && needs.changes.outputs.set == 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: main, pushed to the mirror
         env:
-          RUN: ${{ needs.changes.outputs.verified_run }}
-          TREE: ${{ needs.changes.outputs.tree }}
+          KEY: ${{ secrets.MCPP_CI_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir registered
-          echo "$RUN" > registered/run
-          {
-            echo "## Registered, not tested"
-            echo "The tree \`$TREE\` was verified by run [$RUN](https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN);"
-            echo "its stores and archives are main's, and this run builds and saves the caches."
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: registered
-          path: registered/
-          retention-days: 90
+          umask 077
+          dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$KEY" > "$dir/key"
+          gh api meta --jq '.ssh_keys[] | "github.com \(.)"' > "$dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts"
+          mirror=$(sed -n 's/^mirror *= *"\([^"]*\)".*/\1/p' .github/ci.toml)
+          git push --force "git@github.com:$mirror.git" HEAD:refs/heads/main
 
   # THE RUN'S VERDICT, one job a ruleset can require: every job it needs succeeded or was skipped
-  # by the run's tier. A `full` run that passes leaves `verified-<tree>` (design 2026-11-20
-  # §5.22): a push to main of the same tree registers this run instead of testing again, and a
-  # release of it promotes this run's archives (release.yml).
+  # by the run's lanes. A full set that passes, both parts of it, leaves `verified-<tree>` (design
+  # 2026-11-20 §5.22): a release of that tree promotes this run's archives, and release.yml refuses
+  # a tree without it. `tested-full` names the runs whose records are the measured history
+  # (.github/tools/tested_run.sh).
   verdict:
     name: verdict
-    needs: [changes, docs, build-linux, build-linux-arm, build-macos, build-windows, bootstrap,
-            unit-linux-archive, unit-linux, linux, linux-e2e, macos, macos-e2e, macos-ios, windows,
-            windows-e2e, windows-msvc-xlings, cross, target-matrix, upgrade, reuse, offline, openkal, e2e-coverage,
-            test-report, release-form, register]
+    needs: [changes, lanes, docs, build-linux, build-linux-arm, build-macos, build-windows,
+            unit-linux-archive, unit-linux, linux, linux-e2e, macos, macos-e2e, macos-27, macos-27-e2e, macos-ios,
+            windows, windows-e2e, windows-msvc-xlings, windows-cross, cross, target-matrix, upgrade, reuse,
+            offline, openkal, e2e-coverage, test-report, release-form, mirror-result, mirror-main]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -698,17 +917,30 @@ jobs:
           fi
           echo "every job passed or was not this run's"
       - name: The tree's mark
-        if: ${{ needs.changes.outputs.set == 'full' && needs.changes.outputs.verified != 'true' }}
+        if: ${{ needs.changes.outputs.set == 'full' && needs.lanes.outputs.part != 'mirror' }}
         env:
           TREE: ${{ needs.changes.outputs.tree }}
+          MIRROR: ${{ needs.lanes.outputs.mirror }}
+          MIRROR_RUN: ${{ needs.lanes.outputs.mirror_run }}
         run: |
           set -euo pipefail
-          mkdir verified
+          mkdir verified tested
           printf 'tree %s\ncommit %s\nrun %s\n' "$TREE" "$GITHUB_SHA" "$GITHUB_RUN_ID" > verified/mark
+          echo "$GITHUB_REPOSITORY@$GITHUB_RUN_ID" > tested/runs
+          if [ -n "$MIRROR_RUN" ]; then
+            echo "mirror $MIRROR@$MIRROR_RUN" >> verified/mark
+            echo "$MIRROR@$MIRROR_RUN" >> tested/runs
+          fi
           echo "The tree \`$TREE\` is verified by this run." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: ${{ needs.changes.outputs.set == 'full' && needs.changes.outputs.verified != 'true' }}
+        if: ${{ needs.changes.outputs.set == 'full' && needs.lanes.outputs.part != 'mirror' }}
         with:
           name: verified-${{ needs.changes.outputs.tree }}
           path: verified/
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: ${{ needs.changes.outputs.set == 'full' && needs.lanes.outputs.part != 'mirror' }}
+        with:
+          name: tested-full
+          path: tested/
           retention-days: 90

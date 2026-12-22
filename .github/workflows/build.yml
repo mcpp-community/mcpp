@@ -11,9 +11,11 @@ name: build
 # commit's runner minutes, and none of those builds was incremental.
 #
 # This job is also the ONE WRITER of the host's sandbox and xlings caches (rule
-# R3), and it writes them only on a push to main. Before it saves, it installs
-# the toolchains its consumers need, so that the cache a pull request restores
-# already holds them.
+# R3), and it writes them only on a push to main (`writes: all`). Before it saves, it
+# installs the toolchains its consumers need, so that the cache a pull request
+# restores already holds them. What it compiled (.github/actions/compile-cache,
+# `build`) is saved by a full set as well: the lanes after it in the same run
+# compile the same sources, and take them from there.
 
 on:
   workflow_call:
@@ -30,6 +32,13 @@ on:
         description: >
           Toolchains installed before the caches are saved on main, separated
           by ';', each as `mcpp toolchain install` takes it (`gcc 16.1.0-musl`).
+        type: string
+        required: false
+        default: ''
+      writes:
+        description: >
+          the caches the run saves (ci.yml `changes`): `all` on a push to main, `compiled` in a
+          full set, empty for none
         type: string
         required: false
         default: ''
@@ -65,31 +74,14 @@ jobs:
         if: ${{ !startsWith(inputs.host, 'macos-') }}
         uses: ./.github/actions/bootstrap-mcpp
         with:
-          save-xlings-cache: ${{ github.event_name == 'push' }}
+          save-xlings-cache: ${{ inputs.writes == 'all' }}
 
       - id: mac
         if: ${{ startsWith(inputs.host, 'macos-') }}
         uses: ./.github/actions/setup-macos-llvm
         with:
           image: ${{ inputs.runs-on }}
-          save-xlings-cache: ${{ github.event_name == 'push' }}
-
-      # THE UNITS MAIN'S BUILDS COMPILED (design 2026-11-20 §5.3, CI5): a compile whose command,
-      # compiler and the contents of the files it read are those of a compile main kept is placed
-      # from the home's unit cache. Restored on every run; saved by this job on a push to main
-      # alone (R3), with the entries no build of this job used removed first, so the cache holds
-      # what main's build reads. A bootstrap mcpp without the unit cache leaves it as it was.
-      - name: Restore main's unit cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.mcpp/build-cache/v1/unit
-          key: mcpp-units-${{ inputs.host }}-${{ github.sha }}
-          restore-keys: |
-            mcpp-units-${{ inputs.host }}-
-
-      - name: The start of this job's use of the units
-        shell: bash
-        run: touch "$RUNNER_TEMP/units.mark"
+          save-xlings-cache: ${{ inputs.writes == 'all' }}
 
       - name: Build mcpp from source (self-host)
         shell: bash
@@ -122,6 +114,15 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      # Saved before the gate and the tests, so that the lanes this job holds back find it, and a
+      # failed gate loses nothing.
+      - name: Keep what the build compiled
+        if: ${{ inputs.writes != '' }}
+        uses: ./.github/actions/compile-cache
+        with:
+          step: save
+          name: build
+
       # THE HOST'S GATE: a new program scaffolded, built and run by this
       # commit's mcpp (MCPP_BIN_MCPP), seconds of running. A red commit stops
       # here, before the shards and the jobs that need several builds start.
@@ -132,7 +133,10 @@ jobs:
         run: |
           set -euo pipefail
           # shellcheck disable=SC2086 -- the input is a list of test paths
-          "$MCPP" test ${{ inputs.gate }}
+          # `ci` (-O0, no debug information) and the binary built above: with the package's
+          # default profile the gate compiled mcpp once more, 445 to 918 s (2026-12-21).
+          case "${{ inputs.host }}" in windows-*) under="$(cygpath -w "$PWD/dist/mcpp.exe")" ;; *) under="$PWD/dist/mcpp" ;; esac
+          MCPP_BIN_MCPP="$under" "$MCPP" test --profile ci --no-programs ${{ inputs.gate }}
 
       - name: A failed gate cancels the run
         if: ${{ failure() && steps.gate.outcome == 'failure' }}
@@ -167,10 +171,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # Only on main, and only for the caches this job restored: a pull request
-      # reads the main lineage and adds nothing to the store.
+      # Only on main: a pull request reads the main lineage and adds nothing to it.
       - name: Install the toolchains the consumers use
-        if: ${{ github.event_name == 'push' && inputs.prewarm != '' }}
+        if: ${{ inputs.writes == 'all' && inputs.prewarm != '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -185,29 +188,11 @@ jobs:
           done
 
       - name: Save the sandbox cache
-        if: ${{ github.event_name == 'push' && steps.boot.outcome == 'success' && steps.boot.outputs.sandbox-hit != 'true' }}
+        if: ${{ inputs.writes == 'all' && steps.boot.outcome == 'success' && steps.boot.outputs.sandbox-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
-          path: ~/.mcpp
+          # The paths bootstrap-mcpp restores: a cache is found by its key and its paths.
+          path: |
+            ~/.mcpp/*
+            !~/.mcpp/build-cache
           key: ${{ steps.boot.outputs.sandbox-key }}
-
-      - name: Keep the units this job used
-        if: ${{ github.event_name == 'push' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$HOME/.mcpp/build-cache/v1/unit"
-          [ -d "$root" ] || { echo "no unit cache: this build's mcpp keeps none"; exit 0; }
-          kept=0 dropped=0
-          # An entry is <shard>/<key>/<manifest>; a use stamps its manifest.tsv.
-          while IFS= read -r entry; do
-            if [ "$entry/manifest.tsv" -nt "$RUNNER_TEMP/units.mark" ]; then kept=$((kept + 1)); else rm -rf "$entry"; dropped=$((dropped + 1)); fi
-          done < <(find "$root" -mindepth 3 -maxdepth 3 -type d)
-          echo "units: $kept used by this job and kept, $dropped unused and removed"
-
-      - name: Save main's unit cache
-        if: ${{ github.event_name == 'push' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.mcpp/build-cache/v1/unit
-          key: mcpp-units-${{ inputs.host }}-${{ github.sha }}

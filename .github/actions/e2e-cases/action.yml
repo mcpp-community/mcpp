@@ -53,7 +53,7 @@ runs:
         HOST: ${{ inputs.host }}
       run: |
         set -euo pipefail
-        run=$(bash .github/tools/main_run.sh)  # main's, or the run it registered (design 2026-11-20 §5.22)
+        run=$(bash .github/tools/main_run.sh)
         [ -n "$run" ] || { echo "::error::no successful CI run of main holds the tests"; exit 1; }
         rm -rf "$RUNNER_TEMP/mcpp-tests"
         gh run download "$run" -R "$GITHUB_REPOSITORY" -n "mcpp-tests-$HOST" -D "$RUNNER_TEMP/mcpp-tests"

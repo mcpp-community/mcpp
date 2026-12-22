@@ -17,6 +17,10 @@ name: ci-macos-e2e
 on:
   workflow_call:
     inputs:
+      image:
+        description: the runner's label, macos-15 or xcode-27 (ci-macos.yml)
+        type: string
+        default: macos-15
       set:
         description: the set of cases (`pr` or `full`; ci.yml's changes job)
         type: string
@@ -44,22 +48,20 @@ on:
 
 jobs:
   e2e:
-    name: e2e suite ${{ matrix.shard }}/${{ inputs.count }} (macOS ARM64, self-host, ${{ matrix.image }})
+    name: e2e suite ${{ matrix.shard }}/${{ inputs.count }} (macOS ARM64, self-host, ${{ inputs.image }})
     if: inputs.work
     strategy:
       fail-fast: false
       matrix:
-        # The newest image is a checkpoint's (`full`), not each push's (design 2026-11-20 §7.2).
-        image: ${{ fromJSON(inputs.set == 'full' && '["macos-15", "xcode-27"]' || '["macos-15"]') }}
         shard: ${{ fromJSON(inputs.shards) }}
-    runs-on: ${{ matrix.image }}
+    runs-on: ${{ inputs.image }}
     timeout-minutes: 60
     env:
       E2E_SHARD: ${{ matrix.shard }}/${{ inputs.count }}
       # By mtest (design 2026-11-08 W8; .github/actions/e2e-mtest), as on Linux.
       E2E_JOBS: '2'
       E2E_SET: ${{ inputs.set == 'pr' && 'pr' || '' }}
-      E2E_REPORT: ${{ github.workspace }}/e2e-report-${{ matrix.image == 'macos-15' && 'macos' || matrix.image }}-${{ matrix.shard }}.tsv
+      E2E_REPORT: ${{ github.workspace }}/e2e-report-${{ inputs.image == 'macos-15' && 'macos' || inputs.image }}-${{ matrix.shard }}.tsv
     # NOTE: no MCPP_VERBOSE — the e2e suite asserts mcpp's default quiet
     # output (tests 48/53).
     steps:
@@ -73,7 +75,7 @@ jobs:
           submodules: recursive
       - uses: ./.github/actions/setup-macos-llvm
         with:
-          image: ${{ matrix.image }}
+          image: ${{ inputs.image }}
 
       - uses: ./.github/actions/use-built-mcpp
         with:
@@ -81,7 +83,7 @@ jobs:
 
       - uses: ./.github/actions/e2e-mtest
         with:
-          host: ${{ matrix.image == 'macos-15' && 'macos' || matrix.image }}
+          host: ${{ inputs.image == 'macos-15' && 'macos' || inputs.image }}
           history: ${{ inputs.history }}
           coverage: ${{ inputs.coverage }}
 
@@ -122,7 +124,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-store-${{ matrix.image == 'macos-15' && 'macos' || matrix.image }}-${{ matrix.shard }}
+          name: e2e-store-${{ inputs.image == 'macos-15' && 'macos' || inputs.image }}-${{ matrix.shard }}
           path: tests/e2e/.mtest
           include-hidden-files: true
           if-no-files-found: ignore
@@ -136,8 +138,8 @@ jobs:
         timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-report-${{ matrix.image == 'macos-15' && 'macos' || matrix.image }}-${{ matrix.shard }}
-          path: e2e-report-${{ matrix.image == 'macos-15' && 'macos' || matrix.image }}-${{ matrix.shard }}.tsv
+          name: e2e-report-${{ inputs.image == 'macos-15' && 'macos' || inputs.image }}-${{ matrix.shard }}
+          path: e2e-report-${{ inputs.image == 'macos-15' && 'macos' || inputs.image }}-${{ matrix.shard }}.tsv
           if-no-files-found: warn
           retention-days: 7
 

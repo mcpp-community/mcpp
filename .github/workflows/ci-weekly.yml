@@ -1,0 +1,88 @@
+name: ci-weekly
+
+# THE LANES WHOSE SUBJECT IS A BUILD FROM NOTHING (design 2026-12-22, D7): what a fresh clone builds
+# with (ci-bootstrap.yml), and mcpp cross-built on Windows for Linux (windows-cross.yml, 78 minutes).
+# No cache shortens them, and one of them set the duration of every full set it was part of. A
+# defect of theirs comes with a release of mcpp or xlings, or a move of the pin in .xlings.json, so
+# they run weekly in the mirror (.github/ci.toml), and by hand:
+#
+#   gh workflow run ci-weekly.yml -R openmci/mcpp-ci
+#
+# A failed run opens an issue in the repository it ran in, and the next run that passes closes it.
+
+on:
+  schedule:
+    - cron: "23 2 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-weekly-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    if: github.event_name != 'schedule' || github.repository == 'openmci/mcpp-ci'
+    uses: ./.github/workflows/ci-bootstrap.yml
+
+  build-windows:
+    if: github.event_name != 'schedule' || github.repository == 'openmci/mcpp-ci'
+    # A failed gate cancels the run (build.yml).
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/build.yml
+    with:
+      host: windows-x86_64
+      runs-on: windows-latest
+      gate: ''
+
+  windows-cross:
+    needs: build-windows
+    uses: ./.github/workflows/windows-cross.yml
+    with:
+      project: mcpp
+
+  report:
+    name: the issue of the weekly lanes
+    needs: [bootstrap, build-windows, windows-cross]
+    if: ${{ !cancelled() && github.repository == 'openmci/mcpp-ci' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write   # the branches of finished full sets are removed
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Open, or close, the issue
+        env:
+          PASSED: ${{ needs.bootstrap.result == 'success' && needs.windows-cross.result == 'success' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="the weekly lanes fail"
+          open=$(gh issue list --state open --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ "$PASSED" = true ]; then
+            [ -z "$open" ] || gh issue close "$open" --comment "The run $RUN_URL passed."
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" --body "They fail again: $RUN_URL"
+          else
+            gh issue create --title "$title" --body "The run $RUN_URL of mcpp-community/mcpp's main failed."
+          fi
+
+      # A full set's branch is what its run verified; the run keeps its results without it.
+      - name: Remove the full sets' branches older than two weeks
+        run: |
+          set -euo pipefail
+          limit=$(date -u -d '14 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh api --paginate "repos/$GH_REPO/git/matching-refs/heads/full/" --jq '.[].ref' | while read -r ref; do
+            last=$(gh api "repos/$GH_REPO/actions/runs?branch=${ref#refs/heads/}&per_page=1" --jq '.workflow_runs[0].created_at // empty')
+            if [ -n "$last" ] && [[ "$last" < "$limit" ]]; then
+              gh api -X DELETE "repos/$GH_REPO/git/$ref"
+              echo "removed ${ref#refs/heads/} (its last run $last)"
+            fi
+          done

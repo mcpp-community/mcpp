@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# The compile cache a CI lane keeps (.github/actions/compile-cache; design 2026-12-22 §4.4).
+#
+#   compile_cache.sh mark <cache> <state>   the entries the lane starts from, written to <state>
+#   compile_cache.sh trim <cache> <state>   the entries the lane did not use removed; prints
+#                                           `new=<count>`, the entries it added
+#
+# <cache> is `<home>/build-cache/v1`. An entry is a directory with a record, whose time is the
+# entry's last use (`mcpp::home::mark_used`): `std/<key>/std-module.json`, `pkg/.../entry.json`,
+# `unit/<shard>/<key>/<manifest>/manifest.tsv`. What has no record is left as it is.
+# In sh terms bash 3.2 and BSD find have, and no Python: the hermetic container has none.
+set -euo pipefail
+[ $# = 3 ] || { sed -n '2,11p' "$0"; exit 2; }
+cache="${2/#\~/$HOME}"; state="$3"
+
+records() { [ ! -d "$cache" ] || find "$cache" \( -name std-module.json -o -name entry.json -o -name manifest.tsv \) -type f "$@"; }
+directories() { sed 's|/[^/]*$||' | LC_ALL=C sort -u; }
+
+case "$1" in
+  mark)
+    records | directories > "$state"
+    echo "the lane starts from $(grep -c . "$state" || true) compiled entries" ;;
+  trim)
+    records | directories > "$state.now"
+    records -newer "$state" | directories > "$state.used"
+    LC_ALL=C comm -23 "$state" "$state.used" > "$state.unused"
+    new=$(LC_ALL=C comm -13 "$state" "$state.now" | grep -c . || true)
+    tr '\n' '\0' < "$state.unused" | xargs -0 rm -rf
+    echo "$(LC_ALL=C comm -12 "$state" "$state.used" | grep -c . || true) entries used again," \
+         "$(grep -c . "$state.unused" || true) unused and removed, $new new" >&2
+    echo "new=$new" ;;
+  *) echo "compile_cache.sh: $1: mark or trim" >&2; exit 2 ;;
+esac

@@ -33,21 +33,33 @@ concurrency:
 
 jobs:
   build-linux:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:canaries')
+    # Nightly in the mirror (.github/ci.toml), and here for a pull request that asks for them.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.repository == 'openmci/mcpp-ci') ||
+      (github.repository == 'mcpp-community/mcpp' && contains(github.event.pull_request.labels.*.name, 'ci:canaries'))
     uses: ./.github/workflows/build.yml
     with:
       host: linux-x86_64
       runs-on: ubuntu-24.04
 
   build-macos:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:canaries')
+    # Nightly in the mirror (.github/ci.toml), and here for a pull request that asks for them.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.repository == 'openmci/mcpp-ci') ||
+      (github.repository == 'mcpp-community/mcpp' && contains(github.event.pull_request.labels.*.name, 'ci:canaries'))
     uses: ./.github/workflows/build.yml
     with:
       host: macos-arm64
       runs-on: macos-15
 
   build-windows:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:canaries')
+    # Nightly in the mirror (.github/ci.toml), and here for a pull request that asks for them.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.repository == 'openmci/mcpp-ci') ||
+      (github.repository == 'mcpp-community/mcpp' && contains(github.event.pull_request.labels.*.name, 'ci:canaries'))
     uses: ./.github/workflows/build.yml
     with:
       host: windows-x86_64

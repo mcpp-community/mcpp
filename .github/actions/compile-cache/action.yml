@@ -1,0 +1,72 @@
+name: compile-cache
+description: >
+  What a lane compiled, kept for the next run (design 2026-12-22 §4.4): the home's
+  `build-cache/v1`, whose entries are named by their content, so a new release of xlings or a new
+  sandbox leaves them valid.
+
+  THE STANDARD MODULE IS KEPT WITH THE UNITS. GCC does not write a BMI twice alike, and a unit is
+  named by the bytes of the BMIs it read. With the units kept apart from `std`, a run that built
+  `std` again found none of them (measured 2026-12-21: 1737 restored, 0 used).
+
+  `restore` before the first compile, `save` after the last one a lane wants kept. A lane saves
+  when the run writes caches (`writes`, from ci.yml's `changes`) and it compiled something new; the
+  entries it did not use are left out.
+
+inputs:
+  step:
+    description: restore | save
+    required: true
+  name:
+    description: >
+      the lane's cache. A lane without one of its own starts from `build`, what the host's build
+      job compiled, this run's included.
+    required: true
+  path:
+    description: the cache, `<home>/build-cache/v1`
+    required: false
+    default: ~/.mcpp/build-cache/v1
+
+outputs:
+  new:
+    description: the entries the lane added (save)
+    value: ${{ steps.trim.outputs.new }}
+
+runs:
+  using: composite
+  steps:
+    - name: Restore what was compiled (${{ inputs.name }})
+      if: inputs.step == 'restore'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.path }}
+        key: mcpp-compiled-${{ runner.os }}-${{ runner.arch }}-${{ inputs.name }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          mcpp-compiled-${{ runner.os }}-${{ runner.arch }}-${{ inputs.name }}-
+          mcpp-compiled-${{ runner.os }}-${{ runner.arch }}-build-
+
+    - name: The entries this lane starts from
+      if: inputs.step == 'restore'
+      shell: bash
+      env:
+        CACHE: ${{ inputs.path }}
+      run: |
+        bash "$GITHUB_WORKSPACE/.github/tools/compile_cache.sh" mark "$CACHE" "$RUNNER_TEMP/compiled-${{ inputs.name }}.list"
+
+    - name: What this lane compiled and used
+      id: trim
+      if: inputs.step == 'save'
+      shell: bash
+      env:
+        CACHE: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        state="$RUNNER_TEMP/compiled-${{ inputs.name }}.list"
+        [ -f "$state" ] || { echo "new=0" >> "$GITHUB_OUTPUT"; exit 0; }
+        bash "$GITHUB_WORKSPACE/.github/tools/compile_cache.sh" trim "$CACHE" "$state" | tee -a "$GITHUB_OUTPUT"
+
+    - name: Save what was compiled (${{ inputs.name }})
+      if: inputs.step == 'save' && steps.trim.outputs.new != '0'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.path }}
+        key: mcpp-compiled-${{ runner.os }}-${{ runner.arch }}-${{ inputs.name }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}

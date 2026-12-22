@@ -23,6 +23,10 @@ on:
         description: 'also mirror the assets to GitCode (about 10 minutes per archive from a GitHub runner); off, the owner mirrors GitCode locally (docs/92-release.md)'
         type: boolean
         default: false
+      unverified:
+        description: 'release a tree no full set of ci.yml verified: it is built here, and only its candidates are run'
+        type: boolean
+        default: false
 
 # ONE JOB CREATES THE RELEASE (design 2026-11-14). release-build.yml packs
 # both forms and runs the candidate on every host; `create-release` creates
@@ -40,16 +44,22 @@ jobs:
   # builds; a tag pushed creates its release without them. Each project's own
   # CI validates the release after it, pinning it.
   canaries:
-    if: github.event_name == 'workflow_dispatch' && inputs.canaries
+    if: github.repository == 'mcpp-community/mcpp' && github.event_name == 'workflow_dispatch' && inputs.canaries
     uses: ./.github/workflows/release-canaries.yml
 
   # THE TAG'S TREE, AND THE RUN THAT VERIFIED IT (design 2026-11-20 §5.22, CI3). A `full` run of
   # ci.yml that passed left `verified-<tree>`, and its `release-form` job kept the assets this
   # workflow would build (release-build.yml: the openkal bundle and the okb, `release-openkal`).
   # When the tag's tree has that mark and the run's assets are still kept, the release promotes
-  # them (`promote`): the assets a run tested are the ones released. Otherwise it builds them (`build`), and the summary says which it did.
+  # them (`promote`): the assets a run tested are the ones released.
+  #
+  # A TREE WITHOUT THE MARK IS REFUSED (design 2026-12-22, D9): a pull request's ordinary set and a
+  # push to main leave none, so nothing else would have run the release's forms and channels. With
+  # the input `unverified` it is built here (`build`); so is a verified tree whose assets are no
+  # longer kept.
   find:
     name: the tag's tree and the run that verified it
+    if: github.repository == 'mcpp-community/mcpp'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -82,6 +92,7 @@ jobs:
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
+          UNVERIFIED: ${{ inputs.unverified }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = push ]; then
@@ -111,6 +122,13 @@ jobs:
             fi
           else
             WHY="no run verified the tree"
+            if [ "$UNVERIFIED" != true ]; then
+              echo "::error::$TAG: no full set of ci.yml verified the tree $TREE of $REF. Run it and release again:"
+              echo "  gh workflow run ci.yml -R $REPO --ref <a branch or tag at $REF>"
+              echo "or release it as it is, on the word of its candidates alone:"
+              echo "  gh workflow run release.yml -R $REPO -f tag=$TAG -f unverified=true"
+              exit 1
+            fi
           fi
           {
             echo "tag=$TAG"; echo "version=${TAG#v}"; echo "ref=$REF"; echo "run=$RUN"
@@ -187,7 +205,7 @@ jobs:
   create-release:
     name: create the release
     needs: [canaries, find, build, promote]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && needs.find.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write   # required to create releases + push tags

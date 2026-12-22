@@ -32,6 +32,13 @@
   (`provider-not-owned`), and a value that is in effect already succeeds without a change
   (docs/25).
 
+### Repository
+
+- `release.yml` refuses a tree that no full set of `ci.yml` verified, naming the two ways on; the input
+  `unverified` releases it on the word of its candidates (docs/92). The full set runs in two
+  repositories at once, a push to main tests nothing, and what CI runs where is stated in
+  `.github/ci.toml`.
+
 ## [2026.12.22.1] - 2026-12-22
 
 ### Fixed

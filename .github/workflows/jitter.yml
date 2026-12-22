@@ -4,11 +4,11 @@ name: jitter
 # depends on an order nothing fixes passes most of the time; jitter makes the other orders likely:
 # each program waits a random time, up to the jitter, at its contention points -- mtest's at a
 # case's start and at a shared object, mcpp's where it takes a lock and where it publishes. A run
-# with jitter is a search, never a verdict of the tree: it runs on main's tree, apart from the pull
-# requests' runs and the full verification.
+# with jitter is a search, never a verdict of the tree: it runs apart from the pull requests' runs
+# and the full verification.
 #
 #   weekly      every unit and C++ e2e case of Linux, three seeds.
-#   a flip      a CI run of main ended with a case whose verdict changed within it (failed, then
+#   a flip      a full set passed with a case whose verdict changed within it (failed, then
 #               passed when its shard ran again, or `flaky`): that case alone, five seeds.
 #   by hand     the cases, the jitter and the seeds given.
 #
@@ -21,7 +21,6 @@ on:
   workflow_run:
     workflows: [ci]
     types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       cases:
@@ -48,7 +47,12 @@ jobs:
     name: what the jitter runs
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled' }}
+    # The weekly run is the mirror's (.github/ci.toml); the cases a full set flipped run again beside
+    # it, here.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.repository == 'openmci/mcpp-ci') ||
+      (github.repository == 'mcpp-community/mcpp' && github.event.workflow_run.conclusion == 'success')
     outputs:
       cases: ${{ steps.plan.outputs.cases }}
       seeds: ${{ steps.plan.outputs.seeds }}
@@ -78,7 +82,11 @@ jobs:
               echo "run=true" >> "$GITHUB_OUTPUT" ;;
             workflow_run)
               mkdir -p stores
-              gh run download "$RUN" -R "$GITHUB_REPOSITORY" -p 'mtest-unit-*' -D stores 2>/dev/null || true
+              # Only a full set that passed names its runs (ci.yml's verdict), the mirror's among them.
+              if gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n tested-full -D tested 2>/dev/null; then
+                bash .github/tools/run_artifacts.sh "$(tr '\n' ' ' < tested/runs)" 'mtest-unit-linux*' stores || true
+                mkdir -p stores
+              fi
               # `<program>/<case>` -> every status the run's attempts recorded.
               flips=$(find stores -name cases.ndjson -print0 | xargs -0 -r cat \
                 | jq -rs 'group_by(.program + "\u0000" + .id)

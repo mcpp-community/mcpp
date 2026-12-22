@@ -47,7 +47,8 @@ POSIX `sh`/dash 解析不了——`sh check_version_pins.sh` 会在第 95 行附
 ```
 find：tag 的提交与树，以及验证了这棵树的 ci.yml 运行
   → 提升那次运行的 release-openkal artifact（核对校验和与版本）
-    或者，没有这样的运行时，运行 release-build：一台 Linux 机器上打包，五个宿主上验证候选
+    或者，带 `unverified` 或其资产已不保留时，运行 release-build：一台 Linux 机器上打包，六个宿主上验证候选
+    或者，没有这样的运行时，拒绝
   [手动发布且带 `canaries` 时，canaries 与之并行]
   → create-release：GitHub Release v<version>，含 bundle、它的别名、okb 与 .sha256 边车文件
   → 重新计算每个载荷的哈希并发布不可变 mcpp-release.json
@@ -84,19 +85,24 @@ GitCode 一支是一份 [gitany](https://github.com/Sunrisepeak/gitany) 计划�
 
 每个都有 `.sha256` 边车文件。此前的发布每个平台一个归档（`mcpp-<version>-<platform>-<arch>.tar.gz|.zip`）。
 
-**提升或构建（2026.11.21.1+）。** 两种形态由 `release-build.yml` 做出，`ci.yml` 的 `full` 档也运行它。它的
-`pack` 作业以钉住的自举版本原生构建这棵树的引擎，在一台 Linux 机器上以它打出 bundle
+**提升或构建（2026.11.21.1+）。** 两种形态由 `release-build.yml` 做出，`ci.yml` 的完整集合也运行它。它的
+`pack` 作业取用 `build.yml` 构建的这棵树的引擎，在一台 Linux 机器上以它打出 bundle
 （`--target x86_64-openkal --target aarch64-openkal --mode self-contained --systems linux,macos,windows`）与 okb，
 核对 bundle 的文件、镜像不含构建机器的路径，并把全部资产留作 artifact `release-openkal`。它的 `candidate`
 作业在 Linux x86_64 与 aarch64、macOS arm64 与 x86_64、Windows x86_64 上安装 bundle
 （`.github/tools/candidate_smoke.sh`）：在有上一个发布服务该宿主时先装上一个发布，启动器回答版本，展开的树就是
-home，一个新工程构建并运行，该宿主的运行器运行 okb。通过的 `full` 运行留下 artifact `verified-<tree>`。`find`
+home，一个新工程构建并运行，该宿主的运行器运行 okb。通过的完整集合留下 artifact `verified-<tree>`。`find`
 读取 tag 的树：有运行验证过它、且那次运行仍保留 `release-openkal`（七天）时，`promote` 取用它，核对每个
-`.sha256` 边车文件，release 发出的就是那次运行测试过的东西。否则运行 `release-build`。运行的摘要写明是哪一种。
+`.sha256` 边车文件，release 发出的就是那次运行测试过的东西。运行的摘要写明是哪一种。
 
-树已被验证的 main 推送不运行测试：它的 `register` 作业把那次运行登记为 main 的
-（`.github/tools/main_run.sh`）。因此发布的拉取请求在合入前通过一次 `ci:full` 运行，并且从那次运行到合入之间
-main 不移动；main 的运行不取消。
+**没有完整集合验证过的树被拒绝（2026.12.22.2+）。** 普通拉取请求只运行受影响的测试，main 的推送不运行测试，因此没有其他运行检验过
+发布的形态与各渠道。消息写出两种做法：在那个提交上运行完整集合（`gh workflow run ci.yml --ref <ref>`），或以
+`-f unverified=true` 启动发布，此时在这里构建，并且只由候选检验。
+
+**完整集合在两个仓库中同时运行（2026.12.22.2+）。** 改动版本的拉取请求运行它，带标签 `ci:full` 的拉取请求与手动启动的运行也是。
+`ci.yml` 把提交推送到 `openmci/mcpp-ci`，同一文件在那里的运行承担 [`.github/ci.toml`](../../.github/ci.toml) 分给它的线；
+`mirror-result` 等待它，两部分都通过才标记这棵树。在镜像中失败的任务在那里重跑，然后在这里重跑 `mirror-result`。镜像不能使用时，
+全部线在主仓库运行，并以警告写明原因。从那次运行到合入之间 main 不移动。
 
 `create-release` 在打包与每个候选都通过后一次创建带全部资产的 release，因此不存在缺少某种形态或某个宿主的
 release（2026.11.13.1+）。生态 canaries（xlings、mcppls；
@@ -346,8 +352,8 @@ curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index
 [ ] version bumped in mcpp.toml + fingerprint.cppm (one commit)
 [ ] CHANGELOG 条目,用英文书写(它就是 release notes;commit 与 PR 同样用英文)
 [ ] `bash .github/tools/check_version_pins.sh` passes (verifies `mcpp.toml` = `MCPP_VERSION`, and `.xlings.json` is not newer)
-[ ] 发布的拉取请求通过一次 `ci:full` 运行，含其最后一个提交（留下 `verified-<tree>`）
-[ ] 合入 main，其后没有改动；main 的运行登记被验证的运行
+[ ] 发布的拉取请求通过一次完整集合，含其最后一个提交（留下 `verified-<tree>`）
+[ ] 合入 main，其后没有改动；main 的运行构建、保存缓存，并把 main 推送到镜像
 [ ] gh workflow run release.yml --ref main
 [ ] release.yml green；摘要写 "Promoted"（否则是构建，并写明原因）
 [ ] release.yml green (the bundle, its alias and the okb + immutable manifest + publish-ecosystem)

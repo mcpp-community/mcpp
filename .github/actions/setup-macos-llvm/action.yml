@@ -10,10 +10,9 @@ description: >
 
 inputs:
   xlings-version:
-    description: xlings release to bootstrap from, or latest
+    description: another xlings than the one .github/ci.toml pins
     required: false
-    # The newest release, as bootstrap-mcpp says: the index serves a client only at or above its floor.
-    default: 'latest'
+    default: ''
   image:
     description: >
       The runner label the job runs on (macos-15, xcode-27). It is part of the
@@ -25,16 +24,19 @@ inputs:
     description: Save ~/.xlings at the end of the job (true or false); the macOS build job of build.yml on a push to main is the one writer (rule R3).
     required: false
     default: 'false'
+  compiled:
+    description: the compile cache the lane starts from (.github/actions/compile-cache `name`)
+    required: false
+    default: build
 
 runs:
   using: composite
   steps:
     - name: Set up xlings
       id: xlings
-      uses: openxlings/setup-xlings@v1
+      uses: ./.github/actions/setup-xlings
       with:
         version: ${{ inputs.xlings-version }}
-        cache: 'true'
         cache-save: ${{ inputs.save-xlings-cache }}
         cache-key: ${{ inputs.image }}-${{ hashFiles('.xlings.json') }}
 
@@ -136,3 +138,9 @@ runs:
 
         cat "$HOME/.mcpp/config.toml"
         ls "$MCPP_LLVM_LINK/bin/clang++"
+
+    - name: What was compiled before
+      uses: ./.github/actions/compile-cache
+      with:
+        step: restore
+        name: ${{ inputs.compiled }}

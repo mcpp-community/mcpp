@@ -107,7 +107,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────
   gate:
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.repository == 'mcpp-community/mcpp' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
     timeout-minutes: 5
     permissions:
       contents: read

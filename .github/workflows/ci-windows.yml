@@ -15,9 +15,14 @@ on:
     inputs:
       # The set of cases (ci.yml's changes job): `pr` runs the tests the
       # change affects (`mcpp test --since`), `full` every test.
+      # `main` builds the tests, and saves what they compiled.
       set:
         type: string
         default: full
+      # The caches the run saves (ci.yml's changes job): empty for none.
+      writes:
+        type: string
+        default: ''
 
 env:
   MCPP_HOME: C:\Users\runneradmin\.mcpp
@@ -33,6 +38,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/bootstrap-mcpp
+        with:
+          compiled: tests
 
       - uses: ./.github/actions/use-built-mcpp
         with:
@@ -76,6 +83,15 @@ jobs:
           history: windows
           mcpp: ${{ env.MCPP_SELF }}
           since: ${{ env.MCPP_TEST_SINCE }}
+          no-run: ${{ inputs.set == 'main' }}
+
+      # A failed test loses nothing of what was compiled.
+      - name: Keep what the tests compiled
+        if: ${{ !cancelled() && inputs.writes != '' }}
+        uses: ./.github/actions/compile-cache
+        with:
+          step: save
+          name: tests
 
       - name: Home and runner-cache paths preserve Unicode under a legacy Windows code page
         shell: bash
@@ -161,6 +177,7 @@ jobs:
     # STL — the open handles that leaves make the VS directories unrenamable,
     # so the masking below silently did nothing.
     needs: build-test
+    if: inputs.set != 'main'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -221,6 +238,7 @@ jobs:
           if-no-files-found: warn
 
   toolchains:
+    if: inputs.set != 'main'
     name: "toolchains + regressions (windows x64)"
     runs-on: windows-latest
     timeout-minutes: 45

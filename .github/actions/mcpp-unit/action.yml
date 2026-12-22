@@ -1,7 +1,7 @@
 name: mcpp-unit
 description: >
   The unit and C++ e2e tests by `mcpp test` (docs/08 "The order of a run";
-  design 2026-11-14): the measured history of main's last CI run taken into the
+  design 2026-11-14): the measured history of the last full CI run taken into the
   run store, so that the tests run longest first, a part longer than its share
   runs as groups of its cases (`--split auto`) and `--shard` assigns tests by
   duration; on a re-run of a failed job, only what its previous attempt failed
@@ -14,7 +14,7 @@ inputs:
     required: true
   history:
     description: >
-      the stores of main's last CI run to read the measured durations from
+      the stores of the last full CI run to read the measured durations from
       (`mtest-unit-<history>*`); empty when the job was given its history
       (the shards of one run take it from their archive job)
     required: false
@@ -55,6 +55,10 @@ inputs:
     description: the seed of the jitter's waits (MTEST_JITTER_SEED)
     required: false
     default: ''
+  no-run:
+    description: "'true': the tests are built and not run (a push to main, which saves what it compiled)"
+    required: false
+    default: 'false'
   mcpp:
     description: the mcpp that runs the tests; empty for this commit's (MCPP_FRESH)
     required: false
@@ -75,7 +79,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: The measured history of main's last CI run
+    - name: The measured history of the last full CI run
       if: inputs.history != ''
       shell: bash
       env:
@@ -84,12 +88,13 @@ runs:
       run: |
         set -uo pipefail
         py=python3; command -v python3 >/dev/null 2>&1 || py=python
-        run=$(bash .github/tools/main_run.sh)  # main's, or the run it registered (design 2026-11-20 §5.22)
-        if [ -z "$run" ]; then echo "no successful run of main: the tests run in the order they are listed"; exit 0; fi
+        run=$(bash .github/tools/tested_run.sh)
+        if [ -z "$run" ]; then echo "no full run kept its records: the tests run in the order they are listed"; exit 0; fi
         d="$RUNNER_TEMP/unit-history"
         rm -rf "$d"
-        if ! gh run download "$run" -R "$GITHUB_REPOSITORY" -p "mtest-unit-$KEY*" -D "$d" 2>/dev/null; then
-          echo "main's run $run kept no store for $KEY: the tests run in the order they are listed"; exit 0
+        bash .github/tools/run_artifacts.sh "$run" "mtest-unit-$KEY*" "$d" || true
+        if [ ! -d "$d" ]; then
+          echo "run $run kept no store for $KEY: the tests run in the order they are listed"; exit 0
         fi
         "$py" .github/tools/test_history.py take target/mtest "$d" "$d"/*/
 
@@ -129,6 +134,7 @@ runs:
         RUNS: ${{ inputs.mcpp }}
         CASES: ${{ inputs.cases }}
         JITTER: ${{ inputs.jitter }}
+        NO_RUN: ${{ inputs.no-run }}
         JITTER_SEED: ${{ inputs.jitter-seed }}
       run: |
         set -euo pipefail
@@ -156,6 +162,7 @@ runs:
           while IFS= read -r c; do [ -z "$c" ] || args+=(--case "$c"); done <<< "$CASES"
         fi
         # A search for an order defect, never a verdict of its own (design 2026-11-20 §5.19).
+        [ "$NO_RUN" != true ] || args+=(--no-run)
         if [ -n "$JITTER" ]; then
           export MTEST_JITTER="$JITTER" MTEST_JITTER_SEED="${JITTER_SEED:-0}"
           echo "jitter: up to $JITTER ms, seed $MTEST_JITTER_SEED"

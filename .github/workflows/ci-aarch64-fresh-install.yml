@@ -49,7 +49,7 @@ concurrency:
 
 jobs:
   fresh-install:
-    if: github.event_name != 'workflow_dispatch' || inputs.xim_pkgindex_ref == ''
+    if: github.repository == 'mcpp-community/mcpp' && (github.event_name != 'workflow_dispatch' || inputs.xim_pkgindex_ref == '')
     name: fresh install + native build (aarch64 / glibc)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
@@ -262,7 +262,7 @@ jobs:
 
   candidate-admission:
     name: candidate index + current mcpp native admission
-    if: github.event_name == 'workflow_dispatch' && inputs.xim_pkgindex_ref != ''
+    if: github.repository == 'mcpp-community/mcpp' && github.event_name == 'workflow_dispatch' && inputs.xim_pkgindex_ref != ''
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     defaults:
