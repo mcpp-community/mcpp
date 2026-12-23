@@ -211,11 +211,12 @@ bool matches(std::string_view id, std::string_view pattern);
 // each listed case a pattern matches; for a pattern under a listed case -- a
 // case that case declares, which the program reports when it runs and need not
 // list (P3.4) -- the pattern itself when it names one case. A glob under a
-// listed case selects the declared cases it matches that a run of the store
-// measured (`declared`), each as an optional line `?<id>` where the program
-// selects within (P4.3), so `--case 'trees/955*'` runs case 955 and not the
-// whole of `trees` (design 2026-11-20 §5.14); with neither, the listed case,
-// all of whose cases then run.
+// listed case selects that case without the declared cases a run of the store
+// measured (`declared`) and no pattern selects, each a line `!<id>` where the
+// program selects within (P4.3), so `--case 'trees/955*'` runs case 955 and not
+// the whole of `trees` (design 2026-11-20 §5.14). A case no run has measured
+// runs: a list of the measured ones it matches left out the case just written,
+// and the run ended with `ok`.
 std::vector<std::string> selection(const std::vector<Case>& listed,
                                    const std::vector<std::string>& patterns,
                                    const std::vector<std::string>& declared = {},
@@ -509,11 +510,37 @@ bool matches(std::string_view id, std::string_view pattern) {
                              && id[pattern.size()] == '/');
 }
 
+namespace {
+
+// Whether `id` is declared in `scope`, at any depth.
+bool declared_in(std::string_view id, std::string_view scope) {
+    return id.size() > scope.size() && id.starts_with(scope) && id[scope.size()] == '/';
+}
+
+// Whether `pattern` selects `id`: itself, or a case it is declared in.
+bool selects(std::string_view pattern, std::string_view id) {
+    for (auto end = id.find('/'); end != id.npos; end = id.find('/', end + 1))
+        if (matches(id.substr(0, end), pattern)) return true;
+    return matches(id, pattern);
+}
+
+// Whether `pattern` names a case declared in `id`: it has more levels, and the first of them are `id`'s.
+bool names_within(std::string_view pattern, std::string_view id) {
+    std::size_t end = 0;
+    for (auto levels = std::ranges::count(id, '/') + 1; levels > 0; --levels) {
+        end = pattern.find('/', end == 0 ? 0 : end + 1);
+        if (end == pattern.npos) return false;
+    }
+    return matches(id, pattern.substr(0, end));
+}
+
+} // namespace
+
 std::vector<std::string> selection(const std::vector<Case>& listed,
                                    const std::vector<std::string>& patterns,
                                    const std::vector<std::string>& declared,
                                    bool selectsWithin) {
-    std::vector<std::string> out;
+    std::vector<std::string> out, narrowed;   // of `out`, the listed cases a glob under them selected
     auto add = [&](const std::string& id) {
         if (std::ranges::find(out, id) == out.end()) out.push_back(id);
     };
@@ -522,16 +549,19 @@ std::vector<std::string> selection(const std::vector<Case>& listed,
         for (const auto& c : listed)
             if (matches(c.id, p)) { add(c.id); found = true; }
         if (found) continue;
-        const auto under = std::ranges::find_if(listed, [&](const Case& c) {
-            return p.size() > c.id.size() && p.starts_with(c.id) && p[c.id.size()] == '/';
-        });
+        const auto under = std::ranges::find_if(listed, [&](const Case& c) { return declared_in(p, c.id); });
         if (under == listed.end()) continue;
-        if (p.find_first_of("*?") == std::string::npos) { add(p); continue; }
-        bool known = false;
-        if (selectsWithin)
-            for (const auto& id : declared)
-                if (id.starts_with(under->id + "/") && matches(id, p)) { add("?" + id); known = true; }
-        if (!known) add(under->id);
+        const bool glob = p.find_first_of("*?") != std::string::npos;
+        add(glob ? under->id : p);
+        if (glob && selectsWithin) narrowed.push_back(under->id);
+    }
+    const auto wanted = [&](const std::string& id) {
+        return std::ranges::any_of(patterns, [&](const auto& p) { return selects(p, id) || names_within(p, id); });
+    };
+    for (const auto& id : declared) {
+        if (std::ranges::none_of(narrowed, [&](const auto& scope) { return declared_in(id, scope); })) continue;
+        if (wanted(id) || std::ranges::any_of(declared, [&](const auto& d) { return declared_in(d, id) && wanted(d); })) continue;
+        add("!" + id);
     }
     return out;
 }

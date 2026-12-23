@@ -650,9 +650,11 @@ mcpp test --seed 42             # the seed of anything random in the cases
   matches itself and the cases below it (`fs` matches `fs/read`). A case that
   a listed case declares is reported when it runs and need not be listed
   (protocol P3.4; mtest's `UTest fs{"fs", [] { "read"_test = ...; }}` lists
-  `fs`): a name below a listed case selects that one case, and a pattern below
-  it runs the listed case whole. Under `--case`, a program with no matching
-  case, and every program that implements no protocol, does not run.
+  `fs`): a name below a listed case selects that one case. A pattern below it
+  leaves out the cases it does not match of those the project's store has a
+  record of, and a case added since the last run is run. Under `--case`, a
+  program with no matching case, and every program that implements no protocol,
+  does not run.
 - A program that implements no protocol is one case, judged by its exit status,
   and receives none of the variables, even when mcpp's own environment has
   them.

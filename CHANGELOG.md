@@ -39,6 +39,9 @@
 - A data file that `[runtime] deploy` places beside the program of a package of ok images is described as a
   resource. Every file directly under `lib/<arch>/` was taken for an image and handed to `[pack] sign`
   (SPEC-014 §4.5).
+- `mcpp test --case '<case>/*'` runs a case written since the last run. The pattern was resolved against the
+  cases that run had recorded, so a new one was left out, and the command ended with `ok` whether it would
+  have passed or not. The recorded cases the pattern does not match are left out instead (SPEC-017 P4).
 - A failed install names its errors, each once, and a warning only where no error was given. Warnings with
   dozens of names stood before the cause, which followed in the same words up to three times.
 - `mcpp cache gc --max-size` leaves what a running build uses. A use was recorded at most once in 12 hours,

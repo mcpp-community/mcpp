@@ -134,8 +134,20 @@ UTest g{"g", [] {
         expect(s::has_line(s::text(f1), R"(test_smoke \.\.\. ok \(.*1 case\))")) << "a declared case is not selected alone";
         auto f2 = grp.mcpp({"test", "--case", "g/t*"});
         expect(e2e::succeeded(f2));
-        // Run whole: both of its cases (the suite is told by them, as the summary counts it).
-        expect(s::has_line(s::text(f2), R"(test_smoke \.\.\. ok \(.*2 cases\))")) << "a pattern below the listed case does not run it whole";
+        expect(s::has_line(s::text(f2), R"(test_smoke \.\.\. ok \(.*1 case\))")) << "`g/one`, which a run measured, is not left out";
+        // A case written since the last run is run, whatever that run recorded.
+        grp.write("tests/test_smoke.cpp", R"(import mcpplibs.mtest;
+using namespace mcpplibs::mtest;
+UTest g{"g", [] {
+    "one"_test = [] { expect(true); };
+    "two"_test = [] { expect(true); };
+    "three"_test = [] { expect(false); };
+}};
+)");
+        auto f3 = grp.mcpp({"test", "--case", "g/t*"});
+        expect(f3.started && f3.status != 0) << "a new case that fails was not run: " << s::text(f3);
+        expect(e2e::contains(s::text(f3), "g/three")) << s::text(f3);
+        expect(!s::text(f3).contains("g/one")) << s::text(f3);
     };
 
     "1120 a header affects the tests built from the units that read it"_test[s::gcc] = [] {
