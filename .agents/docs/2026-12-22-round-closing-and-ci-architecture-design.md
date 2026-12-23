@@ -466,6 +466,12 @@ C++11 模式，以 C++14 编译并报告；`flags` 条目已写 `-std=` 的单�
 **依赖。** mcpp 直接写出 `luban.git`，修订 2026-12-18 的 D5：那里的理由是 `luban.*` 只作为 libxlings 的传递依赖出现，而读取仓库是 mcpp
 自己的功能。它的提交与 mcpp 所钉的 xlings 所写的相同，一次构建因此只含一份。提供者的边界不变：`libxlings*` 只在提供者的适配器中导入。
 
+**Windows 上的发布形式。** 镜像对 libgit2 是 POSIX 程序，而名字是 `C:/…`：libgit2 以末尾带分隔符的名字解析仓库目录，C 库的
+`realpath` 拒绝卷下的这种名字，因此一个仓库也打不开；反斜杠的路径、`file:///C:/…` 的地址与用户的 `.gitconfig` 同样不被识别。为主机构建的
+程序不受影响，测试使用的都是这种程序，缺陷由 xlings 发布形式的 CI 发现。处理在所属的层：`realpath` 由 openkal-musl 0.31.3 回答，路径、
+地址与配置文件的位置由 `luban.git` 归一；用户的 git 配置被读取，从不写入。`candidate_smoke.sh` 在每个主机上以发布的形式构建一个含 git
+依赖的项目，Windows 上经由 `.gitconfig` 的 `insteadOf`。
+
 **测量。** 整段历史的克隆，库与 git 程序：xlings 仓库 10.4 s 与 17.8 s，mcpp 仓库 28.1 s 与 34.3 s。不存在的仓库在没有 git 的机器上
 0.6 s 得到答复，此前为三次请求与 3 s 的等待。
 
@@ -492,6 +498,9 @@ registry 安装 okrun；ok 镜像的包陈述它需要的 okrun。
 | 状态行的画面 | 取自 xlings 的库包 `xlings.dots`，`src/ui/dots_screen` 撤去：两个程序使用同一份实现 |
 | 机器在构建中停止之后 | 最后几秒写入的记录与产物为空。编译槽位的预留所指的编译已不存在，或记录本身不完整，两者都被当作错误，之后的每次构建失败；槽位在 `target/` 之外，`mcpp clean` 因此也不能恢复。这样的预留改为不占用槽位；不能处置的状态以 `mcpp clean` 为补救报告。不经 `mcpp clean` 的自动恢复另行登记 |
 | 缓存回收 | 条目的使用每 12 小时至多记录一次，按大小回收因此会取走运行中的构建刚取用的条目；改为十分钟 |
+| `mcpp self update` | 它执行 `xlings update mcpp`，而 xlings 把包保持在其 home 所声明的版本；`xlings install mcpp` 写入的正是一个确切的版本，因此命令成功结束而没有更新。xlings 2026.12.23.1 在个人环境中移动这样的声明；`mcpp self update` 对更早的 xlings 先更新它自身。更早的 mcpp 不能如此：`xlings self update`，然后 `xlings update mcpp` |
+| 标准输出上的等待 | 两个命令同时使用一个 home 时，`--format json` 的文档之前出现一行 `[xlings] waiting for …`，编辑器因此不能读取它。libxlings 的 `Home::create` 的第一步没有观察者，它的行写到了程序的标准输出。库不再写入程序的输出（xlings 设计 2026-12-23 D228），等待以 mcpp 的 `Waiting for …` 陈述 |
+| 已生效的运行时 | 每次构建之前陈述一次运行时，libxlings 每次都重写整个 registry 的配置并持有它的锁；已生效时不再写入。同一 home 中 200 次、16 个并发的 `self env`：17 到 21 s 降为 5 到 7 s |
 | ARM64 的发布后检查 | 检查脚本在 `target/<所写的目标>` 下寻找产物，而目录以目标的规范名命名；改为读取构建自己的 `artifact` 事件 |
 
 验证：没有 git 的 PATH 中，git 依赖与 git 索引完成首次取得、更新与各种拒绝；ssh 地址只请求一次 `xim:git`；服务器失去响应时请求三次，

@@ -312,6 +312,17 @@ exit 0
         expect(s::has_line(asked("root", "somevendor.probe = \"1.0.0\"\n", "", false), refreshed)) << "the index was not fetched for a package the root names";
         expect(s::has_line(asked("nested", "rules = { path = \"../rules\" }\n", nested, false), refreshed)) << "the index was not fetched for a package a path dependency's build names";
         expect(s::no_line(asked("offline", "rules = { path = \"../rules\" }\n", nested, true), refreshed)) << "the index was fetched offline";
+
+        // What a workspace's member names is asked for as well.
+        fs::remove_all(home / "indices/mcpplibs");
+        const s::project ws{tmp / "ws", {{"mcpp.toml", "[workspace]\nmembers = [\"tool\"]\n"},
+                                         {"tool/mcpp.toml", "[package]\nname    = \"tool\"\nversion = \"0.1.0\"\n\n[dependencies]\nsomevendor.probe = \"1.0.0\"\n"},
+                                         {"tool/src/main.cpp", "int main() { return 0; }\n"}}};
+        s::options o = reused;
+        o.env.emplace_back("STUB_LOG", (tmp / "member.log").string());
+        const auto r = ws.mcpp({"build"}, o);
+        expect(r.started && r.status != 0) << s::text(r);
+        expect(fs::exists(tmp / "member.log") && s::has_line(s::read_file(tmp / "member.log"), refreshed)) << "the index was not fetched for a package a member names: " << s::text(r);
     };
 
     "a template's package is looked for in a refreshed index"_test[s::unix_shell] = [] {

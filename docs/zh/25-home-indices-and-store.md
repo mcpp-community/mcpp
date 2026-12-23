@@ -291,7 +291,7 @@ sudo mcpp --system toolchain install gcc 16.1.0
 | 位置 | 系统级配置的 `[system] home`；否则为 `/var/lib/mcpp`（macOS 为 `/Library/Application Support/mcpp`，Windows 为 `%ProgramData%\mcpp`） |
 | 写入方式 | `mcpp --system` 加 `self init`、`self doctor`、`self store`、`toolchain install`、`toolchain remove`、`toolchain default`、`index update` 之一 |
 | 拒绝 | `--system` 与其他任何命令（以 root 构建会把 root 所有的文件写进用户的项目）；对系统 home 没有写权限的 `--system`（消息会提示 `sudo`） |
-| 写入约定 | 所有用户可读（umask 022），同一时间只有一个写入者，忽略调用者的 `HOME` 与 `MCPP_HOME` |
+| 写入约定 | 所有用户可读（umask 022），锁文件除外、只属于写入者，同一时间只有一个写入者，忽略调用者的 `HOME` 与 `MCPP_HOME` |
 | 标记 | `.mcpp-home`，其中 `mode = "system"` |
 
 用户无需 root 即可读取。系统级配置把它写为用户的上游，并可以给出默认工具链：
@@ -411,8 +411,9 @@ Windows 上路径长度限制为 260 个字符，除非系统启用长路径（`
 较新的 mcpp 经 xlings 安装。`mcpp self update` 以运行中的 mcpp 所在 home（其存储里的
 `<home>/data/xpkgs/xim-x-mcpp/<版本>/`）的 xlings 运行 `xlings update mcpp -y`：依次取该 home 的
 `subos/current/bin/xlings`、`bin/xlings`，否则取 `PATH` 上的 `xlings`。命令在该 home 中运行，以 `XLINGS_HOME`
-指名它，不在任何 xlings 工程之内，退出码与 xlings 的相同。`--format json` 输出 `mcpp.self.update` 信封
-（[50](50-machine-output.md)）。
+指名它，不在任何 xlings 工程之内，退出码与 xlings 的相同。早于 2026.12.23.1 的 xlings 使包停留在 home 所声明的
+版本；此时 `mcpp self update` 先运行 `xlings self update`*（2026.12.23.1+）*。`--format json` 输出
+`mcpp.self.update` 信封（[50](50-machine-output.md)）。
 
 | 运行中的 mcpp | `mcpp self update` |
 |---|---|

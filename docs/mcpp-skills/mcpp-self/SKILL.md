@@ -31,7 +31,8 @@ prints mcpp's keys and the provider they choose (`mcpp.config` as JSON).
 `self completion` writes the shell's completion script into the home and
 prints the line that loads it.
 `self update` updates an mcpp xlings installed, with that xlings
-(`xlings update mcpp -y`); another channel's mcpp is refused, naming the
+(`xlings update mcpp -y`, after `xlings self update` where that xlings is one
+before 2026.12.23.1); another channel's mcpp is refused, naming the
 channel, and without an xlings the message gives the host's installer.
 
 ## Reads, writes, network

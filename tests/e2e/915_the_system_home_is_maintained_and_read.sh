@@ -9,6 +9,8 @@
 #      naming why, and writes nothing.
 #   B. `--system self init` makes the system home: marked mode = "system",
 #      every file readable by every user, whatever MCPP_HOME the caller has.
+#      A lock file is excepted: whoever can open one can hold it, and so keep
+#      the maintenance of the home waiting.
 #   C. A system home this user cannot write is refused, naming sudo.
 #   D. A user whose home names nothing reads the system configuration: its
 #      upstream is the system home, and doctor says so.
@@ -38,7 +40,7 @@ echo "ok: A. --system takes maintenance commands only"
 "$MCPP" --system self init > b.log 2>&1 || fail "B: --system self init failed" b.log
 grep -q '^mode = "system"' "$SYS/.mcpp-home" || fail "B: the system home is not marked" "$SYS/.mcpp-home"
 [ ! -e "$TMP/not-this-one/registry" ] || fail "B: --system wrote the caller's MCPP_HOME"
-unreadable=$(find "$SYS" -newer "$MCPP_SYSTEM_CONFIG" -type f ! -perm -o=r -print | head -5)
+unreadable=$(find "$SYS" -newer "$MCPP_SYSTEM_CONFIG" -type f ! -name '*.lock' ! -perm -o=r -print | head -5)
 [ -z "$unreadable" ] || fail "B: files of the system home other users cannot read: $unreadable"
 echo "ok: B. the system home is made, marked and readable by everyone"
 

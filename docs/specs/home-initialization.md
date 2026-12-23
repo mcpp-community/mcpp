@@ -164,6 +164,8 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
    这个 mcpp 所在 home（可执行文件位于 `<home>/data/xpkgs/xim-x-mcpp/<版本>/` 之下）的
    `subos/current/bin/xlings`、该 home 的 `bin/xlings`、`PATH` 上的 `xlings`；以该 home 为工作目录、
    以 `XLINGS_HOME` 指名该 home 运行，**禁止**在某个 xlings 工程的作用域内运行；退出码**必须**与 xlings 的相同。
+   早于 2026.12.23.1 的 xlings 使包停留在 home 所声明的版本并以成功结束，此时**必须**先运行 `xlings self update`
+   （mcpp >= 2026.12.23.1）。
 2. 这个 mcpp 由其他渠道安装（Homebrew、Nix、PyPI、系统的包、发布 bundle 的安装脚本、开发构建）时，`self update`
    **必须**以理由 `self-update-other-channel` 拒绝，写明渠道与改用 xlings 的步骤，**禁止**另装一份 mcpp。
    由 xlings 安装而找不到 xlings 时，**必须**以理由 `self-update-no-xlings` 拒绝，写明本平台的 xlings
@@ -181,7 +183,7 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
-| v0.8 | 2026-12-23 | §5：解析依赖图的命令何时刷新索引；一次未命中即刷新，不区分命名空间 |
+| v0.8 | 2026-12-23 | §5：解析依赖图的命令何时刷新索引；一次未命中即刷新，不区分命名空间；§7：较早的 xlings 先更新自身 |
 | v0.7 | 2026-12-22 | §5：`new` 的包模板在本地索引没有该包时先刷新索引 |
 | v0.6 | 2026-12-22 | §5：复用本机 xlings 的 home 中，镜像的改动须经确认（`-y` 预先确认） |
 | v0.5 | 2026-12-19 | 新增 §7：`mcpp self update` 经 xlings 更新、其他渠道与无 xlings 的拒绝、诊断的升级命令、新版本的提示 |

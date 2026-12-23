@@ -1,6 +1,7 @@
 // A newer mcpp reaches this one through xlings (design 2026-12-18 §5.15): `mcpp self update` runs
-// `xlings update mcpp -y` with the xlings of the home whose store holds it, in that home; an mcpp
-// another channel installed, and one with no xlings, are refused with the way out; and a command
+// `xlings update mcpp -y` with the xlings of the home whose store holds it, in that home, after that
+// xlings' own update where it is one that leaves a declared mcpp where it is; an mcpp another
+// channel installed, and one with no xlings, are refused with the way out; and a command
 // that refreshed the package index says once, on a terminal, that the index offers a newer mcpp.
 // The mcpp under test is copied to where each channel places it; the xlings is a stand-in that
 // records what it was asked, so the case's outcome depends on no xlings release.
@@ -54,7 +55,8 @@ E2E update{"update", s::home_fixture, [] {
         const auto mcpp = copied_to(xh / "data/xpkgs/xim-x-mcpp/9.9.9");
         const auto asked = root / "asked.log";
         s::write_executable(xh / "subos/current/bin/xlings", std::format(
-            "#!/bin/sh\necho \"$*|$XLINGS_HOME|$(pwd -P)|${{XLINGS_PROJECT_DIR:-}}\" >> \"{}\"\nexit \"${{FAKE_STATUS:-0}}\"\n",
+            "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo \"xlings ${{FAKE_VERSION:-9999.1.1.1}}\"; exit 0; }}\n"
+            "echo \"$*|$XLINGS_HOME|$(pwd -P)|${{XLINGS_PROJECT_DIR:-}}\" >> \"{}\"\nexit \"${{FAKE_STATUS:-0}}\"\n",
             asked.generic_string()));
         const auto home = root / "mcpp-home";
         // From inside a project of xlings: the update is still the home's, run in the home.
@@ -77,6 +79,20 @@ E2E update{"update", s::home_fixture, [] {
         expect(e2e::contains(r.out, R"("exitCode": 7)")) << r.out;
         expect(e2e::contains(r.out, R"("channel": "xlings")")) << r.out;
         expect(e2e::contains(r.out, "subos/current/bin/xlings")) << r.out;
+        // An xlings before 2026.12.23.1 kept a declared mcpp and said it had succeeded: it is updated first, and
+        // where that fails nothing else is asked of it.
+        const auto asked_of = [&](std::string_view version, std::string_view status) {
+            fs::remove(asked);
+            r = s::mcpp({"self", "update"}, root, as(mcpp, home, {{"FAKE_VERSION", std::string(version)}, {"FAKE_STATUS", std::string(status)}}));
+            std::string words;
+            std::istringstream lines{s::read_file(asked)};
+            for (std::string one; std::getline(lines, one);) words += one.substr(0, one.find('|')) + ";";
+            return words;
+        };
+        expect(eq(asked_of("2026.12.22.2", "0"), std::string("self update;update mcpp -y;"))) << s::text(r);
+        expect(eq(asked_of("2026.12.22.2", "3"), std::string("self update;"))) << s::text(r);
+        expect(eq(r.status, 3)) << s::text(r);
+        expect(eq(asked_of("2026.12.23.1", "0"), std::string("update mcpp -y;"))) << s::text(r);
     };
 
     "self update names the channel that installed it and the way to xlings"_test[s::unix_shell] = [] {

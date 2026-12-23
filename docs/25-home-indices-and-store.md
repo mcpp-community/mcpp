@@ -394,7 +394,7 @@ sudo mcpp --system toolchain install gcc 16.1.0
 | location | `[system] home` of the system configuration; else `/var/lib/mcpp` (macOS `/Library/Application Support/mcpp`, Windows `%ProgramData%\mcpp`) |
 | written by | `mcpp --system` with one of `self init`, `self doctor`, `self store`, `toolchain install`, `toolchain remove`, `toolchain default`, `index update` |
 | refused | `--system` with any other command (a build as root would write root's files into a user's project); `--system` without write access to the system home (the message names `sudo`) |
-| written as | files readable by every user (umask 022), one writer at a time, the caller's `HOME` and `MCPP_HOME` ignored |
+| written as | files readable by every user (umask 022) except lock files, which are their writer's alone, one writer at a time, the caller's `HOME` and `MCPP_HOME` ignored |
 | marked by | `.mcpp-home` with `mode = "system"` |
 
 Users read it without root. The system configuration names it as their
@@ -572,7 +572,9 @@ A newer mcpp is installed through xlings. `mcpp self update` runs
 mcpp (`<home>/data/xpkgs/xim-x-mcpp/<version>/`): that home's
 `subos/current/bin/xlings`, then its `bin/xlings`, else `xlings` on `PATH`. The
 command runs in that home, with `XLINGS_HOME` naming it and outside any project
-of xlings, and exits with the status of xlings. `--format json` writes the
+of xlings, and exits with the status of xlings. An xlings before 2026.12.23.1
+keeps a package at the version its home declares; `mcpp self update` runs
+`xlings self update` first there *(2026.12.23.1+)*. `--format json` writes the
 `mcpp.self.update` envelope ([50](50-machine-output.md)).
 
 | The running mcpp | `mcpp self update` |

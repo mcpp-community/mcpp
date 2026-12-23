@@ -312,6 +312,32 @@ E2E homes{"homes", s::home_fixture, [] {
         expect(asked("0.0.1")) << "an entry below the floor is not replaced";
         expect(!asked("0.99.0")) << "an okrun was asked for though the entry serves";
     };
+    "a wait for the registry is said, and not among a command's answer"_test[s::unix_shell][s::python3] = [] {
+        // Another program holds the registry while mcpp brings it forward to this release's statement. A
+        // person is told, in the one shape of a wait; a command that answers with a document has the
+        // document alone on its standard output (2026-12-23: a line of the wait stood before the JSON of
+        // `mcpp self env`, which an editor reads).
+        const auto work = s::case_dir();
+        const s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
+        const auto beside = [&](std::string_view name, std::vector<std::string> args) {
+            const registry_with_entry had(work / name, "0.99.0", row("0.99.0"));
+            auto holder = s::process::start({.argv = {"python3", "-c", "import fcntl, sys, time\nf = open(sys.argv[1], 'a')\n"
+                                                      "fcntl.flock(f, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(3)\n",
+                                                      (had.home / "registry/.xlings.lock").string()}, .cwd = work});
+            expect(fatal(holder.wait_for("held", std::chrono::seconds{30}))) << "the registry's lock could not be held";
+            auto r = app.mcpp(std::move(args), had.options());
+            (void)holder.wait();
+            return r;
+        };
+        const auto built = beside("said", {"build"});
+        expect(s::has_line(built.err, "Waiting for another command in this home")) << s::text(built);
+        expect(s::lacks(built.out, "waiting")) << built.out;
+        const auto answered = beside("answered", {"self", "env", "--target", "x86_64-linux-gnu", "--format", "json"});
+        const auto document = nlohmann::json::parse(answered.out, nullptr, false);
+        expect(fatal(document.is_object())) << "standard output is not one document:\n" << answered.out;
+        expect(eq(document.value("kind", ""), std::string("mcpp.env"))) << answered.out;
+        expect(s::lacks(answered.err, "Waiting") && s::lacks(answered.err, "waiting")) << answered.err;
+    };
 }};
 
 }  // namespace

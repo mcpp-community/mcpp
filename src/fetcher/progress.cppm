@@ -164,7 +164,7 @@ export struct InstallProgressHandler : mcpp::fetcher::EventHandler {
         } else if (e.level == "warn") {
             mcpp::log::warn("xlings", e.message);
             capturedDiagnostics_.push_back(std::format("[warn] {}", e.message));
-        } else {
+        } else if (!e.passing || !mcpp::ui::waiting(e.message)) {
             mcpp::log::info("xlings", e.message);
         }
         mcpp::log::verbose("xlings", std::format("[{}] {}", e.level, e.message));

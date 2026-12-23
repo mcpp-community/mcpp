@@ -48,6 +48,10 @@ inline constexpr auto kStartupGrace=std::chrono::seconds(10);
 // A record that exists and is still refused after kRecordSettle. The refusal
 // is a fact about the moment, not about the record's content.
 inline constexpr std::string_view kRecordUnreadable="cannot read compiler transaction record";
+// How long the witness lets a record be refused before it takes the compiler for lost. The build goes on meanwhile, so
+// the bound costs nothing where the record opens again. The startup grace was outlasted on a loaded Windows machine
+// (2026-12-23: one of the 70 cells of the target matrix).
+inline constexpr auto kRecordRefused=std::chrono::minutes(1);
 enum class Opened { yes, absent, refused };
 // Opens `path' for reading, waiting out a publication in progress.
 Opened open_settled(std::ifstream& input,const fs::path& path);
@@ -241,14 +245,14 @@ private:
     // AN UNREADABLE RECORD IS ASKED AGAIN AT THE NEXT AUDIT, as an unknown
     // controller is. A Windows reader can be refused a just-published record
     // for longer than kRecordSettle while the host scans new files; the
-    // refusal decides the loss of a compiler only when it outlasts the
-    // startup grace. Corrupt content is decided at once.
+    // refusal decides the loss of a compiler only when it outlasts
+    // kRecordRefused. Corrupt content is decided at once.
     std::map<std::string,std::chrono::steady_clock::time_point> unreadable_;
     bool settling(const std::string& attempt,std::string_view error) {
         if(error!=kRecordUnreadable)return false;
         const auto now=std::chrono::steady_clock::now();
         const auto first=unreadable_.try_emplace(attempt,now).first->second;
-        return now-first<kStartupGrace;
+        return now-first<kRecordRefused;
     }
     void fail(std::string_view reason) {
         if(!failed_.exchange(true))

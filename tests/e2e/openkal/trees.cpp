@@ -386,6 +386,7 @@ E2E trees{"trees", s::home_fixture, timeout{std::chrono::minutes{50}}, [] {
         const auto emitted = app.mcpp({"emit", "xpkg", "--package", "target/dist/mrg-0.1.0-openkal.zip", "--url", "https://example.org/v0.1.0"});
         zip_extract(zip, tmp / "c-zip");
         const auto m = s::json_file(tmp / "c-zip/mrg-0.1.0-openkal/mcpp-package.json");
+        const auto needs = m["launch"].value("needs", std::string{});
         std::vector<std::string> pairs;
         if (m["runs_on"]["with"].contains("okrun")) pairs = strings(m["runs_on"]["with"]["okrun"]);
         if (pairs.empty()) {
@@ -407,10 +408,12 @@ E2E trees{"trees", s::home_fixture, timeout{std::chrono::minutes{50}}, [] {
                 expect(fatal(found)) << "C: no block for " << system << ": " << text;
                 const auto b = block[1].str();
                 expect(fatal(e2e::contains(b, "https://example.org/v0.1.0/mrg-0.1.0-openkal.zip") && e2e::contains(b, sha))) << "C: " << system << ": " << b;
-                expect(fatal(!e2e::contains(b, "deps ="))) << "C: an image names no runner in deps (xpkg 0.0.70): " << system << ": " << b;
+                expect(fatal(needs.starts_with("xim:okrun@>=") && e2e::contains(b, std::format("deps = {{ \"{}\" }}", needs))))
+                    << "C: the runner the images need is the entry's dependency: " << system << ": " << needs << ": " << b;
                 for (const auto& a : archs) expect(fatal(e2e::contains(b, std::format("[\"{}\"]", a)))) << "C: " << system << " lacks " << a << ": " << b;
             }
-            expect(fatal(e2e::contains(text, R"(xvm.add("mrg", { file = "lib/${arch}/mrg.oke", format = "ok" }))"))) << "C: the image by its file and format: " << text;
+            expect(fatal(e2e::contains(text, std::format(R"(xvm.add("mrg", {{ file = "lib/${{arch}}/mrg.oke", format = "ok", runner = "{}" }}))", needs))))
+                << "C: the image by its file, its format and the runner it needs: " << text;
             expect(fatal(e2e::contains(text, "local top = pkginfo.install_file()") && e2e::contains(text, R"({ ".zip" })"))) << "C: " << text;
         }
         r = app.mcpp({"emit", "xpkg", "--package", "target/dist/mrg-0.1.0-openkal.zip", "target/dist/mrg-0.1.0-openkal.zip", "--url", "https://example.org/v0.1.0"});
@@ -479,7 +482,8 @@ E2E trees{"trees", s::home_fixture, timeout{std::chrono::minutes{50}}, [] {
         if (!bare["runs_on"]["with"].contains("okrun") || bare["runs_on"]["with"]["okrun"].empty())
             expect(fatal(emitted.started && emitted.status != 0 && e2e::contains(emitted.err, "runs_on is empty"))) << "C: " << emitted.err;
         else
-            expect(fatal(e2e::succeeded(emitted) && e2e::contains(emitted.out, R"(format = "ok")") && !e2e::contains(emitted.out, "deps ="))) << "C: " << emitted.err << emitted.out;
+            expect(fatal(e2e::succeeded(emitted) && e2e::contains(emitted.out, R"(format = "ok")")
+                         && e2e::contains(emitted.out, std::format("deps = {{ \"{}\" }}", bare["launch"].value("needs", std::string{"?"}))))) << "C: " << emitted.err << emitted.out;
     };
 
     "962 a webassembly package is neither an xlings entry nor a single file"_test[s::unix_shell] = [] {

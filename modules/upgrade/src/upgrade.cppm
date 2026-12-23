@@ -34,6 +34,11 @@ std::string_view xlings_install_command(bool windows);
 // its entry's.
 std::vector<std::filesystem::path> home_xlings(const std::filesystem::path& home, bool windows);
 
+// Whether the xlings that answered `--version` with `said` keeps a package at the version its home declares when it is
+// asked to update it: `install` writes the version it resolved into the declaration, and before 2026.12.23.1 `update`
+// ended with success and changed nothing. False where `said` holds no version.
+bool keeps_declared(std::string_view said);
+
 // Whether the text of a project's xlings declaration (`xlings.toml`, `.xlings.json`) names mcpp:
 // the project chooses its version, and no newer release is told to it.
 bool declaration_names_mcpp(std::string_view text);
@@ -150,6 +155,16 @@ std::string_view xlings_install_command(bool windows) {
 std::vector<fs::path> home_xlings(const fs::path& home, bool windows) {
     const std::string name = windows ? "xlings.exe" : "xlings";
     return {home / "subos" / "current" / "bin" / name, home / "bin" / name};
+}
+
+bool keeps_declared(std::string_view said) {
+    std::istringstream lines{std::string(said)};
+    for (std::string line; std::getline(lines, line);) {   // `xlings 2026.12.22.2`, after what it may have to tell
+        std::istringstream words{line};
+        std::string name, version;
+        if (words >> name >> version && name == "xlings") return newer("2026.12.23.1", version);
+    }
+    return false;
 }
 
 bool declaration_names_mcpp(std::string_view text) {

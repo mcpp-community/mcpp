@@ -71,9 +71,9 @@ mcpplibs.tinyhttps = "0.3.10"
 # packages (base's luban.*, xlings' modules) are its transitive dependencies. Two that mcpp uses
 # itself are named beside it: the pictures of the status row, of the same commit, and base's reader
 # of git repositories, at the commit that release of xlings names.
-xlings.libxlings = { git = "https://github.com/openxlings/xlings", rev = "69d345711a28670c049b38c8bf62964182f46dd7" }
-xlings.dots      = { git = "https://github.com/openxlings/xlings", rev = "69d345711a28670c049b38c8bf62964182f46dd7" }
-luban.git        = { git = "https://github.com/luban-os/base.git", rev = "04e73767772dd09085fc14aec618d2f5983caf98" }
+xlings.libxlings = { git = "https://github.com/openxlings/xlings", rev = "f2a975921539e54e6a608a84c9e290ad6f94d28a" }
+xlings.dots      = { git = "https://github.com/openxlings/xlings", rev = "f2a975921539e54e6a608a84c9e290ad6f94d28a" }
+luban.git        = { git = "https://github.com/luban-os/base.git", rev = "82c37a6367c21d2d884765ac035c63417bb31ba3" }
 
 # The packages under modules/, linked into this binary; [workspace] members lets -p and
 # `mcpp test` address them, these path dependencies make them importable.

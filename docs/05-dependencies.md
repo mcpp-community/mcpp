@@ -411,13 +411,15 @@ ignore such a key and build the root package without a word.
 mcpp reads git repositories itself: the references a remote announces, and the
 clone of a `git` dependency or of a project's index, through the proxy and
 against the trusted roots of its other downloads. The machine needs no `git`.
-A git program is asked for what this does not serve:
+Of the user's git configuration, `url.<base>.insteadOf`, `http.proxy` and
+`http.sslCAInfo` apply; mcpp never writes that file. A git program is asked for
+what this does not serve:
 
 | Repository | Program |
 |---|---|
 | an address of ssh (`git@host:path`, `ssh://…`) | the machine's, else the provider's (`xim:git`), installed when first needed |
 | one that asks for a login, or whose certificate `git` was told to accept | the machine's, whose credential helpers and settings apply |
-| one that keeps files in Git LFS | the machine's; without one the checkout holds the pointers to them, and a warning says so |
+| one that keeps files in Git LFS | the machine's, where it has git-lfs; without it the checkout holds the pointers to them, and a warning says so |
 
 `MCPP_GIT=<program>` names a git program that reads every repository in its
 place. A clone is made beside its place and moved into it, so one that was

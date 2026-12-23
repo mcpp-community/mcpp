@@ -10,8 +10,9 @@ namespace mcpp::cli {
 
 // `mcpp self update [--format json]`: `xlings update mcpp -y` with the xlings of the home whose
 // store holds this mcpp (its environment's, then its entry), else the one on PATH, run in that home
-// with XLINGS_HOME naming it; the status is xlings'. An mcpp another channel installed, and an
-// mcpp with no xlings to update it, are refused with the way out.
+// with XLINGS_HOME naming it; the status is xlings'. An xlings that would leave a declared mcpp
+// where it is updates itself first. An mcpp another channel installed, and an mcpp with no xlings
+// to update it, are refused with the way out.
 export int cmd_self_update(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 // At the end of a command that refreshed the package index: when the index offers this host a
@@ -141,8 +142,8 @@ int cmd_self_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
                         mcpp::home::spelling(install.home)),
             std::format("install xlings, then mcpp through it:{}", steps_to_xlings(false)));
 
-    const std::vector<std::string> argv{xlings->string(), "update", "mcpp", "-y"};
-    mcpp::run::Options options{
+    std::vector<std::string> argv{xlings->string(), "update", "mcpp", "-y"};
+    const mcpp::run::Options options{
         .env = {{"XLINGS_HOME", install.home.string()}},
         // In the home, outside any project: the update is of the home's mcpp.
         .unset = {"XLINGS_PROJECT_DIR"},
@@ -152,18 +153,32 @@ int cmd_self_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
         // is read and given to standard error.
         .streams = json ? mcpp::run::Streams::merged : mcpp::run::Streams::inherit,
     };
-    if (!json) mcpp::ui::status("Updating", std::format("mcpp {} through {}", mcpp::MCPP_VERSION,
-                                                        mcpp::home::spelling(*xlings)));
-    const auto r = mcpp::run::execute(argv, options);
+    const auto step = [&](const std::vector<std::string>& words) {
+        const auto r = mcpp::run::execute(words, options);
+        if (json) mcpp::ui::block(r.output);
+        return r.exit_code;
+    };
+    int status = 0;
+    const auto version = mcpp::run::execute({xlings->string(), "--version"}, {.env = options.env, .unset = options.unset, .cwd = options.cwd});
+    if (up::keeps_declared(version.output)) {
+        if (!json) mcpp::ui::status("Updating", std::format("xlings first: this one leaves a declared mcpp where it is ({})",
+                                                            mcpp::home::spelling(*xlings)));
+        const std::vector<std::string> own{xlings->string(), "self", "update"};
+        if (status = step(own); status != 0) argv = own;
+    }
+    if (status == 0) {
+        if (!json) mcpp::ui::status("Updating", std::format("mcpp {} through {}", mcpp::MCPP_VERSION,
+                                                            mcpp::home::spelling(*xlings)));
+        status = step(argv);
+    }
     if (json) {
-        mcpp::ui::block(r.output);
         data["xlings"] = mcpp::home::spelling(*xlings);
         data["command"] = argv;
-        data["exitCode"] = r.exit_code;
+        data["exitCode"] = status;
         data["reason"] = "none";
         mcpp::wire::emit({.kind = "mcpp.self.update", .effects = {}, .data = data});
     }
-    return r.exit_code;
+    return status;
 }
 
 void say_update_notice(const mcpplibs::cmdline::ParsedArgs& parsed) {

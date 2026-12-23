@@ -285,7 +285,7 @@ esac
         refused(std::format("url = \"{}\", tag = \"v9\"", index.url()), "has no `v9`");
     };
 
-    "what the network fails is asked for again, and a server's answer is not"_test = [] {
+    "what the network fails is asked for again, and a server's answer is not"_test[s::fresh_sandbox] = [] {
         // The requests of a server that is out of order for a while, and of one that has no such repository. The
         // second is asked for once more by the machine's git, which may know a login.
         std::atomic<int> requests{0};

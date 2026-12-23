@@ -1274,7 +1274,8 @@ std::optional<Event> parse_event_line(std::string_view line) {
                               .percent = static_cast<int>(jf::number(j, "percent").value_or(0)),
                               .message = jf::text(j, "message") };
     if (kind == "log")
-        return LogEvent{ .level = jf::text(j, "level"), .message = jf::text(j, "message") };
+        return LogEvent{ .level = jf::text(j, "level"), .message = jf::text(j, "message"),
+                         .passing = jf::flag(j, "passing") };
     if (kind == "data") {
         // The payload as JSON text; a payload xlings could not parse arrives
         // as a string, which is no payload to read.
@@ -2034,12 +2035,22 @@ std::filesystem::path runner_of_(const Statement_& s) {
 }
 }  // namespace
 
+namespace {
+// Makes the registry a statement describes, or brings it forward. What it waits for is said; the rest of
+// what it says is its problem, when it has one.
+std::expected<void, std::string> make_as_stated_(const Env& env, const Statement_& statement, const std::filesystem::path& runner,
+                                                 const std::filesystem::path& bundle = {}) {
+    struct Waits final : EventHandler {
+        void on_log(const LogEvent& e) override { if (e.passing) (void)mcpp::ui::waiting(e.message); }
+    } waits;
+    return inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env), runner, bundle, waits);
+}
+}  // namespace
+
 bool make_registry(const Env& env, const std::filesystem::path& bundle) {
     if (!env.binary.empty() || inprocess::holds_home(env.home)) return true;
     const auto statement = recorded_statement_(env.home);
-    if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env),
-                                      runner_of_(statement), bundle);
-        !made) {
+    if (auto made = make_as_stated_(env, statement, runner_of_(statement), bundle); !made) {
         mcpp::log::warn("xlings", made.error());
         return false;
     }
@@ -2081,9 +2092,7 @@ void seed_xlings_json(const Env& env,
             return;
         }
         if (!record_statement_(env.home, statement)) return;
-        if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env),
-                                          runner_of_(statement));
-            !made) {
+        if (auto made = make_as_stated_(env, statement, runner_of_(statement)); !made) {
             record_statement_(env.home, recorded);
             mcpp::diag::degraded("provider/registry",
                 std::format("the registry at {} could not be stated: {}", env.home.string(), made.error()),
@@ -2338,8 +2347,7 @@ void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& 
     record_statement_(env.home, statement);
     // A registry not made yet is made with it.
     if (!inprocess::holds_home(env.home)) return;
-    if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env), runner);
-        !made) {
+    if (auto made = make_as_stated_(env, statement, runner); !made) {
         record_statement_(env.home, recorded);
         if (!quiet)
             mcpp::diag::degraded("provider/runner",

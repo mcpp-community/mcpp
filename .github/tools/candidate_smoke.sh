@@ -11,8 +11,8 @@
 # and the candidate then builds it over that home. The okb: this host's runner of the bundle runs
 # it and it answers the version, and placed in an xlings store it reads its channel as xlings. With
 # CANDIDATE_NETWORK_DIR, a directory on a network volume, a project there builds and runs, and the
-# bundle installed there builds it as well. On Windows a toolchain named by a path outside every
-# store is probed to its end (mcpp#1120).
+# bundle installed there builds it as well. A dependency from a git repository is read by the image
+# itself. On Windows a toolchain named by a path outside every store is probed to its end (mcpp#1120).
 set -euo pipefail
 fail() { echo "candidate: $*" >&2; exit 1; }
 
@@ -104,6 +104,32 @@ else
     || { cat "$work/spaced.log"; fail "a project under a path with a space did not build and run"; }
   grep -q 'hello from the candidate' "$work/spaced.log" || { cat "$work/spaced.log"; fail "the spaced project's output is missing"; }
   echo "candidate: a project under a path with a space built and ran"
+
+  # A git dependency, which the image reads without a git: a repository of this machine by its URL, and on
+  # Windows through the user's git configuration as well, which is read and never written. The image is a POSIX
+  # program to libgit2 there: a directory of a drive was none to it, and that configuration was not found
+  # (2026-12-23; every clone failed).
+  lib="$work/remote/greeting"
+  mkdir -p "$lib/src" "$work/uses/src" "$work/user"
+  printf '[package]\nname = "greeting"\nversion = "0.1.0"\n\n[targets.greeting]\nkind = "lib"\n' > "$lib/mcpp.toml"
+  printf 'export module greeting;\nexport int answer() { return 42; }\n' > "$lib/src/greeting.cppm"
+  ( cd "$lib" && git init -q . && git checkout -q -B main && git add -A \
+      && git -c user.name=candidate -c user.email=candidate@example.invalid commit -q -m first )
+  url="file://$lib"
+  as_user=()
+  if [[ "$os" == windows ]]; then
+    url="https://mirrored.invalid/greeting"
+    printf '[url "file:///%s/"]\n\tinsteadOf = https://mirrored.invalid/\n' "$(cygpath -m "$work/remote")" > "$work/user/.gitconfig"
+    cp "$work/user/.gitconfig" "$work/gitconfig"
+    as_user=("HOME=$(cygpath -w "$work/user")" "USERPROFILE=$(cygpath -w "$work/user")")
+  fi
+  printf '[package]\nname = "uses"\nversion = "0.1.0"\n\n[dependencies]\ngreeting = { git = "%s", branch = "main" }\n\n[targets.uses]\nkind = "bin"\nmain = "src/main.cpp"\n' "$url" > "$work/uses/mcpp.toml"
+  printf 'import std;\nimport greeting;\nint main() { std::println("the repository answers {}", answer()); }\n' > "$work/uses/src/main.cpp"
+  ( cd "$work/uses" && env -u MCPP_HOME ${as_user[@]+"${as_user[@]}"} "$prefix/bin/mcpp$exe" run ) > "$work/git.log" 2>&1 \
+    || { cat "$work/git.log"; fail "a project with a git dependency did not build and run"; }
+  grep -q 'the repository answers 42' "$work/git.log" || { cat "$work/git.log"; fail "the program with a git dependency printed nothing"; }
+  [[ "$os" != windows ]] || cmp "$work/user/.gitconfig" "$work/gitconfig" || fail "the user's git configuration was written"
+  echo "candidate: a git dependency is read by the image"
 
   # A toolchain named by a path outside every store, spelled with `/` after its drive (mcpp#1120):
   # the plan walks the compiler's ancestors to the drive's root and goes on. The image's walk ended

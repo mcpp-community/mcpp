@@ -15,7 +15,7 @@
 
 ### Changed
 
-- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.33.11` by default (openkal 0.27.3,
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.33.12` by default (openkal 0.27.3,
   openkal-image 0.9.0). Its okrun runs the images built against openkal 0.18 and later, those of before
   0.27 among them, which okrun 0.8 refused; an image states the openkal version it needs, and an okrun
   without it refuses the image before any of it runs and names the update.
@@ -38,6 +38,15 @@
   so the entries of a build that had just started were no newer than any others of the day; some were
   collected, and the build ended with ninja's "missing and no known rule to make it". A use is now recorded
   at most once in ten minutes, and the oldest entries go first.
+- `mcpp self update` updates. xlings before 2026.12.23.1 keeps a package at the version its home declares,
+  which `xlings install mcpp` had written there, and ended with success; such an xlings is updated first.
+  An mcpp before this release cannot do that: run `xlings self update`, then `xlings update mcpp`.
+- A command that answers with a document has the document alone on its standard output while another command
+  uses the home. A line of the wait stood before the JSON of `mcpp self env --format json`, which an editor
+  reads; the wait is now said on standard error as any other (`Waiting for ...`), and not in quiet output.
+- Commands run at once in one home no longer wait for each other to state what is stated already. The
+  registry's runtime was stated before every build and its whole configuration written again under the
+  registry's lock (libxlings 2026.12.23.1).
 - After the machine stopped during a build, the configuration builds again. The records and outputs of the
   last seconds are empty then, and every build ended with "cannot retire the compiler reservation" or, after
   `mcpp clean`, with "missing or invalid prepared compiler transaction", until `.mcpp/` was removed by hand. A
