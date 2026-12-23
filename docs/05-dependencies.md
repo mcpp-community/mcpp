@@ -534,9 +534,13 @@ Concretely, a refresh happens when there is no local index at all, when a
 dependency's descriptor is missing from it, when a SemVer constraint matches
 none of the versions it knows, or when the install of an exact version is
 refused because the index does not carry it (a version published after the
-last sync); after that refresh the install is asked once more. A build whose
-dependencies all resolve locally makes no network request, however old the
-local index is.
+last sync). The question is then asked once more, and the build stops only if
+the refreshed index does not answer it either. This holds for every dependency
+of the graph, the ones of path dependencies and build programs included, and
+for a package of any namespace *(2026.12.23.1+, mcpp#1127; before, a missing
+package of a namespace other than `mcpplibs` and `compat` stopped the build
+without a refresh)*. A build whose dependencies all resolve locally makes no
+network request, however old the local index is.
 
 The consequence worth knowing: a constraint like `^1.2` resolves against the
 **the versions the local index knows**. A `1.3.0` published upstream after the last refresh
@@ -973,7 +977,5 @@ it rather than building it without its patches.
   commit in the lock, and cloning a commit that is not cached yet (a clone
   `mcpp fetch --from` imported is cached). A `git =` value naming a local
   directory or a `file://` URL needs neither and is never refused offline.
-- The index-refresh window **does not apply to a selector that states a
-  namespace**. `mcpplibs.gtest` misses and stays missed until the next refresh.
 - `mcpp.lock` records and verifies a resolution; it does not constrain one. See
   [51 — Supported Versions and Compatibility](51-supported-versions.md).

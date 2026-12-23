@@ -4,6 +4,19 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.23.1] - 2026-12-24
+
+### Fixed
+
+- A build fetches the package index for a package of any namespace (mcpp#1127). In a home that reuses the
+  machine's xlings (`xlings install mcpp`, setup-mcpp) the index was not there on the first build, and a
+  dependency such as `mcpp.plugins` or `marzer.tomlplusplus` was refused as "no package found" with
+  `mcpp index update` named as the remedy: only a missing package of `mcpplibs` and `compat` asked for a
+  refresh. A miss now refreshes the index once and is asked again, whatever the namespace and wherever the
+  dependency is in the graph; so does a version constraint of a dependency's own dependency, which was
+  refused when the version had been published after the last refresh. `--offline`, `auto_refresh = false`
+  and the debounce decide as before, and `mcpp add` follows the same rule (SPEC-010 §5).
+
 ## [2026.12.22.3] - 2026-12-23
 
 ### Added

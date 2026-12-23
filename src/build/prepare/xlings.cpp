@@ -134,10 +134,10 @@ provide_artifact_indices(const PrepareState& state, const mcpp::config::GlobalCo
 }
 
 // STEP FUNCTION (mcpp#722 / T6 follow-on): materializing root
-// generated_files, the host-toolchain closures phase3 assigns onto
-// state, and the index-refresh section, extracted verbatim.
+// generated_files and the host-toolchain closures phase3 assigns onto
+// state, extracted verbatim.
 static std::expected<void, std::string>
-step3_define_host_tc_closures_and_refresh_index(PrepareState& state) {
+step3_define_host_tc_closures(PrepareState& state) {
 
     // Sysroot comes from the toolchain payload itself (GCC -print-sysroot,
     // Clang clang++.cfg). mcpp does not override it — the payload is
@@ -446,86 +446,12 @@ step3_define_host_tc_closures_and_refresh_index(PrepareState& state) {
         return std::pair{state.hostTcCache->first, as_host(state.hostTcCache->second)};
     };
 
-    // Resolve dependencies: walk the **transitive** graph from the main
-    // manifest, BFS-style. Each unique `(namespace, shortName)` is fetched
-    // once, its `[build].include_dirs` are propagated to the main
-    // manifest, and its own `[dependencies]` are queued for processing
-    // (its `[dev-dependencies]` are NOT — those are private to the dep's
-    // own test runs).
-    //
-    // Conflict policy: C++ modules require globally-unique module names
-    // and ODR-respecting symbols, so the same `(ns, name)` resolved to
-    // two different exact versions is an error — mcpp prints both
-    // requesting parents and asks the user to align them.
-
-    // Refresh the builtin package index only when a dependency cannot be
-    // resolved from the local copy (#315).
-    //
-    // This used to fire whenever the refresh marker was older than an hour,
-    // whether or not anything was actually missing — so every build with a
-    // registry dependency paid a multi-repo network sync once an hour, which is
-    // minutes on a slow or blocked network for data it already had. The policy
-    // now lives in mcpp.pm.index_refresh and is shared with `mcpp add` and the
-    // xim install gate, which had each derived their own (and disagreed).
-    //
-    // Nothing here decides anything itself — in particular the "a miss proves
-    // nothing for this namespace" rule must not be re-derived; see that module.
-    //
-    // The root's declarations, and in a workspace plan each selected member's
-    // (`PrepareState::declaredByRoot`): the virtual root declares only its
-    // members, by `path`, so asking about its edges alone never refreshed for
-    // a member's registry dependency, which each member, planned as its own
-    // root before 2026.9.29.1, did. A member's dependency is routed by the
-    // member's own `[indices]` and directory, as the walk routes it.
-    const bool anyDeclared = !state.m->dependencies.empty()
-        || std::ranges::any_of(state.selectedMemberManifests,
-               [](auto const& mm) { return !mm.second.dependencies.empty(); });
-    if (anyDeclared) {
-        if (auto cfg2 = state.get_cfg(true)) {
-            auto xlEnv  = mcpp::config::make_xlings_env(**cfg2);
-            auto policy = mcpp::pm::policy_for(**cfg2);
-            // Returns true once a refresh has been applied: one sync covers
-            // every dependency.
-            auto consider = [&](const mcpp::pm::IndexRoute& route,
-                                const mcpp::manifest::Manifest& mf) {
-                for (auto& [depName, spec] : mf.dependencies) {
-                    auto decision = mcpp::pm::decide_for_dependency(
-                        route, depName, spec, xlEnv, *state.targetPlatform, policy);
-                    if (!decision.shouldRefresh) {
-                        mcpp::log::verbose("index", std::format(
-                            "{}: {}", decision.subject,
-                            mcpp::pm::reason_text(decision.reason)));
-                        continue;
-                    }
-                    // A failed refresh is not a failed build: the dependency
-                    // walk below may still resolve everything from what is on
-                    // disk, and if it cannot, it reports the actual missing
-                    // package with the index's age attached. Failing here
-                    // instead would turn a transient network blip into a hard
-                    // stop for a build that needed no network at all.
-                    if (auto r = mcpp::pm::apply(decision, xlEnv); !r)
-                        mcpp::diag::warning("build", r.error());
-                    return true;
-                }
-                return false;
-            };
-            // Same routing the dependency walk below uses (the `index_route`
-            // lambda is declared further down; this is the identical value).
-            bool synced = consider(
-                mcpp::pm::IndexRoute{ &state.m->indices, *state.root, *cfg2 }, *state.m);
-            for (auto const& [dir, member] : state.selectedMemberManifests) {
-                if (synced) break;
-                synced = consider(mcpp::pm::IndexRoute{ &member.indices, dir, *cfg2 }, member);
-            }
-        }
-    }
     return {};
 }
 
 std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state) {
-    if (auto r = step3_define_host_tc_closures_and_refresh_index(state); !r)
+    if (auto r = step3_define_host_tc_closures(state); !r)
         return std::unexpected(r.error());
-
 
     // Set up project-level .mcpp/ directory for custom indices and/or the
     // [xlings] build environment (L-1). This creates .mcpp/.xlings.json with

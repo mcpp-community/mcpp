@@ -316,12 +316,22 @@ static void step4a_define_split_and_identity_closures(PrepareState& state) {
         if (!mcpp::pm::is_version_constraint(s.version)) return {};
         auto cfg = state.get_cfg(true);
         if (!cfg) return std::unexpected(cfg.error());
-        // 0.0.10+: use structured namespace from DependencySpec. The route (not
-        // a bare Fetcher) is what reaches a descriptor served by a project
-        // `[indices]` entry — see #308.
-        auto resolved = mcpp::pm::resolve_semver(
-            s.namespace_, s.shortName.empty() ? depName : s.shortName,
-            s.version, state.index_route(*cfg), *state.targetPlatform);
+        // The route (not a bare Fetcher) is what reaches a descriptor served by
+        // a project `[indices]` entry (#308). A constraint nothing local meets
+        // is a miss like a descriptor's: a version published since the last
+        // sync is asked for once.
+        const auto route = state.index_route(*cfg);
+        const auto shortName = s.shortName.empty() ? depName : s.shortName;
+        const auto resolve = [&] {
+            return mcpp::pm::resolve_semver(s.namespace_, shortName, s.version, route, *state.targetPlatform);
+        };
+        const auto subject = std::format("{}@{}", depName, s.version);
+        auto resolved = resolve();
+        if (resolved)
+            mcpp::log::verbose("index", std::format("{}: {}", subject, mcpp::pm::reason_text(mcpp::pm::RefreshReason::None)));
+        else if (mcpp::pm::refresh_after_miss(route, {{ .namespace_ = s.namespace_, .shortName = shortName }}, **cfg,
+                                              subject, mcpp::pm::RefreshReason::VersionMiss))
+            resolved = resolve();
         if (!resolved) return std::unexpected(resolved.error());
         mcpp::ui::info("Resolved",
             std::format("{} {} → v{}", depName, s.version, *resolved));
@@ -468,41 +478,19 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
         auto selected = candidates.front();
         bool matched  = false;
         bool anyLazyGitIndex = false;
-        // A MISS REFRESHES THE INDEX, WHEREVER THE EDGE IS (#315: a build
-        // refreshes on a miss, not on age). The refresh before the walk asks
-        // only about the root's and the selected members' [dependencies], so
-        // a request by version from a path dependency, a package's own
-        // dependency, or a conditional table missed against an index older
-        // than the package and refused the build with no refresh at all
-        // (measured: mcpp's modules/platform naming `os = "0.1.0"` minutes
-        // after the index published it, in a CI sandbox whose index was
-        // "never refreshed"). The miss itself is now the trigger: the policy
-        // (offline, `auto_refresh`, the debounce, one sync per run) decides,
-        // and the selection is made again over the refreshed index.
+        // A MISS REFRESHES THE INDEX, WHEREVER THE EDGE IS AND WHATEVER ITS
+        // NAMESPACE (#315: a build refreshes on a miss, not on age). The miss
+        // is the trigger: the policy (offline, `auto_refresh`, the debounce,
+        // one sync per run) decides, and the selection is made again over the
+        // refreshed index. Asked anywhere else it leaves edges out: a refresh
+        // before the walk saw the root's own [dependencies] only, and one that
+        // asked whether a namespace is mcpp's to define left `mcpp.plugins`
+        // unresolved in a home that had never fetched the index (#1127).
+        const auto subject = std::format("{}@{}", depName, spec.version);
         for (int attempt = 0; spec.isVersion() && !matched && attempt < 2; ++attempt) {
             if (attempt == 1) {
                 auto cfgR = state.get_cfg(true);
-                if (!cfgR) break;
-                // Only a miss the package index can refute (the namespaces
-                // whose identity mcpp defines), in the index a refresh
-                // updates, can be refreshed into an answer: a project's path
-                // index is read as it is, and a foreign namespace never
-                // refutes (#315 INV-3).
-                const auto route = state.index_route(*cfgR);
-                if (std::ranges::none_of(candidates, [&](const mcpp::pm::DependencyCoordinate& c) {
-                        const auto* idx = route.find_for(c);
-                        return route.authoritative_for(c.namespace_) && (!idx || idx->is_builtin());
-                    }))
-                    break;
-                const auto env = mcpp::config::make_xlings_env(**cfgR);
-                auto decision = mcpp::pm::decide_for_miss(
-                    mcpp::pm::policy_for(**cfgR), env,
-                    mcpp::pm::format_package_selector(candidates.front()));
-                if (auto r = mcpp::pm::apply(decision, env); !r) {   // says a declined one under -v
-                    mcpp::diag::warning("build", r.error());
-                    break;
-                }
-                if (!decision.shouldRefresh) break;
+                if (!cfgR || !mcpp::pm::refresh_after_miss(state.index_route(*cfgR), candidates, **cfgR, subject)) break;
             }
             for (auto& candidate : candidates) {
                 auto lua = state.readStrictLuaForCandidate(candidate);
@@ -628,6 +616,8 @@ static void step4a_define_candidate_selection_closures(PrepareState& state) {
                 });
             if (anyLazyGitIndex) break;   // a miss there is no evidence; nothing to refresh for
         }
+        if (matched && !mcpp::pm::is_version_constraint(spec.version))
+            mcpp::log::verbose("index", std::format("{}: {}", subject, mcpp::pm::reason_text(mcpp::pm::RefreshReason::None)));
 
         // An exact coordinate that a readable index cannot serve fails at
         // resolution. Never carry it into install-time compatibility

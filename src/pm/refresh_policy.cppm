@@ -10,8 +10,7 @@
 // which docs/05 documents as "never refresh the index automatically"
 // (mcpp-community/mcpp#648 A5). The opt-outs, the debounce, the one-sync-per-
 // process guard and the sync itself live here, and every caller that refreshes
-// an index goes through `decide_for_miss` or `decide_for_dependency` and then
-// `apply`.
+// an index goes through `decide_for_miss` and then `apply`.
 
 export module mcpp.pm.refresh_policy;
 
@@ -27,15 +26,14 @@ export namespace mcpp::pm {
 enum class RefreshReason {
     None,                   // resolvable locally — the steady state, zero network
     IndexAbsent,            // no local index at all (cold start)
-    DescriptorMiss,         // package unknown locally, and the index can say so
+    DescriptorMiss,         // package unknown to the local index
     InstallMiss,            // the provider could not find what the local index names
     VersionMiss,            // package known, constraint unsatisfiable locally
     SuppressedOffline,      // --offline / MCPP_OFFLINE
     SuppressedDisabled,     // [index] auto_refresh = false
     SuppressedDebounce,     // refreshed moments ago; upstream simply lacks it
-    SuppressedInconclusive, // a miss here proves nothing (see header)
+    SuppressedProjectIndex, // a project's own index answers, and it is read as it is
     SuppressedIndexUnusable,// the index that would answer is too new to read
-    SuppressedMalformedDescriptor, // local bytes exist but violate identity
 };
 
 struct RefreshPolicy {
@@ -58,14 +56,15 @@ std::string_view reason_text(RefreshReason r);
 // flag > env > config. `offlineFlag` is the parsed `--offline`.
 RefreshPolicy policy_for(const mcpp::config::GlobalConfig& cfg);
 
-// For a caller that has ALREADY established a conclusive miss through
-// `lookup_descriptor` (that is `mcpp add`): only the policy half of the
-// judgement is left to make. Keeps the opt-outs in one place rather than
-// re-tested at each call site.
+// For a caller whose question the package index did not answer: may it be
+// refreshed now? Keeps the opt-outs in one place rather than re-tested at each
+// call site.
 //
 // `why` is what the status line says: DescriptorMiss for a descriptor the
-// local index lacks, InstallMiss after an install the provider failed for
-// want of the package (the descriptor is local; the index may predate it).
+// local index lacks, VersionMiss for a constraint no version it lists meets,
+// InstallMiss after an install the provider failed for want of the package (the
+// descriptor is local; the index may predate it). A home with no index says so
+// (IndexAbsent) whatever was asked, and has nothing to debounce against.
 RefreshDecision decide_for_miss(const RefreshPolicy&     policy,
                                 const mcpp::provider::Location& env,
                                 std::string_view         subject,
@@ -117,18 +116,16 @@ std::string age_phrase(std::int64_t s) {
 std::string_view reason_text(RefreshReason r) {
     switch (r) {
         case RefreshReason::None:                   return "resolvable locally";
-        case RefreshReason::IndexAbsent:            return "no local package index";
+        case RefreshReason::IndexAbsent:            return "needs it, and this home has none yet";
         case RefreshReason::DescriptorMiss:         return "not found locally";
         case RefreshReason::InstallMiss:            return "could not be installed; the index may predate it";
         case RefreshReason::VersionMiss:            return "not satisfiable locally";
         case RefreshReason::SuppressedOffline:      return "offline mode";
         case RefreshReason::SuppressedDisabled:     return "[index] auto_refresh = false";
         case RefreshReason::SuppressedDebounce:     return "index was just refreshed";
-        case RefreshReason::SuppressedInconclusive: return "no index can refute this";
+        case RefreshReason::SuppressedProjectIndex: return "a project's own index is read as it is";
         case RefreshReason::SuppressedIndexUnusable:
             return "an index requires a newer mcpp — refreshing cannot help";
-        case RefreshReason::SuppressedMalformedDescriptor:
-            return "descriptor identity is malformed — refreshing cannot help";
     }
     return "";
 }
@@ -146,7 +143,8 @@ RefreshDecision decide_for_miss(const RefreshPolicy&     policy,
                                 RefreshReason            why) {
     RefreshDecision d;
     d.subject = std::string(subject);
-    // See decide(): a refresh cannot fix an index this binary cannot read.
+    // An index this binary cannot read makes every lookup in it come back empty. A refresh would fetch the same
+    // unreadable tree, and the unusable state would drive refreshes of itself: E0006 stands as the explanation.
     if (mcpp::pm::any_index_unusable()) {
         d.reason = RefreshReason::SuppressedIndexUnusable;
         return d;
@@ -162,7 +160,7 @@ RefreshDecision decide_for_miss(const RefreshPolicy&     policy,
         d.reason = RefreshReason::SuppressedDebounce;
         return d;
     }
-    d.reason = why;
+    d.reason = status.present ? why : RefreshReason::IndexAbsent;
     d.shouldRefresh = true;
     return d;
 }

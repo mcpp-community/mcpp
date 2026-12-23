@@ -252,6 +252,19 @@ jobs:
           cd hello
           mcpp run
 
+      # The first command of this home that needs the package index asks for a
+      # package of another namespace than mcpplibs. An mcpp installed by xlings
+      # reuses that home, where the xim index is and the package index is not,
+      # and only a missing `mcpplibs` or `compat` package fetched it (mcpp#1127).
+      - name: "First dependency: a package of another namespace"
+        if: matrix.toolchain == 'default'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/first/src" && cd "$RUNNER_TEMP/first"
+          printf '[package]\nname = "first"\nversion = "0.1.0"\n\n[dependencies]\nmarzer.tomlplusplus = "3.4.0"\n' > mcpp.toml
+          printf 'int main() { return 0; }\n' > src/main.cpp
+          mcpp run
+
       # Template packages exercise the sha256-pinned mcpp-index fetch
       # path (user report: `mcpp new ... --template imgui` failed with
       # fetch 'imgui@0.0.6' exit 1 on hosts without a sha256sum binary).
@@ -804,6 +817,18 @@ jobs:
           Set-Location $tmp
           mcpp new hello_win
           Set-Location hello_win
+          mcpp run
+
+      # The first command of this home that needs the package index asks for a
+      # package of another namespace than mcpplibs. An mcpp installed by xlings
+      # reuses that home, where the xim index is and the package index is not,
+      # and only a missing `mcpplibs` or `compat` package fetched it (mcpp#1127).
+      - name: "First dependency: a package of another namespace"
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/first/src" && cd "$RUNNER_TEMP/first"
+          printf '[package]\nname = "first"\nversion = "0.1.0"\n\n[dependencies]\nmarzer.tomlplusplus = "3.4.0"\n' > mcpp.toml
+          printf 'int main() { return 0; }\n' > src/main.cpp
           mcpp run
 
       # Template packages exercise the sha256-pinned mcpp-index fetch
