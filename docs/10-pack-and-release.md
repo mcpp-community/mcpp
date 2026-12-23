@@ -1094,7 +1094,8 @@ and sha256. A provided format, `--merge` and `mcpp emit xpkg` read it
 
 The file is written for every pack, a provided format's included. Each file's
 `role` is `program`, `image`, `library`, `loader`, `launcher`, `resource` or
-`metadata`; in a tree every file of `lib/<arch>/` is an image of that leg.
+`metadata`; in a tree the files of `lib/<arch>/` in the program's format are the
+images of that leg, and data deployed beside them is a `resource` *(2026.12.23.1)*.
 Symbolic links are not listed. `linkage` is `static`, `shared` or `declared`
 (each library as it declares itself); `launch` is `program` for one native leg
 and `runner` with an `entry` per architecture for a tree; `runs_on` is where the

@@ -890,7 +890,8 @@ Authenticode 可以签名它。Linux 与 macOS 经 shell 启动它：`sh pg-0.1.
 ```
 
 每次打包都写出该文件，提供者的格式也不例外。每个文件的 `role` 为 `program`、`image`、`library`、`loader`、
-`launcher`、`resource` 或 `metadata`；树中 `lib/<arch>/` 下的每个文件都是该腿的映像。符号链接不列出。
+`launcher`、`resource` 或 `metadata`；树中 `lib/<arch>/` 下与程序同格式的文件是该腿的映像，部署在旁边的数据是 `resource`
+*（2026.12.23.1）*。符号链接不列出。
 `linkage` 为 `static`、`shared` 或 `declared`（每个库按它自己的声明）；`launch` 对单个原生腿为 `program`，
 对树为 `runner` 加每个架构的 `entry`；`runs_on` 为包在哪里运行（`{"self": [...], "with": {"okrun": [...]}}`），
 `systems` 为它携带的运行器。库包写 `"kind": "library"`，以路径点名的工具链构建时写所用的树（`built_with_tree`），

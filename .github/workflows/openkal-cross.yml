@@ -461,6 +461,7 @@ jobs:
   run:
     name: run 4 builds on ${{ matrix.system }}
     needs: build
+    if: ${{ !cancelled() }}   # a build that is missing is named, and the others run
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:

@@ -212,6 +212,7 @@ jobs:
     # 第二层:全表扫描,与仓库里的期望表比对。
     name: scan (${{ matrix.host }})
     needs: invariants
+    if: ${{ !cancelled() }}   # each host on its own: one without a machine does not hold back the others
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:

@@ -1841,6 +1841,12 @@ std::expected<void, Error> stage_licenses(const Plan& plan) {
 
 namespace {
 
+// AN IMAGE OF THE PACKAGE is a file in the program's own format, read from the file as `deployed_objects` reads it.
+// What else is deployed beside the program (its data, a licence) is none, whatever directory it lies in.
+bool is_image(const Plan& plan, const std::filesystem::path& file) {
+    return mcpp::pack::binfmt::identify(file).format == mcpp::pack::binfmt::identify(plan.builtBinary).format;
+}
+
 // WHICH RELEASE OF ITS RUNNER THE IMAGES UNDER `lib/<arch>/` NEED, as a dependency on the runner's package (SPEC-013 §10
 // `package`, `floor`; SPEC-014 §4.5 `launch.needs`): the platform's tool is asked of each, and the highest stands. A
 // machine of an earlier release refuses the image before any of it runs, so the package says which one it is for.
@@ -1855,7 +1861,7 @@ std::string runner_needed(const Plan& plan) {
     if (tool == plan.platform.tools.end()) why = std::format("`{}` is no tool of the platform", runner.floor.front());
     std::error_code ec;
     for (auto it = fs::recursive_directory_iterator(plan.stagingRoot / "lib", ec); why.empty() && !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (!it->is_regular_file(ec)) continue;
+        if (!it->is_regular_file(ec) || !is_image(plan, it->path())) continue;
         std::vector<std::string> argv{tool->second};
         for (auto const& word : runner.floor | std::views::drop(1))
             argv.push_back(word == "{}" ? mcpplibs::os::fs::generic_utf8(it->path()) : word);
@@ -1864,10 +1870,10 @@ std::string runner_needed(const Plan& plan) {
         else if (auto version = d::floor_stated(*answer, name); !version.empty())
             highest = d::stricter(std::move(highest), std::format("{}@>={}", runner.package, version));
     }
-    if (!why.empty())
-        mcpp::diag::degraded("pack/runner-floor", std::format("which {} the images need is not known: {}", name, why),
-                             "the package and its index entry require no release of it");
-    return highest;
+    if (why.empty()) return highest;
+    mcpp::diag::degraded("pack/runner-floor", std::format("which {} the images need is not known: {}", name, why),
+                         "the package and its index entry require no release of it");
+    return {};
 }
 
 } // namespace
@@ -1907,11 +1913,11 @@ std::expected<void, Error> finalize_tree(const Plan& plan) {
             { canonical(plan.triple), [&] { auto t = mcpp::toolchain::triple::parse(plan.triple);
                                             return t ? t->arch : plan.triple; }() } };
         for (auto const& l : plan.loadedLegs) legs.emplace_back(l.triple, l.arch);
-        // Every file of `lib/<arch>/` is an image of that leg.
+        // Every image of `lib/<arch>/` is that leg's; a file deployed beside it keeps the role of its name.
         auto state_leg = [&](std::string const& triple, std::string const& arch) {
             for (auto const& e : fs::directory_iterator(plan.stagingRoot / "lib" / arch, ec)) {
                 const auto rel = std::format("lib/{}/{}", arch, e.path().filename().string());
-                stated.role[rel] = "image";
+                if (is_image(plan, e.path())) stated.role[rel] = "image";
                 stated.leg[rel]  = triple;
             }
         };

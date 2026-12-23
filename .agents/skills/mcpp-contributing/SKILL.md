@@ -231,6 +231,9 @@ gh run view <run-id> --log-failed  # 查看失败日志
 **镜像中的失败。** PR 上变红的 `mcpp-mirror / <线>` 直接链接到失败的任务。在那次运行中重跑它，然后在主仓库重跑 `mirror-result`，状态随之更新。镜像不可用时，以
 `gh workflow run ci.yml --ref <分支> -f mirror=false` 让全部线在主仓库运行。
 
+**没有得到机器的任务。** GitHub 在 15 分钟后取消没有机器接手的任务，多为 ARM64 的 macOS；`ci-again.yml` 在运行结束后重新启动它们，至多三次。
+`target-matrix`、`upgrade` 与 `openkal` 不等待 macOS 的构建成功：缺少它时，它们的 macOS 部分失败，其他宿主的部分照常运行。
+
 面的账本（`mcpp emit surface` 的每一项由通过的用例用到或豁免）是全部用例的性质，只由 `full` 的门禁判定；`pr` 的门禁
 判定失败与预算，并注明没有判定账本（mtest 0.11.3）。新增命令、选项、清单键或原因标记的 PR 以 `ci:full` 确认它有
 通过的用例。

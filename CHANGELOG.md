@@ -24,16 +24,21 @@
   every upgrade fetch another okrun.
 - A git repository is read without a `git` on the machine: the references of a `git` dependency's remote,
   its clone and that of a project's index, through the proxy and against the trusted roots of every
-  other download. A git program is asked for an address of ssh, a repository that asks for a login or
+  other download. The user's git configuration (`insteadOf`, `http.proxy`, `http.sslCAInfo`) applies, and is
+  never written. A git program is asked for an address of ssh, a repository that asks for a login or
   shows a certificate `git` was told to accept, and the files of Git LFS; `MCPP_GIT=<program>` names one
   that reads every repository (SPEC-001 §5.5). A repository or a branch that does not exist is reported at
   once, where it was asked for three times.
 
 ### Fixed
 
-- In the released image a download source that does not answer is given up after ten seconds, as in a build
-  for one system. The image's C library waited for the system's own limit, two minutes on Linux, so the
-  bound stated for mcpp#1115 did not hold there (tinyhttps 0.3.10, libxlings 2026.12.23.1).
+- A download source that does not answer no longer holds a package in the released image. Its C library
+  waited for the system's own limit on a connection, over two minutes for each address, so the bound stated
+  for mcpp#1115 did not hold there, and the sources were not asked in the order they answer. A package whose
+  first source was silent took 273 s and takes 2 s (tinyhttps 0.3.10, libxlings 2026.12.23.1).
+- A data file that `[runtime] deploy` places beside the program of a package of ok images is described as a
+  resource. Every file directly under `lib/<arch>/` was taken for an image and handed to `[pack] sign`
+  (SPEC-014 §4.5).
 - `mcpp cache gc --max-size` leaves what a running build uses. A use was recorded at most once in 12 hours,
   so the entries of a build that had just started were no newer than any others of the day; some were
   collected, and the build ended with ninja's "missing and no known rule to make it". A use is now recorded

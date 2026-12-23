@@ -620,16 +620,18 @@ jobs:
     if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'windows-cross') }}
     uses: ./.github/workflows/windows-cross.yml
 
+  # THE LANES OF EVERY HOST start without the macOS build: one that no machine took held back their Linux and
+  # Windows legs too, which then ran nowhere (2026-12-23). The macOS legs fail without it, by themselves.
   target-matrix:
     needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
-    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'target-matrix') }}
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-linux-arm.result == 'success' && needs.build-windows.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'target-matrix') }}
     uses: ./.github/workflows/ci-target-matrix.yml
 
   # A home the previous release made, run by this commit's mcpp (D9 of the
   # 2026-10-17 upgrade-continuity design).
   upgrade:
     needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
-    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'upgrade') }}
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-linux-arm.result == 'success' && needs.build-windows.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'upgrade') }}
     uses: ./.github/workflows/ci-upgrade.yml
 
   # The machine's xlings, a release of it, reused by this commit's bundle (design 2026-12-18 §8).
@@ -645,7 +647,7 @@ jobs:
 
   openkal:
     needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
-    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'openkal') }}
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-linux-arm.result == 'success' && needs.build-windows.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'openkal') }}
     uses: ./.github/workflows/openkal-cross.yml
 
   # THE MIRROR'S PART, followed from the start: each of its lanes is a commit status
