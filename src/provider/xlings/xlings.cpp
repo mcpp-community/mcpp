@@ -2251,6 +2251,15 @@ void ensure_patchelf(const Env& env, bool quiet,
     }
 }
 
+// Whether a registry's entry, `.../xim-x-okrun/<version>/...`, is there and of a release mcpp goes on with.
+static bool okrun_serves_(const std::filesystem::path& entry) {
+    std::error_code ec;
+    const std::vector<std::filesystem::path> parts(entry.begin(), entry.end());
+    const auto at = std::ranges::find(parts, std::filesystem::path("xim-x-okrun"));
+    return std::distance(at, parts.end()) > 2 && std::filesystem::is_regular_file(entry, ec)
+        && mcpp::xpkg_version::compare_keys(std::next(at)->string(), pinned::kOkrunFloor) >= 0;
+}
+
 void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& cb) {
     // THE BUILTIN REGISTRY'S ENTRY IS THE PINNED OKRUN (design 2026-12-18 D3): every name an
     // environment of the registry provides is a link to it with a launch record beside it, which
@@ -2269,6 +2278,8 @@ void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& 
     };
     auto statement = recorded_statement_(env.home);
     auto runner = program();
+    // An entry at or above the floor serves: an upgrade of mcpp installs no okrun for a registry that has one.
+    if (runner.empty() && okrun_serves_(statement.runner)) runner = statement.runner;
     // The names are laid out by the library this mcpp links, so a registry an earlier release of it
     // laid out is laid out again, as one whose entry changed; a later release's layout stands, so
     // two mcpp sharing the registry do not take turns. Measured: a registry whose entry an mcpp

@@ -141,6 +141,15 @@ struct Runner {
     // Part of the command, as `requires` is: a statement that replaces `cmd`
     // states it anew.
     std::vector<std::string> argv0;
+    // THE PACKAGE A MACHINE HAS THE RUNNER FROM, AND THE RELEASE OF IT AN
+    // ARTIFACT NEEDS (`package = "xim:okrun"`, `floor = ["okld", "inspect",
+    // "{}"]`): `floor` is a command whose program is one of `[platform.tools]`
+    // and whose answer holds a line of the runner's program and `>=<version>`,
+    // or another word where every release runs the artifact. A package of the
+    // artifacts states both as one dependency. Part of the command, as
+    // `requires` is.
+    std::string              package;
+    std::vector<std::string> floor;
     // WHETHER THE RUNNER IS USED (R1, design 2026-11-15 §5.1). A runner whose
     // first use fetches a whole machine image or an emulator, or leaves state
     // outside the build tree and the package store, is stated `enabled = false`

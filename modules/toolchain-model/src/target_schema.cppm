@@ -157,14 +157,16 @@ struct Offer {
 // bootstrap tool. `of` names it (`toolchain`, `ninja`, `patchelf`), `use` is
 // `<package>@<version>`; `when` narrows a Windows toolchain to a machine with
 // (`msvc`) or without (`no-msvc`) a usable MSVC; `target` is the target the
-// toolchain builds for when it is not the host's. The last entry whose hosts
-// match stands, so a general entry precedes the narrower ones.
+// toolchain builds for when it is not the host's; `floor` is the oldest release
+// of a tool that a registry which has one goes on with. The last entry whose
+// hosts match stands, so a general entry precedes the narrower ones.
 struct Default {
     std::string_view of;
     std::string_view use;
     std::span<const std::string_view> hosts;
     std::string_view when;
     std::string_view target;
+    std::string_view floor;
 };
 
 // A SYSTEM (SPEC-016 §2.3): the facts of an operating system that no single

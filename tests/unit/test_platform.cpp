@@ -510,6 +510,28 @@ runner = { cmd = ["okrun", "{}"], argv0 = ["--argv0"] }
     expect(ne(e.find("must place the name with `{}`"), std::string::npos)) << e;
 }};
 
+// A runner states the package a machine has it from and the command that says which release an artifact needs; both
+// belong to the command.
+UTest a_runner_states_its_package_and_floor{"PlatformManifest/ARunnerStatesItsPackageAndFloor", [] {
+    const auto stated = [](std::string_view keys) {
+        return std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[target.x86_64-openkal]\n"
+                           "runner = {{ cmd = [\"okrun\", \"{{}}\"], {} }}\n", keys);
+    };
+    auto m = parse(stated(R"(package = "xim:okrun", floor = ["okld", "inspect", "{}"])"));
+    for (auto const& w : m.schemaWarnings) expect(false) << "unexpected warning: " << w;
+    mp::Statement base;
+    base.runner = m.platformOverrides.front().fields.runner;
+    expect(eq(base.runner.package, std::string("xim:okrun")));
+    expect(eq(base.runner.floor, (std::vector<std::string>{"okld", "inspect", "{}"})));
+    mp::Statement replace;
+    replace.runner.cmd = {"wine", "{}"};
+    replace.runner.set = true;
+    pf::merge(base, replace);
+    expect(base.runner.package.empty() && base.runner.floor.empty()) << "they outlived the command they belonged to";
+    expect(ne(parse_error(stated(R"(package = "xim:okrun@0.9.0")")).find("must name the runner's package"), std::string::npos));
+    expect(ne(parse_error(stated(R"(floor = ["okld", "inspect"])")).find("with the artifact as `{}`"), std::string::npos));
+}};
+
 UTest a_host_triple_takes_the_hosted_part_only{"PlatformMerge/AHostTripleTakesTheHostedPartOnly", [] {
     auto p = parse(kPlatform).platform;
     auto h = pf::hosted_view(p);

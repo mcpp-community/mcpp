@@ -46,6 +46,15 @@ case "$(uname -s)" in
   *)                    XL_HOME="$HOME";                 EXE=""     ;;
 esac
 
+# THE JOB'S HOME IS MCPP'S OWN REGISTRY (design 2026-12-18 D22), as every e2e script's is
+# (tests/e2e/mtest.toml): the xlings a job installs meets the requirement table from 2026.12.19.1,
+# and a home a job makes would otherwise reuse it, so a job's outcome would depend on which xlings
+# the runner got. Stated before the bootstrap's first command, which is the one that makes the
+# home, and for every later step. The lanes that verify the decision do not use this script
+# (ci-reuse.yml, ci-fresh-install.yml).
+export MCPP_XLINGS_PROVIDER=builtin
+[ -z "${GITHUB_ENV:-}" ] || echo "MCPP_XLINGS_PROVIDER=builtin" >> "$GITHUB_ENV"
+
 # The workspace pin is read from the CWD, so run from the repo regardless of
 # where the caller happens to be (the Windows legs cd into an unpack dir and
 # never return).

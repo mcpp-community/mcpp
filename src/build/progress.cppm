@@ -320,9 +320,9 @@ module :private;
 import mcpp.run;
 import mcpp.build.action_progress;
 import mcpp.build.dirlock;
-import mcpp.ui.dots_screen;
 import mcpp.invocation;
 import mcpp.ui.terminal;
+import xlings.dots;
 
 namespace mcpp::build::progress {
 
@@ -787,7 +787,7 @@ void ensure_record(Build::Impl& b) {
     }
 }
 
-namespace screen = mcpp::ui::dots_screen;
+namespace screen = xlings::dots;   // the status row's picture: one line of 24 characters
 
 struct Report {
     std::mutex m;
@@ -817,7 +817,7 @@ struct Report {
     std::unique_ptr<screen::Game> game;
     std::string gameName;
     std::unique_ptr<mcpp::ui::terminal::KeyInput> keys;
-    std::vector<screen::Source> started;   // packages announced since the last frame
+    std::vector<screen::Colour> started;   // of the packages announced since the last frame
     long long   lastFrame = 0;             // ms since command start
     std::size_t lastDone  = 0;
     // The lines a package was announced with in this command (L6): a
@@ -841,12 +841,14 @@ std::string plural(std::size_t n, std::string_view one, std::string_view many) {
     return std::format("{} {}", n, n == 1 ? one : many);
 }
 
-screen::Source source_of(std::string_view s) {
-    if (s == "project")  return screen::Source::Project;
-    if (s == "official") return screen::Source::Official;
-    if (s == "index")    return screen::Source::Index;
-    if (s == "git")      return screen::Source::Git;
-    return screen::Source::Other;
+// Where a package's work came from, in the colour its name has in the package
+// lines, which are the picture's legend (design 2026-09-30 §5.10).
+screen::Colour colour_of(std::string_view source) {
+    if (source == "project")  return screen::Colour::White;
+    if (source == "official") return screen::Colour::Cyan;
+    if (source == "index")    return screen::Colour::Magenta;
+    if (source == "git")      return screen::Colour::Blue;
+    return screen::Colour::Default;
 }
 
 mcpp::ui::Hue hue_of(std::string_view s) {
@@ -948,7 +950,7 @@ void announce(Report& r, Build::Impl& b, std::size_t i, std::vector<std::string>
     // words, in a second configuration says nothing new.
     if (!r.announcedLines.insert(line).second) return;
     out.push_back(std::move(line));
-    r.started.push_back(p.cachedUnits > 0 ? screen::Source::Cache : source_of(p.source));
+    r.started.push_back(p.cachedUnits > 0 ? screen::Colour::Grey : colour_of(p.source));
 }
 
 void write_lines(const std::vector<std::string>& lines) {
@@ -1209,6 +1211,13 @@ std::string phase_status(Report& r, std::string_view cells) {
     return mcpp::ui::status_line(phase, rest);
 }
 
+// What `a` shows now, one line of the status row.
+std::string drawn(const screen::Animation& a, bool colour) {
+    screen::Screen sc;
+    a.draw(sc);
+    return sc.lines(colour ? screen::Paint(screen::sixteen) : screen::Paint()).front();
+}
+
 mcpp::ui::Frame frame() {
     auto& r = report();
     std::lock_guard lock(r.m);
@@ -1220,13 +1229,11 @@ mcpp::ui::Frame frame() {
         screen::Input in;
         in.dt     = r.lastFrame ? static_cast<double>(now - r.lastFrame) / 1000.0 : 0.0;
         in.failed = r.failureReported;
-        for (auto s : r.started) r.game->package(s);
+        for (auto c : r.started) r.game->part(c);
         r.started.clear();
         r.game->update(in);
         r.lastFrame = now;
-        screen::Screen sc;
-        r.game->draw(sc);
-        cells = sc.render(r.animationColour);
+        cells = drawn(*r.game, r.animationColour);
         score = std::format("{} {}", r.gameName, r.game->score());
     } else if (r.animation) {
         std::size_t done = 0, total = 0;
@@ -1241,18 +1248,15 @@ mcpp::ui::Frame frame() {
         in.finished = done > r.lastDone ? done - r.lastDone : 0;
         in.fraction = total ? std::min(1.0, static_cast<double>(done) / static_cast<double>(total)) : 0.0;
         in.failed   = r.failureReported;
-        for (auto s : r.started) r.animation->package(s);
+        for (auto c : r.started) r.animation->part(c);
         r.started.clear();
         r.animation->update(in);
         r.lastFrame = now;
         r.lastDone  = done;
         // The screen takes 25 columns; a terminal narrower than 60 keeps the
         // counts and the clock instead.
-        if (mcpp::ui::terminal::cols(mcpp::ui::narration_stream()) >= 60) {
-            screen::Screen sc;
-            r.animation->draw(sc);
-            cells = sc.render(r.animationColour);
-        }
+        if (mcpp::ui::terminal::cols(mcpp::ui::narration_stream()) >= 60)
+            cells = drawn(*r.animation, r.animationColour);
     }
     f.status = phase_status(r, cells);
     if (!score.empty()) f.status += " · " + score;

@@ -1111,11 +1111,14 @@ their `mcpp-package.json`. A tree is one asset; each system's block names the
 architectures its `runs_on` covers, and a tree whose `runs_on` is empty is
 refused. A tree registers its image by its file and format, `xvm.add("<name>",
 { file = "lib/${arch}/<name>.oke", format = "ok" })` (xpkg 0.0.70, design
-openxlings/xlings 2026-12-11 §7): the host's format table starts it, so the
-entry names no runner and no runner dependency (2026.12.12.1+; before, it wrote
-`deps = { "xim:okrun" }` and registered the launcher under `bin/`). An index
-that publishes such entries raises its `requires.xlings.min` to the first xlings
-that reads `format`. Packages of one system
+openxlings/xlings 2026-12-11 §7): the host's format table starts it
+(2026.12.12.1+; before, the entry registered the launcher under `bin/`). Where
+the package says which release of its runner the images need (`launch.needs`,
+`xim:okrun@>=0.9.0`, read from the images when they were packed; 2026.12.23.1+),
+the entry requires it as a dependency and as the program's `runner`, so a host
+whose own runner is older starts the images through the one it installs. An
+index that publishes such entries raises its `requires.xlings.min` to the first
+xlings that reads `format`. Packages of one system
 and architecture each make that system's entry, one URL with `${arch}` and a
 sha256 per architecture. The install moves the archive's top directory into
 place and registers the program with xvm (`bin/<name>.exe` on Windows),

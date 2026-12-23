@@ -673,6 +673,7 @@ import mcpp.toolchain.target_schema;
 import mcpp.toolchain.base;
 import mcpp.diag;
 import mcpp.runtime.elf;
+import mcpplibs.os.fs;            // a path as text for a tool
 import mcpp.libs.path_identity;
 import mcpp.libs.copy;
 
@@ -1838,6 +1839,39 @@ std::expected<void, Error> stage_licenses(const Plan& plan) {
     return {};
 }
 
+namespace {
+
+// WHICH RELEASE OF ITS RUNNER THE IMAGES UNDER `lib/<arch>/` NEED, as a dependency on the runner's package (SPEC-013 §10
+// `package`, `floor`; SPEC-014 §4.5 `launch.needs`): the platform's tool is asked of each, and the highest stands. A
+// machine of an earlier release refuses the image before any of it runs, so the package says which one it is for.
+std::string runner_needed(const Plan& plan) {
+    namespace fs = std::filesystem;
+    namespace d = mcpp::pack::distribution;
+    auto const& runner = plan.platform.fields.runner;
+    if (runner.package.empty() || runner.floor.empty() || runner.cmd.empty()) return {};
+    const auto name = fs::path(runner.cmd.front()).stem().string();
+    const auto tool = plan.platform.tools.find(runner.floor.front());
+    std::string highest, why;
+    if (tool == plan.platform.tools.end()) why = std::format("`{}` is no tool of the platform", runner.floor.front());
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(plan.stagingRoot / "lib", ec); why.empty() && !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        std::vector<std::string> argv{tool->second};
+        for (auto const& word : runner.floor | std::views::drop(1))
+            argv.push_back(word == "{}" ? mcpplibs::os::fs::generic_utf8(it->path()) : word);
+        auto answer = detail::run_capture(argv);
+        if (!answer) why = answer.error();
+        else if (auto version = d::floor_stated(*answer, name); !version.empty())
+            highest = d::stricter(std::move(highest), std::format("{}@>={}", runner.package, version));
+    }
+    if (!why.empty())
+        mcpp::diag::degraded("pack/runner-floor", std::format("which {} the images need is not known: {}", name, why),
+                             "the package and its index entry require no release of it");
+    return highest;
+}
+
+} // namespace
+
 std::expected<void, Error> finalize_tree(const Plan& plan) {
     namespace fs = std::filesystem;
     namespace d = mcpp::pack::distribution;
@@ -1865,6 +1899,7 @@ std::expected<void, Error> finalize_tree(const Plan& plan) {
     if (plan.opts.tree) {
         pkg.runner = plan.platform.fields.runner.cmd;
         pkg.argv0 = plan.platform.fields.runner.argv0;
+        pkg.needs = runner_needed(plan);
         const auto stem = fs::path(plan.binaryName).stem().string();
         stated.role["bin/" + stem] = "launcher";
         stated.role["bin/" + stem + ".exe"] = "launcher";

@@ -839,6 +839,24 @@ UTest an_entry_names_where_the_package_runs{"PackDistribution/AnEntryNamesWhereT
     // The document carries it, and a reader takes it back.
     auto j = d::to_json(a.pkg);
     expect(ne(j.find("\"runs_on\""), std::string::npos)) << j;
+
+    // Images that need a release of the runner require it: a dependency of every system, and the runner of the program.
+    a.pkg.needs = "xim:okrun@>=0.9.0";
+    v = d::xpkg_descriptor({ a }, "https://example.org/v0.1.1");
+    if (auto&& failed = expect(fatal(bool(v))); !failed) failed << v.error();
+    expect(ne(v->find("        linux = {\n            deps = { \"xim:okrun@>=0.9.0\" },\n"), std::string::npos)) << *v;
+    expect(ne(v->find("format = \"ok\", runner = \"xim:okrun@>=0.9.0\" })"), std::string::npos)) << *v;
+    expect(ne(d::to_json(a.pkg).find("\"needs\": \"xim:okrun@>=0.9.0\""), std::string::npos));
+}};
+
+UTest the_release_an_image_needs_is_read_from_the_tools_answer{"PackDistribution/TheReleaseAnImageNeedsIsReadFromTheToolsAnswer", [] {
+    constexpr std::string_view answer = "architecture  x86_64\nopenkal       0.27.3 (kal_x)\nokrun         >=0.9.0 (kal_y is a replaced name)\nimports       1\n  okrun\n";
+    expect(eq(d::floor_stated(answer, "okrun"), std::string("0.9.0")));
+    expect(eq(d::floor_stated("openkal       none\nokrun         any\n", "okrun"), std::string{}));
+    expect(eq(d::floor_stated("okrun         later than this okld knows\n", "okrun"), std::string{}));
+    expect(eq(d::floor_stated("", "okrun"), std::string{}));
+    expect(eq(d::stricter("xim:okrun@>=0.9.0", "xim:okrun@>=0.10.0"), std::string("xim:okrun@>=0.10.0")));
+    expect(eq(d::stricter("", "xim:okrun@>=0.8.0"), std::string("xim:okrun@>=0.8.0")));
 }};
 
 // The entry is named after the command a person runs, not the package, and

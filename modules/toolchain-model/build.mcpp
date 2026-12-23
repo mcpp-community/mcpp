@@ -42,7 +42,7 @@ constexpr std::string_view kToolRoles[] = {
     "cc", "cxx", "ld", "ar", "ranlib", "nm", "objcopy", "strip", "as", "scan-deps",
 };
 constexpr std::string_view kOfferKeys[] = { "name", "hosts" };
-constexpr std::string_view kDefaultKeys[] = { "of", "use", "hosts", "when", "target" };
+constexpr std::string_view kDefaultKeys[] = { "of", "use", "hosts", "when", "target", "floor" };
 constexpr std::string_view kDefaultOf[] = { "toolchain", "ninja", "patchelf", "okrun" };
 constexpr std::string_view kFamilies[] = { "gcc", "llvm", "msvc" };
 constexpr std::string_view kTiers[] = { "verified", "preview", "planned" };
@@ -391,8 +391,11 @@ std::string default_entry(const toml::Table& t, Arrays& arrays) {
         throw Failure{std::format("{}: `when` is msvc or no-msvc", where)};
     if (!when.empty() && of != "toolchain")
         throw Failure{std::format("{}: `when` narrows a toolchain only", where)};
-    return std::format("    {{ .of = {}, .use = {}, .hosts = {}, .when = {}, .target = {} }},\n",
-                       lit(of), lit(use), arrays.add(hosts), lit(when), lit(text(t, "target", where)));
+    const auto floor = text(t, "floor", where);
+    if (!floor.empty() && of == "toolchain")
+        throw Failure{std::format("{}: `floor` is a tool's, not a toolchain's", where)};
+    return std::format("    {{ .of = {}, .use = {}, .hosts = {}, .when = {}, .target = {}, .floor = {} }},\n",
+                       lit(of), lit(use), arrays.add(hosts), lit(when), lit(text(t, "target", where)), lit(floor));
 }
 
 const toml::Array& entries(const toml::Document& doc, std::string_view path) {

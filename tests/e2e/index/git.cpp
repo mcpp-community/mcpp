@@ -217,35 +217,100 @@ E2E git_index{"git-index", s::home_fixture, [] {
         expect(e2e::contains(s::text(r), "mcpp index update")) << s::text(r);
     };
 
-    "a machine without git is given the provider's"_test[s::fresh_sandbox] = [] {
-        // PATH holds what the stand-in needs and no git. The provider is asked for `xim:git` once, and
-        // the index is fetched with the program it installed.
+    "a git index needs no git on the machine"_test[s::fresh_sandbox] = [] {
+        // PATH holds what the stand-in needs and no git. mcpp reads a repository itself; the provider is
+        // asked for `xim:git` for an address of ssh alone, once, and the program it installed reads that.
+        // MCPP_GIT names a program that reads every repository.
         const auto tmp = s::case_dir();
         const repository index{tmp / "index"};
         const char* const path = std::getenv("PATH");
         const auto home = s::case_home(s::home::inherited);
         const auto payload = tmp / "xlings/data/xpkgs/xim-x-git/2.53.0-1";
+        const std::string by_ssh = "ssh://demo.invalid/index";
+        // A git that says it was used, and knows where the address of ssh leads.
+        const auto recorder = std::format("#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/used\"\nPATH=\"{}\" exec git -c \"url.{}.insteadOf={}\" \"$@\"\n",
+                                          path ? path : "", index.url(), by_ssh);
+        s::project(tmp, {{"recorder", recorder}});
         s::reuse_stand_in(home, tmp / "xlings", std::format(R"SH({3}case " $* " in *install_packages*xim:git*)
     echo asked >> "{1}/asked"
     mkdir -p "{0}/bin"
-    printf '#!/bin/sh\necho "$*" >> "{1}/used"\nPATH="{2}" exec git "$@"\n' > "{0}/bin/git"
+    cp "{1}/recorder" "{0}/bin/git"
     chmod +x "{0}/bin/git" ;;
 *payload_status*xim:git*)
     [ -d "{0}" ] && echo '{{"kind":"data","dataKind":"payload_status","payload":{{"targets":[{{"request":"xim:git@latest","namespace":"xim","name":"git","version":"2.53.0-1","payload_dir":"{0}","origin":"own","complete":true}}]}}}}' ;;
 esac
-{4})SH", payload.string(), tmp.string(), path ? path : "", publishes_nothing, answers_well));
+{2})SH", payload.string(), tmp.string(), answers_well, publishes_nothing));
         fs::create_directories(tmp / "bin");
-        for (const auto* tool : {"bash", "sh", "env", "mkdir", "chmod", "cat", "sed"})
+        for (const auto* tool : {"bash", "sh", "env", "mkdir", "chmod", "cat", "cp", "dirname", "sed"})
             if (const auto at = s::on_path(tool)) fs::create_symlink(*at, tmp / "bin" / tool);
 
+        const auto updated = [&](std::string_view name, std::string_view url, env_list more = {}) {
+            const s::project app{tmp / name, {
+                {"src/main.cpp", "int main() {}\n"},
+                {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ndemo = {{ url = \"{}\" }}\n", url)}}};
+            env_list env{s::reusing, {"PATH", (tmp / "bin").string()}};
+            env.insert(env.end(), more.begin(), more.end());
+            const auto r = app.mcpp({"index", "update", "demo"}, {.where = s::home::inherited, .env = std::move(env)});
+            expect(fatal(e2e::succeeded(r))) << name << ": " << s::text(r);
+            expect(fs::is_regular_file(app.at(".mcpp/indices/demo/pkgs/d/demo.cfg.lua"))) << name << ": " << s::text(r);
+        };
+        updated("own", index.url());
+        expect(!fs::exists(tmp / "asked")) << "a git was asked for";
+
+        updated("ssh", by_ssh);
+        updated("ssh-again", by_ssh);
+        expect(eq(s::read_file(tmp / "asked"), std::string{"asked\n"})) << "the provider was not asked once";
+        expect(s::read_file(payload / "bin/used").contains("clone")) << "another git was used";
+
+        fs::create_directories(tmp / "mine");
+        fs::copy_file(tmp / "recorder", tmp / "mine/git");
+        fs::permissions(tmp / "mine/git", fs::perms::owner_exec, fs::perm_options::add);
+        updated("stated", index.url(), {{"MCPP_GIT", (tmp / "mine/git").string()}});
+        expect(s::read_file(tmp / "mine/used").contains("clone")) << "MCPP_GIT was not asked";
+    };
+
+    "a reference that is not there is told as that, and leaves no copy"_test[s::fresh_sandbox] = [] {
+        const auto tmp = s::case_dir();
+        const repository index{tmp / "index"};
+        s::reuse_stand_in(s::case_home(s::home::inherited), tmp / "xlings", std::format("{}{}", publishes_nothing, answers_well));
+        const s::project app{tmp / "app", {{"src/main.cpp", "int main() {}\n"}}};
+        const auto refused = [&](std::string_view entry, std::string_view says) {
+            app.write("mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ndemo = {{ {} }}\n", entry));
+            const auto r = app.mcpp({"index", "update", "demo"}, {.where = s::home::inherited, .env = {s::reusing}});
+            expect(r.started && r.status != 0) << s::text(r);
+            expect(e2e::contains(s::text(r), says)) << s::text(r);
+            expect(!fs::exists(app.at(".mcpp/indices/demo"))) << "a failed fetch leaves a copy";
+        };
+        refused(std::format("url = \"{}\", branch = \"none\"", index.url()), "git branch 'none' not found");
+        refused(std::format("url = \"{}\", tag = \"v9\"", index.url()), "has no `v9`");
+    };
+
+    "what the network fails is asked for again, and a server's answer is not"_test = [] {
+        // The requests of a server that is out of order for a while, and of one that has no such repository. The
+        // second is asked for once more by the machine's git, which may know a login.
+        std::atomic<int> requests{0};
+        std::atomic<int> code{503};
+        s::local_server server([&](s::connection& c) {
+            if (c.receive_until("\r\n\r\n").empty()) return;
+            ++requests;
+            (void)c.send(std::format("HTTP/1.1 {} Refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", code.load()));
+        });
+        const auto tmp = s::case_dir();
+        s::reuse_stand_in(s::case_home(s::home::inherited), tmp / "xlings", std::format("{}{}", publishes_nothing, answers_well));
         const s::project app{tmp / "app", {
             {"src/main.cpp", "int main() {}\n"},
-            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ndemo = {{ url = \"{}\" }}\n", index.url())}}};
-        const auto r = app.mcpp({"index", "update", "demo"}, {.where = s::home::inherited, .env = {s::reusing, {"PATH", (tmp / "bin").string()}}});
-        expect(fatal(e2e::succeeded(r))) << s::text(r);
-        expect(fs::is_regular_file(app.at(".mcpp/indices/demo/pkgs/d/demo.cfg.lua"))) << s::text(r);
-        expect(eq(s::read_file(tmp / "asked"), std::string{"asked\n"})) << "the provider was asked more than once";
-        expect(s::read_file(tmp / "used").contains("clone")) << "another git was used";
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ndemo = {{ url = \"http://127.0.0.1:{}/index\" }}\n", server.port())}}};
+        env_list env{s::reusing, {"GIT_TERMINAL_PROMPT", "0"}, {"NO_PROXY", "*"}, {"no_proxy", "*"}};
+        for (std::string_view v : {"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"}) env.emplace_back(v, "");
+        const auto asked = [&](int answer) {
+            code = answer;
+            requests = 0;
+            const auto r = app.mcpp({"index", "update", "demo"}, {.where = s::home::inherited, .env = env});
+            expect(r.started && r.status != 0) << s::text(r);
+            return requests.load();
+        };
+        expect(eq(asked(503), 3)) << "a step the network fails";
+        expect(le(asked(404), 2)) << "a repository that is not there";
     };
 }};
 

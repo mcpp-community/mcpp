@@ -113,15 +113,9 @@ runs:
         "$bin/xlings$exe" --version
         # xim:mcpp — pinned, NOT bare `xlings install mcpp`. One shared
         # implementation for every bootstrap point in the repo; see
-        # .github/tools/install_pinned_mcpp.sh for why.
+        # .github/tools/install_pinned_mcpp.sh for why, and for the provider of the job's home.
         MCPP=$(bash "$REPO_DIR/.github/tools/install_pinned_mcpp.sh" "$REPO_DIR")
         echo "MCPP=$MCPP" >> "$GITHUB_ENV"
-        # The job's home is mcpp's own registry (design 2026-12-18 D22), as every e2e script's is
-        # (tests/e2e/mtest.toml): the xlings this action installs meets the requirement table from
-        # 2026.12.19.1, and a home a job makes would otherwise reuse it, so a job's outcome would
-        # depend on which xlings the runner got. The lanes that verify the decision do not use this
-        # action (ci-reuse.yml, ci-fresh-install.yml).
-        echo "MCPP_XLINGS_PROVIDER=builtin" >> "$GITHUB_ENV"
         if [ "$RUNNER_OS" = Windows ]; then
           echo "XLINGS_BIN=$(cygpath -w "$bin/xlings.exe")" >> "$GITHUB_ENV"
         else

@@ -406,6 +406,23 @@ spike.fw-installer = { git = "https://example.org/fw.git", rev = "cc3c74c5", too
 A key selects by identity, and no `subdir` key exists: an older client would
 ignore such a key and build the root package without a word.
 
+### How a git repository is read *(2026.12.23.1+)*
+
+mcpp reads git repositories itself: the references a remote announces, and the
+clone of a `git` dependency or of a project's index, through the proxy and
+against the trusted roots of its other downloads. The machine needs no `git`.
+A git program is asked for what this does not serve:
+
+| Repository | Program |
+|---|---|
+| an address of ssh (`git@host:path`, `ssh://…`) | the machine's, else the provider's (`xim:git`), installed when first needed |
+| one that asks for a login, or whose certificate `git` was told to accept | the machine's, whose credential helpers and settings apply |
+| one that keeps files in Git LFS | the machine's; without one the checkout holds the pointers to them, and a warning says so |
+
+`MCPP_GIT=<program>` names a git program that reads every repository in its
+place. A clone is made beside its place and moved into it, so one that was
+interrupted is never taken for a whole one.
+
 ### Namespace resolution rules
 
 Every package has a two-part identity: a **namespace** and a **name**. Every

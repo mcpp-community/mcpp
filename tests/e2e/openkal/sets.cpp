@@ -260,6 +260,8 @@ E2E sets{"sets", s::home_fixture, timeout{std::chrono::minutes{45}}, [] {
         auto d = s::json_file(p / "mcpp-package.json");
         expect(fatal(strings(d["legs"]) == std::vector<std::string>{ht})) << "A: " << d["legs"].dump();
         expect(fatal(d["launch"]["runner"][0].get<std::string>().starts_with("okrun"))) << "A: " << d["launch"].dump();
+        // Which okrun the images need, asked of the platform's okld (SPEC-014 §4.5).
+        expect(d["launch"].value("needs", std::string{}).starts_with("xim:okrun@>=0.")) << "A: " << d["launch"].dump();
         expect(fatal(e2e::contains(s::text(r), std::format("only {}; `--target openkal` or `[pack] targets = [\"openkal\"]` packs every architecture", host_arch))))
             << "A: the summary does not say how to pack every architecture: " << s::text(r);
         // B

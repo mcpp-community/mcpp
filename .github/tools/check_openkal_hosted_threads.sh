@@ -53,15 +53,8 @@ with manifest.open("a") as output:
 PYINDEX
 fi
 cd "$fixture"
-"$mcpp_bin" build --target "$target" --toolchain "$llvm_toolchain"
-binaries=()
-while IFS= read -r path; do
-    binaries+=("$path")
-done < <(find "target/$target" -type f \( -name openkal-hosted-threads -o -name openkal-hosted-threads.exe \))
-if [ "${#binaries[@]}" -ne 1 ]; then
-    echo "expected one hosted threads binary for $target, found ${#binaries[@]}" >&2
-    exit 1
-fi
-binary="$fixture/${binaries[0]}"
+# The build says where it put the program: the directory under target/ is the target's canonical name, not the one given.
+binary=$(bash "$repo_root/.github/tools/built_artifact.sh" "$mcpp_bin" openkal-hosted-threads \
+    --target "$target" --toolchain "$llvm_toolchain")
 [ -z "$output_file" ] || printf '%s\n' "$binary" > "$output_file"
 printf 'OPENKAL_HOSTED_THREADS_BINARY=%s\n' "$binary"

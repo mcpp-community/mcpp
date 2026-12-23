@@ -310,13 +310,13 @@ void add_user(const fs::path& entryDir, const Key& k, const fs::path& source) {
 }
 
 // The rule of mcpp::home::mark_used, which this module cannot import: the
-// record's time, at most once in 12 hours.
+// record's time, at most once in ten minutes.
 void touch(const fs::path& entryDir) {
     std::error_code ec;
     const auto record = entryDir / "entry.json";
     const auto now = fs::file_time_type::clock::now();
     const auto was = fs::last_write_time(record, ec);
-    if (ec || now - was < std::chrono::hours(12)) return;
+    if (ec || now - was < std::chrono::minutes(10)) return;
     fs::last_write_time(record, now, ec);
 }
 

@@ -107,7 +107,7 @@ std::string exe_launcher_main(const Launch& l);
 // When the two shared one resolution, this had to be the release the plugin
 // linked (0.4.5, through mcpp.plugins 0.26.1): 0.4.4 and 0.4.6 were refused as
 // irreconcilable (e2e 988, the canaries' pack cells).
-inline constexpr std::string_view kLauncherOs = "0.4.19";
+inline constexpr std::string_view kLauncherOs = "0.4.22";
 
 // ─── mcpp-package.json (SPEC-014 §4.5) ────────────────────────────────────
 
@@ -129,6 +129,7 @@ struct Package {
     std::vector<std::string>           systems;    // `<os>-<arch>` of the loaders under libexec/
     std::vector<std::string>           runner;     // empty for a native package
     std::vector<std::string>           argv0;      // the runner's `argv0` words (mcpp#1090)
+    std::string                        needs;      // the runner as a dependency: "xim:okrun@>=0.9.0"; empty: any runner
     std::map<std::string, std::string> entry;      // arch -> path of the entry (a tree of images)
     std::string                        program;    // the program's path (one native leg)
     // WHERE THE PACKAGE RUNS (design 2026-10-29 §4.4), computed once when it
@@ -178,6 +179,12 @@ std::string to_json(const Package& p);
 // `root/mcpp-package.json`, every path it names (`files[].path`, the entries,
 // the program) checked to be a normalised path inside the package.
 std::expected<Package, std::string> read(const std::filesystem::path& root);
+
+// The version of a line `<name> >=<version>` in what a runner's `floor` command answered (SPEC-013 §10); empty when the
+// line has another word there, or there is no such line.
+std::string floor_stated(std::string_view answer, std::string_view name);
+// The later of two needs of one package; an empty one is met by any runner.
+std::string stricter(std::string a, std::string b);
 
 // The `<os>-<arch>` directories of `root/libexec/<loader>/`: the systems whose
 // loaders a self-contained tree carries, sorted.
@@ -264,6 +271,7 @@ import mcpp.libs.toml;          // a generated manifest quotes its keys (mcpp#91
 import mcpp.diag;                 // emit: a note about a package of two legs for one system
 import mcpp.libs.path_identity;
 import mcpp.libs.copy;
+import mcpp.xpkg_version;          // the later of two needs of a runner
 
 namespace mcpp::pack::distribution {
 
@@ -1406,6 +1414,22 @@ void compute_runs_on(Package& p, const std::vector<std::string>& runnerHosts, bo
     if (!with.empty()) p.runsOnWith[runner] = std::move(with);
 }
 
+std::string floor_stated(std::string_view answer, std::string_view name) {
+    for (auto const line : std::views::split(answer, '\n')) {
+        std::istringstream words{std::string(std::string_view(line))};
+        std::string first, second;
+        if (words >> first >> second; first == name)
+            return second.starts_with(">=") ? second.substr(2) : std::string{};
+    }
+    return {};
+}
+
+std::string stricter(std::string a, std::string b) {
+    const auto version = [](std::string_view need) { return need.substr(std::min(need.size(), need.find(">=") + 2)); };
+    if (a.empty() || b.empty()) return a.empty() ? b : a;
+    return mcpp::xpkg_version::compare_keys(version(a), version(b)) >= 0 ? a : b;
+}
+
 std::string to_json(const Package& p) {
     nlohmann::json files = nlohmann::json::array();
     for (auto const& f : p.files)
@@ -1416,6 +1440,7 @@ std::string to_json(const Package& p) {
     if (!p.runner.empty()) {
         launch["runner"] = p.runner;
         if (!p.argv0.empty()) launch["argv0"] = p.argv0;
+        if (!p.needs.empty()) launch["needs"] = p.needs;
         nlohmann::json entry = nlohmann::json::object();
         for (auto const& [arch, path] : p.entry) entry[arch] = path;
         launch["entry"] = std::move(entry);
@@ -1491,6 +1516,7 @@ std::expected<Package, std::string> read(const fs::path& root) {
             auto const& l = j["launch"];
             if (l.contains("runner")) p.runner = l["runner"].get<std::vector<std::string>>();
             if (l.contains("argv0")) p.argv0 = l["argv0"].get<std::vector<std::string>>();
+            p.needs = l.value("needs", std::string{});
             if (l.contains("entry") && l["entry"].is_object())
                 for (auto it = l["entry"].begin(); it != l["entry"].end(); ++it)
                     p.entry[it.key()] = it.value().get<std::string>();
@@ -2047,11 +2073,14 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
         std::vector<std::string> pairs = carried ? pkg.runsOnSelf : std::vector<std::string>{};
         if (!carried)
             for (auto const& [r, hosts] : pkg.runsOnWith) pairs.insert(pairs.end(), hosts.begin(), hosts.end());
-        // No runner in deps (xpkg 0.0.70, design 2026-12-11 §7.7): the entry
-        // registers its image with `format = "ok"`, and the host's format table
-        // starts it -- by default xlings' own entry. A recipe names a runner
-        // (`runner = ...`, then in deps too) only to require a version of one.
-        const std::string deps;
+        // The entry registers its image with `format = "ok"`, and the host's
+        // format table starts it -- by default xlings' own entry (xpkg 0.0.70,
+        // design 2026-12-11 §7.7). Where the package says which release of its
+        // runner the images need, the entry requires that one (`runner = ...`,
+        // then in deps too): a host whose own is older starts them through the
+        // one it installs.
+        const std::string deps = first.needs.empty() ? std::string()
+            : std::format("            deps = {{ \"{}\" }},\n", lua_text(first.needs));
         for (auto [system, key] : { std::pair{"linux", "linux"}, std::pair{"macos", "macosx"},
                                     std::pair{"windows", "windows"} }) {
             std::vector<std::string> systemArchs;
@@ -2196,7 +2225,8 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
         lua_text(command), lua_text(first.version),
         tree ? std::format(", one package for every system ({})", lua_text(first.platform)) : std::string(),
         lua_list(archs), xpm, install_lua(*exts), bindir, alias, lua_text(first.name), bindirs,
-        tree ? std::format("    xvm.add(\"{}\", {{ file = \"{}\", format = \"ok\" }})\n", lua_text(command), lua_text(image))
+        tree ? std::format("    xvm.add(\"{}\", {{ file = \"{}\", format = \"ok\"{} }})\n", lua_text(command), lua_text(image),
+                           first.needs.empty() ? std::string() : std::format(", runner = \"{}\"", lua_text(first.needs)))
              : std::format("    local opts = {{ bindir = path.join(pkginfo.install_dir(), {}) }}\n    {}xvm.add(\"{}\", opts)\n",
                            bindir, alias, lua_text(command)));
 }
@@ -2366,6 +2396,7 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
         for (auto const& [r, pairs] : pkg.runsOnWith) add_pairs(merged.runsOnWith[r], pairs);
         merged.runsOnSet = merged.runsOnSet || pkg.runsOnSet;
         for (auto const& [arch, e] : pkg.entry) merged.entry[arch] = e;
+        merged.needs = stricter(std::move(merged.needs), pkg.needs);
         // Each file as it is, not as its package says: a file changed after the
         // package was written is refused, and two inputs agree on a file when
         // its bytes do.

@@ -448,6 +448,15 @@ package manager's shims) runs through a link to the launcher
 ([10](10-pack-and-release.md)). They belong to the command: a statement that
 replaces `cmd` replaces them.
 
+**A runner's `package` and `floor` (since 2026.12.23.1).** The package a machine has the
+runner from, and the command that says which release of it an artifact needs:
+`package = "xim:okrun", floor = ["okld", "inspect", "{}"]`. The program of `floor`
+is one of `[platform.tools]`, `{}` is the artifact, and the line of its answer
+that begins with the runner's program holds `>=<version>`, or another word where
+any release runs the artifact. `mcpp pack` asks it of every image and writes the
+highest into the package's description and its index entry
+([10](10-pack-and-release.md)). They belong to the command, as `argv0` does.
+
 **A defined row is read as a built-in one (2026.11.10.1+).** Its `march` and
 `link-emulation` reach the compile and an `ld.lld` link (`mcpp why flags` marks them
 `row`); nothing the toolchain payload built for its own host — its libc++ headers,

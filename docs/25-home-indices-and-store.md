@@ -70,8 +70,8 @@ entry changed or the copy was removed. A build does not move a copy that is
 there: `mcpp index update` does, for an entry without a `rev` or a `tag`, and
 `mcpp index pin <name>` writes the commit in use into the entry. Offline, or
 with `auto_refresh = false`, the copy that is there serves when it is of the
-declared url and reference; another one is refused. A machine without `git` is
-given the provider's (`xim:git`) when a build first needs it.
+declared url and reference; another one is refused. The machine needs no `git`
+([05](05-dependencies.md#how-a-git-repository-is-read-202612231)).
 
 A project's `[indices] <namespace> = { path = "…" }` serves the whole namespace
 from that directory: the published index is not read for it. With
@@ -283,7 +283,7 @@ nothing in use is removed. `mcpp self config --cache-unused-days <N>` and
 A cache entry's files never change after they are written, and a file system
 mounted `noatime` or `relatime` does not record reads, so mcpp states a use: it
 sets the time of the entry's record file (`entry.json`, `std-module.json`) to
-now when a build uses the entry, at most once in 12 hours, so a use costs one
+now when a build uses the entry, at most once in ten minutes, so a use costs one
 `stat`. A build that replays its graph without planning does not reach the
 cache; each configuration directory names the entries it used in `uses.list`,
 and the sweep after a build marks them used.
