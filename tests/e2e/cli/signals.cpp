@@ -58,7 +58,8 @@ int f{0}() {{
         const auto baseline = ninjas_under(work);
         auto mcpp = start({"build", "--jobs", "1"}, work, {.out = s::stream::null, .err = s::stream::null});
         bool seen = false;
-        for (int i = 0; i < 60 && !seen; ++i) {
+        // A plan is made first, on a machine that runs other cases: fifteen seconds were not enough there.
+        for (int i = 0; i < 480 && !seen; ++i) {
             seen = ninjas_under(work) > baseline;
             if (!seen) sleep_ms(250);
         }

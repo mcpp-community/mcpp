@@ -15,10 +15,12 @@
 
 ### Changed
 
-- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.33.12` by default (openkal 0.27.3,
-  openkal-image 0.9.0). Its okrun runs the images built against openkal 0.18 and later, those of before
-  0.27 among them, which okrun 0.8 refused; an image states the openkal version it needs, and an okrun
-  without it refuses the image before any of it runs and names the update.
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.33.13` by default (openkal 0.27.4,
+  openkal-image 0.9.1, openkal-musl 0.31.4). Its okrun runs the images built against openkal 0.18 and later,
+  those of before 0.27 among them, which okrun 0.8 refused; an image states the openkal version it needs, and
+  an okrun without it refuses the image before any of it runs and names the update. A file an image creates
+  has the execute permission it was created with, and an image starts a program by the program's own name,
+  which the coreutils of Ubuntu 26.04 require (xlings#788).
 - An upgrade of mcpp installs no okrun for a registry whose entry is 0.8.5 or later. The built-in data
   state the release a registry is given (0.9.0) and the oldest one it goes on with; the pin alone made
   every upgrade fetch another okrun.
