@@ -1539,12 +1539,13 @@ void finished(std::string_view profile, std::string_view descriptor) {
         // The breakdown and the longest step explain a wait; a command shorter
         // than a minute has none worth a longer line (build output design
         // revision 3, §7.3).
-        // The time spent waiting for a build directory another command held
-        // is said whenever it is a second or more: it is the part of a slow
-        // command no build of this one explains (2026-11-12 §17, W3).
+        // The time spent waiting for what another command held, a build
+        // directory or a home's install state, is said whenever it is a
+        // second or more: it is the part of a slow command no build of this
+        // one explains (2026-11-12 §17, W3).
         const long long waited = mcpp::build::dirlock::waited().count();
         if (waited >= 1'000)
-            detail = "waited " + mcpp::ui::format_duration(ms(waited)) + " for the build directory";
+            detail = "waited " + mcpp::ui::format_duration(ms(waited)) + " for another command";
         if (total >= 60'000) {
             const long long build = r.buildStart ? total - *r.buildStart : 0;
             const long long programs = r.programTime.count();

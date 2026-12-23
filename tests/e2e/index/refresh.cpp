@@ -285,6 +285,31 @@ exit 0
         expect(fatal(has_word(codes, "MCPP_OFFLINE_DOWNLOAD_REQUIRED"))) << "B: an offline plan with no index is not MCPP_OFFLINE_DOWNLOAD_REQUIRED: " << d["diagnostics"].dump();
     };
 
+    "a template's package is looked for in a refreshed index"_test[s::unix_shell] = [] {
+        // SPEC-010 §5, rule 1: `mcpp new --template <package>` in a home without the index (a new
+        // machine) refreshes it before it answers "not found". It answered at once until
+        // 2026.12.22.2, and the first command of the package's page failed. Offline nothing is asked.
+        const auto tmp = s::case_dir();
+        const auto home = s::case_home(s::home::inherited);
+        fs::remove_all(home / "indices/mcpplibs");
+        stub_logging_xlings(home / "registry");
+        reuse_stub(home, home / "registry", "");
+        const auto asked = [&](std::string_view name, bool offline) {
+            const auto log = tmp / std::format("{}.log", name);
+            s::options o = reused;
+            o.env.emplace_back("STUB_LOG", log.string());
+            if (offline) o.env.emplace_back("MCPP_OFFLINE", "1");
+            const auto r = s::mcpp({"new", std::string(name), "--template", "mcpplibs.probe-not-published"}, tmp, o);
+            expect(fatal(r.started && r.status != 0)) << "a template of no package was made: " << s::text(r);
+            expect(fatal(e2e::contains(s::text(r), "not found"))) << "the miss is not stated: " << s::text(r);
+            return fs::exists(log) ? s::read_file(log) : std::string{};
+        };
+        const auto online = asked("online", false);
+        expect(fatal(s::has_line(online, "^update|^interface update_packages"))) << "the index was not refreshed: " << online;
+        const auto offline = asked("offline", true);
+        expect(fatal(s::no_line(offline, "^update|^interface update_packages"))) << "the index was refreshed offline: " << offline;
+    };
+
     "734 auto refresh false governs first index sync"_test[s::unix_shell] = [] {
         // With auto_refresh = false a custom index never synced is refused (naming `mcpp index
         // update` and the setting) and is not synced.

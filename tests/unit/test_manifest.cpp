@@ -297,18 +297,46 @@ main = "src/main.cpp"
     expect(eq(m->cppStandard.flag, "-std=c++20"));
 }};
 
-UTest rejects_standard_below_cpp20{"Manifest/RejectsStandardBelowCpp20", [] {
-    auto m = mcpp::manifest::parse_string(R"(
-[package]
-name = "x"
-version = "0.1.0"
-standard = "c++17"
-[targets.x]
-kind = "bin"
-main = "src/main.cpp"
-)");
-    expect(fatal(!m.has_value()));
-    if (auto&& failed = expect(ne(m.error().message.find("c++17"), std::string::npos)); !failed) failed << m.error().message;
+// SPEC-004 §20 (mcpp#1125): `standard` is the level of the package's own units. Below c++20, where no
+// module is built, its module units stay at the default.
+UTest package_standard_below_modules_is_the_level_of_its_own_units{"Manifest/PackageStandardBelowModulesIsTheLevelOfItsOwnUnits", [] {
+    const auto of = [](std::string_view value) {
+        return mcpp::manifest::parse_string(std::format("[package]\nname = \"x\"\nversion = \"0.1.0\"\nstandard = {}\n", value));
+    };
+    for (auto [written, canonical, level] : { std::tuple{"\"c++17\"", "c++17", 17}, {"17", "c++17", 17}, {"\"C++ 14\"", "c++14", 14},
+                                             {"\"gnu++11\"", "gnu++11", 11} }) {
+        auto m = of(written);
+        if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
+        expect(m->package.standardDeclared);
+        expect(eq(m->package.ownStandard.canonical, canonical));
+        expect(eq(m->package.ownStandard.level, level));
+        expect(eq(m->package.standard, "c++23"));
+        expect(eq(m->cppStandard.level, 23));
+        expect(eq(mcpp::manifest::stated_standard(m->package), canonical));
+    }
+    auto m = of("\"c++26\"");
+    expect(fatal(m.has_value()));
+    expect(eq(m->package.ownStandard.canonical, "c++26"));
+    expect(eq(m->package.standard, "c++26"));
+    for (auto refused : { "\"c++98\"", "\"c++03\"", "12", "\"gnu++18\"" }) {
+        auto r = of(refused);
+        expect(fatal(!r.has_value())) << refused;
+        expect(r.error().message.contains("c++11, c++14, c++17")) << r.error().message;
+    }
+}};
+
+// What was written before the key says nothing about the package's own units, and takes the levels
+// it took.
+UTest language_standard_states_no_level_of_its_own{"Manifest/LanguageStandardStatesNoLevelOfItsOwn", [] {
+    const auto of = [](std::string_view value) {
+        return mcpp::manifest::parse_string(std::format("[package]\nname = \"x\"\nversion = \"0.1.0\"\n[language]\nstandard = \"{}\"\n", value));
+    };
+    auto m = of("c++26");
+    expect(fatal(m.has_value()));
+    expect(eq(m->package.standard, "c++26"));
+    expect(m->package.ownStandard.canonical.empty());
+    expect(!mcpp::manifest::implementation_standard(*m));
+    expect(!of("c++17").has_value());
 }};
 
 UTest reject_modules_false{"Manifest/RejectModulesFalse", [] {
@@ -2116,6 +2144,29 @@ package = {
     expect(eq(m->buildConfig.cStandard, "c11"));
     expect(fatal(eq(m->modules.sources.size(), 1u)));
     expect(eq(m->modules.sources[0], "*/src/*.c"));
+}};
+
+// A descriptor states the level of its own units by the key a manifest states it by. `language`, a
+// line generators wrote for nearly every package, keeps its reading.
+UTest a_descriptor_states_the_standard_of_its_own_units{"SynthesizeFromXpkgLua/ADescriptorStatesTheStandardOfItsOwnUnits", [] {
+    const auto of = [](std::string_view keys) {
+        return mcpp::manifest::synthesize_from_xpkg_lua(std::format(
+            "package = {{ spec = \"1\", name = \"tiny\", xpm = {{ linux = {{ [\"1.0.0\"] = {{ url = \"u\", sha256 = \"h\" }} }} }},\n"
+            "  mcpp = {{ {} sources = {{ \"*/src/*.cpp\" }}, targets = {{ [\"tiny\"] = {{ kind = \"lib\" }} }} }} }}\n", keys),
+            "tiny", "1.0.0", mcpp::toolchain::platform::HostPlatform::current());
+    };
+    for (std::string_view keys : { "language = \"c++23\", standard = \"c++17\",", "standard = \"c++17\", language = \"c++23\"," }) {
+        auto m = of(keys);
+        if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
+        expect(eq(m->package.ownStandard.canonical, "c++17"));
+        expect(eq(m->package.standard, "c++23"));
+        expect(m->xpkgUnknownKeys.empty());
+    }
+    auto generated = of("language = \"c++20\",");
+    expect(fatal(generated.has_value()));
+    expect(generated->package.ownStandard.canonical.empty());
+    expect(!mcpp::manifest::implementation_standard(*generated));
+    expect(!of("standard = \"c++98\",").has_value());
 }};
 
 UTest synthesize_from_xpkg_lua_shared_target_soname{"SynthesizeFromXpkgLua/SharedTargetSoname", [] {

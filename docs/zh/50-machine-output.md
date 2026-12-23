@@ -558,7 +558,7 @@ mcpp why platform [--target <t>] --format json
 | kind | 字段 | 内容 |
 |---|---|---|
 | `mcpp.why.target` | `target` | `{request, identity, provider, priority, fallback, why, candidates[]}`，每个候选 `{identity, provider, priority, available, why}`（SPEC-016 §7） |
-| `mcpp.why.flags` | `flags` | `{identity, units[], link[]}`：每个单元 `{file, package, words[]}`，每个参数 `{word, layer, detail}`，层为 compiler、row、platform、toolchain、package、engine 之一 |
+| `mcpp.why.flags` | `flags` | `{identity, units[], link[]}`：每个单元 `{file, package, words[]}`，每个参数 `{word, layer, detail}`，层为 compiler、row、platform、toolchain、package、engine 之一。对 `-std=`（`/std:`），`detail` 写出它是谁的标准以及该单元取它的原因（2026.12.22.3+）；一条命令带有两个时，以后一个为准 |
 | `mcpp.why.platform` | `platform` | `{package, version, defines[], serves[], warnings[]}`，每个所服务的身份 `{identity, provider, priority}`；构建不用平台包时为 `null` |
 
 `mcpp.env` 的 `engineModules` 是本版本 mcpp 的引擎接口包的目录，构建程序图依赖它（30 ——
@@ -576,7 +576,7 @@ mcpp toolchain list --format json
 的形状是 `{target, note, toolchain, pin, status, default}`，`status` 取
 `installed` / `available` / `via dependency graph` / `planned` 之一。
 目标行另有 `platform`（2026.10.27.1+）：目标表为该目标选择的平台包
-（2026.12.22.2 起为 `mcpplibs.openkal-platform@0.33.8`，2026.12.22.1 起为 `@0.33.6`，2026.12.20.1 起为 `@0.33.5`，2026.12.6.2 起为 `@0.32.3`，2026.11.23.1 起为 `@0.32.1`，2026.11.20.1 为 `@0.31.2`，2026.11.19.1 为 `@0.31.0`，2026.11.18.1 为 `@0.29.2`，2026.11.17.2 为 `@0.29.1`，2026.11.15.1 起为 `@0.28.0`，2026.11.12.1 为 `@0.27.1`，2026.11.10.2 为 `@0.26.0`，2026.11.10.1 为 `@0.25.0`，2026.11.8.1 起为 `@0.24.4`，2026.11.7.2 为 `@0.24.3`；2026.11.7.1 为系列 `^0.24`），或 `null`。
+（2026.12.22.3 起为 `mcpplibs.openkal-platform@0.33.10`，2026.12.22.2 起为 `@0.33.8`，2026.12.22.1 起为 `@0.33.6`，2026.12.20.1 起为 `@0.33.5`，2026.12.6.2 起为 `@0.32.3`，2026.11.23.1 起为 `@0.32.1`，2026.11.20.1 为 `@0.31.2`，2026.11.19.1 为 `@0.31.0`，2026.11.18.1 为 `@0.29.2`，2026.11.17.2 为 `@0.29.1`，2026.11.15.1 起为 `@0.28.0`，2026.11.12.1 为 `@0.27.1`，2026.11.10.2 为 `@0.26.0`，2026.11.10.1 为 `@0.25.0`，2026.11.8.1 起为 `@0.24.4`，2026.11.7.2 为 `@0.24.3`；2026.11.7.1 为系列 `^0.24`），或 `null`。
 
 **`toolchain` 与 `pin` 不是把同一个字段写了两遍。** `toolchain` 表示这一行
 关联到什么 —— 已装的行是装好的载荷，词表行是它自己的约定。`pin` 只承载目标

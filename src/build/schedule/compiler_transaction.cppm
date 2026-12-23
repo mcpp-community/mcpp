@@ -485,6 +485,16 @@ std::optional<Fields> identity(const fs::path& path) {
     return Fields{std::to_string(size),std::to_string(*ns)};
 }
 
+// THE FILE A CERTIFICATE NAMES: its size, and its time or that time in whole seconds, which is what a
+// copy of a build directory keeps of it (GNU tar's default format, a layer of a container image). A
+// compiler's own write has a fraction, so no other output of the same size is taken for it.
+bool certified(const Fields& file,std::string_view size,std::string_view time) {
+    long long exact{};
+    if(file[0]!=size||!decimal<long long>(time))return false;
+    std::from_chars(time.data(),time.data()+time.size(),exact);
+    return file[1]==time||file[1]==std::to_string(exact-exact%1'000'000'000);
+}
+
 bool copy_atomic(const fs::path& from,const fs::path& to) {
     std::error_code ec;const auto temp=suffix(to,".mcpp-restore");
     ec=mcpp::libs::copy::file(from,temp);if(ec)return false;
@@ -813,10 +823,12 @@ std::expected<std::optional<int>,std::string> cached_result(const fs::path& slot
     if(v.size()!=6||!object||v[1]!=spelling(*object)||!named(v[0]).is_absolute())
         return std::unexpected("invalid completed compiler output identity");
     const auto current=identity(*object);
-    if(current&&(*current)[0]==v[2]&&(*current)[1]==v[3])return std::optional<int>{0};
+    if(current&&certified(*current,v[2],v[3]))return std::optional<int>{0};
     const auto bmi=named(v[0]);const auto current_bmi=identity(bmi);
     if(current_bmi) {
-        if((*current_bmi)[0]!=v[4]||(*current_bmi)[1]!=v[5])return std::unexpected("cached BMI identity changed outside its completed attempt");
+        // Admission has settled what an earlier build left: this one changed while the build ran.
+        if(!certified(*current_bmi,v[4],v[5]))return std::unexpected(std::format(
+            "{} changed during the build, and not by its compiler; run the build again",v[0]));
         if(!copy_atomic(bmi,suffix(bmi,".bak"))
             ||!publish(suffix(bmi,".bak.cert"),"mcpp-carried-baseline-v1",{spelling(bmi),mcpp::toolchain::hash_file(bmi)}))
             return std::unexpected("cannot retain the cached BMI before retry");
@@ -966,7 +978,9 @@ std::expected<void,std::string> admit_completed(const fs::path& certificate,
     }
     const bool present=fs::exists(object,ec);
     if(ec)return std::unexpected("cannot inspect a cached compiler object");
-    if(present)return {};
+    const auto object_now=identity(object),bmi_now=identity(bmi);
+    const bool changed=(object_now&&!certified(*object_now,v[2],v[3]))||(bmi_now&&!certified(*bmi_now,v[4],v[5]));
+    if(present&&!changed)return {};
     // Parent identity was fixed by the original attempt. A newly redirected
     // cache directory cannot authorize touching a different BMI or baseline.
     const auto current=output_identity(bmi);
@@ -976,6 +990,17 @@ std::expected<void,std::string> admit_completed(const fs::path& certificate,
         return std::unexpected("cannot inspect the cached compiler BMI");
     if(state.type()!=fs::file_type::not_found&&!fs::is_regular_file(state))
         return std::unexpected("cached compiler BMI is not a regular output");
+    if(changed) {
+        // NOT WHAT THE COMPILER LEFT: a build directory that was copied, restored or edited. The
+        // certificate authorizes nothing, so the unit is compiled again. Every build was refused
+        // instead ("cached BMI identity changed outside its completed attempt"), from the first one
+        // that needed the unit's object, until the directory was cleaned.
+        for(const auto& path:{object,bmi}) {
+            fs::remove(path,ec);if(ec)return std::unexpected("cannot retire a changed compiler output");
+        }
+        drop_slot();
+        return {};
+    }
     // Reuse the same certified-baseline invalidation as an exceptional join.
     // Ninja has not evaluated this BMI edge yet, so it can rebuild normally.
     auto invalidated=cached_result(slot,object);
@@ -998,6 +1023,9 @@ std::expected<void,std::string> admit_cached_outputs(const fs::path& output_dire
         const auto path=entries->path();
         const bool certificate=spelling(path.filename()).ends_with(".sched.completed");
         const auto state=entries->symlink_status(ec);
+        // The compilers of a killed build end after it and remove their temporary files while the
+        // next build enumerates: a file that has gone since it was listed holds no state.
+        if(state.type()==fs::file_type::not_found){ec.clear();continue;}
         if(ec)return std::unexpected("cannot inspect cached compiler state");
         if(fs::is_symlink(state)) {
             if(certificate||entries->is_directory(ec))

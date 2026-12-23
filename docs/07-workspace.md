@@ -410,29 +410,26 @@ two kinds of tables:
 The root package's `[build] ldflags` are its own as well: they reach its own
 images, and neither the members' images nor a dependency's shared library.
 
-### 4.2 One standard for the whole module graph
+### 4.2 One standard for the module graph, one for each package's own units
 
 A C++ module graph has exactly one standard: BMIs are not compatible across
-levels, so the root package's `standard` is applied to every package in the
-graph, including dependencies. A dependency's own `standard` is not applied.
+levels, so every unit that provides or imports a module, in any package of the
+graph, is compiled at the root package's `standard`.
 
-One kind of package is the exception. A package that provides the C++ layer
-(the standard library itself) and states `standard` compiles each of its
-translation units that neither provides nor imports a module at exactly that
-level; its module units stay at the graph's level
-([22 — Target Side](22-target-side.md), "The Standard Library's Own Language
-Level"). No BMI crosses those units, so the rule above is not broken, and it is
-what lets a c++20 project use a standard library whose sources are written for
-C++23.
+A unit that does neither reads no BMI, and is compiled at the `standard` its own
+package states (mcpp 2026.12.22.3+); in a package that states none, it follows
+the graph ([04 — mcpp.toml](04-mcpp-toml.md) §2.1). A member that states none has
+the level of `[workspace.package]`, as if it had written the line.
 
-When a dependency **declares** a level higher than the graph is built at, mcpp
-reports it before compiling:
+When a dependency with modules **states** a level higher than the graph is built
+at, mcpp reports it before compiling:
 
 ```
 warning: dependency `render` declares standard = "c++26", and this graph is
          built at c++23
-  impact: a C++ module graph has one standard, so the dependency's declaration
-          is not applied and its sources are compiled at the graph's level
+  impact: a C++ module graph has one standard, so its units that provide or
+          import a module are compiled at the graph's level; its other units
+          are compiled at the one it declares
   help:   raise the consumer's standard to "c++26", or declare it once for
           every member:
 
@@ -441,11 +438,11 @@ warning: dependency `render` declares standard = "c++26", and this graph is
 ```
 
 This is a warning rather than an error — such a build usually succeeds, and it
-is promoted to an error by `--strict`. A C++-layer provider whose statement is
-applied as described above is not reported. It is reported only for manifests the
-project author controls (the root package, workspace members, and `path`
-dependencies): a package resolved from an index carries a `standard` written by
-a descriptor generator rather than by the person reading the message.
+is promoted to an error by `--strict`. A package without modules is not reported:
+its statement is applied to every unit it has. The report is made only for
+manifests the project author controls (the root package, workspace members, and
+`path` dependencies), since a package resolved from an index is not theirs to
+change.
 
 ## 5. Build Commands
 

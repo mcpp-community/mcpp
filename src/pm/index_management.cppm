@@ -121,10 +121,11 @@ export int index_unpin(const std::string& name);
 module :private;
 
 import mcpp.fetcher.progress;
-import mcpp.lockfile;
 import mcpp.effects;
 import mcpp.build.refusal;   // offline-download-required: a query whose index the home lacks
 import mcpp.project;
+import mcpp.pm.index_copy;
+import mcpp.pm.index_spec;
 import mcpp.pm.index_route;
 import mcpp.pm.dependency_selector;   // `mcpp info`: the package named, as `mcpp add` reads it
 import mcpp.pm.package_manifest;    // a package's features (mcpp#992)
@@ -458,6 +459,41 @@ void report_newer_packagings(const mcpp::provider::Provider& p) {
     mcpp::ui::line("           builds keep the installed ones; `mcpp toolchain install <toolchain>` takes the new one");
 }
 
+// The project's own indices. A git index is mcpp's checkout (mcpp.pm.index_copy); an artifact is the
+// provider's, which fetches all of the project's at once.
+int update_project_indices(const mcpp::config::GlobalConfig& cfg, const std::filesystem::path& root,
+                           const std::map<std::string, IndexSpec>& indices, std::string_view filterName) {
+    int failed = 0;
+    std::vector<std::string> artifacts;
+    for (auto const& [name, spec] : indices) {
+        if (spec.is_builtin() || (!filterName.empty() && name != filterName)) continue;
+        if (spec.is_local()) {
+            mcpp::ui::status("Skipped", std::format("index `{}` is a local path", name));
+            continue;
+        }
+        if (!index_copy::applies(spec)) {
+            artifacts.push_back(name);
+            continue;
+        }
+        const auto made = index_copy::fetch(root, spec);
+        if (made)
+            mcpp::ui::status("Updated", std::format("project index `{}` ({}, {})", name,
+                                                    index_copy::reference(spec), made->commit.substr(0, 12)));
+        else
+            mcpp::ui::error(std::format("project index `{}`: {}", name, made.error()));
+        failed |= !made;
+    }
+    mcpp::config::ensure_project_index_dir(cfg, root, indices);
+    if (artifacts.empty()) return failed;
+    const auto env = mcpp::config::make_project_xlings_env(cfg, root);
+    const bool fetched = mcpp::provider::open(env)->update_index() == 0;
+    for (auto const& name : artifacts) {
+        if (fetched) mcpp::ui::status("Updated", std::format("project index `{}`", name));
+        else         mcpp::ui::error(std::format("project index `{}` update failed", name));
+    }
+    return failed | !fetched;
+}
+
 int index_update(const std::string& filterName) {
     auto cfg = mcpp::config::load_or_init(/*quiet=*/false, mcpp::fetcher::make_bootstrap_progress_callback());
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
@@ -491,25 +527,7 @@ int index_update(const std::string& filterName) {
                 mcpp::ui::error(twice);
                 return 1;
             }
-            // filterName: optional single-index filter (parameter).
-            for (auto& [idxName, spec] : m->indices) {
-                if (!filterName.empty() && idxName != filterName) continue;
-                if (spec.is_local()) {
-                    mcpp::ui::status("Skipped", std::format("index `{}` is a local path", idxName));
-                    continue;
-                }
-                if (spec.is_builtin()) continue;
-                // Re-sync the project-level clone via xlings.
-                mcpp::config::ensure_project_index_dir(*cfg, *root, m->indices);
-                auto projEnv = mcpp::config::make_project_xlings_env(*cfg, *root);
-                int prc = mcpp::provider::open(projEnv)->update_index();
-                if (prc != 0) {
-                    mcpp::ui::error(std::format("project index `{}` update failed", idxName));
-                } else {
-                    mcpp::ui::status("Updated", std::format("project index `{}`", idxName));
-                }
-                break;  // ensure_project_index_dir handles all custom indices at once
-            }
+            if (const int failed = update_project_indices(*cfg, *root, m->indices, filterName); failed != 0) return failed;
         }
     }
 
@@ -567,16 +585,11 @@ int index_pin(const std::string& name, std::string rev) {
         return 2;
     }
 
-    // If no rev supplied, try to get it from the lockfile.
-    if (rev.empty()) {
-        auto lockPath = *root / "mcpp.lock";
-        auto lockRes = mcpp::lockfile::load(lockPath);
-        if (lockRes) {
-            for (auto& idx : lockRes->indices) {
-                if (idx.name == name) { rev = idx.rev; break; }
-            }
-        }
-    }
+    // No rev given: the commit the project's copy of the index is at.
+    if (rev.empty())
+        if (auto effective = mcpp::project::load_effective_manifest(*root))
+            if (const auto it = effective->manifest.indices.find(name); it != effective->manifest.indices.end())
+                rev = index_copy::inspect(*root, it->second).commit;
     if (rev.empty()) {
         mcpp::ui::error(std::format(
             "no revision found for index `{}`. Run `mcpp index update` first, or supply a rev.",

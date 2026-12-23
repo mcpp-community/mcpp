@@ -1,13 +1,11 @@
-// #641 item 2 -- a package that provides the C++ layer compiles its own
-// implementation units at the standard it states.
+// SPEC-004 §20 (mcpp#1125) -- a package's own units are compiled at the standard it states.
 //
-// A module graph has one standard, and `make_plan` makes one exception: the
-// C++ units of a C++-layer provider that neither provide nor import a module
-// receive the provider's stated level after the graph's. Every other unit, the
-// provider's module units included, keeps the graph's level. The flag rides the
-// unit's own C++ flag vector, which every emitter reads, so these assertions on
-// the plan are assertions on the compile edge, the scan edge and both build
-// databases.
+// A module graph has one standard, and it is a rule about modules: the C++ units of a package that
+// neither provide nor import one receive the level the package states with the `standard` key after
+// the graph's. A unit that touches a module keeps the graph's level. A package that provides the
+// C++ layer is read by the spelling before the key as well (#641 item 2). The flag rides the unit's
+// own C++ flag vector, which every emitter reads, so these assertions on the plan are assertions on
+// the compile edge, the scan edge and both build databases.
 
 
 import std;
@@ -66,6 +64,12 @@ struct Fixture {
     std::string providerStandard = "c++23";
     std::vector<std::string> providerProvides = {"hosted-standard-library",
                                                  "mcpp:c++-abi=libc++"};
+    // What the ordinary package states with the `standard` key; empty: the spelling before it.
+    std::string plainStates;
+    std::vector<std::string> plainFileFlags;
+    // The toolchain, and the graph's experimental gates (`c++fly`).
+    mcpp::toolchain::Toolchain toolchain = clangLike();
+    bool rootStatesByKey = false;
 };
 
 // The C++ flags the plan gave each unit, by source file name.
@@ -80,6 +84,7 @@ std::map<std::string, std::vector<std::string>> plan_flags(const Fixture& f) {
     root.package.version  = "0.1.0";
     root.package.standard = f.graphStandard;
     root.package.standardDeclared = true;
+    if (f.rootStatesByKey) expect(mcpp::manifest::state_standard(root, f.graphStandard).has_value());
     mcpp::manifest::Target bin;
     bin.name = "app";
     bin.kind = mcpp::manifest::Target::Library;
@@ -99,13 +104,14 @@ std::map<std::string, std::vector<std::string>> plan_flags(const Fixture& f) {
     provider.provides = f.providerProvides;
     packages.push_back({providerRoot, provider});
 
-    // An ordinary package that also states a higher level: the one-standard
-    // rule still governs it.
+    // An ordinary package that states a level by the spelling before the key, which is not applied
+    // to it, or by the key, which is.
     mcpp::manifest::Manifest plain;
     plain.package.name     = "plain";
     plain.package.version  = "0.1.0";
     plain.package.standard = "c++23";
     plain.package.standardDeclared = true;
+    if (!f.plainStates.empty()) expect(mcpp::manifest::state_standard(plain, f.plainStates).has_value());
     packages.push_back({plainRoot, plain});
 
     using K = mcpp::SourceKind;
@@ -125,11 +131,15 @@ std::map<std::string, std::vector<std::string>> plan_flags(const Fixture& f) {
     graph.units.push_back(implUnit);
     graph.units.push_back(unit(providerRoot, "src/c_part.c", "llvm.libcxx", K::C));
     graph.units.push_back(unit(plainRoot, "src/plain.cpp", "plain", K::Cxx));
+    graph.units.back().packageCxxflags = f.plainFileFlags;
+    auto plainImporter = unit(plainRoot, "src/plain_importer.cpp", "plain", K::Cxx);
+    plainImporter.requires_.push_back(mcpp::modgraph::ModuleId{"std"});
+    graph.units.push_back(plainImporter);
 
     std::vector<std::size_t> topo;
     for (std::size_t i = 0; i < graph.units.size(); ++i) topo.push_back(i);
 
-    auto plan = make_plan(root, clangLike(), {}, graph, topo, packages,
+    auto plan = make_plan(root, f.toolchain, {}, graph, topo, packages,
                           projectRoot, projectRoot / "target" / "t",
                           {}, {}, {});
     if (auto&& failed = expect(plan.has_value()); !failed) failed << (plan ? "" : plan.error());
@@ -161,7 +171,7 @@ UTest units_that_touch_a_module_keep_the_graph_level{"CxxLayerStandard/UnitsThat
     expect(!has(flags["c_part.c"], "-std=c++23"));        // not C++
 }};
 
-UTest other_packages_keep_the_one_standard_rule{"CxxLayerStandard/OtherPackagesKeepTheOneStandardRule", [] {
+UTest a_package_that_states_no_standard_by_the_key_follows_the_graph{"CxxLayerStandard/APackageThatStatesNoStandardByTheKeyFollowsTheGraph", [] {
     auto flags = plan_flags(Fixture{});
     expect(!has(flags["plain.cpp"], "-std=c++23"));
     expect(!has(flags["app.cpp"], "-std=c++23"));
@@ -184,7 +194,7 @@ UTest only_the_current_layer_spelling_is_enough{"CxxLayerStandard/OnlyTheCurrent
     expect(eq(flags["new.cpp"].back(), "-std=c++23"));
 }};
 
-UTest a_stated_standard_without_the_layer_is_not_an_exception{"CxxLayerStandard/AStatedStandardWithoutTheLayerIsNotAnException", [] {
+UTest the_spelling_before_the_key_is_applied_to_the_layer_only{"CxxLayerStandard/TheSpellingBeforeTheKeyIsAppliedToTheLayerOnly", [] {
     Fixture f;
     f.providerProvides.clear();
     auto flags = plan_flags(f);
@@ -204,6 +214,65 @@ UTest the_same_level_as_the_graph_adds_nothing{"CxxLayerStandard/TheSameLevelAsT
     f.graphStandard = "c++23";
     auto flags = plan_flags(f);
     expect(!has(flags["new.cpp"], "-std=c++23"));
+}};
+
+// mcpp#1125: sources written for C++17 under a root of any level.
+UTest a_package_compiles_its_own_units_at_the_level_it_states{"PackageStandard/APackageCompilesItsOwnUnitsAtTheLevelItStates", [] {
+    for (const std::string graph : { "c++20", "c++23", "c++26" })
+        for (const std::string own : { "c++11", "c++14", "gnu++17" }) {
+            Fixture f;
+            f.graphStandard = graph;
+            f.plainStates = own;
+            auto flags = plan_flags(f);
+            expect(fatal(!flags["plain.cpp"].empty())) << graph << " / " << own;
+            expect(eq(flags["plain.cpp"].back(), "-std=" + own));
+            expect(!has(flags["plain_importer.cpp"], "-std=" + own)) << "a unit that imports std left the graph's level";
+            expect(!has(flags["app.cpp"], "-std=" + own)) << "the statement reached another package";
+        }
+}};
+
+UTest a_level_above_the_graphs_is_applied_too{"PackageStandard/ALevelAboveTheGraphsIsAppliedToo", [] {
+    Fixture f;
+    f.plainStates = "c++26";
+    auto flags = plan_flags(f);
+    expect(fatal(!flags["plain.cpp"].empty()));
+    expect(eq(flags["plain.cpp"].back(), "-std=c++26"));
+    expect(flags["plain_importer.cpp"].empty());
+}};
+
+// The root is a package as well: below c++20 its own units are at its level, and its module units,
+// with the rest of the graph, at the default.
+UTest the_root_states_a_level_below_modules{"PackageStandard/TheRootStatesALevelBelowModules", [] {
+    Fixture f;
+    f.graphStandard = "c++17";
+    f.rootStatesByKey = true;
+    auto flags = plan_flags(f);
+    expect(fatal(!flags["app.cpp"].empty()));
+    expect(eq(flags["app.cpp"].back(), "-std=c++17"));
+    expect(!has(flags["plain.cpp"], "-std=c++17"));
+}};
+
+// COMPAT(std-in-file-flags): the one way a package had to state a level before the key.
+UTest a_standard_among_the_file_flags_keeps_its_place{"PackageStandard/AStandardAmongTheFileFlagsKeepsItsPlace", [] {
+    Fixture f;
+    f.plainStates = "c++17";
+    f.plainFileFlags = {"-std=c++14"};
+    auto flags = plan_flags(f);
+    expect(eq(flags["plain.cpp"], std::vector<std::string>{"-std=c++14"}));
+}};
+
+// GCC refuses -freflection below C++26, so a unit of a lower level is given its opposite.
+UTest a_gate_of_the_graph_is_off_below_its_level{"PackageStandard/AGateOfTheGraphIsOffBelowItsLevel", [] {
+    Fixture f;
+    f.graphStandard = "c++fly";
+    f.rootStatesByKey = true;
+    f.plainStates = "c++17";
+    f.toolchain.compiler = mcpp::toolchain::CompilerId::GCC;
+    f.toolchain.version = "16.1.0";
+    f.toolchain.binaryPath = "/usr/bin/g++";
+    auto flags = plan_flags(f);
+    expect(eq(flags["plain.cpp"], std::vector<std::string>{"-std=c++17", "-fno-reflection"}));
+    expect(flags["app.cpp"].empty());
 }};
 
 UTest the_predicate_names_either_spelling_of_the_layer{"CxxLayerStandard/ThePredicateNamesEitherSpellingOfTheLayer", [] {

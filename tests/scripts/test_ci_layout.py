@@ -107,6 +107,18 @@ class CompileCache(unittest.TestCase):
             self.assertEqual(left, ["std/a", "unit/58/k/m"])  # and no package
 
 
+class History(unittest.TestCase):
+    def test_the_records_live_as_long_as_the_mark_that_names_them(self):
+        places = {"workflows/ci.yml": ("name: tested-full", "name: mirror-records"),
+                  "actions/test-report/action.yml": ("name: ${{ inputs.name }}",),
+                  **{f"workflows/ci-{host}-e2e.yml": ("name: e2e-store-",) for host in ("linux", "macos", "windows")}}
+        for path, names in places.items():
+            text = (ROOT / ".github" / path).read_text(encoding="utf-8")
+            for name in names:
+                with self.subTest(path=path, name=name):
+                    self.assertRegex(text[text.index(name):][:400], r"^[^\0]*?retention-days: 90\b")
+
+
 class Regroup(unittest.TestCase):
     def test_the_mirrors_runs_join_the_group(self):
         with tempfile.TemporaryDirectory() as d:

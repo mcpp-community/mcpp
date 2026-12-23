@@ -32,20 +32,6 @@ UTest project_xlings_data_roots_include_legacy_and_nested_layouts{"Config/Projec
     expect(eq(roots[1], project / ".mcpp" / ".xlings" / "data"));
 }};
 
-UTest project_index_data_initialized_checks_nested_xlings_data{"Config/ProjectIndexDataInitializedChecksNestedXlingsData", [] {
-    auto project = make_tempdir("mcpp-config-index-state");
-    auto nestedIndexDir = project / ".mcpp" / ".xlings" / "data" / "xim-index-repos";
-    std::filesystem::create_directories(nestedIndexDir);
-    {
-        std::ofstream os(nestedIndexDir / "xim-indexrepos.json");
-        os << "{}";
-    }
-
-    expect(bool(mcpp::config::project_index_data_initialized(project)));
-
-    std::filesystem::remove_all(project);
-}};
-
 UTest resolve_project_index_path_uses_project_root_for_relative_local_index{"Config/ResolveProjectIndexPathUsesProjectRootForRelativeLocalIndex", [] {
     auto project = std::filesystem::path{"/tmp/mcpp-project"};
     mcpp::pm::IndexSpec spec;
@@ -89,10 +75,17 @@ UTest project_declaration_escapes_local_index_path{"Config/ProjectDeclarationEsc
     mcpp::pm::IndexSpec remote;
     remote.name = "remote";
     remote.url = R"(https://example.com/a\b"c)";
+    remote.artifact = "https://example.com/artifact";   // the provider fetches it, by the url
+
+    // A repository is mcpp's to check out (mcpp.pm.index_copy): the provider is given the copy.
+    mcpp::pm::IndexSpec git;
+    git.name = "git";
+    git.url = "https://example.com/index.git";
 
     std::map<std::string, mcpp::pm::IndexSpec> indices;
     indices.emplace(local.name, local);
     indices.emplace(remote.name, remote);
+    indices.emplace(git.name, git);
 
     mcpp::config::GlobalConfig cfg;
     expect(fatal(bool(mcpp::config::ensure_project_index_dir(cfg, project, indices))));
@@ -109,6 +102,9 @@ UTest project_declaration_escapes_local_index_path{"Config/ProjectDeclarationEsc
         << content;
     expect(ne(content.find(R"(https://example.com/a\\b\"c)"), std::string::npos))
         << content;
+    const auto copy = mcpp::config::project_index_copy(project, "git").generic_string();
+    expect(content.contains(std::format("url = \"{0}\"\ndir = \"{0}\"", copy))) << content;
+    expect(!content.contains(git.url)) << content;
 
     is.close();
     std::filesystem::remove_all(project);

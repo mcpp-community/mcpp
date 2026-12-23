@@ -40,6 +40,9 @@ public:
     int revision_of(const std::filesystem::path& payloadDir) const override {
         return paths::installed_revision(payloadDir).value_or(-1);
     }
+    bool install_failed(const std::filesystem::path& payloadDir) const override {
+        return paths::install_failed(payloadDir);
+    }
     std::filesystem::path home_store() const override {
         return paths::active_home_xpkgs().value_or(std::filesystem::path{});
     }

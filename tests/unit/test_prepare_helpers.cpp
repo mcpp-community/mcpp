@@ -9,6 +9,7 @@
 import std;
 import mcpplibs.mtest;
 import mcpp.build.prepare;
+import mcpp.pm.git_checkout;
 
 using namespace mcpplibs::mtest;
 
@@ -50,17 +51,17 @@ UTest read_ninja_escapes_and_variables_as_the_old_edge_did{"PreviousReleaseWords
 // building it; a scheme or scp-like syntax is remote. A Windows drive letter
 // has a colon but no `@`, so an existing `C:\repo` stays local.
 UTest local_means_a_file_url_or_an_existing_path{"GitRemote/LocalMeansAFileUrlOrAnExistingPath", [] {
-    expect(mcpp::build::is_local_git_remote("file:///srv/repo.git"));
-    expect(!mcpp::build::is_local_git_remote("https://github.com/x/y.git"));
-    expect(!mcpp::build::is_local_git_remote("ssh://git@host/x.git"));
-    expect(!mcpp::build::is_local_git_remote("git@github.com:x/y.git"));
+    expect(mcpp::pm::git::is_local_remote("file:///srv/repo.git"));
+    expect(!mcpp::pm::git::is_local_remote("https://github.com/x/y.git"));
+    expect(!mcpp::pm::git::is_local_remote("ssh://git@host/x.git"));
+    expect(!mcpp::pm::git::is_local_remote("git@github.com:x/y.git"));
 
     namespace fs = std::filesystem;
     const auto dir = fs::temp_directory_path()
         / std::format("mcpp-prepare-helpers-{:x}", std::random_device{}());
     fs::create_directories(dir);
-    expect(mcpp::build::is_local_git_remote(dir.string()));
-    expect(!(mcpp::build::is_local_git_remote((dir / "missing").string())));
+    expect(mcpp::pm::git::is_local_remote(dir.string()));
+    expect(!(mcpp::pm::git::is_local_remote((dir / "missing").string())));
     std::error_code ec;
     fs::remove_all(dir, ec);
 }};

@@ -5,10 +5,10 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.40 |
-| **最后修改** | 2026-12-22 |
+| **版本** | 1.41 |
+| **最后修改** | 2026-12-23 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -770,6 +770,11 @@ mcpp 2026.9.26.2,#703)。**
     `[indices]` 的一项以 `path` 指向一个目录时,它提供整个命名空间;写 `overlay = true` 时它只提供
     目录所含的包,命名空间的其余部分按没有这一项时的来源回答,两处都提供的包**必须**被拒绝,点名该项
     (mcpp >= 2026.12.20.1,mcpp#1080)。`overlay` 只属于 `path` 项;索引项之外的键**必须**被报告。
+    `[indices]` 的一项以 `url` 指向一个仓库时,实现**必须**按该项陈述的引用读取它:`rev`、`tag`、`branch` 中最强的一个,
+    都没有时为远端的缺省分支。工程持有的副本**必须**陈述它来自哪个地址与哪个引用;与该项不同的副本**禁止**被当作它读取,
+    联网时重新获取,离线时以 `offline-download-required` 拒绝。构建不更新已有的副本,更新由 `mcpp index update` 进行,且只
+    作用于没有 `rev` 与 `tag` 的项。**已实现**(mcpp >= 2026.12.22.3;此前引用被忽略,更换地址或移除副本后仍读取旧内容或
+    不再获取,mcpp#1116、mcpp#1117、mcpp#1118)。
 13. **按位置读取(兼容,自 mcpp 2026.10.10.1 弃用,自 mcpp 2027.1 移除;docs/51 的弃用登记表,
     `workspace-position`)。** 工作空间根上没有 `[workspace.X]` 写法的 `[toolchain]`、
     `[indices]`、`[profile.<name>]`、`[target.<triple>]` 标量行与 `[xlings]`、
@@ -1142,6 +1147,31 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 
 **状态:已实现**(第 1 条的 `sources`、`defines`、`flags` 见 mcpp 0.0.95、0.0.101;`include_dirs` mcpp 2026.12.22.1,v1.39)。
 
+## 20. 包的 C++ 标准
+
+1. **一张模块图只有一个标准。** 提供或导入模块的单元(`import std` 与 `module M;` 的实现单元在内)**必须**按图的标准
+   编译,图的标准是根包的 `[package] standard`。BMI 只在写出它的标准下可读,因此这是关于模块的规则。
+2. **包自己的单元按包陈述的标准编译。** 既不提供也不导入模块的 C++ 单元不读写 BMI,**必须**按它所属的包以
+   `[package] standard` 陈述的标准编译,与图的标准的高低无关;包没有陈述时按图的标准。合适的标准是源码作者的知识:
+   为 C++17 写的源码在 C++20 起可能以别的含义通过编译(`a == b` 可被读作 `b == a`)。
+3. **不传播。** 这个陈述**禁止**到达包的使用者或依赖。头文件的声明随 `__cplusplus` 变化的包**应当**不陈述,使它与
+   使用者按同一标准编译。
+4. **取值。** 第 2 条接受 `c++11` 起的标准及其 GNU 方言。能构建模块的最低标准是 `c++20`:陈述低于它的包作为根时,
+   图的标准为缺省的 `c++23`。`c++98` 与 `c++03` 被拒绝。编译器没有的模式(cl.exe 的 C++11)以最近的一档编译,并**必须**
+   报告(`build/standard`)。
+5. **写法。** 清单写 `[package] standard`,描述符写 `standard`;未陈述的工作空间成员取 `[workspace.package] standard`,
+   如同自己写了这一行。先于这个键的写法(`[language] standard` 与描述符的 `language`)只陈述作为根时的图的标准,不施加于
+   包自己的单元,因为描述符生成器为几乎每个包写了它;供给 C++ 层的包例外,自 mcpp 2026.9.15.2 起按任一写法读取。
+6. **单个文件。** `flags` 条目的 `cxxflags` 中的 `-std=` 是弃用的读法(`std-in-file-flags`,docs/51):它仍作用于该条目
+   选中的单元并先于第 2 条。`[build]` 与目标的 `cxxflags` 拒绝这个词。
+7. **可观测。** `mcpp why flags` **必须**对单元的标准说明属于谁以及原因;编译命令、依赖扫描、`compile_commands.json` 与
+   构建数据库出自同一个值。带模块的依赖陈述了高于图的标准时,编译前报告一次(`build/standard`)。
+8. **构建键。** 与图不同的标准进入该包的构建键;相同或未陈述时键不变。
+
+**状态:已实现**(mcpp 2026.12.22.3,v1.41,mcpp#1125;供给 C++ 层的包 mcpp 2026.9.15.2)。判据:
+`tests/e2e/toolchain/standard.cpp` 的 `1125 a package's own units have the standard it states`、
+`tests/e2e/696_a_cxx_layer_provider_keeps_its_own_standard.sh`、`tests/unit/test_cxx_layer_standard.cpp`。
+
 ## 变更记录
 
 | 版本 | 日期 | 变更 |
@@ -1186,4 +1216,5 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.38 | 2026-12-21 | mcpp 2026.12.22.1:§9 第 19 条:系统不告知内存时执行器不等待,`auto` 与未写明的并发数只由处理器给出,未知的内存不读作没有内存,并以 `build/memory` 说明;此前 ok 映像(mcpplibs.os 0.4.19 之前不告知映像内存)一次只运行一个编译器。 |
 | 1.39 | 2026-12-21 | mcpp 2026.12.22.1(设计 2026-12-21 D7):新增 §19 特性的贡献:特性表接受 `[build]` 中可叠加且只说包自己的树的键,`include_dirs` 在其中;特性启用时并入包的 `include_dirs`,与 `defines` 由同一个启用集合决定。§9 第 19 条:处理器与内存是程序被允许使用的量,`--verbose` 写出预算的来源。 |
 | 1.40 | 2026-12-22 | mcpp 2026.12.22.1(设计 2026-12-21 D20,mcpp#1122):§3.1.1 链接形态由工程陈述,工程是根包与这次构建包含的工作空间成员(被选中或被带入);此前被另一成员带入的成员与第三方包同等,它的陈述被忽略,形态随 `-p` 与 `--workspace` 而变。 |
+| 1.41 | 2026-12-23 | mcpp 2026.12.22.3:§9 第 12 条:以 `url` 指向仓库的索引按陈述的引用读取,副本陈述其来源(mcpp#1116、mcpp#1117、mcpp#1118)。新增 §20 包的 C++ 标准:既不提供也不导入模块的单元按包陈述的标准编译,此前只有供给 C++ 层的包如此(mcpp#1125)。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |

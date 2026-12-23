@@ -1840,8 +1840,10 @@ defines = ["USE_WIN32", "WINVER=0x0A00"]
 standard = "c++26"
 ```
 
-mcpp 会把同一个标准应用到普通 C++ 编译、模块扫描、
-`compile_commands.json`，以及 `import std` 所需的标准库 BMI 构建。
+这个陈述到达包中每个单元的编译命令、模块扫描与 `compile_commands.json`；使用模块的单元，以及
+`import std` 所需的标准库 BMI 构建，按根包的标准（[04 —— mcpp.toml](04-mcpp-toml.md) §2.1）。
+`flags = [{ glob = ... }]` 条目的 `cxxflags` 中的 `-std=` 已弃用：它为单个文件陈述了这个键为整个包
+陈述的内容。
 
 **glob 排除**(`!` 前缀，mcpp 0.0.4+)：
 

@@ -365,24 +365,23 @@ workspace 键。
 根包的 `[build] ldflags` 同样属于它自己：它们到达根包自己的镜像，不到达成员的镜像，
 也不到达依赖的共享库。
 
-### 4.2 整个模块图只有一个标准
+### 4.2 模块图只有一个标准，每个包自己的单元各有其标准
 
-C++ 模块图有且只有一个标准：BMI 跨档位不兼容，因此根包的 `standard` 施加于图中
-每一个包，依赖也不例外。依赖自己的 `standard` 不会被应用。
+C++ 模块图有且只有一个标准：BMI 跨档位不兼容，因此图中任何包里提供或导入模块的单元，
+都按根包的 `standard` 编译。
 
-有一类包是例外。供给 C++ 层（即标准库本身）的包陈述了 `standard` 时，它那些既
-不提供也不导入模块的翻译单元恰好按该档位编译；它的模块单元仍按图的档位编译
-（[22 —— 目标侧](22-target-side.md)「标准库自身的语言级别」）。没有 BMI 穿过这些
-单元，因此上面的规则并未被打破；正是这一点让一个 c++20 工程可以使用源码按 C++23
-编写的标准库。
+两者都不做的单元不读 BMI，按它所属的包陈述的 `standard` 编译（mcpp 2026.12.22.3+）；包没有陈述时，
+它跟随图（[04 —— mcpp.toml](04-mcpp-toml.md) §2.1）。没有陈述的成员取 `[workspace.package]` 的档位，
+如同自己写了这一行。
 
-当依赖**声明**了高于当前图的档位时，mcpp 在编译前就报出来：
+当带模块的依赖**陈述**了高于当前图的档位时，mcpp 在编译前就报出来：
 
 ```
 warning: dependency `render` declares standard = "c++26", and this graph is
          built at c++23
-  impact: a C++ module graph has one standard, so the dependency's declaration
-          is not applied and its sources are compiled at the graph's level
+  impact: a C++ module graph has one standard, so its units that provide or
+          import a module are compiled at the graph's level; its other units
+          are compiled at the one it declares
   help:   raise the consumer's standard to "c++26", or declare it once for
           every member:
 
@@ -391,9 +390,8 @@ warning: dependency `render` declares standard = "c++26", and this graph is
 ```
 
 这是 warning 而不是 error——这类构建通常仍会成功，`--strict` 会把它提升为
-错误。按上文被应用了声明的 C++ 层供给者不会被这样报出。它只对**工程作者自己拥有
-的 manifest** 生效（根包、workspace 成员、`path` 依赖）：从索引解析来的包，其
-`standard` 是由描述符生成器写的，而不是由读到这条消息的人写的。
+错误。没有模块的包不会被这样报出：它的陈述施加于它的每一个单元。它只对**工程作者自己拥有
+的 manifest** 生效（根包、workspace 成员、`path` 依赖）：从索引解析来的包不由工程作者修改。
 
 ## 5. 构建命令
 

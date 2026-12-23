@@ -689,6 +689,23 @@ UTest a_cxx_layer_providers_stated_standard_changes_the_key{"CacheKey/ACxxLayerP
     expect(ne(key_for(layer, "c++23"), key_for(layer, "c++26")));
 }};
 
+// mcpp#1125: the level a package states with the `standard` key is in its key where it is not the
+// graph's, and a package that states the graph's level has the key of one that states none.
+UTest a_packages_own_standard_changes_the_key_where_it_is_not_the_graphs{"CacheKey/APackagesOwnStandardChangesTheKeyWhereItIsNotTheGraphs", [] {
+    const std::filesystem::path store = "/home/u/.mcpp/registry/data/xpkgs";
+    auto key_for = [&](std::string standard) {
+        auto r = rootAt(store / "mcpplibs-x-tiny/1.0.0/tiny-1.0.0");
+        if (!standard.empty()) expect(mcpp::manifest::state_standard(r.manifest, standard).has_value());
+        auto p = pkg();
+        ck::fill_package_config(p, r, store);
+        return ck::key_hex(axes(), p);
+    };
+    const auto none = key_for("");
+    expect(eq(key_for(axes().cppStandard), none));
+    expect(ne(key_for("c++17"), none));
+    expect(ne(key_for("c++17"), key_for("gnu++17")));
+}};
+
 // THE MSVC TOOLSET OF THE CLANG ROW IS IN THE KEY. Before it reached the
 // command line the driver found the STL by itself and `stdlibVersion` held
 // clang's version, so a Visual Studio update that changed the STL left the key

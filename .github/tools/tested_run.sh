@@ -4,7 +4,10 @@
 # when it ran a part; design 2026-12-22 §4.4). Prints nothing when none is kept. Reads GH_TOKEN.
 #
 # ci.yml's verdict of a full set leaves them as the artifact `tested-full`, in the main repository
-# whichever repository asks. A run of another repository's commit (a fork's pull request) is not read.
+# whichever repository asks. The stores those runs keep live as long as it does (90 days): a
+# set without them divides its tests by count, and the programs that take half an hour then share a
+# machine and reach their own limits (2026-12-22). A run of another repository's commit (a fork's
+# pull request) is not read.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 main=$(sed -n 's/^main *= *"\([^"]*\)".*/\1/p' "$here/../ci.toml" | head -1)

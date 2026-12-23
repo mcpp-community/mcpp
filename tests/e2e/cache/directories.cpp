@@ -554,6 +554,35 @@ E2E directories{"directories", s::home_fixture, [] {
         build_ok(r, "the build of a moved directory failed");
     };
 
+    "1124 a build directory of whole second times is built on"_test[s::gcc] = [] {
+        // `target/` through GNU tar's default format, or in a layer of a container image, keeps the
+        // times of its files in whole seconds. The certificates of the split compile name them with
+        // their fractions: the outputs are taken as they are, and a missing object is compiled again.
+        // Every build that needed one was refused, until `target/` was cleaned. An interface no
+        // compiler left is compiled again too.
+        const s::options home{.where = s::home::inherited};
+        s::project app({{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[build]\nbmi_schedule = \"on\"\n"},
+                        {"src/greet.cppm", "export module greet;\nexport int answer() { return 42; }\n"},
+                        {"src/main.cpp", "import greet;\nint main() { return answer() == 42 ? 0 : 1; }\n"}});
+        build_ok(app.mcpp({"build"}, home), "the first build failed");
+        const auto dir = config_dir(app.dir());
+        const auto certificates = s::glob(dir / "obj", "*.sched.completed");
+        expect(fatal(!certificates.empty())) << "the split compile left no certificate";
+        for (const auto& e : fs::recursive_directory_iterator(app.at("target")))
+            if (e.is_regular_file()) fs::last_write_time(e, std::chrono::floor<std::chrono::seconds>(e.last_write_time()));
+        auto object = certificates.front().string();
+        object.resize(object.size() - std::string_view(".sched.completed").size());
+        build_ok(app.mcpp({"build"}, home), "a build on whole second times failed");
+        expect(fatal(fs::exists(certificates.front()))) << "outputs whose times lost their fractions were not taken";
+        fs::remove(object);
+        build_ok(app.mcpp({"build"}, home), "a build that misses an object was refused");
+        expect(fatal(fs::exists(object))) << "the object was not compiled again";
+        for (const auto& f : s::find_files(dir / "gcm.cache", R"(greet\.gcm)")) std::ofstream(f, std::ios::binary) << "no interface";
+        app.write("src/main.cpp", "import greet;\nint main() { return answer() == 42 ? 0 : 2; }\n");
+        const auto r = app.mcpp({"run"}, home);
+        build_ok(r, "an interface no compiler left was not compiled again");
+    };
+
     "1028 a projects state directory ignores itself"_test = [] {
         // A build's `<project>/.mcpp/` ignores itself: `git status` lists nothing under it.
         if (!s::on_path("git")) skip("no git on this machine");

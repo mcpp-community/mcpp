@@ -1,6 +1,6 @@
-// fetch.cpp -- what prepare_build reaches outside the tree: git remotes and
-// cached clones, network steps retried, the `[xlings]` addresses a verb needs,
-// installed and recorded, and the index cause a resolution failure carries.
+// fetch.cpp -- what prepare_build reaches outside the tree: the `[xlings]`
+// addresses a verb needs, installed and recorded, and the index cause a
+// resolution failure carries.
 // Declared in `:state`, or exported from prepare.cppm for the unit tests.
 
 module mcpp.build.prepare;
@@ -46,125 +46,6 @@ import mcpp.ui;
 import mcpp.log;
 
 namespace mcpp::build {
-
-// Is this git remote reachable without a network round-trip?
-//
-// `--offline` means "never touch the network" (docs/04-mcpp-toml.md), and its
-// standing promise is that anything already on disk still builds. A remote that
-// names a local directory — or a file:// URL — is served by plain filesystem
-// reads, so refusing it would break that promise without buying any isolation.
-// The dependency-download gate further down draws the same line.
-//
-// Recognising a scheme (`https://`, `ssh://`, `git://`) or scp-like syntax
-// (`git@host:path`) as remote first keeps a Windows drive letter (`C:\repo`,
-// which contains a colon but no `@`) on the local side.
-bool is_local_git_remote(std::string_view url) {
-    if (url.starts_with("file://"))                     return true;
-    if (url.contains("://"))                            return false;
-    if (url.contains('@') && url.contains(':'))         return false;
-    std::error_code ec;
-    return std::filesystem::exists(std::filesystem::path(url), ec);
-}
-
-// The commit a cached clone is actually parked on, or "" if it cannot be read.
-//
-// Used to detect a clone that was interrupted between `git clone` and
-// `git checkout` — the directory exists and looks like a repository, but sits
-// on the wrong commit. Only meaningful when the expected revision is a sha,
-// i.e. for branch deps after resolution.
-//
-// stderr is folded in so a git warning cannot leak to the user's terminal;
-// the last line is taken so such a warning cannot corrupt the sha either.
-std::string git_cache_head(const std::filesystem::path& gitRoot) {
-    auto r = mcpp::run::execute({ "git", "-C", gitRoot.string(), "rev-parse", "HEAD" },
-                                { .report_spawn_failure = false });
-    if (r.exit_code != 0) return {};
-    std::string out = r.output;
-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r'
-                            || out.back() == ' '  || out.back() == '\t'))
-        out.pop_back();
-    if (auto nl = out.find_last_of("\r\n"); nl != std::string::npos)
-        out.erase(0, nl + 1);
-    return out;
-}
-
-// The target-facing answers a `build.mcpp` may ask the engine for.
-//
-// ONE function because there are TWO call sites — the root project and each
-// dependency — and four values derived independently in two places is the
-// shape this codebase keeps paying for. A board package that got the right
-// answer as a root project and a stale one as a dependency would fail only in
-// the consuming build, which is the harder direction to debug.
-// A NETWORK STEP OF A BUILD, RETRIED — AND IT HAD NO RETRY AT ALL.
-//
-// A dependency resolved by `git` is fetched on every machine that has not
-// cached it, and a transport that hiccups once failed the whole build:
-//
-//     error: git clone of 'https://github.com/…' failed:
-//     Cloning into '/home/runner/.mcpp/git/63269d80b47f71e6'...
-//
-// — no message from git, which is what a connection that dies mid-transfer
-// looks like. Measured twice on 2026-08-23: once in continuous integration and
-// once locally as `TLS connect error: … unexpected eof while reading`.
-//
-// THREE ATTEMPTS, AND THE LAST FAILURE IS REPORTED UNCHANGED. A wrong URL
-// and a missing branch fail exactly as a transient fault does, so this cannot
-// tell them apart and does not try: a permanent failure costs three seconds and
-// produces the message it always did. Hiding a real error behind a retry is the
-// worse trade, which is why the count is small and the report is untouched.
-//
-// BOTH NETWORK STEPS, not one. The first version retried only the clone —
-// and a probe with a nonexistent repository failed in ONE second, because the
-// step that runs first is `git ls-remote` and it was still bare. A retry on
-// half of a path is a retry that reports success at having been added.
-//
-// `between` runs after a failed attempt: the clone needs the partial directory
-// removed, or git's next attempt fails with "already exists and is not an empty
-// directory" — a second, different error that says nothing about the first.
-mcpp::run::RunResult run_with_network_retry(
-        const std::vector<std::string>& argv,
-        const std::function<void()>& between,
-        std::string_view progressLabel) {
-    mcpp::run::RunResult r{};
-    mcpp::effects::note_network_access();   // the envelope's `effects` (#648 A4)
-    // A clone runs for as long as the repository takes to arrive, and its
-    // output was captured whole, so a large one showed nothing until it
-    // finished. With a label, git's download phase is drawn with the renderer
-    // every other acquisition uses (W11), each redraw read as it happens; the
-    // output is still kept whole for the failure message. A clone that writes
-    // nothing for fifteen minutes is stopped as stalled.
-    auto run_once = [&]() -> mcpp::run::RunResult {
-        if (progressLabel.empty()) return mcpp::run::execute(argv);
-        std::string output;
-        std::optional<mcpp::ui::ProgressBar> bar;
-        auto out = mcpp::run::execute(argv, {
-            .idle = std::chrono::minutes{15},
-            .on_line = [&](std::string_view line) {
-                output.append(line).push_back('\n');
-                auto g = mcpp::fetcher::parse_git_progress(line);
-                if (!g || g->phase != "Receiving objects") return;
-                if (!bar) bar.emplace("Fetching", progressLabel);
-                bar->update(g->percent);
-            },
-            .split_on_cr = true });
-        out.output = std::move(output) + out.output;
-        const bool timedOut = out.timed_out;
-        if (bar) {
-            if (out.exit_code == 0 && !timedOut) bar->finish();
-            else                                 bar->finish_failed(progressLabel);
-        }
-        if (timedOut && out.exit_code == 0) out.exit_code = 124;
-        return out;
-    };
-    for (int attempt = 1; attempt <= 3; ++attempt) {
-        r = run_once();
-        if (r.exit_code == 0) return r;
-        if (between) between();
-        if (attempt < 3)
-            std::this_thread::sleep_for(std::chrono::seconds(attempt));
-    }
-    return r;
-}
 
 std::vector<std::string>
 applicable_xlings_addresses(const mcpp::manifest::Manifest& man,

@@ -159,6 +159,14 @@ inline constexpr Deprecation kDeprecations[] = {
         "config/deprecated", "docs/25-home-indices-and-store.md",
     },
     {
+        "std-in-file-flags", "2026.12.22.3", "2027.3",
+        "a `-std=` among the `cxxflags` of a `flags = [{ glob = ... }]` entry, which sets the level of "
+        "single files beside the one the build states for them",
+        "[package] standard = \"<level>\" (`standard` in a descriptor): the level of every unit of the "
+        "package that neither provides nor imports a module",
+        "manifest/deprecated", "docs/04-mcpp-toml.md",
+    },
+    {
         "no-universal-flag", "2026.10.30.1", kRemovalFloor,
         "`mcpp pack --no-universal`, which a pack of one target no longer needs (refused with a "
         "target set)",

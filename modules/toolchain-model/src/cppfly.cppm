@@ -51,6 +51,12 @@ Resolution resolve(const Toolchain& tc);
 // to std_flag_for unchanged.
 std::string std_flag(const Toolchain& tc, std::string_view canonical, int level);
 
+// What puts a unit whose command carries the graph's level and `graphDialect` at another one: the
+// level's word, and the word that turns off each experimental gate among the graph's flags the
+// compiler refuses there (GCC: "'-freflection' only supported with '-std=c++26'").
+std::vector<std::string> own_level_flags(const Toolchain& tc, std::string_view canonical, int level,
+                                         std::string_view graphDialect);
+
 // Graph-global dialect flags: manifest-declared ∪ (experimental ? fly gate
 // flags : ∅), deduped, declaration order kept. The ONE merge both consumers
 // (BuildPlan::dialectFlags and prepare's stdFlagAndDialect) go through so
@@ -93,12 +99,14 @@ struct GateRule {
     CompilerId family;
     int minMajor;
     std::string_view flags;
+    int level;               // the lowest level the compiler takes the flag at
+    std::string_view off;    // the word that turns it off
 };
 constexpr GateRule kReflectionRules[] = {
-    { CompilerId::GCC, 16, "-freflection" },
+    { CompilerId::GCC, 16, "-freflection", 26, "-fno-reflection" },
 };
 constexpr GateRule kContractsRules[] = {
-    { CompilerId::GCC, 16, "" },
+    { CompilerId::GCC, 16, "", 0, "" },
 };
 struct Gate {
     std::string_view name;
@@ -200,6 +208,18 @@ std::string std_flag(const Toolchain& tc, std::string_view canonical, int level)
     // level — the raw canonical is not a valid -std= spelling on GNU.
     if (level >= 999) resolvedCanonical = latest_std_canonical(tc, &resolvedLevel);
     return std_flag_for(dialect_for(tc), resolvedCanonical, resolvedLevel);
+}
+
+std::vector<std::string> own_level_flags(const Toolchain& tc, std::string_view canonical, int level,
+                                         std::string_view graphDialect) {
+    std::vector<std::string> out{ std_flag(tc, canonical, level) };
+    for (auto const& gate : kGates)
+        for (auto const& rule : gate.rules)
+            if (rule.family == tc.compiler && !rule.off.empty() && level < rule.level
+                && std::ranges::contains(std::views::split(graphDialect, ' ')
+                       | std::views::transform([](auto word) { return std::string_view(word); }), rule.flags))
+                add_unique(out, rule.off);
+    return out;
 }
 
 std::vector<std::string> effective_dialect_flags(const Toolchain& tc,

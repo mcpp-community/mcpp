@@ -4,6 +4,80 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.22.3] - 2026-12-23
+
+### Added
+
+- A package states the C++ standard of its own units: those that neither provide nor import a module are
+  compiled at its `[package] standard`, whatever the consumer's is (mcpp#1125, SPEC-004 §20). A
+  dependency's statement was discarded, and sources written for C++17 were compiled at C++23, where they
+  may compile and mean something else. `c++11`, `c++14`, `c++17` and their `gnu++` spellings are taken as
+  well, a descriptor writes the same key, and the statement reaches neither consumers nor dependencies.
+  Units that use modules stay at the one standard of the graph; a package that states none is compiled as
+  before, and so is one that says it by `language` or `[language] standard`.
+- `mcpp why flags` says of a unit's `-std=` whose standard it is and why the unit has it.
+
+### Deprecated
+
+- A `-std=` among the `cxxflags` of a `flags = [{ glob = ... }]` entry (`std-in-file-flags`, removed in
+  2027.3): `[package] standard` states it. The word was taken there in silence, while `[build] cxxflags`
+  and a target's refuse it.
+
+### Fixed
+
+- `mcpp new <name> --template <package>` works as the first command on a machine. A home without the
+  package index answered "template package not found" and named `mcpp index update`; it now fetches
+  the index, as `mcpp build` and `mcpp add` do, and so does an index older than the package. Offline
+  and with `auto_refresh = false` nothing is fetched (SPEC-010 §5).
+- Downloads work on openSUSE and SUSE Linux Enterprise. Their file of trusted roots,
+  `/etc/ssl/ca-bundle.pem`, was not among those tried, and every connection was refused for want of a
+  root (tinyhttps 0.3.8, libxlings 2026.12.22.2).
+- On Windows an archive that holds symbolic links unpacks below a long directory. A link whose path
+  reached 260 characters was refused ("No such file or directory"), and packages such as
+  `compat.openmp` could not be installed in a project (openkal-windows 0.24.4, through
+  `mcpplibs.openkal-platform@0.33.10`, which a `<arch>-openkal` target without a stated platform takes).
+- A build started while the compilers of a killed build are still ending is not refused. Their
+  temporary files go while the output directory is examined, and the build stopped with "cannot
+  inspect cached compiler state".
+- A project's git index is read at the reference its entry states. `rev`, `tag` and `branch` were
+  ignored and the repository was read at its head (mcpp#1116); after a change of `url` the old copy
+  kept answering (mcpp#1117); a copy that had been removed was not fetched again, and its packages were
+  not found (mcpp#1118). mcpp checks the repository out itself, as it does a git dependency, and the
+  copy says what it is of. The copy an earlier mcpp left is used where it is. `mcpp index pin <name>`
+  without a commit pins the one in use, and an update that fails ends with status 1 (SPEC-004 §9).
+- A package whose install hook failed is not taken for installed (mcpp#1115). The first build stopped
+  at the hook, and the next one found the files, built without what the hook was to make, and passed.
+- In a console of Windows, a text longer than 4096 bytes is shown. It was dropped whole: the help of
+  the released `xlings` came out empty (openkal-windows 0.24.5, with `mcpplibs.openkal-platform@0.33.10`).
+- Ctrl-C in the released mcpp, and in a program run as an ok image, leaves nothing of the runner's on
+  the screen. One line per task of the program was written there, beneath a progress display that
+  could no longer be erased. The lines are kept for a program that still runs a second after it was
+  asked to end, where its error stream is a file or a pipe (okrun 0.8.6).
+- A build directory that was archived, copied or restored is built on. GNU tar and the layers of a
+  container image keep the times of files in whole seconds; the records of the split compile name them in
+  nanoseconds, and once such a directory missed an object every build of it stopped with "cached BMI
+  identity changed outside its completed attempt". Whole seconds are read as the time they were cut from,
+  and an output its compiler did not leave is compiled again. Our own CI met this with the test build it
+  keeps between runs.
+- `Finished` names what was waited for as "another command": the time of a wait for a home's install state
+  was stated as one for the build directory.
+- After an upgrade, a home whose package index is older than the new mcpp keeps the runner it has. Every
+  command reported that the pinned okrun could not be installed and that programs of the registry would
+  not start, while they did. The new version is installed once an update of the index lists it.
+
+### Changed
+
+- On a machine without `git`, a build that needs one for a git dependency or a project's index is given
+  the provider's `xim:git`. A git dependency failed there.
+- A git remote whose default branch cannot be read is reported with git's own words. A wrong address, a
+  missing permission and an absent git were all "announces no default branch".
+
+### Repository
+
+- The checks of a published release read the form it has: the macOS floor is that of the runner on
+  `PATH`, and the CN check on ARM64 takes the bundle and the ok package. The stores of test times are
+  kept 90 days, as the record of a full set is; without them a full set divides its programs by count.
+
 ## [2026.12.22.2] - 2026-12-22
 
 ### Fixed

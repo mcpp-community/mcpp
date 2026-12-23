@@ -52,7 +52,9 @@ jobs:
     if: github.repository == 'mcpp-community/mcpp' && (github.event_name != 'workflow_dispatch' || inputs.xim_pkgindex_ref == '')
     name: fresh install + native build (aarch64 / glibc)
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    # mcpp and xlings are compiled here from nothing, two compiles at a time: 41 minutes for the
+    # first build and a second one after it (run 50996648218, stopped at 60).
+    timeout-minutes: 100
     env:
       # Verbose every mcpp invocation — cold bootstrap path (src/cli.cppm).
       MCPP_VERBOSE: "1"

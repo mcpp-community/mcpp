@@ -111,6 +111,27 @@ UTest std_flag_resolves_latest_and_fly{"CppFly/StdFlagResolvesLatestAndFly", [] 
     expect(eq(cppfly::std_flag(tc_of(CompilerId::MSVC, "19.44"), "c++20", 20), "/std:c++20"));
 }};
 
+// A level a package states for its own units (SPEC-004 §20). cl.exe has no mode below C++14.
+UTest std_flag_of_the_levels_before_modules{"CppFly/StdFlagOfTheLevelsBeforeModules", [] {
+    const auto gcc16 = tc_of(CompilerId::GCC, "16.1.0");
+    const auto cl = tc_of(CompilerId::MSVC, "19.44");
+    expect(eq(cppfly::std_flag(gcc16, "gnu++11", 11), "-std=gnu++11"));
+    expect(eq(cppfly::std_flag(gcc16, "c++17", 17), "-std=c++17"));
+    expect(eq(cppfly::std_flag(cl, "c++11", 11), "/std:c++14"));
+    expect(eq(cppfly::std_flag(cl, "gnu++14", 14), "/std:c++14"));
+    expect(eq(cppfly::std_flag(cl, "c++17", 17), "/std:c++17"));
+}};
+
+UTest own_level_flags_turn_a_gate_off_below_its_level{"CppFly/OwnLevelFlagsTurnAGateOffBelowItsLevel", [] {
+    using words = std::vector<std::string>;
+    const auto gcc16 = tc_of(CompilerId::GCC, "16.1.0");
+    const auto clang = tc_of(CompilerId::Clang, "23.1.3");
+    expect(eq(cppfly::own_level_flags(gcc16, "c++17", 17, " -freflection"), (words{"-std=c++17", "-fno-reflection"})));
+    expect(eq(cppfly::own_level_flags(gcc16, "c++17", 17, " -fchar8_t"), (words{"-std=c++17"})));
+    expect(eq(cppfly::own_level_flags(gcc16, "c++26", 26, " -freflection"), (words{"-std=c++26"})));
+    expect(eq(cppfly::own_level_flags(clang, "c++17", 17, " -freflection"), (words{"-std=c++17"})));
+}};
+
 UTest effective_dialect_flags_dedup{"CppFly/EffectiveDialectFlagsDedup", [] {
     auto gcc16 = tc_of(CompilerId::GCC, "16.1.0");
     // User hand-wrote -freflection too — the fly gate must not duplicate it.

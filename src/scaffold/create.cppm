@@ -60,6 +60,7 @@ import mcpp.pm.dependency_selector;
 import mcpp.pm.descriptor;
 import mcpp.pm.package_info;   // the fetch of one package, shared with `mcpp info`
 import mcpp.pm.index_route;
+import mcpp.pm.index_refresh;   // a home without the index fetches it for the template
 import mcpp.toolchain.platform;
 import mcpp.pm.resolver;
 import mcpp.ui;
@@ -115,8 +116,7 @@ fetch_template_package(const mcpp::scaffold::TemplateSpec& spec) {
     mcpp::pm::IndexRoute registryOnly{ nullptr, {}, &*cfg };
     auto direct = mcpp::pm::make_direct_dependency_selector(
         coordinate.namespace_, coordinate.shortName, selector);
-    auto found = mcpp::pm::lookup_descriptor(
-        registryOnly, direct.candidates);
+    auto found = mcpp::pm::lookup_or_refresh(registryOnly, direct.candidates, *cfg, selector);
     if (!found.error.empty()) return std::unexpected(found.error);
     if (!found.hit) {
         auto defaultNote = spec.package.namespace_

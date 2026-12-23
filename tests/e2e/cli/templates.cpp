@@ -62,6 +62,9 @@ E2E templates{"templates", s::home_fixture, [] {
         fs::create_directories(work);
         configure_mirror(work, o);
         const auto index = home / "indices/mcpplibs/pkgs";
+        // The index of this case is the one it writes: a miss would replace it by the published one
+        // (`mcpp new` refreshes before it answers "not found", index/refresh), were it not fresh.
+        write(home / "indices/mcpplibs/.mcpp-index-updated", "");
         write(index / "t/tpl-demo.lua", R"(package = {
     spec      = "1",
     namespace = "mcpplibs",

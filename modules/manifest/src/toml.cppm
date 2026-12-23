@@ -1822,12 +1822,9 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         m.package.accelerators = *v;
 
     // [package].standard (M5.0 new home)
+    std::string stated;
     if (auto v = doc->get_string("package.standard")) {
-        m.package.standard    = *v;
-        // Recorded HERE, where the key's presence is a fact rather than an
-        // inference. Both spellings count as a declaration; the deprecated
-        // `[language] standard` below is the same statement in an older place.
-        m.package.standardDeclared = true;
+        stated = *v;
     } else if (auto n = doc->get_int("package.standard")) {
         // `standard = 26` — WRITTEN BY USERS AND SILENTLY IGNORED UNTIL NOW.
         //
@@ -1842,8 +1839,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
         // the intent is not in question; an integer that is not a standard
         // level still goes through `normalize_cpp_standard` below and is
         // refused there, with that function's list of accepted spellings.
-        m.package.standard = std::format("c++{}", *n);
-        m.package.standardDeclared = true;
+        stated = std::format("c++{}", *n);
     }
 
     // [language] (M5.0: deprecated, kept for backward compat — drop in M6)
@@ -1852,7 +1848,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     if (auto v = doc->get_string("language.standard")) {
         m.language.standard = *v;
         // mirror to new home only if [package].standard wasn't explicitly set
-        if (!doc->get_string("package.standard")) m.package.standard = *v;
+        if (stated.empty()) m.package.standard = *v;
         m.package.standardDeclared = true;
     } else {
         m.language.standard = m.package.standard;   // keep old field consistent with new
@@ -1867,6 +1863,8 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     m.cppStandard = *stdCfg;
     m.package.standard = m.cppStandard.canonical;
     m.language.standard = m.cppStandard.canonical;
+    if (!stated.empty())
+        if (auto own = state_standard(m, stated); !own) return std::unexpected(error(origin, own.error()));
     if (had_language_section && !m.language.modules) {
         return std::unexpected(error(origin,
             "language.modules must be true (mcpp is modules-only)"));
@@ -6140,7 +6138,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 // canonical spelling a member declaring it would, and so an
                 // invalid value is reported against the line that wrote it
                 // rather than against whichever member inherited it first.
-                auto cfg = normalize_cpp_standard(*wsStd);
+                auto cfg = normalize_package_standard(*wsStd);
                 if (!cfg) return std::unexpected(error(origin, std::format(
                     "[workspace.package].standard: {}", cfg.error())));
                 inh.standard = cfg->canonical;

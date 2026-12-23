@@ -110,9 +110,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # ONE SOURCE OF REUSE: main's test build, below. A compile cache of the lane's own beside it
+      # served a unit compiled against another build's BMI: in a build over an earlier one, a
+      # bootstrap before 2026.12.20.1 keeps the previous BMI under the new compile's key, and the
+      # first whole build that took the entry failed with `CRC mismatch` (2026-12-22, luban.http).
       - uses: ./.github/actions/bootstrap-mcpp
         with:
-          compiled: tests
+          compiled: none
 
       # THE PACKAGE'S PROGRAM IS BUILD.YML'S. `--no-programs` (2026.11.13.1)
       # plans the package's programs for their names and neither builds nor
@@ -145,7 +149,7 @@ jobs:
           set -uo pipefail
           run=$(bash .github/tools/main_run.sh)
           [ -n "$run" ] || { echo "no successful run of main: the tests are built whole"; exit 0; }
-          if ! gh run download "$run" -R "$GITHUB_REPOSITORY" -n "mcpp-unit-build-$HOST" -D "$RUNNER_TEMP/build" 2>/dev/null; then
+          if ! gh run download "$run" -R "$GITHUB_REPOSITORY" -n "mcpp-test-build-$HOST" -D "$RUNNER_TEMP/build" 2>/dev/null; then
             echo "main's run $run kept no test build for $HOST: the tests are built whole"; exit 0
           fi
           tar --zstd -xf "$RUNNER_TEMP/build/target.tar.zst" && rm -f "$RUNNER_TEMP/build/target.tar.zst"
@@ -245,13 +249,6 @@ jobs:
           echo "shards=[$list]" >> "$GITHUB_OUTPUT"
           echo "the last full run: $was shard(s), the longest $((longest / 1000)) s: $n shard(s)"
 
-      - name: Keep what the tests compiled
-        if: ${{ !cancelled() && inputs.writes != '' }}
-        uses: ./.github/actions/compile-cache
-        with:
-          step: save
-          name: tests
-
       - name: Upload the tests and their history
         if: steps.archive.outputs.archived != '0'
         timeout-minutes: 10
@@ -271,14 +268,17 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/tools/source_mtimes.py record target
-          tar --zstd -cf "$RUNNER_TEMP/target.tar.zst" target
+          # Times with their fractions, by which the engine knows its outputs: GNU tar's default
+          # format keeps whole seconds, and an engine before 2026.12.22.3 then refused the build
+          # that needed one of them (mcpp-unit-build-<host>, the artifact of that form, is not read).
+          tar --format=posix --zstd -cf "$RUNNER_TEMP/target.tar.zst" target
           du -h "$RUNNER_TEMP/target.tar.zst"
       - name: Upload the test build
         if: steps.keep.outcome == 'success'
         timeout-minutes: 10
         uses: actions/upload-artifact@v4
         with:
-          name: mcpp-unit-build-${{ inputs.host }}
+          name: mcpp-test-build-${{ inputs.host }}
           path: ${{ runner.temp }}/target.tar.zst
           compression-level: 0
           retention-days: 7

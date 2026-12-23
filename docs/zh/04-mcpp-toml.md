@@ -65,7 +65,7 @@ kind = "lib"
 [package]
 name        = "myapp"              # Package name (required)
 version     = "0.1.0"              # Semantic version (required)
-standard    = "c++23"              # C++ standard (default c++23; can be set to c++20 / c++26)
+standard    = "c++23"              # 包的 C++ 标准（默认 c++23）
 description = "My awesome app"     # Description (optional)
 license     = "MIT"                # License (optional)
 license_files = ["LICENSE", "ThirdPartyNotices.txt"]   # 许可证与声明文件（可选）
@@ -74,22 +74,64 @@ authors     = ["Alice", "Bob"]     # Author list (optional)
 repo        = "https://github.com/user/myapp"  # Repository URL (optional)
 ```
 
-`standard` 是 C++ 语言标准的一等设置。推荐取值：
+`standard` 陈述包的 C++ 语言标准。推荐取值：
 
 - `c++23`：默认值，与当前以模块为基础的默认模板相配。
-- `c++20`：mcpp 接受的最低档位——具名模块是 C++20 的特性，所以在这套构建
-  模型里，低于它就没有意义可言。当外部约束（较旧的内部规定、只支持到
+- `c++20`：能够构建模块的最低档位。当外部约束（较旧的内部规定、只支持到
   C++20 的第三方 API）迫使档位下降时使用它。`import std;` 在这一档同样
   可用：它本是 C++23 的**库**特性，但 GCC（≥ 15）、Clang + libc++（≥ 17）
   与 MSVC STL（VS 2022 17.8 起）在 C++20 模式下都同样提供 `std` 模块。
   注意 C++23 的库设施（`std::print`、`std::expected` 等）在这一档不可用，
   `mcpp new` 生成的代码也不例外。
 - `c++26`：用于 C++26 的语言特性。
+- `c++11` / `c++14` / `c++17` *（2026.12.22.3+）*：用于早于模块的源码。包中不使用模块的单元按该档位
+  编译，使用模块的单元按图的档位编译。
 - `c++2a` / `c++2c`：兼容别名，解析后归一化为 `c++20` / `c++26`。
-- `gnu++20` / `gnu++23` / `gnu++26`：GNU 方言；这个选择会进入指纹与 std
-  BMI 的缓存键。
+- `gnu++NN`：各档位的 GNU 方言；这个选择会进入指纹与 std BMI 的缓存键。
 - `c++latest`：解析为所用工具链支持的最新标准档位。适合本地实验，但不
   推荐用在要求可复现的发布包上。
+- `c++fly`：`c++latest` **加上所用工具链能启用的每一项实验性标准特性**
+  （语言特性加标准库）。在 GCC ≥ 16 上会打开 C++26 反射（`-freflection`）
+  与 contracts；在 Clang/libc++ 上会加上 `-fexperimental-library`；工具链
+  不支持的开关会被跳过并打印一份摘要。它刻意依赖具体工具链——这是最
+  前沿的试验场模式，绝不用于已发布的包。
+
+三条值得了解的性质：
+
+- **一张模块图只有一个标准。** 每个提供或导入模块（包括 `import std`）的单元都按根包的 `standard`
+  编译，依赖的单元也不例外：BMI 在不同档位之间不兼容（GCC 会报 `language dialect differs` 拒绝它），
+  所以一张图无法同时容纳两个档位。根包陈述的档位低于 `c++20` 时，这些单元按默认的 `c++23` 编译。
+- **包自己的单元按它陈述的标准编译** *（2026.12.22.3+）*。既不提供也不导入模块的单元不读 BMI，按它所属
+  的包的 `standard` 编译，与根包的档位无关。没有陈述的包跟随根包。这个陈述既不到达包的使用者，也不到达
+  它的依赖。
+- **档位之间从不共享缓存。** 标准是指纹、`import std` BMI 身份与依赖
+  构建缓存键的一部分，所以在 `c++20` 与 `c++23` 之间切换，会让每个档位
+  拿到自己独立的 target 目录与自己独立的 std BMI，而不是一次损坏的命中。
+
+```toml
+[package]
+name     = "legacy"
+version  = "1.4.0"
+standard = "c++17"       # 它的 .cpp 文件所面向的档位
+```
+
+这样的陈述属于源码在更高档位下无法编译、或含义不同的包：自 C++20 起，编译器可以把 `a == b` 读作
+`b == a`，在此之前写成的 `operator==` 可能因此调用自身。若一个库的**头文件**在不同档位下声明不同的内容
+（以 `#if __cplusplus >= ...` 包围成员或签名），它不应陈述标准，否则它的目标文件会与使用者的目标文件在
+没有诊断的情况下互不一致。
+
+`mcpp why flags <单元>` 输出一个单元编译时的标准、它属于谁以及原因。`cl.exe` 没有 C++11 模式：该档位的
+单元按 C++14 编译，并给出一条警告。
+
+若源码在所用工具链未提供 `std` 模块的档位上写了 `import std;`，mcpp 会
+在编译之前失败，并同时点出工具链与工程档位两者。
+
+字段值的两种写法都被接受：`standard = "c++26"` 与 `standard = 26`。描述符在 `mcpp` 段写同名的键；其
+`language` 键陈述的是模块包的档位，不施加于包自己的单元。
+
+当**某个带模块的依赖陈述的档位高于全图的档位**时，mcpp 会在编译之前说明这一点，
+而不是任由构建在那个依赖的源码内部某处失败。见
+[workspace §4.2](07-workspace.md)。
 
 `license_files` *（2026.11.17.1+）* 列出包的许可证与声明文件，是相对包根的通配符（方言同 `sources`）。每次 `mcpp pack`
 在每种方式下，都把程序依赖图中每个包——工程自身、它的静态库与共享库、它携带其运行时文件的包——的许可证文件放到
@@ -102,31 +144,6 @@ repo        = "https://github.com/user/myapp"  # Repository URL (optional)
 不写时输出包根的 `README.md` 的前 100 行。读者以 `--lines <n|all>` 覆盖行数。路径相对包根且留在包内；前言（`---`
 之间的 `name`、`description`）不输出。`mcpp publish` 拒绝包中没有或 HEAD 未跟踪的陈述文件
 （`agent-skill-doc-unpublished`），超过 300 行时给出警告。描述符在 `mcpp` 段写同名的键，路径相对载荷的根。
-- `c++fly`：`c++latest` **加上所用工具链能启用的每一项实验性标准特性**
-  （语言特性加标准库）。在 GCC ≥ 16 上会打开 C++26 反射（`-freflection`）
-  与 contracts；在 Clang/libc++ 上会加上 `-fexperimental-library`；工具链
-  不支持的开关会被跳过并打印一份摘要。它刻意依赖具体工具链——这是最
-  前沿的试验场模式，绝不用于已发布的包。
-
-两条值得了解的性质：
-
-- **标准是模块图全局的。** 根包的 `standard` 适用于构建中的每一个翻译
-  单元，包括依赖——依赖自身的 `standard`，在它作为依赖被构建时不会被
-  使用。这不是一种简化：BMI 在不同档位之间不兼容（GCC 会报
-  `language dialect differs` 拒绝它），所以一张图在物理上无法同时容纳
-  两个档位。
-- **档位之间从不共享缓存。** 标准是指纹、`import std` BMI 身份与依赖
-  构建缓存键的一部分，所以在 `c++20` 与 `c++23` 之间切换，会让每个档位
-  拿到自己独立的 target 目录与自己独立的 std BMI，而不是一次损坏的命中。
-
-若源码在所用工具链未提供 `std` 模块的档位上写了 `import std;`，mcpp 会
-在编译之前失败，并同时点出工具链与工程档位两者。
-
-字段值的两种写法都被接受：`standard = "c++26"` 与 `standard = 26`。
-
-当**某个依赖声明的档位高于全图的档位**时，mcpp 会在编译之前说明这一点，
-而不是任由构建在那个依赖的源码内部某处失败。见
-[workspace §4.2](07-workspace.md)。
 
 `[package.metadata.<tool>]`（mcpp 2026.9.16.1+）是一张引擎保留、但不解读
 的表。它是这个包对自身的陈述，供读取它的工具使用——例如某个框架收集
@@ -2363,7 +2380,7 @@ kind = "bin"
 | 入口点 | `src/main.cpp` | 这个文件存在时，会推断出一个 `bin` 目标 |
 | 库目标 | `src/` 下的模块接口 | 没有 `[targets]` 表且没有 `src/main.cpp` 时推断；`[build] sources = []` 陈述默认构建不编译任何源，因此不推断库目标（2026.9.27.1+） |
 | 库根 | `src/<包名的最后一段>.cppm` | 用 `[lib].path` 覆盖 |
-| C++ 标准 | `c++23` | 用 `[package].standard` 配置；支持 `c++20` / `c++26` / `c++2a` / `c++2c` / `gnu++NN` / `c++latest` / `c++fly`（实验性试验场） |
+| C++ 标准 | `c++23` | 用 `[package].standard` 配置；支持 `c++11` 至 `c++26` / `c++2a` / `c++2c` / `gnu++NN` / `c++latest` / `c++fly`（实验性试验场） |
 | C 标准 | `c11` | `.c` 文件自动经由 C 编译器处理 |
 | 静态 stdlib | `true` | 可移植二进制 |
 | 头文件 | `include/`（若存在） | 自动加入 `-I` |

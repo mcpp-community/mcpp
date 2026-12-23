@@ -375,6 +375,10 @@ std::string lib_flag_for(const CommandDialect& d, std::string_view name) {
 std::string std_flag_for(const CommandDialect& d,
                          std::string_view canonical, int level) {
     if (d.id == "msvc") {
+        // cl.exe's lowest is C++14: it has no mode for C++11 (a package that states it is told so,
+        // prepare/scan.cpp), and no GNU spelling.
+        if (level <= 14) return "/std:c++14";
+        if (level == 17) return "/std:c++17";
         if (level <= 20) return "/std:c++20";
         return "/std:c++latest";
     }

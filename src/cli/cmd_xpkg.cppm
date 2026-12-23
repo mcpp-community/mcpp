@@ -335,7 +335,7 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
                      "\"unknown_keys\":{}}}",
                      escaped(id.ns), escaped(id.name),
                      versions_json(versions),
-                     escaped(m->package.standard),
+                     escaped(mcpp::manifest::stated_standard(m->package)),
                      m->language.importStd ? "true" : "false",
                      json_array(m->modules.sources),
                      json_array([&] {
@@ -354,7 +354,7 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
         if (v.empty()) continue;
         std::println("versions   {:<8} {}", plat, joined_versions(v));
     }
-    std::println("standard   {}  import_std={}", m->package.standard,
+    std::println("standard   {}  import_std={}", mcpp::manifest::stated_standard(m->package),
                  m->language.importStd);
     if (!m->modules.sources.empty())
         std::println("sources    {}", m->modules.sources.size());

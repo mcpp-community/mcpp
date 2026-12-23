@@ -254,7 +254,9 @@ resolve_project_index_path(const std::filesystem::path& projectDir,
 std::string index_location_named_twice(const std::filesystem::path& projectDir,
                                        const std::map<std::string, mcpp::pm::IndexSpec>& indices);
 
-bool project_index_data_initialized(const std::filesystem::path& projectDir);
+// Where a project keeps the data of its own index `name` (design 2026-10-16 §5.1, D4): the
+// checkout of a git index (mcpp.pm.index_copy), or what the provider fetched of an artifact.
+std::filesystem::path project_index_copy(const std::filesystem::path& projectDir, std::string_view name);
 
 // Check that the sandbox bootstrap completed successfully.
 // Returns empty string if ok, or a description of what's missing.
@@ -505,11 +507,8 @@ std::string index_location_named_twice(const std::filesystem::path& projectDir,
     return {};
 }
 
-bool project_index_data_initialized(const std::filesystem::path& projectDir)
-{
-    for (auto const& data : project_xlings_data_roots(projectDir))
-        if (mcpp::provider::layout().index_data_present(data)) return true;
-    return false;
+std::filesystem::path project_index_copy(const std::filesystem::path& projectDir, std::string_view name) {
+    return projectDir / ".mcpp" / "indices" / std::string(name);
 }
 
 std::string check_base_init(const GlobalConfig& cfg) {
@@ -1823,20 +1822,23 @@ bool ensure_project_index_dir(
             customRepos.push_back({ name, source.generic_string(), "", "" });
             continue;
         }
-        // #269: pass a declared artifact source through to xlings unless a
-        // rev/tag/branch pin forces git (the artifact channel only tracks
-        // the latest published pointer).
         // A project's index keeps its data and payloads in the project
-        // (design 2026-10-16 §5.1, D4).
-        mcpp::provider::SeedRepo repo{ name, spec.url, "", "" };
-        repo.dir = projectDir / ".mcpp" / "indices" / name;
+        // (design 2026-10-16 §5.1, D4). The checkout of a repository is
+        // mcpp's, at the reference the entry states (mcpp.pm.index_copy), and
+        // the provider reads it as a local index; an artifact (#269) is
+        // fetched by the provider, which knows its format.
+        mcpp::provider::SeedRepo repo{ .name = name };
+        repo.dir = project_index_copy(projectDir, name);
         repo.store = mcpp::provider::layout().own_store(projectDir / ".mcpp");
         if (spec.artifact_applicable()) {
+            repo.url      = spec.url;
             repo.artifact = spec.artifact;
             repo.source   = spec.source;
-        } else if (!spec.artifact.empty()) {
-            mcpp::diag::warning("config", std::format("[indices].{}: artifact source ignored "
-                                                      "(rev/tag/branch/path pins force git)", name));
+        } else {
+            repo.url = repo.dir.generic_string();
+            if (!spec.artifact.empty())
+                mcpp::diag::warning("config", std::format("[indices].{}: artifact source ignored "
+                                                          "(rev/tag/branch/path pins force git)", name));
         }
         customRepos.push_back(std::move(repo));
     }

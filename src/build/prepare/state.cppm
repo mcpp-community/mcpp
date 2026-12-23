@@ -1497,14 +1497,7 @@ std::string min_platform_version(const mcpp::manifest::Manifest& m,
                                  const mcpp::toolchain::triple::Triple& t,
                                  const std::filesystem::path& compilerPath);
 
-// fetch.cpp: git remotes, network retries, xlings addresses and their provisioning
-std::string git_cache_head(const std::filesystem::path& gitRoot);
-// `progressLabel`, when given, draws git's `--progress` download phase as
-// one bar labelled with it (W11); the command must pass `--progress`.
-mcpp::run::RunResult run_with_network_retry(
-        const std::vector<std::string>& argv,
-        const std::function<void()>& between = {},
-        std::string_view progressLabel = {});
+// fetch.cpp: xlings addresses and their provisioning
 std::vector<std::string>
 applicable_xlings_addresses(const mcpp::manifest::Manifest& man,
                             const std::vector<std::string>& activeFeatures,

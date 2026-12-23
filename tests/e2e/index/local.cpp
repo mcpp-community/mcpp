@@ -19,36 +19,6 @@ bool failed(const e2e::outcome& r) { return r.started && r.status != 0; }
 // The home of the case over the machine's payloads (_inherit_toolchain.sh), with `more` set.
 s::options inherited(env_list more = {}) { return {.where = s::home::inherited, .env = std::move(more)}; }
 
-// The home reuses the stand-in xlings of `xlings_home` (design 2026-12-18 D22), which runs `body`
-// (s::stand_in_xlings): `[xlings] provider` and `home` in its config.toml. The default toolchain is
-// the one the home already has (a first build persisted it), else the gcc this machine holds: the
-// stand-in installs nothing but the package a case asks for.
-void reuse_stand_in(const fs::path& home, const fs::path& xlings_home, std::string_view body) {
-    std::string toolchain = std::format("gcc@{}", s::gcc_version());
-    if (fs::exists(home / "config.toml")) {
-        const auto text = s::read_file(home / "config.toml");
-        std::smatch m;
-        if (std::regex_search(text, m, std::regex{R"re(\[toolchain\][^\[]*\ndefault *= *"([^"]+)")re"})) toolchain = m[1].str();
-    }
-    s::project(home, {{"config.toml", std::format(R"([index]
-default = "mcpplibs"
-
-[index.repos."mcpplibs"]
-url = "https://github.com/mcpp-community/mcpp-index.git"
-
-[cache]
-search_ttl_seconds = 3600
-
-[build]
-default_jobs = 0
-
-[toolchain]
-default = "{}"
-)", toolchain)}});
-    s::reuse_xlings(home, xlings_home);
-    s::stand_in_xlings(xlings_home, body);
-}
-
 // A command of the case once its home reuses the stand-in.
 s::options reused(env_list more = {}) {
     more.push_back(s::reusing);
@@ -167,7 +137,7 @@ fi
 exit 0
 )SH";
         s::project(fake_registry / "subos/default", {{".xlings.json", s::read_file(seed)}});
-        reuse_stand_in(home, fake_registry, stand_in);
+        s::reuse_stand_in(home, fake_registry, stand_in);
         s::project clean(tmp / "project/clean", {
             {"src/clean.cpp", "extern \"C\" int cfg_value(void);\nint clean_value(void) {\n    return cfg_value();\n}\n"},
             {"mcpp.toml", "[package]\nname = \"clean\"\nversion = \"0.1.0\"\n\n" + indices + "\n[targets.clean]\nkind = \"lib\"\n"}});
@@ -189,8 +159,6 @@ exit 0
         // the next one asks for nothing.
         const auto tmp = s::case_dir();
         const auto home = s::case_home(s::home::inherited);
-        const auto seed = s::shared_home() / "registry/subos/default/.xlings.json";
-        expect(fatal(fs::is_regular_file(seed))) << "the shared home has no default SubOS runtime contract";
         s::project index(tmp / "local-index", {{"pkgs/c/compat.hdr.lua", lua_package("compat.hdr", "1.0.0", "Headers with a generated source", R"(
     mcpp = {
         language = "c++23",
@@ -202,11 +170,8 @@ exit 0
         deps = {},
     },)")}});
         const auto registry = tmp / "fake-registry";
-        s::project(registry / "subos/default", {{".xlings.json", s::read_file(seed)}});
-        fs::create_directories(registry / "data");
-        if (fs::is_directory(s::shared_home() / "registry/data/xpkgs"))   // ninja and the toolchain
-            fs::create_directory_symlink(s::shared_home() / "registry/data/xpkgs", registry / "data/xpkgs");
-        reuse_stand_in(home, registry, R"SH(set -e
+        s::stand_in_store(registry);
+        s::reuse_stand_in(home, registry, R"SH(set -e
 if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
     echo asked >> "${FAKE_XLINGS_LOG:?}"
     root="${XLINGS_PROJECT_DIR:?}/.xlings/data/xpkgs/compat-x-compat.hdr/1.0.0"
@@ -231,6 +196,50 @@ exit 0
         r = app.mcpp({"build"}, reused({{"FAKE_XLINGS_LOG", log.string()}}));
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(s::read_file(log) == "asked\n") << "a payload that is there was asked for again";
+    };
+
+    "1115 a payload whose install hook failed is not installed"_test[s::gcc][s::fresh_sandbox] = [] {
+        // mcpp#1115: the first build stopped at a package's install hook. Its files were there, so the
+        // next build took it for installed and built without what the hook was to make. The provider
+        // records such an install in the payload; it is asked again, and fails again until it succeeds.
+        const auto tmp = s::case_dir();
+        const auto home = s::case_home(s::home::inherited);
+        s::project index(tmp / "local-index", {{"pkgs/c/compat.hook.lua", lua_package("compat.hook", "1.0.0", "a package with an install hook", c_lib_segment("src/*.c", "hook"))}});
+        const auto registry = tmp / "xlings";
+        s::stand_in_store(registry);
+        s::reuse_stand_in(home, registry, R"SH(if [[ "${1:-}" == "interface" && "${2:-}" == "install_packages" ]]; then
+    echo asked >> "${FAKE_XLINGS_LOG:?}"
+    if [[ -e "${HOOK_FAILS:?}" ]]; then
+        printf '{"kind":"error","code":"E_INTERNAL","message":"install hook failed"}\n{"kind":"result","exitCode":1}\n'
+        exit 1
+    fi
+    echo '{"revision": 0}' > "${XLINGS_PROJECT_DIR:?}/.xlings/data/xpkgs/compat.hook/1.0.0/.xpkg-install.json"
+    printf '{"kind":"result","exitCode":0}\n'
+fi
+exit 0
+)SH");
+        const std::string payload = ".mcpp/.xlings/data/xpkgs/compat.hook/1.0.0/";
+        s::project app(tmp / "project/app", {
+            {payload + ".xpkg-install.json", "{\n  \"incomplete\": true,\n  \"revision\": 0\n}\n"},
+            {payload + "src/hook.c", "int hook_value(void) {\n    return 3;\n}\n"},
+            {"src/main.cpp", "extern \"C\" int hook_value(void);\nint main() {\n    return hook_value() == 3 ? 0 : 1;\n}\n"},
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n[dependencies.compat]\nhook = \"1.0.0\"\n\n"
+                                      "[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", index.dir().generic_string())}});
+        const auto log = tmp / "asked.log", fails = tmp / "fails";
+        s::project(tmp, {{"fails", ""}});
+        const env_list env{{"FAKE_XLINGS_LOG", log.string()}, {"HOOK_FAILS", fails.string()}};
+        for (const int build : {1, 2}) {
+            const auto r = app.mcpp({"build"}, reused(env));
+            expect(fatal(failed(r))) << "build " << build << " passed without the hook: " << s::text(r);
+            expect(eq(std::ranges::count(s::read_file(log), '\n'), build)) << "the provider was not asked in build " << build;
+        }
+        fs::remove(fails);
+        for (int build = 0; build < 2; ++build) {
+            fs::remove_all(app.at("target"));
+            const auto r = app.mcpp({"build"}, reused(env));
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+        }
+        expect(eq(std::ranges::count(s::read_file(log), '\n'), 3)) << "an installed payload was asked for again";
     };
 
     "53 namespaced cache label"_test[s::gcc][s::fresh_sandbox] = [] {
@@ -434,7 +443,7 @@ exit 0
         // from its upstreams on its first build, which the stand-in cannot do.
         auto primer = s::project::scaffold("primer");
         expect(fatal(e2e::succeeded(primer.mcpp({"build"}, inherited())))) << "the case's home did not bootstrap";
-        reuse_stand_in(home, home / "registry", stand_in);
+        s::reuse_stand_in(home, home / "registry", stand_in);
         const std::string payload = ".mcpp/.xlings/data/xpkgs/compat-x-compat.stale/1.0.0";
         s::project app(tmp / "project/app", {
             {payload + "/stale-1.0.0/src/stale.c", "int stale_value(void) {\n    return 13;\n}\n"},
@@ -548,7 +557,7 @@ exit 0
         // The sandbox's tools before the home reuses the stand-in (see 60).
         auto primer = s::project::scaffold("primer");
         expect(fatal(e2e::succeeded(primer.mcpp({"build"}, inherited())))) << "the case's home did not bootstrap";
-        reuse_stand_in(home, home / "registry", stand_in);
+        s::reuse_stand_in(home, home / "registry", stand_in);
         s::project app(tmp / "project/app", {
             {"src/main.cpp", "extern \"C\" int one_value(void);\nextern \"C\" int two_value(void);\nint main() { return one_value() + two_value() == 2 ? 0 : 1; }\n"},
             {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n"
@@ -624,7 +633,7 @@ exit 0
 )SH";
         auto primer = s::project::scaffold("primer");
         expect(fatal(e2e::succeeded(primer.mcpp({"build"}, inherited())))) << "the case's home did not bootstrap";
-        reuse_stand_in(home, home / "registry", stand_in);
+        s::reuse_stand_in(home, home / "registry", stand_in);
         s::project app(tmp / "project/app", {
             {"src/main.cpp", "extern \"C\" int slow_value(void);\nint main() { return slow_value() == 1 ? 0 : 1; }\n"},
             {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = {{ path = \"{}\" }}\n\n"

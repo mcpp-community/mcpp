@@ -1310,14 +1310,12 @@ host_tool_declared_toolchain(const mcpp::manifest::Manifest& tool,
                              std::string_view platform);
 
 // The pure helpers the phases share, exported for tests/unit/test_prepare_helpers.cpp;
-// their definitions and design notes are in src/build/prepare/config.cpp and
-// src/build/prepare/fetch.cpp.
+// their definitions and design notes are in src/build/prepare/config.cpp.
 export std::vector<std::string> previous_release_words(std::string element, bool define);
 export std::string_view define_name(std::string_view entry);
 export std::vector<std::string> feature_request_tokens(std::string_view s);
 export std::vector<std::string> parse_feature_request(std::string_view s);
 export std::vector<std::string> feature_forward_request_tokens(std::string_view s);
-export bool is_local_git_remote(std::string_view url);
 
 
 // PrepareState (the state every phase reads and writes) and the phase

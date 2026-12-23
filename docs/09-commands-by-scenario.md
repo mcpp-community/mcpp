@@ -364,8 +364,9 @@ into a directory and `mcpp fetch --from <dir>` takes that directory into
 another machine's home (2026.11.21.1+; 05 — Dependencies, "Offline builds and
 mcpp fetch"). `--locked` fails when resolution differs from
 `mcpp.lock` instead of rewriting it, which is the shape a CI job wants.
-`mcpp index pin <name> <rev>` records a commit for a custom index in
-`mcpp.toml`; `mcpp index unpin` removes it. Both edit an `[indices]` entry
+`mcpp index pin <name> [<rev>]` records a commit for a custom index in
+`mcpp.toml`, the one in use when none is given *(2026.12.22.3+)*;
+`mcpp index unpin` removes it. Both edit an `[indices]` entry
 written on one line, and refuse one whose inline table spans several lines.
 
 ## Download progress

@@ -468,50 +468,39 @@ static std::expected<bool, std::string> step11_scan_sources(PrepareState& state)
 
 static std::expected<void, std::string>
 step11_dependency_standard_scope_check(PrepareState& state) {
-    // A DEPENDENCY THAT DECLARED A HIGHER STANDARD THAN THE GRAPH IS BUILT AT.
+    // A PACKAGE WHOSE MODULE UNITS ARE BUILT BELOW THE STANDARD IT STATES.
     //
-    // A C++ module graph has ONE standard — cross-level BMIs are hard
-    // incompatible — so the root package's level is imposed graph-wide, and a
-    // dependency's `standard` is parsed and then discarded. That is correct and
-    // is not the defect. The defect is the silence: a package that declared
-    // c++26 because it needs c++26 is compiled at whatever the consumer says,
-    // and fails — if it fails at all — with a compiler error inside a
-    // translation unit the user does not own, naming neither package nor the
-    // mechanism.
+    // A module graph has one standard, the root's: BMIs of two levels are hard incompatible. A
+    // package's other units are compiled at the level it states (`apply_own_standards`), so what a
+    // higher statement does not reach is its units that provide or import a module. Unsaid, such a
+    // package fails, if it fails at all, with a compiler error inside a unit the user does not own
+    // that names neither the package nor the mechanism.
     //
-    // SCOPED TO MANIFESTS THE PROJECT AUTHOR CONTROLS, and that scope is the
-    // whole reason this check is shippable. The cpp20 design doc's §9-Q3
-    // declined it because the default and a declaration were indistinguishable;
-    // `standardDeclared` fixes that for `mcpp.toml`, and NOT for the index:
-    // measured over the local registry, every descriptor with an mcpp segment
-    // declares `language` (782 of 782), and 756 of those 774 packages are C
-    // libraries with `import_std = false` carrying a boilerplate "c++23". A
-    // check that trusted declaredness everywhere would fire against essentially
-    // the whole index for any root at c++20 — exactly the outcome §9-Q3
-    // refused, reached through a different door.
+    // SCOPED TO MANIFESTS THE PROJECT AUTHOR CONTROLS. A package from an index is not theirs to
+    // change, and a descriptor's `language`, which 782 of 782 carried, is a generated line.
     //
-    // DEGRADED, NOT AN ERROR. The condition is not a proven failure: a package
-    // declaring c++26 compiles perfectly well at c++23 whenever it happens not
-    // to use a C++26 construct, and that is a working configuration today for
-    // anyone who wrote the key aspirationally. `--strict` promotes it.
+    // DEGRADED, NOT AN ERROR. A module unit written for c++26 compiles at c++23 whenever it happens
+    // not to use a C++26 construct. `--strict` promotes it.
     const auto graphLevel = state.m->cppStandard.level;
-    for (std::size_t i = 1; i < state.packages.size(); ++i) {
+    std::set<std::string, std::less<>> withModules;
+    for (auto const& u : state.scan.graph.units)
+        if (u.provides || !u.requires_.empty() || u.declaration != mcpp::modgraph::ModuleDeclaration::None)
+            withModules.insert(u.packageName);
+    for (std::size_t i = 0; i < state.packages.size(); ++i) {
         auto const& pkg = state.packages[i];
-        if (!pkg.manifest.package.standardDeclared) continue;
-        // A C++-layer provider's declaration IS applied, to every unit of
-        // it that neither provides nor imports a module (`make_plan`), so
-        // "is not applied" would be false for exactly the package whose
-        // sources need the level. Its module units stay at the graph's
-        // level, as every module unit does.
-        if (mcpp::manifest::cxx_layer_implementation_standard(pkg.manifest))
-            continue;
-        // The scope gate. A package whose root is under a store directory
-        // arrived from an index and its declaration was written by a
-        // descriptor generator, not by the person reading this diagnostic.
-        if (mcpp::build::path_is_under_any(pkg.root, state.storeRoots))
-            continue;
-        auto declared = mcpp::manifest::normalize_cpp_standard(
-            pkg.manifest.package.standard);
+        const auto own = mcpp::manifest::implementation_standard(pkg.manifest);
+        // cl.exe has no C++11 mode; the nearest it has is used, and said.
+        if (own && own->level < 14 && mcpp::toolchain::dialect_for(*state.tc).id == "msvc")
+            mcpp::diag::degraded("build/standard", std::format(
+                "package `{}` states standard = \"{}\", and cl.exe has no mode for it",
+                pkg.manifest.package.name, own->canonical), "its own units are compiled at c++14",
+                "state \"c++14\" or later, or build with the llvm toolchain");
+        if (i == 0 || !pkg.manifest.package.standardDeclared) continue;
+        if (mcpp::build::path_is_under_any(pkg.root, state.storeRoots)) continue;
+        // The spelling before the key is not applied to any unit; the key, to those without a module.
+        if (own && !withModules.contains(qualified_package_name(pkg.manifest))) continue;
+        auto declared = own ? std::expected<mcpp::manifest::CppStandardConfig, std::string>(*own)
+                            : mcpp::manifest::normalize_cpp_standard(pkg.manifest.package.standard);
         if (!declared || declared->level <= graphLevel) continue;
         mcpp::diag::degraded(
             "build/standard",
@@ -519,9 +508,11 @@ step11_dependency_standard_scope_check(PrepareState& state) {
                         "this graph is built at {}",
                         pkg.manifest.package.name,
                         declared->canonical, state.m->cppStandard.canonical),
-            "a C++ module graph has one standard, so the dependency's "
-            "declaration is not applied and its sources are compiled at the "
-            "graph's level",
+            own ? "a C++ module graph has one standard, so its units that provide or import a module are "
+                  "compiled at the graph's level; its other units are compiled at the one it declares"
+                : "a C++ module graph has one standard, so the dependency's "
+                  "declaration is not applied and its sources are compiled at the "
+                  "graph's level",
             std::format(
                 "raise the consumer's standard to \"{}\", or declare it "
                 "once for every member:\n\n  [workspace.package]\n  "
@@ -1503,6 +1494,16 @@ static void report_reopened_tables(PrepareState& state) {
             state.reportCompatUse("reopened-dotted-table", i, std::format("[{}]", path));
 }
 
+// COMPAT(std-in-file-flags): the level of single files, which `[package] standard` states for the
+// package (mcpp#1125). `[build] cxxflags` and a target's have refused the word all along; these
+// entries took it unsaid.
+static void report_standard_in_file_flags(PrepareState& state) {
+    for (std::size_t i = 0; i < state.packages.size(); ++i)
+        for (auto const& entry : state.packages[i].manifest.buildConfig.globFlags)
+            if (auto it = std::ranges::find_if(entry.cxxflags, mcpp::manifest::starts_with_std_flag); it != entry.cxxflags.end())
+                state.reportCompatUse("std-in-file-flags", i, std::format("flags of `{}`: `{}`", entry.glob, *it));
+}
+
 // A C LIBRARY FROM THE GRAPH AND NO C++ ABI (mcpp#898). The graph replaced the
 // C library, no package supplies the C++ ABI, and a unit imports the standard
 // library module: the toolchain's C++ library is built against another C
@@ -1526,6 +1527,7 @@ static std::expected<void, std::string> step11_cxx_abi_supplier(PrepareState& st
 
 std::expected<void, std::string> phase11_scan(PrepareState& state) {
     report_reopened_tables(state);
+    report_standard_in_file_flags(state);
     auto needsStdModule = step11_scan_sources(state);
     if (!needsStdModule) return std::unexpected(needsStdModule.error());
     if (auto r = refuse_plugin_units_in_target(state); !r) return std::unexpected(r.error());

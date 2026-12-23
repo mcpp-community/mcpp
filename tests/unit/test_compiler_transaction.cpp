@@ -197,6 +197,60 @@ UTest two_missing_certified_objects_are_invalidated_in_one_admission{"CompilerTr
     expect(fatal(bool(tx::recover(second).value_or(false))));fs::remove(first.object);fs::remove(second.object);
     expect(fatal(bool(tx::admit_cached_outputs(t.root))));expect(!fs::exists(first.bmi));expect(!fs::exists(second.bmi));
 }};
+// A build directory that went through an archive of whole seconds (GNU tar's default format, a layer of
+// a container image) is the one its certificates name. Every build that needed a missing object of it
+// was refused.
+UTest whole_second_times_of_a_copied_directory_are_the_certified_ones{"CompilerTransaction/WholeSecondTimesOfACopiedDirectoryAreTheCertifiedOnes", [] {
+    Transaction t;configuration_outputs(t);auto a=t.prepare();expect(fatal(bool(a.prepare_backup())));t.completed(a);
+    // A time with a fraction, whatever the file system's clock gave the write.
+    const auto written=std::chrono::floor<std::chrono::seconds>(fs::last_write_time(t.bmi));
+    for(const auto& p:{t.bmi,t.object})fs::last_write_time(p,written+std::chrono::milliseconds(250));
+    expect(fatal(bool(a.publication())));expect(fatal(bool(a.retired(0))));
+    expect(fatal(bool(tx::recover(a).value_or(false))));
+    for(const auto& p:{t.bmi,t.object})fs::last_write_time(p,written);
+    expect(fatal(bool(tx::admit_cached_outputs(t.root))));
+    expect(fs::exists(t.bmi)&&fs::exists(t.object)) << "nothing is compiled again";
+    auto cached=tx::cached_result(t.slot,t.object);expect(fatal(cached&&*cached));expect(eq(**cached, 0));
+    fs::remove(t.object);
+    expect(fatal(bool(tx::admit_cached_outputs(t.root)))) << "a missing object is compiled again, not refused";
+    expect(!fs::exists(t.bmi)&&!fs::exists(tx::suffix(t.slot,".completed")));
+}};
+UTest outputs_the_compiler_did_not_leave_are_compiled_again{"CompilerTransaction/OutputsTheCompilerDidNotLeaveAreCompiledAgain", [] {
+    for(const bool missing:{false,true}) {
+        Transaction t;configuration_outputs(t);auto a=t.prepare();expect(fatal(bool(a.prepare_backup())));t.completed(a);
+        expect(fatal(bool(tx::recover(a).value_or(false))));
+        std::ofstream(t.bmi)<<"another file's bytes";
+        if(missing)fs::remove(t.object);
+        const auto admitted=tx::admit_cached_outputs(t.root);
+        expect(fatal(admitted.has_value())) << (admitted ? std::string() : admitted.error());
+        expect(!fs::exists(t.bmi)&&!fs::exists(t.object)&&!fs::exists(tx::suffix(t.slot,".completed")));
+        expect(!fs::exists(tx::suffix(t.bmi,".bak"))) << "bytes no compiler left are no baseline";
+    }
+}};
+// After admission the outputs are the build's: one that changes then is refused by name.
+UTest an_output_that_changes_during_the_build_is_refused_by_name{"CompilerTransaction/AnOutputThatChangesDuringTheBuildIsRefusedByName", [] {
+    Transaction t;configuration_outputs(t);auto a=t.prepare();expect(fatal(bool(a.prepare_backup())));t.completed(a);
+    expect(fatal(bool(tx::recover(a).value_or(false))));
+    fs::remove(t.object);std::ofstream(t.bmi)<<"another file's bytes";
+    const auto cached=tx::cached_result(t.slot,t.object);
+    expect(fatal(!cached));expect(cached.error().contains(tx::spelling(t.bmi))) << cached.error();
+}};
+// The compilers of a killed build outlive it for a moment and remove their temporary files while the
+// next build is admitted (e2e signals/1016).
+UTest a_file_that_goes_during_admission_is_no_state{"CompilerTransaction/AFileThatGoesDuringAdmissionIsNoState", [] {
+    Transaction t;configuration_outputs(t);
+    std::jthread compiler{[dir=t.object.parent_path()](std::stop_token stop) {
+        for(int round=0;!stop.stop_requested();++round) {
+            const auto left=dir/std::format("unit-{}.tmp",round%16);
+            std::error_code ec;
+            if(!fs::remove(left,ec))std::ofstream(left)<<"unfinished";
+        }
+    }};
+    std::string refused;
+    for(int round=0;round<4000&&refused.empty();++round)
+        if(auto admitted=tx::admit_cached_outputs(t.root);!admitted)refused=admitted.error();
+    expect(refused.empty())<<refused;
+}};
 UTest corrupt_or_foreign_certificate_cannot_authorize_admission_recovery{"CompilerTransaction/CorruptOrForeignCertificateCannotAuthorizeAdmissionRecovery", [] {
     Transaction t;configuration_outputs(t);auto a=t.prepare();expect(fatal(bool(a.prepare_backup())));t.completed(a);
     expect(fatal(bool(tx::recover(a).value_or(false))));fs::remove(t.object);

@@ -5,7 +5,7 @@ status: active
 
 # 发布形态的宿主语义：2026.12.22.1 的跨仓库修正
 
-**日期：** 2026-12-21 · **状态：** 已评审，2026.12.22.1 已发布，后续修正为 2026.12.22.2（修订 17） ·
+**日期：** 2026-12-21 · **状态：** 已实施：2026.12.22.1 与 2026.12.22.2 已发布，发布后的核对见[收尾与 CI 架构](2026-12-22-round-closing-and-ci-architecture-design.md)第 12 节（修订 18） ·
 **相关规范：** SPEC-004（§3.1.1 链接形态、§9 第 19 条、特性）、SPEC-014（打包）、SPEC-011（并发与等待的报告）、SPEC-016（目标、提供者与工具链载荷的数据）；
 mcpplibs.os 的 `docs/design.md`；openkal SPEC 第 11 条第 6 项（属主）与 `fs.h` 的 `KAL_INFO_EXECUTABLE` ·
 **相关用法：** docs/04、06、10、20、21、30、32 及其中文对照 ·
@@ -749,27 +749,27 @@ Android 14 的应用沙箱中 `/data` 可用约 13 GB，mcpp 读到 48.0 MB，�
 |---|---|---|---|---|
 | F1 | 合入 #1112 后取消 main 的 CI，运行 release.yml；资源出来后以 gitany 补 GitCode | B6 | 两处资源齐全 | ●（`v2026.12.22.1` 已发布，GitCode 已补） |
 | F2 | xim-pkgindex 的 mcpp 条目合入；重跑 main 的 CI | F1 | main 全绿，含「以最新发布构建本树」（V2） | ●（xim-pkgindex 提供 2026.12.22.1；main 的 CI 50893607948 全绿） |
-| F3 | 干净环境的验证 V1、V3、V8、V9、V12；mcpp-index 的 installed-template 检查 | F2 | 逐项记录结果 | ◐（clean room 11 项通过；余项随 2026.12.22.2） |
-| F4 | 以 speak-agent 评论并关闭 #1113、#1111、#1106；汇总报告 | F3 | — | ○ |
+| F3 | 干净环境的验证 V1、V3、V8、V9、V12；mcpp-index 的 installed-template 检查 | F2 | 逐项记录结果 | ●（[收尾与 CI 架构](2026-12-22-round-closing-and-ci-architecture-design.md)第 12.1 节） |
+| F4 | 以 speak-agent 评论并关闭 #1113、#1111、#1106；汇总报告 | F3 | — | ◐（随 2026.12.22.3） |
 
 **WP-H　mcpplibs/mcpp-index：升级到 2026.12.22.1 并清扫**
 
 | 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
 |---|---|---|---|---|
-| H1 | 一个 PR：`MCPP_VERSION` 与各处钉版移到 2026.12.22.1，并入 #1114 的「以任一发布清扫」；最低 mcpp 版本只在描述符需要时移动 | F2 | PR 的 CI 通过 | ◐（mcpp-index#1114；清扫可取候选 bundle：`mcpp_version = run:<编号>`） |
-| H2 | 全量清扫（各平台、gcc 与 llvm 两条 Linux 腿、ubuntu-26.04 分片）；逐项记录 #1114 的 A1 至 A4：打包分片、钩子、`mcpp.plugins`、无 xlings 的 `$HOME` | H1 | 全绿；或失败项定位为 mcpp 的缺陷并在本轮修正后重跑 | ◐（以 2026.12.22.1 清扫：失败归为 §5.13 的两项与两个上游已不存在的包；以 2026.12.22.2 的候选重扫） |
-| H3 | 结果写回 §2 与 #1114；合入；以 speak-agent 评论并关闭 #1114 的 mcpp 一侧 | H2 | — | ○ |
+| H1 | 一个 PR：`MCPP_VERSION` 与各处钉版移到 2026.12.22.1，并入 #1114 的「以任一发布清扫」；最低 mcpp 版本只在描述符需要时移动 | F2 | PR 的 CI 通过 | ●（mcpp-index#1114） |
+| H2 | 全量清扫（各平台、gcc 与 llvm 两条 Linux 腿、ubuntu-26.04 分片）；逐项记录 #1114 的 A1 至 A4：打包分片、钩子、`mcpp.plugins`、无 xlings 的 `$HOME` | H1 | 全绿；或失败项定位为 mcpp 的缺陷并在本轮修正后重跑 | ●（[收尾与 CI 架构](2026-12-22-round-closing-and-ci-architecture-design.md)第 12.3 节） |
+| H3 | 结果写回 §2 与 #1114；合入；以 speak-agent 评论并关闭 #1114 的 mcpp 一侧 | H2 | — | ◐（随 2026.12.22.3） |
 
 **WP-I　2026.12.22.2**（§5.13）
 
 | 任务 | 内容 | 依赖 | 完成的判据 | 状态 |
 |---|---|---|---|---|
-| I1 | openxlings/xlings#793：目录表随作用域重建；2026.12.22.1 | — | 消费者测试修正前红、修正后绿；标签与索引提供 | ◐（合入 2d660c92） |
-| I2 | openkal-org/openkal-musl 0.31.1；mcpp-index#1134 | — | routing-scratch 修正前红、修正后绿；索引提供 | ◐（合入 9b6bbfc，标签与 GitCode 已补） |
+| I1 | openxlings/xlings#793：目录表随作用域重建；2026.12.22.1 | — | 消费者测试修正前红、修正后绿；标签与索引提供 | ●（合入 2d660c92） |
+| I2 | openkal-org/openkal-musl 0.31.1；mcpp-index#1134 | — | routing-scratch 修正前红、修正后绿；索引提供 | ●（合入 9b6bbfc） |
 | I3 | openkal-org/openkal-image 0.8.5；GitCode；xim-pkgindex#2192；mcpp-index#1133 | — | 名字启动的参数用例；索引提供 | ● |
-| I4 | openkal-org/openkal-platform 0.33.8：openkal-musl 0.31.1 与 openkal-image 0.8.5 | I2、I3 | CI 通过；索引提供 | ◐ |
-| I5 | mcpp：libxlings `v2026.12.22.1`，缺省平台 0.33.8，`okrun@0.8.5`，用例 1202，ci-fresh-install 的 xlings 钉版，docs/50 | I1、I4 | `full` 集合全绿 | ◐ |
-| I6 | mcpp-index 以 I5 的候选 bundle 全量清扫，然后打标签 | I5 | 除上游已不存在的包外全绿 | ○ |
+| I4 | openkal-org/openkal-platform 0.33.8：openkal-musl 0.31.1 与 openkal-image 0.8.5 | I2、I3 | CI 通过；索引提供 | ●（openkal-platform#10） |
+| I5 | mcpp：libxlings `v2026.12.22.1`，缺省平台 0.33.8，`okrun@0.8.5`，用例 1202，ci-fresh-install 的 xlings 钉版，docs/50 | I1、I4 | `full` 集合全绿 | ●（mcpp#1123） |
+| I6 | mcpp-index 以 I5 的候选 bundle 全量清扫，然后打标签 | I5 | 除上游已不存在的包外全绿 | ●（[收尾与 CI 架构](2026-12-22-round-closing-and-ci-architecture-design.md)第 12.3 节） |
 
 **WP-G　独立的 PR**（不在发布的依赖链上，可在任何时候合入）
 

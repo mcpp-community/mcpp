@@ -402,7 +402,7 @@ normalize_for_publish(const std::filesystem::path&           packageDir,
                                                         {.insideWorkspace = true});
         if (!rawManifest) return std::unexpected(rawManifest.error().format());
         if (!rawManifest->package.standardDeclared && inh.standardDeclared) {
-            (*pkg)["standard"] = t::Value{eff.package.standard};
+            (*pkg)["standard"] = t::Value{mcpp::manifest::stated_standard(eff.package)};
             changed = true;
         }
 

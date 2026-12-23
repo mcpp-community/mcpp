@@ -286,6 +286,13 @@ void write_executable(const fs::path& file, std::string_view content);
 std::string_view xlings_handshake();
 fs::path stand_in_xlings(const fs::path& xlings_home, std::string_view body);
 void reuse_xlings(const fs::path& mcpp_home, const fs::path& xlings_home);
+// Both, for a home a case builds with: the stand-in runs `body`, and `[toolchain] default` is the one
+// `mcpp_home` already has (a first build persisted it), else the gcc this machine holds, since the
+// stand-in installs nothing but what a case asks for.
+void reuse_stand_in(const fs::path& mcpp_home, const fs::path& xlings_home, std::string_view body);
+// The store and the runtime contract such a build reads, in the stand-in's home `xlings_home`: the
+// machine's payloads, linked, and the shared home's default SubOS.
+void stand_in_store(const fs::path& xlings_home);
 inline const std::pair<std::string, std::optional<std::string>> reusing{"MCPP_XLINGS_PROVIDER", std::nullopt};
 // A program the case built or wrote, run in `cwd` (a minute at most).
 e2e::outcome run(const fs::path& program, std::vector<std::string> args = {}, const fs::path& cwd = {},

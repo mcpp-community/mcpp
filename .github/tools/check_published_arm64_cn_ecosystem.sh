@@ -32,17 +32,21 @@ unset LD_LIBRARY_PATH LD_PRELOAD MCPP_TOOLCHAIN
 "$xl" config --mirror CN
 "$xl" update
 "$xl" install "mcpp@$version" -g -y -u
-MCPP="$base/data/xpkgs/xim-x-mcpp/$version/bin/mcpp"
+# The program is one ok package for every system; the name on PATH is a link to the okrun of this
+# architecture, which starts it. The bytes are the package's, the architecture is the runner's.
+MCPP="$base/subos/current/bin/mcpp"
+package="$base/data/xpkgs/xim-x-mcpp/$version/mcpp.okb"
+[[ -f "$package" ]] || { echo "mcpp not installed: $package"; exit 1; }
 [[ -x "$MCPP" ]] || { echo "mcpp not executable: $MCPP"; exit 1; }
 export MCPP
 "$MCPP" --version | tee "$work/mcpp-version.txt"
 got=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$work/mcpp-version.txt" | head -1)
 [[ "$got" == "$version" ]] || { echo "unexpected mcpp version $got"; exit 1; }
-sha256sum "$MCPP" > "$work/mcpp-binary.sha256"
-[[ "$(sha256sum "$MCPP" | cut -d ' ' -f 1)" == "${CN_EXPECTED_BINARY_SHA:?CN archive identity required}" ]] || exit 1
+sha256sum "$package" > "$work/mcpp-binary.sha256"
+[[ "$(sha256sum "$package" | cut -d ' ' -f 1)" == "${CN_EXPECTED_BINARY_SHA:?CN archive identity required}" ]] || exit 1
 "$MCPP" self config --mirror CN
 # No default setter or explicit install may conceal the engine's ARM64 default.
-[[ "$(file -b "$MCPP")" == *"ARM aarch64"* ]] || exit 1
+[[ "$(file -bL "$MCPP")" == *"ARM aarch64"* ]] || exit 1
 case "$(uname -m)" in
  x86_64) native=x86_64-linux-gnu ;;
  aarch64) native=aarch64-linux-gnu ;;

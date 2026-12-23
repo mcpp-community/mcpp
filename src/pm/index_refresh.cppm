@@ -36,6 +36,7 @@
 export module mcpp.pm.index_refresh;
 
 import std;
+import mcpp.config;
 import mcpp.toolchain.platform;
 import mcpp.pm.dep_spec;
 import mcpp.pm.index_route;
@@ -58,11 +59,22 @@ RefreshDecision decide_for_dependency(const IndexRoute&               route,
 // nothing for the others, so callers use this to skip the sync entirely.
 bool routes_to_builtin(const IndexRoute& route, const DependencySpec& spec);
 
+// `lookup_descriptor`, asked once more after a refresh when the miss is one the
+// shared registry could cure and the policy allows it: a package already on
+// disk costs no network, and a home without an index gets it here (SPEC-010 §5,
+// rule 1). For a command whose whole answer is one package: `mcpp add`, the
+// template of `mcpp new`. A refresh that failed is reported, and the miss is
+// answered as it was.
+Lookup lookup_or_refresh(const IndexRoute&                         route,
+                         const std::vector<DependencyCoordinate>& candidates,
+                         const mcpp::config::GlobalConfig&         cfg,
+                         std::string_view                          subject);
+
 } // namespace mcpp::pm
 
 module :private;
 
-import mcpp.config;
+import mcpp.diag;
 import mcpp.log;
 import mcpp.pm.dependency_selector;   // legacy_bare_candidates
 import mcpp.pm.index_contract;
@@ -112,6 +124,20 @@ std::vector<DependencyCoordinate> coords_of(std::string_view depKey,
 }
 
 } // namespace
+
+Lookup lookup_or_refresh(const IndexRoute&                         route,
+                         const std::vector<DependencyCoordinate>& candidates,
+                         const mcpp::config::GlobalConfig&         cfg,
+                         std::string_view                          subject)
+{
+    auto found = lookup_descriptor(route, candidates);
+    if (found.hit || !found.error.empty() || !found.conclusive || !coords_route_to_builtin(route, candidates))
+        return found;
+    const auto env = mcpp::config::make_xlings_env(cfg);
+    const auto decision = decide_for_miss(policy_for(cfg), env, subject);
+    if (auto refreshed = apply(decision, env); !refreshed) mcpp::diag::warning("pm", refreshed.error());
+    return decision.shouldRefresh ? lookup_descriptor(route, candidates) : found;
+}
 
 RefreshDecision decide_for_dependency(const IndexRoute&               route,
                                       std::string_view                depKey,

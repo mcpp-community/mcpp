@@ -162,8 +162,24 @@ FlagOrigins flag_origins(const BuildPlan& plan, std::string_view unit) {
         for (auto inc : cu.localIncludeDirsSystem) includes.insert("-isystem" + inc.make_preferred().string());
         for (auto inc : cu.localIncludeDirsAfter) includes.insert("-idirafter" + inc.make_preferred().string());
         const auto words = joined(inv.arguments);
+        // The compiler takes the last standard of the line; each says whose it is, and why this
+        // unit has it.
+        const auto is_standard = [](const std::string& w) { return w.starts_with("-std=") || w.starts_with("/std:"); };
+        const auto taken = isC ? words.size() : static_cast<std::size_t>(std::ranges::distance(
+            words.begin(), std::ranges::find_last_if(words, is_standard).begin()));
         for (std::size_t i = 0; i < words.size(); ++i) {
             const auto& w = words[i];
+            if (!isC && is_standard(w)) {
+                if (i < taken) u.words.push_back({ w, "engine", "the graph's standard; the later word takes its place" });
+                else if (cu.atOwnStandard)
+                    u.words.push_back({ w, "package", std::format("{}: [package] standard; this unit touches no module", cu.packageName) });
+                else if (ownSet.contains(w)) u.words.push_back({ w, "package", std::format("{}: its file flags", cu.packageName) });
+                else if (!cu.ownStandard.empty())
+                    u.words.push_back({ w, "engine", std::format("the graph's standard, which every unit that provides or imports a "
+                                                                 "module has; {} states {}", cu.packageName, cu.ownStandard) });
+                else u.words.push_back({ w, "engine", "the graph's standard, the root package's" });
+                continue;
+            }
             if (i == 0) { u.words.push_back({ w, "compiler", layers.toolchainName }); continue; }
             if (w == "-c" || w == inv.file || w.starts_with("-o ")) continue;
             // The defines the engine gives every unit of a target travel with

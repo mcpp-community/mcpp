@@ -2102,8 +2102,12 @@ Do not configure the C++ standard via `build.cxxflags = ["-std=..."]`. Instead u
 standard = "c++26"
 ```
 
-mcpp applies the same standard to ordinary C++ compilation, module scanning,
-`compile_commands.json`, and the standard library BMI build for `import std`.
+The statement reaches the compile command, the module scan and
+`compile_commands.json` of every unit of the package; the units that use modules,
+and the standard library BMI build for `import std`, have the root package's
+([04 — mcpp.toml](04-mcpp-toml.md) §2.1). A `-std=` among the `cxxflags` of a
+`flags = [{ glob = ... }]` entry is deprecated: it states for single files what
+the key states for the package.
 
 **glob exclusion** (`!` prefix, mcpp 0.0.4+):
 

@@ -1,6 +1,6 @@
 [package]
 name        = "mcpp"
-version     = "2026.12.22.2"
+version     = "2026.12.22.3"
 description = "Modern C++ build & package management tool"
 license     = "Apache-2.0"
 authors     = ["mcpp-community"]
@@ -65,9 +65,12 @@ nlohmann.json = "3.12.0"
 # library's old package of the same module names, never both.
 mcpplibs.mwrap = { version = "2026.12.17.1", features = ["libc", "zlib", "zstd", "xz"] }
 mcpplibs.os = "0.4.19"
+# Where each system keeps its trusted roots, for the git a machine without one is given.
+mcpplibs.tinyhttps = "0.3.8"
 # xlings as a library: the provider's in-process transport (design 2026-12-18 D4, D5). Its own
 # packages (base's luban.*, xlings' modules) are its transitive dependencies, never named here.
-xlings.libxlings = { git = "https://github.com/openxlings/xlings", tag = "v2026.12.22.1" }
+# The commit of release 2026.12.22.2.
+xlings.libxlings = { git = "https://github.com/openxlings/xlings", rev = "d9332e0754eb6e46aaadc57fb49a44040ac596fe" }
 
 # The packages under modules/, linked into this binary; [workspace] members lets -p and
 # `mcpp test` address them, these path dependencies make them importable.
