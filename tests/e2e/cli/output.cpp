@@ -517,13 +517,16 @@ E2E output_machine{"output-machine", s::home_fixture, resource{"machine"}, [] {
         auto c = s::mcpp_command({"build"}, h.dir());
         auto build = s::process::start({.argv = c.argv, .cwd = h.dir(), .env = c.env});
         const auto last_result = h.at("target/.last-result.json");
-        for (int i = 0; i < 500; ++i) {
+        bool running = false;
+        // A plan is made first, on a machine that runs other cases: ten seconds were not enough there.
+        for (int i = 0; i < 6000 && !running; ++i) {
             std::error_code ec;
-            if (fs::is_regular_file(last_result, ec) && s::read_file(last_result).contains("\"status\": \"running\"")) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds{20});
+            running = fs::is_regular_file(last_result, ec) && s::read_file(last_result).contains("\"status\": \"running\"");
+            if (!running) std::this_thread::sleep_for(std::chrono::milliseconds{20});
         }
         build.signal(s::sig::terminate);
         const int rc = build.wait();
+        expect(fatal(running)) << "H: the build recorded no start: this part measured nothing\n" << build.piped();
         {
             const auto last = s::json_file(last_result)["data"];
             expect(fatal(last["status"] == "cancelled")) << "H: the interrupted build left no cancelled record (rc=" << rc << ")\n" << last.dump() << "\n" << build.piped();

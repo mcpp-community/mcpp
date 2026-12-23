@@ -77,6 +77,7 @@ import mcpp.ui;
 import mcpp.ui.terminal;   // a streamed launch envelope is the protocol stream's last line
 import mcpp.toolchain.msvc_coroutines;
 import mcpp.build.progress;
+import mcpp.build.graph_run;
 import mcpp.libs.copy;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
@@ -490,7 +491,7 @@ engine_declined_because(const std::optional<EngineIdentity>& recorded,
 export struct BuildCacheEntry {
     std::string targetTriple;    // "" for default target
     std::string outputDir;
-    std::string ninjaProgram;
+    std::string ninjaProgram;    // what ran the graph: graph_run::kCarried, or the machine's program
     std::string fingerprint;     // outputDir basename
     std::string runtimeEnvKey;   // "-" means intentionally empty; "" means old cache
     std::string runtimeEnvValue;
@@ -2749,6 +2750,13 @@ export bool dep_sources_newer_than(const std::vector<DepSourceRoot>& depSourceRo
 }
 
 
+// A graph as the build that recorded it ran it: a project that builds with the machine's ninja
+// (`[build] allow_host_tools`) states it in its manifest, which a fast path does not read.
+mcpp::build::graph_run::Graph recorded_graph(const std::filesystem::path& outputDir, std::string graphFile,
+                                             const std::string& ninjaProgram) {
+    return {outputDir, std::move(graphFile), ninjaProgram == mcpp::build::graph_run::kCarried ? "" : ninjaProgram};
+}
+
 // mcpp#225: run ninja quietly against an already-verified-fresh build.ninja.
 // Shared by try_fast_build (which just reports "Finished" on success) and
 // try_fast_run (which goes on to locate + exec a binary). Returns nullopt
@@ -2772,32 +2780,7 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
     // Read as it runs, into this directory's report, unless nothing is to be
     // shown (build progress design 2026-09-29, §6.1).
     const bool reporting = !mcpp::ui::is_quiet();
-    std::vector<std::string> argv{ninjaProgram};
-    if (!verbose && !reporting) argv.push_back("--quiet");
-    argv.push_back("-C");
-    argv.push_back(outputDir.string());
-    if (const auto graph = ninjaPath.lexically_relative(outputDir).generic_string(); graph != "build.ninja") {
-        argv.push_back("-f");
-        argv.push_back(graph);
-    }
-    if (verbose) argv.push_back("-v");
-    // MCPP_NINJA_DEBUG: append ninja's own `-d` topics. The one instrument that
-    // works on a process nobody can attach to.
-    //
-    // A ninja that spins with no command running has been observed three times
-    // in fresh sandboxes, and neither gdb nor perf can reach it there
-    // (ptrace_scope=1, perf_event_paranoid=4); making gdb its parent stops the
-    // spin happening at all. `-d explain` prints the dirtiness decision as it
-    // is made, so a ninja re-deciding the same edge names that edge in its own
-    // output — which is readable from the log the runner already captures.
-    //
-    // Unset by default and unset in CI. It changes nothing but ninja's
-    // verbosity, and it is spelled as a topic list rather than a boolean so
-    // that `-d stats` and `-d keeprsp` are reachable without another variable.
-    if (auto topics = mcpp::invocation::get("MCPP_NINJA_DEBUG")) {
-        argv.push_back("-d");
-        argv.push_back(*topics);
-    }
+    const auto graph = recorded_graph(outputDir, ninjaPath.lexically_relative(outputDir).generic_string(), ninjaProgram);
 
     std::vector<std::pair<std::string, std::string>> childEnv;
     if (runtimeEnvKey == "@env") {
@@ -2846,11 +2829,6 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
     childEnv.emplace_back(std::string(mcpp::build::record::kUsageEnv), mcpplibs::os::fs::utf8(usageFile));
     const auto compilerStopped=[&] {return compilerRun&&compilerRun->failed();};
     auto t0 = std::chrono::steady_clock::now();
-    // capture_exec merges stderr into the captured output (replacing `2>&1`),
-    // so is_stale_ninja_failure / filter_ninja_output still see ninja errors.
-    std::string out;
-    int status = 0;
-    bool reported = false;
     const auto prefixes = read_ninja_command_prefixes(ninjaPath);
     // The directory keeps the BMI cutoff its graph was written with; the
     // environment states another for this run (mcpp.buildopt.keep).
@@ -2862,47 +2840,30 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
     }
     // The scan pass comes first here as on the full path (build wall-time
     // plan, W2): the same passes, so the same counts.
-    std::optional<std::vector<std::string>> scanArgv;
-    {
+    const bool scans = [&] {
         std::ifstream in(ninjaPath, std::ios::binary);
-        std::string text{std::istreambuf_iterator<char>(in), {}};
-        if (text.find("\nbuild " + std::string(mcpp::build::kScannedGoal) + " : phony")
-            != std::string::npos) {
-            scanArgv = argv;
-            scanArgv->push_back(std::string(mcpp::build::kScannedGoal));
-        }
-    }
-    if (reporting) {
-        mcpp::build::progress::Build report(stateDir);
-        mcpp::build::NinjaRun run;
-        if (scanArgv)
-            run = mcpp::build::run_ninja_reporting(*scanArgv, childEnv, std::chrono::milliseconds{0},
-                                                   report, verbose, prefixes,
-                                                   mcpp::build::progress::PassKind::Scan,compilerStopped);
-        // A failed scan ends the build with its own output.
-        if (run.exitCode == 0 && !run.timedOut)
-            run = mcpp::build::run_ninja_reporting(argv, childEnv, std::chrono::milliseconds{0},
-                                                   report, verbose, prefixes,
-                                                   mcpp::build::progress::PassKind::Work,compilerStopped);
-        out = std::move(run.output);
-        status = run.exitCode;
-        reported = run.reported;
-        // A stale graph is not this build's outcome: the full path plans
-        // again and builds, and reports the packages then.
-        if (status == 0 || reported || !is_stale_ninja_failure(out)) {
-            mcpp::build::progress::keep_ran(stateDir, logMark, usageFile, &report);
-            report.finish(status == 0);
-        }
-    } else {
-        // Nobody reads this ninja's progress: it reports no action start
-        // (build progress design 2026-09-29, §6.4).
-        childEnv.emplace_back(std::string(mcpp::build::progress::kStartsEnv), "");
-        mcpp::run::RunResult r;
-        if (scanArgv) r = mcpp::run::execute(*scanArgv,{.env=childEnv,.should_stop=compilerStopped});
-        if (r.exit_code == 0) r = mcpp::run::execute(argv,{.env=childEnv,.should_stop=compilerStopped});
-        out = std::move(r.output);
-        status = r.exit_code;
-        if (status == 0 || !is_stale_ninja_failure(out)) mcpp::build::progress::keep_ran(stateDir, logMark, usageFile, nullptr);
+        const std::string text{std::istreambuf_iterator<char>(in), {}};
+        return text.contains("\nbuild " + std::string(mcpp::build::kScannedGoal) + " : phony");
+    }();
+    std::optional<mcpp::build::progress::Build> report;
+    if (reporting) report.emplace(stateDir);
+    const auto run_pass = [&](std::vector<std::string> goals, mcpp::build::progress::PassKind kind) {
+        return mcpp::build::run_graph(graph, {.goals = std::move(goals), .verbose = verbose, .env = childEnv,
+                                              .should_stop = compilerStopped},
+                                      report ? &*report : nullptr, prefixes, kind);
+    };
+    mcpp::build::NinjaRun run;
+    if (scans) run = run_pass({std::string(mcpp::build::kScannedGoal)}, mcpp::build::progress::PassKind::Scan);
+    // A failed scan ends the build with its own output.
+    if (run.exitCode == 0 && !run.timedOut) run = run_pass({}, mcpp::build::progress::PassKind::Work);
+    const std::string out = std::move(run.output);
+    const int status = run.exitCode;
+    const bool reported = run.reported;
+    // A stale graph is not this build's outcome: the full path plans again and
+    // builds, and reports the packages then.
+    if (status == 0 || reported || !is_stale_ninja_failure(out)) {
+        mcpp::build::progress::keep_ran(stateDir, logMark, usageFile, report ? &*report : nullptr);
+        if (report) report->finish(status == 0);
     }
     const auto bmiRun = mcpp::buildopt::keep::run_end(outputDir);
     for (auto const& line : mcpp::buildopt::keep::summary(bmiRun))
@@ -2924,7 +2885,7 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
         // --verbose); what remains is the advice below.
         if (!reported) mcpp::ui::error("build failed");
         if (!reported && !(reporting && verbose))
-            mcpp::ui::block(verbose ? out : mcpp::build::failure_diagnostics(out, prefixes, status, ninjaProgram));
+            mcpp::ui::block(verbose ? out : mcpp::build::failure_diagnostics(out, prefixes, status, graph.program));
         // Read from the RAW output, not from `diagnostics`: the filter drops
         // command lines, and a future filter change must not be able to
         // silently remove the advice along with them.
@@ -7710,10 +7671,7 @@ fast_test_plan(const std::filesystem::path& projectRoot, const TestOptions& test
     }
     if (runs.empty()) return declined("no recorded test matches the filter");
     {
-        std::vector<std::string> argv{admitted->ninjaProgram, "-C", outputDir.string(), "-f", graphFile, "-n"};
-        argv.insert(argv.end(), goals.begin(), goals.end());
-        auto dry = mcpp::run::execute(argv, {});
-        if (dry.exit_code != 0 || dry.output.find("no work to do") == std::string::npos)
+        if (!mcpp::build::graph_run::up_to_date(recorded_graph(outputDir, graphFile, admitted->ninjaProgram), goals))
             return declined("ninja has work to do for the selected tests");
     }
 

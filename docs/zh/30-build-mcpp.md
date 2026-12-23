@@ -1127,7 +1127,7 @@ import mcpp.core;   // 与 `import mcpp;` 导出相同的符号
 | `mcpp::tool_env()` | 引擎运行这些工具时使用的环境变量，每行一个 `KEY=value`（MSVC ABI 上为 `INCLUDE`、`LIB`、`PATH`） |
 | `mcpp::toolset_identity()` | 不含路径的工具链标识，例如 `msvc 14.44.35207; sdk 10.0.26100.0` 或 `clang 22.1.8` |
 | `mcpp::msvc_instance_dir()` | MSVC 工具集所属的 Visual Studio 实例；受管工具集为空 |
-| `mcpp::ninja_program()` | mcpp 自己运行的 ninja |
+| `mcpp::ninja_program()` | 供外部构建系统使用的 ninja 程序：mcpp home 中的那一个；`[build] allow_host_tools` 准许时为机器的 |
 | `mcpp::cxx_runtime()` | 程序的 C++ 运行时契约：`self-contained`、`toolchain-coupled` 或 `host-coupled` |
 | `mcpp::msvc_crt_linkage()` | MSVC ABI 上为 `static`（`/MT`）或 `dynamic`（`/MD`），即 `place-dlls` 读取的值 |
 

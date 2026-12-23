@@ -148,6 +148,8 @@ struct StatusLine {
     std::string_view text;     // the description, or the command under -v
 };
 std::optional<StatusLine> parse_status(std::string_view line);
+// The environment a ninja program writes such lines under.
+std::vector<std::pair<std::string, std::string>> status_environment();
 
 // One step of ninja's log: its entries share start, end and command hash.
 struct LogStep {
@@ -269,7 +271,7 @@ public:
     void set_record(Record record);
     bool has_record() const;
 
-    // The environment ninja runs with: NINJA_STATUS and the start file.
+    // What the commands of the graph are given: the start file and the actions' progress.
     std::vector<std::pair<std::string, std::string>> environment() const;
     // One ninja invocation, of the kind `kind` (see PassKind).
     void pass_begin(PassKind kind = PassKind::Work);
@@ -1649,13 +1651,15 @@ bool Build::has_record() const {
     return impl_->record.has_value();
 }
 
-std::vector<std::pair<std::string, std::string>> Build::environment() const {
+std::vector<std::pair<std::string, std::string>> status_environment() {
     // CLICOLOR_FORCE=0 keeps ninja stripping escape sequences from the
     // commands' output, which is what tells its own status lines from a
     // nested ninja's (see kStatusFormat).
-    return {{"NINJA_STATUS", std::string(kStatusFormat)},
-            {"CLICOLOR_FORCE", "0"},
-            {std::string(kStartsEnv), (impl_->dir / kStartsFile).string()},
+    return {{"NINJA_STATUS", std::string(kStatusFormat)}, {"CLICOLOR_FORCE", "0"}};
+}
+
+std::vector<std::pair<std::string, std::string>> Build::environment() const {
+    return {{std::string(kStartsEnv), (impl_->dir / kStartsFile).string()},
             {std::string(action_progress::kRootEnv), mcpplibs::os::fs::utf8(impl_->progressDir)},
             {std::string(action_progress::kFileEnv), ""}};
 }

@@ -21,6 +21,12 @@
   an okrun without it refuses the image before any of it runs and names the update. A file an image creates
   has the execute permission it was created with, and an image starts a program by the program's own name,
   which the coreutils of Ubuntu 26.04 require (xlings#788).
+- mcpp runs a build's graph itself: ninja is a library it links (the ninja of mcpp-community/ninja,
+  `import ninja;`), where it was a program mcpp started. Each command is a unit of mcpp's own, ended with it,
+  and what an interrupted step had begun to write is removed before mcpp ends. What a build prints, the
+  graph and its logs are as before: a build directory is continued by either, and `[build] allow_host_tools =
+  ["ninja"]` still builds with the machine's. Build programs are told of the ninja program of the home as
+  before, and a home without it builds (SPEC-011 §5, SPEC-010 §5).
 - On Windows a read-only file that mcpp writes again is replaced, as on the other systems (openkal-windows
   0.24.6). An `mcpp.lock` its owner made read-only is still refused.
 - An upgrade of mcpp installs no okrun for a registry whose entry is 0.8.5 or later. The built-in data
@@ -65,9 +71,12 @@
 - A command that answers with a document has the document alone on its standard output while another command
   uses the home. A line of the wait stood before the JSON of `mcpp self env --format json`, which an editor
   reads; the wait is now said on standard error as any other (`Waiting for ...`), and not in quiet output.
-- Commands run at once in one home no longer wait for each other to state what is stated already. The
-  registry's runtime was stated before every build and its whole configuration written again under the
-  registry's lock (libxlings 2026.12.23.1).
+- A build with nothing to install waits for no other command of the home (mcpp#1130). Every build stated the
+  registry's C runtime under the turn of the installs, which another project's install holds for as long as
+  it downloads, and the registry's whole configuration was written again. What is in force is read, and
+  states nothing (SPEC-011 §6). Two versions of mcpp in one home no longer change the registry's entry back
+  and forth, each time under the registry's lock: an entry that serves stands as a release at least as new
+  laid it out, and bringing one forward is left to a run that finds the registry free.
 - After the machine stopped during a build, the configuration builds again. The records and outputs of the
   last seconds are empty then, and every build ended with "cannot retire the compiler reservation" or, after
   `mcpp clean`, with "missing or invalid prepared compiler transaction", until `.mcpp/` was removed by hand. A

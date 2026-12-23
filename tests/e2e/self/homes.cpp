@@ -5,9 +5,11 @@
 // vendored xlings, is retired with it (design 2026-12-18 D4): self/provider states what replaced it.
 import std;
 import mcpplibs.mtest;
+import mcpplibs.os.fs;
 import mcpp.test.support;
 
 using namespace mcpplibs::mtest;
+using os_lock = mcpplibs::os::fs::lock;
 namespace s = mcpp::test::support;
 namespace fs = std::filesystem;
 
@@ -306,11 +308,75 @@ E2E homes{"homes", s::home_fixture, [] {
         const auto asked = [&](std::string_view version) {
             const registry_with_entry had(work / version, version, every);
             const auto r = app.mcpp({"build"}, had.options());
+            expect(s::lacks(s::text(r), "ninja missing")) << "a build was refused for a program it does not run: " << s::text(r);
             expect(fatal(e2e::contains(had.stated(), had.entry.generic_string()))) << version << ": the registry lost its entry: " << had.stated() << s::text(r);
             return fs::exists(had.entry.parent_path().parent_path().parent_path() / ".pinned-attempt");
         };
         expect(asked("0.0.1")) << "an entry below the floor is not replaced";
         expect(!asked("0.99.0")) << "an okrun was asked for though the entry serves";
+    };
+    "a build with nothing to install waits for no other command of the home"_test[s::gcc] = [] {
+        // mcpp#1130: this program holds the turn of the installs and the registry's own lock, as an install does
+        // for as long as it downloads. What a project needs is there: its builds, planned in full or replayed,
+        // its tests and its runs end, though they may not wait.
+        const s::project app(s::case_dir() / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\nlinux = \"gcc@16.1.0\"\n"},
+                                                     {"src/main.cpp", "int main() { return 0; }\n"},
+                                                     {"tests/one.cpp", "int main() { return 0; }\n"}});
+        for (const auto* command : {"build", "test"})
+            expect(fatal(e2e::succeeded(app.mcpp({command})))) << command << " does not succeed before anything is held";
+        std::vector<std::pair<std::string, e2e::outcome>> ran;
+        const auto registry = s::shared_home() / "registry";
+        {
+            const auto turn = os_lock::acquire(registry / "subos/.mcpp-state.lock", os_lock::kind::exclusive, true);
+            const auto lock = os_lock::acquire(registry / ".xlings.lock", os_lock::kind::exclusive, true);
+            expect(fatal(turn.has_value() && lock.has_value())) << "the home's locks could not be held";
+            const auto without_waiting = [&](std::string what, std::vector<std::string> args) {
+                args.insert(args.end(), {"--lock-wait", "0"});
+                ran.emplace_back(std::move(what), app.mcpp(std::move(args), {.timeout = std::chrono::minutes{2}}));
+            };
+            without_waiting("a replayed build", {"build"});
+            app.remove("target");
+            without_waiting("a build planned in full", {"build"});
+            without_waiting("a run", {"run"});
+            without_waiting("a test", {"test"});
+        }
+        for (const auto& [what, r] : ran)
+            expect(e2e::succeeded(r) && s::lacks(r.err, "Waiting")) << what << " waited:\n" << s::text(r);
+    };
+    "an entry a later mcpp gave the registry stands, and one to be brought forward waits for nobody"_test[s::unix_shell] = [] {
+        // Two mcpp share a registry: the entry and the names a release at least this one's laid out are left
+        // alone. Those of an earlier one are brought forward, by a run that finds the registry free (mcpp#1130).
+        const auto work = s::case_dir();
+        const s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
+        const registry_with_entry had(work / "home", "0.99.0", row("0.99.0"));
+        // The tools of a home are there: this case is about the entry alone.
+        const auto defaults = s::read_file(s::repository() / "modules/toolchain-model/data/builtin.toml");
+        for (const auto& [tool, program] : {std::pair{"patchelf", "bin/patchelf"}, std::pair{"ninja", "ninja"}}) {
+            std::smatch version;
+            expect(fatal(std::regex_search(defaults, version, std::regex{std::format("\"{}@([^\"]+)\"", tool)}))) << tool;
+            s::write_executable(had.home / "registry/data/xpkgs" / std::format("xim-x-{}", tool) / version[1].str() / program, "#!/bin/sh\n");
+        }
+        const auto laid_out_by = [&](std::string_view release) {
+            auto record = nlohmann::json::parse(had.stated());
+            record["layout"] = release;
+            s::project(had.home, {{"registry/.mcpp-registry.json", record.dump(2) + "\n"}});
+        };
+        (void)app.mcpp({"self", "init"}, had.options());   // makes the registry
+        laid_out_by("2099.1.1.1");
+        (void)app.mcpp({"self", "init"}, had.options());
+        expect(e2e::contains(had.stated(), "2099.1.1.1")) << had.stated();
+        laid_out_by("2026.12.18.1");
+        {
+            const auto lock = os_lock::acquire(had.home / "registry/.xlings.lock", os_lock::kind::exclusive, true);
+            expect(fatal(lock.has_value()));
+            auto o = had.options();
+            o.env.emplace_back("MCPP_LOCK_WAIT", "0");
+            const auto r = app.mcpp({"self", "init"}, o);
+            expect(e2e::succeeded(r) && s::lacks(r.err, "Waiting")) << s::text(r);
+            expect(e2e::contains(had.stated(), "2026.12.18.1")) << "what was not done is recorded: " << had.stated();
+        }
+        (void)app.mcpp({"self", "init"}, had.options());
+        expect(s::lacks(had.stated(), "2026.12.18.1")) << "the registry was not brought forward: " << had.stated();
     };
     "a wait for the registry is said, and not among a command's answer"_test[s::unix_shell][s::python3] = [] {
         // Another program holds the registry while mcpp brings it forward to this release's statement. A

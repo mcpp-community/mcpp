@@ -28,6 +28,7 @@ import mcpplibs.os.fs;          // the usage file's spelling for the executor
 import mcpp.ui;
 import mcpp.log;
 import mcpp.build.progress;
+import mcpp.build.graph_run;
 
 export namespace mcpp::build {
 
@@ -58,11 +59,11 @@ void report_failed_drive(const BuildError& error);
 // database it prints, whose argument lists name these files.
 void write_module_maps(const BuildPlan& plan);
 
-// The ninja mcpp runs for a toolchain: the sandbox-local ninja beside the
-// toolchain when there is one, else `ninja` from PATH. One answer for the
-// engine's own builds and for the build information (#734 E2).
+// The ninja program a build program is told of (`MCPP_NINJA`): the
+// sandbox-local ninja beside the toolchain when there is one, else `ninja`
+// from PATH. mcpp's own graphs are run by the ninja it carries
+// (mcpp.build.graph_run).
 std::string ninja_program_for(const mcpp::toolchain::Toolchain& tc);
-std::string ninja_not_found_advice(const mcpp::toolchain::Toolchain& tc);
 
 // Helper exposed for testing / debugging
 std::string emit_ninja_string(const BuildPlan& plan);
@@ -98,27 +99,25 @@ std::string failure_diagnostics(std::string_view output,
 // How a ninja that named no failed step ended, one line; empty for status 0.
 std::string ninja_exit_note(int exitCode, std::string_view ninjaProgram);
 
-// One ninja run read line by line into its build's report (build progress
-// design 2026-09-29, §6.1). `argv` must not carry `--quiet`: the status lines
-// are the report's clock. A failed step is reported when ninja prints it: its
-// package's line, `error: build failed` once per command, and the step's
-// diagnostics filtered as `filter_ninja_output` filters them (every line
-// under `verbose`, which also prints each step as `[f/t] <command>`).
+// One run of a graph into its build's report (build progress design
+// 2026-09-29, §6.1), which the steps that end pace. A failed step is reported
+// when it fails: its package's line, `error: build failed` once per command,
+// and the step's diagnostics filtered as `filter_ninja_output` filters them
+// (every line under `verbose`, which also prints each step as
+// `[f/t] <command>`). Without a report nobody reads the run's progress: only
+// its text is kept.
 struct NinjaRun {
     int         exitCode   = 0;
     bool        timedOut   = false;
-    std::string output;             // every line ninja wrote
+    std::string output;             // every line of the run
     bool        reported   = false; // a failed step was reported as it failed
 };
-NinjaRun run_ninja_reporting(const std::vector<std::string>& argv,
-                             std::vector<std::pair<std::string, std::string>> env,
-                             std::chrono::milliseconds deadline,
-                             mcpp::build::progress::Build& progress,
-                             bool verbose,
-                             std::span<const std::string> commandPrefixes,
-                             mcpp::build::progress::PassKind kind =
-                                 mcpp::build::progress::PassKind::Work,
-                             const std::function<bool()>& shouldStop = {});
+NinjaRun run_graph(const mcpp::build::graph_run::Graph& graph,
+                   mcpp::build::graph_run::Options options,
+                   mcpp::build::progress::Build* report,
+                   std::span<const std::string> commandPrefixes,
+                   mcpp::build::progress::PassKind kind =
+                       mcpp::build::progress::PassKind::Work);
 
 // The goal of the scan pass (build wall-time plan, W2): the dyndep file of
 // every unit whose scan waits on no action. Present in build.ninja when the
@@ -1051,39 +1050,23 @@ std::vector<std::string> windows_executable_link_flags(const BuildPlan& plan, bo
 // COMPAT(unmatched-exact-export): such a name was dropped without a word
 // before 2026.11.27.1. Until the row's floor it is reported, and from the floor
 // it fails the build.
-// WHAT EACH LINK READ (SPEC-004 §8.1), as ninja keeps it: the link's dependency
-// file is read into `.ninja_deps` and removed, so it is asked of ninja, once,
-// for the artifacts a build is about to validate. An artifact whose link
+// WHAT EACH LINK READ (SPEC-004 §8.1), as the graph's log keeps it: the link's
+// dependency file is read into `.ninja_deps` and removed, so the log is asked,
+// once, for the artifacts a build is about to validate. An artifact whose link
 // reports nothing is absent.
 mcpp::build::runtime_validation::LinkInputs
-link_inputs(const BuildPlan& plan, const std::string& ninjaProgram,
+link_inputs(const BuildPlan& plan, const mcpp::build::graph_run::Graph& graph,
             const mcpp::build::runtime_validation::ArtifactSnapshot& artifacts) {
     mcpp::build::runtime_validation::LinkInputs out;
-    if (artifacts.empty() || ninjaProgram.empty()) return out;
-    std::vector<std::string> argv{ninjaProgram, "-C", plan.outputDir.string(), "-f", plan.graphFile, "-t", "deps"};
+    std::vector<std::string> outputs;
     for (auto const& [artifact, _] : artifacts) {
         std::error_code ec;
         auto rel = std::filesystem::relative(artifact, plan.outputDir, ec);
-        if (!ec && !rel.empty()) argv.push_back(rel.generic_string());
+        if (!ec && !rel.empty()) outputs.push_back(rel.generic_string());
     }
-    if (argv.size() == 7) return out;
-    auto r = mcpp::run::capture_stdout(argv);
-    if (r.exit_code != 0) return out;
-    // `<target>: #deps N, deps mtime T (VALID)` and then the inputs, indented.
-    std::vector<std::filesystem::path>* at = nullptr;
-    for (auto const lineRange : std::views::split(std::string_view(r.output), '\n')) {
-        std::string_view line(lineRange);
-        if (line.empty()) { at = nullptr; continue; }
-        if (line.front() != ' ') {
-            const auto colon = line.find(": #deps");
-            at = colon == std::string_view::npos ? nullptr
-               : &out[(plan.outputDir / std::string(line.substr(0, colon))).lexically_normal()];
-            continue;
-        }
-        if (!at) continue;
-        while (!line.empty() && line.front() == ' ') line.remove_prefix(1);
-        std::filesystem::path p{std::string(line)};
-        at->push_back(p.is_absolute() ? p : plan.outputDir / p);
+    for (auto const& [output, inputs] : mcpp::build::graph_run::recorded_inputs(graph, outputs)) {
+        auto& at = out[(plan.outputDir / output).lexically_normal()];
+        for (std::filesystem::path p : inputs) at.push_back(p.is_absolute() ? p : plan.outputDir / p);
     }
     return out;
 }
@@ -1815,38 +1798,46 @@ std::string filter_ninja_output(std::string_view output,
     return filtered;
 }
 
-NinjaRun run_ninja_reporting(const std::vector<std::string>& argv,
-                             std::vector<std::pair<std::string, std::string>> env,
-                             std::chrono::milliseconds deadline,
-                             mcpp::build::progress::Build& progress,
-                             bool verbose,
-                             std::span<const std::string> commandPrefixes,
-                             mcpp::build::progress::PassKind kind,
-                             const std::function<bool()>& shouldStop) {
+NinjaRun run_graph(const mcpp::build::graph_run::Graph& graph,
+                   mcpp::build::graph_run::Options options,
+                   mcpp::build::progress::Build* report,
+                   std::span<const std::string> commandPrefixes,
+                   mcpp::build::progress::PassKind kind) {
     NinjaRun run;
-    for (auto& kv : progress.environment()) env.push_back(std::move(kv));
-    progress.pass_begin(kind);
-    // The lines after `FAILED:` up to the next status line are the failed
-    // step's command and output; the lines after a status line alone are a
-    // successful step's output, which only --verbose shows (as before).
+    const bool verbose = options.verbose;
+    const auto keep = [&](std::string_view line) { run.output.append(line).push_back('\n'); };
+    const auto ended = [&](const mcpp::build::graph_run::Outcome& outcome) {
+        run.exitCode = outcome.exit_code;
+        run.timedOut = outcome.timed_out;
+        return run;
+    };
+    if (!report) {
+        // It reports no action start either, not even into the file of a build
+        // that runs this one (build progress design 2026-09-29, §6.4).
+        options.env.emplace_back(std::string(mcpp::build::progress::kStartsEnv), "");
+        options.env.emplace_back(std::string(mcpp::build::action_progress::kRootEnv), "");
+        options.env.emplace_back(std::string(mcpp::build::action_progress::kFileEnv), "");
+        return ended(mcpp::build::graph_run::run(graph, options, {.line = keep}));
+    }
+    options.env.append_range(report->environment());
+    report->pass_begin(kind);
+    // The lines after `FAILED:` up to the next step are the failed step's
+    // command and output; the lines after a step alone are a successful step's
+    // output, which only --verbose shows (as before).
     bool inFailure = false;
-    auto on_line = [&](std::string_view line) {
-        // A status line is the report's, not ninja's output: the advice and
-        // the failure report read `output`, and must not see the markers.
-        if (auto st = mcpp::build::progress::parse_status(line)) {
-            inFailure = false;
-            progress.status(*st);
-            if (verbose)
-                mcpp::ui::line(std::format("[{}/{}] {}", st->finished, st->total, st->text));
-            return;
-        }
-        run.output.append(line).push_back('\n');
+    const auto on_step = [&](const mcpp::build::progress::StatusLine& step) {
+        inFailure = false;
+        report->status(step);
+        if (verbose) mcpp::ui::line(std::format("[{}/{}] {}", step.finished, step.total, step.text));
+    };
+    const auto on_line = [&](std::string_view line) {
+        keep(line);
         auto trimmed = line;
         while (!trimmed.empty() && (trimmed.front() == ' ' || trimmed.front() == '\t'))
             trimmed.remove_prefix(1);
         if (trimmed.starts_with("FAILED:")) {
             inFailure = true;
-            if (auto pkg = progress.failed(trimmed.substr(std::string_view("FAILED:").size())))
+            if (auto pkg = report->failed(trimmed.substr(std::string_view("FAILED:").size())))
                 mcpp::ui::error(pkg->empty() ? std::string("build failed")
                                              : std::format("build failed in {}", *pkg));
             run.reported = true;
@@ -1859,12 +1850,9 @@ NinjaRun run_ninja_reporting(const std::vector<std::string>& argv,
         }
         if (verbose) mcpp::ui::line(line);
     };
-    // A ninja that cannot be started is reported through `on_line`, into the
-    // output the failure report reads.
-    const auto result=mcpp::run::execute(argv,{.env=env,.total=deadline,.on_line=on_line,.should_stop=shouldStop});
-    run.exitCode=result.exit_code;run.timedOut=result.timed_out;
-    progress.pass_end();
-    return run;
+    const auto outcome = mcpp::build::graph_run::run(graph, options, {.step = on_step, .line = on_line});
+    report->pass_end();
+    return ended(outcome);
 }
 
 mcpp::build::progress::Record step_record(const BuildPlan& plan,
@@ -5143,8 +5131,8 @@ std::optional<std::string> ninja_encoding_mismatch(std::string_view reported,
         "characters.\n       {}",
         ninjaProgram, theirs,
         processCodePage == 65001
-            ? "Use a Ninja 1.11 or later that declares the UTF-8 code page, as "
-              "the one mcpp installs does."
+            ? "Use a Ninja 1.11 or later that declares the UTF-8 code page, or "
+              "the one mcpp links, which reads it."
             : std::format("This process runs in the ANSI code page {}: this "
                           "Windows ignores the UTF-8 code page that mcpp.exe and "
                           "Ninja declare (Windows 10 version 1903 and later honour "
@@ -5489,28 +5477,16 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     }
     stage("hermetic-check");
 
-    // When the toolchain comes from mcpp's private sandbox, use the
-    // sandbox-local ninja absolute path (skip the system xlings ninja
-    // shim which requires per-tool version pin activation).
-    //
-    // The compiler's internal `as`/`ld` lookup is handled via the
-    // -B<binutils-bin> flag we emit into cxxflags/ldflags (see
-    // emit_ninja_string). No PATH injection needed here.
-    // Raw program path (no shell quoting): recorded in the fast-path cache and
-    // exec'd directly via capture_exec/execvp, which take argv (not a shell
-    // string). Shell-using call sites must quote it locally.
-    std::string ninjaProgram = ninja_program_for(plan.toolchain);
-    if (ninjaProgram == "ninja" && !mcpp::invocation::which(
-            std::string("ninja") + std::string(mcpplibs::os::conventions().exe_suffix)))
-        return std::unexpected(BuildError{ninja_not_found_advice(plan.toolchain), ninja_path});
+    const mcpp::build::graph_run::Graph graph{plan.outputDir, plan.graphFile};
 
-    // THE BUILD FILE IN THE ENCODING NINJA READS IT IN (#693, M4). Ninja reads
-    // UTF-8 when it declares the UTF-8 code page and the host honours it, and
-    // the ANSI code page otherwise: a ninja.exe that declares none, or a host
-    // older than Windows 10 version 1903. Asked only when the file holds a
-    // non-ASCII byte, because ASCII is the same text in both encodings; a
-    // refusal here comes before the fast-path record is written, so the next
-    // run asks again.
+    // THE BUILD FILE IN THE ENCODING NINJA READS IT IN (#693, M4). mcpp writes
+    // it in UTF-8. A ninja reads UTF-8 when it declares the UTF-8 code page and
+    // the host honours it, and the ANSI code page otherwise: a ninja.exe that
+    // declares none, or a host older than Windows 10 version 1903, on which the
+    // ninja mcpp carries reads mcpp's own code page too. Asked only when the
+    // file holds a non-ASCII byte, because ASCII is the same text in both
+    // encodings; a refusal here comes before the fast-path record is written,
+    // so the next run asks again.
     // Native Windows only: an ok image reaches no Win32 function, and mcpplibs.os leaves the
     // code pages, long paths, the registry and the drives undefined there (okrun's affair).
     if constexpr (mcpplibs::os::is_windows) {
@@ -5518,19 +5494,18 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
             return static_cast<unsigned char>(c) >= 0x80;
         });
         if (nonAscii) {
-            auto probe = mcpp::run::capture_stdout(
-                {ninjaProgram, "-t", "wincodepage"});
-            if (auto bad = ninja_encoding_mismatch(
-                    probe.output, mcpplibs::os::windows::code_page(),
-                    ninjaProgram))
+            const auto page = mcpplibs::os::windows::code_page();
+            const auto reported = !graph.program.empty()
+                ? mcpp::run::capture_stdout({graph.program, "-t", "wincodepage"}).output
+                : std::format("Build file encoding: {}\n", page == 65001 ? "UTF-8" : "ANSI");
+            if (auto bad = ninja_encoding_mismatch(reported, page, graph.program.empty() ? "mcpp" : graph.program))
                 return std::unexpected(BuildError{*bad, ninja_path});
         }
     }
 
-    // Record ninja binary for P0 fast-path cache.
     BuildResult r;
     r.compileCommands = cdb ? cdb->commandCount : 0;
-    r.ninjaProgram = ninjaProgram;
+    r.ninjaProgram = graph.program.empty() ? std::string(mcpp::build::graph_run::kCarried) : graph.program;
     if (!plan.toolchain.envOverrides.empty()) {
         // Toolchain-declared env (MSVC INCLUDE/LIB/PATH). Encode all
         // pairs (plus any runtime-dirs pair) into the fast-path cache's
@@ -5555,57 +5530,13 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
         r.runtimeEnvKey = "-";
     }
 
-    // Direct exec (no /bin/sh): argv, not a shell string. capture_exec merges
-    // stderr into the captured output (replacing the old `2>&1`), and applies
-    // the runtime env to the child ONLY — so a bundled-glibc LD_LIBRARY_PATH
-    // can never poison the host shell (the newer-glibc `sh:` crash class).
-    std::vector<std::string> nargv{ninjaProgram};
-    // With a report, ninja's status lines are read as it runs (build progress
-    // design 2026-09-29, §6.1), so they are not suppressed.
-    if (!opts.verbose && !report)
-        nargv.push_back("--quiet");
-    nargv.push_back("-C");
-    nargv.push_back(plan.outputDir.string());
-    if (plan.graphFile != "build.ninja") { nargv.push_back("-f"); nargv.push_back(plan.graphFile); }
-    if (opts.verbose)
-        nargv.push_back("-v");
-    // MCPP_NINJA_DEBUG: append ninja's own `-d` topics. The one instrument that
-    // works on a process nobody can attach to.
-    //
-    // A ninja that spins with no command running has been observed three times
-    // in fresh sandboxes, and neither gdb nor perf can reach it there
-    // (ptrace_scope=1, perf_event_paranoid=4); making gdb its parent stops the
-    // spin happening at all. `-d explain` prints the dirtiness decision as it
-    // is made, so a ninja re-deciding the same edge names that edge in its own
-    // output — which is readable from the log the runner already captures.
-    //
-    // Unset by default and unset in CI. It changes nothing but ninja's
-    // verbosity, and it is spelled as a topic list rather than a boolean so
-    // that `-d stats` and `-d keeprsp` are reachable without another variable.
-    if (auto topics = mcpp::invocation::get("MCPP_NINJA_DEBUG")) {
-        nargv.push_back("-d");
-        nargv.push_back(*topics);
-    }
-    if (plan.scheduleNinjaJobs > 0)
-        nargv.push_back(std::format("-j{}", plan.scheduleNinjaJobs));
-
-    if (opts.keepGoing) {
-        nargv.push_back("-k");
-        nargv.push_back("0");
-    }
-
-    // Explicit goal targets: ninja builds only these outputs (and their
-    // prerequisites). Used by `mcpp test` to isolate per-test compiles. The set
-    // travels through the manifest as a phony edge (append_goal_phony), so the
-    // command line stays one word no matter how many goals there are.
-    if (!goalArg.empty())
-        nargv.push_back(goalArg);
-
     // Real env pairs for THIS run (the "@env" cache encoding above is only
-    // for the fast path's later re-creation of the same environment).
+    // for the fast path's later re-creation of the same environment), given to
+    // the graph's commands alone, so a bundled glibc's LD_LIBRARY_PATH never
+    // reaches a shell of the host.
     std::vector<std::pair<std::string, std::string>> nenv;
     // On Linux the toolchain's library path prefixes its tools (`$cxx`, ...),
-    // never ninja's environment (D29).
+    // never the commands' environment (D29).
     if (mcpplibs::os::host() != mcpplibs::os::platform::linux)
         if (auto runtimeEnv = runtime_env_for_dirs(plan.toolchain.compilerRuntimeDirs))
             nenv.emplace_back(runtimeEnv->first, runtimeEnv->second);
@@ -5627,6 +5558,19 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     mcpp::buildopt::keep::run_begin(plan.outputDir,
         plan.manifest.buildConfig.bmiIgnoreLocations && manifest.find("-fcontracts") == std::string::npos);
 
+    // Explicit goal targets: only these outputs and their prerequisites are
+    // built. Used by `mcpp test` to isolate per-test compiles. The set travels
+    // through the manifest as a phony edge (append_goal_phony), so it is one
+    // goal however many there are.
+    const auto run_pass = [&](std::vector<std::string> goals, mcpp::build::progress::PassKind kind, bool keepGoing) {
+        return run_graph(graph,
+                         {.goals = std::move(goals), .jobs = plan.scheduleNinjaJobs, .keep_going = keepGoing,
+                          .verbose = opts.verbose, .env = nenv,
+                          .total = std::chrono::milliseconds(static_cast<long long>(opts.buildTimeoutSecs) * 1000),
+                          .should_stop = compilerStopped},
+                         report, command_prefixes(flags, plan), kind);
+    };
+
     // THE STAGED CACHE IS PLACED BY A PASS OF ITS OWN, before the graph that
     // reads it. ninja 1.12.1 loads a dyndep file whose producer is up to date
     // as soon as that producer's order-only inputs are ready, from inside the
@@ -5646,25 +5590,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     // main pass, each such package is named `Cached` as its units are placed,
     // and its steps count in `Building f/t`.
     if (manifest.find("\nbuild " + std::string(kStagedCacheGoal) + " : phony") != std::string::npos) {
-        const auto preDeadline =
-            std::chrono::milliseconds(static_cast<long long>(opts.buildTimeoutSecs) * 1000);
-        if (report) {
-            std::vector<std::string> pre{ninjaProgram, "-C", plan.outputDir.string(), "-f", plan.graphFile,
-                                         std::string(kStagedCacheGoal)};
-            (void)run_ninja_reporting(pre, nenv, preDeadline, *report, opts.verbose,
-                                      command_prefixes(flags, plan),
-                                      mcpp::build::progress::PassKind::Placement,compilerStopped);
-        } else {
-            std::vector<std::string> pre{ninjaProgram, "--quiet", "-C", plan.outputDir.string(),
-                                         "-f", plan.graphFile, std::string(kStagedCacheGoal)};
-            // A ninja whose progress nobody reads reports no action start, not
-            // even into the file of a build that runs this one (design §6.4).
-            auto preEnv = nenv;
-            preEnv.emplace_back(std::string(mcpp::build::progress::kStartsEnv), "");
-            preEnv.emplace_back(std::string(mcpp::build::action_progress::kRootEnv), "");
-            preEnv.emplace_back(std::string(mcpp::build::action_progress::kFileEnv), "");
-            (void)mcpp::run::execute(pre,{.env=preEnv,.total=preDeadline,.should_stop=compilerStopped});
-        }
+        (void)run_pass({std::string(kStagedCacheGoal)}, mcpp::build::progress::PassKind::Placement, false);
         stage("ninja-staged-cache");
     }
 
@@ -5677,82 +5603,26 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     // its placements (ninja-build/ninja#2662). A build of named goals (a test,
     // a target) scans in its main pass: a pass over every scan would scan
     // units its goals never compile.
-    bool buildTimedOut = false;
-    bool reported = false;
-    std::string out;
-    int ninjaExit = 0;
-    bool scanFailed = false;
+    NinjaRun ran;
     // Under `-k` the build goes on past a failure and states every one, so
     // the scans run in the main pass there: a failed scan pass would end the
     // build at its first failure, and running both would state a failed scan
     // twice.
     if (goalArg.empty() && !opts.keepGoing
         && manifest.find("\nbuild " + std::string(kScannedGoal) + " : phony") != std::string::npos) {
-        const auto scanDeadline =
-            std::chrono::milliseconds(static_cast<long long>(opts.buildTimeoutSecs) * 1000);
-        // The main pass's options, and its goal last.
-        std::vector<std::string> scan{ninjaProgram};
-        if (!opts.verbose && !report) scan.push_back("--quiet");
-        scan.insert(scan.end(), {std::string("-C"), plan.outputDir.string(), std::string("-f"), plan.graphFile});
-        if (opts.verbose) scan.push_back("-v");
-        if (auto topics = mcpp::invocation::get("MCPP_NINJA_DEBUG")) {
-            scan.push_back("-d");
-            scan.push_back(*topics);
-        }
-        if (plan.scheduleNinjaJobs > 0)
-            scan.push_back(std::format("-j{}", plan.scheduleNinjaJobs));
-        scan.push_back(std::string(kScannedGoal));
-        if (report) {
-            auto run = run_ninja_reporting(scan, nenv, scanDeadline, *report, opts.verbose,
-                                           command_prefixes(flags, plan),
-                                           mcpp::build::progress::PassKind::Scan,compilerStopped);
-            if (run.exitCode != 0 || run.timedOut) {
-                out = std::move(run.output);
-                ninjaExit = run.exitCode;
-                buildTimedOut = run.timedOut;
-                reported = run.reported;
-                scanFailed = true;
-            }
-        } else {
-            auto scanEnv = nenv;
-            scanEnv.emplace_back(std::string(mcpp::build::progress::kStartsEnv), "");
-            scanEnv.emplace_back(std::string(mcpp::build::action_progress::kRootEnv), "");
-            scanEnv.emplace_back(std::string(mcpp::build::action_progress::kFileEnv), "");
-            auto cap = mcpp::run::execute(scan,{.env=scanEnv,.total=scanDeadline,.should_stop=compilerStopped});
-            buildTimedOut=cap.timed_out;
-            if (cap.exit_code != 0 || buildTimedOut) {
-                out = std::move(cap.output);
-                ninjaExit = cap.exit_code;
-                scanFailed = true;
-            }
-        }
+        ran = run_pass({std::string(kScannedGoal)}, mcpp::build::progress::PassKind::Scan, false);
         stage("ninja-scan");
     }
 
     // A failed scan ends the build with its own output: the main pass would
     // run the failed step again and state its diagnostics a second time.
-    const auto deadline =
-        std::chrono::milliseconds(static_cast<long long>(opts.buildTimeoutSecs) * 1000);
-    if (scanFailed) {
-        // `out`, `ninjaExit`, `buildTimedOut` and `reported` are the scan's.
-    } else if (report) {
-        auto run = run_ninja_reporting(nargv, nenv, deadline, *report, opts.verbose,
-                                       command_prefixes(flags, plan),
-                                       mcpp::build::progress::PassKind::Work,compilerStopped);
-        out = std::move(run.output);
-        ninjaExit = run.exitCode;
-        buildTimedOut = run.timedOut;
-        reported = run.reported;
-    } else {
-        auto quietEnv = nenv;
-        quietEnv.emplace_back(std::string(mcpp::build::progress::kStartsEnv), "");
-            quietEnv.emplace_back(std::string(mcpp::build::action_progress::kRootEnv), "");
-            quietEnv.emplace_back(std::string(mcpp::build::action_progress::kFileEnv), "");
-        auto cap = mcpp::run::execute(nargv,{.env=quietEnv,.total=deadline,.should_stop=compilerStopped});
-        buildTimedOut=cap.timed_out;
-        out = std::move(cap.output);
-        ninjaExit = cap.exit_code;
-    }
+    if (ran.exitCode == 0 && !ran.timedOut)
+        ran = run_pass(goalArg.empty() ? std::vector<std::string>{} : std::vector{goalArg},
+                       mcpp::build::progress::PassKind::Work, opts.keepGoing);
+    const std::string out = std::move(ran.output);
+    const int ninjaExit = ran.exitCode;
+    const bool buildTimedOut = ran.timedOut;
+    const bool reported = ran.reported;
     stage("ninja");
     if (compilerRun) {
         if (auto settled = compilerRun->finish(); !settled)
@@ -5818,7 +5688,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     if (ok) {
         auto runtimeReport =
             mcpp::build::runtime_validation::validate_changed_artifacts(
-                plan, runtimeBefore, link_inputs(plan, ninjaProgram, runtimeBefore));
+                plan, runtimeBefore, link_inputs(plan, graph, runtimeBefore));
         stage("runtime-validate");
         std::string runtimeFailure;
         std::filesystem::path runtimeFailureArtifact;
@@ -5946,7 +5816,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
         // What was reported as it happened is not repeated: a failed step's
         // diagnostics (default output), or every line (--verbose).
         auto diagnostics = reported || (report && opts.verbose) ? std::string{}
-                         : opts.verbose ? out : failure_diagnostics(out, prefixes, ninjaExit, ninjaProgram);
+                         : opts.verbose ? out : failure_diagnostics(out, prefixes, ninjaExit, graph.program);
         // Appended here as well as on the fast path (execute.cppm): the two
         // paths report failure through different channels, and advice attached
         // to only one of them would appear or not depending on whether
@@ -5990,14 +5860,12 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     return r;
 }
 
-// WHICH NINJA A BUILD RUNS (mcpp#875). The one beside the compiler's provider
-// package, where the toolchain came from a provider; else the one mcpp
-// installed into its own home when it was first initialised; else whichever
-// PATH holds. The second was not asked before 2026.11, so a toolchain named by
-// a path outside every provider (`MCPP_TOOLCHAIN=path:...`, MSYS2's GCC) fell
-// through to PATH, and a machine whose PATH held no ninja failed with "cannot
-// start 'ninja'" while mcpp's own sat installed. `MCPP_NINJA`, which a build
-// program sees, is this function's answer too.
+// WHICH NINJA A BUILD PROGRAM IS GIVEN (mcpp#875). The one beside the
+// compiler's provider package, where the toolchain came from a provider; else
+// the one mcpp installed into its own home when it was first initialised; else
+// whichever PATH holds. The second was not asked before 2026.11, so a toolchain
+// named by a path outside every provider (`MCPP_TOOLCHAIN=path:...`, MSYS2's
+// GCC) fell through to PATH.
 std::string ninja_program_for(const mcpp::toolchain::Toolchain& tc) {
     auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::conventions().exe_suffix);
     // The machine's, when the run allows it (`[build] allow_host_tools`,
@@ -6019,21 +5887,6 @@ std::string ninja_program_for(const mcpp::toolchain::Toolchain& tc) {
         if (auto p = pinned(*home); std::filesystem::is_regular_file(p, ec)) return p.string();
     }
     return "ninja";
-}
-
-// The places `ninja_program_for` looked, for the sentence that says none of
-// them held a ninja (mcpp#875).
-std::string ninja_not_found_advice(const mcpp::toolchain::Toolchain& tc) {
-    std::string where = std::format("\n         beside the compiler's provider package ({})",
-                                    tc.binaryPath.parent_path().generic_string());
-    if (auto store = mcpp::provider::home_store())
-        where += std::format("\n         in mcpp's home ({})", store->generic_string());
-    where += "\n         on PATH";
-    return std::format(
-        "no ninja was found; it was looked for{}\n"
-        "       mcpp installs one into its home whenever it runs online, so a run "
-        "without --offline installs it; or put a ninja on PATH",
-        where);
 }
 
 std::unique_ptr<Backend> make_ninja_backend() {

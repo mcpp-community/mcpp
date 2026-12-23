@@ -1353,7 +1353,7 @@ one of `cc`, `cxx`, `ld`, `ar`, `rc`, `as`, `mt`.
 | `mcpp::tool_env()` | the environment the engine runs the ABI's tools with, one `KEY=value` per line (`INCLUDE`, `LIB`, `PATH` on the MSVC ABI) |
 | `mcpp::toolset_identity()` | a path-free identity such as `msvc 14.44.35207; sdk 10.0.26100.0` or `clang 22.1.8` |
 | `mcpp::msvc_instance_dir()` | the Visual Studio instance the MSVC toolset belongs to; empty for a managed toolset |
-| `mcpp::ninja_program()` | the ninja mcpp itself runs |
+| `mcpp::ninja_program()` | a ninja program for a foreign build system: the one of mcpp's home, or the machine's where `[build] allow_host_tools` admits it |
 | `mcpp::cxx_runtime()` | the program's C++ runtime contract: `self-contained`, `toolchain-coupled` or `host-coupled` |
 | `mcpp::msvc_crt_linkage()` | on the MSVC ABI `static` (`/MT`) or `dynamic` (`/MD`), the value `place-dlls` reads |
 

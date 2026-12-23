@@ -38,10 +38,11 @@ stated on the build's own command lines.
 
 Processes share a home. Writing the provider's state is one process at a time
 (2026.11.10.1+): a process takes the state turn before it installs a package,
-adds or removes an index repository, or chooses the runtime; it keeps the turn
+adds or removes an index repository, or changes the runtime; it keeps the turn
 for the package's own dependencies, and a process that waited for it looks for
 the package again first, so a package two builds ask for at once is installed
-once. The turn is the lock `.mcpp-state.lock` in the real directory of the
+once. A build with nothing to install takes no turn and waits for nobody's
+install (2026.12.23.1+). The turn is the lock `.mcpp-state.lock` in the real directory of the
 state (`registry/subos`, every link resolved; 2026.11.13.1+), so homes that
 reach one state through a link take one turn. Releases before 2026.11.13.1
 took `registry/.install.lock`, for installs only.
@@ -224,6 +225,11 @@ and the machine only where a statement says so:
 for none), else the project's `[build]`, else `config.toml`'s `[build]`. A tool
 it names is taken from `PATH` when it is there, and from the store otherwise.
 patchelf is run by mcpp only when it packs; a build does not require it.
+
+mcpp links ninja as a library and runs a build's graph in its own process
+*(2026.12.23.1+)*. `"ninja"` lets the machine's program run the graph instead. Both
+write the same logs, so a build directory goes on under either. The store's
+ninja is the program a build program is told of (`mcpp::ninja_program()`, 30).
 
 Each input is a note once per project, and again when its path or version
 changes:

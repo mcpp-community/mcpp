@@ -90,9 +90,7 @@ E2E provider{"provider", s::home_fixture, [] {
     "a home's provider is decided at initialization and checked on every run"_test[s::unix_shell] = [] {
         const auto root = s::case_dir();
         const auto path = s::env("PATH").value_or("");
-        // The stand-in places no toolchain, so a home it serves stays without a build's tools; the
-        // refusals are this case's subject.
-        e2e::expect_diagnostic("init incomplete: ninja missing from sandbox");
+        // The refusals are this case's subject.
         e2e::expect_diagnostic("it is kept as .xlings.json.unreadable and rebuilt");
         for (const auto* reason : {"provider-not-owned", "provider-home-problem", "provider-payload-unusable",
                                    "provider-unavailable"})
@@ -176,7 +174,6 @@ E2E provider{"provider", s::home_fixture, [] {
         const auto home = xlings_home(root / "xlings-home");
         const auto asked = home / "mirror.asked";
         const env_list env{{"MCPP_HOME", (root / "home").string()}, s::reusing, {"MCPP_OFFLINE", "1"}};
-        e2e::expect_diagnostic("init incomplete: ninja missing from sandbox");
         auto r = s::mcpp({"self", "init", "--provider", "xlings", "--xlings-home", home.string()}, root, {.env = env});
         expect(fatal(e2e::contains(s::text(r), "the machine's xlings, home"))) << s::text(r);
 

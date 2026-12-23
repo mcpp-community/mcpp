@@ -1513,10 +1513,10 @@ receives it unless its target says `windows_code_page = "legacy"` or the package
 embeds a manifest of its own. The programs a project builds for itself keep the
 system's code page unless their target says `windows_code_page = "utf-8"`.
 
-Ninja 1.11 and later read `build.ninja` as UTF-8 under the same declaration.
-When the file holds a non-ASCII byte, mcpp asks Ninja which encoding it reads
-(`ninja -t wincodepage`) and refuses the build, naming that Ninja, if the answer
-is not UTF-8. `cl.exe`, `link.exe` and `lib.exe` read a response file as UTF-8
+mcpp writes `build.ninja` in UTF-8 and reads it so under the same declaration.
+On a host older than version 1903, or with a machine's ninja that declares none
+(`ninja -t wincodepage`; `[build] allow_host_tools`), a file that holds a
+non-ASCII byte would be read as other text, and mcpp refuses the build. `cl.exe`, `link.exe` and `lib.exe` read a response file as UTF-8
 only when it begins with a byte order mark, so the response files of the msvc
 dialect begin with one.
 
