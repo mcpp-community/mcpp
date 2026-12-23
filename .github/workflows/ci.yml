@@ -623,11 +623,14 @@ jobs:
     uses: ./.github/workflows/windows-cross.yml
 
   # THE LANES OF EVERY HOST start without the macOS build: one that no machine took held back their Linux and
-  # Windows legs too, which then ran nowhere (2026-12-23). The macOS legs fail without it, by themselves.
+  # Windows legs too, which then ran nowhere (2026-12-23). Their macOS legs do not start
+  # without it (`without`): the run is red by build-macos, and ci-again starts it and them again.
   target-matrix:
     needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
     if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-linux-arm.result == 'success' && needs.build-windows.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'target-matrix') }}
     uses: ./.github/workflows/ci-target-matrix.yml
+    with:
+      without: ${{ needs.build-macos.result != 'success' && 'macos-arm64' || '' }}
 
   # A home the previous release made, run by this commit's mcpp (D9 of the
   # 2026-10-17 upgrade-continuity design).
@@ -635,6 +638,8 @@ jobs:
     needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
     if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-linux-arm.result == 'success' && needs.build-windows.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'upgrade') }}
     uses: ./.github/workflows/ci-upgrade.yml
+    with:
+      without: ${{ needs.build-macos.result != 'success' && 'macos-arm64' || '' }}
 
   # The machine's xlings, a release of it, reused by this commit's bundle (design 2026-12-18 §8).
   reuse:
@@ -651,6 +656,8 @@ jobs:
     needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
     if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-linux-arm.result == 'success' && needs.build-windows.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'openkal') }}
     uses: ./.github/workflows/openkal-cross.yml
+    with:
+      without: ${{ needs.build-macos.result != 'success' && 'macos-arm64' || '' }}
 
   # THE MIRROR'S PART, followed from the start: each of its lanes is a commit status
   # `mcpp-mirror / <lane>` of the pull request. The records of its tests are kept here, so that the
