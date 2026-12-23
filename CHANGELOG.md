@@ -39,6 +39,8 @@
 - A data file that `[runtime] deploy` places beside the program of a package of ok images is described as a
   resource. Every file directly under `lib/<arch>/` was taken for an image and handed to `[pack] sign`
   (SPEC-014 §4.5).
+- A failed install names its errors, each once, and a warning only where no error was given. Warnings with
+  dozens of names stood before the cause, which followed in the same words up to three times.
 - `mcpp cache gc --max-size` leaves what a running build uses. A use was recorded at most once in 12 hours,
   so the entries of a build that had just started were no newer than any others of the day; some were
   collected, and the build ended with ninja's "missing and no known rule to make it". A use is now recorded

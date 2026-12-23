@@ -104,3 +104,22 @@ UTest a_carriage_return_ends_a_line_only_when_asked{"StreamingBounded/ACarriageR
     expect(eq(plain, (std::vector<std::string>{"a\rb", "c"})));
     expect(eq(split, (std::vector<std::string>{"a", "b", "c"})));
 }};
+
+UTest a_failure_names_its_errors_once{"InstallProgress/AFailureNamesItsErrorsOnce", [] {
+    mcpp::fetcher::InstallProgressHandler warned;
+    warned.on_log({.level = "warn", .message = "a list of names"});
+    expect(eq(warned.captured_error(), std::string{"[warn] a list of names"})) << "nothing else was said";
+
+    mcpp::fetcher::InstallProgressHandler failed;
+    failed.on_log({.level = "warn", .message = "a list of names"});
+    failed.on_log({.level = "error", .message = "extract failed for demo: no such file"});
+    failed.on_error({.code = "E_INTERNAL", .message = "[demo] failed: no such file", .hint = "the reason is in parentheses"});
+    auto said = failed.captured_error();
+    expect(eq(said, std::string{"[error] extract failed for demo: no such file; "
+                                "E_INTERNAL: [demo] failed: no such file (hint: the reason is in parentheses)"}));
+    // The answer of the call repeats the error event.
+    mcpp::fetcher::add_cause(said, "[demo] failed: no such file");
+    expect(!said.ends_with("; [demo] failed: no such file")) << said;
+    mcpp::fetcher::add_cause(said, "another cause");
+    expect(said.ends_with("; another cause")) << said;
+}};

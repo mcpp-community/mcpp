@@ -1188,8 +1188,7 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
             std::string firstError;
             if (r && r->exitCode != 0) {
                 firstError = capturedChildError;
-                if (r->error)
-                    firstError += (firstError.empty() ? "" : "; ") + r->error->message;
+                if (r->error) mcpp::fetcher::add_cause(firstError, r->error->message);
             }
             if (r && r->exitCode != 0 && !ctx.luaContent &&
                 (ns.empty() || ns == mcpp::pm::kDefaultNamespace)) {
@@ -1232,14 +1231,9 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
                         ? mcpp::config::make_project_xlings_env(**cfg, projectRoot)
                         : mcpp::config::make_xlings_env(**cfg))->repos();
                 std::string childErr = capturedChildError;
-                if (attempted.size() > 1 && !firstError.empty()) {
-                    if (!childErr.empty()) childErr += "; ";
-                    childErr += std::format("{}: {}", attempted.front(), firstError);
-                }
-                if (r->error) {
-                    if (!childErr.empty()) childErr += "; ";
-                    childErr += r->error->message;
-                }
+                if (attempted.size() > 1 && !firstError.empty())
+                    mcpp::fetcher::add_cause(childErr, std::format("{}: {}", attempted.front(), firstError));
+                if (r->error) mcpp::fetcher::add_cause(childErr, r->error->message);
                 auto target = std::format("{}@{}", depName, version);
                 std::string tried;
                 for (auto& a : attempted) {
