@@ -42,6 +42,13 @@
 - `mcpp test --case '<case>/*'` runs a case written since the last run. The pattern was resolved against the
   cases that run had recorded, so a new one was left out, and the command ended with `ok` whether it would
   have passed or not. The recorded cases the pattern does not match are left out instead (SPEC-017 P4).
+- A registry whose configuration was damaged is mended by the next operation. A file left empty when the
+  machine stopped, or with a slip in it, was replaced by the first operation that wrote it with that
+  operation's change alone: the indexes were gone, and every later install ended with "not found". What mcpp
+  stated is stated again from its record, the packages stay, and the file as it was is kept beside it
+  (xlings#797, libxlings 2026.12.23.1).
+- A program that links libxlings is no longer taken for an xlings by the machine's: an `mcpp` a person built
+  and placed in a directory of an xlings home could be replaced by a link to the home's entry (xlings#800).
 - A failed install names its errors, each once, and a warning only where no error was given. Warnings with
   dozens of names stood before the cause, which followed in the same words up to three times.
 - `mcpp cache gc --max-size` leaves what a running build uses. A use was recorded at most once in 12 hours,

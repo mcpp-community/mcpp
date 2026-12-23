@@ -326,6 +326,34 @@ E2E config{"config", s::home_fixture, [] {
         expect(fatal(s::lacks(s::read_file(xj), "gitcode.com/xlings-res/mcpp-index"))) << "a user artifact base gained a CN half: " << s::read_file(xj);
         expect(fatal(s::lacks(s::read_file(xj), "mcpp-community"))) << "the compact old org URL survived";
     };
+
+    "a registry whose configuration was left empty is stated again"_test = [] {
+        // The file that holds the registry's indexes, left empty when the machine stopped or with a slip in one of
+        // them: the next operation states them from mcpp's record, keeps the file as it was, and goes on. Before,
+        // the first operation that wrote the file wrote its own change alone and the indexes were gone (xlings#797).
+        // Offline: what is stated again is here.
+        const cold_home h;
+        const auto xj = h.dir / "registry/.xlings.json";
+        const auto set_mirror = [&](std::string_view mirror) {
+            const auto r = h.mcpp({"--offline", "self", "config", "--mirror", std::string(mirror)});
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            expect(fatal(e2e::contains(s::text(r), std::format("xlings mirror = {}", mirror)))) << s::text(r);
+            expect(eq(s::json_file(xj).value("mirror", ""), std::string(mirror))) << s::read_file(xj);
+        };
+        s::project(h.dir, {{"registry/.xlings.json", "{}"}});
+        set_mirror("GLOBAL");   // brought forward to the statement: the registry's own indexes
+        const auto stated = mcpplibs_entry(xj);
+        for (const std::string_view broken : {"", "{\n  \"index_repos\": [\n    { \"name\": \"mcpplibs\", \"url\": oops }\n  ],\n  \"lang\": \"en\"\n}\n"}) {
+            for (const auto& copy : s::glob(h.dir / "registry", ".xlings.json.corrupt-*")) fs::remove(copy);
+            s::project(h.dir, {{"registry/.xlings.json", std::string(broken)}});
+            set_mirror("CN");
+            expect(mcpplibs_entry(xj) == stated) << s::read_file(xj);
+            expect(broken.empty() || s::json_file(xj).value("lang", "") == "en") << "what could be read was lost: " << s::read_file(xj);
+            const auto kept = s::glob(h.dir / "registry", ".xlings.json.corrupt-*");
+            expect(fatal(eq(kept.size(), 1u))) << "the file as it was is not kept";
+            expect(eq(s::read_file(kept.front()), std::string(broken)));
+        }
+    };
 }};
 
 }  // namespace

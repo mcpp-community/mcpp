@@ -27,6 +27,10 @@ std::expected<void, std::string> open(const std::filesystem::path& home);
 // Whether the path holds a home the library opens.
 bool holds_home(const std::filesystem::path& home);
 
+// Whether what was stated in the registry at `home` is there. Not where there is none, nor where the file that
+// holds it lost some of it, as one the end of the machine left empty (libxlings' `home_unreadable`): `create`
+// states it again, and keeps the packages.
+bool stands(const std::filesystem::path& home);
 
 // A capability of the machine interface, run in this process on the registry at `at.home` (a
 // project's scope when `at.projectDir` holds a declaration): each event reaches `onLine` as the
@@ -328,6 +332,16 @@ std::expected<void, std::string> open(const std::filesystem::path& home) {
     home_() = std::move(*opened);
     learn_mirror_();
     return {};
+}
+
+bool stands(const std::filesystem::path& home) {
+    if (home_()) return true;
+    if (!holds_home(home)) return false;
+    auto opened = libxlings::Home::open(home);
+    if (!opened) return opened.error().code != "libxlings.home_unreadable";
+    home_() = std::move(*opened);
+    learn_mirror_();
+    return true;
 }
 
 std::string mirror(const std::filesystem::path& home) {

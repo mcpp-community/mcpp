@@ -2036,19 +2036,22 @@ std::filesystem::path runner_of_(const Statement_& s) {
 }  // namespace
 
 namespace {
-// Makes the registry a statement describes, or brings it forward. What it waits for is said; the rest of
-// what it says is its problem, when it has one.
+// Makes the registry a statement describes, or brings it forward. What it waits for is said; a warning is the
+// log's (a file of the registry it repaired), and the rest is its problem, when it has one.
 std::expected<void, std::string> make_as_stated_(const Env& env, const Statement_& statement, const std::filesystem::path& runner,
                                                  const std::filesystem::path& bundle = {}) {
     struct Waits final : EventHandler {
-        void on_log(const LogEvent& e) override { if (e.passing) (void)mcpp::ui::waiting(e.message); }
+        void on_log(const LogEvent& e) override {
+            if (e.passing) (void)mcpp::ui::waiting(e.message);
+            else if (e.level == "warn") mcpp::log::verbose("xlings", e.message);
+        }
     } waits;
     return inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env), runner, bundle, waits);
 }
 }  // namespace
 
 bool make_registry(const Env& env, const std::filesystem::path& bundle) {
-    if (!env.binary.empty() || inprocess::holds_home(env.home)) return true;
+    if (!env.binary.empty() || inprocess::stands(env.home)) return true;
     const auto statement = recorded_statement_(env.home);
     if (auto made = make_as_stated_(env, statement, runner_of_(statement), bundle); !made) {
         mcpp::log::warn("xlings", made.error());

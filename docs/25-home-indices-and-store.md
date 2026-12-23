@@ -166,7 +166,10 @@ The builtin registry is made when an operation first needs it, never by reading
 the configuration: making it fetches the index. Until then, the indexes, the
 mirror and the upstreams mcpp states are its record,
 `registry/.mcpp-registry.json`, and the registry is made with them, so its first
-download goes to the mirror chosen. An offline run makes no registry.
+download goes to the mirror chosen. An offline run makes no registry. When the
+file that holds them lost one of them (left empty as the machine stopped, or a
+slip in it), the next operation states them again from the record, offline too;
+the packages stay, and the file as it was is kept beside it *(2026.12.23.1+)*.
 
 The mirror is the region downloads are taken from first: `CN` (GitCode) or
 `GLOBAL` (GitHub), each falling back to the other. It is chosen once, when the
