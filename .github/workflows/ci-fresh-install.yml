@@ -223,7 +223,7 @@ jobs:
         env:
           XLINGS_NON_INTERACTIVE: '1'
         run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.22.1
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
           echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
 
       - name: Install mcpp and config mirror
@@ -361,7 +361,7 @@ jobs:
 
       - name: Install xlings + mcpp
         run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.22.1
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
           # Deliberately NOT writing to $GITHUB_PATH here. On container
           # images that declare no PATH in their config (opensuse/
           # tumbleweed), appending a single dir to GITHUB_PATH makes the
@@ -531,14 +531,10 @@ jobs:
         env:
           XLINGS_NON_INTERACTIVE: '1'
         run: |
-          # Pinned like every other bootstrap to the xlings of .github/ci.toml (see
-          # .github/tools/check_version_pins.sh). Two floors this image needs,
-          # both long satisfied — do not pin below them:
-          #   v0.4.50+: first xlings whose macosx binary runs on macOS 14
-          #             (older ones carry minos=15 and refuse to start).
-          #   v0.4.51+: in-process sha256 — this image has no sha256sum
-          #             binary, so pinned fetches failed before it.
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.22.1
+          # The newest, as a new user's machine gets it (.github/ci.toml). A pin
+          # here kept these lanes on an xlings without the trusted roots of
+          # openSUSE for a release that had them.
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
           echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
 
       - name: Install mcpp and config mirror
