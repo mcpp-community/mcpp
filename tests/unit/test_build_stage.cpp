@@ -222,12 +222,9 @@ UTest missing_source_is_an_error{"BuildStage/MissingSourceIsAnError", [] {
     expect(ne(r.error().message.find("nope.bin"), std::string::npos));
 }};
 
-// A read-only destination that must actually be replaced: POSIX can do it
-// (the directory entry is what gets rewritten, so temp-file + rename wins),
-// Windows cannot (replacing a read-only file is denied however you spell it) —
-// and there the contract is the loud failure, not a silent skip. Asserted per
-// platform rather than skipped, so neither side can rot unnoticed.
-UTest read_only_destination_outcome_is_platform_defined{"BuildStage/ReadOnlyDestinationOutcomeIsPlatformDefined", [] {
+// A read-only destination is replaced on every system: the directory entry is what gets rewritten (temp-file +
+// rename). Windows refused it until openkal-windows 0.24.6.
+UTest a_read_only_destination_is_replaced{"BuildStage/AReadOnlyDestinationIsReplaced", [] {
     Tmp tmp;
     auto src = tmp.path / "src.bin";
     auto dst = tmp.path / "dst.bin";
@@ -236,15 +233,9 @@ UTest read_only_destination_outcome_is_platform_defined{"BuildStage/ReadOnlyDest
     std::filesystem::permissions(dst, std::filesystem::perms::owner_read);
 
     auto r = stage_file(src, dst, no_retry());
-#if defined(_WIN32)
-    expect(fatal(!r.has_value()));
-    expect(ne(r.error().message.find("help:"), std::string::npos));
-    expect(eq(read_file(dst), "old"));
-#else
     expect(fatal(r.has_value())) << r.error().message;
     expect(bool(r->copied));
     expect(eq(read_file(dst), "new-content"));
-#endif
 }};
 
 // When staging genuinely cannot proceed, the failure must name the file and

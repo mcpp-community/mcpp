@@ -21,6 +21,8 @@
   an okrun without it refuses the image before any of it runs and names the update. A file an image creates
   has the execute permission it was created with, and an image starts a program by the program's own name,
   which the coreutils of Ubuntu 26.04 require (xlings#788).
+- On Windows a read-only file that mcpp writes again is replaced, as on the other systems (openkal-windows
+  0.24.6). An `mcpp.lock` its owner made read-only is still refused.
 - An upgrade of mcpp installs no okrun for a registry whose entry is 0.8.5 or later. The built-in data
   state the release a registry is given (0.9.0) and the oldest one it goes on with; the pin alone made
   every upgrade fetch another okrun.

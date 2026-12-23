@@ -154,9 +154,9 @@ E2E homes{"homes", s::home_fixture, [] {
         const auto before = s::read_file(locator);
         const auto blocked = root / "blocked publication";
         if (s::on_windows()) {
-            fs::permissions(locator, fs::perms::owner_read, fs::perm_options::replace);
+            // A program that has the file open refuses its replacement; a read-only file is replaced, as elsewhere.
+            const std::ifstream held(locator);
             p = run({"self", "init", "--force", "--home", blocked.string()}, 1);
-            fs::permissions(locator, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
             expect(fatal(s::read_file(locator) == before)) << p.out << p.err;
         } else {
             const auto mode = fs::status(original).permissions();
