@@ -269,6 +269,42 @@ esac
         expect(s::read_file(tmp / "mine/used").contains("clone")) << "MCPP_GIT was not asked";
     };
 
+    "the files of Git LFS come from a git, which clones the repository once"_test[s::fresh_sandbox] = [] {
+        // mcpp checks out the pointers, so a git with git-lfs is asked for the repository. Where git was asked
+        // in the first place, as for an address of ssh, its clone has the files. Without git-lfs the run says
+        // that the checkout holds the pointers.
+        const auto tmp = s::case_dir();
+        const repository index{tmp / "index"};
+        s::project(index.dir, {{".gitattributes", "*.bin filter=lfs\n"}, {"large.bin", "version https://git-lfs.github.com/spec/v1\n"}});
+        git(index.dir, {"add", "-A"});
+        git(index.dir, {"commit", "--quiet", "-m", "a large file"});
+        s::reuse_stand_in(s::case_home(s::home::inherited), tmp / "xlings", std::format("{}{}", publishes_nothing, answers_well));
+        const std::string path = std::getenv("PATH") ? std::getenv("PATH") : "";
+        const std::string by_ssh = "ssh://demo.invalid/index";
+        // The clones the machine's git makes in one update: a git that writes down what it is asked, knows where
+        // the address of ssh leads, and has git-lfs or not.
+        const auto clones = [&](std::string_view name, std::string_view url, bool lfs) {
+            const auto bin = tmp / name / "bin";
+            s::project(bin, {{"git", std::format("#!/bin/sh\necho \"$*\" >> \"{0}/used\"\n[ \"$1\" = lfs ] && exit {1}\n"
+                                                 "PATH=\"{2}\" exec git -c \"url.{3}.insteadOf={4}\" \"$@\"\n",
+                                                 bin.string(), lfs ? 0 : 1, path, index.url(), by_ssh)}});
+            fs::permissions(bin / "git", fs::perms::owner_exec, fs::perm_options::add);
+            const s::project app{tmp / name / "app", {
+                {"src/main.cpp", "int main() {}\n"},
+                {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ndemo = {{ url = \"{}\" }}\n", url)}}};
+            const auto r = app.mcpp({"index", "update", "demo"}, {.where = s::home::inherited, .env = {
+                s::reusing, {"PATH", std::format("{}:{}", bin.string(), path)}, {"GIT_CONFIG_NOSYSTEM", "1"}, {"GIT_CONFIG_GLOBAL", "/dev/null"}}});
+            expect(fatal(e2e::succeeded(r))) << name << ": " << s::text(r);
+            expect(fs::is_regular_file(app.at(".mcpp/indices/demo/large.bin"))) << name << ": " << s::text(r);
+            expect(eq(s::text(r).contains("Git LFS"), !lfs)) << name << ": " << s::text(r);
+            const auto used = s::read_file(bin / "used");
+            return std::ranges::count_if(used | std::views::split('\n'), [](auto line) { return std::string_view(line).contains("clone "); });
+        };
+        expect(eq(clones("own", index.url(), true), 1)) << "the files were not asked for";
+        expect(eq(clones("ssh", by_ssh, true), 1)) << "the repository was cloned twice";
+        expect(eq(clones("without", index.url(), false), 0)) << "a git without git-lfs brings no file";
+    };
+
     "a reference that is not there is told as that, and leaves no copy"_test[s::fresh_sandbox] = [] {
         const auto tmp = s::case_dir();
         const repository index{tmp / "index"};

@@ -304,13 +304,16 @@ Answer<void> clone_by_git(int tries, const Wanted& wanted, const fs::path& dir) 
     return {};
 }
 
-// The files of Git LFS come with a git that has git-lfs; what the library checked out are their pointers.
-void fetch_large_files(const Wanted& wanted, const fs::path& dir) {
+// The files of Git LFS come with a git that has git-lfs; what the library checked out are their pointers. A clone that
+// git made has them already.
+void fetch_large_files(const Wanted& wanted, const fs::path& dir, bool by_library) {
+    const bool served = on_machine() && run({"lfs", "version"}).exit_code == 0;
+    if (served && !by_library) return;
     auto whole = dir;
     whole += ".lfs";
     (void)mcpplibs::os::fs::remove_tree(whole);
     std::error_code ec;
-    if (on_machine() && run({"lfs", "version"}).exit_code == 0 && clone_by_git(kTries, wanted, whole)) {
+    if (served && clone_by_git(kTries, wanted, whole)) {
         (void)mcpplibs::os::fs::remove_tree(dir);
         fs::rename(whole, dir, ec);
         if (!ec) return;
@@ -386,15 +389,17 @@ std::expected<void, std::string> clone_at(const Wanted& wanted, const fs::path& 
     // What an interrupt cuts short is removed before mcpp ends.
     std::stop_source stop;
     const auto cleanup = mcpp::run::add_cleanup([&] { stop.request_stop(); discard(); });
+    bool by_library = false;
     auto done = step([&] {
         Drawn bar(wanted.url);
         auto r = library::clone({ .url = wanted.url, .at = wanted.at, .whole_history = wanted.tipOf.empty() }, made,
                                 { .progress = [&](const library::Progress& p) { if (p.total != 0) bar.to(100 * p.objects / p.total); },
                                   .stop = stop.get_token() });
         bar.end(r.has_value());
+        by_library = r.has_value();
         return r;
     }, [&](int tries) { return clone_by_git(tries, wanted, made); });
-    if (done && stated().empty() && library::uses_lfs(made)) fetch_large_files(wanted, made);
+    if (done && stated().empty() && library::uses_lfs(made)) fetch_large_files(wanted, made, by_library);
     mcpp::run::remove_cleanup(cleanup);
 
     if (done) {
