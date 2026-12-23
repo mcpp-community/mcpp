@@ -182,7 +182,7 @@ cat "$report/program-headers.txt" "$report/loader-resolution.txt" \
     "$report/compiler-version.txt" "$report/compiler-elf-header.txt" \
     "$report/compiler-program-headers.txt" "$report/compiler-loader-resolution.txt" \
     "$report/include-trace.txt"
-"$MCPP" pack --mode self-contained --format dir --message-format json > "$report/pack.json"
+"$MCPP" pack --mode self-contained --pkg-format dir --message-format json > "$report/pack.json"
 bundle="$(python3 - "$report/pack.json" <<'PYPACK'
 import json, sys
 artifact = json.load(open(sys.argv[1]))['data']['artifacts'][0]

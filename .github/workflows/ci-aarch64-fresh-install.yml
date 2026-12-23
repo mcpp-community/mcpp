@@ -387,7 +387,7 @@ jobs:
           chmod +x "$adapter"
           cd _native-mcpp-index
           MCPP="$adapter" MCPP_VERBOSE=1 MCPP_TIMINGS="$MCPP_NATIVE_REPORT_DIR/index-members.tsv" \
-            bash tests/run_members.sh cjson sqlite3 fmtlib.fmt nlohmann.json 2>&1 | tee "$MCPP_NATIVE_REPORT_DIR/index-members.log"
+            bash tools/ci/run_members.sh cjson sqlite3 fmtlib.fmt nlohmann.json 2>&1 | tee "$MCPP_NATIVE_REPORT_DIR/index-members.log"
           python3 - "$MCPP_NATIVE_REPORT_DIR/index-members.tsv" <<'PY'
           import pathlib, sys
           rows = [line.split('\t') for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
