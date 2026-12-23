@@ -147,6 +147,17 @@ UTest malformed_certificate_never_releases_capacity{"CompilerTransaction/Malform
     expect(!tx::reservation_available(t.reservation));expect(fs::exists(t.reservation));
     expect(!tx::recover(a));
 }};
+UTest a_reservation_that_names_nothing_holds_no_slot{"CompilerTransaction/AReservationThatNamesNothingHoldsNoSlot", [] {
+    // Its attempt went with a retired generation (`mcpp clean`), or the machine ended while the record was written.
+    Transaction t;auto a=t.prepare();t.admitted(a);
+    fs::remove_all(t.generation);
+    auto available=tx::reservation_available(t.reservation);
+    expect(fatal(bool(available))) << available.error();expect(*available);
+    std::ofstream(t.reservation).close();
+    available=tx::reservation_available(t.reservation);
+    expect(fatal(bool(available))) << available.error();expect(*available);
+    expect(tx::release_reservation(t.reservation,a.directory));expect(!fs::exists(t.reservation));
+}};
 UTest completion_without_admission_is_an_invalid_stage_order{"CompilerTransaction/CompletionWithoutAdmissionIsAnInvalidStageOrder", [] {
     Transaction t;auto a=t.prepare();expect(fatal(bool(a.retired(0))));
     expect(!tx::recover(a));expect(eq(Transaction::contents(t.bmi), "verified old BMI"));

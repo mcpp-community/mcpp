@@ -38,6 +38,10 @@
   so the entries of a build that had just started were no newer than any others of the day; some were
   collected, and the build ended with ninja's "missing and no known rule to make it". A use is now recorded
   at most once in ten minutes, and the oldest entries go first.
+- After the machine stopped during a build, the configuration builds again. The records and outputs of the
+  last seconds are empty then, and every build ended with "cannot retire the compiler reservation" or, after
+  `mcpp clean`, with "missing or invalid prepared compiler transaction", until `.mcpp/` was removed by hand. A
+  compiler slot whose record names nothing is free now, and a state that cannot be settled names `mcpp clean`.
 - A clone that was interrupted is not used. One of a `tag` or a `rev` cut short in the place it is kept in
   was taken for a whole one by every later build; a clone is now made beside its place and moved into it.
 - A build fetches the package index for a package of any namespace (mcpp#1127). In a home that reuses the

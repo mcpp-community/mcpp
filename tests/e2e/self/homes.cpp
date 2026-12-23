@@ -25,6 +25,32 @@ std::map<std::string, std::optional<std::string>> snapshot(const fs::path& root)
     return out;
 }
 
+// A release of okrun as an index's descriptor lists it.
+std::string row(std::string_view version) {
+    return std::format("[\"{}\"] = {{ url = \"u\", sha256 = \"h\" }}, ", version);
+}
+
+// A home whose registry has the okrun `version` for its entry, and whose index lists `releases` of it. No
+// network: the archives of an empty directory are the only source.
+struct registry_with_entry {
+    fs::path home, entry;
+
+    registry_with_entry(const fs::path& at, std::string_view version, std::string_view releases)
+        : home(at), entry(at / "registry/data/xpkgs/xim-x-okrun" / version / "bin/okrun") {
+        const s::project files(home, {
+            {std::format("registry/data/xpkgs/xim-x-okrun/{}/bin/okrun", version), "#!/bin/sh\nexit 0\n"},
+            {"registry/data/xim-pkgindex/pkgs/o/okrun.lua", std::format("package = {{ spec = \"1\", name = \"okrun\", xpm = {{ linux = {{ {} }} }} }}\n", releases)},
+            {"registry/.mcpp-registry.json", std::format("{{\"runner\": \"{}\", \"layout\": \"2026.12.22.1\"}}\n", entry.generic_string())},
+            {"archives/none", ""}});
+        fs::permissions(entry, fs::perms::owner_all);
+    }
+    s::options options() const {
+        return {.env = {{"MCPP_HOME", home.string()}, {"MCPP_XLINGS_PROVIDER", "builtin"}, {"MCPP_OFFLINE", "1"},
+                        {"MCPP_ARCHIVES", (home / "archives").string()}, {"XLINGS_HOME", std::nullopt}}};
+    }
+    std::string stated() const { return s::read_file(home / "registry/.mcpp-registry.json"); }
+};
+
 E2E homes{"homes", s::home_fixture, [] {
     "919 a home selection is remembered once"_test[s::python3] = [] {
         // Real CLI processes: a relative, spaced, Unicode home selected with --force persists and
@@ -256,29 +282,35 @@ E2E homes{"homes", s::home_fixture, [] {
     "1124 a registry keeps its entry while the pinned one is not to be had"_test[s::unix_shell] = [] {
         // After an upgrade the pinned okrun is newer than the home's index. The registry's entry is a
         // program that runs, so it stays, nothing is said of it, and no index is fetched for it. A
-        // registry without an entry reports it on every run. No network: the archives of an empty
-        // directory are the only source.
+        // registry without an entry reports it on every run.
         const auto work = s::case_dir();
-        const auto home = work / "home";
-        const auto store = home / "registry/data/xpkgs/xim-x-okrun";
-        const auto entry = store / "0.0.1/bin/okrun";
-        s::project files(home, {{"registry/data/xpkgs/xim-x-okrun/0.0.1/bin/okrun", "#!/bin/sh\nexit 0\n"},
-                                {"registry/data/xim-pkgindex/pkgs/o/okrun.lua", "package = { spec = \"1\", name = \"okrun\", xpm = { linux = { [\"0.0.1\"] = { url = \"u\", sha256 = \"h\" } } } }\n"},
-                                {"registry/.mcpp-registry.json", std::format("{{\"runner\": \"{}\", \"layout\": \"2026.12.22.1\"}}\n", entry.generic_string())},
-                                {"archives/none", ""}});
-        fs::permissions(entry, fs::perms::owner_all);
-        s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
-        const s::options o{.env = {{"MCPP_HOME", home.string()}, {"MCPP_XLINGS_PROVIDER", "builtin"}, {"MCPP_OFFLINE", "1"},
-                                   {"MCPP_ARCHIVES", (home / "archives").string()}, {"XLINGS_HOME", std::nullopt}}};
-        const auto stated = [&] { return s::read_file(home / "registry/.mcpp-registry.json"); };
+        const registry_with_entry had(work / "home", "0.0.1", row("0.0.1"));
+        const s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
         for (int run = 0; run < 2; ++run) {
-            auto r = app.mcpp({"build"}, o);
+            auto r = app.mcpp({"build"}, had.options());
             expect(fatal(s::lacks(s::text(r), "okrun"))) << "run " << run << ": " << s::text(r);
-            expect(fatal(e2e::contains(stated(), entry.generic_string()))) << "the registry lost its entry: " << stated();
+            expect(fatal(e2e::contains(had.stated(), had.entry.generic_string()))) << "the registry lost its entry: " << had.stated();
         }
-        fs::remove_all(store / "0.0.1");
-        auto r = app.mcpp({"build"}, o);
+        fs::remove_all(had.entry.parent_path().parent_path());
+        auto r = app.mcpp({"build"}, had.options());
         expect(e2e::contains(s::text(r), "the entry of mcpp's registry, could not be installed")) << s::text(r);
+    };
+    "a registry goes on with an okrun at or above the floor"_test[s::unix_shell] = [] {
+        // The built-in data state the okrun a registry is given and the oldest one it goes on with. The
+        // index lists every release, so the one it is given is to be had: a registry whose entry is
+        // below the floor asks for it, and one whose entry is above it asks for nothing.
+        const auto work = s::case_dir();
+        std::string every;
+        for (int release = 0; release < 1000; ++release) every += row(std::format("0.{}.{}", release / 10, release % 10));
+        const s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
+        const auto asked = [&](std::string_view version) {
+            const registry_with_entry had(work / version, version, every);
+            const auto r = app.mcpp({"build"}, had.options());
+            expect(fatal(e2e::contains(had.stated(), had.entry.generic_string()))) << version << ": the registry lost its entry: " << had.stated() << s::text(r);
+            return fs::exists(had.entry.parent_path().parent_path().parent_path() / ".pinned-attempt");
+        };
+        expect(asked("0.0.1")) << "an entry below the floor is not replaced";
+        expect(!asked("0.99.0")) << "an okrun was asked for though the entry serves";
     };
 }};
 

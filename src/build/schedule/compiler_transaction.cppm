@@ -582,10 +582,20 @@ std::expected<Observation,std::string> observed(const Attempt& attempt,ObserverM
     return answer(observer->observe());
 }
 
+// What a slot's reservation says of the compiler that had the slot last; the caller holds the slot's lock.
+//
+// ONE THAT NAMES NOTHING HOLDS NOTHING. A record is replaced whole, so an incomplete one is what the end of the machine
+// left, and no compiler outlives that; an attempt that is gone went with its generation, retired under the owner's lock
+// once its helpers had ended. Taken for errors, both refused every later build of the configuration, `mcpp clean` or
+// not, since the slots are beside target/ (2026-12-23).
 std::expected<bool,std::string> reservation_available(const fs::path& reservation) {
-    auto previous=read(reservation,"mcpp-reservation-v1");if(!previous)return std::unexpected(previous.error());
-    if(!*previous)return true;
-    if((**previous).size()!=1)return std::unexpected("invalid compiler reservation");
+    auto previous=read(reservation,"mcpp-reservation-v1");
+    if(!previous) {
+        if(previous.error()==kRecordUnreadable)return std::unexpected(previous.error());
+        return true;
+    }
+    if(!*previous||(**previous).size()!=1)return true;
+    if(const auto prepared=read(named((**previous)[0])/"prepared","mcpp-attempt-v1");prepared&&!*prepared)return true;
     auto attempt=Attempt::load(named((**previous)[0]));if(!attempt)return std::unexpected(attempt.error());
     const auto state=observed(*attempt);if(!state)return std::unexpected(state.error());
     return *state==Observation::empty;
@@ -593,10 +603,9 @@ std::expected<bool,std::string> reservation_available(const fs::path& reservatio
 
 bool release_reservation(const fs::path& reservation,const fs::path& attempt) {
     auto current=read(reservation,"mcpp-reservation-v1");
-    if(!current)return false;
-    if(!*current)return true;
-    if((**current).size()!=1)return false;
-    if((**current)[0]!=spelling(attempt))return true; // a later, separately locked slot
+    if(!current&&current.error()==kRecordUnreadable)return false;
+    if(current&&!*current)return true;
+    if(current&&(**current).size()==1&&(**current)[0]!=spelling(attempt))return true; // a later, separately locked slot
     std::error_code ec;fs::remove(reservation,ec);return !ec;
 }
 

@@ -933,6 +933,13 @@ std::expected<RunScope, std::string> RunScope::begin(const std::filesystem::path
     state->gate = std::move(*gate);
     std::filesystem::directory_iterator previous(state->root, ec);
     if (ec) return std::unexpected("cannot inspect previous compiler runs");
+    // Every record is replaced whole, which holds when a process ends and not when the machine does: what was written in
+    // the seconds before is then empty, the outputs with it (2026-12-23). No process of that build is left to wait for.
+    const auto unsettled = [](const std::string& why) {
+        if (why.contains("[compiler-run-occupied]")) return std::unexpected(why);   // names its own way out
+        return std::unexpected(why + "\n       An interrupted build of this configuration left this. Where the machine itself "
+                                     "stopped, outputs of that build may be empty as well: mcpp clean, then build again.");
+    };
     for (const auto& entry : previous) {
         if (!entry.path().filename().native().starts_with(std::filesystem::path("run-").native())) continue;
         const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -950,7 +957,7 @@ std::expected<RunScope, std::string> RunScope::begin(const std::filesystem::path
         // The owner lock and every actor lock are free: what cannot be observed
         // from here is settled as abandoned (§10.3 C).
         auto recovered=transactions::recover_generation(entry.path(),nullptr,true);
-        if(!recovered)return std::unexpected(recovered.error());
+        if(!recovered)return unsettled(recovered.error());
         if(recovered->unobservable>0)
             mcpp::diag::degraded("compiler-run/unobservable", std::format(
                 "{} compiler unit{} of an interrupted build cannot be observed from this process space "
@@ -967,7 +974,7 @@ std::expected<RunScope, std::string> RunScope::begin(const std::filesystem::path
     // (§10.6); a file an orphan still holds stays until a later build.
     relocation::sweep(stateCanonical);
     if(auto admitted=transactions::admit_cached_outputs(canonical);!admitted)
-        return std::unexpected(admitted.error());
+        return unsettled(admitted.error());
     // WHETHER A UNIT CAN BE DECLARED HERE IS A PROPERTY OF THE ENVIRONMENT
     // (§10.3 H), asked once for the build. Where it cannot, every compile of
     // the build runs as an unmanaged helper does -- bounded by the slots, not

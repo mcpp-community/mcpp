@@ -1195,6 +1195,29 @@ a = { path = "../a" }
         expect(fatal(e2e::succeeded(r))) << "mcpp clean failed: " << s::text(r);
         expect(s::find_files(hit->dir() / ".mcpp", "owner").empty()) << "a compiler-run generation survived mcpp clean";
     };
+    "a record that the end of the machine left empty is refused with the way out"_test[s::gcc][s::elf] = [] {
+        // A record of a build is replaced whole, which holds when a process ends and not when the machine
+        // does: what was written in the seconds before is empty (2026-12-23). The next build names the way
+        // out, and it is one.
+        s::project p({{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
+        auto r = p.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        std::vector<fs::path> runs;
+        for (const auto& at : fs::directory_iterator(p.at(".mcpp/compiler-runs"))) runs.push_back(at.path());
+        expect(fatal(eq(runs.size(), std::size_t{1}))) << "the runs of the configuration were not found";
+        for (int slot = 0; slot < 256; ++slot) std::ofstream(runs.front() / std::format("slots/slot-{}.reservation", slot)).close();
+        const auto attempt = runs.front() / "run-1-1-0/attempts/1-1-0";
+        fs::create_directories(attempt);
+        std::ofstream(attempt / "prepared").close();
+        p.write("src/main.cpp", "int main() { return 1 - 1; }\n");
+        r = p.mcpp({"build"});
+        expect(r.started && r.status != 0) << s::text(r);
+        expect(e2e::contains(s::text(r), "mcpp clean, then build again")) << s::text(r);
+        r = p.mcpp({"clean"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        r = p.mcpp({"build"});
+        expect(e2e::succeeded(r)) << s::text(r);
+    };
     "952 a compiler that outlives its build writes only its own attempt"_test[s::gcc][s::elf] = [] {
         // Design 2026-11-19 §10.6 (N1). A build is cut while two compiles run -- a module
         // interface, compiled under the GCC schedule that publishes its BMI early, and a plain
