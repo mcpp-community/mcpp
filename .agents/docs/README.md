@@ -92,7 +92,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### distribution
 
-- [预构建库包与通用库包](2026-12-25-prebuilt-and-universal-library-packages-design.md) — active
+- [库的分发：预构建包、通用镜像与运行时的生态级方案](2026-12-25-ecosystem-library-distribution-design.md) — active
 
 ### docs
 
@@ -230,7 +230,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### 2026-12
 
-- [预构建库包与通用库包](2026-12-25-prebuilt-and-universal-library-packages-design.md) — active
+- [库的分发：预构建包、通用镜像与运行时的生态级方案](2026-12-25-ecosystem-library-distribution-design.md) — active
 - [okrun 与 ok 镜像的跨版本兼容](2026-12-23-okrun-image-compatibility-design.md) — landed
 - [本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合](2026-12-22-round-closing-and-ci-architecture-design.md) — landed
 - [发布形态的宿主语义：2026.12.22.1 的跨仓库修正](2026-12-21-release-form-host-semantics-design.md) — landed
