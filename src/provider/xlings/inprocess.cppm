@@ -15,11 +15,11 @@ using Variable = std::pair<std::string, std::optional<std::string>>;
 // Makes the registry at `home`, or brings it forward, with the indexes and the mirror mcpp states,
 // and opens it for this process. Fetching the indexes runs under `variables`, what the program of
 // the other transport would receive (an unreachable network among them). `runner`, when given, is
-// the registry's entry (design X7).
+// the registry's entry (design X7). `handler` hears what it says while it does so.
 std::expected<void, std::string> create(const std::filesystem::path& home, std::span<const SeedRepo> indexes,
                                         std::string_view mirror, const std::vector<Variable>& variables,
-                                        const std::filesystem::path& runner = {},
-                                        const std::filesystem::path& bundle = {});
+                                        const std::filesystem::path& runner, const std::filesystem::path& bundle,
+                                        EventHandler& handler);
 
 // Opens the registry at `home` for this process (one per process: another is refused).
 std::expected<void, std::string> open(const std::filesystem::path& home);
@@ -27,6 +27,10 @@ std::expected<void, std::string> open(const std::filesystem::path& home);
 // Whether the path holds a home the library opens.
 bool holds_home(const std::filesystem::path& home);
 
+// Whether what was stated in the registry at `home` is there. Not where there is none, nor where the file that
+// holds it lost some of it, as one the end of the machine left empty (libxlings' `home_unreadable`): `create`
+// states it again, and keeps the packages.
+bool stands(const std::filesystem::path& home);
 
 // A capability of the machine interface, run in this process on the registry at `at.home` (a
 // project's scope when `at.projectDir` holds a declaration): each event reaches `onLine` as the
@@ -109,7 +113,7 @@ struct Bridge {
             if (handler) handler->on_progress({p->phase, static_cast<int>(p->percent * 100.0f), p->message});
         } else if (const auto* l = std::get_if<libxlings::LogEvent>(&e)) {
             static constexpr std::array<std::string_view, 4> levels{"debug", "info", "warn", "error"};
-            LogEvent log{std::string(levels[static_cast<std::size_t>(l->level)]), l->message};
+            LogEvent log{std::string(levels[static_cast<std::size_t>(l->level)]), l->message, l->passing};
             if (l->level == libxlings::LogLevel::error) result.stderrTail.push_back(l->message);
             if (handler) handler->on_log(log);
         } else if (const auto* d = std::get_if<libxlings::DataEvent>(&e)) {
@@ -304,7 +308,8 @@ bool holds_home(const std::filesystem::path& home) {
 
 std::expected<void, std::string> create(const std::filesystem::path& home, std::span<const SeedRepo> indexes,
                                         std::string_view mirror, const std::vector<Variable>& variables,
-                                        const std::filesystem::path& runner, const std::filesystem::path& bundle) {
+                                        const std::filesystem::path& runner, const std::filesystem::path& bundle,
+                                        EventHandler& handler) {
     libxlings::CreateOptions options{.mirror = std::string(mirror), .runner = runner, .bundle = bundle};
     for (const auto& seed : indexes) {
         libxlings::IndexSource source{.name = seed.name, .url = seed.url, .dir = seed.dir, .store = seed.store,
@@ -313,7 +318,8 @@ std::expected<void, std::string> create(const std::filesystem::path& home, std::
         if (!seed.artifactCn.empty()) source.artifact.emplace_back("CN", seed.artifactCn);
         options.indexes.push_back(std::move(source));
     }
-    auto made = libxlings::Home::create(home, options, libxlings::Call{.variables = variables});
+    Bridge bridge{.handler = &handler, .variables = variables};
+    auto made = libxlings::Home::create(home, options, bridge.call());
     if (!made) return std::unexpected(problem_text_(made.error()));
     home_() = std::move(*made);
     learn_mirror_();
@@ -326,6 +332,16 @@ std::expected<void, std::string> open(const std::filesystem::path& home) {
     home_() = std::move(*opened);
     learn_mirror_();
     return {};
+}
+
+bool stands(const std::filesystem::path& home) {
+    if (home_()) return true;
+    if (!holds_home(home)) return false;
+    auto opened = libxlings::Home::open(home);
+    if (!opened) return opened.error().code != "libxlings.home_unreadable";
+    home_() = std::move(*opened);
+    learn_mirror_();
+    return true;
 }
 
 std::string mirror(const std::filesystem::path& home) {
@@ -342,7 +358,9 @@ struct Lines final : EventHandler {
     void on_progress(const ProgressEvent& p) override {
         emit_({{"kind", "progress"}, {"phase", p.phase}, {"percent", p.percent}, {"message", p.message}});
     }
-    void on_log(const LogEvent& l) override { emit_({{"kind", "log"}, {"level", l.level}, {"message", l.message}}); }
+    void on_log(const LogEvent& l) override {
+        emit_({{"kind", "log"}, {"level", l.level}, {"message", l.message}, {"passing", l.passing}});
+    }
     void on_data(const DataEvent& d) override {
         auto payload = json::parse(d.payloadJson, nullptr, false);
         emit_({{"kind", "data"}, {"dataKind", d.dataKind}, {"payload", payload.is_discarded() ? json(d.payloadJson) : payload}});

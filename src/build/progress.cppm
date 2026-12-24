@@ -148,6 +148,8 @@ struct StatusLine {
     std::string_view text;     // the description, or the command under -v
 };
 std::optional<StatusLine> parse_status(std::string_view line);
+// The environment a ninja program writes such lines under.
+std::vector<std::pair<std::string, std::string>> status_environment();
 
 // One step of ninja's log: its entries share start, end and command hash.
 struct LogStep {
@@ -269,7 +271,7 @@ public:
     void set_record(Record record);
     bool has_record() const;
 
-    // The environment ninja runs with: NINJA_STATUS and the start file.
+    // What the commands of the graph are given: the start file and the actions' progress.
     std::vector<std::pair<std::string, std::string>> environment() const;
     // One ninja invocation, of the kind `kind` (see PassKind).
     void pass_begin(PassKind kind = PassKind::Work);
@@ -320,9 +322,9 @@ module :private;
 import mcpp.run;
 import mcpp.build.action_progress;
 import mcpp.build.dirlock;
-import mcpp.ui.dots_screen;
 import mcpp.invocation;
 import mcpp.ui.terminal;
+import xlings.dots;
 
 namespace mcpp::build::progress {
 
@@ -544,20 +546,26 @@ void Attribution::action(std::string_view firstOutput, std::string_view label) {
 
 namespace {
 
-// `input` relative to the innermost of `roots` that holds it; empty when it is
+// Directories as the texts their files' names begin with, the innermost first.
+std::vector<std::string> beginnings_of(const std::vector<std::filesystem::path>& roots) {
+    std::vector<std::string> out;
+    for (auto const& root : roots) {
+        auto text = root.lexically_normal().generic_string();
+        if (!text.ends_with('/')) text += '/';
+        out.push_back(std::move(text));
+    }
+    std::ranges::sort(out, std::greater{}, &std::string::size);
+    return out;
+}
+
+// `input` relative to the innermost of the roots that holds it; empty when it is
 // not an absolute path or no root holds it.
-std::string source_in(std::string_view input, const std::vector<std::filesystem::path>& roots) {
+std::string source_in(std::string_view input, const std::vector<std::string>& beginnings) {
     const std::filesystem::path in = std::filesystem::path(input).lexically_normal();
     if (input.empty() || !in.is_absolute()) return {};
-    std::filesystem::path best;
-    for (auto const& root : roots) {
-        auto rel = in.lexically_relative(root.lexically_normal());
-        if (rel.empty() || *rel.begin() == "..") continue;
-        if (best.empty() || std::distance(rel.begin(), rel.end())
-                                < std::distance(best.begin(), best.end()))
-            best = std::move(rel);
-    }
-    return best.generic_string();
+    const auto text = in.generic_string();
+    const auto root = std::ranges::find_if(beginnings, [&](const std::string& b) { return text.starts_with(b); });
+    return root == beginnings.end() ? std::string{} : text.substr(root->size());
 }
 
 } // namespace
@@ -565,6 +573,7 @@ std::string source_in(std::string_view input, const std::vector<std::filesystem:
 Record Attribution::record(const std::vector<PackageInfo>& declared,
                            const std::vector<std::filesystem::path>& roots) const {
     Record r;
+    const auto beginnings = beginnings_of(roots);
     std::unordered_map<std::string, std::size_t> index;
     for (auto const& d : declared) {
         if (index.contains(d.name)) continue;
@@ -587,7 +596,7 @@ Record Attribution::record(const std::vector<PackageInfo>& declared,
             r.step.emplace(o, id);
             if (s.rule == "stage_file") r.staged.emplace(o);
         }
-        if (auto src = source_in(s.input, roots); !src.empty()) r.sources.emplace(id, std::move(src));
+        if (auto src = source_in(s.input, beginnings); !src.empty()) r.sources.emplace(id, std::move(src));
     }
     for (auto const& [out1, label] : actions_) r.actions.emplace(out1, label);
     return r;
@@ -787,7 +796,7 @@ void ensure_record(Build::Impl& b) {
     }
 }
 
-namespace screen = mcpp::ui::dots_screen;
+namespace screen = xlings::dots;   // the status row's picture: one line of 24 characters
 
 struct Report {
     std::mutex m;
@@ -817,7 +826,7 @@ struct Report {
     std::unique_ptr<screen::Game> game;
     std::string gameName;
     std::unique_ptr<mcpp::ui::terminal::KeyInput> keys;
-    std::vector<screen::Source> started;   // packages announced since the last frame
+    std::vector<screen::Colour> started;   // of the packages announced since the last frame
     long long   lastFrame = 0;             // ms since command start
     std::size_t lastDone  = 0;
     // The lines a package was announced with in this command (L6): a
@@ -841,12 +850,14 @@ std::string plural(std::size_t n, std::string_view one, std::string_view many) {
     return std::format("{} {}", n, n == 1 ? one : many);
 }
 
-screen::Source source_of(std::string_view s) {
-    if (s == "project")  return screen::Source::Project;
-    if (s == "official") return screen::Source::Official;
-    if (s == "index")    return screen::Source::Index;
-    if (s == "git")      return screen::Source::Git;
-    return screen::Source::Other;
+// Where a package's work came from, in the colour its name has in the package
+// lines, which are the picture's legend (design 2026-09-30 §5.10).
+screen::Colour colour_of(std::string_view source) {
+    if (source == "project")  return screen::Colour::White;
+    if (source == "official") return screen::Colour::Cyan;
+    if (source == "index")    return screen::Colour::Magenta;
+    if (source == "git")      return screen::Colour::Blue;
+    return screen::Colour::Default;
 }
 
 mcpp::ui::Hue hue_of(std::string_view s) {
@@ -948,7 +959,7 @@ void announce(Report& r, Build::Impl& b, std::size_t i, std::vector<std::string>
     // words, in a second configuration says nothing new.
     if (!r.announcedLines.insert(line).second) return;
     out.push_back(std::move(line));
-    r.started.push_back(p.cachedUnits > 0 ? screen::Source::Cache : source_of(p.source));
+    r.started.push_back(p.cachedUnits > 0 ? screen::Colour::Grey : colour_of(p.source));
 }
 
 void write_lines(const std::vector<std::string>& lines) {
@@ -1209,6 +1220,13 @@ std::string phase_status(Report& r, std::string_view cells) {
     return mcpp::ui::status_line(phase, rest);
 }
 
+// What `a` shows now, one line of the status row.
+std::string drawn(const screen::Animation& a, bool colour) {
+    screen::Screen sc;
+    a.draw(sc);
+    return sc.lines(colour ? screen::Paint(screen::sixteen) : screen::Paint()).front();
+}
+
 mcpp::ui::Frame frame() {
     auto& r = report();
     std::lock_guard lock(r.m);
@@ -1220,13 +1238,11 @@ mcpp::ui::Frame frame() {
         screen::Input in;
         in.dt     = r.lastFrame ? static_cast<double>(now - r.lastFrame) / 1000.0 : 0.0;
         in.failed = r.failureReported;
-        for (auto s : r.started) r.game->package(s);
+        for (auto c : r.started) r.game->part(c);
         r.started.clear();
         r.game->update(in);
         r.lastFrame = now;
-        screen::Screen sc;
-        r.game->draw(sc);
-        cells = sc.render(r.animationColour);
+        cells = drawn(*r.game, r.animationColour);
         score = std::format("{} {}", r.gameName, r.game->score());
     } else if (r.animation) {
         std::size_t done = 0, total = 0;
@@ -1241,18 +1257,15 @@ mcpp::ui::Frame frame() {
         in.finished = done > r.lastDone ? done - r.lastDone : 0;
         in.fraction = total ? std::min(1.0, static_cast<double>(done) / static_cast<double>(total)) : 0.0;
         in.failed   = r.failureReported;
-        for (auto s : r.started) r.animation->package(s);
+        for (auto c : r.started) r.animation->part(c);
         r.started.clear();
         r.animation->update(in);
         r.lastFrame = now;
         r.lastDone  = done;
         // The screen takes 25 columns; a terminal narrower than 60 keeps the
         // counts and the clock instead.
-        if (mcpp::ui::terminal::cols(mcpp::ui::narration_stream()) >= 60) {
-            screen::Screen sc;
-            r.animation->draw(sc);
-            cells = sc.render(r.animationColour);
-        }
+        if (mcpp::ui::terminal::cols(mcpp::ui::narration_stream()) >= 60)
+            cells = drawn(*r.animation, r.animationColour);
     }
     f.status = phase_status(r, cells);
     if (!score.empty()) f.status += " · " + score;
@@ -1645,13 +1658,15 @@ bool Build::has_record() const {
     return impl_->record.has_value();
 }
 
-std::vector<std::pair<std::string, std::string>> Build::environment() const {
+std::vector<std::pair<std::string, std::string>> status_environment() {
     // CLICOLOR_FORCE=0 keeps ninja stripping escape sequences from the
     // commands' output, which is what tells its own status lines from a
     // nested ninja's (see kStatusFormat).
-    return {{"NINJA_STATUS", std::string(kStatusFormat)},
-            {"CLICOLOR_FORCE", "0"},
-            {std::string(kStartsEnv), (impl_->dir / kStartsFile).string()},
+    return {{"NINJA_STATUS", std::string(kStatusFormat)}, {"CLICOLOR_FORCE", "0"}};
+}
+
+std::vector<std::pair<std::string, std::string>> Build::environment() const {
+    return {{std::string(kStartsEnv), (impl_->dir / kStartsFile).string()},
             {std::string(action_progress::kRootEnv), mcpplibs::os::fs::utf8(impl_->progressDir)},
             {std::string(action_progress::kFileEnv), ""}};
 }

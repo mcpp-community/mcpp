@@ -37,6 +37,12 @@ struct HostCapacity {
 
 HostCapacity host_capacity();
 
+// The commands a build runs at once where nobody states a number: ninja's own count, of the
+// processors this program may use (its affinity and its group's quota, the same natively and in
+// the ok image; ninja decides when it is compiled which of them it asks about). What bounds the
+// compilers among them is `budget`.
+int usual_jobs();
+
 // Whether the system told the memory at all: neither the available memory nor
 // the total is zero where it did. Not known is not none. An ok image before
 // mcpplibs.os 0.4.19 was told no memory, and a budget that read the zero as
@@ -137,6 +143,11 @@ HostCapacity host_capacity() {
     cap.totalBytes     = machine::memory().value_or(0);
     cap.availableBytes = machine::memory_available().value_or(cap.totalBytes);
     return cap;
+}
+
+int usual_jobs() {
+    const int processors = static_cast<int>(mcpplibs::os::machine::processors().logical);
+    return processors <= 1 ? 2 : processors == 2 ? 3 : processors + 2;
 }
 
 } // namespace mcpp::build::capacity

@@ -122,6 +122,29 @@ UTest a_selection_reaches_the_cases_a_listed_case_declares{"TestProtocol/ASelect
     expect(eq(tp::selection(listed, {"other/one"}), V{}));
 }};
 
+UTest a_glob_under_a_listed_case_leaves_out_what_it_does_not_match{"TestProtocol/AGlobUnderAListedCaseLeavesOutWhatItDoesNotMatch", [] {
+    // P4.3: the cases a run measured and the glob does not match are left out; one no run has measured, as a case
+    // written since, runs. Before 2026.12.24.1 the measured matches alone were selected, and it was not run.
+    const std::vector<tp::Case> listed = {{"trees"}, {"empty"}};
+    const std::vector<std::string> measured = {"trees/955 a", "trees/955 a/part", "trees/960 b", "trees/960 b/part", "trees/97"};
+    using V = std::vector<std::string>;
+    const auto select = [&](std::vector<std::string> patterns) { return tp::selection(listed, patterns, measured, true); };
+    expect(eq(select({"trees/*"}), V{"trees"}));
+    expect(eq(select({"trees/955*"}), (V{"trees", "!trees/960 b", "!trees/960 b/part", "!trees/97"})));
+    expect(eq(select({"trees/9??"}), (V{"trees", "!trees/955 a", "!trees/955 a/part", "!trees/960 b", "!trees/960 b/part", "!trees/97"})));
+    expect(eq(select({"trees/9?"}), (V{"trees", "!trees/955 a", "!trees/955 a/part", "!trees/960 b", "!trees/960 b/part"})));
+    expect(eq(select({"trees/new*"}), (V{"trees", "!trees/955 a", "!trees/955 a/part", "!trees/960 b", "!trees/960 b/part", "!trees/97"})));
+    // A matched case runs with the cases it declares, and a case that declares a match is not left out.
+    expect(eq(select({"trees/955 ?"}), (V{"trees", "!trees/960 b", "!trees/960 b/part", "!trees/97"})));
+    expect(eq(select({"trees/*/part"}), V{"trees"})) << "`trees/97` may declare a `part` now";
+    expect(eq(select({"trees/*0*part"}), (V{"trees", "!trees/955 a", "!trees/955 a/part", "!trees/97"})));
+    // Several patterns: what one of them selects is not left out for another.
+    expect(eq(select({"trees/955*", "trees/97"}), (V{"trees", "trees/97", "!trees/960 b", "!trees/960 b/part"})));
+    expect(eq(select({"trees/955*", "trees"}), V{"trees"}));
+    // A program that does not know such lines runs the listed case whole (P4.3).
+    expect(eq(tp::selection(listed, {"trees/955*"}, measured, false), V{"trees"}));
+}};
+
 UTest the_variables_of_a_run{"TestProtocol/TheVariablesOfARun", [] {
     auto env = tp::variables("run", "/r", std::filesystem::path("/s"), "/t", 7);
     std::map<std::string, std::string> m(env.begin(), env.end());

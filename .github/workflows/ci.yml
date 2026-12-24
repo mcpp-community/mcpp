@@ -105,9 +105,11 @@ jobs:
             set=pr
             if [[ " $LABELS " == *" ci:full "* ]]; then
               set=full why="the label ci:full"
-            # A file the pull request changes that cannot be listed leaves the set as the label says.
-            elif [ "$DRAFT" != true ] && gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' 2>/dev/null \
-                   | grep -qx 'modules/versioning/src/version.cppm'; then
+            # A file the pull request changes that cannot be listed leaves the set as the label says. The list is read
+            # whole: a reader that stops at its line ends the writer of the next page, and the release of a hundred
+            # files was taken for an ordinary pull request (2026-12-23).
+            elif [ "$DRAFT" != true ] && files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' 2>/dev/null) \
+                   && grep -qx 'modules/versioning/src/version.cppm' <<< "$files"; then
               set=full why="the pull request changes the version: a release"
             fi
           fi
@@ -620,17 +622,24 @@ jobs:
     if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'windows-cross') }}
     uses: ./.github/workflows/windows-cross.yml
 
+  # THE LANES OF EVERY HOST start without the macOS build: one that no machine took held back their Linux and
+  # Windows legs too, which then ran nowhere (2026-12-23). Their macOS legs do not start
+  # without it (`without`): the run is red by build-macos, and ci-again starts it and them again.
   target-matrix:
     needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
-    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'target-matrix') }}
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-linux-arm.result == 'success' && needs.build-windows.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'target-matrix') }}
     uses: ./.github/workflows/ci-target-matrix.yml
+    with:
+      without: ${{ needs.build-macos.result != 'success' && 'macos-arm64' || '' }}
 
   # A home the previous release made, run by this commit's mcpp (D9 of the
   # 2026-10-17 upgrade-continuity design).
   upgrade:
     needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
-    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'upgrade') }}
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-linux-arm.result == 'success' && needs.build-windows.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'upgrade') }}
     uses: ./.github/workflows/ci-upgrade.yml
+    with:
+      without: ${{ needs.build-macos.result != 'success' && 'macos-arm64' || '' }}
 
   # The machine's xlings, a release of it, reused by this commit's bundle (design 2026-12-18 §8).
   reuse:
@@ -645,8 +654,10 @@ jobs:
 
   openkal:
     needs: [build-linux, build-linux-arm, build-macos, build-windows, changes, lanes]
-    if: ${{ contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'openkal') }}
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-linux-arm.result == 'success' && needs.build-windows.result == 'success' && contains(fromJSON(needs.lanes.outputs.lanes || '[]'), 'openkal') }}
     uses: ./.github/workflows/openkal-cross.yml
+    with:
+      without: ${{ needs.build-macos.result != 'success' && 'macos-arm64' || '' }}
 
   # THE MIRROR'S PART, followed from the start: each of its lanes is a commit status
   # `mcpp-mirror / <lane>` of the pull request. The records of its tests are kept here, so that the

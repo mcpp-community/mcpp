@@ -27,8 +27,14 @@ unset XLINGS_SHIM_DEPTH XLINGS_SUBOS_LIB XLINGS_BIN
 printf 'phase=%s version=%s XLINGS_HOME=%s sandbox_HOME=%s\n' "$phase" "$version" "$base" "$HOME"
 cat /proc/self/mountinfo > "$work/subos-mountinfo.txt"
 export MCPP_HOME="$work/mcpp-home"
+# mcpp's registry is its own, in MCPP_HOME, where the checks below read it.
+export MCPP_XLINGS_PROVIDER=builtin
 export MCPP_E2E_MIRROR=CN MCPP_E2E_LLVM_VERSION=23.1.3 MCPP_E2E_EXPECT_ARCH=aarch64
 unset LD_LIBRARY_PATH LD_PRELOAD MCPP_TOOLCHAIN
+# The released bundle makes the client's home, as its reader does: a home that holds no xlings has no
+# entry a program's name on PATH could be a link to.
+"$xl" self install
+xl="$base/subos/current/bin/xlings"
 "$xl" config --mirror CN
 "$xl" update
 "$xl" install "mcpp@$version" -g -y -u
@@ -88,7 +94,7 @@ assert loader.name=='ld-linux-aarch64.so.1',loader
 PYLOADER
 "$MCPP" run | tee "$work/native-run.log"
 grep -q "Hello from $project!" "$work/native-run.log"
-"$MCPP" pack --mode self-contained --format dir --message-format json > "$work/pack.json"
+"$MCPP" pack --mode self-contained --pkg-format dir --message-format json > "$work/pack.json"
 bundle=$(python3 - "$work/pack.json" <<'PY'
 import json, sys
 artifact=json.load(open(sys.argv[1]))['data']['artifacts'][0]
@@ -123,7 +129,7 @@ ADAPTER
 chmod +x "$work/llvm-consumer"
 cd "$work/index-source"
 MCPP="$work/llvm-consumer" MCPP_VERBOSE=1 MCPP_TIMINGS="$work/members.tsv" \
-    bash tests/run_members.sh cjson sqlite3 fmtlib.fmt nlohmann.json | tee "$work/members.log"
+    bash tools/ci/run_members.sh cjson sqlite3 fmtlib.fmt nlohmann.json | tee "$work/members.log"
 python3 - "$work/members.tsv" <<'PY'
 import pathlib,sys
 rows=[line.split('\t') for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]

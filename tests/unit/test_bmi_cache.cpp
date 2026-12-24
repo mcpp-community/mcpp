@@ -356,7 +356,7 @@ UTest probe_reports_no_layout_mismatch_when_the_entry_itself_is_invalid{"BmiCach
 // populated long ago". A use sets the time of the entry's record (mcpp::home::
 // mark_used, design 2026-10-31 §4.6): the record's content and the artifacts
 // stay as they are -- the artifacts' mtimes participate in ninja's restat
-// handling -- and a second use within 12 hours writes nothing.
+// handling -- and a second use within ten minutes writes nothing.
 UTest touch_accessed_moves_the_stamp_and_not_the_artifacts{"BmiCache/TouchAccessedMovesTheStampAndNotTheArtifacts", [] {
     Tmp t;
     auto home    = t.path / "home";
@@ -382,8 +382,15 @@ UTest touch_accessed_moves_the_stamp_and_not_the_artifacts{"BmiCache/TouchAccess
     expect(eq(std::filesystem::last_write_time(k.bmiDir() / "lib.gcm"), bmiTime0));
     expect(is_cached(k, oneOfEach())) << "touching must not invalidate the entry";
 
-    // Within 12 hours a second use writes nothing.
-    const auto recent = std::filesystem::file_time_type::clock::now() - std::chrono::hours(1);
+    // An hour later it is a use again: a collection to a size takes the oldest entries first, and one in use
+    // by a running build is not older than one last used in the morning.
+    const auto earlier = std::filesystem::file_time_type::clock::now() - std::chrono::hours(1);
+    std::filesystem::last_write_time(k.entryFile(), earlier);
+    touch_accessed(k);
+    expect(gt(std::filesystem::last_write_time(k.entryFile()), earlier + std::chrono::minutes(50)));
+
+    // Within ten minutes a second use writes nothing.
+    const auto recent = std::filesystem::file_time_type::clock::now() - std::chrono::minutes(5);
     std::filesystem::last_write_time(k.entryFile(), recent);
     touch_accessed(k);
     expect(eq(std::filesystem::last_write_time(k.entryFile()), recent));

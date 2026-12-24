@@ -1,6 +1,6 @@
 ---
 subject: ecosystem
-status: active
+status: landed
 ---
 
 # 发布形态的宿主语义：2026.12.22.1 的跨仓库修正

@@ -248,7 +248,11 @@ E2E sets{"sets", s::home_fixture, timeout{std::chrono::minutes{45}}, [] {
         const auto os = posix_system();
         if (os.empty()) skip("a POSIX launcher");
         const std::string ht = std::string(host_arch) + "-openkal", pair = os + "-" + std::string(host_arch);
-        s::project app({{"mcpp.toml", "[package]\nname    = \"legs\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "import std;\nint main(int argc, char**) { std::println(\"legs {} args\", argc); }\n"}});
+        // What is deployed beside the program is no image: a file next to it, and one a directory below.
+        s::project app({{"mcpp.toml", "[package]\nname    = \"legs\"\nversion = \"0.1.0\"\n\n[runtime]\n"
+                                      "deploy = [ { from = \"words.txt\", to = \".\" }, { from = \"notices/**\", to = \"licenses/legs\" } ]\n"},
+                        {"words.txt", "one\n"}, {"notices/TERMS", "terms\n"},
+                        {"src/main.cpp", "import std;\nint main(int argc, char**) { std::println(\"legs {} args\", argc); }\n"}});
         // A
         auto r = app.mcpp({"pack", "--target", ht, "--pkg-format", "dir"});
         expect(fatal(e2e::succeeded(r))) << "A: pack: " << s::text(r);
@@ -260,6 +264,15 @@ E2E sets{"sets", s::home_fixture, timeout{std::chrono::minutes{45}}, [] {
         auto d = s::json_file(p / "mcpp-package.json");
         expect(fatal(strings(d["legs"]) == std::vector<std::string>{ht})) << "A: " << d["legs"].dump();
         expect(fatal(d["launch"]["runner"][0].get<std::string>().starts_with("okrun"))) << "A: " << d["launch"].dump();
+        // Which okrun the images need, asked of the platform's okld, and of the images alone (SPEC-014 §4.5).
+        expect(d["launch"].value("needs", std::string{}).starts_with("xim:okrun@>=0.")) << "A: " << d["launch"].dump();
+        expect(s::lacks(s::text(r), "the images need is not known")) << "A: a file that is no image was asked: " << s::text(r);
+        auto role = [&](std::string const& path) {
+            for (auto const& f : d["files"]) if (f["path"] == path) return f["role"].get<std::string>();
+            return std::string("(not in the package)");
+        };
+        for (auto const& [file, is] : {std::pair{"legs.oke", "image"}, {"words.txt", "resource"}, {"licenses/legs/TERMS", "resource"}})
+            expect(role(std::format("lib/{}/{}", host_arch, file)) == is) << "A: " << file << " is " << role(std::format("lib/{}/{}", host_arch, file));
         expect(fatal(e2e::contains(s::text(r), std::format("only {}; `--target openkal` or `[pack] targets = [\"openkal\"]` packs every architecture", host_arch))))
             << "A: the summary does not say how to pack every architecture: " << s::text(r);
         // B

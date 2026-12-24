@@ -1307,7 +1307,8 @@ only to MODEL what a loader will search at run time; mcpp reads nothing there.
 
 Everything else comes from the graph or from xlings, including the ones most
 often assumed to be the host's: the compiler and the linker (a payload), the
-C library and the C++ runtime (packages), `ninja` and `patchelf` (xlings), and
+C library and the C++ runtime (packages), ninja (a library mcpp links; the
+`ninja` program build programs are told of is a payload), `patchelf` (xlings), and
 `ar` / `strip` / `objcopy` (derived from the resolved toolchain's own
 directory, never a bare name -- `mcpp.toolchain.registry::binutils_tool`
 returns an existing absolute path or nothing).

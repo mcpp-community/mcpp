@@ -1290,7 +1290,7 @@ Precedence, and each level describes a different thing:
 | `--jobs` / `MCPP_JOBS` | this invocation |
 | `[build] jobs` (this key) | this project |
 | `[build] default_jobs` in `~/.mcpp/config.toml` | **this machine** |
-| absent, or `0` | say nothing: the backend's own default, and as many compilers at once as `auto` gives (2026.11.7.1+) |
+| absent, or `0` | two commands at once more than the processors mcpp may use, and as many compilers among them as `auto` gives (2026.11.7.1+) |
 
 The per-machine key is the only one of the three that can hold a machine fact.
 `--jobs` must be repeated on every invocation; this key is per-package and
@@ -1300,7 +1300,8 @@ repository. `default_jobs = 0` is what mcpp writes into a fresh config and means
 absent.
 
 `default_jobs` **also bounds `mcpp test`'s concurrency**, where the fallback
-when it is absent is the whole machine rather than a backend default. A test
+when it is absent is the processors mcpp may use, a container's quota among
+what bounds them (2026.12.24.1+; before, every processor of the machine). A test
 runner at ten concurrent processes has the same memory shape as a compile at
 ten, so a machine-wide number applies to both. This is stated because one key
 with two behaviours has to be.
@@ -1513,10 +1514,10 @@ receives it unless its target says `windows_code_page = "legacy"` or the package
 embeds a manifest of its own. The programs a project builds for itself keep the
 system's code page unless their target says `windows_code_page = "utf-8"`.
 
-Ninja 1.11 and later read `build.ninja` as UTF-8 under the same declaration.
-When the file holds a non-ASCII byte, mcpp asks Ninja which encoding it reads
-(`ninja -t wincodepage`) and refuses the build, naming that Ninja, if the answer
-is not UTF-8. `cl.exe`, `link.exe` and `lib.exe` read a response file as UTF-8
+mcpp writes `build.ninja` in UTF-8 and reads it so under the same declaration.
+On a host older than version 1903, or with a machine's ninja that declares none
+(`ninja -t wincodepage`; `[build] allow_host_tools`), a file that holds a
+non-ASCII byte would be read as other text, and mcpp refuses the build. `cl.exe`, `link.exe` and `lib.exe` read a response file as UTF-8
 only when it begins with a byte order mark, so the response files of the msvc
 dialect begin with one.
 

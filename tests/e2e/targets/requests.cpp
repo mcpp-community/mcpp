@@ -234,10 +234,15 @@ E2E requests{"requests", s::home_fixture, [] {
         // `-gnu` keeps the GNU row.
         s::project p({{"mcpp.toml", "[package]\nname    = \"reqprobe\"\nversion = \"0.1.0\"\n"},
                       {"src/main.cpp", "extern \"C\" int main(int, char**, char**) { return 0; }\n"}});
-        auto why = [&](std::string_view t) { return s::json(p.mcpp({"why", "toolchain", "--target", std::string(t), "--format", "json"}).out); };
+        // One answer for each target: a call may install, so two of them may differ where a download fails.
+        std::map<std::string, nlohmann::json, std::less<>> answers;
+        auto why = [&](std::string_view t) -> const nlohmann::json& {
+            if (const auto at = answers.find(t); at != answers.end()) return at->second;
+            return answers.emplace(t, s::json(p.mcpp({"why", "toolchain", "--target", std::string(t), "--format", "json"}).out)).first->second;
+        };
         auto reason_for = [&](std::string_view t) { return jstr(why(t), {"data", "reason"}, "-"); };
         auto resolved_row = [&](std::string_view t) -> std::string {
-            const auto doc = why(t);
+            const auto& doc = why(t);
             if (auto r = jstr(doc, {"data", "triple", "llvm"}); !r.empty()) return r;
             std::string first;
             if (doc.is_object() && doc.contains("diagnostics") && doc["diagnostics"].is_array() && !doc["diagnostics"].empty())

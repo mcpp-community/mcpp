@@ -29,11 +29,22 @@ E2E graph{"graph", s::home_fixture, [] {
                                      {"src/main.cpp", "int main() { return 0; }\n"}}};
         auto a = app.mcpp({"build"}, {.where = s::home::inherited, .env = {{"MCPP_VERBOSE", "1"}, {"MCPP_OFFLINE", "1"}}});
         expect(fatal(failed(a))) << "A: the build resolved a package no index carries";
-        expect(s::has_line(s::text(a), R"(skip refresh for (mcpplibs[.:])?absentpkg: offline mode)")) << "A: the miss in a path dependency did not reach the refresh policy";
+        expect(s::has_line(s::text(a), R"(skip refresh for absentpkg@1\.0\.0: offline mode)")) << "A: the miss in a path dependency did not reach the refresh policy";
+        // A constraint no version of the local copy meets is a miss like an absent package's.
+        idx.write("pkgs/w/widget.lua", R"lua(package = { spec = "1", namespace = "mcpplibs", name = "widget", type = "package",
+    xpm = { linux = { ["1.2.0"] = {} }, macosx = { ["1.2.0"] = {} }, windows = { ["1.2.0"] = {} } } }
+)lua");
+        s::project ranged{tmp / "ranged", {{"mcpp.toml", "[package]\nname    = \"ranged\"\nversion = \"0.1.0\"\n[targets.ranged]\nkind = \"lib\"\n[dependencies]\nwidget = \"^9\"\n"},
+                                           {"src/ranged.cppm", "export module ranged;\n"}}};
+        s::project over{tmp / "over", {{"mcpp.toml", "[package]\nname    = \"over\"\nversion = \"0.1.0\"\n[targets.over]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n[dependencies]\nranged = { path = \"../ranged\" }\n"},
+                                       {"src/main.cpp", "int main() { return 0; }\n"}}};
+        auto c = over.mcpp({"build"}, {.where = s::home::inherited, .env = {{"MCPP_VERBOSE", "1"}, {"MCPP_OFFLINE", "1"}}});
+        expect(fatal(failed(c))) << "D: the build resolved a version no index carries";
+        expect(s::has_line(s::text(c), R"(skip refresh for widget@\^9: offline mode)")) << "D: the constraint in a path dependency did not reach the refresh policy: " << s::text(c);
         idx.write(".mcpp-index-updated", "");
         auto b = app.mcpp({"build"}, {.where = s::home::inherited, .env = {{"MCPP_VERBOSE", "1"}}});
         expect(fatal(failed(b))) << "B: the build resolved a package no index carries";
-        expect(s::has_line(s::text(b), R"(skip refresh for (mcpplibs[.:])?absentpkg: index was just refreshed)")) << "B: the debounce did not decide the miss in a path dependency";
+        expect(s::has_line(s::text(b), R"(skip refresh for absentpkg@1\.0\.0: index was just refreshed)")) << "B: the debounce did not decide the miss in a path dependency";
         expect(s::no_line(s::text(b), "Refreshing +package index")) << "B: a sync inside the debounce window";
         expect(e2e::contains(s::text(b), "dependency 'absentpkg': no package found for exact selector")) << "C: the refusal does not name the selector";
         expect(e2e::contains(s::text(b), "index: local index abc1234")) << "C: the refusal does not name the index";

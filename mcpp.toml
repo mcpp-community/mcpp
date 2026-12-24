@@ -1,6 +1,6 @@
 [package]
 name        = "mcpp"
-version     = "2026.12.22.3"
+version     = "2026.12.24.1"
 description = "Modern C++ build & package management tool"
 license     = "Apache-2.0"
 authors     = ["mcpp-community"]
@@ -63,14 +63,19 @@ nlohmann.json = "3.12.0"
 # `errno`, ...) as C++ names, which `import std` carries none of; a container's codecs (SPEC-014
 # §5), the same on every host and never looked for on PATH. One graph holds the collection or a
 # library's old package of the same module names, never both.
-mcpplibs.mwrap = { version = "2026.12.17.1", features = ["libc", "zlib", "zstd", "xz"] }
-mcpplibs.os = "0.4.19"
+mcpplibs.mwrap = { version = "2026.12.23.1", features = ["libc", "zlib", "zstd", "xz"] }
+mcpplibs.os = "0.4.22"
 # Where each system keeps its trusted roots, for the git a machine without one is given.
-mcpplibs.tinyhttps = "0.3.8"
+mcpplibs.tinyhttps = "0.3.10"
 # xlings as a library: the provider's in-process transport (design 2026-12-18 D4, D5). Its own
-# packages (base's luban.*, xlings' modules) are its transitive dependencies, never named here.
-# The commit of release 2026.12.22.2.
-xlings.libxlings = { git = "https://github.com/openxlings/xlings", rev = "d9332e0754eb6e46aaadc57fb49a44040ac596fe" }
+# packages (base's luban.*, xlings' modules) are its transitive dependencies. Two that mcpp uses
+# itself are named beside it: the pictures of the status row, of the same commit, and base's reader
+# of git repositories, at the commit that release of xlings names.
+xlings.libxlings = { git = "https://github.com/openxlings/xlings", rev = "e6f0b9572da173fabfab9dfcf3fa3b8e4c0620ee" }
+xlings.dots      = { git = "https://github.com/openxlings/xlings", rev = "e6f0b9572da173fabfab9dfcf3fa3b8e4c0620ee" }
+luban.git        = { git = "https://github.com/luban-os/base.git", rev = "9e145b8f6e2c471c9e7e77dc2469b128664d3b3d" }
+# The ninja that runs mcpp's build graphs, in its process (`import ninja;`, mcpp.build.graph_run).
+mcpplibs.ninja   = { git = "https://github.com/mcpp-community/ninja", rev = "7d92e984c354da1842becbdb1d46357d3337b22d" }
 
 # The packages under modules/, linked into this binary; [workspace] members lets -p and
 # `mcpp test` address them, these path dependencies make them importable.

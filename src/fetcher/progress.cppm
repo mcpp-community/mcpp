@@ -103,6 +103,15 @@ export std::optional<GitProgress> parse_git_progress(std::string_view line);
 // the one-time sandbox bootstrap (xim:patchelf, xim:ninja + transitive deps).
 export mcpp::config::BootstrapProgressCallback make_bootstrap_progress_callback();
 
+// Adds a cause to the text of a failure, where the text does not hold it yet: a
+// failed operation is told by its log, by its error event and by the answer of
+// the call, in the same words.
+export void add_cause(std::string& causes, std::string_view cause) {
+    if (cause.empty() || causes.contains(cause)) return;
+    if (!causes.empty()) causes += "; ";
+    causes += cause;
+}
+
 // EventHandler that forwards xlings `download_progress` events to the same
 // centralized renderer. Used for toolchain, builtin-index and custom-index
 // installs alike, so all three show identical UI.
@@ -116,16 +125,14 @@ export struct InstallProgressHandler : mcpp::fetcher::EventHandler {
     // multi-repo failure mode emits {"exitCode":1} with no error event, so
     // this is usually empty — but when xlings does say something, we must not
     // discard it (the whole point of the diagnostics work).
-    std::vector<std::string> capturedDiagnostics_;
+    std::vector<std::string> errors_, warnings_;
 
-    // Join the captured error/warn lines into a single blob (empty if the
-    // child emitted nothing structured).
+    // What the operation said of its failure, for one line: its errors, and its
+    // warnings only where it named no error. A failed extraction was told behind
+    // two warnings of fifty names each.
     std::string captured_error() const {
         std::string out;
-        for (auto& d : capturedDiagnostics_) {
-            if (!out.empty()) out += "; ";
-            out += d;
-        }
+        for (const auto& said : errors_.empty() ? warnings_ : errors_) add_cause(out, said);
         return out;
     }
 
@@ -160,11 +167,11 @@ export struct InstallProgressHandler : mcpp::fetcher::EventHandler {
     void on_log(const mcpp::fetcher::LogEvent& e) override {
         if (e.level == "error") {
             mcpp::log::error("xlings", e.message);
-            capturedDiagnostics_.push_back(std::format("[error] {}", e.message));
+            errors_.push_back(std::format("[error] {}", e.message));
         } else if (e.level == "warn") {
             mcpp::log::warn("xlings", e.message);
-            capturedDiagnostics_.push_back(std::format("[warn] {}", e.message));
-        } else {
+            warnings_.push_back(std::format("[warn] {}", e.message));
+        } else if (!e.passing || !mcpp::ui::waiting(e.message)) {
             mcpp::log::info("xlings", e.message);
         }
         mcpp::log::verbose("xlings", std::format("[{}] {}", e.level, e.message));
@@ -177,7 +184,7 @@ export struct InstallProgressHandler : mcpp::fetcher::EventHandler {
         std::string blob = e.code.empty() ? e.message
                                           : std::format("{}: {}", e.code, e.message);
         if (!e.hint.empty()) blob += std::format(" (hint: {})", e.hint);
-        capturedDiagnostics_.push_back(std::move(blob));
+        errors_.push_back(std::move(blob));
     }
 
     // D23: WHAT XLINGS IS DOING, WHILE IT DOES IT. A toolchain install runs

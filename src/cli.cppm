@@ -1378,7 +1378,7 @@ int run(int argc, char** argv) {
         const auto holder = mcpp::home::parse_holder(r.record);
         const bool visible = mcpp::home::holder_visible(holder);
         const auto who = mcpp::home::describe(holder, now);
-        if (r.first) {
+        if (r.first && !mcpp::ui::is_quiet()) {
             mcpp::ui::status("Waiting", std::format("for {}  ({})", r.resource, r.file.string()));
             std::string more = std::format("             last recorded holder: {}{}\n", who,
                 holder.pid.empty() ? "" : visible ? ", a process visible here" : ", not a process visible here");

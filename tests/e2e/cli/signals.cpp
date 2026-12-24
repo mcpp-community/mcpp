@@ -20,20 +20,20 @@ s::process start(std::vector<std::string> args, const fs::path& dir, s::spawn sp
     return s::process::start(std::move(sp));
 }
 
-// The ninja processes working under `dir` (by executable name and working directory).
-std::size_t ninjas_under(const fs::path& dir) {
-    std::size_t n = 0;
+// The commands of a build of the project in `dir`: each runs in the build directory.
+std::vector<std::string> commands_of(const fs::path& dir) {
+    std::vector<std::string> out;
     for (const auto& p : s::processes())
-        if (p.name == "ninja" && p.cwd.string().starts_with(dir.string())) ++n;
-    return n;
+        if (p.cwd.string().starts_with((dir / "target").string())) out.push_back(std::format("{} {}", p.name, p.pid));
+    return out;
 }
 
 void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds{ms}); }
 
 E2E signals{"signals", s::home_fixture, [] {
     "340 no orphan survives a killed mcpp"_test[s::gcc][s::unix_shell] = [] {
-        // A serial build is running ninja when mcpp alone is sent SIGTERM; ten seconds later no
-        // ninja of the project is alive.
+        // A serial build is compiling when mcpp alone is sent SIGTERM; ten seconds later no command
+        // of the build is alive.
         s::project p({{"src/main.cpp", "int main() { return 0; }\n"},
                       {"mcpp.toml", "[package]\nname    = \"orphan\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/*.cpp\"]\n"}});
         for (int i = 0; i < 60; ++i)
@@ -55,24 +55,61 @@ int f{0}() {{
 }}
 )", i));
         const auto work = p.dir();
-        const auto baseline = ninjas_under(work);
         auto mcpp = start({"build", "--jobs", "1"}, work, {.out = s::stream::null, .err = s::stream::null});
         bool seen = false;
-        for (int i = 0; i < 60 && !seen; ++i) {
-            seen = ninjas_under(work) > baseline;
+        // A plan is made first, on a machine that runs other cases: fifteen seconds were not enough there.
+        for (int i = 0; i < 480 && !seen; ++i) {
+            seen = !commands_of(work).empty();
             if (!seen) sleep_ms(250);
         }
         if (!seen) mcpp.signal(s::sig::kill);
-        expect(fatal(seen)) << "ninja never started: this test measured nothing";
+        expect(fatal(seen)) << "no command of the build was seen: this test measured nothing";
         sleep_ms(2000);
         mcpp.signal(s::sig::terminate);
         (void)mcpp.wait();
         sleep_ms(8000);
-        const auto after = ninjas_under(work);
-        std::vector<std::string> orphans;
-        for (const auto& e : s::processes())
-            if (e.name == "ninja") orphans.push_back(std::format("orphan {} cwd={}", e.pid, e.cwd.string()));
-        expect(after <= baseline) << "ninja survived a killed mcpp: " << after << " alive, baseline " << baseline << orphans;
+        const auto left = commands_of(work);
+        expect(left.empty()) << "a command survived a killed mcpp: " << left;
+    };
+
+    "1203 an ended build leaves no half of a step"_test[s::gcc][s::unix_shell] = [] {
+        // SPEC-011 §5: what an interrupted step had begun to write is removed before mcpp ends, by
+        // SIGINT and by SIGTERM, which are what the caller reads; the next build makes it.
+        const std::string build = R"cpp(import mcpp;
+#include <string>
+int main() {
+    const std::string root = mcpp::manifest_dir();
+    const std::string out  = std::string(mcpp::out_dir()) + "/res.bin";
+    mcpp::action a;
+    a.id   = "half";
+    a.role = "source";
+    a.arg((root + "/gen.sh").c_str()).arg(root.c_str()).arg(out.c_str()).input((root + "/gen.sh").c_str()).output(out.c_str()).submit();
+    mcpp::deploy(out.c_str(), "res");
+    return 0;
+}
+)cpp";
+        s::project p({{"mcpp.toml", "[package]\nname = \"half\"\nversion = \"0.1.0\"\n\n[targets.half]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                      {"src/main.cpp", "int main() { return 0; }\n"},
+                      {"build.mcpp", build}});
+        s::write_executable(p.at("gen.sh"), "#!/bin/sh\necho half > \"$2\"\necho \"$2\" > \"$1/begun\"\n[ -e \"$1/go\" ] || tail -f /dev/null\necho whole >> \"$2\"\n");
+        for (const auto sig : {s::sig::interrupt, s::sig::terminate}) {
+            p.remove("begun");
+            auto mcpp = start({"build"}, p.dir(), {.out = s::stream::null, .err = s::stream::null});
+            for (int i = 0; i < 1200 && !p.exists("begun"); ++i) sleep_ms(100);
+            if (!p.exists("begun")) mcpp.signal(s::sig::kill);
+            expect(fatal(p.exists("begun"))) << "the step never began: this test measured nothing";
+            sleep_ms(200);
+            const fs::path half = s::last_line(p.read("begun"));
+            expect(fatal(fs::exists(half))) << half.string();
+            mcpp.signal(sig);
+            (void)mcpp.wait();
+            expect(eq(mcpp.ended_by(), sig));
+            expect(!fs::exists(half)) << "half of the step's output was left: " << half.string();
+        }
+        p.write("go", "");
+        auto r = p.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(eq(s::read_file(fs::path(s::last_line(p.read("begun")))), std::string("half\nwhole\n")));
     };
 
     "941 a closed reader ends mcpp and no child inherits the ignore"_test[s::gcc][s::unix_shell][s::python3] = [] {

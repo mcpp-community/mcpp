@@ -38,10 +38,11 @@ stated on the build's own command lines.
 
 Processes share a home. Writing the provider's state is one process at a time
 (2026.11.10.1+): a process takes the state turn before it installs a package,
-adds or removes an index repository, or chooses the runtime; it keeps the turn
+adds or removes an index repository, or changes the runtime; it keeps the turn
 for the package's own dependencies, and a process that waited for it looks for
 the package again first, so a package two builds ask for at once is installed
-once. The turn is the lock `.mcpp-state.lock` in the real directory of the
+once. A build with nothing to install takes no turn and waits for nobody's
+install (2026.12.24.1+). The turn is the lock `.mcpp-state.lock` in the real directory of the
 state (`registry/subos`, every link resolved; 2026.11.13.1+), so homes that
 reach one state through a link take one turn. Releases before 2026.11.13.1
 took `registry/.install.lock`, for installs only.
@@ -70,8 +71,8 @@ entry changed or the copy was removed. A build does not move a copy that is
 there: `mcpp index update` does, for an entry without a `rev` or a `tag`, and
 `mcpp index pin <name>` writes the commit in use into the entry. Offline, or
 with `auto_refresh = false`, the copy that is there serves when it is of the
-declared url and reference; another one is refused. A machine without `git` is
-given the provider's (`xim:git`) when a build first needs it.
+declared url and reference; another one is refused. The machine needs no `git`
+([05](05-dependencies.md#how-a-git-repository-is-read-202612241)).
 
 A project's `[indices] <namespace> = { path = "…" }` serves the whole namespace
 from that directory: the published index is not read for it. With
@@ -166,7 +167,10 @@ The builtin registry is made when an operation first needs it, never by reading
 the configuration: making it fetches the index. Until then, the indexes, the
 mirror and the upstreams mcpp states are its record,
 `registry/.mcpp-registry.json`, and the registry is made with them, so its first
-download goes to the mirror chosen. An offline run makes no registry.
+download goes to the mirror chosen. An offline run makes no registry. When the
+file that holds them lost one of them (left empty as the machine stopped, or a
+slip in it), the next operation states them again from the record, offline too;
+the packages stay, and the file as it was is kept beside it *(2026.12.24.1+)*.
 
 The mirror is the region downloads are taken from first: `CN` (GitCode) or
 `GLOBAL` (GitHub), each falling back to the other. It is chosen once, when the
@@ -221,6 +225,11 @@ and the machine only where a statement says so:
 for none), else the project's `[build]`, else `config.toml`'s `[build]`. A tool
 it names is taken from `PATH` when it is there, and from the store otherwise.
 patchelf is run by mcpp only when it packs; a build does not require it.
+
+mcpp links ninja as a library and runs a build's graph in its own process
+*(2026.12.24.1+)*. `"ninja"` lets the machine's program run the graph instead. Both
+write the same logs, so a build directory goes on under either. The store's
+ninja is the program a build program is told of (`mcpp::ninja_program()`, 30).
 
 Each input is a note once per project, and again when its path or version
 changes:
@@ -283,7 +292,7 @@ nothing in use is removed. `mcpp self config --cache-unused-days <N>` and
 A cache entry's files never change after they are written, and a file system
 mounted `noatime` or `relatime` does not record reads, so mcpp states a use: it
 sets the time of the entry's record file (`entry.json`, `std-module.json`) to
-now when a build uses the entry, at most once in 12 hours, so a use costs one
+now when a build uses the entry, at most once in ten minutes, so a use costs one
 `stat`. A build that replays its graph without planning does not reach the
 cache; each configuration directory names the entries it used in `uses.list`,
 and the sweep after a build marks them used.
@@ -394,7 +403,7 @@ sudo mcpp --system toolchain install gcc 16.1.0
 | location | `[system] home` of the system configuration; else `/var/lib/mcpp` (macOS `/Library/Application Support/mcpp`, Windows `%ProgramData%\mcpp`) |
 | written by | `mcpp --system` with one of `self init`, `self doctor`, `self store`, `toolchain install`, `toolchain remove`, `toolchain default`, `index update` |
 | refused | `--system` with any other command (a build as root would write root's files into a user's project); `--system` without write access to the system home (the message names `sudo`) |
-| written as | files readable by every user (umask 022), one writer at a time, the caller's `HOME` and `MCPP_HOME` ignored |
+| written as | files readable by every user (umask 022) except lock files, which are their writer's alone, one writer at a time, the caller's `HOME` and `MCPP_HOME` ignored |
 | marked by | `.mcpp-home` with `mode = "system"` |
 
 Users read it without root. The system configuration names it as their
@@ -572,7 +581,9 @@ A newer mcpp is installed through xlings. `mcpp self update` runs
 mcpp (`<home>/data/xpkgs/xim-x-mcpp/<version>/`): that home's
 `subos/current/bin/xlings`, then its `bin/xlings`, else `xlings` on `PATH`. The
 command runs in that home, with `XLINGS_HOME` naming it and outside any project
-of xlings, and exits with the status of xlings. `--format json` writes the
+of xlings, and exits with the status of xlings. An xlings before 2026.12.23.1
+keeps a package at the version its home declares; `mcpp self update` runs
+`xlings self update` first there *(2026.12.24.1+)*. `--format json` writes the
 `mcpp.self.update` envelope ([50](50-machine-output.md)).
 
 | The running mcpp | `mcpp self update` |

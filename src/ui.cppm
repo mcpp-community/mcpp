@@ -59,6 +59,10 @@ void status(std::string_view verb, std::string_view message);
 // is never inferred from the verb's spelling.
 void result(std::string_view verb, std::string_view message);
 
+// A line a provider says of work still going on. A wait has the one shape of a wait (`Waiting for ...`,
+// design 2026-11-27 §3.7) and is said here; false for any other, which is the log's.
+bool waiting(std::string_view line);
+
 // Cyan verb (Updating, Downloading, Cleaned), on the narration stream.
 void info(std::string_view verb, std::string_view message);
 
@@ -809,6 +813,13 @@ void status(std::string_view verb, std::string_view message) {
     if (g_quiet) return;
     init();
     narrate(verb_line(kBrightGreen, verb, message) + "\n");
+}
+
+bool waiting(std::string_view line) {
+    constexpr std::string_view kWaiting = "waiting ";
+    if (!line.starts_with(kWaiting)) return false;
+    status("Waiting", line.substr(kWaiting.size()));
+    return true;
 }
 
 void result(std::string_view verb, std::string_view message) {

@@ -66,6 +66,7 @@ struct ProgressEvent {
 struct LogEvent {
     std::string  level;      // "debug" | "info" | "warn" | "error"
     std::string  message;
+    bool         passing = false;   // of work still going on, a wait among it
 };
 
 // A structured fact the operation reports (`install_targets`, `install_plan`,

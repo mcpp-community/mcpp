@@ -897,9 +897,11 @@ nlohmann::json json(std::string_view text) {
     auto whole = nlohmann::json::parse(text, nullptr, false);
     if (!whole.is_discarded())
         return whole;
+    // A document among other lines is on a line of its own; the last word of a list of one that is spread
+    // over lines (`"{}"`) is none.
     for (auto line : std::views::split(text, '\n')) {
         auto one = nlohmann::json::parse(std::string_view(line.begin(), line.end()), nullptr, false);
-        if (!one.is_discarded())
+        if (one.is_structured())
             return one;
     }
     return nlohmann::json{};

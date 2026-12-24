@@ -110,7 +110,9 @@ the case without them, so a case no run measured runs once, in it. The cases
 of one case may share what the first of them fills (a cache, a toolchain), and
 every part pays it again: a case is divided once to be measured so, and then
 only while its longest part took at most four fifths of the case run whole
-(each part records the case it divides, `divides`).
+(each part records the case it divides, `divides`). A case measured at more than
+three quarters of the time it states (`timeout`) is always divided, since whole
+it might not end within it (2026.12.24.1+).
 `--split <mode>` states the value for one invocation. A pattern names a program or a part of one as
 the run names it: `mcpp test unit/test_home` (or `home`) runs that file's part.
 
@@ -650,9 +652,11 @@ mcpp test --seed 42             # the seed of anything random in the cases
   matches itself and the cases below it (`fs` matches `fs/read`). A case that
   a listed case declares is reported when it runs and need not be listed
   (protocol P3.4; mtest's `UTest fs{"fs", [] { "read"_test = ...; }}` lists
-  `fs`): a name below a listed case selects that one case, and a pattern below
-  it runs the listed case whole. Under `--case`, a program with no matching
-  case, and every program that implements no protocol, does not run.
+  `fs`): a name below a listed case selects that one case. A pattern below it
+  leaves out the cases it does not match of those the project's store has a
+  record of, and a case added since the last run is run. Under `--case`, a
+  program with no matching case, and every program that implements no protocol,
+  does not run.
 - A program that implements no protocol is one case, judged by its exit status,
   and receives none of the variables, even when mcpp's own environment has
   them.

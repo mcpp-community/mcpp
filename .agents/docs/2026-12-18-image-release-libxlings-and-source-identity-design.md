@@ -1,6 +1,6 @@
 ---
 subject: ecosystem
-status: active
+status: landed
 ---
 
 # 生态架构升级：镜像发布、libxlings 与来源身份
@@ -30,6 +30,7 @@ status: active
 | 12 | 2026-12-19 | D28 的实施与测量：整文件锁只取 `flock` 会破坏 openkal 的契约，改为 Linux 上先取 OFD、再取 `flock`，修订 11 否定它的 NFS 理由不成立；macOS 经 CI 实测是一族锁，不改；mcpp 的锁与命令行上限经 `mcpplibs.os`，`src/native` 删除。§11 的次序改回先 xlings 后 mcpp：扫描的修正已随 mcpp 2026.12.18.1 发布 |
 | 14 | 2026-12-19 | K1 的本地实测写回：经索引装上的 mcpp okb 在 2026.12.18.1 上启动不了，原因在 xlings 的入口与镜像（§5.14 第 10 项），修正并入 xlings 的 PR；索引的客户端下限随 okb 条目提到 2026.12.19.1（§5.6）；okb 以 `-o <文件>` 打出时的两处缺陷（§10） |
 | 15 | 2026-12-20 | 本轮的版本统一为 2026.12.20.1（mcpp 与 xlings），并纳入 Windows ARM64（§11.1）：引擎给出三条路线的通用能力，缺的载荷进 xim-pkgindex，mcpp 自己的分发物走 openkal 的排布；复用车道第一次以达到下限的 xlings 运行，查出镜像形态读不到属主（V24），修正在 `mcpplibs.os` 0.4.16；Windows ARM64 上的实测（W-F10、W-F11）带来 openkal-image 0.8.3 与 openkal-platform 0.33.5（W6、W7）；CI 的单元测试归档由 bootstrap 写出，读者改为按文件系统比较成员名（V25） |
+| 16 | 2026-12-23 | D5 修订：mcpp 自己使用的两个包与 `xlings.libxlings` 并列写出，即 `xlings.dots`（状态行的画面）与 `luban.git`（读取仓库）；提交与所钉的 xlings 一致。理由与边界见 [2026.12.24.1 的记录](2026-12-22-round-closing-and-ci-architecture-design.md) 第 13.1 节 |
 
 ## 1. 范围
 
@@ -133,7 +134,7 @@ mcpp（ok 镜像）
 | D2 | **bundle 里每个宿主的原生程序是 okrun**，即平台的载体，由 `mcpp pack --mode self-contained --systems` 已有的机制构建。整个发布在一台 Linux 机器上完成 | bundle 带 xlings 的 door（修订 2）：door 要在三个系统上各自原生构建，mcpp 的发布因此依赖 xlings 的原生程序，并需要一个新键陈述它 | 已定 |
 | D3 | **okrun 按名字启动，registry 的入口是 okrun**。okrun 以别的名字被启动时，读那个名字的启动记录并启动它指的镜像或原生程序（openkal-image 的通用能力，§5.2）。libxlings 创建 home 时接受一个运行器作入口，为环境里的程序写启动记录。入口的版本是 mcpp 钉的那一个：bundle 里带的，或经 xlings 安装时从索引取的同一版本 | 入口是索引里按宿主发布的 door（修订 3）：registry 因此带着 mcpp 用不到的角色，并多一次按宿主的下载；入口是「启动器加一个做分发的镜像」：每次经名字启动多一次镜像启动，且分发的逻辑仍要有人写 | 待评审 |
 | D4 | **一个适配器，两种传输**。`src/provider/xlings/` 保留为端口的唯一实现：它按机器接口的记录工作，并持有一张需求表。进程外的传输是接口 A，对象是机器上的 xlings；进程内的传输是链入的 libxlings，对象是 mcpp 自己的 registry。`src/fallback/xlings_binary` 与取得、钉住一个 xlings 二进制的全部代码删除（§5.4） | 新写一个只用 libxlings 的适配器并删除接口 A 的一侧（修订 5）：复用的 home 就只能由链入的库去写，见 D24；两个适配器各写一遍映射：端口的每个问题有两份实现 | 已定 |
-| D5 | **libxlings 以 git 依赖取得，`mcpp.toml` 只写它一个**：`xlings.libxlings = { git = "…/xlings", tag = "v<版本>" }`。`luban.*` 与 xlings 自己的库包是它的传递依赖，mcpp 不指名。xlings 把 libxlings 列为工作空间成员，使它可以按身份到达 | 进 mcpp-index（修订 2）：要给 base 定版本并新增约二十个条目；为 git 依赖加子目录的键：docs/05 已说明旧客户端会忽略它而构建根包 | 已定 |
+| D5 | **libxlings 以 git 依赖取得，`mcpp.toml` 只写它一个**：`xlings.libxlings = { git = "…/xlings", tag = "v<版本>" }`。`luban.*` 与 xlings 自己的库包是它的传递依赖，mcpp 不指名（修订 16：mcpp 自己使用的 `xlings.dots` 与 `luban.git` 除外）。xlings 把 libxlings 列为工作空间成员，使它可以按身份到达 | 进 mcpp-index（修订 2）：要给 base 定版本并新增约二十个条目；为 git 依赖加子目录的键：docs/05 已说明旧客户端会忽略它而构建根包 | 已定 |
 | D6 | **libxlings 补全 mcpp 的端口用到的操作**，形状按 libxlings 的规则设计，不按 mcpp 的端口设计；每组以 `features` 的一个词发布，`api_level` 不升；mcpp 的流程用到的每个操作在机器接口里有同一份记录的能力 | 给 mcpp 开一个通用的 `call(操作名, JSON)`：把机器接口搬进库面 | 待评审 |
 | D7 | **libxlings 不改使用者的进程环境**：home 是值，库启动的程序各自陈述环境 | 由 mcpp 在每次启动子进程时清除 `XLINGS_HOME`：使用者替库守它的不变量 | 待评审 |
 | D8 | **worker 与 door 都由值给出**：worker 的入口是公开模块 `libxlings.worker`，使用者在 `main` 的开头交给它；有没有 door、它在哪里，是打开 home 时的一个值，不读 `XLINGS_DOOR`。mcpp 打开 registry 时给出「没有」，两个渠道一样。复用的 home 有它自己的 door，那是 xlings 的，mcpp 不经手 | 运行本镜像的程序恰好是 door 时就用它：经 xlings 安装的 mcpp 与经 bundle 安装的 mcpp 能力不同，同一个工程在两台机器上一个能建一个被拒 | 待评审 |

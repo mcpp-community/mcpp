@@ -6,6 +6,12 @@ name: ci-again
 # nothing, so the failed jobs of its run start again, three times at most. The mirror's part is
 # followed through it (.github/actions/repo-mirror, `follow`).
 #
+# ONLY A RUN THAT ENDED BY ITSELF. Its `verdict` fails for a job no machine took, so it ends as
+# `failure`; a run cancelled whole, by a person or by the push that replaced it, ends as `cancelled`.
+# Started again, that one cancels the run that replaced it: asked for the newest run in the second
+# before the new one existed, this workflow took the replaced run for it (2026-12-24, mcpp#1128:
+# fifteen lanes of the mirror said "it did not run").
+#
 # GitHub reads this file from the default branch, in the mirror as here.
 
 on:
@@ -22,7 +28,7 @@ jobs:
     name: the jobs no machine took
     if: >-
       contains(fromJSON('["mcpp-community/mcpp", "speak-agent/mcpp-mirror"]'), github.repository)
-      && github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4
+      && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:

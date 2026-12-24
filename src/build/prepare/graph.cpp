@@ -2125,6 +2125,12 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
 }
 
 
+// The TRANSITIVE graph, breadth first from the main manifest. Each unique `(namespace, shortName)` is fetched once, its
+// `[build].include_dirs` are propagated to the main manifest, and its own `[dependencies]` are queued (its
+// `[dev-dependencies]` are not: they are private to the dependency's own test runs).
+//
+// C++ modules require globally unique module names and symbols that respect the ODR, so one `(ns, name)` resolved to two
+// different exact versions is an error: mcpp prints both requesting parents and asks the user to align them.
 std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
 
     // #634, X: every request that reached a package, as the requester wrote

@@ -56,6 +56,23 @@ std::optional<std::filesystem::path> beneath(const std::filesystem::path& p, con
 // Whether the object `p` reaches is the object `dir` reaches or lies beneath it.
 bool within(const std::filesystem::path& p, const std::filesystem::path& dir);
 
+// THE WAY FROM ONE PATH TO ANOTHER, ASKED OF MANY: as `std::filesystem::relative`, which follows
+// the links of both at every question; here the links of each are followed once, for as long as the
+// object lives. A plan asks of every source which of its packages contains it (measured: the plan of
+// a project of 1 800 sources and 60 packages read 4.4 million links, a third of its time).
+class Relatives {
+public:
+    // `p` from `base`; empty when there is no way, or the links of either cannot be read.
+    std::filesystem::path relative(const std::filesystem::path& p, const std::filesystem::path& base);
+    // `p` from `dir` when it lies beneath `dir` (`.` for `dir` itself).
+    std::optional<std::filesystem::path> beneath(const std::filesystem::path& p, const std::filesystem::path& dir);
+
+private:
+    const std::filesystem::path& physical(const std::filesystem::path& p);   // empty: it cannot be read
+
+    std::unordered_map<std::filesystem::path::string_type, std::filesystem::path> known_;
+};
+
 // The identity of the object a path reaches, as the system reads it through a handle: a key
 // of a set of objects -- the directories of a walk, files met twice. Not a key of anything
 // kept: an index is reused once its file is gone.
@@ -268,6 +285,30 @@ std::optional<fs::path> beneath(const fs::path& p, const fs::path& dir) {
 }
 
 bool within(const fs::path& p, const fs::path& dir) { return beneath(p, dir).has_value(); }
+
+const fs::path& Relatives::physical(const fs::path& p) {
+    const auto [at, asked] = known_.try_emplace(p.native());
+    if (asked) {
+        std::error_code ec;
+        if (auto real = fs::weakly_canonical(p, ec); !ec) at->second = std::move(real);
+    }
+    return at->second;
+}
+
+fs::path Relatives::relative(const fs::path& p, const fs::path& base) {
+    const auto &from = physical(base), &to = physical(p);
+    return from.empty() || to.empty() ? fs::path{} : to.lexically_relative(from);
+}
+
+std::optional<fs::path> Relatives::beneath(const fs::path& p, const fs::path& dir) {
+    // By the texts first, which one spelling (the system's) makes comparable: of the many
+    // directories asked about, few contain the path.
+    const std::basic_string_view<fs::path::value_type> from = physical(dir).native(), to = physical(p).native();
+    if (from.empty() || !to.starts_with(from)) return std::nullopt;
+    const auto ends = [](auto c) { return c == '/' || c == fs::path::preferred_separator; };
+    if (to.size() > from.size() && !ends(from.back()) && !ends(to[from.size()])) return std::nullopt;
+    return relative(p, dir);
+}
 
 std::optional<Object> object(const fs::path& p) {
     const auto id = ofs::identity_of(given(p));

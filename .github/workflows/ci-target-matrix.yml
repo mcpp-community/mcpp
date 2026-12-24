@@ -7,6 +7,11 @@ name: target matrix
 # 三个宿主各扫一遍,把结果与仓库里的期望表比对,差异即失败。
 on:
   workflow_call:
+    inputs:
+      without:
+        description: the host whose build gave no mcpp (ci.yml); its legs do not start
+        type: string
+        default: ''
 
 env:
   XLINGS_NON_INTERACTIVE: '1'
@@ -16,12 +21,15 @@ jobs:
     # 第一层:四条恒等式,不需要期望表,也不依赖机器上装了什么。
     #    它们是结构约束 —— 任何一格只要跑起来了就该满足。
     name: invariants (${{ matrix.host }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON('{"linux-x86_64":"ubuntu-24.04", "linux-aarch64":"ubuntu-24.04-arm", "macos-arm64":"macos-15", "windows-x86_64":"windows-2022"}')[matrix.host] }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
+        # A host whose build gave no mcpp has no leg: one cause is one red job, build-<host>'s, and no
+        # machine is taken to find the artifact missing (2026-12-24: two of the few macOS ones were).
+        exclude: ${{ fromJSON(inputs.without && format('[{{"host":"{0}"}}]', inputs.without) || '[]') }}
+        host:
           # THE BUILD-HOST AXIS IS THE SET mcpp SHIPS FOR, NOT THE SET THAT
           # WAS CONVENIENT. The release's bundle runs on linux-x86_64,
           # linux-aarch64, macos-arm64, macos-x86_64 (verified by the
@@ -33,10 +41,10 @@ jobs:
           # rows they serve — `x86_64-linux-gnu` needs the host-native glibc
           # payload, so it is reachable on one and not the other — and a single
           # `linux` key would have them overwrite each other in expected.tsv.
-          - { host: linux-x86_64,   runner: ubuntu-24.04     }
-          - { host: linux-aarch64,  runner: ubuntu-24.04-arm }
-          - { host: macos-arm64,    runner: macos-15         }
-          - { host: windows-x86_64, runner: windows-2022     }
+          - linux-x86_64
+          - linux-aarch64
+          - macos-arm64
+          - windows-x86_64
     defaults:
       run:
         shell: bash
@@ -212,12 +220,16 @@ jobs:
     # 第二层:全表扫描,与仓库里的期望表比对。
     name: scan (${{ matrix.host }})
     needs: invariants
-    runs-on: ${{ matrix.runner }}
+    if: ${{ !cancelled() }}   # each host on its own: one without a machine does not hold back the others
+    runs-on: ${{ fromJSON('{"linux-x86_64":"ubuntu-24.04", "linux-aarch64":"ubuntu-24.04-arm", "macos-arm64":"macos-15", "windows-x86_64":"windows-2022"}')[matrix.host] }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
+        # A host whose build gave no mcpp has no leg: one cause is one red job, build-<host>'s, and no
+        # machine is taken to find the artifact missing (2026-12-24: two of the few macOS ones were).
+        exclude: ${{ fromJSON(inputs.without && format('[{{"host":"{0}"}}]', inputs.without) || '[]') }}
+        host:
           # THE BUILD-HOST AXIS IS THE SET mcpp SHIPS FOR, NOT THE SET THAT
           # WAS CONVENIENT. The release's bundle runs on linux-x86_64,
           # linux-aarch64, macos-arm64, macos-x86_64 (verified by the
@@ -229,10 +241,10 @@ jobs:
           # rows they serve — `x86_64-linux-gnu` needs the host-native glibc
           # payload, so it is reachable on one and not the other — and a single
           # `linux` key would have them overwrite each other in expected.tsv.
-          - { host: linux-x86_64,   runner: ubuntu-24.04     }
-          - { host: linux-aarch64,  runner: ubuntu-24.04-arm }
-          - { host: macos-arm64,    runner: macos-15         }
-          - { host: windows-x86_64, runner: windows-2022     }
+          - linux-x86_64
+          - linux-aarch64
+          - macos-arm64
+          - windows-x86_64
     defaults:
       run:
         shell: bash
@@ -424,6 +436,8 @@ jobs:
           pattern: matrix-*
           path: measured
       - name: Every host in expected.tsv produced rows
+        env:
+          WITHOUT: ${{ inputs.without }}
         run: |
           set -euo pipefail
           want=$(awk -F'\t' 'NF>=11 {print $2}' tests/matrix/expected.tsv | sort -u)
@@ -434,6 +448,7 @@ jobs:
           echo "scanned hosts:  $(echo ${got:-<none>})"
           fail=0
           for h in $want; do
+            if [ "$h" = "$WITHOUT" ]; then echo "::warning::'$h' was not scanned: its build gave no mcpp"; continue; fi
             printf '%s\n' "$got" | grep -qx "$h" || {
               echo "::error::expected.tsv holds rows for '$h', and no scan produced any"
               fail=1

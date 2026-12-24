@@ -111,7 +111,7 @@ std::string merge_compile_commands(
 
 struct CompileCommandsWriteResult {
     bool changed = false;
-    std::size_t commandCount = 0;
+    std::size_t commandCount = 0;   // not counted where the root is already a copy of one database
     // Set only by publish_root_compile_commands (and by write_compile_commands,
     // which calls it): the number of entries the REPLACED root file held that
     // were not mcpp's own. Zero when the root was not replaced, held nothing
@@ -288,15 +288,17 @@ std::vector<std::string> package_flag_args(const CompileUnit& cu, bool isCSource
 }
 
 void sort_entries_by_file(nlohmann::json& entries) {
-    std::stable_sort(entries.begin(), entries.end(), [](auto const& lhs, auto const& rhs) {
-        auto file = [](auto const& entry) {
-            return entry.contains("file") && entry["file"].is_string()
-                ? entry["file"].template get<std::string>()
-                : std::string{};
-        };
-        return file(lhs) < file(rhs);
-    });
+    static const std::string none;
+    const auto file = [](const nlohmann::json& entry) -> const std::string& {
+        const auto it = entry.find("file");
+        return it != entry.end() && it->is_string() ? it->get_ref<const std::string&>() : none;
+    };
+    std::stable_sort(entries.begin(), entries.end(),
+                     [&](auto const& lhs, auto const& rhs) { return file(lhs) < file(rhs); });
 }
+
+// The database as it is written.
+std::string text_of(const nlohmann::json& entries) { return entries.dump(2) + "\n"; }
 
 CompileCommandsWriteError write_error(std::string message) {
     return CompileCommandsWriteError{std::move(message)};
@@ -543,7 +545,9 @@ std::vector<UnitInvocation> unit_invocations(const BuildPlan& plan,
     return out;
 }
 
-std::string emit_compile_commands(const BuildPlan& plan, const CompileFlags& flags) {
+namespace {
+
+nlohmann::json compile_entries(const BuildPlan& plan, const CompileFlags& flags) {
     nlohmann::json entries = nlohmann::json::array();
 
     for (auto& inv : unit_invocations(plan, flags)) {
@@ -596,17 +600,20 @@ std::string emit_compile_commands(const BuildPlan& plan, const CompileFlags& fla
         entries.push_back(std::move(entry));
     }
 
-    return entries.dump(2) + "\n";
+    return entries;
 }
 
-std::string merge_compile_commands(
-    std::string_view fresh,
-    std::string_view existing,
-    const std::function<bool(const std::filesystem::path&)>& fileExists) {
-    auto freshJ = nlohmann::json::parse(fresh, nullptr, /*allow_exceptions=*/false);
-    if (freshJ.is_discarded() || !freshJ.is_array())
-        return std::string(fresh);
+} // namespace
 
+std::string emit_compile_commands(const BuildPlan& plan, const CompileFlags& flags) {
+    return text_of(compile_entries(plan, flags));
+}
+
+namespace {
+
+// `fresh` with the entries of `existing` it does not cover, ordered by file.
+void take_prior_entries(nlohmann::json& fresh, std::string_view existing,
+                        const std::function<bool(const std::filesystem::path&)>& fileExists) {
     // Files the current plan already covers — those entries are authoritative.
     // The key resolves `file` against `directory` (resolve_against_directory):
     // every path mcpp writes is already absolute, so this is a no-op for a
@@ -614,7 +621,7 @@ std::string merge_compile_commands(
     // resolution rule (or, in principle, one with a relative `file`) compare
     // correctly against it.
     std::set<std::string> freshFiles;
-    for (auto const& e : freshJ) {
+    for (auto const& e : fresh) {
         auto resolved = resolve_against_directory(e, "file");
         if (!resolved.empty()) freshFiles.insert(dedup_key(resolved));
     }
@@ -622,21 +629,53 @@ std::string merge_compile_commands(
     // Keep fresh order, then append still-valid prior entries the plan doesn't
     // cover (e.g. tests/ from a previous `mcpp test`). Drop entries for files
     // that no longer exist so the database never accrues dead references.
-    nlohmann::json merged = freshJ;
-    auto existingJ = nlohmann::json::parse(existing, nullptr, /*allow_exceptions=*/false);
+    const auto existingJ = nlohmann::json::parse(existing, nullptr, /*allow_exceptions=*/false);
     if (!existingJ.is_discarded() && existingJ.is_array()) {
         for (auto const& e : existingJ) {
             auto resolved = resolve_against_directory(e, "file");
             if (resolved.empty()) continue;
             if (freshFiles.contains(dedup_key(resolved))) continue;  // fresh wins
             if (!fileExists(resolved)) continue;                     // pruned
-            merged.push_back(e);
+            fresh.push_back(e);
         }
     }
+    sort_entries_by_file(fresh);
+}
 
-    sort_entries_by_file(merged);
+std::expected<CompileCommandsWriteResult, CompileCommandsWriteError>
+publish_entries(const std::filesystem::path& path, nlohmann::json entries,
+                const std::function<bool(const std::filesystem::path&)>& fileExists,
+                const ReplaceFile& replaceFile) {
+    auto doc = read_existing_document(path);
+    if (!doc) return std::unexpected(doc.error());
 
-    return merged.dump(2) + "\n";
+    sort_entries_by_file(entries);
+    auto content = text_of(entries);
+    if (doc->content && *doc->content != content) {
+        // 保留仍存在但当前 plan 未覆盖的条目，主要是之前 test 生成的 TU。
+        take_prior_entries(entries, *doc->content, fileExists);
+        content = text_of(entries);
+    }
+    if (doc->content && *doc->content == content)
+        return CompileCommandsWriteResult{false, entries.size(), 0};
+
+    if (auto r = atomic_replace_document(doc->publishPath, content, replaceFile); !r)
+        return std::unexpected(r.error());
+
+    return CompileCommandsWriteResult{true, entries.size(), 0};
+}
+
+} // namespace
+
+std::string merge_compile_commands(
+    std::string_view fresh,
+    std::string_view existing,
+    const std::function<bool(const std::filesystem::path&)>& fileExists) {
+    auto entries = nlohmann::json::parse(fresh, nullptr, /*allow_exceptions=*/false);
+    if (entries.is_discarded() || !entries.is_array())
+        return std::string(fresh);
+    take_prior_entries(entries, existing, fileExists);
+    return text_of(entries);
 }
 
 std::expected<CompileCommandsWriteResult, CompileCommandsWriteError>
@@ -645,40 +684,15 @@ publish_compile_commands(
     std::string_view fresh,
     const std::function<bool(const std::filesystem::path&)>& fileExists,
     ReplaceFile replaceFile) {
-    auto freshJson = nlohmann::json::parse(fresh, nullptr, /*allow_exceptions=*/false);
-    if (freshJson.is_discarded() || !freshJson.is_array()) {
+    auto entries = nlohmann::json::parse(fresh, nullptr, /*allow_exceptions=*/false);
+    if (entries.is_discarded() || !entries.is_array()) {
         return std::unexpected(write_error(std::format(
             "fresh compile database for '{}' is not a JSON array", path.string())));
     }
-
-    auto doc = read_existing_document(path);
-    if (!doc) return std::unexpected(doc.error());
-
     // 完全相同的有效输入不重写文件，避免 clangd 因 mtime 变化重复索引。
-    if (doc->content && *doc->content == fresh)
-        return CompileCommandsWriteResult{false, freshJson.size(), 0};
-
-    std::string content(fresh);
-    if (doc->content) {
-        // 保留仍存在但当前 plan 未覆盖的条目，主要是之前 test 生成的 TU。
-        content = merge_compile_commands(content, *doc->content, fileExists);
-    }
-
-    auto finalJson = nlohmann::json::parse(content, nullptr, /*allow_exceptions=*/false);
-    if (finalJson.is_discarded() || !finalJson.is_array()) {
-        return std::unexpected(write_error(std::format(
-            "final compile database for '{}' is not a JSON array", path.string())));
-    }
-    sort_entries_by_file(finalJson);
-    content = finalJson.dump(2) + "\n";
-
-    if (doc->content && *doc->content == content)
-        return CompileCommandsWriteResult{false, finalJson.size(), 0};
-
-    if (auto r = atomic_replace_document(doc->publishPath, content, replaceFile); !r)
-        return std::unexpected(r.error());
-
-    return CompileCommandsWriteResult{true, finalJson.size(), 0};
+    if (auto doc = read_existing_document(path); doc && doc->content && *doc->content == fresh)
+        return CompileCommandsWriteResult{false, entries.size(), 0};
+    return publish_entries(path, std::move(entries), fileExists, replaceFile);
 }
 
 std::expected<CompileCommandsWriteResult, CompileCommandsWriteError>
@@ -699,6 +713,9 @@ publish_root_compile_commands(
     const std::filesystem::path& targetRoot,
     const std::filesystem::path& mcppHome,
     ReplaceFile replaceFile) {
+    auto doc = read_existing_document(rootPath);
+    if (!doc) return std::unexpected(doc.error());
+
     // One database is copied byte for byte; several are joined.
     std::string content;
     nlohmann::json configJson = nlohmann::json::array();
@@ -719,6 +736,9 @@ publish_root_compile_commands(
             }
             text = ss.str();
         }
+        // §3.2 item 2: identical → untouched, so clangd is not triggered for
+        // nothing (and the fast path costs two reads, not one write, on a hit).
+        if (configDbPaths.size() == 1 && doc->content && *doc->content == text) return CompileCommandsWriteResult{};
         auto json = nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false);
         if (json.is_discarded() || !json.is_array()) {
             return std::unexpected(write_error(std::format(
@@ -740,11 +760,6 @@ publish_root_compile_commands(
         content = configJson.dump(2) + "\n";
     }
 
-    auto doc = read_existing_document(rootPath);
-    if (!doc) return std::unexpected(doc.error());
-
-    // §3.2 item 2: identical → untouched, so clangd is not triggered for
-    // nothing (and the fast path costs one read, not one write, on a hit).
     if (doc->content && *doc->content == content)
         return CompileCommandsWriteResult{false, configJson.size(), 0};
 
@@ -776,22 +791,21 @@ write_compile_commands(const BuildPlan& plan, const CompileFlags& flags) {
     // encoding entered some other way. It fails this document, which the
     // caller reports as a warning or, when the database is required, as an
     // error, and never as an internal exception.
-    std::string fresh;
+    //
+    // §3.2 item 1: the configuration's own database, merged within itself.
+    const auto fileExists = [](const std::filesystem::path& candidate) {
+        return std::filesystem::exists(candidate);
+    };
+    const auto configPath = plan.outputDir / "compile_commands.json";
+    std::expected<CompileCommandsWriteResult, CompileCommandsWriteError> configResult;
     try {
-        fresh = emit_compile_commands(plan, flags);
+        configResult = publish_entries(configPath, compile_entries(plan, flags), fileExists,
+                                       mcpp::home::replace_file);
     } catch (const nlohmann::json::exception& e) {
         return std::unexpected(write_error(std::format(
             "it cannot be written as JSON, which holds UTF-8 text only ({})",
             e.what())));
     }
-
-    auto fileExists = [](const std::filesystem::path& candidate) {
-        return std::filesystem::exists(candidate);
-    };
-
-    // §3.2 item 1: the configuration's own database, merged within itself.
-    auto configPath = plan.outputDir / "compile_commands.json";
-    auto configResult = publish_compile_commands(configPath, fresh, fileExists);
     if (!configResult) return configResult;
     if (!plan.publishRootCompileDb) {
         // No copy is asked for (design 2026-10-26 D14): one left by an

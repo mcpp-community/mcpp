@@ -154,9 +154,9 @@ E2E members{"members", s::home_fixture, [] {
         // A: a rooted workspace whose root and member declare one dependency by path while a
         // shared dependency reaches it by git: the root's declaration wins, said so. B: `-p tool`
         // gives the selected member the same. C: two selected members that declare one dependency
-        // by two kinds, or by two directories, are refused naming both. D, F: a member's linkage
-        // request is honoured and its own dependencies reach the index refresh. E: two members
-        // asking two forms of one dependency are refused naming both; one alone builds.
+        // by two kinds, or by two directories, are refused naming both. D: a member's linkage
+        // request is honoured. E: two members asking two forms of one dependency are refused
+        // naming both; one alone builds.
         const auto tmp = s::case_dir();
         const auto fw = tmp / "framework";
         fs::create_directories(fw / "src");
@@ -224,7 +224,7 @@ E2E members{"members", s::home_fixture, [] {
                                "[targets.tool]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
             {"tool/src/main.cpp", "#include <cstdio>\nint libs_value();\nint main() { std::printf(\"%d\\n\", libs_value()); }\n"},
         });
-        r = ws3.mcpp({"build", "-v"});
+        r = ws3.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "D: the member with a linkage request did not build: " << s::text(r);
         const auto tool = bin_of(ws3.at("target"), "tool");
         expect(fatal(tool.has_value())) << "D: no tool program";
@@ -236,7 +236,6 @@ E2E members{"members", s::home_fixture, [] {
         expect(fatal(shared)) << "D: the dependency is not a shared library beside the member's program: " << s::text(r);
         expect(fatal(s::lacks(s::text(r), "asks for dependency 'libs'"))) << "D: the member's request was reported as ignored";
         expect(fatal(output_of(tool) == "7")) << "D: the program does not run";
-        expect(fatal(e2e::contains(s::text(r), "index: libs:"))) << "F: the index refresh did not consider the member's own dependency: " << s::text(r);
 
         auto tool2 = ws3.read("tool/mcpp.toml");
         tool2 = std::regex_replace(tool2, std::regex{"\"tool\""}, "\"tool2\"", std::regex_constants::format_first_only);

@@ -214,7 +214,12 @@ UTest a_division_is_kept_while_it_pays{"TestSchedule/ADivisionIsKeptWhileItPays"
     // Divided, and no run in the window ran it whole: run whole, measured again.
     Store only;
     only.run("b", "2026-11-02T00:00:00Z", parts(600, 500), cases);
-    expect(!ts::division_pays(ts::read_history(only.dir), "p", "t"));
+    const auto ho = ts::read_history(only.dir);
+    expect(!ts::division_pays(ho, "p", "t"));
+
+    // Its cases took 1700 together: whole, it might not end within 2000, and would within 3000.
+    expect(ts::division_pays(ho, "p", "t", 2000));
+    expect(!ts::division_pays(ho, "p", "t", 3000));
 }};
 
 UTest a_shard_is_i_of_n{"TestSchedule/AShardIsIOfN", [] {

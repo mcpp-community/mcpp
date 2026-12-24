@@ -223,7 +223,7 @@ jobs:
         env:
           XLINGS_NON_INTERACTIVE: '1'
         run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.22.1
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
           echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
 
       - name: Install mcpp and config mirror
@@ -250,6 +250,19 @@ jobs:
           cd "$(mktemp -d)"
           mcpp new hello
           cd hello
+          mcpp run
+
+      # The first command of this home that needs the package index asks for a
+      # package of another namespace than mcpplibs. An mcpp installed by xlings
+      # reuses that home, where the xim index is and the package index is not,
+      # and only a missing `mcpplibs` or `compat` package fetched it (mcpp#1127).
+      - name: "First dependency: a package of another namespace"
+        if: matrix.toolchain == 'default'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/first/src" && cd "$RUNNER_TEMP/first"
+          printf '[package]\nname = "first"\nversion = "0.1.0"\n\n[dependencies]\nmarzer.tomlplusplus = "3.4.0"\n' > mcpp.toml
+          printf 'int main() { return 0; }\n' > src/main.cpp
           mcpp run
 
       # Template packages exercise the sha256-pinned mcpp-index fetch
@@ -361,7 +374,7 @@ jobs:
 
       - name: Install xlings + mcpp
         run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.22.1
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
           # Deliberately NOT writing to $GITHUB_PATH here. On container
           # images that declare no PATH in their config (opensuse/
           # tumbleweed), appending a single dir to GITHUB_PATH makes the
@@ -531,14 +544,10 @@ jobs:
         env:
           XLINGS_NON_INTERACTIVE: '1'
         run: |
-          # Pinned like every other bootstrap to the xlings of .github/ci.toml (see
-          # .github/tools/check_version_pins.sh). Two floors this image needs,
-          # both long satisfied — do not pin below them:
-          #   v0.4.50+: first xlings whose macosx binary runs on macOS 14
-          #             (older ones carry minos=15 and refuse to start).
-          #   v0.4.51+: in-process sha256 — this image has no sha256sum
-          #             binary, so pinned fetches failed before it.
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.22.1
+          # The newest, as a new user's machine gets it (.github/ci.toml). A pin
+          # here kept these lanes on an xlings without the trusted roots of
+          # openSUSE for a release that had them.
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
           echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
 
       - name: Install mcpp and config mirror
@@ -808,6 +817,18 @@ jobs:
           Set-Location $tmp
           mcpp new hello_win
           Set-Location hello_win
+          mcpp run
+
+      # The first command of this home that needs the package index asks for a
+      # package of another namespace than mcpplibs. An mcpp installed by xlings
+      # reuses that home, where the xim index is and the package index is not,
+      # and only a missing `mcpplibs` or `compat` package fetched it (mcpp#1127).
+      - name: "First dependency: a package of another namespace"
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/first/src" && cd "$RUNNER_TEMP/first"
+          printf '[package]\nname = "first"\nversion = "0.1.0"\n\n[dependencies]\nmarzer.tomlplusplus = "3.4.0"\n' > mcpp.toml
+          printf 'int main() { return 0; }\n' > src/main.cpp
           mcpp run
 
       # Template packages exercise the sha256-pinned mcpp-index fetch

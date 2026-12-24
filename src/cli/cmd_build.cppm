@@ -820,18 +820,12 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
         // configuration, and one `Finished` follows them all (design §9).
         mcpp::build::progress::configurations(contexts.size());
         mcpp::build::progress::defer_finished();
-        const std::size_t hw = std::max(1u, std::thread::hardware_concurrency());
         std::set<std::filesystem::path> directories;
         for (auto const& c : contexts) directories.insert(c.outputDir.lexically_normal());
         // The root compile database is the command's, published once below
         // from every group's (execute.cppm), not by each concurrent build.
         for (auto& c : contexts) c.plan.publishRootCompileDb = false;
-        for (auto& c : contexts) {
-            const std::size_t want = c.plan.scheduleNinjaJobs > 0
-                ? static_cast<std::size_t>(c.plan.scheduleNinjaJobs) : hw + 2;
-            c.plan.scheduleNinjaJobs = static_cast<int>(
-                std::max<std::size_t>(1, want / directories.size()));
-        }
+        for (auto& c : contexts) mcpp::build::legs::share_jobs(c, directories.size());
         // Concurrency is across build directories. Two groups whose values
         // resolve to one directory (one toolchain spelled two ways) are built
         // one after the other in it, since one ninja owns a directory.

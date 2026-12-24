@@ -339,6 +339,36 @@ UTest glob_literal_prefix_derivation{"Scanner/GlobLiteralPrefixDerivation", [] {
     expect(eq(glob_literal_prefix("a/{x,y}/z"), "a"));
 }};
 
+// A walk enters the directories a pattern can match beneath and no other; what it finds is what a walk of the whole
+// tree finds.
+UTest a_bounded_walk_finds_what_a_whole_one_does{"Scanner/ABoundedWalkFindsWhatAWholeOneDoes", [] {
+    auto dir = make_tempdir("mcpp-scanner-way");
+    for (auto const* file : {"m.c", "a/m.c", "a/src/m.c", "a/src/deep/n.c", "a/include/m.h", "a/include/a/m.h",
+                             "b/src/m.c", "b/src/k.cpp", "b/tests/data/1/2/3/include/x.h", "src/m.c", "include/m.h"})
+        write(dir / file, "int x;\n");
+    std::vector<std::filesystem::path> files, dirs;
+    for (auto const& entry : std::filesystem::recursive_directory_iterator(dir))
+        (entry.is_directory() ? dirs : files).push_back(entry.path());
+    const auto matching = [&](std::vector<std::filesystem::path> of, std::string_view glob) {
+        std::erase_if(of, [&](auto const& p) { return !path_matches_glob(p, dir, glob); });
+        std::ranges::sort(of);
+        return of;
+    };
+    for (auto const* glob : {"*.c", "m.c", "a/m.c", "*/m.c", "*/src/*.c", "a/src/*", "a/*/m.*", "*/*/*.cpp", "**/*.h",
+                             "a/**/m.c", "*/include/**/*.h", "none/*.c", "*/none/m.c"})
+        expect(eq(expand_glob(dir, glob), matching(files, glob))) << glob;
+    for (auto const* glob : {"*", "*/include", "*/include/*", "a/*", "**/include", "*/tests/data/*/2", "*/none"})
+        expect(eq(expand_dir_glob(dir, glob), matching(dirs, glob))) << glob;
+    // A member's pattern that leaves its directory finds what the one of the directory above does.
+    for (auto const* glob : {"b/src/*.c", "*/src/*.c", "*/m.c", "b/**/*.h"}) {
+        auto found = expand_glob(dir / "a", std::format("../{}", glob));
+        for (auto& f : found) f = f.lexically_normal();
+        std::ranges::sort(found);
+        expect(eq(found, matching(files, glob))) << glob;
+    }
+    std::filesystem::remove_all(dir);
+}};
+
 // MSVC's std::filesystem::path preserves the separators of the string it was
 // constructed from, so a raw `a/b` prefix stays generic and `root / p` turns
 // into a MIXED `root\a/b` — which used to leak into compile_commands.json

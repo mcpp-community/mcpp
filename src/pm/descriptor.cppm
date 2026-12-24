@@ -108,6 +108,7 @@ Evidence own_files(const Globs& globs, const std::set<fs::path>& generated, cons
             return mcpp::modgraph::path_matches_glob(g, root, glob); });
         for (auto const& p : expand(root, glob))
             if (p != root && !generated.contains(p.lexically_normal())) out.found = true;
+        if (out.found) return out;   // the package's own files are there
         // `*/include` matches a generated directory and asks for the archive's.
         out.wanted = out.wanted || !ours || glob.front() == '*';
     }

@@ -321,6 +321,20 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
                     return std::unexpected(std::format(
                         "{} must place the name with `{{}}`, for example [\"--argv0={{}}\"]", key));
                 r.argv0 = std::move(*w);
+            } else if (k == "package") {
+                if (!val.is_string() || !val.as_string().contains(':') || val.as_string().contains('@'))
+                    return std::unexpected(std::format(
+                        "{} must name the runner's package, for example \"xim:okrun\"; the version is what "
+                        "`floor` answers", key));
+                r.package = val.as_string();
+            } else if (k == "floor") {
+                auto w = strings(val, key);
+                if (!w) return std::unexpected(w.error());
+                if (w->size() < 2 || std::ranges::none_of(*w, [](const std::string& s) { return s.find("{}") != std::string::npos; }))
+                    return std::unexpected(std::format(
+                        "{} must be a command of [platform.tools] with the artifact as `{{}}`, for example "
+                        "[\"okld\", \"inspect\", \"{{}}\"]", key));
+                r.floor = std::move(*w);
             } else if (k == "built-as") {
                 if (!val.is_table())
                     return std::unexpected(std::format(
@@ -336,7 +350,7 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
             } else {
                 warn(std::format(
                     "{}: '{}' is not a key of a runner (ignored); the keys are cmd, host, hosts, "
-                    "exclusive, requires, argv0, enabled, longlived, built-as", where, k));
+                    "exclusive, requires, argv0, package, floor, enabled, longlived, built-as", where, k));
             }
         }
     } else {

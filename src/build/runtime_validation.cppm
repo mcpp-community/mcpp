@@ -576,7 +576,9 @@ std::vector<std::string> linked_and_loaded_apart(const mcpp::build::BuildPlan& p
     };
     const auto& needed = resolution.artifact.needed;
     for (auto const& file : linked) {
-        // A link input that is a shared object, by the SONAME it carries.
+        // A link input that is a shared object, by the SONAME it carries; an object file and an
+        // archive, of which a link reads thousands, carry none.
+        if (const auto kind = file.extension(); kind == ".o" || kind == ".a") continue;
         auto facts = mcpp::runtime::elf::inspect_elf_runtime(file);
         if (!facts || facts->soname.empty()) continue;
         if (std::ranges::find(needed, facts->soname) == needed.end()) continue;

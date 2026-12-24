@@ -513,11 +513,6 @@ std::filesystem::path project_index_copy(const std::filesystem::path& projectDir
 
 std::string check_base_init(const GlobalConfig& cfg) {
     auto xlEnv = make_xlings_env(cfg);
-    struct Check { std::string_view name; std::filesystem::path path; };
-
-    auto ninjaRoot = mcpp::provider::open(xlEnv)->versions("ninja");
-    auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::conventions().exe_suffix);
-
     // The machine's xlings, when it is the provider.
     if (!cfg.xlingsBinary.empty() && !std::filesystem::exists(cfg.xlingsBinary))
         return std::format("the provider's xlings is missing: {}", cfg.xlingsBinary.string());
@@ -532,21 +527,9 @@ std::string check_base_init(const GlobalConfig& cfg) {
     // (`sandbox_patchelf`), which asks for it there. Requiring it of every
     // build refused one with the machine's toolchain and `glibc@system`, which
     // relocates nothing.
-
-    // Ninja: the store's, or the machine's when the run allows it.
-    bool ninjaOk = false;
-    if (std::filesystem::exists(ninjaRoot)) {
-        std::error_code ec;
-        for (auto& v : std::filesystem::directory_iterator(ninjaRoot, ec)) {
-            if (std::filesystem::exists(v.path() / ninja_name)) { ninjaOk = true; break; }
-        }
-    }
-    if (!ninjaOk && mcpp::effects::host_tool_allowed("ninja") && mcpp::invocation::which(ninja_name))
-        ninjaOk = true;
-    if (!ninjaOk)
-        return mcpp::effects::host_tool_allowed("ninja")
-            ? std::string("ninja missing from sandbox and from PATH ([build] allow_host_tools names it)")
-            : std::string("ninja missing from sandbox");
+    //
+    // NOR IS NINJA: mcpp runs a build's graph itself, and the program is for
+    // build programs that drive another build system (2026.12.24.1).
 
     return {};  // all ok
 }

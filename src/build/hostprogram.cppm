@@ -804,7 +804,7 @@ inline const char* toolset_identity()              { return env_or("MCPP_TOOLSET
 // The Visual Studio instance the MSVC toolset belongs to, when it came from
 // one; empty for a managed toolset and off the MSVC ABI.
 inline const char* msvc_instance_dir()             { return env_or("MCPP_MSVC_INSTANCE_DIR"); }
-// The ninja mcpp itself runs, so a foreign build system needs none on PATH.
+// A ninja program of mcpp's home, so a foreign build system needs none on PATH.
 inline const char* ninja_program()                 { return env_or("MCPP_NINJA"); }
 // The program's C++ runtime contract: "self-contained", "toolchain-coupled"
 // or "host-coupled".

@@ -43,7 +43,7 @@ int main() {
         p.write(".before-b2", "");
         std::this_thread::sleep_for(std::chrono::seconds{1});  // a coarse file system clock must see the input as newer
         p.write("data/probe.in", "second\n");
-        auto b2 = p.mcpp({"build"});
+        auto b2 = p.mcpp({"build", "--verbose"});   // which says why a recorded build is not replayed
         expect(fatal(e2e::succeeded(b2))) << "the second build failed";
         const auto marker = fs::last_write_time(p.at(".before-b2"));
         bool planned = false;
@@ -51,7 +51,7 @@ int main() {
             if (f.generic_string().find("/.build-mcpp/") == std::string::npos && fs::last_write_time(f) > marker) planned = true;
         if (planned) {
             if (s::on_linux())
-                expect(fatal(false)) << "A2: the second build planned again, so the fast path was not exercised";
+                expect(fatal(false)) << "A2: the second build planned again, so the fast path was not exercised\n" << s::text(b2);
             else
                 std::println("READING 821: the fast path declines on this system (#400); A2 reads the full path");
         }

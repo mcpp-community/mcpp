@@ -386,10 +386,12 @@ main = "src/main.cpp"
     };
 
     "1132 a host bootstrap tool is said once"_test[s::unix_shell] = [] {
-        // `[build] allow_host_tools = ["ninja"]` builds with the ninja on PATH and says so once per
+        // `[build] allow_host_tools = ["ninja"]` builds with the ninja on PATH, in place of the one mcpp
+        // links, and says so once per
         // project and identity, naming mcpp.toml's statement as a machine's (design 2026-11-21,
         // offline and toolchain defaults §3.3); a later build does not say it again, `mcpp clean`
-        // forgets it, and MCPP_ALLOW_HOST_TOOLS=none takes the store's.
+        // forgets it, and MCPP_ALLOW_HOST_TOOLS=none builds without it. The two go on in one directory:
+        // what one built is up to date for the other.
         const auto tmp = s::case_dir();
         const auto stores = s::glob(s::shared_home() / "registry/data/xpkgs/xim-x-ninja", "*");
         fs::path storeNinja;
@@ -414,6 +416,9 @@ main = "src/main.cpp"
         expect(fatal(fs::exists(tmp / "ran"))) << "the build did not run the host ninja";
         out = build(o);
         expect(fatal(s::lacks(out, "is this machine's"))) << "the host ninja was said twice: " << out;
+        fs::remove(tmp / "ran");
+        out = s::text(p.mcpp({"build"}, o));
+        expect(fs::exists(tmp / "ran")) << "a build that replays the recorded one did not run the host ninja: " << out;
         expect(fatal(e2e::succeeded(p.mcpp({"clean"}, o))));
         out = build(o);
         expect(fatal(e2e::contains(out, "ninja (bootstrap) is this machine's"))) << "mcpp clean did not forget the note: " << out;
@@ -422,6 +427,13 @@ main = "src/main.cpp"
         none.env.emplace_back("MCPP_ALLOW_HOST_TOOLS", "none");
         out = build(none);
         expect(fatal(!fs::exists(tmp / "ran"))) << "MCPP_ALLOW_HOST_TOOLS=none still ran the host ninja: " << out;
+        const auto graph = s::find_file(p.at("target"), "build.ninja");
+        expect(fatal(graph.has_value())) << "no build.ninja";
+        auto host = s::run(storeNinja, {"-n", "-C", graph->parent_path().string()});
+        expect(e2e::contains(s::text(host), "no work to do")) << "what mcpp built is not up to date for the ninja program: " << s::text(host);
+        out = build(o);
+        out = s::text(p.mcpp({"build", "-v"}, none));
+        expect(!s::has_line(out, R"(^\[\d+/\d+\] )")) << "what the ninja program built is not up to date for mcpp: " << out;
     };
 
     "1138 a binutils stated beside a gcc older than its payload declares is refused"_test[s::gcc][s::elf] = [] {

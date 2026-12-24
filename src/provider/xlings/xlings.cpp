@@ -1224,7 +1224,37 @@ bool writes_state(std::string_view capability) {
 }
 }  // namespace
 
+// Whether `runtimeId` is the pinned runtime and the one the home's programs reach: its `runtime` and `abi.json`,
+// each replaced whole when it is written, and the links the latter describes. What cannot be read, or leads
+// nowhere, is not in force.
+static bool runtime_in_force(const Env& env, std::string_view runtimeId) {
+    const auto read = [&](std::string_view name) {
+        std::ifstream in(env.home / name, std::ios::binary);
+        return nlohmann::json::parse(std::string{std::istreambuf_iterator<char>(in), {}}, nullptr, false);
+    };
+    const auto at = runtimeId.find('@');
+    if (at == std::string_view::npos) return false;
+    const auto home = read(".xlings.json"), reached = read("abi.json");
+    const auto pinned = mcpp::libs::json_fields::text(home.is_object() ? home.value("runtime", nlohmann::json{}) : home,
+                                                      std::string(runtimeId.substr(0, at)));
+    if (pinned != runtimeId.substr(at + 1) || !reached.is_object()) return false;
+    const auto families = reached.value("families", nlohmann::json::object());
+    for (auto family = families.begin(); family != families.end(); ++family) {
+        if (mcpp::libs::json_fields::text(*family, "libc") != runtimeId) continue;
+        std::error_code ec;
+        const std::filesystem::directory_iterator links(env.home / "abi" / family.key(), ec);
+        return !ec && std::ranges::all_of(links, [](const auto& link) {
+            std::error_code gone;
+            return std::filesystem::exists(link.path(), gone);
+        });
+    }
+    return false;
+}
+
 void select_runtime(const Env& env, std::string_view runtimeId) {
+    // Stated by every build, and in force for all but the first: that is read, with no turn, so a build with
+    // nothing to install waits for nobody's install (mcpp#1130).
+    if (runtime_in_force(env, runtimeId)) return;
     std::optional<mcpp::home::Turn> turn;
     if (!hold_state_turn(turn, env, "choosing the runtime")) return;
     auto inv = capability_invocation(env, "pin_runtime", nlohmann::json{{"runtime", std::string(runtimeId)}}.dump());
@@ -1274,7 +1304,8 @@ std::optional<Event> parse_event_line(std::string_view line) {
                               .percent = static_cast<int>(jf::number(j, "percent").value_or(0)),
                               .message = jf::text(j, "message") };
     if (kind == "log")
-        return LogEvent{ .level = jf::text(j, "level"), .message = jf::text(j, "message") };
+        return LogEvent{ .level = jf::text(j, "level"), .message = jf::text(j, "message"),
+                         .passing = jf::flag(j, "passing") };
     if (kind == "data") {
         // The payload as JSON text; a payload xlings could not parse arrives
         // as a string, which is no payload to read.
@@ -2034,12 +2065,25 @@ std::filesystem::path runner_of_(const Statement_& s) {
 }
 }  // namespace
 
+namespace {
+// Makes the registry a statement describes, or brings it forward. What it waits for is said; a warning is the
+// log's (a file of the registry it repaired), and the rest is its problem, when it has one.
+std::expected<void, std::string> make_as_stated_(const Env& env, const Statement_& statement, const std::filesystem::path& runner,
+                                                 const std::filesystem::path& bundle = {}) {
+    struct Waits final : EventHandler {
+        void on_log(const LogEvent& e) override {
+            if (e.passing) (void)mcpp::ui::waiting(e.message);
+            else if (e.level == "warn") mcpp::log::verbose("xlings", e.message);
+        }
+    } waits;
+    return inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env), runner, bundle, waits);
+}
+}  // namespace
+
 bool make_registry(const Env& env, const std::filesystem::path& bundle) {
-    if (!env.binary.empty() || inprocess::holds_home(env.home)) return true;
+    if (!env.binary.empty() || inprocess::stands(env.home)) return true;
     const auto statement = recorded_statement_(env.home);
-    if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env),
-                                      runner_of_(statement), bundle);
-        !made) {
+    if (auto made = make_as_stated_(env, statement, runner_of_(statement), bundle); !made) {
         mcpp::log::warn("xlings", made.error());
         return false;
     }
@@ -2081,9 +2125,7 @@ void seed_xlings_json(const Env& env,
             return;
         }
         if (!record_statement_(env.home, statement)) return;
-        if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env),
-                                          runner_of_(statement));
-            !made) {
+        if (auto made = make_as_stated_(env, statement, runner_of_(statement)); !made) {
             record_statement_(env.home, recorded);
             mcpp::diag::degraded("provider/registry",
                 std::format("the registry at {} could not be stated: {}", env.home.string(), made.error()),
@@ -2251,6 +2293,15 @@ void ensure_patchelf(const Env& env, bool quiet,
     }
 }
 
+// Whether a registry's entry, `.../xim-x-okrun/<version>/...`, is there and of a release mcpp goes on with.
+static bool okrun_serves_(const std::filesystem::path& entry) {
+    std::error_code ec;
+    const std::vector<std::filesystem::path> parts(entry.begin(), entry.end());
+    const auto at = std::ranges::find(parts, std::filesystem::path("xim-x-okrun"));
+    return std::distance(at, parts.end()) > 2 && std::filesystem::is_regular_file(entry, ec)
+        && mcpp::xpkg_version::compare_keys(std::next(at)->string(), pinned::kOkrunFloor) >= 0;
+}
+
 void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& cb) {
     // THE BUILTIN REGISTRY'S ENTRY IS THE PINNED OKRUN (design 2026-12-18 D3): every name an
     // environment of the registry provides is a link to it with a launch record beside it, which
@@ -2269,14 +2320,20 @@ void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& 
     };
     auto statement = recorded_statement_(env.home);
     auto runner = program();
+    // An entry at or above the floor serves: an upgrade of mcpp installs no okrun for a registry that has one.
+    if (runner.empty() && okrun_serves_(statement.runner)) runner = statement.runner;
     // The names are laid out by the library this mcpp links, so a registry an earlier release of it
-    // laid out is laid out again, as one whose entry changed; a later release's layout stands, so
-    // two mcpp sharing the registry do not take turns. Measured: a registry whose entry an mcpp
-    // linking xlings 2026.12.21.1 moved to okrun 0.8.4 kept its names on okrun 0.8.1, which that
+    // laid out is laid out again; what a release at least this one's laid out stands, with the entry
+    // it took, so two mcpp sharing the registry do not take turns. Measured: a registry whose entry
+    // an mcpp linking xlings 2026.12.21.1 moved to okrun 0.8.4 kept its names on okrun 0.8.1, which that
     // release read as another program's, and no later run with the entry unchanged mended it.
     const auto layout = inprocess::info().version;
-    if (!runner.empty() && statement.runner == runner
-        && mcpp::xpkg_version::compare_keys(statement.layout, layout) >= 0)
+    if (okrun_serves_(statement.runner) && mcpp::xpkg_version::compare_keys(statement.layout, layout) >= 0) return;
+    // UPKEEP WAITS FOR NOBODY (mcpp#1130). The registry has an entry, and another command is changing it:
+    // an install holds its lock for as long as it downloads. A later run brings the entry forward.
+    std::error_code gone;
+    if (!runner.empty() && std::filesystem::is_regular_file(statement.runner, gone) && inprocess::holds_home(env.home)
+        && !mcpp::home::FileLock::try_acquire(env.home, ".xlings.lock"))
         return;
     if (runner.empty()) {
         // THE PIN MOVED, AND THE ENTRY THE REGISTRY HAS STILL SERVES. Where the home's index does not
@@ -2327,8 +2384,7 @@ void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& 
     record_statement_(env.home, statement);
     // A registry not made yet is made with it.
     if (!inprocess::holds_home(env.home)) return;
-    if (auto made = inprocess::create(env.home, statement.repos, statement.mirror, variables_of_(env), runner);
-        !made) {
+    if (auto made = make_as_stated_(env, statement, runner); !made) {
         record_statement_(env.home, recorded);
         if (!quiet)
             mcpp::diag::degraded("provider/runner",
@@ -2368,8 +2424,8 @@ void ensure_ninja(const Env& env, bool quiet,
             return;
         }
     }
-    // A HOME THAT HAS A NINJA IS TOLD IN ONE LINE. ninja is the backend of a
-    // build, which a developer does not handle: the pin that moved is taken
+    // A HOME THAT HAS A NINJA IS TOLD IN ONE LINE. It is the program build
+    // programs are told of (mcpp runs its own graphs): the pin that moved is taken
     // through xlings as every payload is, beside the version the home has,
     // and the run names what it replaces. In a reused home the other ninja is
     // its owner's, selected in its environment, which the pin installed beside
@@ -2378,9 +2434,9 @@ void ensure_ninja(const Env& env, bool quiet,
     if (!quiet)
         print_status(other.empty() || owners ? "Bootstrap" : "Updating",
             other.empty() ? std::string("ninja into mcpp sandbox (one-time)")
-            : owners      ? std::format("ninja {} (the build backend) beside the home's ninja {}, whose selection stays",
+            : owners      ? std::format("ninja {} (for build programs) beside the home's ninja {}, whose selection stays",
                                         pinned::kNinjaVersion, other)
-                          : std::format("ninja {} -> {} (the build backend, through xlings)", other, pinned::kNinjaVersion));
+                          : std::format("ninja {} -> {} (for build programs, through xlings)", other, pinned::kNinjaVersion));
     mcpp::log::ScopedTimer _t_ninja("init", std::format("bootstrap ninja@{}", pinned::kNinjaVersion));
     int rc = install_with_progress(env,
         std::format("xim:ninja@{}", pinned::kNinjaVersion), cb, quiet);
@@ -2389,7 +2445,7 @@ void ensure_ninja(const Env& env, bool quiet,
         if (!quiet)
             mcpp::diag::degraded("provider/ninja-pin",
                 std::format("ninja {} could not be installed (exit {})", pinned::kNinjaVersion, rc),
-                std::format("builds run ninja {}, which lacks the correction of ninja-build/ninja#2662", other));
+                std::format("build programs are told of ninja {}, which lacks the correction of ninja-build/ninja#2662", other));
         return;
     }
     if (rc != 0) {
@@ -2401,7 +2457,7 @@ void ensure_ninja(const Env& env, bool quiet,
             mcpp::diag::degraded("provider/ninja-pin",
                 std::format("ninja {} could not be installed (exit {}); installing ninja {}",
                             pinned::kNinjaVersion, rc, pinned::kNinjaBaseVersion),
-                std::format("builds run ninja {}, which lacks the correction of ninja-build/ninja#2662",
+                std::format("build programs are told of ninja {}, which lacks the correction of ninja-build/ninja#2662",
                             pinned::kNinjaBaseVersion));
         rc = install_with_progress(env,
             std::format("xim:ninja@{}", pinned::kNinjaBaseVersion), cb, quiet);
@@ -2411,7 +2467,7 @@ void ensure_ninja(const Env& env, bool quiet,
     if (rc != 0 && !quiet) {
         mcpp::diag::degraded("provider/ninja-bootstrap",
             std::format("ninja could not be installed into mcpp's sandbox (exit {})", rc),
-            "builds use a ninja found on PATH, or cannot run");
+            "a build program that drives another build system finds a ninja on PATH only");
     }
 }
 

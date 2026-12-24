@@ -890,7 +890,8 @@ Authenticode 可以签名它。Linux 与 macOS 经 shell 启动它：`sh pg-0.1.
 ```
 
 每次打包都写出该文件，提供者的格式也不例外。每个文件的 `role` 为 `program`、`image`、`library`、`loader`、
-`launcher`、`resource` 或 `metadata`；树中 `lib/<arch>/` 下的每个文件都是该腿的映像。符号链接不列出。
+`launcher`、`resource` 或 `metadata`；树中 `lib/<arch>/` 下与程序同格式的文件是该腿的映像，部署在旁边的数据是 `resource`
+*（2026.12.24.1）*。符号链接不列出。
 `linkage` 为 `static`、`shared` 或 `declared`（每个库按它自己的声明）；`launch` 对单个原生腿为 `program`，
 对树为 `runner` 加每个架构的 `entry`；`runs_on` 为包在哪里运行（`{"self": [...], "with": {"okrun": [...]}}`），
 `systems` 为它携带的运行器。库包写 `"kind": "library"`，以路径点名的工具链构建时写所用的树（`built_with_tree`），
@@ -900,8 +901,9 @@ Authenticode 可以签名它。Linux 与 macOS 经 shell 启动它：`sh pg-0.1.
 `mcpp emit xpkg --package <归档> [--package …] --url <前缀> [-o <文件>]` 由本命令写出的包的
 `mcpp-package.json` 生成 xim-pkgindex 条目（spec 2）。树是一个资产，每个系统一项只写 `runs_on` 覆盖到的架构，
 `runs_on` 为空的树被拒绝。树以文件与格式注册它的映像，`xvm.add("<name>", { file = "lib/${arch}/<name>.oke", format = "ok" })`
-（xpkg 0.0.70，设计 openxlings/xlings 2026-12-11 §7）：由宿主的格式表启动它，所以条目不再写运行器，也不再有运行器依赖
-（2026.12.12.1+；此前写 `deps = { "xim:okrun" }`，并在 `bin/` 下注册启动器）。发布这种条目的索引把 `requires.xlings.min` 提到第一个读
+（xpkg 0.0.70，设计 openxlings/xlings 2026-12-11 §7）：由宿主的格式表启动它（2026.12.12.1+；此前在 `bin/` 下注册启动器）。
+包写明映像需要运行器的哪个版本时（`launch.needs`，如 `xim:okrun@>=0.9.0`，打包时从映像读出；2026.12.24.1+），条目把它写为依赖
+与程序的 `runner`，自带运行器较旧的宿主由此经条目安装的运行器启动映像。发布这种条目的索引把 `requires.xlings.min` 提到第一个读
 `format` 的 xlings。各系统各架构一个的包，每个系统一项，一个带 `${arch}` 的
 URL 与每个架构的 sha256。安装把归档的顶层目录移到位，并向 xvm 注册程序（Windows 上为 `bin/<name>.exe`）；各系统的包
 把程序放在不同目录时（Windows 的程序在包根，POSIX 的程序在 `bin/`），按系统注册各自的目录。每个归档各以一个

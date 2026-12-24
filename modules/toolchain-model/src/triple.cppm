@@ -821,6 +821,14 @@ namespace pins {
         return d ? mcpp::toolchain::target::version_of(d->use) : std::string_view{};
     }
 
+    // The oldest release of it a registry that has one goes on with; the default's own where none is stated.
+    constexpr std::string_view tool_floor(std::string_view tool) {
+        auto const* d = mcpp::toolchain::target::default_of(mcpp::toolchain::builtin::kDefaults, tool,
+                                                            mcpp::toolchain::platform::name(),
+                                                            mcpp::toolchain::platform::host_arch);
+        return d && !d->floor.empty() ? d->floor : tool_version(tool);
+    }
+
     // THE DEFAULT TOOLCHAIN OF THIS HOST, ANSWERED ONCE (the 2026-09-28
     // design, WS8): what a build with nothing configured resolves. The first
     // run installs and records it; `mcpp self env --format json` reports it

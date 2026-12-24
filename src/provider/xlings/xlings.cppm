@@ -48,9 +48,12 @@ namespace pinned {
     // The upstream version an mcpp revision (`<upstream>-mcpp.<n>`) corrects:
     // what a home takes where the index it reads does not list the pin.
     inline const std::string_view kNinjaBaseVersion = kNinjaVersion.substr(0, kNinjaVersion.find("-mcpp."));
-    // The builtin registry's entry (design 2026-12-18 D3).
+    // The builtin registry's entry (design 2026-12-18 D3): the release a registry is given, and the
+    // oldest one a registry that has its entry goes on with (design 2026-12-23, okrun compatibility §4.6).
     inline const std::string_view kOkrunVersion =
         mcpp::toolchain::triple::pins::tool_version("okrun");
+    inline const std::string_view kOkrunFloor =
+        mcpp::toolchain::triple::pins::tool_floor("okrun");
     inline constexpr std::string_view kNasmVersion     = "3.02";
 }
 

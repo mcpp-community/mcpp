@@ -572,7 +572,7 @@ bmi_schedule = "on"
         // With the std module entry two projects use removed, the two build at once and both
         // succeed; the entry is whole afterwards (its record and its object). The entry is the
         // one the build names as used: the shared home holds one per toolchain, and a record's
-        // time is set at most once in 12 hours (mcpp::home::mark_used), so the newest record
+        // time is set at most once in ten minutes (mcpp::home::mark_used), so the newest record
         // need not be this build's.
         auto one = s::project::scaffold("one");
         auto two = s::project::scaffold("two");

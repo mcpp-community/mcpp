@@ -30,8 +30,8 @@ mcpp 经由其包提供者 xlings 安装工具链与包。payload（一个包的
 ```
 
 多个进程共用一个 home。写入 provider 状态一次只由一个进程进行（2026.11.10.1+）：进程在安装包、增删索引
-仓库或选择运行时之前取得状态次序，为该包自己的依赖继续持有；等待过次序的进程先重新查找该包，所以两个
-构建同时需要的包只安装一次。次序是状态真实目录（`registry/subos`，解析全部链接；2026.11.13.1+）中的锁
+仓库或改变运行时之前取得状态次序，为该包自己的依赖继续持有；等待过次序的进程先重新查找该包，所以两个
+构建同时需要的包只安装一次。没有内容需要安装的构建不取次序，也不等待其他命令的安装（2026.12.24.1+）。次序是状态真实目录（`registry/subos`，解析全部链接；2026.11.13.1+）中的锁
 `.mcpp-state.lock`，因此经链接到达同一状态的各个 home 取同一个次序。2026.11.13.1 之前的版本取
 `registry/.install.lock`，且只用于安装。
 
@@ -52,8 +52,8 @@ acme = { url = "https://git.example.org/acme/index.git", rev = "1a2b3c4" }
 mcpp 在该引用处把它检出到 `<project>/.mcpp/indices/<命名空间>` *（2026.12.22.3 起；此前读取仓库的最新提交）*，
 副本中写明它来自哪个地址与引用。第一次需要它的构建获取它，修改该项或移除副本之后的构建也重新获取。构建不更新已有的
 副本：更新由 `mcpp index update` 进行，只作用于没有 `rev` 与 `tag` 的项；`mcpp index pin <name>` 把正在使用的提交写入
-该项。离线或 `auto_refresh = false` 时，与声明的地址和引用一致的副本继续使用，不一致的被拒绝。没有 `git` 的机器在
-构建第一次需要时得到提供者的 `git`（`xim:git`）。
+该项。离线或 `auto_refresh = false` 时，与声明的地址和引用一致的副本继续使用，不一致的被拒绝。机器上不需要 `git`
+（[05](05-dependencies.md#git-仓库的读取-202612241-起)）。
 
 工程的 `[indices] <命名空间> = { path = "…" }` 以该目录提供整个命名空间，不再为它读取已发布的索引。
 写 `overlay = true` 时 *（2026.12.20.1 起）*，该目录只提供它所含的包，命名空间的其余部分仍从没有这一项时的来源取得，
@@ -119,7 +119,8 @@ AppContainer 的盘符给出的 home、工程、`path` 依赖、工具链目录�
 
 内置 registry 在某个操作第一次需要它时建立，读取配置从不建立它：建立时会获取索引。在此之前，mcpp 陈述的索引、
 镜像与上游记在它的记录 `registry/.mcpp-registry.json` 里，registry 按这些建立，因此它的第一次下载走选定的镜像。
-离线运行不建立 registry。
+离线运行不建立 registry。保存它们的文件失去其中某一项时（机器停止时留下的空文件，或其中的笔误），下一个操作按记录重新陈述，
+离线时也是；软件包保留，原来的文件留在旁边 *（2026.12.24.1+）*。
 
 镜像是下载首先取自的区域：`CN`（GitCode）或 `GLOBAL`（GitHub），两者互为回退。它在建立 home 时选定一次
 *（2026.12.4.1+）*：时区（时区为 UTC 或未知时取语言环境的地区）属于中国大陆时为 `CN`，否则为 `GLOBAL`；首次网络检查
@@ -156,6 +157,9 @@ AppContainer 的盘符给出的 home、工程、`path` 依赖、工具链目录�
 
 `allow_host_tools` 取 `MCPP_ALLOW_HOST_TOOLS`（逗号分隔，`none` 为不取），否则取工程的 `[build]`，否则取 `config.toml` 的 `[build]`。
 它指名的工具在 `PATH` 中找到时取自 `PATH`，否则取自 store。patchelf 只在 mcpp 打包时由 mcpp 运行，构建不要求它存在。
+
+mcpp 把 ninja 作为库链接，在自身进程内执行构建图 *（2026.12.24.1 起）*。写出 `"ninja"` 时改由机器的程序执行。两者写同样的日志，
+同一个构建目录可以交替使用。store 中的 ninja 是构建程序得知的那一个（`mcpp::ninja_program()`，30）。
 
 每个输入在一个工程中提示一次，其路径或版本改变时再提示一次：
 
@@ -206,7 +210,7 @@ upstream（§3）与归档目录是不同事物的来源，两者并存：upstre
 
 缓存条目的文件写入后不再改变，以 `noatime` 或 `relatime` 挂载的文件系统也不记录读取，因此由 mcpp
 记录使用：构建使用一个条目时，把条目记录文件（`entry.json`、`std-module.json`）的时间设为当前时间，
-每个条目 12 小时内至多一次，一次使用的代价是一次 `stat`。不经规划、直接重放构建图的构建不访问缓存；
+每个条目十分钟内至多一次，一次使用的代价是一次 `stat`。不经规划、直接重放构建图的构建不访问缓存；
 每个配置目录在 `uses.list` 中记录它用过的条目，构建后的回收把它们记为已使用。
 
 初始化因缺少基础工具而需要联网前，会显示提供者已配置资源的有界检查结果。
@@ -291,7 +295,7 @@ sudo mcpp --system toolchain install gcc 16.1.0
 | 位置 | 系统级配置的 `[system] home`；否则为 `/var/lib/mcpp`（macOS 为 `/Library/Application Support/mcpp`，Windows 为 `%ProgramData%\mcpp`） |
 | 写入方式 | `mcpp --system` 加 `self init`、`self doctor`、`self store`、`toolchain install`、`toolchain remove`、`toolchain default`、`index update` 之一 |
 | 拒绝 | `--system` 与其他任何命令（以 root 构建会把 root 所有的文件写进用户的项目）；对系统 home 没有写权限的 `--system`（消息会提示 `sudo`） |
-| 写入约定 | 所有用户可读（umask 022），同一时间只有一个写入者，忽略调用者的 `HOME` 与 `MCPP_HOME` |
+| 写入约定 | 所有用户可读（umask 022），锁文件除外、只属于写入者，同一时间只有一个写入者，忽略调用者的 `HOME` 与 `MCPP_HOME` |
 | 标记 | `.mcpp-home`，其中 `mode = "system"` |
 
 用户无需 root 即可读取。系统级配置把它写为用户的上游，并可以给出默认工具链：
@@ -411,8 +415,9 @@ Windows 上路径长度限制为 260 个字符，除非系统启用长路径（`
 较新的 mcpp 经 xlings 安装。`mcpp self update` 以运行中的 mcpp 所在 home（其存储里的
 `<home>/data/xpkgs/xim-x-mcpp/<版本>/`）的 xlings 运行 `xlings update mcpp -y`：依次取该 home 的
 `subos/current/bin/xlings`、`bin/xlings`，否则取 `PATH` 上的 `xlings`。命令在该 home 中运行，以 `XLINGS_HOME`
-指名它，不在任何 xlings 工程之内，退出码与 xlings 的相同。`--format json` 输出 `mcpp.self.update` 信封
-（[50](50-machine-output.md)）。
+指名它，不在任何 xlings 工程之内，退出码与 xlings 的相同。早于 2026.12.23.1 的 xlings 使包停留在 home 所声明的
+版本；此时 `mcpp self update` 先运行 `xlings self update`*（2026.12.24.1+）*。`--format json` 输出
+`mcpp.self.update` 信封（[50](50-machine-output.md)）。
 
 | 运行中的 mcpp | `mcpp self update` |
 |---|---|

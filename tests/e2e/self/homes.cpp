@@ -5,9 +5,11 @@
 // vendored xlings, is retired with it (design 2026-12-18 D4): self/provider states what replaced it.
 import std;
 import mcpplibs.mtest;
+import mcpplibs.os.fs;
 import mcpp.test.support;
 
 using namespace mcpplibs::mtest;
+using os_lock = mcpplibs::os::fs::lock;
 namespace s = mcpp::test::support;
 namespace fs = std::filesystem;
 
@@ -24,6 +26,32 @@ std::map<std::string, std::optional<std::string>> snapshot(const fs::path& root)
         out[rel] = fs::is_regular_file(root / rel) ? std::optional{s::read_file(root / rel)} : std::nullopt;
     return out;
 }
+
+// A release of okrun as an index's descriptor lists it.
+std::string row(std::string_view version) {
+    return std::format("[\"{}\"] = {{ url = \"u\", sha256 = \"h\" }}, ", version);
+}
+
+// A home whose registry has the okrun `version` for its entry, and whose index lists `releases` of it. No
+// network: the archives of an empty directory are the only source.
+struct registry_with_entry {
+    fs::path home, entry;
+
+    registry_with_entry(const fs::path& at, std::string_view version, std::string_view releases)
+        : home(at), entry(at / "registry/data/xpkgs/xim-x-okrun" / version / "bin/okrun") {
+        const s::project files(home, {
+            {std::format("registry/data/xpkgs/xim-x-okrun/{}/bin/okrun", version), "#!/bin/sh\nexit 0\n"},
+            {"registry/data/xim-pkgindex/pkgs/o/okrun.lua", std::format("package = {{ spec = \"1\", name = \"okrun\", xpm = {{ linux = {{ {} }} }} }}\n", releases)},
+            {"registry/.mcpp-registry.json", std::format("{{\"runner\": \"{}\", \"layout\": \"2026.12.22.1\"}}\n", entry.generic_string())},
+            {"archives/none", ""}});
+        fs::permissions(entry, fs::perms::owner_all);
+    }
+    s::options options() const {
+        return {.env = {{"MCPP_HOME", home.string()}, {"MCPP_XLINGS_PROVIDER", "builtin"}, {"MCPP_OFFLINE", "1"},
+                        {"MCPP_ARCHIVES", (home / "archives").string()}, {"XLINGS_HOME", std::nullopt}}};
+    }
+    std::string stated() const { return s::read_file(home / "registry/.mcpp-registry.json"); }
+};
 
 E2E homes{"homes", s::home_fixture, [] {
     "919 a home selection is remembered once"_test[s::python3] = [] {
@@ -128,9 +156,9 @@ E2E homes{"homes", s::home_fixture, [] {
         const auto before = s::read_file(locator);
         const auto blocked = root / "blocked publication";
         if (s::on_windows()) {
-            fs::permissions(locator, fs::perms::owner_read, fs::perm_options::replace);
+            // A program that has the file open refuses its replacement; a read-only file is replaced, as elsewhere.
+            const std::ifstream held(locator);
             p = run({"self", "init", "--force", "--home", blocked.string()}, 1);
-            fs::permissions(locator, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
             expect(fatal(s::read_file(locator) == before)) << p.out << p.err;
         } else {
             const auto mode = fs::status(original).permissions();
@@ -256,29 +284,125 @@ E2E homes{"homes", s::home_fixture, [] {
     "1124 a registry keeps its entry while the pinned one is not to be had"_test[s::unix_shell] = [] {
         // After an upgrade the pinned okrun is newer than the home's index. The registry's entry is a
         // program that runs, so it stays, nothing is said of it, and no index is fetched for it. A
-        // registry without an entry reports it on every run. No network: the archives of an empty
-        // directory are the only source.
+        // registry without an entry reports it on every run.
         const auto work = s::case_dir();
-        const auto home = work / "home";
-        const auto store = home / "registry/data/xpkgs/xim-x-okrun";
-        const auto entry = store / "0.0.1/bin/okrun";
-        s::project files(home, {{"registry/data/xpkgs/xim-x-okrun/0.0.1/bin/okrun", "#!/bin/sh\nexit 0\n"},
-                                {"registry/data/xim-pkgindex/pkgs/o/okrun.lua", "package = { spec = \"1\", name = \"okrun\", xpm = { linux = { [\"0.0.1\"] = { url = \"u\", sha256 = \"h\" } } } }\n"},
-                                {"registry/.mcpp-registry.json", std::format("{{\"runner\": \"{}\", \"layout\": \"2026.12.22.1\"}}\n", entry.generic_string())},
-                                {"archives/none", ""}});
-        fs::permissions(entry, fs::perms::owner_all);
-        s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
-        const s::options o{.env = {{"MCPP_HOME", home.string()}, {"MCPP_XLINGS_PROVIDER", "builtin"}, {"MCPP_OFFLINE", "1"},
-                                   {"MCPP_ARCHIVES", (home / "archives").string()}, {"XLINGS_HOME", std::nullopt}}};
-        const auto stated = [&] { return s::read_file(home / "registry/.mcpp-registry.json"); };
+        const registry_with_entry had(work / "home", "0.0.1", row("0.0.1"));
+        const s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
         for (int run = 0; run < 2; ++run) {
-            auto r = app.mcpp({"build"}, o);
+            auto r = app.mcpp({"build"}, had.options());
             expect(fatal(s::lacks(s::text(r), "okrun"))) << "run " << run << ": " << s::text(r);
-            expect(fatal(e2e::contains(stated(), entry.generic_string()))) << "the registry lost its entry: " << stated();
+            expect(fatal(e2e::contains(had.stated(), had.entry.generic_string()))) << "the registry lost its entry: " << had.stated();
         }
-        fs::remove_all(store / "0.0.1");
-        auto r = app.mcpp({"build"}, o);
+        fs::remove_all(had.entry.parent_path().parent_path());
+        auto r = app.mcpp({"build"}, had.options());
         expect(e2e::contains(s::text(r), "the entry of mcpp's registry, could not be installed")) << s::text(r);
+    };
+    "a registry goes on with an okrun at or above the floor"_test[s::unix_shell] = [] {
+        // The built-in data state the okrun a registry is given and the oldest one it goes on with. The
+        // index lists every release, so the one it is given is to be had: a registry whose entry is
+        // below the floor asks for it, and one whose entry is above it asks for nothing.
+        const auto work = s::case_dir();
+        std::string every;
+        for (int release = 0; release < 1000; ++release) every += row(std::format("0.{}.{}", release / 10, release % 10));
+        const s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
+        const auto asked = [&](std::string_view version) {
+            const registry_with_entry had(work / version, version, every);
+            const auto r = app.mcpp({"build"}, had.options());
+            expect(s::lacks(s::text(r), "ninja missing")) << "a build was refused for a program it does not run: " << s::text(r);
+            expect(fatal(e2e::contains(had.stated(), had.entry.generic_string()))) << version << ": the registry lost its entry: " << had.stated() << s::text(r);
+            return fs::exists(had.entry.parent_path().parent_path().parent_path() / ".pinned-attempt");
+        };
+        expect(asked("0.0.1")) << "an entry below the floor is not replaced";
+        expect(!asked("0.99.0")) << "an okrun was asked for though the entry serves";
+    };
+    "a build with nothing to install waits for no other command of the home"_test[s::gcc] = [] {
+        // mcpp#1130: this program holds the turn of the installs and the registry's own lock, as an install does
+        // for as long as it downloads. What a project needs is there: its builds, planned in full or replayed,
+        // its tests and its runs end, though they may not wait.
+        const s::project app(s::case_dir() / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\nlinux = \"gcc@16.1.0\"\n"},
+                                                     {"src/main.cpp", "int main() { return 0; }\n"},
+                                                     {"tests/one.cpp", "int main() { return 0; }\n"}});
+        for (const auto* command : {"build", "test"})
+            expect(fatal(e2e::succeeded(app.mcpp({command})))) << command << " does not succeed before anything is held";
+        std::vector<std::pair<std::string, e2e::outcome>> ran;
+        const auto registry = s::shared_home() / "registry";
+        {
+            const auto turn = os_lock::acquire(registry / "subos/.mcpp-state.lock", os_lock::kind::exclusive, true);
+            const auto lock = os_lock::acquire(registry / ".xlings.lock", os_lock::kind::exclusive, true);
+            expect(fatal(turn.has_value() && lock.has_value())) << "the home's locks could not be held";
+            const auto without_waiting = [&](std::string what, std::vector<std::string> args) {
+                args.insert(args.end(), {"--lock-wait", "0"});
+                ran.emplace_back(std::move(what), app.mcpp(std::move(args), {.timeout = std::chrono::minutes{2}}));
+            };
+            without_waiting("a replayed build", {"build"});
+            app.remove("target");
+            without_waiting("a build planned in full", {"build"});
+            without_waiting("a run", {"run"});
+            without_waiting("a test", {"test"});
+        }
+        for (const auto& [what, r] : ran)
+            expect(e2e::succeeded(r) && s::lacks(r.err, "Waiting")) << what << " waited:\n" << s::text(r);
+    };
+    "an entry a later mcpp gave the registry stands, and one to be brought forward waits for nobody"_test[s::unix_shell] = [] {
+        // Two mcpp share a registry: the entry and the names a release at least this one's laid out are left
+        // alone. Those of an earlier one are brought forward, by a run that finds the registry free (mcpp#1130).
+        const auto work = s::case_dir();
+        const s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
+        const registry_with_entry had(work / "home", "0.99.0", row("0.99.0"));
+        // The tools of a home are there: this case is about the entry alone.
+        const auto defaults = s::read_file(s::repository() / "modules/toolchain-model/data/builtin.toml");
+        for (const auto& [tool, program] : {std::pair{"patchelf", "bin/patchelf"}, std::pair{"ninja", "ninja"}}) {
+            std::smatch version;
+            expect(fatal(std::regex_search(defaults, version, std::regex{std::format("\"{}@([^\"]+)\"", tool)}))) << tool;
+            s::write_executable(had.home / "registry/data/xpkgs" / std::format("xim-x-{}", tool) / version[1].str() / program, "#!/bin/sh\n");
+        }
+        const auto laid_out_by = [&](std::string_view release) {
+            auto record = nlohmann::json::parse(had.stated());
+            record["layout"] = release;
+            s::project(had.home, {{"registry/.mcpp-registry.json", record.dump(2) + "\n"}});
+        };
+        (void)app.mcpp({"self", "init"}, had.options());   // makes the registry
+        laid_out_by("2099.1.1.1");
+        (void)app.mcpp({"self", "init"}, had.options());
+        expect(e2e::contains(had.stated(), "2099.1.1.1")) << had.stated();
+        laid_out_by("2026.12.18.1");
+        {
+            const auto lock = os_lock::acquire(had.home / "registry/.xlings.lock", os_lock::kind::exclusive, true);
+            expect(fatal(lock.has_value()));
+            auto o = had.options();
+            o.env.emplace_back("MCPP_LOCK_WAIT", "0");
+            const auto r = app.mcpp({"self", "init"}, o);
+            expect(e2e::succeeded(r) && s::lacks(r.err, "Waiting")) << s::text(r);
+            expect(e2e::contains(had.stated(), "2026.12.18.1")) << "what was not done is recorded: " << had.stated();
+        }
+        (void)app.mcpp({"self", "init"}, had.options());
+        expect(s::lacks(had.stated(), "2026.12.18.1")) << "the registry was not brought forward: " << had.stated();
+    };
+    "a wait for the registry is said, and not among a command's answer"_test[s::unix_shell][s::python3] = [] {
+        // Another program holds the registry while mcpp brings it forward to this release's statement. A
+        // person is told, in the one shape of a wait; a command that answers with a document has the
+        // document alone on its standard output (2026-12-23: a line of the wait stood before the JSON of
+        // `mcpp self env`, which an editor reads).
+        const auto work = s::case_dir();
+        const s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
+        const auto beside = [&](std::string_view name, std::vector<std::string> args) {
+            const registry_with_entry had(work / name, "0.99.0", row("0.99.0"));
+            auto holder = s::process::start({.argv = {"python3", "-c", "import fcntl, sys, time\nf = open(sys.argv[1], 'a')\n"
+                                                      "fcntl.flock(f, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(3)\n",
+                                                      (had.home / "registry/.xlings.lock").string()}, .cwd = work});
+            expect(fatal(holder.wait_for("held", std::chrono::seconds{30}))) << "the registry's lock could not be held";
+            auto r = app.mcpp(std::move(args), had.options());
+            (void)holder.wait();
+            return r;
+        };
+        const auto built = beside("said", {"build"});
+        expect(s::has_line(built.err, "Waiting for another command in this home")) << s::text(built);
+        expect(s::lacks(built.out, "waiting")) << built.out;
+        const auto answered = beside("answered", {"self", "env", "--target", "x86_64-linux-gnu", "--format", "json"});
+        const auto document = nlohmann::json::parse(answered.out, nullptr, false);
+        expect(fatal(document.is_object())) << "standard output is not one document:\n" << answered.out;
+        expect(eq(document.value("kind", ""), std::string("mcpp.env"))) << answered.out;
+        expect(s::lacks(answered.err, "Waiting") && s::lacks(answered.err, "waiting")) << answered.err;
     };
 }};
 

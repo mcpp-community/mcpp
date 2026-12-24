@@ -406,6 +406,25 @@ spike.fw-installer = { git = "https://example.org/fw.git", rev = "cc3c74c5", too
 A key selects by identity, and no `subdir` key exists: an older client would
 ignore such a key and build the root package without a word.
 
+### How a git repository is read *(2026.12.24.1+)*
+
+mcpp reads git repositories itself: the references a remote announces, and the
+clone of a `git` dependency or of a project's index, through the proxy and
+against the trusted roots of its other downloads. The machine needs no `git`.
+Of the user's git configuration, `url.<base>.insteadOf`, `http.proxy` and
+`http.sslCAInfo` apply; mcpp never writes that file. A git program is asked for
+what this does not serve:
+
+| Repository | Program |
+|---|---|
+| an address of ssh (`git@host:path`, `ssh://…`) | the machine's, else the provider's (`xim:git`), installed when first needed |
+| one that asks for a login, or whose certificate `git` was told to accept | the machine's, whose credential helpers and settings apply |
+| one that keeps files in Git LFS | the machine's, where it has git-lfs; without it the checkout holds the pointers to them, and a warning says so |
+
+`MCPP_GIT=<program>` names a git program that reads every repository in its
+place. A clone is made beside its place and moved into it, so one that was
+interrupted is never taken for a whole one.
+
 ### Namespace resolution rules
 
 Every package has a two-part identity: a **namespace** and a **name**. Every
@@ -534,9 +553,13 @@ Concretely, a refresh happens when there is no local index at all, when a
 dependency's descriptor is missing from it, when a SemVer constraint matches
 none of the versions it knows, or when the install of an exact version is
 refused because the index does not carry it (a version published after the
-last sync); after that refresh the install is asked once more. A build whose
-dependencies all resolve locally makes no network request, however old the
-local index is.
+last sync). The question is then asked once more, and the build stops only if
+the refreshed index does not answer it either. This holds for every dependency
+of the graph, the ones of path dependencies and build programs included, and
+for a package of any namespace *(2026.12.24.1+, mcpp#1127; before, a missing
+package of a namespace other than `mcpplibs` and `compat` stopped the build
+without a refresh)*. A build whose dependencies all resolve locally makes no
+network request, however old the local index is.
 
 The consequence worth knowing: a constraint like `^1.2` resolves against the
 **the versions the local index knows**. A `1.3.0` published upstream after the last refresh
@@ -973,7 +996,5 @@ it rather than building it without its patches.
   commit in the lock, and cloning a commit that is not cached yet (a clone
   `mcpp fetch --from` imported is cached). A `git =` value naming a local
   directory or a `file://` URL needs neither and is never refused offline.
-- The index-refresh window **does not apply to a selector that states a
-  namespace**. `mcpplibs.gtest` misses and stays missed until the next refresh.
 - `mcpp.lock` records and verifies a resolution; it does not constrain one. See
   [51 — Supported Versions and Compatibility](51-supported-versions.md).

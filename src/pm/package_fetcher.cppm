@@ -679,16 +679,16 @@ Fetcher::remove_repo(std::string_view name) {
 namespace {
 
 bool malformed_descriptor_targets(
-    std::string_view content,
+    const mcpp::manifest::XpkgIdentity& declared,
     std::string_view requestedNs,
     std::string_view requestedShortName,
     std::string_view indexDefaultNs)
 {
-    if (!mcpp::manifest::xpkg_name_form_violation_from_lua(content))
+    if (!mcpp::manifest::xpkg_name_form_violation(declared.ns, declared.name))
         return false;
 
-    auto name = mcpp::manifest::extract_xpkg_name(content);
-    auto effectiveNs = mcpp::manifest::extract_xpkg_namespace(content);
+    auto name = declared.name;
+    auto effectiveNs = declared.ns;
     if (effectiveNs.empty()) effectiveNs = std::string(indexDefaultNs);
 
     // Diagnostic attribution only: reconstruct the coordinate the malformed
@@ -708,6 +708,70 @@ bool malformed_descriptor_targets(
     apparentNs += name.substr(0, dot);
     return apparentNs == requestedNs
         && name.substr(dot + 1) == requestedShortName;
+}
+
+std::optional<std::string> text_of(const std::filesystem::path& file) {
+    std::ifstream is(file);
+    if (!is) return std::nullopt;
+    std::stringstream ss;
+    ss << is.rdbuf();
+    return ss.str();
+}
+
+// WHAT THE DESCRIPTORS OF AN INDEX DECLARE, READ ONCE FOR THE PROCESS. A lookup
+// that no recommended file name answers asks every descriptor, and in an index
+// that files its packages by namespace (`pkgs/compat/zlib.lua`) that is most
+// lookups: the plan of one project made 47 and read 16 600 descriptors.
+//
+// KEPT WHILE THE DIRECTORIES ARE AS THEY WERE: an update replaces files, which
+// changes the time of the directory that holds them. A directory changed within
+// two seconds of the reading is read again, since a coarse clock could hide a
+// change made in the same tick.
+struct Declarations {
+    struct Descriptor {
+        std::filesystem::path        file;
+        mcpp::manifest::XpkgIdentity declared;
+    };
+    std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>> dirs;
+    std::vector<Descriptor> descriptors;   // those of `pkgs/` itself, then of each directory in it
+    bool settled = true;
+
+    explicit Declarations(const std::filesystem::path& pkgsDir) {
+        std::error_code ec;
+        const auto now = std::filesystem::file_time_type::clock::now();
+        take(pkgsDir, now);
+        for (auto& entry : std::filesystem::directory_iterator(pkgsDir, ec))
+            if (entry.is_directory(ec)) take(entry.path(), now);
+    }
+
+    bool current() const {
+        std::error_code ec;
+        return settled && std::ranges::all_of(dirs, [&](auto const& dir) {
+            return std::filesystem::last_write_time(dir.first, ec) == dir.second && !ec;
+        });
+    }
+
+private:
+    void take(const std::filesystem::path& dir, std::filesystem::file_time_type now) {
+        std::error_code ec;
+        const auto time = std::filesystem::last_write_time(dir, ec);
+        if (ec || time > now - std::chrono::seconds(2)) settled = false;
+        dirs.emplace_back(dir, time);
+        for (auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (entry.path().extension() != ".lua") continue;
+            if (const auto text = text_of(entry.path()))
+                descriptors.push_back({entry.path(), mcpp::manifest::xpkg_declared_identity(*text)});
+        }
+    }
+};
+
+std::shared_ptr<const Declarations> declarations_of(const std::filesystem::path& pkgsDir) {
+    static std::mutex m;
+    static std::map<std::filesystem::path, std::shared_ptr<const Declarations>> kept;
+    std::lock_guard lock(m);
+    auto& at = kept[pkgsDir];
+    if (!at || !at->current()) at = std::make_shared<const Declarations>(pkgsDir);
+    return at;
 }
 
 // Try candidate filenames (canonical first) in a single index's pkgs/ dir;
@@ -743,9 +807,9 @@ read_identity_verified_xpkg_lua(const std::filesystem::path& pkgsDir,
         auto candidate = pkgsDir / std::string(1, first) / fname;
         if (!std::filesystem::exists(candidate, ec)) continue;
 
-        std::ifstream is(candidate);
-        std::stringstream ss; ss << is.rdbuf();
-        auto content = ss.str();
+        auto content = text_of(candidate);
+        if (!content) continue;
+        const auto declared = mcpp::manifest::xpkg_declared_identity(*content);
         // A candidate filename is enough to attribute a malformed descriptor
         // to this lookup, even though malformed identity must never count as a
         // successful package match. Return the bytes so the route/build layer
@@ -753,11 +817,11 @@ read_identity_verified_xpkg_lua(const std::filesystem::path& pkgsDir,
         // a misleading "not found". The index-wide fallback below remains
         // selective: it attributes only a malformed name whose apparent
         // coordinate is exactly the one requested, never an arbitrary bad file.
-        if (mcpp::manifest::xpkg_name_form_violation_from_lua(content)) {
+        if (mcpp::manifest::xpkg_name_form_violation(declared.ns, declared.name)) {
             return content;
         }
-        if (mcpp::manifest::xpkg_lua_identity_matches(
-                content, ns, shortName, /*allowLegacyBareDefault=*/true,
+        if (mcpp::manifest::xpkg_identity_matches(
+                declared, ns, shortName, /*allowLegacyBareDefault=*/true,
                 indexDefaultNs)) {
             return content;
         }
@@ -771,43 +835,15 @@ read_identity_verified_xpkg_lua(const std::filesystem::path& pkgsDir,
     // `package.{namespace,name}`; the file may be called anything. The
     // candidate-filename probes above are a fast path for the RECOMMENDED
     // names (`<name>.lua` / `<namespace>.<name>.lua`), not a constraint: a
-    // package filed under any other name must still resolve.
-    //
-    // This closes the "discovery half" of identity-first resolution — until now only
-    // the VERIFY half was implemented (every hit re-checked against declared
-    // identity), while discovery silently could not see a descriptor whose
-    // filename matched no candidate.
-    //
-    // Cost: runs ONLY after every candidate missed, so a conforming index pays
-    // nothing. Every hit goes through the same identity gate, so a scan can
-    // never accept a package the filename path would have rejected.
-    auto scan_dir = [&](const std::filesystem::path& dir)
-        -> std::optional<std::string>
-    {
-        for (auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-            if (entry.path().extension() != ".lua") continue;
-            std::ifstream is(entry.path());
-            if (!is) continue;
-            std::stringstream ss; ss << is.rdbuf();
-            auto content = ss.str();
-            if (malformed_descriptor_targets(
-                    content, ns, shortName, indexDefaultNs)) {
-                return content;
-            }
-            if (mcpp::manifest::xpkg_lua_identity_matches(
-                    content, ns, shortName, /*allowLegacyBareDefault=*/true,
-                    indexDefaultNs)) {
-                return content;
-            }
-        }
-        return std::nullopt;
-    };
-
-    if (auto hit = scan_dir(pkgsDir)) return hit;   // descriptors sitting flat
-    for (auto& letterDir : std::filesystem::directory_iterator(pkgsDir, ec)) {
-        if (!letterDir.is_directory(ec)) continue;
-        if (auto hit = scan_dir(letterDir.path())) return hit;
-    }
+    // package filed under any other name must still resolve. Every hit goes
+    // through the same identity gate, so this can never accept a package the
+    // filename path would have rejected.
+    for (auto const& [file, declared] : declarations_of(pkgsDir)->descriptors)
+        if (malformed_descriptor_targets(declared, ns, shortName, indexDefaultNs)
+            || mcpp::manifest::xpkg_identity_matches(
+                   declared, ns, shortName, /*allowLegacyBareDefault=*/true,
+                   indexDefaultNs))
+            return text_of(file);
     return std::nullopt;
 }
 

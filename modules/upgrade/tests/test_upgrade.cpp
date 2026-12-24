@@ -94,6 +94,15 @@ UTest a_declaration_that_names_mcpp_pins_it{"Upgrade/ADeclarationThatNamesMcppPi
     fs::remove_all(dir);
 }};
 
+UTest an_earlier_xlings_keeps_what_its_home_declares{"Upgrade/AnEarlierXlingsKeepsWhatItsHomeDeclares", [] {
+    expect(up::keeps_declared("xlings 2026.12.22.2\n"));
+    expect(up::keeps_declared("[warn] a home of an earlier client\nxlings 2026.12.17.1\r\n"));
+    expect(!up::keeps_declared("xlings 2026.12.23.1\n"));
+    expect(!up::keeps_declared("xlings 2027.1.4.1"));
+    expect(!up::keeps_declared("")) << "what says no version is taken as it is";
+    expect(!up::keeps_declared("xlings dev"));
+}};
+
 UTest a_version_is_told_once_a_week_and_a_newer_one_at_once{"Upgrade/AVersionIsToldOnceAWeekAndANewerOneAtOnce", [] {
     constexpr std::int64_t now = 2'000'000'000;
     expect(up::due("2026.12.19.1", "2026.12.20.1", std::nullopt, now));

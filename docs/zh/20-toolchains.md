@@ -1126,8 +1126,8 @@ mcpp build --managed-only          # 或 MCPP_MANAGED_ONLY=1
 mcpp 不从那里读任何东西。
 
 其余的一切都来自依赖图或 xlings，包括最常被误认为是宿主的那几个：编译器与
-链接器（一个载荷）、C 库与 C++ 运行时（几个包）、`ninja` 与
-`patchelf`(xlings)，以及 `ar` / `strip` / `objcopy`（从解析出的工具链自己的
+链接器（一个载荷）、C 库与 C++ 运行时（几个包）、ninja（mcpp 链接的库；构建程序得知的
+`ninja` 程序是一个载荷）、`patchelf`（xlings），以及 `ar` / `strip` / `objcopy`（从解析出的工具链自己的
 目录派生，**从来不是一个裸名**——`mcpp.toolchain.registry::binutils_tool`
 要么返回一个存在的绝对路径，要么什么都不返回）。
 

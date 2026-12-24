@@ -66,6 +66,11 @@ name: openkal cross-build (4 hosts × 3 targets)
 
 on:
   workflow_call:
+    inputs:
+      without:
+        description: the host whose build gave no mcpp (ci.yml); its legs do not start
+        type: string
+        default: ''
 
 env:
   # No mcpp or xlings version here. `bootstrap-mcpp` owns both, and a second
@@ -169,16 +174,14 @@ jobs:
   build:
     name: build 3 targets on ${{ matrix.host }}
     needs: revisions
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-24.04", "linux-aarch64":"ubuntu-24.04-arm", "macos":"macos-15", "windows":"windows-2022"}')[matrix.host] }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { host: linux,         runner: ubuntu-24.04,     artifact: linux-x86_64   }
-          - { host: linux-aarch64, runner: ubuntu-24.04-arm, artifact: linux-aarch64  }
-          - { host: macos,         runner: macos-15,         artifact: macos-arm64    }
-          - { host: windows,       runner: windows-2022,     artifact: windows-x86_64 }
+        host: [linux, linux-aarch64, macos, windows]
+        # A host whose build gave no mcpp has no leg (ci-target-matrix.yml).
+        exclude: ${{ fromJSON(inputs.without == 'macos-arm64' && '[{"host":"macos"}]' || '[]') }}
     defaults:
       run:
         shell: bash
@@ -212,7 +215,7 @@ jobs:
       # macos-14 (2026-11-02), and with it the reason it built its own.
       - uses: ./.github/actions/use-built-mcpp
         with:
-          host: ${{ matrix.artifact }}
+          host: ${{ fromJSON('{"linux":"linux-x86_64", "linux-aarch64":"linux-aarch64", "macos":"macos-arm64", "windows":"windows-x86_64"}')[matrix.host] }}
 
       - name: Name this commit's mcpp MCPP_UNDER_TEST
         run: echo "MCPP_UNDER_TEST=$MCPP_FRESH" >> "$GITHUB_ENV"
@@ -461,6 +464,7 @@ jobs:
   run:
     name: run 4 builds on ${{ matrix.system }}
     needs: build
+    if: ${{ !cancelled() }}   # a build that failed is named, and the others run
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
@@ -481,6 +485,8 @@ jobs:
         with: { pattern: openkal-built-on-*, path: art }
 
       - name: The same program, from all four build hosts
+        env:
+          WITHOUT: ${{ inputs.without }}
         run: |
           set -euo pipefail
           fail=0
@@ -488,7 +494,12 @@ jobs:
           threads_sha=""
           index_sha=""
           mkdir -p run-evidence
-          for host in linux linux-aarch64 macos windows; do
+          hosts="linux linux-aarch64 macos windows"
+          if [ "$WITHOUT" = macos-arm64 ]; then
+            echo "::warning::nothing built on macos was run: its build gave no mcpp"
+            hosts="linux linux-aarch64 windows"
+          fi
+          for host in $hosts; do
             sha_file="art/openkal-built-on-$host/source-sha.txt"
             if [ ! -f "$sha_file" ]; then
               echo "::error::source SHA missing for $host"; fail=1; continue
@@ -551,7 +562,7 @@ jobs:
             grep -qxF 'openkal indexed JSON: dump, parse, literals and ordered_json ok' "run-evidence/$host.threads.log"
           done
           [ "$fail" = 0 ] || exit 1
-          echo "four builds, one system, identical sources, exceptions and hosted TLS/threads"
+          echo "built on $hosts, one system, identical sources, exceptions and hosted TLS/threads"
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -1150,7 +1150,7 @@ int toolchain_install(const mcpp::config::GlobalConfig& cfg,
             return 1;
         }
 
-        // Toolchain install needs patchelf (ELF fixup) and ninja (build).
+        // Toolchain install needs the provider's environment.
         // Fail early if bootstrap is incomplete rather than producing a
         // broken toolchain with missing fixups.
         auto bsProblem = mcpp::config::check_base_init(cfg);

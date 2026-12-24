@@ -219,8 +219,10 @@ std::string untrusted_because(const std::filesystem::path& dir);
 // a build cache entry, a host tool, a std module. Its files keep the time they
 // were written, and a file system mounted `noatime` or `relatime` does not keep
 // reads, so a use is stated: the time of the entry's record file is set to
-// now, at most once in 12 hours, so a use costs one `stat`. `mcpp cache` and
-// the collection after a build read this time.
+// now, at most once in ten minutes, so a use costs one `stat`. `mcpp cache` and
+// the collection after a build read this time. At most once in 12 hours, a
+// collection to a size took what a running build had just been given: its
+// entries were no newer than those of the morning (2026-12-23).
 void mark_used(const std::filesystem::path& recordFile);
 
 } // namespace mcpp::home
@@ -716,7 +718,7 @@ void mark_used(const std::filesystem::path& recordFile) {
     std::error_code ec;
     const auto now = fs::file_time_type::clock::now();
     const auto was = fs::last_write_time(recordFile, ec);
-    if (ec || now - was < std::chrono::hours(12)) return;
+    if (ec || now - was < std::chrono::minutes(10)) return;
     fs::last_write_time(recordFile, now, ec);
 }
 

@@ -46,6 +46,15 @@ case "$(uname -s)" in
   *)                    XL_HOME="$HOME";                 EXE=""     ;;
 esac
 
+# THE JOB'S HOME IS MCPP'S OWN REGISTRY (design 2026-12-18 D22), as every e2e script's is
+# (tests/e2e/mtest.toml): the xlings a job installs meets the requirement table from 2026.12.19.1,
+# and a home a job makes would otherwise reuse it, so a job's outcome would depend on which xlings
+# the runner got. Stated before the bootstrap's first command, which is the one that makes the
+# home, and for every later step. The lanes that verify the decision do not use this script
+# (ci-reuse.yml, ci-fresh-install.yml).
+export MCPP_XLINGS_PROVIDER=builtin
+[ -z "${GITHUB_ENV:-}" ] || echo "MCPP_XLINGS_PROVIDER=builtin" >> "$GITHUB_ENV"
+
 # The workspace pin is read from the CWD, so run from the repo regardless of
 # where the caller happens to be (the Windows legs cd into an unpack dir and
 # never return).
@@ -151,10 +160,19 @@ echo "bootstrap mcpp: $MCPP ($GOT)" >&2
 # archive). $MCPP is xlings' shim, which takes the version from the project of
 # its working directory and finds none in a directory of a test's own. The
 # payload is where xlings places a package, under the home this script found;
-# the release fallback above is a binary already.
+# the release fallback above is a binary already. A release from 2026.12.20.1 on
+# is one image for every host: xlings' entry starts it, as the shim does.
 boot="$MCPP"
-payload="$XL_HOME/.xlings/data/xpkgs/xim-x-mcpp/$PIN/bin/mcpp${EXE}"
-[ "$installed" = no ] || [ ! -f "$payload" ] || boot="$payload"
+payload="$XL_HOME/.xlings/data/xpkgs/xim-x-mcpp/$PIN"
+if [ "$installed" = yes ] && [ -f "$payload/bin/mcpp${EXE}" ]; then
+  boot="$payload/bin/mcpp${EXE}"
+elif [ "$installed" = yes ] && [ -z "$EXE" ] && [ -f "$payload/mcpp.okb" ]; then
+  boot="${RUNNER_TEMP:-$(mktemp -d)}/released/mcpp"
+  mkdir -p "$(dirname "$boot")"
+  printf '#!/bin/sh\nexec "%s" --argv0=mcpp -- "%s" "$@"\n' "$XL_HOME/.xlings/bin/xlings" "$payload/mcpp.okb" > "$boot"
+  chmod +x "$boot"
+  "$boot" --version >&2
+fi
 [ -z "${GITHUB_ENV:-}" ] || echo "MCPP_BOOT=$boot" >> "$GITHUB_ENV"
 
 echo "$MCPP"

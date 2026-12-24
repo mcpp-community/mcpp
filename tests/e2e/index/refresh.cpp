@@ -62,10 +62,9 @@ bool has_word(const nlohmann::json& list, std::string_view word) {
 E2E refresh{"refresh", s::home_fixture, [] {
     "173 index refresh policy"_test[s::gcc][s::fresh_sandbox] = [] {
         // A 30-day-old marker refreshes nothing when the index answers (an exact version and a
-        // constraint); offline, a miss says so and names the revision and `mcpp index update`;
-        // a miss under a namespace no index can refute is inconclusive; a miss just after a sync
-        // is debounced; `auto_refresh = false` names itself; `index update` refuses offline;
-        // `index status` shows the revision.
+        // constraint); offline, a miss says so and names the revision and `mcpp index update`,
+        // whatever the namespace; a miss just after a sync is debounced; `auto_refresh = false`
+        // names itself; `index update` refuses offline; `index status` shows the revision.
         const auto home = s::case_home(s::home::inherited);
         const auto index = home / "indices/mcpplibs";
         s::project(index, {{"pkgs/w/widget.lua", R"(package = {
@@ -103,10 +102,9 @@ E2E refresh{"refresh", s::home_fixture, [] {
         expect(fatal(s::no_line(log, "Refreshing +package index"))) << "offline mode must not reach the network: " << log;
         expect(fatal(s::has_line(log, "index: local index abc1234"))) << "the resolution failure should name the index revision: " << log;
         expect(fatal(s::has_line(log, "mcpp index update"))) << "the resolution failure should point at the explicit refresh command: " << log;
-        for (std::string_view dep : {"xim.nasm = \"2.16.03\"", "somevendor.thing = \"1.0.0\""}) {
-            log = build(dep, false);
-            expect(fatal(s::has_line(log, "no index can refute this"))) << "a miss under an unrefutable namespace must be inconclusive: " << dep << "\n" << log;
-            expect(fatal(s::no_line(log, "Refreshing +package index"))) << "an unrefutable miss must never trigger a refresh: " << dep << "\n" << log;
+        for (const auto& [dep, name] : {std::pair{"xim.nasm = \"2.16.03\"", "xim.nasm@2.16.03"}, {"somevendor.thing = \"1.0.0\"", "somevendor.thing@1.0.0"}}) {
+            log = build(dep, true);
+            expect(fatal(s::has_line(log, std::format("skip refresh for {}: offline mode", name)))) << "a miss of a namespace mcpp does not define did not reach the refresh policy: " << log;
         }
         s::project(index, {{".mcpp-index-updated", ""}});
         log = build("absentpkg = \"1.0.0\"", false);
@@ -283,6 +281,48 @@ exit 0
         nlohmann::json codes = nlohmann::json::array();
         for (const auto& x : d["diagnostics"]) codes.push_back(x["code"]);
         expect(fatal(has_word(codes, "MCPP_OFFLINE_DOWNLOAD_REQUIRED"))) << "B: an offline plan with no index is not MCPP_OFFLINE_DOWNLOAD_REQUIRED: " << d["diagnostics"].dump();
+    };
+
+    "a first build fetches the index for a package of any namespace"_test[s::unix_shell] = [] {
+        // #1127: in a home that reuses the machine's xlings and has never fetched the package index
+        // (`xlings install mcpp`, setup-mcpp), a build whose packages are of a namespace mcpp does
+        // not define, named by the root or by a path dependency's build, stopped at "no package
+        // found" with the index still to be fetched. The index is fetched for it; offline it is not.
+        const auto tmp = s::case_dir();
+        const auto home = s::case_home(s::home::inherited);
+        stub_logging_xlings(home / "registry");
+        reuse_stub(home, home / "registry", "");
+        const auto asked = [&](std::string_view name, std::string_view root, std::string_view nested, bool offline) {
+            fs::remove_all(home / "indices/mcpplibs");
+            s::project{tmp / name / "rules", {{"mcpp.toml", std::format("[package]\nname    = \"rules\"\nversion = \"0.1.0\"\n[targets.rules]\nkind = \"lib\"\n{}", nested)},
+                                              {"src/rules.cppm", "export module rules;\n"}}};
+            s::project app{tmp / name / "app", {{"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{}", root)},
+                                                {"src/main.cpp", "int main() { return 0; }\n"}}};
+            const auto log = tmp / std::format("{}.log", name);
+            s::options o = reused;
+            o.env.emplace_back("STUB_LOG", log.string());
+            if (offline) o.env.emplace_back("MCPP_OFFLINE", "1");
+            const auto r = app.mcpp({"build"}, o);
+            expect(fatal(r.started && r.status != 0)) << name << ": a package no index carries was resolved: " << s::text(r);
+            expect(fatal(e2e::contains(s::text(r), "no package found for exact selector"))) << name << ": the miss is not stated: " << s::text(r);
+            return fs::exists(log) ? s::read_file(log) : std::string{};
+        };
+        constexpr auto refreshed = "^update|^interface update_packages";
+        const std::string nested = "[build-dependencies]\nmcpp.probe-not-published = \"1.0.0\"\n";
+        expect(s::has_line(asked("root", "somevendor.probe = \"1.0.0\"\n", "", false), refreshed)) << "the index was not fetched for a package the root names";
+        expect(s::has_line(asked("nested", "rules = { path = \"../rules\" }\n", nested, false), refreshed)) << "the index was not fetched for a package a path dependency's build names";
+        expect(s::no_line(asked("offline", "rules = { path = \"../rules\" }\n", nested, true), refreshed)) << "the index was fetched offline";
+
+        // What a workspace's member names is asked for as well.
+        fs::remove_all(home / "indices/mcpplibs");
+        const s::project ws{tmp / "ws", {{"mcpp.toml", "[workspace]\nmembers = [\"tool\"]\n"},
+                                         {"tool/mcpp.toml", "[package]\nname    = \"tool\"\nversion = \"0.1.0\"\n\n[dependencies]\nsomevendor.probe = \"1.0.0\"\n"},
+                                         {"tool/src/main.cpp", "int main() { return 0; }\n"}}};
+        s::options o = reused;
+        o.env.emplace_back("STUB_LOG", (tmp / "member.log").string());
+        const auto r = ws.mcpp({"build"}, o);
+        expect(r.started && r.status != 0) << s::text(r);
+        expect(fs::exists(tmp / "member.log") && s::has_line(s::read_file(tmp / "member.log"), refreshed)) << "the index was not fetched for a package a member names: " << s::text(r);
     };
 
     "a template's package is looked for in a refreshed index"_test[s::unix_shell] = [] {

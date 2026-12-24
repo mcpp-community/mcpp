@@ -4,9 +4,9 @@
 |---|---|
 | 规范编号 | SPEC-014 |
 | 标题 | 打包与分发:链接、闭包、容器三个维度与构建腿,腿的合并,暂存树与包元数据,运行覆盖、单文件、容器列表、签名、压缩、合并与分发描述 |
-| 状态 | 评审中 v2.14 |
-| 版本 | 2.14 |
-| 最后修改 | 2026-12-22 |
+| 状态 | 评审中 v2.15 |
+| 版本 | 2.15 |
+| 最后修改 | 2026-12-23 |
 | 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)mcpp >= 2026.12.7.1;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)mcpp >= 2026.12.18.1;v2.12 条款(§4.3 启动名、§4.5 `launch.argv0`)mcpp >= 2026.12.20.1;v2.13 条款(§3 暂存的复制)mcpp >= 2026.12.22.1;v2.14 条款(§1.4 `dir` 的 `-o`)mcpp >= 2026.12.22.2 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`(§5)、`.agents/docs/2026-10-30-ecosystem-part2-ide-and-language-service-design.md`(§19.6)、`.agents/docs/2026-10-29-ecosystem-target-sets-packaging-and-editors-design.md`(§4、§13)、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`(§2–§7、§14)、`.agents/docs/2026-10-28-platforms-design.md`(§4.7)、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md`(§2.2、§2.6) |
 | 相关 issue | mcpp#847、mcpp#849、mcpp#860 |
@@ -303,12 +303,13 @@ mcpp 相同(设计 2026-12-21 §5.2)。
 | `mode` | §1.2 的模式:`system`、`vendored`、`self-contained`;`--mode static` 的原生包为 `static`,映像为 `self-contained` |
 | `legs` | 腿的规范三元组 |
 | `systems` | 包携带的运行器的 `<os>-<arch>`,即 `libexec/<runner>/` 中的;无运行器时为空。它是输入的记录,`runs_on` 是答案 |
-| `launch` | 树为 `runner`(平台的 argv)、运行器陈述时的 `argv0`(mcpp >= 2026.12.20.1)与每个架构的 `entry`;系统程序的包为 `program`(程序的相对路径) |
+| `launch` | 树为 `runner`(平台的 argv)、运行器陈述时的 `argv0`(mcpp >= 2026.12.20.1)、映像需要运行器的某个版本时的 `needs`(`xim:okrun@>=<版本>`,对每个映像询问平台的 `floor`,取最高者,SPEC-013 §10;mcpp >= 2026.12.24.1)与每个架构的 `entry`;系统程序的包为 `program`(程序的相对路径) |
 | `runs_on` | 包在哪里运行(§4.7):`self` 与 `with.<runner>`,各为 `<os>-<arch>` 的列表 |
 | `files` | 树中每个文件(符号链接除外):`path`(相对于树根,`/` 分隔)、`role`、`leg`(所属的腿,共用文件为 `null`)、`sha256` |
 
 `role` 取 `program`、`image`、`library`、`loader`、`launcher`、`resource`、`metadata` 之一:树中 `lib/<arch>/`
-下的文件为该腿的 `image`,生成的启动器为 `launcher`;其余按位置与名字判定 —— `libexec/` 下为 `loader`;
+下与程序同格式的文件为该腿的 `image`(部署在程序旁的数据不是映像,也不交给 `[pack] sign`;mcpp >= 2026.12.24.1),
+生成的启动器为 `launcher`;其余按位置与名字判定 —— `libexec/` 下为 `loader`;
 `README*`、`LICENSE*`、`HOST-REQUIREMENTS`、`share/licenses/` 为 `metadata`;`.so` 与 `.so.<版本>`、`.dylib`、`.dll`、`.okso` 为
 `library`;`.oke` 为 `image`;`bin/` 下的可执行文件为 `program`;`.cmd`、`.sh` 与树根的可执行文件为 `launcher`;
 其他为 `resource`。
@@ -493,10 +494,10 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 生成 xim-pkgindex 条目(spec 2),资产地址为 `<前缀>/<文件名>`。每个归档各以一个 `--package` 给出;其后不带选项的
 词(例如 shell 通配展开的第二个文件)被拒绝,而不是不加描述。
 
-- 树是一个资产,每个系统一项只写 `runs_on`(§4.7)覆盖到的架构,URL 与 sha256 相同;`runs_on` 为空时拒绝。包不携带
-  运行器(非 `self-contained`)时各项以运行器为依赖(`deps = { "xim:<runner>" }`,`<runner>` 为平台运行器 argv 首项的
-  程序名,即 xim-pkgindex 中同名的包;openkal 为 `okrun`)。依赖带命名空间:不带命名空间的名字在家目录列出的第二个
-  索引也有同名包时有歧义,xim-pkgindex 拒绝它。
+- 树是一个资产,每个系统一项只写 `runs_on`(§4.7)覆盖到的架构,URL 与 sha256 相同;`runs_on` 为空时拒绝。树以文件与格式
+  注册映像(`file`、`format = "ok"`),由宿主的格式表启动。包陈述 `launch.needs` 时,每个系统的 `deps` 与注册的 `runner`
+  写出它:宿主自带的运行器较旧时,映像由条目安装的运行器启动(mcpp >= 2026.12.24.1);没有陈述时条目不写运行器。
+  依赖带命名空间:不带命名空间的名字在家目录列出的第二个索引也有同名包时有歧义,xim-pkgindex 拒绝它。
 - 各系统各架构一个的包:每个系统一项,一个以 `${arch}` 代替架构的 URL 与每个架构的 sha256;文件名除架构外不同时
   拒绝。单腿包按其**程序**运行的系统与架构描述:腿为 Linux(Android 除外)、macOS 或 Windows 的三元组时,为该三元组的
   系统(`linux`、`macosx`、`windows`)与架构。程序不是任何系统的程序时(WebAssembly 包、Android 与 iOS 应用、裸机
@@ -617,4 +618,5 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 | 2.11 | 2026-12-16 | mcpp 2026.12.18.1(mcpp#1097):库目标交给包格式提供者:库包暂存树、`mcpp-package.json` 与兄弟暂存清单在第二遍准备中交给提供者;§1.5 拒绝库目标与 `single-file`/`polyglot` 及多腿库包的提供者格式;§4.5.1 库包许可证放在 `share/licenses/<包>/`;§6 库目标规则、各腿格式并集与提供者安装契约;§8.1 暂存树与描述形状为规范契约;§9 库包机器输出字段与解析后的格式;判据 15、16。 |
 | 2.12 | 2026-12-20 | §4.3 启动器按运行器的 `argv0` 传递自己被启动时的名字;§4.5 `launch.argv0`(mcpp#1090);§5.3 第 2 条 `all` 的 polyglot 以 x86_64 腿的 Windows 程序在前,其余腿的写为未覆盖(e2e 992)。 |
 | 2.13 | 2026-12-21 | mcpp 2026.12.22.1(设计 2026-12-21 §5.2):暂存的复制保留"能否启动"、副本可写;暂存树与输出目录中已有的文件以改名替换。 |
+| 2.15 | 2026-12-23 | mcpp 2026.12.24.1:§4.5 `launch.needs`,部署在映像旁的数据不为 `image`;§8 条目写出映像需要的运行器版本;树的条目按格式注册(自 2026.12.12.1 起的行为)。 |
 | 2.14 | 2026-12-22 | mcpp 2026.12.22.2(设计 2026-12-22 §5.1):§1.4 `--pkg-format dir` 的 `-o` 为树的位置;该处有不是 `mcpp pack` 写出的内容时拒绝。 |

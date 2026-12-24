@@ -199,6 +199,36 @@ Shell shell(std::string_view command);
 // `The command line is too long.`).
 Shell rule_command(std::string_view command);
 
+// ─── Many programs side by side ──────────────────────────────────────────
+
+// The commands of a build graph, each given and read as `execute` does for its one, by the one
+// thread that calls `wait`: the system reports what a program wrote and that it ended
+// (mcpplibs.os.event), so none has a thread of its own and none is asked whether it still runs.
+//
+// WHAT A PROGRAM LEAVES RUNNING LIVES AS LONG AS THIS OBJECT. One command's helper serves the
+// others: a linker starts `mspdbsrv.exe`, and the linkers beside it use that one, also where it holds
+// the first one's output open (on Windows it inherits the handle). A system that ends what a program
+// left when the program is let go (Windows) has them all let go together, at the end.
+class Programs {
+public:
+    // Of `common`: the environment and the directory each is started with.
+    explicit Programs(const Options& common);
+    ~Programs();   // as `end`
+    Programs(const Programs&) = delete;
+    Programs& operator=(const Programs&) = delete;
+
+    // `ended` is given, by a later `wait`, what `execute` returns.
+    void start(const Shell& command, std::function<void(RunResult)> ended);
+    // Until something a program did has arrived, and no longer than `bound`.
+    void wait(std::chrono::milliseconds bound);
+    // The programs that still run are ended, and nobody is given their results.
+    void end();
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
 // A command line mcpp composed as text and records as such (a std module's
 // build commands, kept in its metadata): its standard output read, its own
 // redirections deciding the rest, an empty standard input.
@@ -245,6 +275,7 @@ import mcpplibs.mwrap.libc;
 import mcpplibs.os.platform;
 import mcpplibs.os.error;
 import mcpplibs.os.env;
+import mcpplibs.os.event;
 import mcpplibs.os.interrupt;
 import mcpp.build.command_line;
 import mcpp.runtime.launch_env;
@@ -518,26 +549,25 @@ void deliver_lines(std::string& acc, const std::function<void(std::string_view)>
     }
 }
 
-Outcome launch(const Spec& s) {
-    Outcome out;
-    if (s.argv.empty()) return out;
+using Environment = std::vector<std::pair<std::string, std::optional<std::string>>>;
+
+// The program of `s` started with `env`, or the outcome that says why it was not.
+std::expected<Process, Outcome> started(const Spec& s, Environment env) {
+    const auto refused = [](int error, std::string message, std::string detail = {}) {
+        return std::unexpected(Outcome{ .spawn_error = error, .spawn_message = std::move(message),
+                                        .spawn_detail = std::move(detail) });
+    };
+    if (s.argv.empty()) return std::unexpected(Outcome{});
     const auto program = program_of(s.argv.front());
-    if (!program) {
-        out.spawn_error = 2;
-        out.spawn_message = spawn_failure(s.argv.front(), 2);
-        return out;
-    }
+    if (!program) return refused(2, spawn_failure(s.argv.front(), 2));
     os::process::spawn_options o;
     o.program = *program;
     o.argv0 = s.argv.front();
     o.args.assign(s.argv.begin() + 1, s.argv.end());
-    if (auto why = command_script_refusal(*program, o.args); !why.empty()) {
-        out.spawn_error = static_cast<int>(std::errc::invalid_argument);
-        out.spawn_message = std::move(why);
-        return out;
-    }
+    if (auto why = command_script_refusal(*program, o.args); !why.empty())
+        return refused(static_cast<int>(std::errc::invalid_argument), std::move(why));
     o.cwd = s.cwd;
-    o.env = child_env(s.env, s.hostTool, s.unset);
+    o.env = std::move(env);
     o.in = s.nullInput ? os::process::stdio::null : os::process::stdio::inherit;
     switch (s.out) {
         case Output::inherit:     o.out = os::process::stdio::inherit; o.err = os::process::stdio::inherit; break;
@@ -552,14 +582,22 @@ Outcome launch(const Spec& s) {
     o.bound_lifetime = true;
     o.one_string = s.oneString;
     auto p = Process::spawn(o);
-    if (!p) {
-        out.spawn_error = errno_of(p.error().code);
-        out.spawn_detail = detail_of(p.error());
-        out.spawn_message = p.error().code == os::errc::no_space
-            ? too_large_failure(s.argv.front(), o.args, o.env)
-            : spawn_failure(s.argv.front(), out.spawn_error, out.spawn_detail);
-        return out;
-    }
+    if (p) return std::move(*p);
+    const int error = errno_of(p.error().code);
+    auto detail = detail_of(p.error());
+    auto message = p.error().code == os::errc::no_space ? too_large_failure(s.argv.front(), o.args, o.env)
+                                                        : spawn_failure(s.argv.front(), error, detail);
+    return refused(error, std::move(message), std::move(detail));
+}
+
+// A program that has ended may leave one behind holding its output open: what arrives in this
+// moment is read, then the program is over. `launch` ends the rest of its unit with it.
+constexpr auto kLeftBehind = std::chrono::milliseconds(500);
+
+Outcome launch(const Spec& s) {
+    auto p = started(s, child_env(s.env, s.hostTool, s.unset));
+    if (!p) return std::move(p.error());
+    Outcome out;
     Registered guard(&*p);
     using clock = std::chrono::steady_clock;
     const auto start = clock::now();
@@ -601,12 +639,10 @@ Outcome launch(const Spec& s) {
         for (;;) {
             const auto now = clock::now();
             if (should_stop(false)) { stop = true; break; }
-            // A program that has ended may leave one behind holding its
-            // output open; what arrives in the next moment is read, then the
-            // rest of its unit is ended. Check even when output stays ready.
+            // Checked even when output stays ready.
             if (!endedAt) {
                 if (auto w = p->try_wait(); w && w->has_value()) endedAt = now;
-            } else if (now - *endedAt > std::chrono::milliseconds(500)) {
+            } else if (now - *endedAt > kLeftBehind) {
                 p->end_unit();
             }
             // A slow line handler or delayed reader may leave progress queued.
@@ -637,7 +673,7 @@ Outcome launch(const Spec& s) {
             if (should_stop()) { stop = true; break; }
             if (!endedAt) {
                 if (auto w = p->try_wait(); w && w->has_value()) endedAt = now;
-            } else if (now - *endedAt > std::chrono::milliseconds(500)) {
+            } else if (now - *endedAt > kLeftBehind) {
                 p->end_unit();
                 break;
             }
@@ -940,6 +976,166 @@ Shell rule_command(std::string_view command) {
     auto line = mcpp::build::command_line::windows_program_line(command);
     if (line.empty()) return sh;
     return { std::move(line), true };
+}
+
+// ─── Many programs side by side ──────────────────────────────────────────
+
+struct Programs::State {
+    using Clock = std::chrono::steady_clock;
+
+    struct Running {
+        Process                          process;
+        std::optional<Registered>        guard;
+        std::function<void(RunResult)>   ended;
+        std::string                      output;
+        std::array<char, 1 << 14>        bytes;          // where the system puts what arrives
+        bool                             read = false;   // its output is at its end
+        bool                             reported = false;   // what arrives from here on is dropped
+        std::optional<Clock::time_point> over;           // when it ended
+
+        Running(Process&& p, std::function<void(RunResult)>&& told) : process(std::move(p)), ended(std::move(told)) {
+            guard.emplace(&process);
+        }
+    };
+    struct Refused {
+        std::function<void(RunResult)> ended;
+        RunResult                      result;
+    };
+
+    Environment                  env;
+    std::string                  cwd;
+    os::result<os::event::queue> events = os::event::queue::open();
+    std::list<Running>           running;
+    // What a program left running may serve the programs after it (`mspdbsrv.exe`), so it lives as long
+    // as these programs do: `left` holds the ended ones whose output it holds open, still read so that
+    // it never waits on a full pipe; `kept` the others where the system would end it with them (Windows).
+    std::list<Running>           left;
+    std::vector<Process>         kept;
+    std::vector<Refused>         refused;   // not started: told by the next `wait`
+
+    void refuse(std::function<void(RunResult)>&& ended, Outcome&& why) {
+        refused.push_back({ std::move(ended), result_of(std::move(why), nullptr, true) });
+    }
+
+    // Its next bytes and its end are asked of the system once each; the answers arrive in `wait`.
+    void follow(Running& r) {
+        read(r);
+        const auto asked = events->wait(r.process, [&r](auto const&) { r.over = Clock::now(); });
+        if (asked) return;
+        unwatched(r, asked.error());
+        r.over = Clock::now();
+    }
+    void read(Running& r) {
+        const auto asked = events->read(r.process.output_view(), r.bytes, [this, &r](auto const& n) {
+            r.read = !n || *n == 0;
+            if (r.read) return;
+            if (!r.reported) r.output.append(r.bytes.data(), *n);
+            read(r);
+        });
+        if (asked) return;
+        unwatched(r, asked.error());
+        r.read = true;
+    }
+    // The system takes no question about it (no descriptor, no memory left): a program nobody can
+    // wait for is ended, and its output says why.
+    static void unwatched(Running& r, const os::error& why) {
+        r.output += std::format("cannot wait for the program: {}\n", detail_of(why));
+        r.process.end_unit();
+        r.process.kill();
+    }
+
+    // How long the system may be waited upon: until `bound`, or the moment a program that ended
+    // while its output is held open has had.
+    std::chrono::milliseconds patience(std::chrono::milliseconds bound) const {
+        if (!refused.empty()) return {};
+        for (auto const& r : running) {
+            if (!r.over) continue;
+            const auto left = r.read ? Clock::duration::zero() : *r.over + kLeftBehind - Clock::now();
+            bound = std::clamp(std::chrono::ceil<std::chrono::milliseconds>(left), {}, bound);
+        }
+        return bound;
+    }
+
+    // The programs that have ended, their output at its end or held open for a while, taken out of
+    // `running`.
+    std::list<Running> settled() {
+        std::list<Running> out;
+        for (auto it = running.begin(); it != running.end();) {
+            const auto r = it++;
+            if (r->over && (r->read || Clock::now() - *r->over >= kLeftBehind)) out.splice(out.end(), running, r);
+        }
+        return out;
+    }
+
+    // Every program ended, and what was asked about it forgotten: the queue first, which writes
+    // into their buffers until it is closed.
+    void drop() {
+        for (auto& r : running) { r.process.end_unit(); r.process.kill(); }
+        for (auto& r : left)
+            if (!r.read) r.process.end_unit();
+        events = os::event::queue::open();
+        running.clear();
+        left.clear();
+        kept.clear();
+    }
+};
+
+Programs::Programs(const Options& common) : state_(std::make_unique<State>()) {
+    state_->env = child_env(common.env, common.host_tool, common.unset);
+    state_->cwd = common.cwd;
+}
+
+Programs::~Programs() { end(); }
+
+void Programs::start(const Shell& command, std::function<void(RunResult)> ended) {
+    auto& s = *state_;
+    if (!s.events) {
+        const int error = errno_of(s.events.error().code);
+        return s.refuse(std::move(ended), { .spawn_error = error,
+            .spawn_message = spawn_failure(command.argv.front(), error, detail_of(s.events.error())) });
+    }
+    auto p = started({ .argv = command.argv, .cwd = s.cwd, .out = Output::merged, .nullInput = true,
+                       .oneString = command.one_string }, s.env);
+    if (!p) return s.refuse(std::move(ended), std::move(p.error()));
+    s.follow(s.running.emplace_back(std::move(*p), std::move(ended)));
+}
+
+void Programs::wait(std::chrono::milliseconds bound) {
+    auto& s = *state_;
+    if (s.events) {
+        const auto ran = s.events->run_for(s.patience(bound));
+        if (!ran) {   // the system answers no more: nothing can be waited for
+            for (auto& r : s.running)
+                s.refuse(std::move(r.ended), { .spawn_error = errno_of(ran.error().code),
+                    .spawn_message = std::format("cannot wait for the program: {}\n", detail_of(ran.error())) });
+            s.drop();
+        }
+    }
+    for (auto& r : std::exchange(s.refused, {})) r.ended(std::move(r.result));
+    for (auto over = s.settled(); !over.empty();) {
+        const auto r = over.begin();
+        const auto status = r->process.wait();
+        const auto tell = std::move(r->ended);
+        RunResult result{ .exit_code = status ? status->shell_code() : 127, .output = std::exchange(r->output, {}) };
+        r->reported = true;
+        if (!r->read) {
+            s.left.splice(s.left.end(), over, r);
+        } else {
+            r->guard.reset();
+            if (os::host() == os::platform::windows) s.kept.push_back(std::move(r->process));
+            over.erase(r);
+        }
+        tell(std::move(result));
+    }
+}
+
+void Programs::end() {
+    auto& s = *state_;
+    s.refused.clear();
+    for (auto& r : s.running) r.ended = [](RunResult) {};
+    // A request that ends mcpp asks each program to end and ends the ones that do not (`finish`).
+    while (ending() && !s.running.empty()) wait(std::chrono::milliseconds(100));
+    s.drop();
 }
 
 RunResult capture_shell(std::string_view command, const Env& extraEnv, os::text::encoding text) {

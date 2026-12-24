@@ -5,6 +5,7 @@
 module mcpp.build.prepare;
 
 import std;
+import mcpp.build.capacity;
 import mcpp.build.progress;
 import mcpp.build.refusal;
 import mcpp.manifest;
@@ -55,9 +56,8 @@ std::vector<int> run_by_directory(std::span<const std::filesystem::path> directo
 }
 
 void share_jobs(BuildContext& ctx, std::size_t n) {
-    const std::size_t hw = std::max(1u, std::thread::hardware_concurrency());
-    const std::size_t want = ctx.plan.scheduleNinjaJobs > 0
-        ? static_cast<std::size_t>(ctx.plan.scheduleNinjaJobs) : hw + 2;
+    const auto want = static_cast<std::size_t>(ctx.plan.scheduleNinjaJobs > 0 ? ctx.plan.scheduleNinjaJobs
+                                                                              : mcpp::build::capacity::usual_jobs());
     ctx.plan.scheduleNinjaJobs = static_cast<int>(std::max<std::size_t>(1, want / std::max<std::size_t>(1, n)));
 }
 

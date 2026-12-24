@@ -18,7 +18,7 @@ superseded_by: 2026-09-07-....md  # when status is superseded
 ---
 ```
 
-383 records.
+384 records.
 
 ## By subject
 
@@ -98,8 +98,9 @@ Records that declare one. Everything else is listed by date below.
 
 ### ecosystem
 
-- [发布形态的宿主语义：2026.12.22.1 的跨仓库修正](2026-12-21-release-form-host-semantics-design.md) — active
-- [生态架构升级：镜像发布、libxlings 与来源身份](2026-12-18-image-release-libxlings-and-source-identity-design.md) — active
+- [okrun 与 ok 镜像的跨版本兼容](2026-12-23-okrun-image-compatibility-design.md) — landed
+- [发布形态的宿主语义：2026.12.22.1 的跨仓库修正](2026-12-21-release-form-host-semantics-design.md) — landed
+- [生态架构升级：镜像发布、libxlings 与来源身份](2026-12-18-image-release-libxlings-and-source-identity-design.md) — landed
 - [命令行表面的两种读者：帮助与固定输出的版式和样式、包的种类与信息、包自带的 agent 说明](2026-12-06-cli-surface-people-and-agents-design.md) — active
 - [生态与外部的交界：工具链的事实、二进制库交付物、被启动的外部程序、名字的拼写与共享的状态](2026-11-27-ecosystem-boundary-design.md) — active
 - [包的特性作为机器可读的回答：一个目录项，两种来源，三种状态（mcpp#992）](2026-11-21-package-features-query-design.md) — active
@@ -189,7 +190,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### test
 
-- [本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合](2026-12-22-round-closing-and-ci-architecture-design.md) — active
+- [本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合](2026-12-22-round-closing-and-ci-architecture-design.md) — landed
 - [生态的测试与 CI 方案：mtest 的框架与运行控制、mcpp 自身的测试系统、CI 的形态（mcpp#986、#976、#927、#802）](2026-11-20-test-architecture-upgrade-design.md) — active
 
 ### toolchain
@@ -225,9 +226,10 @@ Records that declare one. Everything else is listed by date below.
 
 ### 2026-12
 
-- [本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合](2026-12-22-round-closing-and-ci-architecture-design.md) — active
-- [发布形态的宿主语义：2026.12.22.1 的跨仓库修正](2026-12-21-release-form-host-semantics-design.md) — active
-- [生态架构升级：镜像发布、libxlings 与来源身份](2026-12-18-image-release-libxlings-and-source-identity-design.md) — active
+- [okrun 与 ok 镜像的跨版本兼容](2026-12-23-okrun-image-compatibility-design.md) — landed
+- [本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合](2026-12-22-round-closing-and-ci-architecture-design.md) — landed
+- [发布形态的宿主语义：2026.12.22.1 的跨仓库修正](2026-12-21-release-form-host-semantics-design.md) — landed
+- [生态架构升级：镜像发布、libxlings 与来源身份](2026-12-18-image-release-libxlings-and-source-identity-design.md) — landed
 - [包实例的身份：可赋值宏与构建程序的环境](2026-12-08-package-identity-defines-and-program-env-design.md) — active
 - [路径的四种用途、根目录表与工具的地址：受限视图下的一致性](2026-12-07-path-uses-roots-and-tool-addresses-design.md) — active
 - [索引就绪的判定、发布后验证的触发、随文档传播的路径，与 GitCode 镜像的工具](2026-12-07-index-readiness-and-document-paths-design.md) — active

@@ -4,6 +4,113 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.24.1] - 2026-12-24
+
+### Added
+
+- A package of ok images says which release of okrun they need (`launch.needs` in `mcpp-package.json`,
+  `xim:okrun@>=<version>`), read from the images when they are packed, and `mcpp emit xpkg --package`
+  writes it into the index entry as the dependency and the program's runner. A platform states the two
+  facts it takes: the runner's `package` and its `floor` (SPEC-013 §10, SPEC-014 §4.5, §8).
+
+### Changed
+
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.33.14` by default (openkal 0.27.4,
+  openkal-image 0.9.1, openkal-musl 0.31.5). Its okrun runs the images built against openkal 0.18 and later,
+  those of before 0.27 among them, which okrun 0.8 refused; an image states the openkal version it needs, and
+  an okrun without it refuses the image before any of it runs and names the update. A file an image creates
+  has the execute permission it was created with, and an image starts a program by the program's own name,
+  which the coreutils of Ubuntu 26.04 require (xlings#788). An image that had started as many threads as its
+  process identifier says, as one in a container soon has, no longer crashes now and then as it ends.
+- mcpp runs a build's graph itself: ninja is a library it links (the ninja of mcpp-community/ninja,
+  `import ninja;`), where it was a program mcpp started. Each command is a unit of mcpp's own, ended with it,
+  and what an interrupted step had begun to write is removed before mcpp ends. What a command leaves
+  running, as a linker does `mspdbsrv.exe`, serves the commands after it until the build ends, also where
+  it holds the command's output open, which delays that command by half a second. What a build prints, the
+  graph and its logs are as before: a build directory is continued by either, and `[build] allow_host_tools =
+  ["ninja"]` still builds with the machine's. Build programs are told of the ninja program of the home as
+  before, and a home without it builds (SPEC-011 §5, SPEC-010 §5).
+- A large project is planned in a quarter of the time: mcpp's own tree, 1 800 sources in 60 packages, in
+  1.4 s where it took 5.4. Three questions were asked again and again: where a source lies was asked of
+  every package with the links of both paths followed each time (4.4 million links read, now 60
+  thousand); a package filed by its namespace in an index had the whole index read at each lookup; and a
+  pattern such as `*/include` walked every directory of an archive. Each is answered once, and what
+  follows a link reads a program's headers instead of the whole program. A build of that tree with nothing
+  to do takes 0.2 s: its graph, 18 MB, is read once, where three readings took longer than that.
+- On Windows a read-only file that mcpp writes again is replaced, as on the other systems (openkal-windows
+  0.24.6). An `mcpp.lock` its owner made read-only is still refused.
+- An upgrade of mcpp installs no okrun for a registry whose entry is 0.8.5 or later. The built-in data
+  state the release a registry is given (0.9.0) and the oldest one it goes on with; the pin alone made
+  every upgrade fetch another okrun.
+- A git repository is read without a `git` on the machine: the references of a `git` dependency's remote,
+  its clone and that of a project's index, through the proxy and against the trusted roots of every
+  other download. The user's git configuration (`insteadOf`, `http.proxy`, `http.sslCAInfo`) applies, and is
+  never written. A git program is asked for an address of ssh, a repository that asks for a login or
+  shows a certificate `git` was told to accept, and the files of Git LFS; `MCPP_GIT=<program>` names one
+  that reads every repository (SPEC-001 §5.5). A repository or a branch that does not exist is reported at
+  once, where it was asked for three times.
+
+### Fixed
+
+- A download source that does not answer no longer holds a package in the released image. Its C library
+  waited for the system's own limit on a connection, over two minutes for each address, so the bound stated
+  for mcpp#1115 did not hold there, and the sources were not asked in the order they answer. A package whose
+  first source was silent took 273 s and takes 2 s (tinyhttps 0.3.10, libxlings 2026.12.23.1).
+- A data file that `[runtime] deploy` places beside the program of a package of ok images is described as a
+  resource. Every file directly under `lib/<arch>/` was taken for an image and handed to `[pack] sign`
+  (SPEC-014 §4.5).
+- `mcpp test --case '<case>/*'` runs a case written since the last run. The pattern was resolved against the
+  cases that run had recorded, so a new one was left out, and the command ended with `ok` whether it would
+  have passed or not. The recorded cases the pattern does not match are left out instead (SPEC-017 P4).
+- `mcpp test --split auto` divides a case that may not end within the time it states. A case the recorded
+  runs had always divided was run whole now and then, to be measured again, and one of 50 minutes that
+  states 50 was ended (SPEC-017 O10).
+- `mcpp test` runs as many tests at once as mcpp may use processors, where no count is stated. In a container
+  with a quota of two processors it started one for every processor of the machine (docs/04).
+- A registry whose configuration was damaged is mended by the next operation. A file left empty when the
+  machine stopped, or with a slip in it, was replaced by the first operation that wrote it with that
+  operation's change alone: the indexes were gone, and every later install ended with "not found". What mcpp
+  stated is stated again from its record, the packages stay, and the file as it was is kept beside it
+  (xlings#797, libxlings 2026.12.23.1).
+- A program that links libxlings is no longer taken for an xlings by the machine's: an `mcpp` a person built
+  and placed in a directory of an xlings home could be replaced by a link to the home's entry (xlings#800).
+- A failed install names its errors, each once, and a warning only where no error was given. Warnings with
+  dozens of names stood before the cause, which followed in the same words up to three times.
+- `mcpp cache gc --max-size` leaves what a running build uses. A use was recorded at most once in 12 hours,
+  so the entries of a build that had just started were no newer than any others of the day; some were
+  collected, and the build ended with ninja's "missing and no known rule to make it". A use is now recorded
+  at most once in ten minutes, and the oldest entries go first.
+- `mcpp self update` updates. xlings before 2026.12.23.1 keeps a package at the version its home declares,
+  which `xlings install mcpp` had written there, and ended with success; such an xlings is updated first.
+  An mcpp before this release cannot do that: run `xlings self update`, then `xlings update mcpp`.
+- A command that answers with a document has the document alone on its standard output while another command
+  uses the home. A line of the wait stood before the JSON of `mcpp self env --format json`, which an editor
+  reads; the wait is now said on standard error as any other (`Waiting for ...`), and not in quiet output.
+- A build with nothing to install waits for no other command of the home (mcpp#1130). Every build stated the
+  registry's C runtime under the turn of the installs, which another project's install holds for as long as
+  it downloads, and the registry's whole configuration was written again. What is in force is read, and
+  states nothing (SPEC-011 §6). Two versions of mcpp in one home no longer change the registry's entry back
+  and forth, each time under the registry's lock: an entry that serves stands as a release at least as new
+  laid it out, and bringing one forward is left to a run that finds the registry free.
+- A step waits for an input that is made again. Where the record of what that input's command read was
+  missing or older than the input, and a module scan was read in the same run, ninja took the input for
+  current and could start the step before it was made (mcpp-community/ninja#4). A directory that two
+  selections build in turn, `mcpp test -p <member>` and the whole workspace, has such records.
+- After the machine stopped during a build, the configuration builds again. The records and outputs of the
+  last seconds are empty then, and every build ended with "cannot retire the compiler reservation" or, after
+  `mcpp clean`, with "missing or invalid prepared compiler transaction", until `.mcpp/` was removed by hand. A
+  compiler slot whose record names nothing is free now, and a state that cannot be settled names `mcpp clean`.
+- A clone that was interrupted is not used. One of a `tag` or a `rev` cut short in the place it is kept in
+  was taken for a whole one by every later build; a clone is now made beside its place and moved into it.
+- A build fetches the package index for a package of any namespace (mcpp#1127). In a home that reuses the
+  machine's xlings (`xlings install mcpp`, setup-mcpp) the index was not there on the first build, and a
+  dependency such as `mcpp.plugins` or `marzer.tomlplusplus` was refused as "no package found" with
+  `mcpp index update` named as the remedy: only a missing package of `mcpplibs` and `compat` asked for a
+  refresh. A miss now refreshes the index once and is asked again, whatever the namespace and wherever the
+  dependency is in the graph; so does a version constraint of a dependency's own dependency, which was
+  refused when the version had been published after the last refresh. `--offline`, `auto_refresh = false`
+  and the debounce decide as before, and `mcpp add` follows the same rule (SPEC-010 §5).
+
 ## [2026.12.22.3] - 2026-12-23
 
 ### Added
