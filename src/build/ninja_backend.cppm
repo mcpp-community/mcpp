@@ -1308,8 +1308,7 @@ std::string response_file_word(std::string_view path) {
 // again for an equal plan.
 void write_text_if_changed(const std::filesystem::path& file, const std::string& text) {
     if (std::ifstream in(file, std::ios::binary); in) {
-        const std::string was{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-        if (was == text) return;
+        if (mcpp::libs::contents(in) == text) return;
     }
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
@@ -1897,7 +1896,7 @@ void sweep_stale_placements(const std::filesystem::path& outputDir,
     std::string old;
     if (fs::exists(listPath, ec)) {
         std::ifstream in(listPath, std::ios::binary);
-        old.assign(std::istreambuf_iterator<char>(in), {});
+        old = mcpp::libs::contents(in);
     }
     if (old == text) return;
     std::istringstream lines(old);
@@ -5256,7 +5255,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
         std::string old;
         if (std::filesystem::exists(listPath, lec)) {
             std::ifstream in(listPath, std::ios::binary);
-            old.assign(std::istreambuf_iterator<char>(in), {});
+            old = mcpp::libs::contents(in);
         }
         if (old != placements) {
             std::filesystem::create_directories(plan.outputDir, lec);
@@ -5907,7 +5906,7 @@ void write_module_maps(const BuildPlan& plan) {
         std::error_code ec;
         if (std::filesystem::exists(path, ec)) {
             std::ifstream in(path, std::ios::binary);
-            if (std::string(std::istreambuf_iterator<char>(in), {}) == text) return;
+            if (mcpp::libs::contents(in) == text) return;
         }
         // Written whole: its name is its content's, so two plans that write one
         // write the same bytes, and a compiler never reads half of it.

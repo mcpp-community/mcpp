@@ -15,12 +15,13 @@
 
 ### Changed
 
-- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.33.13` by default (openkal 0.27.4,
-  openkal-image 0.9.1, openkal-musl 0.31.4). Its okrun runs the images built against openkal 0.18 and later,
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.33.14` by default (openkal 0.27.4,
+  openkal-image 0.9.1, openkal-musl 0.31.5). Its okrun runs the images built against openkal 0.18 and later,
   those of before 0.27 among them, which okrun 0.8 refused; an image states the openkal version it needs, and
   an okrun without it refuses the image before any of it runs and names the update. A file an image creates
   has the execute permission it was created with, and an image starts a program by the program's own name,
-  which the coreutils of Ubuntu 26.04 require (xlings#788).
+  which the coreutils of Ubuntu 26.04 require (xlings#788). An image that had started as many threads as its
+  process identifier says, as one in a container soon has, no longer crashes now and then as it ends.
 - mcpp runs a build's graph itself: ninja is a library it links (the ninja of mcpp-community/ninja,
   `import ninja;`), where it was a program mcpp started. Each command is a unit of mcpp's own, ended with it,
   and what an interrupted step had begun to write is removed before mcpp ends. What a build prints, the
@@ -32,7 +33,8 @@
   every package with the links of both paths followed each time (4.4 million links read, now 60
   thousand); a package filed by its namespace in an index had the whole index read at each lookup; and a
   pattern such as `*/include` walked every directory of an archive. Each is answered once, and what
-  follows a link reads a program's headers instead of the whole program.
+  follows a link reads a program's headers instead of the whole program. A build of that tree with nothing
+  to do takes 0.2 s: its graph, 18 MB, is read once, where three readings took longer than that.
 - On Windows a read-only file that mcpp writes again is replaced, as on the other systems (openkal-windows
   0.24.6). An `mcpp.lock` its owner made read-only is still refused.
 - An upgrade of mcpp installs no okrun for a registry whose entry is 0.8.5 or later. The built-in data

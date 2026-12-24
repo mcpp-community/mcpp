@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # requires: llvm unix-shell
 source "$(dirname "${BASH_SOURCE[0]}")/_toolchain_env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/_emulate.sh"
 # The same stack, for a machine this one is not.
 #
 # `aarch64-linux-musl` APPEARED IN NO e2e SCRIPT UNTIL THIS ONE. It is a
@@ -150,7 +151,7 @@ runner="$(command -v qemu-aarch64 || command -v qemu-aarch64-static || true)"
 if [ -z "$runner" ]; then
     echo "  SKIP  no aarch64 emulator here — building is not running"
 else
-    if ran="$("$runner" "$bin" 2>&1)"; then
+    if ran="$(emulate "$runner" "$bin")"; then
         case "$ran" in
           "1 42 47") echo "  ok  it runs under $(basename "$runner"): $ran" ;;
           *) echo "FAIL: wrong output under emulation: $ran"; exit 1 ;;

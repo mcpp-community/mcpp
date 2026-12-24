@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # requires: llvm elf unix-shell
 source "$(dirname "${BASH_SOURCE[0]}")/_toolchain_env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/_emulate.sh"
 # mcpp#696: a link whose C library comes from the dependency graph searches no
 # library directory of the host.
 #
@@ -114,7 +115,7 @@ runner="$(command -v qemu-aarch64 || command -v qemu-aarch64-static || true)"
 if [ -z "$runner" ]; then
     echo "  SKIP  no aarch64 emulator here; the link was checked, not the run"
 else
-    ran=$("$runner" "$bin" 2>&1) || fail "non-zero exit under $(basename "$runner"): $ran"
+    ran=$(emulate "$runner" "$bin") || fail "non-zero exit under $(basename "$runner"): $ran"
     [ "$ran" = "2" ] || fail "unexpected output under emulation: $ran"
     echo "  ok: aarch64-linux-musl links -lm from the graph and runs under $(basename "$runner")"
 fi

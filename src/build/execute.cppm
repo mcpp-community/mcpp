@@ -78,6 +78,7 @@ import mcpp.ui.terminal;   // a streamed launch envelope is the protocol stream'
 import mcpp.toolchain.msvc_coroutines;
 import mcpp.build.progress;
 import mcpp.build.graph_run;
+import mcpp.libs.contents;
 import mcpp.libs.copy;
 
 namespace libc = mcpplibs::mwrap::libc::macros;
@@ -1121,34 +1122,43 @@ void write_build_cache_entries(const std::filesystem::path& path,
     }
 }
 
-std::vector<std::string> read_ninja_command_prefixes(const std::filesystem::path& ninjaPath) {
-    std::ifstream f(ninjaPath);
-    if (!f) return {};
+// What a recorded graph's text says of how it is run.
+struct WrittenGraph {
+    bool                     capped = false;   // its compilers run through the capped executor
+    bool                     scans = false;    // it has the goal of the scan pass
+    std::vector<std::string> prefixes;         // what its commands begin with: its own variables that name a tool
+};
 
+std::vector<std::string> command_prefixes_in(std::string_view graph) {
+    const auto trimmed = [](std::string_view s) {
+        constexpr std::string_view blank = " \t\r";
+        const auto first = s.find_first_not_of(blank);
+        return first == s.npos ? std::string_view{} : s.substr(first, s.find_last_not_of(blank) - first + 1);
+    };
+    // `mcpp` drives the dyndep + stage_file rules; treating it as a command
+    // prefix filters the echoed command line while keeping the diagnostic
+    // mcpp itself printed (#311).
+    constexpr std::array<std::string_view, 5> tools{"cxx", "cc", "ar", "scan_deps", "mcpp"};
     std::vector<std::string> prefixes;
-    std::string line;
-    while (std::getline(f, line)) {
-        auto eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        auto key = line.substr(0, eq);
-        while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())))
-            key.pop_back();
-        // `mcpp` drives the dyndep + stage_file rules; treating it as a command
-        // prefix filters the echoed command line while keeping the diagnostic
-        // mcpp itself printed (#311).
-        if (key != "cxx" && key != "cc" && key != "ar" && key != "scan_deps"
-            && key != "mcpp")
-            continue;
-
-        std::string value = line.substr(eq + 1);
-        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
-            value.erase(value.begin());
-        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())))
-            value.pop_back();
-        if (!value.empty())
-            prefixes.push_back(std::move(value));
+    for (std::size_t at = 0; at < graph.size();) {
+        const auto line = graph.substr(at, graph.find('\n', at) - at);
+        at += line.size() + 1;
+        if (line.starts_with(' ') || line.starts_with("build ")) continue;   // an edge
+        const auto eq = line.find('=');
+        if (eq == line.npos || !std::ranges::contains(tools, trimmed(line.substr(0, eq)))) continue;
+        if (const auto value = trimmed(line.substr(eq + 1)); !value.empty()) prefixes.emplace_back(value);
     }
     return prefixes;
+}
+
+// Read once, in one read: the graph of a large project is long (22 MB for the 2 400 commands of mcpp's own, and three
+// readings of it took half of a build with nothing to do).
+WrittenGraph written_graph(const std::filesystem::path& ninjaPath) {
+    std::ifstream in(ninjaPath, std::ios::binary);
+    const std::string text = mcpp::libs::contents(in);
+    return {.capped = text.contains(" __compiler-cap "),
+            .scans = text.contains(std::format("\nbuild {} : phony", mcpp::build::kScannedGoal)),
+            .prefixes = command_prefixes_in(text)};
 }
 
 bool is_stale_ninja_failure(std::string_view output) {
@@ -2800,15 +2810,11 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
         childEnv.emplace_back(runtimeEnvKey, runtimeEnvValue);
     }
 
+    const auto written = written_graph(ninjaPath);
     std::optional<mcpp::build::schedule::detach::RunScope> compilerRun;
     // A graph whose compilers run through the capped executor replays inside a
     // generation, as its first drive did.
-    const bool capped = [&] {
-        std::ifstream in(ninjaPath, std::ios::binary);
-        const std::string text{std::istreambuf_iterator<char>(in), {}};
-        return text.find(" __compiler-cap ") != std::string::npos;
-    }();
-    if (capped) {
+    if (written.capped) {
         // The graph names no cap; its first drive left it beside build.ninja.
         // Without it the graph is replanned rather than run unbounded.
         const int cap = mcpp::build::read_compiler_cap_sidecar(stateDir);
@@ -2829,7 +2835,6 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
     childEnv.emplace_back(std::string(mcpp::build::record::kUsageEnv), mcpplibs::os::fs::utf8(usageFile));
     const auto compilerStopped=[&] {return compilerRun&&compilerRun->failed();};
     auto t0 = std::chrono::steady_clock::now();
-    const auto prefixes = read_ninja_command_prefixes(ninjaPath);
     // The directory keeps the BMI cutoff its graph was written with; the
     // environment states another for this run (mcpp.buildopt.keep).
     {
@@ -2840,20 +2845,15 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
     }
     // The scan pass comes first here as on the full path (build wall-time
     // plan, W2): the same passes, so the same counts.
-    const bool scans = [&] {
-        std::ifstream in(ninjaPath, std::ios::binary);
-        const std::string text{std::istreambuf_iterator<char>(in), {}};
-        return text.contains("\nbuild " + std::string(mcpp::build::kScannedGoal) + " : phony");
-    }();
     std::optional<mcpp::build::progress::Build> report;
     if (reporting) report.emplace(stateDir);
     const auto run_pass = [&](std::vector<std::string> goals, mcpp::build::progress::PassKind kind) {
         return mcpp::build::run_graph(graph, {.goals = std::move(goals), .verbose = verbose, .env = childEnv,
                                               .should_stop = compilerStopped},
-                                      report ? &*report : nullptr, prefixes, kind);
+                                      report ? &*report : nullptr, written.prefixes, kind);
     };
     mcpp::build::NinjaRun run;
-    if (scans) run = run_pass({std::string(mcpp::build::kScannedGoal)}, mcpp::build::progress::PassKind::Scan);
+    if (written.scans) run = run_pass({std::string(mcpp::build::kScannedGoal)}, mcpp::build::progress::PassKind::Scan);
     // A failed scan ends the build with its own output.
     if (run.exitCode == 0 && !run.timedOut) run = run_pass({}, mcpp::build::progress::PassKind::Work);
     const std::string out = std::move(run.output);
@@ -2885,7 +2885,7 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
         // --verbose); what remains is the advice below.
         if (!reported) mcpp::ui::error("build failed");
         if (!reported && !(reporting && verbose))
-            mcpp::ui::block(verbose ? out : mcpp::build::failure_diagnostics(out, prefixes, status, graph.program));
+            mcpp::ui::block(verbose ? out : mcpp::build::failure_diagnostics(out, written.prefixes, status, graph.program));
         // Read from the RAW output, not from `diagnostics`: the filter drops
         // command lines, and a future filter change must not be able to
         // silently remove the advice along with them.
