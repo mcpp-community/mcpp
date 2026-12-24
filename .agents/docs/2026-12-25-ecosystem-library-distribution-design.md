@@ -1491,7 +1491,7 @@ openkal-image 的 CI 使用自含的镜像；以动态运行时为前提的判�
 
 1. **先联合验证，再依次发布。** 各仓库互为前提。若逐个发布，下游发现上游的缺陷时，须为上游再开一个拉取请求。因此各仓库使用同名的分支，CI 把同名分支中尚未发布的版本列入本机的索引；全部判据在这一状态下通过之后才开始合入，此后的合入与发布不含新的代码。openkal 的部分仓库与 xlings 已经以此方式工作（`unreleased.py`），本轮扩展到其余仓库。
 2. **契约先行。** 各线之间只经由八份契约相接（第 22.3 节）。契约在实现之前提交，之后只由主线修改。
-3. **只在真正独立处并行。** 主线的步骤 1 至 4 前后相继，由同一方完成；分出去的是另外的仓库或目录，且判据可以直接执行（第 22.6 节）。
+3. **只在真正独立处并行。** 关键路径（第 22.5 节）前后相继，由同一方完成；分出去的是另外的仓库或目录，且判据可以直接执行（第 22.6 节）。
 4. **承诺只作一次。** `libokrt` 1.0.0、`LIBOKLD_1.0` 与插件记录的格式自发布起只增不减，因此通过关口 G3 之后才定为 1.0，此前一律为候选。
 5. **前提先测量。** 依据只在 Linux x86_64 上测得的任务，第一个检查点是在三个系统、两种架构上的测量。结果与第 3 节不同时，先修改契约与本文，再继续实现。
 6. **早先的产物照常工作。** 第 15 节的每一行有一个测试；每个检查点都使早先的 mcpp、`okrun`、镜像与包保持可用。
@@ -1586,20 +1586,21 @@ T23、T25、T28 ─────────────► T31      没有前置
 
 | 段 | 主 | 甲 | 乙 |
 |---|---|---|---|
-| 一 | T1、T2、T4 | T24、T25、T27 | T12、T10、T5 |
-| 二 | T3、T6、T7、T8、T9 | T26、T28、T18、T19 | T13、T16、T23 |
-| 三 | T11、T17、T15 | T20、T21、T29 | T14、T30、T22 |
-| 四 | T31 至 T34 | 互不相关的失败各一 | 同左 |
+| 一 | T1、T2、T4 | T24、T25、T27 | T12、T16、T5 |
+| 二 | T3、T6、T7、T8、T9；等待 CI 时 T17 | T26、T28、T18、T19 | T10、T13、T23 |
+| 三 | T11、T15 | T20、T21、T29 | T14、T30、T22 |
+| 四 | T31 至 T34 | 有互不相关的失败时处理其一 | 同左 |
 
-段只表示大致的先后，不是关口：任务在其依赖完成后即可开始，不等待同段的其他任务。T23 没有前置任务，用于填补乙等待的时间；T17 用于填补主等待 CI 的时间。
+段只表示大致的先后，不是关口：任务在其依赖完成后即可开始，不等待同段的其他任务。第二段中主线须多次等待 CI（一次 15 至 31 分钟），T17 用于填补这些时间，因此 T16 排在第一段。
+T23 没有前置任务，用于填补乙等待的时间。
 
 任何时刻没有两条线修改同一个目录：
 
 | 段 | 主 | 甲 | 乙 |
 |---|---|---|---|
-| 一 | openkal；openkal-image `ld/` | xlings | mcpp `src/`、`modules/`；openkal-image `tools/` |
-| 二 | 三个系统的实现；openkal-image `run/`；openkal-musl；openkal-llvm-runtime；libokrt | xlings；aur-publish；mcpp `tools/aur/`；openidl；openkal-image `plugin/` | mcpp `src/`、`modules/`；openkal-image `bind/` |
-| 三 | openkal-platform；openkal-image `bind/`；T14 之后的 mcpp `src/` | openkal-image `plugin/`；xim-pkgindex | mcpp `src/`；mcpp-index；openkal-image 的调试部分 |
+| 一 | openkal；openkal-image `ld/` | xlings | mcpp `src/`、`modules/`；openkal-image `bind/`、`tools/` |
+| 二 | 三个系统的实现；openkal-image `run/`、`bind/`；openkal-musl；openkal-llvm-runtime；libokrt | xlings；aur-publish；mcpp `tools/aur/`；openidl；openkal-image `plugin/` | mcpp `src/`、`modules/` |
+| 三 | openkal-platform；T14 之后的 mcpp `src/` | openkal-image `plugin/`；xim-pkgindex | mcpp `src/`；mcpp-index；openkal-image 的调试部分 |
 
 **分出一个任务的条件**，全部满足时才分出，否则由主线自行完成：
 
@@ -1648,7 +1649,7 @@ openidl 与 libokrt 沿用各自的第一个拉取请求。两个索引仓库另
 | 关口 | 条件 | 之后进行 |
 |---|---|---|
 | G1 | 八份契约已提交，各有一个可以编译或运行的样例；同名分支的版本可以被 CI 解析 | 依赖契约的任务 |
-| G2 | T4 与 T6 的样例在三个系统、两种架构上运行，结果写入第 3 节与第 16 节 | T7 与 T19 以此结果继续 |
+| G2 | T4 的样例在三个系统、两种架构上运行，结果写入第 3 节与第 16 节 | T7 与 T19 以此结果继续 |
 | G3 | V9、V10、V23 至 V26、V30、V33 在三个系统上通过 | `libokrt`、加载器的操作与插件记录定为 1.0 |
 | G4 | 除需要已发布版本的部分（V17、V18、V38 的后半）外，全部判据在联合状态下通过；整体复审完成 | 开始合入 |
 | G5 | 上一步的版本已在索引中可用 | 下一步的合入 |
@@ -1668,7 +1669,7 @@ openidl 与 libokrt 沿用各自的第一个拉取请求。两个索引仓库另
 | 5 | libokrt | 1.0.0 | 镜像到 GitCode | — |
 | 6 | xim-pkgindex | — | 索引发布 | 6 |
 | 7 | openkal-platform | 0.34.0 | 版本条目；`okrun` 与 `okld` 的二进制及其 xim 条目 | 36 |
-| 8 | mcpp | 发布日期 | xim 的条目，AUR，GitCode | 45 |
+| 8 | mcpp | 发布日期 | xim 的条目，AUR，GitCode | 37 至 45 |
 | 9 | mcpp-index | — | 首批包的制作、xim 条目与引用 | 12 |
 
 - 时间为各仓库最近成功的检查的中位数；其间另有其他发布时，版本顺延。
