@@ -286,7 +286,7 @@ xlings 2026.12.23.1，在隔离的家目录中测得。
 
 | 编号 | 事实 |
 |---|---|
-| M81 | AUR 的 `xlings` 停在 0.0.4（2025 年 6 月）。它复制仓库最新状态中的 `bin/xlings`，该文件已不存在，因此不能构建。`mcpp-bin` 由定时的任务同步，与发布同日更新；该同步程序 1155 行，其中 23 行提到 mcpp |
+| M81 | AUR 的 `xlings` 停在 0.0.4（2025 年 6 月）。它复制仓库最新状态中的 `bin/xlings`，该文件已不存在，因此不能构建。`mcpp-bin` 由定时的任务同步，与发布同日更新；该同步程序 1155 行，其中 23 行提到 mcpp。AUR 的合并会删除原来的包，此后任何人都可以重新登记该名称；yay 与 paru 在没有同名的包时，按 `provides` 找到提供它的包（均由源码确认） |
 | M82 | 将 release 归档中本机架构的部分（56 MB）置于只读的系统目录：直接运行时，它把该目录当作家目录；执行 `xlings self install -y` 时，在用户的目录中建立完整的家目录，其后的安装与 `self doctor` 均正常 |
 | M83 | 在尚未建立的家目录中第一次执行 `install`：报告成功，而所安装的命令不存在。原因是家目录中没有入口程序时略过命令的建立，只写入调试记录 |
 | M84 | #805 可以复现：`KAL_PREOPENS` 指明本进程时，经 shim 启动的镜像报告「beneath no directory this program was given」；指明其他进程，或事先移除 `KAL_PREOPENS` 与 `KAL_GRANT_RIGHTS` 时正常 |
@@ -1162,8 +1162,9 @@ AUR 不会自行跟踪上游，只有推送才更新。xlings 采用 mcpp 已在
 
 | 项目 | 规定 |
 |---|---|
-| 名称 | `xlings-bin`，`provides` 与 `conflicts` 为 `xlings`。AUR 要求以发布的二进制制作的包使用 `-bin` 后缀。已不能构建的 `xlings` 申请并入 `xlings-bin` |
-| 内容 | `/opt/xlings`：release 归档中本机架构的部分，只读；`/usr/bin/xlings`：启动脚本 |
+| 名称 | 两个包，互相冲突，只能安装其一：`xlings-bin` 为发布的二进制，文档推荐它；`xlings` 由发布的源码构建。AUR 要求以二进制制作的包使用 `-bin` 后缀，因此两者不能都用二进制 |
+| 内容 | 两个包相同。`/opt/xlings`：本机架构的一份，只读；`/usr/bin/xlings`：启动脚本 |
+| `xlings` 的构建 | 以 `mcpp-bin` 为构建依赖，从该版本的源码归档构建本机架构的镜像与入口程序；工具链由 mcpp 取得，构建时需要网络。代替已不能构建的 0.0.4，并保留这一名称 |
 | 首次运行 | 用户没有家目录时，启动脚本执行 `/opt/xlings/bin/xlings self install -y`（M82），其后总是执行用户自己的 xlings |
 | 更新 | 用户的 xlings 由它自己更新，与其他安装方式相同；系统包的新版本用于新建立的家目录，升级后的提示写明这一点 |
 | 架构 | `x86_64` 与 `aarch64` |
@@ -1177,9 +1178,10 @@ AUR 不会自行跟踪上游，只有推送才更新。xlings 采用 mcpp 已在
 | 1 | 生成一对专用的 SSH 密钥：`ssh-keygen -t ed25519 -C xlings-aur-ci -f xlings_aur -N ""` |
 | 2 | 在 AUR 的 *My Account → SSH Public Key* 中另起一行加入 `xlings_aur.pub`，保留已有的一行 |
 | 3 | 把私钥写入仓库：`gh secret set AUR_SSH_PRIVATE_KEY -R openxlings/xlings < xlings_aur`，随后删除两个文件 |
-| 4 | 工作流合入后手动运行两次：先只报告，核对差异；再发布 |
+| 4 | 工作流合入后手动运行两次：先只报告，核对两个包的差异；再发布 |
 | 5 | 设置变量，自动的同步自此生效：`gh variable set AUR_AUTOPUBLISH -R openxlings/xlings --body true` |
-| 6 | 在 AUR 的 `xlings` 页面选择 *Submit Request → Merge*，目标为 `xlings-bin` |
+
+只有第 2 步须登录 AUR。
 
 ## 13. mcpp 的修复
 
@@ -1353,7 +1355,7 @@ R7 以 R8 的分支所构建的 mcpp 检验，R8 发布时再以 R7 为缺省平
 | V35 | 在 Linux、macOS 与 Windows 上取得 `linux-x86_64` 与 `linux-aarch64` 的库包并用于交叉构建；含符号链接的包、需要运行包内程序的描述分别按规定处理；组成的 home 在目标系统上直接可用 | xlings e2e、mcpp e2e |
 | V36 | 由授予目录的程序启动的 shim 能够运行镜像（#805）：名单指明本进程、指明其他进程、没有名单三种情形 | xlings e2e |
 | V37 | 以 `XLINGS_HOME` 指明一个不存在的家目录，第一次 `install` 之后命令可以运行，`self doctor` 没有问题，shell 的配置文件未改变 | xlings e2e，三个系统 |
-| V38 | 在 Arch 的容器中安装 `xlings-bin`：普通用户第一次运行后可以安装并使用一个包；再次发布后 AUR 的版本随之改变；已有的 `mcpp-bin` 经同一个 action 同步，行为不变 | aur-publish、xlings、mcpp CI |
+| V38 | 在 Arch 的容器中分别安装 `xlings-bin` 与由源码构建的 `xlings`：普通用户第一次运行后可以安装并使用一个包；再次发布后 AUR 的版本随之改变；已有的 `mcpp-bin` 经同一个 action 同步，行为不变 | aur-publish、xlings、mcpp CI |
 
 ## 19. 风险
 
@@ -1413,7 +1415,8 @@ R7 以 R8 的分支所构建的 mcpp 检验，R8 发布时再以 R7 为缺省平
 | xlings 在启动程序时设置 `OKRUN_PATH` | 环境变量会传给子进程，且不经 xlings 启动的程序得不到它；安装时的目录链接没有这两个问题 |
 | 镜像装载系统的动态库 | 产物不再适用于各系统，且两套 C 库进入同一进程 |
 | xlings 复制一份 mcpp 的 AUR 同步程序 | 两份实现会各自演变；其中 98% 与包无关（M81） |
-| 继续以 `xlings` 为名向 AUR 发布二进制 | 不符合 AUR 对名称的要求 |
+| AUR 的 `xlings` 与 `xlings-bin` 都用发布的二进制 | 不符合 AUR 对名称的要求，且两者重复；被要求删除时失去这一名称 |
+| 将 AUR 的 `xlings` 并入 `xlings-bin` | 名称随之删除，其他人可以重新登记（M81） |
 | 系统包直接作为用户的 xlings 运行 | 家目录中的命令需要自己的入口程序，且用户更新 xlings 须有管理员权限 |
 
 ## 21. 不在本方案内
