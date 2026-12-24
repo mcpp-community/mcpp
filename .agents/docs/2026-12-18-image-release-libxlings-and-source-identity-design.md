@@ -30,7 +30,7 @@ status: landed
 | 12 | 2026-12-19 | D28 的实施与测量：整文件锁只取 `flock` 会破坏 openkal 的契约，改为 Linux 上先取 OFD、再取 `flock`，修订 11 否定它的 NFS 理由不成立；macOS 经 CI 实测是一族锁，不改；mcpp 的锁与命令行上限经 `mcpplibs.os`，`src/native` 删除。§11 的次序改回先 xlings 后 mcpp：扫描的修正已随 mcpp 2026.12.18.1 发布 |
 | 14 | 2026-12-19 | K1 的本地实测写回：经索引装上的 mcpp okb 在 2026.12.18.1 上启动不了，原因在 xlings 的入口与镜像（§5.14 第 10 项），修正并入 xlings 的 PR；索引的客户端下限随 okb 条目提到 2026.12.19.1（§5.6）；okb 以 `-o <文件>` 打出时的两处缺陷（§10） |
 | 15 | 2026-12-20 | 本轮的版本统一为 2026.12.20.1（mcpp 与 xlings），并纳入 Windows ARM64（§11.1）：引擎给出三条路线的通用能力，缺的载荷进 xim-pkgindex，mcpp 自己的分发物走 openkal 的排布；复用车道第一次以达到下限的 xlings 运行，查出镜像形态读不到属主（V24），修正在 `mcpplibs.os` 0.4.16；Windows ARM64 上的实测（W-F10、W-F11）带来 openkal-image 0.8.3 与 openkal-platform 0.33.5（W6、W7）；CI 的单元测试归档由 bootstrap 写出，读者改为按文件系统比较成员名（V25） |
-| 16 | 2026-12-23 | D5 修订：mcpp 自己使用的两个包与 `xlings.libxlings` 并列写出，即 `xlings.dots`（状态行的画面）与 `luban.git`（读取仓库）；提交与所钉的 xlings 一致。理由与边界见 [2026.12.23.1 的记录](2026-12-22-round-closing-and-ci-architecture-design.md) 第 13.1 节 |
+| 16 | 2026-12-23 | D5 修订：mcpp 自己使用的两个包与 `xlings.libxlings` 并列写出，即 `xlings.dots`（状态行的画面）与 `luban.git`（读取仓库）；提交与所钉的 xlings 一致。理由与边界见 [2026.12.24.1 的记录](2026-12-22-round-closing-and-ci-architecture-design.md) 第 13.1 节 |
 
 ## 1. 范围
 

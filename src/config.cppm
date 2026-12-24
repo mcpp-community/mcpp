@@ -529,7 +529,7 @@ std::string check_base_init(const GlobalConfig& cfg) {
     // relocates nothing.
     //
     // NOR IS NINJA: mcpp runs a build's graph itself, and the program is for
-    // build programs that drive another build system (2026.12.23.1).
+    // build programs that drive another build system (2026.12.24.1).
 
     return {};  // all ok
 }

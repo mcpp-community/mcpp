@@ -124,7 +124,7 @@ UTest a_selection_reaches_the_cases_a_listed_case_declares{"TestProtocol/ASelect
 
 UTest a_glob_under_a_listed_case_leaves_out_what_it_does_not_match{"TestProtocol/AGlobUnderAListedCaseLeavesOutWhatItDoesNotMatch", [] {
     // P4.3: the cases a run measured and the glob does not match are left out; one no run has measured, as a case
-    // written since, runs. Before 2026.12.23.1 the measured matches alone were selected, and it was not run.
+    // written since, runs. Before 2026.12.24.1 the measured matches alone were selected, and it was not run.
     const std::vector<tp::Case> listed = {{"trees"}, {"empty"}};
     const std::vector<std::string> measured = {"trees/955 a", "trees/955 a/part", "trees/960 b", "trees/960 b/part", "trees/97"};
     using V = std::vector<std::string>;

@@ -5,7 +5,7 @@ status: landed
 
 # okrun 与 ok 镜像的跨版本兼容
 
-**日期：** 2026-12-23 · **状态：** 已实施（openkal 0.27.3、openkal-image 0.9.0、openkal-platform 0.33.11、xlings 2026.12.23.1、mcpp 2026.12.23.1） ·
+**日期：** 2026-12-23 · **状态：** 已实施（openkal 0.27.3、openkal-image 0.9.0、openkal-platform 0.33.11、xlings 2026.12.23.1、mcpp 2026.12.24.1） ·
 **前文：** openkal SPEC 第 6、8、12 节；openkal `docs/migration/0.27.toml`；openkal-image `docs/design.md`；
 [本轮收尾与 CI 架构升级](2026-12-22-round-closing-and-ci-architecture-design.md) ·
 **相关规范与文档：** SPEC-016、`docs/specs/packaging.md`、docs/10、docs/25

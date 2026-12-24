@@ -1301,7 +1301,7 @@ absent.
 
 `default_jobs` **also bounds `mcpp test`'s concurrency**, where the fallback
 when it is absent is the processors mcpp may use, a container's quota among
-what bounds them (2026.12.23.1+; before, every processor of the machine). A test
+what bounds them (2026.12.24.1+; before, every processor of the machine). A test
 runner at ten concurrent processes has the same memory shape as a compile at
 ten, so a machine-wide number applies to both. This is stated because one key
 with two behaviours has to be.

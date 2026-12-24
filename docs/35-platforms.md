@@ -448,7 +448,7 @@ package manager's shims) runs through a link to the launcher
 ([10](10-pack-and-release.md)). They belong to the command: a statement that
 replaces `cmd` replaces them.
 
-**A runner's `package` and `floor` (since 2026.12.23.1).** The package a machine has the
+**A runner's `package` and `floor` (since 2026.12.24.1).** The package a machine has the
 runner from, and the command that says which release of it an artifact needs:
 `package = "xim:okrun", floor = ["okld", "inspect", "{}"]`. The program of `floor`
 is one of `[platform.tools]`, `{}` is the artifact, and the line of its answer

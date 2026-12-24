@@ -6,7 +6,7 @@
 | 标题 | home 的入口、实际目录、初始化阶段与网络边界 |
 | 状态 | 草案 v0.8 |
 | 最后修改 | 2026-12-24 |
-| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.20.1；§5 复用的 xlings 的镜像 mcpp >= 2026.12.22.2；§5 依赖图的刷新 mcpp >= 2026.12.23.1 |
+| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.20.1；§5 复用的 xlings 的镜像 mcpp >= 2026.12.22.2；§5 依赖图的刷新 mcpp >= 2026.12.24.1 |
 | 相关设计文档 | `.agents/docs/2026-10-19-first-run-home-and-network-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §9.1、§10.3（D18）、`.agents/docs/2026-11-27-ecosystem-boundary-design.md` §3.13（D28 至 D31） |
 | 相关 issue | mcpp#822、mcpp#1127；openxlings/xlings#683、openxlings/xlings#707 |
 | 使用文档 | [25 — home、索引与存储](../zh/25-home-indices-and-store.md) |
@@ -104,7 +104,7 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
 `--offline` **禁止**启动探测或下载。离线的 home 写明了归档目录时（SPEC-004 §9 第 23 条），引导工具**可以**从下载缓存与这些
 目录安装，**禁止**询问网络；没有写明时引导被跳过，需要引导工具的命令在用到时报告缺少（mcpp >= 2026.11.21.1）。
 
-引导工具在用到时检查：ninja 程序供构建程序使用（构建图由 mcpp 链接的 ninja 执行，mcpp >= 2026.12.23.1），patchelf 只在 mcpp 打包时由 mcpp 运行，构建**禁止**因缺少两者之一被拒绝；
+引导工具在用到时检查：ninja 程序供构建程序使用（构建图由 mcpp 链接的 ninja 执行，mcpp >= 2026.12.24.1），patchelf 只在 mcpp 打包时由 mcpp 运行，构建**禁止**因缺少两者之一被拒绝；
 `[build] allow_host_tools` 开启的工具取自 `PATH`（mcpp >= 2026.11.21.1）。
 
 **来自目录的 home（mcpp >= 2026.11.21.1）。** `mcpp fetch --from <dir>` 依次：读取并判断目录的 `bundle.toml`；以不引导的方式
@@ -135,7 +135,7 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
 | 命令 | 缺省的联网 | 离线或不可达时 |
 |---|---|---|
 | `-h`、命令的 `--agent-skill-doc`、`explain`、`version` | 无；不读 home | 相同 |
-| `build`、`run`、`test` 等解析依赖图的命令 | 依赖图中的一项依赖在本地的索引里没有描述符、没有满足其约束的版本，或 home 没有索引时，刷新一次再查，命名空间与该项所在的清单不影响（mcpp >= 2026.12.23.1）；全部查得到时无 | 以查不到的那一项结束，并写明索引的状态；home 没有索引时离线为退出码 5 |
+| `build`、`run`、`test` 等解析依赖图的命令 | 依赖图中的一项依赖在本地的索引里没有描述符、没有满足其约束的版本，或 home 没有索引时，刷新一次再查，命名空间与该项所在的清单不影响（mcpp >= 2026.12.24.1）；全部查得到时无 | 以查不到的那一项结束，并写明索引的状态；home 没有索引时离线为退出码 5 |
 | `search`、`info`（卡片）、不带版本的 `add` | 索引超过有效期时刷新；不取回载荷 | 读本地的索引，结果之前一行写明它的刷新时间；home 没有索引时离线为退出码 5，不可达为 1 |
 | `info --fetch` | 取回所选版本的一个包，不含依赖，不构建 | 退出码 5 |
 | `info <包> --agent-skill-doc` | 载荷不在 home 时取回一个包 | home 有所选版本或另一个版本时输出它并写明版本；都没有时退出码 5 |
@@ -165,7 +165,7 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
    `subos/current/bin/xlings`、该 home 的 `bin/xlings`、`PATH` 上的 `xlings`；以该 home 为工作目录、
    以 `XLINGS_HOME` 指名该 home 运行，**禁止**在某个 xlings 工程的作用域内运行；退出码**必须**与 xlings 的相同。
    早于 2026.12.23.1 的 xlings 使包停留在 home 所声明的版本并以成功结束，此时**必须**先运行 `xlings self update`
-   （mcpp >= 2026.12.23.1）。
+   （mcpp >= 2026.12.24.1）。
 2. 这个 mcpp 由其他渠道安装（Homebrew、Nix、PyPI、系统的包、发布 bundle 的安装脚本、开发构建）时，`self update`
    **必须**以理由 `self-update-other-channel` 拒绝，写明渠道与改用 xlings 的步骤，**禁止**另装一份 mcpp。
    由 xlings 安装而找不到 xlings 时，**必须**以理由 `self-update-no-xlings` 拒绝，写明本平台的 xlings

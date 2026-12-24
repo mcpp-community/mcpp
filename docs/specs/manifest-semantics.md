@@ -8,7 +8,7 @@
 | **版本** | 1.42 |
 | **最后修改** | 2026-12-24 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.23.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -839,7 +839,7 @@ mcpp 2026.9.26.2,#703)。**
     `[build] allow_host_tools`、机器的 `config.toml` 的同名键、引擎的空列表。它是配置键(作用域 C)。
     被开启的工具在 `PATH` 中找到时使用,并作为宿主输入在一个工程中提示一次(键含路径与版本);找不到时取 store 的。
     patchelf 只在 mcpp 打包时由 mcpp 运行,构建不要求它存在。被开启的 ninja 代替 mcpp 链接的 ninja 执行构建图,两者**必须**
-    能在同一个构建目录上交替使用(mcpp >= 2026.12.23.1,SPEC-011 §5 第 4 条)。
+    能在同一个构建目录上交替使用(mcpp >= 2026.12.24.1,SPEC-011 §5 第 4 条)。
 22. **`[build] offline`。** 为真时构建不使用网络:载荷取自 home、下载缓存与第 23 条的归档目录。取值按 §2 的
     四层:`--offline` 与 `MCPP_OFFLINE`(`0` 为关闭)、清单的 `[build] offline`、机器的 `config.toml` 的同名键、
     引擎的假。它是配置键(作用域 C),在 `mcpp.toml` 与 `config.toml` 中同名同义;一次规划的值在开始时陈述为
@@ -1219,4 +1219,4 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.40 | 2026-12-22 | mcpp 2026.12.22.1(设计 2026-12-21 D20,mcpp#1122):§3.1.1 链接形态由工程陈述,工程是根包与这次构建包含的工作空间成员(被选中或被带入);此前被另一成员带入的成员与第三方包同等,它的陈述被忽略,形态随 `-p` 与 `--workspace` 而变。 |
 | 1.41 | 2026-12-23 | mcpp 2026.12.22.3:§9 第 12 条:以 `url` 指向仓库的索引按陈述的引用读取,副本陈述其来源(mcpp#1116、mcpp#1117、mcpp#1118)。新增 §20 包的 C++ 标准:既不提供也不导入模块的单元按包陈述的标准编译,此前只有供给 C++ 层的包如此(mcpp#1125)。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |
-| 1.42 | 2026-12-24 | mcpp 2026.12.23.1(设计 2026-12-22 §13.5):§9 第 21 条:开启的 ninja 代替 mcpp 链接的 ninja 执行构建图,两者可以在同一个构建目录上交替使用。 |
+| 1.42 | 2026-12-24 | mcpp 2026.12.24.1(设计 2026-12-22 §13.5):§9 第 21 条:开启的 ninja 代替 mcpp 链接的 ninja 执行构建图,两者可以在同一个构建目录上交替使用。 |

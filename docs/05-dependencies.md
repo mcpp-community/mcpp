@@ -406,7 +406,7 @@ spike.fw-installer = { git = "https://example.org/fw.git", rev = "cc3c74c5", too
 A key selects by identity, and no `subdir` key exists: an older client would
 ignore such a key and build the root package without a word.
 
-### How a git repository is read *(2026.12.23.1+)*
+### How a git repository is read *(2026.12.24.1+)*
 
 mcpp reads git repositories itself: the references a remote announces, and the
 clone of a `git` dependency or of a project's index, through the proxy and
@@ -556,7 +556,7 @@ refused because the index does not carry it (a version published after the
 last sync). The question is then asked once more, and the build stops only if
 the refreshed index does not answer it either. This holds for every dependency
 of the graph, the ones of path dependencies and build programs included, and
-for a package of any namespace *(2026.12.23.1+, mcpp#1127; before, a missing
+for a package of any namespace *(2026.12.24.1+, mcpp#1127; before, a missing
 package of a namespace other than `mcpplibs` and `compat` stopped the build
 without a refresh)*. A build whose dependencies all resolve locally makes no
 network request, however old the local index is.
