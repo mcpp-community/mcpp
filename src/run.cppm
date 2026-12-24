@@ -206,8 +206,9 @@ Shell rule_command(std::string_view command);
 // (mcpplibs.os.event), so none has a thread of its own and none is asked whether it still runs.
 //
 // WHAT A PROGRAM LEAVES RUNNING LIVES AS LONG AS THIS OBJECT. One command's helper serves the
-// others: a linker starts `mspdbsrv.exe`, and the linkers beside it use that one. A system that ends
-// what a program left when the program is let go (Windows) has them all let go together, at the end.
+// others: a linker starts `mspdbsrv.exe`, and the linkers beside it use that one, also where it holds
+// the first one's output open (on Windows it inherits the handle). A system that ends what a program
+// left when the program is let go (Windows) has them all let go together, at the end.
 class Programs {
 public:
     // Of `common`: the environment and the directory each is started with.
@@ -590,7 +591,7 @@ std::expected<Process, Outcome> started(const Spec& s, Environment env) {
 }
 
 // A program that has ended may leave one behind holding its output open: what arrives in this
-// moment is read, then the rest of its unit is ended.
+// moment is read, then the program is over. `launch` ends the rest of its unit with it.
 constexpr auto kLeftBehind = std::chrono::milliseconds(500);
 
 Outcome launch(const Spec& s) {
@@ -989,6 +990,7 @@ struct Programs::State {
         std::string                      output;
         std::array<char, 1 << 14>        bytes;          // where the system puts what arrives
         bool                             read = false;   // its output is at its end
+        bool                             reported = false;   // what arrives from here on is dropped
         std::optional<Clock::time_point> over;           // when it ended
 
         Running(Process&& p, std::function<void(RunResult)>&& told) : process(std::move(p)), ended(std::move(told)) {
@@ -1004,7 +1006,11 @@ struct Programs::State {
     std::string                  cwd;
     os::result<os::event::queue> events = os::event::queue::open();
     std::list<Running>           running;
-    std::vector<Process>         kept;      // ended, let go with the others (Windows)
+    // What a program left running may serve the programs after it (`mspdbsrv.exe`), so it lives as long
+    // as these programs do: `left` holds the ended ones whose output it holds open, still read so that
+    // it never waits on a full pipe; `kept` the others where the system would end it with them (Windows).
+    std::list<Running>           left;
+    std::vector<Process>         kept;
     std::vector<Refused>         refused;   // not started: told by the next `wait`
 
     void refuse(std::function<void(RunResult)>&& ended, Outcome&& why) {
@@ -1023,7 +1029,7 @@ struct Programs::State {
         const auto asked = events->read(r.process.output_view(), r.bytes, [this, &r](auto const& n) {
             r.read = !n || *n == 0;
             if (r.read) return;
-            r.output.append(r.bytes.data(), *n);
+            if (!r.reported) r.output.append(r.bytes.data(), *n);
             read(r);
         });
         if (asked) return;
@@ -1050,18 +1056,13 @@ struct Programs::State {
         return bound;
     }
 
-    // The programs that have ended with their output at its end, taken out of `running`.
+    // The programs that have ended, their output at its end or held open for a while, taken out of
+    // `running`.
     std::list<Running> settled() {
         std::list<Running> out;
         for (auto it = running.begin(); it != running.end();) {
             const auto r = it++;
-            if (!r->over) continue;
-            if (r->read) {
-                out.splice(out.end(), running, r);
-            } else if (Clock::now() - *r->over >= kLeftBehind) {
-                r->process.end_unit();
-                r->over = Clock::now();
-            }
+            if (r->over && (r->read || Clock::now() - *r->over >= kLeftBehind)) out.splice(out.end(), running, r);
         }
         return out;
     }
@@ -1070,8 +1071,11 @@ struct Programs::State {
     // into their buffers until it is closed.
     void drop() {
         for (auto& r : running) { r.process.end_unit(); r.process.kill(); }
+        for (auto& r : left)
+            if (!r.read) r.process.end_unit();
         events = os::event::queue::open();
         running.clear();
+        left.clear();
         kept.clear();
     }
 };
@@ -1108,11 +1112,20 @@ void Programs::wait(std::chrono::milliseconds bound) {
         }
     }
     for (auto& r : std::exchange(s.refused, {})) r.ended(std::move(r.result));
-    for (auto& r : s.settled()) {
-        const auto status = r.process.wait();
-        r.guard.reset();
-        if (os::host() == os::platform::windows) s.kept.push_back(std::move(r.process));
-        r.ended({ .exit_code = status ? status->shell_code() : 127, .output = std::move(r.output) });
+    for (auto over = s.settled(); !over.empty();) {
+        const auto r = over.begin();
+        const auto status = r->process.wait();
+        const auto tell = std::move(r->ended);
+        RunResult result{ .exit_code = status ? status->shell_code() : 127, .output = std::exchange(r->output, {}) };
+        r->reported = true;
+        if (!r->read) {
+            s.left.splice(s.left.end(), over, r);
+        } else {
+            r->guard.reset();
+            if (os::host() == os::platform::windows) s.kept.push_back(std::move(r->process));
+            over.erase(r);
+        }
+        tell(std::move(result));
     }
 }
 

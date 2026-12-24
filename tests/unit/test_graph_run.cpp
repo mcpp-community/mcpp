@@ -47,9 +47,10 @@ constexpr std::string_view kBegin = kWindows ? "cmd /c echo begun> $out& ping -n
 // Something left running that holds the command's output open.
 constexpr std::string_view kLeaves = kWindows ? "cmd /c start /b ping -n 300 127.0.0.1& echo said> $out& echo said"
                                              : "tail -f /dev/null & echo said > $out; echo said";
-// A helper one command leaves running, which answers the command after it.
+// A helper one command leaves running, which holds that command's output open (on Windows it inherits
+// the handle, whatever its own output is) and answers the command after it.
 constexpr std::string_view kServe = kWindows ? "cmd /c start /b cmd /c serve.cmd > nul 2>&1& echo begun> $out"
-                                            : "mkfifo ask answer; (cat ask; echo served > answer) > /dev/null 2>&1 & echo begun > $out";
+                                            : "mkfifo ask answer; (cat ask; echo served > answer) & echo begun > $out";
 constexpr std::string_view kAsk   = kWindows ? "cmd /c ask.cmd $out" : "echo hello > ask; cat answer > $out";
 constexpr std::string_view kNoted = kWindows ? "cmd /c echo made> $out& echo $out: a.txt b.txt> $out.d"
                                             : "echo made > $out; echo $out: a.txt b.txt > $out.d";

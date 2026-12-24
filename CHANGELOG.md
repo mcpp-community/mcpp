@@ -24,7 +24,9 @@
   process identifier says, as one in a container soon has, no longer crashes now and then as it ends.
 - mcpp runs a build's graph itself: ninja is a library it links (the ninja of mcpp-community/ninja,
   `import ninja;`), where it was a program mcpp started. Each command is a unit of mcpp's own, ended with it,
-  and what an interrupted step had begun to write is removed before mcpp ends. What a build prints, the
+  and what an interrupted step had begun to write is removed before mcpp ends. What a command leaves
+  running, as a linker does `mspdbsrv.exe`, serves the commands after it until the build ends, also where
+  it holds the command's output open, which delays that command by half a second. What a build prints, the
   graph and its logs are as before: a build directory is continued by either, and `[build] allow_host_tools =
   ["ninja"]` still builds with the machine's. Build programs are told of the ninja program of the home as
   before, and a home without it builds (SPEC-011 §5, SPEC-010 §5).
