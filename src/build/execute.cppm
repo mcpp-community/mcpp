@@ -3380,6 +3380,10 @@ admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
     if (ninjaProgram.size() >= 2 && ninjaProgram.front() == '\''
                                  && ninjaProgram.back() == '\'')
         ninjaProgram = ninjaProgram.substr(1, ninjaProgram.size() - 2);
+    // What this run states of the machine's tools comes before what the recorded build took.
+    if (mcpp::invocation::get("MCPP_ALLOW_HOST_TOOLS")
+        && recorded_graph(outputDir, std::string(ask.graphFile), ninjaProgram).program != mcpp::build::graph_run::program())
+        return std::unexpected("MCPP_ALLOW_HOST_TOOLS names another ninja than the one that ran the recorded build");
     return ReplayableBuild{outputDir, stateDir, ninjaPath, std::move(ninjaProgram), std::move(*validated)};
 }
 
@@ -5853,13 +5857,12 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
         // processes has the same memory shape as a compile at ten, so someone
         // who set a machine-wide number almost certainly meant it for both;
         // `docs/04-mcpp-toml.md` says so, because one key with two
-        // behaviours has to be stated. The fallback below is unchanged:
-        // absent, this path uses the whole machine rather than the backend's
-        // default, since there is no backend to defer to.
-        int j = mcpp::build::schedule::resolve_jobs(ctx->manifest, {},
-                                                    ctx->globalDefaultJobs);
-        if (j <= 0) j = static_cast<int>(std::thread::hardware_concurrency());
-        return j > 0 ? j : 1;
+        // behaviours has to be stated. Absent, this path takes the processors
+        // mcpp may use rather than the backend's default, since there is no
+        // backend to defer to.
+        const int j = mcpp::build::schedule::resolve_jobs(ctx->manifest, {},
+                                                          ctx->globalDefaultJobs);
+        return j > 0 ? j : static_cast<int>(mcpplibs::os::machine::processors().logical);
     }();
 
     // THE DURATIONS EARLIER RUNS MEASURED (docs/08 "The order of a run"): the
@@ -6929,6 +6932,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                 // (mtest 0.9.0) is divided so, and a case only while the runs
                 // measured its division shorter than the case whole
                 // (`division_pays`): its cases may share what the first fills.
+                // One that would not end within the time it states always is.
                 if (measured && share > 0 && report.selectsWithin) {
                     for (auto& [key, ids] : groups) {
                         std::vector<std::string> rest;
@@ -6936,7 +6940,9 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                             const auto inner = ts::measured_within(history, r.name, id);
                             const std::vector<std::string> one{id};
                             std::size_t k = 1;
-                            if (inner.size() >= 2 && ts::division_pays(history, r.name, id))
+                            const auto stated = r.caseSecs.find(id);
+                            const double limit = stated == r.caseSecs.end() ? 0 : stated->second * 1000;
+                            if (inner.size() >= 2 && ts::division_pays(history, r.name, id, limit))
                                 k = std::min<std::size_t>(inner.size(), static_cast<std::size_t>(
                                         std::ceil(ts::estimate(history, r.name, one) / share)));
                             if (k <= 1) { rest.push_back(id); continue; }

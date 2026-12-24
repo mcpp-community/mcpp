@@ -546,20 +546,26 @@ void Attribution::action(std::string_view firstOutput, std::string_view label) {
 
 namespace {
 
-// `input` relative to the innermost of `roots` that holds it; empty when it is
+// Directories as the texts their files' names begin with, the innermost first.
+std::vector<std::string> beginnings_of(const std::vector<std::filesystem::path>& roots) {
+    std::vector<std::string> out;
+    for (auto const& root : roots) {
+        auto text = root.lexically_normal().generic_string();
+        if (!text.ends_with('/')) text += '/';
+        out.push_back(std::move(text));
+    }
+    std::ranges::sort(out, std::greater{}, &std::string::size);
+    return out;
+}
+
+// `input` relative to the innermost of the roots that holds it; empty when it is
 // not an absolute path or no root holds it.
-std::string source_in(std::string_view input, const std::vector<std::filesystem::path>& roots) {
+std::string source_in(std::string_view input, const std::vector<std::string>& beginnings) {
     const std::filesystem::path in = std::filesystem::path(input).lexically_normal();
     if (input.empty() || !in.is_absolute()) return {};
-    std::filesystem::path best;
-    for (auto const& root : roots) {
-        auto rel = in.lexically_relative(root.lexically_normal());
-        if (rel.empty() || *rel.begin() == "..") continue;
-        if (best.empty() || std::distance(rel.begin(), rel.end())
-                                < std::distance(best.begin(), best.end()))
-            best = std::move(rel);
-    }
-    return best.generic_string();
+    const auto text = in.generic_string();
+    const auto root = std::ranges::find_if(beginnings, [&](const std::string& b) { return text.starts_with(b); });
+    return root == beginnings.end() ? std::string{} : text.substr(root->size());
 }
 
 } // namespace
@@ -567,6 +573,7 @@ std::string source_in(std::string_view input, const std::vector<std::filesystem:
 Record Attribution::record(const std::vector<PackageInfo>& declared,
                            const std::vector<std::filesystem::path>& roots) const {
     Record r;
+    const auto beginnings = beginnings_of(roots);
     std::unordered_map<std::string, std::size_t> index;
     for (auto const& d : declared) {
         if (index.contains(d.name)) continue;
@@ -589,7 +596,7 @@ Record Attribution::record(const std::vector<PackageInfo>& declared,
             r.step.emplace(o, id);
             if (s.rule == "stage_file") r.staged.emplace(o);
         }
-        if (auto src = source_in(s.input, roots); !src.empty()) r.sources.emplace(id, std::move(src));
+        if (auto src = source_in(s.input, beginnings); !src.empty()) r.sources.emplace(id, std::move(src));
     }
     for (auto const& [out1, label] : actions_) r.actions.emplace(out1, label);
     return r;

@@ -143,6 +143,8 @@ struct XpkgIdentity {
 XpkgIdentity canonical_xpkg_identity(std::string_view declaredNs,
                                      std::string_view declaredName,
                                      std::string_view indexDefaultNs = {});
+// `package.{namespace,name}` as an xpkg .lua writes them, each empty when absent.
+XpkgIdentity xpkg_declared_identity(std::string_view luaContent);
 // Convenience: the canonical identity of an xpkg .lua, read from its declared
 // `package.{namespace,name}`. Empty `name` field → empty identity.
 XpkgIdentity canonical_xpkg_identity_from_lua(std::string_view luaContent,
@@ -171,6 +173,12 @@ bool xpkg_lua_identity_matches(std::string_view luaContent,
                                std::string_view shortName,
                                bool allowLegacyBareDefault = true,
                                std::string_view indexDefaultNs = {});
+// The same of what a descriptor is known to declare.
+bool xpkg_identity_matches(const XpkgIdentity& declared,
+                           std::string_view ns,
+                           std::string_view shortName,
+                           bool allowLegacyBareDefault = true,
+                           std::string_view indexDefaultNs = {});
 // INV-NAME (SPEC-001 §3.2) — `package.name` is a SINGLE ATOMIC SEGMENT. All
 // hierarchy belongs in `package.namespace`, which is the dotted path.
 //
@@ -902,12 +910,16 @@ XpkgIdentity canonical_xpkg_identity(std::string_view declaredNs,
     return XpkgIdentity{ std::move(ns), std::move(name) };
 }
 
+XpkgIdentity xpkg_declared_identity(std::string_view luaContent) {
+    const auto package = top_level_table_body_for_key(luaContent, "package");
+    return {top_level_string_value_for_key(package, "namespace"), top_level_string_value_for_key(package, "name")};
+}
+
 XpkgIdentity canonical_xpkg_identity_from_lua(std::string_view luaContent,
                                               std::string_view indexDefaultNs) {
-    auto name = extract_xpkg_name(luaContent);
-    if (name.empty()) return {};
-    return canonical_xpkg_identity(extract_xpkg_namespace(luaContent), name,
-                                   indexDefaultNs);
+    const auto declared = xpkg_declared_identity(luaContent);
+    if (declared.name.empty()) return {};
+    return canonical_xpkg_identity(declared.ns, declared.name, indexDefaultNs);
 }
 
 bool xpkg_lua_identity_matches(std::string_view luaContent,
@@ -915,13 +927,20 @@ bool xpkg_lua_identity_matches(std::string_view luaContent,
                                std::string_view shortName,
                                bool allowLegacyBareDefault,
                                std::string_view indexDefaultNs) {
-    auto luaName = extract_xpkg_name(luaContent);
-    if (luaName.empty()) return true;   // no declared name → cannot verify, accept
+    return xpkg_identity_matches(xpkg_declared_identity(luaContent), ns, shortName, allowLegacyBareDefault,
+                                 indexDefaultNs);
+}
+
+bool xpkg_identity_matches(const XpkgIdentity& declared,
+                           std::string_view ns,
+                           std::string_view shortName,
+                           bool allowLegacyBareDefault,
+                           std::string_view indexDefaultNs) {
+    if (declared.name.empty()) return true;   // no declared name → cannot verify, accept
 
     // Reduce the descriptor to its canonical (ns, name) tuple (design doc §4.2),
     // then match per the unified model.
-    auto id = canonical_xpkg_identity(extract_xpkg_namespace(luaContent),
-                                      luaName, indexDefaultNs);
+    auto id = canonical_xpkg_identity(declared.ns, declared.name, indexDefaultNs);
 
     // The single atomic name must equal the requested short name in every mode.
     if (id.name != shortName) return false;
@@ -1023,8 +1042,8 @@ xpkg_name_form_violation(std::string_view declaredNs,
 std::optional<std::string>
 xpkg_name_form_violation_from_lua(std::string_view luaContent)
 {
-    return xpkg_name_form_violation(extract_xpkg_namespace(luaContent),
-                                    extract_xpkg_name(luaContent));
+    const auto declared = xpkg_declared_identity(luaContent);
+    return xpkg_name_form_violation(declared.ns, declared.name);
 }
 
 namespace {

@@ -28,7 +28,7 @@ struct Graph {
 
 struct Options {
     std::vector<std::string>  goals;            // none: the graph's defaults
-    int                       jobs = 0;         // 0: as many as ninja takes on this machine
+    int                       jobs = 0;         // 0: `capacity::usual_jobs`
     bool                      keep_going = false;
     bool                      verbose = false;  // a step's text is its command
     mcpp::run::Env            env;              // what its commands are given besides
@@ -37,7 +37,7 @@ struct Options {
 };
 
 struct Listener {
-    std::function<void(const progress::StatusLine&)> step;   // a step ended; none: nobody counts
+    std::function<void(const progress::StatusLine&)> step;   // a step ended; none: a line of a verbose run
     std::function<void(std::string_view line)>       line;
 };
 
@@ -61,6 +61,7 @@ module :private;
 
 import ninja;
 import mcpplibs.os.platform;
+import mcpp.build.capacity;
 import mcpp.effects;
 import mcpp.invocation;
 
@@ -70,68 +71,55 @@ namespace {
 
 // ─── The ninja mcpp carries ──────────────────────────────────────────────
 
-// Starts the graph's commands and waits for them, each on a thread of its own.
+// Starts the graph's commands and waits for them.
 class Commands final : public ninja::CommandRunner {
 public:
     // `timedOut` is set when `total` or `should_stop` ends the run; the run gives its commands back to ninja.
-    Commands(const Options& options, const std::filesystem::path& dir, int jobs, bool& timedOut)
-        : options_(options), dir_(dir.string()), jobs_(static_cast<std::size_t>(std::max(jobs, 1))),
+    Commands(const Options& options, const std::filesystem::path& dir, bool& timedOut)
+        : options_(options), jobs_(static_cast<std::size_t>(std::max(options.jobs, 0))),
           deadline_(options.total.count() > 0 ? std::optional(Clock::now() + options.total) : std::nullopt),
-          timedOut_(timedOut) {}
-    ~Commands() override { Abort(); }
+          timedOut_(timedOut), programs_({.env = options.env, .cwd = dir.string()}) {}
 
+    // The machine is asked when there is a command to run, which most builds have not.
     std::size_t CanRunMore() const override {
-        return running_.size() < jobs_ ? jobs_ - running_.size() : 0;
+        if (jobs_ == 0) jobs_ = static_cast<std::size_t>(mcpp::build::capacity::usual_jobs());
+        return active_.size() < jobs_ ? jobs_ - active_.size() : 0;
     }
 
     bool StartCommand(ninja::Edge* edge) override {
-        running_.emplace(edge, std::jthread([this, edge, command = edge->EvaluateCommand()] {
-            const auto words = mcpp::run::rule_command(command);
-            auto r = mcpp::run::execute(words.argv, {.env = options_.env, .cwd = dir_,
-                                                     .should_stop = [this] { return stop_.load(); },
-                                                     .one_string = words.one_string});
+        active_.insert(edge);
+        programs_.start(mcpp::run::rule_command(edge->EvaluateCommand()), [this, edge](mcpp::run::RunResult r) {
             Result result;
             result.edge = edge;
             result.status = static_cast<ninja::ExitStatus>(r.exit_code);
             result.output = std::move(r.output);
-            {
-                std::lock_guard hold(mutex_);
-                ended_.push_back(std::move(result));
-            }
-            arrived_.notify_one();
-        }));
+            ended_.push_back(std::move(result));
+        });
         return true;
     }
 
     // False once the run is to end: ninja then removes what the commands it ends had begun to write.
     bool WaitForCommand(Result* result) override {
-        std::unique_lock hold(mutex_);
         for (;;) {
             if (must_end()) {
                 result->status = ninja::ExitInterrupted;
                 return false;
             }
             if (!ended_.empty()) break;
-            arrived_.wait_for(hold, std::chrono::milliseconds(100));
+            programs_.wait(std::chrono::milliseconds(100));
         }
         *result = std::move(ended_.front());
         ended_.pop_front();
-        hold.unlock();
-        running_.erase(result->edge);   // joins
+        active_.erase(result->edge);
         return true;
     }
 
-    std::vector<ninja::Edge*> GetActiveEdges() override {
-        return std::ranges::to<std::vector>(running_ | std::views::keys);
-    }
+    std::vector<ninja::Edge*> GetActiveEdges() override { return std::ranges::to<std::vector>(active_); }
 
-    // A request that ends mcpp has asked each program to end, and ends the ones that do not (mcpp.run); else they are
-    // ended here.
     void Abort() override {
-        stop_ = !mcpp::run::ending();
-        running_.clear();   // joins
+        programs_.end();
+        active_.clear();
         ended_.clear();
-        stop_ = false;
     }
 
 private:
@@ -143,16 +131,13 @@ private:
         return timedOut_;
     }
 
-    const Options&                       options_;
-    std::string                          dir_;
-    std::size_t                          jobs_;
-    std::optional<Clock::time_point>     deadline_;
-    std::map<ninja::Edge*, std::jthread> running_;
-    std::mutex                           mutex_;
-    std::condition_variable              arrived_;
-    std::deque<Result>                   ended_;
-    std::atomic<bool>                    stop_{false};
-    bool&                                timedOut_;
+    const Options&                   options_;
+    mutable std::size_t              jobs_;     // 0: not asked yet
+    std::optional<Clock::time_point> deadline_;
+    bool&                            timedOut_;
+    std::set<ninja::Edge*>           active_;
+    std::deque<Result>               ended_;
+    mcpp::run::Programs              programs_;
 };
 
 // Tells the listener what ninja's program prints, and counts the steps as its status line does.
@@ -188,10 +173,11 @@ public:
                            const std::string& output) override {
         ++finished_;
         explain(*edge);
-        if (listener_.step) {
+        if (listener_.step || verbose_) {
             auto text = edge->GetBinding("description");
             if (text.empty() || verbose_) text = edge->GetBinding("command");
-            listener_.step({.finished = finished_, .total = total_, .endMs = end, .unstarted = total_ - started_, .text = text});
+            if (!listener_.step) lines(std::format("[{}/{}] {}", finished_, total_, text));
+            else listener_.step({.finished = finished_, .total = total_, .endMs = end, .unstarted = total_ - started_, .text = text});
         }
         if (status != ninja::ExitSuccess) {
             std::string outputs;
@@ -216,12 +202,6 @@ private:
     bool                 building_ = false;
     std::size_t          total_ = 0, started_ = 0, finished_ = 0;
 };
-
-// As many commands at once as ninja's program takes where nobody states a number.
-int usual_jobs() {
-    const int processors = ninja::GetProcessorCount();
-    return processors <= 1 ? 2 : processors == 2 ? 3 : processors + 2;
-}
 
 // MCPP_NINJA_DEBUG: ninja's own `-d` topics.
 void take_debug_topics() {
@@ -263,11 +243,10 @@ Outcome run_carried(const Graph& graph, const Options& options, const Listener& 
         return {1, false};
     }
     ninja::BuildConfig config;
-    config.parallelism = options.jobs > 0 ? options.jobs : usual_jobs();
     if (options.keep_going) config.failures_allowed = std::numeric_limits<int>::max();
     bool timedOut = false;
     const auto outcome = (*dir)->Build(options.goals, config, teller,
-                                       std::make_unique<Commands>(options, graph.dir, config.parallelism, timedOut));
+                                       std::make_unique<Commands>(options, graph.dir, timedOut));
     if (outcome.up_to_date) teller.Say(ninja::Reporter::Level::kInfo, "no work to do.");
     else if (!outcome.why.empty() && teller.building())
         teller.Say(ninja::Reporter::Level::kInfo, std::format("build stopped: {}.", outcome.why));

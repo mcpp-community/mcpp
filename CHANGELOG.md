@@ -27,6 +27,12 @@
   graph and its logs are as before: a build directory is continued by either, and `[build] allow_host_tools =
   ["ninja"]` still builds with the machine's. Build programs are told of the ninja program of the home as
   before, and a home without it builds (SPEC-011 §5, SPEC-010 §5).
+- A large project is planned in a quarter of the time: mcpp's own tree, 1 800 sources in 60 packages, in
+  1.4 s where it took 5.4. Three questions were asked again and again: where a source lies was asked of
+  every package with the links of both paths followed each time (4.4 million links read, now 60
+  thousand); a package filed by its namespace in an index had the whole index read at each lookup; and a
+  pattern such as `*/include` walked every directory of an archive. Each is answered once, and what
+  follows a link reads a program's headers instead of the whole program.
 - On Windows a read-only file that mcpp writes again is replaced, as on the other systems (openkal-windows
   0.24.6). An `mcpp.lock` its owner made read-only is still refused.
 - An upgrade of mcpp installs no okrun for a registry whose entry is 0.8.5 or later. The built-in data
@@ -52,6 +58,11 @@
 - `mcpp test --case '<case>/*'` runs a case written since the last run. The pattern was resolved against the
   cases that run had recorded, so a new one was left out, and the command ended with `ok` whether it would
   have passed or not. The recorded cases the pattern does not match are left out instead (SPEC-017 P4).
+- `mcpp test --split auto` divides a case that may not end within the time it states. A case the recorded
+  runs had always divided was run whole now and then, to be measured again, and one of 50 minutes that
+  states 50 was ended (SPEC-017 O10).
+- `mcpp test` runs as many tests at once as mcpp may use processors, where no count is stated. In a container
+  with a quota of two processors it started one for every processor of the machine (docs/04).
 - A registry whose configuration was damaged is mended by the next operation. A file left empty when the
   machine stopped, or with a slip in it, was replaced by the first operation that wrote it with that
   operation's change alone: the indexes were gone, and every later install ended with "not found". What mcpp
@@ -77,6 +88,10 @@
   states nothing (SPEC-011 §6). Two versions of mcpp in one home no longer change the registry's entry back
   and forth, each time under the registry's lock: an entry that serves stands as a release at least as new
   laid it out, and bringing one forward is left to a run that finds the registry free.
+- A step waits for an input that is made again. Where the record of what that input's command read was
+  missing or older than the input, and a module scan was read in the same run, ninja took the input for
+  current and could start the step before it was made (mcpp-community/ninja#4). A directory that two
+  selections build in turn, `mcpp test -p <member>` and the whole workspace, has such records.
 - After the machine stopped during a build, the configuration builds again. The records and outputs of the
   last seconds are empty then, and every build ended with "cannot retire the compiler reservation" or, after
   `mcpp clean`, with "missing or invalid prepared compiler transaction", until `.mcpp/` was removed by hand. A

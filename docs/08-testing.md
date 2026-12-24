@@ -110,7 +110,9 @@ the case without them, so a case no run measured runs once, in it. The cases
 of one case may share what the first of them fills (a cache, a toolchain), and
 every part pays it again: a case is divided once to be measured so, and then
 only while its longest part took at most four fifths of the case run whole
-(each part records the case it divides, `divides`).
+(each part records the case it divides, `divides`). A case measured at more than
+three quarters of the time it states (`timeout`) is always divided, since whole
+it might not end within it (2026.12.23.1+).
 `--split <mode>` states the value for one invocation. A pattern names a program or a part of one as
 the run names it: `mcpp test unit/test_home` (or `home`) runs that file's part.
 

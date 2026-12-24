@@ -150,6 +150,7 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
     // each module: the import edges below read both.
     std::vector<std::size_t> unitPackage;
     std::map<std::string, std::size_t> moduleProvider;
+    mcpp::libs::path_identity::Relatives places;
     for (auto& cu : ctx.plan.compileUnits) {
         // Longest matching root wins. Package roots can nest — a workspace
         // member lives under the workspace root, and a path dependency's tree
@@ -165,14 +166,11 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
         std::size_t bestLen = 0;
         std::string bestRel;
         for (std::size_t p = 0; p < state.packages.size(); ++p) {
-            std::error_code ec;
-            auto rel = std::filesystem::relative(cu.source, state.packages[p].root, ec);
-            if (ec || rel.empty()) continue;
-            auto rels = rel.generic_string();
-            if (rels.starts_with("..")) continue;
+            const auto rel = places.beneath(cu.source, state.packages[p].root);
+            if (!rel) continue;
             auto len = state.packages[p].root.generic_string().size();
             if (best == state.packages.size() || len > bestLen) {
-                best = p; bestLen = len; bestRel = std::move(rels);
+                best = p; bestLen = len; bestRel = rel->generic_string();
             }
         }
         unitPackage.push_back(best);

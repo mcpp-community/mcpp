@@ -1080,6 +1080,7 @@ import mcpp.pack.prebuilt;   // is_distribution_package — a shipped shared lib
 import mcpp.runtime.env_contract;
 import mcpp.provider.select;
 import mcpp.diag;
+import mcpp.libs.contents;
 import mcpp.libs.path_identity;
 
 namespace mcpp::build {
@@ -2183,8 +2184,7 @@ std::string compiled_lines(std::string_view code) {
 bool source_defines_main(const std::filesystem::path& src) {
     std::ifstream is(src);
     if (!is) return false;
-    std::string raw((std::istreambuf_iterator<char>(is)),
-                    std::istreambuf_iterator<char>());
+    const std::string raw = mcpp::libs::contents(is);
     std::string code;
     code.reserve(raw.size());
     enum State { Normal, Line, Block, Str, Chr, RawStr } st = Normal;
@@ -2716,16 +2716,14 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // `container_of` keeps the distinction `owner_of` folds away: no package
     // contains the source at all. The object address of a source outside its
     // declaring package needs it (see `outside_prefix` below).
+    mcpp::libs::path_identity::Relatives places;
     auto container_of = [&](const std::filesystem::path& src)
         -> std::optional<std::size_t> {
         std::size_t best = 0;
         std::size_t bestLen = 0;
         bool found = false;
         for (std::size_t p = 0; p < packages.size(); ++p) {
-            std::error_code ec;
-            auto rel = std::filesystem::relative(src, packages[p].root, ec);
-            if (ec || rel.empty()) continue;
-            if (rel.generic_string().starts_with("..")) continue;
+            if (!places.beneath(src, packages[p].root)) continue;
             auto len = packages[p].root.generic_string().size();
             // Equal roots are a workspace plan's virtual root and the rooted
             // workspace's own package, which owns the sources (§15).
@@ -2860,16 +2858,11 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         // member's directory had one address under `-p` and another under
         // `--workspace`. The workspace's directory is the same in every
         // selection.
-        if (manifest.package.virtualRoot) {
-            std::error_code ec;
-            auto rel = std::filesystem::relative(src, projectRoot, ec);
-            if (!ec && !rel.empty() && !rel.generic_string().starts_with(".."))
-                return std::filesystem::path("__ws") / safe_object_prefix({}, rel.parent_path());
-        }
+        if (manifest.package.virtualRoot)
+            if (auto rel = places.beneath(src, projectRoot))
+                return std::filesystem::path("__ws") / safe_object_prefix({}, rel->parent_path());
         if (auto c = container_of(src)) {
-            std::error_code ec;
-            auto rel = std::filesystem::relative(src, packages[*c].root, ec);
-            if (!ec && !rel.empty())
+            if (auto rel = places.relative(src, packages[*c].root); !rel.empty())
                 return std::filesystem::path("__pkg")
                      / sanitize(qualified_package_name(packages[*c].manifest))
                      / safe_object_prefix({}, rel.parent_path());
@@ -3461,10 +3454,12 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // whole graph.
     // Asked when a link is formed, of the units planned by then: a program's
     // own main unit is planned just before its link.
+    std::map<std::string, std::size_t> provider;   // module -> the first unit that provides it
+    std::size_t unitsRead = 0;                      // of the units, which are only ever appended
     auto import_providers = [&](std::size_t packageIndex, std::set<std::size_t>& out) {
-        std::map<std::string, const CompileUnit*> provider;
-        for (auto const& cu : plan.compileUnits)
-            if (!cu.providesModule.empty()) provider.emplace(cu.providesModule, &cu);
+        for (; unitsRead < plan.compileUnits.size(); ++unitsRead)
+            if (auto const& module = plan.compileUnits[unitsRead].providesModule; !module.empty())
+                provider.emplace(module, unitsRead);
         const auto name = qualified_package_name(packages[packageIndex].manifest);
         std::set<std::string> seen;
         std::vector<std::string> work;
@@ -3475,9 +3470,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             work.pop_back();
             const auto it = provider.find(module);
             if (!seen.insert(module).second || it == provider.end()) continue;
-            if (auto p = packageIndexByName.find(it->second->packageName); p != packageIndexByName.end())
+            auto const& unit = plan.compileUnits[it->second];
+            if (auto p = packageIndexByName.find(unit.packageName); p != packageIndexByName.end())
                 out.insert(p->second);
-            work.insert(work.end(), it->second->imports.begin(), it->second->imports.end());
+            work.insert(work.end(), unit.imports.begin(), unit.imports.end());
         }
     };
     // Kept while no unit is planned beside them: a workspace's test programs

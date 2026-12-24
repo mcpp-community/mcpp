@@ -710,6 +710,39 @@ cxxflags = ["-fno-plt"]
             expect(fatal(budget > 1)) << "C: one compiler at a time on a machine with room: " << lines[0];
     };
 
+    "a build runs as many commands at once as the processors it may use give"_test[s::gcc] = [] {
+        // docs/04 "Build concurrency": with no count stated, two commands more than the processors mcpp may use (its
+        // affinity, its group's quota); of one processor, two. A library's own count, which decides when it is
+        // compiled what it asks the system, ran as many as the machine's 32 in the form built with libc++.
+        if (!s::on_path("taskset")) skip("no taskset, which gives a program one processor");
+        s::project app({{"mcpp.toml", "[package]\nname    = \"few\"\nversion = \"0.1.0\"\n"},
+                        {"src/main.c", "int main(void) { return 0; }\n"}});
+        for (int i = 0; i < 24; ++i) app.write(std::format("src/u{}.c", i), std::format("int u{}(void) {{ return {}; }}\n", i, i));
+        const auto status = s::read_file("/proc/self/status");
+        std::smatch first;
+        expect(fatal(std::regex_search(status, first, std::regex(R"(Cpus_allowed_list:\s*(\d+))")))) << status;
+        const auto r = app.mcpp({"build", "--verbose", "--no-cache"},
+                                {.env = {{"MCPP_JOBS", std::nullopt}}, .wrap = {"taskset", "-c", first[1].str()}});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto machine = s::lines_with(s::text(r), "machine: ");
+        if (!machine.empty() && e2e::contains(machine[0], "(the stated job count)"))
+            skip("the machine's config.toml states a job count");
+        // The log's first two columns: when a step began and ended, on the one run's clock.
+        const auto log = s::find_file(app.at("target"), ".ninja_log");
+        expect(fatal(log.has_value())) << "no .ninja_log";
+        std::vector<std::pair<long, int>> moments;
+        std::istringstream steps(s::read_file(*log));
+        for (std::string step; std::getline(steps, step);) {
+            long begun = 0, ended = 0;
+            if (step.starts_with('#') || !(std::istringstream(step) >> begun >> ended) || begun == ended) continue;
+            moments.insert(moments.end(), {{begun, 1}, {ended, -1}});
+        }
+        std::ranges::sort(moments);   // of one moment, the ends first
+        int running = 0, most = 0;
+        for (const auto& [at, by] : moments) most = std::max(most, running += by);
+        expect(most == 2) << most << " commands at once on one processor\n" << s::read_file(*log);
+    };
+
     "1198 the build directory's engine starts without the machine's xlings"_test[s::gcc] = [] {
         // Design 2026-12-21 D10 (mcpp#1114 A4): the graph starts the build directory's engine. An
         // ok image's engine is its runner under the name of its role, `okrun`, and the image beside

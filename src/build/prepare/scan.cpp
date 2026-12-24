@@ -53,6 +53,7 @@ import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.toolchain.post_install;
 import mcpp.log;
+import mcpp.libs.contents;
 import mcpp.invocation;
 
 namespace mcpp::build {
@@ -88,7 +89,7 @@ static void build_private_fragments_as_units(PrepareState& state,
         std::string text;
         {
             std::ifstream in(written, std::ios::binary);
-            text.assign(std::istreambuf_iterator<char>(in), {});
+            text = mcpp::libs::contents(in);
         }
         if (text.find("private") == std::string::npos) continue;
         auto split = source::private_fragment(text, written.generic_string(), policy == source::Fragment::Conservative);
@@ -124,7 +125,7 @@ static void build_private_fragments_as_units(PrepareState& state,
             std::string have;
             {
                 std::ifstream in(file, std::ios::binary);
-                have.assign(std::istreambuf_iterator<char>(in), {});
+                have = mcpp::libs::contents(in);
             }
             if (have == want && fs::exists(file)) return true;
             std::error_code ec;

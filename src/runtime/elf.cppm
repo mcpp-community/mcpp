@@ -399,23 +399,55 @@ std::optional<std::uint32_t> copy_relocation_type(std::uint16_t machine) {
     }
 }
 
-struct Reader {
-    std::vector<unsigned char> bytes;
-
-    // Reads the whole file with one sized read. Filling the vector through
-    // an istreambuf_iterator grows it a byte at a time, which made the
-    // post-link loader check of a test run cost seconds per program.
-    bool load(const std::filesystem::path& file) {
-        std::ifstream input(file, std::ios::binary | std::ios::ate);
-        if (!input) return false;
-        const auto size = input.tellg();
-        if (size < 0) return false;
-        bytes.resize(static_cast<std::size_t>(size));
-        input.seekg(0);
-        if (size == 0) return true;
-        return static_cast<bool>(input.read(
-            reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size)));
+// A FILE READ WHERE IT IS ASKED ABOUT, a block at a time. What says how a program
+// starts -- its headers, its dynamic section, that section's strings -- is a few
+// kilobytes of it, and after every link the program and each library it loads are
+// asked (measured: 56 ms of a build of 1.2 s was the reading of their other bytes).
+class FileBytes {
+public:
+    bool open(const std::filesystem::path& file) {
+        input_.open(file, std::ios::binary | std::ios::ate);
+        const std::streamoff end = input_ ? static_cast<std::streamoff>(input_.tellg()) : -1;
+        if (end < 0) return false;
+        size_ = static_cast<std::uint64_t>(end);
+        return true;
     }
+    std::uint64_t size() const { return size_; }
+    // Within `size()`; a part the system does not give reads as zeros.
+    unsigned char operator[](std::uint64_t off) const {
+        if (!last_ || off / kBlock != at_) {
+            at_ = off / kBlock;
+            last_ = &block(at_);
+        }
+        return static_cast<unsigned char>((*last_)[off % kBlock]);
+    }
+
+private:
+    static constexpr std::uint64_t kBlock = 1 << 16;
+    using Block = std::vector<char>;
+
+    const Block& block(std::uint64_t n) const {
+        auto& b = blocks_[n];
+        if (b.empty()) {
+            b.resize(kBlock);
+            input_.clear();
+            input_.seekg(static_cast<std::streamoff>(n * kBlock));
+            input_.read(b.data(), static_cast<std::streamsize>(std::min(kBlock, size_ - n * kBlock)));
+        }
+        return b;
+    }
+
+    std::uint64_t                         size_ = 0;
+    mutable std::ifstream                 input_;
+    mutable std::map<std::uint64_t, Block> blocks_;
+    mutable std::uint64_t                 at_ = 0;
+    mutable const Block*                  last_ = nullptr;
+};
+
+struct Reader {
+    FileBytes bytes;
+
+    bool load(const std::filesystem::path& file) { return bytes.open(file); }
 
     bool range(std::uint64_t off, std::uint64_t size) const {
         return off <= bytes.size() && size <= bytes.size() - off;

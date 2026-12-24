@@ -50,8 +50,14 @@ std::string case_key(std::string_view program, std::string_view id);
 // `kDivisionGain` of the case whole. With no whole duration in the window (a
 // run of the store's newest that all divided it), it runs whole, to be
 // measured again.
+//
+// A CASE THAT MAY NOT END WITHIN THE TIME IT STATES (`limit`, in the store's
+// milliseconds; 0: none) is divided whatever that costs: from `kWithinLimit` of
+// it on, by the estimate. (Nine cases of 50 minutes together, which state 50, ran whole
+// to be measured again and were ended.)
 inline constexpr double kDivisionGain = 0.8;
-bool division_pays(const History& h, std::string_view program, std::string_view id);
+inline constexpr double kWithinLimit = 0.75;
+bool division_pays(const History& h, std::string_view program, std::string_view id, double limit = 0);
 
 // THE CASES A CASE DECLARES, AS RUNS MEASURED THEM (P3.4: a list does not name
 // them): the innermost below `id` in program `program`, in id order. A runner
@@ -264,7 +270,9 @@ std::string case_key(std::string_view program, std::string_view id) {
     return std::format("{}\n{}", program, id);
 }
 
-bool division_pays(const History& h, std::string_view program, std::string_view id) {
+bool division_pays(const History& h, std::string_view program, std::string_view id, double limit) {
+    const std::array one{std::string(id)};
+    if (limit > 0 && estimate(h, program, one) > kWithinLimit * limit) return true;
     const auto key = case_key(program, id);
     const auto d = h.divided.find(key);
     if (d == h.divided.end()) return true;

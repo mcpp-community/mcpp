@@ -405,6 +405,7 @@ import mcpp.runtime.launch_env;
 import mcpp.build.command_line;
 import mcpp.run;
 import mcpp.build.action_progress;
+import mcpp.libs.contents;
 import mcpp.build.schedule.detach_codegen;
 
 namespace mcpp::build {
@@ -803,8 +804,7 @@ void write_file(const std::filesystem::path& p, std::string_view content) {
     std::error_code ec;
     if (std::filesystem::file_size(p, ec) == content.size() && !ec) {
         std::ifstream is(p, std::ios::binary);
-        std::string prev((std::istreambuf_iterator<char>(is)), {});
-        if (prev == content) return;
+        if (mcpp::libs::contents(is) == content) return;
     }
     std::filesystem::create_directories(p.parent_path());
     std::ofstream os(p);
@@ -1805,6 +1805,8 @@ NinjaRun run_graph(const mcpp::build::graph_run::Graph& graph,
                    mcpp::build::progress::PassKind kind) {
     NinjaRun run;
     const bool verbose = options.verbose;
+    // Every step is shown, by its command; a placement by its description (`STAGE <file>`), its command being mcpp's.
+    options.verbose = verbose && kind != mcpp::build::progress::PassKind::Placement;
     const auto keep = [&](std::string_view line) { run.output.append(line).push_back('\n'); };
     const auto ended = [&](const mcpp::build::graph_run::Outcome& outcome) {
         run.exitCode = outcome.exit_code;

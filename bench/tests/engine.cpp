@@ -40,6 +40,23 @@ std::filesystem::path fixture(const std::filesystem::path& root) {
     return root;
 }
 
+// A program over `packages` path packages of 25 C sources each, planned and never compiled.
+std::filesystem::path wide(const std::filesystem::path& root, int packages) {
+    std::string wanted, called;
+    for (int p = 0; p < packages; ++p) {
+        const auto name = std::format("part{}", p);
+        write(root / name / "mcpp.toml", std::format("[package]\nname    = \"{}\"\nversion = \"0.1.0\"\n\n"
+                                                     "[targets.{}]\nkind = \"lib\"\n", name, name));
+        for (int u = 0; u < 25; ++u)
+            write(root / name / "src" / std::format("unit{}.c", u), std::format("int {}_{}(void) {{ return {}; }}\n", name, u, u));
+        wanted += std::format("{} = {{ path = \"{}\" }}\n", name, name);
+        called += std::format("extern \"C\" int {}_0(void);\n", name);
+    }
+    write(root / "mcpp.toml", std::format("[package]\nname    = \"wide\"\nversion = \"0.1.0\"\n\n[dependencies]\n{}", wanted));
+    write(root / "src/main.cpp", called + "int main() { return part0_0(); }\n");
+    return root;
+}
+
 }  // namespace
 
 // Each command is timed call by call (`bench::each`, mtest 0.8.1+): the median
@@ -74,5 +91,27 @@ Bench engine{"engine", skip_if{under_test().empty(), "MCPP names no mcpp under t
             failed += mcpp(dir, {"build"}) != 0;
         }, o);
         expect(eq(failed, 0)) << "every rebuild succeeded";
+    };
+}};
+
+// WHAT A PLAN ASKS OF EVERY SOURCE FOR EVERY PACKAGE shows in no small project (design 2026-12-22 §13.7). A project four
+// times as large is planned in at most four times the time; before each question was asked once it took six, now two.
+Bench plan{"plan", skip_if{under_test().empty(), "MCPP names no mcpp under test"}, timeout{std::chrono::minutes{10}}, [] {
+    const bench::each_options o{.least = 5, .time = std::chrono::nanoseconds{0}, .warmup = 1, .slowest = 2};
+    const auto planned = [&](std::string_view metric, int packages) {
+        const auto dir = wide(temp_dir() / metric, packages);
+        int failed = 0;
+        const auto took = bench::each(metric, [&](bench::lap& l) {
+            l.pause();
+            std::filesystem::last_write_time(dir / "mcpp.toml", std::filesystem::file_time_type::clock::now());
+            l.resume();
+            failed += mcpp(dir, {"build", "--configure-only"}) != 0;
+        }, o);
+        expect(fatal(eq(failed, 0))) << "every plan of " << dir.string() << " succeeded";
+        return took.p50;
+    };
+    "the plan of a project grows as the project does"_test = [&] {
+        const double some = planned("plan-200-sources", 8), many = planned("plan-800-sources", 32);
+        expect(many <= 4 * some) << std::format("{:.3f} s for 200 sources in 8 packages, {:.3f} s for 800 in 32", some, many);
     };
 }};

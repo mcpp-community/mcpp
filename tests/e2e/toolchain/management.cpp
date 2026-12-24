@@ -433,7 +433,7 @@ main = "src/main.cpp"
         expect(e2e::contains(s::text(host), "no work to do")) << "what mcpp built is not up to date for the ninja program: " << s::text(host);
         out = build(o);
         out = s::text(p.mcpp({"build", "-v"}, none));
-        expect(s::lacks(out, "] ")) << "what the ninja program built is not up to date for mcpp: " << out;
+        expect(!s::has_line(out, R"(^\[\d+/\d+\] )")) << "what the ninja program built is not up to date for mcpp: " << out;
     };
 
     "1138 a binutils stated beside a gcc older than its payload declares is refused"_test[s::gcc][s::elf] = [] {

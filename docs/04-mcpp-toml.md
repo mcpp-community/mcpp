@@ -1290,7 +1290,7 @@ Precedence, and each level describes a different thing:
 | `--jobs` / `MCPP_JOBS` | this invocation |
 | `[build] jobs` (this key) | this project |
 | `[build] default_jobs` in `~/.mcpp/config.toml` | **this machine** |
-| absent, or `0` | say nothing: the backend's own default, and as many compilers at once as `auto` gives (2026.11.7.1+) |
+| absent, or `0` | two commands at once more than the processors mcpp may use, and as many compilers among them as `auto` gives (2026.11.7.1+) |
 
 The per-machine key is the only one of the three that can hold a machine fact.
 `--jobs` must be repeated on every invocation; this key is per-package and
@@ -1300,7 +1300,8 @@ repository. `default_jobs = 0` is what mcpp writes into a fresh config and means
 absent.
 
 `default_jobs` **also bounds `mcpp test`'s concurrency**, where the fallback
-when it is absent is the whole machine rather than a backend default. A test
+when it is absent is the processors mcpp may use, a container's quota among
+what bounds them (2026.12.23.1+; before, every processor of the machine). A test
 runner at ten concurrent processes has the same memory shape as a compile at
 ten, so a machine-wide number applies to both. This is stated because one key
 with two behaviours has to be.

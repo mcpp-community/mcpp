@@ -1135,7 +1135,7 @@ available of 59.4 GiB; budget 16 (bound by the processors); compilers at once 16
 | `--jobs` / `MCPP_JOBS` | 本次调用 |
 | `[build] jobs`（这个键） | 本工程 |
 | `~/.mcpp/config.toml` 里的 `[build] default_jobs` | **本机** |
-| 缺失，或 `0` | 什么都不说：后端自己的默认值，同时运行的编译器数与 `auto` 给出的相同（2026.11.7.1+） |
+| 缺失，或 `0` | 同时运行的命令比 mcpp 可用的处理器多两条，其中编译器数与 `auto` 给出的相同（2026.11.7.1+） |
 
 三者之中，只有按机器设置的那个键能承载一个机器事实。`--jobs` 必须在
 每次调用时重复传入；这个键是按包的，`[workspace.build]` 不会继承它，
@@ -1144,7 +1144,7 @@ available of 59.4 GiB; budget 16 (bound by the processors); compilers at once 16
 配置文件时的取值，含义是「未设置」。
 
 `default_jobs` **也约束 `mcpp test` 的并发度**，它缺失时的回落值是
-整台机器，而不是某个后端的默认值。一次十个并发进程的测试运行，与一次
+mcpp 可用的处理器数，以容器的配额为界（2026.12.23.1+；此前为机器的全部处理器）。一次十个并发进程的测试运行，与一次
 十个并发的编译，内存形状相同，所以一个按机器设置的数字对两者都适用。
 之所以写出这一点，是因为一个键有两种行为，就必须写清楚。
 

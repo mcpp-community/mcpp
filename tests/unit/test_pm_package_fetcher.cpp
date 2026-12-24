@@ -236,6 +236,26 @@ UTest install_failure_diagnostic_preserves_child_error{"PmPackageFetcher/Install
     expect(eq(msg.find("MCPP_VERBOSE"), std::string::npos));
 }};
 
+// SPEC-001 §3.4: a descriptor is found by what it declares, whatever its file is called. What an index declares is
+// read once for the process, and again once its directories changed.
+UTest a_descriptor_filed_by_namespace_is_found{"PmPackageFetcher/ADescriptorFiledByNamespaceIsFound", [] {
+    auto index = make_tempdir("mcpp-index-by-namespace");
+    const auto descriptor = [](std::string_view name) {
+        return std::format("package = {{ namespace = \"acme\", name = \"{}\", mcpp = {{ sources = {{ \"*.c\" }} }} }}\n", name);
+    };
+    const auto found = [&](std::string_view name) {
+        return mcpp::pm::Fetcher::read_xpkg_lua_from_path(index, "acme", name).has_value();
+    };
+    write_file(index / "pkgs" / "acme" / "widget.lua", descriptor("widget"));
+    write_file(index / "pkgs" / "at-the-top.lua", descriptor("top"));
+    expect(found("widget") && found("top") && !found("gadget"));
+    write_file(index / "pkgs" / "tools" / "any-name.lua", descriptor("gadget"));
+    expect(found("gadget")) << "an index that grew is read again";
+    std::filesystem::remove(index / "pkgs" / "acme" / "widget.lua");
+    expect(!found("widget"));
+    std::filesystem::remove_all(index);
+}};
+
 // A tree whose index.toml requires a newer mcpp answers no lookup, and the
 // read prints nothing. The fact is recorded for the message of a run that then
 // fails (unusable_index_hint), which carries the E0006 text itself; a run that

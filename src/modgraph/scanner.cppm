@@ -260,6 +260,7 @@ module :private;
 
 import mcpp.libs.code_text;
 import mcpp.modgraph.glob;
+import mcpp.libs.contents;
 import mcpp.libs.path_identity;
 
 namespace mcpp::modgraph {
@@ -371,8 +372,7 @@ bool is_well_formed_module_name(std::string_view name) {
 // one text differ; the module-name functions of the manifest read the same
 // result (mcpp#963).
 std::string code_text_of(std::istream& is) {
-    std::string text{std::istreambuf_iterator<char>(is), std::istreambuf_iterator<char>()};
-    return mcpp::libs::code_text::read(text).text;
+    return mcpp::libs::code_text::read(mcpp::libs::contents(is)).text;
 }
 
 bool is_module_name_char(char c) {
@@ -454,6 +454,33 @@ std::vector<std::string> expand_braces(std::string_view glob, int depthGuard) {
 
 namespace {
 
+// WHERE A PATTERN CAN MATCH. One without `**` matches at one depth, and every
+// directory above a match matches the pattern's own first segments: a walk for it
+// enters no other. (libgit2's 40 patterns each asked about the 3 329 directories
+// of its archive, of which they name a dozen.)
+class Way {
+public:
+    explicit Way(std::string_view glob)
+        : anywhere_(glob.contains("**") || native_path_from_generic(glob).is_absolute()) {
+        for (auto at = glob.find('/'); at != std::string_view::npos; at = glob.find('/', at + 1))
+            beginnings_.push_back(glob.substr(0, at));
+    }
+    // Whether a match can lie beneath `dir`, a directory of the tree at `root`.
+    bool through(const std::filesystem::path& dir, const std::filesystem::path& root) const {
+        if (anywhere_) return true;
+        const auto depth = static_cast<std::size_t>(std::ranges::distance(dir.lexically_relative(root)));
+        return depth > 0 && depth <= beginnings_.size() && path_matches_glob(dir, root, beginnings_[depth - 1]);
+    }
+    // The directories a walk for it enters, as a key: patterns of one directory share them.
+    std::string key() const {
+        return anywhere_ ? "**" : beginnings_.empty() ? std::string{} : std::string(beginnings_.back());
+    }
+
+private:
+    bool                          anywhere_;
+    std::vector<std::string_view> beginnings_;   // the glob's first segment, its first two, ...
+};
+
 // A directory tree as a glob walk sees it, kept for the process.
 //
 // ONE WALK PER TREE (.agents/docs/2026-09-30-build-wall-time-progress-count-
@@ -462,8 +489,8 @@ namespace {
 // the whole package tree. 127 such patterns, expanded about three times per
 // plan, opened libarchive's 35 directories 13,406 times, and 30,372 directory
 // opens of installed packages preceded the compile of every edited file. A
-// walk is now kept per root and start, and each pattern is matched against the
-// kept list.
+// walk is now kept per root, start and way, and each pattern is matched against
+// the kept list.
 //
 // A KEPT WALK IS CHECKED, NOT TRUSTED. Planning writes files (a build
 // program's output, a descriptor's generated files), so every directory the
@@ -485,7 +512,8 @@ struct TreeListing {
 // mcpp#225: the bounded recursive-directory walk from `start`, with the
 // exclusions and the symlink-cycle guard every glob walk has.
 std::shared_ptr<const TreeListing> walk_tree(const std::filesystem::path& root,
-                                             const std::filesystem::path& start) {
+                                             const std::filesystem::path& start,
+                                             const Way& way) {
     namespace fs = std::filesystem;
     auto listing = std::make_shared<TreeListing>();
     const auto walkedAt = fs::file_time_type::clock::now();
@@ -499,7 +527,11 @@ std::shared_ptr<const TreeListing> walk_tree(const std::filesystem::path& root,
     note_dir(start);
 
     const bool complete = walk_glob_tree(root, start,
-        [&](const fs::path& d) { note_dir(d); return true; },
+        [&](const fs::path& d) {
+            const bool enter = way.through(d, root);
+            if (enter) note_dir(d);
+            return enter;
+        },
         [&](const fs::path& f) {
             auto rel = try_narrow(f.lexically_relative(root));
             // A name the code page cannot spell can never match a glob, and is
@@ -522,17 +554,15 @@ bool listing_current(const TreeListing& listing) {
 }
 
 std::shared_ptr<const TreeListing> tree_listing(const std::filesystem::path& root,
-                                                const std::filesystem::path& start) {
+                                                const std::filesystem::path& start,
+                                                const Way& way) {
     static std::mutex m;
-    static std::map<std::pair<std::filesystem::path, std::filesystem::path>,
+    static std::map<std::tuple<std::filesystem::path, std::filesystem::path, std::string>,
                     std::shared_ptr<const TreeListing>> kept;
     std::lock_guard lock(m);
-    auto key = std::pair{root, start};
-    if (auto it = kept.find(key); it != kept.end() && listing_current(*it->second))
-        return it->second;
-    auto listing = walk_tree(root, start);
-    kept[key] = listing;
-    return listing;
+    auto& at = kept[{root, start, way.key()}];
+    if (!at || !listing_current(*at)) at = walk_tree(root, start, way);
+    return at;
 }
 
 // mcpp#225: the walk for a SINGLE plain glob (no `{` — expand_glob below
@@ -563,7 +593,7 @@ std::vector<std::filesystem::path> expand_glob_one(const std::filesystem::path& 
     if (star != std::string_view::npos && star > 0 && glob[star - 1] == '*'
         && tail.starts_with('/'))
         tail.remove_prefix(1);
-    auto listing = tree_listing(root, start);
+    auto listing = tree_listing(root, start, Way(glob));
     for (auto const& f : listing->files) {
         if (!f.relative) continue;
         if (!tail.empty() && !f.relative->ends_with(tail)) continue;
@@ -634,14 +664,13 @@ std::vector<std::filesystem::path> expand_dir_glob(const std::filesystem::path& 
 
     // Every directory under start, matched against the glob, by the walk the
     // file globs take.
-    out.push_back(root);   // sentinel, always dropped below regardless of value
+    const Way way(glob);
     walk_glob_tree(root, start,
         [&](const std::filesystem::path& d) {
             if (path_matches_glob(d, root, glob)) out.push_back(d);
-            return true;
+            return way.through(d, root);
         },
         [](const std::filesystem::path&) {});
-    out.erase(out.begin());   // drop root sentinel
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
@@ -1218,6 +1247,7 @@ void scan_one_into(ScanResult& result,
 
     const std::set<std::filesystem::path> all_files =
         package_source_files(root, manifest);
+    mcpp::libs::path_identity::Relatives places;
 
     // 0.0.6+: use qualified name (namespace.name) so the validator's
     // "module must be prefixed by package name" check works when the
@@ -1299,7 +1329,7 @@ void scan_one_into(ScanResult& result,
             // mcpp#233: relative to the PACKAGE root (`root`), not the
             // primary project root — a path dependency scans with its own
             // root here.
-            u.relPath        = std::filesystem::relative(f, root);
+            u.relPath        = places.relative(f, root);
             u.packageName    = qualifiedName;
             // What is asserted is audited against the build's own scan; an
             // action unit that declares no module asserts nothing.
@@ -1364,7 +1394,7 @@ void scan_one_into(ScanResult& result,
         }
         // mcpp#233: relative to the PACKAGE root (`root`), matching the
         // scan_overrides branch above.
-        r->relPath = std::filesystem::relative(f, root);
+        r->relPath = places.relative(f, root);
         r->localIncludeDirs = localIncludeDirs;
         r->localIncludeDirsAfter = localIncludeDirsAfter;
         r->packageCflags = packageCflags;
@@ -1684,6 +1714,7 @@ ScanResult scan_packages_p1689(const std::vector<PackageRoot>&     packages,
         // not change where a header is found.
         auto searched = localIncludeDirs;
         searched.insert(searched.end(), systemIncludeDirs.begin(), systemIncludeDirs.end());
+        mcpp::libs::path_identity::Relatives places;
         for (auto const& f : all_files) {
             auto r = mcpp::modgraph::p1689::scan_file(
                 f, p.manifest.package.name, tc, tmpDir,
@@ -1693,7 +1724,7 @@ ScanResult scan_packages_p1689(const std::vector<PackageRoot>&     packages,
                 continue;
             }
             // mcpp#233: same relPath contract as scan_one_into above.
-            r->relPath = std::filesystem::relative(f, p.root);
+            r->relPath = places.relative(f, p.root);
             r->localIncludeDirs = localIncludeDirs;
             r->localIncludeDirsAfter = localIncludeDirsAfter;
             r->localIncludeDirsSystem = systemIncludeDirs;

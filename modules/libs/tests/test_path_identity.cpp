@@ -173,3 +173,21 @@ UTest a_root_is_the_hosts_and_its_own_parent{"PathIdentity/ARootIsTheHostsAndIts
     expect(eq(pi::root(drive).generic_string(), std::string("C:/")));
     expect(eq(pi::root(fs::path("C:/a")).generic_string(), std::string("C:/")));
 }};
+
+// The answers of the standard library's `relative`, of which each asks the links of both paths again.
+UTest the_way_between_many_paths_is_the_librarys{"PathIdentity/TheWayBetweenManyPathsIsTheLibrarys", [] {
+    Tree t;
+    fs::create_directories(t.base / "real-too");
+    pi::Relatives ways;
+    const std::vector<fs::path> dirs{t.base, t.base / "real", t.base / "link", t.base / "real-too", t.base / "none"};
+    const std::vector<fs::path> paths{t.base / "real" / "x", t.base / "real", t.base / "real" / "x" / "new" / "a.cpp",
+                                      t.base / "real-too" / "a.cpp", t.base / "link" / "x", t.base / "none" / "b"};
+    for (auto const& dir : dirs)
+        for (auto const& p : paths) {
+            const auto way = fs::relative(p, dir);
+            expect(eq(ways.relative(p, dir), way)) << p << " from " << dir;
+            const auto beneath = ways.beneath(p, dir);
+            expect(eq(beneath.has_value(), *way.begin() != "..")) << p << " beneath " << dir;
+            if (beneath) expect(eq(*beneath, way));
+        }
+}};

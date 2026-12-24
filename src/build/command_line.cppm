@@ -113,10 +113,8 @@ std::vector<std::string> response_file_words(std::string_view text);
 // word as written (mcpp#931: the files a link's response file names).
 std::vector<std::string> windows_response_file_words(std::string_view text);
 
-// Silent redirect — stdout + stderr → /dev/null (or NUL on Windows), and the
-// error stream alone, for a command a shell reads.
-const std::string_view silent_redirect = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? ">nul 2>&1" : ">/dev/null 2>&1";
-const std::string_view null_redirect   = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "2>nul" : "2>/dev/null";
+// The error stream discarded, for a command a shell reads.
+const std::string_view null_redirect = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "2>nul" : "2>/dev/null";
 
 // ─── The command interpreter of Windows (host-independent, for testing) ────
 //

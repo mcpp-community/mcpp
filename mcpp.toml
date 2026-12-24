@@ -75,7 +75,7 @@ xlings.libxlings = { git = "https://github.com/openxlings/xlings", rev = "e6f0b9
 xlings.dots      = { git = "https://github.com/openxlings/xlings", rev = "e6f0b9572da173fabfab9dfcf3fa3b8e4c0620ee" }
 luban.git        = { git = "https://github.com/luban-os/base.git", rev = "9e145b8f6e2c471c9e7e77dc2469b128664d3b3d" }
 # The ninja that runs mcpp's build graphs, in its process (`import ninja;`, mcpp.build.graph_run).
-mcpplibs.ninja   = { git = "https://github.com/mcpp-community/ninja", rev = "5e5dae308ddbb6083b2631b026a687447a8661d9" }
+mcpplibs.ninja   = { git = "https://github.com/mcpp-community/ninja", rev = "7d92e984c354da1842becbdb1d46357d3337b22d" }
 
 # The packages under modules/, linked into this binary; [workspace] members lets -p and
 # `mcpp test` address them, these path dependencies make them importable.
