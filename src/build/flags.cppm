@@ -942,18 +942,14 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // [build] macos_deployment_target (project default, SwiftPM-style) >
     // empty (toolchain/SDK default).
     //
-    // TARGET-KEYED, NOT HOST-KEYED (#685). `targetIsMacos` asks
+    // TARGET-KEYED, NOT HOST-KEYED (#685). It asks
     // `plan.toolchain.targetTriple` -- the target THIS compile is for --
     // rather than the machine mcpp runs on, so `mcpp build --target
     // aarch64-macos` from a Linux host honours the manifest key instead of
     // the empty answer the old host-gated resolver gave unconditionally on
     // any non-Apple host. Same discriminator `peTarget` below uses.
-    const bool targetIsMacos = [&] {
-        auto t = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
-        return t && t->os == "macos";
-    }();
-    std::string macosDeploymentTarget = mcpp::toolchain::apple::deployment_target(
-        targetIsMacos, plan.manifest.buildConfig.macosDeploymentTarget);
+    std::string macosDeploymentTarget = mcpp::toolchain::apple::deployment_target_of(
+        plan.toolchain.targetTriple, plan.manifest.buildConfig.macosDeploymentTarget);
 
     f.cxxBinary = plan.toolchain.binaryPath;
     f.launcher  = plan.toolchain.launcher;

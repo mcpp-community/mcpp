@@ -1,7 +1,7 @@
 # One number per word: its occurrences in the engine's sources
 # (.github/tools/check_system_names.py). The numbers only fall.
 linux 58
-macos 49
+macos 45
 windows 70
 freebsd 1
 android 19

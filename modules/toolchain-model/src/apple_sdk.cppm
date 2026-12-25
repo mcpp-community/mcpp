@@ -124,6 +124,8 @@ inline constexpr std::string_view default_deployment_target = "14.0";
 // same resolution, or cached std.pcm modules drift from the TUs
 // (config-mismatch / unstaged-module failures observed on macos CI).
 std::string deployment_target(bool targetIsMacos, std::string_view manifestValue);
+// The same of the target a triple names; empty for one that has none or carries it in its triple.
+std::string deployment_target_of(std::string_view targetTriple, std::string_view manifestValue);
 
 } // namespace mcpp::toolchain::apple
 
@@ -132,6 +134,7 @@ module :private;
 import mcpplibs.os.platform;
 import mcpp.invocation;
 import mcpplibs.os.process;
+import mcpp.toolchain.triple;
 
 // mcpp.toolchain.apple_sdk — the implementation: the queries of Apple's own
 // tools.
@@ -318,6 +321,11 @@ std::string deployment_target(bool targetIsMacos, std::string_view manifestValue
     if (!manifestValue.empty())
         return std::string(manifestValue);
     return std::string(default_deployment_target);
+}
+
+std::string deployment_target_of(std::string_view targetTriple, std::string_view manifestValue) {
+    const auto target = mcpp::toolchain::triple::parse(targetTriple);
+    return deployment_target(target && target->os == "macos", manifestValue);
 }
 
 } // namespace mcpp::toolchain::apple

@@ -206,21 +206,27 @@ UTest no_cxx_unit_receives_ac_standard{"CStandardPerPackage/NoCxxUnitReceivesACS
     expect(!has_std(r.cflags["main.cpp"]));
 }};
 
-// cl.exe compiles C in its default mode and takes no C `/std:` from mcpp yet
-// (W3b). Nothing is added to a unit, and every declaring package that has C
-// units is recorded once, so the backend can say so in one line.
-UTest cl_records_what_it_does_not_apply{"CStandardPerPackage/ClRecordsWhatItDoesNotApply", [] {
+// cl.exe has the levels C11 and C17 and its default mode (mcpp#1131). A package that declares one of
+// the two compiles its C units at it, and one that declares nothing keeps the default mode. Of a level
+// cl.exe has not, nothing is added, and each such package that has C units is recorded once, so the
+// backend can say so in one line.
+UTest cl_applies_the_levels_it_has{"CStandardPerPackage/ClAppliesTheLevelsItHas", [] {
     Fixture f;
     f.tc = cl_like();
-    f.rootStandard  = "c11";
-    f.quietStandard = "c17";
+    f.rootStandard  = "c99";
+    f.quietStandard = "c23";
     auto r = plan_for(f);
-    for (auto const& [file, v] : r.cflags)
-        for (auto const& flag : v)
-            expect(!(flag.starts_with("-std=") || flag.starts_with("/std:c")))
-                << file << ": " << flag;
-    expect(eq(r.notApplied, (std::vector<std::string>{"app (c11)", "cdep (gnu11)"})))
-        << "a package with no C units (quiet) is not reported";
+    expect(has(r.cflags["cdep.c"], "/std:c11")) << "gnu11 is not compiled as C11";
+    expect(has(r.cflags["more.c"], "/std:c11"));
+    for (auto const& file : {"app.c", "plain.c", "quiet.cpp", "main.cpp"})
+        for (auto const& flag : r.cflags[file])
+            expect(!(flag.starts_with("-std=") || flag.starts_with("/std:c"))) << file << ": " << flag;
+    expect(eq(r.notApplied, (std::vector<std::string>{"app (c99)"})))
+        << "a package with no C units (quiet) is not reported, nor one whose level cl.exe has";
+    f.rootStandard = "c17";
+    r = plan_for(f);
+    expect(has(r.cflags["app.c"], "/std:c17"));
+    expect(r.notApplied.empty());
 }};
 
 // With no cl.exe in the build, nothing is recorded as unapplied.

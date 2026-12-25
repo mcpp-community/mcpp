@@ -2299,7 +2299,7 @@ int cmd_platform_step(const mcpplibs::cmdline::ParsedArgs& parsed,
         }
         const std::vector<std::string> needed(rest.begin() + 2, rest.end());
         if (auto r = mcpp::build::apply_seal(steps, rest[0], rest[1], needed); !r) {
-            std::println(libc::stderr(), "error: {}", r.error());
+            mcpp::ui::error(r.error());
             return 1;
         }
         return 0;
@@ -2629,7 +2629,7 @@ int cmd_carried_files(const mcpplibs::cmdline::ParsedArgs& parsed) {
     const auto target = mcpp::toolchain::triple::parse(parsed.option_or_empty("target").value());
     const std::filesystem::path output = parsed.option_or_empty("output").value();
     if (!target || output.empty()) {
-        std::println(libc::stderr(), "error: carried-files requires --target and --output");
+        mcpp::ui::error("carried-files requires --target and --output");
         return 2;
     }
     std::vector<mcpp::build::CarriedFile> files;
@@ -2639,7 +2639,7 @@ int cmd_carried_files(const mcpplibs::cmdline::ParsedArgs& parsed) {
                           mcpp::libs::path_identity::opened(file) });
     }
     if (auto r = mcpp::build::write_carried_files(files, *target, mcpp::libs::path_identity::opened(output)); !r) {
-        std::println(libc::stderr(), "error: {}", r.error());
+        mcpp::ui::error(r.error());
         return 1;
     }
     return 0;

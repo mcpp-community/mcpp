@@ -931,12 +931,8 @@ step11_package_std_module_source(PrepareState& state) {
             hopt.cxxFromGraph          = true;
             hopt.appleSdkRoot          = state.tc->base.apple.root;
             // Target-keyed, not host-keyed (#685) — see `min_platform_version`.
-            const bool cAbiTargetIsMacos = [&] {
-                auto cAbiTt = mcpp::toolchain::triple::parse(state.tc->targetTriple);
-                return cAbiTt && cAbiTt->os == "macos";
-            }();
-            hopt.macosDeploymentTarget = mcpp::toolchain::apple::deployment_target(
-                cAbiTargetIsMacos, state.m->buildConfig.macosDeploymentTarget);
+            hopt.macosDeploymentTarget = mcpp::toolchain::apple::deployment_target_of(
+                state.tc->targetTriple, state.m->buildConfig.macosDeploymentTarget);
             auto tokens = mcpp::toolchain::host_compile_tokens(*state.tc, hopt, mcpp::toolchain::no_escape);
             // The scan reads C++ units: the paired system's C++ library too.
             if (auto w = mcpp::toolchain::paired_stdlib_flag(*state.tc); !w.empty()) tokens.push_back(w);
@@ -959,10 +955,9 @@ step11_package_std_module_source(PrepareState& state) {
         // one every unit reads (flags.cppm), and a cross target carries it in
         // its triple instead.
         if (!state.tc->cAbiPrebuilt && state.tc->crossTargetFlag.empty()) {
-            auto tt = mcpp::toolchain::triple::parse(state.tc->targetTriple);
-            const auto floor = mcpp::toolchain::apple::deployment_target(
-                tt && tt->os == "macos", state.m->buildConfig.macosDeploymentTarget);
-            if (tt && tt->os == "macos" && !floor.empty()) {
+            const auto floor = mcpp::toolchain::apple::deployment_target_of(
+                state.tc->targetTriple, state.m->buildConfig.macosDeploymentTarget);
+            if (!floor.empty()) {
                 const auto q = " -mmacosx-version-min=" + floor;
                 if (flags.find(q) == std::string::npos) flags += q;
             }
@@ -1307,21 +1302,15 @@ step11_prebuild_std_module(PrepareState& state, bool needsStdModule) {
         const auto stdCrt = mcpp::toolchain::msvc_abi_crt_word(
             *state.tc, mcpp::toolchain::msvc_wants_static_crt(
                            state.m->buildConfig.linkage, state.m->buildConfig.cxxRuntime));
-        // Whether THIS build's resolved toolchain targets macOS — the same
-        // target-not-host discriminator `min_platform_version` uses, parsed
-        // locally because `tc` (not a `triple::Triple`) is what is in scope
-        // here (#685).
-        const bool stdTargetIsMacos = [&] {
-            auto stdTt = mcpp::toolchain::triple::parse(state.tc->targetTriple);
-            return stdTt && stdTt->os == "macos";
-        }();
+        // Of the target, not of the host (#685), as every unit's.
+        const auto stdDeploymentTarget = mcpp::toolchain::apple::deployment_target_of(
+            state.tc->targetTriple, state.m->buildConfig.macosDeploymentTarget);
         if (state.overrides.describes()) {
             // Described, not compiled: the paths and commands are the ones
             // ensure_built would use, from the one derivation in stdmod.cppm.
             auto described = mcpp::toolchain::describe_std_module(
                 *state.tc, state.m->package.standard, state.stdFlagAndDialect,
-                mcpp::toolchain::apple::deployment_target(
-                    stdTargetIsMacos, state.m->buildConfig.macosDeploymentTarget),
+                stdDeploymentTarget,
                 mcpp::toolchain::default_cache_root(), stdCrt,
                 state.needsStdCompat);
             if (!described) {
@@ -1336,8 +1325,7 @@ step11_prebuild_std_module(PrepareState& state, bool needsStdModule) {
         } else {
             auto sm = mcpp::toolchain::ensure_built(
                 *state.tc, state.m->package.standard, state.stdFlagAndDialect,
-                mcpp::toolchain::apple::deployment_target(
-                    stdTargetIsMacos, state.m->buildConfig.macosDeploymentTarget),
+                stdDeploymentTarget,
                 mcpp::toolchain::default_cache_root(), stdCrt,
                 state.needsStdCompat);
             if (!sm) {
@@ -1374,8 +1362,7 @@ step11_prebuild_std_module(PrepareState& state, bool needsStdModule) {
             // means the description is unavailable for the plan, silently.
             auto described = mcpp::toolchain::describe_std_module(
                 *state.tc, state.m->package.standard, state.stdFlagAndDialect,
-                mcpp::toolchain::apple::deployment_target(
-                    stdTargetIsMacos, state.m->buildConfig.macosDeploymentTarget),
+                stdDeploymentTarget,
                 mcpp::toolchain::default_cache_root(), stdCrt,
                 state.needsStdCompat);
             if (described) state.describedStdModule = std::move(*described);

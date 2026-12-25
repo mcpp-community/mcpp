@@ -1701,6 +1701,8 @@ std::expected<void, std::string>
 step2_use_local_toolchain(PrepareState& state, const mcpp::toolchain::ToolchainSpec& spec);
 std::expected<void, std::string> step2_apply_local_toolchain(PrepareState& state);
 std::expected<void, std::string> step6_toolchain_phase(PrepareState& state);
+// capabilities.cpp: the capabilities, the machine's floors and the ABI the packages require.
+std::expected<void, std::string> step6_capability_binding(PrepareState& state);
 // Which instances each package has, by index (features.cpp): a target instance
 // where ordinary edges reach it from the root, a build-program instance where
 // a `[build-dependencies]` edge reaches it.
