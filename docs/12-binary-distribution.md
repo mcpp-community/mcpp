@@ -397,6 +397,14 @@ or later where it compiles C. A dependency without one is named by
 architecture (two C libraries, two C++ libraries) shows the environment no
 `.pc` and no `.cps`, which `emit xpkg` notes (`emit/two-legs-for-one-system`).
 
+Images are the same file on every system, so one archive of them serves every
+system their runner exists on, and the entry names it for each (2026.12.26.1+).
+A system that has a library of its own in the package is given the archive that
+holds it; pack that system's leg and the images together (`mcpp pack --target
+x86_64-linux-gnu --target x86_64-openkal`). An image that provides interfaces to
+the programs that open it, a plugin, is registered in the environment under
+each of them, `lib/openkal/plugins/<interface>/<package>/`.
+
 Beside it, each leg carries a CPS description,
 `lib/<triple>/cps/<identity>/<identity>.cps`, from the same facts: one
 component named after the package (`archive` or `dylib`, with the import

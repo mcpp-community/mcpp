@@ -23,7 +23,6 @@ struct ReducedRuntime {
     std::map<std::string, std::string>  wanted;
 };
 
-
 // The run-time to carry with a leg's `program`, the images it needs and those
 // the plan carries; nothing where the built one is carried whole: because an
 // image opens another (`oki_open`) and what that one needs is not known, or
@@ -38,10 +37,19 @@ reduced_runtime(const mcpp::build::BuildContext& ctx, const std::filesystem::pat
 // the reason is then empty), or where it does not export a name the images need at its version.
 std::expected<std::optional<std::string>, std::string> carried_whole(const ReducedRuntime& reduced);
 
+// The run-time as the machine provides it to a package that carries none
+// (`--mode system`): the package that has it, held to the latest release an
+// image of the program names something of (`xim:libokrt@>=1.2`; SPEC-014
+// §8.1). Empty where no image of the program needs it.
+std::expected<std::string, std::string>
+runtime_of_machine(const mcpp::build::BuildContext& ctx, const std::filesystem::path& program);
+
 } // namespace mcpp::pack
 
 module :private;
 
+import mcpp.pack;
+import mcpp.pack.distribution;
 import mcpp.run;
 import mcpp.runtime.elf;
 import mcpp.toolchain.model;
@@ -216,6 +224,26 @@ reduced_runtime(const mcpp::build::BuildContext& ctx, const std::filesystem::pat
                        flag("--gc-sections"), flag("--version-script=exports.map") };
     plan.linkUnits.push_back(std::move(unit));
     return reduced;
+}
+
+std::expected<std::string, std::string>
+runtime_of_machine(const mcpp::build::BuildContext& ctx, const std::filesystem::path& program) {
+    auto const& runtime = ctx.plan.builtRuntime.sharedName;
+    const auto name = fs::path(runtime).stem().string();
+    std::string found;
+    for (auto const& image : images_of(program, ctx.plan.carriedImages, runtime)) {
+        const auto facts = elf::inspect_elf_runtime(image);
+        if (!facts || !std::ranges::contains(facts->needed, runtime)) continue;
+        auto ranges = version_ranges(image, ctx.suppliedLibraries);
+        if (!ranges) return std::unexpected(ranges.error());
+        // A run-time whose names have no version node serves with any release.
+        if (found.empty()) found = "xim:" + name;
+        for (auto const& range : *ranges)
+            if (range.starts_with(name + " "))
+                found = found.contains('@') ? distribution::stricter(found, distribution::package_for_range(range))
+                                            : distribution::package_for_range(range);
+    }
+    return found;
 }
 
 } // namespace mcpp::pack

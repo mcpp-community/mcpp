@@ -745,16 +745,26 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
         }
     };
     collect_sealed(ctx.plan, ctx.plan.linkUnits, ctx.outputDir, {});
-    // The reduced run-time each leg carries instead of the built one (SPEC-014 §1.2).
+    // The run-time of each leg (SPEC-014 §1.2): the reduced one it carries instead of the built one, or
+    // the package the machine takes it from.
     std::map<std::filesystem::path, std::filesystem::path> carriedRuntimes;
+    std::map<std::string, std::vector<std::string>> runtimeNeeds;
     auto carry_runtime = [&](mcpp::build::BuildContext& c, const std::filesystem::path& program,
                              const std::string& leg) -> std::expected<void, std::string> {
-        if (opts.mode == mcpp::pack::Mode::None) return {};
+        if (c.plan.builtRuntime.sharedName.empty()) return {};
+        if (opts.mode == mcpp::pack::Mode::None) {
+            auto needed = mcpp::pack::runtime_of_machine(c, program);
+            if (!needed) return std::unexpected(needed.error());
+            const auto triple = mcpp::toolchain::triple::parse(leg.empty() ? c.tc.targetTriple : leg);
+            if (triple && !needed->empty()) runtimeNeeds[triple->str()] = { *needed };
+            return {};
+        }
         // Where the reduced one cannot be made or does not serve, the built one goes, and why is said.
         auto whole = [&](std::string_view said) -> std::expected<void, std::string> {
             if (!said.empty())
-                mcpp::diag::note("pack", std::format("the run-time of {} is carried whole: {}",
-                                                     c.plan.builtRuntime.package, said));
+                mcpp::diag::degraded("pack/run-time",
+                    std::format("the run-time of {} is carried whole: {}", c.plan.builtRuntime.package, said),
+                    "the package holds parts of the run-time that nothing in it uses");
             return {};
         };
         std::string said;
@@ -864,6 +874,7 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
         plan->runtimeName = ctx.plan.builtRuntime.sharedName;
         plan->runtimePackage = ctx.plan.builtRuntime.package;
         plan->carriedRuntimes = std::move(carriedRuntimes);
+        plan->runtimeNeeds = std::move(runtimeNeeds);
     }
     plan->loadedLegs = std::move(loadedLegs);
     plan->sealedImages = std::move(sealedImages);

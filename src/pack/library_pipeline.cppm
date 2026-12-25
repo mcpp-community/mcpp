@@ -82,6 +82,7 @@ import mcpp.fetcher.progress;
 import mcpp.toolchain.model;
 import mcpp.toolchain.apple_sdk;   // the deployment target a leg requires
 import mcpp.pack.digest;
+import mcpp.pack.distribution;
 import mcpp.toolchain.dialect;
 import mcpp.toolchain.registry;
 import mcpp.toolchain.triple;
@@ -164,12 +165,7 @@ void add_entry_dep(std::vector<std::string>& deps, std::string dep) {
 // at its own version where it compiles C++.
 void entry_deps(const mcpp::build::BuildContext& ctx, const std::vector<std::string>& ranges,
                 std::vector<std::string>& deps, std::set<std::string>& without) {
-    for (std::string_view range : ranges) {
-        const auto space = range.find(' ');
-        const auto upper = range.find(' ', space + 1);
-        add_entry_dep(deps, std::format("xim:{}@{}", range.substr(0, space),
-            range.substr(space + 1, upper == range.npos ? range.npos : upper - space - 1)));
-    }
+    for (std::string_view range : ranges) add_entry_dep(deps, mcpp::pack::distribution::package_for_range(range));
     for (auto const& dep : ctx.published.dependencies) {
         if (dep.prebuilt.empty()) { without.insert(dep.name + "@" + dep.version); continue; }
         const auto at = dep.prebuilt.find('@');
@@ -914,6 +910,19 @@ int build_and_pack_library(const std::string& targetName,
         leg->frameworks = ctx->manifest.runtimeConfig.linkIntent.frameworks;
         leg->built      = ctx->tc.label().substr(0, ctx->tc.label().find(" ("));
         leg->ranges     = toolchain_ranges(*ctx, triple, cxxSurface);
+        if (auto t = mcpp::toolchain::triple::parse(triple); t && t->loader_supplies_os()) {
+            auto const& platform = ctx->plan.platform;
+            if (!platform.fields.runner.cmd.empty())
+                leg->runner = std::filesystem::path(platform.fields.runner.cmd.front()).stem().string();
+            leg->runnerHosts = platform.fields.runner.hosts;
+            auto said = shared ? mcpp::pack::said_of_artifact(platform, leg->artifact) : std::string{};
+            if (!said) {
+                mcpp::ui::error(std::format("what {} offers to a program that opens it cannot be read: {}",
+                                            leg->artifact.filename().string(), said.error()));
+                return 1;
+            }
+            leg->provides = mcpp::pack::distribution::interfaces_stated(*said);
+        }
         const auto artifact = leg->artifact;
         plan.legs.push_back(std::move(*leg));
         if (shared && serves_systems(*ctx))

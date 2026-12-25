@@ -99,6 +99,11 @@ struct LibraryLeg {
     std::vector<std::string> frameworks;
     std::string              built;
     std::vector<std::string> ranges;
+    // Of an image: the interfaces it offers a program that opens it, and the
+    // runner of its platform with the systems that runner exists on.
+    std::vector<std::string> provides;
+    std::string              runner;
+    std::vector<std::string> runnerHosts;
 
     // Where its files lie, package-relative.
     std::string files() const { return "lib/" + dir + (beside ? "/shared" : ""); }
@@ -802,8 +807,12 @@ write_package(const LibraryPackPlan& plan)
         pkg.kind = "library";
         pkg.builtWithTree = plan.builtWithTree;
         d::Stated stated;
-        for (auto const& leg : plan.legs)
+        for (auto const& leg : plan.legs) {
             if (std::ranges::find(pkg.legs, leg.triple) == pkg.legs.end()) pkg.legs.push_back(leg.triple);
+            d::add_runs_on(pkg, leg.triple, leg.runner, leg.runnerHosts);
+            if (!leg.provides.empty())
+                stated.provides[leg.files() + "/" + leg.artifact.filename().string()] = leg.provides;
+        }
         pkg.legDeps = plan.legDeps;
         pkg.withoutPrebuilt.assign(plan.withoutPrebuilt.begin(), plan.withoutPrebuilt.end());
         for (auto const& leg : plan.legs)

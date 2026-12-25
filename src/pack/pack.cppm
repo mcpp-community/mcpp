@@ -358,6 +358,9 @@ struct Plan {
     std::string                          runtimeName;
     std::string                          runtimePackage;
     std::map<std::filesystem::path, std::filesystem::path> carriedRuntimes;
+    // Per leg, the package that has the run-time where the machine provides it
+    // (`xim:libokrt@>=1.2`): `--mode system`.
+    std::map<std::string, std::vector<std::string>> runtimeNeeds;
     // The target's platform (SPEC-013): the carrier a self-contained pack of
     // a loaded artifact is built over (§4.7).
     mcpp::platform::Resolved             platform;
@@ -693,6 +696,12 @@ std::vector<std::string> shared_library_floors(const std::filesystem::path& arti
 // the soname (`libx.so.1`, `libx-1.okso`) that carries it.
 std::expected<std::vector<std::string>, std::string>
 version_ranges(const std::filesystem::path& image, const std::vector<std::string>& supplied);
+
+// WHAT THE PLATFORM SAYS OF AN ARTIFACT, by the tool it names for that (SPEC-013
+// §10 `floor`): the release of its runner the artifact needs, and the interfaces
+// it offers to a program that opens it. Empty where the platform names none.
+std::expected<std::string, std::string>
+said_of_artifact(const mcpp::platform::Resolved& platform, const std::filesystem::path& artifact);
 
 } // namespace mcpp::pack
 
@@ -1998,16 +2007,11 @@ std::string runner_needed(const Plan& plan) {
     auto const& runner = plan.platform.fields.runner;
     if (runner.package.empty() || runner.floor.empty() || runner.cmd.empty()) return {};
     const auto name = fs::path(runner.cmd.front()).stem().string();
-    const auto tool = plan.platform.tools.find(runner.floor.front());
     std::string highest, why;
-    if (tool == plan.platform.tools.end()) why = std::format("`{}` is no tool of the platform", runner.floor.front());
     std::error_code ec;
     for (auto it = fs::recursive_directory_iterator(plan.stagingRoot / "lib", ec); why.empty() && !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file(ec) || !is_image(plan, it->path())) continue;
-        std::vector<std::string> argv{tool->second};
-        for (auto const& word : runner.floor | std::views::drop(1))
-            argv.push_back(word == "{}" ? mcpplibs::os::fs::generic_utf8(it->path()) : word);
-        auto answer = detail::run_capture(argv);
+        auto answer = said_of_artifact(plan.platform, it->path());
         if (!answer) why = answer.error();
         else if (auto version = d::floor_stated(*answer, name); !version.empty())
             highest = d::stricter(std::move(highest), std::format("{}@>={}", runner.package, version));
@@ -2043,6 +2047,7 @@ std::expected<void, Error> finalize_tree(const Plan& plan) {
     pkg.legs.push_back(canonical(plan.triple));
     for (auto const& l : plan.loadedLegs) pkg.legs.push_back(l.triple);
     if (plan.targetIsLoaded && plan.opts.mode != Mode::None) pkg.runtime = plan.runtimePackage;
+    pkg.legDeps = plan.runtimeNeeds;
     for (auto const& l : plan.extraSharedLegs) pkg.legs.push_back(l.triple);
     d::Stated stated;
     if (plan.opts.tree) {
@@ -2145,6 +2150,19 @@ std::expected<void, Error> write_container(const Plan& plan) {
 }
 
 } // namespace detail
+
+std::expected<std::string, std::string>
+said_of_artifact(const mcpp::platform::Resolved& platform, const std::filesystem::path& artifact) {
+    auto const& asked = platform.fields.runner.floor;
+    if (asked.empty()) return std::string{};
+    const auto tool = platform.tools.find(asked.front());
+    if (tool == platform.tools.end())
+        return std::unexpected(std::format("`{}` is no tool of the platform", asked.front()));
+    std::vector<std::string> argv{tool->second};
+    for (auto const& word : asked | std::views::drop(1))
+        argv.push_back(word == "{}" ? mcpplibs::os::fs::generic_utf8(artifact) : word);
+    return detail::run_capture(argv);
+}
 
 std::expected<RuntimeDllPlacement, Error>
 place_runtime_dlls(const std::filesystem::path& program,

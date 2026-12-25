@@ -322,6 +322,11 @@ Requires.private: <包的依赖，以其身份为名>
 `emit/no-prebuilt-dependency` 列出。同一系统与架构有两条腿（两个 C 库，或两个 C++ 标准库）的包不向环境给出 `.pc` 与
 `.cps`，`emit xpkg` 说明这一点（`emit/two-legs-for-one-system`）。
 
+镜像在各系统上是同一个文件，因此一个含镜像的归档适用于其运行器存在的每个系统，条目为各系统写出它（2026.12.26.1 起）。
+包中有某个系统自己的库时，该系统取用含有它的归档；把该系统的腿与镜像打在同一个包中（`mcpp pack --target
+x86_64-linux-gnu --target x86_64-openkal`）。向打开它的程序提供接口的镜像，即插件，登记在环境的
+`lib/openkal/plugins/<接口>/<包>/` 之下，每个接口一处。
+
 暂存树的形状是重装该树的发行版格式提供者读取的契约（SPEC-014 §6、§8.1）：树的目录为 `interface/`、`include/`、
 `lib/<三元组>/`（含 `pkgconfig/` 与 `cps/`）、`share/licenses/<包>/`、树根的发布文件、`mcpp.toml` 与
 `mcpp-package.json`；`.pc` 带有 `prefix=${pcfiledir}/../../..` 与 `libdir=${prefix}/lib/<三元组>` 两行，

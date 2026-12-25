@@ -849,6 +849,119 @@ UTest an_entry_names_where_the_package_runs{"PackDistribution/AnEntryNamesWhereT
     expect(ne(d::to_json(a.pkg).find("\"needs\": \"xim:okrun@>=0.9.0\""), std::string::npos));
 }};
 
+// A library's entry (SPEC-014 §8.1). An image serves each system the runner of its platform exists on, as the package
+// states it (`runs_on.with`), and an environment is shown the library of its own system alone.
+namespace {
+d::Asset library_of(std::string file, std::vector<std::string> legs, char digest) {
+    d::Asset a;
+    a.top = file.substr(0, file.find(".tar"));
+    a.file = std::move(file);
+    a.sha256 = std::string(64, digest);
+    a.pkg.name = "units";
+    a.pkg.version = "1.2.0";
+    a.pkg.kind = "library";
+    a.pkg.legs = std::move(legs);
+    for (auto const& leg : a.pkg.legs) {
+        d::add_runs_on(a.pkg, leg, "okrun", { "linux-x86_64", "linux-aarch64", "macos-aarch64", "windows-x86_64" });
+        if (leg.ends_with("-openkal")) a.pkg.legDeps[leg] = { "xim:libokrt@>=1.2" };
+        else if (leg.ends_with("-linux-gnu")) a.pkg.legDeps[leg] = { "xim:glibc@>=2.17" };
+    }
+    return a;
+}
+std::string block_of(const std::string& entry, std::string_view system) {
+    const auto at = entry.find(std::format("        {} = {{\n", system));
+    return at == std::string::npos ? std::string() : entry.substr(at, entry.find("\n        },\n", at) - at);
+}
+}  // namespace
+
+UTest a_library_of_images_serves_every_system_of_its_runner{"PackDistribution/ALibraryOfImagesServesEverySystemOfItsRunner", [] {
+    const auto images = library_of("units-1.2.0-openkal.tar.gz", { "x86_64-openkal", "aarch64-openkal" }, 'a');
+    auto r = d::xpkg_descriptor({ images }, "https://example.org/1.2.0");
+    if (auto&& failed = expect(fatal(bool(r))); !failed) failed << r.error();
+    const std::map<std::string, std::vector<std::string>> served{
+        { "linux", { "aarch64", "x86_64" } }, { "macosx", { "aarch64" } }, { "windows", { "x86_64" } } };
+    for (auto const& [system, archs] : served) {
+        const auto block = block_of(*r, system);
+        for (std::string arch : { "aarch64", "x86_64" })
+            expect(eq(block.contains(std::format("[\"{}\"] = \"{}\"", arch, images.sha256)), std::ranges::contains(archs, arch))) << system << ":\n" << *r;
+        expect(block.contains("url = \"https://example.org/1.2.0/units-1.2.0-openkal.tar.gz\"")) << block;
+        expect(block.contains("deps = { \"xim:libokrt@>=1.2\" }")) << block;
+    }
+    expect(r->contains("\nlocal legs = {}\n")) << *r;
+    expect(r->contains("return library.install(legs)") && r->contains("return library.config(legs)")) << *r;
+
+    // A package that does not say where it runs serves every system.
+    auto silent = images;
+    silent.pkg.runsOnSet = false;
+    r = d::xpkg_descriptor({ silent }, "https://example.org/1.2.0");
+    expect(fatal(bool(r)));
+    expect(block_of(*r, "macosx").contains("[\"x86_64\"]")) << *r;
+}};
+
+UTest a_library_beside_images_is_what_its_system_is_shown{"PackDistribution/ALibraryBesideImagesIsWhatItsSystemIsShown", [] {
+    const auto onLinux = library_of("units-1.2.0-linux.tar.gz", { "x86_64-linux-gnu", "x86_64-openkal", "aarch64-openkal" }, 'b');
+    const auto onWindows = library_of("units-1.2.0-windows.tar.gz", { "x86_64-windows-msvc", "x86_64-openkal", "aarch64-openkal" }, 'c');
+    auto r = d::xpkg_descriptor({ onLinux, onWindows }, "https://example.org/1.2.0");
+    if (auto&& failed = expect(fatal(bool(r))); !failed) failed << r.error();
+    expect(r->contains("local legs = { [\"linux-x86_64\"] = \"lib/x86_64-linux-gnu\", [\"windows-x86_64\"] = \"lib/x86_64-windows-msvc\" }")) << *r;
+    // Each system takes the archive that holds its own library, and what both of its legs need.
+    expect(block_of(*r, "linux").contains(onLinux.sha256) && block_of(*r, "windows").contains(onWindows.sha256)) << *r;
+    expect(block_of(*r, "linux").contains("deps = { \"xim:glibc@>=2.17\", \"xim:libokrt@>=1.2\" }")) << *r;
+    expect(block_of(*r, "linux").contains("[\"aarch64\"] = \"" + onLinux.sha256)) << *r;
+    // One with no library of its own takes the images from the first archive that has them.
+    expect(block_of(*r, "macosx").contains("[\"aarch64\"] = \"" + onLinux.sha256)) << *r;
+
+    // The images apart from a system's library would leave that system without them.
+    const auto alone = library_of("units-1.2.0-linux.tar.gz", { "x86_64-linux-gnu" }, 'd');
+    const auto apart = library_of("units-1.2.0-openkal.tar.gz", { "x86_64-openkal" }, 'e');
+    r = d::xpkg_descriptor({ apart, alone }, "https://example.org/1.2.0");
+    expect(fatal(!r));
+    expect(r.error().contains("pack the legs of both into one")) << r.error();
+}};
+
+UTest a_program_takes_its_run_time_from_the_machine{"PackDistribution/AProgramTakesItsRunTimeFromTheMachine", [] {
+    d::Asset a;
+    a.file = "tool-0.1.0-openkal.tar.gz";
+    a.top = "tool-0.1.0-openkal";
+    a.sha256 = std::string(64, 'f');
+    a.pkg.name = "tool";
+    a.pkg.version = "0.1.0";
+    a.pkg.runner = { "okrun", "{}" };
+    a.pkg.needs = "xim:okrun@>=0.10.0";
+    a.pkg.entry = { { "x86_64", "lib/x86_64/tool.oke" } };
+    auto r = d::xpkg_descriptor({ a }, "https://example.org/0.1.0");
+    expect(fatal(bool(r)));
+    expect(!r->contains("xim.pkgindex.library")) << *r;
+    a.pkg.legDeps["x86_64-openkal"] = { "xim:libokrt@>=1.2" };
+    r = d::xpkg_descriptor({ a }, "https://example.org/0.1.0");
+    if (auto&& failed = expect(fatal(bool(r))); !failed) failed << r.error();
+    expect(block_of(*r, "linux").contains("deps = { \"xim:libokrt@>=1.2\", \"xim:okrun@>=0.10.0\" }")) << *r;
+    expect(r->contains("import(\"xim.pkgindex.library\")\n") && r->contains("    return library.run_time(\"lib/${arch}\")\n")) << *r;
+}};
+
+UTest what_an_image_offers_is_read_from_the_tools_answer_and_recorded{"PackDistribution/WhatAnImageOffersIsReadFromTheToolsAnswerAndRecorded", [] {
+    constexpr std::string_view answer = "architecture  x86_64\nprovides      acme::Filter\nprovides      acme::Tool\nprovides      acme::Filter\nimports       1\n  provides oki_open\n";
+    expect(eq(d::interfaces_stated(answer), std::vector<std::string>{ "acme::Filter", "acme::Tool" }));
+    expect(d::interfaces_stated("okrun         any\n").empty());
+    expect(eq(d::package_for_range("libokrt >=1.2"), std::string("xim:libokrt@>=1.2")));
+    expect(eq(d::package_for_range("glibc >=2.38 <3"), std::string("xim:glibc@>=2.38")));
+
+    Tmp t;
+    write(t.path / "lib/x86_64-openkal/shared/libblur.okso", "an image");
+    d::Package pkg;
+    pkg.name = "blur";
+    pkg.version = "1.0.0";
+    pkg.kind = "library";
+    pkg.legs = { "x86_64-openkal" };
+    d::Stated stated;
+    stated.provides["lib/x86_64-openkal/shared/libblur.okso"] = { "acme::Filter" };
+    expect(fatal(bool(d::describe(t.path, pkg, stated))));
+    const auto read = d::read(t.path);
+    if (auto&& failed = expect(fatal(bool(read))); !failed) failed << read.error();
+    expect(fatal(eq(read->files.size(), std::size_t{1})));
+    expect(eq(read->files.front().provides, std::vector<std::string>{ "acme::Filter" }));
+}};
+
 UTest the_release_an_image_needs_is_read_from_the_tools_answer{"PackDistribution/TheReleaseAnImageNeedsIsReadFromTheToolsAnswer", [] {
     constexpr std::string_view answer = "architecture  x86_64\nopenkal       0.27.3 (kal_x)\nokrun         >=0.9.0 (kal_y is a replaced name)\nimports       1\n  okrun\n";
     expect(eq(d::floor_stated(answer, "okrun"), std::string("0.9.0")));
