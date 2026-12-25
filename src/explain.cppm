@@ -173,7 +173,7 @@ constexpr Entry kEntries[] = {
              "Build on a host that serves the target, add the package that supplies its\n"
              "system, or choose another target."},
     {"capability-pin", Kind::Reason,
-             "the row's toolchain is a capability, not a preference",
+             "the row's toolchain is a capability, not a preference; also cl.exe, named for a target of another ABI than Windows' MSVC",
              "The row needs the toolchain it names. `mcpp why toolchain` shows it; build\n"
              "with that toolchain."},
     {"managed-only", Kind::Reason,

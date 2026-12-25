@@ -51,7 +51,7 @@ enum class Code {
     CompilerRequirementConflict,
     TierPlanned,           // the row exists in the vocabulary, nothing is wired
     HostCannotServe,       // no payload here, and no graph supplied the system
-    CapabilityPin,         // the row's toolchain is a capability, not a preference
+    CapabilityPin,         // the row's toolchain is a capability, not a preference; or cl.exe for another ABI
     ConventionUnreplaced,  // the convention was overridden and nothing replaced it
     OsMismatch,            // requested and resolved triples name different systems
     LayerRequirement,      // a package requires a layer the resolution did not give it
