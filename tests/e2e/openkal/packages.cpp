@@ -61,6 +61,27 @@ void write_mathkit(const fs::path& dir) {
                                       "int length(const char* text) { return static_cast<int>(std::string(text).size()); }\n}\n"}});
 }
 
+// A shared library of a C interface, one function annotated and one not.
+void write_api(const fs::path& dir) {
+    s::project(dir, {{"mcpp.toml", std::format("[package]\nname    = \"api\"\nversion = \"0.1.0\"\n\n[targets.api]\nkind = \"shared\"\n\n{}", no_layers)},
+                     {"src/api.c", "__attribute__((visibility(\"default\"))) int api_answer(void) { return 42; }\n"
+                                   "int api_inner(void) { return 7; }\n"}});
+}
+
+// An image with no C library that calls `api_answer` of a shared image and writes what it returned.
+constexpr std::string_view api_main = R"(typedef unsigned long u;
+struct kal_stream { u h; };
+struct kal_stream kal_stdout(void);
+long kal_stream_write(struct kal_stream, const void*, u);
+unsigned long __stack_chk_guard;
+__attribute__((noreturn)) void __stack_chk_fail(void) { __builtin_trap(); }
+int api_answer(void);
+int ok_main(void) {
+    kal_stream_write(kal_stdout(), api_answer() == 42 ? "carried: 42\n" : "carried: no\n", 12);
+    return 0;
+}
+)";
+
 // A tool of the llvm payload of the home the tests build in.
 fs::path llvm_tool(std::string_view name) {
     auto found = s::glob(s::shared_home() / "registry/data/xpkgs/xim-x-llvm", std::format("*/bin/{}", name));
@@ -165,6 +186,30 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         r = app.mcpp({"pack", "--target", target, "--mode", "vendored", "--no-strip", "--pkg-format", "dir", "-o", (tmp / "kept").string()});
         expect(fatal(e2e::succeeded(r))) << "pack --no-strip failed\n" << s::text(r);
         expect(has_symbol_table(tmp / "kept/lib" / host_arch / "app.oke")) << "--no-strip stripped the image";
+    };
+
+    "1204 a carried shared image is sealed against and placed beside the program"_test[s::llvm] = [] {
+        // A package carries a shared image as a file its link statement names. The image's seal
+        // is given it, and the program finds it beside itself: an image has no run path.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_api(tmp / "api");
+        auto r = s::mcpp({"build", "--target", target}, tmp / "api");
+        expect(fatal(e2e::succeeded(r))) << "the shared library did not build\n" << s::text(r);
+        const auto image = first(tmp / "api/target", target + "/*/bin/libapi.okso");
+        expect(fatal(image.has_value())) << "no libapi.okso\n" << s::text(r);
+
+        s::project carrier(tmp / "carrier", {{"mcpp.toml", "[package]\nname    = \"carrier\"\nversion = \"0.1.0\"\n\n[targets.carrier]\nkind = \"lib\"\n\n"
+                                                           "[build]\nsources = []\n\n[runtime]\nlibraries = [\"lib/libapi.okso\"]\n"}});
+        fs::create_directories(carrier.at("lib"));
+        fs::copy_file(*image, carrier.at("lib/libapi.okso"));
+        s::project app(tmp / "app", {{"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"
+                                                               "[dependencies]\ncarrier = {{ path = \"../carrier\" }}\n\n{}", no_layers)},
+                                     {"src/main.c", api_main}});
+        r = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the image did not link, seal or run\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "carried: 42")) << s::text(r);
+        expect(first(app.at("target"), target + "/*/bin/libapi.okso").has_value()) << "the image was not placed beside the program";
     };
 }};
 

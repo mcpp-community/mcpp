@@ -23,6 +23,8 @@
 - A sealed image is no longer stripped by `mcpp pack` after its seal: the package strips what the
   linker wrote and seals that, for a library as for a program (SPEC-013 §9.3). A stripped image
   of a shared library package was refused by the loader, and programs were not stripped.
+- A shared image that a dependency package carries is part of the seal's `{needed}`, and is placed
+  beside the programs where no run-time search path is written (SPEC-013 §9.3).
 
 ## [2026.12.24.1] - 2026-12-24
 

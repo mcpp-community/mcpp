@@ -806,6 +806,12 @@ struct BuildPlan {
         }
     };
     std::vector<DeployFile>            runtimeDeployFiles;
+    // The shared images that packages of the set carry as files their link
+    // statements name, on a platform that seals an image or links without a
+    // run path (SPEC-013 §4.6). A seal step's `{needed}` holds them beside the
+    // shared libraries this plan builds, and a direct link's programs have
+    // them placed beside them.
+    std::vector<std::filesystem::path> carriedImages;
     // Aggregated host-runtime requirements from dependency packages'
     // [runtime] metadata. Capability/provider-driven — no platform special-casing
     // in mcpp: providers (e.g. compat.glx-runtime) declare these per platform.
@@ -842,6 +848,7 @@ struct BuildPlan {
         std::vector<mcpp::manifest::RuntimeArtifact>    runtimeArtifacts;
         mcpp::manifest::LinkIntent       linkIntent;
         std::vector<DeployFile>          runtimeDeployFiles;
+        std::vector<std::filesystem::path> carriedImages;
         std::vector<DlopenRequirement>   runtimeDlopenLibs;
         std::vector<std::string>         runtimeCapabilities;
         std::vector<RuntimeCapabilityProvider> runtimeProviders;
@@ -1077,6 +1084,8 @@ import mcpp.toolchain.dialect;
 import mcpp.toolchain.linkmodel;
 import mcpp.toolchain.triple;
 import mcpp.pack.prebuilt;   // is_distribution_package — a shipped shared lib is not rebuilt
+import mcpp.build.linked_files; // the images a package carries
+import mcpp.runtime.elf;       // the name such an image is needed by
 import mcpp.runtime.env_contract;
 import mcpp.provider.select;
 import mcpp.diag;
@@ -1093,6 +1102,7 @@ void swap_link_group(BuildPlan& plan, BuildPlan::LinkGroup& g) {
     std::swap(plan.runtimeArtifacts, g.runtimeArtifacts);
     std::swap(plan.linkIntent, g.linkIntent);
     std::swap(plan.runtimeDeployFiles, g.runtimeDeployFiles);
+    std::swap(plan.carriedImages, g.carriedImages);
     std::swap(plan.runtimeDlopenLibs, g.runtimeDlopenLibs);
     std::swap(plan.runtimeCapabilities, g.runtimeCapabilities);
     std::swap(plan.runtimeProviders, g.runtimeProviders);
@@ -2600,6 +2610,29 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         }
         for (auto const& entry : out.linkIntent.deploy) {
             add_deploy(entry.from, entry.to, entry.name);
+        }
+        // A SHARED IMAGE A PACKAGE CARRIES (design 2026-12-25, M19). The seal
+        // checks an image against every image it needs, and a platform that
+        // links with ld.lld itself writes no run path, so the loader finds
+        // such an image beside the program. Placed under the name the image
+        // is needed by.
+        const bool directLink = platform && platform->active
+                             && platform->fields.link.driver.value == "lld";
+        const bool sealed = platform && platform->active && !platform->fields.link.seal.empty();
+        if ((directLink || sealed) && naming.sharedLibPrefixSet) {
+            for (auto const& pkg : pkgs) {
+                if (pkg.buildTimeOnly) continue;
+                for (auto const& file : mcpp::build::linked_files(pkg.manifest, pkg.root)) {
+                    if (!file.filename().string().ends_with(naming.sharedLibExt)) continue;
+                    if (std::ranges::find(out.carriedImages, file) != out.carriedImages.end())
+                        continue;
+                    out.carriedImages.push_back(file);
+                    if (!directLink) continue;
+                    const auto facts = mcpp::runtime::elf::inspect_elf_runtime(file);
+                    add_deploy(file, {}, facts ? std::string_view(facts->soname)
+                                               : std::string_view{});
+                }
+            }
         }
         // A DLL found in a runtime search directory is a DERIVED candidate
         // (SPEC-007 R4.3). The plan lists it and does not decide: which file sits

@@ -103,7 +103,8 @@ Seal seal_of(const BuildPlan& plan, const LinkUnit& lu) {
     if (lu.kind == LinkUnit::StaticLibrary) return seal;
     seal.steps = seal_steps(plan);
     if (seal.empty()) return seal;
-    // The shared libraries of this plan that the unit's link names.
+    // The shared libraries of this plan that the unit's link names, then the
+    // shared images its packages carry.
     std::set<std::filesystem::path> shared;
     for (auto const& unit : plan.linkUnits)
         if (unit.kind == LinkUnit::SharedLibrary) shared.insert(unit.output);
@@ -112,6 +113,10 @@ Seal seal_of(const BuildPlan& plan, const LinkUnit& lu) {
     };
     for (auto const& o : lu.objects) own(o);
     for (auto const& o : lu.implicitInputs) own(o);
+    for (auto const& image : lu.linkGroup >= 0
+             ? plan.linkGroups[static_cast<std::size_t>(lu.linkGroup)].carriedImages
+             : plan.carriedImages)
+        seal.needed.push_back(image);
     return seal;
 }
 

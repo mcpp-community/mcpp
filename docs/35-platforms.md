@@ -360,6 +360,9 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   `driver = "lld"`, a dependency's `[build] ldflags` (`-Wl,` written as the
   words it carries), `link_library_dirs` and `libraries` reach the `ld.lld`
   line. No run-time search path is written.
+- **Images that packages carry** (2026.12.26.1+). A shared image that a
+  dependency's link statement names, with the suffix of `shared`, is part of
+  `{needed}`; with `driver = "lld"` it is also placed beside the programs.
 - **A sealed image is not stripped** (2026.12.26.1+). `mcpp pack` strips what
   the linker wrote and seals that; `--no-strip` packs the built image.
 - **`soname` and `shared`.** A `soname` in the ELF `.so` form is not used where
