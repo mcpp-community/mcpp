@@ -12,6 +12,8 @@ import mcpp.toolchain.platform;
 import mcpp.targetside;
 import mcpp.version_req;
 import mcpp.libs.json_fields;
+import mcpp.libs.toml;
+import mcpp.manifest.xlings_tools;
 
 export namespace mcpp::manifest {
 
@@ -310,6 +312,7 @@ inline constexpr std::string_view kKnownXpkgKeys[] = {
     "linux", "macosx", "modules", "provides", "requires", "runtime",
     "scan_overrides",
     "schema", "sources", "standard", "target_cfg", "targets", "windows",
+    "xlings", "feature-xlings",
     "license_files", "agent_skill_doc",
     // The per-platform blocks of the rows that read their own (design
     // 2026-10-29 §5.1): the Web, Apple's phones, ok images, bare metal.
@@ -660,6 +663,52 @@ std::string lua_value_as_json(LuaCursor& cur) {
         if (cur.pos == value) break;   // no value: the text is no Lua
     }
     return object ? "{" + out + "}" : "[" + out + "]";
+}
+
+// The value at the cursor as mcpp.toml's reader gives one, for a table that both files state.
+mcpp::libs::toml::Value lua_value_as_toml(LuaCursor& cur) {
+    if (cur.at_string_start()) return cur.read_string();
+    if (!cur.consume('{')) {
+        const auto word = cur.read_bareword();
+        if (word == "true" || word == "false") return word == "true";
+        std::int64_t number = 0;
+        const auto [end, failed] = std::from_chars(word.data(), word.data() + word.size(), number);
+        if (failed == std::errc{} && end == word.data() + word.size()) return number;
+        return {};
+    }
+    mcpp::libs::toml::Table table;
+    mcpp::libs::toml::Array array;
+    while (!cur.consume('}') && !cur.eof()) {
+        const auto at = cur.pos;
+        const auto key = cur.read_key();
+        const bool keyed = !key.empty() && cur.consume('=');
+        if (!keyed) cur.pos = at;
+        const auto value = cur.pos;
+        auto read = lua_value_as_toml(cur);
+        if (cur.pos == value) break;   // no value: the text is no Lua
+        if (keyed) table.insert_or_assign(key, std::move(read));
+        else array.push_back(std::move(read));
+    }
+    if (table.empty() && !array.empty()) return array;
+    return table;
+}
+
+// `xlings` of a segment: `[xlings]` of a manifest, as far as a package of an index states one ---
+// the packages its build uses. The environment and the overrides are a project's.
+std::expected<void, std::string>
+read_descriptor_xlings(const mcpp::libs::toml::Value& value, XlingsConfig& out) {
+    if (!value.is_table()) return std::unexpected("`xlings` must be a table");
+    for (auto const& [key, packages] : value.as_table()) {
+        if ((key != "dependencies" && key != "workspace") || !packages.is_table())
+            return std::unexpected(std::format("`xlings` of an index descriptor states `dependencies`, a table of "
+                                               "package = version; it does not take '{}'", key));
+        if (!out.table.empty() && out.table != key)
+            return std::unexpected("`xlings.dependencies` and `xlings.workspace` are one table under two names; "
+                                   "write every entry under `xlings.dependencies`");
+        out.table = key;
+        if (auto r = read_xlings_packages(packages.as_table(), std::format("xlings.{}", key), out); !r) return r;
+    }
+    return {};
 }
 
 // The non-negative integer bound to `wantedKey` at the top level of `body`,
@@ -1721,6 +1770,7 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
     m.language.importStd  = true;
 
     std::string stated;   // `standard`
+    std::vector<mcpp::libs::toml::Value> featureTools;   // `feature-xlings`, read once the features are
     LuaCursor cur { body };
     cur.skip_ws_and_comments();
 
@@ -2887,6 +2937,15 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
             // spelling here is a known key: skip the table itself.
             if (cur.peek() == '{') cur.skip_table();
         }
+        else if (key == "xlings") {
+            if (auto r = read_descriptor_xlings(lua_value_as_toml(cur), m.xlings); !r)
+                return std::unexpected(ManifestError{r.error(), m.sourcePath, 0, 0});
+        }
+        else if (key == "feature-xlings") {
+            featureTools.push_back(lua_value_as_toml(cur));
+            if (!featureTools.back().is_table())
+                return std::unexpected(ManifestError{"`feature-xlings` must be a table of features", m.sourcePath, 0, 0});
+        }
         else if (key == "requires_abi") {
             // `requires_abi = { threads = true }` -- see
             // Manifest::requiresAbiThreads. An older mcpp skips an unknown
@@ -2972,6 +3031,10 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
     if (!stated.empty())
         if (auto own = state_standard(m, stated); !own)
             return std::unexpected(ManifestError{own.error(), m.sourcePath, 0, 0});
+
+    for (auto const& tools : featureTools)
+        if (auto r = read_feature_xlings(tools.as_table(), m); !r)
+            return std::unexpected(ManifestError{r.error(), m.sourcePath, 0, 0});
 
     // `c-environment = "platform"` is INFERRED for a `mcpp:kernel-abi=<impl>`
     // provider — see the identical block, and its full reasoning, in

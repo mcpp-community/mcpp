@@ -29,5 +29,6 @@ export import mcpp.manifest.platform_providers;
 export import mcpp.manifest.key_registry;
 export import mcpp.manifest.dependency_tables;
 export import mcpp.manifest.distribution;
+export import mcpp.manifest.xlings_tools;
 export import mcpp.pm.compat.workspace_position;
 export import mcpp.pm.compat.registry;

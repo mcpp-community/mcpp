@@ -127,6 +127,11 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         // silently dropped (resolution honors them per-edge; activation did not).
         std::vector<std::string> requestedFeatures;
         bool defaultFeatures = true;
+        // Of those requests: the features of the consumer that make each, and
+        // the ones that bring the edge (`DependencySpec::askedBy`,
+        // `broughtBy`); read through `InstanceRequests`.
+        std::map<std::string, std::vector<std::string>> askedBy;
+        std::vector<std::string> broughtBy;
         // #355: HOST tools this consumer asked the dependency for. Aggregated
         // off the edge graph exactly like requestedFeatures — a transitive
         // consumer's request must not be silently dropped, which is the
@@ -1482,6 +1487,29 @@ std::vector<std::string> layer_conditional_requires(const mcpp::manifest::Manife
 std::vector<std::string> feature_closure(const mcpp::manifest::Manifest& pm,
                                          const std::vector<std::string>& requested,
                                          bool seedDefault = true);
+
+// WHAT ONE INSTANCE OF A PACKAGE ASKS OF ITS DEPENDENCIES (mcpp#1134). A package
+// has a set of features of its own in the target's graph and in a build
+// program's (mcpp#797), and the resolution merges the `[feature-deps]` and the
+// forwards of the features either turns on into its one table. An instance asks
+// what its own features ask: a rule library that wants `lib` with a feature
+// turned on that feature's requests in the program that is built as well.
+class InstanceRequests {
+public:
+    // Whether an edge's consumer has the instance: the target's, or a build program's.
+    using Serves = std::function<bool(const DependencyEdge&, bool buildProgram)>;
+    InstanceRequests(const PrepareState& state, Serves serves);
+    // The edge is one the instance has; it asks for `feature` there.
+    bool has(const DependencyEdge& edge, bool buildProgram);
+    bool asks(const DependencyEdge& edge, const std::string& feature, bool buildProgram);
+private:
+    bool any_on(const DependencyEdge& edge, const std::vector<std::string>& features, bool buildProgram);
+    const std::set<std::string>& on(std::size_t package, bool buildProgram);
+    const PrepareState& state_;
+    Serves serves_;
+    std::vector<std::vector<std::size_t>> incoming_;   // by dependency
+    std::map<std::pair<std::size_t, bool>, std::set<std::string>> on_;
+};
 bool is_std_module(std::string_view name);
 bool graph_or_targets_import_std(const mcpp::modgraph::Graph& graph,
                                  const mcpp::manifest::Manifest& manifest,

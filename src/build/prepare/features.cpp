@@ -76,36 +76,90 @@ namespace mcpp::build {
 // function of PrepareState&, the same treatment #719 gave every closure
 // that a later phase needed.
 
+InstanceRequests::InstanceRequests(const PrepareState& state, Serves serves)
+    : state_(state), serves_(std::move(serves)), incoming_(state.packages.size()) {
+    for (std::size_t i = 0; i < state.dependencyEdges.size(); ++i)
+        if (const auto d = state.dependencyEdges[i].dependencyPackageIndex; d < incoming_.size())
+            incoming_[d].push_back(i);
+}
+
+bool InstanceRequests::has(const DependencyEdge& edge, bool buildProgram) {
+    return serves_(edge, buildProgram) && any_on(edge, edge.broughtBy, buildProgram);
+}
+
+bool InstanceRequests::asks(const DependencyEdge& edge, const std::string& feature, bool buildProgram) {
+    const auto by = edge.askedBy.find(feature);
+    return by == edge.askedBy.end() || any_on(edge, by->second, buildProgram);
+}
+
+// Whether the consumer has one of `features` on; no features are no condition.
+// The root has one instance, and its table was merged by its own features. A
+// `[build-dependencies]` edge serves the consumer's build program, which is made
+// for each instance of the consumer.
+bool InstanceRequests::any_on(const DependencyEdge& edge, const std::vector<std::string>& features,
+                              bool buildProgram) {
+    const auto consumer = edge.consumerPackageIndex;
+    if (features.empty() || consumer == 0 || consumer >= incoming_.size()) return true;
+    auto in = [&](bool program) {
+        auto const& active = on(consumer, program);
+        return std::ranges::any_of(features, [&](auto const& f) { return active.contains(f); });
+    };
+    return edge.buildTable ? in(false) || in(true) : in(buildProgram);
+}
+
+// The features on in one instance of a package: what the edges of that instance
+// ask, with its defaults. A member of a mutex group is chosen after this is
+// first asked, so whatever any member turns on is taken as on.
+const std::set<std::string>& InstanceRequests::on(std::size_t package, bool buildProgram) {
+    const std::pair key{package, buildProgram};
+    if (auto known = on_.find(key); known != on_.end()) return known->second;
+    on_.emplace(key, std::set<std::string>{});   // a package that reaches itself asks nothing of itself
+    std::vector<std::string> asked;
+    bool anyEdge = false, defaults = false;
+    for (const auto i : incoming_[package]) {
+        auto const& edge = state_.dependencyEdges[i];
+        if (!has(edge, buildProgram)) continue;
+        anyEdge = true;
+        defaults = defaults || edge.defaultFeatures;
+        for (auto const& f : edge.requestedFeatures)
+            if (asks(edge, f, buildProgram)) asked.push_back(f);
+    }
+    auto const& m = state_.packages[package].manifest;
+    std::set<std::string> active;
+    for (auto& f : feature_closure(m, asked, !anyEdge || defaults)) active.insert(std::move(f));
+    for (auto const& [_, group] : m.featureMutexGroups)
+        for (auto& f : feature_closure(m, group.members, false)) active.insert(std::move(f));
+    return on_[key] = std::move(active);
+}
+
 // The feature request for one instance of a package, aggregated over the
 // edges that reach that instance (Cargo semantics: requested features union,
 // `default-features` stays on unless every edge opts out). The target
 // instance is asked by ordinary edges from consumers that have a target
 // instance; the build-program instance by `[build-dependencies]` edges and by
 // ordinary edges from consumers that have a build-program instance (mcpp#797).
+static bool serves_instance(const PrepareState& state, const DependencyEdge& edge, bool buildProgram) {
+    if (!edge.matches_mutex_instance(buildProgram ? MutexGroupInstance::Build : MutexGroupInstance::Target))
+        return false;
+    if (buildProgram && edge.targetRowOnly) return false;
+    const auto c = edge.consumerPackageIndex;
+    if (buildProgram)
+        return edge.buildTable || (c < state.packages.size() && state.packages[c].hostInstance);
+    return !edge.buildTable && (c == 0 || (c < state.packages.size() && !state.packages[c].buildTimeOnly));
+}
+
 enum class Instance { Target, BuildProgram };
 static std::pair<std::vector<std::string>, bool>
-aggregatedRequest(PrepareState& state, std::size_t depPkgIndex, Instance instance) {
+aggregatedRequest(PrepareState& state, InstanceRequests& requests, std::size_t depPkgIndex, Instance instance) {
+            const bool program = instance == Instance::BuildProgram;
             std::vector<std::string> feats;
             bool anyEdge = false, anyDefault = false;
-            const auto wanted = instance == Instance::BuildProgram
-                ? MutexGroupInstance::Build : MutexGroupInstance::Target;
             for (auto const& edge : state.dependencyEdges) {
-                if (edge.dependencyPackageIndex != depPkgIndex) continue;
-                if (!edge.matches_mutex_instance(wanted)) continue;
-                if (instance == Instance::BuildProgram && edge.targetRowOnly) continue;
-                const auto c = edge.consumerPackageIndex;
-                const bool consumerTarget = c == 0 || (c < state.packages.size()
-                                                       && !state.packages[c].buildTimeOnly);
-                const bool consumerHost = c < state.packages.size()
-                                       && state.packages[c].hostInstance;
-                const bool serves = instance == Instance::Target
-                    ? !edge.buildTable && consumerTarget
-                    : edge.buildTable || consumerHost;
-                if (!serves) continue;
+                if (edge.dependencyPackageIndex != depPkgIndex || !requests.has(edge, program)) continue;
                 anyEdge = true;
                 if (edge.defaultFeatures) anyDefault = true;
                 for (auto const& f : edge.requestedFeatures)
-                    if (std::find(feats.begin(), feats.end(), f) == feats.end())
+                    if (std::find(feats.begin(), feats.end(), f) == feats.end() && requests.asks(edge, f, program))
                         feats.push_back(f);
             }
             return { std::move(feats), anyEdge ? anyDefault : true };
@@ -842,11 +896,13 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
         // activation AGREE with resolution (mergeActiveFeatureDeps, which reads
         // the true per-edge spec): a transitive dep's requested features and its
         // consumer's `default-features = false` are no longer silently dropped.
+        InstanceRequests requests(state, [&](const DependencyEdge& edge, bool buildProgram) {
+            return serves_instance(state, edge, buildProgram); });
         state.buildProgramFeaturesByPackage.assign(state.packages.size(), {});
         for (std::size_t i = 1; i < state.packages.size(); ++i) {
             auto& pname = state.packages[i].manifest.package.name;
             if (state.packages[i].hostInstance) {
-                auto [hreq, hdef] = aggregatedRequest(state, i, Instance::BuildProgram);
+                auto [hreq, hdef] = aggregatedRequest(state, requests, i, Instance::BuildProgram);
                 auto resolvedHreq = apply_mutex_selection(
                     state, state.packages[i].manifest, i, /*buildProgramInstance=*/true, std::move(hreq));
                 state.buildProgramFeaturesByPackage[i] =
@@ -854,7 +910,7 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
             }
             const bool isBuildOnly = state.packages[i].buildTimeOnly;
             auto [req, depDefaultFeatures] = aggregatedRequest(
-                state, i, isBuildOnly ? Instance::BuildProgram : Instance::Target);
+                state, requests, i, isBuildOnly ? Instance::BuildProgram : Instance::Target);
             auto resolvedReq = apply_mutex_selection(
                 state, state.packages[i].manifest, i, isBuildOnly, std::move(req));
             if (!resolvedReq.empty() && !state.packages[i].manifest.featuresMap.empty()) {

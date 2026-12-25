@@ -139,3 +139,40 @@ mcpp_metadata = {
               std::string(R"({"interface":{"headers":["zlib.h","zconf.h"],"words":{"gzprintf":3,"a b":1},)"
                           R"("closed":[],"deep":[{"on":true},{"on":false}]}})")));
 }};
+
+// `xlings` and `feature-xlings` of a segment are the tables of those names in a manifest (mcpp#1135):
+// a package that only an index describes states the tools its build program runs.
+UTest a_segment_states_the_tools_of_its_build{"DescriptorKeys/ASegmentStatesTheToolsOfItsBuild", [] {
+    const auto parsed = [](std::string_view tables) {
+        return mcpp::manifest::synthesize_from_xpkg_lua(
+            std::format("package = {{ name = \"spirv-tools\" }}\nmcpp = {{ sources = {{ \"*.cpp\" }}, "
+                        "features = {{ tables = {{}} }}, {} }}\n", tables),
+            "spirv-tools", "1", TargetPlatform::for_os("linux"));
+    };
+    auto m = parsed(R"(xlings = { dependencies = { ["xim:python"] = "3.13", cmake = { version = "3.31", when = "build" } } },
+        ["feature-xlings"] = { tables = { ["xim:ninja"] = { version = ">=1.12", provision = "on-request" } } })");
+    if (auto&& failed = expect(fatal(bool(m))); !failed) failed << m.error().format();
+    expect(m->xpkgUnknownKeys.empty());
+    expect(m->schemaWarnings.empty());
+    expect(eq(m->xlings.deps, (std::vector<std::string>{"cmake@3.31", "xim:python@3.13"})));
+    expect(eq(m->xlings.workspace.at("python"), "xim:3.13"));
+    expect(eq(m->xlings.when_of("cmake@3.31"), mcpp::manifest::ToolWhen::Build));
+    expect(fatal(m->xlings.featureDeps.contains("tables")));
+    expect(eq(m->xlings.featureDeps.at("tables"), (std::vector<std::string>{"xim:ninja@>=1.12"})));
+    expect(m->xlings.onRequest.contains("xim:ninja@>=1.12"));
+
+    // The earlier name of the table, and a platform's own version.
+    m = parsed(R"(xlings = { workspace = { python = { linux = "3.13", macosx = "3.13", windows = "3.13" } } })");
+    if (auto&& failed = expect(fatal(bool(m))); !failed) failed << m.error().format();
+    expect(eq(m->xlings.deps, (std::vector<std::string>{"python@3.13"})));
+
+    for (auto const& [tables, why] : {
+             std::pair{R"(xlings = { overrides = { python = "/usr" } })", "does not take 'overrides'"},
+             {R"(xlings = { dependencies = { python = "1" }, workspace = { cmake = "2" } })", "one table under two names"},
+             {R"(xlings = "python")", "must be a table"},
+             {R"(xlings = { dependencies = { python = { plan9 = "1" } } })", "unknown platform key 'plan9'"}}) {
+        const auto refused = parsed(tables);
+        expect(fatal(!refused)) << tables;
+        expect(ne(refused.error().message.find(why), std::string::npos)) << refused.error().message;
+    }
+}};

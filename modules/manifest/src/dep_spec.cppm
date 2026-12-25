@@ -99,6 +99,15 @@ struct DependencySpec {
     // (`kind = "shared"`), which is a constraint rather than a request.
     std::string                 linkage;
     std::vector<std::string>    features;       // requested feature set (long-form dep spec)
+    // WHICH FEATURES OF THE CONSUMER ASK FOR IT, where not every graph of the
+    // consumer does: written by no manifest, by the resolution as it merges
+    // `[feature-deps.<f>]` and forwards (`f = ["dep/feature"]`) into the
+    // consumer's one table (mcpp#1134). `askedBy`: a requested feature and the
+    // consumer's features that request it; one that the entry itself requests
+    // is absent. `broughtBy`: the features that bring the entry; empty for one
+    // that `[dependencies]` holds.
+    std::map<std::string, std::vector<std::string>> askedBy;
+    std::vector<std::string>    broughtBy;
     // Assignable macros this edge writes (design 2026-12-08). A table of
     // macro name to one integer or one string. An edge of the root, of a
     // selected member, or of `[workspace.dependencies]` is a decision; any

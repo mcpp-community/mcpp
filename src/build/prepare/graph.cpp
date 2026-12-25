@@ -152,6 +152,17 @@ static std::string dependencySourceKey(const mcpp::manifest::DependencySpec& s) 
         return spelled;
 }
 
+// A feature that the consumer's feature `by` asks of a dependency
+// (`DependencySpec::askedBy`); one that the entry asks itself stays its own.
+static void ask_by_feature(mcpp::manifest::DependencySpec& spec, const std::string& wanted,
+                           const std::string& by) {
+    const bool had = std::ranges::contains(spec.features, wanted);
+    if (had && !spec.askedBy.contains(wanted)) return;
+    if (!had) spec.features.push_back(wanted);
+    auto& askers = spec.askedBy[wanted];
+    if (!std::ranges::contains(askers, by)) askers.push_back(by);
+}
+
     // Merge a manifest's active feature-deps into its `dependencies` map so the
     // worklist below pulls them like any normal dep. A top-level dep of the same
     // key is never overwritten; deps declared only under a feature appear only
@@ -187,7 +198,11 @@ std::expected<void, std::string> merge_feature_deps_into(
             if (it == pm.featureDeps.end()) continue;
             for (auto const& [k, spec] : it->second) {
                 auto [pos, fresh] = dependencies.try_emplace(k, spec);
-                if (fresh) continue;
+                if (fresh) {
+                    pos->second.broughtBy = {f};
+                    for (auto const& f2 : spec.features) pos->second.askedBy[f2] = {f};
+                    continue;
+                }
                 if (!pos->second.inheritWorkspace && !spec.inheritWorkspace) {
                     const auto inEffect = dependencySourceOf(pos->second);
                     const auto restated = dependencySourceOf(spec);
@@ -220,10 +235,9 @@ std::expected<void, std::string> merge_feature_deps_into(
                     if (std::find(dst.tools.begin(), dst.tools.end(), t)
                         == dst.tools.end())
                         dst.tools.push_back(t);
-                for (auto const& f2 : spec.features)
-                    if (std::find(dst.features.begin(), dst.features.end(), f2)
-                        == dst.features.end())
-                        dst.features.push_back(f2);
+                if (!dst.broughtBy.empty() && !std::ranges::contains(dst.broughtBy, f))
+                    dst.broughtBy.push_back(f);
+                for (auto const& f2 : spec.features) ask_by_feature(dst, f2, f);
                 dst.hostModule = dst.hostModule || spec.hostModule;
                 dst.hostModuleDeclared = dst.hostModuleDeclared || spec.hostModuleDeclared;
                 dst.reexport   = dst.reexport   || spec.reexport;
@@ -262,12 +276,8 @@ static void injectForwards(
             if (skipMutexMembers && is_mutex_group_member(parent, f)) continue;
             auto it = parent.featureForwards.find(f);
             if (it == parent.featureForwards.end()) continue;
-            for (auto const& [depKey, depFeat] : it->second) {
-                if (depKey != childKey) continue;
-                if (std::find(childSpec.features.begin(), childSpec.features.end(),
-                              depFeat) == childSpec.features.end())
-                    childSpec.features.push_back(depFeat);
-            }
+            for (auto const& [depKey, depFeat] : it->second)
+                if (depKey == childKey) ask_by_feature(childSpec, depFeat, f);
         }
 }
 

@@ -401,6 +401,24 @@ hardware = {}
 `mcpp emit build-database` 不因请求安装任何东西。它记一条 note
 （`MCPP_BUILD_DATABASE_PAYLOAD_DEFERRED`）点名程序与包，并在没有它们的情况下描述计划。
 
+### 由索引描述的包的工具（2026.12.26.1+）
+
+一个包没有自己的 `mcpp.toml`、由索引描述文件陈述构建（`mcpp = { … }`）时，它的工具写在描述文件中，仍是这两张表：
+
+```lua
+mcpp = {
+    sources = { "src/*.cpp" },
+    xlings = { dependencies = { ["xim:python"] = ">=3.11" } },
+    ["feature-xlings"] = {
+        tables = { ["xim:cmake"] = { version = ">=3.31", provision = "on-request" } },
+    },
+    generated_files = { ["build.mcpp"] = [==[ … ]==] },
+}
+```
+
+含义与清单中相同：工具在该包的构建程序运行之前安装，`mcpp::xpkg_dir("xim", "python")` 在其中得到回答。条目中的平台键
+选择执行构建的机器。`overrides` 与 `subos` 属于工程，描述文件写出它们时被拒绝。
+
 ### `[xlings.overrides]` —— 载荷的来源（2026.10.1.3+）
 
 一个已声明的载荷可以来自本机的别处：

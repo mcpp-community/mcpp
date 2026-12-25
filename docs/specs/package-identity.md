@@ -5,8 +5,8 @@
 | **规范编号** | SPEC-001 |
 | **标题** | 包身份(`package.namespace` / `package.name`)、`[dependencies]` 选择器与匹配机制 |
 | **状态** | **评审中(Review)** —— 已实现 |
-| **版本** | 1.18 |
-| **最后修改** | 2026-12-23 |
+| **版本** | 1.19 |
+| **最后修改** | 2026-12-25 |
 | **最低实现版本** | 描述符身份:mcpp **0.0.106**;精确 selector:mcpp **2026.8.10.1**(xlings >= 0.4.69) |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-06-20-package-resolution-architecture.md` §4<br>`.agents/docs/2026-06-26-identity-first-resolution-no-filename.md`<br>`.agents/docs/2026-07-25-issue278-descriptor-name-form-canonicalization-design.md`<br>`.agents/docs/2026-07-25-name-namespace-bidirectional-verification-report.md`<br>`.agents/docs/2026-07-25-name-namespace-canonical-implementation-spec.md` |
@@ -549,6 +549,9 @@ lua = "0.0.3"
 包,写法是 `[<ns>:]<name>[@<version>]`。**它们适用同一条身份规则:身份是
 `(namespace, name)`,版本不是身份的一部分。** 命名空间缺省为 `xim`。
 
+没有自己清单的包在索引描述符的 `mcpp` 表中以 `xlings` 与 `feature-xlings` 陈述这两张表,含义与 `mcpp.toml` 中相同;
+`overrides` 与 `subos` 属于工程,描述符中**必须**拒绝(mcpp >= 2026.12.26.1,mcpp#1135)。
+
 这一条此前只在 mcpp 的 `[dependencies]` 侧成立。工具侧有过两套定义:条件合并按包去重,
 而跨包的划分比对整个地址串。于是工程钉 `xim:cuda-nvcc@13.3.33`、规则包钉
 `@>=12.9.86` 时,系统认为那是两个包,把两份都装下来——每份数 GB——而 `xpkg_dir` 只
@@ -681,6 +684,7 @@ mcpp 不运行描述符,读的是 `xpm` 表的一个声明式子集;安装器(xl
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 1.19 | 2026-12-25 | mcpp 2026.12.26.1:§10:索引描述符以 `xlings` 与 `feature-xlings` 陈述工具(mcpp#1135) |
 | 1.18 | 2026-12-23 | §5.5:仓库由引擎在自身进程中读取,git 程序只用于它不服务的情形;`MCPP_GIT`;克隆建立后移入(mcpp 2026.12.24.1) |
 | 1.19 | 2026-12-25 | mcpp 2026.12.26.1:§10.4 第 6 条:被并入的包的单元归属并入它的包。 |
 | 1.17 | 2026-12-22 | mcpp 2026.12.22.2:§10.3 第 4 条:生成的文件不证明载荷存在;正在放入的目录在取得安装的次序之后重新查看。 |

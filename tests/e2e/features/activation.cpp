@@ -3,8 +3,8 @@
 // required_features, exclusive capabilities, a feature-deps shared
 // library, restated feature-deps, a dependency's feature on the command line, a private
 // feature-dep, capabilities bound in each consumer context, a later edge walking the
-// feature-deps it activates (formerly tests/e2e/67, 71, 80, 81, 82, 83, 308, 601, 615, 711, 714,
-// 739, 1012, 1019).
+// feature-deps it activates, a feature's requests in the graph where it is on (formerly
+// tests/e2e/67, 71, 80, 81, 82, 83, 308, 601, 615, 711, 714, 739, 1012, 1019; 1134).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -545,6 +545,53 @@ int main() { return 0; }
         manifest("public");
         expect(e2e::succeeded(app.mcpp({"build", "--cache", "off"}))) << "B: app failed to build once sdk is a PUBLIC feature-dep of lib_platform";
     };
+    "1134 a feature's requests are made where the feature is on"_test[s::gcc] = [] {
+        // `lib` asks `kernel` for its feature `code` by its own feature `design`, and `code` needs
+        // `extra`. One of the program that is built (`app`) and the build program of the other
+        // (`site`, through the library `rules`) wants `lib` with `design`; the two are planned
+        // together. `kernel` has `code` in the graph where `design` is on, and only there: with it
+        // in the other one, `code` was compiled without `extra`.
+        for (const bool program : {true, false}) {
+            const auto where = program ? "design in the build program" : "design in the program that is built";
+            s::project ws({{"mcpp.toml", "[workspace]\nmembers = [\"extra\", \"kernel\", \"lib\", \"rules\", \"site\", \"app\"]\n"}});
+            const auto member = [&](std::string_view name, std::string_view kind, std::string_view tables) {
+                ws.write(std::format("{}/mcpp.toml", name),
+                         std::format("[package]\nnamespace = \"a\"\nname      = \"{0}\"\nversion   = \"0.1.0\"\n\n[targets.{0}]\nkind = \"{1}\"\n{2}\n{3}",
+                                     name, kind, kind == "bin" ? "main = \"src/main.cpp\"\n" : "\n[build]\nsources = [\"src/*.cppm\"]\n", tables));
+            };
+            const auto wants = [](bool design) { return design ? ", features = [\"design\"]" : ""; };
+            const auto uses = [](bool design) { return design ? "import a.lib.design;" : "import a.lib;"; };
+            member("extra", "lib", "");
+            ws.write("extra/src/extra.cppm", "export module a.extra;\nexport int extra() { return 1; }\n");
+            member("kernel", "lib", "[features]\ncode = { sources = [\"src/code/*.cppm\"] }\n\n[feature-deps.code]\na.extra = { path = \"../extra\" }\n");
+            ws.write("kernel/src/kernel.cppm", "export module a.kernel;\nexport int kernel() { return 2; }\n");
+            ws.write("kernel/src/code/code.cppm", "export module a.kernel.code;\nimport a.extra;\nexport int code() { return extra(); }\n");
+            member("lib", "lib", "[features]\ndesign = { sources = [\"src/design/*.cppm\"] }\n\n[feature-deps.design]\na.kernel = { path = \"../kernel\", features = [\"code\"] }\n");
+            ws.write("lib/src/lib.cppm", "export module a.lib;\nexport int lib() { return 1; }\n");
+            ws.write("lib/src/design/design.cppm", "export module a.lib.design;\nimport a.kernel.code;\nexport int design() { return code(); }\n");
+            member("rules", "lib", std::format("[dependencies]\na.lib = {{ path = \"../lib\"{} }}\n", wants(program)));
+            ws.write("rules/src/rules.cppm", std::format("export module a.rules;\n{}\nexport int rules() {{ return {}(); }}\n", uses(program), program ? "design" : "lib"));
+            member("site", "bin", "[dependencies]\na.kernel = { path = \"../kernel\" }\n\n[build-dependencies]\na.rules = { path = \"../rules\", host-module = true }\n");
+            ws.write("site/build.mcpp", "import a.rules;\nint main() { return rules() == 1 ? 0 : 1; }\n");
+            ws.write("site/src/main.cpp", "import a.kernel;\nint main() { return kernel() == 2 ? 0 : 1; }\n");
+            member("app", "bin", std::format("[dependencies]\na.lib = {{ path = \"../lib\"{} }}\n", wants(!program)));
+            ws.write("app/src/main.cpp", std::format("{}\nint main() {{ return {}() == 1 ? 0 : 1; }}\n", uses(!program), program ? "lib" : "design"));
+
+            const auto r = ws.mcpp({"build", "-p", "site", "-p", "app"});
+            expect(fatal(e2e::succeeded(r))) << where << "\n" << s::text(r);
+            // The build programs' graph has a directory of its own.
+            const bool target = std::ranges::any_of(s::find_files(ws.at("target"), R"(code\.m\.o)"), [](auto const& o) {
+                return !o.generic_string().contains("/.build-mcpp/"); });
+            expect(target == !program) << where << ": `code` in the graph of the programs that are built";
+            for (std::string_view name : {"site", "app"})
+                expect(e2e::succeeded(ws.mcpp({"run", "-p", std::string(name)}))) << where << ": " << name;
+            for (std::string_view name : {"site", "app"}) {
+                const auto alone = ws.mcpp({"build", "-p", std::string(name)});
+                expect(e2e::succeeded(alone)) << where << ": " << name << " alone\n" << s::text(alone);
+            }
+        }
+    };
+
     "1012 capabilities bind in each consumer context"_test[s::gcc][s::unix_shell][s::python3] = [] {
         // Independent products may select different providers; a library requirement still
         // accepts a provider supplied by its final application's sibling edge, and each refusal

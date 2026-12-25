@@ -28,6 +28,24 @@ std::size_t packageIndexForConsumer(std::size_t consumerDepIndex) {
         return consumerDepIndex + 1;
 }
 
+// Another declaration of one edge joins it: what either asks without a
+// condition is asked without one, and what both ask by features of the consumer
+// is asked where any of those is on (mcpp#1134).
+static void join_askers(DependencyEdge& edge, const mcpp::manifest::DependencySpec& spec) {
+    auto add = [](std::vector<std::string>& to, const std::vector<std::string>& from) {
+        for (auto const& f : from)
+            if (!std::ranges::contains(to, f)) to.push_back(f);
+    };
+    for (auto const& f : spec.features) {
+        const auto by = spec.askedBy.find(f);
+        if (by == spec.askedBy.end()) edge.askedBy.erase(f);
+        else if (edge.askedBy.contains(f) || !std::ranges::contains(edge.requestedFeatures, f))
+            add(edge.askedBy[f], by->second);
+    }
+    if (spec.broughtBy.empty()) edge.broughtBy.clear();
+    else if (!edge.broughtBy.empty()) add(edge.broughtBy, spec.broughtBy);
+}
+
 void recordDependencyEdge(
         PrepareState& state,
         std::size_t consumerDepIndex,
@@ -132,6 +150,7 @@ void recordDependencyEdge(
                 if (std::ranges::find(it->requestedArtifacts, a)
                     == it->requestedArtifacts.end())
                     it->requestedArtifacts.push_back(a);
+            join_askers(*it, spec);
             for (auto const& f : spec.features) {
                 if (std::ranges::find(it->requestedFeatures, f)
                     == it->requestedFeatures.end())
@@ -184,6 +203,8 @@ void recordDependencyEdge(
             .visibility = visibility,
             .requestedFeatures = spec.features,
             .defaultFeatures = spec.defaultFeatures,
+            .askedBy = spec.askedBy,
+            .broughtBy = spec.broughtBy,
             .requestedTools = spec.tools,
             .requestedArtifacts = spec.artifacts,
             .buildTable = buildTable,

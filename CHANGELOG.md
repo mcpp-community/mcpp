@@ -38,6 +38,8 @@
   for each system what it lacks. A library packed for such a target has both forms where none is stated
   (SPEC-014 §1.1, §6.1; SPEC-013 §1.1).
 - `mcpp_metadata` beside `mcpp` in an index descriptor is what `[package.metadata]` is in a manifest.
+- An index descriptor states the tools of a package it describes: `xlings` and `feature-xlings` in its `mcpp`
+  table are the tables of those names in a manifest (mcpp#1135).
 
 ### Changed
 
@@ -61,6 +63,18 @@
 
 ### Fixed
 
+- An mcpp installed by xlings packs for an openkal target. It started itself again by the image's path alone,
+  which the entry of an xlings home takes for a command (mcpp#1133).
+- Members whose `[dev-dependencies]` close a circle only together are tested in as few plans as it takes, and
+  the circle is stated with the edges that are of tests. Each member was planned and built alone, with no word
+  of why (mcpp#1129).
+- The features that a package's feature asks of a dependency (`[feature-deps.<f>]`, `f = ["dep/feature"]`) are
+  on in the graph where that feature is. A feature that only a build program's graph turned on compiled the
+  dependency's gated sources in the target's as well, without what they need (mcpp#1134).
+- `module = x;`, `module* p;` and `module::f();` are statements of a file that uses the word as a name: `module`
+  begins a declaration where a name, `;` or `:` follows it. `module:private;` is read (mcpp#1131).
+- On Windows the compiler's scan that a plan makes of a unit with conditional imports takes its words from a
+  file where they exceed a command line (mcpp#1131).
 - A library package wrote a dependency of another namespace as a quoted dotted key, the spelling that
   is deprecated.
 - A library package carried only the first of its public header directories, and every file of it

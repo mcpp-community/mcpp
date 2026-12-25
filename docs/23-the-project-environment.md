@@ -475,6 +475,27 @@ that needs it eagerly installs it eagerly.
 (`MCPP_BUILD_DATABASE_PAYLOAD_DEFERRED`) naming the program and the packages,
 and describes the plan without them.
 
+### The tools of a package an index describes (2026.12.26.1+)
+
+A package whose index descriptor states its build (`mcpp = { … }`, no
+`mcpp.toml` of its own) states its tools there, in the same two tables:
+
+```lua
+mcpp = {
+    sources = { "src/*.cpp" },
+    xlings = { dependencies = { ["xim:python"] = ">=3.11" } },
+    ["feature-xlings"] = {
+        tables = { ["xim:cmake"] = { version = ">=3.31", provision = "on-request" } },
+    },
+    generated_files = { ["build.mcpp"] = [==[ … ]==] },
+}
+```
+
+They mean what they mean in a manifest: the tool is installed before the
+package's build program runs, and `mcpp::xpkg_dir("xim", "python")` answers in
+it. An entry's platform keys select the machine that builds. `overrides` and
+`subos` are a project's, and a descriptor that states one is refused.
+
 ### `[xlings.overrides]` — the source of a payload (2026.10.1.3+)
 
 A declared payload may come from somewhere else on this machine:
