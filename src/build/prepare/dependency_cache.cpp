@@ -151,6 +151,21 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
     std::vector<std::size_t> unitPackage;
     std::map<std::string, std::size_t> moduleProvider;
     mcpp::libs::path_identity::Relatives places;
+    // AN EMBEDDED UNIT IS ITS EMBEDDER'S. Its source lies below the embedded
+    // package, and its command is the embedder's: the flags the embedder's
+    // `flags` globs and features give it are in the embedder's key alone. Filed
+    // under the embedded package by its path, an entry filled by one build was
+    // served to another that compiles the same sources otherwise: a C library
+    // whose names are exported was linked over an allocator compiled with hidden
+    // ones, and lost a name both define (2026.12.24.1).
+    std::set<std::pair<std::size_t, std::size_t>> embeds;   // (embedder, embedded)
+    std::map<std::string, std::size_t> packageNamed;
+    for (auto const& e : state.dependencyEdges)
+        if (e.embed && !e.buildTable && e.matches_mutex_instance(MutexGroupInstance::Target))
+            embeds.emplace(e.consumerPackageIndex, e.dependencyPackageIndex);
+    if (!embeds.empty())
+        for (std::size_t p = 0; p < state.packages.size(); ++p)
+            packageNamed.emplace(mcpp::build::qualified_package_name(state.packages[p].manifest), p);
     for (auto& cu : ctx.plan.compileUnits) {
         // Longest matching root wins. Package roots can nest — a workspace
         // member lives under the workspace root, and a path dependency's tree
@@ -172,6 +187,11 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             if (best == state.packages.size() || len > bestLen) {
                 best = p; bestLen = len; bestRel = rel->generic_string();
             }
+        }
+        if (auto owner = packageNamed.find(cu.packageName);
+            owner != packageNamed.end() && embeds.contains({owner->second, best})) {
+            bestRel = std::format("<{}>/{}", mcpp::build::qualified_package_name(state.packages[best].manifest), bestRel);
+            best = owner->second;
         }
         unitPackage.push_back(best);
         if (best != state.packages.size()) {

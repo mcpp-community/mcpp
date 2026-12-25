@@ -3035,6 +3035,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     {
         const auto& cd = mcpp::toolchain::dialect_for(tc);
         const bool clDialect = cd.id == "msvc";
+            // A file of another package that this one compiles (`embed`) is
+            // addressed by that package, wherever its tree is.
+            if (addr.packageRel.empty())
+                if (auto by = outside_prefix(src); *by.begin() == "__pkg") addr.packageRel = by / fname;
         for (auto const& p : packages) {
             const auto& declared = p.manifest.buildConfig.cStandard;
             if (clDialect) {

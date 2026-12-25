@@ -170,6 +170,28 @@ int main() {
         expect(e2e::succeeded(lkapp.mcpp({"run"}, inherited))) << "the embedded package's link flags or libraries reached the program's link";
     };
 
+    "1213 an embedded unit is cached as its embedder compiles it"_test[s::gcc] = [] {
+        // The embedder's `flags` reach the units of the package it embeds. Two builds that differ in
+        // them alone compile those units apart: an entry of the build cache filled by the first is not
+        // served to the second. The text of the package is this run's, so no earlier entry has it.
+        const auto tmp = s::case_dir();
+        const auto run = std::format("{:x}", std::random_device{}());
+        s::project{tmp / "part", {{"mcpp.toml", "[package]\nname = \"part\"\nversion = \"0.1.0\"\n"},
+                                  {"src/part.c", std::format("/* {} */\n#ifndef ANSWER\n#define ANSWER 1\n#endif\nint part_answer(void) {{ return ANSWER; }}\n", run)}}};
+        s::project{tmp / "whole", {{"mcpp.toml", "[package]\nname = \"whole\"\nversion = \"0.1.0\"\n\n[targets.whole]\nkind = \"lib\"\n\n"
+                                                 "[features]\ntwo = { flags = [{ glob = \"**\", defines = [\"ANSWER=2\"] }] }\n\n"
+                                                 "[dependencies]\npart = { path = \"../part\", embed = true }\n"},
+                                   {"src/whole.c", "int part_answer(void);\nint whole_answer(void) { return part_answer(); }\n"}}};
+        for (const auto& [features, answer] : {std::pair{"", 1}, std::pair{", features = [\"two\"]", 2}, std::pair{"", 1}}) {
+            s::project app{tmp / "app", {{"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nwhole = {{ path = \"../whole\"{} }}\n", features)},
+                                         {"src/main.cpp", "import std;\nextern \"C\" int whole_answer();\nint main() { std::println(\"answer {}\", whole_answer()); }\n"}}};
+            app.remove("target");
+            const auto r = app.mcpp({"run"}, inherited);
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            expect(e2e::contains(s::text(r), std::format("answer {}", answer))) << "the embedded unit was taken from the other build's entry\n" << s::text(r);
+        }
+    };
+
     "1046 a patch made with git diff from the package root is applied"_test[s::elf][s::gcc] = [] {
         // `mcpp why deps` reports an index dependency's root; a patch made there with `git diff`
         // applies, and the variant is then the root the build reads.

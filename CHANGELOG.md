@@ -19,6 +19,14 @@
   because two packages supplied one layer.
 - A shared library of a platform that names shared libraries another way (`lib<name>.okso`) is
   not given an ELF-form `soname`: the build says which key it did not use (SPEC-013 §9.2).
+- A unit of an embedded dependency (`embed = true`) is cached as its embedder's (SPEC-001 §10). Its entry was
+  that of the embedded package and did not state the flags the embedder's `flags` globs and features give the
+  unit, so a build that changed them was served objects compiled with the earlier ones.
+- `[target.'cfg(...)'] sysroot` takes effect, in a project and in `config.toml` (SPEC-004 §4.2). It was
+  accepted and had no effect, with no diagnostic.
+- A program that a consumer ships with `artifacts`, and a dependency's shared library, are linked with the
+  packages that supply the target's layers, whether or not an edge of theirs names them (SPEC-002 §2.5.1).
+  On an openkal row their links failed for the C library's names.
 - A dependency's `ldflags` under a condition on a layer (`cfg(c++-abi = "libc++")`) enter the
   link command (SPEC-002 §3.12).
 - The compatibility check of a prebuilt package looks at the artifact the build links, not at
