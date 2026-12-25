@@ -544,10 +544,10 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 
 ```toml
 [platform]
-interface = ["openkal-bind", "{request}"]
+interface = ["openkal-interface", "{request}"]
 
 [platform.tools]
-openkal-bind = "openkal-bind@0.10.0"
+openkal-interface = "openkal-interface@0.10.0"
 ```
 
 `mcpp pack` 在全部腿构建并暂存之后,对每个这样的平台启动该程序一次。`{request}` 是下列 JSON 文件的绝对路径;程序把文件写入
