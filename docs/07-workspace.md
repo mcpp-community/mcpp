@@ -737,7 +737,9 @@ the configuration's flags and the base as it is stated (the default base and a
 stated sysroot are two configurations). What evolves --- mcpp's version, the
 compiler's version and build, the standard library's version, the contents of
 the base, the packaging revision of each payload the build reads --- is
-recorded in the directory (`toolchain`, `payloads`, `fingerprint`) and not in its name. The
+recorded in the directory (`toolchain`, `toolchain.base`, `payloads`, `fingerprint`) and not in its name.
+`toolchain` is written as every release writes it, so alternating with a release before 2026.12.26.1 empties
+nothing; `toolchain.base` holds what of the base a compiled file is made against (2026.12.26.1+). The
 graph runs mcpp through the directory's own link to it, `engine/epoch-<N>/mcpp`,
 which each build makes the running mcpp, so no command names a path that holds
 mcpp's version. An mcpp upgrade therefore keeps every command whose compiler,

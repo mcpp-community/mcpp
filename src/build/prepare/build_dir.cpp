@@ -21,9 +21,11 @@ namespace mcpp::build {
 
 namespace {
 
-using mcpp::toolchain::lineage_text, mcpp::toolchain::toolchain_text, mcpp::toolchain::toolchain_text_with_contract;
+using mcpp::toolchain::lineage_text, mcpp::toolchain::toolchain_text, mcpp::toolchain::base_text;
 // The payloads the builds of a directory read, each with its packaging revision (payloads.cpp).
 constexpr const char* kPayloads = "payloads";
+// What a compiled file of the directory is made against (fingerprint.cppm, `base_text`).
+constexpr const char* kBaseRecord = "toolchain.base";
 
 // THE COMPILER RECORDS OF THE PREDECESSOR ARE NOT TAKEN OVER. Beside each object
 // a split compile keeps its slot's records (`<object>.sched.*`, compiler
@@ -67,7 +69,7 @@ std::string without_line(std::string_view text, std::string_view key) {
 }
 
 // A RECORD AN EARLIER MCPP WROTE (before 2026.11.13.1) states fewer lines: its
-// lineage and its toolchain no `base`. It is read on the lines it states, so
+// lineage no `base`, its toolchain no `runtime`. It is read on the lines it states, so
 // that an upgrade takes the directory over rather than leaving it beside a new
 // one (measured: the 753 MB directory of mcpp's own build an earlier mcpp of
 // this release wrote, left). A base switched since is in the commands that
@@ -79,11 +81,14 @@ bool same_record(std::string_view was, std::string_view now, std::string_view ad
     return !was.empty() && !states && was == without_line(now, added);
 }
 
-// Whether the record `was` states the toolchain and the base this build has, in
-// the form of today or in the one before 2026.12.26.1, whose last line was the
-// whole runtime contract.
-bool same_toolchain(std::string_view was, const mcpp::toolchain::Fingerprint& fp) {
-    return same_record(was, toolchain_text(fp), "base") || was == toolchain_text_with_contract(fp);
+// Whether the records `was` (`toolchain`) and `base` (`toolchain.base`) of a
+// directory state the toolchain and the base this build has. A directory an
+// mcpp before 2026.12.26.1 wrote has no `base`: its `runtime` line, the whole
+// contract, stands for it.
+bool same_toolchain(std::string_view was, std::string_view base, const mcpp::toolchain::Fingerprint& fp) {
+    const auto now = toolchain_text(fp);
+    if (base.empty()) return same_record(was, now, "runtime");
+    return base == base_text(fp) && without_line(was, "runtime") == without_line(now, "runtime");
 }
 
 } // namespace
@@ -94,8 +99,7 @@ bool same_toolchain(std::string_view was, const mcpp::toolchain::Fingerprint& fp
 // What a directory's record says changed: the base when only its line differs
 // (a base rewritten in place), the toolchain otherwise.
 std::string_view what_changed(std::string_view was, std::string_view now) {
-    const auto without_base = [](std::string_view t) { return without_line(without_line(t, "runtime"), "base"); };
-    return without_base(was) == without_base(now) ? "the base" : "the toolchain";
+    return without_line(was, "runtime") == without_line(now, "runtime") ? "the base" : "the toolchain";
 }
 
 void adopt_predecessor_dir(const PrepareState& state, const std::filesystem::path& outputDir) {
@@ -122,7 +126,7 @@ void adopt_predecessor_dir(const PrepareState& state, const std::filesystem::pat
     if (!held) return;
     const auto shown = best->lexically_relative(state.workRoot).generic_string();
     const auto was_toolchain = read_small(*best / "toolchain");
-    const bool sameToolchain = same_toolchain(was_toolchain, state.fp);
+    const bool sameToolchain = same_toolchain(was_toolchain, read_small(*best / kBaseRecord), state.fp);
     if (sameToolchain) {
         // Its entries move in, one rename each, beside the lock this build
         // may already have created there.
@@ -158,7 +162,7 @@ std::filesystem::path renew_build_dir(const PrepareState& state, const std::file
     // A PAYLOAD PACKAGED AGAIN HAS OTHER FILES UNDER ITS OWN PATH (mcpp#1140): no command changed, and an archive's
     // files may keep their times, so no edge of the graph sees it.
     const auto replaced = payload_replaced(state, read_small(outputDir / kPayloads));
-    if (stopped || replaced || (!was.empty() && !same_toolchain(was, state.fp))) {
+    if (stopped || replaced || (!was.empty() && !same_toolchain(was, read_small(outputDir / kBaseRecord), state.fp))) {
         // Held by this build (dirlock): nothing else writes here.
         const auto bytes = mcpp::bmi_cache::dir_size(outputDir);
         std::error_code ec;
@@ -207,6 +211,7 @@ bool build_dir_needs_whole(const PrepareState& state, const std::filesystem::pat
     if (!fs::exists(outputDir / "build.ninja", ec)) return true;
     if (mcpp::build::stopped::under(outputDir)) return true;
     if (read_small(outputDir / "toolchain") != toolchain_text(state.fp)) return true;
+    if (read_small(outputDir / kBaseRecord) != base_text(state.fp)) return true;
     if (payload_replaced(state, read_small(outputDir / kPayloads))) return true;
     if (read_small(outputDir / "fingerprint") != state.fp.hex + "\n") return true;
     return !mcpp::build::graph_engine::current(outputDir, mcpp::build::cache_key::kCacheEpoch);
@@ -239,6 +244,7 @@ void record_build_dir(const PrepareState& state, const std::filesystem::path& ou
         write_whole(usesDir / "uses.list", uses);
     for (auto const& [name, text] : {std::pair{"lineage", lineage_text(state.fp)},
                                       std::pair{"toolchain", toolchain_text(state.fp)},
+                                      std::pair{kBaseRecord, base_text(state.fp)},
                                       std::pair{kPayloads, payloads_text(state, read_small(outputDir / kPayloads))},
                                       std::pair{"fingerprint", state.fp.hex + "\n"}})
         if (read_small(outputDir / name) != text) write_whole(outputDir / name, text);

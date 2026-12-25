@@ -444,7 +444,8 @@ E2E directories{"directories", s::home_fixture, [] {
             return out;
         };
         s::project(zeros, {{"lineage", without(s::read_file(zeros / "lineage"), "base")},
-                           {"toolchain", without(s::read_file(zeros / "toolchain"), "base")}});
+                           {"toolchain", without(s::read_file(zeros / "toolchain"), "runtime")}});
+        fs::remove(zeros / "toolchain.base");
         r = app.mcpp({"build"}, home);
         build_ok(r, "the build after the upgrade failed");
         expect(fatal(fs::is_directory(dir) && !fs::exists(zeros))) << "an earlier mcpp's directory was not taken over\n" << names(triple);
@@ -520,6 +521,37 @@ E2E directories{"directories", s::home_fixture, [] {
         build_ok(r, "the build after an in-place toolchain change failed");
         expect(fatal(e2e::contains(s::text(r), "Replaced"))) << "the replacement in place was not said\n" << s::text(r);
         expect(fatal(fs::is_directory(dir) && trimmed(s::read_file(dir / "fingerprint")) == fingerprint)) << "the directory did not continue under its name\n" << names(triple);
+        // J: `toolchain` is what an earlier mcpp computes and compares whole; the base a compiled file is made
+        // against is beside it. A contract that changed and left the base empties nothing (mcpp#1136).
+        const auto written = s::read_file(dir / "toolchain");
+        expect(fatal(s::has_line(written, "^runtime [0-9a-f]+$") && s::no_line(written, "^base "))) << written;
+        expect(fatal(s::has_line(s::read_file(dir / "toolchain.base"), "^base [0-9a-f]+$"))) << names(dir);
+        const auto built = compiles();
+        // `--print-fingerprint` plans: a build that replays its graph reads no record.
+        const std::vector<std::string> planned{"build", "--print-fingerprint"};
+        std::ofstream(dir / "toolchain", std::ios::binary) << written.substr(0, written.find("runtime ")) << "runtime 0000000000000000\n";
+        r = app.mcpp(planned, home);
+        build_ok(r, "the build after another contract failed");
+        expect(fatal(s::lacks(s::text(r), "Replaced") && compiles() == built)) << "a contract that left the base emptied the directory\n" << s::text(r);
+        expect(fatal(s::read_file(dir / "toolchain") == written)) << "the record was not written again\n" << s::read_file(dir / "toolchain");
+        // K: a base that changed does.
+        std::ofstream(dir / "toolchain.base", std::ios::binary) << "base 0000000000000000\n";
+        r = app.mcpp(planned, home);
+        build_ok(r, "the build after another base failed");
+        expect(fatal(e2e::contains(s::text(r), "the base changed"))) << s::text(r);
+        // L: a released mcpp of another version, where $MCPP_BOOT names one, takes the directory as it is, and this
+        // one takes it back. Whether a step runs again follows its command line, which two versions may write
+        // differently; neither empties the directory.
+        const auto boot = s::env("MCPP_BOOT");
+        if (boot && !boot->empty() && fs::is_regular_file(*boot)
+            && s::run(*boot, {"--version"}, app.dir()).out != s::run(s::mcpp_path(), {"--version"}, app.dir()).out) {
+            auto old = engine(*boot, {"build"}, app.dir(), home);
+            build_ok(old, "the build with the released mcpp failed");
+            r = app.mcpp({"build"}, home);
+            build_ok(r, "the build after the released mcpp failed");
+            expect(fatal(s::lacks(s::text(old) + s::text(r), "Replaced")))
+                << "alternating with " << *boot << " emptied the directory\n" << s::text(old) << s::text(r);
+        }
         // F
         s::project ws(tmp / "ws", {{"mcpp.toml", "[package]\nname    = \"ws\"\nversion = \"0.1.0\"\n\n[workspace]\nmembers = [\".\"]\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
         build_ok(ws.mcpp({"build"}, home), "the rooted workspace did not build");

@@ -165,6 +165,8 @@
   empties the build directories (`the base changed`): what a directory records of its base is what a compiled file
   is made against. Where the base did change, a build program found standing before its directory was emptied is
   compiled again; it was started, and the build ended with `cannot start ... No such file or directory` (mcpp#1136).
+  The record of the toolchain keeps the form an earlier mcpp compares, and the base is recorded
+  beside it (`toolchain.base`), so building with an earlier release and with this one in turn empties nothing.
 - `?` in a glob stands for one character of a name, as SPEC-004 §15.2 states. It stood for itself.
 - What a store keeps in a version's directory about the version (`.xpkg`, `.xpkg.lua`, the installation's records)
   is no file of the package for any glob (SPEC-004 §15): `mcpp pack` put the recipe into the library package as

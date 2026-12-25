@@ -187,8 +187,8 @@ UTest a_rewritten_base_keeps_its_lineage{"Fingerprint/ARewrittenBaseKeepsItsLine
 }};
 
 // The contract holds what a running program is given, the base what a compiled file is made against: a contract that
-// changes and leaves the base is a new fingerprint in the same, still full, directory (mcpp#1136). The record an
-// earlier mcpp wrote is the contract's.
+// changes and leaves the base is a new fingerprint in the same, still full, directory (mcpp#1136). `toolchain` is the
+// record an earlier mcpp compares whole, so it stays what that mcpp computes; the base is a record beside it.
 UTest a_contract_that_leaves_the_base_keeps_the_directory{"Fingerprint/AContractThatLeavesTheBaseKeepsTheDirectory", [] {
     auto in = baseline();
     in.toolchain.runtimeContractHash = "0123456789abcdef";
@@ -197,8 +197,9 @@ UTest a_contract_that_leaves_the_base_keeps_the_directory{"Fingerprint/AContract
     in.toolchain.runtimeContractHash = "fedcba9876543210";
     const auto b = compute_fingerprint(in);
     expect(ne(a.hex, b.hex));
-    expect(eq(toolchain_text(a), toolchain_text(b)));
-    expect(ne(toolchain_text_with_contract(a), toolchain_text_with_contract(b)));
+    expect(eq(toolchain_text(b), std::format("compiler {}\ndriver {}\nstdlib {}\nruntime fedcba9876543210\n",
+                                             b.parts[1], b.parts[2], b.parts[4])));
+    expect(eq(base_text(a), base_text(b)));
     in.toolchain.baseDigest = "bbbbbbbbbbbbbbbb";
-    expect(ne(toolchain_text(compute_fingerprint(in)), toolchain_text(b)));
+    expect(ne(base_text(compute_fingerprint(in)), base_text(b)));
 }};
