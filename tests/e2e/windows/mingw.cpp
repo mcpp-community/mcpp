@@ -82,6 +82,20 @@ E2E mingw{"mingw", s::home_fixture, timeout{std::chrono::minutes{15}}, [] {
         self_contained(imports_of(helper), "the build.mcpp helper");
         alone = run_alone(helper, "hiso");
         expect(fatal(e2e::succeeded(alone))) << "the build.mcpp helper does not run without the toolchain on PATH: " << s::text(alone);
+        // GCC on this system is MinGW's, and a build that requests no target is for its target: the conditions of the
+        // project and of a library package made by it are read for `gnu' (they were read for this machine's `msvc',
+        // and every name of the package was undefined; mingw@16.2.0 on windows-2025).
+        const std::string tools = "\n[toolchain]\nwindows = \"gcc@16.1.0\"\n";
+        s::project kit(cwd / "kit", {{"mcpp.toml", "[package]\nname = \"kit\"\nversion = \"0.1.0\"\n\n[targets.kit]\nkind = \"lib\"\n" + tools},
+                                     {"src/kit.cppm", "export module kit;\nexport int kit();\n"}, {"src/impl.cpp", "module kit;\nint kit() { return 42; }\n"}});
+        r = kit.mcpp({"pack", "kit", "--pkg-format", "dir", "-o", (cwd / "pkg").string()}, home);
+        expect(fatal(e2e::succeeded(r))) << "pack a library with gcc: " << s::text(r);
+        s::project user(cwd / "user", {{"mcpp.toml", "[package]\nname = \"user\"\nversion = \"0.1.0\"\n\n[dependencies]\nkit = { path = \"../pkg\" }\n" + tools +
+                                                         "\n[target.'cfg(env = \"gnu\")'.build]\ndefines = [\"SELECTED=1\"]\n"},
+                                       {"src/main.cpp", "import std;\nimport kit;\nint main() { std::println(\"kit {} selected {}\", kit(), SELECTED); }\n"}});
+        r = user.mcpp({"run"}, home);
+        expect(fatal(e2e::succeeded(r))) << "a program over the package: " << s::text(r);
+        expect(r.out.contains("kit 42 selected 1")) << s::text(r);
     };
 
     "182 windows no msvc fallback"_test[s::windows][s::no_msvc] = [] {

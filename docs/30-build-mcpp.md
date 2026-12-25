@@ -1534,7 +1534,7 @@ The running program receives the build context as `MCPP_*` variables
 
 | Variable | Typed reader | Value |
 |---|---|---|
-| `MCPP_TARGET` | `mcpp::target()` | resolved canonical triple (the `--target` triple under cross; the host triple natively) |
+| `MCPP_TARGET` | `mcpp::target()` | resolved canonical triple (the `--target` triple under cross; otherwise the target the toolchain builds for, `x86_64-windows-gnu` for GCC on Windows, or the host triple; [21](21-the-target-triple.md)) |
 | `MCPP_TARGET_OS` *(0.0.100+)* | `mcpp::target_os()` | the target's OS segment (`linux`/`macos`/`windows`) — no need to hand-split `MCPP_TARGET` |
 | `MCPP_TARGET_ARCH` *(0.0.100+)* | `mcpp::target_arch()` | the target's arch segment (GNU spelling: `x86_64`, `aarch64`, …) |
 | `MCPP_TARGET_ENV` *(0.0.100+)* | `mcpp::target_env()` | the target's env segment (`gnu`/`musl`/`msvc`); empty string when the triple has none (macOS) |

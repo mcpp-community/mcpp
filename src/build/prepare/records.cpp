@@ -437,7 +437,8 @@ std::expected<void, std::string> step13_lockfile(PrepareState& state, BuildConte
                     if (auto t = canonical((*cfg)->defaultTarget)) return *t;
                 return mcpp::toolchain::triple::host_triple().str();
             }();
-            const auto here = canonical(state.overrides.target_triple).value_or(native);
+            const auto own = toolchain_target(state);
+            const auto here = own ? own->str() : canonical(state.overrides.target_triple).value_or(native);
             auto targets_of = [&](const mcpp::lockfile::LockedPackage& p) {
                 return p.targets.empty() ? std::vector<std::string>{ native } : p.targets;
             };

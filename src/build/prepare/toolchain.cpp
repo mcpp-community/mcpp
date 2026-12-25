@@ -1410,8 +1410,12 @@ static std::expected<void, std::string> step1_target_and_static_overrides(Prepar
     // The triple is not written into `state.overrides.target_triple`: that would make
     // the host build a target build and turn the row's env segment into a
     // requested C library.
-    else if (auto* hostRow = find_target_entry(*state.m, mcpp::toolchain::triple::host_triple()))
-        step1_apply_target_section(state, *hostRow);
+    // A toolchain of one target reads that target's row, whose own `toolchain` it stands in place of.
+    else if (auto* row = find_target_entry(*state.m, target_of(state))) {
+        auto read = *row;
+        if (toolchain_target(state)) read.toolchain.clear();
+        step1_apply_target_section(state, read);
+    }
     if (state.overrides.force_static) state.m->buildConfig.linkage = "static";
 
     // #254: everything compiled INTO this build is resolved for the TARGET —
@@ -1473,7 +1477,8 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
     // over these (prepare_inputs::Ctx::layer_matches); before this the field
     // was declared, documented, and never written, so the key matched nothing.
     state.cfgCtx = [&]() {
-        auto c = cfgpred::context_for(state.overrides.target_triple,
+        const auto own = toolchain_target(state);
+        auto c = cfgpred::context_for(own ? own->str() : state.overrides.target_triple,
                                       state.platformPackageShortName);
         for (auto const& set : mcpp::pack::parse_accel(state.resolvedAccel()))
             c.accelerators.push_back(set.backend);
@@ -1495,7 +1500,7 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
 
     // ── L1: merge conditional [target.'cfg(...)'] sections ───────────────────
     // Evaluated now (target resolved) against the resolved target — the
-    // --target triple for a cross build, else the host.
+    // --target triple for a cross build, else the toolchain's own or the host.
     //
     // #229: merge_conditional_config MUST run here — before
     // `packages[0] = makePackageRoot(*root, *m)` snapshots `m->buildConfig`
@@ -1522,10 +1527,8 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
     // freestanding target has no thread library to select.
     state.abi = {};
     {
-        const auto abiTriple = mcpp::toolchain::triple::parse(
-            state.overrides.target_triple.empty()
-                ? mcpp::toolchain::triple::host_triple().str()
-                : state.overrides.target_triple);
+        const auto abiTriple = state.overrides.target_triple.empty()
+            ? std::optional{target_of(state)} : mcpp::toolchain::triple::parse(state.overrides.target_triple);
         if (state.m->buildConfig.abiThreads && abiTriple && !abiTriple->is_pe() && !abiTriple->is_freestanding())
             state.abi.threads = "-pthread";
     }
@@ -1557,11 +1560,10 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
     // `catch` was never reached under the SDK's default. Data, not a rule of
     // the engine; `exceptions = false` states none.
     if (emscripten && !state.m->buildConfig.abiExceptionsDeclared)
-        if (auto t = mcpp::toolchain::triple::parse(state.overrides.target_triple))
-            if (auto const* row = mcpp::toolchain::target::find_row(t->str()); row && !row->exceptions.empty()) {
-                state.m->buildConfig.abiExceptions = true;
-                state.m->buildConfig.abiExceptionsModel = std::string(row->exceptions);
-            }
+        if (auto const* row = mcpp::toolchain::target::find_row(target_of(state).str()); row && !row->exceptions.empty()) {
+            state.m->buildConfig.abiExceptions = true;
+            state.m->buildConfig.abiExceptionsModel = std::string(row->exceptions);
+        }
     const bool abiExceptionsRendered = state.m->buildConfig.abiExceptions && emscripten;
     if (abiExceptionsRendered)
         state.abi.exceptions = state.m->buildConfig.abiExceptionsModel == "wasm"
@@ -1591,9 +1593,7 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
                 "[target.<selector>.abi] longjmp states a WebAssembly long-jump model, "
                 "and the target '{}' is not an Emscripten row; the member belongs to "
                 "`[target.'cfg(os = \"emscripten\")'.abi]` alone",
-                state.overrides.target_triple.empty()
-                    ? mcpp::toolchain::triple::host_triple().str()
-                    : state.overrides.target_triple));
+                state.overrides.target_triple.empty() ? target_of(state).str() : state.overrides.target_triple));
         // THE TWO MEMBERS NAME ONE MECHANISM (design 2026-11-12 D6): WebAssembly's
         // exception handling carries both the throw and the long jump, and the
         // JavaScript one carries both. A build that states one model for

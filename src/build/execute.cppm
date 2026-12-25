@@ -7909,13 +7909,7 @@ export int run_tests(std::span<const std::string> passthrough,
     // does to `mcpp run` — `[xlings.workspace]` has no separate `test` tier
     // because there is no separate need.
     overrides.will_run = true;
-    // The leg an archive records: the target as its canonical name, the host's
-    // when none was asked for.
-    const std::string legTriple = [&] {
-        if (overrides.target_triple.empty()) return mcpp::toolchain::triple::host_triple().str();
-        auto t = mcpp::toolchain::triple::parse(overrides.target_triple);
-        return t ? t->str() : overrides.target_triple;
-    }();
+    const std::string requested = overrides.target_triple;
     // THE TEST FAST PATH (T7): an unchanged project's tests, from the record
     // the last full path wrote, without planning.
     if (fastPossible) {
@@ -7927,7 +7921,7 @@ export int run_tests(std::span<const std::string> passthrough,
             tb.ctx.emplace(std::move(fastCtx));
             // The record serves the host only and no runner: the target a
             // refusal to execute names is the host's.
-            tb.runnerChoice.tripleKey = legTriple;
+            tb.runnerChoice.tripleKey = mcpp::toolchain::triple::host_triple().str();
             tb.archived = std::move(*runs);
             tb.bulkBuiltEverything = true;
             tb.programEnv = programEnv;
@@ -8016,7 +8010,9 @@ export int run_tests(std::span<const std::string> passthrough,
                                    member_ms(), summary);
     if (fastPossible && tb.affected == std::nullopt && testOpts.archive.empty()) write_test_plan(tb, "");
     if (rc != 0 || testOpts.archive.empty()) return rc;
-    const ArchiveLeg leg{legTriple, ctx, &tb.programEnv};
+    // The leg an archive records: the requested target by its canonical name, else what the build is for.
+    const auto asked = mcpp::toolchain::triple::parse(requested);
+    const ArchiveLeg leg{asked ? asked->str() : requested.empty() ? target_name(*ctx) : requested, ctx, &tb.programEnv};
     return write_test_archive(testOpts, std::span<const ArchiveLeg>(&leg, 1));
 }
 

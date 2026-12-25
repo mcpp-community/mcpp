@@ -1564,6 +1564,13 @@ bool graph_or_targets_import(const mcpp::modgraph::Graph& graph,
 
 // platform.cpp: the target this build is for, the one it was asked for, else this machine's
 mcpp::toolchain::triple::Triple target_of(const PrepareState& state);
+// The target of a build that requests none and whose toolchain builds for one that is not this machine's row:
+// `musl-gcc', a cross GCC by its name, and GCC on Windows, which is MinGW's. Nothing otherwise. What the
+// plan asks of its target asked the machine's instead: `cfg(env = "gnu")' selected nothing under `[toolchain]
+// windows = "gcc@16"', and a library package lost the words that link it.
+std::optional<mcpp::toolchain::triple::Triple> toolchain_target(const PrepareState& state);
+// The same said to a build program and to an install hook.
+void tell_target(mcpp::build::BuildProgramEnv& env, const PrepareState& state);
 
 // base.cpp: the target base -- which statement applies, and its resolution
 std::string target_env_name(const mcpp::toolchain::triple::Triple& t, std::string_view key);

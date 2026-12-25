@@ -964,6 +964,9 @@ export inline std::string pack_owner(std::string_view package,
 // lost. A context of any other shape is left as it is.
 export void focus_on_member(BuildContext& ctx);
 
+// The target a plan's files are for, by its canonical name.
+export std::string target_name(const BuildContext& ctx);
+
 // Reads `fn` with the plan describing one workspace member (workspace design
 // 2026-09-29 §15): the member's link group is exchanged into the plan's own
 // fields for the call, so what a member's tests run against, or what its

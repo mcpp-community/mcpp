@@ -1280,7 +1280,7 @@ mcpp 会把它自己构建时用的**同一份** std 模块暂存过来，缓存
 
 | 变量 | 类型化读取 | 值 |
 |---|---|---|
-| `MCPP_TARGET` | `mcpp::target()` | 解析后的 canonical 三元组（交叉构建下是 `--target` 三元组，原生构建是宿主） |
+| `MCPP_TARGET` | `mcpp::target()` | 解析后的 canonical 三元组（交叉构建下是 `--target` 三元组；否则是工具链自己的目标，如 Windows 上 GCC 的 `x86_64-windows-gnu`，或宿主三元组；[21](21-the-target-triple.md)） |
 | `MCPP_TARGET_OS` *(0.0.100+)* | `mcpp::target_os()` | 目标的 OS 段（`linux`/`macos`/`windows`）——不必再手撕 `MCPP_TARGET` |
 | `MCPP_TARGET_ARCH` *(0.0.100+)* | `mcpp::target_arch()` | 目标的 arch 段（GNU 拼写：`x86_64`、`aarch64`…） |
 | `MCPP_TARGET_ENV` *(0.0.100+)* | `mcpp::target_env()` | 目标的 env 段（`gnu`/`musl`/`msvc`）；三元组无 env 段（macOS）时为空串 |

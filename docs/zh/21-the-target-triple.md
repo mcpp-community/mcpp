@@ -183,6 +183,24 @@ mcpp build --target riscv64-none      # = riscv64-none-elf
 而 `msvc` 是不同的对象 ABI 而非不同的 C 库，因此那一段在两套体系下都
 有意义。
 
+## 未请求目标的构建（2026.12.26.1+）
+
+构建的目标依次取第一个：`--target`、`[build] target`、配置的默认目标、所选工具链自己的目标、本机。名称或载荷陈述了
+目标的工具链有自己的目标：`musl-gcc` 为 `x86_64-linux-musl` 构建；Windows 上的 GCC 是 MinGW-w64，为
+`x86_64-windows-gnu` 构建。构建的全部条件都针对这个目标判断，`[target.<triple>]` 的行、构建程序的
+`mcpp::target_*()` 与库包的腿也是如此：
+
+```toml
+[toolchain]
+windows = "gcc@16"
+
+[target.'cfg(env = "gnu")'.build]   # 在 Windows 上选中：该工具链为 x86_64-windows-gnu 构建
+ldflags = ["-lws2_32"]
+```
+
+更早的版本在未写 `--target` 时按本机判断条件。以路径指名的工具链与本机已有的编译器在被询问之前不陈述目标；条件依赖它的
+构建以 `--target` 写出目标。
+
 ## 目标集合（mcpp 2026.10.30.1+）
 
 首段是系统词的 `--target`（`linux`、`macos`、`windows`、`openkal`、`emscripten`、

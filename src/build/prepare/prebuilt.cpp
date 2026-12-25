@@ -442,17 +442,11 @@ std::string form_of(const PrepareState& state, const Distribution::Leg& leg) {
 std::map<std::string, std::string> present_values(PrepareState& state) {
     std::map<std::string, std::string> out;
     auto const& tc = *state.tc;
-    const auto major = [](std::string_view v) { return std::string(v.substr(0, v.find('.'))); };
-    const std::string_view library = tc.stdlibVersion.empty() ? tc.version : tc.stdlibVersion;
-    for (auto const* name : {"c++", "glibc", "libc++", "libstdc++", "msvc", "msvc-crt"}) out[name];
+    for (auto const* name : {"c++", "glibc", "libc++", "libstdc++", "msvc", "msvc-crt", "msvc-stl"}) out[name];
     out["c++"] = std::to_string(state.m->cppStandard.level);
-    if (tc.compiler == mcpp::toolchain::CompilerId::MSVC) {
-        const auto minor = tc.version.find('.', tc.version.find('.') + 1);
-        out["msvc"] = tc.version.substr(0, minor);
-        out["msvc-crt"] = program_msvc_crt_linkage(*state.m, tc) == "static" ? "mt" : "md";
-    } else if (!tc.stdlibId.empty()) {
-        out[tc.stdlibId] = major(library);
-    }
+    if (tc.compiler == mcpp::toolchain::CompilerId::MSVC) out["msvc"] = range_version(tc.version, 2);
+    else if (!tc.stdlibId.empty()) out[tc.stdlibId] = stdlib_range_version(tc);
+    if (const auto crt = program_msvc_crt_linkage(*state.m, tc); !crt.empty()) out["msvc-crt"] = crt == "static" ? "mt" : "md";
     const auto t = target_of(state);
     // The range of a system's deployment target is named by the system.
     if (const auto least = mcpp::toolchain::apple::deployment_target_of(t.str(), state.m->buildConfig.macosDeploymentTarget);

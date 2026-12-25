@@ -94,6 +94,11 @@
 
 ### Fixed
 
+- A build without `--target` reads its conditions for the target its toolchain builds for: `cfg(env = "gnu")`
+  under `[toolchain] windows = "gcc@16"`, `cfg(env = "musl")` under `musl-gcc`. They were read for this machine,
+  so a dependency lost the words of its target, and a library package made by MinGW did not link with the MinGW
+  that made it. The `[target.<triple>]` row, `mcpp::target_*()` of a build program, the `MCPP_TARGET` of an install
+  hook and the leg of a test archive follow the same target (SPEC-004 §3.1).
 - A runner that a package carries, and a program that carries its image, ask for the features their platform states for
   the carrier's package (`carrier = { package = { ..., features = [...] } }`, SPEC-013 §1.1): they were read and not
   written. Through openkal-platform 0.34.0 such a program gives the image 8 MiB of stack on Windows, as `okrun` does.

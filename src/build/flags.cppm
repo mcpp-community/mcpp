@@ -232,6 +232,12 @@ std::string program_cxx_runtime(const mcpp::manifest::Manifest& m,
 std::string program_msvc_crt_linkage(const mcpp::manifest::Manifest& m,
                                      const mcpp::toolchain::Toolchain& tc);
 
+// WHAT A RANGE OF A LIBRARY PACKAGE SAYS OF A VERSION (SPEC-014 §4.9), written by the pack and asked by the build
+// that takes the package: the first `parts` parts of a version; of the C++ standard library its major version, and of
+// Microsoft's the toolset's `14.<N>`, whose library has names that an earlier one lacks.
+std::string range_version(std::string_view version, int parts);
+std::string stdlib_range_version(const mcpp::toolchain::Toolchain& tc);
+
 // THE OPTIMIZATION LEVEL A BUILD REALISES, STATED ONCE (#694).
 //
 // `compute_flags` spells it and the `Finished` line names it. There used to be
@@ -912,6 +918,16 @@ std::string program_msvc_crt_linkage(const mcpp::manifest::Manifest& m,
     return mcpp::toolchain::msvc_wants_static_crt(m.buildConfig.linkage,
                                                   m.buildConfig.cxxRuntime)
         ? "static" : "dynamic";
+}
+
+std::string range_version(std::string_view version, int parts) {
+    std::size_t end = 0;
+    for (; parts > 0 && end != std::string_view::npos; --parts) end = version.find('.', end ? end + 1 : 0);
+    return std::string(version.substr(0, end));
+}
+
+std::string stdlib_range_version(const mcpp::toolchain::Toolchain& tc) {
+    return range_version(tc.stdlibVersion.empty() ? tc.version : tc.stdlibVersion, tc.stdlibId == "msvc-stl" ? 2 : 1);
 }
 
 CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {

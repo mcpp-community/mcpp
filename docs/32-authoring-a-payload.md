@@ -83,7 +83,7 @@ process that started mcpp.
 
 | Variable | Value while a dependency installs |
 |---|---|
-| `MCPP_TARGET` | the target triple the build was asked for, or the host triple for a native build |
+| `MCPP_TARGET` | the target triple the build was asked for; of a build that asks for none, the target its toolchain builds for, or the host triple |
 | `MCPP_TARGET_OS`, `MCPP_TARGET_ARCH`, `MCPP_TARGET_ENV` | the segments of that triple |
 | `MCPP_COMPILER`, `MCPP_CXX_STDLIB` | empty |
 

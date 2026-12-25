@@ -205,12 +205,6 @@ struct LegPlace {
     bool        beside = false;
 };
 
-std::string canonical_triple(const mcpp::build::BuildContext& c) {
-    if (c.tc.targetTriple.empty()) return mcpp::toolchain::triple::host_triple().str();
-    auto t = mcpp::toolchain::triple::parse(c.tc.targetTriple);
-    return t ? t->str() : c.tc.targetTriple;
-}
-
 std::string cxx_library(const mcpp::build::BuildContext& c) {
     auto const& named = c.plan.targetSide.cxx.interfaceName;
     return named.empty() ? c.tc.stdlibId : named;
@@ -241,15 +235,13 @@ std::vector<std::string> toolchain_ranges(const mcpp::build::BuildContext& c, st
                                           bool cxxSurface) {
     std::vector<std::string> out;
     auto const& tc = c.tc;
-    const std::string_view library = tc.stdlibVersion.empty() ? tc.version : tc.stdlibVersion;
-    if (tc.compiler == mcpp::toolchain::CompilerId::MSVC) {
-        const auto minor = tc.version.find('.', tc.version.find('.') + 1);
-        out.push_back(std::format("msvc >={}", tc.version.substr(0, minor)));
-        out.push_back(mcpp::build::program_msvc_crt_linkage(c.manifest, tc) == "static" ? "msvc-crt ==mt"
-                                                                                       : "msvc-crt ==md");
-    } else if (cxxSurface && !tc.stdlibId.empty()) {
-        out.push_back(std::format("{} >={}", tc.stdlibId, library.substr(0, library.find('.'))));
-    }
+    if (tc.compiler == mcpp::toolchain::CompilerId::MSVC)
+        out.push_back("msvc >=" + mcpp::build::range_version(tc.version, 2));
+    else if (cxxSurface && !tc.stdlibId.empty())
+        out.push_back(std::format("{} >={}", tc.stdlibId, mcpp::build::stdlib_range_version(tc)));
+    // Which C run-time the objects name (`/MD', `/MT') is one fact of an image, whichever compiler made them.
+    if (const auto crt = mcpp::build::program_msvc_crt_linkage(c.manifest, tc); !crt.empty())
+        out.push_back(crt == "static" ? "msvc-crt ==mt" : "msvc-crt ==md");
     if (cxxSurface) out.push_back(std::format("c++ >={}", c.manifest.cppStandard.level));
     if (const auto least = mcpp::toolchain::apple::deployment_target_of(triple, c.manifest.buildConfig.macosDeploymentTarget);
         !least.empty())
@@ -535,7 +527,7 @@ int build_and_pack_library(const std::string& targetName,
         std::map<std::string, std::size_t> seen;                 // triple, C++ library, form
         for (std::size_t i = 0; i < planned->legs.size(); ++i) {
             auto const& c = planned->legs[i].ctx;
-            LegPlace place{ .triple = canonical_triple(c), .cxxLibrary = cxx_library(c) };
+            LegPlace place{ .triple = mcpp::build::target_name(c), .cxxLibrary = cxx_library(c) };
             const auto key = std::format("{} {} {}", place.triple, place.cxxLibrary, int(wanted[i].form));
             if (auto [it, anew] = seen.try_emplace(key, i); !anew) {
                 auto const& first = planned->legs[it->second].ctx;

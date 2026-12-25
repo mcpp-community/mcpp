@@ -210,6 +210,29 @@ different artefacts. Writing the segment is how that choice is made.
 default fill, and `msvc` is a different object ABI rather than a different C
 library, so the segment is meaningful there in both systems.
 
+## A Build That Requests No Target (2026.12.26.1+)
+
+The target of a build is the first of `--target`, `[build] target`, the
+configured default target, the target of the chosen toolchain, and this
+machine. A toolchain has a target of its own where its name or its payload
+states one: `musl-gcc` builds for `x86_64-linux-musl`, and GCC on Windows is
+MinGW-w64's and builds for `x86_64-windows-gnu`. Every condition of the build is
+read for that target, and so are the `[target.<triple>]` rows, the
+`mcpp::target_*()` of a build program and the leg of a library package:
+
+```toml
+[toolchain]
+windows = "gcc@16"
+
+[target.'cfg(env = "gnu")'.build]   # selected on Windows: this toolchain builds for x86_64-windows-gnu
+ldflags = ["-lws2_32"]
+```
+
+Earlier versions read the conditions for this machine where `--target` was not
+written. A toolchain named by path and a compiler of this machine state no
+target before they are asked; a build whose conditions depend on it names it
+with `--target`.
+
 ## Target Sets (mcpp 2026.10.30.1+)
 
 A `--target` whose first segment is a system word — `linux`, `macos`,

@@ -77,7 +77,7 @@ mcpp 安装工程所依赖的包时，该包的 `install()` 会在环境中收�
 
 | 变量 | 依赖安装期间的取值 |
 |---|---|
-| `MCPP_TARGET` | 本次构建所请求的目标三元组；原生构建时为宿主三元组 |
+| `MCPP_TARGET` | 本次构建所请求的目标三元组；未请求目标时为工具链自己的目标，或宿主三元组 |
 | `MCPP_TARGET_OS`、`MCPP_TARGET_ARCH`、`MCPP_TARGET_ENV` | 该三元组的各段 |
 | `MCPP_COMPILER`、`MCPP_CXX_STDLIB` | 空 |
 

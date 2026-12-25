@@ -6,6 +6,7 @@ import mcpp.build.distribution;
 import mcpp.modgraph.scanner;
 import mcpp.build.ninja;
 import mcpp.targetside;
+import mcpp.toolchain.model;
 
 using namespace mcpplibs::mtest;
 
@@ -408,4 +409,23 @@ UTest an_msvc_option_value_is_a_link_input{"LinkWordInputs/AnMsvcOptionValue", [
     touch(def);
     const std::set<std::filesystem::path> none;
     expect(mcpp::build::link_word_inputs("/DEF:" + def.string(), true, none) == std::vector{def});
+}};
+
+UTest a_range_of_a_package_states_what_decides{"LibraryRanges/AVersionByThePartsThatDecide", [] {
+    // Microsoft's library is known by its toolset, `14.<N>': one built with 14.44 names functions 14.40's lacks,
+    // and `msvc-stl >=14' said nothing. The others are known by their major version.
+    using mcpp::build::range_version;
+    expect(range_version("19.44.35211", 2) == "19.44");
+    expect(range_version("16.1.0", 1) == "16");
+    expect(range_version("16", 2) == "16");
+    mcpp::toolchain::Toolchain tc;
+    const auto states = [&](std::string id, std::string compiler, std::string library) {
+        tc.stdlibId = std::move(id);
+        tc.version = std::move(compiler);
+        tc.stdlibVersion = std::move(library);
+        return mcpp::build::stdlib_range_version(tc);
+    };
+    expect(states("libstdc++", "16.1.0", "") == "16");
+    expect(states("libc++", "22.1.8", "23.1.3") == "23");
+    expect(states("msvc-stl", "23.1.3", "14.44.35207") == "14.44");
 }};

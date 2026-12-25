@@ -818,8 +818,7 @@ struct InstallHookScope {
         mcpp::build::BuildProgramEnv hookEnv;
         fill_target_build_env(hookEnv, *state.m, state.tc ? &*state.tc : nullptr,
                               state.cfg_opt ? &*state.cfg_opt : nullptr);
-        hookEnv.targetTriple = state.overrides.target_triple;
-        hookEnv.targetProvider = state.targetChoice.provider;
+        tell_target(hookEnv, state);
         for (auto const& [name, value] : mcpp::build::install_hook_env(hookEnv))
             vars.push_back(std::make_unique<mcpp::invocation::ScopedEnv>(name, value));
     }

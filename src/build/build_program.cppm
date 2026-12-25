@@ -63,7 +63,9 @@ struct BuildProgramEnv {
     // the package store: a `rerun_if_changed_glob` pattern leaving it is
     // refused (#766).
     bool sealedPackage = false;
-    std::string targetTriple;               // resolved canonical triple; "" = host
+    std::string targetTriple;               // the requested target, canonical; "" when the build names none
+    // What a build that names no target is for: its toolchain's own (`toolchain_target'); "" = this machine's.
+    std::string impliedTriple;
     // The provider the selection gave the identity (SPEC-016 §4): `openkal`,
     // `musl-gcc`, `msvc`, ...; "" for the host's own build.
     std::string targetProvider;
@@ -439,8 +441,8 @@ bool mentions_missing_mcpp_api(std::string_view compilerOutput);
 // (#613): `MCPP_COMPILER`, `MCPP_CXX_STDLIB`, `MCPP_TARGET` and its three
 // segments, in that order. One function computes them for both, so a hook and a
 // build program cannot be told different things about one build. Every value is
-// present, and empty when it does not apply; `MCPP_TARGET` is the host triple
-// when `env.targetTriple` is empty.
+// present, and empty when it does not apply; `MCPP_TARGET` of a build that names
+// no target is its toolchain's own, else the host triple.
 std::vector<std::pair<std::string, std::string>>
 install_hook_env(const BuildProgramEnv& env);
 
@@ -1346,13 +1348,12 @@ std::string synthesised_rule_program_impl(const std::vector<std::string>& module
 std::vector<std::pair<std::string, std::string>>
 install_hook_env(const BuildProgramEnv& env) {
     mcpp::toolchain::triple::Triple t{};
-    std::string target;
-    if (env.targetTriple.empty()) {
+    std::string target = env.targetTriple.empty() ? env.impliedTriple : env.targetTriple;
+    if (target.empty()) {
         t = mcpp::toolchain::triple::host_triple();
         target = t.str();
-    } else {
-        target = env.targetTriple;
-        if (auto p = mcpp::toolchain::triple::parse(env.targetTriple)) t = *p;
+    } else if (auto p = mcpp::toolchain::triple::parse(target)) {
+        t = *p;
     }
     return {
         {"MCPP_COMPILER", env.compilerId},

@@ -486,7 +486,7 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
     std::string targetSysroot;
     {
         auto tt = state.overrides.target_triple.empty()
-            ? std::optional{mcpp::toolchain::triple::host_triple()}
+            ? std::optional{target_of(state)}
             : mcpp::toolchain::triple::parse(state.overrides.target_triple);
         // Not on an MSVC-ABI row: there the key names an MSVC toolset, which
         // `bind_msvc_sysroot` locates or installs itself -- an installed

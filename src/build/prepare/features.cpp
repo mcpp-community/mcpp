@@ -2058,8 +2058,7 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
             // arbitration), so build.mcpp sees the exact features this package
             // is compiled with.
             mcpp::build::BuildProgramEnv bpEnv;
-            bpEnv.targetTriple = state.resolvedTargetCanonical;
-            bpEnv.targetProvider = state.targetChoice.provider;
+            tell_target(bpEnv, state);
             {
                 auto kernelAbi = kernel_abi_for(state, i);
                 bpEnv.kernelAbi = std::move(kernelAbi.implementation);

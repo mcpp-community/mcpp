@@ -20,6 +20,8 @@ import :state;
 import mcpp.libs.path_identity;
 
 import std;
+import mcpp.toolchain.payloads;   // what the package that serves a family builds for
+import mcpp.toolchain.registry;   // the words of a toolchain
 import mcpp.build.prepare_inputs;
 import mcpp.build.refusal;
 import mcpp.config;
@@ -51,10 +53,37 @@ namespace mcpp::build {
 namespace fs = std::filesystem;
 namespace mp = mcpp::manifest::platform;
 
+std::optional<mcpp::toolchain::triple::Triple> toolchain_target(const PrepareState& state) {
+    if (!state.overrides.target_triple.empty() || !state.tcSpec) return std::nullopt;
+    auto spec = mcpp::toolchain::parse_toolchain_spec(*state.tcSpec);
+    if (!spec) return std::nullopt;
+    if (!spec->is_host_target()) return spec->target;
+    // A compiler of this machine, or one named by path, is asked what it builds for when it is probed.
+    if (!spec->localRoot.empty() || spec->version == "system") return std::nullopt;
+    // What a family is on this machine is data (`builds-for'): GCC is MinGW's on Windows, and musl's on a Linux
+    // the glibc one is not published for.
+    auto payload = mcpp::toolchain::payloads::identify(mcpp::toolchain::to_xim_package(*spec).ximName);
+    if (!payload || payload->target.empty()) return std::nullopt;
+    return payload->target;
+}
+
 mcpp::toolchain::triple::Triple target_of(const PrepareState& state) {
     if (!state.overrides.target_triple.empty())
         if (auto t = mcpp::toolchain::triple::parse(state.overrides.target_triple)) return *t;
-    return mcpp::toolchain::triple::host_triple();
+    return toolchain_target(state).value_or(mcpp::toolchain::triple::host_triple());
+}
+
+std::string target_name(const BuildContext& ctx) {
+    if (ctx.tc.targetTriple.empty()) return mcpp::toolchain::triple::host_triple().str();
+    const auto t = mcpp::toolchain::triple::parse(ctx.tc.targetTriple);
+    return t ? t->str() : ctx.tc.targetTriple;
+}
+
+void tell_target(mcpp::build::BuildProgramEnv& env, const PrepareState& state) {
+    const auto asked = mcpp::toolchain::triple::parse(state.overrides.target_triple);
+    env.targetTriple = asked ? asked->str() : state.overrides.target_triple;
+    env.targetProvider = state.targetChoice.provider;
+    if (const auto own = toolchain_target(state)) env.impliedTriple = own->str();
 }
 
 namespace {
