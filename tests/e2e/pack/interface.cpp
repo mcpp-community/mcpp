@@ -174,33 +174,33 @@ E2E interfaces{"interfaces", s::home_fixture, timeout{std::chrono::minutes{10}},
         // program of `top` alone carries the three, `top`'s first.
         const auto tmp = s::case_dir();
         write_carrier(tmp / "carrier");
-        write_package(tmp / "counts", {.name = "counts", .needs = {"libtinyrt-1.okso"}, .requires_ = "\"libtinyrt >=1.2 <2\""});
-        write_package(tmp / "top", {.name = "top", .needs = {"libcounts.okso", "libtinyrt-1.okso"}, .dependencies = "counts = { path = \"../counts\" }\n"});
+        write_package(tmp / "counts", {.name = "counts", .needs = {"libtinyrt.okso"}, .requires_ = "\"libtinyrt >=1.2 <2\""});
+        write_package(tmp / "top", {.name = "top", .needs = {"libcounts.okso", "libtinyrt.okso"}, .dependencies = "counts = { path = \"../counts\" }\n"});
         const auto run_time = [&](std::string_view version) {
             s::project(tmp / "tinyrt", {{"mcpp.toml", std::format("[package]\nname     = \"tinyrt-dev\"\nversion  = \"{}\"\nprovides = [\"mcpp:c-abi=tiny\"]\n\n[build]\nsources = []\n\n"
-                                                                  "[runtime]\nartifacts = [\n  {{ abi = \"{}-openkal\", role = \"shared-library\", path = \"lib/libtinyrt-1.okso\", provenance = \"tinyrt\" }},\n]\n",
+                                                                  "[runtime]\nartifacts = [\n  {{ abi = \"{}-openkal\", role = \"shared-library\", path = \"lib/libtinyrt.okso\", provenance = \"tinyrt\" }},\n]\n",
                                                                   version, host_arch)}});
         };
         run_time("1.3.0");
-        write_binary(tmp / "tinyrt/lib/libtinyrt-1.okso", image() + "run-time");
+        write_binary(tmp / "tinyrt/lib/libtinyrt.okso", image() + "run-time");
         s::project(tmp / "platform", {{"mcpp.toml", std::format("[package]\nname    = \"tiny-platform\"\nversion = \"0.1.0\"\n\n[platform]\ntargets = [\"{}-openkal\"]\nsysroot = {{ path = \"../tinyrt\" }}\n", host_arch)}});
         constexpr std::string_view platform = "[target.'cfg(os = \"openkal\")']\nplatform = { path = \"../platform\" }\n";
         s::project app(tmp / "app", {{"mcpp.toml", app_manifest("top = { path = \"../top\" }", platform)},
                                      {"src/main.cpp", R"(#include <carrier.h>
 #include <top.h>
 #include <cstdio>
-int main() { std::printf("images: %d, top: %lld, run-time: %lld\n", carrier_images(), top_size(), carrier_size("libtinyrt-1.okso")); }
+int main() { std::printf("images: %d, top: %lld, run-time: %lld\n", carrier_images(), top_size(), carrier_size("libtinyrt.okso")); }
 )"}});
         auto r = app.mcpp({"run"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        expect(e2e::contains(r.out, std::format("images: 3, top: {}, run-time: {}", image({"libcounts.okso", "libtinyrt-1.okso"}).size(), image().size() + 8))) << s::text(r);
+        expect(e2e::contains(r.out, std::format("images: 3, top: {}, run-time: {}", image({"libcounts.okso", "libtinyrt.okso"}).size(), image().size() + 8))) << s::text(r);
 
         // Beside the program lie all three.
         app.write("mcpp.toml", app_manifest("top = { path = \"../top\", linkage = \"shared\" }\ncounts = { path = \"../counts\", linkage = \"shared\" }", platform));
         r = app.mcpp({"run"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "images: 0,")) << s::text(r);
-        for (const auto* name : {"libtop.okso", "libcounts.okso", "libtinyrt-1.okso"}) expect(beside(app, name)) << name;
+        for (const auto* name : {"libtop.okso", "libcounts.okso", "libtinyrt.okso"}) expect(beside(app, name)) << name;
 
         // The run-time is held to the range that the images state.
         run_time("1.1.0");
@@ -210,10 +210,10 @@ int main() { std::printf("images: %d, top: %lld, run-time: %lld\n", carrier_imag
 
         // One that the base does not have is named with the image that needs it.
         run_time("1.3.0");
-        write_package(tmp / "counts", {.name = "counts", .needs = {"libother-1.okso"}});
+        write_package(tmp / "counts", {.name = "counts", .needs = {"libother.okso"}});
         r = app.mcpp({"build"});
         expect(fatal(!r)) << s::text(r);
-        expect(e2e::contains(s::text(r), "libcounts.okso needs libother-1.okso, which no package of this build has")) << s::text(r);
+        expect(e2e::contains(s::text(r), "libcounts.okso needs libother.okso, which no package of this build has")) << s::text(r);
     };
 
     "a package that cannot serve this build by its interface is refused with the reason"_test = [] {
