@@ -120,7 +120,8 @@ std::vector<std::string> strings(const json& of, const char* key) {
 // a file of this machine.
 std::string placed(const std::string& stated) {
     const auto path = fs::path(stated).lexically_normal();
-    if (path.is_absolute() || path.has_root_name() || (!path.empty() && *path.begin() == ".."))
+    // A root of any kind: `/x' has no root name on Windows, and is absolute on the others only.
+    if (path.has_root_path() || (!path.empty() && *path.begin() == ".."))
         throw std::runtime_error(std::format("'{}' lies outside its directory", stated));
     const auto in = (fs::path(kInterfaceDirectory) / path).lexically_normal();
     return (in.has_filename() ? in : in.parent_path()).generic_string();
