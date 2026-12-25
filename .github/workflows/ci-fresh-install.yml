@@ -19,8 +19,9 @@ name: ci-fresh-install
 #   workflow_run   the release workflow finished
 #   hourly         minute 17 of every hour: catches the release the first run
 #                  found not yet served, and re-checks nothing already verified
-#   daily 06:00    the health check: runs the matrix whatever the index says,
-#                  to catch runner and xlings changes
+#   daily 06:00    the health check: runs the matrix also on a release already
+#                  verified, to catch runner and xlings changes; a release the
+#                  index does not serve yet is left to the hourly run
 #   dispatch       runs the matrix; `mode: auto` decides as the hourly run does
 #
 # The result of a matrix run is recorded as the commit status `ci-fresh-install`
@@ -145,20 +146,23 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "version under test: $VER (${sha:0:8})"
 
-          # The triggers that decide; the others run the matrix.
-          auto=false
+          # A dispatch runs what it names. The other triggers ask the index: the
+          # daily run met a release published shortly before it, which no
+          # `xlings install` found yet, and the failure it recorded ended the
+          # hourly verification of that release.
+          again=false
           case "$EVENT:$SCHEDULE:$MODE" in
-            workflow_run::*|schedule:'17 * * * *':*|workflow_dispatch::auto) auto=true ;;
+            workflow_dispatch::auto) ;;
+            workflow_dispatch:*|release:*)
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              echo "the $EVENT trigger runs the matrix without asking the index"
+              exit 0 ;;
+            schedule:'0 6 * * *':*) again=true ;;
           esac
-          if [ "$auto" = false ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "the $EVENT trigger runs the matrix without asking the index"
-            exit 0
-          fi
 
           state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/status?per_page=100" \
                     --jq '[.statuses[] | select(.context == "ci-fresh-install")][0].state // empty')
-          if [ -n "$state" ]; then
+          if [ "$again" = false ] && [ -n "$state" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "$VER is verified: ci-fresh-install is $state on ${sha:0:8}" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -264,6 +268,19 @@ jobs:
           printf '[package]\nname = "first"\nversion = "0.1.0"\n\n[dependencies]\nmarzer.tomlplusplus = "3.4.0"\n' > mcpp.toml
           printf 'int main() { return 0; }\n' > src/main.cpp
           mcpp run
+
+      # A program packed for a platform of images starts this mcpp again to pack
+      # what the platform generates. The mcpp of an xlings home is run by the
+      # home's entry, which reads other words than okrun does (mcpp#1133).
+      - name: "Pack for an openkal target with the mcpp xlings installed"
+        if: matrix.toolchain == 'default'
+        shell: bash
+        run: |
+          cd "$(mktemp -d)"
+          mcpp new carried
+          cd carried
+          mcpp pack --target x86_64-openkal --pkg-format dir -o out
+          target/dist/out/bin/carried
 
       # Template packages exercise the sha256-pinned mcpp-index fetch
       # path (user report: `mcpp new ... --template imgui` failed with

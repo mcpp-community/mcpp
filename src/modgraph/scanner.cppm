@@ -866,11 +866,20 @@ std::expected<SourceUnit, ScanError> scan_file(const std::filesystem::path& file
 
         // module name [: partition] ;
         if (r.starts_with("module") &&
-            (r.size() == 6 || r[6] == ' ' || r[6] == '\t' || r[6] == ';')) {
+            (r.size() == 6 || r[6] == ' ' || r[6] == '\t' || r[6] == ';' || r[6] == ':')) {
             r = trim(r.substr(6));
             if (r.empty() || r == ";") {
                 continue;  // global module fragment marker (`module;`)
             }
+            // `module` IS A NAME WHERE NO NAME, `;` OR `:` FOLLOWS IT
+            // ([cpp.module]): `module = x;`, `module * p;` and `module::f();`
+            // are statements of a file that calls something of its own by the
+            // word (mcpp#1131). A byte past ASCII is of an identifier, which
+            // the reading below refuses by name.
+            const auto next = static_cast<unsigned char>(r.front());
+            const bool names = std::isalpha(next) || next == '_' || next >= 0x80;
+            const bool parts = next == ':' && !r.starts_with("::");
+            if (!is_export && !names && !parts && next != ';') continue;
             // A declaration inside a condition is the unit's only under the
             // compile that takes the branch: the compiler's scan says which
             // (mcpp#1026).

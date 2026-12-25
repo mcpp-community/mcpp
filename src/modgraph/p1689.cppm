@@ -113,6 +113,7 @@ scan_file(const std::filesystem::path&        source,
 
 module :private;
 
+import mcpp.build.command_line;
 import mcpp.run;
 import mcpp.toolchain.linkmodel;
 import mcpp.toolchain.provider;
@@ -508,7 +509,7 @@ scan_file(const std::filesystem::path&        source,
     auto scratch = base; scratch += ".scan";
     if (tool.driver == ScanDriver::none)
         return std::unexpected(std::format("p1689 scan of '{}': {} has no dependency scan", source.string(), tc.label()));
-    const auto argv = scan_words({
+    ScanWords scan{
         .kind = tool.driver,
         .driver = argument(tc.binaryPath),
         .scanDeps = argument(tool.program),
@@ -520,7 +521,21 @@ scan_file(const std::filesystem::path&        source,
         .depFile = argument(dep),
         .scratch = argument(scratch),
         .compileTarget = argument(obj),
-    });
+    };
+    auto argv = scan_words(scan);
+    // A COMMAND LONGER THAN THE HOST STARTS names the unit's words in a file, as
+    // the build's scan does: the include directories of a package of 140
+    // features are more than Windows admits (mcpp#1131). The compiler reads the
+    // file, by its own rules; clang-scan-deps hands the word on to it.
+    std::size_t length = 0;
+    for (auto const& word : argv) length += word.size() + 3;   // its quotes and the space
+    if (length > mcpp::build::command_line::host_line_limit()) {
+        auto file = base; file += ".rsp";
+        std::ofstream(file, std::ios::binary)
+            << mcpp::build::command_line::response_file_body(scan.flags, tool.driver != ScanDriver::msvc);
+        scan.flags = {"@" + argument(file)};
+        argv = scan_words(scan);
+    }
 
     // The program driver's record is its standard output, read apart from its errors; the
     // compilers write theirs to the file they are told. The toolchain's environment is the

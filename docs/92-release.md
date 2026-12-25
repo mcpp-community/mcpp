@@ -329,7 +329,9 @@ the xim-pkgindex pull request; check that the index repository's release train
 published). A failure is recorded as well and ends the automatic runs for that
 release; a manual run (`gh workflow run ci-fresh-install.yml`) runs the matrix
 whatever the index says, and `-f mode=auto` decides as the hourly run does. The
-daily 06:00 run is the health check and also runs the matrix unconditionally.
+daily 06:00 run is the health check: it runs the matrix again on a release that
+is verified, and asks the script first, so that it neither tests nor records a
+release that the index does not serve yet.
 
 ## 4. The bootstrap pin: its definition and its update conditions
 

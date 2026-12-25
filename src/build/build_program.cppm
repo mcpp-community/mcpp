@@ -390,6 +390,9 @@ struct BuildProgramEnv {
     std::vector<std::string>  programRunner;
 };
 
+// The key a payload is published under: `<NS>_<NAME>`, or `<NAME>` bare.
+std::string xpkg_env_key(std::string_view ns, std::string_view name);
+
 // The env-var name `hostprogram::xpkg_dir` reads back. One spelling of the
 // sanitizer, shared by both sides — the two drifting apart would make the
 // interface answer "" for a package that is right there.
@@ -397,28 +400,11 @@ struct BuildProgramEnv {
 // The suffix selects the fact: `DIR` (the payload directory), `SOURCE` and
 // `PROGRAM` (where it came from, mcpp#755), read back by `xpkg_source` and
 // `xpkg_program`.
-std::string response_file_body(std::span<const std::string> args, bool gnuQuoting);
-
-// The key a payload is published under: `<NS>_<NAME>`, or `<NAME>` bare.
-std::string xpkg_env_key(std::string_view ns, std::string_view name);
-
 std::string xpkg_env_var(std::string_view ns, std::string_view name,
                                 std::string_view suffix = "DIR");
 
 // What a reader of `xpkg_*` reads when several payloads answer the key (§3.7).
 std::string xpkg_ambiguous_var(std::string_view ns, std::string_view name);
-
-// THE CONTENT OF A RESPONSE FILE CARRYING `args`, one argument per line.
-//
-// Every compiler driver mcpp supports reads `@file`, but not with one grammar:
-// clang and GCC tokenize it the GNU way, where a backslash escapes the next
-// character, and cl and clang-cl tokenize it the Windows way, where a backslash
-// is literal. `gnuQuoting` picks between them -- single quotes, inside which
-// nothing is special, or Windows quoting of whitespace and quotes.
-//
-// Exported because its quoting is the part worth testing, and the command it
-// serves cannot be run on a host whose limit it does not cross.
-std::string response_file_body(std::span<const std::string> args, bool gnuQuoting);
 
 // Does a compiler's output say the program asked for something the bundled
 // `mcpp` module does not have?
@@ -669,53 +655,6 @@ void report_deprecated_readings(std::string_view packageName,
 } // namespace
 
 namespace mcpp::build {
-
-std::string response_file_body(std::span<const std::string> args, bool gnuQuoting) {
-    std::string body;
-    for (auto const& a : args) {
-        if (gnuQuoting) {
-            // GNU TOKENIZATION TREATS A BACKSLASH AS AN ESCAPE, INCLUDING INSIDE
-            // QUOTES -- which is where this differs from a POSIX shell, and where
-            // the first attempt at this function was wrong. A Windows path
-            // written plainly arrives with its separators eaten: clang read
-            // `D:\a\mcpp-plugins\...` back as `D:amcpp-plugins...` and
-            // reported `no such file or directory`, and single-quoting it changed
-            // nothing. Measured with clang 22.1.8: a response file holding
-            // `'-DX=a\b'` yields `X=ab`, and one holding `-DX=a\\b` yields
-            // `X=a\b`. So every backslash is doubled and every quote escaped,
-            // and whitespace is handled by quoting the whole argument.
-            const bool quote = a.find_first_of(" \t") != std::string::npos;
-            if (quote) body.push_back('"');
-            for (char c : a) {
-                if (c == '\\' || c == '"') body.push_back('\\');
-                body.push_back(c);
-            }
-            if (quote) body.push_back('"');
-            body.push_back('\n');
-            continue;
-        }
-        // Windows tokenization (cl, clang-cl): a backslash is literal except
-        // before a quote, so only whitespace and quotes need handling.
-        if (a.find_first_of(" \t\"") == std::string::npos) {
-            body += a;
-            body.push_back('\n');
-            continue;
-        }
-        body.push_back('"');
-        std::size_t slashes = 0;
-        for (char c : a) {
-            if (c == '\\') { ++slashes; body.push_back(c); continue; }
-            if (c == '"') { body.append(slashes, '\\'); body += "\\\""; }
-            else body.push_back(c);
-            slashes = 0;
-        }
-        // A run of backslashes that ends the argument would escape the closing
-        // quote, so it is doubled.
-        body.append(slashes, '\\');
-        body += "\"\n";
-    }
-    return body;
-}
 
 std::string xpkg_env_key(std::string_view ns, std::string_view name) {
     std::string out;

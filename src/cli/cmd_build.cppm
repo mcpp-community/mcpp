@@ -2799,12 +2799,12 @@ int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed) {
     req.objectTarget = opt_value(parsed, "object");
     req.relocate  = opt_value(parsed, "relocate");
     req.slot      = file_path("slot");
-    // The supervisor is this engine started again by the words that started it: the
-    // graph's link, and where the engine is an ok image the runner and the image beside
+    // The supervisor is this engine started again as it was started: the graph's
+    // link, and where the engine is an ok image the runner and the image beside
     // it (design 2026-12-21 D10). One path given on the command line named the runner
     // alone, which took the supervisor's subcommand for its image and ended at once:
     // the BMI's compile reported a supervisor that ended without a status.
-    req.self      = mcpp::invocation::self_command();
+    req.self      = mcpp::invocation::self_command("mcpp");
     req.semaphore = file_path("sem");
     req.maxCompilers = 0;
     if (const auto cap = opt_value(parsed, "cap"); !cap.empty())

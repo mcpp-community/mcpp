@@ -131,7 +131,7 @@ namespace {
 std::filesystem::path unpacked_root(const std::filesystem::path& exe) {
     const auto dir = exe.parent_path();
     if (dir.filename() == "bin") return dir.parent_path();
-    const bool image = mcpp::invocation::self_command().size() > 1;
+    const bool image = !mcpp::invocation::started().image.empty();
     if (image && dir.parent_path().filename() == "lib") return dir.parent_path().parent_path();
     return {};
 }

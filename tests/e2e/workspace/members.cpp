@@ -1,7 +1,7 @@
 // Which members a command takes: a workspace built from its root, `run -p` and `build -p` by
 // package and by directory, a selected member that declares as the root, a repeated `-p`, and
-// `run` with one member and `--exclude`; the members a build holds state link forms
-// (formerly tests/e2e/35, 122, 806, 850, 852, 853; 1201).
+// `run` with one member and `--exclude`; the members a build holds state link forms; a circle
+// that members' dev-dependencies close (formerly tests/e2e/35, 122, 806, 850, 852, 853; 1129, 1201).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -345,6 +345,36 @@ E2E members{"members", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << "B: a member named twice did not build: " << s::text(r);
         expect(fatal(object_edges(*dir, "a") == 1 && object_edges(*dir, "b") == 1)) << "B: naming a member twice compiled an edge again";
         expect(fatal(graphs(ws.dir()) == 1u)) << "B: the order made a second build directory";
+    };
+
+    "1129 a circle that members' dev-dependencies close together takes one member out of the plan"_test[s::gcc] = [] {
+        // a tests with b, b tests with c, and c depends on a: no member's own plan has the circle,
+        // and the plan of their tests together has. The members are tested in two plans, not one
+        // for each of them, and the report states the circle and which edges are of tests.
+        s::project ws({{"mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\", \"c\", \"d\"]\n"}});
+        const auto member = [&](const std::string& m, std::string_view dependencies) {
+            ws.write(m + "/mcpp.toml", std::format("[package]\nname    = \"{0}\"\nversion = \"0.1.0\"\n\n[targets.{0}]\nkind = \"lib\"\n\n{1}",
+                                                   m, dependencies));
+            ws.write(m + "/src/" + m + ".cppm", std::format("export module ring1129_{0};\nexport int {0}_value() {{ return 1; }}\n", m));
+        };
+        member("a", "[dev-dependencies]\nb = { path = \"../b\" }\n");
+        member("b", "[dev-dependencies]\nc = { path = \"../c\" }\n");
+        member("c", "[dependencies]\na = { path = \"../a\" }\n");
+        member("d", "[dependencies]\na = { path = \"../a\" }\n");
+        for (const auto& [m, used] : {std::pair{"a", "b"}, {"b", "c"}, {"c", "c"}, {"d", "d"}})
+            ws.write(std::format("{}/tests/uses_{}.cpp", m, used),
+                     std::format("import ring1129_{0};\nint main() {{ return {0}_value() == 1 ? 0 : 1; }}\n", used));
+        auto r = ws.mcpp({"test", "--workspace"});
+        const auto t = s::text(r);
+        expect(fatal(e2e::succeeded(r))) << t;
+        expect(e2e::contains(t, "the members' tests do not plan together: dependency cycle:")) << t;
+        for (std::string_view edge : {"'a' [dev-dependencies] -> 'b'", "'b' [dev-dependencies] -> 'c'", "'c' -> 'a'"})
+            expect(e2e::contains(t, edge)) << "the circle does not state " << edge << "\n" << t;
+        expect(e2e::contains(t, "group 1/2") && e2e::contains(t, "group 2/2")) << "the members took another number of plans\n" << t;
+        for (std::string_view m : {"a", "b", "c", "d"}) {
+            r = ws.mcpp({"test", "-p", std::string(m)});
+            expect(e2e::succeeded(r) && s::lacks(s::text(r), "do not plan together")) << m << " alone\n" << s::text(r);
+        }
     };
 
     "853 run keeps one member and exclude removes members"_test[s::unix_shell] = [] {

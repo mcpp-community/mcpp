@@ -1364,6 +1364,38 @@ UTest an_unreadable_module_name_is_quoted_as_written{"Scanner/AnUnreadableModule
     if (auto&& failed = expect(ne(u.error().message.find("\u6a21\u5757"), std::string::npos)); !failed) failed << u.error().message;
 }};
 
+// `module` introduces a declaration only where a name, `;` or `:` follows it
+// ([cpp.module], mcpp#1131): elsewhere it is a name of the file's own.
+UTest module_is_a_name_where_no_declaration_follows{"Scanner/ModuleIsANameWhereNoDeclarationFollows", [] {
+    auto dir = make_tempdir("mcpp-modname");
+    write(dir / "src" / "uses.cpp",
+          "namespace module { struct M { int x; }; void f(); }\n"
+          "int main() {\n"
+          "    ::module::M module{};\n"
+          "    module = ::module::M{1};\n"
+          "    module .x += 1;\n"
+          "    module\n        .x -= 1;\n"
+          "#if defined(SOMEWHERE_ELSE)\n"
+          "    module = {};\n"
+          "#endif\n"
+          "    return module.x - 1;\n"
+          "}\n"
+          "void g() {\n"
+          "    module::f();\n"
+          "    int* module (nullptr);\n"
+          "}\n");
+    auto u = scan_file(dir / "src" / "uses.cpp", "pkg", mcpp::builtin_extension_table());
+    if (auto&& failed = expect(fatal(u.has_value())); !failed) failed << u.error().format();
+    expect(!u->provides.has_value());
+    expect(!u->importsFromCompiler) << "a use of the name asked for the compiler's scan";
+
+    write(dir / "src" / "tight.cppm", "export module tight;\nexport int tight();\nmodule:private;\nint tight() { return 1; }\n");
+    auto t = scan_file(dir / "src" / "tight.cppm", "pkg", mcpp::builtin_extension_table());
+    if (auto&& failed = expect(fatal(t.has_value())); !failed) failed << t.error().format();
+    expect(fatal(t->provides.has_value()));
+    expect(eq(t->provides->logicalName, "tight"));
+}};
+
 // The guard above must not refuse what the language allows. A partition, a
 // dotted name and a dotted partition are all names.
 UTest well_formed_names_survive_the_identity_guard{"Scanner/WellFormedNamesSurviveTheIdentityGuard", [] {

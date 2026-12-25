@@ -22,7 +22,8 @@ import mcpp.build.test_schedule;   // the order, division and shards of a run (d
 import mcpp.diag;
 import mcpp.build.plan;
 import mcpp.toolchain.triple;
-import mcpp.build.refusal;         // a set member its platform does not serve
+import mcpp.build.refusal;         // a set member its platform does not serve; the circle of a joint plan
+import mcpp.libs.path_identity;
 import mcpp.freestanding.runner;
 import mcpp.platform;
 import nlohmann.json;   // the plan event's platform objects
@@ -8369,15 +8370,49 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         sessions.push_back(std::move(tb));
     };
 
-    for (auto const& g : groups) {
-        std::vector<std::size_t> who;
-        for (auto const& mp : g)
-            if (auto it = indexOf.find(mp); it != indexOf.end() && planned[it->second])
-                who.push_back(it->second);
-        if (who.empty()) continue;
+    // The member whose tests close the circle a joint plan was refused for,
+    // taken out of `who`.
+    auto leave_out = [&](std::vector<std::size_t>& who) -> std::optional<std::size_t> {
+        for (auto const& root : mcpp::build::refusal::take_cycle()) {
+            const auto it = std::ranges::find_if(who, [&](std::size_t i) {
+                return mcpp::libs::path_identity::same(wsRoot / members[i].path, root); });
+            if (it == who.end()) continue;
+            const auto out = *it;
+            who.erase(it);
+            return out;
+        }
+        return std::nullopt;
+    };
+    auto names_of = [&](const std::vector<std::size_t>& who) {
+        std::string out;
+        for (auto i : who) out += (out.empty() ? "" : ", ") + members[i].path;
+        return out;
+    };
+    // Plans `who` together; returns the members left to a plan after it.
+    auto plan_group = [&](std::vector<std::size_t> who) -> std::vector<std::size_t> {
+        // A CIRCLE THAT THE MEMBERS' [dev-dependencies] CLOSE TOGETHER is in no
+        // member's own plan: the tests of a dependency are not built. One member
+        // of it is left to the next plan, and the others share this one. Each
+        // member was planned alone, and nothing said so (mcpp#1129: 45 members
+        // took 21 minutes to plan for a circle of four).
+        std::vector<std::size_t> apart;
+        std::string circles;
         auto tb = plan_session(who);
-        if (tb) { attach(std::move(*tb), who); continue; }
-        if (who.size() == 1) { slots[who.front()].error = tb.error(); continue; }
+        while (!tb && who.size() > 1) {
+            const auto out = leave_out(who);
+            if (!out) break;
+            apart.push_back(*out);
+            circles += (circles.empty() ? "" : "\n") + tb.error().substr(0, tb.error().find('\n'));
+            tb = plan_session(who);
+        }
+        if (!apart.empty())
+            mcpp::diag::degraded("workspace/plan", std::format(
+                "the members' tests do not plan together: {}", circles),
+                std::format("{} {} planned after the others, and what they share is compiled for each plan",
+                            names_of(apart), apart.size() == 1 ? "is" : "are"),
+                "remove a [dev-dependencies] edge of the circle, or move the tests that need it to a member of their own");
+        if (tb) { attach(std::move(*tb), who); return apart; }
+        if (who.size() == 1) { slots[who.front()].error = tb.error(); return apart; }
         // The group did not plan, and the message does not say which member is
         // to blame. Each member is planned alone to find out: the ones that
         // plan are planned together again without the others, and the ones
@@ -8390,13 +8425,25 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
             else slots[i].error = one.error();
         }
         if (survivors.size() > 1) {
-            if (auto together = plan_session(survivors)) {
+            auto together = survivors.size() < who.size() ? plan_session(survivors) : std::move(tb);
+            if (together) {
                 attach(std::move(*together), survivors);
-                continue;
+                return apart;
             }
+            mcpp::diag::degraded("workspace/plan", std::format(
+                "{} do not plan together, and each plans alone: {}", names_of(survivors), together.error()),
+                "each is planned and built alone, and what they share is compiled for each plan");
         }
         for (std::size_t k = 0; k < survivors.size(); ++k)
             attach(std::move(alone[k]), {survivors[k]});
+        return apart;
+    };
+    for (auto const& g : groups) {
+        std::vector<std::size_t> who;
+        for (auto const& mp : g)
+            if (auto it = indexOf.find(mp); it != indexOf.end() && planned[it->second])
+                who.push_back(it->second);
+        while (!who.empty()) who = plan_group(std::move(who));
     }
     // The groups' compile databases are published once, as the union, below:
     // a group's own build must not publish the root's as if it were the only

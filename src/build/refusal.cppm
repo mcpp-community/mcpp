@@ -435,6 +435,11 @@ constexpr std::string_view name(Code c) {
 // so a later successful run cannot inherit an earlier run's reason.
 void record(Code c);
 Code take();
+// The packages, by their roots, whose own `[dev-dependencies]` close a circle
+// the plan refused (`package-cycle`). A plan without one of them does not have
+// that circle: the tests of a package are built only where it is selected.
+void record_cycle(std::vector<std::filesystem::path> closing);
+std::vector<std::filesystem::path> take_cycle();
 // The reason of a refusal that happened: the code its site recorded, else `other`, a refusal
 // whose branch has no token yet -- never `none` beside a refusal. Taken as `take` is, and
 // `other` is recorded as used, as a site's own code is.
@@ -461,6 +466,7 @@ namespace {
 // shared deliberately; the outer refusal is recorded last and wins, which is
 // the one the user was asking about.
 thread_local Code g_last = Code::None;
+thread_local std::vector<std::filesystem::path> g_closing;
 } // namespace
 
 void record(Code c) {
@@ -474,6 +480,13 @@ void record(Code c) {
 }
 
 Code take() { Code c = g_last; g_last = Code::None; return c; }
+
+void record_cycle(std::vector<std::filesystem::path> closing) {
+    record(Code::PackageCycle);
+    g_closing = std::move(closing);
+}
+
+std::vector<std::filesystem::path> take_cycle() { return std::exchange(g_closing, {}); }
 
 Code take_refused() {
     if (const Code c = take(); c != Code::None) return c;

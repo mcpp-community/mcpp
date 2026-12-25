@@ -8,6 +8,7 @@ import mcpplibs.mtest;
 import mcpp.manifest;
 import mcpp.config;
 import mcpp.build.build_program;
+import mcpp.build.command_line;
 import mcpp.libs.toml;
 import mcpp.build.directives;
 import mcpp.toolchain.dialect;
@@ -244,7 +245,7 @@ UTest response_file_quotes_for_the_windows_tokenizer{"Sources/ResponseFileQuotes
         R"(-DNAME="v")",
         "C:\\with space\\dir\\",
     };
-    const auto body = mcpp::build::response_file_body(args, /*gnuQuoting=*/false);
+    const auto body = mcpp::build::command_line::response_file_body(args, /*gnuQuoting=*/false);
     expect(eq(std::ranges::count(body, '\n'), 4));
     expect(ne(body.find("-std=c++23\n"), std::string::npos)) << body;
     expect(ne(body.find("\"/Tp C:/Program Files/x/build.mcpp\"\n"), std::string::npos)) << body;
@@ -265,7 +266,7 @@ UTest response_file_keeps_backslashes_literal_for_the_gnu_tokenizer{"Sources/Res
         "/Tp D:\\a\\b c\\build.mcpp",
         R"(-DNAME="v")",
     };
-    const auto body = mcpp::build::response_file_body(args, /*gnuQuoting=*/true);
+    const auto body = mcpp::build::command_line::response_file_body(args, /*gnuQuoting=*/true);
     expect(eq(std::ranges::count(body, '\n'), 4));
     expect(ne(body.find("-fmodule-file=mcpp=D:\\\\a\\\\p\\\\mcpp.pcm\n"), std::string::npos)) << body;
     expect(ne(body.find("D:\\\\a\\\\obj\\\\x.o\n"), std::string::npos)) << body;

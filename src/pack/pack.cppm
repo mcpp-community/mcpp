@@ -2895,9 +2895,7 @@ pack_generated_program(const std::filesystem::path& dir, const ProgramRow& row) 
     std::error_code ec;
     const auto out = packed_tree(dir);
     fs::remove_all(out, ec);
-    // This mcpp again: its program, or the runner and the image (design 2026-12-18 D9).
-    std::vector<std::string> argv;
-    for (const auto& word : mcpp::invocation::self_command()) argv.push_back(word.string());
+    auto argv = mcpp::invocation::self_command("mcpp");
     argv.insert(argv.end(), { "pack", "--pkg-format", "dir", "-o", "packed",
                               "--platform", row.platform.empty() ? std::string("none") : row.platform,
                               "--mode", row.mode });
