@@ -7,7 +7,7 @@
 # package, install `mcpp-bin`.
 #
 # The build needs the network: mcpp downloads its toolchains into the build
-# directory and neither reads nor writes ~/.mcpp.
+# directory and neither reads nor writes ~/.mcpp or a home of xlings.
 #
 # NB: the AUR/official name `mcpp` is taken by Matsui's C preprocessor
 # (extra/mcpp), so this package is `mcpp-m`. It still installs the `mcpp`
@@ -46,7 +46,7 @@ build() {
     # makepkg's flags are for the system's compiler.
     unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS LTOFLAGS
     # Two homes, as the release has: the pinned mcpp builds in one, the engine packs in the other.
-    export MCPP_HOME="$srcdir/mcpp-home"
+    export MCPP_HOME="$srcdir/mcpp-home" MCPP_XLINGS_PROVIDER=builtin
     engine=$(bash .github/tools/built_artifact.sh "$pinned" mcpp)
     MCPP_HOME="$srcdir/pack-home" "$engine" pack --target "$CARCH-openkal" \
         --mode self-contained --systems linux --pkg-format tar -o "$srcdir/built.tar.gz"
