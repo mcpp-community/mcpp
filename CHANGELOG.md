@@ -187,6 +187,10 @@
 - MSVC builds find `rc.exe` in the selected Windows SDK when the compiler has no
   adjacent resource compiler. A build program can embed its manifest without a
   developer shell, and an unrelated tool on `PATH` cannot take precedence (#1138).
+- With the machine's own cl.exe, the build programs of a build that names its own target (`--target
+  x86_64-windows-msvc --toolchain msvc`) are compiled by that cl.exe, and those of a build with a pinned version by the
+  installed toolset of that version. The first was refused for want of a host toolchain, the second looked for the
+  version in the index (#1138).
 
 ## [2026.12.24.1] - 2026-12-24
 

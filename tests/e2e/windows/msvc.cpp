@@ -466,6 +466,26 @@ int main() { f(); }
         expect(fatal(!std::regex_search(out, std::regex("xim:msvc@system|msvc@system.*not found in the", std::regex::icase)))) << "msvc@system was looked up as a package: " << out;
     };
 
+    "1138 a toolset of this machine builds the build programs of its own target"_test[s::windows][s::msvc][s::x86_64_host] = [] {
+        // Naming the target a build is for anyway changes nothing, with the machine's own cl.exe too (A), and a version
+        // the machine has is used where it is for the build programs as for the build (B). A was refused as a cross
+        // build without a host toolchain, B looked for the version in the index.
+        const s::options home{.where = s::home::registry};
+        const std::string target = "x86_64-windows-msvc";
+        s::project p{{"mcpp.toml", "[package]\nname    = \"own\"\nversion = \"0.1.0\"\n"},
+                     {"build.mcpp", "#include <cstdio>\nint main() { std::puts(\"mcpp:cfg=OF_THE_PROGRAM\"); }\n"},
+                     {"src/main.cpp", "#ifndef OF_THE_PROGRAM\n#error the build program did not run\n#endif\nint main() { return 0; }\n"}};
+        auto r = p.mcpp({"build", "--target", target, "--toolchain", "msvc"}, home);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        std::smatch toolset;
+        const auto said = s::text(r);
+        expect(fatal(std::regex_search(said, toolset, std::regex(R"(MSVC[\\/]([0-9.]+)[\\/]bin)")))) << said;
+        p.remove("target");
+        r = p.mcpp({"build", "--target", target, "--toolchain", "msvc@" + toolset[1].str()}, home);
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(!e2e::contains(s::text(r), "Downloading")) << "B: an installed toolset was fetched: " << s::text(r);
+    };
+
     "1023 msvc objects carry their own debug information"_test[s::msvc] = [] {
         // A dev build writes /Z7 debug information into each object, not /Zi /FS into one PDB
         // through mspdbsrv.exe, which retired under concurrent compiles (C1090); a shared-PDB word
