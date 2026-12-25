@@ -2001,7 +2001,8 @@ int why_report(const std::string& topic, const std::string& features,
         if (auto it = std::ranges::find_if(ctx->sources,
                 [](const mcpp::build::SourceDecision& d) { return d.subject == "sysroot"; });
             it != ctx->sources.end())
-            std::println("  source: {}", mcpp::build::source_tag(*it, ctx->projectRoot));
+            std::println("  source: {}{}", mcpp::build::source_tag(*it, ctx->projectRoot),
+                         b.stated() || it->detail.empty() ? std::string{} : " " + it->detail);
         if (!ctx->runUnder.empty()) {
             std::string shown;
             for (auto const& a : ctx->runUnder) shown += (shown.empty() ? "" : " ") + a;

@@ -1464,7 +1464,8 @@ version="$1"; stage="$2"; out="$3"
                                   "\n[dependencies]\nacme.low = { path = \"../low\", linkage = \"shared\" }\n");
         expect(std::ranges::contains(high.needed, "libacme_low.so")) << "the library over it names another file";
 
-        s::project app{tmp / "app", {{"mcpp.toml", "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n[dependencies]\n"
+        s::project app{tmp / "app", {{"mcpp.toml", "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
+                                                   "[targets.use]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n[dependencies]\n"
                                                    "acme.low  = { path = \"../low-pkg\", linkage = \"shared\" }\n"
                                                    "acme.high = { path = \"../high-pkg\", linkage = \"shared\" }\n"},
                                      {"src/main.c", "#include \"high.h\"\n#include <stdio.h>\n"

@@ -293,6 +293,12 @@ static std::expected<void, std::string> step13_source_packages(PrepareState& sta
             if (!recorded(normalized))
                 roots.push_back(rootOf(i, std::move(normalized)));
         }
+        // What was read and is no package of the graph.
+        for (auto const& read : state.readPackages) {
+            auto normalized = read.lexically_normal();
+            if (!mcpp::build::path_is_under_any(normalized, owned) && !recorded(normalized))
+                roots.push_back({std::move(normalized), {}, {}});
+        }
         // A workspace plan's members are its projects: their trees are what
         // the fast path sweeps, the workspace's own package included.
         if (state.workspacePlan())
@@ -482,6 +488,7 @@ static std::expected<void, std::string> step13_runner_and_xlings(PrepareState& s
 }
 
 static std::expected<void, std::string> step13_prebuilt_check(PrepareState& state, BuildContext& ctx) {
+    if (auto r = step13_image_compilers(state); !r) return r;
     // ─── Prebuilt dependencies: check before planning to link them ─────
     //
     // Here rather than at each place a dependency manifest is loaded, because
@@ -1288,8 +1295,8 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     ctx.sharedExactPins = state.sharedExactPins;
     if (auto it = state.buildProgramBinaries.find(0); it != state.buildProgramBinaries.end())
         ctx.rootProgramReads = it->second.reads;
-    // A library package builds the root in another form than a plain build
-    // does, or under another name, in the same directory, so its graph is not
+    // A library package may build the root in another form than a plain build
+    // does, and under another name, in the same directory, so its graph is not
     // replayed either.
     ctx.plan.graphShape = (state.includeDevDeps || !state.extraTargets.empty()
                            || !state.memberTargets.empty() || state.overrides.library_package)

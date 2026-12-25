@@ -471,12 +471,14 @@ graph that states `[build] dependency_linkage = "shared"`, links the shared
 library. `--linkage shared` alone writes only the shared library, of a
 `kind = "lib"` target too.
 
-The shared library is named as a build that depends on the package names it
+The shared library of a `kind = "lib"` target, and of a package that `--from`
+takes from an index, is named as a build that depends on the package names it
 ([04](04-mcpp-toml.md)): `mathkit` packs `shared/libmathkit.so`, and
 `mathkit` of the namespace `acme` packs `shared/libacme_mathkit.so`. A library
 packed over `acme.mathkit` was linked with a file of that name, and a program
-that takes both packages holds it. The archive keeps the target's name,
-`libmathkit.a`.
+that takes both packages holds it. A target the project states as
+`kind = "shared"` keeps its own name, `lib<target>.so`; its `soname` is the name
+it is loaded by in either case. The archive keeps the target's name.
 
 > The blocks are `cfg(...)` and never a bare `[target.'<triple>']` key. Before
 > mcpp 2026.8.18.1 the bare form was inert without an explicit `--target`, so a

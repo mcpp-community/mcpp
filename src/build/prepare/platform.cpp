@@ -939,9 +939,10 @@ take_graph_base(PrepareState& state, const mcpp::toolchain::triple::Triple& t,
         }
         // What `mcpp why sysroot` says of a base that was not used, which is no
         // source of this build and no part of its identity.
+        state.graphBaseNotTaken = std::format("(not taken: {} is {})", layer, supplier);
         for (auto& d : state.sources)
             if (d.subject == "sysroot") {
-                d.detail = std::format("(not taken: {} is {})", layer, supplier);
+                d.detail = state.graphBaseNotTaken;
                 d.cls = SourceClass::Managed;
             }
         if (state.tc) {   // a query of the environment resolves no toolchain

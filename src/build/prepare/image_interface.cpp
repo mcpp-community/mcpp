@@ -94,6 +94,14 @@ std::vector<std::size_t> libraries_below(const PrepareState& state, std::size_t 
     return out;
 }
 
+// Why this build's compiler does not compile an interface that `compilers` do; empty when it does, and
+// while the compiler is not known.
+std::string wrong_compiler(const PrepareState& state, const std::vector<std::string>& compilers) {
+    if (!state.tc || compilers.empty() || std::ranges::contains(compilers, state.tc->compiler_name())) return {};
+    return std::format("its interface is compiled by {}, and this build uses {}", joined(compilers, "or"),
+                       state.tc->compiler_name());
+}
+
 // Why the images of `m`, whose files lie below `root`, cannot serve this build; empty when they can.
 std::string why_not(const PrepareState& state, const Manifest& m, const fs::path& root) {
     if (!m.distribution.interface) return "it has no interface for programs of a system";
@@ -106,9 +114,7 @@ std::string why_not(const PrepareState& state, const Manifest& m, const fs::path
     std::error_code ec;
     if (!images || std::ranges::any_of(images_of(in, root, *images), [&](auto const& f) { return !fs::exists(f, ec); }))
         return std::format("it has no image for {}", t.arch);
-    if (state.tc && !in.compilers.empty() && !std::ranges::contains(in.compilers, state.tc->compiler_name()))
-        return std::format("its interface is compiled by {}, and this build uses {}", joined(in.compilers, "or"),
-                           state.tc->compiler_name());
+    if (auto why = wrong_compiler(state, in.compilers); !why.empty()) return why;
     if (auto const* leg = m.distribution.leg(images->str()))
         for (auto const& range : leg->requires_)
             if (range.name == "c++" && !range.holds(std::to_string(state.m->cppStandard.level)))
@@ -128,8 +134,9 @@ std::expected<std::set<std::size_t>, std::string> closure_of(const PrepareState&
         auto why = package ? why_not(state, *package->manifest, package->root)
                            : std::string("it is built from source here");
         if (!why.empty())
-            return std::unexpected(at == i ? why : std::format("of {}, which it needs, {}",
-                                                               label_of(state.packages[at].manifest), why));
+            return std::unexpected(at == i ? why : std::format("it needs {}, {}", label_of(state.packages[at].manifest),
+                                                               why.starts_with("its ") ? "whose " + why.substr(4)
+                                                                                       : "which " + why.substr(3)));
         for (auto d : libraries_below(state, at)) work.push_back(d);
     }
     return out;
@@ -169,7 +176,8 @@ std::expected<void, std::string> use_interfaces(PrepareState& state, const std::
         if (auto r = mcpp::pack::check_interfaces(*package.manifest, package.root, label_of(*package.manifest)); !r)
             return std::unexpected(r.error());
         state.usedImages.emplace(i, PrepareState::UsedImages{
-            .target = images, .files = images_of(in, package.root, images), .carrier = in.carrierName });
+            .target = images, .files = images_of(in, package.root, images), .carrier = in.carrierName,
+            .compilers = in.compilers });
         auto m = by_interface(*package.manifest, images);
 
         mp::PackageRef carrier{ .name = in.carrierName };
@@ -204,6 +212,7 @@ std::expected<mcpp::toolchain::base::Statement, std::string> base_for(PrepareSta
                                            images.str()));
     auto platform = load_platform_package(state, *selected, std::format("the platform of images for {}", images.str()));
     if (!platform) return std::unexpected(platform.error());
+    state.readPackages.push_back(platform->first);
     auto base = tb::parse_text(mcpp::platform::provider_view(platform->second.platform, images.str()).sysroot.value);
     if (!base || (base->form != tb::Form::Package && base->form != tb::Form::Path))
         return std::unexpected(std::format("{} names no base package for {}, whose run-time the images need",
@@ -219,6 +228,7 @@ std::expected<void, std::string> take_run_time(PrepareState& state, const Triple
                     ? std::expected<fs::path, std::string>(base.path)
                     : package_dir(state, base.text, /*install=*/true);
     if (!root) return std::unexpected(root.error());
+    state.readPackages.push_back(*root);
     auto m = mcpp::manifest::load(*root / "mcpp.toml");
     if (!m) return std::unexpected(m.error().format());
     runtime.package = std::format("{}@{}", m->package.name, m->package.version);
@@ -299,6 +309,16 @@ std::expected<bool, std::string> step4b_image_interfaces(PrepareState& state) {
 }
 
 // ── P13: where the images are ───────────────────────────────────────────
+
+std::expected<void, std::string> step13_image_compilers(const PrepareState& state) {
+    for (auto const& [i, used] : state.usedImages)
+        if (auto why = wrong_compiler(state, used.compilers); !why.empty())
+            return std::unexpected(std::format(
+                "the images of {} do not serve this build: {}.\n"
+                "       fix: build with one of those compilers (--toolchain, [toolchain]), or take the package's source.",
+                label_of(state.packages[i].manifest), why));
+    return {};
+}
 
 namespace {
 

@@ -1126,11 +1126,12 @@ export struct BuildOverrides {
     // mcpp.build.execute imported it). A pointer keeps the exported layout
     // trivial, and it also avoids copying the manifest per tool build.
     std::shared_ptr<const mcpp::manifest::Manifest> preloaded_manifest;
-    // `mcpp pack` of a library: its shared libraries are named as in a graph
-    // that depends on the package (`library_word`), and what the platform's
-    // `interface` names is built too, to write the interface for programs of a
-    // system (SPEC-014 §4.8, §6.1).
+    // `mcpp pack` of a library: what the platform's `interface` names is built
+    // too, to write the interface for programs of a system (SPEC-014 §6.1).
     bool library_package = false;
+    // The package is one of an index (`mcpp pack --from`): its shared libraries
+    // are named as a graph that depends on it names them (SPEC-014 §4.8).
+    bool index_package = false;
     // `mcpp pack --from`: the dependency of the root the plan reports as
     // `BuildContext::subject`, by its namespace and name.
     std::string subject_namespace;

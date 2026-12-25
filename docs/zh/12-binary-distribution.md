@@ -389,10 +389,11 @@ ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
 库；对该依赖写 `linkage = "shared"`，或整图写 `[build] dependency_linkage = "shared"`，
 链接共享库。只写 `--linkage shared` 时只写出共享库，`kind = "lib"` 的目标亦然。
 
-共享库的名字与依赖该包的构建为它取的名字相同（[04](04-mcpp-toml.md)）：`mathkit` 写出
-`shared/libmathkit.so`，命名空间 `acme` 的 `mathkit` 写出 `shared/libacme_mathkit.so`。以
-`acme.mathkit` 打包的另一个库链接的就是这个名字的文件，同时使用两个包的程序中有它。静态库
-保持目标名 `libmathkit.a`。
+`kind = "lib"` 的目标写出的共享库，以及 `--from` 由索引中的包制作的共享库，与依赖该包的构建为它取的名字
+相同（[04](04-mcpp-toml.md)）：`mathkit` 写出 `shared/libmathkit.so`，命名空间 `acme` 的 `mathkit` 写出
+`shared/libacme_mathkit.so`。以 `acme.mathkit` 打包的另一个库链接的就是这个名字的文件，同时使用两个包的程序中有它。
+工程自己陈述的 `kind = "shared"` 目标保持自己的名字 `lib<目标>.so`；无论哪一种，`soname` 都是它被加载的名字。静态库保持
+目标名。
 
 > 这些条件块一律是 `cfg(...)`，从不是裸的 `[target.'<三元组>']` 键。在 mcpp
 > 2026.8.18.1 之前，裸三元组形式在没有显式 `--target` 时是失效的，于是用它的

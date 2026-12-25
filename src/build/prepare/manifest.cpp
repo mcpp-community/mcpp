@@ -69,13 +69,16 @@ refuse_unknown_capability(const mcpp::manifest::Manifest& m,
             : why.error()));
 }
 
-// The library asked for in its shared form is one, and each shared library has
-// the name it has in a graph that depends on the package (SPEC-014 §4.8).
+// The library asked for in its shared form is one, and has the name it has in a
+// graph that depends on the package (SPEC-014 §4.8), as every shared library of
+// an index package has. One that the project itself states (`kind = "shared"`)
+// keeps the project's name for it, which is linked by name outside mcpp.
 void take_library_package_form(mcpp::manifest::Manifest& m, const BuildOverrides& overrides) {
     using enum mcpp::manifest::Target::Kind;
     for (auto& t : m.targets) {
-        if (t.name == overrides.shared_target && t.kind == Library) t.kind = SharedLibrary;
-        if (overrides.library_package && t.kind == SharedLibrary) t.libraryWord = library_word(m, t);
+        const bool asked = t.name == overrides.shared_target && t.kind == Library;
+        if (asked) t.kind = SharedLibrary;
+        if (t.kind == SharedLibrary && (asked || overrides.index_package)) t.libraryWord = library_word(m, t);
     }
 }
 

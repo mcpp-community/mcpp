@@ -22,7 +22,8 @@
   are refused (SPEC-014 §1.4, §4.8).
 - `--linkage static,shared`, and `[pack] linkage` as a list, write a library in both forms in one pack. The
   shared library lies in the leg's `shared/`, and a consumer that states `linkage = "shared"` on the
-  dependency links it (SPEC-014 §1.1, §4.8).
+  dependency links it. It has the name a build that depends on the package gives it (`libacme_mathkit.so`), so
+  a library packed over it finds it (SPEC-014 §1.1, §4.8).
 - `[pack] features` states the features a package is packed with; `--features` states over it.
 - `mcpp pack --from <package>@<version>` packs a library of an index, resolved with the project's `[indices]`
   and built from its own directory and manifest, into the project's `target/dist` (SPEC-014 §2.1).
@@ -49,10 +50,6 @@
 - `mcpp pack --linkage shared` of a `kind = "lib"` target writes its shared library; it changed only the
   dependencies' linkage. `--linkage static` of a library packs it for the build's target: the musl row that it
   stands for on Linux is a program's (SPEC-014 §1.1).
-- The shared library of a library package has the name that a build depending on the package gives it: a package
-  of a namespace packs `libacme_mathkit.so` where it packed `libmathkit.so`. A library packed over another one
-  names the file it was linked with, which the other's package did not hold. Archives, packages without a
-  namespace and a stated `soname` keep their names (SPEC-014 §4.8).
 - `mcpp why sysroot` and the build's report no longer name the platform's base package as used where another
   supplier of a layer takes its place.
 - The AUR packages are published by [`mcpp-community/aur-publish`](https://github.com/mcpp-community/aur-publish),

@@ -968,10 +968,10 @@ package of the default namespace is spelled by its name, its spelling as a bare
 key: a target named as its package keeps the name its library had
 (`libdepShared.so`), and a target named otherwise follows the package's name
 (`libdep_depshared.so`).
-The root package and a selected member keep their target's name, except in the
-library package `mcpp pack` writes, whose shared library has the name a build
-that depends on the package gives it *(2026.12.26.1+)*; a target that states
-`soname` is loaded by what it states. Two packages whose libraries
+The root package and a selected member keep their target's name, and a target
+that states `soname` is loaded by what it states. The shared library that `mcpp
+pack` writes of a `kind = "lib"` target, and of a package taken from an index,
+has the dependents' name ([12](12-binary-distribution.md)). Two packages whose libraries
 would be loaded by one name are refused at planning with `[soname-collision]`,
 naming both. Before, a dependency's shared library took its target's name
 alone, and `compat.sdl3` and `mcpplibs.mwrap.sdl3` both made `libsdl3.so`

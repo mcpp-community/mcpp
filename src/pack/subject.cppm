@@ -104,6 +104,7 @@ void apply_subject(const PackSubject& subject, mcpp::build::BuildOverrides& ov) 
     ov.work_dir           = subject.workDir;
     ov.preloaded_manifest = subject.manifest;
     ov.project_index_root = subject.base;
+    ov.index_package      = true;
 }
 
 } // namespace mcpp::pack

@@ -98,6 +98,27 @@ s::project library(const fs::path& dir) {
                             {"src/counter.c", "#include <tiny.h>\n__attribute__((visibility(\"default\"))) int library_next(void) { return tiny_next(); }\n"}});
 }
 
+// The platform of the target as a package of the test's own at `dir`: a copy of the one this engine
+// uses, which states the test's program as the maker of a library's interface.
+void write_platform(const fs::path& dir, const s::project& asked, std::string_view target) {
+    const auto env = asked.mcpp({"self", "env", "--target", std::string(target), "--format", "json"});
+    expect(fatal(e2e::succeeded(env))) << s::text(env);
+    const auto version = s::json(env.out)["data"]["platform"]["version"].get<std::string>();
+    const auto found = s::glob(s::shared_home() / "xpkgs/mcpplibs-x-openkal-platform" / version, "*/mcpp.toml");
+    expect(fatal(found.size() == 1)) << "the platform " << version << " is not in the home";
+    fs::copy(found.front().parent_path(), dir, fs::copy_options::recursive);
+    const s::project platform(dir, {});
+    auto manifest = std::regex_replace(platform.read("mcpp.toml"), std::regex("\ninterface +=[^\n]*"), "");
+    const auto add = [&](std::string_view table, std::string_view line) {
+        const auto at = manifest.find(table);
+        expect(fatal(at != std::string::npos)) << "the platform has no " << table;
+        manifest.insert(at + table.size(), line);
+    };
+    add("\n[platform]\n", "interface = [\"interface-maker\", \"{request}\"]\n");
+    add("\n[platform.tools]\n", "interface-maker = { path = \"../interface-maker\" }\n");
+    platform.write("mcpp.toml", manifest);
+}
+
 std::string app_manifest(std::string_view base, std::string_view more) {
     return std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"
                        "[target.'cfg(os = \"openkal\")']\nsysroot = {}\n\n{}{}", base, more, other_layers);
@@ -305,8 +326,9 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
         s::project(tmp / "interface-maker", {{"mcpp.toml", "[package]\nname    = \"interface-maker\"\nversion = \"0.1.0\"\n\n[targets.interface-maker]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
                                              {"src/main.cpp", interface_maker}});
         constexpr std::string_view base = "[target.'cfg(os = \"openkal\")']\nsysroot = { path = \"../tinyrt\" }\n";
+        write_platform(tmp / "platform", s::project(tmp / "tinyrt-from/image", {}), target);
         s::project lib(tmp / "counter", {{"mcpp.toml", std::format("[package]\nname    = \"counter\"\nversion = \"1.0.0\"\n\n[build]\ninclude_dirs = [\"include\"]\n\n[targets.counter]\nkind = \"lib\"\n\n"
-                                                                   "{}interface = [\"interface-maker\", \"{{request}}\"]\n\n[target.'cfg(os = \"openkal\")'.tools]\ninterface-maker = {{ path = \"../interface-maker\" }}\n\n{}", base, other_layers)},
+                                                                   "{}platform = {{ path = \"../platform\" }}\n\n{}", base, other_layers)},
                                          {"include/counter.h", "int library_next(void);\n"},
                                          {"src/counter.c", "#include <counter.h>\n#include <tiny.h>\n__attribute__((visibility(\"default\"))) int library_next(void) { return tiny_next(); }\n"}});
         auto r = lib.mcpp({"build", "--target", target});

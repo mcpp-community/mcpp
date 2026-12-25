@@ -160,6 +160,7 @@ side_project(const LibraryPackPlan& plan, const LibraryInterfaceInputs& in, cons
     ov.workspace_members.clear();
     ov.features.clear();
     ov.shared_target.clear();
+    ov.index_package = false;
     return spec;
 }
 

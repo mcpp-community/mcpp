@@ -851,8 +851,9 @@ dependency_linkage = "shared"        # per profile
 变成文件名：`compat.sdl3` 的目标 `sdl3` 构建出 `libcompat_sdl3.so`（`libcompat_sdl3.dylib`、`compat_sdl3.dll`），
 与包不同名的目标接在包名之后（`libcompat_sdl3_extra.so`）；前缀与后缀是目标行的数据。缺省命名空间的包以包名拼写，即它
 作为裸键的写法：与包同名的目标保持其库原来的名字（`libdepShared.so`），与包不同名的目标接在包名之后
-（`libdep_depshared.so`）。根包与被选中的成员保持目标名，但 `mcpp pack` 写出的库包除外：其共享库取依赖该包的构建为它
-取的名字 *（2026.12.26.1+）*。陈述了 `soname` 的目标按陈述加载。两个包的库会以同一个名字加载时，规划以 `[soname-collision]` 拒绝并指出两个包。
+（`libdep_depshared.so`）。根包与被选中的成员保持目标名，
+陈述了 `soname` 的目标按陈述加载。`mcpp pack` 由 `kind = "lib"` 目标写出的共享库，以及由索引中的包制作的共享库，取依赖方
+所用的名字（[12](12-binary-distribution.md)）。两个包的库会以同一个名字加载时，规划以 `[soname-collision]` 拒绝并指出两个包。
 此前依赖包的共享库只取目标名，`compat.sdl3` 与 `mcpplibs.mwrap.sdl3` 都产出 `libsdl3.so`（mcpp#975）。mcpp 按新名字
 链接与查找该库；mcpp 之外按文件名引用依赖共享库的脚本随之改变。
 

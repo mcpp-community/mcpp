@@ -206,7 +206,7 @@ int main() { std::printf("images: %d, top: %lld, run-time: %lld\n", carrier_imag
         run_time("1.1.0");
         r = app.mcpp({"build"});
         expect(fatal(!r)) << "a run-time older than the images need was taken\n" << s::text(r);
-        expect(e2e::contains(s::text(r), "the images of counts@1.0.0 need libtinyrt >=1.2 <2, and this build's is tinyrt-dev@1.1.0")) << s::text(r);
+        expect(e2e::contains(s::text(r), "counts@1.0.0 need libtinyrt >=1.2 <2, and this build's is tinyrt-dev@1.1.0")) << s::text(r);
 
         // One that the base does not have is named with the image that needs it.
         run_time("1.3.0");
@@ -241,7 +241,7 @@ int main() { std::printf("images: %d, top: %lld, run-time: %lld\n", carrier_imag
         // One library is one copy in a process: what an image uses is not built from source beside it.
         s::project(tmp / "below", {{"mcpp.toml", "[package]\nname    = \"below\"\nversion = \"0.3.0\"\n"}, {"src/below.c", "int below(void) { return 1; }\n"}});
         write_package(tmp / "counts", {.name = "counts", .dependencies = "below = { path = \"../below\" }\n"});
-        refused("an image over a library built from source", "of below@0.3.0, which it needs, it is built from source here");
+        refused("an image over a library built from source", "below@0.3.0, which is built from source here");
     };
 
     "a library of this system is taken before the images of its package"_test = [] {

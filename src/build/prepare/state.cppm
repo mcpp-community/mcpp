@@ -926,6 +926,7 @@ struct PrepareState {
         mcpp::toolchain::triple::Triple    target;
         std::vector<std::filesystem::path> files;
         std::string                        carrier;
+        std::vector<std::string>           compilers;   // those that compile the interface; none stated: any
         bool                               beside = false;
     };
     std::map<std::size_t, UsedImages> usedImages;
@@ -935,6 +936,10 @@ struct PrepareState {
         std::filesystem::path file;
     };
     std::map<std::string, ImageRunTime> imageRunTimes;
+    // The packages read for it that this graph does not hold: the platform of
+    // the images' target and its base package. A tree of the user's among them
+    // is one the fast path watches.
+    std::vector<std::filesystem::path> readPackages;
     // Why a library package without a leg of this target is not used that way.
     std::map<std::size_t, std::string> interfaceRefusals;
     // The interface macros of the root and of each selected member, by package
@@ -1196,6 +1201,9 @@ struct PrepareState {
     // The base a row takes from the graph (SPEC-002 §2.5) was asked for: once,
     // in the platform's first round, when the graph's own packages are known.
     bool graphBaseDecided = false;
+    // The layer another supplier took from it, as `mcpp why sysroot` says it;
+    // empty where the base is used. Known before the toolchain in some builds.
+    std::string graphBaseNotTaken;
     // The platform's toolchain is the pin of this build (P5), for the line
     // that announces the compiler.
     bool platformToolchainPin = false;
@@ -1798,10 +1806,12 @@ std::expected<void, std::string> replace_package(PrepareState& state, std::size_
                                                  mcpp::manifest::Manifest manifest);
 // image_interface.cpp: a library package used by the interface of its images
 // (SPEC-014 §6.1). The round of the walk that puts it in its place, with what it
-// needs; why package `i` cannot be used this way (empty: it can); and the images
-// in the program, or beside it (P13).
+// needs; why package `i` cannot be used this way (empty: it can); this build's
+// compiler against the interfaces used (P13, where it is known in every build);
+// and the images in the program, or beside it.
 std::expected<bool, std::string> step4b_image_interfaces(PrepareState& state);
 std::string why_no_interface(const PrepareState& state, std::size_t i);
+std::expected<void, std::string> step13_image_compilers(const PrepareState& state);
 std::expected<void, std::string> step13_carried_images(PrepareState& state, BuildContext& ctx);
 // runtime_form.cpp: `source` beside what `lu` writes, in the files of its member.
 void place_beside(BuildPlan& plan, const LinkUnit& lu, const std::filesystem::path& source);
