@@ -182,6 +182,11 @@
   functions; it exported nothing of its own, with no diagnostic (SPEC-013 §9.2). Its package names
   the image by file, so a consumer links it as written. A library whose link names a version
   script keeps the export list it states.
+- Splitting a private module fragment preserves the UTF-8 byte order mark at the start
+  of both generated files. MSVC previously diagnosed U+FEFF after `#line` as C3873 (#1139).
+- MSVC builds find `rc.exe` in the selected Windows SDK when the compiler has no
+  adjacent resource compiler. A build program can embed its manifest without a
+  developer shell, and an unrelated tool on `PATH` cannot take precedence (#1138).
 
 ## [2026.12.24.1] - 2026-12-24
 

@@ -5,6 +5,7 @@ import mcpp.manifest;
 import mcpp.build.resources;
 import mcpplibs.os.platform;
 import mcpp.toolchain.detect;
+import mcpp.toolchain.triple;
 
 using namespace mcpplibs::mtest;
 
@@ -59,6 +60,36 @@ struct TempDir {
 };
 
 } // namespace
+
+UTest sdk_rc{"BuildResources/TheResourceCompilerRunsOnTheHostFromTheSelectedSdk", [] {
+    TempDir d;
+    mcpp::toolchain::Toolchain tc;
+    tc.binaryPath = d.path / "compiler" / "cl.exe";
+    tc.base.msvc.sdkRoot = d.path / "Windows Kits" / "10";
+    tc.base.msvc.sdkVersion = "10.0.26100.0";
+    const auto host = mcpp::toolchain::triple::host_triple().msvc_arch();
+    if (host.empty()) skip("no Windows SDK tools for this host architecture");
+    tc.targetTriple = host == "x64" ? "aarch64-windows-msvc" : "x86_64-windows-msvc";
+    const auto sdk = tc.base.msvc.sdkRoot / "bin" / tc.base.msvc.sdkVersion;
+    fs::create_directories(sdk / host);
+    fs::create_directories(tc.binaryPath.parent_path());
+    const auto other = d.write("rc.exe", "");
+    // The compiler's environment also carries the inherited PATH.
+    tc.envOverrides.push_back({"PATH", other.parent_path().string()});
+    expect(!res::find_rc_tool(tc, "msvc").has_value());
+    const auto rc = sdk / host / "rc.exe";
+    std::ofstream{rc};
+    auto tool = res::find_rc_tool(tc, "msvc");
+    expect(fatal(tool.has_value()));
+    expect(tool->path == rc);
+    expect(eq(tool->style, "msvc"));
+
+    // A compiler with its own LLVM tools still selects those first.
+    const auto llvm = d.write("compiler/llvm-rc.exe", "");
+    tool = res::find_rc_tool(tc, "msvc");
+    expect(fatal(tool.has_value()));
+    expect(tool->path == llvm);
+}};
 
 // ─── Which windres: decided where the tool is found ───────────────────────
 
@@ -368,12 +399,7 @@ END
 // ─── Splitting a Windows environment list ─────────────────────────────────
 
 UTest env_list_splits_on_semicolons_only{"BuildResources/EnvListSplitsOnSemicolonsOnly", [] {
-    // The rc-tool search walks the toolchain's PATH override, which the MSVC
-    // backend builds with `;` from real Windows paths. Splitting on ":" as well
-    // cuts at the DRIVE COLON: `C:\...` becomes `C` plus a current-drive-relative
-    // tail, which resolves by accident on the same drive and finds nothing
-    // otherwise — so rc.exe (which lives in the SDK bin, never next to cl.exe)
-    // became unfindable.
+    // Splitting INCLUDE on ':' would cut a Windows directory at its drive letter.
     auto v = res::split_env_list(
         R"(C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64;C:\VC\bin\Hostx64\x64)");
     expect(fatal(eq(v.size(), 2u)));

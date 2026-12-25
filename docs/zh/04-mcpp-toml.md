@@ -2187,6 +2187,10 @@ Linux、macOS，以及由其他系统加载的 PE 行，如 `x86_64-uefi`（2026
 资源属于拥有可执行程序或共享库的包。依赖的 executable artifact 与共享库在通过
 消费者构建时也嵌入自己的资源（2026.10.21.1+）。静态依赖的资源不传播给消费者。
 
+**MSVC ABI 的资源编译器选择。** mcpp 先在编译器所在目录查找 `rc.exe` 或 `llvm-rc`，
+再在所选 Windows SDK 的 `bin/<版本>/<宿主架构>` 目录查找 `rc.exe`。查找范围不含继承的
+`PATH`。构建程序的应用清单使用相同的选择规则。
+
 **资源对象属于目标。** rc.exe 与 llvm-rc 产出 `.res`，它不带机器类型，
 按原样参与链接。windres 产出 COFF 对象，它带机器类型：mcpp 交给 LLVM 的
 windres 目标三元组，交给 GNU windres BFD 格式名（`pe-i386`、`pe-x86-64`），

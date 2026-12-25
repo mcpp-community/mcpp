@@ -172,6 +172,12 @@ int open_conditions(const std::vector<std::string>& code, std::size_t to) {
 
 std::optional<std::expected<Units, std::string>>
 private_fragment(std::string_view text, std::string_view spelling, bool conservative) {
+    // A UTF-8 signature belongs at byte zero. After #line it is a U+FEFF
+    // token (MSVC C3873), and before 'export' it hides the declaration here.
+    constexpr std::string_view bom = "\xEF\xBB\xBF";
+    const bool hasBom = text.starts_with(bom);
+    if (hasBom) text.remove_prefix(bom.size());
+
     std::vector<std::string_view> lines;
     std::vector<std::size_t> starts;
     for (std::size_t at = 0; at <= text.size();) {
@@ -294,14 +300,15 @@ private_fragment(std::string_view text, std::string_view spelling, bool conserva
     units.embeds = std::ranges::any_of(code, [](const std::string& line) {
         return directive_of(line) == "embed" || has_word(line, "__has_embed");
     });
-    units.interfaceUnit = line_directive(1, spelling);
+    if (hasBom) units.interfaceUnit += bom;
+    units.interfaceUnit += line_directive(1, spelling);
+    units.implementation = units.interfaceUnit;
     for (std::size_t i = 0; i < *fragment; ++i) {
         units.interfaceUnit += lines[i];
         units.interfaceUnit += '\n';
     }
     // The global module fragment as written (`module;` and what it includes),
     // then the module, then the fragment at the lines it has in the source.
-    units.implementation = line_directive(1, spelling);
     for (std::size_t i = 0; i < *declared; ++i) {
         units.implementation += lines[i];
         units.implementation += '\n';

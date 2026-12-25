@@ -125,12 +125,11 @@ step13_resource_compiler(PrepareState& state, BuildContext& ctx) {
     if (!tool) {
         return std::unexpected(std::format(
             "[resources] needs a Windows resource compiler for the "
-            "{} toolchain targeting {}, and none was found next to "
-            "{}.\n  Expected {} in the toolchain's own bin directory "
+            "{} toolchain targeting {} ({}).\n  Expected {} "
             "(mcpp does not search PATH for build tools).",
             dialectId, trip.str(), state.tc->binaryPath.string(),
-            msvcStyle ? "rc.exe or llvm-rc"
-                      : "<triple>-windres, windres or llvm-windres"));
+            msvcStyle ? "rc.exe or llvm-rc beside the compiler, or rc.exe in the selected Windows SDK's host bin directory"
+                      : "<triple>-windres, windres or llvm-windres in the toolchain"));
     }
     ctx.plan.rcPath  = tool->path;
     ctx.plan.rcStyle = tool->style;

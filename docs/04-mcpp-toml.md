@@ -2549,6 +2549,11 @@ Dependency-owned executable artifacts and shared libraries embed their own
 resources, including when built through a consumer (2026.10.21.1+). Resources
 do not propagate from a static dependency to its consumer.
 
+**Resource compiler selection for the MSVC ABI.** mcpp first looks for `rc.exe`
+or `llvm-rc` beside the compiler, then for `rc.exe` in the selected Windows
+SDK's `bin/<version>/<host architecture>` directory. The search excludes the
+inherited `PATH`. The same selection applies to a build program's manifest.
+
 **The resource object is the target's.** rc.exe and llvm-rc produce a `.res`,
 which carries no machine and is linked as it is. windres produces a COFF object,
 which does: mcpp gives LLVM's windres the target triple and GNU windres the BFD

@@ -107,17 +107,14 @@ std::vector<std::filesystem::path> system_include_dirs(const mcpp::toolchain::To
                                                         std::string_view dialectId,
                                                         const std::filesystem::path& system_headers = {});
 
-// Split a Windows environment list (PATH, INCLUDE, LIB) into its entries.
+// Split a Windows environment list into its entries.
 //
 // `;` is the ONLY separator, and that is not a simplification. Every value that
 // reaches here was synthesised by the MSVC backend for a Windows host, where an
 // entry routinely begins `C:\`. Splitting on `find_first_of(";:")` cuts at the
 // DRIVE COLON: `C:\Windows Kits\10\bin\...;C:\...` becomes `C` plus a
 // current-drive-relative tail, which resolves by accident when the build sits
-// on the same drive and silently finds nothing otherwise. One function because
-// two callers (the rc-tool search here, the llvm-rc include list in
-// prepare.cppm) were deriving the same rule independently and had already
-// disagreed about it.
+// on the same drive and silently finds nothing otherwise.
 std::vector<std::string_view> split_env_list(std::string_view value);
 
 // ─── Reading an author-written .rc ────────────────────────────────────────
@@ -197,6 +194,7 @@ compile_utf8_manifest(const mcpp::toolchain::Toolchain& tc,
 module :private;
 
 import mcpp.toolchain.triple;
+import mcpp.toolchain.msvc;
 import mcpp.version_req;
 import mcpp.run;
 import mcpp.libs.path_identity;
@@ -350,21 +348,11 @@ std::optional<RcTool> find_rc_tool(const mcpp::toolchain::Toolchain& tc,
     const auto compilerDir = tc.binaryPath.parent_path();
 
     if (dialectId == "msvc") {
-        // rc.exe comes from the Windows SDK, which the MSVC backend surfaces on
-        // the toolchain's own PATH override (never the host's). llvm-rc ships
-        // beside clang and is the fallback for clang + lld-link.
-        //
-        // The PATH walk is the PRIMARY route, not a fallback: rc.exe lives in
-        // the SDK's own bin directory, never next to cl.exe, so the probe above
-        // answers only for llvm-rc.
-        const std::vector<std::string> names = {"rc", "llvm-rc"};
-        if (auto p = probe_dir(compilerDir, names)) return RcTool{*p, "msvc"};
-        for (auto const& ev : tc.envOverrides) {
-            if (ev.key != "PATH" && ev.key != "Path") continue;
-            for (auto dir : split_env_list(ev.value))
-                if (auto p = probe_dir(std::filesystem::path(dir), names))
-                    return RcTool{*p, "msvc"};
-        }
+        if (auto p = probe_dir(compilerDir, {"rc", "llvm-rc"})) return RcTool{*p, "msvc"};
+        // cl's PATH also contains the caller's PATH. Only the SDK selected
+        // for this toolchain can supply rc.exe when the compiler has none.
+        if (auto sdk = mcpp::toolchain::msvc::selected_sdk(tc))
+            if (auto p = probe_dir(sdk->host_bin(), {"rc"})) return RcTool{*p, "msvc"};
         return std::nullopt;
     }
 
@@ -423,7 +411,7 @@ compile_utf8_manifest(const mcpp::toolchain::Toolchain& tc,
     auto tool = find_rc_tool(tc, dialectId);
     if (!tool)
         return std::unexpected(std::format(
-            "no Windows resource compiler beside {}", tc.binaryPath.string()));
+            "no Windows resource compiler in the toolchain for {}", tc.binaryPath.string()));
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     const bool msvcStyle = tool->style == "msvc";
@@ -463,7 +451,7 @@ compile_utf8_manifest(const mcpp::toolchain::Toolchain& tc,
     changed = write_if_changed(dir / (std::string(stem) + ".cmd"), command) || changed;
     if (!changed && std::filesystem::is_regular_file(out, ec)) return out;
 
-    // rc.exe resolves through the SDK PATH the toolchain states for itself.
+    // The selected rc.exe reads the toolchain's INCLUDE.
     std::vector<std::pair<std::string, std::string>> env;
     for (auto const& ev : tc.envOverrides) env.emplace_back(ev.key, ev.value);
     auto r = mcpp::run::capture_exec(argv, env, dir.string());

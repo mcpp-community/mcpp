@@ -68,6 +68,8 @@ links; an edit above it reaches the importers, as it must.
 
 - A diagnostic, debug information and `__FILE__` name the file as written, and what it includes or
   embeds (`#embed`) by a relative name is found beside it.
+- If the source begins with a UTF-8 byte order mark, both generated units retain it
+  before their first `#line` directive.
 - GCC does not implement `module :private;`. Built as a unit of its own, the file builds
   with GCC as well.
 - A fragment that reads what is local to the interface's translation unit — a macro
