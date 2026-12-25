@@ -488,6 +488,9 @@ $ mcpp xpkg parse mcpp.plugins.lua --json
 {"namespace":"mcpp","name":"plugins","versions":{"linux":["0.1.1","0.1.0","latest"],"macosx":["0.1.1","0.1.0","latest"],"windows":["0.1.1","0.1.0","latest"]},"form":"A"}
 ```
 
+不带选项时按本机读取条目；`--all-os` 读取 `mcpp` 表中每个平台的块，`openkal`、`emscripten`、`ios` 与裸机的块在内
+（2026.12.26.1+）。一个块漏写了其平台原先所读的块中的键时予以指明（`xpkg/platform-block`）。
+
 `mcpp emit xpkg` 生成要提交的条目。完整路径见
 [11 —— 发布一个库](11-publishing-a-library.md)。
 

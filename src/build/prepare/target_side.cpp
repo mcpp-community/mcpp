@@ -1949,11 +1949,10 @@ static void step9_define_graph_package_entry_closure(PrepareState& state) {
             targets.push_back({{"name", t.name}, {"kind", std::string(kind)}});
         }
         entry["targets"] = std::move(targets);
-        entry["metadata"] = pm.packageMetadataJson.empty()
-            ? nlohmann::json::object()
-            : nlohmann::json::parse(pm.packageMetadataJson, nullptr,
-                                    /*allow_exceptions=*/false);
-        if (entry["metadata"].is_discarded()) entry["metadata"] = nlohmann::json::object();
+        entry["metadata"] = nlohmann::json::object();
+        for (auto const& [name, text] : pm.packageMetadata)
+            if (auto value = nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false); !value.is_discarded())
+                entry["metadata"][name] = std::move(value);
         return entry;
     };
 

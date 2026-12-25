@@ -465,11 +465,11 @@ acme.net = { path = "../net", version = "0.3.0" }    # 记录为 "acme.net" = "0
 `[pack] linkage` 都未陈述时写出两种形式，接口由共享的一种得出：
 
 ```bash
-mcpp pack zlib --target x86_64-openkal --target aarch64-openkal
+mcpp pack mathkit --target x86_64-openkal --target aarch64-openkal
 ```
 
 ```text
-  Generating the interface of compat.zlib's images for native programs
+  Generating the interface of mathkit's images for native programs
       Native complete on linux, macos, windows
 ```
 
@@ -477,11 +477,11 @@ mcpp pack zlib --target x86_64-openkal --target aarch64-openkal
 
 ```toml
 [dependencies]
-compat.zlib = { path = "third_party/zlib-1.3.2" }
+mathkit = { path = "third_party/mathkit-0.1.0" }
 ```
 
 ```text
-    Prebuilt zlib 1.3.2  openkal image, carried in the program
+    Prebuilt mathkit 0.1.0  openkal image, carried in the program
 ```
 
 - **何时使用。** 包没有该目标的腿；接口在目标的系统上完整；本次的编译器能够编译它；包之下的每个库也能以同样
@@ -491,8 +491,10 @@ compat.zlib = { path = "third_party/zlib-1.3.2" }
   旁的文件，`mcpp pack` 随程序携带。
 - **接口缺少的内容**由 `mcpp pack` 按系统报告，并连同位置与原因列在 `mcpp-package.json` 的 `interface.missing`。
   有缺少的系统上不使用该包。
-- **头文件没有写出的内容**，例如可变参数的调用之后有几个参数，在库的清单的 `[package.metadata.interface]` 中陈述；
-  索引描述符中写作 `mcpp` 旁的 `mcpp_metadata = { interface = { … } }`。其中的键由生成接口的程序规定。
+- **头文件没有写出的内容**，例如可变参数的调用之后有几个参数，在库的元数据表 `interface` 中陈述：清单中为
+  `[package.metadata.interface]`，索引描述符中为映像平台的块中的 `metadata = { interface = { … } }`
+  （[11 —— 发布一个库](11-publishing-a-library.md)）。多数库不需要它：缺少什么由 `mcpp pack` 说明。其中的键由生成接口的
+  程序规定，除它以外没有读取者，从源码构建也不读。
 
 规则见 SPEC-014 §4.10 与 §6.1。
 

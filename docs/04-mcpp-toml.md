@@ -147,24 +147,33 @@ root and stays inside it; front matter (`name`, `description` between `---` line
 (`agent-skill-doc-unpublished`), and warns of one over 300 lines. A descriptor writes the same key
 in its `mcpp` segment, relative to the payload's root.
 
-`[package.metadata.<tool>]` (mcpp 2026.9.16.1+) is a table the engine keeps and
-does not interpret. It is the package's statement about itself for a tool that
-reads it, such as a framework collecting what each library contributes, and it
-reaches the root package's build program through `mcpp::graph_file()`
+`[package.metadata.<name>]` (mcpp 2026.9.16.1+) is a table the engine keeps and
+does not interpret. It is the package's statement about itself for a reader, such
+as a framework collecting what each library contributes, and it reaches the root
+package's build program through `mcpp::graph_file()`
 ([30 — build.mcpp](30-build-mcpp.md)). A path in it is resolved by that reader
 against the package's manifest directory. Any other key in `[package]` that
 mcpp does not read is reported, as in `[build]`: a warning, and an error under
-`--strict` (2026.9.16.1+). An index descriptor writes the tables in
-`mcpp_metadata`, beside `mcpp` (2026.12.26.1+).
+`--strict` (2026.9.16.1+).
+
+What a reader may ask on any target is written there. What one target alone uses is
+written for that target (2026.12.26.1+), under the selector every other conditional
+section has; it stands in place of the general table of its name:
 
 ```toml
-[package.metadata.demo]
+[package.metadata.demo]                                       # every target
 resources = "res"
+
+[target.'cfg(os = "openkal")'.package.metadata.interface]     # ok images alone
+headers = ["zlib.h"]
 ```
+
+An index descriptor writes the two as `metadata` in its `mcpp` table and in the block
+of a platform ([11 — Publishing a library](11-publishing-a-library.md)).
 
 `mcpp = ">=<release>"` (mcpp 2026.9.28.3+) states the oldest mcpp release the
 package supports. It is a floor, not a pin: the release a project installs is
-the one `.xlings.json` names. Only the `>=` form is accepted, because a bare
+the one its `xlings.toml` names. Only the `>=` form is accepted, because a bare
 release means "exactly" elsewhere in mcpp; a bare release and a value that is
 not a release are refused with the spelling that is meant. An engine below the
 floor stops before any other work, naming the package, the floor, its own

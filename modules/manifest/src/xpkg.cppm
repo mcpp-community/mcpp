@@ -73,6 +73,16 @@ list_xpkg_version_entries(std::string_view luaContent,
 // (`mcpp xpkg parse`) refuses them. One sentence each, empty when none.
 std::vector<std::string> xpkg_platform_reference_problems(std::string_view luaContent);
 
+// The per-platform blocks the `mcpp` segment states, in its order.
+std::vector<std::string> xpkg_platform_blocks(std::string_view luaContent);
+
+// WHAT A PLATFORM LEAVES OUT BY HAVING A BLOCK OF ITS OWN. A platform without one reads
+// another's (SPEC-013 §14), and from the day it has one it reads that one alone. These are
+// the keys of the block it read before which its own does not mention: nothing else shows
+// that they are gone. A key the platform needs nothing of is written empty.
+struct XpkgBlockOmission { std::string own, borrowed; std::vector<std::string> keys; };
+std::vector<XpkgBlockOmission> xpkg_block_omissions(std::string_view luaContent);
+
 // Keys only, aliases included — the shape every caller that just wants to show
 // or existence-check the published versions wants.
 std::vector<std::string>
@@ -313,7 +323,7 @@ inline constexpr std::string_view kKnownXpkgKeys[] = {
     "scan_overrides",
     "schema", "sources", "standard", "target_cfg", "targets", "windows",
     "xlings", "feature-xlings",
-    "license_files", "agent_skill_doc",
+    "license_files", "agent_skill_doc", "metadata",
     // The per-platform blocks of the rows that read their own (design
     // 2026-10-29 §5.1): the Web, Apple's phones, ok images, bare metal.
     "android", "emscripten", "ios", "openkal", "none",
@@ -611,32 +621,38 @@ struct LuaCursor {
     }
 };
 
-std::string top_level_table_body_for_key(std::string_view body, std::string_view wantedKey) {
+// The entries of a table body in its order: TAKE is called with each key, the cursor
+// at its value, and says whether to go on. A value it did not read is passed over.
+template <class Take>
+void each_entry(std::string_view body, Take&& take) {
     LuaCursor cur { body };
-    cur.skip_ws_and_comments();
-    while (!cur.eof()) {
-        auto key = cur.read_key();
-        if (key.empty()) {
-            cur.skip_ws_and_comments();
-            if (cur.eof()) break;
-            ++cur.pos;
-            continue;
-        }
+    while (cur.skip_ws_and_comments(), !cur.eof()) {
+        const auto key = cur.read_key();
+        if (key.empty()) { ++cur.pos; continue; }
+        if (!cur.consume('=')) continue;
         cur.skip_ws_and_comments();
-        if (!cur.consume('=')) {
-            cur.skip_ws_and_comments();
-            continue;
-        }
-        cur.skip_ws_and_comments();
-        if (key == wantedKey) {
-            return cur.read_table_body();
-        }
+        const auto value = cur.pos;
+        if (!take(key, cur)) return;
+        if (cur.pos != value) continue;
         if (cur.peek() == '{') cur.skip_table();
         else if (cur.at_string_start()) (void)cur.read_string();
         else (void)cur.read_bareword();
-        cur.skip_ws_and_comments();
     }
-    return {};
+}
+
+std::string top_level_table_body_for_key(std::string_view body, std::string_view wantedKey) {
+    std::string out;
+    each_entry(body, [&](std::string_view key, LuaCursor& cur) {
+        if (key == wantedKey) out = cur.read_table_body();
+        return key != wantedKey;
+    });
+    return out;
+}
+
+std::vector<std::string> top_level_keys(std::string_view body) {
+    std::vector<std::string> out;
+    each_entry(body, [&](std::string_view key, LuaCursor&) { out.emplace_back(key); return true; });
+    return out;
 }
 
 // The value at the cursor as JSON text: a table whose first entry has a key is an
@@ -746,31 +762,13 @@ int top_level_nonneg_int_for_key(std::string_view body, std::string_view wantedK
 }
 
 std::string top_level_string_value_for_key(std::string_view body, std::string_view wantedKey) {
-    LuaCursor cur { body };
-    cur.skip_ws_and_comments();
-    while (!cur.eof()) {
-        auto key = cur.read_key();
-        if (key.empty()) {
-            cur.skip_ws_and_comments();
-            if (cur.eof()) break;
-            ++cur.pos;
-            continue;
-        }
-        cur.skip_ws_and_comments();
-        if (!cur.consume('=')) {
-            cur.skip_ws_and_comments();
-            continue;
-        }
-        cur.skip_ws_and_comments();
-        if (key == wantedKey && cur.at_string_start()) {
-            return cur.read_string();
-        }
-        if (cur.peek() == '{') cur.skip_table();
-        else if (cur.at_string_start()) (void)cur.read_string();
-        else (void)cur.read_bareword();
-        cur.skip_ws_and_comments();
-    }
-    return {};
+    std::string out;
+    each_entry(body, [&](std::string_view key, LuaCursor& cur) {
+        const bool here = key == wantedKey && cur.at_string_start();
+        if (here) out = cur.read_string();
+        return !here;
+    });
+    return out;
 }
 
 // Strip Lua line comments (`-- ...\n`) and string contents from text,
@@ -1486,6 +1484,30 @@ entries_of_first_block(std::string_view luaContent,
 }
 }  // namespace
 
+std::vector<std::string> xpkg_platform_blocks(std::string_view luaContent) {
+    auto keys = top_level_keys(extract_mcpp_segment_body(luaContent));
+    std::erase_if(keys, [](auto const& key) { return !std::ranges::contains(kDescriptorPlatformKeys, key); });
+    return keys;
+}
+
+std::vector<XpkgBlockOmission> xpkg_block_omissions(std::string_view luaContent) {
+    std::vector<XpkgBlockOmission> out;
+    const auto body = extract_mcpp_segment_body(luaContent);
+    const auto blocks = xpkg_platform_blocks(luaContent);
+    for (auto const& own : blocks) {
+        const auto read = mcpp::toolchain::platform::descriptor_keys_for_os(own);
+        const auto borrowed = std::ranges::find_if(read, [&](auto const& key) {
+            return key != own && std::ranges::contains(blocks, key);
+        });
+        if (borrowed == read.end()) continue;
+        const auto stated = top_level_keys(top_level_table_body_for_key(body, own));
+        auto keys = top_level_keys(top_level_table_body_for_key(body, *borrowed));
+        std::erase_if(keys, [&](auto const& key) { return std::ranges::contains(stated, key); });
+        if (!keys.empty()) out.push_back({ own, *borrowed, std::move(keys) });
+    }
+    return out;
+}
+
 std::vector<std::string> xpkg_platform_reference_problems(std::string_view luaContent) {
     std::vector<std::string> out;
     const auto sanitized = strip_lua_comments_and_strings(luaContent);
@@ -1753,15 +1775,6 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
 
     Manifest m;
     m.sourcePath  = std::format("xpkg-lua://{}@{}", packageName, packageVersion);
-    // `mcpp_metadata`, beside `mcpp`: what a manifest writes as `[package.metadata]`.
-    // An mcpp that does not know the key does not read it.
-    const auto sanitized = strip_lua_comments_and_strings(luaContent);
-    const LuaScan scan{ sanitized };
-    if (const auto key = scan.word_at_lhs("mcpp_metadata", 0); key != std::string_view::npos)
-        if (const auto open = scan.open_brace(key); open != std::string_view::npos) {
-            LuaCursor table{ luaContent, open };
-            m.packageMetadataJson = lua_value_as_json(table);
-        }
     m.package.name    = std::string(packageName);
     m.package.version = std::string(packageVersion);
     // What the entry says of the package, as `[package]' says it in a manifest. A list of several licences states no
@@ -2980,6 +2993,19 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
                         m.sourcePath, 0, 0});
                 m.requiresAbiThreads = (av == "true");
                 ab.skip_ws_and_comments();
+            }
+        }
+        else if (key == "metadata") {
+            // `[package.metadata]`. The platform's block is read after the keys of
+            // every target, so what it states of a name stands in its place.
+            if (!cur.consume('{'))
+                return std::unexpected(ManifestError{"`metadata` must be a table of tables", m.sourcePath, 0, 0});
+            while (!cur.consume('}') && !cur.eof()) {
+                const auto name = cur.read_key();
+                if (name.empty() || !cur.consume('='))
+                    return std::unexpected(ManifestError{"`metadata` must be a table of tables, each named "
+                                                         "by its reader", m.sourcePath, 0, 0});
+                m.packageMetadata.insert_or_assign(name, lua_value_as_json(cur));
             }
         }
         else if (key == "schema") {

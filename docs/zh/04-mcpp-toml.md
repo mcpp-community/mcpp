@@ -145,22 +145,29 @@ standard = "c++17"       # 它的 .cpp 文件所面向的档位
 之间的 `name`、`description`）不输出。`mcpp publish` 拒绝包中没有或 HEAD 未跟踪的陈述文件
 （`agent-skill-doc-unpublished`），超过 300 行时给出警告。描述符在 `mcpp` 段写同名的键，路径相对载荷的根。
 
-`[package.metadata.<tool>]`（mcpp 2026.9.16.1+）是一张引擎保留、但不解读
-的表。它是这个包对自身的陈述，供读取它的工具使用——例如某个框架收集
+`[package.metadata.<名字>]`（mcpp 2026.9.16.1+）是一张引擎保留、但不解读
+的表。它是这个包对自身的陈述，供它的读取者使用——例如某个框架收集
 每个库贡献了什么——并通过 `mcpp::graph_file()` 到达根包的构建程序
 （[30 —— build.mcpp](30-build-mcpp.md)）。表中的路径由那个读取者相对包的
 manifest 目录解析。`[package]` 中 mcpp 不读取的任何其它键都会被报告，与
 `[build]` 中的处理一致：一条警告，在 `--strict` 下则是错误
-（2026.9.16.1+）。索引的描述符把这些表写在 `mcpp` 旁的 `mcpp_metadata` 中
-（2026.12.26.1+）。
+（2026.9.16.1+）。
+
+任何目标都可能用到的内容写在这里。只有某个目标使用的内容写给那个目标（2026.12.26.1+），选择器与其他
+条件段相同；它取代同名的通用表：
 
 ```toml
-[package.metadata.demo]
+[package.metadata.demo]                                       # every target
 resources = "res"
+
+[target.'cfg(os = "openkal")'.package.metadata.interface]     # ok images alone
+headers = ["zlib.h"]
 ```
 
+索引的描述符把二者写作 `metadata`，分别在 `mcpp` 表中与某个平台的块中（[11 —— 发布一个库](11-publishing-a-library.md)）。
+
 `mcpp = ">=<release>"`（mcpp 2026.9.28.3+）写明包支持的最旧 mcpp 版本。它是下限而不是固定：
-项目安装哪个版本仍由 `.xlings.json` 决定。只接受 `>=` 写法，因为裸版本号在 mcpp 其他地方都
+项目安装哪个版本仍由它的 `xlings.toml` 决定。只接受 `>=` 写法，因为裸版本号在 mcpp 其他地方都
 表示"恰好这一版"；裸版本号和不是版本号的值都会被拒绝，并给出应写的形式。低于下限的引擎在
 做任何其他工作之前停止，写出包名、下限、自身版本以及安装新版本的命令。`[workspace.package]
 mcpp` 为所有成员统一声明一次。早于 2026.9.28.3 的引擎以警告忽略这个键。

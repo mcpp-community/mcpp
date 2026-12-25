@@ -575,11 +575,11 @@ image. A library packed for such a target has both forms unless `--linkage` or
 `[pack] linkage` states one, and the interface is made of the shared one:
 
 ```bash
-mcpp pack zlib --target x86_64-openkal --target aarch64-openkal
+mcpp pack mathkit --target x86_64-openkal --target aarch64-openkal
 ```
 
 ```text
-  Generating the interface of compat.zlib's images for native programs
+  Generating the interface of mathkit's images for native programs
       Native complete on linux, macos, windows
 ```
 
@@ -588,11 +588,11 @@ the dependency and nothing else:
 
 ```toml
 [dependencies]
-compat.zlib = { path = "third_party/zlib-1.3.2" }
+mathkit = { path = "third_party/mathkit-0.1.0" }
 ```
 
 ```text
-    Prebuilt zlib 1.3.2  openkal image, carried in the program
+    Prebuilt mathkit 0.1.0  openkal image, carried in the program
 ```
 
 - **When it is used.** The package has no leg of the target; the interface is
@@ -609,9 +609,12 @@ compat.zlib = { path = "third_party/zlib-1.3.2" }
   (`interface.missing`). A package is not used on a system where something is
   missing.
 - **What the headers do not say**, such as how many arguments follow in a
-  variadic call, is stated in `[package.metadata.interface]` of the library's
-  manifest, or in `mcpp_metadata = { interface = { … } }` beside `mcpp` in an
-  index descriptor. Its keys are those of the program that makes the interface.
+  variadic call, is stated in the library's metadata table `interface`:
+  `[package.metadata.interface]` of its manifest, or `metadata = { interface = { … } }`
+  in the images' platform block of an index descriptor
+  ([11 — Publishing a library](11-publishing-a-library.md)). Most libraries need none:
+  `mcpp pack` says what is missing. Its keys are those of the program that makes the
+  interface; nothing else reads them, a build from source included.
 
 The rules are SPEC-014 §4.10 and §6.1.
 

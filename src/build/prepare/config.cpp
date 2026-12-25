@@ -308,6 +308,11 @@ static void search_first(mcpp::manifest::Manifest& m, const std::vector<std::fil
     all.insert(all.begin(), own.begin(), own.end());
 }
 
+// `[target.<sel>.package.metadata]`: what the target states of a reader stands in place of what every target has.
+static void merge_conditional_metadata(mcpp::manifest::Manifest& m, const mcpp::manifest::ConditionalConfig& cc) {
+    for (auto const& [name, text] : cc.packageMetadata) m.packageMetadata.insert_or_assign(name, text);
+}
+
 void merge_conditional_config(mcpp::manifest::Manifest& m,
                                     const cfgpred::Ctx& ctx) {
     // Recorded before the first merge; see Manifest::beforeConditionalMerge.
@@ -340,6 +345,7 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
         for (auto const& f : cc.frameworks)
             m.runtimeConfig.linkIntent.frameworks.push_back(f);
         searched.append_range(cc.runtimeSearchDirs);
+        merge_conditional_metadata(m, cc);
         merge_conditional_xlings(m, cc);
         // `[target.<sel>.abi]`: recorded for every package; rendered only for
         // the root, where prepare_build reads it. Last matching section wins,
@@ -732,6 +738,7 @@ bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
         for (auto const& f : cc.frameworks)
             m.runtimeConfig.linkIntent.frameworks.push_back(f);
         searched.append_range(cc.runtimeSearchDirs);
+        merge_conditional_metadata(m, cc);
         // NO `merge_conditional_xlings` HERE, DELIBERATELY. A cc that reaches
         // this pass has a layer in its predicate, and one carrying tools was
         // refused long before — see `layer_predicated_xlings_refusal`. Folding

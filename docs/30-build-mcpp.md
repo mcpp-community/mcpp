@@ -1321,7 +1321,10 @@ one. `mcpp::graph_file()` names a JSON document that states the resolved graph:
   engine does not interpret the table. A path in it is resolved by the reader
   against the entry's `manifest_dir`, because only the reader knows which values
   are paths. Older engines ignore the table, so a published package may state
-  it before its consumers upgrade.
+  it before its consumers upgrade. The document holds the tables as they are for
+  the target of the build: one written for that target
+  (`[target.<selector>.package.metadata.<name>]`, 2026.12.26.1+) stands in place
+  of the general one.
 - **The document's content is part of the re-run key.** Editing a dependency's
   `[package.metadata]` re-runs the root program; editing that dependency's
   sources does not.

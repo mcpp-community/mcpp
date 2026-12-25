@@ -129,7 +129,7 @@ std::string version_req_problem(std::string_view spec) {
 }
 
 
-// A TOML table as JSON text, for `[package.metadata]` (#647 E1). The TOML
+// A TOML value as JSON text, for `[package.metadata]` (#647 E1). The TOML
 // reader here produces strings, integers, booleans, arrays and tables, and each
 // has one JSON spelling; nothing is interpreted.
 void append_json_string(std::string& out, std::string_view s) {
@@ -172,9 +172,10 @@ void append_json_value(std::string& out, const mcpp::libs::toml::Value& v) {
     }
 }
 
-std::string toml_table_to_json(const mcpp::libs::toml::Table& table) {
-    std::string out;
-    append_json_value(out, mcpp::libs::toml::Value(table));
+// The tables of a `metadata` table, each as JSON text.
+mcpp::manifest::PackageMetadata metadata_tables(const mcpp::libs::toml::Table& table) {
+    mcpp::manifest::PackageMetadata out;
+    for (auto const& [name, value] : table) append_json_value(out[name], value);
     return out;
 }
 
@@ -2375,7 +2376,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
 
     // [package.metadata] (#647 E1): kept verbatim for the graph document.
     if (auto* meta = doc->get_table("package.metadata"))
-        m.packageMetadataJson = toml_table_to_json(*meta);
+        m.packageMetadata = metadata_tables(*meta);
 
     // [distribution] (SPEC-014 §4.9): written by `mcpp pack` into a library package.
     if (auto* stated = doc->get_table("distribution")) {
@@ -5042,7 +5043,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             static constexpr std::string_view kKnownTargetTables[] = {
                 "abi", "build", "build-dependencies", "carrier", "dependencies",
                 "defines", "dev-dependencies", "feature-deps", "feature-mutex-groups",
-                "feature-requires-abi", "feature-xlings", "layers", "link", "priority",
+                "feature-requires-abi", "feature-xlings", "layers", "link", "package", "priority",
                 "requires_abi", "runners", "runtime", "targets", "test", "tools", "xlings",
             };
             for (auto& [key, value] : body) {
@@ -5111,6 +5112,15 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             cc.predicate = triple;
             cc.requires_ = std::move(targetRequires);
             cc.privateRequires = std::move(targetPrivateRequires);
+            // `[target.<pred>.package.metadata]`: what a reader of the package is
+            // told for this target alone. Nothing else of `[package]` has a target.
+            if (auto pit = body.find("package"); pit != body.end() && pit->second.is_table())
+                for (auto const& [pk, pv] : pit->second.as_table()) {
+                    if (pk == "metadata" && pv.is_table()) cc.packageMetadata = metadata_tables(pv.as_table());
+                    else m.schemaWarnings.push_back(std::format(
+                        "[target.{}.package] states the table `metadata` alone; '{}' is not read (ignored). "
+                        "The other keys of [package] are those of every target.", toml_header_key(triple), pk));
+                }
             // `[target.<pred>.runtime]` — the dialect-neutral link intent. Two
             // keys only, and the same two `[runtime]` already has at the top
             // level: this makes them per-target, it does not invent a vocabulary.
@@ -6043,7 +6053,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 if (auto it = layerRoot.find("target"); it != layerRoot.end() && it->second.is_table()) {
                     static constexpr std::string_view kPackageOnly[] = {
                         "targets", "dependencies", "dev-dependencies", "build-dependencies",
-                        "feature-mutex-groups", "requires_abi", "feature-requires-abi",
+                        "feature-mutex-groups", "requires_abi", "feature-requires-abi", "package",
                     };
                     for (auto const& [sel, row] : it->second.as_table()) {
                         if (!row.is_table()) continue;

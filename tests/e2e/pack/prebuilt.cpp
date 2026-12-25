@@ -358,6 +358,18 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         restated("features", "features      = [\"extra\"]", "the prebuilt has feature 'extra', which needs compat\\.more");
         put(f.package("text") / "mcpp.toml", "no manifest\n");
         says("xim:text@1\\.0\\.0 is no library package: .*", "a file that is no manifest", app);
+        {
+            // What the source states for a program of the consumer is in no library package (SPEC-004 §22); the table
+            // of its interface is the packer's own.
+            const std::string at = ".mcpp/.xlings/data/xpkgs/compat.text/1.0.0/mcpp.toml";
+            auto stated = consumer(f, "stated", kAsked);
+            const auto manifest = stated.read(at) + "\n[package.metadata.interface]\nheaders = [\"a.h\"]\n";
+            stated.write(at, manifest);
+            const auto taken = stated.mcpp({"run"}, f.options());
+            expect(s::has_line(s::text(taken), R"(Prebuilt text 1\.0\.0  native)")) << s::text(taken);
+            stated.write(at, manifest + "\n[package.metadata.demo]\nword = \"a\"\n");
+            says("the prebuilt does not hold its metadata 'demo'", "a table that a build program reads", stated);
+        }
         restated("requires", "requires = [\"frob >=1\"]",
                  "it needs frob >=1, this build has no rule for that name in this mcpp");
         {

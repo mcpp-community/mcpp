@@ -39,6 +39,8 @@ struct LibraryInterfaceInputs {
 
 // The interface, or why it cannot be made. A package that states nothing of one
 // (`[package.metadata.interface]`) has not asked for it: that is said, and it has none.
+// One that has no header and no module has nothing to make an interface of, a plugin
+// for one, which a program opens; nothing is said of it.
 std::expected<std::optional<LibraryPackPlan::Interface>, std::string>
 make_library_interface(const LibraryPackPlan& plan, const LibraryInterfaceInputs& in);
 
@@ -46,7 +48,6 @@ make_library_interface(const LibraryPackPlan& plan, const LibraryInterfaceInputs
 
 module :private;
 
-import nlohmann.json;
 import mcpp.build.compile_commands;
 import mcpp.build.flags;
 import mcpp.build.plan;
@@ -105,14 +106,11 @@ std::vector<std::string> macros_of(const LibraryPackPlan& plan, std::size_t leg)
     return out;
 }
 
-// `[package.metadata.interface]` of the package, as it stands; text that is no
-// JSON is given on, and refused with the request.
+// What the package states of its interface for the platform whose program makes it: the table
+// `interface` of its metadata, as it stands; text that is no JSON is refused with the request.
 std::string settings_of(const mcpp::manifest::Manifest& m) {
-    if (m.packageMetadataJson.empty()) return {};
-    const auto metadata = nlohmann::ordered_json::parse(m.packageMetadataJson, nullptr, /*allow_exceptions=*/false);
-    if (!metadata.is_object()) return m.packageMetadataJson;
-    const auto at = metadata.find("interface");
-    return at != metadata.end() ? at->dump() : std::string{};
+    const auto at = m.packageMetadata.find("interface");
+    return at != m.packageMetadata.end() ? at->second : std::string{};
 }
 
 std::string package_relative(const LibraryLeg& leg) {
@@ -217,6 +215,9 @@ bool serves_systems(const mcpp::build::BuildContext& ctx) {
 std::expected<std::optional<LibraryPackPlan::Interface>, std::string>
 make_library_interface(const LibraryPackPlan& plan, const LibraryInterfaceInputs& in) {
     const auto settings = settings_of(in.images.begin()->second.ctx->manifest);
+    if (settings.empty() && in.modules.empty()
+        && public_headers(plan.stagingRoot, header_directories(plan.stagingRoot)).empty())
+        return std::nullopt;
     auto made = made_interface(plan, in, settings);
     if (made) return std::move(*made);
     if (!settings.empty()) return std::unexpected(made.error());
@@ -226,7 +227,7 @@ make_library_interface(const LibraryPackPlan& plan, const LibraryInterfaceInputs
         "the package has no interface to its images: programs of the images' target use it, those of Linux, macOS "
         "and Windows do not",
         "[package.metadata.interface] headers = [...] states the headers a program includes, where they are not all of "
-        "the package's");
+        "the package's; an index entry writes `metadata` in the block of the images' platform");
     return std::nullopt;
 }
 

@@ -6774,14 +6774,39 @@ note = "a \"quoted\" value"
 )";
     auto m = mcpp::manifest::parse_string(src);
     if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
-    expect(eq(m->packageMetadataJson, R"({"demo":{"count":3,"enabled":true,"langs":["en","zh"],"note":"a \"quoted\" value","resources":"res"}})"));
+    expect(eq(m->packageMetadata, (mcpp::manifest::PackageMetadata{
+        {"demo", R"({"count":3,"enabled":true,"langs":["en","zh"],"note":"a \"quoted\" value","resources":"res"})"}})));
     if (auto&& failed = expect(m->schemaWarnings.empty()); !failed) failed << (m->schemaWarnings.empty() ? "" : m->schemaWarnings[0]);
 }};
 
 UTest package_without_metadata_has_none{"Manifest/PackageWithoutMetadataHasNone", [] {
     auto m = mcpp::manifest::parse_string("[package]\nname = \"x\"\nversion = \"0.1.0\"\n");
     if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
-    expect(m->packageMetadataJson.empty());
+    expect(m->packageMetadata.empty());
+}};
+
+// What one target alone uses is written for it (SPEC-004 §22); nothing else of `[package]` has a target.
+UTest package_metadata_of_a_target_is_kept_with_its_condition{"Manifest/PackageMetadataOfATargetIsKeptWithItsCondition", [] {
+    auto m = mcpp::manifest::parse_string(R"(
+[package]
+name = "x"
+version = "0.1.0"
+[target.'cfg(os = "openkal")'.package.metadata.interface]
+headers = ["x.h"]
+[target.linux.package]
+version = "0.2.0"
+)");
+    if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
+    expect(m->packageMetadata.empty());
+    expect(fatal(eq(m->conditionalConfigs.size(), 1u)));
+    expect(eq(m->conditionalConfigs[0].packageMetadata,
+              (mcpp::manifest::PackageMetadata{{"interface", R"({"headers":["x.h"]})"}})));
+    expect(fatal(eq(m->schemaWarnings.size(), 1u)));
+    expect(m->schemaWarnings[0].contains("[target.linux.package] states the table `metadata` alone; 'version'"))
+        << m->schemaWarnings[0];
+    const auto shared = mcpp::manifest::parse_string("[workspace]\nmembers = [\"a\"]\n\n[workspace.target.linux.package.metadata.demo]\na = 1\n");
+    expect(fatal(!shared));
+    expect(shared.error().format().contains("cannot hold `package`")) << shared.error().format();
 }};
 
 UTest unknown_package_key_is_reported{"Manifest/UnknownPackageKeyIsReported", [] {

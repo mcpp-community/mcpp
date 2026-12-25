@@ -649,6 +649,11 @@ $ mcpp xpkg parse mcpp.plugins.lua --json
 {"namespace":"mcpp","name":"plugins","versions":{"linux":["0.1.1","0.1.0","latest"],"macosx":["0.1.1","0.1.0","latest"],"windows":["0.1.1","0.1.0","latest"]},"form":"A"}
 ```
 
+Without an option it reads the entry as this machine would; `--all-os` reads each
+platform's block of the `mcpp` table, those of `openkal`, `emscripten`, `ios` and bare
+metal included (2026.12.26.1+). A block that leaves out a key of the one its platform
+read before is named (`xpkg/platform-block`).
+
 `mcpp emit xpkg` generates the entry to submit. See
 [11 — Publishing a Library](11-publishing-a-library.md) for the full path.
 

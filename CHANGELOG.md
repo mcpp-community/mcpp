@@ -60,7 +60,12 @@
 - `mcpp pack` makes that interface with the program the platform names (`[platform] interface`), and reports
   for each system what it lacks. A library packed for such a target has both forms where none is stated
   (SPEC-014 §1.1, §6.1; SPEC-013 §1.1).
-- `mcpp_metadata` beside `mcpp` in an index descriptor is what `[package.metadata]` is in a manifest.
+- `metadata` is a key of an index descriptor's `mcpp` table, as `[package.metadata]` is one of a manifest. What one
+  target alone uses is written for it, in the block of its platform or as
+  `[target.<selector>.package.metadata.<name>]`, and stands in place of the general table of its name (SPEC-004 §22).
+- `mcpp xpkg parse --all-os` reads every platform's block of the `mcpp` table, those of `openkal`, `emscripten`, `ios`
+  and bare metal included, and `mcpp xpkg parse` names the keys a platform's own block leaves out of the one that was
+  read for it before (`xpkg/platform-block`, SPEC-013 §14).
 - A library whose interface its build program generates needs no file of its own that re-exports it: the generated
   file of the conventional name is its lib root (SPEC-008 §2).
 - An index descriptor states the tools of a package it describes: `xlings` and `feature-xlings` in its `mcpp`
@@ -95,6 +100,9 @@
   stands for on Linux is a program's (SPEC-014 §1.1).
 - `mcpp why sysroot` and the build's report no longer name the platform's base package as used where another
   supplier of a layer takes its place.
+- This repository names the mcpp it is built from in `xlings.toml`, which `xlings install` reads (xlings 2026.12.15.1 or
+  newer); `.xlings.json` is gone. The action `project-test` reads the `xlings.toml` of a project, and its `.xlings.json`
+  where it has none.
 - The AUR packages are published by [`mcpp-community/aur-publish`](https://github.com/mcpp-community/aur-publish),
   after a release, every six hours and on request; `tools/aur/` keeps the packages and their check, not a
   publisher of its own. `mcpp-bin` is unchanged. `mcpp-m` is published again: it builds a release from its
@@ -171,8 +179,8 @@
   empties the build directories (`the base changed`): what a directory records of its base is what a compiled file
   is made against. Where the base did change, a build program found standing before its directory was emptied is
   compiled again; it was started, and the build ended with `cannot start ... No such file or directory` (mcpp#1136).
-  The record of the toolchain keeps the form an earlier mcpp compares, and the base is recorded
-  beside it (`toolchain.base`), so building with an earlier release and with this one in turn empties nothing.
+  The record of the toolchain keeps the form an earlier mcpp compares, and the base is recorded beside it
+  (`toolchain.base`), so building with an earlier release and with this one in turn empties nothing.
 - `?` in a glob stands for one character of a name, as SPEC-004 §15.2 states. It stood for itself.
 - What a store keeps in a version's directory about the version (`.xpkg`, `.xpkg.lua`, the installation's records)
   is no file of the package for any glob (SPEC-004 §15): `mcpp pack` put the recipe into the library package as

@@ -579,7 +579,8 @@ mcpp 忽略该键。实现为构建目标所在的系统取得该包的文件,�
 | 1 | `source` 是所解析条目的包与版本;条目给出摘要时 `source_sha256` 与之相同 | `the prebuilt was made from another source` |
 | 2 | 请求的 feature 都在 `features` 中;`features` 多出的 feature 不定义接口宏,其 `[feature-deps]` 已在图中 | `the prebuilt has no feature 'xds'` |
 | 3 | `dependencies` 中的每个依赖:编译 C++ 单元的与制作时版本相同;只编译 C 或没有源文件的不低于制作时版本 | `the prebuilt was made with abseil 20250512.1, this build has 20260107.0` |
-| 4 | 本次构建不对该包打补丁,不写与制作时不同的接口宏值,整图没有方言标志(`dialect_cxxflags`) | `this build defines GRPC_X for it` |
+| 4 | 条目的元数据(SPEC-004 §22)除表 `interface` 外,包内清单都以相同内容陈述;`mcpp pack` 不写它们,因此使用方的构建程序可以读取的包从源码构建 | `the prebuilt does not hold its metadata 'demo'` |
+| 5 | 本次构建不对该包打补丁,不写与制作时不同的接口宏值,整图没有方言标志(`dialect_cxxflags`) | `this build defines GRPC_X for it` |
 
 **腿。** 取目标三元组的腿;同一三元组按 C++ 标准库分列时取本次构建的一条。它的 `requires` 中每一条范围都由本次构建
 满足时可用:`c++` 是语言级别,`libstdc++`、`libc++` 是标准库主版本,`msvc-stl` 是 Microsoft 标准库的工具集,`glibc` 是目标的 C 库版本,`msvc` 是 cl.exe 的版本,`msvc-crt`
@@ -739,7 +740,7 @@ openkal-interface = "openkal-interface@0.10.0"
 
 `mcpp pack` 在全部腿构建并暂存之后启动该程序一次,请求含该平台的每一条共享腿;没有共享腿时不启动。程序只为库的打包构建,不属于其他
 构建的工具。`{request}` 是下列 JSON 文件的绝对路径;程序把文件写入 `out`,把回答写入 `result`,然后以 0 退出。以其他状态退出时
-没有接口:包陈述了 `[package.metadata.interface]` 时打包失败;没有陈述时包照常写出而不带接口,以降级说明原因。二者都写出它的标准错误。
+没有接口:包的元数据(对这个目标而言,SPEC-004 §22)有表 `interface` 时打包失败;没有陈述时包照常写出而不带接口,以降级说明原因。二者都写出它的标准错误。
 
 ```jsonc
 {
@@ -752,7 +753,7 @@ openkal-interface = "openkal-interface@0.10.0"
   "modules":      [ { "name": "text", "source": "interface/text.cppm" } ],
   "defines":      ["ZLIB_CONST=1"],           // 使用方得到的宏
   "standard":     "c++23",
-  "settings":     { },                        // 源码包的 [package.metadata.interface],原样
+  "settings":     { },                        // 源码包的元数据表 interface,原样
   "legs": [ {
     "name": "x86_64-openkal", "arch": "x86_64",
     "image": "lib/x86_64-openkal/shared/libz.okso",

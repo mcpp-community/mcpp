@@ -1937,6 +1937,11 @@ struct TargetEntry {
     // reported rather than dropped.
 };
 
+// The tables of `[package.metadata]` by name, each as JSON text, so that this
+// module's interface names no JSON type. What one target states of a name stands
+// in place of what every target has of it.
+using PackageMetadata = std::map<std::string, std::string>;
+
 // `[target.'cfg(...)'.build]` — platform-conditional build flags (L1). The
 // predicate is the raw `[target.<predicate>]` key (e.g. `cfg(windows)`,
 // `cfg(all(linux, not(arch="aarch64")))`, or a bare triple). It is stored
@@ -2085,6 +2090,9 @@ struct ConditionalConfig {
         std::string defaultMember;
     };
     std::map<std::string, FeatureMutexGroupPatch> featureMutexGroupPatches;
+    // `[target.<sel>.package.metadata]`: what the package states of itself for
+    // this target alone, by the name of its reader.
+    PackageMetadata                     packageMetadata;
     // `[target.<sel>.targets.<name>] kind` -- the per-row form of
     // `[targets.<name>] kind`, for a library target the package declares
     // unconditionally and only between the two library forms (`Library`,
@@ -2158,7 +2166,8 @@ inline bool is_empty(const ConditionalConfig& c) {
         // A condition that only rewrites an assignable macro's bounds or a
         // feature mutex group's default.
         && c.definePatches.empty()
-        && c.featureMutexGroupPatches.empty();
+        && c.featureMutexGroupPatches.empty()
+        && c.packageMetadata.empty();
 }
 
 // `[lib]` — library "root" interface convention.
@@ -2993,17 +3002,16 @@ struct Manifest {
     // COMPAT(reopened-dotted-table).
     std::vector<std::string>    reopenedTables;
 
-    // `[package.metadata]`, as a JSON object text; empty when the manifest has
-    // none (#647 E1).
+    // `[package.metadata]` (#647 E1), and what the target of this build adds to
+    // it (`[target.<selector>.package.metadata]`, a descriptor's platform block).
     //
-    // THE ENGINE DOES NOT INTERPRET IT. The table belongs to whoever reads it
-    // (`[package.metadata.<tool>]`), and it travels to the root build program
+    // THE ENGINE DOES NOT INTERPRET IT. A table belongs to whoever reads it
+    // (`[package.metadata.<name>]`), and it travels to the root build program
     // verbatim in the graph document (`mcpp::graph_file()`). A path in it is
     // resolved by that reader against the package's manifest directory, which
     // the document states beside it, because only the reader knows which
-    // values are paths. Kept as text so this module's interface names no JSON
-    // type.
-    std::string                 packageMetadataJson;
+    // values are paths.
+    PackageMetadata             packageMetadata;
     // `[distribution]` of a library package `mcpp pack` wrote (SPEC-014 §4.9).
     Distribution                distribution;
     // The manifest as it was before its first conditional merge, recorded by

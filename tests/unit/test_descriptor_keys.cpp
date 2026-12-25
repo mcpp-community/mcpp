@@ -116,28 +116,67 @@ package = {
     expect(mcpp::manifest::xpkg_runtime_deps(flat, TargetPlatform::for_os("macosx")).empty());
 }};
 
-// `mcpp_metadata`, beside `mcpp`: what a manifest writes as `[package.metadata]`. It is no key of the
-// segment, whose vocabulary is closed, so an earlier mcpp passes over it.
-UTest metadata_is_read_beside_the_segment{"DescriptorKeys/MetadataIsReadBesideTheSegment", [] {
+// `metadata` of a segment is `[package.metadata]` of a manifest (SPEC-004 §22): at the top for every target, in the
+// block of a platform for that one, where a table stands in place of the general one of its name.
+UTest metadata_is_a_key_of_the_segment{"DescriptorKeys/MetadataIsAKeyOfTheSegment", [] {
     constexpr std::string_view text = R"(
 package = { name = "z", mcpp_prebuilt = "xim:z@1" }
-mcpp = { sources = { "*.c" } }
--- mcpp_metadata = { interface = { headers = { "commented.h" } } }
-mcpp_metadata = {
-    interface = {
-        headers = { "zlib.h", 'zconf.h' },
-        words   = { gzprintf = 3, ["a b"] = 1 },   -- after the format
-        closed  = {},
-        deep    = { { on = true }, { on = false } },
+mcpp = {
+    sources = { "*.c" },
+    -- metadata = { interface = { headers = { "commented.h" } } },
+    metadata = { demo = { langs = { "en", 'zh' } }, interface = { headers = { "all.h" } } },
+    linux   = { cflags = { "-DON_LINUX" } },
+    openkal = {
+        cflags   = { "-DON_OPENKAL" },
+        metadata = { interface = {
+            headers = { "zlib.h", 'zconf.h' },
+            words   = { gzprintf = 3, ["a b"] = 1 },   -- after the format
+            closed  = {},
+            deep    = { { on = true }, { on = false } },
+        } },
     },
 }
 )";
-    auto z = mcpp::manifest::synthesize_from_xpkg_lua(text, "z", "1", TargetPlatform::for_os("linux"));
-    if (auto&& failed = expect(fatal(bool(z))); !failed) failed << z.error().format();
-    expect(z->xpkgUnknownKeys.empty());
-    expect(eq(z->packageMetadataJson,
-              std::string(R"({"interface":{"headers":["zlib.h","zconf.h"],"words":{"gzprintf":3,"a b":1},)"
-                          R"("closed":[],"deep":[{"on":true},{"on":false}]}})")));
+    const auto read = [&](std::string_view os) {
+        auto m = mcpp::manifest::synthesize_from_xpkg_lua(text, "z", "1", TargetPlatform::for_os(os));
+        if (auto&& failed = expect(fatal(bool(m))); !failed) failed << m.error().format();
+        expect(m->xpkgUnknownKeys.empty());
+        return m->packageMetadata;
+    };
+    const std::string demo = R"({"langs":["en","zh"]})";
+    expect(eq(read("linux"), (mcpp::manifest::PackageMetadata{{"demo", demo}, {"interface", R"({"headers":["all.h"]})"}})));
+    expect(eq(read("openkal"), (mcpp::manifest::PackageMetadata{{"demo", demo}, {"interface",
+        R"({"headers":["zlib.h","zconf.h"],"words":{"gzprintf":3,"a b":1},"closed":[],"deep":[{"on":true},{"on":false}]})"}})));
+    for (std::string_view wrong : {"\"text\"", "{ \"a\" }"}) {
+        const auto m = mcpp::manifest::synthesize_from_xpkg_lua(
+            std::format("mcpp = {{ sources = {{ \"*.c\" }}, metadata = {} }}", wrong), "z", "1", TargetPlatform::for_os("linux"));
+        expect(fatal(!m)) << wrong;
+        expect(m.error().format().contains("`metadata` must be a table of tables")) << m.error().format();
+    }
+}};
+
+// A platform with a block of its own no longer reads the one it borrowed (SPEC-013 §14): the keys its own leaves out
+// are named, and a key with an empty value is not one of them.
+UTest an_own_block_names_what_it_leaves_out{"DescriptorKeys/AnOwnBlockNamesWhatItLeavesOut", [] {
+    constexpr std::string_view text = R"(
+package = { name = "z" }
+mcpp = {
+    sources = { "*.c" },
+    linux   = { cflags = { "-D_GNU_SOURCE" }, ldflags = { "-lrt" }, deps = { ["compat.a"] = "1" } },
+    openkal = { ldflags = {}, metadata = { interface = {} } },
+    macosx  = { cflags = { "-DX" } },
+    ios     = { cflags = {} },
+    none    = { cflags = {} },
+}
+)";
+    expect(eq(mcpp::manifest::xpkg_platform_blocks(text),
+              std::vector<std::string>{"linux", "openkal", "macosx", "ios", "none"}));
+    const auto left = mcpp::manifest::xpkg_block_omissions(text);
+    expect(fatal(eq(left.size(), 1u)));
+    expect(eq(left[0].own, std::string("openkal")));
+    expect(eq(left[0].borrowed, std::string("linux")));
+    expect(eq(left[0].keys, std::vector<std::string>{"cflags", "deps"}));
+    expect(mcpp::manifest::xpkg_block_omissions("mcpp = { sources = { \"*.c\" }, openkal = { cflags = {} } }").empty());
 }};
 
 // `xlings` and `feature-xlings` of a segment are the tables of those names in a manifest (mcpp#1135):

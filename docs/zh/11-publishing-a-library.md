@@ -117,6 +117,25 @@ mcpp 自 2026.12.4.1 起读取平台引用（SPEC-001 §10.5）。更早的版�
 Linux 块添加的 `-pthread`——写一个 `emscripten` 块；为裸机构建的库写一个 `none` 块，没有它就在裸机上没有版本。
 2026.10.30.1 之前，这类目标读构建机的块，同一个项目在 Linux 与 Windows 机器上会得到不同的标志。
 
+`mcpp` 表中的键对每个目标成立；写在某个平台的块中的同一个键只在目标是该平台时成立。平台由目标决定，与构建所用的底座无关：
+经 openkal 为 macOS 交叉构建的程序（`aarch64-macos-musl`）读 `macosx`，ok 映像（`x86_64-openkal`）读 `openkal`。
+`metadata`（2026.12.26.1+，在清单中写作 `[package.metadata]`）就是这样的键：任何目标都可能用到的内容写在顶层，只有一个平台
+使用的内容写在它的块中，在那里取代同名的通用表。
+
+```lua
+mcpp = {
+    sources = { "*/*.c" },
+    linux   = { cflags = { "-D_GNU_SOURCE" } },
+    openkal = {
+        cflags   = { "-D_GNU_SOURCE" },
+        metadata = { interface = { headers = { "zlib.h" }, lent = { "z_stream" } } },
+    },
+}
+```
+
+有自己的块的平台不再读它原先借用的块，因此该块写出所需的内容，不需要时写空值（`ldflags = {}`）。`mcpp xpkg parse` 指明一个块
+漏写的键（`xpkg/platform-block`），加 `--all-os` 时读取段中的每个块。
+
 ## 4. 等待 artifact
 
 **索引是一个 artifact，不是一次 git clone。** 合进 `main` 还不够：必须等

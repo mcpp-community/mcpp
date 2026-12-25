@@ -251,6 +251,17 @@ std::string dependency_refusal(const PrepareState& state, std::size_t i, const s
     return {};
 }
 
+// What the source states of itself for a program of the consumer (SPEC-004 §22), which the library package has to
+// state too. The table of its interface is read where the package is made, and by nobody after.
+std::string metadata_refusal(const Manifest& source, const Manifest& prebuilt) {
+    for (auto const& [name, text] : source.packageMetadata) {
+        const auto held = prebuilt.packageMetadata.find(name);
+        if (name != "interface" && (held == prebuilt.packageMetadata.end() || held->second != text))
+            return std::format("the prebuilt does not hold its metadata '{}'", name);
+    }
+    return {};
+}
+
 // The macros a build writes on package `i`, and the flags of the whole graph.
 std::string flag_refusal(const PrepareState& state, std::size_t i, const Manifest& prebuilt) {
     auto const& m = state.packages[i].manifest;
@@ -284,6 +295,7 @@ std::string refusal_of(const PrepareState& state, std::size_t i, const Coordinat
         return "the prebuilt was made from another source";
     if (auto why = feature_refusal(state, i, d); !why.empty()) return why;
     if (auto why = dependency_refusal(state, i, d.dependencies); !why.empty()) return why;
+    if (auto why = metadata_refusal(m, prebuilt); !why.empty()) return why;
     return flag_refusal(state, i, prebuilt);
 }
 
