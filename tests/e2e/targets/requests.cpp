@@ -327,7 +327,7 @@ E2E requests{"requests", s::home_fixture, [] {
         const std::string app = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n" + conditions("APP");
         s::project p(tmp / "app", {{"mcpp.toml", app},
             {"build.mcpp", "#include <string_view>\nimport mcpp;\nint main() { mcpp::define(std::string_view(mcpp::target_env()) == \"musl\" ? \"TOLD=1\" : \"TOLD=0\"); }\n"},
-            {"src/main.cpp", "#include <cstdio>\nimport dep;\nint main() { std::printf(\"musl: app %d dep %d told %d\\n\", APP, dep(), TOLD); }\n"}});
+            {"src/main.cpp", "#include <cstdio>\nimport dep;\n#ifndef ROW\n#define ROW 0\n#endif\nint main() { std::printf(\"musl: app %d dep %d told %d row %d\\n\", APP, dep(), TOLD, ROW); }\n"}});
         auto r = p.mcpp({"run", "--toolchain", musl});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1")) << s::text(r);
@@ -336,6 +336,12 @@ E2E requests{"requests", s::home_fixture, [] {
         r = p.mcpp({"run"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1")) << s::text(r);
+        // From this machine's row: what the project states beneath the row is said of these builds, as it was
+        // before the target was the toolchain's, and the target's own row applies with it.
+        p.write("mcpp.toml", app + std::format("\n[target.x86_64-linux-gnu]\ntoolchain = \"{}\"\n\n[target.x86_64-linux-gnu.build]\ndefines = [\"ROW=1\"]\n", musl));
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1 row 1")) << s::text(r);
         // A library package made by that toolchain links with it: its words are the target's.
         r = dep.mcpp({"pack", "dep", "--toolchain", musl, "--pkg-format", "dir", "-o", (tmp / "pkg").string()});
         expect(fatal(e2e::succeeded(r))) << s::text(r);

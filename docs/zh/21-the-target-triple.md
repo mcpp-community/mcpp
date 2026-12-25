@@ -198,6 +198,17 @@ windows = "gcc@16"
 ldflags = ["-lws2_32"]
 ```
 
+本机的行指名这样一个工具链时，陈述的是在本机的构建属于该工具链的目标。该行的内容与写在它之下的表属于这些构建；那个目标
+自己的行在其后生效：
+
+```toml
+[target.x86_64-linux-gnu]
+toolchain = "gcc@16.1.0-musl"       # 在本机的构建属于 x86_64-linux-musl
+
+[target.x86_64-linux-gnu.build]     # 这些参数属于它们
+cxxflags = ["-DSTATIC_BUILD"]
+```
+
 更早的版本在未写 `--target` 时按本机判断条件。以路径指名的工具链与本机已有的编译器在被询问之前不陈述目标；条件依赖它的
 构建以 `--target` 写出目标。
 

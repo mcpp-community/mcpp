@@ -12,6 +12,7 @@ module mcpp.build.prepare:state;
 // primary interface. PrepareState needs BuildOverrides, BuildContext,
 // PlanNote, CacheMode, TcOrigin and ToolPurpose, all exported from there.
 import mcpp.build.prepare;
+import mcpp.libs.entry_payloads;
 import mcpp.libs.path_identity;
 
 import mcpp.build.prepare_inputs;
@@ -777,6 +778,8 @@ struct PrepareState {
         int                   revision = 0;
         bool                  ofToolchain = false;
         std::string name() const { return std::format("{}/{}", dir.parent_path().filename().string(), dir.filename().string()); }
+        // What an entry of a cache states of it: nothing where it is as first packaged.
+        mcpp::libs::entry_payloads::Payloads stated() const;
     };
     std::vector<StorePayload> storePayloads;
     std::optional<std::string> tcSpec;
@@ -1423,12 +1426,14 @@ void joinFeatureIncludeDirs(PrepareState& state, mcpp::modgraph::PackageRoot& pk
                             const std::vector<std::string>& activeInOrder);
 // THE IDENTITY OF A PACKAGE'S SOURCES (mcpp#974): what names the bytes a
 // package's build reads where its version does not. An index package's version
-// does until its payload is packaged again under it: empty, then `+r<revision>`
-// (mcpp#1140). A `git` package's resolved commit: `+git.<commit>`. A `path`
-// package's tree by the digest of its content: `+path.<digest>`. One answer
-// for the dependency cache, the tool store and the build programs' identity
-// (host_graph.cpp).
+// does: empty (that its payload was packaged again under it is stated beside a
+// key, `payload_of`). A `git` package's resolved commit: `+git.<commit>`. A
+// `path` package's tree by the digest of its content: `+path.<digest>`. One
+// answer for the dependency cache, the tool store and the build programs'
+// identity (host_graph.cpp).
 std::string source_identity_suffix(PrepareState& state, std::size_t pkgIdx);
+// The payload package `pkgIdx` was installed from, where it was packaged again (mcpp#1140).
+mcpp::libs::entry_payloads::Payloads payload_of(const PrepareState& state, std::size_t pkgIdx);
 std::string revision_suffix(int revision);
 // The payloads of the stores this build reads, each with the packaging revision that gave it its files, into
 // `state.storePayloads`; and what the toolchain is made of (payloads.cpp).

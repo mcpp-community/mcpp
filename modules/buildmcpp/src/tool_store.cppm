@@ -45,6 +45,7 @@ export module mcpp.build.tool_store;
 
 import std;
 import nlohmann.json;
+import mcpp.libs.entry_payloads;
 import mcpp.manifest;
 
 export namespace mcpp::build::tool_store {
@@ -93,6 +94,9 @@ struct Key {
     // but a PATH dependency can, and then a change two levels down leaves the
     // tool's direct list untouched.
     std::vector<std::string> upstreamKeys;
+    // Beside the key, not in it (mcpp.libs.entry_payloads): the tool package's
+    // payload, where it was packaged again under its version (mcpp#1140).
+    mcpp::libs::entry_payloads::Payloads payloads;
 };
 
 std::string key_hex(const Key& k);
@@ -275,6 +279,7 @@ bool entry_valid(const fs::path& entryDir, const Key& k,
         for (std::string name; std::getline(so, name);)
             if (!name.empty()) programs.push_back("bin/" + name);
     if (!mcpp::libs::entry_sizes::damaged(entryDir, programs).empty()) return false;
+    if (!mcpp::libs::entry_payloads::made_against(entryDir, entryDir / programs.front(), k.payloads)) return false;
     std::ifstream is(entryDir / "entry.json");
     if (!is) return false;
     try {
@@ -294,6 +299,7 @@ void write_entry(const fs::path& entryDir, const Key& k, std::span<const std::st
     std::error_code ec;
     fs::create_directories(entryDir, ec);
     mcpp::libs::entry_sizes::state(entryDir, programs);
+    mcpp::libs::entry_payloads::state(entryDir, k.payloads);
     {
         std::ofstream os(entryDir / "entry.json", std::ios::trunc);
         if (os) os << to_json(k).dump(2) << '\n';

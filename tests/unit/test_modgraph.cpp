@@ -1590,7 +1590,10 @@ UTest a_record_of_the_store_is_no_file_of_the_package{"Glob/ARecordOfTheStoreIsN
         return out;
     };
     using Names = std::vector<std::string>;
-    expect(eq(names(expand_dir_glob(dir, "*")), Names{".config", "src"}));
+    // The recipe's directory is the one record a directory glob names, as the compile lines of every consumer do; what
+    // lies in it is no file of the package.
+    expect(eq(names(expand_dir_glob(dir, "*")), Names{".config", ".xpkg", "src"}));
+    expect(eq(names(expand_dir_glob(dir, "**")), Names{".config", ".xpkg", "src", "src/.xpkg"}));
     expect(eq(names(expand_glob(dir, "**/*.c")), Names{".config/c.c", "src/.xpkg/b.c", "src/a.c"}));
     expect(eq(names(expand_glob(dir, "*")), Names{}));
     expect(eq(names(expand_glob(dir, ".xpkg/**/*.c")), Names{".xpkg/pkgs/a.c"}));   // a pattern may name it

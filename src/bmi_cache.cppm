@@ -59,6 +59,7 @@ module;
 export module mcpp.bmi_cache;
 
 import std;
+import mcpp.libs.entry_payloads;
 import nlohmann.json;
 
 export namespace mcpp::bmi_cache {
@@ -91,6 +92,9 @@ struct CacheKey {
     // same sources at another path is another content, so an entry compiled
     // against one is unusable with the other.
     nlohmann::json imports = nlohmann::json::object();
+    // The payloads it is compiled against, beside the key as well (mcpp#1140):
+    // the toolchain's, the package's own and those of what it is built on.
+    mcpp::libs::entry_payloads::Payloads payloads;
     std::string bmiDirName   = "gcm.cache"; // consumer-side directory name
     std::string manifestTag  = "gcm";       // "gcm" | "pcm"
     // When set, the entry lives exactly here rather than below the package
@@ -167,6 +171,8 @@ struct CacheProbe {
     // all — the same failure mode as the fake `Cached` that went unnoticed for
     // three months.
     std::vector<std::string> layoutMismatch;
+    // The entry was compiled against a payload that was packaged again since.
+    bool payloadReplaced = false;
     // The entry's own interfaces by content, and what it was compiled against
     // (`CacheKey::imports`); read whenever the entry validated. An entry an
     // earlier mcpp wrote states neither: empty, and `{}`.
@@ -378,9 +384,13 @@ CacheProbe probe_cached(const CacheKey& key, const DepArtifacts& requested) {
     probe.bmiDigest = j->value("bmi_digest", std::string{});
     if (auto im = j->find("imports"); im != j->end() && im->is_object()) probe.imports = *im;
 
+    const auto listed = files_of(artifacts_from(*j));
+    probe.payloadReplaced = !listed.empty()
+        && !mcpp::libs::entry_payloads::made_against(key.dir(), key.dir() / listed.front(), key.payloads);
+    if (probe.payloadReplaced) return probe;
+
     // The entry itself is valid. From here on, every remaining check is about
     // whether it holds what THIS build is going to read.
-    const auto listed = files_of(artifacts_from(*j));
     const std::set<std::string> have(listed.begin(), listed.end());
     const auto asked = files_of(requested);
     // Listed, there, and of the size it was written with: a machine that stopped while the entry
@@ -469,6 +479,7 @@ populate_from(const CacheKey& key,
     }
 
     mcpp::libs::entry_sizes::state(cacheDir, files_of(arts));
+    mcpp::libs::entry_payloads::state(cacheDir, key.payloads);
 
     // entry.json LAST — it is the sentinel. Preserve `created` when refilling an
     // existing entry so gc's age reporting stays meaningful.
@@ -568,6 +579,7 @@ publish_staged(const CacheKey& key,
         }
 
     mcpp::libs::entry_sizes::state(staged, files_of(arts));
+    mcpp::libs::entry_payloads::state(staged, key.payloads);
 
     nlohmann::json j;
     j["created"]  = now_iso8601();

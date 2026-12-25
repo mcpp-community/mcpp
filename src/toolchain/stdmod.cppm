@@ -110,6 +110,7 @@ std::expected<StdModuleDescription, StdModError> describe_std_module(
 module :private;
 
 import mcpp.home.files;   // mark_used, FileLock
+import mcpp.libs.entry_payloads;
 import mcpp.libs.entry_sizes;
 import mcpp.build.dirlock;
 import mcpp.ui;
@@ -209,8 +210,6 @@ nlohmann::json metadata_for(const Toolchain& tc,
     j["std_compat_source_hash"] = tc.stdCompatSource.empty() ? "" : hash_file(tc.stdCompatSource);
     j["std_build_commands"] = stdCommands;
     j["std_compat_build_commands"] = compatCommands;
-    // The commands name payloads by path, and a packaging revision replaces what lies there (mcpp#1140).
-    if (!tc.payloadRevisions.empty()) j["payload_revisions"] = tc.payloadRevisions;
     return j;
 }
 
@@ -244,9 +243,7 @@ bool metadata_matches(const std::filesystem::path& path, const nlohmann::json& e
         if (!actual.contains(k) || actual[k] != expected[k]) return false;
     }
     return actual.value("std_compat_build_commands", nlohmann::json::array())
-            == expected["std_compat_build_commands"]
-        && actual.value("payload_revisions", nlohmann::json::array())
-            == expected.value("payload_revisions", nlohmann::json::array());
+        == expected["std_compat_build_commands"];
 }
 
 // THE RECORD IS THE ENTRY'S COMPLETION MARKER (design 2026-11-27 §3.7 point 1):
@@ -555,8 +552,13 @@ std::expected<StdModule, StdModError> ensure_built(
     };
     auto files_of_std = [&] { return whole({sm.bmiPath, sm.objectPath}); };
     auto files_of_compat = [&] { return whole({desc.compatBmiPath}); };
+    // The commands name payloads by path, and a packaging revision replaces what lies there (mcpp#1140).
+    auto of_these = [&] {
+        return metadata_matches(metaPath, metadata)
+            && mcpp::libs::entry_payloads::made_against(sm.cacheDir, sm.bmiPath, tc.payloads);
+    };
     auto complete = [&] {
-        if (!metadata_matches(metaPath, metadata)) return false;
+        if (!of_these()) return false;
         const auto parts = recorded_parts(metaPath);
         auto listed = [&](std::string_view p) { return std::ranges::contains(parts, p); };
         return listed("std") && files_of_std() && (!wantCompat || (listed("std.compat") && files_of_compat()));
@@ -588,7 +590,7 @@ std::expected<StdModule, StdModError> ensure_built(
     // What is already there, by a record that matches: a record written before
     // 2026.12.4.1 lists no parts, and its files are the parts it built -- they
     // are listed now, once, without compiling them again.
-    const bool matches = metadata_matches(metaPath, metadata);
+    const bool matches = of_these();
     bool stdDone = matches && files_of_std();
     bool compatDone = matches && stdDone && files_of_compat();
     if (!stdDone) {
@@ -629,6 +631,7 @@ std::expected<StdModule, StdModError> ensure_built(
         if (!desc.compatObjectPath.empty()) files.push_back(named(desc.compatObjectPath));
     }
     mcpp::libs::entry_sizes::state(sm.cacheDir, files);
+    mcpp::libs::entry_payloads::state(sm.cacheDir, tc.payloads);
     if (auto r = write_metadata(metaPath, metadata, parts); !r) {
         return std::unexpected(r.error());
     }

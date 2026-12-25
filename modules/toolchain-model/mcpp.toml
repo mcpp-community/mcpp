@@ -21,6 +21,7 @@ license     = "Apache-2.0"
 
 [dependencies]
 mcpp.invocation = { path = "../invocation" }
+mcpp.libs       = { path = "../libs" }
 mcpp.versioning = { path = "../versioning" }
 
 mcpplibs.os = "0.4.22"

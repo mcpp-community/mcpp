@@ -228,6 +228,18 @@ windows = "gcc@16"
 ldflags = ["-lws2_32"]
 ```
 
+A row of this machine that names such a toolchain says that the builds here are
+for the toolchain's target. What the row states, and the tables written beneath
+it, belong to these builds; the row the target has of its own applies after it:
+
+```toml
+[target.x86_64-linux-gnu]
+toolchain = "gcc@16.1.0-musl"       # builds on this machine are x86_64-linux-musl's
+
+[target.x86_64-linux-gnu.build]     # and these flags are theirs
+cxxflags = ["-DSTATIC_BUILD"]
+```
+
 Earlier versions read the conditions for this machine where `--target` was not
 written. A toolchain named by path and a compiler of this machine state no
 target before they are asked; a build whose conditions depend on it names it

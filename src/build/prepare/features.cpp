@@ -1673,6 +1673,7 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
         return state.packages[pkgIdx].manifest.package.version + source_identity_suffix(state, pkgIdx);
     };
     ctx.key.version          = source_keyed_version(ctx.depIdx);
+    ctx.key.payloads         = payload_of(state, ctx.depIdx);
     ctx.key.targetName       = ctx.toolName;
     ctx.key.hostTriple       = mcpp::toolchain::triple::host_triple().str();
     ctx.key.compilerIdentity = compilerIdentity;

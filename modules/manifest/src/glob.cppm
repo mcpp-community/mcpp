@@ -152,10 +152,10 @@ std::vector<std::string> take_unnarrowable_paths();
 // symlink farms). A directory that is the same object as one already on the
 // current recursion chain is a link cycle and is not entered; the same real directory
 // reached through a second lexical path still is, because matching is lexical.
-// is_excluded_walk_dir's directories are not entered, and what a store keeps in
-// `root` (is_store_record) is not part of it. `onDir` sees every other
-// directory below `start` and may refuse to enter it; `onFile` sees every
-// regular file. Returns false when the iteration stopped on an error.
+// is_excluded_walk_dir's directories are not entered, nor is the one a store
+// keeps in `root` (is_store_record), whose files are none of it. `onDir` sees every
+// directory below `start` but the excluded ones and may refuse to enter it; `onFile`
+// sees every regular file. Returns false when the iteration stopped on an error.
 bool walk_glob_tree(const std::filesystem::path& root, const std::filesystem::path& start,
                     const std::function<bool(const std::filesystem::path&)>& onDir,
                     const std::function<void(const std::filesystem::path&)>& onFile);
@@ -169,8 +169,7 @@ bool is_excluded_walk_dir(const std::filesystem::path& dir, const std::filesyste
 
 // Whether `name`, an entry of a package's own directory, is what a store keeps there about the version and no
 // file of the package: the recipe it was installed by (`.xpkg`, `.xpkg.lua`) and what the installation recorded
-// (`.xpkg-install.json`, `.xlings-resolution.json`). `include_dirs = ["*"]` took the recipe's directory, and
-// `mcpp pack` put it into the package as headers.
+// (`.xpkg-install.json`, `.xlings-resolution.json`).
 bool is_store_record(const std::filesystem::path& name);
 
 // Does `relative`, a generic spelling relative to the glob's root, match
@@ -483,6 +482,10 @@ bool walk_glob_tree(const std::filesystem::path& root, const std::filesystem::pa
         auto& e = *it;
         if (whole && it.depth() == 0 && is_store_record(e.path().filename())) {
             it.disable_recursion_pending();
+            // The recipe's directory is seen and not entered. `include_dirs = ["*"]` names it in the compile
+            // line of the package and of every consumer, and a line without it compiled all of them again on
+            // the day mcpp was upgraded; it holds no header.
+            if (e.is_directory(eec) && !eec) (void)onDir(e.path());
             continue;
         }
         if (e.is_directory(eec) && !eec) {

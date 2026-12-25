@@ -144,34 +144,62 @@ std::string member_name(const PrepareState& state, std::size_t i) {
     return std::format("{}-{}", n, mcpp::toolchain::hash_string(path_text(root)).substr(0, 6));
 }
 
+// The scope of package `i`'s build program (ResolvedKey::scope).
+std::string program_scope_of(const PrepareState& state, std::size_t i);
+
+// WHAT PROGRAM `i` HOLDS IN PLACE OF A PACKAGE OF THIS GRAPH (§21 A1). The edges
+// of a package the target holds are the target's and name the versions the
+// TARGET resolved; a program whose requests one of them does not admit holds
+// another, and its graph compiles that one (`scope_pins`). Read without this,
+// the program's packages were both versions, and one library was refused as two
+// that declare one module (design 2026-12-25, M128).
+std::map<std::size_t, std::size_t> own_versions(const PrepareState& state, std::size_t i) {
+    std::map<std::size_t, std::size_t> out;
+    const auto scope = program_scope_of(state, i);
+    if (scope.empty()) return out;
+    for (auto const& [k, rec] : state.resolved) {
+        auto mine = k;
+        mine.scope = scope;
+        const auto it = state.resolved.find(mine);
+        if (it != state.resolved.end() && it->second.depIndex != rec.depIndex)
+            out[rec.depIndex + 1] = it->second.depIndex + 1;
+    }
+    return out;
+}
+
+std::size_t held(const std::map<std::size_t, std::size_t>& own, std::size_t d) {
+    const auto it = own.find(d);
+    return it == own.end() ? d : it->second;
+}
+
 // The libraries program `i` uses: the providers of a build-program library
 // this package sees, its own `[build-dependencies]` and what a dependency
 // re-exports to it.
 std::vector<std::size_t> program_libraries(const PrepareState& state, std::size_t i) {
-    std::vector<std::size_t> out;
-    if (i < state.provisionGraph.visible.size())
-        for (auto const& pr : state.provisionGraph.visible[i])
-            if (pr.kind == mcpp::build::provisions::Kind::HostModule
-                && pr.provider < state.packages.size()
-                && std::ranges::find(out, pr.provider) == out.end())
-                out.push_back(pr.provider);
-    std::ranges::sort(out);
-    return out;
+    std::set<std::size_t> out;
+    if (i >= state.provisionGraph.visible.size()) return {};
+    const auto own = own_versions(state, i);
+    for (auto const& pr : state.provisionGraph.visible[i])
+        if (pr.kind == mcpp::build::provisions::Kind::HostModule && pr.provider < state.packages.size())
+            out.insert(held(own, pr.provider));
+    return {out.begin(), out.end()};
 }
 
-// Every package below `roots` in this build's graph, over every edge: the
-// packages the build programs' graph will contain.
-std::vector<std::size_t> closure_of(const PrepareState& state, std::vector<std::size_t> roots) {
-    std::set<std::size_t> seen(roots.begin(), roots.end());
-    while (!roots.empty()) {
-        const auto p = roots.back();
-        roots.pop_back();
-        for (auto const& e : state.dependencyEdges)
-            if (e.consumerPackageIndex == p && e.dependencyPackageIndex < state.packages.size()
-                && !e.targetRowOnly
-                && e.matches_mutex_instance(MutexGroupInstance::Build)
-                && seen.insert(e.dependencyPackageIndex).second)
-                roots.push_back(e.dependencyPackageIndex);
+// Every package below the libraries of program `i`, over every edge: the
+// packages of its graph.
+std::vector<std::size_t> program_closure(const PrepareState& state, std::size_t i) {
+    const auto own = own_versions(state, i);
+    auto work = program_libraries(state, i);
+    std::set<std::size_t> seen(work.begin(), work.end());
+    while (!work.empty()) {
+        const auto p = work.back();
+        work.pop_back();
+        for (auto const& e : state.dependencyEdges) {
+            if (e.consumerPackageIndex != p || e.dependencyPackageIndex >= state.packages.size()
+                || e.targetRowOnly || !e.matches_mutex_instance(MutexGroupInstance::Build))
+                continue;
+            if (const auto d = held(own, e.dependencyPackageIndex); seen.insert(d).second) work.push_back(d);
+        }
     }
     return {seen.begin(), seen.end()};
 }
@@ -322,7 +350,6 @@ std::string revision_suffix(int revision) { return revision > 0 ? std::format("+
 std::string source_identity_suffix(PrepareState& state, std::size_t pkgIdx) {
     if (pkgIdx == 0 || pkgIdx - 1 >= state.dep_cache_identities.size()) return {};
     const auto& id = state.dep_cache_identities[pkgIdx - 1];
-    if (id.sourceKind == "version") return revision_suffix(state.packages[pkgIdx].manifest.package.payloadRevision);
     if (id.sourceKind == "git" && !id.sourceRef.empty()) return "+git." + id.sourceRef;
     if (id.sourceKind != "path") return {};
     const fs::path root = id.sourceRef.empty() ? state.packages[pkgIdx].root : fs::path(id.sourceRef);
@@ -344,7 +371,7 @@ std::string program_identity(PrepareState& state, std::size_t i, const ProgramSo
     if (const int r = manifest_of(state, i).package.payloadRevision; r > 0) text += std::format("payload {}\n", revision_suffix(r));
     const auto libs = program_libraries(state, i);
     for (auto d : libs) text += std::format("uses {}\n", qualified(state.packages[d].manifest));
-    for (auto d : closure_of(state, libs)) {
+    for (auto d : program_closure(state, i)) {
         auto const& pkg = state.packages[d];
         const auto* ident = d >= 1 && d - 1 < state.dep_cache_identities.size()
             ? &state.dep_cache_identities[d - 1] : nullptr;
@@ -352,11 +379,10 @@ std::string program_identity(PrepareState& state, std::size_t i, const ProgramSo
         std::string tree;
         // What names its tree beyond that: the content of one that can change
         // in place, the packaging revision of an index package's payload; a
-        // pinned git checkout is named by its commit (`source_identity_suffix`
-        // names the same).
+        // pinned git checkout is named by its commit.
         if (!ident || (ident->sourceKind != "version" && ident->sourceKind != "git"))
             tree = tree_content_digest(state, pkg.root);
-        else if (ident->sourceKind == "version") tree = source_identity_suffix(state, d);
+        else if (ident->sourceKind == "version") tree = revision_suffix(pkg.manifest.package.payloadRevision);
         const auto& f = d < state.buildProgramFeaturesByPackage.size()
             ? state.buildProgramFeaturesByPackage[d] : std::vector<std::string>{};
         text += std::format("package {} {} {} [{}] {}\n", qualified(pkg.manifest),
@@ -415,13 +441,14 @@ std::expected<void, std::string> check_program_imports(PrepareState& state, std:
     // What a library hands on: a dependency on a `reexport = true` edge of its
     // own `[dependencies]` is importable by the programs that use the library,
     // as a `[build-dependencies]` entry it re-exports is (provisions).
+    const auto own = own_versions(state, i);
     for (std::size_t k = 0; k < libs.size(); ++k)
         for (auto const& e : state.dependencyEdges)
             if (e.consumerPackageIndex == libs[k] && !e.buildTable
                 && e.matches_mutex_instance(MutexGroupInstance::Build) && e.reexport
                 && e.dependencyPackageIndex < state.packages.size()
-                && std::ranges::find(libs, e.dependencyPackageIndex) == libs.end())
-                libs.push_back(e.dependencyPackageIndex);
+                && std::ranges::find(libs, held(own, e.dependencyPackageIndex)) == libs.end())
+                libs.push_back(held(own, e.dependencyPackageIndex));
     std::set<std::string> available{"std", "std.compat", "mcpp", "mcpp.core"};
     std::map<std::string, std::size_t> providerOf;
     for (auto d : libs)
@@ -430,7 +457,7 @@ std::expected<void, std::string> check_program_imports(PrepareState& state, std:
             providerOf.emplace(m, d);
         }
     std::set<std::string> prerequisites;
-    for (auto d : closure_of(state, libs))
+    for (auto d : program_closure(state, i))
         if (std::ranges::find(libs, d) == libs.end())
             for (auto const& m : exported_modules(state, d, program_features(state, d)))
                 prerequisites.insert(m);
@@ -524,9 +551,8 @@ std::expected<void, std::string> check_program_imports(PrepareState& state, std:
 // The two package identities and the two interface paths are the content of
 // the refusal: with one name shared they are the only way to tell them apart.
 std::expected<void, std::string> check_module_collisions(const PrepareState& state, std::size_t i) {
-    const auto libs = program_libraries(state, i);
     std::map<std::string, std::pair<std::size_t, fs::path>> seen;
-    for (auto d : closure_of(state, libs)) {
+    for (auto d : program_closure(state, i)) {
         if (engine::is_engine_package(state.packages[d].root)) continue;
         auto const& pkg = state.packages[d];
         std::set<fs::path> files;
@@ -659,8 +685,6 @@ void write_if_changed(const fs::path& file, const std::string& text) {
 
 // The packages one resolution scope holds by version, at their versions.
 std::map<std::string, std::string> scope_pins(const PrepareState& state, std::string_view scope);
-// The scope of package `i`'s build program (ResolvedKey::scope).
-std::string program_scope_of(const PrepareState& state, std::size_t i);
 
 }  // namespace
 
@@ -819,7 +843,7 @@ void write_group(PrepareState& state, const fs::path& dir, const std::vector<Pro
             needsEngine = imports_engine(std::string{std::istreambuf_iterator<char>(in), {}});
         }
         if (!needsEngine)
-            for (auto d : closure_of(state, program_libraries(state, p.index)))
+            for (auto d : program_closure(state, p.index))
                 if (!build_plugin_units(state.packages[d].manifest, state.packages[d].root,
                                         program_features(state, d)).empty()) {
                     needsEngine = true;
@@ -1231,7 +1255,7 @@ std::vector<fs::path> uncovered_reads(PrepareState& state, std::size_t i,
                                       const std::vector<fs::path>& reads) {
     std::vector<fs::path> roots = state.storeRoots;
     roots.push_back(mcpp::home::root());
-    for (auto d : closure_of(state, program_libraries(state, i))) roots.push_back(state.packages[d].root);
+    for (auto d : program_closure(state, i)) roots.push_back(state.packages[d].root);
     std::vector<fs::path> out;
     for (auto const& f : reads)
         if (!path_is_under_any(f, roots)) out.push_back(f);

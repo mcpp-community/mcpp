@@ -532,6 +532,8 @@ std::vector<std::filesystem::path> header_files(const std::filesystem::path& dir
                                                 std::span<const std::filesystem::path> units) {
     namespace pid = mcpp::libs::path_identity;
     pid::Relatives ways;
+    // `include_dirs = ["*"]` names the recipe a store keeps beside the package's files.
+    if (mcpp::modgraph::is_store_record(dir.filename()) && pid::same(dir.parent_path(), projectRoot)) return {};
     const bool ofThePackage = pid::same(dir, projectRoot);
     const bool source = ofThePackage
         || std::ranges::any_of(units, [&](auto const& unit) { return ways.beneath(unit, dir).has_value(); });

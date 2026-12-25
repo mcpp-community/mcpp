@@ -404,6 +404,44 @@ int main() {
         expect(fatal(s::has_line(lock, R"re(^\[package\."(acme\.)?fam\+b[0-9a-f]{12}"\])re") && s::has_line(lock, R"re(^programs = \["build:[^"]+"\])re"))) << "the second version is not an entry naming its program: " << lock;
     };
 
+    "972 a program has one version of a package its libraries share with a target that holds another"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {
+        // SPEC-007 R10.7, design 2026-12-25 M128. The target holds acme.fam 1.0.0. The project's build program uses
+        // `shared', which the target uses too, and `own', which asks for acme.fam ^1.1.0: the program takes 1.2.0
+        // for both. The edge from `shared' to 1.0.0 is the target's; read as the program's, it was refused as two
+        // libraries that declare the module `fam' (a platform that names openkal 0.27.4, beside an implementation
+        // for this machine that asks for 0.27.5). The program and the target each run with one version.
+        const auto tmp = s::case_dir();
+        const auto library = [&](std::string_view name, std::string_view fam) {
+            s::project(tmp / name, {{"mcpp.toml", std::format("[package]\nname = \"{0}\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/{0}.cppm\"]\n\n[targets.{0}]\nkind = \"lib\"\n\n[indices]\nacme = {{ path = \"../proj/local-index\" }}\n\n[dependencies.acme]\nfam = \"{1}\"\n", name, fam)},
+                                    {std::format("src/{}.cppm", name), std::format("export module {0};\nimport fam;\nexport int {0}_value() {{ return fam_value(); }}\n", name)}});
+        };
+        library("shared", ">=1.0.0");
+        library("own", "^1.1.0");
+        const auto fam = [](int value) { return std::format("export module fam;\nexport int fam_value() {{ return {}; }}\n", value); };
+        s::project proj(tmp / "proj", {{"local-index/pkgs/a/acme.fam.lua", R"(package = {
+    spec = "1", namespace = "acme", name = "acme.fam",
+    description = "one version in one program", licenses = {"MIT"}, type = "package",
+    xpm = {
+        linux  = { ["1.2.0"] = { url = "u", sha256 = "0" }, ["1.0.0"] = { url = "u", sha256 = "0" } },
+        macosx = { ["1.2.0"] = { url = "u", sha256 = "0" }, ["1.0.0"] = { url = "u", sha256 = "0" } },
+    },
+    mcpp = { language = "c++23", import_std = false, sources = { "src/fam.cppm" },
+             targets = { ["fam"] = { kind = "lib" } }, deps = {} },
+}
+)"},
+                                       {".mcpp/.xlings/data/xpkgs/acme.fam/1.0.0/src/fam.cppm", fam(100)},
+                                       {".mcpp/.xlings/data/xpkgs/acme.fam/1.2.0/src/fam.cppm", fam(120)},
+                                       {"build.mcpp", "import mcpp;\nimport shared;\nimport own;\nint main() { return shared_value() == 120 && own_value() == 120 ? 0 : 1; }\n"},
+                                       {"src/main.cpp", "import shared;\nint main() { return shared_value() == 100 ? 0 : 1; }\n"},
+                                       {"mcpp.toml", "[package]\nname    = \"proj\"\nversion = \"0.1.0\"\n\n[indices]\nacme = { path = \"local-index\" }\n\n[dependencies]\nshared = { path = \"../shared\" }\n\n[dependencies.acme]\nfam = \"=1.0.0\"\n\n[build-dependencies]\nshared = { path = \"../shared\" }\nown = { path = \"../own\" }\n\n[targets.proj]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}});
+        auto r = proj.mcpp({"run"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << "the program was refused, or ran with the target's version: " << s::text(r);
+        // What the program is made of is what its identity names: nothing is compiled again.
+        r = proj.mcpp({"build"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(s::no_line(s::text(r), R"(^ *build\.mcpp .* (compiling|compiled))"))) << s::text(r);
+    };
+
     "972 the target resolves before its build programs, a package's default provider included"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {
         // Design 2026-11-19 §21 A1, SPEC-002 §3.6. The target's library requires a capability
         // whose default provider is acme.fam, which the platform's version group pins at 1.1.0;

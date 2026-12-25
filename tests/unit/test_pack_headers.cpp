@@ -30,6 +30,7 @@ UTest header_directories{"PackHeaders/ADirectoryGivesItsOwnFilesAndNoneOfTheStor
     expect(eq(headers(root / "src", root, {root / "src/d.cppm"}), Names{"target/d.h"}));
     expect(eq(headers(root, root), Names{"a.h", "include/target/b.h", "src/target/d.h"}));
     // The records a store keeps in a version's directory are none of the package's files.
+    expect(eq(headers(root / ".xpkg", root), Names{}));
     expect(eq(headers(root, root / "elsewhere"),
               Names{"a.cpp", "a.h", "include/data", "include/target/b.h", "src/d.cppm", "src/target/d.h", "target/c.h"}));
 }};

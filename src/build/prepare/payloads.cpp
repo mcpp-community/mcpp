@@ -3,7 +3,7 @@
 // A store's directory names a version, and a newer revision of the version replaces the files under that name. What is
 // kept by such a path was therefore kept too long: the package cache, the std cache and the unit cache served objects
 // of the previous payload, and a build directory held them. Each takes the revision now, where it is above zero, from
-// the list made here; what is keyed by payloads as first packaged keeps the keys it had.
+// the list made here: a cache that is keyed by paths states it beside the key (mcpp.libs.entry_payloads).
 
 module mcpp.build.prepare;
 import :state;
@@ -16,6 +16,22 @@ import mcpp.toolchain.linkmodel;
 namespace mcpp::build {
 
 namespace fs = std::filesystem;
+
+mcpp::libs::entry_payloads::Payloads PrepareState::StorePayload::stated() const {
+    if (revision <= 0) return {};
+    // WHEN IT WAS PUT IN PLACE IS ASKED OF THE PACKAGE'S DIRECTORY, which changes when a version enters or leaves it.
+    // The payload's own changes with each registration of it, which writes its record again and none of its files.
+    std::error_code ec;
+    const auto at = fs::last_write_time(dir.parent_path(), ec);
+    return {{name() + revision_suffix(revision)}, ec ? fs::file_time_type::max() : at};
+}
+
+mcpp::libs::entry_payloads::Payloads payload_of(const PrepareState& state, std::size_t pkgIdx) {
+    if (pkgIdx >= state.packages.size()) return {};
+    const auto dir = mcpp::provider::payload_holding(state.packages[pkgIdx].root);
+    if (!dir) return {};
+    return PrepareState::StorePayload{*dir, state.packages[pkgIdx].manifest.package.payloadRevision, false}.stated();
+}
 
 // Run once the graph and the toolchain are final, before anything is keyed by them.
 void name_store_payloads(PrepareState& state) {
@@ -34,14 +50,14 @@ void name_store_payloads(PrepareState& state) {
         const auto compiler = mcpp::provider::payload_holding(tc.binaryPath);
         add(compiler, true);
         const mcpp::toolchain::PathEscape plain = [](const fs::path& p) { return p.generic_string(); };
-        tc.payloadRevisions.clear();
+        tc.payloads = {};
         std::string words;
         for (auto const& t : mcpp::toolchain::resolve_clang_driver(tc).compile_tokens(plain)) words += t + "\n";
         for (auto const& t : mcpp::toolchain::resolve_link_model(tc).compile_tokens(plain)) words += t + "\n";
         for (auto const& dir : mcpp::provider::payloads_named(words, state.storeRoots)) add(dir, true);
         for (auto const& dir : binding.libraryDirs) add(mcpp::provider::payload_holding(dir), true);
         for (auto const& [dir, payload] : found)
-            if (payload.revision > 0 && dir != compiler) tc.payloadRevisions.push_back(payload.name() + revision_suffix(payload.revision));
+            if (dir != compiler) tc.payloads.join(payload.stated());
     }
     for (std::size_t i = 1; i < state.packages.size(); ++i) add(mcpp::provider::payload_holding(state.packages[i].root), false);
     state.storePayloads.clear();

@@ -668,6 +668,25 @@ static void step1_apply_target_section(PrepareState& state,
     if (!e.cxxRuntime.empty()) state.m->buildConfig.cxxRuntime = e.cxxRuntime;
 }
 
+// A ROW THAT NAMES A TOOLCHAIN OF ANOTHER TARGET is how a project says that its builds on this machine are for that
+// one: `[target.x86_64-linux-gnu] toolchain = "gcc@16.1.0-musl"`. What it states beneath the row is said of these
+// builds and is read as that target's; the row the target has of its own applies after it.
+static void step1_row_is_of(PrepareState& state, const mcpp::toolchain::triple::Triple& named,
+                            const mcpp::toolchain::triple::Triple& own) {
+    if (const auto* of = find_target_entry(*state.m, own)) {
+        auto read = *of;
+        read.toolchain.clear();
+        step1_apply_target_section(state, read);
+    } else if (const auto* row = find_target_entry(*state.m, named)) {
+        state.m->targetOverrides.emplace(own.str(), *row);
+    }
+    for (auto& cc : state.m->conditionalConfigs) {
+        if (cc.predicate.starts_with("cfg(") || mcpp::manifest::cfg::is_bareword(cc.predicate)) continue;
+        if (const auto t = mcpp::toolchain::triple::parse(cc.predicate); t && t->str() == named.str())
+            cc.predicate = own.str();
+    }
+}
+
 static std::expected<void, std::string>
 step1_resolve_target_triple_request(PrepareState& state, TargetOverrideCtx& ctx) {
     namespace triple = mcpp::toolchain::triple;
@@ -1412,9 +1431,12 @@ static std::expected<void, std::string> step1_target_and_static_overrides(Prepar
     // requested C library.
     // A toolchain of one target reads that target's row, whose own `toolchain` it stands in place of.
     else if (auto* row = find_target_entry(*state.m, target_of(state))) {
+        const auto named = target_of(state);
         auto read = *row;
         if (toolchain_target(state)) read.toolchain.clear();
         step1_apply_target_section(state, read);
+        if (const auto own = toolchain_target(state); own && own->str() != named.str())
+            step1_row_is_of(state, named, *own);
     }
     if (state.overrides.force_static) state.m->buildConfig.linkage = "static";
 

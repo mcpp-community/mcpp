@@ -101,7 +101,13 @@
   under `[toolchain] windows = "gcc@16"`, `cfg(env = "musl")` under `musl-gcc`. They were read for this machine,
   so a dependency lost the words of its target, and a library package made by MinGW did not link with the MinGW
   that made it. The `[target.<triple>]` row, `mcpp::target_*()` of a build program, the `MCPP_TARGET` of an install
-  hook and the leg of a test archive follow the same target (SPEC-004 §3.1).
+  hook and the leg of a test archive follow the same target (SPEC-004 §3.1). A row of this machine that names such
+  a toolchain, and the tables beneath it, stay these builds'.
+- A build program that holds another version of a package than the target does is built. A library that both use
+  brought the target's version into what was read as the program's, and the build ended with `two libraries of the
+  build program of 'app' declare the module 'openkal.abort'`: every project for an openkal target whose build
+  program uses `mcpplibs.os`, from the day openkal 0.27.5 was published beside a platform that names 0.27.4
+  (SPEC-007 R10.7).
 - A runner that a package carries, and a program that carries its image, ask for the features their platform states for
   the carrier's package (`carrier = { package = { ..., features = [...] } }`, SPEC-013 §1.1): they were read and not
   written. Through openkal-platform 0.34.0 such a program gives the image 8 MiB of stack on Windows, as `okrun` does.
@@ -153,16 +159,17 @@
   unit cache, the std modules and a build program's identity named a store's files by their path alone, so a
   package reinstalled for a new revision was linked from the former payload's objects, and its consumers kept the
   former headers. The build directory records the revision of each payload it reads, and is emptied with a line that
-  names the one that changed; whatever is keyed by a payload as first packaged keeps its key (mcpp#1140,
-  SPEC-001 §10.2, §10.4).
+  names the one that changed. An entry of the shared cache states the payloads it was made against beside its key,
+  so the entries an earlier mcpp made are served after an upgrade (mcpp#1140, SPEC-001 §10.2, §10.4).
 - Installing a package that only gives running programs something, a graphics driver or a variable, no longer
   empties the build directories (`the base changed`): what a directory records of its base is what a compiled file
   is made against. Where the base did change, a build program found standing before its directory was emptied is
   compiled again; it was started, and the build ended with `cannot start ... No such file or directory` (mcpp#1136).
 - `?` in a glob stands for one character of a name, as SPEC-004 §15.2 states. It stood for itself.
 - What a store keeps in a version's directory about the version (`.xpkg`, `.xpkg.lua`, the installation's records)
-  is no file of the package for any glob (SPEC-004 §15): `include_dirs = ["*"]` took the recipe's directory, and
-  `mcpp pack` put it into the library package as headers.
+  is no file of the package for any glob (SPEC-004 §15): `mcpp pack` put the recipe into the library package as
+  headers where `include_dirs = ["*"]`. A compile line keeps the recipe's directory among its search directories, so
+  that an upgrade compiles nothing again.
 - A program linked statically over glibc by clang starts: lld wrote the loader it was given into a program that has
   no dynamic section, and the program ended by a fault before `main`.
 - `mcpp pack -o <directory>/` of a library package writes the archive below that directory, as it does for a program.

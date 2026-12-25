@@ -10,6 +10,7 @@ import :state;
 import std;
 import mcpp.diag;
 import mcpp.home;
+import mcpp.libs.entry_payloads;
 import mcpp.libs.entry_users;
 import mcpp.log;
 import mcpp.build.source_digest;
@@ -97,6 +98,9 @@ struct PackageKeys {
     // provide a module: the interfaces its units may import.
     std::vector<std::size_t>              order;
     std::vector<std::vector<std::size_t>> interfaceUpstreams;
+    // What each is compiled against of the payloads packaged again (mcpp#1140): the toolchain's, its own
+    // and those of the packages it is built on.
+    std::vector<mcpp::libs::entry_payloads::Payloads> payloads;
 };
 
 // How a package's units reach this build: from an entry, compiled here and
@@ -224,7 +228,8 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
                     std::vector<nlohmann::json>(state.packages.size(), nlohmann::json::object()),
                     std::vector<char>(state.packages.size(), 0),
                     std::move(unitPackage), {},
-                    std::vector<std::vector<std::size_t>>(state.packages.size())};
+                    std::vector<std::vector<std::size_t>>(state.packages.size()),
+                    std::vector<mcpp::libs::entry_payloads::Payloads>(state.packages.size())};
     auto& pkgKeys = out.keys;
     auto& pkgInputs = out.inputs;
     // Does this package's own transitive upstream contain anything that is
@@ -255,6 +260,12 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             "its build-cache key",
             state.packages[keyOrder.error().cycle.front()].manifest.package.name));
 
+    // An entry that states no payloads is judged by its age (mcpp.libs.entry_payloads), and by the std
+    // module's too: one made again is another interface to whatever was compiled with the former.
+    std::error_code noStd;
+    const auto stdMade = state.stdBmiPath.empty() ? std::filesystem::file_time_type::min()
+                                                  : std::filesystem::last_write_time(state.stdBmiPath, noStd);
+
     for (auto idx : *keyOrder) {
         ck::PackageAxes pa;
         if (idx > 0 && idx - 1 < state.dep_cache_identities.size()) {
@@ -264,11 +275,9 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             // A git or path dependency's sources by their own name (mcpp#974),
             // so its key, and every key that folds it in, moves with them.
             if (sources_named(state, idx)) {
-                // An index package's payload by its packaging revision, where it
-                // has one: the version alone was taken for its files (mcpp#1140).
                 const auto suffix = source_identity_suffix(state, idx);
                 pa.version += suffix;
-                pa.ownUnits = !suffix.empty() && state.dep_cache_identities[idx - 1].sourceKind != "version";
+                pa.ownUnits = !suffix.empty();
             }
         }
         if (pa.packageName.empty()) {
@@ -312,8 +321,13 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             pa.cxxflags.push_back(state.ltoOffWord);
         }
         if (!sources_named(state, idx)) localTaint[idx] = 1;
+        auto& against = out.payloads[idx];
+        against = state.tc->payloads;
+        against.join(payload_of(state, idx));
+        against.since = std::max(against.since, stdMade);
         for (auto& e : state.dependencyEdges) {
             if (e.consumerPackageIndex != idx || serves_root_tests(e)) continue;
+            against.join(out.payloads[e.dependencyPackageIndex]);
             // `idx`'s dependencies precede it in `keyOrder`, so their
             // keys and taint are already folded in below.
             auto const& up = pkgKeys[e.dependencyPackageIndex];
@@ -322,6 +336,7 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             for (auto& f : e.requestedFeatures) pa.features.push_back(f);
         }
         for (auto q : importedFrom[idx]) {
+            against.join(out.payloads[q]);
             if (!pkgKeys[q].empty()) pa.upstreamKeys.push_back(pkgKeys[q]);
             if (localTaint[q]) localTaint[idx] = 1;
         }
@@ -456,6 +471,7 @@ static void serve_or_fill(PrepareState& state, BuildContext& ctx, std::size_t i,
         .version     = depVer,
         .keyHex      = keys.keys[i],
         .inputs      = keys.inputs[i],
+        .payloads    = keys.payloads[i],
         .bmiDirName  = std::string(bmiT.bmiDir),
         .manifestTag = std::string(bmiT.manifestPrefix),
     };
@@ -587,6 +603,9 @@ static void serve_or_fill(PrepareState& state, BuildContext& ctx, std::size_t i,
     if (upstreamFilled)
         not_served(ctx, pkgRoot, "upstream-filled",
                    "a module interface it imports is compiled in this build; its entry is filled after the build, against that interface");
+    else if (probe.payloadReplaced)
+        not_served(ctx, pkgRoot, "payload-replaced",
+                   std::format("the entry under key {} was compiled against a payload that was packaged again; it is filled again after the build", key.keyHex));
     else if (probe.ok)
         not_served(ctx, pkgRoot, "upstream-changed",
                    std::format("the entry under key {} was compiled against other builds of the interfaces it imports; it is filled again after the build", key.keyHex));
