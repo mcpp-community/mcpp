@@ -164,6 +164,7 @@ struct Package {
         std::vector<std::string>      completeOn;
         std::vector<InterfaceAbsence> missing;
         std::vector<std::pair<std::string, std::string>> leftOut;   // a header, and why it is not in the interface
+        bool operator==(const Interface&) const = default;
     };
     std::optional<Interface>                        interface;
     // The package of the built run-time the package carries (`libokrt-dev@1.0.0`).
@@ -302,6 +303,7 @@ import mcpp.diag;                 // emit: a note about a package of two legs fo
 import mcpp.libs.path_identity;
 import mcpp.libs.copy;
 import mcpp.xpkg_version;          // the later of two needs of a runner
+import mcpp.pack.manifest_emit;     // a library's manifests, united
 
 namespace mcpp::pack::distribution {
 
@@ -2356,6 +2358,50 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
 
 namespace {
 
+// What two library packages state of the same thing, where one value is to hold both: an absent one is none.
+template <class T>
+bool unite_one(T& into, const T& from) {
+    if (from == T{}) return true;
+    if (into == T{}) into = from;
+    return into == from;
+}
+
+// The facts a library's mcpp-package.json states beside its files (SPEC-014 §4.5), united into MERGED, which
+// starts as the first input's.
+std::expected<void, std::string> unite_library(Package& merged, const Package& pkg,
+                                               const std::filesystem::path& first,
+                                               const std::filesystem::path& input) {
+    auto differ = [&](std::string_view what) {
+        return std::unexpected(std::format("--merge: {} and {} state different {}", first.string(),
+                                           input.string(), what));
+    };
+    for (auto const& [leg, deps] : pkg.legDeps)
+        if (auto [at, added] = merged.legDeps.try_emplace(leg, deps); !added && at->second != deps)
+            return differ(std::format("run-time dependencies (deps) of the leg {}", leg));
+    for (auto const& d : pkg.withoutPrebuilt)
+        if (!std::ranges::contains(merged.withoutPrebuilt, d)) merged.withoutPrebuilt.push_back(d);
+    for (auto const& t : pkg.splitLegs)
+        if (!std::ranges::contains(merged.splitLegs, t)) merged.splitLegs.push_back(t);
+    if (!unite_one(merged.interface, pkg.interface)) return differ("interfaces for a program of a system");
+    if (!unite_one(merged.runtime, pkg.runtime)) return differ("run-time packages they carry");
+    if (!unite_one(merged.builtWithTree, pkg.builtWithTree)) return differ("toolchain trees they were built with");
+    if (!unite_one(merged.runner, pkg.runner)) return differ("runners");
+    if (!unite_one(merged.argv0, pkg.argv0)) return differ("runner argv0 words");
+    return {};
+}
+
+// A file two library packages hold with different bytes, named for what it is.
+std::string library_conflict(std::string_view path, std::string_view a, std::string_view b) {
+    const auto what = path.starts_with("lib/") ? "one leg with different bytes"
+                    : path.starts_with("include") || path.starts_with("interface") ? "two different interfaces"
+                    : path.starts_with("share/licenses/") ? "different license texts" : "different files";
+    return std::format("--merge: {} and {} hold {}: '{}'", a, b, what, path);
+}
+
+}  // namespace
+
+namespace {
+
 // `p` absolute, normalised, and with a name: `pkg/` is `pkg`, `.` the current
 // directory.
 fs::path named(const fs::path& p) {
@@ -2413,7 +2459,7 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
                                "has '{}'", req.inputs.front().string(), field, a, req.inputs[i].string(), b);
         };
         for (auto r : { differ("name", first.name, p.name), differ("version", first.version, p.version),
-                        differ("platform", first.platform, p.platform),
+                        differ("kind", first.kind, p.kind), differ("platform", first.platform, p.platform),
                         differ("linkage", first.linkage, p.linkage), differ("mode", first.mode, p.mode) })
             if (r) return std::unexpected(*r);
     }
@@ -2499,6 +2545,10 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
     merged.runsOnWith.clear();
     merged.runsOnSet = false;
     merged.entry.clear();
+    // A library package's manifest states each of its legs, so the inputs' manifests differ and are united
+    // rather than compared (SPEC-014 §4.6).
+    const bool library = first.kind == "library";
+    std::vector<std::pair<std::string, std::string>> manifests;   // input, text
     Stated stated;
     std::map<std::string, std::pair<std::string, std::string>> seen;   // path -> (digest, input)
     std::string launcherName;
@@ -2518,7 +2568,9 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
         merged.runsOnSet = merged.runsOnSet || pkg.runsOnSet;
         for (auto const& [arch, e] : pkg.entry) merged.entry[arch] = e;
         merged.needs = stricter(std::move(merged.needs), pkg.needs);
-        merged.legDeps.insert(pkg.legDeps.begin(), pkg.legDeps.end());
+        if (library)
+            if (auto u = unite_library(merged, pkg, req.inputs.front(), req.inputs[i]); !u)
+                return std::unexpected(u.error());
         // Each file as it is, not as its package says: a file changed after the
         // package was written is refused, and two inputs agree on a file when
         // its bytes do.
@@ -2538,7 +2590,17 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
                     "--merge: '{}' in {} has sha256 {}, and its {} states {}", f.path,
                     req.inputs[i].string(), digest.empty() ? std::string("(no such file)") : digest, kFileName,
                     f.sha256));
+            if (library && f.path == "mcpp.toml") {
+                auto text = slurp(root / f.path);
+                if (!text) return std::unexpected(std::format("cannot read '{}' of {}", f.path,
+                                                              req.inputs[i].string()));
+                manifests.emplace_back(req.inputs[i].string(), std::move(*text));
+                stated.role[f.path] = f.role;
+                continue;
+            }
             if (auto it = seen.find(f.path); it != seen.end()) {
+                if (it->second.first != digest && library)
+                    return std::unexpected(library_conflict(f.path, it->second.second, req.inputs[i].string()));
                 if (it->second.first != digest)
                     return std::unexpected(std::format(
                         "--merge: '{}' is in {} with sha256 {} and in {} with sha256 {}; one package "
@@ -2555,12 +2617,27 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
             if (ec) return std::unexpected(std::format("cannot copy '{}': {}", f.path, ec.message()));
         }
     }
+    if (library) {
+        auto text = mcpp::pack::merge_package_manifests(manifests);
+        if (!text) return std::unexpected(text.error());
+        if (!spit(out / "mcpp.toml", *text))
+            return std::unexpected(std::format("cannot write '{}'", (out / "mcpp.toml").string()));
+        std::ranges::sort(merged.withoutPrebuilt);
+        std::ranges::sort(merged.splitLegs);
+    }
+    // Of a library only the files under `lib/` belong to a leg; a one-leg input names its leg for the files
+    // every leg shares as well.
+    if (library) std::erase_if(stated.leg, [](auto const& kv) { return !kv.first.starts_with("lib/"); });
     std::ranges::sort(merged.legs);
     std::ranges::sort(merged.systems);
     std::ranges::sort(merged.runsOnSelf);
+    // A program runs a pair either by itself or with a runner; a library's system leg and its images both serve
+    // one (SPEC-014 §4.7).
     for (auto& [r, pairs] : merged.runsOnWith) {
         std::ranges::sort(pairs);
-        std::erase_if(pairs, [&](std::string const& h) { return std::ranges::find(merged.runsOnSelf, h) != merged.runsOnSelf.end(); });
+        std::erase_if(pairs, [&](std::string const& h) {
+            return !library && std::ranges::find(merged.runsOnSelf, h) != merged.runsOnSelf.end();
+        });
     }
     std::erase_if(merged.runsOnWith, [](auto const& kv) { return kv.second.empty(); });
     merged.runsOnSet = true;

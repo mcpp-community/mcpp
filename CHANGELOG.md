@@ -8,6 +8,9 @@
 
 ### Added
 
+- `mcpp pack --merge` joins library packages of one source: the manifests are united leg by leg, as one pack of
+  all the legs writes them, and `mcpp emit xpkg --package` describes the result; what cannot be united is
+  refused by name, and the order of the inputs changes nothing (SPEC-014 §4.6).
 - `mcpp why --profile <name>` asks about that build profile.
 - `try-prebuilt = true` on a dependency takes it, and the packages it needs, from the library package its
   index entry names (`mcpp_prebuilt`), where that package serves the build; otherwise it is built from

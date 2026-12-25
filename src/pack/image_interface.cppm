@@ -46,6 +46,7 @@ struct InterfaceRequest {
 struct InterfaceAbsence {
     std::string              name, at, why;
     std::vector<std::string> systems;
+    bool operator==(const InterfaceAbsence&) const = default;
 };
 
 struct ImageInterface {
