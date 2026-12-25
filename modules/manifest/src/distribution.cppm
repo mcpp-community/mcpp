@@ -11,7 +11,7 @@ export namespace mcpp::manifest {
 // The version of the table this mcpp writes and reads.
 inline constexpr int kDistributionFormat = 1;
 
-// One item of `requires`: `glibc >=2.38`, `libokrt >=1.2 <2`, `msvc-crt ==md`.
+// One item of `requires`: `glibc >=2.38`, `foo >=1.2 <2`, `msvc-crt ==md`.
 struct Range {
     struct Bound { std::string op, value; };
 

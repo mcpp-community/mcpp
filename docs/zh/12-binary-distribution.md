@@ -120,7 +120,8 @@ mcpp pack --from compat.zlib@1.3.2
 ## 发布的接口单元
 
 **lib root 的模块闭包**——按约定是 `src/<包名尾段>.cppm`，或 `[lib].path` 所
-指的文件。该单元 purview 内传递地 import 到的一切，都会被发布；其余都不发布。
+指的文件；两者都没有时，是包的构建程序生成的、名为约定文件名的那个文件（mcpp 2026.12.26.1+）。
+该单元 purview 内传递地 import 到的一切，都会被发布；其余都不发布。
 
 ```
 src/mathkit.cppm    export module mathkit;  export import :api;   → published
@@ -410,9 +411,16 @@ ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
 "compat.zlib" = "1.3.2"
 ```
 
-`path` 与 `git` 依赖会被丢弃：它们指向发布者自己的磁盘，原样重新发布出去，
-等于把一个在消费方机器上含义完全不同的地址交给了对方。一个依赖这类来源的库，
-要么把那个依赖也一并发布，要么在打包前把它 vendor 进来。
+`path` 与 `git` 的来源不被记录：它们指向发布者自己的磁盘或一个提交，原样重新发布出去，
+等于把一个在消费方机器上含义完全不同的地址交给了对方。这样的依赖在旁边写出版本时，以该版本
+记录，与 `mcpp publish` 相同（mcpp 2026.12.26.1+）：
+
+```toml
+acme.net = { path = "../net", version = "0.3.0" }    # 记录为 "acme.net" = "0.3.0"
+```
+
+没有写出版本的依赖不进入包；消费方因此缺少它的模块或代码时，`mcpp pack` 会指明
+（`pack/dependency-not-named`）。库所展示的它的头文件在包内。
 
 为某些平台构建的库（例如映像平台），其平台为 C 库与 C++ 运行时加入的包不写入
 依赖：消费方的平台加入它自己的（mcpp 2026.12.26.1+）。

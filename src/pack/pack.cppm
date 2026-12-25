@@ -734,20 +734,14 @@ namespace mcpp::pack {
 
 namespace {
 
-// `6` of `libc.so.6`, `1` of `libx-1.okso`; empty where the soname states none.
+// `6` of `libc.so.6`; empty where the soname states none (`libokrt.okso`).
 std::string soname_major(std::string_view soname) {
-    const auto digits = [](std::string_view text) {
-        return !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
-    };
-    if (auto at = soname.find(".so."); at != soname.npos) {
-        auto rest = soname.substr(at + 4);
-        rest = rest.substr(0, rest.find('.'));
-        return digits(rest) ? std::string(rest) : std::string{};
-    }
-    auto stem = soname.substr(0, soname.rfind('.'));
-    auto dash = stem.rfind('-');
-    if (dash == stem.npos || !digits(stem.substr(dash + 1))) return {};
-    return std::string(stem.substr(dash + 1));
+    const auto at = soname.find(".so.");
+    if (at == soname.npos) return {};
+    auto major = soname.substr(at + 4);
+    major = major.substr(0, major.find('.'));
+    const bool digits = !major.empty() && std::ranges::all_of(major, [](char c) { return c >= '0' && c <= '9'; });
+    return digits ? std::string(major) : std::string{};
 }
 
 } // namespace
@@ -772,8 +766,9 @@ version_ranges(const std::filesystem::path& image, const std::vector<std::string
         auto [at, added] = ranges.try_emplace(std::move(name), Range{version});
         auto& range = at->second;
         if (!added && mcpp::toolchain::base::compare_versions(version, range.version) > 0) range.version = version;
-        // Bounded only where every library of the prefix says so: a library that
-        // versions by its own release (`libc.so.6` names GLIBC_2.x) states none.
+        // Bounded only where every library of the prefix says so: one whose file
+        // serves every image before it (`libc.so.6` names GLIBC_2.x, `libokrt.okso`
+        // no version at all) states none.
         if (version.substr(0, version.find('.')) != soname_major(symbol.library)) range.bounded = false;
     }
     std::vector<std::string> out;

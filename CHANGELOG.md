@@ -39,11 +39,16 @@
   for each system what it lacks. A library packed for such a target has both forms where none is stated
   (SPEC-014 §1.1, §6.1; SPEC-013 §1.1).
 - `mcpp_metadata` beside `mcpp` in an index descriptor is what `[package.metadata]` is in a manifest.
+- A library whose interface its build program generates needs no file of its own that re-exports it: the generated
+  file of the conventional name is its lib root (SPEC-008 §2).
 - An index descriptor states the tools of a package it describes: `xlings` and `feature-xlings` in its `mcpp`
   table are the tables of those names in a manifest (mcpp#1135).
 
 ### Changed
 
+- A library package names a dependency reached by a `path` or a `git` source by the version stated beside it, as
+  `mcpp publish` does; it left every such dependency out without a word. One that states no version is still left
+  out, and `mcpp pack` says so where a consumer lacks its modules or its code (`pack/dependency-not-named`).
 - The index entry `mcpp emit xpkg` writes for a library package calls `xim.pkgindex.library` of the index with
   the leg each system is shown, and names in `deps` the C library's lower bound and the prebuilt package
   (`mcpp_prebuilt`) of each dependency (SPEC-014 §8.1).

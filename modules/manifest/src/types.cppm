@@ -990,6 +990,9 @@ inline std::string effective_c_standard(std::string_view declared) {
 }
 
 struct BuildConfig : BuildInputs {
+    // The sources the package's build program wrote and named (`mcpp:generated=`), as they joined `sources`:
+    // a library's interface root may be one of them (`resolve_lib_root_path`).
+    std::vector<std::filesystem::path> generatedSources;
     // `[build] compiler_runtime_dir`: the directory, relative to the package
     // root, that holds the compiler runtime a `compiler-runtime` supplier
     // provides (design 2026-11-10 E5). Empty: none stated.

@@ -12,9 +12,10 @@ UTest a_range_holds_by_its_numbers{"Distribution/ARangeHoldsByItsNumbers", [] {
     struct Case { std::string_view range, value; bool holds; };
     for (auto const& c : std::initializer_list<Case>{
              {"glibc >=2.38", "2.38", true},          {"glibc >=2.38", "2.41", true},
-             {"glibc >=2.38", "2.9", false},          {"libokrt >=1.2 <2", "1.2.0", true},
-             {"libokrt >=1.2 <2", "1.10", true},      {"libokrt >=1.2 <2", "2.0.0", false},
-             {"libokrt >=1.0 <2", "1", true},         {"msvc >=19.44", "19.44.35207", true},
+             {"glibc >=2.38", "2.9", false},          {"foo >=1.2 <2", "1.2.0", true},
+             {"foo >=1.2 <2", "1.10", true},          {"foo >=1.2 <2", "2.0.0", false},
+             {"foo >=1.0 <2", "1", true},             {"msvc >=19.44", "19.44.35207", true},
+             {"libokrt >=1.2", "1.1.4", false},       {"libokrt >=1.2", "2.0.0", true},
              {"msvc-crt ==md", "md", true},           {"msvc-crt ==md", "mt", false},
              {"c++ >=17", "23", true},                {"c++ >=23", "20", false},
              {"macos >=13.0", "13", true},            {"glibc >=2.38", "", false}})

@@ -1209,6 +1209,7 @@ void apply(mcpp::manifest::Manifest& m, const Directives& d) {
             m.modules.sources.push_back(s);
         }
     }
+    for (auto const& s : d.at(Slot::Generated)) bc.generatedSources.emplace_back(s);
 
     // Already absolute from the AbsPath transform. PRIVATE by design: for the
     // root these join buildConfig before the package snapshot; for a

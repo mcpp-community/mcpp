@@ -7134,7 +7134,12 @@ std::filesystem::path resolve_lib_root_path(const Manifest& manifest,
     }
     for (auto const& rel : candidates)
         if (std::filesystem::is_regular_file(projectRoot / rel, ec)) return rel;
-    // None on disk: hand back the conventional first candidate so the caller's
+    // None is written: one the package's build program wrote under the conventional file name (SPEC-008).
+    if (manifest.lib.path.empty())
+        for (auto const& generated : manifest.buildConfig.generatedSources)
+            if (std::ranges::any_of(candidates, [&](auto const& rel) { return rel.filename() == generated.filename(); }))
+                return generated;
+    // None at all: hand back the conventional first candidate so the caller's
     // diagnostic names the file it expected rather than nothing at all.
     return candidates.front();
 }

@@ -142,8 +142,10 @@ packages needs no copy of the source and no manifest of their own.
 ## Interface units included in the package
 
 The **module closure of the lib root** — `src/<package-tail>.cppm` by
-convention, or `[lib].path`. Whatever that unit's purview imports, transitively,
-is published; everything else is not.
+convention, or `[lib].path`; where neither is written, the file of the
+conventional name that the package's build program generated (mcpp 2026.12.26.1+).
+Whatever that unit's purview imports, transitively, is published; everything
+else is not.
 
 ```
 src/mathkit.cppm    export module mathkit;  export import :api;   → published
@@ -496,10 +498,18 @@ records them and the consumer resolves them:
 "compat.zlib" = "1.3.2"
 ```
 
-`path` and `git` dependencies are dropped: they address the publisher's disk,
-and republishing one hands the consumer an address that means something else.
-A library that depends on one must either publish that dependency too, or vendor it
-before packing.
+A `path` or a `git` source is not recorded: it addresses the publisher's disk or a
+commit, and republishing it hands the consumer an address that means something
+else. Such a dependency is recorded by the version it is published under, where one
+is stated beside it, as `mcpp publish` records it (mcpp 2026.12.26.1+):
+
+```toml
+acme.net = { path = "../net", version = "0.3.0" }    # recorded as "acme.net" = "0.3.0"
+```
+
+One that states none is left out, and `mcpp pack` says so where a consumer lacks its
+modules or its code (`pack/dependency-not-named`). Its headers, where the library
+shows them, are in the package.
 
 A library built for a platform that adds packages for the C library and the C++
 run-time, such as an image platform, does not list those packages: the

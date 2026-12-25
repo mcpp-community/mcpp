@@ -1754,6 +1754,53 @@ version="$1"; stage="$2"; out="$3"
         const auto unversioned = here.mcpp({"pack", "--from", "compat.formb"}, inherited);
         expect(failed(unversioned) && e2e::contains(s::text(unversioned), "@")) << s::text(unversioned);
     };
+    "an interface that a build program wrote is packed, and names what a consumer needs beside it"_test[s::gcc] = [] {
+        // SPEC-008: a library whose interface root a build program writes, under the file name the
+        // convention gives it, is packed with it. Its module imports one of a package reached by a
+        // path: the package cannot name that one, and says what a consumer lacks, until a version
+        // is stated beside the path; then the package names it by that version.
+        const auto tmp = s::case_dir();
+        s::project words{tmp / "words", {{"mcpp.toml", "[package]\nnamespace = \"acme\"\nname      = \"words\"\nversion   = \"0.3.0\"\n\n"
+                                                       "[targets.words]\nkind = \"lib\"\n"},
+                                         {"src/words.cppm", "export module acme.words;\nexport inline const char* word() { return \"hello\"; }\n"}}};
+        const auto greet = [](std::string_view dependency) {
+            return std::format("[package]\nnamespace = \"acme\"\nname      = \"greet\"\nversion   = \"0.1.0\"\n\n"
+                               "[build]\nsources = []\n\n[targets.greet]\nkind = \"lib\"\n\n[dependencies]\nacme.words = {}\n", dependency);
+        };
+        s::project library{tmp / "greet", {{"mcpp.toml", greet("{ path = \"../words\" }")}, {"build.mcpp", R"cpp(import std;
+import mcpp;
+
+int main() {
+    const auto file = std::filesystem::path(mcpp::out_dir()) / "greet.cppm";
+    std::ofstream(file) << "export module acme.greet;\nimport acme.words;\nexport inline const char* greeting() { return word(); }\n";
+    mcpp::generated(file.string().c_str());
+}
+)cpp"}}};
+        const auto pack = [&](std::string_view into) {
+            const auto r = library.mcpp({"pack", "greet", "--pkg-format", "dir", "-o", (tmp / into).string()});
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            expect(fs::is_regular_file(tmp / into / "interface/greet.cppm")) << s::text(r);
+            expect(!e2e::contains(s::text(r), "without conventional lib root")) << s::text(r);
+            return s::text(r);
+        };
+        const auto unnamed = pack("unnamed");
+        expect(e2e::contains(unnamed, "the package does not name acme.words")) << unnamed;
+        expect(e2e::contains(unnamed, "lacks its modules and its code")) << unnamed;
+        library.write("mcpp.toml", greet("{ path = \"../words\", version = \"0.3.0\" }"));
+        const auto named = pack("named");
+        expect(!e2e::contains(named, "does not name")) << named;
+        const auto manifest = s::read_file(tmp / "named/mcpp.toml");
+        expect(std::regex_search(manifest, std::regex(R"("?acme\.words"? *= *"0\.3\.0")"))) << manifest;
+
+        // Where the consumer states the other package itself, the first of the two serves as well.
+        s::project app{tmp / "app", {{"mcpp.toml", "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
+                                                   "[targets.use]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n\n[dependencies]\n"
+                                                   "acme.words = { path = \"../words\" }\nacme.greet = { path = \"../unnamed\" }\n"},
+                                     {"src/main.cpp", "import std;\nimport acme.greet;\nint main() { std::println(\"{}\", greeting()); }\n"}}};
+        const auto ran = app.mcpp({"run"});
+        expect(fatal(e2e::succeeded(ran))) << s::text(ran);
+        expect(e2e::contains(s::text(ran), "hello")) << s::text(ran);
+    };
     "a header directory that is the source root gives its headers and no translation unit"_test[s::gcc] = [] {
         const auto tmp = s::case_dir();
         s::project lib{tmp / "flat", {{"mcpp.toml", "[package]\nname    = \"flat\"\nversion = \"0.1.0\"\n\n"

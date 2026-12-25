@@ -1582,6 +1582,8 @@ path = "src/capi/lua.cppm"    # Override the default lib-root location
 ```
 
 Default convention: `src/<last segment of package name>.cppm` (e.g. package name `mcpplibs.cmdline` → `src/cmdline.cppm`).
+A package without that file whose build program generates one of that name (`mcpp::generated`) has it as its lib
+root (mcpp 2026.12.26.1+).
 `path` is the only key of the table; any other key is reported, as in `[build]`
 (mcpp 2026.9.28.3+). The lib root is the interface root of SPEC-008, and it states
 what the library offers to every consumer alike (mcpp 2026.10.11.1+): its module

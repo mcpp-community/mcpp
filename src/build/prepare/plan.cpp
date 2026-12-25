@@ -125,8 +125,19 @@ static std::vector<mcpp::build::PublishedDependency> published_dependencies(cons
     return out;
 }
 
+// Whether a package of `consumer` names dependency `d` by a version (docs/12, "Dependencies"): one of an index, or one
+// reached by a path or a revision that states the version it is published under.
+static bool named_by_version(const PrepareState& state, std::size_t consumer, std::size_t d) {
+    if (d - 1 >= state.dep_cache_identities.size()) return false;
+    if (state.dep_cache_identities[d - 1].sourceKind == "version") return true;
+    auto const& table = state.packages[consumer].manifest.dependencies;
+    return std::ranges::any_of(state.graphRequests, [&](auto const& r) {
+        const auto it = r.consumerPackageIndex == consumer && r.dependencyPackageIndex == d ? table.find(r.key) : table.end();
+        return it != table.end() && !it->second.version.empty(); });
+}
+
 // What a consumer of package `index` is given by the package itself. The
-// directories of a version dependency it shows are left out: a library package
+// directories of a dependency it names by version are left out: a library package
 // names that dependency in `[dependencies]`, which gives them.
 static mcpp::build::PublishedUsage published_usage(const PrepareState& state, std::size_t index) {
     auto const& pkg = state.packages[index];
@@ -138,17 +149,17 @@ static mcpp::build::PublishedUsage published_usage(const PrepareState& state, st
         for (auto const& dir : shown.includeDirs) std::erase(out.includeDirs, dir);
         for (auto const& dir : shown.includeDirsAfter) std::erase(out.includeDirsAfter, dir);
     };
-    for (auto const& e : state.dependencyEdges) {
-        const auto d = e.dependencyPackageIndex;
-        if (e.consumerPackageIndex != index || d == 0 || d >= state.packages.size() || e.buildTable || e.devTable
-            || d - 1 >= state.dep_cache_identities.size()
-            || state.dep_cache_identities[d - 1].sourceKind != "version")
-            continue;
-        without(d);
-    }
     // The headers of the target's C library and C++ run-time reach every package; a consumer has its own.
     for (auto provider : state.layerProviderIndices)
         if (provider != index) without(provider);
+    for (auto const& e : state.dependencyEdges) {
+        const auto d = e.dependencyPackageIndex;
+        if (e.consumerPackageIndex != index || d == 0 || d >= state.packages.size() || e.buildTable || e.devTable
+            || std::ranges::contains(state.layerProviderIndices, d))
+            continue;
+        if (named_by_version(state, index, d)) without(d);
+        else out.unnamed.push_back(mcpp::build::qualified_package_name(state.packages[d].manifest));
+    }
     out.dependencies = published_dependencies(state, index);
     if (auto it = state.interfaceDefines.find(index); it != state.interfaceDefines.end()) out.defines = it->second;
     if (index == 0)

@@ -111,24 +111,45 @@ const mcpp::modgraph::SourceUnit* root_unit_of(const mcpp::modgraph::Graph& g,
     return nullptr;
 }
 
-// Dependencies the package can honestly carry downstream.
-//
-// The same rule `mcpp emit xpkg` applies, and for the same reason: a `path`
-// or `git` dependency addresses the PRODUCER's disk or a revision only they
-// can resolve, so republishing it hands the consumer an address that means
-// something else (or nothing) on their machine. Version dependencies are the
-// only kind that survive the trip. A layer the platform supplied is not one of
-// them either: the consumer's platform supplies it, and a package that named
-// it made a second supplier of the layer (design 2026-12-25, M16).
+// Dependencies the package can honestly carry downstream: by version, and one
+// reached by a path or a revision by the version stated beside it, as `mcpp
+// publish` names it. A path or a revision itself addresses the PRODUCER's disk
+// or a commit only they can resolve, so republishing it hands the consumer an
+// address that means something else (or nothing) on their machine. A layer the
+// platform supplied is not one of them either: the consumer's platform supplies
+// it, and a package that named it made a second supplier of the layer (design
+// 2026-12-25, M16).
 std::vector<std::pair<std::string, std::string>>
 publishable_dependencies(const mcpp::manifest::Manifest& m)
 {
     std::vector<std::pair<std::string, std::string>> out;
     for (auto const& [k, v] : m.dependencies) {
-        if (v.isPath() || v.isGit() || v.version.empty() || v.platformSupplied) continue;
+        if (v.version.empty() || v.platformSupplied) continue;
         out.emplace_back(k, v.version);
     }
     return out;
+}
+
+// What a consumer lacks of the dependencies the package cannot name: the code of
+// one that has any, where the library is an archive, and the modules of one that
+// the published interface imports, in either form.
+void report_unnamed(const mcpp::build::BuildContext& ctx, const InterfaceClosure& interface, bool archive) {
+    std::set<std::string> imported;
+    for (auto const& u : ctx.graph.units) {
+        if (!std::ranges::contains(interface.published, u.path)) continue;
+        for (auto const& module : u.requires_)
+            if (auto p = mcpp::modgraph::resolve_provider(ctx.graph, u.packageName, module.logicalName))
+                imported.insert(ctx.graph.units[*p].packageName);
+    }
+    for (auto const& name : ctx.published.unnamed) {
+        const bool modules = imported.contains(name);
+        const bool code = archive && std::ranges::any_of(ctx.graph.units, [&](auto const& u) { return u.packageName == name; });
+        if (!modules && !code) continue;
+        mcpp::diag::report(mcpp::diag::Severity::Warning, "pack/dependency-not-named",
+            std::format("the package does not name {}, which this build reaches by a path or a revision", name),
+            std::format("a consumer of the package lacks its {}", modules && code ? "modules and its code" : modules ? "modules" : "code"),
+            "state beside it the version it is published under, { path = \"...\", version = \"...\" }");
+    }
 }
 
 // One `deps` item of an index entry for each package: the one stated first.
@@ -234,10 +255,9 @@ std::vector<std::string> toolchain_ranges(const mcpp::build::BuildContext& c, st
         out.push_back(std::format("{} >={}", tc.stdlibId, library.substr(0, library.find('.'))));
     }
     if (cxxSurface) out.push_back(std::format("c++ >={}", c.manifest.cppStandard.level));
-    if (auto t = mcpp::toolchain::triple::parse(triple); t && t->os == "macos") {
-        const auto target = mcpp::toolchain::apple::deployment_target(true, c.manifest.buildConfig.macosDeploymentTarget);
-        if (!target.empty()) out.push_back(std::format("macos >={}", target));
-    }
+    if (const auto least = mcpp::toolchain::apple::deployment_target_of(triple, c.manifest.buildConfig.macosDeploymentTarget);
+        !least.empty())
+        out.push_back(std::format("macos >={}", least));
     return out;
 }
 
@@ -808,6 +828,7 @@ int build_and_pack_library(const std::string& targetName,
             plan.cxxRuntime   = ctx->manifest.buildConfig.cxxRuntime;
             declaredPlatforms = ctx->manifest.package.platforms;
             plan.dependencies = publishable_dependencies(ctx->manifest);
+            report_unnamed(*ctx, closure, !shared);
             // What a `.cps` names of each dependency: the component its own
             // description has (its name), and whether the package's interface
             // shows it (design 2026-11-27 §3.12.2 one).

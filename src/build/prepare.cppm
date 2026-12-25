@@ -27,8 +27,9 @@
 //   host_graph.cpp     the build programs' graph: its workspace, its sub-build,
 //                      the programs' identities and the build-plugin checks.
 //   toolchain_decision.cpp  P5 -- the toolchain, decided once the graph exists.
-//   features.cpp       P6-P8 -- features, capabilities, host tools, and the
-//                      dependencies' build programs.
+//   features.cpp       P6-P8 -- features, host tools, and the dependencies' build
+//                      programs.
+//   capabilities.cpp   P6 -- the capabilities bound, the machine and ABI requirements.
 //   target_side.cpp    P9, P10 -- the target side and each dependency's link form.
 //   scan.cpp           P11, P12 -- the module scan, validation, fingerprint.
 //   plan.cpp           P13 -- the BuildContext.
@@ -533,6 +534,8 @@ export struct PublishedUsage {
     std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>> defines;
     std::vector<std::string>           features;
     std::vector<PublishedDependency>   dependencies;
+    // The packages it depends on that a package cannot name: reached by a path or a revision that states no version.
+    std::vector<std::string>           unnamed;
 };
 
 // The dependency `BuildOverrides::subject_name` names, as the graph resolved

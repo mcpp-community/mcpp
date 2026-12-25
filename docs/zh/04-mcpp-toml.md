@@ -1378,7 +1378,8 @@ path = "src/capi/lua.cppm"    # Override the default lib-root location
 ```
 
 默认约定：`src/<包名的最后一段>.cppm`（例如包名 `mcpplibs.cmdline` →
-`src/cmdline.cppm`）。
+`src/cmdline.cppm`）。没有该文件、而构建程序生成了同名文件（`mcpp::generated`）的包，以生成的
+文件为 lib root（mcpp 2026.12.26.1+）。
 `path` 是这张表唯一的键；其他键像 `[build]` 中一样被报告（mcpp 2026.9.28.3+）。lib root 即
 SPEC-008 的接口根，它对每一种消费方给出同一个陈述（mcpp 2026.10.11.1+）：它的模块及其以
 `export import` 转出的模块，连同已启用特性加入的接口单元，是**公开模块**。导入该库的目标、

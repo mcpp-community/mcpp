@@ -239,15 +239,15 @@ std::expected<void, std::string> take_run_time(PrepareState& state, const Triple
     return {};
 }
 
-// The images' range for the library they take from their run-time (`libokrt >=1.2 <2`).
+// The images' range for the library they take from their run-time (`libokrt >=1.2`).
 std::expected<void, std::string> check_run_time(const PrepareState& state, std::size_t i,
                                                 const PrepareState::UsedImages& used) {
     auto const& runtime = state.imageRunTimes.at(used.target.str());
     auto const& m = state.packages[i].manifest;
     auto const* leg = m.distribution.leg(used.target.str());
-    const auto file = runtime.file.filename().string();
+    const auto file = runtime.file.stem().string();
     for (auto const& range : leg ? leg->requires_ : std::vector<mcpp::manifest::Range>{})
-        if (file.starts_with(range.name + "-") && !range.holds(runtime.version))
+        if (file == range.name && !range.holds(runtime.version))
             return std::unexpected(std::format("the images of {} need {}, and this build's is {}.\n"
                                                "       Update the platform that serves {}, or take an earlier package.",
                                                label_of(m), range.text, runtime.package, used.target.str()));
