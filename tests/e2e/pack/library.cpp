@@ -13,6 +13,14 @@ namespace fs = std::filesystem;
 
 namespace {
 
+#if defined(__x86_64__) || defined(_M_X64)
+constexpr std::string_view host_arch = "x86_64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+constexpr std::string_view host_arch = "aarch64";
+#else
+constexpr std::string_view host_arch = "";
+#endif
+
 bool failed(const e2e::outcome& r) { return r.started && r.status != 0; }
 
 // The entries of `dir`, sorted (`find <dir> -maxdepth 1`).
@@ -991,6 +999,23 @@ version = "0.1.0"
         // The table of the platform the archive was packed on.
         expect(s::has_line(entry, R"(^ *(linux|macosx|windows) = \{)")) << "the entry has no platform table:\n" << entry;
 
+        // An index that knows the package by another name.
+        r = lib.mcpp({"emit", "xpkg", "--package", archive->string(), "--url", "https://example.org/v0.1.0",
+                      "--name", "mathkit-dev"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(r.out, R"(^ *name = "mathkit-dev",$)")) << r.out;
+        e2e::expect_diagnostic("\\[package-name-form\\]");
+        r = lib.mcpp({"emit", "xpkg", "--package", archive->string(), "--url", "https://example.org/v0.1.0",
+                      "--name", "xim:mathkit"});
+        expect(failed(r) && e2e::contains(s::text(r), "beginning with a letter or a digit")) << s::text(r);
+        // The source tree's entry takes the name too, as one segment.
+        e2e::expect_diagnostic("declares no `namespace`");
+        r = lib.mcpp({"emit", "xpkg", "--name", "mathkit-dev"});
+        expect(e2e::succeeded(r) && s::has_line(r.out, R"(^ *name *= "mathkit-dev",$)")) << s::text(r);
+        e2e::expect_diagnostic("\\[package-name-form\\]");
+        r = lib.mcpp({"emit", "xpkg", "--name", "math.kit"});
+        expect(failed(r)) << s::text(r);
+
         // Refused by name.
         const auto foreign = tmp / "foreign-0.1.tar.gz";
         s::write_executable(tmp / "make-foreign.sh", std::format(
@@ -1081,6 +1106,64 @@ version = "0.1.0"
         expect(!fs::exists(manifests.front()))
             << "a failed pack left the previous sibling stage manifest behind";
     };
+    "a native package and an openkal package of one library are merged and described for every system"_test[s::llvm] = [] {
+        // SPEC-014 §4.6 and §8.1: the library of this machine and the images of openkal, packed apart and
+        // merged, are one package; its entry, under the name an index knows it by, serves the three systems,
+        // depends on the images' run-time, and names nothing of the machine that packed it.
+        // MCPP_E2E_OPENKAL_PLATFORM names a platform to use instead of the engine's.
+        if (host_arch.empty()) skip("no ok-image row for this machine");
+        const auto target = std::string(host_arch) + "-openkal";
+        const auto tmp = s::case_dir();
+        const auto given = s::env("MCPP_E2E_OPENKAL_PLATFORM").value_or("");
+        s::project lib{tmp / "tiny", {
+            {"include/tiny.h", "#ifdef __cplusplus\nextern \"C\" {\n#endif\nchar* tiny_copy(const char* text);\n"
+                               "#ifdef __cplusplus\n}\n#endif\n"},
+            // It calls the C library, so that its image needs the run-time.
+            {"src/tiny.c", "#include \"tiny.h\"\n#include <stdlib.h>\n#include <string.h>\n"
+                           "char* tiny_copy(const char* text) {\n    size_t n = strlen(text) + 1;\n"
+                           "    char* copy = malloc(n);\n    return copy ? memcpy(copy, text, n) : 0;\n}\n"},
+            {"mcpp.toml", "[package]\nname    = \"tiny\"\nversion = \"0.1.0\"\n\n[targets.tiny]\nkind = \"lib\"\n" +
+                          (given.empty() ? std::string{} : std::format(
+                              "\n[target.'cfg(os = \"openkal\")']\nplatform = {{ path = '{}' }}\n", given))}}};
+        const auto images = tmp / "tiny-openkal.tar.gz";
+        auto r = lib.mcpp({"pack", "--target", target, "-o", images.string()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        // An interface is made by the program the platform names (openkal-platform 0.34.0).
+        fs::path platform = given;
+        if (given.empty()) {
+            const auto env = lib.mcpp({"self", "env", "--target", target, "--format", "json"});
+            expect(fatal(e2e::succeeded(env))) << s::text(env);
+            const auto version = s::json(env.out)["data"]["platform"]["version"].get<std::string>();
+            const auto found = s::glob(s::shared_home() / "xpkgs/mcpplibs-x-openkal-platform" / version, "*/mcpp.toml");
+            expect(fatal(found.size() == 1)) << "the platform " << version << " is not in the home";
+            platform = found.front().parent_path();
+        }
+        if (!e2e::contains(s::read_file(platform / "mcpp.toml"), "\ninterface "))
+            skip("the platform names no program that makes a library's interface");
+
+        const auto native = tmp / "tiny-native.tar.gz";
+        r = lib.mcpp({"pack", "-o", native.string()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto merged = tmp / "tiny-0.1.0.tar.gz";
+        r = lib.mcpp({"pack", "--merge", native.string(), "--merge", images.string(), "-o", merged.string()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        r = lib.mcpp({"emit", "xpkg", "--package", merged.string(), "--url", "https://example.org/v0.1.0",
+                      "--name", "tiny-dev"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto entry = r.out;
+        expect(s::has_line(entry, R"(^ *name = "tiny-dev",$)")) << entry;
+        for (std::string_view system : {"linux", "macosx", "windows"})
+            expect(s::has_line(entry, std::format(R"(^ *{} = \{{)", system))) << "no block for " << system << ":\n" << entry;
+        for (std::string_view word : {R"(import("xim.pkgindex.library"))", "return library.install(legs)",
+                                      "return library.config(legs)", "xim:libokrt@>="})
+            expect(e2e::contains(entry, word)) << "the entry lacks '" << word << "':\n" << entry;
+        expect(s::has_line(entry, std::format(R"(^local legs = \{{ \["(linux|macosx|windows)-{0}"\] = "lib/{0}-[a-z0-9_-]+" \}}$)",
+                                              host_arch)))
+            << "the entry does not name the native leg:\n" << entry;
+        for (const auto& local : {tmp.string(), s::shared_home().string(), std::string("fnv1a:")})
+            expect(!e2e::contains(entry, local)) << "the entry names '" << local << "':\n" << entry;
+    };
+
     "a provider format is refused for a multi-leg library and the format set is the union of every leg"_test[s::gcc][s::musl] = [] {
         // Two legs: a provider activated only on the musl leg still declares `zap`
         // for the plan, so `bogus` lists it and `zap` is recognized. A multi-leg

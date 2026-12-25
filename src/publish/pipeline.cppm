@@ -11,7 +11,7 @@ namespace mcpp::publish {
 
 // `mcpp emit xpkg [-V version] [-o output] [--namespace NS]`.
 export int emit_xpkg_to(std::string version, const std::filesystem::path& output,
-                        std::string namespaceOverride = {});
+                        std::string namespaceOverride = {}, std::string nameOverride = {});
 
 // What `mcpp publish` is asked (mcpp#947).
 export struct PublishRequest {
@@ -41,6 +41,7 @@ import mcpp.publish.normalize;
 import mcpp.publish.xpkg_emit;
 import mcpp.ui;
 import mcpp.diag;
+import mcpp.build.refusal;     // the reason token of a refusal
 
 namespace libc = mcpplibs::mwrap::libc::macros;
 
@@ -67,7 +68,7 @@ mcpp::manifest::Manifest descriptor_manifest(const mcpp::project::EffectiveManif
 } // namespace
 
 int emit_xpkg_to(std::string version, const std::filesystem::path& output,
-                        std::string namespaceOverride) {
+                        std::string namespaceOverride, std::string nameOverride) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root) {
         std::println(libc::stderr(), "error: no mcpp.toml found");
@@ -93,6 +94,15 @@ int emit_xpkg_to(std::string version, const std::filesystem::path& output,
     // precisely what produces an uninstallable split-form descriptor — so say
     // so, loudly, at the moment of generation.
     if (!namespaceOverride.empty()) m->package.namespace_ = namespaceOverride;
+    if (!nameOverride.empty()) {
+        m->package.name = nameOverride;
+        // A source package's name is one segment (SPEC-001 §3.2): an index could not resolve another.
+        if (auto why = mcpp::manifest::xpkg_name_form_violation(m->package.namespace_, nameOverride)) {
+            mcpp::build::refusal::record(mcpp::build::refusal::Code::PackageNameForm);
+            mcpp::ui::error(std::format("[package-name-form] --name: {}", *why));
+            return 2;
+        }
+    }
     if (m->package.namespace_.empty()) {
         mcpp::diag::warning("publish", std::format(
             "emitted descriptor declares no `namespace`. If you file this into a "

@@ -268,8 +268,11 @@ struct Asset {
 // in the file name a `${arch}` of one URL. The install moves the archive's
 // one top-level directory into place; the program is registered from its
 // launcher (`bin/<name>`, `bin/<name>.exe` on Windows) or the program itself.
+// `name` is the entry's `package.name` where the index knows the package by
+// another one than its own; empty: its own.
 std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>& assets,
-                                                        std::string_view urlPrefix);
+                                                        std::string_view urlPrefix,
+                                                        std::string_view name = {});
 
 // ─── --merge (SPEC-014 §4.6) ──────────────────────────────────────────────
 
@@ -2152,8 +2155,14 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
 } // namespace
 
 std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>& assets,
-                                                        std::string_view urlPrefix) {
+                                                        std::string_view urlPrefix,
+                                                        std::string_view name) {
     if (assets.empty()) return std::unexpected(std::string("no package to describe"));
+    if (!name.empty()) {
+        auto named = assets;
+        for (auto& a : named) a.pkg.name = name;
+        return xpkg_descriptor(named, urlPrefix);
+    }
     auto const& first = assets.front().pkg;
     std::string prefix(urlPrefix);
     while (!prefix.empty() && prefix.back() == '/') prefix.pop_back();

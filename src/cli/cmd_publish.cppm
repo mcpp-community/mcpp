@@ -84,6 +84,13 @@ int refuse_emit(mcpp::build::refusal::Code code, const std::string& message) {
     return 2;
 }
 
+// Whether an index takes `name` as a `package.name`: `<namespace>:<name>@<version>` names a package, so a
+// name is letters, digits, `.`, `_`, `+` and `-`, beginning with a letter or a digit.
+bool index_package_name(std::string_view name) {
+    auto word = [](unsigned char c) { return std::isalnum(c) || c == '.' || c == '_' || c == '+' || c == '-'; };
+    return !name.empty() && std::isalnum(static_cast<unsigned char>(name.front())) && std::ranges::all_of(name, word);
+}
+
 } // namespace
 
 int cmd_emit_xpkg(const mcpplibs::cmdline::ParsedArgs& parsed) {
@@ -93,6 +100,12 @@ int cmd_emit_xpkg(const mcpplibs::cmdline::ParsedArgs& parsed) {
         mcpp::ui::error(std::format("emit xpkg takes no argument '{}'; each archive is its own --package "
                                     "(--package a.zip --package b.zip)", parsed.positional(0)));
         return 2;
+    }
+    const auto name = std::string(parsed.option_or_empty("name").value());
+    if (parsed.value("name") && !index_package_name(name)) {
+        return refuse_emit(mcpp::build::refusal::Code::PackageNameForm,
+                           std::format("--name '{}' is not a package name: letters, digits, '.', '_', '+' and '-', "
+                                       "beginning with a letter or a digit", name));
     }
     // `--package`: the distribution description of packages `mcpp pack` wrote
     // (SPEC-014 §8), read from their mcpp-package.json.
@@ -141,7 +154,7 @@ int cmd_emit_xpkg(const mcpplibs::cmdline::ParsedArgs& parsed) {
             assets.push_back({ file, std::move(*pkg), d::sha256_file(file), root->filename().string() });
         }
         std::filesystem::remove_all(work, ec);
-        auto lua = d::xpkg_descriptor(assets, parsed.value("url").value_or(""));
+        auto lua = d::xpkg_descriptor(assets, parsed.value("url").value_or(""), name);
         if (!lua) { mcpp::ui::error(lua.error()); return 2; }
         if (auto out = parsed.value("output")) {
             std::ofstream os(*out, std::ios::binary | std::ios::trunc);
@@ -161,7 +174,7 @@ int cmd_emit_xpkg(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::publish::emit_xpkg_to(
         parsed.option_or_empty("version").value(),
         std::filesystem::path{parsed.option_or_empty("output").value()},
-        parsed.option_or_empty("namespace").value());
+        parsed.option_or_empty("namespace").value(), name);
 }
 
 // WHAT A PACKAGE'S PLAN DECIDES ABOUT PUBLISHING IT. The package's graph is

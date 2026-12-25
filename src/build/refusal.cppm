@@ -278,6 +278,7 @@ enum class Code {
     NotAPackageOfMcppPack,
     PackageWithoutDescription,
     EmitInsideAPackage,
+    PackageNameForm,
     PackageBuiltOutsideTheEcosystem,
     // A build program's `mcpp::cps_package` (design 2026-11-27 §3.12.2 two):
     // no description of the package in the prefixes matches the build; the
@@ -403,6 +404,7 @@ constexpr std::string_view name(Code c) {
         case Code::NotAPackageOfMcppPack: return "not-a-package-of-mcpp-pack";
         case Code::PackageWithoutDescription: return "package-without-description";
         case Code::EmitInsideAPackage:   return "emit-inside-a-package";
+        case Code::PackageNameForm:      return "package-name-form";
         case Code::PackageBuiltOutsideTheEcosystem: return "package-built-outside-the-ecosystem";
         case Code::CpsNoMatchingPackage: return "cps-no-matching-package";
         case Code::CpsComponentsUnstated: return "cps-components-unstated";

@@ -343,6 +343,7 @@ consumer states its own.
 | an archive `mcpp pack` did not write | `not-a-package-of-mcpp-pack` |
 | a library package an earlier mcpp wrote, without `mcpp-package.json` | `package-without-description` |
 | `emit xpkg` without `--package` in a library package's directory | `emit-inside-a-package` |
+| `--name` with a word that is not a package name | `package-name-form` |
 | a package built with a toolchain named by path | `package-built-outside-the-ecosystem` |
 
 A package built with a toolchain named by path holds for consumers that build

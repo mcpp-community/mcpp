@@ -439,6 +439,10 @@ constexpr Entry kEntries[] = {
              "`mcpp emit xpkg` ran in the directory of a library package, which is not a source tree",
              "Describe the package's archive instead:\n"
              "    mcpp emit xpkg --package <archive> --url <prefix>"},
+    {"package-name-form", Kind::Reason,
+             "`mcpp emit xpkg --name` was given a word that names no package in an index",
+             "A name is letters, digits, '.', '_', '+' and '-', beginning with a letter or a\n"
+             "digit; the name of a source package is one segment, without '.'."},
     {"package-built-outside-the-ecosystem", Kind::Reason,
              "the package was built with a toolchain named by path, whose environment no index entry can supply",
              "Deliver it by `path` or `git`, or pack it with a managed toolchain\n"

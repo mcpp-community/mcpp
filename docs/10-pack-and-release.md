@@ -1125,7 +1125,10 @@ shared leg its run-time lower bounds (`deps`); its entry is described in
 
 `mcpp emit xpkg --package <archive> [--package …] --url <prefix> [-o <file>]`
 writes the xim-pkgindex entry (spec 2) of packages this command wrote, from
-their `mcpp-package.json`. A tree is one asset; each system's block names the
+their `mcpp-package.json`. `--name <name>` states the entry's `package.name`
+where the index knows the package by another one than its own, such as
+`zlib-dev` for `compat.zlib`; a word that is not a package name is refused
+(`package-name-form`). A tree is one asset; each system's block names the
 architectures its `runs_on` covers, and a tree whose `runs_on` is empty is
 refused. A tree registers its image by its file and format, `xvm.add("<name>",
 { file = "lib/${arch}/<name>.oke", format = "ok" })` (xpkg 0.0.70, design

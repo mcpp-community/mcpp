@@ -713,6 +713,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` 收到的归档不是 `mcpp pack` 写出的 *(2026.12.4.1+)* |
 | `package-without-description` | 早先的 mcpp 写出的库包不带 mcpp-package.json，而条目由它写出 *(2026.12.4.1+)* |
 | `emit-inside-a-package` | `mcpp emit xpkg` 在库包的目录中运行，那不是源码树 *(2026.12.4.1+)* |
+| `package-name-form` | `mcpp emit xpkg --name` 收到的词在索引中不能作为包名 *(2026.12.26.1+)* |
 | `package-built-outside-the-ecosystem` | 包由以路径点名的工具链构建，它的环境不是条目能供给的 *(2026.12.4.1+)* |
 | `cps-no-matching-package` | 构建程序的 `mcpp::cps_package` 所指的包在其前缀中没有相符的描述：没有，或没有一个是为这次构建的平台或所要求的版本 *(2026.12.4.1+)* |
 | `cps-components-unstated` | 构建程序的 `mcpp::cps_package` 没有指定组件，包也没有陈述默认组件 *(2026.12.4.1+)* |

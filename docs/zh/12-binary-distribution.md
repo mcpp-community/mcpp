@@ -292,6 +292,7 @@ mcpp emit xpkg --package target/dist/mathkit-0.1.0-<tag>.tar.gz --url https://ex
 | 归档不是 `mcpp pack` 写出的 | `not-a-package-of-mcpp-pack` |
 | 早先的 mcpp 写出的库包，不带 `mcpp-package.json` | `package-without-description` |
 | 在库包目录中运行不带 `--package` 的 `emit xpkg` | `emit-inside-a-package` |
+| `--name` 给出的词不是包名 | `package-name-form` |
 | 包由以路径点名的工具链构建 | `package-built-outside-the-ecosystem` |
 
 由以路径点名的工具链构建的包只对使用同一套工具链的消费者成立；`mcpp pack` 说明这一点，它以 `path` 或 `git` 交付。

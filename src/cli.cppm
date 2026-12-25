@@ -874,6 +874,8 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Write to file instead of stdout"))
                 .option(cl::Option("namespace").takes_value().value_name("namespace")
                     .help("The descriptor's namespace (overrides [package])"))
+                .option(cl::Option("name").takes_value().value_name("name")
+                    .help("The descriptor's package name (overrides [package])"))
                 .option(cl::Option("package").takes_value().multiple().value_name("archive")
                     .help("Describe packages `mcpp pack` wrote; repeatable"))
                 .option(cl::Option("url").takes_value().value_name("prefix")
