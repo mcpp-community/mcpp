@@ -163,6 +163,8 @@ struct Package {
         std::vector<std::pair<std::string, std::string>> leftOut;   // a header, and why it is not in the interface
     };
     std::optional<Interface>                        interface;
+    // The package of the built run-time the package carries (`libokrt-dev@1.0.0`).
+    std::string                                     runtime;
 };
 
 // `runs_on` for `p`, from its legs, the runners it carries (`systems`), its
@@ -1491,6 +1493,7 @@ std::string to_json(const Package& p) {
         for (auto const& [header, why] : p.interface->leftOut)
             j["interface"]["left_out"].push_back({{"header", header}, {"why", why}});
     }
+    if (!p.runtime.empty()) j["runtime"] = p.runtime;
     j["files"] = std::move(files);
     return j.dump(2) + "\n";
 }
@@ -1560,6 +1563,7 @@ std::expected<Package, std::string> read(const fs::path& root) {
             for (auto const& l : in->value("left_out", nlohmann::json::array()))
                 p.interface->leftOut.emplace_back(l.value("header", ""), l.value("why", ""));
         }
+        p.runtime = j.value("runtime", std::string{});
         if (j.contains("deps") && j["deps"].is_object())
             for (auto it = j["deps"].begin(); it != j["deps"].end(); ++it)
                 p.legDeps[it.key()] = it.value().get<std::vector<std::string>>();

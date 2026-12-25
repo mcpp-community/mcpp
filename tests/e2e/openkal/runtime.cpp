@@ -48,7 +48,8 @@ constexpr std::string_view other_layers = "[target.'cfg(platform = \"openkal\")'
 // source, and the part each image holds itself (`tiny_image`).
 void write_base(const fs::path& dir, std::string_view target, bool shared) {
     constexpr std::string_view none = "[target.'cfg(platform = \"openkal\")'.layers]\nc-abi            = false\n\"c++-abi\"        = false\ncompiler-runtime = false\n";
-    constexpr std::string_view runtime = "static int calls;\n__attribute__((visibility(\"default\"))) int tiny_next(void) { return ++calls; }\n";
+    constexpr std::string_view runtime = "static int calls;\n__attribute__((visibility(\"default\"))) int tiny_next(void) { return ++calls; }\n"
+                                         "__attribute__((visibility(\"default\"))) int tiny_unused(void) { return 9; }\n";
     const auto build = [&](const fs::path& at, std::string_view name, std::string_view kind, std::string_view source,
                            std::string_view product) {
         s::project p(at, {{"mcpp.toml", std::format("[package]\nname    = \"{0}\"\nversion = \"0.1.0\"\n\n[targets.{0}]\nkind = \"{1}\"\n\n{2}", name, kind, none)},
@@ -217,6 +218,50 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
         expect(e2e::contains(s::text(r), "counted: 1 1")) << "the stated private copies are one\n" << s::text(r);
     };
 
+    "1213 a package carries the run-time reduced to the names its images import"_test[s::llvm] = [] {
+        // SPEC-014 §1.2: `system` carries none; `vendored` and `self-contained` carry one, linked
+        // again from the static form with the imported names.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true);
+        library(tmp / "counter");
+        s::project app(tmp / "app", {{"src/main.c", counting_main}});
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", counter_edge));
+        const auto pack = [&](std::string_view mode, std::string_view out) {
+            const auto r = app.mcpp({"pack", "--target", target, "--mode", std::string(mode), "--pkg-format", "dir", "-o", std::string(out)});
+            expect(fatal(e2e::succeeded(r))) << "pack --mode " << mode << "\n" << s::text(r);
+            return app.at(std::format("target/dist/{}/lib/{}", out, host_arch));
+        };
+        const auto none = pack("system", "system");
+        expect(fatal(fs::is_regular_file(none / "app.oke"))) << none.string();
+        expect(!fs::exists(none / "libtiny-1.okso")) << "`--mode system` carries the run-time";
+        const auto names = [](const fs::path& dir) { return s::elf_symbols(dir / "libtiny-1.okso", ".dynsym", true); };
+        const auto reduced = pack("vendored", "vendored");
+        expect(std::ranges::contains(names(reduced), std::string("tiny_next"))) << "the imported name is absent";
+        expect(!std::ranges::contains(names(reduced), std::string("tiny_unused"))) << "a name nothing imports is carried";
+        pack("self-contained", "carried");
+        const auto ran = s::run(app.at("target/dist/carried/bin/app"), {});
+        expect(fatal(e2e::succeeded(ran))) << "the package did not run\n" << s::text(ran);
+        expect(e2e::contains(s::text(ran), "counted: 1 2")) << s::text(ran);
+    };
+    "1216 a package whose image opens another carries the whole run-time"_test[s::llvm] = [] {
+        // SPEC-014 §1.2: what an opened image needs is not known when the package is made.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true);
+        auto counter = library(tmp / "counter");
+        counter.write("src/counter.c", "#include <tiny.h>\nlong oki_open(const char*, int);\n"
+                                       "__attribute__((visibility(\"default\"))) void* library_open(void) { return (void*)oki_open; }\n"
+                                       "__attribute__((visibility(\"default\"))) int library_next(void) { return tiny_next(); }\n");
+        s::project app(tmp / "app", {{"src/main.c", counting_main}});
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", counter_edge));
+        const auto r = app.mcpp({"pack", "--target", target, "--mode", "vendored", "--pkg-format", "dir", "-o", "opening"});
+        if (e2e::contains(s::text(r), "imports 'oki_open', which is neither a name openkal declares"))
+            skip("the platform's okld does not take the loader's `oki_` names yet");
+        expect(fatal(e2e::succeeded(r))) << "pack\n" << s::text(r);
+        const auto names = s::elf_symbols(app.at(std::format("target/dist/opening/lib/{}/libtiny-1.okso", host_arch)), ".dynsym", true);
+        expect(std::ranges::contains(names, std::string("tiny_unused"))) << "a package that opens images carries part of the run-time";
+    };
     "1209 a form the run-time does not have is refused where it is stated"_test[s::llvm] = [] {
         // The base states the static form alone. A program of its own needs no more; a statement
         // that asks for the shared form, and a dependency's shared library beside a program,

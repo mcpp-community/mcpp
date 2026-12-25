@@ -49,6 +49,9 @@
 - A library package names a dependency reached by a `path` or a `git` source by the version stated beside it, as
   `mcpp publish` does; it left every such dependency out without a word. One that states no version is still left
   out, and `mcpp pack` says so where a consumer lacks its modules or its code (`pack/dependency-not-named`).
+- `mcpp pack` of an openkal program that uses a run-time a base package supplies built carries none under
+  `--mode system`, and under `vendored` and `self-contained` one linked again from its static form with only
+  the names the program's images import, or whole where an image opens another (SPEC-014 §1.2).
 - The index entry `mcpp emit xpkg` writes for a library package calls `xim.pkgindex.library` of the index with
   the leg each system is shown, and names in `deps` the C library's lower bound and the prebuilt package
   (`mcpp_prebuilt`) of each dependency (SPEC-014 §8.1).

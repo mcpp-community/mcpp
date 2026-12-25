@@ -352,6 +352,12 @@ struct Plan {
     // the triple, as for wasm: the file is an ELF shared object that no loader
     // of this machine runs, and its closure is the images it names.
     bool                                 targetIsLoaded = false;
+    // The run-time a base package supplies built (`BuildPlan::builtRuntime`):
+    // its soname and package, and per leg's build directory the reduced image a
+    // package carries instead of the built one (SPEC-014 §1.2).
+    std::string                          runtimeName;
+    std::string                          runtimePackage;
+    std::map<std::filesystem::path, std::filesystem::path> carriedRuntimes;
     // The target's platform (SPEC-013): the carrier a self-contained pack of
     // a loaded artifact is built over (§4.7).
     mcpp::platform::Resolved             platform;
@@ -1638,6 +1644,16 @@ void copy_if_exists(const std::filesystem::path& src,
     ec = mcpp::libs::copy::file(src, dstDir / src.filename());
 }
 
+// What a package holds for `built`: itself, but for the run-time of a base
+// package, which `system` leaves to the machine and the other modes carry
+// reduced where the leg has a reduced one.
+std::optional<std::filesystem::path> carried(const Plan& plan, const std::filesystem::path& built) {
+    if (plan.runtimeName.empty() || built.filename() != plan.runtimeName) return built;
+    if (plan.opts.mode == Mode::None) return std::nullopt;
+    const auto reduced = plan.carriedRuntimes.find(built.parent_path());
+    return reduced == plan.carriedRuntimes.end() ? built : reduced->second;
+}
+
 // The runtime files the build placed relative to the executable (#615), copied
 // to the same relative path beside the staged executable. The build produced
 // every one of them, so a missing file is an error naming it rather than a
@@ -1680,7 +1696,9 @@ stage_runtime_files(const Plan& plan, const std::filesystem::path& stagedExeDir,
     // own files beside its own artifact.
     const auto builtDir = builtExeDir.empty() ? plan.builtBinary.parent_path() : builtExeDir;
     for (auto const& rel : plan.opts.runtimeFiles) {
-        auto src = builtDir / rel;
+        const auto held = carried(plan, builtDir / rel);
+        if (!held) continue;
+        auto src = *held;
         const auto dst = stagedExeDir / rel;
         std::error_code ec;
         if (auto image = loaded_image(plan, src); image) src = std::move(*image);
@@ -2024,6 +2042,7 @@ std::expected<void, Error> finalize_tree(const Plan& plan) {
                                              ? Mode::BundleAll : plan.opts.mode));
     pkg.legs.push_back(canonical(plan.triple));
     for (auto const& l : plan.loadedLegs) pkg.legs.push_back(l.triple);
+    if (plan.targetIsLoaded && plan.opts.mode != Mode::None) pkg.runtime = plan.runtimePackage;
     for (auto const& l : plan.extraSharedLegs) pkg.legs.push_back(l.triple);
     d::Stated stated;
     if (plan.opts.tree) {
@@ -3169,7 +3188,8 @@ run_loaded(const Plan& plan)
             if (auto r = copy(plan.builtBinary, staged); !r) return r;
         }
         for (auto const& n : needed)
-            if (auto r = copy(n, plan.stagingRoot / "bin" / n.filename()); !r) return r;
+            if (auto from = carried(plan, n))
+                if (auto r = copy(*from, plan.stagingRoot / "bin" / n.filename()); !r) return r;
         if (auto r = stage_runtime_files(plan, staged.parent_path()); !r) return r;
     } else {
         // THE TREE: a `lib/<arch>/` per leg, the launchers, and the runner's
@@ -3195,7 +3215,8 @@ run_loaded(const Plan& plan)
                 auto n = needed_images(leg.artifact, plan.binaryName);
                 if (!n) return std::unexpected(n.error());
                 for (auto const& f : *n)
-                    if (auto r = copy(f, dir / f.filename()); !r) return r;
+                    if (auto from = carried(plan, f))
+                        if (auto r = copy(*from, dir / f.filename()); !r) return r;
             }
             if (auto r = stage_runtime_files(plan, dir, leg.artifact.parent_path()); !r) return r;
         }
@@ -4190,6 +4211,7 @@ std::expected<std::vector<std::filesystem::path>, Error> single_file(const Plan&
             Leg leg{ l.arch, { l.artifact }, {} };
             leg.images.insert(leg.images.end(), n->begin(), n->end());
             for (auto& file : leg.images) {
+                if (auto from = detail::carried(plan, file)) file = std::move(*from);
                 auto image = detail::loaded_image(plan, file);
                 if (!image) return std::unexpected(image.error());
                 file = std::move(*image);

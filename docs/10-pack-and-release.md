@@ -83,7 +83,11 @@ A pack is decided by three independent choices and a set of legs (2026.10.27.1+)
   an ok image it is one `.oke` with no `.okso`.
 - **Closure** is a property of the package: how much of the shared-library
   closure travels with the program. `--mode static` is shorthand for
-  `--linkage static --mode self-contained`.
+  `--linkage static --mode self-contained`. An openkal program that uses a
+  run-time a base package supplies built takes it from the machine under
+  `system`; `vendored` and `self-contained` carry one, linked again from its
+  static form with only the names the program's images import, or whole where
+  an image opens another (mcpp 2026.12.26.1+).
 - **Container** is the shape of the delivery, described below.
 - **Legs** are the targets the command names (2026.10.30.1+): every `--target`,
   else `[pack] targets`, else the build's target. A target set (`openkal`,

@@ -71,7 +71,9 @@ glibc 专有行为（NSS 查询、`dlopen` 宿主插件）时的首选。
   程序的 `--linkage static` 选择 `<arch>-linux-musl` 行（`-linux-gnu` 目标换成对应的 musl 行），全静态程序
   不论 `--mode` 为何都整体打包；`--target …-linux-musl` 隐含它。ok 映像上它是一个 `.oke`、没有 `.okso`。
 - **闭包**是包的属性：共享库闭包中有多少随程序携带。`--mode static` 是
-  `--linkage static --mode self-contained` 的简写。
+  `--linkage static --mode self-contained` 的简写。使用基座包所提供的已构建运行时的 openkal
+  程序，`system` 下由机器提供该运行时；`vendored` 与 `self-contained` 携带一份，由静态形式重新链接、只保留程序各映像所导入
+  的名称，有映像打开其他映像时携带完整的一份（mcpp 2026.12.26.1+）。
 - **容器**是交付的形状，见下文。
 - **腿**是命令命名的目标（2026.10.30.1+）：每个 `--target`，未给出时为 `[pack] targets`，再未给出时为构建的
   目标。目标集合（`openkal`、`linux-musl`）为目标表中该系统、所选平台服务的行。平台不增加腿。多条腿按目标的种类
