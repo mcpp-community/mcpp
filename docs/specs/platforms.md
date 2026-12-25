@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-013 |
 | 标题 | 平台:一类目标的可复用配置,其声明、选择、合并、对依赖图的补全、链接与封装、运行器与载体 |
-| 状态 | 评审中 v1.21 |
-| 版本 | 1.21 |
-| 最后修改 | 2026-12-23 |
-| 对应实现 | mcpp >= 2026.10.27.1;§10 的执行宿主与 §11 的载体架构 mcpp >= 2026.10.29.1;`runner.hosts`、载体列表、`descriptor_keys` 与 `universal` 的弃用 mcpp >= 2026.10.30.1;§7.5 版本组参与解析、§14 平台系列与 §15.1 系列的锁 mcpp >= 2026.11.7.1;§14 内置平台为确切版本与提示 mcpp >= 2026.11.7.2;v1.7 条款 mcpp >= 2026.11.10.1;v1.10 条款 mcpp >= 2026.11.16.1;v1.11 条款(§14 索引的平台列) mcpp >= 2026.11.17.1;v1.15 条款(§14 系列取本次构建可用的最新版本,§15.1 构建程序的版本条目) mcpp >= 2026.11.19.1;v1.16 条款(§14 平台列未命中的刷新条件) mcpp >= 2026.11.22.1;v1.17 条款(§6 没有平台的行、§7.2 预制形式) mcpp >= 2026.11.23.1;逐条标注;§7.5 根的覆盖与版本组 mcpp >= 2026.12.6.2;§7.5 版本组成员的工具 mcpp 2026.12.12.1 之后的发布;v1.20 条款(§10 `argv0`、执行关系与 `hosts`)mcpp >= 2026.12.20.1 |
+| 状态 | 评审中 v1.22 |
+| 版本 | 1.22 |
+| 最后修改 | 2026-12-25 |
+| 对应实现 | mcpp >= 2026.10.27.1;§10 的执行宿主与 §11 的载体架构 mcpp >= 2026.10.29.1;`runner.hosts`、载体列表、`descriptor_keys` 与 `universal` 的弃用 mcpp >= 2026.10.30.1;§7.5 版本组参与解析、§14 平台系列与 §15.1 系列的锁 mcpp >= 2026.11.7.1;§14 内置平台为确切版本与提示 mcpp >= 2026.11.7.2;v1.7 条款 mcpp >= 2026.11.10.1;v1.10 条款 mcpp >= 2026.11.16.1;v1.11 条款(§14 索引的平台列) mcpp >= 2026.11.17.1;v1.15 条款(§14 系列取本次构建可用的最新版本,§15.1 构建程序的版本条目) mcpp >= 2026.11.19.1;v1.16 条款(§14 平台列未命中的刷新条件) mcpp >= 2026.11.22.1;v1.17 条款(§6 没有平台的行、§7.2 预制形式) mcpp >= 2026.11.23.1;逐条标注;§7.5 根的覆盖与版本组 mcpp >= 2026.12.6.2;§7.5 版本组成员的工具 mcpp 2026.12.12.1 之后的发布;v1.20 条款(§10 `argv0`、执行关系与 `hosts`)mcpp >= 2026.12.20.1;v1.22 条款(§9.2 直接链接的依赖陈述)mcpp >= 2026.12.26.1 |
 | 相关设计文档 | `.agents/docs/2026-11-16-ecosystem-gap-supplement-part2-design.md`、`.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`、`.agents/docs/2026-10-28-platforms-design.md`、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md` |
 | 相关 issue | mcpp#846、mcpp#847、mcpp#848 |
 | 相关规范 | [SPEC-002](target-side.md)(目标侧的层)、[SPEC-004](manifest-semantics.md)(条件化形状)、[SPEC-006](toolchain-management.md)(工具链选择)、[SPEC-007](build-plugins.md)(构建程序与协议)、[SPEC-011](concurrency.md)(原子发布)、[SPEC-014](packaging.md)(打包) |
@@ -335,6 +335,9 @@ mcpp 默认平台的每个 ok 镜像在存储中没有该工具的机器上都�
 `driver = "compiler"` 在每一行生效,包括行本身以 `link-emulation` 直接调用 `ld.lld` 的裸机行(mcpp >= 2026.11.9.1)。
 平台的 `exe`、`shared` 中 `{name}` 之后的部分是平台的格式:构建程序的 `artifact-name` 改变它时被报告,平台的模式保留;
 项目与本机的陈述照常生效(mcpp >= 2026.11.9.1)。
+
+`driver = "lld"` 时依赖的链接陈述与驱动链接时一样进入 `ld.lld` 的命令行(mcpp >= 2026.12.26.1):`[build] ldflags`
+(其中 `-Wl,a,b` 写作它携带的词,`-Xlinker` 省去)、`link_library_dirs` 与 `libraries`;链接器不写运行时搜索路径。
 
 `driver = "lld"` 时引擎在编译器旁依次查找 `ld.lld`、`lld`、`lld-link`(Windows 载荷只带 `lld-link`);都没有时拒绝
 (`lld-required-absent`),消息写出平台的工具链。程序名不是 `ld.lld` 时引擎加 `-flavor gnu`。链接或封装命名的程序既非图中为本机构建、也不在本机可找到时拒绝
@@ -690,4 +693,5 @@ openkal-platform 的 `targets` 因此不含 WebAssembly。Web 经 `wasm32-emscri
 | 1.18 | 2026-12-06 | mcpp 2026.12.6.2(mcpp#1045):§7.5 根的 `override = true` 对版本组成员的每一个请求与解析之后的检查成立,组中的版本以 warning 写出一次。 |
 | 1.20 | 2026-12-20 | §10 运行器的 `argv0`(mcpp#1090);本机执行产物架构时只在 `hosts` 陈述该宿主对时以该架构的程序运行(mcpp#1085);§1 `[[platform.payload]]`,平台陈述的工具链载荷(SPEC-016 §5 v1.12)。 |
 | 1.21 | 2026-12-23 | mcpp 2026.12.24.1:§10 运行器的 `package` 与 `floor`:产物需要的运行器版本由平台的工具回答。 |
+| 1.22 | 2026-12-25 | mcpp 2026.12.26.1:§9.2 `driver = "lld"` 时依赖的链接陈述进入命令行。 |
 | 1.19 | 2026-12-12 | mcpp 2026.12.12.1 之后的发布:§7.5 版本组成员的工具以版本组构建,版本组进入工具的存储键(e2e `a tool of a version group's member is built with the group`)。 |

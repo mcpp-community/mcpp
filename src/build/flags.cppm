@@ -173,7 +173,9 @@ struct CompileFlags {
     }
 };
 
-enum class LinkIntentFlavor { Elf, MachO, PeGnu, PeMsvc, Wasm };
+// `ElfLinker`: the words for a linker run by itself (a platform's direct link),
+// which takes its own spelling where `Elf`'s is a driver's `-Wl,`.
+enum class LinkIntentFlavor { Elf, MachO, PeGnu, PeMsvc, Wasm, ElfLinker };
 
 // Spell a provider-neutral LinkIntent for one output format.  Kept pure so
 // every platform contract can be asserted on every CI host.  deployFiles are
@@ -493,6 +495,22 @@ std::string escape_path(const std::filesystem::path& p) {
     return shell_quote_arg(g) == g ? escape_ninja_chars(s) : ninja_command_word(s);
 }
 
+// The words of `words` as the linker takes them: what follows `-Wl,` split at
+// its commas, and `-Xlinker` dropped from before its word.
+std::vector<std::string> linker_words_of(const std::vector<std::string>& words) {
+    std::vector<std::string> out;
+    for (auto const& word : words) {
+        if (word == "-Xlinker") continue;
+        if (!word.starts_with("-Wl,")) {
+            out.push_back(word);
+            continue;
+        }
+        for (auto part : std::views::split(std::string_view(word).substr(4), ','))
+            out.emplace_back(std::string_view(part));
+    }
+    return out;
+}
+
 // One WORD of the link-flag list, with a package-relative search path made
 // absolute against the package root. The result is the word the linker
 // receives, not ninja text: the caller quotes it for the host and escapes it
@@ -749,10 +767,12 @@ std::string render_link_intent_flags(
         out += path_token(flavor == LinkIntentFlavor::PeMsvc
                              ? "/LIBPATH:" : "-L", dir);
     }
-    if (flavor == LinkIntentFlavor::Elf) {
+    if (flavor == LinkIntentFlavor::Elf || flavor == LinkIntentFlavor::ElfLinker) {
+        const std::string_view rpathLink = flavor == LinkIntentFlavor::Elf
+            ? "-Wl,-rpath-link," : "-rpath-link=";
         for (auto const& dir : intent.transitiveNeededDirs) {
             out += ' ';
-            out += path_token("-Wl,-rpath-link,", dir);
+            out += path_token(rpathLink, dir);
         }
     }
     if (withRuntimeSearch
@@ -1486,9 +1506,12 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     for (auto const& a : plan.actions)
         for (auto const& o : a.outputs)
             if (std::filesystem::path p { o }; p.is_absolute()) declaredOutputs.insert(p.lexically_normal());
-    const auto linkWords = packageLinkFlags
+    auto linkWords = packageLinkFlags
         ? mcpp::manifest::flag_words(plan.manifest.buildConfig.ldflags)
         : std::vector<std::string>{};
+    // A platform's direct link is the linker's own: a word a driver would pass
+    // on (`-Wl,a,b`, `-Xlinker a`) reaches it as the driver would pass it.
+    if (plan.platform.fields.link.driver.value == "lld") linkWords = linker_words_of(linkWords);
     for (auto const& word : linkWords) {
         const auto rendered = ninja_command_word(normalize_ldflag(plan.projectRoot, word));
         if (plan.cxxIsland && std::ranges::find(plan.cxxIsland->namedWords, word)
@@ -2848,7 +2871,12 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         f.as  += words(p.flags.asmflags);
         if (p.fields.link.driver.value == "lld") {
             f.ldDriver = mcpp::freestanding::resolve_lld_any(plan.toolchain.binaryPath);
-            f.ld  = words(p.fields.link.flags.value) + words(p.flags.ldflags) + user_ldflags;
+            // What the dependencies state of their libraries, as on a driver's
+            // line (design 2026-12-25, M15). No run path: the image's loader
+            // has none to read.
+            f.ld  = words(p.fields.link.flags.value) + words(p.flags.ldflags)
+                  + render_link_intent_flags(plan.linkIntent, LinkIntentFlavor::ElfLinker, false)
+                  + user_ldflags;
             // The row's emulation first, as for a bare-metal row (E1).
             if (auto spec = mcpp::freestanding::hosted_spec(plan.toolchain.targetTriple))
                 for (auto const& w : mcpp::freestanding::row_link_words(*spec)) f.ld = " " + w + f.ld;

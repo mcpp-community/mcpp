@@ -286,6 +286,8 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **程序写名字,不写位置。** `inputs` 与 `seal` 中的 `okld` 依次在图为本机构建的程序、声明的载荷、`PATH` 中查找。
 - **`{}` 是产物。** 封装步骤中的 `{needed}` 展开为产物所需的共享映像;它前面的 `--with` 在每个映像前重复。
 - **封装步骤失败时不发布。** 上一次成功构建发布的产物保留原位。
+- **直接链接接受依赖的陈述**（2026.12.26.1+）。`driver = "lld"` 时，依赖的 `[build] ldflags`（`-Wl,` 写作它携带的
+  词）、`link_library_dirs` 与 `libraries` 进入 `ld.lld` 的命令行。不写运行时搜索路径。
 - **随依赖图而变的部分写成代码。** `plugin = "build.mcpp"` 在平台阶段运行(`mcpp::phase()` 为 `"platform"`),
   可以陈述标志、链接字段与运行器(`mcpp::link_driver`、`mcpp::link_input_from`、`mcpp::artifact_name`、
   `mcpp::seal`、`mcpp::run_host`);其他指令被拒绝,平台提供的包格式除外(`pack-format` 与 `artifact`

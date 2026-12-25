@@ -356,6 +356,10 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   the artifact needs; a preceding `--with` is repeated before each.
 - **A seal step that fails publishes nothing.** The artifact published by the
   last successful build stays in place.
+- **A direct link takes the dependencies' statements** (2026.12.26.1+). With
+  `driver = "lld"`, a dependency's `[build] ldflags` (`-Wl,` written as the
+  words it carries), `link_library_dirs` and `libraries` reach the `ld.lld`
+  line. No run-time search path is written.
 - **What depends on the graph is code.** `plugin = "build.mcpp"` runs in the
   platform phase (`mcpp::phase()` is `"platform"`) and may state flags, link
   fields and runners (`mcpp::link_driver`, `mcpp::link_input_from`,

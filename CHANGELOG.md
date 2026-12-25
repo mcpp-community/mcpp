@@ -4,6 +4,14 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- Where a platform links with `ld.lld` itself (`[platform.link] driver = "lld"`), a dependency's
+  `link_library_dirs`, `libraries` and `ldflags` reach the link command (SPEC-013 §9.2). They were
+  dropped, and a symbol of the dependency was reported as undefined.
+
 ## [2026.12.24.1] - 2026-12-24
 
 ### Added
