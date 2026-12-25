@@ -400,6 +400,35 @@ UTest the_sdk_version_reaches_the_contract_hash{"RuntimeIdentity/TheSdkVersionRe
     expect(ne(a.contractHash, "unset")) << "the hash was not re-derived";
 }};
 
+// mcpp#1136: installing a graphics driver sets a variable for the programs that run, and was "the base changed", which
+// empties every build directory. The contract states it; the base a compiled file is made against does not.
+UTest what_running_programs_are_given_is_not_the_base{"RuntimeIdentity/WhatRunningProgramsAreGivenIsNotTheBase", [] {
+    namespace rt = mcpp::runtime;
+    rt::RuntimeBinding was;
+    was.platform = "linux";
+    was.runtimeId = was.libc = "glibc@2.43";
+    was.loader = "/store/xim-x-glibc/2.43/lib64/ld-linux-x86-64.so.2";
+    was.libraryDirs = {"/store/xim-x-glibc/2.43/lib64"};
+    auto now = was;
+    now.environment.push_back({"VK_DRIVER_FILES", "prepend", "/store/xim-x-driver/1/icd.json"});
+    now.providerBindings.push_back("driver@1");
+    now.capabilities.push_back("vulkan");
+    now.runtimeProviders.emplace_back();
+    expect(eq(rt::base_digest(was), rt::base_digest(now)));
+    expect(ne(rt::detail::canonical_contract(was), rt::detail::canonical_contract(now)));
+
+    for (auto change : std::initializer_list<void (*)(rt::RuntimeBinding&)>{
+             [](rt::RuntimeBinding& b) { b.runtimeId = "glibc@2.44"; },
+             [](rt::RuntimeBinding& b) { b.loader.reset(); },
+             [](rt::RuntimeBinding& b) { b.libraryDirs.front() = "/store/xim-x-glibc/2.44/lib64"; },
+             [](rt::RuntimeBinding& b) { b.searchDirs.push_back("/home/subos/dev/lib"); },
+             [](rt::RuntimeBinding& b) { b.baseIdentity = "0123456789abcdef"; }}) {
+        auto other = was;
+        change(other);
+        expect(ne(rt::base_digest(was), rt::base_digest(other)));
+    }
+}};
+
 UTest binding_ucrt_is_idempotent_and_skips_an_empty_version{"RuntimeIdentity/BindingUcrtIsIdempotentAndSkipsAnEmptyVersion", [] {
     namespace rt = mcpp::runtime;
     rt::RuntimeBinding b;

@@ -33,6 +33,13 @@ std::optional<std::filesystem::path> beside_binary(const std::filesystem::path& 
 std::optional<std::string> declared_dependency(const std::filesystem::path& path, std::string_view name);
 std::optional<std::filesystem::path> environment_of(const std::filesystem::path& compiler);
 std::optional<int> revision_of(const std::filesystem::path& payloadDir);
+// A STORE'S PATH NAMES CONTENT TOGETHER WITH THE PACKAGING REVISION (mcpp#1140). The payload of a version is replaced
+// under its own path when the index states a newer revision of it, so what is kept by such a path (an object, a BMI, a
+// build directory) is kept by the path and `revision_of` its payload.
+// The payload `path` lies in, `<store>/<package>/<version>`.
+std::optional<std::filesystem::path> payload_holding(const std::filesystem::path& path);
+// The payloads beneath `stores` that `text`, the words of a command, names a path of.
+std::vector<std::filesystem::path> payloads_named(std::string_view text, std::span<const std::filesystem::path> stores);
 bool install_failed(const std::filesystem::path& payloadDir);
 std::optional<std::filesystem::path> home_store();
 std::optional<std::filesystem::path> in_home_store(std::string_view name, std::string_view requiredRel = {});
@@ -144,6 +151,38 @@ std::optional<int> revision_of(const std::filesystem::path& payloadDir) {
     const int r = layout().revision_of(payloadDir);
     if (r < 0) return std::nullopt;
     return r;
+}
+
+std::optional<std::filesystem::path> payload_holding(const std::filesystem::path& path) {
+    const auto store = store_of(path);
+    if (!store) return std::nullopt;
+    const auto within = path.lexically_normal().lexically_relative(store->lexically_normal());
+    auto part = within.begin();
+    auto payload = *store;
+    for (int i = 0; i < 2; ++i, ++part) {
+        if (part == within.end() || part->empty() || *part == "." || *part == "..") return std::nullopt;
+        payload /= *part;
+    }
+    return payload;
+}
+
+std::vector<std::filesystem::path> payloads_named(std::string_view text, std::span<const std::filesystem::path> stores) {
+    std::string words(text);
+    std::ranges::replace(words, '\\', '/');   // a native spelling of Windows
+    // What ends a name of a path in a command: the next separator, a quotation mark, the word's own end.
+    constexpr std::string_view ends{"/\"' \t\n\0;,:=", 11};
+    std::set<std::filesystem::path> found;
+    for (auto const& store : stores) {
+        const auto root = store.lexically_normal().generic_string() + "/";
+        for (auto at = words.find(root); at != std::string::npos; at = words.find(root, at + root.size())) {
+            const auto name = at + root.size();
+            const auto slash = words.find_first_of(ends, name);
+            if (slash == std::string::npos || words[slash] != '/') continue;
+            const auto end = std::min(words.find_first_of(ends, slash + 1), words.size());
+            if (slash > name && end > slash + 1) found.insert(store / words.substr(name, slash - name) / words.substr(slash + 1, end - slash - 1));
+        }
+    }
+    return {found.begin(), found.end()};
 }
 
 bool install_failed(const std::filesystem::path& payloadDir) { return layout().install_failed(payloadDir); }

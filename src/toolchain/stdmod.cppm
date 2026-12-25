@@ -209,6 +209,8 @@ nlohmann::json metadata_for(const Toolchain& tc,
     j["std_compat_source_hash"] = tc.stdCompatSource.empty() ? "" : hash_file(tc.stdCompatSource);
     j["std_build_commands"] = stdCommands;
     j["std_compat_build_commands"] = compatCommands;
+    // The commands name payloads by path, and a packaging revision replaces what lies there (mcpp#1140).
+    if (!tc.payloadRevisions.empty()) j["payload_revisions"] = tc.payloadRevisions;
     return j;
 }
 
@@ -242,7 +244,9 @@ bool metadata_matches(const std::filesystem::path& path, const nlohmann::json& e
         if (!actual.contains(k) || actual[k] != expected[k]) return false;
     }
     return actual.value("std_compat_build_commands", nlohmann::json::array())
-        == expected["std_compat_build_commands"];
+            == expected["std_compat_build_commands"]
+        && actual.value("payload_revisions", nlohmann::json::array())
+            == expected.value("payload_revisions", nlohmann::json::array());
 }
 
 // THE RECORD IS THE ENTRY'S COMPLETION MARKER (design 2026-11-27 §3.7 point 1):

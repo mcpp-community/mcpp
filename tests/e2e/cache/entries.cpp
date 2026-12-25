@@ -171,6 +171,46 @@ E2E entries{"entries", s::home_fixture, [] {
         expect(fatal(s::count_matching(graph(one.dir()), compile_edges) > 0u)) << "a new dependency version was served from the old entry\n" << s::text(r);
     };
 
+    "1140 a payload packaged again is compiled again, and so is what reads its headers"_test[s::gcc][s::fresh_sandbox] = [] {
+        // A newer packaging revision replaces a version's files under the same path, and an archive's files keep
+        // their times, so only the revision tells. A: the next `mcpp run`, which the fast path would replay, names
+        // the payload and uses the files it has now; B: what was built is replayed after that; C: neither the
+        // package cache nor the unit cache serves a fresh checkout anything of another revision.
+        const s::options home{.where = s::home::inherited};
+        const auto index = s::case_dir() / "local-index";
+        auto lua = descriptor("held", "Packaged again", "src/held.cpp", false);
+        lua.insert(lua.find("        targets ="), "        include_dirs = { \"include\" },\n");
+        s::project app(s::case_dir() / "app", {{"mcpp.toml", consumer("app", "0.1.0", index, "\"local-dev.held\" = \"1.0.0\"")},
+                                               {"src/main.cpp", "#include <cstdio>\n#include <held.h>\nint main() { std::printf(\"library %d, header %d\\n\", held(), HELD); }\n"}});
+        const std::string payload = ".mcpp/.xlings/data/xpkgs/local-dev.held/1.0.0";
+        const auto packaged = [&](int value, int revision) {
+            auto entry = lua;
+            entry.insert(entry.find("sha256 ="), std::format("revision = {},\n                ", revision));
+            s::project(index, {{"pkgs/h/held.lua", entry}});
+            app.write(payload + "/include/held.h", std::format("#pragma once\n#define HELD {}\nint held();\n", value));
+            app.write(payload + "/src/held.cpp", "#include <held.h>\nint held() { return HELD; }\n");
+            app.write(payload + "/.xpkg-install.json", std::format("{{\"revision\": {}}}\n", revision));
+            age(app.at(payload), std::chrono::hours(24 * 30));
+        };
+        const auto run = [&](std::string_view what, std::string_view want) {
+            const auto r = app.mcpp({"run"}, home);
+            expect(fatal(e2e::succeeded(r))) << what << ": " << s::text(r);
+            expect(eq(s::last_line(r.out), std::string(want))) << what << ": " << s::text(r);
+            return s::text(r);
+        };
+        packaged(1, 0);
+        run("the first build", "library 1, header 1");
+        packaged(2, 1);
+        expect(e2e::contains(run("A", "library 2, header 2"), "local-dev.held/1.0.0 was packaged again (revision 1, was 0)"));
+        const auto again = run("B", "library 2, header 2");
+        expect(!e2e::contains(again, "packaged again") && s::no_line(again, "^ *(Compiling|Linking)")) << again;
+        app.remove("target");
+        run("C: revision 1", "library 2, header 2");
+        packaged(1, 0);
+        app.remove("target");
+        run("C: revision 0", "library 1, header 1");
+    };
+
     "174 cache modes and commands"_test[s::gcc][s::fresh_sandbox] = [] {
         // --cache=global|local|off, --no-cache, MCPP_BUILD_CACHE and [build] cache; the fast path
         // honours the mode; cache dir, list, info, verify, gc (by last use), clean.

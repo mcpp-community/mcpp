@@ -325,7 +325,8 @@ std::uint64_t read_memory_threshold_sidecar(const std::filesystem::path& outputD
 // compiler executor reads: nothing when the build uses no global cache. Kept
 // beside build.ninja for the fast path, which has no plan.
 void write_unit_cache_sidecar(const std::filesystem::path& outputDir, const std::filesystem::path& cacheDir,
-                              const std::vector<std::filesystem::path>& roots);
+                              const std::vector<std::filesystem::path>& roots,
+                              const std::vector<std::pair<std::filesystem::path, std::string>>& revisions);
 std::vector<std::pair<std::string, std::string>> read_unit_cache_sidecar(const std::filesystem::path& outputDir);
 
 // SPEC-019 §9: what the entries of the register acted on, beside build.ninja
@@ -1449,12 +1450,15 @@ std::uint64_t read_memory_threshold_sidecar(const std::filesystem::path& outputD
 
 constexpr std::string_view kUnitCacheSidecar = ".mcpp-unit-cache";
 
+// The cache's directory, a root a line, and a line for each payload packaged again: `=`, its directory, a tab, its word.
 void write_unit_cache_sidecar(const std::filesystem::path& outputDir, const std::filesystem::path& cacheDir,
-                              const std::vector<std::filesystem::path>& roots) {
+                              const std::vector<std::filesystem::path>& roots,
+                              const std::vector<std::pair<std::filesystem::path, std::string>>& revisions) {
     std::string text;
     if (!cacheDir.empty()) {
         text = mcpplibs::os::fs::utf8(cacheDir) + "\n";
         for (const auto& r : roots) text += mcpplibs::os::fs::utf8(r) + "\n";
+        for (const auto& [payload, word] : revisions) text += "=" + mcpplibs::os::fs::utf8(payload) + "\t" + word + "\n";
     }
     std::ofstream(outputDir / kUnitCacheSidecar, std::ios::binary | std::ios::trunc) << text;
 }
@@ -1520,11 +1524,14 @@ void report_buildopt_failure(const std::filesystem::path& outputDir, const std::
 
 std::vector<std::pair<std::string, std::string>> read_unit_cache_sidecar(const std::filesystem::path& outputDir) {
     std::ifstream f(outputDir / kUnitCacheSidecar, std::ios::binary);
-    std::string dir, roots;
+    std::string dir, roots, revisions;
     if (!std::getline(f, dir) || dir.empty()) return {};
-    for (std::string line; std::getline(f, line);) roots += line + "\n";
+    for (std::string line; std::getline(f, line);)
+        if (line.starts_with('=')) revisions += line.substr(1) + "\n";
+        else roots += line + "\n";
     return {{std::string(mcpp::build::unit_cache::kDirEnv), dir},
-            {std::string(mcpp::build::unit_cache::kRootsEnv), roots}};
+            {std::string(mcpp::build::unit_cache::kRootsEnv), roots},
+            {std::string(mcpp::build::unit_cache::kRevisionsEnv), revisions}};
 }
 
 std::vector<std::filesystem::path>
@@ -5290,7 +5297,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     write_consumer_include_sidecar(plan.state_dir(), root_include_dirs_of(plan));
     write_compiler_cap_sidecar(plan.state_dir(), plan.scheduleCompilerCap);
     write_memory_threshold_sidecar(plan.state_dir(), plan.memoryThreshold);
-    write_unit_cache_sidecar(plan.state_dir(), plan.unitCacheDir, plan.immutableRoots);
+    write_unit_cache_sidecar(plan.state_dir(), plan.unitCacheDir, plan.immutableRoots, plan.payloadRevisions);
     write_buildopt_sidecar(plan);
     write_graph_c_library_sidecar(plan.state_dir(), plan.targetSide.cAbi);
     std::string placements;

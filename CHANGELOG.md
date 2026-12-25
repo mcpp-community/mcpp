@@ -4,14 +4,14 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [Unreleased]
+## [2026.12.26.1] - 2026-12-26
 
 ### Added
 
 - `try-prebuilt = true` on a dependency takes it, and the packages it needs, from the library package its
   index entry names (`mcpp_prebuilt`), where that package serves the build; otherwise it is built from
-  source and the build says why. The lock file is that of a build from source (SPEC-004 §21, SPEC-014
-  §4.11).
+  source and the build says why. The lock file is that of a build from source. A build for another system or
+  architecture takes that system's package (SPEC-004 §21, SPEC-014 §4.11).
 - A library package that states `[distribution]` is checked by the ranges of the leg a build links, not by
   the compiler it was built with.
 - The `*-openkal` rows take a base package: `sysroot` names a package that supplies the C library, the C++
@@ -104,6 +104,24 @@
   cut leaves the files written last empty under their names, which the next build took for up to date and
   which only `mcpp clean` removed. An entry of the shared cache, of the unit cache, of the std modules or of
   the host tools states the size of its files, and one that is cut short is made again (mcpp#1132).
+- A payload packaged again under its version (`revision` of its index entry) is built again. The shared cache, the
+  unit cache, the std modules and a build program's identity named a store's files by their path alone, so a
+  package reinstalled for a new revision was linked from the former payload's objects, and its consumers kept the
+  former headers. The build directory records the revision of each payload it reads, and is emptied with a line that
+  names the one that changed; whatever is keyed by a payload as first packaged keeps its key (mcpp#1140,
+  SPEC-001 §10.2, §10.4).
+- Installing a package that only gives running programs something, a graphics driver or a variable, no longer
+  empties the build directories (`the base changed`): what a directory records of its base is what a compiled file
+  is made against. Where the base did change, a build program found standing before its directory was emptied is
+  compiled again; it was started, and the build ended with `cannot start ... No such file or directory` (mcpp#1136).
+- `?` in a glob stands for one character of a name, as SPEC-004 §15.2 states. It stood for itself.
+- What a store keeps in a version's directory about the version (`.xpkg`, `.xpkg.lua`, the installation's records)
+  is no file of the package for any glob (SPEC-004 §15): `include_dirs = ["*"]` took the recipe's directory, and
+  `mcpp pack` put it into the library package as headers.
+- A program linked statically over glibc by clang starts: lld wrote the loader it was given into a program that has
+  no dynamic section, and the program ended by a fault before `main`.
+- `mcpp pack -o <directory>/` of a library package writes the archive below that directory, as it does for a program.
+  It failed with `cannot write`.
 - A source with a private module fragment embeds the files beside it by a relative name (`#embed`, `__has_embed`),
   and an `#embed` before the fragment no longer keeps the source as written (SPEC-019 §5).
 - `module = x;`, `module* p;` and `module::f();` are statements of a file that uses the word as a name: `module`

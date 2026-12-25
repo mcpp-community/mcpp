@@ -22,7 +22,7 @@
 //   A toolchain   compiler id/version/driver identity, target triple, stdlib
 //   B language    C++ standard + flag, dialect flags, C standard, macOS target
 //   C profile     opt level / debug / lto / strip  ← was missing entirely
-//   D identity    index name, package FQN, version
+//   D identity    index name, package FQN, version and packaging revision
 //   E own config  features, cflags/cxxflags/asmflags/ldflags, per-glob flags,
 //                 defines, generated files, include dirs, source list
 //   F upstream    the KEY of each direct dependency and of each package whose
@@ -47,8 +47,8 @@
 // The recursion's real cost is that an upstream's PRIVATE changes cascade
 // downstream. For the population this cache serves that is ~zero: an index
 // package's descriptor is frozen per version, so its key can only move via a
-// version bump (which must invalidate consumers anyway — they link its objects)
-// or via a whole-graph axis. Path and git packages, the only ones that can
+// version bump or a packaging revision (which must invalidate consumers anyway
+// — they link its objects) or via a whole-graph axis. Path and git packages, the only ones that can
 // change private flags without a version bump, never enter the cache at all.
 
 export module mcpp.build.cache_key;
@@ -160,6 +160,11 @@ struct BuildAxes {
     // must survive a different MCPP_HOME, and what matters is WHICH payloads,
     // not where the home is.
     std::vector<std::string> targetHeaderSet;
+    // The packaging revisions of the payloads those paths name, where above
+    // zero (`Toolchain::payloadRevisions`, mcpp#1140): a payload is replaced
+    // under its own path. Empty for payloads as first packaged, whose key is
+    // the one it was.
+    std::vector<std::string> payloadRevisions;
     std::string stdlibId;
     std::string stdlibVersion;
     // B
@@ -392,6 +397,7 @@ nlohmann::json to_json(const BuildAxes& b, const PackageAxes& p) {
         {"crt", b.crt},
     };
     if (b.debugLines) j["profile"]["debug"] = "lines";
+    if (!b.payloadRevisions.empty()) j["toolchain"]["payload_revisions"] = b.payloadRevisions;
     j["package"] = {
         {"index", p.indexName},
         {"name", p.packageName},
@@ -430,6 +436,7 @@ std::string key_hex(const BuildAxes& b, const PackageAxes& p) {
     put(s, "triple",   b.targetTriple);
     put_list(s, "targetflags", b.targetImpliedFlags);
     put_list(s, "hdrset",      b.targetHeaderSet);
+    if (!b.payloadRevisions.empty()) put_list(s, "payloads", b.payloadRevisions);
     put(s, "stdlib",   b.stdlibId);
     put(s, "stdlibv",  b.stdlibVersion);
     // B
@@ -538,6 +545,7 @@ BuildAxes build_axes(const mcpp::toolchain::Toolchain& tc,
                 mcpp::freestanding::compile_flags(*spec, tc.targetCxxRuntime, tc.hostedC);
     b.stdlibId        = tc.stdlibId;
     b.stdlibVersion   = tc.stdlibVersion;
+    b.payloadRevisions = tc.payloadRevisions;
 
     // THE HEADER SET, TAKEN FROM THE RESOLVERS THAT PRODUCE THE COMMAND
     // LINE — not derived a second time.

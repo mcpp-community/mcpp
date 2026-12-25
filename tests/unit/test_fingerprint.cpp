@@ -185,3 +185,20 @@ UTest a_rewritten_base_keeps_its_lineage{"Fingerprint/ARewrittenBaseKeepsItsLine
     expect(eq(a.base, std::string("path third_party/sysroot")));
     expect(eq(compute_fingerprint(baseline()).base, std::string("default")));
 }};
+
+// The contract holds what a running program is given, the base what a compiled file is made against: a contract that
+// changes and leaves the base is a new fingerprint in the same, still full, directory (mcpp#1136). The record an
+// earlier mcpp wrote is the contract's.
+UTest a_contract_that_leaves_the_base_keeps_the_directory{"Fingerprint/AContractThatLeavesTheBaseKeepsTheDirectory", [] {
+    auto in = baseline();
+    in.toolchain.runtimeContractHash = "0123456789abcdef";
+    in.toolchain.baseDigest = "aaaaaaaaaaaaaaaa";
+    const auto a = compute_fingerprint(in);
+    in.toolchain.runtimeContractHash = "fedcba9876543210";
+    const auto b = compute_fingerprint(in);
+    expect(ne(a.hex, b.hex));
+    expect(eq(toolchain_text(a), toolchain_text(b)));
+    expect(ne(toolchain_text_with_contract(a), toolchain_text_with_contract(b)));
+    in.toolchain.baseDigest = "bbbbbbbbbbbbbbbb";
+    expect(ne(toolchain_text(compute_fingerprint(in)), toolchain_text(b)));
+}};

@@ -85,6 +85,43 @@ E2E inputs{"inputs", s::home_fixture, [] {
         expect(s::has_line(s::text(then), "identity .* current")) << "T6: compiled twice";
     };
 
+    "1136 a program that stands is compiled where the directory of its group was emptied"_test[s::gcc] = [] {
+        // The base of the programs' directory differs from its record: the build of the program whose text changed
+        // empties it, and with it the program whose inputs alone changed, which was found standing before.
+        const auto program = [](std::string_view input) {
+            return std::format("import std;\nint main() {{ std::println(\"mcpp:rerun-if-changed={}\"); }}\n", input);
+        };
+        const auto library = [](std::string_view name) {
+            return std::format("[package]\nnamespace = \"a\"\nname = \"{0}\"\nversion = \"0.1.0\"\n[targets.{0}]\nkind = \"lib\"\n", name);
+        };
+        const auto unit = [](std::string_view name) {
+            return std::format("export module a.{0};\nexport int {0}();\nint {0}() {{ return 1; }}\n", name);
+        };
+        s::project p{{{"one/mcpp.toml", library("one")}, {"one/src/one.cppm", unit("one")}, {"one/build.mcpp", program("build.mcpp")},
+                      {"two/mcpp.toml", library("two")}, {"two/src/two.cppm", unit("two")}, {"two/build.mcpp", program("data.txt")},
+                      {"two/data.txt", "a\n"},
+                      {"app/mcpp.toml", package("app") + "[dependencies]\na.one = { path = \"../one\" }\na.two = { path = \"../two\" }\n"},
+                      {"app/src/main.cpp", "import a.one;\nimport a.two;\nint main() { return one() - two(); }\n"}}};
+        auto r = p.mcpp_in("app", {"build"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto records = s::find_files(p.at("app/target/.build-mcpp/host"), "toolchain");
+        expect(fatal(!records.empty())) << "the programs' directory records no base";
+        for (const auto& record : records) {
+            const auto was = s::read_file(record);
+            const auto at = was.find("base ");
+            expect(fatal(at != std::string::npos)) << was;
+            std::ofstream(record, std::ios::binary | std::ios::trunc) << was.substr(0, at) << "base 0000000000000001\n";
+        }
+        p.write("one/build.mcpp", program("build.mcpp") + "// changed\n");
+        p.write("two/data.txt", "b\n");
+        s::touch(p.at("one/build.mcpp"));
+        s::touch(p.at("two/data.txt"));
+        r = p.mcpp_in("app", {"build"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        for (std::string_view name : {"a\\.one", "a\\.two"})
+            expect(s::has_line(s::text(r), std::format("build\\.mcpp {} +ran ", name))) << s::text(r);
+    };
+
     "1129 a project is told once of the headers its build programs include"_test[s::gcc] = [] {
         // T4: the note is said on the first build, not on the second, again after `mcpp clean`;
         // the members of a workspace with the same usage are one note.

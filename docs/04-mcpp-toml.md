@@ -2129,13 +2129,18 @@ anything compiles.
   the fingerprint a developer switches between -- the compiler family, the
   target, the standard library's family, the standard, the configuration's
   flags and the base as stated -- is the directory's lineage; the compiler's
-  version, mcpp's version, the std module and the runtime contract (what the
-  base contains) evolve. A new fingerprint of a lineage
+  version, mcpp's version, the std module and the contents of the base evolve.
+  A new fingerprint of a lineage
   takes over the directory that lineage used last, and ninja rebuilds the edges
   whose commands changed: after an mcpp upgrade that leaves the flags as they
   were, no unit is compiled again. A predecessor of another compiler build, or
   built against other contents of the base, is removed instead (its objects are
-  not reusable). After a build or a test run,
+  not reusable). A package that is installed and only gives running programs
+  something -- a graphics driver, a variable of the environment -- leaves the
+  base as it is (2026.12.26.1+). A payload packaged again under its version
+  (`revision` of the index entry) has other files at the same path: the
+  directory is emptied, and the line `Replaced` names the payload
+  (2026.12.26.1+). After a build or a test run,
   at most once a day, the directories no configuration used for `[build]
   keep_days` days (config.toml; default 3, `0` keeps all) are removed.
 - **`[build] target_budget` bounds `target/` (2026.11.8.1+).** A size such as

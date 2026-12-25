@@ -72,6 +72,14 @@ struct Toolchain {
     // different loader/driver contracts, so the build cache must separate
     // them. Empty keeps compatibility for low-level detector unit tests.
     std::string                         runtimeContractHash;
+    // The part of that snapshot a compiled file is made against (`mcpp::runtime::base_digest`). What the environment
+    // gives a program that runs, the variables and drivers its packages declare, is in the whole and not in this.
+    std::string                         baseDigest;
+    // The packaging revisions, above zero, of the payloads its headers and C library come from, as
+    // `<package>/<version>+r<revision>` (mcpp#1140): a payload is replaced under its own path, so what is kept by the
+    // paths of a toolchain is kept by these too. The compiler's own is in `driverIdent`. Empty for payloads as first
+    // packaged, and for no payload.
+    std::vector<std::string>            payloadRevisions;
     std::string                         stdlibId;           // "libstdc++"
     std::string                         stdlibVersion;
     std::filesystem::path               stdModuleSource;    // bits/std.cc / std.cppm

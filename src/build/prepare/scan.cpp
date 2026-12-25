@@ -1190,6 +1190,7 @@ step11_std_module_availability_gate(PrepareState& state, bool needsStdModule) {
 
 static void step11_compute_fingerprint(PrepareState& state) {
     // Compute fingerprint (no lockfile in M1 → empty hash)
+    name_store_payloads(state);
     mcpp::toolchain::FingerprintInputs fpi;
     fpi.toolchain            = *state.tc;
     fpi.cppStandard         = state.m->package.standard;

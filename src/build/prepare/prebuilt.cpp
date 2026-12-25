@@ -375,6 +375,8 @@ std::expected<void, std::string> take(PrepareState& state, std::size_t i,
     m.package.name = source.package.name;
     m.package.namespace_ = source.package.namespace_;
     m.package.sourceProvenance = source.package.sourceProvenance;
+    if (const auto payload = mcpp::provider::payload_holding(library.root))
+        m.package.payloadRevision = std::max(0, mcpp::provider::revision_of(*payload).value_or(0));
     // A feature's macros reach consumers as the source states them: the prebuilt was made with them.
     m.featuresMap = source.featuresMap;
     m.buildConfig.featureDefines = source.buildConfig.featureDefines;

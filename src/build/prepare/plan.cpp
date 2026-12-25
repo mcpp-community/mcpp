@@ -1348,6 +1348,10 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     if (ctx.cacheMode == CacheMode::Global) {
         ctx.plan.unitCacheDir = mcpp::home::cache_root() / "unit";
         ctx.plan.immutableRoots = state.storeRoots;
+        for (auto const& p : state.storePayloads)
+            if (p.revision > 0)
+                ctx.plan.payloadRevisions.emplace_back(p.ofToolchain ? std::filesystem::path{} : p.dir,
+                                                       p.name() + revision_suffix(p.revision));
     }
     ctx.plan.memoryThreshold = mcpp::build::schedule::resolve_memory_threshold(
         ctx.manifest, machineMemoryThreshold, [](std::string_view bad) {

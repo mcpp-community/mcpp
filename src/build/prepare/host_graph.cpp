@@ -53,6 +53,8 @@ import mcpplibs.os.platform;
 import mcpp.home;
 import mcpp.home.files;
 import mcpp.pm.mangle;
+import mcpp.provider.select;
+import mcpp.runtime.binding;
 import mcpp.toolchain.fingerprint;
 import mcpp.toolchain.triple;
 import mcpp.ui;
@@ -220,6 +222,9 @@ std::string features_of(const PrepareState& state, std::size_t d) {
 struct HostToolchain {
     std::string spec;
     std::string identity;
+    // What a program is linked against, and the revisions of the payloads that compile it: in each program's identity
+    // and not in the group's name, since a base rewritten in place is the same group, built again in its directory.
+    std::string base;
     // A toolchain named by path, as its table (design 2026-11-27 §3.1.1): the
     // build programs' workspace states it as `[workspace.toolchain]` and the
     // sub-build reads it there, as any project reads its own. A string spec
@@ -253,6 +258,9 @@ std::expected<HostToolchain, std::string> host_toolchain(PrepareState& state) {
     t.spec = state.host_spec_for_build_program();
     t.identity = std::format("{}|{}|{}|{}", t.spec, path_text(host->first),
                              host->second.version, host->second.targetTriple);
+    t.base = mcpp::runtime::base_digest(state.runtimeBindingSnapshot);
+    if (const auto payload = mcpp::provider::payload_holding(host->first))
+        t.base += revision_suffix(mcpp::provider::revision_of(*payload).value_or(0));
     // The table the build's own toolchain was named by, when the build
     // programs use that toolchain: its fields and its programs' stamps are in
     // the driver's identity (local_identity), which keys the programs too.
@@ -309,9 +317,12 @@ std::string tree_content_digest(PrepareState& state, const fs::path& root) {
     return digest;
 }
 
+std::string revision_suffix(int revision) { return revision > 0 ? std::format("+r{}", revision) : std::string{}; }
+
 std::string source_identity_suffix(PrepareState& state, std::size_t pkgIdx) {
     if (pkgIdx == 0 || pkgIdx - 1 >= state.dep_cache_identities.size()) return {};
     const auto& id = state.dep_cache_identities[pkgIdx - 1];
+    if (id.sourceKind == "version") return revision_suffix(state.packages[pkgIdx].manifest.package.payloadRevision);
     if (id.sourceKind == "git" && !id.sourceRef.empty()) return "+git." + id.sourceRef;
     if (id.sourceKind != "path") return {};
     const fs::path root = id.sourceRef.empty() ? state.packages[pkgIdx].root : fs::path(id.sourceRef);
@@ -325,9 +336,12 @@ std::string program_identity(PrepareState& state, std::size_t i, const ProgramSo
                              const HostToolchain& tc) {
     std::string text = std::format("mcpp-build-program-v1\nengine {}\ntoolchain {}\nstandard {}\n",
                                    mcpp::MCPP_VERSION, tc.identity, standard_of(state, i));
+    if (!tc.base.empty()) text += std::format("base {}\n", tc.base);
     text += src.file.empty() ? "program synthesised " + mcpp::toolchain::hash_string(src.synthesised)
                              : "program " + mcpp::toolchain::hash_file(src.file);
     text += '\n';
+    // What the program reads when it runs is its package's payload, which a packaging revision replaces.
+    if (const int r = manifest_of(state, i).package.payloadRevision; r > 0) text += std::format("payload {}\n", revision_suffix(r));
     const auto libs = program_libraries(state, i);
     for (auto d : libs) text += std::format("uses {}\n", qualified(state.packages[d].manifest));
     for (auto d : closure_of(state, libs)) {
@@ -336,10 +350,13 @@ std::string program_identity(PrepareState& state, std::size_t i, const ProgramSo
             ? &state.dep_cache_identities[d - 1] : nullptr;
         std::string source = ident ? ident->sourceKind + ":" + ident->sourceRef : "";
         std::string tree;
-        // A tree that can change in place: anything but an index package or
-        // a pinned git checkout (`source_identity_suffix` names the same).
+        // What names its tree beyond that: the content of one that can change
+        // in place, the packaging revision of an index package's payload; a
+        // pinned git checkout is named by its commit (`source_identity_suffix`
+        // names the same).
         if (!ident || (ident->sourceKind != "version" && ident->sourceKind != "git"))
             tree = tree_content_digest(state, pkg.root);
+        else if (ident->sourceKind == "version") tree = source_identity_suffix(state, d);
         const auto& f = d < state.buildProgramFeaturesByPackage.size()
             ? state.buildProgramFeaturesByPackage[d] : std::vector<std::string>{};
         text += std::format("package {} {} {} [{}] {}\n", qualified(pkg.manifest),
@@ -1278,6 +1295,59 @@ void notice_header_usage(const HeaderUsage& usage) {
         std::format("a module of a path package listed in [build-dependencies] ({})", kDocs));
 }
 
+// Compiles `these` of a group's `programs`, in the graph that holds all of them, and records each.
+std::expected<void, std::string>
+compile_programs(PrepareState& state, const fs::path& dir, const std::vector<Program>& programs,
+                 const std::vector<const Program*>& these, const std::string& standard, const fs::path& enginePackage,
+                 const HostToolchain& tc, const std::map<std::string, std::string>& pins, nlohmann::json& record) {
+    for (auto const* p : these) {
+        warn_reserved_prefixes(state, p->index);
+        if (auto r = check_module_collisions(state, p->index); !r)
+            return std::unexpected(r.error());
+        if (auto r = check_program_imports(state, p->index, p->source); !r)
+            return std::unexpected(r.error());
+    }
+
+    write_group(state, dir, programs, standard, enginePackage, tc, pins);
+    const auto began = std::chrono::steady_clock::now();
+    for (auto const* p : these)
+        mcpp::build::progress::program_compiling(qualified(manifest_of(state, p->index)),
+                                                 p->index == 0 || state.packages[p->index].selectedMember);
+    auto built = build_group(state, dir, programs, these, tc, pins);
+    if (!built) return std::unexpected(built.error());
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - began);
+    for (auto const* p : these) {
+        const auto& made = built->at(p->member);
+        const auto bin = made.binary;
+        // A file gone since the compile keeps an empty stamp: the next
+        // build finds it changed and compiles again.
+        std::vector<ProgramRead> reads;
+        const auto uncovered = uncovered_reads(state, p->index, made.reads);
+        for (auto const& f : uncovered)
+            reads.push_back({f, mcpp::build::unit_cache::stamp_of(f).value_or(mcpp::build::unit_cache::Stamp{})});
+        notice_outside_reads(state, p->index, uncovered);
+        state.buildProgramBinaries[p->index] = {bin, observed_identity(p->identity, reads), took,
+                                                state.hostPlatformRunner, uncovered};
+        place_program_copy(state, p->index, bin);
+        nlohmann::json row;
+        row["identity"] = p->identity;
+        row["reads"]    = reads_json(reads);
+        row["binary"]   = path_text(bin);
+        if (!state.hostPlatformRunner.empty()) row["runner"] = state.hostPlatformRunner;
+        row["package"]  = qualified(manifest_of(state, p->index));
+        row["source"]   = p->source.file.empty() ? std::string("synthesised")
+                                                 : path_text(p->source.file);
+        std::vector<std::string> libs;
+        for (auto d : program_libraries(state, p->index))
+            libs.push_back(qualified(state.packages[d].manifest));
+        row["libraries"] = libs;
+        record[p->member] = std::move(row);
+    }
+    write_if_changed(dir / "programs.json", record.dump(2) + "\n");
+    return {};
+}
+
 }  // namespace
 
 std::expected<void, std::string>
@@ -1411,52 +1481,19 @@ ensure_build_programs(PrepareState& state, const std::vector<std::size_t>& packa
             }
             continue;
         }
-        for (auto const* p : stale) {
-            warn_reserved_prefixes(state, p->index);
-            if (auto r = check_module_collisions(state, p->index); !r)
-                return std::unexpected(r.error());
-            if (auto r = check_program_imports(state, p->index, p->source); !r)
-                return std::unexpected(r.error());
-        }
-
-        write_group(state, dir, programs, standard, *enginePackage, *tc, pins);
-        const auto began = std::chrono::steady_clock::now();
-        for (auto const* p : stale)
-            mcpp::build::progress::program_compiling(qualified(manifest_of(state, p->index)),
-                                                     p->index == 0 || state.packages[p->index].selectedMember);
-        auto built = build_group(state, dir, programs, stale, *tc, pins);
-        if (!built) return std::unexpected(built.error());
-        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - began);
+        auto compile = [&](const std::vector<const Program*>& these) {
+            return compile_programs(state, dir, programs, these, standard, *enginePackage, *tc, pins, record);
+        };
+        if (auto r = compile(stale); !r) return r;
         notice_header_usage(headers);
-        for (auto const* p : stale) {
-            const auto& made = built->at(p->member);
-            const auto bin = made.binary;
-            // A file gone since the compile keeps an empty stamp: the next
-            // build finds it changed and compiles again.
-            std::vector<ProgramRead> reads;
-            const auto uncovered = uncovered_reads(state, p->index, made.reads);
-            for (auto const& f : uncovered)
-                reads.push_back({f, mcpp::build::unit_cache::stamp_of(f).value_or(mcpp::build::unit_cache::Stamp{})});
-            notice_outside_reads(state, p->index, uncovered);
-            state.buildProgramBinaries[p->index] = {bin, observed_identity(p->identity, reads), took,
-                                                    state.hostPlatformRunner, uncovered};
-            place_program_copy(state, p->index, bin);
-            nlohmann::json row;
-            row["identity"] = p->identity;
-            row["reads"]    = reads_json(reads);
-            row["binary"]   = path_text(bin);
-            if (!state.hostPlatformRunner.empty()) row["runner"] = state.hostPlatformRunner;
-            row["package"]  = qualified(manifest_of(state, p->index));
-            row["source"]   = p->source.file.empty() ? std::string("synthesised")
-                                                     : path_text(p->source.file);
-            std::vector<std::string> libs;
-            for (auto d : program_libraries(state, p->index))
-                libs.push_back(qualified(state.packages[d].manifest));
-            row["libraries"] = libs;
-            record[p->member] = std::move(row);
-        }
-        write_if_changed(dir / "programs.json", record.dump(2) + "\n");
+        // A PROGRAM FOUND STANDING MAY BE GONE WITH THE DIRECTORY (mcpp#1136). Which stand is asked before these are
+        // built, and the build that finds its base changed, or that the machine stopped under its last, empties the
+        // directory all of them are in: the ones it took are compiled now, in the directory as it is left.
+        std::vector<const Program*> gone;
+        for (auto const& p : programs)
+            if (!std::ranges::contains(stale, &p) && !fs::exists(state.buildProgramBinaries.at(p.index).path, ec)) gone.push_back(&p);
+        if (gone.empty()) continue;
+        if (auto r = compile(gone); !r) return r;
     }
     return {};
 }

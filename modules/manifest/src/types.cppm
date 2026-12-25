@@ -42,6 +42,10 @@ struct Package {
     std::string                 name;
     std::string                 namespace_;    // xpkg V1 namespace field (0.0.6+); empty = infer from name
     std::string                 version;
+    // The packaging revision of the payload this description was read with, 0 for one as first packaged and for no
+    // payload. With the version it names what the payload's files are: a newer revision replaces them under the same
+    // path (mcpp#1140). Set where the payload is located, never read from a manifest's text.
+    int                         payloadRevision = 0;
     std::string                 standard   = "c++23";   // C++ standard (M5.0: moved from [language])
     // DID THE AUTHOR WRITE `standard`, or is this the default?
     //

@@ -2287,7 +2287,7 @@ export int run_build_plan(BuildContext& ctx, bool no_cache,
         std::error_code ec;
         for (auto const& e : std::filesystem::directory_iterator(ctx.outputDir, ec)) {
             const auto name = e.path().filename().string();
-            if (name == "lineage" || name == "toolchain" || name == "fingerprint" || name == "uses.list"
+            if (name == "lineage" || name == "toolchain" || name == "fingerprint" || name == "payloads" || name == "uses.list"
                 || mcpp::build::dirlock::of_holds(name))
                 continue;
             std::error_code rec;
@@ -3163,10 +3163,25 @@ bool xlings_payloads_present(const BuildCacheEntry& e) {
     });
 }
 
+// The payloads the entry's build read hold the files they held: none was
+// packaged again (mcpp#1140). A build whose list names none was made before
+// the list did.
+bool payloads_unchanged(const BuildCacheEntry& e) {
+    std::ifstream in(std::filesystem::path(e.outputDir) / e.planState / "uses.list", std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        const auto tab = line.rfind('\t');
+        if (!line.starts_with("payload ") || tab == std::string::npos) continue;
+        const std::filesystem::path dir(line.substr(8, tab - 8));
+        if (line.substr(tab + 1) != std::format("{}", std::max(0, mcpp::provider::revision_of(dir).value_or(0)))) return false;
+    }
+    return true;
+}
+
 // A toolchain named by path (mcpp#755) is unchanged since the entry's build:
 // each of its programs has the size and modification time prepare recorded
-// beside the build. A managed toolchain never changes in place, and a build
-// without the record used none.
+// beside the build. A managed toolchain changes in place only when it is
+// packaged again (`payloads_unchanged`), and a build without the record used
+// none.
 bool local_toolchain_unchanged(const std::filesystem::path& outputDir) {
     std::ifstream in(outputDir / "local-toolchain.stamp", std::ios::binary);
     if (!in) return true;
@@ -3372,6 +3387,7 @@ admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
     if (dep_sources_newer_than(e.depSourceRoots, ninjaTime))
         return std::unexpected(std::format("{} manifest or source is newer than {}", ask.treesName, ask.graphFile));
     if (!xlings_payloads_present(e)) return std::unexpected("a recorded xlings payload is missing");
+    if (!payloads_unchanged(e)) return std::unexpected("a payload the recorded build read was packaged again");
     if (!local_toolchain_unchanged(e.outputDir))
         return std::unexpected("a program of the toolchain named by path changed");
 

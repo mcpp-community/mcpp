@@ -58,8 +58,10 @@ struct Fingerprint {
     std::string                     lineage;
     // The base as the configuration states it: its form and canonical spelling
     // (`default`, `path third_party/sysroot`, `package xim:glibc@2.39`). Part of
-    // the lineage; what the base holds is in parts[10] and evolves.
+    // the lineage; what the base holds is in `baseDigest` and evolves.
     std::string                     base;
+    // What the base holds, as far as a compiled file is made against it.
+    std::string                     baseDigest;
 };
 
 // A CONFIGURATION'S LINEAGE (design 2026-10-31 §8.2, 2026-11-12 §17): the
@@ -81,11 +83,15 @@ struct Fingerprint {
 // its lineage keeps its paths: ninja compiles what a release really changed.
 std::string lineage_text(const Fingerprint& fp);
 // The compiler's part of the evolution, and the base's: objects and BMIs of
-// another compiler build, or compiled against another content of the base
-// (its runtime contract), are never reused, so a directory whose record differs
-// here is emptied. A base rewritten in place may keep its files' times, which
-// no edge of the graph would see.
+// another compiler build, or compiled against another content of the base,
+// are never reused, so a directory whose record differs here is emptied. A
+// base rewritten in place may keep its files' times, which no edge of the
+// graph would see.
 std::string toolchain_text(const Fingerprint& fp);
+// The same record as an mcpp before 2026.12.26.1 wrote it: its last line was
+// the whole runtime contract, which a package that only sets a variable for
+// running programs changes too (mcpp#1136). Read, never written.
+std::string toolchain_text_with_contract(const Fingerprint& fp);
 
 std::string hash_file(const std::filesystem::path& p);     // returns 16 hex
 std::string hash_string(std::string_view s);               // returns 16 hex
@@ -173,6 +179,7 @@ Fingerprint compute_fingerprint(const FingerprintInputs& in) {
         ? std::string(base::form_name(tc.base.form))
         : std::format("{} {}", base::form_name(tc.base.form), tc.base.text);
     fp.lineage = hash_string(lineage_text(fp));
+    fp.baseDigest = tc.baseDigest.empty() ? fp.parts[10] : tc.baseDigest;
     return fp;
 }
 
@@ -183,6 +190,11 @@ std::string lineage_text(const Fingerprint& fp) {
 }
 
 std::string toolchain_text(const Fingerprint& fp) {
+    return std::format("compiler {}\ndriver {}\nstdlib {}\nbase {}\n", fp.parts[1], fp.parts[2], fp.parts[4],
+                       fp.baseDigest);
+}
+
+std::string toolchain_text_with_contract(const Fingerprint& fp) {
     return std::format("compiler {}\ndriver {}\nstdlib {}\nruntime {}\n", fp.parts[1], fp.parts[2], fp.parts[4],
                        fp.parts[10]);
 }

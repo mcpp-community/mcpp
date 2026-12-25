@@ -264,9 +264,11 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             // A git or path dependency's sources by their own name (mcpp#974),
             // so its key, and every key that folds it in, moves with them.
             if (sources_named(state, idx)) {
+                // An index package's payload by its packaging revision, where it
+                // has one: the version alone was taken for its files (mcpp#1140).
                 const auto suffix = source_identity_suffix(state, idx);
                 pa.version += suffix;
-                pa.ownUnits = !suffix.empty();
+                pa.ownUnits = !suffix.empty() && state.dep_cache_identities[idx - 1].sourceKind != "version";
             }
         }
         if (pa.packageName.empty()) {
@@ -444,7 +446,7 @@ static void serve_or_fill(PrepareState& state, BuildContext& ctx, std::size_t i,
     const auto& depName = depIdent->packageName;
     const auto depVer  = (depIdent->version.empty()
         ? pkgRoot.manifest.package.version
-        : depIdent->version) + (fromStore ? std::string{} : source_identity_suffix(state, i));
+        : depIdent->version) + source_identity_suffix(state, i);
 
     auto bmiT = mcpp::toolchain::bmi_traits(*state.tc);
     mcpp::bmi_cache::CacheKey key {

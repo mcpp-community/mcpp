@@ -655,6 +655,9 @@ struct BuildPlan {
     // place, which the compiler executor reads a path of as its identity.
     std::filesystem::path              unitCacheDir;
     std::vector<std::filesystem::path> immutableRoots;
+    // The payloads under them packaged again (mcpp#1140), each with the word that names its revision; an empty
+    // directory for the toolchain's, which every compile reads.
+    std::vector<std::pair<std::filesystem::path, std::string>> payloadRevisions;
     // One immutable snapshot selected before workspace member substitution.
     // Build/run/test and cache fast paths consume this value; none may re-read
     // xlings active/current state.
@@ -1638,7 +1641,7 @@ expand_manifest_include_entry(const std::filesystem::path& root,
     }
     const auto glob = inc.generic_string();
     auto expanded = mcpp::modgraph::expand_dir_glob(root, glob);
-    if (expanded.empty() && glob.find('*') == std::string::npos) {
+    if (expanded.empty() && !mcpp::modgraph::has_wildcard(glob)) {
         // Same native-spelling rule for the bare join (see above): `root / p`
         // with a multi-segment `generated/inc` is MIXED on MSVC, and this
         // fallback exists precisely for dirs like `generated/` that a later

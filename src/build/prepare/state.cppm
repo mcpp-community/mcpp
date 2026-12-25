@@ -98,9 +98,10 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         std::string packageName;
         std::string version;
         // "version" | "path" | "git". Only "version" is cacheable: an index
-        // package's payload lives in the immutable xpkgs store under a
-        // version-keyed directory, so name@version identifies its sources.
-        // Path and git checkouts can change under an unchanged identity.
+        // package's payload lives in the xpkgs store under a version-keyed
+        // directory, so its name, version and packaging revision
+        // (`source_identity_suffix`) identify its sources. Path and git
+        // checkouts can change under an unchanged identity.
         std::string sourceKind;
         // What identifies the SOURCES when the version does not: the resolved
         // commit for `git`, the package root for `path`, empty for an index
@@ -757,6 +758,15 @@ struct PrepareState {
                                                    const std::filesystem::path&)> provide_runtime_payload;
     std::string effectiveProfile;
     std::vector<std::filesystem::path> storeRoots;
+    // The payloads of those stores this build reads (`name_store_payloads`). `ofToolchain`: the compiler's and its C
+    // library's, which every unit reads and no command need name.
+    struct StorePayload {
+        std::filesystem::path dir;
+        int                   revision = 0;
+        bool                  ofToolchain = false;
+        std::string name() const { return std::format("{}/{}", dir.parent_path().filename().string(), dir.filename().string()); }
+    };
+    std::vector<StorePayload> storePayloads;
     std::optional<std::string> tcSpec;
     TcOrigin tcOrigin{};
     bool tcFromCommandLine = false;
@@ -1401,11 +1411,20 @@ void joinFeatureIncludeDirs(PrepareState& state, mcpp::modgraph::PackageRoot& pk
                             const std::vector<std::string>& activeInOrder);
 // THE IDENTITY OF A PACKAGE'S SOURCES (mcpp#974): what names the bytes a
 // package's build reads where its version does not. An index package's version
-// does, its payload being immutable: empty. A `git` package's resolved commit:
-// `+git.<commit>`. A `path` package's tree by the digest of its content:
-// `+path.<digest>`. One answer for the dependency cache, the tool store and the
-// build programs' identity (host_graph.cpp).
+// does until its payload is packaged again under it: empty, then `+r<revision>`
+// (mcpp#1140). A `git` package's resolved commit: `+git.<commit>`. A `path`
+// package's tree by the digest of its content: `+path.<digest>`. One answer
+// for the dependency cache, the tool store and the build programs' identity
+// (host_graph.cpp).
 std::string source_identity_suffix(PrepareState& state, std::size_t pkgIdx);
+std::string revision_suffix(int revision);
+// The payloads of the stores this build reads, each with the packaging revision that gave it its files, into
+// `state.storePayloads`; and what the toolchain is made of (payloads.cpp).
+void name_store_payloads(PrepareState& state);
+// The first payload a build directory's record names with another revision than this build has, as a sentence says it.
+std::optional<std::string> payload_replaced(const PrepareState& state, std::string_view record);
+// That record, `was` with what this build read.
+std::string payloads_text(const PrepareState& state, std::string_view was);
 // The content digest of a tree that can change in place, once per tree in a
 // preparation; the stat rows that spare reading unchanged files are kept under
 // the home, shared by every project that reaches the tree.

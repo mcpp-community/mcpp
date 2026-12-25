@@ -435,7 +435,7 @@ E2E directories{"directories", s::home_fixture, [] {
         build_ok(r, "the build after the move failed");
         expect(fatal(fs::is_directory(dir) && !fs::exists(zeros))) << "the predecessor was not taken over\n" << names(triple);
         expect(fatal(compiles() == before)) << "taking the predecessor over compiled again\n" << s::read_file(dir / ".ninja_log");
-        // A2: the records an mcpp before 2026.11.13.1 wrote, without `base` and `runtime` lines.
+        // A2: the records an mcpp before 2026.11.13.1 wrote, without `base` lines.
         fs::rename(dir, zeros);
         const auto without = [](const std::string& text, std::string_view key) {
             std::string out;
@@ -444,7 +444,7 @@ E2E directories{"directories", s::home_fixture, [] {
             return out;
         };
         s::project(zeros, {{"lineage", without(s::read_file(zeros / "lineage"), "base")},
-                           {"toolchain", without(s::read_file(zeros / "toolchain"), "runtime")}});
+                           {"toolchain", without(s::read_file(zeros / "toolchain"), "base")}});
         r = app.mcpp({"build"}, home);
         build_ok(r, "the build after the upgrade failed");
         expect(fatal(fs::is_directory(dir) && !fs::exists(zeros))) << "an earlier mcpp's directory was not taken over\n" << names(triple);
