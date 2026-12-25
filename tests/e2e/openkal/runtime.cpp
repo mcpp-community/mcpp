@@ -485,7 +485,7 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
 
         r = lib.mcpp({"pack", "counter", "--target", target, "--pkg-format", "dir", "-o", (tmp / "package").string()});
         expect(fatal(e2e::succeeded(r))) << "the pack failed\n" << s::text(r);
-        expect(e2e::contains(s::text(r), "on windows it lacks library_file: a file")) << s::text(r);
+        expect(e2e::contains(s::text(r), "not used on windows: it lacks library_file: a file")) << s::text(r);
         const auto leg = tmp / "package/lib" / target;
         expect(fs::is_regular_file(leg / "libcounter.a")) << s::text(r);
         for (const auto* image : {"libcounter.okso", "libcounter-c.okso"}) expect(fatal(fs::is_regular_file(leg / "shared" / image))) << image << "\n" << s::text(r);

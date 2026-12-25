@@ -42,14 +42,15 @@ mcpp run --target x86_64-openkal
 
 ```
     Resolved llvm@23.1.3 → x86_64-openkal → …/xim-x-llvm/23.1.3/bin/clang++
-             the platform's (openkal-platform 0.24.0), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
+             the platform's (openkal-platform 0.34.0), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
       Target x86_64-openkal → x86_64-unknown-none-elf
-             compiler-runtime  compiler-rt    (openkal-llvm-runtime@0.19.0, platform)
-             c-abi             musl           (openkal-musl@0.28.0, platform)
-             c++-abi           libc++         (openkal-llvm-runtime@0.19.0, platform)
-    Platform openkal-platform 0.24.0 (built-in)
-             tools             okld, okprof, okrun (openkal-tools@0.5.0, platform)
+             compiler-runtime  compiler-rt    (libokrt-dev@1.0.0, platform)
+             c-abi             musl           (libokrt-dev@1.0.0, platform)
+             c++-abi           libc++         (libokrt-dev@1.0.0, platform)
+    Platform openkal-platform 0.34.0 (built-in)
+             tools             okld, okprof, okrun (openkal-tools@0.10.1, platform)
              runner            okrun (platform)
+             runner debuggee   okrun --debugger {} (platform)
              link              lld, start ok_main (platform)
    Compiling app v0.1.0 (.)
      Running `okrun … target/x86_64-openkal/…/bin/app.oke`

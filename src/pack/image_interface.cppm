@@ -226,7 +226,7 @@ std::vector<std::string> interface_report(const ImageInterface& made) {
     using Reasons = std::vector<std::pair<std::string, std::string>>;
     std::map<std::string, Reasons> of;
     for (auto const& m : made.missing) {
-        if (m.systems.empty()) of["every system"].emplace_back(m.name, m.why);
+        if (m.systems.empty()) of["any system"].emplace_back(m.name, m.why);
         for (auto const& system : m.systems) of[system].emplace_back(m.name, m.why);
     }
     const auto listed = [](const Reasons& all) {
@@ -237,7 +237,7 @@ std::vector<std::string> interface_report(const ImageInterface& made) {
         return std::format("{}: {}{}", all.size(), names, all.size() > shown ? ", ..." : "");
     };
     std::vector<std::string> out;
-    for (auto const& [system, missing] : of) out.push_back(std::format("on {} it lacks {}", system, listed(missing)));
+    for (auto const& [system, missing] : of) out.push_back(std::format("not used on {}: it lacks {}", system, listed(missing)));
     if (!made.leftOut.empty())
         out.push_back("without headers that no program can include alone: " + listed(made.leftOut));
     return out;

@@ -44,7 +44,7 @@ UTest an_answer_is_what_the_manifest_states{"ImageInterface/AnAnswerIsWhatTheMan
     expect(eq(made->stated.compilers, std::vector<std::string>{"gcc", "clang"}));
     expect(eq(made->libraryName, std::string("z-c")));
     expect(eq(interface_report(*made),
-              std::vector<std::string>{"on windows it lacks gzdopen: a file descriptor"}));
+              std::vector<std::string>{"not used on windows: it lacks gzdopen: a file descriptor"}));
     const auto more = read_image_interface(R"({
         "kind": "mcpp.interface-result", "version": 1, "sources": ["src/z.c"], "systems": ["linux"],
         "carrier": { "name": "c", "version": "1" }, "left_out": [ { "header": "w.h", "why": "'windows.h' file not found" } ],
@@ -52,7 +52,7 @@ UTest an_answer_is_what_the_manifest_states{"ImageInterface/AnAnswerIsWhatTheMan
                      { "name": "c", "at": "z.h:3", "why": "w" }, { "name": "d", "at": "z.h:4", "why": "w" } ] })", request());
     expect(fatal(more.has_value()));
     expect(eq(interface_report(*more),
-              std::vector<std::string>{"on every system it lacks 4: a, b, c, ...",
+              std::vector<std::string>{"not used on any system: it lacks 4: a, b, c, ...",
                                        "without headers that no program can include alone: w.h: 'windows.h' file not found"}));
 }};
 

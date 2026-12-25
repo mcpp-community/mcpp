@@ -179,9 +179,9 @@ Fingerprint compute_fingerprint(const FingerprintInputs& in) {
         h = fnv1a_64("\x1f", h);   // unit separator
     }
     fp.hex = to_hex16(h);
-    fp.base = tc.base.text.empty()
-        ? std::string(base::form_name(tc.base.form))
-        : std::format("{} {}", base::form_name(tc.base.form), tc.base.text);
+    // The form, and what it names where that is another word (`source` is both).
+    const std::string form{base::form_name(tc.base.form)};
+    fp.base = tc.base.text.empty() || tc.base.text == form ? form : std::format("{} {}", form, tc.base.text);
     fp.lineage = hash_string(lineage_text(fp));
     fp.baseDigest = tc.baseDigest.empty() ? fp.parts[10] : tc.baseDigest;
     return fp;

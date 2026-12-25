@@ -323,8 +323,8 @@ mcpplibs.os = { version = "0.4.4", override = true }
 
 ```toml
 [dependencies]
-grpc   = { version = "1.83.0", try-prebuilt = true }
-foolib = { version = "2.1.0", try-prebuilt = true }
+grpc.grpc = { version = "1.83.0", try-prebuilt = true }
+foolib    = { version = "2.1.0", try-prebuilt = true }
 ```
 
 mcpp resolves the project as it does without the key, so the lock file, the features and the versions are

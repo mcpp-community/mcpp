@@ -464,8 +464,9 @@ run_under = ["remote-run", "macvm", "--"]   # only this machine reaches a Mac th
 sysroot = { path = "/opt/acme/sysroot" }    # the team's agreed path, on a machine without it in the repo
 ```
 
-The table takes `sysroot` and `run_under` and nothing else: everything else
-about a target belongs to the project. See [20 — Toolchains](20-toolchains.md)
+The table takes `sysroot`, `run_under` and the keys a machine states of a
+[platform](35-platforms.md): `platform`, `layers`, `tools`, `carrier`, `link`,
+`runner` and `runners`. Everything else about a target belongs to the project. See [20 — Toolchains](20-toolchains.md)
 and [04 — mcpp.toml](04-mcpp-toml.md).
 
 ## 5. The provider

@@ -252,8 +252,8 @@ mcpplibs.os = { version = "0.4.4", override = true }
 
 ```toml
 [dependencies]
-grpc   = { version = "1.83.0", try-prebuilt = true }
-foolib = { version = "2.1.0", try-prebuilt = true }
+grpc.grpc = { version = "1.83.0", try-prebuilt = true }
+foolib    = { version = "2.1.0", try-prebuilt = true }
 ```
 
 mcpp 按不写该键时的方式解析工程，锁文件、feature 与版本因此相同。随后，对该键覆盖且索引版本条目指明了库包

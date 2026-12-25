@@ -344,7 +344,8 @@ run_under = ["remote-run", "macvm", "--"]   # 只有这台机器经此到达一�
 sysroot = { path = "/opt/acme/sysroot" }    # 团队约定的路径,用于仓库中没有它的机器
 ```
 
-该表只接受 `sysroot` 与 `run_under`:目标的其余属性都属于工程。见 [20 —— 工具链管理](20-toolchains.md)
+该表接受 `sysroot`、`run_under` 与机器可以陈述的[平台](35-platforms.md)键:`platform`、`layers`、`tools`、
+`carrier`、`link`、`runner` 与 `runners`。目标的其余属性都属于工程。见 [20 —— 工具链管理](20-toolchains.md)
 与 [04 —— mcpp.toml](04-mcpp-toml.md)。
 
 ## 5. 提供者
