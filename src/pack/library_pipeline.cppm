@@ -72,6 +72,7 @@ import mcpp.pack.interface;
 import mcpp.pack.library;
 import mcpp.pack.compress;
 import mcpp.pack.strip;
+import mcpp.build.seal;
 import mcpp.pack.stage_tree;
 import mcpp.pack.dispatch;
 import mcpp.fetcher.progress;
@@ -359,6 +360,8 @@ int build_and_pack_library(const std::string& targetName,
         std::filesystem::path artifact;
         std::filesystem::path importLib;
         std::string soname;   // in this target's form (SPEC-013 §9.2)
+        std::filesystem::path unsealed;
+        mcpp::build::Seal seal;
         bool holdsCxx = false;
         for (auto const& lu : ctx->plan.linkUnits) {
             if (lu.targetName != targetName) continue;
@@ -366,6 +369,8 @@ int build_and_pack_library(const std::string& targetName,
                 && lu.kind != mcpp::build::LinkUnit::SharedLibrary) continue;
             artifact = ctx->outputDir / lu.output;
             soname = lu.soname;
+            unsealed = ctx->outputDir / mcpp::build::link_edge_output(ctx->plan, lu);
+            seal = mcpp::build::seal_of(ctx->plan, lu);
             holdsCxx = mcpp::build::link_unit_holds_cxx(ctx->plan, lu);
             // Also from the plan, for the same reason: the link unit knows
             // whether it produced an import library and where.
@@ -611,6 +616,15 @@ int build_and_pack_library(const std::string& targetName,
             .cxxStdlib   = ctx->tc.stdlibId,
             .cxx         = holdsCxx,
         });
+        if (!seal.empty()) {
+            std::vector<std::string> needed;
+            for (auto const& p : seal.needed) needed.push_back((ctx->outputDir / p).lexically_normal().string());
+            plan.legs.back().unsealed = unsealed;
+            plan.legs.back().seal = [steps = std::move(seal.steps), needed = std::move(needed)](
+                                        const std::filesystem::path& artifact) {
+                return mcpp::build::apply_seal(steps, artifact, artifact, needed);
+            };
+        }
         // A shared leg's run-time lower bounds, as an index entry's `deps`
         // states them; the C++ run-time a NEEDED libstdc++ is takes the
         // builder's GCC major as its floor.

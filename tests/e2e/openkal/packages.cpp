@@ -68,6 +68,11 @@ fs::path llvm_tool(std::string_view name) {
     return found.back();
 }
 
+// Whether an image still holds its symbol table, which stripping removes.
+bool has_symbol_table(const fs::path& image) {
+    return s::run(llvm_tool("llvm-readelf"), {"-S", image.string()}).out.contains(".symtab");
+}
+
 // The consumer of a packed mathkit at `package`, by its module.
 s::project consumer(const fs::path& dir, const fs::path& package) {
     return s::project(dir, {{"mcpp.toml", std::format("[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
@@ -135,6 +140,31 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         expect(fatal(image.has_value())) << "no libmathkit-shared.okso\n" << s::text(r);
         const auto dynamic = s::run(llvm_tool("llvm-readelf"), {"-d", image->string()}).out;
         expect(e2e::contains(dynamic, "[libmathkit-shared.okso]")) << dynamic;
+    };
+
+    "1203 a packed program is stripped before it is sealed"_test[s::llvm] = [] {
+        // A sealed image cannot be stripped. The package strips the link's own output and seals
+        // what is left, and its program runs; `--no-strip` packs the image as built.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        s::project app(tmp / "app", {{"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n{}", no_layers)},
+                                     {"src/main.c", "typedef unsigned long u;\nstruct kal_stream { u h; };\nstruct kal_stream kal_stdout(void);\n"
+                                                    "long kal_stream_write(struct kal_stream, const void*, u);\nunsigned long __stack_chk_guard;\n"
+                                                    "__attribute__((noreturn)) void __stack_chk_fail(void) { __builtin_trap(); }\n"
+                                                    "int ok_main(void) { kal_stream_write(kal_stdout(), \"stripped\\n\", 9); return 0; }\n"}});
+        auto r = app.mcpp({"pack", "--target", target, "--mode", "vendored", "--pkg-format", "dir", "-o", (tmp / "stripped").string()});
+        expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
+        const auto image = tmp / "stripped/lib" / host_arch / "app.oke";
+        expect(fatal(fs::exists(image))) << "no packed image\n" << s::text(r);
+        expect(!has_symbol_table(image)) << "the packed image was not stripped";
+        r = app.mcpp({"self", "env", "--target", target, "--format", "json"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto okrun = s::json(r.out)["data"]["tools"]["okrun"].get<std::string>();
+        const auto ran = s::run(okrun, {image.string()});
+        expect(e2e::succeeded(ran) && e2e::contains(ran.out, "stripped")) << "the packed image did not run: " << s::text(ran);
+        r = app.mcpp({"pack", "--target", target, "--mode", "vendored", "--no-strip", "--pkg-format", "dir", "-o", (tmp / "kept").string()});
+        expect(fatal(e2e::succeeded(r))) << "pack --no-strip failed\n" << s::text(r);
+        expect(has_symbol_table(tmp / "kept/lib" / host_arch / "app.oke")) << "--no-strip stripped the image";
     };
 }};
 

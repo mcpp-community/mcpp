@@ -20,6 +20,9 @@
   link command (SPEC-002 §3.12).
 - The compatibility check of a prebuilt package looks at the artifact the build links, not at
   whether any artifact of the package fits the toolchain (SPEC-014 §4.8).
+- A sealed image is no longer stripped by `mcpp pack` after its seal: the package strips what the
+  linker wrote and seals that, for a library as for a program (SPEC-013 §9.3). A stripped image
+  of a shared library package was refused by the loader, and programs were not stripped.
 
 ## [2026.12.24.1] - 2026-12-24
 

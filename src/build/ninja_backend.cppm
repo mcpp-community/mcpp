@@ -374,6 +374,7 @@ import mcpp.build.flags;
 import mcpp.build.hermetic;
 import mcpp.build.runtime_validation;
 import mcpp.runtime.elf;
+import mcpp.build.seal;
 import mcpp.build.compile_commands;
 import mcpp.build.cmdlimits;
 import mcpp.build.advice;
@@ -973,20 +974,6 @@ std::string action_phony_name(std::string_view pkg) {
 // declaring package's. File-scope for the same reason
 // `action_precedes_compilation`/`action_phony_name` are: the emitter and
 // `check_action_ordering` ask the identical question.
-// What a unit's LINK edge writes. Under a platform with seal steps (SPEC-013
-// §4.6) the link writes beneath `obj/platform/` and a `platform_seal` edge
-// publishes the artifact's own name; that edge reads no `$ldflags` and is not a
-// link. File-scope because the emitter and `check_action_ordering` must name the
-// same edge: the guard once took the seal edge for the link and refused every ok
-// image whose graph declares a `prepare` action.
-std::filesystem::path link_edge_output(const BuildPlan& plan, const LinkUnit& lu) {
-    if (plan.platform.fields.link.seal.empty() || lu.kind == LinkUnit::StaticLibrary)
-        return lu.output;
-    auto unsealed = std::filesystem::path("obj/platform") / lu.output.relative_path();
-    unsealed += ".unsealed";
-    return unsealed;
-}
-
 std::set<std::string> packages_with_prepare_actions(const BuildPlan& plan) {
     std::set<std::string> pkgs;
     for (auto const& a : plan.actions)
@@ -2153,20 +2140,16 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             }
         }
     }
-    // The shared artifacts of this plan, which a seal step's `{needed}` names.
-    std::set<std::filesystem::path> sharedOutputs;
-    for (auto const& lu : plan.linkUnits)
-        if (lu.kind == LinkUnit::SharedLibrary) sharedOutputs.insert(lu.output);
     if (platformSeal) {
         // The steps, one per line, words separated by a tab, beside the
         // configuration; their digest is part of the command, so a changed
         // step reseals.
         std::string steps;
-        for (auto const& step : pf.fields.link.seal) {
+        for (auto const& step : seal_steps(plan)) {
             std::string line;
             for (std::size_t i = 0; i < step.size(); ++i) {
                 if (i) line += '\t';
-                line += i == 0 ? platform_program(step[0]) : step[i];
+                line += step[i];
             }
             steps += line + "\n";
         }
@@ -4362,13 +4345,10 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // the shared artifacts it needs named to each, then published (§4.6).
         if (sealUnit) {
             std::string with, withInputs;
-            auto add_needed = [&](const std::filesystem::path& p) {
-                if (!sharedOutputs.contains(p)) return;
-                with += " " + ninja_command_word(p.generic_string());
-                withInputs += " " + escape_ninja_path(p);
-            };
-            for (auto const& o : lu.objects) add_needed(o);
-            for (auto const& o : lu.implicitInputs) add_needed(o);
+            for (auto const& image : seal_of(plan, lu).needed) {
+                with += " " + ninja_command_word(image.generic_string());
+                withInputs += " " + escape_ninja_path(image);
+            }
             append(std::format("build {} : platform_seal {}{}\n",
                                escape_ninja_path(lu.output), escape_ninja_path(unsealed),
                                withInputs.empty() ? std::string{} : " |" + withInputs));

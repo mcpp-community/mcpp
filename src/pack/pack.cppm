@@ -94,6 +94,17 @@ struct LoadedLeg {
     std::filesystem::path artifact;
 };
 
+// An image this build sealed for its platform (SPEC-013 §4.6). A package that
+// strips takes the link's own output, strips it and seals what is left, with
+// the same steps and the same needed images: a sealed image cannot be stripped.
+struct SealedImage {
+    std::filesystem::path                 built;     // the path the build published
+    std::filesystem::path                 unsealed;
+    std::vector<std::vector<std::string>> steps;
+    std::vector<std::string>              needed;    // absolute
+    std::string                           leg;       // empty for the pack's own leg
+};
+
 // What happens when a FORMAT's dependency closure cannot be resolved on this
 // host, as a function of the format alone — never of the reason (a Mach-O
 // program whose loader ignores `LD_TRACE_LOADED_OBJECTS`, or a Windows host
@@ -363,6 +374,8 @@ struct Plan {
     // them: they were compiled from source by this build. Set after
     // `make_plan`, by the caller that holds the build plan.
     std::vector<std::filesystem::path>   graphSharedLibraries;
+    // The sealed images of every leg.
+    std::vector<SealedImage>             sealedImages;
 };
 
 // Does packing `plan` strip anything? The strip decision, AND a format whose
@@ -652,6 +665,7 @@ std::vector<std::string> shared_library_floors(const std::filesystem::path& arti
 module :private;
 
 import mcpp.build.loader_contract;
+import mcpp.build.seal;       // a stripped image is sealed again
 import mcpp.build.stage;      // place_runtime_dlls publishes through the staging primitive
 import mcpp.build.runtime_placement;   // and decides the C++ runtime's names by the plan's rule
 import mcpp.pack.relocate;
@@ -1550,6 +1564,36 @@ void copy_if_exists(const std::filesystem::path& src,
 // to the same relative path beside the staged executable. The build produced
 // every one of them, so a missing file is an error naming it rather than a
 // bundle that silently lacks it.
+// The file a package takes for the image the build published at `built`:
+// that file, or for a sealed image of a package that strips, a copy of the
+// link's output stripped and then sealed. Never the build's own file.
+std::expected<std::filesystem::path, Error>
+loaded_image(const Plan& plan, const std::filesystem::path& built)
+{
+    const auto it = std::ranges::find(plan.sealedImages, built.lexically_normal(),
+                                      &SealedImage::built);
+    if (!plan.strip || it == plan.sealedImages.end()) return built;
+    const auto& image = *it;
+    const auto dir = image.leg.empty() ? plan.projectRoot / "target" / "sealed-pack"
+                                       : plan.projectRoot / "target" / "sealed-pack" / image.leg;
+    const auto out = dir / built.filename();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    ec = mcpp::libs::copy::file(image.unsealed, out);
+    if (ec) return std::unexpected(Error{std::format("copy {} failed: {}",
+                                                     image.unsealed.string(), ec.message())});
+    const auto debugDir = plan.debugDir.empty() || image.leg.empty() ? plan.debugDir
+                                                                     : plan.debugDir / image.leg;
+    // A shared image too: the link's output holds relocation records the seal
+    // discards, and `--strip-unneeded` keeps every symbol they name.
+    auto stripped = mcpp::pack::strip_artifact(out, mcpp::pack::ArtifactShape::Executable,
+                                               plan.stripTools, debugDir);
+    if (!stripped) return std::unexpected(Error{stripped.error()});
+    if (auto r = mcpp::build::apply_seal(image.steps, out, out, image.needed); !r)
+        return std::unexpected(Error{r.error()});
+    return out;
+}
+
 std::expected<void, Error>
 stage_runtime_files(const Plan& plan, const std::filesystem::path& stagedExeDir,
                     const std::filesystem::path& builtExeDir = {})
@@ -1558,9 +1602,11 @@ stage_runtime_files(const Plan& plan, const std::filesystem::path& stagedExeDir,
     // own files beside its own artifact.
     const auto builtDir = builtExeDir.empty() ? plan.builtBinary.parent_path() : builtExeDir;
     for (auto const& rel : plan.opts.runtimeFiles) {
-        const auto src = builtDir / rel;
+        auto src = builtDir / rel;
         const auto dst = stagedExeDir / rel;
         std::error_code ec;
+        if (auto image = loaded_image(plan, src); image) src = std::move(*image);
+        else return std::unexpected(image.error());
         if (!std::filesystem::is_regular_file(src, ec))
             return std::unexpected(Error{std::format(
                 "runtime file '{}' is not beside the built executable (looked at '{}')",
@@ -3001,10 +3047,12 @@ run_loaded(const Plan& plan)
     fs::create_directories(plan.stagingRoot / "bin", ec);
     if (ec) return std::unexpected(Error{std::format(
         "cannot create staging '{}': {}", plan.stagingRoot.string(), ec.message())});
-    auto copy = [&](const fs::path& from, const fs::path& to) -> std::expected<void, Error> {
+    auto copy = [&](const fs::path& built, const fs::path& to) -> std::expected<void, Error> {
+        auto from = loaded_image(plan, built);
+        if (!from) return std::unexpected(from.error());
         fs::create_directories(to.parent_path(), ec);
-        ec = mcpp::libs::copy::file(from, to);
-        if (ec) return std::unexpected(Error{std::format("copy {} failed: {}", from.string(), ec.message())});
+        ec = mcpp::libs::copy::file(*from, to);
+        if (ec) return std::unexpected(Error{std::format("copy {} failed: {}", from->string(), ec.message())});
         return {};
     };
     const bool bundles = plan.opts.mode != Mode::None;
@@ -3027,7 +3075,9 @@ run_loaded(const Plan& plan)
         // another (measured on 2026.10.28.1: an x86-64 program carrying an
         // aarch64 image, runnable on no machine).
         if (plan.opts.mode == Mode::BundleAll && plan.opts.format != Format::SingleFile) {
-            auto packed = carrier_build(plan, { plan.builtBinary, plan.binaryName,
+            auto image = loaded_image(plan, plan.builtBinary);
+            if (!image) return std::unexpected(image.error());
+            auto packed = carrier_build(plan, { *image, plan.binaryName,
                 fs::path(plan.binaryName).stem().string(), std::string(host_system()),
                 arch_of(plan.triple), false });
             if (!packed) return std::unexpected(packed.error());
@@ -4059,6 +4109,11 @@ std::expected<std::vector<std::filesystem::path>, Error> single_file(const Plan&
             if (!n) return std::unexpected(n.error());
             Leg leg{ l.arch, { l.artifact }, {} };
             leg.images.insert(leg.images.end(), n->begin(), n->end());
+            for (auto& file : leg.images) {
+                auto image = detail::loaded_image(plan, file);
+                if (!image) return std::unexpected(image.error());
+                file = std::move(*image);
+            }
             legs.push_back(std::move(leg));
         }
         for (auto& leg : legs) {

@@ -167,6 +167,7 @@ import mcpp.build.distribution;
 import mcpp.build.flags;
 import mcpp.build.ninja;
 import mcpp.build.plan;
+import mcpp.build.seal;
 import mcpp.build.progress;
 import mcpp.config;
 import mcpp.fetcher.progress;
@@ -724,6 +725,24 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
     // tree of several is named after the platform. A single file is made per
     // leg and system.
     std::vector<mcpp::pack::LoadedLeg> loadedLegs;
+    std::vector<mcpp::pack::SealedImage> sealedImages;
+    // What each leg's build sealed, so that stripping can seal again.
+    auto collect_sealed = [&](const mcpp::build::BuildContext& c, const std::string& leg) {
+        auto at = [&](const std::filesystem::path& p) { return (c.outputDir / p).lexically_normal(); };
+        for (auto const& lu : c.plan.linkUnits) {
+            auto seal = mcpp::build::seal_of(c.plan, lu);
+            if (seal.empty()) continue;
+            mcpp::pack::SealedImage image{
+                .built    = at(lu.output),
+                .unsealed = at(mcpp::build::link_edge_output(c.plan, lu)),
+                .steps    = std::move(seal.steps),
+                .leg      = leg,
+            };
+            for (auto const& p : seal.needed) image.needed.push_back(at(p).string());
+            sealedImages.push_back(std::move(image));
+        }
+    };
+    collect_sealed(ctx, {});
     {
         auto t = mcpp::toolchain::triple::parse(ctx.tc.targetTriple);
         const bool loaded = t && t->loader_supplies_os();
@@ -792,6 +811,7 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
                     }
                 if (artifact.empty()) return Refusal{1, about(run, m, std::format(
                     "the {} leg built no '{}'", leg.triple, chosenLu->targetName))};
+                collect_sealed(leg.ctx, leg.triple);
                 auto lt = mcpp::toolchain::triple::parse(leg.triple);
                 mcpp::ui::status("Packed leg", leg.triple);
                 loadedLegs.push_back({ leg.triple, lt ? lt->arch : std::string{}, artifact });
@@ -810,6 +830,7 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
     if (!plan) return Refusal{1, about(run, m, plan.error().message)};
     plan->platform = ctx.plan.platform;
     plan->loadedLegs = std::move(loadedLegs);
+    plan->sealedImages = std::move(sealedImages);
     plan->programStatic = ctx.plan.manifest.buildConfig.linkage == "static";
     plan->linkageName = opts.linkage == mcpp::pack::Linkage::Static ? "static"
                       : opts.linkage == mcpp::pack::Linkage::Shared ? "shared"

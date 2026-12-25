@@ -71,6 +71,11 @@ struct LibraryLeg {
     // reason `archiveTool` is: a fat package's aarch64 leg must not be
     // stripped by the x86_64 host's tool.
     mcpp::pack::StripTools stripTools;
+    // A PLATFORM THAT SEALS ITS IMAGES (SPEC-013 §4.6): the link's own output,
+    // which is stripped in the artifact's place, and the seal put on what
+    // stripping left. Empty where the platform seals nothing.
+    std::filesystem::path unsealed;
+    std::function<std::expected<void, std::string>(const std::filesystem::path&)> seal;
     // What a description for other build systems states of the leg (design
     // 2026-11-27 §3.12.2): the C++ standard library it was built against
     // (`libstdc++`, `libc++`, `msvc-stl`), and whether it holds C++ objects,
@@ -329,7 +334,11 @@ run_library_pack(const LibraryPackPlan& plan)
         }
         auto name = leg.artifact.filename().string();
         auto dst  = plan.stagingRoot / "lib" / leg.triple / name;
-        if (auto r = copy_into(leg.artifact, dst); !r) return std::unexpected(r.error());
+        // A sealed image cannot be stripped: what is stripped is the link's
+        // output, sealed again after step 4.
+        const bool reseal = plan.strip && static_cast<bool>(leg.seal);
+        if (auto r = copy_into(reseal ? leg.unsealed : leg.artifact, dst); !r)
+            return std::unexpected(r.error());
 
         // The import library travels beside the .dll, and it is what the emitted
         // manifest names as the link input. Refused rather than skipped when
@@ -437,7 +446,11 @@ run_library_pack(const LibraryPackPlan& plan)
 
         // 4. Debug information does not travel either — unless asked.
         if (plan.strip) {
-            const auto shape = leg.shared ? mcpp::pack::ArtifactShape::SharedLibrary
+            // A sealed leg is stripped as a program is: the link's output
+            // holds relocation records its seal discards, and
+            // `--strip-unneeded` keeps every symbol they name.
+            const auto shape = reseal     ? mcpp::pack::ArtifactShape::Executable
+                             : leg.shared ? mcpp::pack::ArtifactShape::SharedLibrary
                                           : mcpp::pack::ArtifactShape::StaticArchive;
             // PER LEG, mirroring `lib/<triple>/`. A fat package's legs share an
             // artifact NAME — `libmathkit-shared.so` for both the gnu and the
@@ -460,6 +473,8 @@ run_library_pack(const LibraryPackPlan& plan)
             // of linker stubs with no debug information to remove, and dh_strip
             // makes the same exclusion.
         }
+        if (reseal)
+            if (auto r = leg.seal(dst); !r) return std::unexpected(LibraryPackError{ r.error() });
 
         // 5. A shared library needs BOTH of its names present.
         //
