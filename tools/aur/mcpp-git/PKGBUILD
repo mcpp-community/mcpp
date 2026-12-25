@@ -1,9 +1,10 @@
 # Maintainer: mcpp-community <x.d2learn.org@gmail.com>
 #
 # mcpp-git — mcpp built from the upstream git repository (rolling master),
-# bootstrapped with the prebuilt `mcpp-bin`. Same self-hosted build as
-# `mcpp-m`, but tracks master instead of a pinned release — so it can never
-# lag the index floor (E0006) the way `mcpp-bin` does between releases.
+# bootstrapped with the prebuilt `mcpp-bin`: `mcpp build` of a static native
+# program, not the release's steps `mcpp-m` follows. It tracks master instead
+# of a release, so it can never lag the index floor (E0006) the way `mcpp-bin`
+# does between releases.
 #
 # Rolling master is bleeding-edge: prefer `mcpp-bin` for stable use.
 #
