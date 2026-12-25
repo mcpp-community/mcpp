@@ -346,12 +346,13 @@ int build_and_pack_library(const std::string& targetName,
         return 2;
     }
     const bool dispatched = opts.format == mcpp::pack::Format::Dispatched;
-    // `-o <directory>/`: a dispatched format's products are the provider's,
-    // and each lands below this directory under its own name, as a program's.
-    // The directory is created when the products are placed, after their
-    // existence is verified; a failed pass creates nothing.
+    // `-o <directory>/`: the archive, or each product of a dispatched format,
+    // lands below this directory under its own name, as a program's does. The
+    // directory is created when the file is placed; a failed pass creates
+    // nothing. A tree is the path itself.
     std::filesystem::path outputDir;
-    if (dispatched && !opts.output.empty() && mcpp::pack::output_names_directory(opts.output))
+    if (opts.format != mcpp::pack::Format::Dir && !opts.output.empty()
+        && mcpp::pack::output_names_directory(opts.output))
         outputDir = std::filesystem::path(opts.output);
     std::filesystem::path tree;
     if (opts.format == mcpp::pack::Format::Dir && !opts.output.empty()) {
@@ -1066,7 +1067,7 @@ int build_and_pack_library(const std::string& targetName,
     // Of `--from`, the project's: nothing is written into the package's directory.
     const auto outputRoot = opts.subject ? opts.subject->base : plan.projectRoot;
     plan.stagingRoot = outputRoot / "target" / "dist" / (tree.empty() ? std::filesystem::path(dirName) : tree);
-    plan.archivePath = outputRoot / "target" / "dist"
+    plan.archivePath = (outputDir.empty() || dispatched ? outputRoot / "target" / "dist" : outputDir)
                      / (dirName + (zip ? std::string(".zip")
                                        : std::string(mcpp::pack::compress::tar_extension(
                                              plan.compression.algorithm))));
