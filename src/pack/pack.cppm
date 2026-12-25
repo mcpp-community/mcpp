@@ -1261,6 +1261,15 @@ ldd_parse(const std::filesystem::path& binary,
     return deps;
 }
 
+// AN IMAGE OF OPENKAL, marked by "OPENKAL" in the padding of its `e_ident`: the system's loader refuses
+// it ("nonzero padding in e_ident"), and its bytes follow openkal's own format.
+bool is_openkal_image(const std::filesystem::path& file) {
+    std::array<char, 16> ident{};
+    std::ifstream in(file, std::ios::binary);
+    return in.read(ident.data(), ident.size()) && std::string_view(ident.data(), 4) == "\x7f""ELF"
+        && std::string_view(ident.data() + 9, 7) == "OPENKAL";
+}
+
 // THE LOADER'S CLOSURE OF A PROGRAM AND OF WHAT THE BUILD DEPLOYED BESIDE IT
 // (mcpp#1011). A deployed shared object is preloaded into the program's trace:
 // the loader then resolves its names in the program's process, with the
@@ -1754,6 +1763,10 @@ deployed_objects(const Plan& plan, const std::filesystem::path& program,
         } else if (id.arch != own.arch) {
             continue;
         }
+        // An image beside a program of this system is opened by the program's carrier, not by the system's
+        // loader. It is no root of the closure, and no step edits it: a rewritten search path moves its
+        // segments away from what its placement note describes, and it is then refused (SPEC 12.4).
+        if (is_openkal_image(dir / rel) && !is_openkal_image(program)) continue;
         out.push_back(rel);
     }
     return out;

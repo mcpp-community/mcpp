@@ -34,6 +34,7 @@ std::string image(const std::vector<std::string>& needs = {}) {
     for (const auto& n : needs) entries.emplace_back(1, names.size()), names += n + '\0';
     entries.insert(entries.end(), {{5, 0x200}, {10, names.size()}, {0, 0}});
     bytes.replace(0, 7, "\x7f" "ELF\2\1\1");
+    bytes.replace(9, 7, "OPENKAL");   // as openkal marks an image, which the system's loader refuses
     put(0x10, 3, 2), put(0x12, host_arch == "aarch64" ? 183 : 62, 2), put(0x14, 1, 4), put(0x20, 0x40, 8);
     put(0x34, 0x40, 2), put(0x36, 0x38, 2), put(0x38, 2, 2);
     segment(0x40, 1, 0, 0x200 + names.size());
@@ -161,6 +162,10 @@ E2E interfaces{"interfaces", s::home_fixture, timeout{std::chrono::minutes{10}},
         expect(e2e::contains(r.out, "images: 0, counts: -1")) << s::text(r);
         expect(e2e::contains(s::text(r), "counts 1.0.0  openkal image, beside the program")) << s::text(r);
         expect(beside(app, "libcounts.okso")) << "the image was not placed beside the program";
+        // A pack carries it beside the program, and traces nothing of it: the carrier opens it.
+        r = app.mcpp({"pack", "--mode", "vendored", "--pkg-format", "dir", "-o", (tmp / "packed").string()});
+        expect(e2e::succeeded(r)) << "a program with images beside it was not packed\n" << s::text(r);
+        expect(!s::find_files(tmp / "packed", R"(libcounts\.okso)").empty()) << s::text(r);
 
         // An image that changed is carried anew.
         app.write("mcpp.toml", app_manifest("counts = { path = \"../counts\" }"));
@@ -201,6 +206,17 @@ int main() { std::printf("images: %d, top: %lld, run-time: %lld\n", carrier_imag
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "images: 0,")) << s::text(r);
         for (const auto* name : {"libtop.okso", "libcounts.okso", "libtinyrt.okso"}) expect(beside(app, name)) << name;
+
+        // A pack of the whole closure rewrites the search path of what the system's loader loads, and of no
+        // image: `top`'s names two it needs, and arrives as it was.
+        if (this_system() == "linux") {
+            r = app.mcpp({"pack", "--mode", "self-contained", "--pkg-format", "dir", "-o", (tmp / "whole").string()});
+            expect(e2e::succeeded(r)) << "a program with images beside it was not packed whole\n" << s::text(r);
+            const auto carried = s::find_files(tmp / "whole", R"(libtop\.okso)");
+            expect(!carried.empty()) << s::text(r);
+            if (!carried.empty())
+                expect(s::read_file(carried.front()) == image({"libcounts.okso", "libtinyrt.okso"})) << "pack rewrote an image";
+        }
 
         // The run-time is held to the range that the images state.
         run_time("1.1.0");
