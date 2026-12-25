@@ -5,7 +5,6 @@ export module mcpp.manifest.xlings_tools;
 import std;
 import mcpp.libs.toml;
 import mcpp.manifest.types;
-import mcpp.toolchain.platform;
 
 export namespace mcpp::manifest {
 
@@ -35,70 +34,12 @@ export namespace mcpp::manifest {
 // knows, and `xpkg_platform` is the host in the same vocabulary — an earlier
 // draft of this section hand-rolled both, which is the second copy of a rule
 // this file exists to avoid.
-inline std::string_view host_platform_key() {
-    return mcpp::toolchain::platform::xpkg_platform();
-}
-
-// Split `<scope>:<rest>` on the FIRST colon. xlings writes a namespace this
-// way on a version (`"mcpp": "xim:2026.8.30.2"` in a real subos file) and mcpp
-// additionally accepts it on the key, so one splitter serves both halves.
-inline std::pair<std::string, std::string> split_scope(std::string_view s) {
-    auto pos = s.find(':');
-    if (pos == std::string_view::npos) return {"", std::string(s)};
-    return {std::string(s.substr(0, pos)), std::string(s.substr(pos + 1))};
-}
-
-// Every platform a value speaks for. A plain string yields the single key
-// `"*"`, meaning "on every platform"; an object yields its own keys, canonical
-// (`macos` folded to `macosx`), with `default` kept as itself.
-inline std::expected<std::vector<std::pair<std::string, std::string>>, std::string>
-platform_values(const mcpp::libs::toml::Value& v) {
-    std::vector<std::pair<std::string, std::string>> out;
-    if (v.is_string()) { out.emplace_back("*", v.as_string()); return out; }
-    if (!v.is_table())
-        return std::unexpected(std::string(
-            "expected a string or a { <platform> = \"...\" } table"));
-    for (auto& [k, val] : v.as_table()) {
-        auto canon = k == "default"
-            ? std::optional<std::string_view>("default")
-            : mcpp::toolchain::platform::xpkg_platform_key_for(k);
-        if (!canon)
-            return std::unexpected(std::format(
-                "unknown platform key '{}'; expected one of linux, macosx "
-                "(or macos), windows, default", k));
-        if (!val.is_string())
-            return std::unexpected(std::format("platform key '{}' must be a string", k));
-        out.emplace_back(std::string(*canon), val.as_string());
-    }
-    return out;
-}
-
-// The value that applies on `platform`, or nullopt when the entry is absent
-// there. `"*"` outranks nothing: a plain string is the whole answer.
-inline std::optional<std::string>
-value_for_platform(const std::vector<std::pair<std::string, std::string>>& vals,
-                   std::string_view platform) {
-    // Folded on BOTH sides: a caller may name the host `macos` (mcpp's triple
-    // spelling) while the stored key is already canonical.
-    const std::string_view want =
-        mcpp::toolchain::platform::xpkg_platform_key_for(platform).value_or(platform);
-    auto pick = [&](std::string_view k) -> std::optional<std::string> {
-        for (auto const& [key, v] : vals) if (key == k) return v;
-        return std::nullopt;
-    };
-    if (auto v = pick("*"))    return v;
-    if (auto v = pick(want))   return v;
-    return pick("default");
-}
+std::string_view host_platform_key();
 
 // Retained so the pre-#544 spelling of a `deps` entry keeps parsing while the
 // key is deprecated.
-inline std::expected<std::optional<std::string>, std::string>
-resolve_host_value(const mcpp::libs::toml::Value& v, std::string_view host) {
-    auto vals = platform_values(v);
-    if (!vals) return std::unexpected(vals.error());
-    return value_for_platform(*vals, host);
-}
+std::expected<std::optional<std::string>, std::string>
+resolve_host_value(const mcpp::libs::toml::Value& v, std::string_view host);
 
 // One `[xlings.workspace]` entry, normalised.
 //
@@ -109,17 +50,10 @@ resolve_host_value(const mcpp::libs::toml::Value& v, std::string_view host) {
 struct XlingsEntry {
     std::string ns, target, version;
     // `[<ns>:]<target>[@<version>]` — what `install_packages` is asked for.
-    std::string address() const {
-        std::string a = ns.empty() ? target : ns + ":" + target;
-        if (!version.empty()) a += "@" + version;
-        return a;
-    }
+    std::string address() const;
     // `[<ns>:]<version>` — what the file's `workspace` object carries. A scope
     // qualifies a version, so with no version there is nothing to qualify.
-    std::string pin() const {
-        if (version.empty()) return {};
-        return ns.empty() ? version : ns + ":" + version;
-    }
+    std::string pin() const;
     // The RECOMMENDED authored spelling, which is not the same thing as the
     // materialised one. A manifest names a package and then says which version
     // of it, so the namespace belongs to the package and rides the key:
@@ -130,23 +64,13 @@ struct XlingsEntry {
     // because a `.xlings.json` key is an xvm target and the scope there
     // qualifies the version. Two vocabularies, one entry; mcpp suggests the
     // one an author writes.
-    std::string authored_line() const {
-        auto key = ns.empty() ? target : std::format("\"{}:{}\"", ns, target);
-        return std::format("{} = \"{}\"", key, version);
-    }
+    std::string authored_line() const;
 };
 
 // The inverse: `[<ns>:]<target>[@<version>]` back into its parts. Used by the
 // `deps` compatibility path, which receives an address and has to say what the
 // equivalent `[xlings.workspace]` line is — and to compare it against one.
-inline XlingsEntry parse_address(std::string_view address) {
-    auto at = address.find('@');
-    auto head = at == std::string_view::npos ? address : address.substr(0, at);
-    auto version = at == std::string_view::npos ? std::string_view{}
-                                                : address.substr(at + 1);
-    auto [ns, target] = split_scope(head);
-    return XlingsEntry{ ns, target, std::string(version) };
-}
+XlingsEntry parse_address(std::string_view address);
 
 // An entry's value, split into the part that names a version and the tier that
 // part belongs to.
@@ -171,7 +95,90 @@ struct WhenSplit {
     bool                           onRequest = false;
 };
 
-inline std::expected<ToolWhen, std::string> parse_when(std::string_view w) {
+std::expected<WhenSplit, std::string> split_when(const mcpp::libs::toml::Value& v);
+
+// Combine the two halves a namespace may be written on. Both may carry it;
+// disagreeing is an error rather than a precedence rule, because a precedence
+// rule would make one of the two spellings silently ineffective.
+std::expected<XlingsEntry, std::string> make_xlings_entry(std::string_view key, std::string_view value);
+
+// `[xlings.dependencies]` (or `[xlings.workspace]`, its earlier name), named `where` in what it
+// says: the packages the project uses, each with the version it uses it at.
+std::expected<void, std::string>
+read_xlings_packages(const mcpp::libs::toml::Table& table, std::string_view where, XlingsConfig& out);
+
+// `[feature-xlings.<feature>]`, each the same table for one feature of `m`, whose features are
+// read before it.
+std::expected<void, std::string>
+read_feature_xlings(const mcpp::libs::toml::Table& features, Manifest& m);
+
+} // namespace mcpp::manifest
+
+module :private;
+
+import mcpp.toolchain.platform;
+
+namespace mcpp::manifest {
+
+std::string_view host_platform_key() {
+    return mcpp::toolchain::platform::xpkg_platform();
+}
+
+namespace {
+
+// Split `<scope>:<rest>` on the FIRST colon. xlings writes a namespace this
+// way on a version (`"mcpp": "xim:2026.8.30.2"` in a real subos file) and mcpp
+// additionally accepts it on the key, so one splitter serves both halves.
+std::pair<std::string, std::string> split_scope(std::string_view s) {
+    auto pos = s.find(':');
+    if (pos == std::string_view::npos) return {"", std::string(s)};
+    return {std::string(s.substr(0, pos)), std::string(s.substr(pos + 1))};
+}
+
+// Every platform a value speaks for. A plain string yields the single key
+// `"*"`, meaning "on every platform"; an object yields its own keys, canonical
+// (`macos` folded to `macosx`), with `default` kept as itself.
+std::expected<std::vector<std::pair<std::string, std::string>>, std::string>
+platform_values(const mcpp::libs::toml::Value& v) {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (v.is_string()) { out.emplace_back("*", v.as_string()); return out; }
+    if (!v.is_table())
+        return std::unexpected(std::string(
+            "expected a string or a { <platform> = \"...\" } table"));
+    for (auto& [k, val] : v.as_table()) {
+        auto canon = k == "default"
+            ? std::optional<std::string_view>("default")
+            : mcpp::toolchain::platform::xpkg_platform_key_for(k);
+        if (!canon)
+            return std::unexpected(std::format(
+                "unknown platform key '{}'; expected one of linux, macosx "
+                "(or macos), windows, default", k));
+        if (!val.is_string())
+            return std::unexpected(std::format("platform key '{}' must be a string", k));
+        out.emplace_back(std::string(*canon), val.as_string());
+    }
+    return out;
+}
+
+// The value that applies on `platform`, or nullopt when the entry is absent
+// there. `"*"` outranks nothing: a plain string is the whole answer.
+std::optional<std::string>
+value_for_platform(const std::vector<std::pair<std::string, std::string>>& vals,
+                   std::string_view platform) {
+    // Folded on BOTH sides: a caller may name the host `macos` (mcpp's triple
+    // spelling) while the stored key is already canonical.
+    const std::string_view want =
+        mcpp::toolchain::platform::xpkg_platform_key_for(platform).value_or(platform);
+    auto pick = [&](std::string_view k) -> std::optional<std::string> {
+        for (auto const& [key, v] : vals) if (key == k) return v;
+        return std::nullopt;
+    };
+    if (auto v = pick("*"))    return v;
+    if (auto v = pick(want))   return v;
+    return pick("default");
+}
+
+std::expected<ToolWhen, std::string> parse_when(std::string_view w) {
     if (w == "build")  return ToolWhen::Build;
     if (w == "run")    return ToolWhen::Run;
     if (w == "dev")    return ToolWhen::Dev;
@@ -181,7 +188,41 @@ inline std::expected<ToolWhen, std::string> parse_when(std::string_view w) {
         "(omit it for the default, which is every build)", w));
 }
 
-inline std::expected<WhenSplit, std::string>
+} // namespace
+
+std::expected<std::optional<std::string>, std::string>
+resolve_host_value(const mcpp::libs::toml::Value& v, std::string_view host) {
+    auto vals = platform_values(v);
+    if (!vals) return std::unexpected(vals.error());
+    return value_for_platform(*vals, host);
+}
+
+std::string XlingsEntry::address() const {
+    std::string a = ns.empty() ? target : ns + ":" + target;
+    if (!version.empty()) a += "@" + version;
+    return a;
+}
+
+std::string XlingsEntry::pin() const {
+    if (version.empty()) return {};
+    return ns.empty() ? version : ns + ":" + version;
+}
+
+std::string XlingsEntry::authored_line() const {
+    auto key = ns.empty() ? target : std::format("\"{}:{}\"", ns, target);
+    return std::format("{} = \"{}\"", key, version);
+}
+
+XlingsEntry parse_address(std::string_view address) {
+    auto at = address.find('@');
+    auto head = at == std::string_view::npos ? address : address.substr(0, at);
+    auto version = at == std::string_view::npos ? std::string_view{}
+                                                : address.substr(at + 1);
+    auto [ns, target] = split_scope(head);
+    return XlingsEntry{ ns, target, std::string(version) };
+}
+
+std::expected<WhenSplit, std::string>
 split_when(const mcpp::libs::toml::Value& v) {
     if (!v.is_table()) return WhenSplit{ &v, ToolWhen::Always };
     const auto& t = v.as_table();
@@ -226,10 +267,7 @@ split_when(const mcpp::libs::toml::Value& v) {
     return out;
 }
 
-// Combine the two halves a namespace may be written on. Both may carry it;
-// disagreeing is an error rather than a precedence rule, because a precedence
-// rule would make one of the two spellings silently ineffective.
-inline std::expected<XlingsEntry, std::string>
+std::expected<XlingsEntry, std::string>
 make_xlings_entry(std::string_view key, std::string_view value) {
     auto [keyNs, target] = split_scope(key);
     auto [valNs, version] = split_scope(value);
@@ -241,22 +279,6 @@ make_xlings_entry(std::string_view key, std::string_view value) {
             "write it once", keyNs, valNs));
     return XlingsEntry{ keyNs.empty() ? valNs : keyNs, target, version };
 }
-
-// `[xlings.dependencies]` (or `[xlings.workspace]`, its earlier name), named `where` in what it
-// says: the packages the project uses, each with the version it uses it at.
-std::expected<void, std::string>
-read_xlings_packages(const mcpp::libs::toml::Table& table, std::string_view where, XlingsConfig& out);
-
-// `[feature-xlings.<feature>]`, each the same table for one feature of `m`, whose features are
-// read before it.
-std::expected<void, std::string>
-read_feature_xlings(const mcpp::libs::toml::Table& features, Manifest& m);
-
-} // namespace mcpp::manifest
-
-module :private;
-
-namespace mcpp::manifest {
 
 namespace {
 
