@@ -1645,6 +1645,36 @@ version="$1"; stage="$2"; out="$3"
         expect(fatal(failed(r))) << "two toolchains of one C++ library were packed\n" << s::text(r);
         expect(e2e::contains(s::text(r), "cannot choose between the two libraries")) << s::text(r);
     };
+    "the shared form of each C++ library is loaded from the directory of its own leg"_test[s::gcc][s::llvm] = [] {
+        // SPEC-014 §4.8: two C++ libraries of one triple give two shared libraries of one file name,
+        // so each leg states its own run-time search directory, which is searched before the list
+        // of every target. That list keeps both, for an mcpp that reads no other.
+        const auto tmp = s::case_dir();
+        const auto gcc = std::format("gcc@{}", s::gcc_version());
+        const auto llvm = std::format("llvm@{}", s::llvm_version());
+        s::project lib{tmp / "mathkit", {{"mcpp.toml", std::format("[package]\nname    = \"mathkit\"\nversion = \"0.1.0\"\n\n"
+                                                      "[targets.mathkit]\nkind = \"lib\"\n\n[pack]\nlinkage = [\"static\", \"shared\"]\n"
+                                                      "toolchains = [\"{}\", \"{}\"]\n", gcc, llvm)},
+                                         {"src/mathkit.cppm", "export module mathkit;\nimport std;\nexport namespace mk { std::size_t length(const std::string& s); }\n"},
+                                         {"src/impl.cpp", "module mathkit;\nnamespace mk { std::size_t length(const std::string& s) { return s.size(); } }\n"}}};
+        const auto r = lib.mcpp({"pack", "mathkit", "--pkg-format", "dir", "-o", (tmp / "fat").string()});
+        expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
+        const auto written = s::read_file(tmp / "fat/mcpp.toml");
+        expect(e2e::contains(written, "\n[runtime]\nruntime_search_dirs = [")) << written;
+        for (auto const* dir : {"libstdcxx", "libcxx"})
+            expect(e2e::contains(written, std::format("runtime_search_dirs = [\"lib/x86_64-linux-gnu/{}/shared\"]", dir))) << written;
+
+        const std::string main = "import std;\nimport mathkit;\nint main() { std::println(\"length={}\", mk::length(\"openkal\")); }\n";
+        for (auto const& [dir, toolchain] : {std::pair{"by-gcc", gcc}, std::pair{"by-llvm", llvm}}) {
+            s::project app{tmp / dir, {{"mcpp.toml", "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n[dependencies]\n"
+                                                     "mathkit = { path = \"../fat\", linkage = \"shared\" }\n"},
+                                       {"src/main.cpp", main}}};
+            const auto built = app.mcpp({"run", "--toolchain", toolchain});
+            expect(fatal(e2e::succeeded(built))) << toolchain << "\n" << s::text(built);
+            expect(e2e::contains(s::text(built), "length=7")) << s::text(built);
+            expect(std::ranges::contains(program_needs(app, "use"), std::string("libmathkit.so"))) << s::text(built);
+        }
+    };
     "[pack] features and targets are the pack's, and its options state over them"_test[s::gcc] = [] {
         const auto tmp = s::case_dir();
         s::project lib{tmp / "answer", {{"mcpp.toml", "[package]\nname    = \"answer\"\nversion = \"0.1.0\"\n\n"

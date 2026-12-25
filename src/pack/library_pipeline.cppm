@@ -79,6 +79,7 @@ import mcpp.build.seal;
 import mcpp.pack.stage_tree;
 import mcpp.pack.dispatch;
 import mcpp.fetcher.progress;
+import mcpp.libs.toml;
 import mcpp.toolchain.model;
 import mcpp.toolchain.apple_sdk;   // the deployment target a leg requires
 import mcpp.pack.digest;
@@ -120,21 +121,33 @@ const mcpp::modgraph::SourceUnit* root_unit_of(const mcpp::modgraph::Graph& g,
 // platform supplied is not one of them either: the consumer's platform supplies
 // it, and a package that named it made a second supplier of the layer (design
 // 2026-12-25, M16).
-std::vector<std::pair<std::string, std::string>>
+std::vector<mcpp::pack::LibraryDependency>
 publishable_dependencies(const mcpp::manifest::Manifest& m)
 {
-    std::vector<std::pair<std::string, std::string>> out;
+    const auto quoted = [](std::string_view text) { return mcpp::libs::toml::escape_string(text); };
+    std::vector<mcpp::pack::LibraryDependency> out;
     for (auto const& [k, v] : m.dependencies) {
         if (v.version.empty() || v.platformSupplied) continue;
-        out.emplace_back(k, v.version);
+        // The version alone, or the table that also states the features the build asked.
+        std::string value = quoted(v.version);
+        if (!v.features.empty() || !v.defaultFeatures) {
+            std::string features;
+            for (auto const& f : v.features) features += (features.empty() ? "" : ", ") + quoted(f);
+            value = std::format("{{ version = {}{}{} }}", value,
+                features.empty() ? std::string{} : std::format(", features = [{}]", features),
+                v.defaultFeatures ? "" : ", default-features = false");
+        }
+        out.push_back({ .key = k, .version = v.version, .value = std::move(value),
+                        .name = v.shortName.empty() ? k : v.shortName, .isPrivate = v.visibility == "private" });
     }
     return out;
 }
 
 // What a consumer lacks of the dependencies the package cannot name: the code of
 // one that has any, where the library is an archive, and the modules of one that
-// the published interface imports, in either form.
-void report_unnamed(const mcpp::build::BuildContext& ctx, const InterfaceClosure& interface, bool archive) {
+// the published interface imports, in either form. SAID holds those already named.
+void report_unnamed(const mcpp::build::BuildContext& ctx, const InterfaceClosure& interface, bool archive,
+                    std::set<std::string>& said) {
     std::set<std::string> imported;
     for (auto const& u : ctx.graph.units) {
         if (!std::ranges::contains(interface.published, u.path)) continue;
@@ -145,7 +158,7 @@ void report_unnamed(const mcpp::build::BuildContext& ctx, const InterfaceClosure
     for (auto const& name : ctx.published.unnamed) {
         const bool modules = imported.contains(name);
         const bool code = archive && std::ranges::any_of(ctx.graph.units, [&](auto const& u) { return u.packageName == name; });
-        if (!modules && !code) continue;
+        if ((!modules && !code) || !said.insert(name).second) continue;
         mcpp::diag::report(mcpp::diag::Severity::Warning, "pack/dependency-not-named",
             std::format("the package does not name {}, which this build reaches by a path or a revision", name),
             std::format("a consumer of the package lacks its {}", modules && code ? "modules and its code" : modules ? "modules" : "code"),
@@ -363,6 +376,7 @@ int build_and_pack_library(const std::string& targetName,
 
     InterfaceClosure closure;
     bool             haveClosure = false;
+    std::set<std::string> unnamedSaid;
     bool             warnedUnshipped = false;   // #734 E6 W2, once per pack
     std::string      firstTriple;
     // `[package] platforms` — the support CLAIM, read once. Checked against the
@@ -817,16 +831,6 @@ int build_and_pack_library(const std::string& targetName,
             plan.targetName   = targetName;
             plan.cxxRuntime   = ctx->manifest.buildConfig.cxxRuntime;
             declaredPlatforms = ctx->manifest.package.platforms;
-            plan.dependencies = publishable_dependencies(ctx->manifest);
-            report_unnamed(*ctx, closure, !shared);
-            // What a `.cps` names of each dependency: the component its own
-            // description has (its name), and whether the package's interface
-            // shows it (design 2026-11-27 §3.12.2 one).
-            for (auto const& [dep, _] : plan.dependencies) {
-                auto const& spec = ctx->manifest.dependencies.at(dep);
-                plan.dependencyNames[dep] = spec.shortName.empty() ? dep : spec.shortName;
-                if (spec.visibility == "private") plan.privateDependencies.insert(dep);
-            }
             if (ctx->manifest.packConfig.descriptions)
                 plan.descriptions = *ctx->manifest.packConfig.descriptions;
             // A tree named by path: what the description says, and what an
@@ -860,11 +864,6 @@ int build_and_pack_library(const std::string& targetName,
                               plan.packageVersion);
             if (opts.subject) plan.sourceSha256 = opts.subject->sha256;
             plan.features = ctx->published.features;
-            for (auto const& [dep, stated] : plan.dependencies) {
-                auto at = ctx->resolvedVersions.find(dep);
-                plan.builtWith.push_back(std::format("{}@{}", dep,
-                    at != ctx->resolvedVersions.end() ? at->second : stated));
-            }
             for (auto const& u : ctx->graph.units)
                 if (u.provides && u.provides->logicalName.find(':') == std::string::npos
                     && u.packageName == qualifiedPackage)
@@ -916,6 +915,13 @@ int build_and_pack_library(const std::string& targetName,
                 return 1;
             }
             leg->provides = mcpp::pack::distribution::interfaces_stated(*said);
+        }
+        report_unnamed(*ctx, closure, !shared, unnamedSaid);
+        leg->dependencies = publishable_dependencies(ctx->manifest);
+        for (auto const& d : leg->dependencies) {
+            auto at = ctx->resolvedVersions.find(d.key);
+            leg->builtWith.push_back(std::format("{}@{}", d.key,
+                at != ctx->resolvedVersions.end() ? at->second : d.version));
         }
         const auto artifact = leg->artifact;
         plan.legs.push_back(std::move(*leg));

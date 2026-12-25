@@ -5375,7 +5375,10 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 if (auto f = rt.find("frameworks"); f != rt.end() && f->second.is_array())
                     for (auto& v : f->second.as_array())
                         if (v.is_string()) cc.frameworks.push_back(v.as_string());
-                // Three keys, and therefore a fourth key is a typo. The sweep over
+                if (auto f = rt.find("runtime_search_dirs"); f != rt.end() && f->second.is_array())
+                    for (auto& v : f->second.as_array())
+                        if (v.is_string()) cc.runtimeSearchDirs.emplace_back(v.as_string());
+                // Four keys, and therefore a fifth key is a typo. The sweep over
                 // `[target.<pred>]` above cannot reach here: it skips tables,
                 // because tables are its conditional channel — so this table's
                 // own keys were swept by nothing.
@@ -5386,7 +5389,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 // and had drifted from both others, so the only spelling that
                 // turned the feature on was the one reported as unsupported.
                 static constexpr std::string_view kKnownCondRuntimeKeys[] = {
-                    "frameworks", "libraries", "link_library_dirs",
+                    "frameworks", "libraries", "link_library_dirs", "runtime_search_dirs",
                 };
                 for (auto& [rk, _] : rt) {
                     if (std::ranges::find(kKnownCondRuntimeKeys, rk)

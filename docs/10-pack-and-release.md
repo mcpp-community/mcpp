@@ -999,8 +999,8 @@ input's.
 
 Library packages merge as well (2026.12.26.1+): each input states its own legs
 in `mcpp.toml`, and the result states all of them, as one pack of those legs
-does. A leg comes from the input that holds it; the interface, the dependencies
-and the source are the same in every input. What cannot be united is refused by
+does. A leg comes from the input that holds it, with its own dependencies; the
+interface and the source are the same in every input. What cannot be united is refused by
 name: two different interfaces, one leg twice with different bytes, two
 versions, or a leg stated with different facts. The order of the inputs changes
 nothing. This joins, for example, a system's library with openkal images built

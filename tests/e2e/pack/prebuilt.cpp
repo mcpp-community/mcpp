@@ -251,6 +251,77 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         expect(fs::is_directory(payload / "lib")) << s::text(r);
     };
 
+    "a dependency only one leg has is stated for its target, and a consumer of that leg resolves and checks it"_test[s::gcc][s::musl][s::fresh_sandbox] = [] {
+        // SPEC-014 §4.8 and §4.11: `cdlib` needs `helper` on musl alone. The package states it for the
+        // musl leg's target, and the version that leg was made with in the leg's table.
+        auto f = make_fixture();
+        f.index.write("pkgs/c/compat.cdlib.lua", entry("cdlib", "xim:cdlib@1.0.0"));
+        f.index.write("pkgs/c/compat.helper.lua", entry("helper", ""));
+        const std::vector<std::pair<std::string, std::string>> added{
+            {"compat.helper/1.0.0/mcpp.toml",
+             "[package]\nnamespace = \"compat\"\nname    = \"helper\"\nversion = \"1.0.0\"\n\n[targets.helper]\nkind = \"lib\"\n"},
+            {"compat.helper/1.0.0/src/helper.c", "int helper_value(void) { return 2; }\n"},
+            {"compat.cdlib/1.0.0/mcpp.toml",
+             "[package]\nnamespace = \"compat\"\nname    = \"cdlib\"\nversion = \"1.0.0\"\n\n[targets.cdlib]\nkind = \"lib\"\n\n"
+             "[target.'cfg(env = \"musl\")'.dependencies]\ncompat.helper = \"1.0.0\"\n\n"
+             "[target.'cfg(env = \"musl\")'.build]\ncflags = [\"-DWITH_HELPER\"]\n"},
+            {"compat.cdlib/1.0.0/src/cdlib.c",
+             "#ifdef WITH_HELPER\nint helper_value(void);\nint cd_value(void) { return 5 + helper_value(); }\n"
+             "#else\nint cd_value(void) { return 7; }\n#endif\n"},
+        };
+        const auto add_sources = [&](s::project& p) {
+            for (auto const& [path, text] : added) p.write(".mcpp/.xlings/data/xpkgs/" + path, text);
+        };
+        add_sources(f.here);
+        const auto out = f.package("cdlib");
+        fs::create_directories(out.parent_path());
+        const auto packed = f.here.mcpp({"pack", "--from", "compat.cdlib@1.0.0", "--target", "x86_64-linux-musl",
+                                         "--target", "x86_64-linux-gnu", "--pkg-format", "dir", "-o", out.string()},
+                                        f.options());
+        expect(fatal(e2e::succeeded(packed))) << "pack failed\n" << s::text(packed);
+        const auto manifest = s::read_file(out / "mcpp.toml");
+        expect(!e2e::contains(manifest, "\n[dependencies]\n")) << manifest;
+        expect(e2e::contains(manifest, "env = \"musl\"))'.dependencies]\ncompat.helper = \"1.0.0\"\n")) << manifest;
+        expect(e2e::contains(manifest, "dependencies = [\"compat.helper@1.0.0\"]")) << manifest;
+
+        const auto uses = [&](std::string_view name, std::string_view dependency) {
+            s::project app{f.tmp / name, {
+                {"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[indices]\n"
+                                          "compat = {{ path = \"../index\" }}\n\n[targets.app]\nkind = \"bin\"\n"
+                                          "main = \"src/main.c\"\n\n[dependencies]\n{}\n", dependency)},
+                {"src/main.c", "int cd_value(void);\nint main(void) { return cd_value() == 7 ? 0 : 1; }\n"}}};
+            add_sources(app);
+            return app;
+        };
+        const auto built = [&](s::project& app, std::string_view target) {
+            app.remove("target");
+            const auto r = app.mcpp({"run", "--target", std::string(target)}, f.options());
+            expect(e2e::succeeded(r)) << target << "\n" << s::text(r);
+            return s::text(r);
+        };
+        auto asked = uses("asked", "compat.cdlib = { version = \"1.0.0\", try-prebuilt = true }");
+        for (std::string_view target : {"x86_64-linux-musl", "x86_64-linux-gnu"}) {
+            const auto said = built(asked, target);
+            expect(s::has_line(said, R"(Prebuilt cdlib 1\.0\.0  native)")) << said;
+            expect(!linked_from_source(asked, "cdlib")) << said;
+            expect(linked_from_source(asked, "helper") == target.ends_with("musl")) << said;
+        }
+        auto taken = uses("taken", std::format("compat.cdlib = {{ path = \"{}\" }}", out.generic_string()));
+        built(taken, "x86_64-linux-musl");
+        expect(linked_from_source(taken, "helper"));
+        built(taken, "x86_64-linux-gnu");
+        expect(!linked_from_source(taken, "helper"));
+        auto source = uses("from-source", "compat.cdlib = \"1.0.0\"");
+        built(source, "x86_64-linux-musl");
+
+        // The leg's own version is checked by the consumer of that leg, and by no other.
+        restate(f, "cdlib", "dependencies = ", "dependencies = [\"compat.helper@1.1.0\"]");
+        const auto musl = built(asked, "x86_64-linux-musl");
+        expect(s::has_line(musl, R"(Source cdlib 1\.0\.0  the prebuilt was made with compat\.helper 1\.1\.0, this build has 1\.0\.0$)")) << musl;
+        const auto gnu = built(asked, "x86_64-linux-gnu");
+        expect(s::has_line(gnu, R"(Prebuilt cdlib 1\.0\.0  native)")) << gnu;
+    };
+
     "a library package that does not serve the build is built from source, and the build says why"_test[s::gcc][s::fresh_sandbox] = [] {
         const auto f = make_fixture();
         const auto original = s::read_file(f.package("text") / "mcpp.toml");

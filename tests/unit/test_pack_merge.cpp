@@ -159,9 +159,87 @@ UTest what_cannot_be_united{"PackMerge/WhatDiffersIsRefusedByName", [] {
     other = native;
     other.builtBy = "2027.1.1.1";
     says(other, "different mcpp versions");
+    // One leg described twice states one set of dependencies.
     other = native;
-    other.dependencies = {{"compat.base", "1.0.0"}};
-    says(other, "different packages");
+    other.legs.front().dependencies = {{"compat.base", "\"1.0.0\""}};
+    says(other, "other dependencies of");
+}};
+
+PackageLeg with_dependencies(PackageLeg l, std::vector<std::pair<std::string, std::string>> named) {
+    for (auto const& [name, version] : named) {
+        l.dependencies.push_back({name, "\"" + version + "\""});
+        l.builtWith.push_back(name + "@" + version);
+    }
+    return l;
+}
+
+// `[target.'cfg(env = "musl")'.dependencies]` of a source: the musl leg has one dependency
+// more. What every leg has is stated once; the rest is stated for the leg's target, in
+// whichever order the legs were built.
+UTest dependencies_of_one_leg{"PackMerge/WhatOnlySomeLegsHaveIsStatedForTheirTargets", [] {
+    const auto gnu = with_dependencies(leg("x86_64-linux-gnu", "libz.a", false), {{"compat.base", "1.0.0"}});
+    const auto musl = with_dependencies(leg("x86_64-linux-musl", "libz.a", false),
+                                        {{"compat.base", "1.0.0"}, {"compat.helper", "2.0.0"}});
+    const std::string table =
+        "[target.'cfg(all(arch = \"x86_64\", os = \"linux\", env = \"musl\"))'.dependencies]\n"
+        "compat.helper = \"2.0.0\"\n";
+    for (auto const& legs : {std::vector{gnu, musl}, std::vector{musl, gnu}}) {
+        const auto text = emit(doc(legs));
+        expect(text.contains("[dependencies]\ncompat.base = \"1.0.0\"\n\n")) << text;
+        expect(text.contains(table)) << text;
+        expect(text.find(".dependencies]") == text.rfind(".dependencies]")) << text;
+        expect(text.contains("dependencies  = [\"compat.base@1.0.0\"]")) << text;
+        const auto at = text.find("[distribution.legs.\"x86_64-linux-musl\"]");
+        expect(fatal(at != std::string::npos)) << text;
+        expect(text.substr(at).contains("dependencies = [\"compat.helper@2.0.0\"]")) << text;
+        auto m = mcpp::manifest::parse_string(text);
+        expect(fatal(m.has_value())) << text;
+        auto const* leg_ = m->distribution.leg("x86_64-linux-musl");
+        expect(fatal(leg_ != nullptr));
+        expect(leg_->dependencies == std::vector<std::string>{"compat.helper@2.0.0"});
+        expect(m->distribution.dependencies == std::vector<std::string>{"compat.base@1.0.0"});
+    }
+    // Two packs of one leg each are one pack of both, whatever they are named in.
+    const auto one = emit(doc({gnu, musl}));
+    const auto a = emit(doc({gnu})), b = emit(doc({musl}));
+    expect(merged({{"gnu", a}, {"musl", b}}) == one) << merged({{"gnu", a}, {"musl", b}}) << "---\n" << one;
+    expect(merged({{"musl", b}, {"gnu", a}}) == one);
+}};
+
+// Another requirement of one name in another leg is stated for each.
+UTest another_requirement_in_another_leg{"PackMerge/AnotherRequirementIsStatedForEachTarget", [] {
+    const auto gnu = with_dependencies(leg("x86_64-linux-gnu", "libz.a", false), {{"compat.base", "1.0.0"}});
+    const auto musl = with_dependencies(leg("x86_64-linux-musl", "libz.a", false), {{"compat.base", "2.0.0"}});
+    const auto text = emit(doc({gnu, musl}));
+    expect(!text.contains("\n[dependencies]\n")) << text;
+    expect(text.contains("env = \"gnu\"))'.dependencies]\ncompat.base = \"1.0.0\"\n")) << text;
+    expect(text.contains("env = \"musl\"))'.dependencies]\ncompat.base = \"2.0.0\"\n")) << text;
+    expect(text.contains("dependencies  = []")) << text;
+    expect(merged({{"gnu", emit(doc({gnu}))}, {"musl", emit(doc({musl}))}}) == text);
+}};
+
+// Two C++ libraries for one triple: each leg searches its own shared library, and no
+// condition on a layer selects a dependency, so their target has one table.
+UTest two_cxx_libraries{"PackMerge/TwoCxxLibrariesSearchTheirOwnDirectories", [] {
+    std::vector<PackageLeg> legs;
+    for (auto const& [dir, abi] : {std::pair{"libstdcxx", "libstdc++"}, {"libcxx", "libc++"}}) {
+        auto a = leg("x86_64-linux-gnu", "libz.a", false);
+        auto b = leg("x86_64-linux-gnu", "libz.so", true, true);
+        for (auto* l : {&a, &b}) {
+            l->dir = std::string("x86_64-linux-gnu/") + dir;
+            l->cxxAbi = abi;
+        }
+        legs.push_back(with_dependencies(a, {{"compat.base", "1.0.0"}}));
+        legs.push_back(with_dependencies(b, {{"compat.base", "1.0.0"}}));
+    }
+    const auto text = emit(doc(legs));
+    for (std::string dir : {"libstdcxx", "libcxx"})
+        expect(text.contains("runtime_search_dirs = [\"lib/x86_64-linux-gnu/" + dir + "/shared\"]")) << text;
+    // The list of every target keeps both, for an mcpp that reads no other.
+    expect(text.contains("[runtime]\nruntime_search_dirs = [\"lib/x86_64-linux-gnu/libstdcxx/shared\", "
+                         "\"lib/x86_64-linux-gnu/libcxx/shared\"]")) << text;
+    expect(text.contains("[dependencies]\ncompat.base = \"1.0.0\"\n")) << text;
+    expect(!text.contains(".dependencies]")) << text;
 }};
 
 UTest the_packages_themselves{"PackMerge/LibraryPackagesShareWhatEveryLegShares", [] {

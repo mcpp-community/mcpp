@@ -1950,8 +1950,10 @@ provider = "acme.widget-runtime@2.0.0"
 这张表里一个不受支持的键会**被报告并被忽略**，消息会列出它核对过的
 那些键。一个 `[runtime.<capability>]` 子表是一处提供者覆盖，不是一个
 键，所以不会被扫入。同样的规则适用于 `[target.<predicate>.runtime]`，
-它的词汇是 `libraries`、`link_library_dirs` 与 `frameworks`
-（mcpp 2026.9.12.3+）（[22 —— 目标侧](22-target-side.md)）。那张表上的
+它的词汇是 `libraries`、`link_library_dirs`、`frameworks`（mcpp 2026.9.12.3+）与
+`runtime_search_dirs`（mcpp 2026.12.26.1+）（[22 —— 目标侧](22-target-side.md)）。那张表上的
+`runtime_search_dirs` 排在顶层列表之前搜索，是该目标自己的运行时目录，含两种 C++ 标准库的库包就这样写出
+（[12](12-binary-distribution.md)）。那张表上的
 `frameworks` 会追加在顶层列表之后，只在 Mach-O 各行上渲染
 `-framework <name>`，在其它行上什么都不渲染——这是一份 manifest 在
 某个 framework 只存在于 iOS 而不存在于 macOS（或反过来）时要用的键：

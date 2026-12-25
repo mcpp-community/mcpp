@@ -395,6 +395,9 @@ lib/x86_64-linux-gnu/libcxx/libmathkit.a
 ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
 ```
 
+两者的共享形式文件名相同，因此每条腿在 `[target.<selector>.runtime] runtime_search_dirs` 写出自己的目录，
+它排在最前搜索：链接共享库的程序载入它自己那种 C++ 标准库的一份。2026.12.26.1 之前的 mcpp 只读顶层列表，找到的是第一份。
+
 同一 C++ 标准库的两个工具链被拒绝：消费方的构建无法在两者之间选择。标准库较旧的
 那个工具链的构建能被更多消费方接受。
 
@@ -425,6 +428,11 @@ ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
 [dependencies]
 "compat.zlib" = "1.3.2"
 ```
+
+每条腿都有的依赖写在这里。只有部分腿有的依赖（例如源码写了 `[target.'cfg(env = "musl")'.dependencies]`
+时的 musl 腿）写在这些腿的目标的 `[target.<selector>.dependencies]`，只有某条腿制作时用到的版本写在它的
+`[distribution.legs]` 表。两条腿中要求或 feature 不同的同一依赖分别写出。要求了 feature 或
+`default-features = false` 的依赖以带这些键的表写出（mcpp 2026.12.26.1+）。
 
 `path` 与 `git` 的来源不被记录：它们指向发布者自己的磁盘或一个提交，原样重新发布出去，
 等于把一个在消费方机器上含义完全不同的地址交给了对方。这样的依赖在旁边写出版本时，以该版本

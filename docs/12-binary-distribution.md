@@ -484,6 +484,11 @@ lib/x86_64-linux-gnu/libcxx/libmathkit.a
 ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
 ```
 
+The shared forms of the two have one file name, so each leg states its own
+directory in `[target.<selector>.runtime] runtime_search_dirs`, which is searched
+first: a program that links the shared library loads that of its own C++ library.
+An mcpp before 2026.12.26.1 reads the top-level list alone, and finds the first.
+
 Two toolchains of one C++ library are refused: a consumer's build could not
 choose between them. The toolchain of the older library is the one whose build
 more consumers accept.
@@ -522,6 +527,14 @@ records them and the consumer resolves them:
 [dependencies]
 "compat.zlib" = "1.3.2"
 ```
+
+What every leg has is stated there. What only some legs have, as a source that
+writes `[target.'cfg(env = "musl")'.dependencies]` gives its musl leg, is stated
+in `[target.<selector>.dependencies]` of those legs' targets, and the versions a
+leg alone was made with in its `[distribution.legs]` table. A dependency with
+another requirement or other features in two legs is stated for each. One that
+asks features, or `default-features = false`, is written as a table with them
+(mcpp 2026.12.26.1+).
 
 A `path` or a `git` source is not recorded: it addresses the publisher's disk or a
 commit, and republishing it hands the consumer an address that means something

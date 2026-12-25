@@ -299,12 +299,22 @@ conditional_inputs(const mcpp::manifest::ConditionalConfig& cc, bool generatedPa
     return inputs;
 }
 
+// A target's own search directories come before those of every target. A library
+// package of two C++ libraries keeps both directories in the list of every target,
+// which is all an mcpp before 2026.12.26.1 reads, and each leg states its own beside
+// it, where the other library's file of the same name is not found first.
+static void search_first(mcpp::manifest::Manifest& m, const std::vector<std::filesystem::path>& own) {
+    auto& all = m.runtimeConfig.linkIntent.runtimeSearchDirs;
+    all.insert(all.begin(), own.begin(), own.end());
+}
+
 void merge_conditional_config(mcpp::manifest::Manifest& m,
                                     const cfgpred::Ctx& ctx) {
     // Recorded before the first merge; see Manifest::beforeConditionalMerge.
     if (!m.beforeConditionalMerge)
         m.beforeConditionalMerge = std::make_shared<const mcpp::manifest::Manifest>(m);
     const bool generatedPackage = mcpp::pack::is_distribution_package(m);
+    std::vector<std::filesystem::path> searched;
 
     for (auto const& cc : m.conditionalConfigs) {
         // THE TWO PASSES MUST BE DISJOINT, AND `matches()` ALONE DOES NOT
@@ -329,6 +339,7 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
             m.runtimeConfig.linkIntent.libraries.push_back(l);
         for (auto const& f : cc.frameworks)
             m.runtimeConfig.linkIntent.frameworks.push_back(f);
+        searched.append_range(cc.runtimeSearchDirs);
         merge_conditional_xlings(m, cc);
         // `[target.<sel>.abi]`: recorded for every package; rendered only for
         // the root, where prepare_build reads it. Last matching section wins,
@@ -464,6 +475,7 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
             }
         }
     }
+    search_first(m, searched);
 }
 
 // ── An element whose words changed in 2026.9.17.1 (#655) ─────────────────────
@@ -700,6 +712,7 @@ std::vector<std::string> layer_conditional_requires(const mcpp::manifest::Manife
 bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
                                     const cfgpred::Ctx& ctx) {
     bool any = false;
+    std::vector<std::filesystem::path> searched;
     for (auto const& cc : m.conditionalConfigs) {
         if (!cfgpred::uses_layer(cc.predicate)) continue;
         if (!cfgpred::matches(cc.predicate, ctx)) continue;
@@ -718,6 +731,7 @@ bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
             m.runtimeConfig.linkIntent.libraries.push_back(l);
         for (auto const& f : cc.frameworks)
             m.runtimeConfig.linkIntent.frameworks.push_back(f);
+        searched.append_range(cc.runtimeSearchDirs);
         // NO `merge_conditional_xlings` HERE, DELIBERATELY. A cc that reaches
         // this pass has a layer in its predicate, and one carrying tools was
         // refused long before — see `layer_predicated_xlings_refusal`. Folding
@@ -725,6 +739,7 @@ bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
         // every build.mcpp ran, which is the silent-absence failure the
         // refusal exists to prevent.
     }
+    search_first(m, searched);
     // Re-fold only when something was added. The call is safe either way — the
     // function clears `defines` after folding and says so — but skipping it
     // keeps this pass a no-op for the overwhelming majority of manifests, which

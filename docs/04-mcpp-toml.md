@@ -2272,8 +2272,12 @@ An unsupported key in this table is **reported and ignored**, and the message
 lists the keys it checked against. A `[runtime.<capability>]` sub-table is a
 provider override rather than a key, so it is not swept. The same rule applies
 to `[target.<predicate>.runtime]`, whose vocabulary is `libraries`,
-`link_library_dirs` and `frameworks` (mcpp 2026.9.12.3+)
-([22 — The Target Side](22-target-side.md)). `frameworks` on that table is
+`link_library_dirs`, `frameworks` (mcpp 2026.9.12.3+) and `runtime_search_dirs`
+(mcpp 2026.12.26.1+)
+([22 — The Target Side](22-target-side.md)). `runtime_search_dirs` on that table
+is searched before the top-level list: the directories of one target's own run
+time, as a library package of two C++ libraries states them
+([12](12-binary-distribution.md)). `frameworks` on that table is
 appended after the top-level list and renders `-framework <name>` on Mach-O
 rows only, nothing on the others — the key a manifest reaches for when a
 framework exists on iOS and not on macOS, or the reverse:

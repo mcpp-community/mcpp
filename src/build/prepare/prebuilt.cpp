@@ -230,8 +230,9 @@ std::string feature_refusal(const PrepareState& state, std::size_t i, const Dist
     return {};
 }
 
-std::string dependency_refusal(const PrepareState& state, std::size_t i, const Distribution& d) {
-    for (auto const& made : d.dependencies) {
+// VERSIONS is what `[distribution]` states of every leg, or of one.
+std::string dependency_refusal(const PrepareState& state, std::size_t i, const std::vector<std::string>& versions) {
+    for (auto const& made : versions) {
         const auto at = made.rfind('@');
         if (at == std::string::npos) continue;
         const auto name = made.substr(0, at), version = made.substr(at + 1);
@@ -282,7 +283,7 @@ std::string refusal_of(const PrepareState& state, std::size_t i, const Coordinat
         || (digest != state.entryDigests.end() && !digest->second.empty() && d.sourceSha256 != digest->second))
         return "the prebuilt was made from another source";
     if (auto why = feature_refusal(state, i, d); !why.empty()) return why;
-    if (auto why = dependency_refusal(state, i, d); !why.empty()) return why;
+    if (auto why = dependency_refusal(state, i, d.dependencies); !why.empty()) return why;
     return flag_refusal(state, i, prebuilt);
 }
 
@@ -534,6 +535,11 @@ std::expected<void, std::string> phase5b_prebuilt(PrepareState& state) {
         }
         if (auto unmet = mcpp::pack::unmet_requirement(*leg, values); !unmet.empty()) {
             choice.reason = without_own_leg(state, i, std::move(unmet), true);
+            continue;
+        }
+        // The leg's own versions, asked here: its C++ library, and so the leg, is known from here on.
+        if (auto other = dependency_refusal(state, i, leg->dependencies); !other.empty()) {
+            choice.reason = without_own_leg(state, i, std::move(other), true);
             continue;
         }
         choice.form = form_of(state, *leg);

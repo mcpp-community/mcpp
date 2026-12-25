@@ -41,6 +41,14 @@ import mcpplibs.os.platform;
 
 export namespace mcpp::pack {
 
+// A dependency one leg was built with, as the package's manifest and descriptions name it.
+struct LibraryDependency {
+    std::string key, version;   // as `[dependencies]` writes it, and its version requirement
+    std::string value;          // of that line, in TOML
+    std::string name;           // without the namespace: the component an mcpp-written `.cps` names
+    bool        isPrivate = false;   // the package's own interface does not show it
+};
+
 // One target triple's build output, as this run produced it.
 struct LibraryLeg {
     std::string           triple;       // canonical
@@ -104,6 +112,10 @@ struct LibraryLeg {
     std::vector<std::string> provides;
     std::string              runner;
     std::vector<std::string> runnerHosts;
+    // What this leg was built with: the dependencies a consumer of it resolves, and
+    // their versions (`name@version`). Legs may differ.
+    std::vector<LibraryDependency> dependencies;
+    std::vector<std::string>       builtWith;
 
     // Where its files lie, package-relative.
     std::string files() const { return "lib/" + dir + (beside ? "/shared" : ""); }
@@ -143,8 +155,6 @@ struct LibraryPackPlan {
     std::string              source;
     std::string              sourceSha256;
     std::vector<std::string> features;
-    std::vector<std::string> builtWith;
-    std::vector<std::pair<std::string, std::string>> dependencies;
     std::vector<std::filesystem::path> extras;   // README / [pack].include hits
     // `[package] license_files` or the default set (SPEC-014 §4.5.1), staged
     // under `share/licenses/<package>/`. `licenseFilesDeclared` says whether
@@ -171,13 +181,8 @@ struct LibraryPackPlan {
     // `<name>@<version>`: an index entry cannot name them in `deps`.
     std::set<std::string> withoutPrebuilt;
     // Which descriptions for other build systems are written (`[pack]
-    // descriptions`): "pkg-config" and "cps". Per dependency of
-    // `dependencies`, its name without the namespace (the component an
-    // mcpp-written `.cps` names), and the dependencies the package's own
-    // interface does not show (`visibility = "private"`).
+    // descriptions`): "pkg-config" and "cps".
     std::vector<std::string>           descriptions{"pkg-config", "cps"};
-    std::map<std::string, std::string> dependencyNames;
-    std::set<std::string>              privateDependencies;
 
     // THE INTERFACE FOR PROGRAMS OF A SYSTEM (SPEC-014 §6.1), made once the
     // package lies in the stage with its manifest; unset where no leg's platform
@@ -716,6 +721,8 @@ std::expected<PackageLeg, LibraryPackError> stage_leg(const LibraryPackPlan& pla
     }
 
     // 6. Evidence, over the bytes that actually ship.
+    std::vector<PackageDependency> dependencies;
+    for (auto const& d : leg.dependencies) dependencies.push_back({ d.key, d.value });
     return PackageLeg{
         .triple   = leg.triple,
         .dir      = leg.dir,
@@ -732,6 +739,8 @@ std::expected<PackageLeg, LibraryPackError> stage_leg(const LibraryPackPlan& pla
         .frameworks = leg.frameworks,
         .built      = leg.built,
         .ranges     = leg.ranges,
+        .dependencies = std::move(dependencies),
+        .builtWith    = leg.builtWith,
     };
 }
 
@@ -899,14 +908,12 @@ write_package(const LibraryPackPlan& plan)
         doc.source       = plan.source;
         doc.sourceSha256 = plan.sourceSha256;
         doc.features     = plan.features;
-        doc.builtWith    = plan.builtWith;
         doc.defines      = plan.defines;
         doc.cxxRuntime      = plan.cxxRuntime;
         doc.exportsModules  = plan.exportsModules;
         doc.targetName      = plan.targetName;
         doc.targetShared    = plan.targetShared;
         doc.legs            = std::move(docLegs);
-        doc.dependencies    = plan.dependencies;
 
         if (auto r = write_manifest(plan.stagingRoot / "mcpp.toml", doc); !r) return std::unexpected(r.error());
     }
@@ -1054,7 +1061,7 @@ std::vector<std::pair<std::string, std::optional<std::string>>> definitions(cons
 // relative to the file itself.
 std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
     std::string requires_;
-    for (auto const& [dep, _] : plan.dependencies) requires_ += (requires_.empty() ? "" : ", ") + dep;
+    for (auto const& d : leg.dependencies) requires_ += (requires_.empty() ? "" : ", ") + d.key;
     std::string libsPrivate;
     for (auto const& l : leg.systemLibs) libsPrivate += (libsPrivate.empty() ? "" : " ") + l;
     // The header directories and macros the manifest gives.
@@ -1138,13 +1145,12 @@ mcpp::cps::Package cps_package(const LibraryPackPlan& plan, const LibraryLeg& le
     for (auto const& l : leg.systemLibs)
         if (l.starts_with("-l")) a.linkLibraries.push_back(l.substr(2));
         else a.linkFlags.push_back(l);
-    for (auto const& [dep, req] : plan.dependencies) {
-        auto name = plan.dependencyNames.contains(dep) ? plan.dependencyNames.at(dep) : dep;
-        p.requires_[dep] = cps::Requirement{lower_bound_of(req), {name}};
-        const auto ref = std::format("{}:{}", dep, name);
+    for (auto const& d : leg.dependencies) {
+        p.requires_[d.key] = cps::Requirement{lower_bound_of(d.version), {d.name}};
+        const auto ref = std::format("{}:{}", d.key, d.name);
         // A private dependency is the archive's to link and nobody's to compile against; a
         // shared library already holds what it links.
-        if (!plan.privateDependencies.contains(dep)) a.requires_.push_back(ref);
+        if (!d.isPrivate) a.requires_.push_back(ref);
         else if (!leg.shared) a.linkRequires.push_back(ref);
     }
     p.components[plan.packageName] = std::move(c);
@@ -1184,9 +1190,13 @@ std::expected<void, LibraryPackError> write_descriptions(const LibraryPackPlan& 
             if (!r) return r;
         }
     }
-    if (!plan.targetShared && !plan.dependencies.empty()) {
+    std::vector<std::string> named;
+    for (auto const& leg : plan.legs)
+        for (auto const& d : leg.dependencies)
+            if (!std::ranges::contains(named, d.key)) named.push_back(d.key);
+    if (!plan.targetShared && !named.empty()) {
         std::string deps;
-        for (auto const& [dep, _] : plan.dependencies) deps += (deps.empty() ? "" : ", ") + dep;
+        for (auto const& dep : named) deps += (deps.empty() ? "" : ", ") + dep;
         mcpp::diag::note("pack/closure-not-in-package", std::format(
             "{} is a static library with dependencies ({}), which the package does not carry: a "
             "consumer outside mcpp needs their binaries and descriptions in its environment. A shared "

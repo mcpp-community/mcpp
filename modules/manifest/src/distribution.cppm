@@ -30,6 +30,8 @@ struct Distribution {
         std::string        name;     // its directory below lib/
         std::string        built;
         std::vector<Range> requires_;
+        // The versions this leg alone was made with, beside `dependencies`.
+        std::vector<std::string> dependencies;
     };
     // How a program of a system uses the images of `leg` (SPEC-014 §6.1).
     struct Interface {
@@ -149,6 +151,7 @@ std::expected<Distribution, std::string> read_distribution(const t::Table& table
             if (!value.is_table()) continue;
             Distribution::Leg leg{ .name = name, .built = text(value.as_table(), "built") };
             for (auto const& range : texts(value.as_table(), "requires")) leg.requires_.push_back(parse_range(range));
+            leg.dependencies = texts(value.as_table(), "dependencies");
             out.legs.push_back(std::move(leg));
         }
     if (auto made = table_of(table, "interface")) {

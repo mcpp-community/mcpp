@@ -42,6 +42,14 @@ import mcpp.manifest;
 
 export namespace mcpp::pack {
 
+// One dependency as a leg states it: the key as its source writes it and the value
+// of its `[dependencies]` line, in TOML.
+struct PackageDependency {
+    std::string key;
+    std::string value;
+    bool operator==(const PackageDependency&) const = default;
+};
+
 // One target triple's worth of the package: the artifact built for it and the
 // conditional block that selects it.
 struct PackageLeg {
@@ -64,6 +72,11 @@ struct PackageLeg {
     std::vector<std::string> frameworks;
     std::string              built;
     std::vector<std::string> ranges;
+    // What this leg was built with: the dependencies a consumer of it resolves, and
+    // their versions (`name@version`). What every leg has is written once. Path and
+    // git dependencies are the caller's to drop: nobody downstream can resolve them.
+    std::vector<PackageDependency> dependencies;
+    std::vector<std::string>       builtWith;
 };
 
 struct PackageDoc {
@@ -99,7 +112,6 @@ struct PackageDoc {
     std::string              source;
     std::string              sourceSha256;
     std::vector<std::string> features;
-    std::vector<std::string> builtWith;
 
     std::string cxxRuntime;                    // empty = do not write the key
     std::vector<std::string> exportsModules;
@@ -112,10 +124,6 @@ struct PackageDoc {
     // and the images it adds (package-relative), with their digests.
     std::optional<mcpp::manifest::Distribution::Interface> interface;
     std::vector<std::pair<std::string, std::string>>       interfaceImages;
-    // Raw `[dependencies]` keys as the producer wrote them, paired with the
-    // version. Path/git deps are the caller's to drop — they are local-only
-    // and cannot be resolved by anyone downstream.
-    std::vector<std::pair<std::string, std::string>> dependencies;
 };
 
 // The cfg() predicate that selects exactly `triple`, and the C++ library
@@ -215,6 +223,85 @@ void emit_defines(std::string& o, const PackageDoc& doc) {
     }
 }
 
+// What every one of the groups holds, in the order of the first.
+template <class T>
+std::vector<T> in_every(const std::vector<std::vector<T>>& groups) {
+    std::vector<T> out;
+    if (groups.empty()) return out;
+    for (auto const& one : groups.front())
+        if (std::ranges::all_of(groups, [&](auto const& g) { return std::ranges::contains(g, one); })
+            && !std::ranges::contains(out, one))
+            out.push_back(one);
+    return out;
+}
+
+// A leg is its directory, and the dependencies are selected by its triple: two C++
+// libraries of one triple have the same, since no condition on a layer selects a
+// dependency. Each with what its legs have, in the order of the legs.
+template <class T, class Key, class Of>
+std::vector<std::pair<std::string, std::vector<T>>> by_leg(const PackageDoc& doc, Key&& key, Of&& of) {
+    std::vector<std::pair<std::string, std::vector<T>>> out;
+    for (auto const& leg : doc.legs) {
+        const auto name = key(leg);
+        auto at = std::ranges::find(out, name, [](auto const& g) { return g.first; });
+        if (at == out.end()) at = out.insert(out.end(), {name, {}});
+        for (auto const& one : of(leg))
+            if (!std::ranges::contains(at->second, one)) at->second.push_back(one);
+    }
+    return out;
+}
+
+std::vector<std::pair<std::string, std::vector<std::string>>> built_with_by_leg(const PackageDoc& doc) {
+    return by_leg<std::string>(doc, [](auto const& l) { return l.dir; }, [](auto const& l) { return l.builtWith; });
+}
+
+// The members of each group, for `in_every`.
+template <class T>
+std::vector<std::vector<T>> members(const std::vector<std::pair<std::string, std::vector<T>>>& groups) {
+    std::vector<std::vector<T>> out;
+    for (auto const& [_, one] : groups) out.push_back(one);
+    return out;
+}
+
+// The directories the shared libraries of the legs `wanted` lie in.
+template <class Wanted>
+std::vector<std::string> search_dirs(const PackageDoc& doc, Wanted&& wanted) {
+    std::vector<std::string> out;
+    for (auto const& leg : doc.legs)
+        if (leg.shared && wanted(leg)) out.push_back(std::format("lib/{}{}", leg.dir, leg.beside ? "/shared" : ""));
+    return out;
+}
+
+// The dependencies of every target in `[dependencies]`, and those of some in the
+// table of each one's: tables a manifest has had since before library packages. The
+// keys are as a manifest writes them.
+using TargetDependencies = std::vector<std::pair<std::string, std::vector<PackageDependency>>>;
+std::vector<std::string> dependency_tables(const TargetDependencies& targets) {
+    const auto common = in_every(members(targets));
+    std::vector<std::string> out;
+    const auto table = [&](std::string_view header, const std::vector<PackageDependency>& deps, bool ofAll) {
+        std::string lines;
+        for (auto const& d : deps)
+            if (ofAll || !std::ranges::contains(common, d)) lines += std::format("{} = {}\n", d.key, d.value);
+        if (!lines.empty()) out.push_back(std::format("{}\n{}", header, lines));
+    };
+    table("[dependencies]", common, true);
+    for (auto const& [selector, deps] : targets)
+        table(std::format("[target.'{}'.dependencies]", selector), deps, false);
+    return out;
+}
+
+void emit_dependencies(std::string& o, const PackageDoc& doc) {
+    const auto targets = by_leg<PackageDependency>(doc,
+        [](auto const& l) { return cfg_predicate_for(l.triple); },
+        [](auto const& l) {
+            auto deps = l.dependencies;
+            for (auto& d : deps) d.key = dependency_key(d.key);
+            return deps;
+        });
+    for (auto const& table : dependency_tables(targets)) o += table + "\n";
+}
+
 // `[distribution]` (SPEC-014 §4.9). An mcpp that does not know it ignores it.
 void emit_distribution(std::string& o, const PackageDoc& doc) {
     o += "[distribution]\nformat        = 1\n";
@@ -222,7 +309,9 @@ void emit_distribution(std::string& o, const PackageDoc& doc) {
     if (!doc.sourceSha256.empty())
         o += std::format("source_sha256 = {}\n", mcpp::libs::toml::escape_string(doc.sourceSha256));
     o += std::format("features      = [{}]\n", join_quoted(doc.features));
-    o += std::format("dependencies  = [{}]\n", join_quoted(doc.builtWith));
+    const auto builtWith = built_with_by_leg(doc);
+    const auto common = in_every(members(builtWith));
+    o += std::format("dependencies  = [{}]\n", join_quoted(common));
     // A leg is its directory; its two forms are one leg.
     std::vector<std::string> dirs;
     for (auto const& leg : doc.legs)
@@ -238,6 +327,10 @@ void emit_distribution(std::string& o, const PackageDoc& doc) {
         }
         o += std::format("\n[distribution.legs.{}]\n", mcpp::libs::toml::escape_string(dir));
         o += std::format("built    = {}\n", mcpp::libs::toml::escape_string(built));
+        std::vector<std::string> own;
+        for (auto const& one : std::ranges::find(builtWith, dir, [](auto const& g) { return g.first; })->second)
+            if (!std::ranges::contains(common, one)) own.push_back(one);
+        if (!own.empty()) o += std::format("dependencies = [{}]\n", join_quoted(own));
         o += std::format("requires = [{}]\n", join_quoted(ranges));
     }
     if (!doc.interface) return;
@@ -429,6 +522,10 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         // 257 fails with `have you installed the static version of the mathkit
         // library?`. So that one leg keeps the spelling that works, and cl.exe
         // never sees it: a PE/GNU leg is not an MSVC-ABI leg.
+        // Where a triple has two C++ libraries, their shared builds have one name in two
+        // directories, and each leg states its own, which is searched first.
+        std::vector<std::string> searched;
+        if (!leg.cxxAbi.empty()) searched = search_dirs(doc, [&](auto const& l) { return l.dir == leg.dir; });
         if (!peGnuShared) {
             o += std::format("[target.'{}'.runtime]\n", selected);
             o += std::format("link_library_dirs = [\"lib/{}\"]\n", leg.dir);
@@ -441,30 +538,23 @@ std::string emit_package_manifest(const PackageDoc& doc) {
             o += std::format("libraries         = [{}]\n", join_quoted(libraries));
             if (!leg.frameworks.empty())
                 o += std::format("frameworks        = [{}]\n", join_quoted(leg.frameworks));
+            if (!searched.empty()) o += std::format("runtime_search_dirs = [{}]\n", join_quoted(searched));
             o += "\n";
+        } else if (!searched.empty()) {
+            o += std::format("[target.'{}'.runtime]\nruntime_search_dirs = [{}]\n\n", selected, join_quoted(searched));
         }
     }
     // A shared library has to be FOUND at run time as well as linked, and the
     // two are different search paths — `link_library_dirs` is not rpath.
-    if (std::ranges::any_of(doc.legs, &PackageLeg::shared)) {
-        o += "[runtime]\n";
-        std::vector<std::string> dirs;
-        for (auto const& leg : doc.legs)
-            if (leg.shared) dirs.push_back(std::format("lib/{}{}", leg.dir, leg.beside ? "/shared" : ""));
-        o += std::format("runtime_search_dirs = [{}]\n\n", join_quoted(dirs));
-    }
+    if (const auto dirs = search_dirs(doc, [](auto const&) { return true; }); !dirs.empty())
+        o += std::format("[runtime]\nruntime_search_dirs = [{}]\n\n", join_quoted(dirs));
 
     // ── dependencies ───────────────────────────────────────────────────
     //
     // A static archive does NOT carry its dependencies' code, so a consumer
     // that does not resolve them cannot link. Carrying the producer's
-    // `[dependencies]` verbatim is what makes the package usable at all.
-    if (!doc.dependencies.empty()) {
-        o += "[dependencies]\n";
-        for (auto const& [k, v] : doc.dependencies)
-            o += std::format("{} = {}\n", dependency_key(k), mcpp::libs::toml::escape_string(v));
-        o += "\n";
-    }
+    // `[dependencies]` is what makes the package usable at all.
+    emit_dependencies(o, doc);
 
     // ── evidence ───────────────────────────────────────────────────────
     for (auto const& leg : doc.legs) {
@@ -556,15 +646,14 @@ std::string predicate_of(std::string_view header, std::string_view table) {
 
 // The tables that describe the package itself: every input states each, with the same words.
 bool of_the_package(std::string_view header) {
-    return header == "[package]" || header == "[build]" || header == "[modules]" || header == "[dependencies]"
+    return header == "[package]" || header == "[build]" || header == "[modules]"
         || header == "[distribution]" || header.starts_with("[targets.") || header.starts_with("[defines.");
 }
 
 std::string what_differs(std::string_view header) {
     if (header == "[package]") return "package";
     if (header == "[build]" || header == "[modules]") return "interface ([build] or [modules])";
-    if (header == "[dependencies]") return "dependencies";
-    if (header == "[distribution]") return "source, features or dependency versions ([distribution])";
+    if (header == "[distribution]") return "source or features ([distribution])";
     if (header == "[distribution.interface]") return "interfaces for a program of a system ([distribution.interface])";
     return std::string(header);
 }
@@ -622,6 +711,85 @@ std::expected<void, std::string> unite(Merged& merged, const Split& split, const
     return {};
 }
 
+// The dependencies are each leg's own: taken out of an input's tables as what each of
+// its targets and legs states in all, and written again for the legs of all inputs.
+struct Dependencies {
+    std::map<std::string, std::vector<PackageDependency>> targets;     // selector -> its lines
+    std::map<std::string, std::vector<std::string>>       builtWith;   // leg dir  -> `name@version`
+};
+
+// The legs a manifest's link lines name: dir -> predicate.
+void legs_of(const Block& block, std::map<std::string, std::string>& into) {
+    const auto predicate = predicate_of(block.header, "build");
+    if (predicate.empty()) return;
+    for (auto const& word : values_of(block.body, "ldflags"))
+        if (word.starts_with("-Llib/")) into[word.substr(6)] = predicate;
+}
+
+// A leg's predicate without the C++ library, which selects no dependency.
+std::string target_selector(std::string predicate) {
+    constexpr std::string_view kLibrary = ", c++-abi = \"";
+    if (const auto at = predicate.find(kLibrary); at != std::string::npos)
+        if (const auto end = predicate.find('"', at + kLibrary.size()); end != std::string::npos)
+            predicate.erase(at, end + 1 - at);
+    return predicate;
+}
+
+// BODY without its `dependencies` line, whose values go to OUT.
+std::string without_versions(const std::string& body, std::vector<std::string>& out) {
+    std::istringstream in{body};
+    std::string kept;
+    for (std::string line; std::getline(in, line);)
+        if (line.starts_with("dependencies ")) out = values_of(line, "dependencies");
+        else kept += line + "\n";
+    return kept;
+}
+
+void dependency_lines(const std::string& body, std::vector<PackageDependency>& into) {
+    std::istringstream in{body};
+    for (std::string line; std::getline(in, line);)
+        if (const auto at = line.find(" = "); at != std::string::npos)
+            into.push_back({line.substr(0, at), line.substr(at + 3)});
+}
+
+std::expected<void, std::string> take_dependencies(Split& split, const std::string& input, Dependencies& into) {
+    std::map<std::string, std::string> legs;
+    std::map<std::string, std::vector<PackageDependency>> stated;   // "" for every target
+    std::map<std::string, std::vector<std::string>> versions;       // "" for every leg
+    for (auto& block : split.blocks) {
+        legs_of(block, legs);
+        if (block.header == "[dependencies]") dependency_lines(block.body, stated[""]);
+        else if (const auto p = predicate_of(block.header, "dependencies"); !p.empty()) dependency_lines(block.body, stated[p]);
+        else if (block.header == "[distribution]") block.body = without_versions(block.body, versions[""]);
+        else if (const auto dir = leg_of_distribution(block.header); !dir.empty())
+            block.body = without_versions(block.body, versions[dir]);
+    }
+    std::erase_if(split.blocks, [](Block const& b) {
+        return b.header == "[dependencies]" || !predicate_of(b.header, "dependencies").empty();
+    });
+    // What two inputs state of one target or leg is the same set, or they are not of one package.
+    const auto unite_set = [&](auto& all, const std::string& key, auto own, std::string_view what)
+        -> std::expected<void, std::string> {
+        auto [at, added] = all.try_emplace(key, own);
+        if (added) return {};
+        if (at->second.size() == own.size()
+            && std::ranges::all_of(own, [&](auto const& x) { return std::ranges::contains(at->second, x); }))
+            return {};
+        return std::unexpected(std::format("--merge: {} states other {} of {} than an input before it", input,
+                                           what, key));
+    };
+    for (auto const& [dir, predicate] : legs) {
+        const auto selector = target_selector(predicate);
+        auto deps = stated[""];
+        deps.append_range(stated[selector]);
+        if (auto r = unite_set(into.targets, selector, deps, "dependencies"); !r) return r;
+        auto made = versions[""];
+        made.append_range(versions[dir]);
+        if (auto r = unite_set(into.builtWith, dir, made, "dependency versions"); !r) return r;
+    }
+    return {};
+}
+
 }  // namespace
 
 std::expected<std::string, std::string>
@@ -632,10 +800,12 @@ merge_package_manifests(std::vector<std::pair<std::string, std::string>> inputs)
     for (auto const& [input, text] : inputs) splits.emplace_back(split_manifest(text), input);
 
     Merged merged;
-    for (auto const& [split, input] : splits) {
+    Dependencies dependencies;
+    for (auto& [split, input] : splits) {
         if (split.preamble != splits.front().first.preamble)
             return std::unexpected(std::format("--merge: {} and {} were written by different mcpp versions",
                                                splits.front().second, input));
+        if (auto d = take_dependencies(split, input, dependencies); !d) return std::unexpected(d.error());
         if (auto u = unite(merged, split, input); !u) return std::unexpected(u.error());
     }
     for (auto const& key : merged.order) {
@@ -650,9 +820,16 @@ merge_package_manifests(std::vector<std::pair<std::string, std::string>> inputs)
     // The legs, by directory: the predicate of each leg's link line names the directory in `-Llib/<dir>`.
     std::map<std::string, std::string> legs;   // dir -> predicate
     for (auto const& key : merged.order)
-        if (const auto predicate = predicate_of(key, "build"); !predicate.empty())
-            for (auto const& word : values_of(merged.united.at(key).first.body, "ldflags"))
-                if (word.starts_with("-Llib/")) legs[word.substr(6)] = predicate;
+        if (!predicate_of(key, "build").empty()) legs_of(merged.united.at(key).first, legs);
+    TargetDependencies targets;
+    std::vector<std::vector<std::string>> versions;
+    for (auto const& [dir, predicate] : legs) {
+        const auto selector = target_selector(predicate);
+        if (!std::ranges::contains(targets, selector, [](auto const& t) { return t.first; }))
+            targets.emplace_back(selector, dependencies.targets[selector]);
+        versions.push_back(dependencies.builtWith[dir]);
+    }
+    const auto builtWith = in_every(versions);
 
     std::vector<std::string> out;
     std::set<std::string> written;
@@ -681,7 +858,7 @@ merge_package_manifests(std::vector<std::pair<std::string, std::string>> inputs)
         const std::vector<std::string> dirs(merged.runtimeDirs.begin(), merged.runtimeDirs.end());
         out.push_back(std::format("[runtime]\nruntime_search_dirs = [{}]\n", join_quoted(dirs)));
     }
-    put("[dependencies]");
+    for (auto const& table : dependency_tables(targets)) out.push_back(table);
     // The libraries by path, then the interfaces by path, then the images in the order each input opens them.
     std::map<std::string, std::string> libraries, interfaces;
     std::vector<std::string> images;
@@ -696,11 +873,28 @@ merge_package_manifests(std::vector<std::pair<std::string, std::string>> inputs)
     for (auto const& [_, key] : libraries) put(key);
     for (auto const& [_, key] : interfaces) put(key);
     for (auto const& key : images) put(key);
+    // The versions of every leg after the features, a leg's own after what built it.
+    const auto with_versions = [&](const std::string& key, std::string_view after, std::string_view name,
+                                   const std::vector<std::string>& list) {
+        auto at = merged.united.find(key);
+        if (at == merged.united.end()) return;
+        auto& body = at->second.first.body;
+        const auto line = body.starts_with(after) ? 0 : body.find(std::format("\n{}", after));
+        const auto end = line == std::string::npos ? body.size() : body.find('\n', line + 1) + 1;
+        body.insert(end, std::format("{} = [{}]\n", name, join_quoted(list)));
+    };
+    with_versions("[distribution]", "features", "dependencies ", builtWith);
     put("[distribution]");
     std::map<std::string, std::string> stated;   // dir -> header
     for (auto const& key : merged.order)
         if (const auto dir = leg_of_distribution(key); !dir.empty()) stated[dir] = key;
-    for (auto const& [_, key] : stated) put(key);
+    for (auto const& [dir, key] : stated) {
+        std::vector<std::string> own;
+        for (auto const& one : dependencies.builtWith[dir])
+            if (!std::ranges::contains(builtWith, one)) own.push_back(one);
+        if (!own.empty()) with_versions(key, "built", "dependencies", own);
+        put(key);
+    }
     put("[distribution.interface]");
     // Every table is placed, or the merged manifest would say less than its inputs.
     for (auto const& key : merged.order)

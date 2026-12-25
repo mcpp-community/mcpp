@@ -1995,6 +1995,10 @@ struct ConditionalConfig {
     // the macOS one. Appended after the top-level list, rendered only on
     // Mach-O, exactly as `libraries` is handled.
     std::vector<std::string>            frameworks;
+    // Per target because two builds of one triple, of two C++ libraries, put
+    // files of one name into two directories (SPEC-014 §4.8): one list for
+    // every target would load whichever comes first.
+    std::vector<std::filesystem::path>  runtimeSearchDirs;
     // `[target.<sel>.abi]` -- graph-wide ABI switches as typed members. See
     // BuildConfig::abiThreads for what the value does and where it applies.
     bool                                abiThreads = false;
@@ -2135,7 +2139,7 @@ struct ConditionalConfig {
 // same reason `is_empty(BuildInputs)` is one.
 inline bool is_empty(const ConditionalConfig& c) {
     return is_empty(c.inputs) && c.linkLibraryDirs.empty() && c.libraries.empty()
-        && c.frameworks.empty()
+        && c.frameworks.empty() && c.runtimeSearchDirs.empty()
         && c.dependencies.empty() && c.devDependencies.empty()
         && c.buildDependencies.empty() && c.featureDeps.empty()
         && c.targetKinds.empty()
