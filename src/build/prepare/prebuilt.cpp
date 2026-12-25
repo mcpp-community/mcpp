@@ -126,6 +126,10 @@ std::string first_line(std::string_view text) {
 
 // The files of the package `ref` for this build's system, in the store; nothing of it is registered in
 // an environment. A package that is there is not fetched again.
+//
+// For this machine the provider is asked what it holds, and installs only what it cannot use. Of another
+// system it answers one question, a fetch, which keeps a complete payload of the index's packaging, places
+// one that is not, and waits for one being placed: a directory there says nothing by itself.
 std::expected<fs::path, std::string> files_of(PrepareState& state, const std::string& ref) {
     auto cfg = state.get_cfg(true);
     if (!cfg) return std::unexpected(cfg.error());
@@ -147,18 +151,22 @@ std::expected<fs::path, std::string> files_of(PrepareState& state, const std::st
     // Another system's package lies in the provider's home of that system.
     auto there = mcpp::config::make_xlings_env(**cfg);
     there.home = there.home / "systems" / system;
-    const auto present = [&]() -> std::optional<fs::path> {
+    // What is there and not marked as the rest of an install that did not finish: all that can be told
+    // where nothing may be asked.
+    const auto kept = [&]() -> std::optional<fs::path> {
         const auto dir = mcpp::provider::open(there)->payload(mcpp::provider::parse_ref(ref));
         std::error_code ec;
-        if (!dir.empty() && fs::exists(dir / "mcpp.toml", ec)) return dir;
+        if (!dir.empty() && fs::exists(dir / "mcpp.toml", ec) && !mcpp::provider::install_failed(dir)) return dir;
         return std::nullopt;
     };
-    if (auto dir = present()) return *dir;
-    if (nothingToAsk) return std::unexpected(offline());
-    auto installed = fetcher.install({ref}, &progress);
-    if (!installed) return std::unexpected(failed(installed.error().message));
-    if (auto dir = present()) return *dir;
-    return std::unexpected(failed(installed->error ? installed->error->message : "no files of it"));
+    if (!nothingToAsk) {
+        auto installed = fetcher.install({ref}, &progress);
+        if (!installed) return std::unexpected(failed(installed.error().message));
+        if (installed->exitCode != 0)
+            return std::unexpected(failed(installed->error ? installed->error->message : "no files of it"));
+    }
+    if (auto dir = kept()) return *dir;
+    return std::unexpected(nothingToAsk ? offline() : failed("no files of it"));
 }
 
 // ── The checks of a package against the source it stands for ────────────
@@ -476,8 +484,13 @@ std::expected<void, std::string> step4b_prebuilt(PrepareState& state) {
         const auto at = coordinate_of(state, i);
         const auto entry = at ? state.entryPrebuilts.find({at->ns, at->name, at->version}) : state.entryPrebuilts.end();
         if (!at || entry == state.entryPrebuilts.end()) {
-            if (declared && at)
-                state.prebuilt.emplace(i, PrepareState::Prebuilt{ .reason = "the index names no prebuilt of it", .under = under });
+            // Only an index entry names a prebuilt, which a `path` or `git` dependency has none of; the packages
+            // it needs are still tried. One that states `[distribution]` is a library package already.
+            if (declared && (at || state.packages[i].manifest.distribution.format == 0))
+                state.prebuilt.emplace(i, PrepareState::Prebuilt{ .reason = at
+                    ? std::string("the index names no prebuilt of it")
+                    : std::format("it is a {} dependency, which no index names a prebuilt of",
+                                  state.dep_cache_identities[i - 1].sourceKind), .under = under });
             continue;
         }
         auto& choice = state.prebuilt.emplace(i, PrepareState::Prebuilt{ .ref = entry->second, .under = under }).first->second;

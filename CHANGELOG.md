@@ -21,7 +21,9 @@
 - `try-prebuilt = true` on a dependency takes it, and the packages it needs, from the library package its
   index entry names (`mcpp_prebuilt`), where that package serves the build; otherwise it is built from
   source and the build says why. The lock file is that of a build from source. A build for another system or
-  architecture takes that system's package (SPEC-004 §21, SPEC-014 §4.11).
+  architecture takes that system's package (SPEC-004 §21, SPEC-014 §4.11). A `path` or `git` dependency asked
+  so states that no index names a prebuilt of it. Whether another system's package is there is the provider's
+  answer: one left by an install that did not finish is fetched again.
 - A library package that states `[distribution]` is checked by the ranges of the leg a build links, not by
   the compiler it was built with.
 - The `*-openkal` rows take a base package: `sysroot` names a package that supplies the C library, the C++

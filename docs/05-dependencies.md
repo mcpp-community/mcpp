@@ -331,7 +331,9 @@ mcpp resolves the project as it does without the key, so the lock file, the feat
 the same. Then, for each package the key covers whose index entry names a library package
 (`mcpp_prebuilt`), it fetches that package, checks it against what was resolved, and links it instead of
 compiling the sources. The key on a dependency covers the packages it needs; a value written on one of them
-(`try-prebuilt = false`) is that package's own.
+(`try-prebuilt = false`) is that package's own. A `path` or `git` dependency has no index entry to name a
+library package: its line says so, and the index packages it needs are still tried. One whose manifest states
+`[distribution]` is a library package already and has no line.
 
 The build says what it did, one line per package it tried:
 

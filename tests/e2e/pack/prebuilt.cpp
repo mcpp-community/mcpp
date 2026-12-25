@@ -228,9 +228,27 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(s::has_line(s::text(r), R"(Prebuilt base 1\.0\.0  native$)")) << s::text(r);
         expect(!linked_from_source(app, "base")) << s::text(r);
-        expect(fs::is_regular_file(f.home / "registry/systems/linux-aarch64/data/xpkgs/xim-x-base/1.0.0/mcpp.toml"));
+        const auto payload = f.home / "registry/systems/linux-aarch64/data/xpkgs/xim-x-base/1.0.0";
+        expect(fs::is_regular_file(payload / "mcpp.toml"));
         // Nothing of it is registered where this machine's programs are.
         expect(!fs::exists(f.home / "registry/subos/default/bin/base"));
+
+        // A payload left by an install that did not finish has its manifest and is not there: it is fetched again,
+        // and offline with nothing to ask the package is built from source.
+        const auto unfinished = [&] {
+            fs::remove_all(payload / "lib");
+            put(payload / ".xpkg-install.json", "{\"version\": \"1.0.0\", \"incomplete\": true}\n");
+            app.remove("target");
+        };
+        unfinished();
+        r = app.mcpp({"build", "--target", "aarch64-linux-musl"}, f.options({{"MCPP_OFFLINE", "1"}}));
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "offline, and xim:base@1.0.0 is not in the store")) << s::text(r);
+        unfinished();
+        r = app.mcpp({"build", "--target", "aarch64-linux-musl"}, offline);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), R"(Prebuilt base 1\.0\.0  native$)")) << s::text(r);
+        expect(fs::is_directory(payload / "lib")) << s::text(r);
     };
 
     "a library package that does not serve the build is built from source, and the build says why"_test[s::gcc][s::fresh_sandbox] = [] {
@@ -351,6 +369,27 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         const auto facts = none.mcpp({"why", "features", "--format", "json"}, f.options());
         expect(e2e::contains(s::text(facts), "the index names no prebuilt of it")) << s::text(facts);
         f.index.write("pkgs/c/compat.text.lua", entry("text", "xim:text@1.0.0"));
+
+        // A `path` dependency has no index entry to name a prebuilt: the build says so, and the packages it needs
+        // are still taken. One that is a library package itself has nothing to take in its place.
+        s::project local{f.tmp / "local", {
+            {"mcpp.toml", "[package]\nname    = \"local\"\nversion = \"0.1.0\"\n\n[targets.local]\nkind = \"lib\"\n\n"
+                          "[dependencies]\ncompat.text = \"1.0.0\"\n"},
+            {"src/local.cpp", "int local_value() { return 1; }\n"}}};
+        auto bypath = consumer(f, "bypath", "local = { path = \"../local\", try-prebuilt = true }\ncompat.text = \"1.0.0\"");
+        const auto said = bypath.mcpp({"run"}, f.options());
+        expect(fatal(e2e::succeeded(said))) << s::text(said);
+        expect(s::has_line(s::text(said), R"(Source local 0\.1\.0  it is a path dependency, which no index names a prebuilt of$)"))
+            << s::text(said);
+        expect(s::has_line(s::text(said), R"(Prebuilt text 1\.0\.0  native)")) << s::text(said);
+        const auto why = bypath.mcpp({"why", "features", "--format", "json"}, f.options());
+        expect(e2e::contains(s::text(why), "it is a path dependency")) << s::text(why);
+        auto packaged = consumer(f, "packaged", std::format("compat.base = {{ path = \"{}\", try-prebuilt = true }}",
+                                                            f.package("base").generic_string()));
+        packaged.write("src/main.cpp", "#include <base.h>\nint main() { return base_value() == 40 ? 0 : 1; }\n");
+        const auto taken = packaged.mcpp({"run"}, f.options());
+        expect(fatal(e2e::succeeded(taken))) << s::text(taken);
+        expect(s::no_line(s::text(taken), "Source base ")) << s::text(taken);
 
         // Offline, and not in the store.
         fs::remove_all(f.package("text"));
