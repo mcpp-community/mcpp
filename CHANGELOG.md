@@ -61,7 +61,9 @@
   `[build] cxx_runtime = "self-contained"` keeps the former form. A stated contract is not changed.
 - `mcpp pack` of an openkal program that uses a run-time a base package supplies built carries none under
   `--mode system`, and under `vendored` and `self-contained` one linked again from its static form with only
-  the names the program's images import, or whole where an image opens another (SPEC-014 §1.2).
+  the names the program's images import or replace. It carries the built one whole where the program can open
+  another image, and, saying why, where the static form cannot be linked again with those names (SPEC-014
+  §1.2).
 - The index entry `mcpp emit xpkg` writes for a library package calls `xim.pkgindex.library` of the index with
   the leg each system is shown, and names in `deps` the C library's lower bound and the prebuilt package
   (`mcpp_prebuilt`) of each dependency (SPEC-014 §8.1).

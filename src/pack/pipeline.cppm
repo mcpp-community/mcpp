@@ -750,15 +750,22 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
     auto carry_runtime = [&](mcpp::build::BuildContext& c, const std::filesystem::path& program,
                              const std::string& leg) -> std::expected<void, std::string> {
         if (opts.mode == mcpp::pack::Mode::None) return {};
-        auto reduced = mcpp::pack::reduced_runtime(c, program);
+        // Where the reduced one cannot be made or does not serve, the built one goes, and why is said.
+        auto whole = [&](std::string_view said) -> std::expected<void, std::string> {
+            if (!said.empty())
+                mcpp::diag::note("pack", std::format("the run-time of {} is carried whole: {}",
+                                                     c.plan.builtRuntime.package, said));
+            return {};
+        };
+        std::string said;
+        auto reduced = mcpp::pack::reduced_runtime(c, program, said);
         if (!reduced) return std::unexpected(reduced.error());
-        if (!*reduced) return {};
+        if (!*reduced) return whole(said);
         auto be = mcpp::build::make_ninja_backend();
-        if (auto built = be->build((*reduced)->plan, {}); !built) {
-            mcpp::build::report_failed_drive(built.error());
-            return std::unexpected(std::format("the run-time did not link again from its static form ({})",
-                                               c.plan.builtRuntime.package));
-        }
+        if (!be->build((*reduced)->plan, {})) return whole("it did not link again from its static form");
+        auto judged = mcpp::pack::carried_whole(**reduced);
+        if (!judged) return std::unexpected(judged.error());
+        if (*judged) return whole(**judged);
         auto const& linked = (*reduced)->plan;
         collect_sealed(linked, linked.linkUnits, linked.outputDir, leg);
         carriedRuntimes[program.parent_path()] = (*reduced)->image;

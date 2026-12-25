@@ -45,16 +45,21 @@ std::string why_reason(const s::project& p, std::string_view target) {
 constexpr std::string_view other_layers = "[target.'cfg(platform = \"openkal\")'.layers]\n\"c++-abi\"        = false\ncompiler-runtime = false\n";
 
 // The base package at `dir`: its two forms, built here as an archive and a shared library of one
-// source, and the part each image holds itself (`tiny_image`).
-void write_base(const fs::path& dir, std::string_view target, bool shared) {
+// source, and the part each image holds itself (`tiny_image`). `more` is added to the source, and
+// `shared_only` to the shared form's alone. The archive's definitions are hidden, as a run-time's are
+// so that no image holding it exports them.
+void write_base(const fs::path& dir, std::string_view target, bool shared, std::string_view more = {},
+                std::string_view shared_only = {}) {
     constexpr std::string_view none = "[target.'cfg(platform = \"openkal\")'.layers]\nc-abi            = false\n\"c++-abi\"        = false\ncompiler-runtime = false\n";
-    constexpr std::string_view runtime = "static int calls;\n__attribute__((visibility(\"default\"))) int tiny_next(void) { return ++calls; }\n"
-                                         "__attribute__((visibility(\"default\"))) int tiny_unused(void) { return 9; }\n";
+    const auto runtime = std::string("static int calls;\n__attribute__((visibility(\"default\"))) int tiny_next(void) { return ++calls; }\n"
+                                     "__attribute__((visibility(\"default\"))) int tiny_unused(void) { return 9; }\n") + std::string(more);
     const auto build = [&](const fs::path& at, std::string_view name, std::string_view kind, std::string_view source,
                            std::string_view product) {
         s::project p(at, {{"mcpp.toml", std::format("[package]\nname    = \"{0}\"\nversion = \"0.1.0\"\n\n[targets.{0}]\nkind = \"{1}\"\n\n{2}", name, kind, none)},
                           {std::format("src/{}.c", name), std::string(source)}});
         const auto r = p.mcpp({"build", "--target", std::string(target)});
+        if (e2e::contains(s::text(r), "which is neither a name openkal declares"))
+            skip("the platform's okld does not take the loader's `oki_` names yet");
         expect(fatal(e2e::succeeded(r))) << name << " did not build\n" << s::text(r);
         const auto file = first(p.at("target"), std::format("{}/*/bin/{}", target, product));
         expect(fatal(file.has_value())) << "no " << product << "\n" << s::text(r);
@@ -62,9 +67,9 @@ void write_base(const fs::path& dir, std::string_view target, bool shared) {
         fs::copy_file(*file, dir / "lib" / product, fs::copy_options::overwrite_existing);
     };
     const auto from = dir.parent_path() / (dir.filename().string() + "-from");
-    build(from / "static", "tiny", "lib", runtime, "libtiny.a");
+    build(from / "static", "tiny", "lib", std::regex_replace(runtime, std::regex("\"default\""), "\"hidden\""), "libtiny.a");
     build(from / "image", "tiny_image", "lib", "int tiny_image(void) { return 7; }\n", "libtiny_image.a");
-    if (shared) build(from / "shared", "tiny-1", "shared", runtime, "libtiny-1.okso");
+    if (shared) build(from / "shared", "tiny-1", "shared", runtime + std::string(shared_only), "libtiny-1.okso");
     const auto artifact = [&](std::string_view role, std::string_view file) {
         return std::format("  {{ abi = \"{}\", role = \"{}\", path = \"lib/{}\", provenance = \"tinyrt\" }},\n", target, role, file);
     };
@@ -261,6 +266,75 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
         expect(fatal(e2e::succeeded(r))) << "pack\n" << s::text(r);
         const auto names = s::elf_symbols(app.at(std::format("target/dist/opening/lib/{}/libtiny-1.okso", host_arch)), ".dynsym", true);
         expect(std::ranges::contains(names, std::string("tiny_unused"))) << "a package that opens images carries part of the run-time";
+    };
+    "1217 a program that opens images through its run-time carries the whole one"_test[s::llvm] = [] {
+        // A C program opens a plugin with `dlopen`, and it is the run-time that asks the loader: the
+        // reduced image itself then imports the loader's name, where something the program uses can.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true,
+                   "long oki_open(const char*, int);\n"
+                   "__attribute__((visibility(\"default\"))) long tiny_load(const char* n) { return oki_open(n, 0); }\n");
+        const auto carried = [&](std::string_view name, std::string_view library) {
+            auto counter = ::library(tmp / name / "counter");
+            counter.write("src/counter.c", library);
+            s::project app(tmp / name / "app", {{"src/main.c", counting_main}});
+            app.write("mcpp.toml", app_manifest("{ path = \"../../tinyrt\" }", counter_edge));
+            const auto r = app.mcpp({"pack", "--target", target, "--mode", "vendored", "--pkg-format", "dir", "-o", "out"});
+            expect(fatal(e2e::succeeded(r))) << "pack\n" << s::text(r);
+            return s::elf_symbols(app.at(std::format("target/dist/out/lib/{}/libtiny-1.okso", host_arch)), ".dynsym", true);
+        };
+        const auto opening = carried("opening", "#include <tiny.h>\nlong tiny_load(const char*);\n"
+            "__attribute__((visibility(\"default\"))) long library_open(const char* n) { return tiny_load(n); }\n"
+            "__attribute__((visibility(\"default\"))) int library_next(void) { return tiny_next(); }\n");
+        expect(std::ranges::contains(opening, std::string("tiny_unused"))) << "a program that can open images carries part of the run-time";
+        const auto plain = carried("plain", "#include <tiny.h>\n__attribute__((visibility(\"default\"))) int library_next(void) { return tiny_next(); }\n");
+        expect(!std::ranges::contains(plain, std::string("tiny_unused"))) << "a program that opens nothing carries the whole run-time";
+    };
+    "1218 a name the program replaces stays the program's in the reduced run-time"_test[s::llvm] = [] {
+        // The run-time exports a name it calls itself, as it does its allocation functions; a program
+        // that defines it replaces it, also in the run-time that is linked again for the package.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true,
+                   "__attribute__((weak, noinline, visibility(\"default\"))) int tiny_value(void) { return 1; }\n"
+                   "__attribute__((visibility(\"default\"))) int tiny_ask(void) { return tiny_value(); }\n");
+        library(tmp / "counter");
+        auto main = std::string(counting_main);
+        main.replace(main.find("    line[9]  += tiny_next();\n    line[11] += library_next();\n"), 61,
+                     "    library_next();\n    line[9]  += tiny_ask();\n    line[11] += tiny_value();\n");
+        main.insert(main.find("int library_next(void);"),
+                    "int tiny_ask(void);\n__attribute__((visibility(\"default\"))) int tiny_value(void) { return 2; }\n");
+        s::project app(tmp / "app", {{"src/main.c", main}});
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", counter_edge));
+        // The built run-time first: a loader that lets no program replace a name of an image shows it
+        // here, and there is nothing for the package to keep.
+        const auto built = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(built))) << "run\n" << s::text(built);
+        if (e2e::contains(s::text(built), "counted: 1 2")) skip("the platform's loader does not let a program replace a name of an image");
+        expect(fatal(e2e::contains(s::text(built), "counted: 2 2"))) << s::text(built);
+        const auto r = app.mcpp({"pack", "--target", target, "--mode", "self-contained", "--pkg-format", "dir", "-o", "out"});
+        expect(fatal(e2e::succeeded(r))) << "pack\n" << s::text(r);
+        const auto ran = s::run(app.at("target/dist/out/bin/app"), {});
+        expect(fatal(e2e::succeeded(ran))) << "the package did not run\n" << s::text(ran);
+        expect(e2e::contains(s::text(ran), "counted: 2 2")) << "the run-time called its own, not the program's\n" << s::text(ran);
+    };
+    "1219 a run-time whose static form cannot give a name is carried whole, and pack says so"_test[s::llvm] = [] {
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true, {},
+                   "__attribute__((visibility(\"default\"))) int tiny_only(void) { return 3; }\n");
+        library(tmp / "counter");
+        auto main = std::string(counting_main);
+        main.insert(main.find("int library_next(void);"), "int tiny_only(void);\n");
+        main.insert(main.find("    kal_stream_write(kal_stdout()"), "    tiny_only();\n");
+        s::project app(tmp / "app", {{"src/main.c", main}});
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", counter_edge));
+        const auto r = app.mcpp({"pack", "--target", target, "--mode", "vendored", "--pkg-format", "dir", "-o", "out"});
+        expect(fatal(e2e::succeeded(r))) << "pack\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "is carried whole")) << s::text(r);
+        const auto names = s::elf_symbols(app.at(std::format("target/dist/out/lib/{}/libtiny-1.okso", host_arch)), ".dynsym", true);
+        expect(std::ranges::contains(names, std::string("tiny_unused"))) << "the run-time carried is not the built one";
     };
     "1209 a form the run-time does not have is refused where it is stated"_test[s::llvm] = [] {
         // The base states the static form alone. A program of its own needs no more; a statement

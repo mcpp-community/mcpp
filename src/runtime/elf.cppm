@@ -201,6 +201,16 @@ struct VersionedImport {
 std::expected<std::vector<VersionedImport>, std::string>
 versioned_dynamic_imports(const std::filesystem::path& image);
 
+// The names an image's DYNAMIC symbol table DEFINES, each with the version node it defines it under
+// (the default one where there are several; empty for none) and whether its visibility is protected,
+// so that the image's own references do not reach another definition.
+struct DynamicExport {
+    std::string version;
+    bool        isProtected = false;
+};
+std::expected<std::map<std::string, DynamicExport>, std::string>
+versioned_dynamic_exports(const std::filesystem::path& image);
+
 // What an ELF object's DYNAMIC symbol table says it provides.
 //
 // Deliberately not folded into ElfRuntimeFacts: every caller of
@@ -940,9 +950,19 @@ undefined_object_symbols(const std::filesystem::path& object) {
     return object_symbols(object, false);
 }
 
-std::expected<std::vector<VersionedImport>, std::string>
-versioned_dynamic_imports(const std::filesystem::path& image) {
-    detail::Reader reader;
+namespace {
+
+// The dynamic symbol table of an ELF64 image and the sections that version it.
+struct VersionedTable {
+    struct Sec { std::uint32_t type = 0; std::uint64_t offset = 0, size = 0; std::uint32_t link = 0; };
+    detail::Reader   reader;
+    std::vector<Sec> secs;
+    Sec              dynsym, dynstr, versym, verneed, verdef;   // `type` 0: the image has none
+};
+
+std::expected<VersionedTable, std::string> versioned_table(const std::filesystem::path& image) {
+    VersionedTable t;
+    auto& reader = t.reader;
     if (!reader.load(image)) return std::unexpected(std::format(
         "cannot open ELF image '{}'", image.string()));
     if (reader.bytes.size() < 0x40 || reader.bytes[0] != 0x7f || reader.bytes[1] != 'E'
@@ -956,28 +976,57 @@ versioned_dynamic_imports(const std::filesystem::path& image) {
     if (!shoff || !shentsize || !shnum || *shentsize < 0x40 || *shnum > 65000
         || !reader.range(*shoff, static_cast<std::uint64_t>(*shentsize) * *shnum))
         return std::unexpected(std::format("image '{}' has a truncated section table", image.string()));
-    struct Sec { std::uint32_t type = 0; std::uint64_t offset = 0, size = 0; std::uint32_t link = 0; };
-    std::vector<Sec> secs(*shnum);
+    t.secs.resize(*shnum);
     for (std::uint16_t i = 0; i < *shnum; ++i) {
         const auto at = *shoff + static_cast<std::uint64_t>(i) * *shentsize;
-        secs[i] = {reader.u32(at + 0x04).value_or(0), reader.u64(at + 0x18).value_or(0),
-                   reader.u64(at + 0x20).value_or(0), reader.u32(at + 0x28).value_or(0)};
+        t.secs[i] = {reader.u32(at + 0x04).value_or(0), reader.u64(at + 0x18).value_or(0),
+                     reader.u64(at + 0x20).value_or(0), reader.u32(at + 0x28).value_or(0)};
     }
-    constexpr std::uint32_t kShtDynsym = 11, kVersym = 0x6fffffff, kVerneed = 0x6ffffffe;
-    const Sec* dynsym = nullptr; const Sec* versym = nullptr; const Sec* verneed = nullptr;
-    for (auto const& sec : secs) {
-        if (sec.type == kShtDynsym) dynsym = &sec;
-        else if (sec.type == kVersym) versym = &sec;
-        else if (sec.type == kVerneed) verneed = &sec;
+    constexpr std::uint32_t kShtDynsym = 11, kVersym = 0x6fffffff, kVerneed = 0x6ffffffe, kVerdef = 0x6ffffffd;
+    for (auto const& sec : t.secs) {
+        if (sec.type == kShtDynsym) t.dynsym = sec;
+        else if (sec.type == kVersym) t.versym = sec;
+        else if (sec.type == kVerneed) t.verneed = sec;
+        else if (sec.type == kVerdef) t.verdef = sec;
     }
+    if (t.dynsym.type && t.dynsym.link < t.secs.size()) t.dynstr = t.secs[t.dynsym.link];
+    else t.dynsym = {};
+    return t;
+}
+
+// The entry `i` of the dynamic symbol table: its name, whether it is defined, and its version index.
+struct VersionedEntry { std::string name; std::uint16_t shndx = 0, version = 0; unsigned char bind = 0, visibility = 0; };
+
+std::optional<VersionedEntry> versioned_entry(const VersionedTable& t, std::uint64_t i) {
+    auto const& reader = t.reader;
+    const auto sym = t.dynsym.offset + i * detail::kSymEntrySize;
+    auto nameOff = reader.u32(sym);
+    auto shndx = reader.u16(sym + 6);
+    if (!nameOff || !shndx || *nameOff >= t.dynstr.size) return std::nullopt;
+    auto name = reader.cstr(t.dynstr.offset + *nameOff, t.dynstr.size - *nameOff);
+    if (!name || name->empty()) return std::nullopt;
+    VersionedEntry out{std::move(*name), *shndx, 0, static_cast<unsigned char>(reader.bytes[sym + 4] >> 4),
+                       static_cast<unsigned char>(reader.bytes[sym + 5] & 3)};
+    if (t.versym.type && reader.range(t.versym.offset + i * 2, 2))
+        out.version = reader.u16(t.versym.offset + i * 2).value_or(0);
+    return out;
+}
+
+}  // namespace
+
+std::expected<std::vector<VersionedImport>, std::string>
+versioned_dynamic_imports(const std::filesystem::path& image) {
+    auto table = versioned_table(image);
+    if (!table) return std::unexpected(table.error());
+    auto const& t = *table;
+    auto const& reader = t.reader;
     std::vector<VersionedImport> out;
-    if (!dynsym || dynsym->link >= secs.size()) return out;   // static: no imports
-    const auto& dynstr = secs[dynsym->link];
+    if (!t.dynsym.type) return out;   // static: no imports
     // Version index -> name, from the needed-version records.
     std::map<std::uint16_t, std::string> versionName, versionLibrary;
-    if (verneed && verneed->link < secs.size() && reader.range(verneed->offset, verneed->size)) {
-        const auto& vstr = secs[verneed->link];
-        std::uint64_t at = verneed->offset;
+    if (t.verneed.type && t.verneed.link < t.secs.size() && reader.range(t.verneed.offset, t.verneed.size)) {
+        const auto& vstr = t.secs[t.verneed.link];
+        std::uint64_t at = t.verneed.offset;
         for (int guard = 0; guard < 4096; ++guard) {
             auto cnt = reader.u16(at + 2); auto aux = reader.u32(at + 8); auto next = reader.u32(at + 12);
             if (!cnt || !aux || !next) break;
@@ -999,23 +1048,54 @@ versioned_dynamic_imports(const std::filesystem::path& image) {
             at += *next;
         }
     }
-    const auto count = dynsym->size / detail::kSymEntrySize;
+    const auto count = t.dynsym.size / detail::kSymEntrySize;
     for (std::uint64_t i = 1; i < count; ++i) {
-        const auto sym = dynsym->offset + i * detail::kSymEntrySize;
-        auto nameOff = reader.u32(sym);
-        auto shndx = reader.u16(sym + 6);
-        if (!nameOff || !shndx || *shndx != 0) continue;           // defined
-        if (*nameOff >= dynstr.size) continue;
-        auto name = reader.cstr(dynstr.offset + *nameOff, dynstr.size - *nameOff);
-        if (!name || name->empty()) continue;
+        auto entry = versioned_entry(t, i);
+        if (!entry || entry->shndx != 0) continue;           // defined
         std::string version, library;
-        if (versym && reader.range(versym->offset + i * 2, 2))
-            if (auto v = reader.u16(versym->offset + i * 2))
-                if (auto it = versionName.find(static_cast<std::uint16_t>(*v & 0x7fff)); it != versionName.end()) {
-                    version = it->second;
-                    library = versionLibrary[it->first];
-                }
-        out.push_back({std::move(*name), std::move(version), std::move(library)});
+        if (auto it = versionName.find(static_cast<std::uint16_t>(entry->version & 0x7fff)); it != versionName.end()) {
+            version = it->second;
+            library = versionLibrary[it->first];
+        }
+        out.push_back({std::move(entry->name), std::move(version), std::move(library)});
+    }
+    return out;
+}
+
+std::expected<std::map<std::string, DynamicExport>, std::string>
+versioned_dynamic_exports(const std::filesystem::path& image) {
+    auto table = versioned_table(image);
+    if (!table) return std::unexpected(table.error());
+    auto const& t = *table;
+    auto const& reader = t.reader;
+    std::map<std::string, DynamicExport> out;
+    if (!t.dynsym.type) return out;
+    // Version index -> name, from the version definitions; the base one (the file's own) names none.
+    std::map<std::uint16_t, std::string> versionName;
+    if (t.verdef.type && t.verdef.link < t.secs.size() && reader.range(t.verdef.offset, t.verdef.size)) {
+        const auto& vstr = t.secs[t.verdef.link];
+        std::uint64_t at = t.verdef.offset;
+        for (int guard = 0; guard < 4096; ++guard) {
+            auto flags = reader.u16(at + 2); auto index = reader.u16(at + 4);
+            auto aux = reader.u32(at + 12); auto next = reader.u32(at + 16);
+            if (!flags || !index || !aux || !next) break;
+            if (auto off = reader.u32(at + *aux); off && *off < vstr.size && !(*flags & 1))
+                if (auto n = reader.cstr(vstr.offset + *off, vstr.size - *off))
+                    versionName[static_cast<std::uint16_t>(*index & 0x7fff)] = *n;
+            if (*next == 0) break;
+            at += *next;
+        }
+    }
+    const auto count = t.dynsym.size / detail::kSymEntrySize;
+    for (std::uint64_t i = 1; i < count; ++i) {
+        auto entry = versioned_entry(t, i);
+        if (!entry || entry->shndx == 0 || entry->bind == detail::kStbLocal) continue;
+        const auto it = versionName.find(static_cast<std::uint16_t>(entry->version & 0x7fff));
+        const bool isDefault = !(entry->version & 0x8000);
+        const DynamicExport found{it == versionName.end() ? std::string{} : it->second,
+                                  entry->visibility == 3 /* STV_PROTECTED */};
+        auto [at, anew] = out.emplace(std::move(entry->name), found);
+        if (!anew && isDefault) at->second = found;
     }
     return out;
 }
