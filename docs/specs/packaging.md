@@ -584,13 +584,14 @@ openkal-interface = "openkal-interface@0.10.0"
   "sources":      ["src/z.c"],                // 使用方编译的单元
   "modules":      [],                         // 使用方编译的模块单元
   "carrier":      { "name": "openkal-run", "version": "^0.10.0", "features": ["native"] },
-  "library":      { "name": "text-c", "sources": ["library/text.cpp"] },
+  "library":      { "name": "text-c", "sources": ["library/text.cpp"], "cxxflags": ["-fno-access-control"] },
   "systems":      ["linux", "macos", "windows"],
   "missing":      [ { "name": "gzdopen", "at": "zlib.h:1345", "why": "a file descriptor", "systems": ["windows"] } ]
 }
 ```
 
-- **`library`** 是边界在库一侧的部分,没有时省略:引擎把 `sources` 作为依赖该库包的一个共享库,对每条腿各构建一次,导出其中标为可见的
+- **`library`** 是边界在库一侧的部分,没有时省略:引擎把 `sources` 作为依赖该库包的一个共享库,对每条腿各构建一次(`cxxflags` 加在
+  这些单元的词之后,可省略),导出其中标为可见的
   函数,以 `lib<name>` 按平台的 `shared` 命名,置于该腿的目录,并列在 `interface.images` 的最前。源码不随包发布。库自己的映像
   因此与 openkal 程序所用的是同一份字节。
 - **`missing`** 是接口中不能提供的声明,各附位置与原因;`systems` 省略时指全部系统。引擎由 `systems` 去掉有缺少的系统,得到
