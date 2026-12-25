@@ -4413,7 +4413,7 @@ name = "depspeckeys"
 version = "0.1.0"
 
 [dependencies.compat]
-everything = { version = "1.0.0", features = ["x"], default-features = false, visibility = "private", backend = "openblas", tools = ["t"], artifacts = ["a"], host-module = true, reexport = true, linkage = "shared", patches = ["p/one.patch"], embed = true, exclude = ["src/prim.c"], override = true, defines = { BUF = 64 } }
+everything = { version = "1.0.0", features = ["x"], default-features = false, visibility = "private", backend = "openblas", tools = ["t"], artifacts = ["a"], host-module = true, reexport = true, linkage = "shared", patches = ["p/one.patch"], embed = true, exclude = ["src/prim.c"], override = true, defines = { BUF = 64 }, try-prebuilt = true }
 bygit      = { git = "https://example.invalid/x.git", tag = "v1", visibility = "interface" }
 bypath     = { path = "../sibling" }
 )";
@@ -4427,6 +4427,7 @@ bypath     = { path = "../sibling" }
     expect(fatal(ne(all, nullptr)));
     expect(eq(all->version, "1.0.0"));
     expect(eq(all->visibility, "private"));
+    expect(all->tryPrebuilt == std::optional<bool>{true});
     expect(!all->defaultFeatures);
     expect(bool(all->hostModule));
     expect(bool(all->reexport));

@@ -918,6 +918,16 @@ struct PrepareState {
         std::filesystem::path                           root;
     };
     std::map<std::size_t, LibraryPackage> libraryPackages;
+    // A DEPENDENCY ASKED PREBUILT (SPEC-004 `try-prebuilt`): each package it was tried for, by
+    // package index (prebuilt.cpp).
+    struct Prebuilt {
+        std::string ref;          // the package the index names, `xim:grpc@1.83.0`
+        std::string reason;       // why it is built from source; empty while it is not
+        std::string form;         // what was taken: `native, libstdc++`
+        std::size_t under = 0;    // the package the project asked it with; itself where it names it
+        bool        taken = false;
+    };
+    std::map<std::size_t, Prebuilt> prebuilt;
     std::optional<LibraryPackage> libraryPackage(std::size_t i) const;
     // Those used by the interface of their images: the images' target, the files in
     // the order they are opened, the package that opens them, and whether they lie
@@ -1813,6 +1823,12 @@ std::expected<void, std::string> replace_package(PrepareState& state, std::size_
 // and the images in the program, or beside it.
 std::expected<bool, std::string> step4b_image_interfaces(PrepareState& state);
 std::string why_no_interface(const PrepareState& state, std::size_t i);
+// prebuilt.cpp: `try-prebuilt`. In the round loop: fetch and check what each covered package's
+// index entry names. After the toolchain is known: take the library of this target that serves.
+std::expected<void, std::string> step4b_prebuilt(PrepareState& state);
+std::expected<void, std::string> phase5b_prebuilt(PrepareState& state);
+// What this build has of each name a range of `[distribution]` can ask.
+std::map<std::string, std::string> present_values(PrepareState& state);
 std::expected<void, std::string> step13_image_compilers(const PrepareState& state);
 std::expected<void, std::string> step13_carried_images(PrepareState& state, BuildContext& ctx);
 // runtime_form.cpp: `source` beside what `lu` writes, in the files of its member.

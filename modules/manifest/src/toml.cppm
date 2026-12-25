@@ -2963,7 +2963,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             || k == "host-module" || k == "reexport"
             || k == "linkage" || k == "defines"
             || k == "patches" || k == "patch_root" || k == "embed" || k == "exclude"
-            || k == "override";
+            || k == "override" || k == "try-prebuilt";
     };
     // What makes a table an inline dep spec is that it names a SOURCE. This
     // used to be "every key is known", which quietly coupled two unrelated
@@ -3182,6 +3182,12 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 return std::unexpected(error(origin, std::format(
                     "[{}.\"{}\"] override is `true` or `false`", section, fqName)));
             spec.override_ = it->second.as_bool();
+        }
+        if (auto it = sub.find("try-prebuilt"); it != sub.end()) {
+            if (!it->second.is_bool())
+                return std::unexpected(error(origin, std::format(
+                    "[{}.\"{}\"] try-prebuilt is `true` or `false`", section, fqName)));
+            spec.tryPrebuilt = it->second.as_bool();
         }
         if (auto it = sub.find("reexport"); it != sub.end() && it->second.is_bool()) {
             spec.reexport = it->second.as_bool();

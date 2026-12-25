@@ -440,6 +440,7 @@ void merge_workspace_deps(mcpp::manifest::Manifest& member,
             spec.defaultFeatures = wsSpec.defaultFeatures;
             spec.defaultFeaturesDeclared = true;
         }
+        if (!spec.tryPrebuilt) spec.tryPrebuilt = wsSpec.tryPrebuilt;
         // Assignable macros travel with the source. The workspace's value is
         // kept when both wrote the macro; a different member value is a
         // disagreement, and the member does not replace the workspace.

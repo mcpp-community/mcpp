@@ -319,6 +319,33 @@ mcpplibs.os = { version = "0.4.4", override = true }
   the projects that use it, and `mcpp publish` refuses the pin in a library:
   a range leaves the choice to the project.
 
+### A dependency taken prebuilt: `try-prebuilt` *(2026.12.26.1+)*
+
+```toml
+[dependencies]
+grpc   = { version = "1.83.0", try-prebuilt = true }
+foolib = { version = "2.1.0", try-prebuilt = true }
+```
+
+mcpp resolves the project as it does without the key, so the lock file, the features and the versions are
+the same. Then, for each package the key covers whose index entry names a library package
+(`mcpp_prebuilt`), it fetches that package, checks it against what was resolved, and links it instead of
+compiling the sources. The key on a dependency covers the packages it needs; a value written on one of them
+(`try-prebuilt = false`) is that package's own.
+
+The build says what it did, one line per package it tried:
+
+```
+    Prebuilt grpc 1.83.0  native, libstdc++; with 6 it needs
+      Source foolib 2.1.0  the prebuilt has no feature 'xds'
+```
+
+A package is built from source when its library package does not serve this build: it was made from
+another archive, lacks a feature, was made with another version of a C++ dependency, or this build patches
+it or writes another macro on it; when its libraries need more than this toolchain has (a newer libstdc++,
+glibc or CRT) or have no leg for the target; and offline when it is not in the store. The same facts are in
+`mcpp why` and `mcpp why features --format json`. An mcpp before 2026.12.26.1 warns about the key and builds from source.
+
 ### The identity of a `path` or `git` dependency (mcpp 2026.9.14.2+)
 
 A `path` or `git` dependency is the package its manifest declares, whatever key

@@ -527,6 +527,7 @@ static std::expected<void, std::string> step13_prebuilt_check(PrepareState& stat
         // which is correct, and is why a descriptor lists its CPU-only variant
         // first: the first accepted artifact wins.
         currentTag.accel = mcpp::pack::parse_accel(state.resolvedAccel());
+        const auto values = present_values(state);
         for (std::size_t i = 1; i < state.packages.size(); ++i) {
             auto const& pkg = state.packages[i];
             if (!mcpp::pack::is_distribution_package(pkg.manifest)) continue;
@@ -535,6 +536,7 @@ static std::expected<void, std::string> step13_prebuilt_check(PrepareState& stat
                 .packageLabel = mcpp::manifest::package_id(pkg.manifest.package).canonical(),
                 .current      = currentTag,
                 .linked       = mcpp::build::linked_files(pkg.manifest, pkg.root),
+                .values       = &values,
             };
             if (auto ok = mcpp::pack::check_prebuilt(pkg.manifest, chk); !ok) {
                 const auto why = state.interfaceRefusals.find(i);
@@ -1163,7 +1165,10 @@ static std::expected<void, std::string> step13_cxx_process_runtime(PrepareState&
         // and the library would load a shared one. The unstated case needs no
         // refusal, because `role_contracts` then gives the program the
         // library's contract.
-        if (auto role = dist::runtime_split(contracts, format, load)) {
+        const dist::CxxSharedLoad own{
+            .program = mcpp::build::image_loads_cxx_shared_library(ctx.plan, mcpp::build::LinkUnit::Binary, false),
+            .tests   = mcpp::build::image_loads_cxx_shared_library(ctx.plan, mcpp::build::LinkUnit::TestBinary, false)};
+        if (auto role = dist::runtime_split(contracts, format, own)) {
             std::string libraries;
             for (auto const& lu : ctx.plan.linkUnits) {
                 if (lu.kind != mcpp::build::LinkUnit::SharedLibrary) continue;

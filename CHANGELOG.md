@@ -8,6 +8,12 @@
 
 ### Added
 
+- `try-prebuilt = true` on a dependency takes it, and the packages it needs, from the library package its
+  index entry names (`mcpp_prebuilt`), where that package serves the build; otherwise it is built from
+  source and the build says why. The lock file is that of a build from source (SPEC-004 §21, SPEC-014
+  §4.11).
+- A library package that states `[distribution]` is checked by the ranges of the leg a build links, not by
+  the compiler it was built with.
 - The `*-openkal` rows take a base package: `sysroot` names a package that supplies the C library, the C++
   run-time and the compiler's built already, and the build reads it as a package of the graph
   (SPEC-002 §2.5.1). It states the library in a static and a shared form, and `cxx_runtime` chooses: a program
@@ -49,6 +55,10 @@
 - A library package names a dependency reached by a `path` or a `git` source by the version stated beside it, as
   `mcpp publish` does; it left every such dependency out without a word. One that states no version is still left
   out, and `mcpp pack` says so where a consumer lacks its modules or its code (`pack/dependency-not-named`).
+- A program or test that states no `cxx_runtime` and links a packaged shared library with a C++ interface,
+  where that library itself needs the shared C++ run-time, now takes the shared C++ run-time, as with a
+  shared library of its own build: where it runs it needs `libstdc++.so.6` (or `libc++.so.1`).
+  `[build] cxx_runtime = "self-contained"` keeps the former form. A stated contract is not changed.
 - `mcpp pack` of an openkal program that uses a run-time a base package supplies built carries none under
   `--mode system`, and under `vendored` and `self-contained` one linked again from its static form with only
   the names the program's images import, or whole where an image opens another (SPEC-014 §1.2).

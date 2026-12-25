@@ -1610,7 +1610,7 @@ nlohmann::json graph_features_json(const std::filesystem::path& recordPath) {
     std::ifstream in(recordPath);
     const auto doc = in ? nlohmann::json::parse(in, nullptr, false) : nlohmann::json{};
     if (!doc.is_object() || !doc.contains("graph") || !doc["graph"].is_object()) return packages;
-    for (auto const& e : doc["graph"].value("packages", nlohmann::json::array()))
+    for (auto const& e : doc["graph"].value("packages", nlohmann::json::array())) {
         packages.push_back({
             {"package", e.value("package", nlohmann::json::object())},
             {"root", e.value("root", false)},
@@ -1618,6 +1618,8 @@ nlohmann::json graph_features_json(const std::filesystem::path& recordPath) {
             {"features", {{"list", e.value("feature_list", nlohmann::json::array())},
                           {"active", e.value("features", nlohmann::json::array())}}},
         });
+        if (e.contains("prebuilt")) packages.back()["prebuilt"] = e["prebuilt"];
+    }
     return packages;
 }
 
@@ -2123,6 +2125,13 @@ int why_report(const std::string& topic, const std::string& features,
                     const auto inst = entry.value("instances", nlohmann::json::array());
                     const bool linked = !inst.is_array() || inst.empty()
                         || std::ranges::any_of(inst, [](auto const& x) { return x == "target"; });
+                    if (auto taken = entry.find("prebuilt"); linked && taken != entry.end()) {
+                        const auto reason = taken->value("reason", std::string{});
+                        std::println("      {}{}{}", taken->value("form", std::string("?")),
+                            taken->value("package", std::string{}).empty() || !reason.empty()
+                                ? std::string{} : " from " + taken->value("package", std::string{}),
+                            reason.empty() ? std::string{} : ": " + reason);
+                    }
                     if (auto link = entry.find("link"); linked && link != entry.end())
                         std::println("      linked {} ({})",
                             link->value("form", std::string("?")),

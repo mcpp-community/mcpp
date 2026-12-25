@@ -829,6 +829,10 @@ struct BuildPlan {
     // shared libraries this plan builds, and a direct link's programs have
     // them placed beside them.
     std::vector<std::filesystem::path> carriedImages;
+    // Whether a package of the set supplies a shared library with a C++ interface, built, that needs
+    // the process's C++ run-time. Programs and tests share it, as with one the plan builds
+    // (SPEC-002 §2.5.1).
+    bool                               packagedCxxLibrary = false;
     // THE RUN-TIME A PACKAGE OF THE GRAPH SUPPLIES BUILT (SPEC-002 §2.5): the
     // C library, the C++ run-time and the compiler's in one library, in the
     // forms its `[[runtime.artifacts]]` state for this target, by role. Empty
@@ -1098,9 +1102,12 @@ bool link_unit_holds_cxx(const BuildPlan& plan, const LinkUnit& lu);
 // so it is the process the build will produce and not a guess about it. Where
 // a package supplies the run-time built (`BuildPlan::builtRuntime`) it is the
 // C library too, so any shared library counts, and so does an image a package
-// carries that needs it. The C++ runtime contract of programs and tests reads
-// this (#646 F3a).
-bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind);
+// carries that needs it, and a shared library with a C++ interface that a
+// package supplies built (`packaged`). The C++ runtime contract of programs and
+// tests reads this (#646 F3a); the refusal of a stated split asks of the
+// build's own libraries alone, so a statement made for a package made earlier
+// keeps its meaning.
+bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind, bool packaged = true);
 
 // WHETHER TWO NAMES THAT DIFFER ONLY IN CASE NAME ONE FILE in `dir`: asked of
 // the file system that holds it (its nearest existing ancestor), once per
@@ -1134,6 +1141,7 @@ import mcpp.toolchain.cppfly;
 import mcpp.toolchain.dialect;
 import mcpp.toolchain.linkmodel;
 import mcpp.toolchain.triple;
+import mcpp.pack.abi_tag;    // which interface a packaged library has
 import mcpp.pack.prebuilt;   // is_distribution_package — a shipped shared lib is not rebuilt
 import mcpp.build.linked_files; // the images a package carries
 import mcpp.runtime.elf;       // the name such an image is needed by
@@ -1257,16 +1265,46 @@ StaticPlacement place_static_packages(
     return out;
 }
 
-bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind) {
+namespace {
+
+// A package `mcpp pack` wrote states each leg as an artifact: its role and the ABI tag, which names
+// the C++ dimensions where the interface is C++. Of the two forms for one target the archive is
+// linked unless the build names the shared one. A library that holds a copy of the C++ run-time of its
+// own needs none of the process's: its image says which it is.
+bool needs_a_cxx_runtime(const std::filesystem::path& image) {
+    const auto facts = mcpp::runtime::elf::inspect_elf_runtime(image);
+    return facts && std::ranges::any_of(facts->needed, [](auto const& name) {
+        return name.starts_with("libstdc++.so") || name.starts_with("libc++.so");
+    });
+}
+
+bool links_a_shared_cxx_library(const mcpp::modgraph::PackageRoot& pkg,
+                                const mcpp::toolchain::triple::Triple& target) {
+    if (pkg.buildTimeOnly || !mcpp::pack::is_distribution_package(pkg.manifest)) return false;
+    bool shared = false, archive = false;
+    for (auto const& a : pkg.manifest.runtimeConfig.artifacts) {
+        const auto tag = mcpp::pack::parse_abi_tag(a.abi);
+        if (!tag || tag->c_surface() || tag->triple != target.str()) continue;
+        shared |= a.role == "shared-library"
+            && needs_a_cxx_runtime(a.path.is_absolute() ? a.path : pkg.root / a.path);
+        archive |= a.role == "static-library";
+    }
+    return shared && !archive;
+}
+
+} // namespace
+
+bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind, bool packaged) {
     std::map<std::string, const LinkUnit*> sharedByOutput;
     for (auto const& lu : plan.linkUnits)
         if (lu.kind == LinkUnit::SharedLibrary)
             sharedByOutput.emplace(lu.output.lexically_normal().generic_string(), &lu);
     const bool cLibraryToo = plan.builtRuntime.present();
-    if (sharedByOutput.empty() && !plan.builtRuntime.carriedUse) return false;
+    const bool outside = plan.builtRuntime.carriedUse || (packaged && plan.packagedCxxLibrary);
+    if (sharedByOutput.empty() && !outside) return false;
     for (auto const& lu : plan.linkUnits) {
         if (lu.kind != kind) continue;
-        if (plan.builtRuntime.carriedUse) return true;
+        if (outside) return true;
         std::vector<const LinkUnit*> stack{&lu};
         std::set<const LinkUnit*> seen;
         while (!stack.empty()) {
@@ -2790,6 +2828,9 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         }
     };
     derive_runtime(packages, std::filesystem::path("bin"), plan);
+    plan.packagedCxxLibrary = std::ranges::any_of(packages, [&](auto const& pkg) {
+        return links_a_shared_cxx_library(pkg, targetTriple);
+    });
     if (!runtimeErrors.empty()) {
         std::string text = "a runtime file cannot be placed:";
         for (auto const& e : runtimeErrors) text += "\n  " + e;

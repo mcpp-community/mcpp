@@ -255,6 +255,15 @@ the package's link statement names are matched against its artifacts, and a
 linked one whose tag refuses the toolchain is refused and named, even when
 another artifact of the package would fit.
 
+A package that states `[distribution]` is held to the ranges of the leg this build links (the C++ standard
+library and its major version at least, glibc, the CRT, the deployment target), and not to the compiler it
+was built with: a library built by GCC with libstdc++ links into a Clang build that uses libstdc++.
+A program or test that states no `cxx_runtime` and links a packaged shared library with a C++ interface,
+where that library itself needs the shared C++ run-time (`libstdc++.so.6`, `libc++.so.1`), takes the shared
+C++ run-time, as it does for a shared library of its own build: a process has one C++ run-time. Where it
+runs, the program then needs that run-time; `[build] cxx_runtime = "self-contained"` keeps a copy of its
+own. A library that holds its own copy, or has a C interface, changes nothing.
+
 ## Consuming a package
 
 Three spellings, one code path:

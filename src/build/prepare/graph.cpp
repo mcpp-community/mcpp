@@ -2409,6 +2409,9 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
         auto pushed = step4b_apply_platform(state);
         if (!pushed) return std::unexpected(pushed.error());
         if (auto r = step4b_check_platform_versions(state); !r) return r;
+        // A DEPENDENCY THE PROJECT ASKS PREBUILT, with the package the index names
+        // for it fetched and checked (SPEC-014 §4.11).
+        if (auto r = step4b_prebuilt(state); !r) return r;
         // A LIBRARY PACKAGE WHOSE IMAGES SERVE THIS TARGET stands in the graph by
         // what it generated, over a library that opens them (SPEC-014 §6.1).
         auto imaged = step4b_image_interfaces(state);

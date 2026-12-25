@@ -1904,6 +1904,13 @@ static void step9_define_graph_package_entry_closure(PrepareState& state) {
                     run != state.imageRunTimes.end() && !run->second.package.empty())
                     entry["images"]["run_time"] = run->second.package;
             }
+            // A dependency asked prebuilt (SPEC-004 `try-prebuilt`): what was taken, or why not.
+            if (auto choice = state.prebuilt.find(i); choice != state.prebuilt.end()) {
+                auto& note = entry["prebuilt"];
+                note = {{"form", choice->second.taken ? choice->second.form : std::string("source")}};
+                if (!choice->second.ref.empty()) note["package"] = choice->second.ref;
+                if (!choice->second.reason.empty()) note["reason"] = choice->second.reason;
+            }
             // The package's root as the build reads it (its patches applied):
             // the tree a patch of it is written from (docs/05).
             std::error_code ec;

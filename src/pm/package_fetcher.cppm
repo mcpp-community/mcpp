@@ -89,6 +89,14 @@ class Fetcher {
 public:
     explicit Fetcher(const config::GlobalConfig& cfg) : cfg_(cfg) {}
 
+    // What is installed is used by its path: no version of it is selected anywhere. `system` is
+    // another system, `<os>-<arch>`, whose home the provider keeps beneath mcpp's; empty for this
+    // machine's.
+    void take_by_path(std::string system) {
+        byPath_ = true;
+        system_ = std::move(system);
+    }
+
     // Generic capability call. The handler (if non-null) receives streaming
     // events. On success returns aggregate CallResult.
     std::expected<CallResult, CallError>
@@ -272,6 +280,9 @@ public:
 
 private:
     const config::GlobalConfig& cfg_;
+    bool        byPath_ = false;
+    std::string system_;
+    mcpp::provider::Location location() const;
 
     // Build the env-prefixed command for a capability call.
     std::string build_command(std::string_view capability,
@@ -421,12 +432,19 @@ format_install_failure_diagnostic(std::string_view target,
     return msg;
 }
 
+mcpp::provider::Location Fetcher::location() const {
+    auto at = location_of(cfg_);
+    at.byPath = at.byPath || byPath_;
+    at.system = system_;
+    return at;
+}
+
 std::expected<CallResult, CallError>
 Fetcher::call(std::string_view capability,
               std::string_view argsJson,
               EventHandler* handler)
 {
-    auto provider = mcpp::provider::open(location_of(cfg_));
+    auto provider = mcpp::provider::open(location());
     mcpp::log::debug("fetcher", std::format("call: cap='{}'", capability));
     if (mcpp::log::is_enabled(mcpp::log::Level::debug)) {
         auto cmd = provider->operation_command(capability, argsJson);
@@ -1204,7 +1222,7 @@ Fetcher::resolve_xpkg_path(std::string_view target,
                         target)});
     }
 
-    auto provider = mcpp::provider::open(location_of(cfg_));
+    auto provider = mcpp::provider::open(location());
     const mcpp::provider::PackageRef ref{parsed.indexName, parsed.packageName, parsed.version};
 
     mcpp::log::verbose("fetcher", std::format("resolve: target='{}'", target));

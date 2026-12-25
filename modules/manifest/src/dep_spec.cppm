@@ -222,6 +222,9 @@ struct DependencySpec {
     std::vector<std::string>    exclude;
     bool                        defaultFeatures = true; // consumer opt-out: `default-features = false`
     bool                        defaultFeaturesDeclared = false;
+    // `try-prebuilt` (SPEC-004): take the package, and those it needs, prebuilt where the index
+    // names one that serves this build. Unstated: what the package it is reached from says.
+    std::optional<bool>         tryPrebuilt;
     // A member edge (workspace design 2026-09-29 §15): the edge from a
     // workspace plan's root to a selected member. It puts the member in the
     // graph and links nothing into the root, as an `artifacts` edge does.

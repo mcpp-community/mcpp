@@ -5,10 +5,10 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.42 |
-| **最后修改** | 2026-12-24 |
+| **版本** | 1.43 |
+| **最后修改** | 2026-12-25 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1;v1.43 条款 mcpp >= 2026.12.26.1 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -1176,6 +1176,20 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 `tests/e2e/toolchain/standard.cpp` 的 `1125 a package's own units have the standard it states`、
 `tests/e2e/696_a_cxx_layer_provider_keeps_its_own_standard.sh`、`tests/unit/test_cxx_layer_standard.cpp`。
 
+## 21. 依赖的预构建形式:`try-prebuilt`
+
+1. 依赖条目**可以**写 `try-prebuilt = true` 或 `false`。它只在根清单与被选中成员的清单中生效,其他清单中的值**必须**忽略;
+   `[workspace.dependencies]` 中的值由未写该键的成员条目继承。
+2. 写出 `true` 时,该依赖及它依赖的各包按预构建形式取用;对其中某个包直接写出的值对该包优先。
+3. 是否取用**禁止**改变依赖解析、版本、feature 与锁文件:它们由源码描述决定。
+4. 对覆盖到的每个包,索引版本条目以 `mcpp_prebuilt` 指明库包时,实现取得并核对它(SPEC-014 §4.11);核对不通过、取不到
+   或离线且存储中没有时从源码构建。一次规划内只作一次判断。
+5. 构建输出对每个尝试过的包写一行:采用的形式,或从源码构建的原因;随它一起取用的依赖计入该行。构建记录
+   (`resolution.json`)、`mcpp why` 与 `mcpp why features --format json` 给出同样的事实。
+6. 没有该键的工程**禁止**为此取得或读取任何文件。早先的 mcpp 以一条警告忽略该键并从源码构建。
+
+**状态:已实现**(mcpp >= 2026.12.26.1)。
+
 ## 变更记录
 
 | 版本 | 日期 | 变更 |
@@ -1224,3 +1238,4 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |
 | 1.42 | 2026-12-24 | mcpp 2026.12.24.1(设计 2026-12-22 §13.5):§9 第 21 条:开启的 ninja 代替 mcpp 链接的 ninja 执行构建图,两者可以在同一个构建目录上交替使用。 |
 | 1.43 | 2026-12-25 | mcpp 2026.12.26.1:§4.2 `sysroot` 接受 `source`,并在条件选择器下生效。 |
+| 1.43 | 2026-12-25 | mcpp 2026.12.26.1:依赖条目的 `try-prebuilt`(§21)。 |

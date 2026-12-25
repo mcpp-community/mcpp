@@ -706,6 +706,8 @@ soname = "libmathkit.so.1"
             expect(!h.elf_rpath && !h.elf_runpath) << "a packaged library carries a loader search path (" << h.runpath << "): " << e.filename().string();
         }
         expect(fatal(swept >= 1)) << "swept no ELF — the test proved nothing";
+        // The program holds its own C++ run-time, so that the library's one is found by the library: a
+        // program that shares the process's would have it loaded before the library asks.
         s::project app{tmp / "app", {{"src/main.cpp", R"cpp(#include <cstdio>
 import mathkit;
 int main(){ std::printf("ok=%d\n", mk::answer()); return 0; }
@@ -717,6 +719,8 @@ mathkit = {{ path = "{0}" }}
 [targets.app]
 kind = "bin"
 main = "src/main.cpp"
+[build]
+cxx_runtime = "self-contained"
 )cpp", host_path(pkg))}}};
         r = app.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "consumer build\n" << s::text(r);

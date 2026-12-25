@@ -45,7 +45,14 @@ struct PrebuiltCheck {
     // (mcpp.build.linked_files): the artifacts among them are what this build
     // links.
     std::vector<std::filesystem::path> linked;
+    // What this build has of each name a range of `[distribution]` asks (SPEC-014 §4.9). A package
+    // that states ranges is held to them; without them, to the exact tag.
+    const std::map<std::string, std::string>* values = nullptr;
 };
+
+// The first range of `leg` this build does not meet, as a build says it; empty when it meets all.
+std::string unmet_requirement(const mcpp::manifest::Distribution::Leg& leg,
+                              const std::map<std::string, std::string>& values);
 
 // Refuse, with a message the reader can act on, or accept.
 //
@@ -84,7 +91,37 @@ bool links(const std::vector<std::filesystem::path>& linked, const std::filesyst
     });
 }
 
+// One range against what the build has; none when it is met.
+std::optional<TagMismatch> unmet(const mcpp::manifest::Range& range, const std::map<std::string, std::string>& values) {
+    // The values name every range this build has a rule for, empty where it lacks the thing.
+    const auto have = values.find(range.name);
+    if (have != values.end() && !have->second.empty() && range.holds(have->second)) return std::nullopt;
+    // A build over source layers of its own has no base package: a static library names C and C++ alone.
+    if (have == values.end() && range.name == "libokrt") return std::nullopt;
+    const auto space = range.text.find(' ');
+    auto need = space == std::string::npos ? std::string{} : range.text.substr(space + 1);
+    if (range.bounds.empty() || have == values.end())
+        return TagMismatch{ range.name, need, "no rule for that name in this mcpp" };
+    return TagMismatch{ range.name, need, have->second.empty() ? "no " + range.name : have->second };
+}
+
+// The leg of `[distribution]` an artifact lies in: its directory below `lib/`, without `shared`.
+const mcpp::manifest::Distribution::Leg* leg_of(const mcpp::manifest::Manifest& m, const std::filesystem::path& root,
+                                                const std::filesystem::path& artifact) {
+    auto dir = artifact.lexically_normal().lexically_relative((root / "lib").lexically_normal()).parent_path();
+    if (dir.filename() == "shared") dir = dir.parent_path();
+    return m.distribution.leg(dir.generic_string());
+}
+
 } // namespace
+
+std::string unmet_requirement(const mcpp::manifest::Distribution::Leg& leg,
+                              const std::map<std::string, std::string>& values) {
+    for (auto const& range : leg.requires_)
+        if (auto bad = unmet(range, values))
+            return std::format("it needs {}, this build has {}", range.text, bad->got);
+    return {};
+}
 
 bool is_distribution_package(const mcpp::manifest::Manifest& m) {
     for (auto const& a : m.runtimeConfig.artifacts)
@@ -137,7 +174,21 @@ check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in)
         if (!published) return {};
         // The device dimension travels beside the tag rather than inside it.
         published->accel = parse_accel(a.accel);
-        return tag_check(*published, in.current);
+        auto bad = tag_check(*published, in.current);
+        auto const* leg = in.values ? leg_of(m, in.packageRoot, at_root(a.path)) : nullptr;
+        if (leg) {
+            // The compiler is not constrained, and the ranges state the floors; another C++ standard
+            // library is still refused by the tag.
+            const auto named = [](std::string_view v) {
+                return v.substr(0, v.find_last_not_of("0123456789") + 1);
+            };
+            std::erase_if(bad, [&](const TagMismatch& t) {
+                return t.dimension == "compiler" || t.dimension == "standard"
+                    || (t.dimension == "stdlib" && named(t.need) == named(t.got)); });
+            for (auto const& range : leg->requires_)
+                if (auto missed = unmet(range, *in.values)) bad.push_back(std::move(*missed));
+        }
+        return bad;
     };
     const mcpp::manifest::RuntimeArtifact* refused = nullptr;
     std::vector<TagMismatch> bestRefusal;
