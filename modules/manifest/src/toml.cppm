@@ -9,6 +9,7 @@ import mcpp.manifest.cfg_selector;
 import mcpp.manifest.platform;
 import mcpp.manifest.platform_toml;
 import mcpp.manifest.platform_providers;
+import mcpp.manifest.distribution;
 import mcpp.targetside;
 import std;
 import mcpp.invocation;
@@ -2607,6 +2608,13 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // [package.metadata] (#647 E1): kept verbatim for the graph document.
     if (auto* meta = doc->get_table("package.metadata"))
         m.packageMetadataJson = toml_table_to_json(*meta);
+
+    // [distribution] (SPEC-014 §4.9): written by `mcpp pack` into a library package.
+    if (auto* stated = doc->get_table("distribution")) {
+        auto read = read_distribution(*stated);
+        if (!read) return std::unexpected(error(origin, read.error()));
+        m.distribution = std::move(*read);
+    }
 
     // Surface unsupported [package] keys the way [build] does (#649 X4): a
     // warning for the root manifest, an error under --strict, and nothing for

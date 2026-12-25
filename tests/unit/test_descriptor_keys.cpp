@@ -115,3 +115,27 @@ package = {
               (std::vector<std::string>{"xim:glibc@>=2.39", "xim:linux-headers@5.11.1"})));
     expect(mcpp::manifest::xpkg_runtime_deps(flat, TargetPlatform::for_os("macosx")).empty());
 }};
+
+// `mcpp_metadata`, beside `mcpp`: what a manifest writes as `[package.metadata]`. It is no key of the
+// segment, whose vocabulary is closed, so an earlier mcpp passes over it.
+UTest metadata_is_read_beside_the_segment{"DescriptorKeys/MetadataIsReadBesideTheSegment", [] {
+    constexpr std::string_view text = R"(
+package = { name = "z", mcpp_prebuilt = "xim:z@1" }
+mcpp = { sources = { "*.c" } }
+-- mcpp_metadata = { interface = { headers = { "commented.h" } } }
+mcpp_metadata = {
+    interface = {
+        headers = { "zlib.h", 'zconf.h' },
+        words   = { gzprintf = 3, ["a b"] = 1 },   -- after the format
+        closed  = {},
+        deep    = { { on = true }, { on = false } },
+    },
+}
+)";
+    auto z = mcpp::manifest::synthesize_from_xpkg_lua(text, "z", "1", TargetPlatform::for_os("linux"));
+    if (auto&& failed = expect(fatal(bool(z))); !failed) failed << z.error().format();
+    expect(z->xpkgUnknownKeys.empty());
+    expect(eq(z->packageMetadataJson,
+              std::string(R"({"interface":{"headers":["zlib.h","zconf.h"],"words":{"gzprintf":3,"a b":1},)"
+                          R"("closed":[],"deep":[{"on":true},{"on":false}]}})")));
+}};

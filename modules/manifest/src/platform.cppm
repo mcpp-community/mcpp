@@ -367,6 +367,9 @@ struct Statement {
     // 2026-10-29 §5.1); unset: the rows' own.
     Words                         descriptorKeys;
     Text                          plugin;
+    // `interface = ["<program>", "{request}"]`: what makes the interface by which
+    // a program of a system uses a library of the platform's targets (SPEC-014 §6.1).
+    Words                         interfaceProgram;
     // `universal = true`: `mcpp pack` of any of the targets packs all of them
     // into one package (SPEC-014 §3).
     Flag                          universal;
@@ -399,6 +402,7 @@ struct Statement {
     bool empty() const {
         return !targets.set && !toolchain.set && !sysroot.set && !runner.set
             && runners.empty() && carriers.empty() && !descriptorKeys.set && !plugin.set && !universal.set && layers.empty()
+            && !interfaceProgram.set
             && tools.empty() && build.empty() && buildCfg.empty()
             && !link.driver.set && !link.flags.set && !link.start.set && !link.script.set
             && !link.inputsSet && !link.exe.set && !link.shared.set && !link.sealSet
@@ -436,7 +440,7 @@ constexpr bool is_layer(std::string_view k) {
 // The keys a `[platform]` section may carry, and those of its sub-tables. One
 // list per table, read by the parser's unknown-key sweep and by the tests.
 inline constexpr std::string_view kPlatformKeys[] = {
-    "targets", "toolchain", "sysroot", "runner", "runners", "carrier", "plugin",
+    "targets", "toolchain", "sysroot", "runner", "runners", "carrier", "plugin", "interface",
     "universal", "descriptor_keys", "layers", "tools", "build", "link", "versions", "hosted",
     "define", "provider", "system", "payload", "priority",
 };

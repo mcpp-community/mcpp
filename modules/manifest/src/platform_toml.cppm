@@ -925,6 +925,13 @@ std::expected<Statement, std::string> Reader::statement(const toml::Table& t) co
                 return std::unexpected(std::format(
                     "{} must be \"build.mcpp\": the platform's program is its package's build program", key));
             s.plugin = Text{ absolute(v.as_string()).generic_string(), at(v, key), true };
+        } else if (k == "interface") {
+            auto w = strings(v, key);
+            if (!w) return std::unexpected(w.error());
+            if (w->empty() || w->front().empty() || std::ranges::find(*w, "{request}") == w->end())
+                return std::unexpected(std::format(
+                    "{} is a program and its words, one of them \"{{request}}\"", key));
+            s.interfaceProgram = Words{ std::move(*w), at(v, key), true };
         } else if (k == "universal") {
             if (!v.is_bool())
                 return std::unexpected(std::format("{} must be true or false", key));

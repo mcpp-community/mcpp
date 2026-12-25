@@ -12,6 +12,7 @@ import mcpp.pm.index_spec;   // IndexSpec for [indices] section
 import mcpp.manifest.flag_words;
 import mcpp.targetside;
 import mcpp.manifest.platform;  // SPEC-013: [platform], the platform keys of [target.<sel>], [host]
+import mcpp.manifest.distribution;  // SPEC-014 §4.9: [distribution]
 
 export namespace mcpp::manifest {
 
@@ -305,6 +306,12 @@ struct Target {
     // directly) keeps comparing against `Binary` and, where an `app` can
     // stand in for it, adds `Application` guarded by the row's actual form.
     bool is_program() const { return kind == Binary || kind == Application; }
+    // Of a shared library: the word of its file's name (`lib<word>.so`) and of
+    // the `-l` that finds it. Empty: `name`. Set where the package is linked by
+    // others, whose rule the word is (`mcpp.build.plan`, `library_word`); no
+    // manifest states it.
+    std::string                 libraryWord;
+    const std::string& library_word() const { return libraryWord.empty() ? name : libraryWord; }
     std::string                 soname;         // ABI name for shared libraries, e.g. libfoo.so.1
     // PE / MSVC ABI only: discover exports when the objects do not declare
     // any. False leaves export control entirely to the native linker inputs.
@@ -2960,6 +2967,8 @@ struct Manifest {
     // values are paths. Kept as text so this module's interface names no JSON
     // type.
     std::string                 packageMetadataJson;
+    // `[distribution]` of a library package `mcpp pack` wrote (SPEC-014 §4.9).
+    Distribution                distribution;
     // The manifest as it was before its first conditional merge, recorded by
     // `merge_conditional_config`. The merge evaluates `[target.<selector>]`
     // sections for ONE target, and a package's manifest can be needed for a

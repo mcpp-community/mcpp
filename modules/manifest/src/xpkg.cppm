@@ -11,6 +11,7 @@ import mcpp.pm.dependency_selector;
 import mcpp.toolchain.platform;
 import mcpp.targetside;
 import mcpp.version_req;
+import mcpp.libs.json_fields;
 
 export namespace mcpp::manifest {
 
@@ -633,6 +634,32 @@ std::string top_level_table_body_for_key(std::string_view body, std::string_view
         cur.skip_ws_and_comments();
     }
     return {};
+}
+
+// The value at the cursor as JSON text: a table whose first entry has a key is an
+// object, another an array.
+std::string lua_value_as_json(LuaCursor& cur) {
+    auto quoted = [](std::string_view s) { return "\"" + mcpp::libs::json_fields::escaped(s) + "\""; };
+    if (cur.at_string_start()) return quoted(cur.read_string());
+    if (!cur.consume('{')) {
+        const auto word = cur.read_bareword();
+        return word.empty() || word == "nil" ? "null" : word;
+    }
+    std::string out;
+    bool object = false;
+    for (bool first = true; !cur.consume('}') && !cur.eof(); first = false) {
+        const auto at = cur.pos;
+        const auto key = cur.read_key();
+        const bool keyed = !key.empty() && cur.consume('=');
+        if (!keyed) cur.pos = at;
+        if (first) object = keyed;
+        if (!first) out += ",";
+        if (object) out += quoted(key) + ":";
+        const auto value = cur.pos;
+        out += lua_value_as_json(cur);
+        if (cur.pos == value) break;   // no value: the text is no Lua
+    }
+    return object ? "{" + out + "}" : "[" + out + "]";
 }
 
 // The non-negative integer bound to `wantedKey` at the top level of `body`,
@@ -1677,6 +1704,15 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
 
     Manifest m;
     m.sourcePath  = std::format("xpkg-lua://{}@{}", packageName, packageVersion);
+    // `mcpp_metadata`, beside `mcpp`: what a manifest writes as `[package.metadata]`.
+    // An mcpp that does not know the key does not read it.
+    const auto sanitized = strip_lua_comments_and_strings(luaContent);
+    const LuaScan scan{ sanitized };
+    if (const auto key = scan.word_at_lhs("mcpp_metadata", 0); key != std::string_view::npos)
+        if (const auto open = scan.open_brace(key); open != std::string_view::npos) {
+            LuaCursor table{ luaContent, open };
+            m.packageMetadataJson = lua_value_as_json(table);
+        }
     m.package.name    = std::string(packageName);
     m.package.version = std::string(packageVersion);
     m.package.standard = "c++23";
