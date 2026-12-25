@@ -121,6 +121,19 @@ main = "main.cpp"
         expect(e2e::contains(s::text(r), "[targets.app] linkage = \"static\": 'app' takes the shared library libvalue.so")) << s::text(r);
     };
 
+    "1223 a program that holds its C library names no loader, whichever linker writes it"_test[s::elf][s::llvm] = [] {
+        // SPEC-004 §3.1.1. lld writes the interpreter it is given under `-static` too, where GNU ld writes none: the
+        // program had one and no dynamic section, and its loader faulted before `main` (clang 23.1.3).
+        s::project p{{"src/main.cpp", "#include <cstdio>\n#include <string>\nint main() { std::puts(std::string(\"runs\").c_str()); }\n"},
+                     {"mcpp.toml", "[package]\nname    = \"held\"\nversion = \"0.1.0\"\n[targets.held]\nkind = \"bin\"\nmain = \"src/main.cpp\"\nlinkage = \"static\"\n"}};
+        const auto r = p.mcpp({"build", "--toolchain", "llvm@" + s::llvm_version()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto held = bin_of(p.at("target"), "held");
+        expect(fatal(static_cast<bool>(held))) << s::text(r);
+        expect(!s::read_header(*held).elf_interpreter && s::read_header(*held).needed.empty()) << "the program needs a loader";
+        expect(output_of(*held) == "runs") << "the program does not run";
+    };
+
     "1222 a requirement is met by the package the consumer chose"_test = [] {
         // SPEC-002 §3.6: a package states `requires` and a default for it. The consumer depends on another supplier, so
         // the default is not taken: the program the package ships through `artifacts` links the consumer's.

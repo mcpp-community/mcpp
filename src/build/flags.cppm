@@ -1026,7 +1026,21 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // the (install-time-generated, non-reproducible) cfg with
     // --no-default-config and provide everything explicitly.
     const auto dm = mcpp::toolchain::resolve_clang_driver(plan.toolchain);
-    const auto lm = mcpp::toolchain::resolve_link_model(plan.toolchain);
+    auto lm = mcpp::toolchain::resolve_link_model(plan.toolchain);
+    // Whether the ARTIFACT can be fully static is a property of the target,
+    // not of this machine. Reading the host constant directly here dropped
+    // `-static` from every Windows→Linux cross build, silently turning the
+    // musl targets into something they are not. The host constant is still
+    // the right answer for a host-target build, so it is threaded in as the
+    // fallback rather than discarded.
+    const bool fullStatic = plan.manifest.buildConfig.linkage == "static"
+        && mcpp::toolchain::target_supports_full_static(plan.toolchain.targetTriple,
+                                                        mcpp::toolchain::platform::supports_full_static());
+    // SUCH A PROGRAM NAMES NO INTERPRETER. GNU ld writes none under `-static`,
+    // whatever it is told; lld writes the one it is given, and the kernel then
+    // starts a program without a dynamic section through a loader that reads
+    // one (measured with clang 23.1.3: it ended by a fault before `main`).
+    if (fullStatic) lm.loader.clear();
     // ONE WORD PER PATH, QUOTED WHEN IT HAS TO BE (`escape_path`): the MSVC
     // toolset on the clang row always has a space (`C:\Program Files\...`),
     // and a home under such a directory gives every payload path one.
@@ -1665,15 +1679,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // Link flags
     f.staticStdlib = plan.manifest.buildConfig.staticStdlib;
     f.linkage = plan.manifest.buildConfig.linkage;
-    // Whether the ARTIFACT can be fully static is a property of the target,
-    // not of this machine. Reading the host constant directly here dropped
-    // `-static` from every Windows→Linux cross build, silently turning the
-    // musl targets into something they are not. The host constant is still
-    // the right answer for a host-target build, so it is threaded in as the
-    // fallback rather than discarded.
-    const bool full_static_ok = mcpp::toolchain::target_supports_full_static(
-        plan.toolchain.targetTriple, mcpp::toolchain::platform::supports_full_static());
-    std::string full_static = (full_static_ok && f.linkage == "static") ? " -static" : "";
+    const std::string full_static = fullStatic ? " -static" : "";
 
     // ---- C++ runtime distribution contract (issue #336) -------------------
     //
