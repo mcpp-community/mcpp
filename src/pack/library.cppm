@@ -378,6 +378,56 @@ stage_headers(const LibraryPackPlan& plan, const std::vector<std::filesystem::pa
     return staged;
 }
 
+// THE FILES A PUBLISHED UNIT INCLUDES BESIDE ITSELF. The unit moves to
+// `interface/`, so a file it includes by a path relative to its own directory
+// moves with it, under the same path (measured: opencv's units include
+// `gen_exports/core.inc`, and the packaged interface did not compile). A name a
+// staged header directory answers with the same content is left to it; one that
+// leads out of the unit's directory to a file the stage does not hold is refused.
+std::expected<void, LibraryPackError>
+stage_unit_includes(const LibraryPackPlan& plan, std::span<const std::string> headerDirs) {
+    std::error_code ec;
+    const auto into = plan.stagingRoot / "interface";
+    auto same = [](const std::filesystem::path& a, const std::filesystem::path& b) {
+        std::error_code missing;
+        return std::filesystem::is_regular_file(b, missing) && file_digest(a) == file_digest(b);
+    };
+    for (auto const& unit : plan.interfaceSources) {
+        const auto base = unit.parent_path();
+        std::vector<std::filesystem::path> queue{ unit.filename() };   // relative to `base`
+        std::set<std::filesystem::path> seen;
+        while (!queue.empty()) {
+            const auto file = queue.back();
+            queue.pop_back();
+            if (!seen.insert(file).second) continue;
+            for (auto const& name : quoted_includes(base / file)) {
+                const auto at = (file.parent_path() / name).lexically_normal();
+                const auto src = base / at;
+                // Not beside the file: a search directory answers it, here and in the package.
+                if (at.is_absolute() || !std::filesystem::is_regular_file(src, ec)) continue;
+                if (std::ranges::any_of(headerDirs, [&](auto const& dir) {
+                        return same(src, plan.stagingRoot / dir / name); }))
+                    continue;
+                const auto dst = into / at;
+                if (*at.begin() == "..") {
+                    if (same(src, dst.lexically_normal())) continue;
+                    return std::unexpected(LibraryPackError{ std::format(
+                        "'{}' includes \"{}\", which lies outside the directory of {} and which the package "
+                        "does not carry.\n  {}\n  Move the file below that directory, or into one of `include_dirs`.",
+                        (base / file).string(), name, unit.filename().string(), src.lexically_normal().string()) });
+                }
+                if (std::filesystem::exists(dst, ec) && !same(src, dst))
+                    return std::unexpected(LibraryPackError{ std::format(
+                        "two files the interface units include are both 'interface/{}', and differ:\n  {}",
+                        at.generic_string(), src.string()) });
+                if (auto r = copy_into(src, dst); !r) return std::unexpected(r.error());
+                queue.push_back(at);
+            }
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 std::vector<std::string> archive_remove_command(const std::filesystem::path& tool,
@@ -708,6 +758,11 @@ write_package(const LibraryPackPlan& plan)
     if (!headers) return std::unexpected(headers.error());
     auto afterHeaders = stage_headers(plan, plan.includeDirsAfter, "include-after");
     if (!afterHeaders) return std::unexpected(afterHeaders.error());
+    {
+        auto searched = *headers;
+        searched.insert(searched.end(), afterHeaders->begin(), afterHeaders->end());
+        if (auto r = stage_unit_includes(plan, searched); !r) return std::unexpected(r.error());
+    }
 
     // ── lib/<triple>/ ─────────────────────────────────────────────────
     std::vector<PackageLeg> docLegs;
@@ -767,7 +822,8 @@ write_package(const LibraryPackPlan& plan)
         doc.includeDirsAfter = *afterHeaders;
         // The interface's digest: the module units, or each header directory.
         if (!plan.interfaceSources.empty()) {
-            doc.interfaceDigests.push_back({"interface", interface_set_digest(plan.interfaceSources)});
+            // Every file of it, the included ones with the units: what a consumer checks.
+            doc.interfaceDigests.push_back({"interface", directory_digest(plan.stagingRoot, "interface")});
         } else {
             auto all = doc.includeDirs;
             all.insert(all.end(), doc.includeDirsAfter.begin(), doc.includeDirsAfter.end());

@@ -107,12 +107,19 @@ E2E library{"library", s::home_fixture, [] {
         // A library package carries its module interface and its headers; a consumer by
         // header, by module and by both at once builds and runs against it. --compress zstd
         // writes a zstd frame, --pkg-format zip a zip, and single-file is refused for a library.
+        // A file a unit includes beside itself travels with it, under the same path, and one
+        // outside the unit's directory that the package does not carry is refused.
         const auto tmp = s::case_dir();
-        s::project lib{tmp / "mathkit", {{"src/mathkit.cppm", R"cpp(export module mathkit;
+        s::project lib{tmp / "mathkit", {{"src/mathkit.cppm", R"cpp(module;
+#include "../include/mathkit_c.h"
+export module mathkit;
 export import :api;
 )cpp"}, {"src/api.cppm", R"cpp(export module mathkit:api;
 export namespace mk { int add(int a, int b); }
-)cpp"}, {"src/impl.cpp", R"cpp(module mathkit;
+#include "detail/twice.inc"
+)cpp"}, {"src/detail/twice.inc", R"cpp(#include "factor.inc"
+export namespace mk { inline int twice(int a) { return a * MK_FACTOR; } }
+)cpp"}, {"src/detail/factor.inc", "#define MK_FACTOR 2\n"}, {"src/impl.cpp", R"cpp(module mathkit;
 namespace mk { int add(int a, int b) { return a + b; } }
 )cpp"},
                                          {"src/capi.c", R"cpp(int mathkit_add(int a, int b) { return a + b; }
@@ -156,7 +163,8 @@ kind = "lib"
         expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
         const auto pkg = dist_dir(lib, "mathkit-0.1.0-");
         expect(fatal(pkg.has_value())) << "no package directory\n" << s::text(r);
-        for (std::string_view f : {"mcpp.toml", "interface/mathkit.cppm", "interface/api.cppm", "include/mathkit_c.h"})
+        for (std::string_view f : {"mcpp.toml", "interface/mathkit.cppm", "interface/api.cppm", "include/mathkit_c.h",
+                                   "interface/detail/twice.inc", "interface/detail/factor.inc"})
             expect(fatal(fs::is_regular_file(*pkg / f))) << "package is missing " << f;
         expect(fatal(!s::find_files(*pkg / "lib", R"((lib)?mathkit\..*)").empty())) << "package has no artifact under lib/<triple>/";
         expect(fatal(s::has_line(s::text(r), "Interface.*mathkit.cppm"))) << "no interface list";
@@ -176,8 +184,15 @@ main = "src/main.cpp"
             expect(fatal(e2e::contains(s::text(run), "ok=5"))) << name << " printed the wrong answer\n" << s::text(run);
         };
         consume("c_hdr", "#include <cstdio>\n#include <mathkit_c.h>\nint main(){ std::printf(\"ok=%d\\n\", mathkit_add(2,3)); return 0; }\n");
-        consume("c_mod", "#include <cstdio>\nimport mathkit;\nint main(){ std::printf(\"ok=%d\\n\", mk::add(2,3)); return 0; }\n");
+        consume("c_mod", "#include <cstdio>\nimport mathkit;\nint main(){ std::printf(\"ok=%d\\n\", mk::add(2,3) + mk::twice(1) - 2); return 0; }\n");
         consume("c_both", "#include <cstdio>\n#include <mathkit_c.h>\nimport mathkit;\nint main(){ std::printf(\"ok=%d\\n\", mathkit_add(2,3) + mk::add(2,3) - 5); return 0; }\n");
+        // Outside the unit's directory, and in no directory the package carries.
+        lib.write("shared/outside.inc", "#define MK_OUTSIDE 1\n");
+        e2e::expect_diagnostic("lies outside the directory of");
+        lib.write("src/api.cppm", lib.read("src/api.cppm") + "#include \"../shared/outside.inc\"\n");
+        r = lib.mcpp({"pack", "mathkit"});
+        expect(fatal(failed(r))) << "a unit's include outside its directory was not refused\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "outside.inc"))) << "the refusal does not name the file\n" << s::text(r);
     };
     "243 pack library interface closure"_test = [] {
         // The interface closure decides what is published and what is dropped: an

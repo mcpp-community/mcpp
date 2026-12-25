@@ -94,6 +94,9 @@
 
 ### Fixed
 
+- A library package carries the files its published module units include with quotes from beside them, under
+  the same path in `interface/`; without them the packaged interface did not compile (`compat.opencv`). An
+  include that leads out of the unit's directory to a file the package does not hold is refused.
 - `mcpp pack --from` of a package that also builds a program (`compat.protobuf`'s `protoc`) packs its library,
   where no target is named; it was refused as a program.
 - `mcpp pack` of a library with `-o <file>.tar.gz` names the archive's one directory after the file, as it does

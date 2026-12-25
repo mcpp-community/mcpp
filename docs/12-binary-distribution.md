@@ -113,6 +113,10 @@ A project that uses a package is given what one that uses the source is given:
   directories searched after the system's as `include-after/`. A directory that
   holds sources, as the project root does, contributes its headers and the files
   they include, never its translation units;
+- the files a published module unit includes with quotes from its own directory
+  or below (`#include "detail/names.inc"`), in `interface/` under the same path.
+  A quoted include that leads out of the unit's directory is served by a header
+  directory of the package, or the pack is refused;
 - the system libraries the library links (`-l…`, `-pthread`) and its frameworks;
 - the interface macros (`[defines]`), each with the value the package was built
   with. Another value is refused where the macro is an integer.
