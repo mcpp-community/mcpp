@@ -654,7 +654,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `compiler-requirement-conflict` | 图所要求的编译器在这里不可用 |
 | `tier-planned` | 词表里存在这一行，但还没有任何东西接线 |
 | `host-cannot-serve` | 本机没有载荷，也没有依赖供给这个系统 |
-| `capability-pin` | 这一行的工具链是一项能力陈述，不是一个偏好 |
+| `capability-pin` | 这一行的工具链是一项能力陈述，不是一个偏好；也用于为 Windows MSVC 以外的 ABI 指定 cl.exe 的情形 *(2026.12.26.1+)* |
 | `managed-only` | `--managed-only` 遇到了不属于生态的来源：消息逐条点名它与陈述它的位置 *(2026.10.1.3+)* |
 | `payload-override` | 一条 `[xlings.overrides]` 点名的路径不存在、版本被某条要求拒绝，或它由依赖写出 *(2026.10.1.3+)* |
 | `payload-request` | 构建程序请求了本次构建中没有任何清单声明 `provision = "on-request"` 的载荷，或连续三次运行都在请求 *(2026.10.1.3+)* |

@@ -201,6 +201,9 @@
   x86_64-windows-msvc --toolchain msvc`) are compiled by that cl.exe, and those of a build with a pinned version by the
   installed toolset of that version. The first was refused for want of a host toolchain, the second looked for the
   version in the index (#1138).
+- cl.exe named for a target of another ABI than Windows' MSVC is refused where the toolchain is decided
+  (`capability-pin`), on every row; on a row that names no toolchain as its only one the refusal came from a later
+  step and named a package of the graph.
 
 ## [2026.12.24.1] - 2026-12-24
 

@@ -338,7 +338,9 @@ step3_define_host_tc_closures(PrepareState& state) {
         // two cannot silently drift apart.
         const std::string hostSpecText = state.host_spec_for_build_program();
         auto spec = mcpp::toolchain::parse_toolchain_spec(hostSpecText);
-        if (!spec || spec->version.empty()) {
+        // `msvc` alone is the machine's own toolset, and has no version to state.
+        const bool system = spec && mcpp::toolchain::origin_of(*spec) == mcpp::toolchain::Origin::SystemMsvc;
+        if (!spec || (spec->version.empty() && !system)) {
             return std::unexpected(std::format(
                 "toolchain spec '{}' is invalid for the build.mcpp host resolve", hostSpecText));
         }
@@ -348,7 +350,6 @@ step3_define_host_tc_closures(PrepareState& state) {
         // (design 2026-11-07 §4.1.3), and for the version of an installed toolset, which the index need
         // not have; and a build by `msvc` for this machine's own triple was refused here as a cross build
         // without a host toolchain (mcpp#1138).
-        const bool system = mcpp::toolchain::origin_of(*spec) == mcpp::toolchain::Origin::SystemMsvc;
         const bool windows = mcpplibs::os::host() == mcpplibs::os::platform::windows;
         if (system && !windows)
             return std::unexpected(std::format(

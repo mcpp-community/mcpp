@@ -1243,6 +1243,23 @@ step1_target_row_pin_and_capability_check(PrepareState& state, TargetOverrideCtx
     // — a message about an option, for a decision made here. Refusing at
     // the decision costs one line; the alternative is a compiler complaining
     // about flags the reader never wrote.
+    // cl.exe EMITS ONE ABI, whatever supplies the target's system: a row it can never serve is refused here
+    // also where the row's own pin is a convention. Read as one, the refusal came from what was tried next: a
+    // package of the graph without a build for cl.exe, or a host tool of a platform compiled by it (the row
+    // `riscv64-linux-musl`, whose providers pair with gcc and with llvm; target matrix, windows-x86_64).
+    if (ctx.parsed && ctx.parsed->env != "msvc"
+        && tc_origin_is_user_explicit(state.tcOrigin) && state.tcSpec.has_value()) {
+        const auto declared = mcpp::toolchain::parse_toolchain_spec(*state.tcSpec);
+        if (declared && declared->family == mcpp::toolchain::Family::Msvc) {
+            const std::string_view pin = ctx.known && !ctx.known->pin.empty() ? ctx.known->pin : std::string_view("llvm");
+            refusal::record(refusal::Code::CapabilityPin);
+            return std::unexpected(std::format(
+                "target '{}' cannot be emitted by '{}'.\n"
+                "       cl.exe emits programs of Windows' MSVC ABI, and of no other.\n"
+                "       remove the `[toolchain]` line for this target, or set it to `{}`.",
+                ctx.parsed->str(), *state.tcSpec, pin));
+        }
+    }
     if (ctx.known && ctx.parsed && ctx.parsed->pin_is_capability()
         && tc_origin_is_user_explicit(state.tcOrigin) && state.tcSpec.has_value()) {
         auto declared = mcpp::toolchain::parse_toolchain_spec(*state.tcSpec);

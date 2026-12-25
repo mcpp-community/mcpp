@@ -742,7 +742,7 @@ a program classifying the outcome reads `reason`:
 | `compiler-requirement-conflict` | the graph's required compiler cannot be used here |
 | `tier-planned` | the row exists in the vocabulary; nothing is wired yet |
 | `host-cannot-serve` | no payload here, and no dependency supplied the system |
-| `capability-pin` | the row's toolchain is a capability, not a preference |
+| `capability-pin` | the row's toolchain is a capability, not a preference; also cl.exe, named for a target of another ABI than Windows' MSVC *(2026.12.26.1+)* |
 | `managed-only` | `--managed-only` met a source that is not the ecosystem's: the message names each one and where it was stated *(2026.10.1.3+)* |
 | `payload-override` | an `[xlings.overrides]` entry names a path that does not exist, a version a requirement refuses, or is stated by a dependency *(2026.10.1.3+)* |
 | `payload-request` | a build program asked for a payload no manifest of this build declares `provision = "on-request"`, or asked again in three consecutive runs *(2026.10.1.3+)* |
