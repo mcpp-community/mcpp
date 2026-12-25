@@ -37,6 +37,25 @@ UTest two_units{"Source/AFragmentIsAnImplementationUnitAtItsOwnLines", [] {
                                             "#line 6 \"/p/src/c.cppm\"\nint f() { return 1; }\n")));
 }};
 
+UTest utf8_signature{"Source/TheUtf8SignaturePrecedesBothLineDirectives", [] {
+    const std::string bom = "\xEF\xBB\xBF";
+    const auto first = bom + "#line 1 \"/p/src/c.cppm\"\n";
+    const auto r = source::private_fragment(
+        bom + "// UTF-8\nexport module c;\nexport int f();\nmodule :private;\nint f() { return 1; }\n", kFile);
+    expect(fatal(r.has_value() && r->has_value()));
+    expect(eq((**r).interfaceUnit, first + "// UTF-8\nexport module c;\nexport int f();\n"));
+    expect(eq((**r).implementation, first + "// UTF-8\nmodule c;\n"
+                                            "#line 5 \"/p/src/c.cppm\"\nint f() { return 1; }\n"));
+
+    // No comment or global fragment separates the signature from the declaration.
+    const auto direct = source::private_fragment(
+        bom + "export module c;\nmodule :private;\nconst char* s = \"" + bom + "\";\n", kFile);
+    expect(fatal(direct.has_value() && direct->has_value()));
+    expect(eq((**direct).interfaceUnit, first + "export module c;\n"));
+    expect(eq((**direct).implementation, first + "module c;\n#line 3 \"/p/src/c.cppm\"\n"
+              "const char* s = \"" + bom + "\";\n"));
+}};
+
 UTest spelling_is_quoted{"Source/TheSpellingIsQuotedForTheDirective", [] {
     const auto r = source::private_fragment("export module c;\nmodule :private;\n", "C:\\p\\c.cppm");
     expect(fatal(r.has_value() && r->has_value()));
