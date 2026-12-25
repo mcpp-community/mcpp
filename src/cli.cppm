@@ -746,6 +746,8 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                 .help("The target's platform: <name>@<version>, path:<dir>, none"))
             .option(cl::Option("host-platform").level(cl::Level::more).takes_value().value_name("spec")
                 .help("The host graph's platform"))
+            .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("name")
+                .help("Ask about this build profile"))
             .option(cl::Option("features").takes_value().value_name("list")
                 .help("Resolve with these features, as build does"))
             .option(cl::Option("format").takes_value().value_name("json")

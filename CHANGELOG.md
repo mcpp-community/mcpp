@@ -8,6 +8,7 @@
 
 ### Added
 
+- `mcpp why --profile <name>` asks about that build profile.
 - `try-prebuilt = true` on a dependency takes it, and the packages it needs, from the library package its
   index entry names (`mcpp_prebuilt`), where that package serves the build; otherwise it is built from
   source and the build says why. The lock file is that of a build from source. A build for another system or
@@ -87,6 +88,8 @@
 
 ### Fixed
 
+- `mcpp why features|build-programs|compat|sources --format json` answers for the `--target` it is given; it
+  answered for the project's default target.
 - A library package whose interface holds two files of one name is taken: the digest of the interface is over
   the names and contents in their own order, not in the order a directory is walked, which refused the extracted
   package with "does not match what was packaged".

@@ -154,6 +154,12 @@ int cmd_doctor(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
 }
 
 int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    // What the question states about the build, the same for every topic.
+    const mcpp::doctor::WhyRequest request{
+        .target   = parsed.option_or_empty("target").value(),
+        .profile  = parsed.option_or_empty("profile").value(),
+        .features = parsed.option_or_empty("features").value(),
+    };
     // `--format` IS ONLY DEFINED FOR THE `toolchain` TOPIC, and saying so
     // beats emitting an envelope whose `data` silently omits what was asked
     // for. `runtime` and `deps` have their own shapes and no consumer yet;
@@ -167,18 +173,13 @@ int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
         }
         const std::string topic = parsed.positional(0);
         if (topic == "sysroot")
-            return mcpp::doctor::why_sources_json("sources", "sysroot",
-                                                  parsed.option_or_empty("features").value());
+            return mcpp::doctor::why_sources_json("sources", "sysroot", request);
         if (topic == "sources" || topic == "tool" || topic == "payload")
-            return mcpp::doctor::why_sources_json(topic, parsed.positional(1),
-                                                  parsed.option_or_empty("features").value());
+            return mcpp::doctor::why_sources_json(topic, parsed.positional(1), request);
         if (topic == "build-programs" || topic == "compat" || topic == "features")
-            return mcpp::doctor::why_records_json(
-                topic, parsed.option_or_empty("features").value());
+            return mcpp::doctor::why_records_json(topic, request);
         if (topic == "target" || topic == "flags" || topic == "platform")
-            return mcpp::doctor::why_target_or_flags_json(
-                topic, parsed.option_or_empty("target").value(), parsed.positional(1),
-                parsed.option_or_empty("features").value());
+            return mcpp::doctor::why_target_or_flags_json(topic, request, parsed.positional(1));
         if (!topic.empty() && topic != "toolchain") {
             std::println(libc::stderr(),
                 "error: --format json is defined for `mcpp why toolchain`, "
@@ -187,14 +188,10 @@ int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
                 "shape yet", topic);
             return 2;
         }
-        return mcpp::doctor::why_toolchain_json(
-            parsed.option_or_empty("target").value(),
-            parsed.option_or_empty("toolchain").value());
+        return mcpp::doctor::why_toolchain_json(request,
+                                                parsed.option_or_empty("toolchain").value());
     }
-    return mcpp::doctor::why_report(parsed.positional(0),
-                                    parsed.option_or_empty("features").value(),
-                                    parsed.positional(1),
-                                    parsed.option_or_empty("target").value());
+    return mcpp::doctor::why_report(parsed.positional(0), request, parsed.positional(1));
 }
 
 int cmd_explain(std::string_view code) {

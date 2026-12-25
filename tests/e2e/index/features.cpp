@@ -134,4 +134,30 @@ flib = { path = "../lib", features = ["extra"] }
         expect(s::has_line(r.out, R"(^ +Extra helpers$)")) << r.out;
         expect(s::has_line(r.out, R"(^ +unused$)")) << "a declared feature the build does not activate\n" << r.out;
     };
+
+    // Every topic answers for the target and the profile asked, not for the project's default ones.
+    "why answers for the target and the profile it is asked about"_test[s::gcc][s::musl] = [] {
+        const auto tmp = s::case_dir();
+        s::project lib(tmp / "onlymusl", {{"mcpp.toml", "[package]\nname = \"onlymusl\"\nversion = \"0.1.0\"\n\n"
+                                                        "[targets.onlymusl]\nkind = \"lib\"\n"},
+                                          {"src/onlymusl.cppm", "export module onlymusl;\n"}});
+        s::project app(tmp / "app", {{"mcpp.toml", "[package]\nname = \"fapp\"\nversion = \"0.1.0\"\n\n"
+                                                   "[target.x86_64-linux-musl.dependencies]\n"
+                                                   "onlymusl = { path = \"../onlymusl\" }\n"},
+                                     {"src/main.cpp", "int main() {}\n"}});
+        const auto packages = [&](std::vector<std::string> args) {
+            const auto r = app.mcpp(args);
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            return s::json(r.out)["data"]["packages"].size();
+        };
+        expect(eq(packages({"why", "features", "--format", "json"}), 1u));
+        expect(eq(packages({"why", "features", "--format", "json", "--target", "x86_64-linux-musl"}), 2u));
+
+        auto r = app.mcpp({"why", "flags", "--format", "json", "--profile", "dev"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "\"-O0\"")) << r.out;
+        r = app.mcpp({"why", "flags", "--format", "json", "--profile", "release"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(!e2e::contains(r.out, "\"-O0\"")) << r.out;
+    };
 }};

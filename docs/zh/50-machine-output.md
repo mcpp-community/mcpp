@@ -537,6 +537,8 @@ mcpp why compat --format json
 mcpp why features --format json      # 2026.11.21.1+
 ```
 
+`mcpp why` 的每个主题（文本与 JSON 两种输出）回答提问所陈述的那次构建：`--target`、`--profile`
+*(2026.12.26.1+)*、`--features`、`--toolchain`、`--sysroot` 与 `--platform`。
 三者都像 `mcpp why` 一样准备构建并报告它记录的内容；`data` 带 `status`（`ok` 或 `refused`），以及：
 
 | kind | 字段 | 内容 |

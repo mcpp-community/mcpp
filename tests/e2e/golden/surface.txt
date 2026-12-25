@@ -286,6 +286,7 @@ flag why --features
 flag why --format
 flag why --host-platform
 flag why --platform
+flag why --profile
 flag why --sysroot
 flag why --target
 flag why --toolchain

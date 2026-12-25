@@ -64,23 +64,32 @@ export int doctor_report();
 
 // `mcpp why [topic]` / `mcpp resolve --explain`.
 
-export int why_toolchain_json(std::string_view target, std::string_view tcSpec);
+// What a question of `why` states about the build it asks about: each decides the
+// answer, so every topic resolves with them. `--toolchain`, `--sysroot` and the
+// platforms reach the preparation by the environment, for every command.
+export struct WhyRequest {
+    std::string target;     // --target; empty: the project's default
+    std::string profile;    // --profile; empty: the project's default
+    std::string features;   // --features
+};
+
+export int why_toolchain_json(const WhyRequest& request, std::string_view tcSpec);
 
 export int why_sources_json(std::string_view topic, std::string_view subject,
-                            const std::string& features);
+                            const WhyRequest& request);
 
 // ── `mcpp why build-programs` and `mcpp why compat` (mcpp#797) ───────────
 
 // `mcpp why target|flags|platform --format json`.
-export int why_target_or_flags_json(std::string_view topic, std::string_view target,
-                                    std::string_view unit, const std::string& features);
+export int why_target_or_flags_json(std::string_view topic, const WhyRequest& request,
+                                    std::string_view unit);
 
 // `mcpp why build-programs|compat|features --format json`: a record the
 // preparation wrote, read back.
-export int why_records_json(std::string_view topic, const std::string& features);
+export int why_records_json(std::string_view topic, const WhyRequest& request);
 
-export int why_report(const std::string& topic, const std::string& features,
-                      const std::string& subject = {}, const std::string& target = {});
+export int why_report(const std::string& topic, const WhyRequest& request,
+                      const std::string& subject = {});
 
 // ─── M6.1: `mcpp self ...` — about mcpp itself ──────────────────────────
 //
@@ -1264,9 +1273,17 @@ int print_stored_runtime_resolution() {
 // why the target matrix can afford to ask it for every cell.
 nlohmann::json target_selection_json(const mcpp::build::BuildContext& ctx);
 
-int why_toolchain_json(std::string_view target, std::string_view tcSpec) {
+// The build a question asks about.
+mcpp::build::BuildOverrides overrides_of(const WhyRequest& request) {
     mcpp::build::BuildOverrides ov;
-    ov.target_triple = std::string(target);
+    ov.target_triple = request.target;
+    ov.profile       = request.profile;
+    ov.features      = request.features;
+    return ov;
+}
+
+int why_toolchain_json(const WhyRequest& request, std::string_view tcSpec) {
+    const auto ov = overrides_of(request);
     // `MCPP_TOOLCHAIN`, not a field on the overrides — that is the channel
     // `--toolchain` already uses, and `prepare_build` reads it as a
     // user-explicit declaration. Adding a second way in would give the two
@@ -1311,7 +1328,7 @@ int why_toolchain_json(std::string_view target, std::string_view tcSpec) {
 
     nlohmann::json data;
     data["requested"] = {
-        {"target",    std::string(target)},
+        {"target",    request.target},
         {"toolchain", std::string(tcSpec)},
     };
 
@@ -1372,7 +1389,7 @@ int why_toolchain_json(std::string_view target, std::string_view tcSpec) {
     };
     data["target"] = target_selection_json(*ctx);
     data["triple"] = {
-        {"requested", std::string(target)},
+        {"requested", request.target},
         {"toolchain", tc.targetTriple},
         {"llvm",      ts.llvmTriple},
     };
@@ -1516,7 +1533,7 @@ void print_sources(const std::vector<mcpp::build::SourceDecision>& sources,
 } // namespace
 
 int why_sources_json(std::string_view topic, std::string_view subject,
-                            const std::string& features) {
+                            const WhyRequest& request) {
     const bool wasQuiet = mcpp::ui::is_quiet();
     mcpp::ui::set_quiet(true);
     struct QuietGuard {
@@ -1524,8 +1541,7 @@ int why_sources_json(std::string_view topic, std::string_view subject,
         ~QuietGuard() { mcpp::ui::set_quiet(prev); }
     } quietGuard{wasQuiet};
     (void)mcpp::build::refusal::take();
-    mcpp::build::BuildOverrides ov;
-    ov.features = features;
+    const auto ov = overrides_of(request);
     auto ctx = mcpp::build::prepare_build(/*print_fingerprint=*/false,
                                           /*includeDevDeps=*/false, {}, ov);
     nlohmann::json data;
@@ -1669,17 +1685,15 @@ nlohmann::json platform_json(const mcpp::build::BuildContext& ctx) {
              {"warnings", f.warnings} };
 }
 
-int why_target_or_flags_json(std::string_view topic, std::string_view target,
-                                    std::string_view unit, const std::string& features) {
+int why_target_or_flags_json(std::string_view topic, const WhyRequest& request,
+                                    std::string_view unit) {
     const bool wasQuiet = mcpp::ui::is_quiet();
     mcpp::ui::set_quiet(true);
     struct QuietGuard {
         bool prev;
         ~QuietGuard() { mcpp::ui::set_quiet(prev); }
     } quietGuard{wasQuiet};
-    mcpp::build::BuildOverrides ov;
-    ov.features = features;
-    ov.target_triple = std::string(target);
+    const auto ov = overrides_of(request);
     auto ctx = mcpp::build::prepare_build(/*print_fingerprint=*/false,
                                           /*includeDevDeps=*/false, {}, ov);
     nlohmann::json data;
@@ -1734,15 +1748,14 @@ nlohmann::json mutex_groups_json(const std::vector<mcpp::build::MutexGroupResolu
     return arr;
 }
 
-int why_records_json(std::string_view topic, const std::string& features) {
+int why_records_json(std::string_view topic, const WhyRequest& request) {
     const bool wasQuiet = mcpp::ui::is_quiet();
     mcpp::ui::set_quiet(true);
     struct QuietGuard {
         bool prev;
         ~QuietGuard() { mcpp::ui::set_quiet(prev); }
     } quietGuard{wasQuiet};
-    mcpp::build::BuildOverrides ov;
-    ov.features = features;
+    const auto ov = overrides_of(request);
     auto ctx = mcpp::build::prepare_build(/*print_fingerprint=*/false,
                                           /*includeDevDeps=*/false, {}, ov);
     nlohmann::json data;
@@ -1777,8 +1790,8 @@ int why_records_json(std::string_view topic, const std::string& features) {
     return ctx ? 0 : 2;
 }
 
-int why_report(const std::string& topic, const std::string& features,
-                      const std::string& subject, const std::string& target) {
+int why_report(const std::string& topic, const WhyRequest& request,
+                      const std::string& subject) {
     const bool all = topic.empty() || topic == "all";
     static constexpr std::string_view kTopics[] = {
         "all", "target", "toolchain", "sysroot", "runtime", "deps", "runners", "sources", "tool",
@@ -1800,9 +1813,7 @@ int why_report(const std::string& topic, const std::string& features,
     // `--features` reaches the resolution this report reads (#649 E8): the
     // graph of a feature build is a different graph, and before this it was
     // visible only in the `resolution.json` of that build.
-    mcpp::build::BuildOverrides ov;
-    ov.features = features;
-    ov.target_triple = target;
+    const auto ov = overrides_of(request);
     auto ctx = mcpp::build::prepare_build(/*print_fingerprint=*/false,
                                           /*includeDevDeps=*/false, {}, ov);
     if (!ctx) { std::println(libc::stderr(), "error: {}", ctx.error()); return 2; }

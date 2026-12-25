@@ -616,6 +616,8 @@ mcpp why compat --format json
 mcpp why features --format json      # 2026.11.21.1+
 ```
 
+Every topic of `mcpp why`, in text and in JSON, answers for the build the question states: `--target`,
+`--profile` *(2026.12.26.1+)*, `--features`, `--toolchain`, `--sysroot` and `--platform`.
 Each prepares the build as `mcpp why` does and reports what it recorded; `data`
 carries `status` (`ok` or `refused`) and:
 
