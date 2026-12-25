@@ -2953,7 +2953,8 @@ pack_generated_program(const std::filesystem::path& dir, const ProgramRow& row) 
     auto built = mcpp::run::capture_exec(argv, own, dir.string(), &spawnError);
     if (spawnError != 0 || built.exit_code != 0)
         return std::unexpected(Error{std::format(
-            "packing the program under {} failed:\n{}", dir.string(), built.output)});
+            "packing the program under {} failed: `mcpp pack` {}\n{}", dir.string(),
+            mcpp::run::ended_how(built.exit_code), built.output)});
     if (fs::is_directory(out / "bin", ec)) return out / "bin";
     // A flat tree (PE) holds the generated program's own description beside
     // it; what is placed from here is the program, and the package it is
