@@ -336,6 +336,35 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
         const auto names = s::elf_symbols(app.at(std::format("target/dist/out/lib/{}/libtiny-1.okso", host_arch)), ".dynsym", true);
         expect(std::ranges::contains(names, std::string("tiny_unused"))) << "the run-time carried is not the built one";
     };
+    "1220 a library package's range on the run-time is read by the name its shared form has"_test[s::llvm] = [] {
+        // SPEC-014 §4.9: the name of the range is the stem of the file the base package states, whatever
+        // that package is, and the version the package's.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true);
+        auto counter = library(tmp / "counter");
+        counter.write("mcpp.toml", counter.read("mcpp.toml") + "\n[target.'cfg(os = \"openkal\")']\nsysroot = { path = \"../tinyrt\" }\n");
+        const auto packed = counter.mcpp({"pack", "--target", target, "--pkg-format", "dir", "-o", (tmp / "counter-pkg").string()});
+        expect(fatal(e2e::succeeded(packed))) << "pack\n" << s::text(packed);
+        const s::project package(tmp / "counter-pkg", {});
+        const auto written = package.read("mcpp.toml");
+        const auto restated = [&](std::string_view range) {
+            auto text = std::regex_replace(written, std::regex("\nrequires *=[^\n]*"), "");
+            const auto leg = text.find("[distribution.legs.");
+            expect(fatal(leg != std::string::npos)) << text;
+            text.insert(text.find('\n', leg) + 1, std::format("requires = [\"{}\"]\n", range));
+            package.write("mcpp.toml", text);
+        };
+        s::project app(tmp / "app", {{"src/main.c", counting_main}});
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", "[dependencies]\ncounter = { path = \"../counter-pkg\" }\n\n"));
+        restated("libtiny-1 >=1.0");
+        auto r = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "a range the run-time meets was refused\n" << s::text(r);
+        restated("libtiny-1 >=99");
+        app.remove("target");
+        r = app.mcpp({"build", "--target", target});
+        expect(!e2e::succeeded(r) && e2e::contains(s::text(r), "needs >=99, this build has 1.0.0")) << s::text(r);
+    };
     "1209 a form the run-time does not have is refused where it is stated"_test[s::llvm] = [] {
         // The base states the static form alone. A program of its own needs no more; a statement
         // that asks for the shared form, and a dependency's shared library beside a program,

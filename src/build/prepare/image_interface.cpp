@@ -215,25 +215,6 @@ std::expected<mcpp::toolchain::base::Statement, std::string> base_for(PrepareSta
     return *base;
 }
 
-// The shared library of a base package for `images`.
-std::expected<void, std::string> take_run_time(PrepareState& state, const Triple& images,
-                                               const mcpp::toolchain::base::Statement& base,
-                                               PrepareState::ImageRunTime& runtime) {
-    auto root = base.form == mcpp::toolchain::base::Form::Path
-                    ? std::expected<fs::path, std::string>(base.path)
-                    : package_dir(state, base.text, /*install=*/true);
-    if (!root) return std::unexpected(root.error());
-    state.readPackages.push_back(*root);
-    auto m = mcpp::manifest::load(*root / "mcpp.toml");
-    if (!m) return std::unexpected(m.error().format());
-    runtime.package = std::format("{}@{}", m->package.name, m->package.version);
-    runtime.version = m->package.version;
-    for (auto const& a : m->runtimeConfig.artifacts)
-        if (auto abi = mcpp::toolchain::triple::parse(a.abi); a.role == "shared-library" && abi && *abi == images)
-            runtime.file = (a.path.is_absolute() ? a.path : *root / a.path).lexically_normal();
-    return {};
-}
-
 // The images' range for the library they take from their run-time (`libokrt >=1.2`).
 std::expected<void, std::string> check_run_time(const PrepareState& state, std::size_t i,
                                                 const PrepareState::UsedImages& used) {
@@ -264,6 +245,25 @@ bool needs_run_time(const PrepareState& state, const PrepareState::UsedImages& u
 }
 
 } // namespace
+
+// The shared library of a base package for `images`.
+std::expected<void, std::string> take_run_time(PrepareState& state, const Triple& images,
+                                               const mcpp::toolchain::base::Statement& base,
+                                               PrepareState::ImageRunTime& runtime) {
+    auto root = base.form == mcpp::toolchain::base::Form::Path
+                    ? std::expected<fs::path, std::string>(base.path)
+                    : package_dir(state, base.text, /*install=*/true);
+    if (!root) return std::unexpected(root.error());
+    state.readPackages.push_back(*root);
+    auto m = mcpp::manifest::load(*root / "mcpp.toml");
+    if (!m) return std::unexpected(m.error().format());
+    runtime.package = std::format("{}@{}", m->package.name, m->package.version);
+    runtime.version = m->package.version;
+    for (auto const& a : m->runtimeConfig.artifacts)
+        if (auto abi = mcpp::toolchain::triple::parse(a.abi); a.role == "shared-library" && abi && *abi == images)
+            runtime.file = (a.path.is_absolute() ? a.path : *root / a.path).lexically_normal();
+    return {};
+}
 
 std::optional<PrepareState::LibraryPackage> PrepareState::libraryPackage(std::size_t i) const {
     if (auto it = libraryPackages.find(i); it != libraryPackages.end()) return it->second;

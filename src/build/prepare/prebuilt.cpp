@@ -325,21 +325,58 @@ void drop_unnamed(PrepareState& state, std::size_t i) {
         }
 }
 
-// What the consumers of a package had of its sources, taken back before its usage is computed again.
+// The packages an edge leads from to package `i`, directly or through others: those its usage reaches.
+std::set<std::size_t> reaching(const PrepareState& state, std::size_t i) {
+    std::set<std::size_t> seen{i};
+    std::vector<std::size_t> work{i};
+    while (!work.empty()) {
+        const auto to = work.back();
+        work.pop_back();
+        for (auto const& e : state.dependencyEdges)
+            if (!e.buildTable && e.dependencyPackageIndex == to && seen.insert(e.consumerPackageIndex).second)
+                work.push_back(e.consumerPackageIndex);
+    }
+    seen.erase(i);
+    return seen;
+}
+
+// The include directories a package's own manifest states.
+std::vector<fs::path> stated_include_dirs(const mcpp::modgraph::PackageRoot& pkg) {
+    auto entries = pkg.manifest.buildConfig.includeDirs;
+    entries.append_range(pkg.manifest.buildConfig.includeDirsAfter);
+    std::vector<fs::path> out;
+    for (auto const& e : entries) out.append_range(mcpp::build::expand_manifest_include_entry(pkg.root, e));
+    return out;
+}
+
+// What package `i` published of its sources and does not publish as it stands now, taken back before
+// the usage is computed again: from the packages it reaches, and never what one states itself. What is
+// still published, by it or by another package, the computation gives again.
 void withdraw_usage(PrepareState& state, std::size_t i, const mcpp::modgraph::UsageRequirements& had) {
+    const auto less = [](auto list, auto const& kept) {
+        std::erase_if(list, [&](auto const& x) { return std::ranges::contains(kept, x); });
+        return list;
+    };
     const auto without = [](auto& list, auto const& gone) {
         std::erase_if(list, [&](auto const& x) { return std::ranges::contains(gone, x); });
     };
-    for (std::size_t p = 0; p < state.packages.size(); ++p) {
-        if (p == i) continue;
+    auto const& now = state.packages[i].publicUsage;
+    const auto dirs   = less(had.includeDirs, now.includeDirs);
+    const auto system = less(had.includeDirsSystem, now.includeDirsSystem);
+    const auto after  = less(had.includeDirsAfter, now.includeDirsAfter);
+    const auto c      = less(had.cflags, now.cflags);
+    const auto cxx    = less(had.cxxflags, now.cxxflags);
+    for (auto p : reaching(state, i)) {
         auto& pkg = state.packages[p];
+        auto const& stated = pkg.manifest.buildConfig;
+        const auto own = stated_include_dirs(pkg);
         for (auto* usage : { &pkg.privateBuild, &pkg.publicUsage, &pkg.testBuild }) {
-            without(usage->includeDirs, had.includeDirs);
-            without(usage->includeDirsSystem, had.includeDirs);
-            without(usage->includeDirsSystem, had.includeDirsSystem);
-            without(usage->includeDirsAfter, had.includeDirsAfter);
-            without(usage->cflags, had.cflags);
-            without(usage->cxxflags, had.cxxflags);
+            without(usage->includeDirs, less(dirs, own));
+            without(usage->includeDirsSystem, dirs);
+            without(usage->includeDirsSystem, system);
+            without(usage->includeDirsAfter, less(after, own));
+            without(usage->cflags, less(c, stated.cflags));
+            without(usage->cxxflags, less(cxx, stated.cxxflags));
         }
     }
 }
@@ -417,18 +454,21 @@ std::map<std::string, std::string> present_values(PrepareState& state) {
     }
     const auto t = target_of(state);
     // The range of a system's deployment target is named by the system.
-    if (t.is_mach_o())
-        out[std::string(t.os)] = mcpp::toolchain::apple::deployment_target(true, state.m->buildConfig.macosDeploymentTarget);
+    if (const auto least = mcpp::toolchain::apple::deployment_target_of(t.str(), state.m->buildConfig.macosDeploymentTarget);
+        !least.empty())
+        out[std::string(t.os)] = least;
     auto const& runtime = state.targetRuntimeBinding ? *state.targetRuntimeBinding : state.runtimeBindingSnapshot;
     if (tc.base.libc == "glibc" && !tc.base.libcVersion.empty())
         out["glibc"] = tc.base.libcVersion;
     else if (t.env == "gnu" && !t.is_pe() && runtime.runtimeId.starts_with("glibc@"))
         out["glibc"] = runtime.runtimeId.substr(runtime.runtimeId.find('@') + 1);
-    // The base package of an openkal build. A build of its own source layers has none, and a static
-    // library over it takes C and C++ names alone.
+    // The base package of an openkal build: its range is named by the file its shared form states
+    // (SPEC-014 §4.9). A build of its own source layers has none, and a static library over it takes C
+    // and C++ names alone.
     if (auto stated = base_package_stated_for(state, t)) {
-        const auto at = stated->text.rfind('@');
-        if (at != std::string::npos && stated->text.contains("libokrt")) out["libokrt"] = stated->text.substr(at + 1);
+        PrepareState::ImageRunTime runtime;
+        if (take_run_time(state, t, *stated, runtime) && !runtime.file.empty())
+            out[runtime.file.stem().string()] = runtime.version;
     }
     return out;
 }

@@ -1582,6 +1582,10 @@ std::expected<void, std::string> step2_resolve_base(PrepareState& state);
 // apart from its C library (design 2026-11-22 §3.3): decided after the target
 // side, into `tc->base.kernel` and the kernel-abi layer's report.
 std::expected<void, std::string> step9_kernel_headers(PrepareState& state);
+// The shared form of the base package `base` for `images`, its package and version.
+std::expected<void, std::string> take_run_time(PrepareState& state, const mcpp::toolchain::triple::Triple& images,
+                                               const mcpp::toolchain::base::Statement& base,
+                                               PrepareState::ImageRunTime& runtime);
 // The directory a package statement names (`xim:<name>@<version>`): where its
 // payload stands, installed first when `install` and it does not stand.
 std::expected<std::filesystem::path, std::string>

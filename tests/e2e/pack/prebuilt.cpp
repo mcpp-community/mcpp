@@ -345,6 +345,22 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
                 expect(!std::ranges::contains(s::read_header(entry.path()).needed, "libstdc++.so.6")) << s::text(again);
     };
 
+    "what a package states for itself stays where a replaced source published the same"_test[s::gcc][s::fresh_sandbox] = [] {
+        const auto f = make_fixture();
+        // `other` uses nothing of `text`, and states what `base`'s source publishes: its headers.
+        const auto headers = (f.tmp / "stated/.mcpp/.xlings/data/xpkgs/compat.base/1.0.0/include").generic_string();
+        constexpr std::string_view uses = "#include <base.h>\n#ifndef SHARED_WORD\n#error \"the word this package states is gone\"\n#endif\n";
+        const auto build = std::format("\n[build]\ninclude_dirs = [\"{}\"]\ncflags = [\"-DSHARED_WORD\"]\ncxxflags = [\"-DSHARED_WORD\"]\n", headers);
+        s::project other{f.tmp / "other", {
+            {"mcpp.toml", "[package]\nname    = \"other\"\nversion = \"0.1.0\"\n\n[targets.other]\nkind = \"lib\"\n" + build},
+            {"src/other.c", std::string(uses) + "int other_value(void) { return 1; }\n"}}};
+        auto app = consumer(f, "stated", std::string(kAsked) + "\nother = { path = \"../other\" }", build);
+        app.write("src/main.cpp", std::string(uses) + "import text;\nint main() { return text_value() == 42 ? 0 : 1; }\n");
+        const auto r = app.mcpp({"run"}, f.options());
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), R"(Prebuilt text 1\.0\.0  native)")) << s::text(r);
+    };
+
     "a library package taken by path is held to the ranges of the leg it links"_test[s::gcc][s::fresh_sandbox] = [] {
         const auto f = make_fixture();
         s::project app{f.tmp / "by-path", {
