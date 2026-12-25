@@ -132,6 +132,8 @@ std::expected<fs::path, std::string> files_of(PrepareState& state, const std::st
     mcpp::pm::Fetcher fetcher(**cfg);
     fetcher.take_by_path(system);
     mcpp::fetcher::InstallProgressHandler progress;
+    // Offline, nothing is asked without a directory of archives; with one the provider takes them from there.
+    const bool nothingToAsk = mcpp::effects::install_sources() == mcpp::effects::InstallSources::None;
     const auto offline = [&] { return std::format("offline, and {} is not in the store", ref); };
     const auto failed = [&](std::string_view why) {
         return std::format("{} could not be fetched: {}", ref, first_line(why));
@@ -139,7 +141,7 @@ std::expected<fs::path, std::string> files_of(PrepareState& state, const std::st
     if (system.empty()) {
         auto payload = fetcher.resolve_xpkg_path(ref, mcpp::pm::PayloadIntent::Use, &progress);
         if (payload) return payload->root;
-        return std::unexpected(mcpp::effects::offline_mode() ? offline() : failed(payload.error().message));
+        return std::unexpected(nothingToAsk ? offline() : failed(payload.error().message));
     }
     // Another system's package lies in the provider's home of that system.
     auto there = mcpp::config::make_xlings_env(**cfg);
@@ -151,12 +153,10 @@ std::expected<fs::path, std::string> files_of(PrepareState& state, const std::st
         return std::nullopt;
     };
     if (auto dir = present()) return *dir;
-    // Offline, nothing is asked without a directory of archives; with one the provider takes them from there.
-    if (mcpp::effects::install_sources() == mcpp::effects::InstallSources::None) return std::unexpected(offline());
+    if (nothingToAsk) return std::unexpected(offline());
     auto installed = fetcher.install({ref}, &progress);
     if (!installed) return std::unexpected(failed(installed.error().message));
     if (auto dir = present()) return *dir;
-    if (mcpp::effects::offline_mode()) return std::unexpected(offline());
     return std::unexpected(failed(installed->error ? installed->error->message : "no files of it"));
 }
 

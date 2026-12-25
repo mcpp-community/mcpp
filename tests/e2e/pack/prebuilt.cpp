@@ -85,21 +85,18 @@ void put(const fs::path& file, std::string_view text) {
     std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
 }
 
-// The provider's own index of the case's home, which was a link to the machine's, with the package `name` 1.0.0 in
-// it whose file is `archive`.
+// The package `name` 1.0.0, whose file is `archive`, in the provider's own index of the case's home.
 void add_to_index(const Fixture& f, std::string_view name, const fs::path& archive) {
     const auto index = f.home / "registry/data/xim-pkgindex";
-    const auto machine = fs::canonical(index);
     const auto letter = std::string(name.substr(0, 1));
-    fs::remove(index);
     // Each directory on the way to the new file is one of the case's, its other entries links to the machine's.
-    for (const auto& at : {fs::path{}, fs::path{"pkgs"}, fs::path{"pkgs"} / letter}) {
-        std::error_code ec;
-        if (fs::is_symlink(index / at, ec)) fs::remove(index / at);
-        fs::create_directories(index / at);
-        for (const auto& e : fs::directory_iterator(machine / at))
-            if (e.path().filename() != ".git") fs::create_symlink(e.path(), index / at / e.path().filename());
+    for (const auto& at : {index / "pkgs", index / "pkgs" / letter}) {
+        const auto machine = fs::canonical(at);
+        fs::remove(at);
+        fs::create_directories(at);
+        for (const auto& e : fs::directory_iterator(machine)) fs::create_symlink(e.path(), at / e.path().filename());
     }
+    fs::remove(index / ".xlings-index-cache.json");   // what was read of the index without it
     put(index / "pkgs" / letter / std::format("{}.lua", name), std::format(R"(package = {{
     spec = "1",
     name = "{0}",

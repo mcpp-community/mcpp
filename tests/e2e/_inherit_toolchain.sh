@@ -44,18 +44,25 @@ name_upstreams() {
     ' "$config" > "$config.tmp" && mv "$config.tmp" "$config"
 }
 
-if [[ -d "$USER_MCPP/registry/data/xim-pkgindex" ]]; then
-    mkdir -p "$MCPP_HOME/registry/data"
-    [[ -e "$MCPP_HOME/registry/data/xim-pkgindex" ]] \
-        || ln -sf "$USER_MCPP/registry/data/xim-pkgindex" "$MCPP_HOME/registry/data/xim-pkgindex" 2>/dev/null \
-        || cp -r "$USER_MCPP/registry/data/xim-pkgindex" "$MCPP_HOME/registry/data/xim-pkgindex"
-fi
-if [[ -d "$USER_MCPP/registry/data/xim-index-repos" ]]; then
-    mkdir -p "$MCPP_HOME/registry/data"
-    [[ -e "$MCPP_HOME/registry/data/xim-index-repos" ]] \
-        || ln -sf "$USER_MCPP/registry/data/xim-index-repos" "$MCPP_HOME/registry/data/xim-index-repos" 2>/dev/null \
-        || cp -r "$USER_MCPP/registry/data/xim-index-repos" "$MCPP_HOME/registry/data/xim-index-repos"
-fi
+# An index is a directory of the test's own whose directories are links: the provider keeps what it read of an
+# index in the index's directory, and through a link to the whole of it that was the developer's file.
+link_index() {   # <the developer's> <the test's>
+    [[ -d "$1" && ! -e "$2" ]] || return 0
+    mkdir -p "$2"
+    local entry
+    for entry in "$1"/* "$1"/.[!.]*; do
+        [[ -e "$entry" && "${entry##*/}" != .xlings-index-cache.json ]] || continue
+        if [[ -d "$entry" ]]; then ln -s "$entry" "$2/" 2>/dev/null || cp -r "$entry" "$2/"
+        else cp "$entry" "$2/"; fi
+    done
+}
+link_index "$USER_MCPP/registry/data/xim-pkgindex" "$MCPP_HOME/registry/data/xim-pkgindex"
+for repo in "$USER_MCPP/registry/data/xim-index-repos"/*; do
+    [[ -e "$repo" ]] || continue
+    mkdir -p "$MCPP_HOME/registry/data/xim-index-repos"
+    if [[ -d "$repo" ]]; then link_index "$repo" "$MCPP_HOME/registry/data/xim-index-repos/${repo##*/}"
+    else cp -n "$repo" "$MCPP_HOME/registry/data/xim-index-repos/"; fi
+done
 if [[ "${MCPP_INHERIT_CONFIG:-1}" != "0" && -f "$USER_MCPP/config.toml" ]]; then
     cp -f "$USER_MCPP/config.toml" "$MCPP_HOME/config.toml" 2>/dev/null || true
 fi
