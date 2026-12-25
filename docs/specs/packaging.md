@@ -4,8 +4,8 @@
 |---|---|
 | 规范编号 | SPEC-014 |
 | 标题 | 打包与分发:链接、闭包、容器三个维度与构建腿,腿的合并,暂存树与包元数据,运行覆盖、单文件、容器列表、签名、压缩、合并与分发描述 |
-| 状态 | 评审中 v2.16 |
-| 版本 | 2.16 |
+| 状态 | 评审中 v2.17 |
+| 版本 | 2.17 |
 | 最后修改 | 2026-12-25 |
 | 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)mcpp >= 2026.12.7.1;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)mcpp >= 2026.12.18.1;v2.12 条款(§4.3 启动名、§4.5 `launch.argv0`)mcpp >= 2026.12.20.1;v2.13 条款(§3 暂存的复制)mcpp >= 2026.12.22.1;v2.14 条款(§1.4 `dir` 的 `-o`)mcpp >= 2026.12.22.2;v2.16 条款(§4.8 库包的清单与检查)mcpp >= 2026.12.26.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`(§5)、`.agents/docs/2026-10-30-ecosystem-part2-ide-and-language-service-design.md`(§19.6)、`.agents/docs/2026-10-29-ecosystem-target-sets-packaging-and-editors-design.md`(§4、§13)、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`(§2–§7、§14)、`.agents/docs/2026-10-28-platforms-design.md`(§4.7)、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md`(§2.2、§2.6) |
@@ -372,6 +372,49 @@ clang 在 `__FILE__` 中保留它拼接包含路径时用的 `\`,其映像不同
 
 **状态:已实现**(mcpp >= 2026.12.26.1)。
 
+### 4.9 分发陈述 `[distribution]`
+
+`mcpp pack` 在库包的 `mcpp.toml` 中写入 `[distribution]`:包由什么制作,以及每条腿能用于哪里。早先的 mcpp 不认识这个表并忽略它。
+
+```toml
+[distribution]
+format        = 1
+source        = "compat.zlib@1.3.2"
+source_sha256 = "…"
+features      = []
+dependencies  = []
+
+[distribution.legs."x86_64-linux-gnu/libstdcxx"]
+built    = "gcc 15.1.0"
+requires = ["glibc >=2.38", "libstdc++ >=15", "c++ >=17"]
+
+[distribution.legs."x86_64-openkal"]
+built    = "clang 23.1.3"
+requires = ["libokrt >=1.2 <2"]
+
+[distribution.interface]
+leg          = "openkal"
+include_dirs = ["interface-c"]
+sources      = ["interface-c/src/z.c"]
+images       = ["libz.okso"]
+carrier      = "openkal-run@^0.10.0"
+complete_on  = ["linux", "macos", "windows"]
+```
+
+| 键 | 含义 |
+|---|---|
+| `format` | 本节的版本。读者遇到更高的数时不使用该包的任何一条腿,并说明所需的 mcpp |
+| `source`、`source_sha256`、`features`、`dependencies` | 制作所用的源码包与它的摘要、启用的 feature、制作时各依赖的版本 |
+| `legs.<腿>` | 腿的名称即它在 `lib/` 下的目录。`built` 是事实,用于诊断;`requires` 是范围,用于选择,写作 `<名> <比较><版本>[ <比较><版本>]` |
+| `interface` | 本机程序使用镜像的接口(§6.1);没有该表的包,本机程序只使用本机的腿 |
+| `interface.leg` | 镜像所在的腿:目标三元组去掉架构,即 `lib/<架构>-<leg>/` |
+| `interface.include_dirs`、`sources`、`modules` | 使用方编译的内容,相对包根。有该表时使用方**禁止**同时取用包的 `include_dirs`:同名的头文件在两处,宽度不同 |
+| `interface.images` | 需要随程序提供的镜像,依次为装入的次序;被它们需要的运行时由平台供给,不写在这里 |
+| `interface.carrier` | 载入镜像的本机库,写法同依赖 |
+| `interface.complete_on` | 接口完整的系统(SPEC-008)。不在其中的系统**禁止**自动取用该接口 |
+
+**状态:契约,未实现。**
+
 ## 5. 容器
 
 ### 5.1 压缩
@@ -493,6 +536,67 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 
 `mcpp pack --list-formats` 规划这次打包会构建的目标(`--target`,多次给出时取最后一个;未给出时为工程的目标)而不构建,
 列出引擎的格式与该目标的依赖图(含其平台)声明的格式(2026.10.29.1)。
+
+### 6.1 接口提供者
+
+库包的一条腿由平台的加载器运行时(ok 映像),本机程序不能链接它,需要另一个接口:定宽类型的声明与转发的代码。接口由
+**平台所指明的程序**生成,引擎不认识它的内容(SPEC-013 §1.1 `interface`):
+
+```toml
+[platform]
+interface = ["openkal-bind", "{request}"]
+
+[platform.tools]
+openkal-bind = "openkal-bind@0.10.0"
+```
+
+`mcpp pack` 在全部腿构建并暂存之后,对每个这样的平台启动该程序一次。`{request}` 是下列 JSON 文件的绝对路径;程序把文件写入
+`out`,把回答写入 `result`,然后以 0 退出。以其他状态退出时打包失败,写出它的标准错误。
+
+```jsonc
+{
+  "kind": "mcpp.interface-request", "version": 1,
+  "package":      { "name": "compat.zlib", "version": "1.3.2" },
+  "root":         "/…/stage",                 // 暂存树的根;以下的相对路径都相对它
+  "include_dirs": ["include"],                // 使用方读取公开头文件的目录,按次序
+  "headers":      ["zlib.h", "zconf.h"],      // 使用方以 #include 写出的名字
+  "modules":      [ { "name": "text", "source": "interface/text.cppm" } ],
+  "defines":      ["ZLIB_CONST=1"],           // 使用方得到的宏
+  "standard":     "c++23",
+  "settings":     { },                        // 源码包的 [package.metadata.interface],原样
+  "legs": [ {
+    "name": "x86_64-openkal", "arch": "x86_64",
+    "image": "lib/x86_64-openkal/libz.okso",
+    "compiler": "/…/clang++",                 // 编译该腿的编译器与它编译每个单元所用的词
+    "words": ["--target=x86_64-unknown-none-elf", "-isystem/…"]
+  } ],
+  "out":    "/…/stage/interface-c",
+  "result": "/…/interface-result.json"
+}
+```
+
+```jsonc
+{
+  "kind": "mcpp.interface-result", "version": 1,
+  "include_dirs": ["."],                      // 以下的相对路径都相对 out
+  "sources":      ["src/z.c"],                // 使用方编译的单元
+  "modules":      [],                         // 使用方编译的模块单元
+  "carrier":      "openkal-run@^0.10.0",
+  "library":      { "name": "text-c", "sources": ["library/text.cpp"] },
+  "systems":      ["linux", "macos", "windows"],
+  "missing":      [ { "name": "gzdopen", "at": "zlib.h:1345", "why": "a file descriptor", "systems": ["windows"] } ]
+}
+```
+
+- **`library`** 是边界在库一侧的部分,没有时省略:引擎把 `sources` 作为依赖该库包的一个共享库,对每条腿各构建一次,导出其中标为可见的
+  函数,以 `lib<name>` 按平台的 `shared` 命名,置于该腿的目录,并列在 `interface.images` 的最前。源码不随包发布。库自己的映像
+  因此与 openkal 程序所用的是同一份字节。
+- **`missing`** 是接口中不能提供的声明,各附位置与原因;`systems` 省略时指全部系统。引擎由 `systems` 去掉有缺少的系统,得到
+  `complete_on`,并在打包报告中按系统写出缺少的个数与前几项,全部列在 `mcpp-package.json` 的 `interface.missing`。
+- 接口不完整不是错误:包照常写出,所缺的系统不列入 `complete_on`。
+- 请求与回答各有自己的 `version`。程序遇到更高的请求版本时**必须**拒绝;引擎忽略回答中不认识的键。
+
+**状态:契约,未实现。**
 
 ## 7. 签名
 
@@ -632,4 +736,5 @@ openkal 目标的单文件:载体携带一条腿的映像本身(映像不引用�
 | 2.13 | 2026-12-21 | mcpp 2026.12.22.1(设计 2026-12-21 §5.2):暂存的复制保留"能否启动"、副本可写;暂存树与输出目录中已有的文件以改名替换。 |
 | 2.15 | 2026-12-23 | mcpp 2026.12.24.1:§4.5 `launch.needs`,部署在映像旁的数据不为 `image`;§8 条目写出映像需要的运行器版本;树的条目按格式注册(自 2026.12.12.1 起的行为)。 |
 | 2.16 | 2026-12-25 | mcpp 2026.12.26.1:§4.8 库包不写平台的层,镜像名的共享腿以文件指名,标签检查针对链接的产物。 |
+| 2.17 | 2026-12-25 | §4.9 分发陈述、§6.1 接口提供者的契约(设计 2026-12-25 §7.3、§9;实现随后)。 |
 | 2.14 | 2026-12-22 | mcpp 2026.12.22.2(设计 2026-12-22 §5.1):§1.4 `--pkg-format dir` 的 `-o` 为树的位置;该处有不是 `mcpp pack` 写出的内容时拒绝。 |
