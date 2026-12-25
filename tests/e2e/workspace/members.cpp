@@ -122,7 +122,8 @@ E2E members{"members", s::home_fixture, [] {
         auto built = [&](std::string_view dir) {
             return ws.exists("compile_commands.json") && e2e::contains(ws.read("compile_commands.json"), std::string(dir) + "/x.cpp");
         };
-        for (std::string filter : {"ws-base", "base", "modules/base"}) {
+        for (std::string filter : {std::string("ws-base"), std::string("base"), std::string("modules/base"),
+                                   ws.at("modules/base").string()}) {
             fresh();
             auto r = ws.mcpp({"build", "-p", filter}, inherited_cdb);
             expect(fatal(e2e::succeeded(r))) << "-p " << filter << " did not build: " << s::text(r);

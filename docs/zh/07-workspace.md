@@ -436,6 +436,9 @@ mcpp 从当前目录向上搜索；若发现某个 `mcpp.toml` 含 `[workspace]`
 3. 否则，成员在 `[workspace] members` 里写的路径，或其目录名的最后一段（历史拼法，
    作为回落保留）。
 
+绝对路径的参数值指定它所到达目录的那个成员（2026.12.26.1+），与命令在工作空间内的
+哪个目录运行无关。
+
 ```bash
 mcpp build -p server        # matches apps/server（按目录或包名）
 mcpp test -p core           # matches libs/core

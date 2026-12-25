@@ -16,6 +16,7 @@ import mcpp.build.refusal;
 import mcpp.build.version_floor;
 import mcpp.home;
 import mcpp.home.files;  // FileLock held while a named build program runs
+import mcpp.config;      // project_xlings_data_roots
 import mcpplibs.os.platform;
 import mcpp.manifest;
 import mcpp.source_kind;
@@ -1834,7 +1835,7 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
     auto subContext = [&] {
         return std::format(
             "\n  chain: {}\n  sub-build scratch: {}\n"
-            "  re-run it directly:  mcpp build -p {} --release\n"
+            "  re-run it directly:  mcpp build --release, in {}\n"
             "  (set MCPP_TOOL_BUILD_VERBOSE=1 for the inner "
             "build's unfiltered output)",
             sub.tool_chain, sub.work_dir.string(),
@@ -1903,6 +1904,28 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
     return {};
 }
 
+// Removes what a tool's sub-build wrote once the tool is published. Packages it
+// installed from the tool's own indices are under its `.mcpp/` and stay: the
+// published program may load a library from one of them.
+static void remove_tool_scratch(const std::filesystem::path& scratch) {
+    const auto& layout = mcpp::provider::layout();
+    auto stores = layout.stores_of(scratch / ".mcpp");
+    for (auto const& data : mcpp::config::project_xlings_data_roots(scratch))
+        stores.push_back(layout.store_in(data));
+    std::error_code ec;
+    const bool installed = std::ranges::any_of(stores, [&](auto const& store) {
+        return std::filesystem::is_directory(store, ec) && !std::filesystem::is_empty(store, ec);
+    });
+    if (!installed) {
+        std::filesystem::remove_all(scratch, ec);
+        return;
+    }
+    std::vector<std::filesystem::path> built;
+    for (auto const& entry : std::filesystem::directory_iterator(scratch, ec))
+        if (entry.path().filename() != ".mcpp") built.push_back(entry.path());
+    for (auto const& path : built) std::filesystem::remove_all(path, ec);
+}
+
 static std::expected<void, std::string>
 step6_publish_tool(PrepareState& state, HostToolCtx& ctx) {
     // Publish into the store through mcpp.build.stage: a temporary of this
@@ -1944,7 +1967,7 @@ step6_publish_tool(PrepareState& state, HostToolCtx& ctx) {
     // The sub-build tree is large (protoc is several hundred
     // objects) and the key covers every input, so a hit never
     // needs it again. Removes only THIS consumer's scratch.
-    std::filesystem::remove_all(ctx.sub.work_dir, cpEc);
+    remove_tool_scratch(ctx.sub.work_dir);
     step6_record_tool_provision(state, ctx, ctx.binOut);
     return {};
 }

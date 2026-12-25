@@ -110,6 +110,26 @@ UTest project_declaration_escapes_local_index_path{"Config/ProjectDeclarationEsc
     std::filesystem::remove_all(project);
 }};
 
+// A `path` that changed is linked anew: the link of the earlier one held a `pkgs/` too, and the
+// provider went on answering from it.
+UTest project_index_link_follows_a_changed_path{"Config/ProjectIndexLinkFollowsAChangedPath", [] {
+    auto project = make_tempdir("mcpp-config-index-path");
+    for (auto const* name : {"a", "b"}) std::filesystem::create_directories(project / name / "pkgs");
+    mcpp::config::GlobalConfig cfg;
+    for (auto const* name : {"a", "b", "a"}) {
+        mcpp::pm::IndexSpec local;
+        local.name = "local";
+        local.path = project / name;
+        expect(fatal(bool(mcpp::config::ensure_project_index_dir(cfg, project, {{local.name, local}}))));
+        for (auto const& data : mcpp::config::project_xlings_data_roots(project))
+            expect(std::filesystem::equivalent(data / "local", project / name))
+                << data.generic_string() << " does not reach " << name;
+    }
+    expect(std::filesystem::is_directory(project / "a" / "pkgs")) << "what a link led to was removed";
+    expect(std::filesystem::is_directory(project / "b" / "pkgs")) << "what a link led to was removed";
+    std::filesystem::remove_all(project);
+}};
+
 // The official global `xim` index must NOT be injected/exposed into the project
 // scope. `xim` (and its dynamic sub-indexes) are xlings GLOBAL-default indices —
 // global IS the default scope; injecting xim as a project repo made every `xim:*`

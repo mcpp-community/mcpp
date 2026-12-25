@@ -758,10 +758,11 @@ step4a_find_raw_installed(PrepareState& state, LoadVersionDepCtx& ctx) {
     if (!cfg) return std::nullopt; // already validated once at closure entry
     mcpp::fetcher::Fetcher fetcher(**cfg);
     if (ctx.useProjectEnv) {
-        if (auto p = mcpp::fetcher::Fetcher::install_path_from_project_data(
-                state.projectIndexRoot(), ctx.ns, ctx.shortName, ctx.version)) {
-            return p;
-        }
+        for (auto const& held : state.projectIndexReadRoots())
+            if (auto p = mcpp::fetcher::Fetcher::install_path_from_project_data(
+                    held, ctx.ns, ctx.shortName, ctx.version)) {
+                return p;
+            }
     }
     return fetcher.install_path(ctx.ns, ctx.shortName, ctx.version);
 }

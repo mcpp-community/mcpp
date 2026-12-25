@@ -1442,12 +1442,13 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     if (state.projectEnvironmentInstalled && !artifactRuntime.searchDirs.empty()) {
         const auto& layout = mcpp::provider::layout();
         std::error_code ec;
-        for (auto const& environment : layout.environments(layout.project_home(state.projectIndexRoot())))
-            for (auto const* lib : {"lib64", "lib"})
-                if (const auto dir = (environment / lib).lexically_normal();
-                    std::filesystem::is_directory(dir, ec)
-                    && std::ranges::find(artifactRuntime.searchDirs, dir) == artifactRuntime.searchDirs.end())
-                    artifactRuntime.searchDirs.push_back(dir);
+        for (auto const& held : state.projectIndexReadRoots())
+            for (auto const& environment : layout.environments(layout.project_home(held)))
+                for (auto const* lib : {"lib64", "lib"})
+                    if (const auto dir = (environment / lib).lexically_normal();
+                        std::filesystem::is_directory(dir, ec)
+                        && std::ranges::find(artifactRuntime.searchDirs, dir) == artifactRuntime.searchDirs.end())
+                        artifactRuntime.searchDirs.push_back(dir);
     }
     ctx.plan.runtimeBinding = artifactRuntime;
     mcpp::build::merge_runtime_binding_contract(ctx.plan, artifactRuntime);

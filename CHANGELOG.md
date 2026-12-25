@@ -108,6 +108,13 @@
   It had 1 MiB, and mcpp in its own package ended without a word (status 253) where `mcpp pack` had a host tool to build.
 - The legs of one build renew the store's roots one after another. On Windows two at once could report that the roots
   were not registered.
+- A host tool finds a dependency that the index of its own `[indices]` holds: the index is registered, and its
+  packages are installed, where the tool's build writes, and a relative `path` is read from the manifest that
+  states it. The dependency was looked for in the published index. The tool package's directory is not written.
+- A project follows an `[indices]` entry whose `path` changed. Its link stayed on the directory of the first
+  build, and packages were answered from there.
+- `mcpp build -p <absolute directory of a workspace member>` selects that member, and a failed host tool build
+  states a command that works from any directory.
 - A library package keeps a file that a public header includes outside its directory, as a forwarding header
   does, where the quoted path finds it; `compat.lz4` and `compat.cjson` packaged a header that named nothing.
 - A library package carries the files its published module units include with quotes from beside them, under

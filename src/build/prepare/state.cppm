@@ -668,10 +668,22 @@ struct PrepareState {
     std::filesystem::path runtimeWorkspaceRoot;
     mcpp::provider::runtime::RuntimeSelection runtimeSelection;
     std::filesystem::path workRoot;
-    // The project whose `.mcpp/` holds the packages of the custom indices:
-    // `overrides.project_index_root`, else the project being built.
+    // The project whose `.mcpp/` the custom indices are registered in and their
+    // packages installed into: `overrides.project_index_root`, else the project
+    // being built. A host tool's sub-build takes the directory it writes into
+    // (`workRoot`): its project is another package's directory, for a version
+    // dependency the store's copy. A description reads what its project holds.
     std::filesystem::path projectIndexRoot() const {
-        return overrides.project_index_root.empty() ? *root : overrides.project_index_root;
+        if (!overrides.project_index_root.empty()) return overrides.project_index_root;
+        return overrides.describes() ? *root : workRoot;
+    }
+    // Where the packages of the custom indices are looked for, in order. What a
+    // tool package's own `.mcpp/` already holds (a group member's, built with
+    // the group) is read there, and never written.
+    std::vector<std::filesystem::path> projectIndexReadRoots() const {
+        const auto written = projectIndexRoot();
+        if (!overrides.project_index_root.empty() || written == *root) return {written};
+        return {*root, written};
     }
     std::vector<PlanNote> planNotes;
     std::map<std::string, mcpp::pm::LockedGitSource> gitLockAnchors;

@@ -13,6 +13,7 @@ import mcpp.diag;
 import mcpp.home.files;   // the project tier of the wait limit
 import mcpp.build.version_floor;
 import mcpp.manifest;
+import mcpp.config;           // resolve_project_index_path
 import mcpp.version;          // this binary's release, for E9's floor
 import mcpp.xpkg_version;     // the release ordering
 import mcpp.source_kind;
@@ -673,6 +674,11 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
         std::error_code wdEc;
         std::filesystem::create_directories(state.workRoot, wdEc);
     }
+    // A relative `[indices].path` is relative to the manifest that states it (a
+    // workspace's is anchored where it is merged). It is registered in
+    // `projectIndexRoot()`, which is not always that manifest's directory.
+    for (auto& [_, spec] : state.m->indices)
+        if (spec.is_local()) spec.path = mcpp::config::resolve_project_index_path(*state.root, spec);
 
     if (state.m->package.sourceProvenance.empty()) {
         state.m->package.sourceProvenance =

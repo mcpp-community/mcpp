@@ -55,6 +55,12 @@ not name it.
 Ownership follows the index. An index mcpp serves keeps its data and its
 payloads in mcpp's home; the provider's own indexes (`xim` and the ones it adds)
 stay under `registry/`. A local path index (`path = "…"`) is read where it is.
+A relative `path` is relative to the manifest that states it (in
+`[workspace.indices]`, to the workspace root). A host tool reads the index its
+own package's manifest states, and a changed `path` is followed by the next
+build *(2026.12.26.1+; before, a host tool did not find a dependency that such
+an index alone holds, and a changed `path` kept the directory of the first
+build)*.
 
 A project's `[indices] <namespace> = { url = "…" }` names a repository, at a
 `rev`, a `tag` or a `branch`, or at the remote's default branch without one:

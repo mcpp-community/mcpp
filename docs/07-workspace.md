@@ -490,6 +490,9 @@ because the option names a *package*:
 3. otherwise, a member's path as written in `[workspace] members`, or its
    directory's last segment (the historical spellings, kept as a fallback).
 
+A value that is an absolute path names the member whose directory it reaches
+(2026.12.26.1+), whatever the command's directory within the workspace.
+
 ```bash
 mcpp build -p server        # matches apps/server (by directory or package name)
 mcpp test -p core           # matches libs/core

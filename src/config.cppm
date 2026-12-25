@@ -407,6 +407,7 @@ import mcpp.manifest.platform_toml;
 import mcpp.provider.roots;
 import mcpplibs.os.windows;
 import mcpplibs.os.env;
+import mcpplibs.os.fs;
 import mcpp.invocation;
 import mcpp.effects;
 import mcpp.home.files;
@@ -1856,27 +1857,24 @@ bool ensure_project_index_dir(
         std::error_code ec2;
         auto target = dataRoot / name;
         std::filesystem::create_directories(dataRoot, ec2);
-        if (std::filesystem::exists(target / "pkgs", ec2)) {
+        const bool sourceHeld = std::filesystem::exists(source / "pkgs", ec2);
+        // The link of the path the manifest states now. What the directory held before -- the link of an
+        // earlier `path`, or a copy of another kind of entry -- has a `pkgs/` too, and the provider
+        // answered from it. A link is removed as the entry it is, never followed.
+        if (sourceHeld && mcpp::libs::path_identity::same(target, source)) return;
+        if (!std::filesystem::remove(target, ec2)) std::filesystem::remove_all(target, ec2);
+        if (!sourceHeld) return;
+        if (mcpplibs::os::fs::create_link(source, target, /*directory=*/true)
+            && std::filesystem::exists(target / "pkgs", ec2))
             return;
-        }
-        ec2.clear();
-        if (std::filesystem::exists(target, ec2) || std::filesystem::is_symlink(target, ec2)) {
-            std::filesystem::remove_all(target, ec2);
-        }
-        ec2.clear();
-        std::filesystem::create_directory_symlink(source, target, ec2);
-        if (!ec2 && std::filesystem::exists(target / "pkgs", ec2)) {
-            return;
-        }
-        ec2.clear();
-        // The target was removed above; links are followed, as the standard library's copy did.
+        std::filesystem::remove(target, ec2);
+        // Neither a link nor a junction: a copy, links followed, made anew by every build.
         ec2 = mcpp::libs::copy::tree(source, target, /*followLinks=*/true);
     };
 
     for (auto& [name, spec] : indices) {
         if (spec.is_builtin() || !spec.is_local()) continue;
         auto source = resolve_project_index_path(projectDir, spec);
-        if (!std::filesystem::exists(source / "pkgs", ec)) continue;
         exposeLocalIndex(name, source, dotMcpp / ".xlings" / "data");
         exposeLocalIndex(name, source, dotMcpp / "data");
     }

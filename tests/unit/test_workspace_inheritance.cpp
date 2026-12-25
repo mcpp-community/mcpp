@@ -349,6 +349,24 @@ UTest package_name_path_and_basename_all_select_the_one_member{"ResolveMember/Pa
     }
 }};
 
+// A directory stated in full names the member it reaches, whatever the workspace spells it.
+UTest an_absolute_directory_selects_the_member_it_reaches{"ResolveMember/AnAbsoluteDirectorySelectsTheMemberItReaches", [] {
+    Fixture f("absolute");
+    f.member("modules/base", "ws-base");
+    f.member("base", "other");
+    auto ws = f.root_manifest("[workspace]\nmembers = [\"base\", \"modules/base\"]\n");
+
+    const auto spelled = (f.root / "modules" / "." / "base").string();
+    auto m = mcpp::project::resolve_member_dir(ws, f.root, spelled);
+    if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << (m ? "" : m.error());
+    expect(eq(*m, f.root / "modules/base"));
+    auto root = mcpp::project::resolve_member_dir(ws, f.root, f.root.string());
+    if (auto&& failed = expect(fatal(root.has_value())); !failed) failed << (root ? "" : root.error());
+    expect(eq(*root, f.root));
+    auto elsewhere = mcpp::project::resolve_member_dir(ws, f.root, (f.root / "modules").string());
+    expect(!elsewhere.has_value()) << "a directory that is no member's was taken";
+}};
+
 // Two members declare the same package name under different namespaces:
 // the bare name is refused (naming both qualified names), and each
 // qualified name selects its own member without any ambiguity.
