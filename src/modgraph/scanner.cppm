@@ -646,7 +646,7 @@ std::vector<std::filesystem::path> expand_dir_glob(const std::filesystem::path& 
     // alternation `{a,b}` is intentionally NOT desugared here (unlike
     // expand_glob) — include_dirs entries are meant to name one literal
     // directory each; a caller wanting alternatives lists multiple entries.
-    if (glob.find('*') == std::string_view::npos) {
+    if (!has_wildcard(glob)) {
         // Native spelling (see native_path_from_generic — a raw `a/b` would
         // come back mixed from .string() on MSVC).
         auto p = root / native_path_from_generic(glob);

@@ -1559,3 +1559,40 @@ UTest a_double_star_slash_stands_for_whole_directories{"Glob/ADoubleStarSlashSta
     expect(bool(relative_path_matches_glob("src/a/b.cpp", "**")));
     expect(!relative_path_matches_glob("srcx/a.cpp", "src/**/*.cpp"));
 }};
+
+// `?` is one character of a name, whatever number of bytes UTF-8 gives it, and never a `/` (SPEC-004 §15.2).
+UTest a_question_mark_is_one_character{"Glob/AQuestionMarkIsOneCharacterOfAName", [] {
+    expect(bool(relative_path_matches_glob("src/a1.c", "src/a?.c")));
+    expect(bool(relative_path_matches_glob("src/x/a1.c", "**/a?.c")));
+    expect(bool(relative_path_matches_glob("\xE6\xB5\x8B.c", "?.c")));
+    expect(!relative_path_matches_glob("src/a.c", "src/a?.c"));
+    expect(!relative_path_matches_glob("src/a12.c", "src/a?.c"));
+    expect(!relative_path_matches_glob("src/a", "src?a"));
+
+    auto dir = make_tempdir("mcpp-glob-question");
+    for (auto const* file : {"v1/a.h", "v2/a.h", "v10/a.h"}) write(dir / file, "int x;\n");
+    expect(eq(expand_dir_glob(dir, "v?").size(), 2u));
+    expect(eq(expand_glob(dir, "v?/a.h").size(), 2u));
+    std::filesystem::remove_all(dir);
+}};
+
+// A store keeps the recipe of a version, and what its installation was, in the version's directory: no glob over the
+// package takes them. A name of the package's own that begins with a dot is one of its files.
+UTest a_record_of_the_store_is_no_file_of_the_package{"Glob/ARecordOfTheStoreIsNoFileOfThePackage", [] {
+    auto dir = make_tempdir("mcpp-glob-store");
+    for (auto const* file : {".xpkg/pkgs/a.c", ".xpkg.lua", ".xpkg-install.json", ".xlings-resolution.json",
+                             ".config/c.c", "src/a.c", "src/.xpkg/b.c"})
+        write(dir / file, "int x;\n");
+    const auto names = [&](const std::vector<std::filesystem::path>& found) {
+        std::vector<std::string> out;
+        for (auto const& p : found) out.push_back(p.lexically_relative(dir).generic_string());
+        std::ranges::sort(out);
+        return out;
+    };
+    using Names = std::vector<std::string>;
+    expect(eq(names(expand_dir_glob(dir, "*")), Names{".config", "src"}));
+    expect(eq(names(expand_glob(dir, "**/*.c")), Names{".config/c.c", "src/.xpkg/b.c", "src/a.c"}));
+    expect(eq(names(expand_glob(dir, "*")), Names{}));
+    expect(eq(names(expand_glob(dir, ".xpkg/**/*.c")), Names{".xpkg/pkgs/a.c"}));   // a pattern may name it
+    std::filesystem::remove_all(dir);
+}};

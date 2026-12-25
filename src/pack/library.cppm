@@ -247,6 +247,7 @@ import mcpp.pack.relocate;
 import mcpp.source_kind;   // builtin_extension_table — what needs no declaring
 import mcpp.pack.zip;
 import mcpp.pack.distribution;
+import mcpp.modgraph.glob;
 import mcpp.build.command_line;
 import mcpp.build.linked_files;
 import mcpp.run;
@@ -283,9 +284,10 @@ std::expected<void, LibraryPackError> copy_into(const std::filesystem::path& src
 std::vector<std::filesystem::path> walk(const std::filesystem::path& root) {
     std::vector<std::filesystem::path> out;
     std::error_code ec;
-    for (auto const& e : std::filesystem::recursive_directory_iterator(root, ec)) {
-        if (!e.is_regular_file()) continue;
-        out.push_back(std::filesystem::relative(e.path(), root, ec));
+    for (auto it = std::filesystem::recursive_directory_iterator(root, ec); it != std::filesystem::end(it); ++it) {
+        // `root` may be a package's own directory, where a store keeps its records.
+        if (it.depth() == 0 && mcpp::modgraph::is_store_record(it->path().filename())) it.disable_recursion_pending();
+        else if (it->is_regular_file()) out.push_back(it->path().lexically_relative(root));
     }
     std::ranges::sort(out);
     return out;
@@ -330,12 +332,13 @@ std::optional<std::filesystem::path> included_file(const std::filesystem::path& 
 }
 
 // What a header directory that is source gives: its headers and the files they
-// include, never its translation units, the build directory or a hidden one.
-std::vector<std::filesystem::path> source_headers(const std::filesystem::path& root) {
+// include, never its translation units, a hidden directory or, where it is the
+// package's own, the build directory.
+std::vector<std::filesystem::path> source_headers(const std::filesystem::path& root, bool ofThePackage) {
     std::vector<std::filesystem::path> queue;
     for (auto const& file : walk(root)) {
         const auto top = *file.begin();
-        if (top != "target" && !top.native().starts_with('.') && is_header(file)) queue.push_back(file);
+        if ((!ofThePackage || top != "target") && !top.native().starts_with('.') && is_header(file)) queue.push_back(file);
     }
     std::set<std::filesystem::path> taken;
     while (!queue.empty()) {
@@ -415,9 +418,10 @@ std::vector<std::filesystem::path> header_files(const std::filesystem::path& dir
                                                 std::span<const std::filesystem::path> units) {
     namespace pid = mcpp::libs::path_identity;
     pid::Relatives ways;
-    const bool source = pid::same(dir, projectRoot)
+    const bool ofThePackage = pid::same(dir, projectRoot);
+    const bool source = ofThePackage
         || std::ranges::any_of(units, [&](auto const& unit) { return ways.beneath(unit, dir).has_value(); });
-    return source ? source_headers(dir) : walk(dir);
+    return source ? source_headers(dir, ofThePackage) : walk(dir);
 }
 
 namespace {

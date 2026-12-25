@@ -691,7 +691,7 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
     // were never built), which is why it went unnoticed. Resolve it here, once
     // the manifest is final and before anything reads `t.main`.
     for (auto& t : state.m->targets) {
-        if (t.main.empty() || t.main.find('*') == std::string::npos) continue;
+        if (!mcpp::modgraph::has_wildcard(t.main)) continue;
         auto hits = mcpp::modgraph::expand_glob(*state.root, t.main);
         if (hits.size() == 1) {
             t.main = std::filesystem::relative(hits.front(), *state.root).generic_string();
