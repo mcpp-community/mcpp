@@ -410,6 +410,10 @@ and republishing one hands the consumer an address that means something else.
 A library that depends on one must either publish that dependency too, or vendor it
 before packing.
 
+A library built for a platform that adds packages for the C library and the C++
+run-time, such as an image platform, does not list those packages: the
+consumer's platform adds its own (mcpp 2026.12.26.1+).
+
 ## Behaviour of older mcpp releases
 
 **It builds against them.** Every key in the generated manifest already

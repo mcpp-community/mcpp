@@ -1047,6 +1047,7 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
         std::string names;
         for (auto const& l : layers) { if (!names.empty()) names += ", "; names += l; }
         item.spec.declaredIn = std::format("the platform's {}", names);
+        item.spec.platformSupplied = true;
         item.requestedBy = std::format("{} (platform: {})", state.m->package.name, names);
         item.originalConstraint = item.spec.version;
         item.consumerDepIndex = kMainConsumer;

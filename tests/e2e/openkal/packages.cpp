@@ -50,6 +50,25 @@ int ok_main(void) {
 }
 )";
 
+// A library with a module interface, whose definitions use the C++ run-time.
+void write_mathkit(const fs::path& dir) {
+    s::project(dir, {{"mcpp.toml", "[package]\nname    = \"mathkit\"\nversion = \"0.1.0\"\n\n"
+                                   "[targets.mathkit]\nkind = \"lib\"\n\n"
+                                   "[targets.mathkit-shared]\nkind   = \"shared\"\nsoname = \"libmathkit.so.1\"\n"},
+                     {"src/mathkit.cppm", "export module mathkit;\nexport namespace mk { int add(int a, int b); int length(const char* text); }\n"},
+                     {"src/impl.cpp", "module mathkit;\nimport std;\nnamespace mk {\n"
+                                      "int add(int a, int b) { return a + b; }\n"
+                                      "int length(const char* text) { return static_cast<int>(std::string(text).size()); }\n}\n"}});
+}
+
+// The consumer of a packed mathkit at `package`, by its module.
+s::project consumer(const fs::path& dir, const fs::path& package) {
+    return s::project(dir, {{"mcpp.toml", std::format("[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
+                                                      "[dependencies]\nmathkit = {{ path = \"{}\" }}\n", package.generic_string())},
+                            {"src/main.cpp", "import std;\nimport mathkit;\nint main() {\n"
+                                             "    std::println(\"mathkit: {} {}\", mk::add(2, 3), mk::length(\"openkal\"));\n}\n"}});
+}
+
 E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] {
     "1200 a dependency's libraries reach a direct link"_test[s::llvm] = [] {
         // A package states its library as `link_library_dirs` and `libraries`, and an `ldflags`
@@ -76,6 +95,23 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         r = app.mcpp({"run", "--target", target});
         expect(fatal(e2e::succeeded(r))) << "the image did not link or run\n" << s::text(r);
         expect(e2e::contains(s::text(r), "linked: 5 9")) << s::text(r);
+    };
+
+    "1201 a packed library names no layer the platform supplies"_test[s::llvm] = [] {
+        // The static package of a library built for the target names none of the packages the
+        // platform added for the C library and the C++ run-time: its consumer's platform adds
+        // its own, and the consumer builds and runs.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_mathkit(tmp / "mathkit");
+        auto r = s::mcpp({"pack", "mathkit", "--target", target, "--pkg-format", "dir", "-o", (tmp / "static").string()}, tmp / "mathkit");
+        expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
+        const auto manifest = s::read_file(tmp / "static/mcpp.toml");
+        expect(s::lacks(manifest, "openkal-musl")) << manifest;
+        expect(s::lacks(manifest, "openkal-llvm-runtime")) << manifest;
+        r = consumer(tmp / "use", tmp / "static").mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the consumer of the static package did not build or run\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "mathkit: 5 7")) << s::text(r);
     };
 }};
 

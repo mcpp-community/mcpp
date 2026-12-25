@@ -11,6 +11,9 @@
 - Where a platform links with `ld.lld` itself (`[platform.link] driver = "lld"`), a dependency's
   `link_library_dirs`, `libraries` and `ldflags` reach the link command (SPEC-013 §9.2). They were
   dropped, and a symbol of the dependency was reported as undefined.
+- `mcpp pack` no longer writes the packages a platform added for the C library and the C++
+  run-time into a library package's `[dependencies]` (SPEC-014 §4.8). A consumer was refused
+  because two packages supplied one layer.
 
 ## [2026.12.24.1] - 2026-12-24
 

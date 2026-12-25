@@ -111,13 +111,15 @@ const mcpp::modgraph::SourceUnit* root_unit_of(const mcpp::modgraph::Graph& g,
 // or `git` dependency addresses the PRODUCER's disk or a revision only they
 // can resolve, so republishing it hands the consumer an address that means
 // something else (or nothing) on their machine. Version dependencies are the
-// only kind that survive the trip.
+// only kind that survive the trip. A layer the platform supplied is not one of
+// them either: the consumer's platform supplies it, and a package that named
+// it made a second supplier of the layer (design 2026-12-25, M16).
 std::vector<std::pair<std::string, std::string>>
 publishable_dependencies(const mcpp::manifest::Manifest& m)
 {
     std::vector<std::pair<std::string, std::string>> out;
     for (auto const& [k, v] : m.dependencies) {
-        if (v.isPath() || v.isGit() || v.version.empty()) continue;
+        if (v.isPath() || v.isGit() || v.version.empty() || v.platformSupplied) continue;
         out.emplace_back(k, v.version);
     }
     return out;

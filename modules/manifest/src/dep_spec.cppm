@@ -169,6 +169,10 @@ struct DependencySpec {
     // into publicUsage unconditionally. Only build.mcpp-INJECTED include dirs
     // are private-only.)
     bool                        reexport = false;
+    // Written by no manifest: the platform added this edge for a layer the
+    // graph lacked (SPEC-013 §7.2), so every build of the target adds its own,
+    // and a package `mcpp pack` writes does not carry it (SPEC-014 §4.8).
+    bool                        platformSupplied = false;
     // `override = true` (design 2026-11-10 supplement, T2): this declaration
     // answers every request for the package in the graph its table governs
     // ([dependencies]: the build's and the tests'; [dev-dependencies]: the
