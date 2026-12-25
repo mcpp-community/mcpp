@@ -45,7 +45,10 @@ export namespace mcpp::pack {
 // conditional block that selects it.
 struct PackageLeg {
     std::string triple;        // canonical, e.g. "x86_64-linux-gnu"
-    std::string libFile;       // "libmathkit.a" — as it sits in lib/<triple>/
+    std::string dir;           // under lib/: the triple, or triple/<C++ library>
+    bool        beside = false;   // the shared form beside the static one
+    std::string cxxAbi;        // selected by `c++-abi`; empty: the triple has one
+    std::string libFile;       // "libmathkit.a" — as it sits in lib/<dir>/ (`shared/x` beside)
     // The file a CONSUMER links. Same as libFile except for a PE shared library,
     // where the loader opens the `.dll` and the linker consumes the import
     // library beside it.
@@ -94,7 +97,8 @@ struct PackageDoc {
     std::vector<std::pair<std::string, std::string>> dependencies;
 };
 
-// The cfg() predicate that selects exactly `triple`.
+// The cfg() predicate that selects exactly `triple`, and the C++ library
+// `cxxAbi` where the package has several for it.
 //
 // NOT a bare `[target.'<triple>'.build]` key. A bare triple is only matched
 // when the user passes `--target`; a plain `mcpp build` resolves the host and
@@ -102,7 +106,7 @@ struct PackageDoc {
 // inert. That is fixed (mcpp.build.prepare_inputs), but generating cfg() is
 // still the right output: it is what the same statement means on every mcpp,
 // including the ones already installed.
-std::string cfg_predicate_for(std::string_view triple);
+std::string cfg_predicate_for(std::string_view triple, std::string_view cxxAbi = {});
 
 std::string emit_package_manifest(const PackageDoc& doc);
 
@@ -136,7 +140,7 @@ bool found_by_name(std::string_view file, std::string_view linkName) {
     return file == std::format("lib{}.so", linkName) || file == std::format("lib{}.dylib", linkName);
 }
 
-std::string cfg_predicate_for(std::string_view triple) {
+std::string cfg_predicate_for(std::string_view triple, std::string_view cxxAbi) {
     // arch-os[-env]; the canonical spelling from mcpp.toolchain.triple.
     std::vector<std::string_view> seg;
     for (std::size_t i = 0; i <= triple.size(); ) {
@@ -153,6 +157,7 @@ std::string cfg_predicate_for(std::string_view triple) {
     // for "unset" anyway.
     if (seg.size() >= 3 && !seg[2].empty())
         p += std::format(", env = \"{}\"", seg[2]);
+    if (!cxxAbi.empty()) p += std::format(", c++-abi = \"{}\"", cxxAbi);
     p += "))";
     return p;
 }
@@ -195,8 +200,13 @@ std::string emit_package_manifest(const PackageDoc& doc) {
     o += std::format("kind = \"{}\"\n\n", doc.targetShared ? "shared" : "lib");
 
     // ── how to link each leg ───────────────────────────────────────────
+    // One block per leg: the form a consumer links by default. A shared form
+    // beside it lies in the leg's `shared/`, which a consumer that asks for it
+    // is pointed at.
     for (auto const& leg : doc.legs) {
-        o += std::format("[target.'{}'.build]\n", cfg_predicate_for(leg.triple));
+        if (leg.beside) continue;
+        const auto selected = cfg_predicate_for(leg.triple, leg.cxxAbi);
+        o += std::format("[target.'{}'.build]\n", selected);
         // `-L<dir>` + `-l<name>`, on every target including PE.
         //
         // NAMING THE FILE BY PATH INSTEAD DOES NOT WORK, and it is worth
@@ -240,7 +250,7 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         const bool byFile = leg.shared && leg.linkFile == leg.libFile
                          && !found_by_name(leg.libFile, leg.linkName);
         o += std::format("ldflags = [\"-Llib/{}\", {}\"-l{}\"]\n\n",
-                         leg.triple,
+                         leg.dir,
                          peGnuShared ? "\"-Wl,-Bdynamic\", " : "",
                          byFile ? ":" + leg.libFile : leg.linkName);
 
@@ -266,19 +276,20 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         // library?`. So that one leg keeps the spelling that works, and cl.exe
         // never sees it: a PE/GNU leg is not an MSVC-ABI leg.
         if (!peGnuShared) {
-            o += std::format("[target.'{}'.runtime]\n", cfg_predicate_for(leg.triple));
-            o += std::format("link_library_dirs = [\"lib/{}\"]\n", leg.triple);
+            o += std::format("[target.'{}'.runtime]\n", selected);
+            o += std::format("link_library_dirs = [\"lib/{}\"]\n", leg.dir);
             o += std::format("libraries         = [\"{}\"]\n\n",
-                             byFile ? std::format("lib/{}/{}", leg.triple, leg.libFile)
+                             byFile ? std::format("lib/{}/{}", leg.dir, leg.libFile)
                                     : leg.linkName);
         }
     }
     // A shared library has to be FOUND at run time as well as linked, and the
     // two are different search paths — `link_library_dirs` is not rpath.
-    if (doc.targetShared && !doc.legs.empty()) {
+    if (std::ranges::any_of(doc.legs, &PackageLeg::shared)) {
         o += "[runtime]\n";
         std::vector<std::string> dirs;
-        for (auto const& leg : doc.legs) dirs.push_back(std::format("lib/{}", leg.triple));
+        for (auto const& leg : doc.legs)
+            if (leg.shared) dirs.push_back(std::format("lib/{}{}", leg.dir, leg.beside ? "/shared" : ""));
         o += std::format("runtime_search_dirs = [{}]\n\n", join_quoted(dirs));
     }
 
@@ -300,7 +311,7 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         o += std::format("role             = \"{}\"\n",
                          leg.shared ? "shared-library" : "static-library");
         o += std::format("path             = {}\n",
-                         mcpp::libs::toml::escape_string(std::format("lib/{}/{}", leg.triple, leg.libFile)));
+                         mcpp::libs::toml::escape_string(std::format("lib/{}/{}", leg.dir, leg.libFile)));
         o += std::format("provenance       = {}\n",
                          mcpp::libs::toml::escape_string(std::format("mcpp-pack {}", doc.builtBy)));
         if (!leg.abiTag.empty())   o += std::format("abi              = {}\n", mcpp::libs::toml::escape_string(leg.abiTag));

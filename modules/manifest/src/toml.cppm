@@ -4938,12 +4938,26 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // The three axes' defaults, the signer and `universal` (SPEC-014). The
     // values are checked where the command reads them, with the flags that
     // take the same words.
-    if (auto v = doc->get_string("pack.linkage")) {
-        if (*v != "static" && *v != "shared")
-            return std::unexpected(error(origin, std::format(
-                "[pack].linkage = '{}' invalid; expected 'static' | 'shared'", *v)));
-        m.packConfig.linkage = *v;
+    // A string or a list, `"static,shared"` as `--linkage` takes it.
+    {
+        std::vector<std::string> linkage;
+        if (auto v = doc->get_string("pack.linkage")) {
+            for (std::size_t at = 0; at <= v->size();) {
+                const auto comma = std::min(v->find(',', at), v->size());
+                linkage.push_back(v->substr(at, comma - at));
+                at = comma + 1;
+            }
+        } else if (auto a = doc->get_string_array("pack.linkage")) linkage = *a;
+        for (auto const& form : linkage)
+            if (form != "static" && form != "shared")
+                return std::unexpected(error(origin, std::format(
+                    "[pack].linkage = '{}' invalid; expected 'static' | 'shared'", form)));
+        m.packConfig.linkage = std::move(linkage);
     }
+    if (auto v = doc->get_string("pack.toolchains")) m.packConfig.toolchains = { *v };
+    else if (auto a = doc->get_string_array("pack.toolchains")) m.packConfig.toolchains = *a;
+    if (auto v = doc->get_string("pack.features")) m.packConfig.features = { *v };
+    else if (auto a = doc->get_string_array("pack.features")) m.packConfig.features = *a;
     // `[pack] format` and `[pack] systems`: a string or a list (design
     // 2026-10-29 §4.1, §4.6), checked with the flags that take the same words.
     if (auto v = doc->get_string("pack.format")) m.packConfig.format = { *v };

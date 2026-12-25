@@ -66,8 +66,9 @@ glibc 专有行为（NSS 查询、`dlopen` 宿主插件）时的首选。
 | 系统 | `--systems` | 自带的运行器或单文件为哪些系统而做 | `linux`、`linux-aarch64`、`all` |
 
 - **链接**是程序的属性。`--linkage static|shared`（或 `[pack] linkage`）是这次打包的构建的依赖链接，
-  优先于 `[build] dependency_linkage` 与构建配置中的值；未给出时每个库按它自己的声明链接。Linux 上
-  `--linkage static` 选择 `<arch>-linux-musl` 行（`-linux-gnu` 目标换成对应的 musl 行），全静态程序
+  优先于 `[build] dependency_linkage` 与构建配置中的值；未给出时每个库按它自己的声明链接。库目标上它
+  陈述包的形式：`static`、`shared` 或两者（[12](12-binary-distribution.md)，2026.12.26.1+）。Linux 上
+  程序的 `--linkage static` 选择 `<arch>-linux-musl` 行（`-linux-gnu` 目标换成对应的 musl 行），全静态程序
   不论 `--mode` 为何都整体打包；`--target …-linux-musl` 隐含它。ok 映像上它是一个 `.oke`、没有 `.okso`。
 - **闭包**是包的属性：共享库闭包中有多少随程序携带。`--mode static` 是
   `--linkage static --mode self-contained` 的简写。
@@ -78,7 +79,7 @@ glibc 专有行为（NSS 查询、`dlopen` 宿主插件）时的首选。
 
   | 目标 | 多条腿 |
   |---|---|
-  | `lib`、`shared` | 一个库包（[12](12-binary-distribution.md)） |
+  | `lib`、`shared` | 一个库包，每个目标、工具链与形式各构建一次（[12](12-binary-distribution.md)） |
   | 声明运行器的平台（openkal）的程序 | 一棵以平台命名的树，`<name>-<version>-openkal` |
   | Android 应用 | 一个 APK 树，每条腿一个 `lib/<abi>/` |
   | 其他程序 | 每条腿一个包，各以三元组命名 |
@@ -929,7 +930,9 @@ URL 与每个架构的 sha256。安装把归档的顶层目录移到位，并向
 ```toml
 [pack]
 default_mode  = "static"            # override the normal vendored default for bare `mcpp pack`
-linkage       = "shared"            # the default of --linkage
+linkage       = "shared"            # the default of --linkage; a library's: "static", "shared" or both
+toolchains    = ["gcc@16.1.0"]      # a library's legs; the default of --toolchain
+features      = ["tls"]             # the default of --features
 format        = "tar"               # the default of --pkg-format; a list: ["tar", "okb"]
 targets       = ["openkal"]         # the default of --target: targets and target sets
 systems       = ["linux", "macos"]  # the default of --systems

@@ -331,10 +331,36 @@ ldflags = ["-Llib/x86_64-linux-musl", "-lmathkit"]
 因为这次选择发生在**消费方的构建期**——那时解析出的 target 已知——一个
 多 target 包的交叉编译天然正确，不需要索引侧或安装侧提供任何支持。
 
-一个包可以为同一 target 携带两种 C++ 标准库的构建，以层上的条件选择
-（`cfg(all(arch = "x86_64", os = "linux", env = "gnu", c++-abi = "libc++"))`）；
-其下的 `ldflags` 与 `runtime` 表都进入链接（mcpp 2026.12.26.1+）。`mcpp pack`
-为每个 target 写出一种构建。
+### 多种 C++ 标准库（2026.12.26.1+）
+
+`--toolchain` 可重复，`[pack] toolchains` 陈述发布者的一组；每个 target 由每个工具链
+构建一次。同一三元组的各次构建使用不同的 C++ 标准库时，各在 `lib/<三元组>/<库>/`，
+以层上的条件选择：
+
+```toml
+[pack]
+toolchains = ["gcc@16.1.0", "llvm@23.1.3"]
+```
+
+```
+lib/x86_64-linux-gnu/libstdcxx/libmathkit.a
+lib/x86_64-linux-gnu/libcxx/libmathkit.a
+```
+
+```toml
+[target.'cfg(all(arch = "x86_64", os = "linux", env = "gnu", c++-abi = "libc++"))'.build]
+ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
+```
+
+同一 C++ 标准库的两个工具链被拒绝：消费方的构建无法在两者之间选择。标准库较旧的
+那个工具链的构建能被更多消费方接受。
+
+### 两种形式（2026.12.26.1+）
+
+`--linkage static,shared`，或 `[pack] linkage = ["static", "shared"]`，一次打包写出库的
+两种形式。静态库在腿的目录，共享库（PE 上连同导入库）在腿的 `shared/`。消费方链接静态
+库；对该依赖写 `linkage = "shared"`，或整图写 `[build] dependency_linkage = "shared"`，
+链接共享库。只写 `--linkage shared` 时只写出共享库，`kind = "lib"` 的目标亦然。
 
 > 这些条件块一律是 `cfg(...)`，从不是裸的 `[target.'<三元组>']` 键。在 mcpp
 > 2026.8.18.1 之前，裸三元组形式在没有显式 `--target` 时是失效的，于是用它的

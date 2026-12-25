@@ -44,6 +44,7 @@ import mcpp.build.advice;
 import mcpp.build.prepare;   // profile_override_from_flags
 import mcpp.build.progress;  // the build's report (build progress design 2026-09-29)
 import mcpp.cli.selection;    // which members `pack` acts on, as `build` plans them
+import mcpp.invocation;
 import mcpp.log;
 import nlohmann.json;
 import mcpp.pack;
@@ -960,16 +961,20 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
 
     // ─── Linkage, compression, universal, systems, signer ────────────
     {
-        std::string linkage = parsed.value("linkage").value_or(packCfg.linkage);
-        if (!linkage.empty()) {
-            if (linkage == "static")      opts.linkage = mcpp::pack::Linkage::Static;
-            else if (linkage == "shared") opts.linkage = mcpp::pack::Linkage::Shared;
-            else {
+        // One form, or a library's two (`static,shared`).
+        std::vector<std::string> forms = packCfg.linkage;
+        if (auto v = parsed.value("linkage")) forms = split_list(*v);
+        for (auto const& linkage : forms) {
+            if (linkage != "static" && linkage != "shared") {
                 mcpp::ui::error(std::format("invalid --linkage '{}'; expected: static | shared",
                                             linkage));
                 return 2;
             }
+            const auto form = linkage == "static" ? mcpp::pack::Linkage::Static : mcpp::pack::Linkage::Shared;
+            if (std::ranges::find(opts.libraryForms, form) == opts.libraryForms.end())
+                opts.libraryForms.push_back(form);
         }
+        if (opts.libraryForms.size() == 1) opts.linkage = opts.libraryForms.front();
         // `--mode static` IS `--linkage static --mode self-contained` (SPEC-014
         // §1): the program carries its libraries, and the machine provides
         // nothing.
@@ -1091,6 +1096,17 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
     if (parsed.is_flag_set("all-programs")) opts.allPrograms = true;
     if (auto v = parsed.value("debug-symbols")) opts.debugSymbols = *v;
     if (auto v = parsed.value("features")) opts.features = *v;
+    else
+        for (auto const& f : packCfg.features) opts.features += (opts.features.empty() ? "" : ",") + f;
+    // The toolchains of the legs: every `--toolchain`, else `[pack]
+    // toolchains`, else the build's. A toolchain the environment states
+    // (MCPP_TOOLCHAIN) is the command's and is above the project's.
+    if (auto o = parsed.option("toolchain"); o && !o->get().values.empty()) {
+        opts.toolchains = o->get().values;
+        opts.toolchainsFromFlag = true;
+    } else if (!mcpp::invocation::get("MCPP_TOOLCHAIN")) {
+        opts.toolchains = packCfg.toolchains;
+    }
 
     // THE LEGS (design 2026-10-29 §4.2): every `--target`, else `[pack]
     // targets`, a set (`openkal`, `linux-musl`) expanded to the target
@@ -1143,22 +1159,6 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
             "[pack] universal = false is what a pack of one target does; it is ignored ({})",
             mcpp::pm::compat::deprecation_clause(*mcpp::pm::compat::find_deprecation("pack-universal"))));
     }
-    // `--linkage static` OF A LINUX PROGRAM IS THE MUSL ROW (SPEC-014 §1): a
-    // program with no shared library at all, the C library's included, which
-    // is what `--mode static` has always built. On another system the
-    // libraries of the graph are linked in and the system's stay its own.
-    if (opts.linkage == mcpp::pack::Linkage::Static) {
-        // This machine's row only when the project names no target of its own.
-        if (triples.empty() && projectTarget.empty()) {
-            if (mcpplibs::os::host() == mcpplibs::os::platform::linux)
-                triples.push_back(std::format("{}-linux-musl", mcpp::toolchain::platform::host_arch));
-        } else {
-            for (auto& t : triples)
-                if (auto at = t.find("-linux-gnu"); at != std::string::npos)
-                    t.replace(at, 10, "-linux-musl");
-        }
-    }
-
     // ─── Which target, and therefore which kind of package ───────────
     //
     // The positional is a target NAME. Its `kind` decides everything: a
@@ -1182,7 +1182,47 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
         if (!r) { mcpp::ui::error(r.error()); return 2; }
         route = std::move(*r);
     }
-    if (route && route->library) {
+    const bool library = route && route->library;
+    // A PROGRAM'S package is made by one toolchain with one linkage.
+    if (!library) {
+        if (opts.libraryForms.size() > 1) {
+            if (parsed.value("linkage")) {
+                mcpp::ui::error("--linkage static,shared writes a library in both forms; a program "
+                                "has one linkage.\n  use: --linkage static or --linkage shared");
+                return 2;
+            }
+            mcpp::diag::note("publish", "[pack] linkage names both forms, which a library has; this "
+                                        "program is linked as the project states");
+            opts.libraryForms.clear();
+            opts.linkage = mcpp::pack::Linkage::Unstated;
+        }
+        if (opts.toolchainsFromFlag && opts.toolchains.size() > 1) {
+            mcpp::ui::error("several --toolchain name the legs of a library; a program is built by one");
+            return 2;
+        }
+        if (!opts.toolchainsFromFlag && !opts.toolchains.empty()) {
+            mcpp::diag::note("publish", "[pack] toolchains names the legs of a library; this program "
+                                        "is built with the build's toolchain");
+            opts.toolchains.clear();
+        }
+    }
+    // `--linkage static` OF A LINUX PROGRAM IS THE MUSL ROW (SPEC-014 §1): a
+    // program with no shared library at all, the C library's included, which
+    // is what `--mode static` has always built. On another system the
+    // libraries of the graph are linked in and the system's stay its own.
+    if (!library && opts.linkage == mcpp::pack::Linkage::Static) {
+        // This machine's row only when the project names no target of its own.
+        if (triples.empty() && projectTarget.empty()) {
+            if (mcpplibs::os::host() == mcpplibs::os::platform::linux)
+                triples.push_back(std::format("{}-linux-musl", mcpp::toolchain::platform::host_arch));
+        } else {
+            for (auto& t : triples)
+                if (auto at = t.find("-linux-gnu"); at != std::string::npos)
+                    t.replace(at, 10, "-linux-musl");
+        }
+    }
+
+    if (library) {
         // A library package has one staged tree, so a single provider format
         // consumes it the way a program's does; a list of containers is a
         // program's pack shape and stays refused.

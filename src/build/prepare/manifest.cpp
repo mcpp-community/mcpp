@@ -695,6 +695,9 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
     // takes them when it is loaded (graph.cpp).
     if (!state.workspacePlan())
         for (auto& t : state.extraTargets) state.m->targets.push_back(t);
+    for (auto& t : state.m->targets)
+        if (t.name == state.overrides.shared_target && t.kind == mcpp::manifest::Target::Library)
+            t.kind = mcpp::manifest::Target::SharedLibrary;
 
     // The root's; a workspace plan's members are reported as they are selected.
     if (auto r = report_manifest_statements(*state.m, state.overrides.strict); !r)

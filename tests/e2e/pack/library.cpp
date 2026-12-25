@@ -87,6 +87,13 @@ std::string line_of(std::string_view manifest, std::string_view prefix) {
     return {};
 }
 
+// The DT_NEEDED of the program `name` built under `app`'s target/.
+std::vector<std::string> program_needs(const s::project& app, std::string_view name) {
+    for (const auto& f : s::find_files(app.at("target"), ".*"))
+        if (f.filename() == name && f.parent_path().filename() == "bin") return s::read_header(f).needed;
+    return {};
+}
+
 E2E library{"library", s::home_fixture, [] {
     "242 pack library interface and headers"_test = [] {
         // A library package carries its module interface and its headers; a consumer by
@@ -1383,6 +1390,112 @@ version="$1"; stage="$2"; out="$3"
         const auto r = by_clang.mcpp({"build"});
         expect(fatal(failed(r))) << "a build that links the libstdc++ archive under libc++ was accepted\n" << s::text(r);
         expect(e2e::contains(s::text(r), "this build links lib/" + triple + "/libstdcxx/libmathkit.a")) << s::text(r);
+    };
+    "a library packed in both forms links the one its consumer asks for"_test[s::gcc] = [] {
+        // `[pack] linkage` writes both forms in one pack (SPEC-014 §1.4): the archive in the
+        // leg's directory, the shared library in its `shared/`. A consumer links the archive,
+        // and the shared library when its dependency states `linkage = "shared"`. `--linkage`
+        // states over `[pack] linkage`.
+        const auto tmp = s::case_dir();
+        s::project lib{tmp / "mathkit", {{"mcpp.toml", "[package]\nname    = \"mathkit\"\nversion = \"0.1.0\"\n\n"
+                                                      "[targets.mathkit]\nkind = \"lib\"\n\n[pack]\nlinkage = [\"static\", \"shared\"]\n"},
+                                         {"src/mathkit.cppm", "export module mathkit;\nexport namespace mk { int add(int a, int b); }\n"},
+                                         {"src/impl.cpp", "module mathkit;\nnamespace mk { int add(int a, int b) { return a + b; } }\n"}}};
+        auto r = lib.mcpp({"pack", "mathkit", "--pkg-format", "dir", "-o", (tmp / "both").string()});
+        expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
+        const auto legs = s::glob(tmp / "both/lib", "*");
+        expect(fatal(legs.size() == 1u)) << s::text(r);
+        expect(fs::is_regular_file(legs.front() / "libmathkit.a")) << s::text(r);
+        expect(fs::is_regular_file(legs.front() / "shared/libmathkit.so")) << s::text(r);
+
+        const std::string main = "import std;\nimport mathkit;\nint main() { std::println(\"sum={}\", mk::add(2, 3)); }\n";
+        auto uses = [&](std::string_view dir, std::string_view package, std::string_view extra) {
+            s::project app{tmp / dir, {{"mcpp.toml", std::format("[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
+                                                                 "[dependencies]\nmathkit = {{ path = \"../{}\"{} }}\n", package, extra)},
+                                       {"src/main.cpp", main}}};
+            const auto built = app.mcpp({"run"});
+            expect(fatal(e2e::succeeded(built))) << "the consumer did not build or run\n" << s::text(built);
+            expect(e2e::contains(s::text(built), "sum=5")) << s::text(built);
+            return std::pair{program_needs(app, "use"), s::text(built)};
+        };
+        const auto [archive, first] = uses("static", "both", "");
+        expect(!std::ranges::contains(archive, std::string("libmathkit.so"))) << first;
+        const auto [shared, second] = uses("shared", "both", ", linkage = \"shared\"");
+        expect(std::ranges::contains(shared, std::string("libmathkit.so"))) << second;
+
+        r = lib.mcpp({"pack", "mathkit", "--linkage", "static", "--pkg-format", "dir", "-o", (tmp / "only").string()});
+        expect(fatal(e2e::succeeded(r))) << "pack --linkage static failed\n" << s::text(r);
+        const auto only = s::glob(tmp / "only/lib", "*");
+        expect(fatal(only.size() == 1u)) << s::text(r);
+        expect(!fs::exists(only.front() / "shared")) << s::text(r);
+        const auto [asked, third] = uses("asked", "only", ", linkage = \"shared\"");
+        expect(!std::ranges::contains(asked, std::string("libmathkit.so"))) << third;
+        expect(e2e::contains(third, "is a packaged library and ships only a static leg")) << third;
+    };
+    "each toolchain of a library pack writes the leg of its C++ library"_test[s::gcc][s::llvm] = [] {
+        // `--toolchain` repeated, and `[pack] toolchains` when none is given: one leg per C++
+        // library under `lib/<triple>/`, selected by a condition on it. Two toolchains of one
+        // C++ library are refused.
+        const auto tmp = s::case_dir();
+        const auto gcc = std::format("gcc@{}", s::gcc_version());
+        const auto llvm = std::format("llvm@{}", s::llvm_version());
+        const std::string manifest = "[package]\nname    = \"mathkit\"\nversion = \"0.1.0\"\n\n[targets.mathkit]\nkind = \"lib\"\n";
+        s::project lib{tmp / "mathkit", {{"src/mathkit.cppm", "export module mathkit;\nimport std;\nexport namespace mk { std::size_t length(const std::string& s); }\n"},
+                                         {"src/impl.cpp", "module mathkit;\nnamespace mk { std::size_t length(const std::string& s) { return s.size(); } }\n"}}};
+        lib.write("mcpp.toml", manifest + std::format("\n[pack]\ntoolchains = [\"{}\", \"{}\"]\n", gcc, llvm));
+        auto r = lib.mcpp({"pack", "mathkit", "--pkg-format", "dir", "-o", (tmp / "fat").string()});
+        expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
+        const auto triples = s::glob(tmp / "fat/lib", "*");
+        expect(fatal(triples.size() == 1u)) << s::text(r);
+        expect(fs::is_regular_file(triples.front() / "libstdcxx/libmathkit.a")) << s::text(r);
+        expect(fs::is_regular_file(triples.front() / "libcxx/libmathkit.a")) << s::text(r);
+        const auto written = s::read_file(tmp / "fat/mcpp.toml");
+        expect(e2e::contains(written, "c++-abi = \"libc++\"")) << written;
+        expect(e2e::contains(written, "c++-abi = \"libstdc++\"")) << written;
+
+        const std::string main = "import std;\nimport mathkit;\nint main() { std::println(\"length={}\", mk::length(\"openkal\")); }\n";
+        const std::string user = "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n[dependencies]\nmathkit = { path = \"../fat\" }\n";
+        for (auto const& [dir, toolchain] : {std::pair{"by-gcc", gcc}, std::pair{"by-llvm", llvm}}) {
+            s::project app{tmp / dir, {{"mcpp.toml", user}, {"src/main.cpp", main}}};
+            const auto built = app.mcpp({"run", "--toolchain", toolchain});
+            expect(fatal(e2e::succeeded(built))) << toolchain << "\n" << s::text(built);
+            expect(e2e::contains(s::text(built), "length=7")) << s::text(built);
+        }
+
+        // The command's `--toolchain` states over `[pack] toolchains`.
+        r = lib.mcpp({"pack", "mathkit", "--toolchain", llvm, "--pkg-format", "dir", "-o", (tmp / "one").string()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto one = s::glob(tmp / "one/lib", "*");
+        expect(fatal(one.size() == 1u && fs::is_regular_file(one.front() / "libmathkit.a"))) << s::text(r);
+
+        r = lib.mcpp({"pack", "mathkit", "--toolchain", gcc, "--toolchain", "gcc@" + s::gcc_version().substr(0, s::gcc_version().find('.'))});
+        expect(fatal(failed(r))) << "two toolchains of one C++ library were packed\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "cannot choose between the two libraries")) << s::text(r);
+    };
+    "[pack] features and targets are the pack's, and its options state over them"_test[s::gcc] = [] {
+        const auto tmp = s::case_dir();
+        s::project lib{tmp / "answer", {{"mcpp.toml", "[package]\nname    = \"answer\"\nversion = \"0.1.0\"\n\n"
+                                                      "[features]\nwide = []\nnarrow = []\n\n[targets.answer]\nkind = \"lib\"\n\n"
+                                                      "[pack]\nfeatures = [\"wide\"]\nlinkage = \"shared\"\n"},
+                                        {"src/answer.c", "#if defined(MCPP_FEATURE_WIDE)\nint answer_wide(void) { return 64; }\n"
+                                                         "#elif defined(MCPP_FEATURE_NARROW)\nint answer_narrow(void) { return 8; }\n#endif\n"},
+                                        {"include/answer.h", "int answer_wide(void);\nint answer_narrow(void);\n"}}};
+        auto pack = [&](std::string_view dir, std::vector<std::string> more) {
+            std::vector<std::string> args{"pack", "answer", "--pkg-format", "dir", "-o", (tmp / dir).string()};
+            args.insert(args.end(), more.begin(), more.end());
+            const auto r = lib.mcpp(args);
+            expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
+            const auto legs = s::glob(tmp / dir / "lib", "*");
+            expect(fatal(legs.size() == 1u)) << s::text(r);
+            return legs.front();
+        };
+        const auto stated = pack("stated", {});
+        expect(fatal(fs::is_regular_file(stated / "libanswer.so"))) << stated.string();
+        expect(std::ranges::contains(s::elf_symbols(stated / "libanswer.so", ".dynsym", true), std::string("answer_wide")));
+        const auto over = pack("over", {"--features", "narrow", "--linkage", "static"});
+        expect(fatal(fs::is_regular_file(over / "libanswer.a"))) << over.string();
+        const auto names = s::archive_symbols(over / "libanswer.a");
+        expect(std::ranges::contains(names, std::string("answer_narrow")) && !std::ranges::contains(names, std::string("answer_wide")));
     };
 }};
 

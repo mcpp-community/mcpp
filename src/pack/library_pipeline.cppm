@@ -67,6 +67,7 @@ import mcpp.manifest;
 import mcpp.log;
 import mcpp.modgraph.graph;
 import mcpp.modgraph.scanner;
+import mcpp.invocation;    // a --toolchain stated for each leg's planning
 import mcpp.pack.abi_tag;
 import mcpp.pack.interface;
 import mcpp.pack.library;
@@ -148,6 +149,45 @@ std::vector<std::filesystem::path> extras_of(const mcpp::manifest::Manifest& m,
     return out;
 }
 
+// One build's place in the package.
+struct LegPlace {
+    std::string triple;
+    std::string cxxLibrary;   // `libstdc++`, `libc++`, ...: the layer's name
+    std::string dir;          // under lib/
+    std::string condition;    // the c++-abi it is selected by; empty when the triple has one
+    bool        beside = false;
+};
+
+std::string canonical_triple(const mcpp::build::BuildContext& c) {
+    if (c.tc.targetTriple.empty()) return mcpp::toolchain::triple::host_triple().str();
+    auto t = mcpp::toolchain::triple::parse(c.tc.targetTriple);
+    return t ? t->str() : c.tc.targetTriple;
+}
+
+std::string cxx_library(const mcpp::build::BuildContext& c) {
+    auto const& named = c.plan.targetSide.cxx.interfaceName;
+    return named.empty() ? c.tc.stdlibId : named;
+}
+
+// The one whose C++ library is the older (else the compiler): what it builds
+// links into more consumers.
+const mcpp::build::BuildContext& lower_of(const mcpp::build::BuildContext& a, const mcpp::build::BuildContext& b) {
+    auto parts = [](std::string_view v) {
+        std::vector<int> out;
+        for (std::size_t at = 0; at < v.size();) {
+            const auto dot = std::min(v.find('.', at), v.size());
+            int n = 0;
+            std::from_chars(v.data() + at, v.data() + dot, n);
+            out.push_back(n);
+            at = dot + 1;
+        }
+        return out;
+    };
+    const auto x = parts(a.tc.stdlibVersion.empty() ? a.tc.version : a.tc.stdlibVersion);
+    const auto y = parts(b.tc.stdlibVersion.empty() ? b.tc.version : b.tc.stdlibVersion);
+    return y < x ? b : a;
+}
+
 } // namespace
 
 int build_and_pack_library(const std::string& targetName,
@@ -206,28 +246,57 @@ int build_and_pack_library(const std::string& targetName,
     std::vector<std::string> declaredPlatforms;
 
     // EVERY LEG IS PLANNED, ONE AFTER ANOTHER, AND THEN BUILT AT ONCE
-    // (mcpp.build.legs); each leg's artifact is then taken from its plan.
-    std::vector<mcpp::build::legs::Spec> specs;
-    for (auto const& want : legs) {
-        mcpp::build::legs::Spec spec;
-        auto& ov = spec.overrides;
-        ov.target_triple = want;
-        // A packaged artifact leaves this machine, so the fallback is release
-        // rather than the interactive "dev". `[build] default-profile` still
-        // decides when the project states one — see resolve_profile_name.
-        ov.profile          = opts.profile;
-        ov.no_lto_in_archives = true;
-        ov.profile_fallback = "release";
-        ov.features         = opts.features;
-        specs.push_back(std::move(spec));
+    // (mcpp.build.legs); each leg's artifact is then taken from its plan. A leg
+    // is a target, a toolchain and a form (SPEC-014 §1.4).
+    auto toolchains = opts.toolchains;
+    for (auto it = toolchains.begin(); it != toolchains.end();)
+        it = std::find(toolchains.begin(), it, *it) == it ? it + 1 : toolchains.erase(it);
+    if (toolchains.empty()) toolchains.push_back({});
+    auto forms = opts.libraryForms;
+    std::ranges::sort(forms);   // static before shared
+    if (forms.empty()) forms.push_back(mcpp::pack::Linkage::Unstated);
+
+    struct Wanted { std::string toolchain; mcpp::pack::Linkage form; };
+    std::vector<Wanted> wanted;
+    // The overrides of the single leg a dispatch pass runs for: a library of
+    // several builds with a provided format is refused below, so that pass
+    // prepares the same graph again with only the pack fields added, and no
+    // value it needs is derived a second time.
+    mcpp::build::BuildOverrides dispatchBase;
+    mcpp::build::legs::Plan plannedLegs;
+    for (auto const& toolchain : toolchains) {
+        std::vector<mcpp::build::legs::Spec> specs;
+        for (auto const& want : legs)
+            for (auto form : forms) {
+                mcpp::build::legs::Spec spec;
+                auto& ov = spec.overrides;
+                ov.target_triple = want;
+                // A packaged artifact leaves this machine, so the fallback is
+                // release rather than the interactive "dev". `[build]
+                // default-profile` still decides when the project states one —
+                // see resolve_profile_name.
+                ov.profile          = opts.profile;
+                ov.no_lto_in_archives = true;
+                ov.profile_fallback = "release";
+                ov.features         = opts.features;
+                if (form == mcpp::pack::Linkage::Shared) ov.shared_target = targetName;
+                // `[pack] toolchains` is the package's choice for its legs; a
+                // `--toolchain` is the command's, stated as for any build.
+                if (!toolchain.empty() && !opts.toolchainsFromFlag) {
+                    ov.toolchain  = toolchain;
+                    ov.tool_chain = "[pack] toolchains";
+                }
+                if (wanted.empty()) dispatchBase = ov;
+                wanted.push_back({ toolchain, form });
+                specs.push_back(std::move(spec));
+            }
+        std::optional<mcpp::invocation::ScopedEnv> stated;
+        if (!toolchain.empty() && opts.toolchainsFromFlag) stated.emplace("MCPP_TOOLCHAIN", toolchain);
+        auto group = mcpp::build::legs::plan(std::move(specs));
+        if (!group) { mcpp::ui::error(group.error()); return 2; }
+        for (auto& leg : group->legs) plannedLegs.legs.push_back(std::move(leg));
     }
-    // The overrides of the single leg a dispatch pass runs for: a multi-leg
-    // library with a provided format was refused above, so that pass prepares
-    // the same graph again with only the pack fields added, and no value it
-    // needs is derived a second time.
-    auto dispatchBase = specs.front().overrides;
-    auto planned = mcpp::build::legs::plan(std::move(specs));
-    if (!planned) { mcpp::ui::error(planned.error()); return 2; }
+    auto* planned = &plannedLegs;
     // A dispatched format is checked against what the resolved graph declares
     // before anything is compiled, the same refusal `mcpp pack` gives a program.
     // The format set is the union over every leg's graph: a provider activated
@@ -257,17 +326,22 @@ int build_and_pack_library(const std::string& targetName,
                 opts.formatName, avail, opts.formatName));
             return 2;
         }
-        // A provider receives ONE staged tree for ONE architecture. A multi-leg
-        // library package stays available through the built-in containers, and
-        // a provider format through one leg selected by `--target`.
+        // A provider receives ONE staged tree of one build. A library package of
+        // several legs or forms stays available through the built-in containers,
+        // and a provider format through one build selected by `--target`,
+        // `--toolchain` and `--linkage`.
         if (planned->legs.size() > 1) {
+            std::set<std::string> targets;
+            for (auto const& leg : planned->legs) targets.insert(leg.ctx.tc.targetTriple);
             mcpp::ui::error(std::format(
-                "--pkg-format {} cannot package library '{}' for {} targets.\n"
-                "  A package format provider consumes one staged tree of one architecture.\n"
-                "  use: mcpp pack {} --target <triple> --pkg-format {}\n"
+                "--pkg-format {} cannot package library '{}' {}.\n"
+                "  A package format provider consumes one staged tree of one build.\n"
+                "  use: mcpp pack {} --target <triple>{} --pkg-format {}\n"
                 "   or: mcpp pack {} --pkg-format tar | zip | dir",
-                opts.formatName, targetName, planned->legs.size(),
-                targetName, opts.formatName, targetName));
+                opts.formatName, targetName,
+                targets.size() > 1 ? std::format("for {} targets", targets.size())
+                                   : std::format("from {} builds", planned->legs.size()),
+                targetName, targets.size() > 1 ? "" : " --linkage static", opts.formatName, targetName));
             return 2;
         }
     }
@@ -294,6 +368,51 @@ int build_and_pack_library(const std::string& targetName,
             return 2;
         }
     }
+    // ── the legs, and their directories ────────────────────────────────
+    // A leg's directory under lib/ is its triple, and its triple and C++
+    // library where the package has several for one triple (SPEC-014 §4.8);
+    // the shared form written beside the static one lies in its `shared/`.
+    std::vector<LegPlace> places;
+    {
+        std::map<std::string, std::set<std::string>> libraries;   // per triple
+        std::map<std::string, std::size_t> seen;                 // triple, C++ library, form
+        for (std::size_t i = 0; i < planned->legs.size(); ++i) {
+            auto const& c = planned->legs[i].ctx;
+            LegPlace place{ .triple = canonical_triple(c), .cxxLibrary = cxx_library(c) };
+            const auto key = std::format("{} {} {}", place.triple, place.cxxLibrary, int(wanted[i].form));
+            if (auto [it, anew] = seen.try_emplace(key, i); !anew) {
+                auto const& first = planned->legs[it->second].ctx;
+                auto const& lower = lower_of(first, c);
+                mcpp::ui::error(std::format(
+                    "{} and {} build '{}' for {} against {}, and a consumer's build cannot choose between "
+                    "the two libraries.\n"
+                    "  use: one of them; {} makes the library that more builds accept",
+                    first.tc.label(), c.tc.label(), targetName, place.triple, place.cxxLibrary, lower.tc.label()));
+                return 2;
+            }
+            libraries[place.triple].insert(place.cxxLibrary);
+            if (wanted[i].form == mcpp::pack::Linkage::Static) {
+                const auto& subject = c.workspaceMembers.size() == 1
+                    ? c.workspaceMembers.front().manifest : c.manifest;
+                if (std::ranges::any_of(subject.targets, [&](auto const& t) {
+                        return t.name == targetName && t.kind == mcpp::manifest::Target::SharedLibrary; })) {
+                    mcpp::ui::error(std::format("'{}' is a shared library (`kind = \"shared\"`), which has no "
+                                                "static form.\n  use: --linkage shared", targetName));
+                    return 2;
+                }
+            }
+            places.push_back(std::move(place));
+        }
+        for (std::size_t i = 0; i < places.size(); ++i) {
+            auto& place = places[i];
+            place.dir = place.triple;
+            if (libraries[place.triple].size() > 1) {
+                place.dir += "/" + stdlib_token(place.cxxLibrary);
+                place.condition = place.cxxLibrary;
+            }
+            place.beside = forms.size() > 1 && wanted[i].form == mcpp::pack::Linkage::Shared;
+        }
+    }
     {
         std::vector<mcpp::build::BuildContext*> contexts;
         for (auto& l : planned->legs) contexts.push_back(&l.ctx);
@@ -318,8 +437,9 @@ int build_and_pack_library(const std::string& targetName,
         if (int r = mcpp::build::legs::first_failure(built)) return r;
     }
 
-    for (auto& plannedLeg : planned->legs) {
-        auto* ctx = &plannedLeg.ctx;
+    for (std::size_t legIndex = 0; legIndex < planned->legs.size(); ++legIndex) {
+        auto* ctx = &planned->legs[legIndex].ctx;
+        auto const& place = places[legIndex];
         // ── the target, and what its kind means here ──────────────────
         // In a workspace plan the package is its one selected member
         // (workspace design 2026-09-29 §15).
@@ -341,12 +461,7 @@ int build_and_pack_library(const std::string& targetName,
         }
         const bool shared = target->kind == mcpp::manifest::Target::SharedLibrary;
 
-        const auto triple = ctx->tc.targetTriple.empty()
-            ? mcpp::toolchain::triple::host_triple().str()
-            : [&] {
-                  auto t = mcpp::toolchain::triple::parse(ctx->tc.targetTriple);
-                  return t ? t->str() : ctx->tc.targetTriple;
-              }();
+        const auto triple = place.triple;
 
         // ── the artifact, FROM THE PLAN ───────────────────────────────
         //
@@ -517,7 +632,6 @@ int build_and_pack_library(const std::string& targetName,
             plan.packageName  = ctx->manifest.package.name;
             plan.packageVersion = ctx->manifest.package.version;
             plan.targetName   = targetName;
-            plan.targetShared = shared;
             plan.cxxRuntime   = ctx->manifest.buildConfig.cxxRuntime;
             declaredPlatforms = ctx->manifest.package.platforms;
             plan.dependencies = publishable_dependencies(ctx->manifest);
@@ -615,6 +729,9 @@ int build_and_pack_library(const std::string& targetName,
             },
             .cxxStdlib   = ctx->tc.stdlibId,
             .cxx         = holdsCxx,
+            .dir         = place.dir,
+            .beside      = place.beside,
+            .cxxAbi      = place.condition,
         });
         if (!seal.empty()) {
             std::vector<std::string> needed;
@@ -632,11 +749,16 @@ int build_and_pack_library(const std::string& targetName,
             const auto cxxRuntime = ctx->tc.compiler == mcpp::toolchain::CompilerId::GCC && !ctx->tc.version.empty()
                 ? std::format("xim:gcc-runtime@>={}", ctx->tc.version.substr(0, ctx->tc.version.find('.')))
                 : std::string{};
-            if (auto deps = mcpp::pack::shared_library_floors(artifact, cxxRuntime); !deps.empty())
-                plan.legDeps[triple] = std::move(deps);
+            for (auto& dep : mcpp::pack::shared_library_floors(artifact, cxxRuntime))
+                if (auto& deps = plan.legDeps[triple]; std::ranges::find(deps, dep) == deps.end())
+                    deps.push_back(std::move(dep));
         }
-        mcpp::ui::status("Packed leg", std::format("{}  [{}]", triple, tag.str()));
+        mcpp::ui::status("Packed leg", std::format("{}{}  [{}]", place.dir, place.beside ? "/shared" : "",
+                                                   tag.str()));
     }
+    // The package's library is shared when every one of its legs is; the
+    // archive beside a shared form is what a consumer links by default.
+    plan.targetShared = std::ranges::all_of(plan.legs, [](auto const& l) { return l.shared; });
 
     // ── does the package cover what it claims? ─────────────────────────
     //
@@ -716,10 +838,11 @@ int build_and_pack_library(const std::string& targetName,
     // ── where it lands ────────────────────────────────────────────────
     // The container: as stated, else a zip for a Windows leg and a tar
     // elsewhere, as a program's is.
+    const bool oneLeg = std::ranges::all_of(plan.legs, [&](auto const& l) { return l.dir == plan.legs[0].dir; });
     const bool zip = opts.format == mcpp::pack::Format::Zip
-                  || (!opts.formatStated && plan.legs.size() == 1
+                  || (!opts.formatStated && oneLeg
                       && plan.legs[0].triple.find("windows") != std::string::npos);
-    auto dirName = plan.legs.size() == 1
+    auto dirName = oneLeg
         ? std::format("{}-{}-{}", plan.packageName, plan.packageVersion, plan.legs[0].abiTag)
         : std::format("{}-{}", plan.packageName, plan.packageVersion);
     plan.zip         = zip;

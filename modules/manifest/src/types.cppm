@@ -2171,12 +2171,12 @@ struct PackConfig {
     // assumption ("modern desktop Linux").
     std::vector<std::string>            alsoSkip;      // libs to ALSO skip on top of PEP 600
     std::vector<std::string>            forceBundle;   // libs to bundle even if PEP 600 says skip
-    // The three axes' project defaults (SPEC-014 §1): `linkage` ("static" |
-    // "shared"), `format` (the package formats, as `--pkg-format` names them:
+    // The three axes' project defaults (SPEC-014 §1): `linkage` ("static",
+    // "shared", or both for a library), `format` (the package formats, as `--pkg-format` names them:
     // a string, or a list of containers of one staged tree), `compress`
     // (`<algorithm>[:<level>]`, as `--compress` takes it), `systems` (as
     // `--systems` names them). Empty: unstated.
-    std::string                         linkage;
+    std::vector<std::string>            linkage;
     std::vector<std::string>            format;
     std::string                         compress;
     std::vector<std::string>            systems;
@@ -2192,6 +2192,11 @@ struct PackConfig {
     // §3.3): targets and target sets, as `--target` takes them (`openkal`,
     // `x86_64-linux-musl`). Empty: unstated, the build's target.
     std::vector<std::string>            targets;
+    // The toolchains a library is packed with, one leg per target and
+    // toolchain, and the features it is packed with; `--toolchain` and
+    // `--features` state over them.
+    std::vector<std::string>            toolchains;
+    std::vector<std::string>            features;
     // The descriptions a library package carries for build systems other
     // than mcpp (design 2026-11-27 §3.12.2 one): "pkg-config" and "cps".
     // Unset: both; an empty list: none.

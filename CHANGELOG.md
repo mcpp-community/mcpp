@@ -16,6 +16,20 @@
   does a project that states another supplier for one of them.
 - `runtime-form-absent`: a stated `toolchain-coupled` that the target's run-time has no form for is refused
   before compiling.
+- `mcpp pack` of a library writes a leg for each toolchain: `--toolchain` is repeatable, and `[pack]
+  toolchains` states the publisher's set. A package of two C++ libraries for one triple keeps each leg under
+  `lib/<triple>/<library>/` and selects it with a condition on `c++-abi`; two toolchains of one C++ library
+  are refused (SPEC-014 §1.4, §4.8).
+- `--linkage static,shared`, and `[pack] linkage` as a list, write a library in both forms in one pack. The
+  shared library lies in the leg's `shared/`, and a consumer that states `linkage = "shared"` on the
+  dependency links it (SPEC-014 §1.1, §4.8).
+- `[pack] features` states the features a package is packed with; `--features` states over it.
+
+### Changed
+
+- `mcpp pack --linkage shared` of a `kind = "lib"` target writes its shared library; it changed only the
+  dependencies' linkage. `--linkage static` of a library packs it for the build's target: the musl row that it
+  stands for on Linux is a program's (SPEC-014 §1.1).
 
 ### Fixed
 

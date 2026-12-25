@@ -75,7 +75,9 @@ A pack is decided by three independent choices and a set of legs (2026.10.27.1+)
 - **Linkage** is a property of the program. `--linkage static|shared` (or
   `[pack] linkage`) is the build's dependency linkage for the pack, over
   `[build] dependency_linkage` and the profile's; unstated, each library links as
-  it declares itself. On Linux `--linkage static` selects the `<arch>-linux-musl`
+  it declares itself. Of a library it states the package's forms, `static`,
+  `shared` or both ([12](12-binary-distribution.md), 2026.12.26.1+). On Linux
+  `--linkage static` of a program selects the `<arch>-linux-musl`
   row (a `-linux-gnu` target becomes its musl row) and packs the fully static
   program whole, whatever `--mode` says; `--target …-linux-musl` implies it. On
   an ok image it is one `.oke` with no `.okso`.
@@ -91,7 +93,7 @@ A pack is decided by three independent choices and a set of legs (2026.10.27.1+)
 
   | Target | Several legs |
   |---|---|
-  | `lib`, `shared` | one library package ([12](12-binary-distribution.md)) |
+  | `lib`, `shared` | one library package, a build per target, toolchain and form ([12](12-binary-distribution.md)) |
   | a program of a platform that states a runner (openkal) | one tree named after the platform, `<name>-<version>-openkal` |
   | an Android application | one APK tree, `lib/<abi>/` per leg |
   | any other program | one package per leg, each named by its triple |
@@ -1159,7 +1161,9 @@ common fields are:
 ```toml
 [pack]
 default_mode  = "static"            # override the normal vendored default for bare `mcpp pack`
-linkage       = "shared"            # the default of --linkage
+linkage       = "shared"            # the default of --linkage; a library's: "static", "shared" or both
+toolchains    = ["gcc@16.1.0"]      # a library's legs; the default of --toolchain
+features      = ["tls"]             # the default of --features
 format        = "tar"               # the default of --pkg-format; a list: ["tar", "okb"]
 targets       = ["openkal"]         # the default of --target: targets and target sets
 systems       = ["linux", "macos"]  # the default of --systems

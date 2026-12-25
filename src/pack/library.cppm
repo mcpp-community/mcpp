@@ -82,6 +82,16 @@ struct LibraryLeg {
     // whose consumer links the C++ run-time.
     std::string           cxxStdlib;
     bool                  cxx = false;
+    // Its directory under lib/ (SPEC-014 §4.8): the triple, or the triple and
+    // the C++ library; `beside`: the shared form written beside the static one,
+    // in the directory's `shared/`. `cxxAbi`: the C++ library the leg is
+    // selected by, empty where the triple has one.
+    std::string           dir;
+    bool                  beside = false;
+    std::string           cxxAbi;
+
+    // Where its files lie, package-relative.
+    std::string files() const { return "lib/" + dir + (beside ? "/shared" : ""); }
 };
 
 struct LibraryPackPlan {
@@ -333,7 +343,7 @@ run_library_pack(const LibraryPackPlan& plan)
                 leg.triple, leg.artifact.string()) });
         }
         auto name = leg.artifact.filename().string();
-        auto dst  = plan.stagingRoot / "lib" / leg.triple / name;
+        auto dst  = plan.stagingRoot / leg.files() / name;
         // A sealed image cannot be stripped: what is stripped is the link's
         // output, sealed again after step 4.
         const bool reseal = plan.strip && static_cast<bool>(leg.seal);
@@ -459,7 +469,7 @@ run_library_pack(const LibraryPackPlan& plan)
             // first artifact's `.gnu_debuglink` would then resolve to the other
             // target's symbols. Silently.
             const auto legDebugDir = plan.debugDir.empty()
-                ? std::filesystem::path{} : plan.debugDir / leg.triple;
+                ? std::filesystem::path{} : plan.debugDir / leg.dir / (leg.beside ? "shared" : "");
             auto r = mcpp::pack::strip_artifact(dst, shape, leg.stripTools, legDebugDir);
             if (!r) return std::unexpected(LibraryPackError{ r.error() });
             if (r->outcome == mcpp::pack::StripOutcome::Stripped) {
@@ -500,8 +510,11 @@ run_library_pack(const LibraryPackPlan& plan)
         // 6. Evidence, over the bytes that actually ship.
         docLegs.push_back(PackageLeg{
             .triple   = leg.triple,
-            .libFile  = name,
-            .linkFile = linkFile,
+            .dir      = leg.dir,
+            .beside   = leg.beside,
+            .cxxAbi   = leg.cxxAbi,
+            .libFile  = leg.beside ? "shared/" + name : name,
+            .linkFile = leg.beside ? "shared/" + linkFile : linkFile,
             .linkName = leg.linkName,
             .abiTag   = leg.abiTag,
             .digest   = file_digest(dst),
@@ -589,14 +602,13 @@ run_library_pack(const LibraryPackPlan& plan)
         d::Package pkg;
         pkg.name = plan.packageName;
         pkg.version = plan.packageVersion;
-        pkg.linkage = plan.targetShared ? "shared" : "static";
+        pkg.linkage = plan.targetShared ? "shared" : "static";   // what a consumer links by default
         pkg.mode = "library";
         pkg.kind = "library";
         pkg.builtWithTree = plan.builtWithTree;
         d::Stated stated;
-        for (auto const& leg : plan.legs) {
-            pkg.legs.push_back(leg.triple);
-        }
+        for (auto const& leg : plan.legs)
+            if (std::ranges::find(pkg.legs, leg.triple) == pkg.legs.end()) pkg.legs.push_back(leg.triple);
         pkg.legDeps = plan.legDeps;
         for (auto const& rel : walk(plan.stagingRoot)) {
             const auto path = rel.generic_string();
@@ -674,10 +686,14 @@ std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
     const auto file = leg.artifact.filename().string();
     const auto linked = leg.shared && leg.importLibrary.empty() && !found_by_name(file, leg.linkName)
                       ? ":" + file : leg.linkName;
+    // The file lies in `lib/<dir>/pkgconfig/`, two levels and one per segment
+    // of the leg's directory below the package.
+    std::string up = "/../..";
+    for (auto const& part : std::filesystem::path(leg.dir)) { (void)part; up += "/.."; }
     return std::format(
         "# Written by mcpp pack. It describes the header interface of this leg;\n"
         "# `mcpp_abi` is the compatibility tag mcpp checks, which pkg-config does not.\n"
-        "prefix=${{pcfiledir}}/../../..\n"
+        "prefix=${{pcfiledir}}{}\n"
         "includedir=${{prefix}}/include\n"
         "libdir=${{prefix}}/lib/{}\n"
         "mcpp_abi={}\n\n"
@@ -688,7 +704,7 @@ std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
         "Cflags: -I${{includedir}}\n"
         "Libs: -L${{libdir}} -l{}\n"
         "{}",
-        leg.triple, leg.abiTag, package_identity(plan.namespace_, plan.packageName), plan.packageName,
+        up, leg.dir, leg.abiTag, package_identity(plan.namespace_, plan.packageName), plan.packageName,
         plan.packageVersion, plan.packageVersion,
         requires_.empty() ? std::string{} : std::format("Requires.private: {}\n", requires_),
         linked, libsPrivate.empty() ? std::string{} : std::format("Libs.private: {}\n", libsPrivate));
@@ -715,7 +731,7 @@ mcpp::cps::Package cps_package(const LibraryPackPlan& plan, const LibraryLeg& le
     p.name = identity;
     p.version = plan.packageVersion;
     p.compatVersion = cps::compat_version_of(plan.packageVersion);
-    p.cpsPath = std::format("@prefix@/lib/{}/cps/{}", leg.triple, identity);
+    p.cpsPath = std::format("@prefix@/lib/{}/cps/{}", leg.dir, identity);
     if (auto t = mcpp::toolchain::triple::parse(leg.triple)) {
         const auto* system = mcpp::toolchain::target::find_system(t->os);
         p.platform = cps::platform_of({t->arch, t->os, t->env,
@@ -727,9 +743,9 @@ mcpp::cps::Package cps_package(const LibraryPackPlan& plan, const LibraryLeg& le
     cps::Component c;
     c.type = leg.shared ? "dylib" : "archive";
     auto& a = c.attributes;
-    a.location = std::format("@prefix@/lib/{}/{}", leg.triple, leg.artifact.filename().string());
+    a.location = std::format("@prefix@/{}/{}", leg.files(), leg.artifact.filename().string());
     if (!leg.importLibrary.empty())
-        a.linkLocation = std::format("@prefix@/lib/{}/{}", leg.triple, leg.importLibrary.filename().string());
+        a.linkLocation = std::format("@prefix@/{}/{}", leg.files(), leg.importLibrary.filename().string());
     a.includes["*"] = {"@prefix@/include"};
     if (!leg.shared && leg.cxx) a.linkLanguages = {"cpp"};
     for (auto const& l : plan.systemLibs)
@@ -770,8 +786,10 @@ std::expected<void, LibraryPackError> write_descriptions(const LibraryPackPlan& 
             "{} publishes a module interface and no header interface: no .pc or .cps is written, so a "
             "build system other than mcpp has no description to read", identity));
     } else {
+        // One description per leg, of the form a consumer links by default.
         for (auto const& leg : plan.legs) {
-            const auto dir = plan.stagingRoot / "lib" / leg.triple;
+            if (leg.beside) continue;
+            const auto dir = plan.stagingRoot / "lib" / leg.dir;
             auto r = pc ? write_text(dir / "pkgconfig" / (identity + ".pc"), pc_text(plan, leg))
                         : std::expected<void, LibraryPackError>{};
             if (r && cps)

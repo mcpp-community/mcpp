@@ -1998,6 +1998,10 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
         if (selectedMember)
             if (auto t = state.memberTargets.find(*selectedMember); t != state.memberTargets.end())
                 for (auto const& target : t->second) ctx.dep_manifest->targets.push_back(target);
+        if (selectedMember)
+            for (auto& t : ctx.dep_manifest->targets)
+                if (t.name == state.overrides.shared_target && t.kind == mcpp::manifest::Target::Library)
+                    t.kind = mcpp::manifest::Target::SharedLibrary;
         if (selectedMember) {
             auto& mbc = ctx.dep_manifest->buildConfig;
             mbc.cflags.insert(mbc.cflags.end(), state.profileCflags.begin(),

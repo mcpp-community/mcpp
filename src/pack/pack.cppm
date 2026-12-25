@@ -128,6 +128,13 @@ struct Options {
     // the target is a zip for a Windows program and a tar elsewhere), and the
     // container's compression.
     Linkage                         linkage      = Linkage::Unstated;
+    // A LIBRARY'S legs (SPEC-014 §1.4): its forms (`--linkage static,shared`,
+    // `[pack] linkage`; empty: the target's kind) and the toolchains, one leg
+    // per target and toolchain (`--toolchain`, repeatable, else `[pack]
+    // toolchains`; empty: the build's).
+    std::vector<Linkage>            libraryForms;
+    std::vector<std::string>        toolchains;
+    bool                            toolchainsFromFlag = false;
     bool                            formatStated = false;
     mcpp::pack::compress::Choice    compression;
     bool                            compressionFromFlag = false;   // --compress, not [pack]

@@ -413,6 +413,45 @@ static std::expected<void, std::string> step13_prebuilt_check(PrepareState& stat
     return {};
 }
 
+// A PACKAGE OF BOTH FORMS keeps each leg's shared library in the `shared/` of the
+// leg's directory, where its static one is not (SPEC-014 §4.8), and its link
+// statements name the static one. Its shared form is the same statements with
+// that directory: what a distribution package states is relative to its root.
+static void step13_link_shared_form(PrepareState& state, std::size_t i) {
+    auto& pkg = state.packages[i];
+    std::vector<std::string> legs;   // "lib/<dir>"
+    for (auto const& a : pkg.manifest.runtimeConfig.artifacts)
+        if (a.role == "shared-library" && a.path.parent_path().filename() == "shared")
+            legs.push_back(a.path.parent_path().parent_path().generic_string());
+    // `lib/<dir>`, alone or after a root, becomes `lib/<dir>/shared`; a file in
+    // it, the same file in `shared/`.
+    auto moved = [&](std::string s) {
+        for (auto const& leg : legs) {
+            const auto at = s.rfind(leg);
+            if (at == std::string::npos) continue;
+            const auto before = std::string_view(s).substr(0, at);
+            if (!(before.empty() || before == "-L" || before.ends_with('/') || before.ends_with(':'))) continue;
+            const auto end = at + leg.size();
+            if (end == s.size()) return s + "/shared";
+            if (s[end] == '/' && s.find('/', end + 1) == std::string::npos)
+                return s.insert(end, "/shared");
+        }
+        return s;
+    };
+    for (auto& flag : pkg.manifest.buildConfig.ldflags) flag = moved(flag);
+    for (auto& library : pkg.manifest.runtimeConfig.linkIntent.libraries) library = moved(library);
+    for (auto& dir : pkg.manifest.runtimeConfig.linkIntent.linkLibraryDirs) dir = moved(dir.generic_string());
+    // The root's link line holds this package's flags already.
+    for (auto& [key, rec] : state.resolved) {
+        if (rec.depIndex + 1 != i) continue;
+        auto pooled = rec.linkFlagsAdded;
+        withdraw_link_flags(state, i);
+        rec.linkFlagsAdded.clear();
+        for (auto& flag : pooled) state.m->buildConfig.ldflags.push_back(rec.linkFlagsAdded.emplace_back(moved(flag)));
+        break;
+    }
+}
+
 static std::expected<void, std::string> step13_link_forms(PrepareState& state, BuildContext& ctx) {
     // ── #519: the form each dependency takes, APPLIED ──────────────────────
     //
@@ -458,7 +497,10 @@ static std::expected<void, std::string> step13_link_forms(PrepareState& state, B
                 mcpp::ui::info("Linkage", answer.note);
 
             if (answer.linkage != lf::DepLinkage::Shared) continue;
-            if (facts.isDistribution) continue;   // nothing here to build
+            if (facts.isDistribution) {   // nothing here to build
+                if (facts.shipsStatic && facts.shipsShared) step13_link_shared_form(state, i);
+                continue;
+            }
             // A package that ALREADY declares a shared target has decided
             // for itself, and its remaining library targets are not part of
             // that decision. Flipping them would change what such a package
@@ -1100,8 +1142,10 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     ctx.sharedExactPins = state.sharedExactPins;
     if (auto it = state.buildProgramBinaries.find(0); it != state.buildProgramBinaries.end())
         ctx.rootProgramReads = it->second.reads;
+    // `shared_target` builds the root in another form than a plain build does,
+    // in the same directory, so its graph is not replayed either.
     ctx.plan.graphShape = (state.includeDevDeps || !state.extraTargets.empty()
-                           || !state.memberTargets.empty())
+                           || !state.memberTargets.empty() || !state.overrides.shared_target.empty())
         ? mcpp::build::GraphShape::WithTests
         : mcpp::build::GraphShape::Normal;
     // The device variant an override chose is stamped for the same reason: the

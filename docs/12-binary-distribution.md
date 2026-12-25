@@ -394,10 +394,41 @@ Because selection happens in the **consumer's** build, where the resolved
 target is known, a multi-target package cross-compiles correctly with no index-side or
 installer-side support at all.
 
-A package may carry two builds of one target for two C++ libraries, selected by
-a condition on the layer (`cfg(all(arch = "x86_64", os = "linux", env =
-"gnu", c++-abi = "libc++"))`); its `ldflags` and `runtime` tables both reach
-the link (mcpp 2026.12.26.1+). `mcpp pack` writes one build per target.
+### Several C++ libraries (2026.12.26.1+)
+
+`--toolchain` is repeatable, and `[pack] toolchains` states the publisher's set;
+each target is built by each toolchain. Where the builds of one triple use
+different C++ libraries, each lies under `lib/<triple>/<library>/` and is
+selected by a condition on the layer:
+
+```toml
+[pack]
+toolchains = ["gcc@16.1.0", "llvm@23.1.3"]
+```
+
+```
+lib/x86_64-linux-gnu/libstdcxx/libmathkit.a
+lib/x86_64-linux-gnu/libcxx/libmathkit.a
+```
+
+```toml
+[target.'cfg(all(arch = "x86_64", os = "linux", env = "gnu", c++-abi = "libc++"))'.build]
+ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
+```
+
+Two toolchains of one C++ library are refused: a consumer's build could not
+choose between them. The toolchain of the older library is the one whose build
+more consumers accept.
+
+### Both forms (2026.12.26.1+)
+
+`--linkage static,shared`, or `[pack] linkage = ["static", "shared"]`, writes a
+library in both forms in one pack. The archive lies in the leg's directory, the
+shared library (and on PE its import library) in the leg's `shared/`. A
+consumer links the archive; a dependency that states `linkage = "shared"`, or a
+graph that states `[build] dependency_linkage = "shared"`, links the shared
+library. `--linkage shared` alone writes only the shared library, of a
+`kind = "lib"` target too.
 
 > The blocks are `cfg(...)` and never a bare `[target.'<triple>']` key. Before
 > mcpp 2026.8.18.1 the bare form was inert without an explicit `--target`, so a

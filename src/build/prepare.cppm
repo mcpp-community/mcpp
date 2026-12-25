@@ -1141,6 +1141,10 @@ export struct BuildOverrides {
     // linkage for this build, over `[build] dependency_linkage` and the
     // profile's. Empty: as the project states it.
     std::string dependency_linkage;
+    // `mcpp pack --linkage` of a library (SPEC-014 §1.4): the root's (or the
+    // selected member's) library target of this name is built in its shared
+    // form. Empty: the kind the manifest states.
+    std::string shared_target;
     std::string package_filter;      // -p <name>: only build this workspace member
     // The workspace members this plan builds, as written in `[workspace]
     // members` ("." is a rooted workspace's own package), all of one
