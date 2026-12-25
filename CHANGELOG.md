@@ -94,6 +94,8 @@
 
 ### Fixed
 
+- `mcpp pack --from` of a package that also builds a program (`compat.protobuf`'s `protoc`) packs its library,
+  where no target is named; it was refused as a program.
 - `mcpp pack` of a library with `-o <file>.tar.gz` names the archive's one directory after the file, as it does
   for a program; an entry can be written from it.
 - `mcpp why features|build-programs|compat|sources --format json` answers for the `--target` it is given; it

@@ -1,6 +1,7 @@
 
 import std;
 import mcpplibs.mtest;
+import mcpp.manifest;
 import mcpp.pack.route;
 
 using namespace mcpplibs::mtest;
@@ -63,4 +64,22 @@ UTest a_library_route_is_unaffected{"AcceptsSeveralTargets/ALibraryRouteIsUnaffe
     // actually decides.
     std::vector<std::string> triples{"aarch64-linux-android", "x86_64-linux-android"};
     expect(!(accepts_several_targets(library_route(), triples)));
+}};
+
+// `--from` writes a library: a package that also builds a tool is packed as its library.
+UTest from_takes_the_library_beside_a_tool{"RoutePackTarget/FromTakesTheLibraryBesideATool", [] {
+    mcpp::manifest::Manifest m;
+    mcpp::manifest::Target tool;
+    tool.name = "protoc";
+    tool.kind = mcpp::manifest::Target::Binary;
+    mcpp::manifest::Target lib;
+    lib.name = "protobuf";
+    lib.kind = mcpp::manifest::Target::Library;
+    m.targets = {tool, lib};
+    const auto plain = route_pack_target(m, "");
+    expect(fatal(plain.has_value()));
+    expect(plain->targetName == "protoc" && !plain->library);
+    const auto from = route_pack_target(m, "", true);
+    expect(fatal(from.has_value()));
+    expect(from->targetName == "protobuf" && from->library);
 }};

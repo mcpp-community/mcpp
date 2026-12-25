@@ -1214,7 +1214,7 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
     }
     std::optional<mcpp::pack::PackRoute> route;
     if (!members.several) {
-        auto r = subject ? mcpp::pack::route_pack_target(*subject->manifest, parsed.positional(0))
+        auto r = subject ? mcpp::pack::route_pack_target(*subject->manifest, parsed.positional(0), /*libraryOnly=*/true)
                          : mcpp::pack::route_pack_target(parsed.positional(0));
         if (!r) { mcpp::ui::error(r.error()); return 2; }
         route = std::move(*r);

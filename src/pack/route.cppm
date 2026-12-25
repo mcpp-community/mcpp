@@ -38,8 +38,11 @@ struct PackRoute {
 // shape, which is worse than an error.
 std::expected<PackRoute, std::string> route_pack_target(std::string_view requested);
 // The same question of a manifest already read: the package `--from` names.
+// `libraryOnly` is a pack that writes a library (`--from`): with no name given,
+// a package's programs (a tool it can build) do not take its library's place.
 std::expected<PackRoute, std::string> route_pack_target(const mcpp::manifest::Manifest& manifest,
-                                                        std::string_view requested);
+                                                        std::string_view requested,
+                                                        bool libraryOnly = false);
 
 // #630 A9: does a several-`--target` pack request suit `route`? The route is
 // chosen by the ARTIFACT'S FORM, not by the target's kind: a program route
@@ -77,7 +80,8 @@ std::expected<PackRoute, std::string> route_pack_target(std::string_view request
 }
 
 std::expected<PackRoute, std::string> route_pack_target(const mcpp::manifest::Manifest& manifest,
-                                                        std::string_view requested) {
+                                                        std::string_view requested,
+                                                        bool libraryOnly) {
     auto const* m = &manifest;
 
     auto is_library = [](const mcpp::manifest::Target& t) {
@@ -161,6 +165,7 @@ std::expected<PackRoute, std::string> route_pack_target(const mcpp::manifest::Ma
         }
         if (is_library(t)) { onlyLib = &t; ++libCount; }
     }
+    if (libraryOnly && libCount > 0) programCount = 0;
     if (programCount == 1)
         return PackRoute{ firstProgram->name, false,
                           firstProgram->kind == mcpp::manifest::Target::Application };
