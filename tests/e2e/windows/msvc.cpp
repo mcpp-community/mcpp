@@ -486,6 +486,27 @@ int main() { f(); }
         expect(!e2e::contains(s::text(r), "Downloading")) << "B: an installed toolset was fetched: " << s::text(r);
     };
 
+    "1131 a word cl.exe and link.exe ignore is said with the key that states the same"_test[s::windows][s::msvc][s::x86_64_host] = [] {
+        // They go on without the library such a word named (LNK4044), so the link fails and says nothing of the cause:
+        // the build names the word, the package and the key (A). Stated by that key the library is linked, and nothing
+        // is said (B). In both the C level a package declares is asked of cl.exe, whose default mode has no `_Generic`.
+        const s::options home{.where = s::home::registry};
+        const std::string package = "[package]\nname    = \"own\"\nversion = \"0.1.0\"\n\n[build]\nc_standard = \"c11\"\n";
+        s::project p{{"mcpp.toml", package + "ldflags = [\"-lws2_32\"]\n"},
+                     {"src/number.c", "int number(void) { return _Generic(1, int: 4, default: 5); }\n"},
+                     {"src/main.cpp", "extern \"C\" __declspec(dllimport) int __stdcall WSACleanup(void);\nextern \"C\" int number(void);\n"
+                                      "int main() { WSACleanup(); return number() == 4 ? 0 : 1; }\n"}};
+        auto r = p.mcpp({"build", "--toolchain", "msvc"}, home);
+        const auto said = s::text(r);
+        expect(!e2e::succeeded(r)) << "A: the library was linked: " << said;
+        expect(e2e::contains(said, "cl.exe and link.exe ignore `-lws2_32` in the flags of own")) << "A: " << said;
+        expect(e2e::contains(said, "[runtime] libraries = [\"ws2_32\"]")) << "A: " << said;
+        p.write("mcpp.toml", package + "\n[runtime]\nlibraries = [\"ws2_32\"]\n");
+        r = p.mcpp({"run", "--toolchain", "msvc"}, home);
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(!e2e::contains(s::text(r), "ignore `")) << "B: " << s::text(r);
+    };
+
     "1023 msvc objects carry their own debug information"_test[s::msvc] = [] {
         // A dev build writes /Z7 debug information into each object, not /Zi /FS into one PDB
         // through mspdbsrv.exe, which retired under concurrent compiles (C1090); a shared-PDB word
