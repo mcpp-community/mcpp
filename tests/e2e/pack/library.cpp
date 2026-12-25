@@ -1271,6 +1271,20 @@ version="$1"; stage="$2"; out="$3"
         expect(fatal(!fs::exists(noout)))
             << "a failed pack created the -o directory";
     };
+    "a dependency's link flags under a condition on a layer reach the link"_test[s::gcc] = [] {
+        // `[target.'cfg(c++-abi = ...)'.build] ldflags` of a dependency is answered once the
+        // layers are resolved, after its flags joined the program's link line.
+        const auto tmp = s::case_dir();
+        s::project dep{tmp / "answer", {{"mcpp.toml", "[package]\nname    = \"answer\"\nversion = \"0.1.0\"\n\n"
+                                                      "[targets.answer]\nkind = \"lib\"\n\n"
+                                                      "[target.'cfg(c++-abi = \"libstdc++\")'.build]\nldflags = [\"-Wl,--defsym=alias_of_answer=answer\"]\n"},
+                                        {"src/answer.cpp", "extern \"C\" int answer() { return 42; }\n"}}};
+        s::project app{tmp / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nanswer = { path = \"../answer\" }\n"},
+                                     {"src/main.cpp", "#include <cstdio>\nextern \"C\" int alias_of_answer();\nint main() { std::printf(\"alias=%d\\n\", alias_of_answer()); }\n"}}};
+        const auto r = app.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "the program did not link\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "alias=42")) << s::text(r);
+    };
 }};
 
 }  // namespace

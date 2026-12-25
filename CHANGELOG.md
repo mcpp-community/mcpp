@@ -16,6 +16,8 @@
   because two packages supplied one layer.
 - A shared library of a platform that names shared libraries another way (`lib<name>.okso`) is
   not given an ELF-form `soname`: the build says which key it did not use (SPEC-013 §9.2).
+- A dependency's `ldflags` under a condition on a layer (`cfg(c++-abi = "libc++")`) enter the
+  link command (SPEC-002 §3.12).
 
 ## [2026.12.24.1] - 2026-12-24
 

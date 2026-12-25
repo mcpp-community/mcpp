@@ -96,6 +96,16 @@ static void removeLinkFlags(PrepareState& state, const std::vector<std::string>&
         }
 }
 
+void add_link_flags(PrepareState& state, std::size_t p, const std::vector<std::string>& ldflags) {
+        const auto added = normalized_dependency_ldflags(state.packages[p].root, ldflags);
+        for (auto& [key, rec] : state.resolved) {
+            if (rec.depIndex + 1 != p) continue;
+            for (auto const& f : added) state.m->buildConfig.ldflags.push_back(f);
+            rec.linkFlagsAdded.insert(rec.linkFlagsAdded.end(), added.begin(), added.end());
+            return;
+        }
+}
+
 void withdraw_link_flags(PrepareState& state, std::size_t p) {
         for (auto const& [key, rec] : state.resolved)
             if (rec.depIndex + 1 == p) removeLinkFlags(state, rec.linkFlagsAdded);

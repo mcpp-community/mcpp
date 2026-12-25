@@ -389,6 +389,11 @@ Because selection happens in the **consumer's** build, where the resolved
 target is known, a multi-target package cross-compiles correctly with no index-side or
 installer-side support at all.
 
+A package may carry two builds of one target for two C++ libraries, selected by
+a condition on the layer (`cfg(all(arch = "x86_64", os = "linux", env =
+"gnu", c++-abi = "libc++"))`); its `ldflags` and `runtime` tables both reach
+the link (mcpp 2026.12.26.1+). `mcpp pack` writes one build per target.
+
 > The blocks are `cfg(...)` and never a bare `[target.'<triple>']` key. Before
 > mcpp 2026.8.18.1 the bare form was inert without an explicit `--target`, so a
 > package using it would work in CI and silently drop its flags on a

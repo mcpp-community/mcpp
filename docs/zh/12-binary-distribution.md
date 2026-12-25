@@ -327,6 +327,11 @@ ldflags = ["-Llib/x86_64-linux-musl", "-lmathkit"]
 因为这次选择发生在**消费方的构建期**——那时解析出的 target 已知——一个
 多 target 包的交叉编译天然正确，不需要索引侧或安装侧提供任何支持。
 
+一个包可以为同一 target 携带两种 C++ 标准库的构建，以层上的条件选择
+（`cfg(all(arch = "x86_64", os = "linux", env = "gnu", c++-abi = "libc++"))`）；
+其下的 `ldflags` 与 `runtime` 表都进入链接（mcpp 2026.12.26.1+）。`mcpp pack`
+为每个 target 写出一种构建。
+
 > 这些条件块一律是 `cfg(...)`，从不是裸的 `[target.'<三元组>']` 键。在 mcpp
 > 2026.8.18.1 之前，裸三元组形式在没有显式 `--target` 时是失效的，于是用它的
 > 包会在 CI 里正常工作，却在开发者的机器上静默丢掉这些 flag。mcpp 生成的是

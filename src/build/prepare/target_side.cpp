@@ -1597,19 +1597,20 @@ static std::expected<void, std::string> step9_layer_conditional_config(PrepareSt
         // contribution reaching the snapshots but not `*m` would reach some of
         // the root's commands and not others.
         merge_layer_conditional_config(*state.m, layerCtx);
-        for (auto& pkg : state.packages) {
+        for (std::size_t p = 0; p < state.packages.size(); ++p) {
+            auto& pkg        = state.packages[p];
             const auto mark  = state.markDirectiveTail(pkg.manifest);
             const auto ldN   = pkg.manifest.buildConfig.ldflags.size();
             const auto privN = pkg.manifest.buildConfig.privateIncludeDirs.size();
             if (!merge_layer_conditional_config(pkg.manifest, layerCtx)) continue;
             // cflags / cxxflags / include_dirs / include_dirs_after.
             state.foldDirectiveTailIntoPrivateBuild(pkg, pkg.manifest, mark);
-            // ldflags: the link reads linkUsage.
-            pkg.linkUsage.ldflags.insert(
-                pkg.linkUsage.ldflags.end(),
-                pkg.manifest.buildConfig.ldflags.begin()
-                    + static_cast<std::ptrdiff_t>(ldN),
+            // ldflags: the link reads linkUsage, and the root's link line.
+            const std::vector<std::string> tail(
+                pkg.manifest.buildConfig.ldflags.begin() + static_cast<std::ptrdiff_t>(ldN),
                 pkg.manifest.buildConfig.ldflags.end());
+            pkg.linkUsage.ldflags.insert(pkg.linkUsage.ldflags.end(), tail.begin(), tail.end());
+            if (p != 0 && !pkg.buildTimeOnly) add_link_flags(state, p, tail);
             // private_include_dirs: expanded at makePackageRoot and folded into
             // privateBuild.includeDirs, which is what keeps them OUT of
             // publicUsage. A conditional entry has to take the same route or a
