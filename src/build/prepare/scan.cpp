@@ -58,6 +58,14 @@ import mcpp.invocation;
 
 namespace mcpp::build {
 
+// A resource is not looked for in the include directories; the compilers that
+// read `#embed` take its directories by a word of their own.
+static bool searches_for_resources(const mcpp::toolchain::Toolchain& tc) {
+    const int major = mcpp::toolchain::cppfly::compiler_major(tc);
+    return (tc.compiler == mcpp::toolchain::CompilerId::GCC && major >= 15)
+        || (tc.compiler == mcpp::toolchain::CompilerId::Clang && major >= 19);
+}
+
 // Scans this graph's sources and validates the result, returning whether the
 // graph (or one of its extra targets) imports `std` -- the single value
 // several of the steps below need, computed here because it depends on the
@@ -66,7 +74,7 @@ namespace mcpp::build {
 // other units for is replaced by them. The units are files under the work
 // root, written when their text differs, and scanned as any source is; they
 // keep the unit's package, flags and include directories, and the directory
-// of the source as written stays searched for what it includes.
+// of the source as written stays searched for what it includes and embeds.
 //
 // One entry today: a private module fragment as a unit of its own. A fragment
 // the entry leaves as written is said once where the compiler does not build
@@ -155,6 +163,9 @@ static void build_private_fragments_as_units(PrepareState& state,
             to.packageCflags = from.packageCflags;
             to.packageCxxflags = from.packageCxxflags;
             to.packageAsmflags = from.packageAsmflags;
+            if ((*split)->embeds && state.tc && searches_for_resources(*state.tc))
+                to.packageCxxflags.insert(to.packageCxxflags.begin(), mcpp::manifest::flag_element(
+                    "--embed-dir=" + written.parent_path().string()));
         };
         carry(*interfaceUnit, rel);
         carry(*implementation, rel.parent_path() / implementationFile.filename());

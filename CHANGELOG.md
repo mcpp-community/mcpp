@@ -77,6 +77,8 @@
   cut leaves the files written last empty under their names, which the next build took for up to date and
   which only `mcpp clean` removed. An entry of the shared cache, of the unit cache, of the std modules or of
   the host tools states the size of its files, and one that is cut short is made again (mcpp#1132).
+- A source with a private module fragment embeds the files beside it by a relative name (`#embed`, `__has_embed`),
+  and an `#embed` before the fragment no longer keeps the source as written (SPEC-019 §5).
 - `module = x;`, `module* p;` and `module::f();` are statements of a file that uses the word as a name: `module`
   begins a declaration where a name, `;` or `:` follows it. `module:private;` is read (mcpp#1131).
 - A package's entry in the shared cache serves where the project that filled it is gone: a Clang module

@@ -66,7 +66,8 @@ way: the text before `module :private;` is the interface unit, and the fragment 
 implementation unit of the same module. An edit below the line compiles that unit and
 links; an edit above it reaches the importers, as it must.
 
-- A diagnostic, debug information and `__FILE__` name the file as written.
+- A diagnostic, debug information and `__FILE__` name the file as written, and what it includes or
+  embeds (`#embed`) by a relative name is found beside it.
 - GCC does not implement `module :private;`. Built as a unit of its own, the file builds
   with GCC as well.
 - A fragment that reads what is local to the interface's translation unit — a macro
@@ -75,7 +76,7 @@ links; an edit above it reaches the importers, as it must.
   using-directive at namespace scope, a line continuation between the module declaration and
   the fragment — is built as written, and `--verbose` says which line decided it. With a
   compiler that builds no fragment as written, that is a warning.
-- A condition (`#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`) and `#error` or
+- A condition (`#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`), `#embed`, and `#error` or
   `#warning` before the fragment do not keep it from being a unit: a condition only decides
   which declarations exist, and the implementation unit receives them from the interface. A
   condition still open at the module declaration or at the fragment does.

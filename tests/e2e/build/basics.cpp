@@ -310,6 +310,25 @@ E2E basics{"basics", s::home_fixture, [] {
         expect(s::lacks(s::text(r), "circular module dependency")) << s::text(r);
     };
 
+    "1220 a source with a private fragment embeds the files beside it"_test = [] {
+        // SPEC-019 §5. The units of a split source are files of the build's; what the source includes and
+        // embeds by a relative name lies beside the source, before the fragment and in it.
+        auto p = s::project::scaffold("fragbed");
+        p.write("src/data/before.txt", "12");
+        p.write("src/data/within.txt", "345");
+        p.write("src/c.cppm", "export module c;\nexport inline constexpr char before[] = {\n#embed \"data/before.txt\"\n};\n"
+                              "export int within();\nmodule :private;\nconstexpr char held[] = {\n#embed \"data/within.txt\"\n};\n"
+                              "#if !__has_embed(\"data/within.txt\")\n#error \"the file beside the source is not found\"\n#endif\n"
+                              "int within() { return sizeof held; }\n");
+        p.write("src/main.cpp", "import std;\nimport c;\nint main() { std::println(\"value {}{}\", sizeof before, within()); }\n");
+        auto r = p.mcpp({"run", "--verbose"});
+        expect(fatal(e2e::contains(s::text(r), "value 23"))) << "a resource beside the source was not embedded: " << s::text(r);
+        expect(e2e::contains(s::text(r), "the private module fragment is a unit of its own")) << "an embedded resource kept the source as written: " << s::text(r);
+        p.write("src/data/within.txt", "3456");
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::contains(s::text(r), "value 24"))) << "an edit of the embedded file did not reach the program: " << s::text(r);
+    };
+
     "1113 a fragment is handed to the compiler as written on request"_test[s::llvm] = [] {
         // `private_fragment = "as-written"` (and MCPP_BUILDOPT=off): the source is the unit,
         // and an edit of its fragment compiles the importers, as the compiler has it. A fragment
