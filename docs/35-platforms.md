@@ -370,6 +370,12 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   narrow it. Under LTO these packages are compiled without it. A library whose
   link names a version script (`--version-script`) states its export list
   itself, and none is made.
+- **An interface for programs of a system** (2026.12.26.1+).
+  `interface = ["openkal-interface", "{request}"]` names the program that makes,
+  for a library packed for the platform, what programs of Linux, macOS and
+  Windows compile to use its images ([12](12-binary-distribution.md); SPEC-014
+  §6.1). `{request}` is the path of the request. The program is named in
+  `[platform.tools]` like the others and is built only when a library is packed.
 - **A sealed image is not stripped** (2026.12.26.1+). `mcpp pack` strips what
   the linker wrote and seals that; `--no-strip` packs the built image.
 - **`soname` and `shared`.** A `soname` in the ELF `.so` form is not used where

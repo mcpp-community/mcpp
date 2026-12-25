@@ -4013,6 +4013,20 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     }
     if (!plan.resourceUnits.empty()) append("\n");
 
+    // What a program carries in its own bytes (SPEC-014 §6.1): an object, in the units' `objects`.
+    if (!plan.carriedUnits.empty()) {
+        append("rule carried_files\n");
+        append(std::format("  command = $mcpp carried-files --target {} --output $out $in\n",
+                           plan.toolchain.targetTriple.empty() ? mcpp::toolchain::triple::host_triple().str()
+                                                               : plan.toolchain.targetTriple));
+        append("  description = CARRY $out\n  restat = 1\n\n");
+    }
+    for (auto const& cu : plan.carriedUnits) {
+        std::string files;
+        for (auto const& f : cu.files) files += " " + escape_ninja_path(f);
+        append(std::format("build {} : carried_files{}\n\n", escape_ninja_path(cu.output), files));
+    }
+
     // #622 A5: on `wasm32-emscripten` the link command is a single emcc
     // invocation that writes the named output (`<name>.js`, this plan's
     // artifact naming — see triple.cppm) AND, unless `-sSINGLE_FILE=1`,

@@ -155,6 +155,8 @@ struct CompileUnit {
 
 struct LinkUnit {
     std::string                     targetName;
+    // Of a library: the word its file is named by and `-l` takes.
+    std::string                     libraryWord;
     // The package the unit belongs to (qualified name): the root's, a
     // member's, or the dependency's whose library or program it is. The build
     // report attributes the link step to it (build progress design
@@ -297,6 +299,13 @@ struct ResourceUnit {
     // The resource compiler's flags for this script. `BuildPlan::rcFlags` are
     // the first unit's; a unit whose flags differ states its own.
     std::vector<std::string>           flags;
+};
+
+// Files the link units that hold it carry in their own bytes (SPEC-014 §6.1), each found by its
+// file name: one edge, whose object joins `LinkUnit::objects` as a resource's does.
+struct CarriedUnit {
+    std::vector<std::filesystem::path> files;     // absolute
+    std::filesystem::path              output;    // relative to plan.outputDir
 };
 
 struct RuntimeCapabilityProvider {
@@ -717,6 +726,7 @@ struct BuildPlan {
     // "msvc" → rc.exe / llvm-rc, emits a .res (link.exe and lld-link take it)
     std::string                     rcStyle;
     std::vector<std::string>        rcFlags;         // -I / -D, target-shaped
+    std::vector<CarriedUnit>        carriedUnits;
 
     std::vector<CompileUnit>        compileUnits;     // topologically sorted
     std::vector<LinkUnit>           linkUnits;
@@ -976,6 +986,19 @@ expand_manifest_include_entry(const std::filesystem::path& root,
 // ends up spelled two ways.
 std::string qualified_package_name(const mcpp::manifest::Manifest& manifest);
 
+// THE WORD A PACKAGE'S SHARED LIBRARY IS NAMED BY WHERE ANOTHER PACKAGE LINKS IT
+// (mcpp#975, `lib<word>.so`), by the function that names its object directory:
+// `compat.sdl3` and `mcpplibs.mwrap.sdl3` both made `libsdl3.so` from a target
+// named `sdl3`, and the plan wrote two rules for one file. The package is
+// spelled as a dependency key spells it: a package of the default namespace by
+// its bare name, which is the name its library always had (`libdepShared.so`),
+// another by its namespace and name (`libcompat_sdl3.so`). A target named
+// otherwise than its package keeps its name after the package's
+// (`libcompat_sdl3_extra.so`). A library package keeps the word (SPEC-014
+// §4.8): an image built over the library in a graph names the file it was
+// linked with, and the package has to hold a file of that name.
+std::string library_word(const mcpp::manifest::Manifest& manifest, const mcpp::manifest::Target& target);
+
 // What `${mcpp.target_file:<name>}` names in `plan`: the build-dir-relative
 // output of the link unit of that target name. A plan of several members may
 // hold a target of one name in each of them; the name then means the unit of
@@ -1162,6 +1185,25 @@ std::string qualified_package_name(const mcpp::manifest::Manifest& manifest) {
     }
     if (manifest.package.namespace_.empty()) return manifest.package.name;
     return manifest.package.namespace_ + "." + manifest.package.name;
+}
+
+namespace {
+
+// A package's name as a part of a file's name.
+std::string name_in_path(std::string_view s) {
+    std::string out(s);
+    std::ranges::replace_if(out, [](char c) { return c == '.' || c == '/'; }, '_');
+    return out;
+}
+
+} // namespace
+
+std::string library_word(const mcpp::manifest::Manifest& manifest, const mcpp::manifest::Target& target) {
+    auto const& package = manifest.package;
+    const auto qualified = qualified_package_name(manifest);
+    const auto spelled = name_in_path(package.namespace_ == mcpp::manifest::kDefaultNamespace ? package.name : qualified);
+    return target.name == package.name || target.name == qualified
+        ? spelled : std::format("{}_{}", spelled, target.name);
 }
 
 bool link_unit_holds_cxx(const BuildPlan& plan, const LinkUnit& lu) {
@@ -1358,7 +1400,7 @@ std::filesystem::path target_output(const mcpp::manifest::Target& t,
         || (t.kind == mcpp::manifest::Target::Application && asSharedObject)) {
         return std::filesystem::path("bin") /
                std::format("{}{}{}", n.sharedLibPrefixSet ? n.sharedLibPrefix : n.libPrefix,
-                           t.name, n.sharedLibExt);
+                           t.library_word(), n.sharedLibExt);
     }
     return std::filesystem::path("bin") /
            std::format("{}{}", t.name, n.exeSuffix);
@@ -1427,14 +1469,14 @@ std::string soname_in_form(const mcpp::manifest::Target& t, const mcpp::toolchai
 }
 
 // Said where the library's link is planned, naming the key and what stands.
-void say_foreign_soname(const mcpp::manifest::Target& t, std::string_view declaredName,
+void say_foreign_soname(const mcpp::manifest::Target& t,
                         const mcpp::toolchain::triple::ArtifactNaming& n,
                         const std::filesystem::path& output) {
     if (!foreign_soname(t, n)) return;
     mcpp::diag::warning("build/soname", std::format(
         "[targets.{}] soname = \"{}\" is an ELF .so name, and this target names its shared "
         "libraries `{}{{name}}{}`: the key is not used, and the library is loaded as `{}`",
-        declaredName, t.soname, n.sharedLibPrefix, n.sharedLibExt, output.filename().string()));
+        t.name, t.soname, n.sharedLibPrefix, n.sharedLibExt, output.filename().string()));
 }
 
 std::vector<std::filesystem::path> runtime_aliases_for_target(
@@ -1483,8 +1525,8 @@ std::filesystem::path import_library_for(const mcpp::manifest::Target& t,
         return {};
     const bool msvc = n.libPrefix.empty();   // "" prefix + ".lib" is the msvc row
     return std::filesystem::path("bin") /
-           (msvc ? std::format("{}{}", t.name, n.staticLibExt)
-                 : std::format("{}{}{}{}", n.libPrefix, t.name,
+           (msvc ? std::format("{}{}", t.library_word(), n.staticLibExt)
+                 : std::format("{}{}{}{}", n.libPrefix, t.library_word(),
                                n.sharedLibExt, n.staticLibExt));
 }
 
@@ -1522,7 +1564,7 @@ std::vector<std::string> shared_library_link_flags(
         flags.push_back("-L" + target_output(t, n).parent_path().generic_string());
         flags.push_back(macho ? "-Wl,-rpath,@loader_path"
                               : "-Wl,-rpath,'$$ORIGIN'");
-        flags.push_back("-l" + t.name);
+        flags.push_back("-l" + t.library_word());
     }
     return flags;
 }
@@ -2882,11 +2924,6 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (!scannedSources.contains(projectRoot / source))
                 rootBasenameCount[object_filename_for(projectRoot / source, objExt)]++;
     }
-    auto sanitize = [](const std::string& s) {
-        std::string out; out.reserve(s.size());
-        for (char c : s) out += (c == '.' || c == '/' ? '_' : c);
-        return out;
-    };
     // mcpp#239: fold a source's package-relative directory into an object
     // subdir that is ALWAYS downward AND shell-safe. relPath may be absolute or
     // carry `..` when the source lives outside its package root (e.g. a
@@ -2920,7 +2957,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             safe /= safe_component(s);
         }
         return pkg.empty() ? safe
-                           : std::filesystem::path(sanitize(pkg)) / safe;
+                           : std::filesystem::path(name_in_path(pkg)) / safe;
     };
     // A SOURCE OUTSIDE ITS DECLARING PACKAGE IS ADDRESSED BY WHERE IT IS, NOT
     // BY HOW FAR IT IS FROM THAT PACKAGE (mcpp#641, item 3).
@@ -2960,7 +2997,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         if (auto c = container_of(src)) {
             if (auto rel = places.relative(src, packages[*c].root); !rel.empty())
                 return std::filesystem::path("__pkg")
-                     / sanitize(qualified_package_name(packages[*c].manifest))
+                     / name_in_path(qualified_package_name(packages[*c].manifest))
                      / safe_object_prefix({}, rel.parent_path());
         }
         // The identity of a directory, not its spelling on this code page
@@ -2992,7 +3029,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 if (escapes)
                     return { std::filesystem::path("obj")
                            / (pkg.empty() ? std::filesystem::path{}
-                                          : std::filesystem::path(sanitize(pkg)))
+                                          : std::filesystem::path(name_in_path(pkg)))
                            / outside_prefix(src) / fname,
                              {} };
                 return { std::filesystem::path("obj")
@@ -3002,7 +3039,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             return { std::filesystem::path("obj") / fname, {} };
         }
 
-        auto slug = sanitize(pkg.empty()
+        auto slug = name_in_path(pkg.empty()
             ? qualified_package_name(packages[owner].manifest)
             : pkg);
         auto mirrored = safe_object_prefix({}, relPath.parent_path()) / fname;
@@ -3196,12 +3233,9 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     struct SharedDepTarget {
         std::size_t                   packageIndex = 0;
         std::string                   packageName;
-        // The target as its files are named: `name` is the file's stem
-        // (`compat_sdl3`), which `declaredName` (`sdl3`) is not for a
-        // dependency's library.
+        // The target as its files are named (`library_word`).
         mcpp::manifest::Target        target;
         std::filesystem::path         output;
-        std::string                   declaredName;
     };
     std::vector<SharedDepTarget> sharedDepTargets;
     std::set<std::string> sharedDepPackages;
@@ -3247,33 +3281,19 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (t.kind != mcpp::manifest::Target::SharedLibrary) continue;
             sharedDepPackages.insert(qname);
             const auto targetIndex = sharedDepTargets.size();
-            // A DEPENDENCY'S SHARED LIBRARY IS NAMED BY ITS PACKAGE (mcpp#975),
-            // by the function that names its object directory: `compat.sdl3`
-            // and `mcpplibs.mwrap.sdl3` both made `libsdl3.so` from a target
-            // named `sdl3`, and the plan wrote two rules for one file. The
-            // package is spelled as a dependency key spells it: a package of
-            // the default namespace by its bare name, which is the name its
-            // library always had (`libdepShared.so`), another by its namespace
-            // and name (`libcompat_sdl3.so`). A target named otherwise than its
-            // package keeps its name after the package's
-            // (`libcompat_sdl3_extra.so`). A selected member's library is the
-            // build's own product and keeps its target's name; a stated
-            // `soname` is the name it is loaded by either way.
+            // A DEPENDENCY'S SHARED LIBRARY IS NAMED BY ITS PACKAGE
+            // (`library_word`). A selected member's library is the build's own
+            // product and keeps its target's name; a stated `soname` is the
+            // name it is loaded by either way.
             auto named = t;
-            if (!p.selectedMember) {
-                const auto& spelled = p.manifest.package.namespace_ == mcpp::manifest::kDefaultNamespace
-                    ? p.manifest.package.name : qname;
-                named.name = t.name == p.manifest.package.name || t.name == qname
-                    ? sanitize(spelled) : std::format("{}_{}", sanitize(spelled), t.name);
-            }
-            say_foreign_soname(t, t.name, naming, target_output(named, naming));
+            if (!p.selectedMember) named.libraryWord = library_word(p.manifest, t);
+            say_foreign_soname(t, naming, target_output(named, naming));
             named.soname = soname_in_form(named, naming);
             sharedDepTargets.push_back(SharedDepTarget{
                 .packageIndex = i,
                 .packageName = qname,
                 .target      = named,
                 .output      = target_output(named, naming),
-                .declaredName = t.name,
             });
             sharedTargetsByPackage[i].push_back(targetIndex);
         }
@@ -3495,7 +3515,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             c.program = conflict.root;
             for (auto sharedIndex : conflict.images)
                 for (auto targetIndex : sharedTargetsByPackage[sharedIndex])
-                    c.images.push_back(sharedDepTargets[targetIndex].target.name);
+                    c.images.push_back(sharedDepTargets[targetIndex].target.library_word());
             plan.staticPlacementConflicts.push_back(std::move(c));
         }
     }
@@ -3779,7 +3799,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
 
     for (auto const& dep : sharedDepTargets) {
         LinkUnit lu;
-        lu.targetName = dep.declaredName;
+        lu.targetName = dep.target.name;
+        lu.libraryWord = dep.target.library_word();
         lu.package    = dep.packageName;
         lu.kind       = LinkUnit::SharedLibrary;
         lu.dependencyOwned = true;
@@ -3788,7 +3809,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         if (msvcTarget && !dep.target.windows_auto_export() && !dep.target.exportPatterns.empty())
             return std::unexpected(exports_without_discovery(dep.target, dep.packageName));
         if (msvcTarget && dep.target.windows_auto_export() && !lu.importLibrary.empty())
-            lu.defFile = std::filesystem::path("bin") / (dep.target.name + ".def");
+            lu.defFile = std::filesystem::path("bin") / (dep.target.library_word() + ".def");
         lu.autoExportStated = dep.target.windowsAutoExportDeclared;
         lu.soname     = dep.target.soname;
         lu.exportPatterns = dep.target.exportPatterns;
@@ -4256,9 +4277,11 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         if (t.kind == mcpp::manifest::Target::Library) {
             lu.kind   = LinkUnit::StaticLibrary;
             lu.output = target_output(t, naming);
+            lu.libraryWord = t.name;
         } else if (t.kind == mcpp::manifest::Target::SharedLibrary) {
             lu.kind   = LinkUnit::SharedLibrary;
             lu.output = target_output(t, naming);
+            lu.libraryWord = t.library_word();
             lu.importLibrary = import_library_for(t, naming);
             // MSVC only: MinGW's linker auto-exports, and generating a second
             // source of truth for what a DLL exports is how the two disagree.
@@ -4267,7 +4290,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (msvcTarget && t.windows_auto_export() && !lu.importLibrary.empty())
                 lu.defFile = std::filesystem::path("bin") / (t.name + ".def");
             lu.autoExportStated = t.windowsAutoExportDeclared;
-            say_foreign_soname(t, t.name, naming, lu.output);
+            say_foreign_soname(t, naming, lu.output);
             lu.soname = soname_in_form(t, naming);
             lu.exportPatterns = t.exportPatterns;
             lu.runtimeAliases = runtime_aliases_for_target(t, naming);
@@ -4434,7 +4457,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 auto base = std::ranges::find_if(plan.compileUnits,
                     [&](const CompileUnit& cu) { return cu.object == entryObject; });
                 CompileUnit own = base != plan.compileUnits.end() ? *base : main_cu;
-                own.object = std::filesystem::path("obj") / "_entry" / sanitize(t.name)
+                own.object = std::filesystem::path("obj") / "_entry" / name_in_path(t.name)
                            / entryObject.lexically_relative("obj");
                 auto add = [&](const std::vector<std::string>& defines,
                                const std::vector<std::string>& cflags,
@@ -4552,7 +4575,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (entryDefinesMain && depMainSources.contains(cu.source)) continue;
             if (t.has_build_variant() && cu.packageName == rootPackage && cu.providesModule.empty()) {
                 CompileUnit v = cu;
-                v.object = std::filesystem::path("obj") / "_variant" / sanitize(t.name)
+                v.object = std::filesystem::path("obj") / "_variant" / name_in_path(t.name)
                          / cu.object.lexically_relative("obj");
                 vary(v);
                 lu.objects.push_back(v.object);
@@ -4596,7 +4619,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         // its package's intermediate files and placed beside each member
         // program that ships it (step 6, §15 of the 2026-09-29 design).
         if (manifest.package.virtualRoot)
-            lu.output = std::filesystem::path("obj") / sanitize(owner) / lu.output.filename();
+            lu.output = std::filesystem::path("obj") / name_in_path(owner) / lu.output.filename();
         lu.windowsSubsystem = r.target.windowsSubsystem;
         lu.windowsEntry     = r.target.windowsEntry;
         lu.loaderTagFlag    = loader_tag_flag(lu.kind);
@@ -4855,6 +4878,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (t.kind == mcpp::manifest::Target::Library) {
                 lu.kind   = LinkUnit::StaticLibrary;
                 lu.output = place(target_output(t, naming));
+                lu.libraryWord = t.name;
             } else if (t.kind == mcpp::manifest::Target::Application
                        && mcpp::toolchain::triple::application_form(targetTriple)
                           == mcpp::toolchain::triple::ApplicationForm::SharedObject) {
@@ -5224,7 +5248,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             return digest[pkg] = mcpp::toolchain::hash_string(text).substr(0, 8);
         };
         for (auto const& [pkg, text] : own)
-            instanceDirs[pkg] = sanitize(pkg) + "/" + digest_of(pkg);
+            instanceDirs[pkg] = name_in_path(pkg) + "/" + digest_of(pkg);
         plan.instanceDirs = instanceDirs;
     }
     {
@@ -5234,10 +5258,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (it == instanceDirs.end()) return std::nullopt;
             auto part = cu.object.begin();
             if (part == cu.object.end() || *part != "obj" || ++part == cu.object.end()
-                || *part != std::filesystem::path(sanitize(cu.packageName)))
+                || *part != std::filesystem::path(name_in_path(cu.packageName)))
                 return std::nullopt;
             return std::filesystem::path("obj") / it->second / cu.object.lexically_relative(
-                std::filesystem::path("obj") / sanitize(cu.packageName));
+                std::filesystem::path("obj") / name_in_path(cu.packageName));
         };
         for (auto& cu : plan.compileUnits)
             if (auto to = instance_object(cu)) {

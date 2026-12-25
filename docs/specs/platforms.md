@@ -77,7 +77,7 @@ plugin    = "build.mcpp"
 | `runner` | 字符串数组或表 | §10 |
 | `runners` | `<name> = [argv]` | 命名的设备动作,每个 argv 非空 |
 | `carrier` | 表或表的数组 | §11;每项的 `package`、`section`、`main` 三键都**必须**给出;`hosts` 为该项服务的 `<os>-<arch>`(省略:服务每一对);`build` 为载体程序的构建模型,缺省 `"row"`(每个 `<os>-<arch>` 一个程序,经平台的 hosted 安排构建),本 mcpp 不认识的模型的项被跳过并警告。**mcpp >= 2026.10.30.1**;更早的 mcpp 读到数组即拒绝,写数组的平台**必须**声明相应的 `mcpp` 下限 |
-| `interface` | 字符串数组 | 为本机程序生成映像库的接口的程序(SPEC-014 §6.1);`{request}` 为请求文件的路径。**契约,未实现** |
+| `interface` | 字符串数组 | 为本机程序生成映像库的接口的程序(SPEC-014 §6.1)及其词,其中一个为 `{request}`,即请求文件的路径。该程序在 `tools` 中指明时只为库的打包构建(mcpp >= 2026.12.26.1) |
 | `descriptor_keys` | 非空字符串数组 | 平台目标读取描述符的哪些按平台块及其顺序(第一个存在的块被读取),取值为 `linux`、`macosx`、`windows`、`android`、`ios`、`emscripten`、`openkal`、`none`;未声明时为目标行自己的键(§14)。**mcpp >= 2026.10.30.1** |
 | `plugin` | 字符串 | 只能为 `"build.mcpp"`:平台包自身的构建程序(SPEC-007)在平台阶段运行(§12);其他值拒绝 |
 | `universal` | 布尔 | 已弃用,不起作用(docs/51 的 `platform-universal`):打包的腿只是命令命名的目标(SPEC-014 §1.4);读到时写出提示。**mcpp >= 2026.10.30.1** |

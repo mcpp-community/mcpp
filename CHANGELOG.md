@@ -30,19 +30,29 @@
   after the system's, the system libraries and frameworks it links, and its interface macros with the values it
   was built with. Its manifest states, in `[distribution]`, its source and what each leg requires (SPEC-014
   §4.8, §4.9).
+- A program of Linux, macOS or Windows uses a library packed as openkal images: where a package has no leg of
+  the target, mcpp compiles the interface it carries and puts the images and their run-time into the program,
+  or beside it for `linkage = "shared"`. The project needs no toolchain of the images' target. A package is
+  used this way only on a system its interface is complete on (SPEC-014 §4.10).
+- `mcpp pack` makes that interface with the program the platform names (`[platform] interface`), and reports
+  for each system what it lacks. A library packed for such a target has both forms where none is stated
+  (SPEC-014 §1.1, §6.1; SPEC-013 §1.1).
+- `mcpp_metadata` beside `mcpp` in an index descriptor is what `[package.metadata]` is in a manifest.
 
 ### Changed
 
 - The index entry `mcpp emit xpkg` writes for a library package calls `xim.pkgindex.library` of the index with
   the leg each system is shown, and names in `deps` the C library's lower bound and the prebuilt package
   (`mcpp_prebuilt`) of each dependency (SPEC-014 §8.1).
-
 - `mcpp pack --linkage shared` of a `kind = "lib"` target writes its shared library; it changed only the
   dependencies' linkage. `--linkage static` of a library packs it for the build's target: the musl row that it
   stands for on Linux is a program's (SPEC-014 §1.1).
-
-### Changed
-
+- The shared library of a library package has the name that a build depending on the package gives it: a package
+  of a namespace packs `libacme_mathkit.so` where it packed `libmathkit.so`. A library packed over another one
+  names the file it was linked with, which the other's package did not hold. Archives, packages without a
+  namespace and a stated `soname` keep their names (SPEC-014 §4.8).
+- `mcpp why sysroot` and the build's report no longer name the platform's base package as used where another
+  supplier of a layer takes its place.
 - The AUR packages are published by [`mcpp-community/aur-publish`](https://github.com/mcpp-community/aur-publish),
   after a release, every six hours and on request; `tools/aur/` keeps the packages and their check, not a
   publisher of its own. `mcpp-bin` is unchanged. `mcpp-m` is published again: it builds a release from its
@@ -55,6 +65,8 @@
   is deprecated.
 - A library package carried only the first of its public header directories, and every file of it
   (SPEC-014 §4.8).
+- The licence of an index package whose archive unpacks into one directory is found there; every pack reported
+  such a package as having none (SPEC-014 §4.5.1).
 - A unit of an embedded dependency (`embed = true`) is cached as its embedder's (SPEC-001 §10). Its entry was
   that of the embedded package and did not state the flags the embedder's `flags` globs and features give the
   unit, so a build that changed them was served objects compiled with the earlier ones.

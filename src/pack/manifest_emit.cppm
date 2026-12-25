@@ -107,6 +107,10 @@ struct PackageDoc {
     bool        targetShared = false;
 
     std::vector<PackageLeg> legs;
+    // The interface by which programs of a system use the images (SPEC-014 §6.1),
+    // and the images it adds (package-relative), with their digests.
+    std::optional<mcpp::manifest::Distribution::Interface> interface;
+    std::vector<std::pair<std::string, std::string>>       interfaceImages;
     // Raw `[dependencies]` keys as the producer wrote them, paired with the
     // version. Path/git deps are the caller's to drop — they are local-only
     // and cannot be resolved by anyone downstream.
@@ -126,15 +130,15 @@ std::string cfg_predicate_for(std::string_view triple, std::string_view cxxAbi =
 
 std::string emit_package_manifest(const PackageDoc& doc);
 
-// Whether `-l<linkName>` finds the shared library `file` when it is linked.
-// A platform that names its shared libraries another way (`libx.okso`) has
-// them linked by file.
-bool found_by_name(std::string_view file, std::string_view linkName);
+// A dependency's key, its dots kept as the separators they are: `compat.cfg`
+// is the namespace and the name, and `"compat.cfg"` the deprecated spelling.
+std::string dependency_key(std::string_view key);
 
 } // namespace mcpp::pack
 
 module :private;
 
+import mcpp.build.linked_files;
 import mcpp.libs.toml;   // a generated manifest quotes its keys (mcpp#911 B1)
 
 namespace mcpp::pack {
@@ -146,21 +150,6 @@ std::string join_quoted(const std::vector<std::string>& v) {
     for (std::size_t i = 0; i < v.size(); ++i) {
         if (i) out += ", ";
         out += mcpp::libs::toml::escape_string(v[i]);
-    }
-    return out;
-}
-
-// A dependency's key, its dots kept as the separators they are: `compat.cfg`
-// is the namespace and the name, and `"compat.cfg"` the deprecated spelling.
-std::string dependency_key(std::string_view key) {
-    std::string out;
-    for (auto const part : std::views::split(key, '.')) {
-        const std::string_view segment(part.begin(), part.end());
-        const bool bare = !segment.empty() && std::ranges::all_of(segment, [](unsigned char c) {
-            return std::isalnum(c) || c == '_' || c == '-';
-        });
-        if (!out.empty()) out += '.';
-        out += bare ? std::string(segment) : mcpp::libs::toml::escape_string(segment);
     }
     return out;
 }
@@ -238,12 +227,38 @@ void emit_distribution(std::string& o, const PackageDoc& doc) {
         o += std::format("built    = {}\n", mcpp::libs::toml::escape_string(built));
         o += std::format("requires = [{}]\n", join_quoted(ranges));
     }
+    if (!doc.interface) return;
+    auto const& in = *doc.interface;
+    auto list = [&](std::string_view key, const std::vector<std::string>& values) {
+        if (!values.empty()) o += std::format("{:<12} = [{}]\n", key, join_quoted(values));
+    };
+    o += std::format("\n[distribution.interface]\nleg          = {}\n", mcpp::libs::toml::escape_string(in.leg));
+    list("include_dirs", in.includeDirs);
+    list("sources", in.sources);
+    list("modules", in.modules);
+    list("images", in.images);
+    o += std::format("carrier      = {{ name = {}, version = {}, features = [{}] }}\n",
+                     mcpp::libs::toml::escape_string(in.carrierName),
+                     mcpp::libs::toml::escape_string(in.carrierVersion), join_quoted(in.carrierFeatures));
+    o += std::format("complete_on  = [{}]\n", join_quoted(in.completeOn));
+    list("compilers", in.compilers);
 }
 
 } // namespace
 
-bool found_by_name(std::string_view file, std::string_view linkName) {
-    return file == std::format("lib{}.so", linkName) || file == std::format("lib{}.dylib", linkName);
+// A dependency's key, its dots kept as the separators they are: `compat.cfg`
+// is the namespace and the name, and `"compat.cfg"` the deprecated spelling.
+std::string dependency_key(std::string_view key) {
+    std::string out;
+    for (auto const part : std::views::split(key, '.')) {
+        const std::string_view segment(part.begin(), part.end());
+        const bool bare = !segment.empty() && std::ranges::all_of(segment, [](unsigned char c) {
+            return std::isalnum(c) || c == '_' || c == '-';
+        });
+        if (!out.empty()) out += '.';
+        out += bare ? std::string(segment) : mcpp::libs::toml::escape_string(segment);
+    }
+    return out;
 }
 
 std::string cfg_predicate_for(std::string_view triple, std::string_view cxxAbi) {
@@ -358,7 +373,7 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         // A shared library that `-l<name>` does not find (`lib<name>.okso`) is
         // named by its file, in both forms.
         const bool byFile = leg.shared && leg.linkFile == leg.libFile
-                         && !found_by_name(leg.libFile, leg.linkName);
+                         && !mcpp::build::found_by_name(leg.libFile, leg.linkName);
         o += std::format("ldflags = [\"-Llib/{}\", {}\"-l{}\"{}{}]\n\n",
                          leg.dir,
                          peGnuShared ? "\"-Wl,-Bdynamic\", " : "",
@@ -449,6 +464,11 @@ std::string emit_package_manifest(const PackageDoc& doc) {
                          mcpp::libs::toml::escape_string(std::format("mcpp-pack {}", doc.builtBy)));
         o += std::format("digest     = {}\n\n", mcpp::libs::toml::escape_string(digest));
     }
+    for (auto const& [path, digest] : doc.interfaceImages)
+        o += std::format("[[runtime.artifacts]]\nrole       = \"interface-image\"\npath       = {}\n"
+                         "provenance = {}\ndigest     = {}\n\n", mcpp::libs::toml::escape_string(path),
+                         mcpp::libs::toml::escape_string(std::format("mcpp-pack {}", doc.builtBy)),
+                         mcpp::libs::toml::escape_string(digest));
     emit_distribution(o, doc);
     return o;
 }

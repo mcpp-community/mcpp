@@ -35,6 +35,7 @@ export module mcpp.pack.library;
 import std;
 import mcpp.pack.strip;
 import mcpp.pack.compress;
+import mcpp.pack.image_interface;
 import mcpp.manifest;
 import mcpplibs.os.platform;
 
@@ -126,6 +127,8 @@ struct LibraryPackPlan {
     // absolute, in the order a source consumer gets them.
     std::vector<std::filesystem::path> includeDirs;
     std::vector<std::filesystem::path> includeDirsAfter;
+    // The package's translation units, absolute (`header_files`).
+    std::vector<std::filesystem::path> units;
     // The interface macros with the value each was built with, per leg.
     std::vector<std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>>> defines;
     // What the package was made from (SPEC-014 §4.9): `namespace.name@version`,
@@ -169,12 +172,30 @@ struct LibraryPackPlan {
     std::vector<std::string>           descriptions{"pkg-config", "cps"};
     std::map<std::string, std::string> dependencyNames;
     std::set<std::string>              privateDependencies;
+
+    // THE INTERFACE FOR PROGRAMS OF A SYSTEM (SPEC-014 §6.1), made once the
+    // package lies in the stage with its manifest; unset where no leg's platform
+    // names a program for it. The legs are the library's side of it, one image for
+    // each leg of the library's. Nothing: none could be made of a package that asks
+    // for none, which was said.
+    struct Interface {
+        ImageInterface          made;
+        std::vector<LibraryLeg> library;
+    };
+    std::function<std::expected<std::optional<Interface>, std::string>()> interface;
 };
 
 // The name a package's pkg-config description has: `<namespace>.<name>`, or
 // `<name>` without a namespace. The view of an environment is one flat
 // namespace, so two packages of one name under two namespaces do not collide.
 std::string package_identity(std::string_view ns, std::string_view name);
+
+// The files a public header directory gives, relative to it and sorted: all of them, or, where the directory is
+// source, its headers and the files they include. It is source where it is the package's root or one of the
+// package's `units` lies in it, as in an index package whose headers lie beside its sources.
+std::vector<std::filesystem::path> header_files(const std::filesystem::path& dir,
+                                                const std::filesystem::path& projectRoot,
+                                                std::span<const std::filesystem::path> units);
 
 // NOT `Error`. `mcpp.pack` already exports a `mcpp::pack::Error`, and a name
 // can only be attached to one module — clang rejects the second outright
@@ -222,6 +243,7 @@ import mcpp.source_kind;   // builtin_extension_table — what needs no declarin
 import mcpp.pack.zip;
 import mcpp.pack.distribution;
 import mcpp.build.command_line;
+import mcpp.build.linked_files;
 import mcpp.run;
 import mcpp.ui;
 import mcpp.diag;
@@ -302,10 +324,9 @@ std::optional<std::filesystem::path> included_file(const std::filesystem::path& 
     return std::nullopt;
 }
 
-// What a header directory that is the source root gives: its headers and the
-// files they include, never its translation units, the build directory or a
-// hidden one.
-std::vector<std::filesystem::path> root_headers(const std::filesystem::path& root) {
+// What a header directory that is source gives: its headers and the files they
+// include, never its translation units, the build directory or a hidden one.
+std::vector<std::filesystem::path> source_headers(const std::filesystem::path& root) {
     std::vector<std::filesystem::path> queue;
     for (auto const& file : walk(root)) {
         const auto top = *file.begin();
@@ -332,7 +353,7 @@ stage_headers(const LibraryPackPlan& plan, const std::vector<std::filesystem::pa
     bool distinct = true;
     for (auto const& dir : dirs) {
         if (!std::filesystem::is_directory(dir, ec)) continue;
-        auto files = mcpp::libs::path_identity::same(dir, plan.projectRoot) ? root_headers(dir) : walk(dir);
+        auto files = header_files(dir, plan.projectRoot, plan.units);
         if (files.empty()) continue;
         for (auto const& file : files) distinct = names.insert(file).second && distinct;
         found.emplace_back(dir, std::move(files));
@@ -384,8 +405,249 @@ std::string package_identity(std::string_view ns, std::string_view name) {
     return ns.empty() ? std::string(name) : std::format("{}.{}", ns, name);
 }
 
+std::vector<std::filesystem::path> header_files(const std::filesystem::path& dir,
+                                                const std::filesystem::path& projectRoot,
+                                                std::span<const std::filesystem::path> units) {
+    namespace pid = mcpp::libs::path_identity;
+    pid::Relatives ways;
+    const bool source = pid::same(dir, projectRoot)
+        || std::ranges::any_of(units, [&](auto const& unit) { return ways.beneath(unit, dir).has_value(); });
+    return source ? source_headers(dir) : walk(dir);
+}
+
+namespace {
+
+// One leg's library in the stage, as the package carries it.
+std::expected<PackageLeg, LibraryPackError> stage_leg(const LibraryPackPlan& plan, const LibraryLeg& leg) {
+    std::error_code ec;
+    if (!std::filesystem::exists(leg.artifact, ec)) {
+        return std::unexpected(LibraryPackError{ std::format(
+            "the build for '{}' produced no artifact at '{}'",
+            leg.triple, leg.artifact.string()) });
+    }
+    auto name = leg.artifact.filename().string();
+    auto dst  = plan.stagingRoot / leg.files() / name;
+    // A sealed image cannot be stripped: what is stripped is the link's
+    // output, sealed again after step 4.
+    const bool reseal = plan.strip && static_cast<bool>(leg.seal);
+    if (auto r = copy_into(reseal ? leg.unsealed : leg.artifact, dst); !r)
+        return std::unexpected(r.error());
+
+    // The import library travels beside the .dll, and it is what the emitted
+    // manifest names as the link input. Refused rather than skipped when
+    // missing: a PE shared package without one links for nobody, and finding
+    // that out at the consumer's link step points at the consumer.
+    std::string linkFile = name;
+    if (!leg.importLibrary.empty()) {
+        if (!std::filesystem::exists(leg.importLibrary, ec)) {
+            return std::unexpected(LibraryPackError{ std::format(
+                "the build for '{}' produced no import library at '{}'.\n"
+                "  A PE shared library is two files, and consumers link the "
+                "second one — shipping only the .dll gives a package no "
+                "linker can use.",
+                leg.triple, leg.importLibrary.string()) });
+        }
+        linkFile = leg.importLibrary.filename().string();
+        if (auto r = copy_into(leg.importLibrary, dst.parent_path() / linkFile); !r)
+            return std::unexpected(r.error());
+    }
+
+    // Delete the objects of the units published as source. The consumer
+    // compiles those itself; leaving them in the archive means two
+    // definitions of the module initialiser, resolved by link order.
+    // No archiver but objects to drop would leave the published interface's
+    // objects inside the archive — two definitions of the module
+    // initialiser, resolved by link order. Skipping that quietly is the
+    // exact failure class this feature exists to remove, so it is refused.
+    if (!leg.shared && !plan.dropObjects.empty() && leg.archiveTool.empty()) {
+        return std::unexpected(LibraryPackError{ std::format(
+            "no archiver was resolved for {}, so the published interface's "
+            "objects cannot be removed from '{}'.\n"
+            "  Shipping them leaves two definitions of each published "
+            "module's initialiser in the consumer's link.",
+            leg.triple, name) });
+    }
+    if (!leg.shared && !plan.dropObjects.empty()) {
+        const auto argv = archive_remove_command(
+            leg.archiveTool, dst, plan.dropObjects,
+            leg.removeArg, leg.removeArchiveFirst);
+        const auto cmd = mcpp::build::command_line::display(argv);
+        auto r = mcpp::run::execute(argv);
+        if (r.exit_code != 0) {
+            return std::unexpected(LibraryPackError{ std::format(
+                "cannot drop published interface objects from '{}' (rc={}).\n"
+                "  command: {}\n"
+                "  output : {}\n"
+                "  Leaving them in would give the consumer two definitions of "
+                "each published module's initialiser.",
+                dst.string(), r.exit_code, cmd, r.output) });
+        }
+    }
+
+    // ── THE ORDER, AND IT IS NOT FREE ─────────────────────────────
+    //
+    // Four steps change the artifact's bytes and one records them. They
+    // are written here, once, because every one of them is a way to ship
+    // a package whose manifest describes a file that is not the one in the
+    // archive:
+    //
+    //   1. copy            (above)
+    //   2. drop objects    (above) — changes the archive's members
+    //   3. relocate        — remove the build machine's loader paths
+    //   4. strip           — remove debug info (and separate it)
+    //   5. soname alias    — a symlink to, or a COPY OF, the FINAL file
+    //   6. digest          — the package's evidence, over the final bytes
+    //
+    // 5 after 3–4 is the one that used to be wrong in a way nothing could
+    // see: the alias' copy fallback read `leg.artifact` (the BUILD tree's
+    // file), which was byte-identical only because nothing here modified
+    // anything. With 3 and 4 in place it would ship an unrelocated,
+    // unstripped library under the exact name the loader asks for — and
+    // only on the machines where `create_symlink` fails, which is where
+    // nobody looks.
+
+    // 3. The build machine does not travel. See mcpp.pack.relocate for why
+    //    this removes the tag rather than rewriting it to `$ORIGIN`.
+    {
+        auto r = mcpp::pack::relocate::strip_search_paths(dst);
+        if (!r) return std::unexpected(LibraryPackError{ std::format(
+            "cannot make '{}' relocatable: {}", dst.string(), r.error()) });
+        using O = mcpp::pack::relocate::Outcome;
+        if (r->outcome == O::Removed) {
+            std::string what;
+            for (auto const& p : r->paths) { if (!what.empty()) what += " "; what += p; }
+            mcpp::ui::status("Relocated",
+                std::format("{} ({} dropped from the loader search path)",
+                            name, what.empty() ? std::string("build-machine paths") : what));
+        } else if (r->outcome == O::Reported && !r->paths.empty()) {
+            // Mach-O: read, not rewritten. Saying nothing here would let a
+            // `.dylib` carry the publisher's LC_RPATH into a package while
+            // the ELF leg beside it is clean.
+            std::string what;
+            for (auto const& p : r->paths) { if (!what.empty()) what += ", "; what += p; }
+            mcpp::diag::warning("pack", std::format(
+                "{} carries LC_RPATH entries that mcpp does not yet rewrite: {}\n"
+                "  If any of them names a directory on THIS machine, the package is "
+                "not relocatable. Remove it with `install_name_tool -delete_rpath "
+                "<path> <file>` before publishing.", name, what));
+        } else if (r->outcome == O::Unanalysed) {
+            mcpp::diag::warning("pack", std::format(
+                "{} could not be checked for build-machine loader paths: {}",
+                name, r->note));
+        }
+    }
+
+    // 4. Debug information does not travel either — unless asked.
+    if (plan.strip) {
+        // A sealed leg is stripped as a program is: the link's output
+        // holds relocation records its seal discards, and
+        // `--strip-unneeded` keeps every symbol they name.
+        const auto shape = reseal     ? mcpp::pack::ArtifactShape::Executable
+                         : leg.shared ? mcpp::pack::ArtifactShape::SharedLibrary
+                                      : mcpp::pack::ArtifactShape::StaticArchive;
+        // PER LEG, mirroring `lib/<triple>/`. A fat package's legs share an
+        // artifact NAME — `libmathkit-shared.so` for both the gnu and the
+        // musl leg is the normal case, not a corner one — so a flat debug
+        // directory would have the second leg overwrite the first, and the
+        // first artifact's `.gnu_debuglink` would then resolve to the other
+        // target's symbols. Silently.
+        const auto legDebugDir = plan.debugDir.empty()
+            ? std::filesystem::path{} : plan.debugDir / leg.dir / (leg.beside ? "shared" : "");
+        auto r = mcpp::pack::strip_artifact(dst, shape, leg.stripTools, legDebugDir);
+        if (!r) return std::unexpected(LibraryPackError{ r.error() });
+        if (r->outcome == mcpp::pack::StripOutcome::Stripped) {
+            mcpp::ui::status("Stripped", std::format("{}  {} → {} bytes{}",
+                name, r->before, r->after,
+                r->debugFile.empty() ? std::string{}
+                                     : std::format("  (debug: {})",
+                                                   r->debugFile.filename().string())));
+        }
+        // The IMPORT LIBRARY is deliberately not stripped: it is an archive
+        // of linker stubs with no debug information to remove, and dh_strip
+        // makes the same exclusion.
+    }
+    if (reseal)
+        if (auto r = leg.seal(dst); !r) return std::unexpected(LibraryPackError{ r.error() });
+
+    // 5. A shared library needs BOTH of its names present.
+    //
+    // `-lmathkit-shared` resolves `libmathkit-shared.so` at link time, but
+    // the object records `SONAME libmathkit.so.1`, and that is the name the
+    // loader asks for. Ship only the built file and the consumer links,
+    // then fails to start — mcpp's own runtime-closure check reports
+    // "libmathkit.so.1 not found on the search path this artifact will
+    // actually use", which is how this was caught.
+    //
+    // A symlink is what a distribution ships; a copy is the fallback for
+    // filesystems (and archives) that cannot carry one — and it copies
+    // `dst`, never `leg.artifact`. See the order note above.
+    if (leg.shared && !leg.soname.empty() && leg.soname != name) {
+        auto alias = dst.parent_path() / leg.soname;
+        std::error_code linkEc;
+        std::filesystem::remove(alias, linkEc);
+        std::filesystem::create_symlink(name, alias, linkEc);
+        if (linkEc)
+            if (auto r = copy_into(dst, alias); !r) return std::unexpected(r.error());
+    }
+
+    // 6. Evidence, over the bytes that actually ship.
+    return PackageLeg{
+        .triple   = leg.triple,
+        .dir      = leg.dir,
+        .beside   = leg.beside,
+        .cxxAbi   = leg.cxxAbi,
+        .libFile  = leg.beside ? "shared/" + name : name,
+        .linkFile = leg.beside ? "shared/" + linkFile : linkFile,
+        .linkName = leg.linkName,
+        .abiTag   = leg.abiTag,
+        .digest   = file_digest(dst),
+        .buildKey = leg.buildKey,
+        .shared   = leg.shared,
+        .systemLibs = leg.systemLibs,
+        .frameworks = leg.frameworks,
+        .built      = leg.built,
+        .ranges     = leg.ranges,
+    };
+}
+
+// The digest of every file below `dir` of the stage.
+std::string directory_digest(const std::filesystem::path& root, const std::filesystem::path& dir) {
+    std::vector<std::filesystem::path> files;
+    for (auto const& rel : walk(root / dir)) files.push_back(root / dir / rel);
+    return interface_set_digest(files);
+}
+
+std::expected<void, LibraryPackError> write_manifest(const std::filesystem::path& file, const PackageDoc& doc) {
+    if (!(std::ofstream(file, std::ios::binary) << emit_package_manifest(doc)).flush())
+        return std::unexpected(LibraryPackError{ std::format("cannot write '{}'", file.string()) });
+    return {};
+}
+
+// What programs of a system use the package's images by, in the stage and in `doc`.
+std::expected<std::optional<ImageInterface>, LibraryPackError>
+stage_interface(const LibraryPackPlan& plan, PackageDoc& doc) {
+    auto made = plan.interface();
+    if (!made) return std::unexpected(LibraryPackError{ made.error() });
+    if (!*made) return std::nullopt;
+    auto& in = **made;
+    auto& stated = in.made.stated;
+    std::vector<std::string> added;
+    for (auto const& side : in.library) {
+        auto staged = stage_leg(plan, side);
+        if (!staged) return std::unexpected(staged.error());
+        doc.interfaceImages.push_back({ std::format("lib/{}/{}", staged->dir, staged->libFile), staged->digest });
+        if (!std::ranges::contains(added, staged->libFile)) added.push_back(staged->libFile);
+    }
+    // The library's side is opened first: it needs the library.
+    stated.images.insert_range(stated.images.begin(), added);
+    doc.interface = stated;
+    doc.interfaceDigests.push_back({ std::string(kInterfaceDirectory),
+                                     directory_digest(plan.stagingRoot, kInterfaceDirectory) });
+    return std::move(in.made);
+}
+
 std::expected<std::filesystem::path, LibraryPackError>
-run_library_pack(const LibraryPackPlan& plan)
+write_package(const LibraryPackPlan& plan)
 {
     std::error_code ec;
     // The staging root and its sibling manifest are one staged set. A pack
@@ -441,194 +703,9 @@ run_library_pack(const LibraryPackPlan& plan)
     // ── lib/<triple>/ ─────────────────────────────────────────────────
     std::vector<PackageLeg> docLegs;
     for (auto const& leg : plan.legs) {
-        if (!std::filesystem::exists(leg.artifact, ec)) {
-            return std::unexpected(LibraryPackError{ std::format(
-                "the build for '{}' produced no artifact at '{}'",
-                leg.triple, leg.artifact.string()) });
-        }
-        auto name = leg.artifact.filename().string();
-        auto dst  = plan.stagingRoot / leg.files() / name;
-        // A sealed image cannot be stripped: what is stripped is the link's
-        // output, sealed again after step 4.
-        const bool reseal = plan.strip && static_cast<bool>(leg.seal);
-        if (auto r = copy_into(reseal ? leg.unsealed : leg.artifact, dst); !r)
-            return std::unexpected(r.error());
-
-        // The import library travels beside the .dll, and it is what the emitted
-        // manifest names as the link input. Refused rather than skipped when
-        // missing: a PE shared package without one links for nobody, and finding
-        // that out at the consumer's link step points at the consumer.
-        std::string linkFile = name;
-        if (!leg.importLibrary.empty()) {
-            if (!std::filesystem::exists(leg.importLibrary, ec)) {
-                return std::unexpected(LibraryPackError{ std::format(
-                    "the build for '{}' produced no import library at '{}'.\n"
-                    "  A PE shared library is two files, and consumers link the "
-                    "second one — shipping only the .dll gives a package no "
-                    "linker can use.",
-                    leg.triple, leg.importLibrary.string()) });
-            }
-            linkFile = leg.importLibrary.filename().string();
-            if (auto r = copy_into(leg.importLibrary, dst.parent_path() / linkFile); !r)
-                return std::unexpected(r.error());
-        }
-
-        // Delete the objects of the units published as source. The consumer
-        // compiles those itself; leaving them in the archive means two
-        // definitions of the module initialiser, resolved by link order.
-        // No archiver but objects to drop would leave the published interface's
-        // objects inside the archive — two definitions of the module
-        // initialiser, resolved by link order. Skipping that quietly is the
-        // exact failure class this feature exists to remove, so it is refused.
-        if (!leg.shared && !plan.dropObjects.empty() && leg.archiveTool.empty()) {
-            return std::unexpected(LibraryPackError{ std::format(
-                "no archiver was resolved for {}, so the published interface's "
-                "objects cannot be removed from '{}'.\n"
-                "  Shipping them leaves two definitions of each published "
-                "module's initialiser in the consumer's link.",
-                leg.triple, name) });
-        }
-        if (!leg.shared && !plan.dropObjects.empty()) {
-            const auto argv = archive_remove_command(
-                leg.archiveTool, dst, plan.dropObjects,
-                leg.removeArg, leg.removeArchiveFirst);
-            const auto cmd = mcpp::build::command_line::display(argv);
-            auto r = mcpp::run::execute(argv);
-            if (r.exit_code != 0) {
-                return std::unexpected(LibraryPackError{ std::format(
-                    "cannot drop published interface objects from '{}' (rc={}).\n"
-                    "  command: {}\n"
-                    "  output : {}\n"
-                    "  Leaving them in would give the consumer two definitions of "
-                    "each published module's initialiser.",
-                    dst.string(), r.exit_code, cmd, r.output) });
-            }
-        }
-
-        // ── THE ORDER, AND IT IS NOT FREE ─────────────────────────────
-        //
-        // Four steps change the artifact's bytes and one records them. They
-        // are written here, once, because every one of them is a way to ship
-        // a package whose manifest describes a file that is not the one in the
-        // archive:
-        //
-        //   1. copy            (above)
-        //   2. drop objects    (above) — changes the archive's members
-        //   3. relocate        — remove the build machine's loader paths
-        //   4. strip           — remove debug info (and separate it)
-        //   5. soname alias    — a symlink to, or a COPY OF, the FINAL file
-        //   6. digest          — the package's evidence, over the final bytes
-        //
-        // 5 after 3–4 is the one that used to be wrong in a way nothing could
-        // see: the alias' copy fallback read `leg.artifact` (the BUILD tree's
-        // file), which was byte-identical only because nothing here modified
-        // anything. With 3 and 4 in place it would ship an unrelocated,
-        // unstripped library under the exact name the loader asks for — and
-        // only on the machines where `create_symlink` fails, which is where
-        // nobody looks.
-
-        // 3. The build machine does not travel. See mcpp.pack.relocate for why
-        //    this removes the tag rather than rewriting it to `$ORIGIN`.
-        {
-            auto r = mcpp::pack::relocate::strip_search_paths(dst);
-            if (!r) return std::unexpected(LibraryPackError{ std::format(
-                "cannot make '{}' relocatable: {}", dst.string(), r.error()) });
-            using O = mcpp::pack::relocate::Outcome;
-            if (r->outcome == O::Removed) {
-                std::string what;
-                for (auto const& p : r->paths) { if (!what.empty()) what += " "; what += p; }
-                mcpp::ui::status("Relocated",
-                    std::format("{} ({} dropped from the loader search path)",
-                                name, what.empty() ? std::string("build-machine paths") : what));
-            } else if (r->outcome == O::Reported && !r->paths.empty()) {
-                // Mach-O: read, not rewritten. Saying nothing here would let a
-                // `.dylib` carry the publisher's LC_RPATH into a package while
-                // the ELF leg beside it is clean.
-                std::string what;
-                for (auto const& p : r->paths) { if (!what.empty()) what += ", "; what += p; }
-                mcpp::diag::warning("pack", std::format(
-                    "{} carries LC_RPATH entries that mcpp does not yet rewrite: {}\n"
-                    "  If any of them names a directory on THIS machine, the package is "
-                    "not relocatable. Remove it with `install_name_tool -delete_rpath "
-                    "<path> <file>` before publishing.", name, what));
-            } else if (r->outcome == O::Unanalysed) {
-                mcpp::diag::warning("pack", std::format(
-                    "{} could not be checked for build-machine loader paths: {}",
-                    name, r->note));
-            }
-        }
-
-        // 4. Debug information does not travel either — unless asked.
-        if (plan.strip) {
-            // A sealed leg is stripped as a program is: the link's output
-            // holds relocation records its seal discards, and
-            // `--strip-unneeded` keeps every symbol they name.
-            const auto shape = reseal     ? mcpp::pack::ArtifactShape::Executable
-                             : leg.shared ? mcpp::pack::ArtifactShape::SharedLibrary
-                                          : mcpp::pack::ArtifactShape::StaticArchive;
-            // PER LEG, mirroring `lib/<triple>/`. A fat package's legs share an
-            // artifact NAME — `libmathkit-shared.so` for both the gnu and the
-            // musl leg is the normal case, not a corner one — so a flat debug
-            // directory would have the second leg overwrite the first, and the
-            // first artifact's `.gnu_debuglink` would then resolve to the other
-            // target's symbols. Silently.
-            const auto legDebugDir = plan.debugDir.empty()
-                ? std::filesystem::path{} : plan.debugDir / leg.dir / (leg.beside ? "shared" : "");
-            auto r = mcpp::pack::strip_artifact(dst, shape, leg.stripTools, legDebugDir);
-            if (!r) return std::unexpected(LibraryPackError{ r.error() });
-            if (r->outcome == mcpp::pack::StripOutcome::Stripped) {
-                mcpp::ui::status("Stripped", std::format("{}  {} → {} bytes{}",
-                    name, r->before, r->after,
-                    r->debugFile.empty() ? std::string{}
-                                         : std::format("  (debug: {})",
-                                                       r->debugFile.filename().string())));
-            }
-            // The IMPORT LIBRARY is deliberately not stripped: it is an archive
-            // of linker stubs with no debug information to remove, and dh_strip
-            // makes the same exclusion.
-        }
-        if (reseal)
-            if (auto r = leg.seal(dst); !r) return std::unexpected(LibraryPackError{ r.error() });
-
-        // 5. A shared library needs BOTH of its names present.
-        //
-        // `-lmathkit-shared` resolves `libmathkit-shared.so` at link time, but
-        // the object records `SONAME libmathkit.so.1`, and that is the name the
-        // loader asks for. Ship only the built file and the consumer links,
-        // then fails to start — mcpp's own runtime-closure check reports
-        // "libmathkit.so.1 not found on the search path this artifact will
-        // actually use", which is how this was caught.
-        //
-        // A symlink is what a distribution ships; a copy is the fallback for
-        // filesystems (and archives) that cannot carry one — and it copies
-        // `dst`, never `leg.artifact`. See the order note above.
-        if (leg.shared && !leg.soname.empty() && leg.soname != name) {
-            auto alias = dst.parent_path() / leg.soname;
-            std::error_code linkEc;
-            std::filesystem::remove(alias, linkEc);
-            std::filesystem::create_symlink(name, alias, linkEc);
-            if (linkEc)
-                if (auto r = copy_into(dst, alias); !r) return std::unexpected(r.error());
-        }
-
-        // 6. Evidence, over the bytes that actually ship.
-        docLegs.push_back(PackageLeg{
-            .triple   = leg.triple,
-            .dir      = leg.dir,
-            .beside   = leg.beside,
-            .cxxAbi   = leg.cxxAbi,
-            .libFile  = leg.beside ? "shared/" + name : name,
-            .linkFile = leg.beside ? "shared/" + linkFile : linkFile,
-            .linkName = leg.linkName,
-            .abiTag   = leg.abiTag,
-            .digest   = file_digest(dst),
-            .buildKey = leg.buildKey,
-            .shared   = leg.shared,
-            .systemLibs = leg.systemLibs,
-            .frameworks = leg.frameworks,
-            .built      = leg.built,
-            .ranges     = leg.ranges,
-        });
+        auto staged = stage_leg(plan, leg);
+        if (!staged) return std::unexpected(staged.error());
+        docLegs.push_back(std::move(*staged));
     }
 
     // ── extras ────────────────────────────────────────────────────────
@@ -656,8 +733,8 @@ run_library_pack(const LibraryPackPlan& plan)
     }
 
     // ── mcpp.toml ─────────────────────────────────────────────────────
+    PackageDoc doc;
     {
-        PackageDoc doc;
         doc.namespace_      = plan.namespace_;
         doc.name            = plan.packageName;
         doc.version         = plan.packageVersion;
@@ -685,11 +762,7 @@ run_library_pack(const LibraryPackPlan& plan)
         } else {
             auto all = doc.includeDirs;
             all.insert(all.end(), doc.includeDirsAfter.begin(), doc.includeDirsAfter.end());
-            for (auto const& dir : all) {
-                std::vector<std::filesystem::path> files;
-                for (auto const& rel : walk(plan.stagingRoot / dir)) files.push_back(plan.stagingRoot / dir / rel);
-                doc.interfaceDigests.push_back({dir, interface_set_digest(files)});
-            }
+            for (auto const& dir : all) doc.interfaceDigests.push_back({dir, directory_digest(plan.stagingRoot, dir)});
         }
         doc.source       = plan.source;
         doc.sourceSha256 = plan.sourceSha256;
@@ -703,10 +776,16 @@ run_library_pack(const LibraryPackPlan& plan)
         doc.legs            = std::move(docLegs);
         doc.dependencies    = plan.dependencies;
 
-        std::ofstream os(plan.stagingRoot / "mcpp.toml", std::ios::binary);
-        if (!os) return std::unexpected(LibraryPackError{ std::format(
-            "cannot write '{}'", (plan.stagingRoot / "mcpp.toml").string()) });
-        os << emit_package_manifest(doc);
+        if (auto r = write_manifest(plan.stagingRoot / "mcpp.toml", doc); !r) return std::unexpected(r.error());
+    }
+
+    // ── the interface for programs of a system ────────────────────────
+    std::optional<ImageInterface> images;
+    if (plan.interface) {
+        auto made = stage_interface(plan, doc);
+        if (!made) return std::unexpected(made.error());
+        images = std::move(*made);
+        if (auto r = write_manifest(plan.stagingRoot / "mcpp.toml", doc); !r) return std::unexpected(r.error());
     }
 
     // ── for other build systems (design 2026-11-27 §3.3.3, §3.12) ─────
@@ -730,6 +809,8 @@ run_library_pack(const LibraryPackPlan& plan)
         for (auto const& leg : plan.legs)
             if (leg.dir != leg.triple && !std::ranges::contains(pkg.splitLegs, leg.triple))
                 pkg.splitLegs.push_back(leg.triple);
+        if (images) pkg.interface = { doc.interface->leg, doc.interface->completeOn, std::move(images->missing),
+                                      std::move(images->leftOut) };
         for (auto const& rel : walk(plan.stagingRoot)) {
             const auto path = rel.generic_string();
             auto parts = rel.begin();
@@ -739,7 +820,7 @@ run_library_pack(const LibraryPackPlan& plan)
                 const bool description = path.find("/pkgconfig/") != std::string::npos
                                       || path.find("/cps/") != std::string::npos;
                 stated.role[path] = description ? "metadata" : "library";
-            } else if (path.starts_with("include") || path.starts_with("interface/")) {
+            } else if (path.starts_with("include") || path.starts_with("interface")) {
                 stated.role[path] = "interface";
             } else {
                 stated.role[path] = "metadata";
@@ -782,6 +863,18 @@ run_library_pack(const LibraryPackPlan& plan)
             return std::unexpected(LibraryPackError{ r.error() });
     }
     return plan.archivePath;
+}
+
+} // namespace
+
+std::expected<std::filesystem::path, LibraryPackError>
+run_library_pack(const LibraryPackPlan& plan)
+{
+    auto out = write_package(plan);
+    // The next pack that names this place (`-o`) would take a tree without its description for someone else's.
+    std::error_code ec;
+    if (!out) std::filesystem::remove_all(plan.stagingRoot, ec);
+    return out;
 }
 
 } // namespace mcpp::pack
@@ -836,7 +929,7 @@ std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
     for (auto const& [macro, value] : definitions(plan))
         cflags += value ? std::format(" -D{}={}", macro, *value) : std::format(" -D{}", macro);
     const auto file = leg.artifact.filename().string();
-    const auto linked = leg.shared && leg.importLibrary.empty() && !found_by_name(file, leg.linkName)
+    const auto linked = leg.shared && leg.importLibrary.empty() && !mcpp::build::found_by_name(file, leg.linkName)
                       ? ":" + file : leg.linkName;
     // The file lies in `lib/<dir>/pkgconfig/`, two levels and one per segment
     // of the leg's directory below the package.

@@ -256,7 +256,7 @@ static void lock_version_entries(PrepareState& state, mcpp::lockfile::Lockfile& 
         // The platform's packages say so (SPEC-013 §15.1).
         const auto qualified = mcpp::pm::compat::qualified_name(
             key.ns.empty() ? std::string(mcpp::pm::kDefaultNamespace) : key.ns, key.shortName);
-        if (state.platform.active
+        if ((state.platform.active || !state.usedImages.empty())
             && (state.platformInjected.contains(qualified) || !projectReaches.contains(qualified)))
             lp.origin = "platform";
         // One entry per identity: a dependency declared by the root and by

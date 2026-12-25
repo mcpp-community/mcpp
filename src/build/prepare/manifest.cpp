@@ -69,6 +69,16 @@ refuse_unknown_capability(const mcpp::manifest::Manifest& m,
             : why.error()));
 }
 
+// The library asked for in its shared form is one, and each shared library has
+// the name it has in a graph that depends on the package (SPEC-014 §4.8).
+void take_library_package_form(mcpp::manifest::Manifest& m, const BuildOverrides& overrides) {
+    using enum mcpp::manifest::Target::Kind;
+    for (auto& t : m.targets) {
+        if (t.name == overrides.shared_target && t.kind == Library) t.kind = SharedLibrary;
+        if (overrides.library_package && t.kind == SharedLibrary) t.libraryWord = library_word(m, t);
+    }
+}
+
 // The schema warnings of a manifest the author is looking at, and its cfg()
 // sections that cannot apply. Under --strict they become errors -- same policy
 // as the feature/platform schema checks.
@@ -695,9 +705,7 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
     // takes them when it is loaded (graph.cpp).
     if (!state.workspacePlan())
         for (auto& t : state.extraTargets) state.m->targets.push_back(t);
-    for (auto& t : state.m->targets)
-        if (t.name == state.overrides.shared_target && t.kind == mcpp::manifest::Target::Library)
-            t.kind = mcpp::manifest::Target::SharedLibrary;
+    take_library_package_form(*state.m, state.overrides);
 
     // The root's; a workspace plan's members are reported as they are selected.
     if (auto r = report_manifest_statements(*state.m, state.overrides.strict); !r)

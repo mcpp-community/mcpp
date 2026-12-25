@@ -194,6 +194,12 @@ refuse_absent_form(const PrepareState& state, const BuildPlan& plan, const Tripl
 
 } // namespace
 
+void place_beside(BuildPlan& plan, const LinkUnit& lu, const fs::path& source) {
+    auto* group = member_group_of(plan, lu);
+    place(group ? group->runtimeDeployFiles : plan.runtimeDeployFiles, source,
+          lu.output.parent_path() / source.filename());
+}
+
 std::expected<void, std::string> step13_built_runtime(PrepareState& state, BuildContext& ctx) {
     auto& plan = ctx.plan;
     place_where_no_run_path_is_written(state, plan);

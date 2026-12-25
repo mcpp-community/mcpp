@@ -55,6 +55,10 @@ struct PrebuiltCheck {
 std::expected<void, std::string>
 check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in);
 
+// Every interface the package states is the one its binaries were made with.
+std::expected<void, std::string>
+check_interfaces(const mcpp::manifest::Manifest& m, const std::filesystem::path& root, std::string_view label);
+
 } // namespace mcpp::pack
 
 module :private;
@@ -196,11 +200,18 @@ check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in)
     }
 
     // ── 3. the interface is the one the binaries were built from ──────
+    return check_interfaces(m, in.packageRoot, in.packageLabel);
+}
+
+std::expected<void, std::string>
+check_interfaces(const mcpp::manifest::Manifest& m, const std::filesystem::path& root, std::string_view label)
+{
+    std::error_code ec;
     for (auto const& a : m.runtimeConfig.artifacts) {
         if (!a.provenance.starts_with(kPackProvenancePrefix)) continue;
         if (a.role != "interface" || a.digest.empty()) continue;
 
-        auto dir = a.path.is_absolute() ? a.path : in.packageRoot / a.path;
+        auto dir = a.path.is_absolute() ? a.path : root / a.path;
         std::vector<std::filesystem::path> files;
         if (std::filesystem::is_directory(dir, ec)) {
             for (auto const& e : std::filesystem::recursive_directory_iterator(dir, ec))
@@ -219,7 +230,7 @@ check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in)
                 "  compiles and links against binaries that no longer agree with it,\n"
                 "  and the result is wrong at run time with no diagnostic.\n"
                 "  fix: restore the package from its original archive.",
-                in.packageLabel, a.path.string(), a.digest, now));
+                label, a.path.string(), a.digest, now));
         }
     }
     return {};

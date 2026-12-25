@@ -1216,6 +1216,11 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .option(cl::Option("required").help("a consumer of this build links the DLL: an empty export surface is an error"))
             .option(cl::Option("elf-rewrite").takes_value().value_name("DIR").help("ELF objects: write a version script and rewritten copies here"))
             .action(cmd_coff_def))
+        .subcommand(cl::App("carried-files").hidden()
+            .description("(internal: invoked by ninja) Write the object by which a program carries files in its own bytes")
+            .option(cl::Option("target").takes_value().value_name("TRIPLE").help("whose object format and architecture it has"))
+            .option(cl::Option("output").takes_value().value_name("PATH").help("the object to write"))
+            .action(cmd_carried_files))
         // The three edges of the detach-codegen schedule. Internal, and named as
         // such: they are only ever invoked by a generated build.ninja.
         .subcommand(cl::App("bmi-compile").hidden()

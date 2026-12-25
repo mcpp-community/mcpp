@@ -202,6 +202,17 @@ write_compile_commands(const BuildPlan& plan, const CompileFlags& flags);
 std::filesystem::path contract_path(const BuildPlan& plan);
 std::expected<void, std::string> write_build_contract(const BuildPlan& plan, const CompileFlags& flags);
 
+// WHAT A UNIT THAT USES `package` IS COMPILED WITH IN THIS BUILD (SPEC-014 §6.1): the contract's
+// C++ compiler and words, the directories the package is given by its dependencies, and where the
+// modules of the build are. Not among them: the package's own directories, which are its `root`
+// and those of its sources, and the C++ standard.
+struct UserCompile {
+    std::filesystem::path    compiler;
+    std::vector<std::string> words;
+};
+UserCompile user_compile(const BuildPlan& plan, const CompileFlags& flags, std::string_view package,
+                         const std::filesystem::path& root);
+
 // The one sentence both publishers of the root file (the full build and the
 // fast path) print when the file they replaced held `n` entries mcpp did not
 // write. One function, so the two paths cannot word it differently.
@@ -218,6 +229,7 @@ module :private;
 
 import mcpp.source_kind;
 import mcpp.home;
+import mcpp.libs.path_identity;
 import nlohmann.json;
 import mcpplibs.os.platform;
 import mcpp.manifest.flag_words;
@@ -882,43 +894,80 @@ std::filesystem::path contract_path(const BuildPlan& plan) {
     return plan.outputDir / "mcpp-contract.json";
 }
 
-std::expected<void, std::string> write_build_contract(const BuildPlan& plan, const CompileFlags& flags) {
-    // The engine's own C++ dialect and module words are its choice for ITS
-    // units, not the target's: a foreign build chooses its own standard, and
-    // `-fmodules` names Clang modules to clang. Everything else -- target,
-    // sysroot, target-side headers, platform and profile flags -- is what
-    // compiling for this configuration means, and stays.
-    auto engine_only = [](std::string_view w) {
-        return w.starts_with("-std=") || w.starts_with("/std:") || w == "-fmodules"
-            || w == "-fmodules-ts" || w.starts_with("-fmodule-") || w.starts_with("-fprebuilt-module-path")
-            || w.starts_with("/experimental:module");
+namespace {
+
+// The engine's own C++ dialect and module words are its choice for ITS
+// units, not the target's: a foreign build chooses its own standard, and
+// `-fmodules` names Clang modules to clang. Everything else -- target,
+// sysroot, target-side headers, platform and profile flags -- is what
+// compiling for this configuration means, and stays.
+bool is_standard_word(std::string_view w) { return w.starts_with("-std=") || w.starts_with("/std:"); }
+bool is_module_word(std::string_view w) {
+    return w == "-fmodules" || w == "-fmodules-ts" || w.starts_with("-fmodule-")
+        || w.starts_with("-fprebuilt-module-path") || w.starts_with("/experimental:module");
+}
+
+// The target side every unit receives from beneath it (the platform's
+// layers' headers and flags, the engine's predefines, the realised C
+// environment), after the configuration's own words, as on a unit's line.
+void add_target_side(std::vector<std::string>& args, const BuildPlan& plan, const std::vector<std::string>& words,
+                     bool assembly) {
+    for (auto const& d : plan.contractTargetSide.includeDirs) {
+        args.push_back("-isystem");
+        args.push_back(d.generic_string());
+    }
+    for (auto const& d : plan.contractTargetSide.includeDirsAfter) {
+        args.push_back("-idirafter");
+        args.push_back(d.generic_string());
+    }
+    for (auto const& w : words) {
+        // An assembler unit takes the C words' -D, -U and -I only, as a unit's line does.
+        if (assembly && !(w.starts_with("-D") || w.starts_with("-U") || w.starts_with("-I"))) continue;
+        args.push_back(w);
+    }
+}
+
+} // namespace
+
+UserCompile user_compile(const BuildPlan& plan, const CompileFlags& flags, std::string_view package,
+                         const std::filesystem::path& root) {
+    UserCompile out{ .compiler = flags.cxxBinary };
+    const auto words = split_flags(flags.cxx);
+    for (auto const& w : words)
+        if (!is_standard_word(w) && !is_module_word(w)) out.words.push_back(w);
+    // A directory of the target side is searched where a unit's line has it, after these.
+    auto const& below = plan.contractTargetSide;
+    auto given = [&](const std::filesystem::path& dir) {
+        // `target/` holds what the build programs of the dependencies write, too.
+        const auto own = mcpp::libs::path_identity::beneath(dir, root);
+        return (!own || *own->begin() == "target") && !std::ranges::contains(below.includeDirs, dir)
+            && !std::ranges::contains(below.includeDirsAfter, dir);
     };
+    if (auto unit = std::ranges::find_if(plan.compileUnits, [&](auto const& cu) { return cu.packageName == package; });
+        unit != plan.compileUnits.end()) {
+        for (auto const& d : unit->localIncludeDirs)       if (given(d)) out.words.push_back("-I" + native_string(d));
+        for (auto const& d : unit->localIncludeDirsSystem) if (given(d)) out.words.push_back("-isystem" + native_string(d));
+        for (auto const& d : unit->localIncludeDirsAfter)  if (given(d)) out.words.push_back("-idirafter" + native_string(d));
+    }
+    add_target_side(out.words, plan, below.cxxflags, false);
+    for (auto const& w : words)
+        if (is_module_word(w)) out.words.push_back(w);
+    return out;
+}
+
+std::expected<void, std::string> write_build_contract(const BuildPlan& plan, const CompileFlags& flags) {
     auto tool = [&](const std::filesystem::path& program, std::string_view words, bool compile) {
         nlohmann::json t;
         t["program"] = program.generic_string();
         auto args = split_flags(words);
-        if (compile) std::erase_if(args, [&](const std::string& w) { return engine_only(w); });
+        if (compile) std::erase_if(args, [](const std::string& w) { return is_standard_word(w) || is_module_word(w); });
         t["args"] = std::move(args);
         return t;
     };
-    // The target side every unit receives from beneath it (the platform's
-    // layers' headers and flags, the engine's predefines, the realised C
-    // environment), after the configuration's own words, as on a unit's line.
     auto target_side = [&](nlohmann::json& t, const std::vector<std::string>& words, bool assembly) {
-        auto& args = t["args"];
-        for (auto const& d : plan.contractTargetSide.includeDirs) {
-            args.push_back("-isystem");
-            args.push_back(d.generic_string());
-        }
-        for (auto const& d : plan.contractTargetSide.includeDirsAfter) {
-            args.push_back("-idirafter");
-            args.push_back(d.generic_string());
-        }
-        for (auto const& w : words) {
-            // An assembler unit takes the C words' -D, -U and -I only, as a unit's line does.
-            if (assembly && !(w.starts_with("-D") || w.starts_with("-U") || w.starts_with("-I"))) continue;
-            args.push_back(w);
-        }
+        auto args = t["args"].get<std::vector<std::string>>();
+        add_target_side(args, plan, words, assembly);
+        t["args"] = std::move(args);
     };
     nlohmann::json doc;
     doc["schema"] = 1;

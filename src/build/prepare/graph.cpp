@@ -1998,10 +1998,7 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
         if (selectedMember)
             if (auto t = state.memberTargets.find(*selectedMember); t != state.memberTargets.end())
                 for (auto const& target : t->second) ctx.dep_manifest->targets.push_back(target);
-        if (selectedMember)
-            for (auto& t : ctx.dep_manifest->targets)
-                if (t.name == state.overrides.shared_target && t.kind == mcpp::manifest::Target::Library)
-                    t.kind = mcpp::manifest::Target::SharedLibrary;
+        if (selectedMember) take_library_package_form(*ctx.dep_manifest, state.overrides);
         if (selectedMember) {
             auto& mbc = ctx.dep_manifest->buildConfig;
             mbc.cflags.insert(mbc.cflags.end(), state.profileCflags.begin(),
@@ -2402,11 +2399,15 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
         auto pushed = step4b_apply_platform(state);
         if (!pushed) return std::unexpected(pushed.error());
         if (auto r = step4b_check_platform_versions(state); !r) return r;
+        // A LIBRARY PACKAGE WHOSE IMAGES SERVE THIS TARGET stands in the graph by
+        // what it generated, over a library that opens them (SPEC-014 §6.1).
+        auto imaged = step4b_image_interfaces(state);
+        if (!imaged) return std::unexpected(imaged.error());
         // AND A PACKAGE'S OWN DEFAULTS AFTER THE PLATFORM'S LAYERS (mcpp#911
         // G7): graph > platform > default.
         auto defaulted = step4b_capability_defaults(state);
         if (!defaulted) return std::unexpected(defaulted.error());
-        if (!*pushed && !*defaulted) break;
+        if (!*pushed && !*imaged && !*defaulted) break;
         if (auto r = drain(); !r) return r;
         if (auto r = resolve_mutex_fixed_point(/*buildProgramInstance=*/false, /*finalPass=*/false); !r)
             return r;

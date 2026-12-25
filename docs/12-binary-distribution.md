@@ -111,8 +111,8 @@ A project that uses a package is given what one that uses the source is given:
 - every public header directory, merged into `include/` where their file names
   are distinct and otherwise kept apart as `include/`, `include-2/`, …, and the
   directories searched after the system's as `include-after/`. A directory that
-  is the project root contributes its headers and the files they include, never
-  its translation units;
+  holds sources, as the project root does, contributes its headers and the files
+  they include, never its translation units;
 - the system libraries the library links (`-l…`, `-pthread`) and its frameworks;
 - the interface macros (`[defines]`), each with the value the package was built
   with. Another value is refused where the macro is an integer.
@@ -471,6 +471,13 @@ graph that states `[build] dependency_linkage = "shared"`, links the shared
 library. `--linkage shared` alone writes only the shared library, of a
 `kind = "lib"` target too.
 
+The shared library is named as a build that depends on the package names it
+([04](04-mcpp-toml.md)): `mathkit` packs `shared/libmathkit.so`, and
+`mathkit` of the namespace `acme` packs `shared/libacme_mathkit.so`. A library
+packed over `acme.mathkit` was linked with a file of that name, and a program
+that takes both packages holds it. The archive keeps the target's name,
+`libmathkit.a`.
+
 > The blocks are `cfg(...)` and never a bare `[target.'<triple>']` key. Before
 > mcpp 2026.8.18.1 the bare form was inert without an explicit `--target`, so a
 > package using it would work in CI and silently drop its flags on a
@@ -508,6 +515,55 @@ package that a consumer links and runs as written:
 - the shared image is stripped before it is sealed;
 - the manifest names the image by its file, the consumer's seal is given it, and
   it is placed beside the consumer's programs.
+
+### Programs of Linux, macOS and Windows use the image
+
+Where the platform names a program for it ([35](35-platforms.md)), as
+openkal-platform does, the package also carries an **interface**: headers or
+modules of the library's own names, and sources that pass each call on to the
+image. A library packed for such a target has both forms unless `--linkage` or
+`[pack] linkage` states one, and the interface is made of the shared one:
+
+```bash
+mcpp pack zlib --target x86_64-openkal --target aarch64-openkal
+```
+
+```text
+  Generating the interface of compat.zlib's images for native programs
+      Native complete on linux, macos, windows
+```
+
+One pair of images then serves the programs of every system. The consumer writes
+the dependency and nothing else:
+
+```toml
+[dependencies]
+compat.zlib = { path = "third_party/zlib-1.3.2" }
+```
+
+```text
+    Prebuilt zlib 1.3.2  openkal image, carried in the program
+```
+
+- **When it is used.** The package has no leg of the target; the interface is
+  complete on the target's system; the build's compiler is one that compiles it;
+  and every library below the package can be used the same way, so that a process
+  has one copy of each. Otherwise the package is refused, with the reason.
+- **What is compiled** is the interface, by the project's own compiler and with
+  its own C++ library. The project needs no toolchain of the images' target.
+- **Where the images are.** In the program, with the run-time they need, so the
+  program is one file as before. With `linkage = "shared"` on the dependency they
+  are files beside it, and `mcpp pack` takes them along.
+- **What the interface lacks** is reported by `mcpp pack` for each system, and
+  listed with its place and reason in `mcpp-package.json`
+  (`interface.missing`). A package is not used on a system where something is
+  missing.
+- **What the headers do not say**, such as how many arguments follow in a
+  variadic call, is stated in `[package.metadata.interface]` of the library's
+  manifest, or in `mcpp_metadata = { interface = { … } }` beside `mcpp` in an
+  index descriptor. Its keys are those of the program that makes the interface.
+
+The rules are SPEC-014 §4.10 and §6.1.
 
 ## Behaviour of older mcpp releases
 

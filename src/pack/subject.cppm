@@ -50,7 +50,7 @@ std::expected<PackSubject, std::string> resolve_pack_subject(std::string_view sp
     const auto base = root.value_or(std::filesystem::current_path());
     auto consumer = mcpp::manifest::parse_string(
         std::format("[package]\nname = \"mcpp-pack-from\"\nversion = \"0.0.0\"\n\n"
-                    "[targets.mcpp-pack-from]\nkind = \"lib\"\n\n[build]\nsources = [\"resolve.c\"]\n\n"
+                    "[targets.mcpp-pack-from]\nkind = \"bin\"\nmain = \"resolve.c\"\n\n[build]\nsources = []\n\n"
                     "[dependencies]\n{} = \"={}\"\n",
                     canonical, version),
         base / "mcpp.toml");

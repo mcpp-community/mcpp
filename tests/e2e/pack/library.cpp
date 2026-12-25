@@ -1437,6 +1437,43 @@ version="$1"; stage="$2"; out="$3"
         expect(!std::ranges::contains(asked, std::string("libmathkit.so"))) << third;
         expect(e2e::contains(third, "is a packaged library and ships only a static leg")) << third;
     };
+    "a library package names its shared library as a build that depends on the package does"_test[s::gcc] = [] {
+        // SPEC-014 §4.8: `high`, packed over `low` built in its graph, needs `libacme_low.so`, and
+        // the package of `low` holds a file of that name, so a program that takes both packages
+        // runs. The archive keeps the target's name; a consumer's `linkage = "shared"` finds the
+        // shared library by its own.
+        const auto tmp = s::case_dir();
+        const auto library = [&](std::string_view name, std::string_view source, std::string_view dependencies) {
+            s::project p{tmp / name, {{"mcpp.toml", std::format("[package]\nnamespace = \"acme\"\nname      = \"{0}\"\nversion   = \"0.1.0\"\n\n"
+                                                                "[targets.{0}]\nkind = \"lib\"\n{1}", name, dependencies)},
+                                      {std::format("src/{}.c", name), std::string(source)},
+                                      {std::format("include/{}.h", name), std::format("int {}_value(void);\n", name)}}};
+            const auto package = tmp / std::format("{}-pkg", name);
+            const auto r = p.mcpp({"pack", std::string(name), "--linkage", "static,shared", "--pkg-format", "dir", "-o", package.string()});
+            expect(fatal(e2e::succeeded(r))) << "the pack of " << name << " failed\n" << s::text(r);
+            const auto legs = s::glob(package / "lib", "*");
+            expect(fatal(legs.size() == 1u)) << s::text(r);
+            expect(fs::is_regular_file(legs.front() / std::format("lib{}.a", name))) << s::text(r);
+            const auto shared = legs.front() / std::format("shared/libacme_{}.so", name);
+            expect(fatal(fs::is_regular_file(shared))) << s::text(r);
+            return s::read_header(shared);
+        };
+        const auto low = library("low", "int low_value(void) { return 40; }\n", "");
+        expect(low.soname == "libacme_low.so") << low.soname;
+        const auto high = library("high", "#include \"low.h\"\nint high_value(void) { return low_value() + 2; }\n",
+                                  "\n[dependencies]\nacme.low = { path = \"../low\", linkage = \"shared\" }\n");
+        expect(std::ranges::contains(high.needed, "libacme_low.so")) << "the library over it names another file";
+
+        s::project app{tmp / "app", {{"mcpp.toml", "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n[dependencies]\n"
+                                                   "acme.low  = { path = \"../low-pkg\", linkage = \"shared\" }\n"
+                                                   "acme.high = { path = \"../high-pkg\", linkage = \"shared\" }\n"},
+                                     {"src/main.c", "#include \"high.h\"\n#include <stdio.h>\n"
+                                                    "int main(void) { printf(\"value=%d\\n\", high_value()); return 0; }\n"}}};
+        const auto ran = app.mcpp({"run"});
+        expect(fatal(e2e::succeeded(ran))) << s::text(ran);
+        expect(e2e::contains(s::text(ran), "value=42")) << s::text(ran);
+        expect(std::ranges::contains(program_needs(app, "use"), std::string("libacme_high.so"))) << s::text(ran);
+    };
     "each toolchain of a library pack writes the leg of its C++ library"_test[s::gcc][s::llvm] = [] {
         // `--toolchain` repeated, and `[pack] toolchains` when none is given: one leg per C++
         // library under `lib/<triple>/`, selected by a condition on it. Two toolchains of one

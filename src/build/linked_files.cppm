@@ -25,6 +25,17 @@ linked_files(const mcpp::manifest::Manifest& m, const std::filesystem::path& roo
 // suffix (`libx.a`, `x.lib` and `libx.dll.a` are all `x`).
 std::string library_stem(const std::filesystem::path& file);
 
+// Whether `-l<name>` finds the library `file` in a directory it is searched for
+// in. A platform that names its shared libraries another way (`libx.okso`) has
+// them linked by file.
+bool found_by_name(std::string_view file, const std::string& name);
+
+// What `-l` takes for the shared library at `file`: its name where that finds
+// the library, the name of the import library beside a DLL of the MSVC ABI
+// (`<stem>.lib`), and `:<file>` otherwise (`libx.okso`; a MinGW DLL, whose
+// import library a `-static` link does not look for).
+std::string link_word(const std::filesystem::path& file);
+
 } // namespace mcpp::build
 
 module :private;
@@ -101,6 +112,19 @@ linked_files(const mcpp::manifest::Manifest& m, const std::filesystem::path& roo
         }
     }
     return out;
+}
+
+bool found_by_name(std::string_view file, const std::string& name) {
+    return std::ranges::contains(candidates(name), file);
+}
+
+std::string link_word(const std::filesystem::path& file) {
+    const auto own = file.filename().string();
+    if (const auto name = library_stem(file); found_by_name(own, name)) return name;
+    std::error_code ec;
+    if (const auto stem = file.stem().string(); std::filesystem::is_regular_file(file.parent_path() / (stem + ".lib"), ec))
+        return stem;
+    return ":" + own;
 }
 
 std::string library_stem(const std::filesystem::path& file) {

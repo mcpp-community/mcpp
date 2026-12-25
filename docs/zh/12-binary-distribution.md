@@ -98,7 +98,7 @@ include 路径上。若二进制包只发布其中一部分，同一个库的公
 使用分发包的工程得到的与使用源码时相同：
 
 - 全部公开头文件目录：各目录中的文件名互不重复时合并为 `include/`，否则依次为 `include/`、`include-2/`……；排在系统目录
-  之后的目录为 `include-after/`。是工程根的目录只给出头文件与它们包含的文件，不给出编译单元；
+  之后的目录为 `include-after/`。放有源码的目录（如工程根）只给出头文件与它们包含的文件，不给出编译单元；
 - 库链接的系统库（`-l…`、`-pthread`）与 frameworks；
 - 接口宏（`[defines]`），取制作时的值。整数宏的其他取值被拒绝。
 
@@ -389,6 +389,11 @@ ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
 库；对该依赖写 `linkage = "shared"`，或整图写 `[build] dependency_linkage = "shared"`，
 链接共享库。只写 `--linkage shared` 时只写出共享库，`kind = "lib"` 的目标亦然。
 
+共享库的名字与依赖该包的构建为它取的名字相同（[04](04-mcpp-toml.md)）：`mathkit` 写出
+`shared/libmathkit.so`，命名空间 `acme` 的 `mathkit` 写出 `shared/libacme_mathkit.so`。以
+`acme.mathkit` 打包的另一个库链接的就是这个名字的文件，同时使用两个包的程序中有它。静态库
+保持目标名 `libmathkit.a`。
+
 > 这些条件块一律是 `cfg(...)`，从不是裸的 `[target.'<三元组>']` 键。在 mcpp
 > 2026.8.18.1 之前，裸三元组形式在没有显式 `--target` 时是失效的，于是用它的
 > 包会在 CI 里正常工作，却在开发者的机器上静默丢掉这些 flag。mcpp 生成的是
@@ -420,6 +425,44 @@ ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
 - 映像导出库自己的函数，尽管平台以 `-fvisibility=hidden` 编译（[35](35-platforms.md)）；
 - 共享映像先剥离后封装；
 - 清单以文件指名该映像，消费方的封装检查得到它，它被放置在消费方的程序旁。
+
+### Linux、macOS 与 Windows 的程序使用映像
+
+平台指明了相应的程序时（[35](35-platforms.md)，openkal-platform 即是），包另携带一个**接口**：
+与库同名的头文件或模块，以及把每次调用转给映像的源码。为这样的目标打包的库，在 `--linkage` 与
+`[pack] linkage` 都未陈述时写出两种形式，接口由共享的一种得出：
+
+```bash
+mcpp pack zlib --target x86_64-openkal --target aarch64-openkal
+```
+
+```text
+  Generating the interface of compat.zlib's images for native programs
+      Native complete on linux, macos, windows
+```
+
+一对映像因此服务于各系统的程序。消费方只写依赖：
+
+```toml
+[dependencies]
+compat.zlib = { path = "third_party/zlib-1.3.2" }
+```
+
+```text
+    Prebuilt zlib 1.3.2  openkal image, carried in the program
+```
+
+- **何时使用。** 包没有该目标的腿；接口在目标的系统上完整；本次的编译器能够编译它；包之下的每个库也能以同样
+  的方式使用，一个进程因此每个库只有一份。否则拒绝该包，并写出原因。
+- **编译的内容**是接口，使用工程自己的编译器与 C++ 标准库。工程不需要映像目标的工具链。
+- **映像的位置。** 与所需的运行时一起在程序之中，程序仍是一个文件。依赖写有 `linkage = "shared"` 时，它们是程序
+  旁的文件，`mcpp pack` 随程序携带。
+- **接口缺少的内容**由 `mcpp pack` 按系统报告，并连同位置与原因列在 `mcpp-package.json` 的 `interface.missing`。
+  有缺少的系统上不使用该包。
+- **头文件没有写出的内容**，例如可变参数的调用之后有几个参数，在库的清单的 `[package.metadata.interface]` 中陈述；
+  索引描述符中写作 `mcpp` 旁的 `mcpp_metadata = { interface = { … } }`。其中的键由生成接口的程序规定。
+
+规则见 SPEC-014 §4.10 与 §6.1。
 
 ## 旧版本 mcpp 的行为
 

@@ -151,7 +151,8 @@ standard = "c++17"       # 它的 .cpp 文件所面向的档位
 （[30 —— build.mcpp](30-build-mcpp.md)）。表中的路径由那个读取者相对包的
 manifest 目录解析。`[package]` 中 mcpp 不读取的任何其它键都会被报告，与
 `[build]` 中的处理一致：一条警告，在 `--strict` 下则是错误
-（2026.9.16.1+）。
+（2026.9.16.1+）。索引的描述符把这些表写在 `mcpp` 旁的 `mcpp_metadata` 中
+（2026.12.26.1+）。
 
 ```toml
 [package.metadata.demo]
@@ -850,8 +851,8 @@ dependency_linkage = "shared"        # per profile
 变成文件名：`compat.sdl3` 的目标 `sdl3` 构建出 `libcompat_sdl3.so`（`libcompat_sdl3.dylib`、`compat_sdl3.dll`），
 与包不同名的目标接在包名之后（`libcompat_sdl3_extra.so`）；前缀与后缀是目标行的数据。缺省命名空间的包以包名拼写，即它
 作为裸键的写法：与包同名的目标保持其库原来的名字（`libdepShared.so`），与包不同名的目标接在包名之后
-（`libdep_depshared.so`）。根包与被选中的成员保持目标名，
-陈述了 `soname` 的目标按陈述加载。两个包的库会以同一个名字加载时，规划以 `[soname-collision]` 拒绝并指出两个包。
+（`libdep_depshared.so`）。根包与被选中的成员保持目标名，但 `mcpp pack` 写出的库包除外：其共享库取依赖该包的构建为它
+取的名字 *（2026.12.26.1+）*。陈述了 `soname` 的目标按陈述加载。两个包的库会以同一个名字加载时，规划以 `[soname-collision]` 拒绝并指出两个包。
 此前依赖包的共享库只取目标名，`compat.sdl3` 与 `mcpplibs.mwrap.sdl3` 都产出 `libsdl3.so`（mcpp#975）。mcpp 按新名字
 链接与查找该库；mcpp 之外按文件名引用依赖共享库的脚本随之改变。
 

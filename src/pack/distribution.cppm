@@ -13,6 +13,7 @@ export module mcpp.pack.distribution;
 
 import std;
 import mcpp.pack.compress;
+import mcpp.pack.image_interface;    // what an interface lacks
 import mcpp.toolchain.target_rows;  // the system table: `uname -s` words (N20)
 import mcpp.toolchain.platform;     // a system's key in a descriptor (`macosx`)
 import mcpplibs.os;
@@ -153,6 +154,15 @@ struct Package {
     // targets the package has several legs for (one per C++ library).
     std::vector<std::string>                        withoutPrebuilt;
     std::vector<std::string>                        splitLegs;
+    // The interface by which programs of a system use its images (SPEC-014
+    // §6.1): the systems it is complete on and what it lacks elsewhere.
+    struct Interface {
+        std::string                   leg;
+        std::vector<std::string>      completeOn;
+        std::vector<InterfaceAbsence> missing;
+        std::vector<std::pair<std::string, std::string>> leftOut;   // a header, and why it is not in the interface
+    };
+    std::optional<Interface>                        interface;
 };
 
 // `runs_on` for `p`, from its legs, the runners it carries (`systems`), its
@@ -1471,6 +1481,16 @@ std::string to_json(const Package& p) {
     if (!p.legDeps.empty()) j["deps"] = p.legDeps;
     if (!p.withoutPrebuilt.empty()) j["without_prebuilt"] = p.withoutPrebuilt;
     if (!p.splitLegs.empty()) j["split_legs"] = p.splitLegs;
+    if (p.interface) {
+        auto missing = nlohmann::ordered_json::array();
+        for (auto const& m : p.interface->missing) {
+            missing.push_back({{"name", m.name}, {"at", m.at}, {"why", m.why}});
+            if (!m.systems.empty()) missing.back()["systems"] = m.systems;
+        }
+        j["interface"] = {{"leg", p.interface->leg}, {"complete_on", p.interface->completeOn}, {"missing", missing}};
+        for (auto const& [header, why] : p.interface->leftOut)
+            j["interface"]["left_out"].push_back({{"header", header}, {"why", why}});
+    }
     j["files"] = std::move(files);
     return j.dump(2) + "\n";
 }
@@ -1532,6 +1552,14 @@ std::expected<Package, std::string> read(const fs::path& root) {
         p.builtWithTree = j.value("built_with_tree", std::string{});
         p.withoutPrebuilt = j.value("without_prebuilt", std::vector<std::string>{});
         p.splitLegs = j.value("split_legs", std::vector<std::string>{});
+        if (auto in = j.find("interface"); in != j.end() && in->is_object()) {
+            p.interface.emplace(in->value("leg", std::string{}), in->value("complete_on", std::vector<std::string>{}));
+            for (auto const& m : in->value("missing", nlohmann::json::array()))
+                p.interface->missing.push_back({m.value("name", ""), m.value("at", ""), m.value("why", ""),
+                                                m.value("systems", std::vector<std::string>{})});
+            for (auto const& l : in->value("left_out", nlohmann::json::array()))
+                p.interface->leftOut.emplace_back(l.value("header", ""), l.value("why", ""));
+        }
         if (j.contains("deps") && j["deps"].is_object())
             for (auto it = j["deps"].begin(); it != j["deps"].end(); ++it)
                 p.legDeps[it.key()] = it.value().get<std::vector<std::string>>();

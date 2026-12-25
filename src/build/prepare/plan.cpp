@@ -133,16 +133,22 @@ static mcpp::build::PublishedUsage published_usage(const PrepareState& state, st
     mcpp::build::PublishedUsage out{ .includeDirs      = pkg.publicUsage.includeDirs,
                                      .includeDirsAfter = pkg.publicUsage.includeDirsAfter,
                                      .linkWords        = pkg.linkUsage.ldflags };
+    const auto without = [&](std::size_t provider) {
+        auto const& shown = state.packages[provider].publicUsage;
+        for (auto const& dir : shown.includeDirs) std::erase(out.includeDirs, dir);
+        for (auto const& dir : shown.includeDirsAfter) std::erase(out.includeDirsAfter, dir);
+    };
     for (auto const& e : state.dependencyEdges) {
         const auto d = e.dependencyPackageIndex;
         if (e.consumerPackageIndex != index || d == 0 || d >= state.packages.size() || e.buildTable || e.devTable
             || d - 1 >= state.dep_cache_identities.size()
             || state.dep_cache_identities[d - 1].sourceKind != "version")
             continue;
-        auto const& shown = state.packages[d].publicUsage;
-        for (auto const& dir : shown.includeDirs) std::erase(out.includeDirs, dir);
-        for (auto const& dir : shown.includeDirsAfter) std::erase(out.includeDirsAfter, dir);
+        without(d);
     }
+    // The headers of the target's C library and C++ run-time reach every package; a consumer has its own.
+    for (auto provider : state.layerProviderIndices)
+        if (provider != index) without(provider);
     out.dependencies = published_dependencies(state, index);
     if (auto it = state.interfaceDefines.find(index); it != state.interfaceDefines.end()) out.defines = it->second;
     if (index == 0)
@@ -170,7 +176,7 @@ static std::vector<std::string> supplied_libraries(const PrepareState& state,
     std::error_code ec;
     for (auto const& dir : mcpp::build::resolve_runtime_contract(others).linkIntent.runtimeSearchDirs)
         for (auto const& entry : std::filesystem::directory_iterator(dir, ec))
-            if (auto name = entry.path().filename().string(); name.contains(".so")) names.insert(std::move(name));
+            if (auto name = mcpp::modgraph::try_narrow(entry.path().filename())) names.insert(std::move(*name));
     names.erase(plan.builtRuntime.sharedName);
     return {names.begin(), names.end()};
 }
@@ -512,8 +518,11 @@ static std::expected<void, std::string> step13_prebuilt_check(PrepareState& stat
                 .current      = currentTag,
                 .linked       = mcpp::build::linked_files(pkg.manifest, pkg.root),
             };
-            if (auto ok = mcpp::pack::check_prebuilt(pkg.manifest, chk); !ok)
-                return std::unexpected(ok.error());
+            if (auto ok = mcpp::pack::check_prebuilt(pkg.manifest, chk); !ok) {
+                const auto why = state.interfaceRefusals.find(i);
+                return std::unexpected(why == state.interfaceRefusals.end() ? ok.error()
+                    : std::format("{}\n  Its images do not serve this build: {}.", ok.error(), why->second));
+            }
         }
     }
     return {};
@@ -522,17 +531,35 @@ static std::expected<void, std::string> step13_prebuilt_check(PrepareState& stat
 // A PACKAGE OF BOTH FORMS keeps each leg's shared library in the `shared/` of the
 // leg's directory, where its static one is not (SPEC-014 §4.8), and its link
 // statements name the static one. Its shared form is the same statements with
-// that directory: what a distribution package states is relative to its root.
+// that directory and the shared library's name: what a distribution package
+// states is relative to its root.
 static void step13_link_shared_form(PrepareState& state, std::size_t i) {
     auto& pkg = state.packages[i];
-    std::vector<std::string> legs;   // "lib/<dir>"
-    for (auto const& a : pkg.manifest.runtimeConfig.artifacts)
+    auto const& artifacts = pkg.manifest.runtimeConfig.artifacts;
+    std::map<std::string, std::filesystem::path> legs;   // "lib/<dir>" -> its shared library
+    for (auto const& a : artifacts)
         if (a.role == "shared-library" && a.path.parent_path().filename() == "shared")
-            legs.push_back(a.path.parent_path().parent_path().generic_string());
+            legs.emplace(a.path.parent_path().parent_path().generic_string(), a.path);
+    // The shared library of the leg this build links whose static one `-l<name>` finds.
+    const auto stated = pkg.manifest.runtimeConfig.linkIntent.linkLibraryDirs;
+    auto shared_of = [&](const std::string& name) -> std::filesystem::path {
+        for (auto const& a : artifacts) {
+            if (a.role != "static-library"
+                || (mcpp::build::library_stem(a.path) != name && a.path.stem().string() != name)) continue;
+            const auto leg = legs.find(a.path.parent_path().generic_string());
+            if (leg != legs.end() && std::ranges::any_of(stated, [&](auto const& dir) {
+                    return dir.generic_string().ends_with(leg->first); }))
+                return leg->second;
+        }
+        return {};
+    };
     // `lib/<dir>`, alone or after a root, becomes `lib/<dir>/shared`; a file in
-    // it, the same file in `shared/`.
+    // it, the same file in `shared/`; the static library's name, the shared one's.
     auto moved = [&](std::string s) {
-        for (auto const& leg : legs) {
+        if (s.starts_with("-l"))
+            if (const auto file = shared_of(s.substr(2)); !file.empty())
+                return "-l" + mcpp::build::link_word(pkg.root / file);
+        for (auto const& [leg, _] : legs) {
             const auto at = s.rfind(leg);
             if (at == std::string::npos) continue;
             const auto before = std::string_view(s).substr(0, at);
@@ -545,7 +572,11 @@ static void step13_link_shared_form(PrepareState& state, std::size_t i) {
         return s;
     };
     for (auto& flag : pkg.manifest.buildConfig.ldflags) flag = moved(flag);
-    for (auto& library : pkg.manifest.runtimeConfig.linkIntent.libraries) library = moved(library);
+    for (auto& library : pkg.manifest.runtimeConfig.linkIntent.libraries) {
+        const auto file = shared_of(library);
+        const auto word = file.empty() ? moved(library) : mcpp::build::link_word(pkg.root / file);
+        library = word.starts_with(':') ? (pkg.root / file).lexically_normal().generic_string() : word;
+    }
     for (auto& dir : pkg.manifest.runtimeConfig.linkIntent.linkLibraryDirs) dir = moved(dir.generic_string());
     // The root's link line holds this package's flags already.
     for (auto& [key, rec] : state.resolved) {
@@ -602,6 +633,15 @@ static std::expected<void, std::string> step13_link_forms(PrepareState& state, B
             if (!answer.note.empty())
                 mcpp::ui::info("Linkage", answer.note);
 
+            // Used by the interface of its images, the images are the library: files
+            // beside the program in the shared form, a part of it otherwise.
+            if (auto used = state.usedImages.find(i); used != state.usedImages.end()) {
+                used->second.beside = answer.linkage == lf::DepLinkage::Shared;
+                mcpp::ui::info("Prebuilt", std::format("{} {}  {} image, {}", state.packages[i].manifest.package.name,
+                    state.packages[i].manifest.package.version, used->second.target.os,
+                    used->second.beside ? "beside the program" : "carried in the program"));
+                continue;
+            }
             if (answer.linkage != lf::DepLinkage::Shared) continue;
             if (facts.isDistribution) {   // nothing here to build
                 if (facts.shipsStatic && facts.shipsShared) step13_link_shared_form(state, i);
@@ -1248,10 +1288,11 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     ctx.sharedExactPins = state.sharedExactPins;
     if (auto it = state.buildProgramBinaries.find(0); it != state.buildProgramBinaries.end())
         ctx.rootProgramReads = it->second.reads;
-    // `shared_target` builds the root in another form than a plain build does,
-    // in the same directory, so its graph is not replayed either.
+    // A library package builds the root in another form than a plain build
+    // does, or under another name, in the same directory, so its graph is not
+    // replayed either.
     ctx.plan.graphShape = (state.includeDevDeps || !state.extraTargets.empty()
-                           || !state.memberTargets.empty() || !state.overrides.shared_target.empty())
+                           || !state.memberTargets.empty() || state.overrides.library_package)
         ? mcpp::build::GraphShape::WithTests
         : mcpp::build::GraphShape::Normal;
     // The device variant an override chose is stamped for the same reason: the
@@ -2257,6 +2298,8 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
     if (auto r = timed("make plan", [&] { return step13_make_plan(state, ctx); }); !r)
         return std::unexpected(r.error());
     ctx.plan.engine = graphEngine;
+    if (auto r = timed("carried images", [&] { return step13_carried_images(state, ctx); }); !r)
+        return std::unexpected(r.error());
     if (auto r = timed("run-time form", [&] { return step13_built_runtime(state, ctx); }); !r)
         return std::unexpected(r.error());
     if (auto r = timed("cxx islands", [&] { return step13_cxx_islands(state, ctx); }); !r)

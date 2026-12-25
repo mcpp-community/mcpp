@@ -1677,6 +1677,18 @@ static std::expected<void, std::string> step9_dependency_link_forms(PrepareState
         if (auto parsed = lf::parse(state.m->buildConfig.dependencyLinkage))
             request.whole = *parsed;
         request.wholeIsExplicit = !state.m->buildConfig.dependencyLinkage.empty();
+        // A LIBRARY PACKED FOR PROGRAMS OF THE SYSTEMS TOO (SPEC-014 §6.1) takes the
+        // libraries it uses as images of their own, so that a process has one of
+        // each; where the project states another form, that one holds.
+        auto builds_shared = [](const mcpp::manifest::Manifest& mf) {
+            return std::ranges::any_of(mf.targets, [](auto const& t) {
+                return t.kind == mcpp::manifest::Target::SharedLibrary; });
+        };
+        if (!request.wholeIsExplicit && state.overrides.library_package
+            && state.platform.fields.interfaceProgram.set
+            && (builds_shared(*state.m) || std::ranges::any_of(state.packages, [&](auto const& pkg) {
+                   return pkg.selectedMember && builds_shared(pkg.manifest); })))
+            request.whole = lf::DepLinkage::Shared;
         // ONLY THE PROJECT'S EDGES. See DependencySpec::linkage — a package
         // deep in the graph imposing a whole-image layout on its consumer is a
         // supply-chain property, not a convenience. The project is the root
@@ -1878,6 +1890,19 @@ static void step9_define_graph_package_entry_closure(PrepareState& state) {
                     for (auto const& f : state.activeFeaturesByPackage[i]) active.push_back(f);
                 entry["features"] = std::move(active);
                 entry["feature_list"] = mcpp::pm::feature_list_json(mcpp::manifest::feature_catalog(pm));
+            }
+            // A library used by the interface of its images (SPEC-014 §4.10): which they
+            // are, where, and the base package their run-time is of.
+            if (auto used = state.usedImages.find(i); used != state.usedImages.end()) {
+                nlohmann::json files = nlohmann::json::array();
+                for (auto const& f : used->second.files) files.push_back(f.filename().generic_string());
+                entry["images"] = {
+                    {"target", used->second.target.str()}, {"files", std::move(files)},
+                    {"placement", used->second.beside ? "beside" : "program"},
+                };
+                if (auto run = state.imageRunTimes.find(used->second.target.str());
+                    run != state.imageRunTimes.end() && !run->second.package.empty())
+                    entry["images"]["run_time"] = run->second.package;
             }
             // The package's root as the build reads it (its patches applied):
             // the tree a patch of it is written from (docs/05).

@@ -105,6 +105,50 @@ std::string app_manifest(std::string_view base, std::string_view more) {
 
 constexpr std::string_view counter_edge = "[dependencies]\ncounter = { path = \"../counter\" }\n\n";
 
+// The program a platform names to make a library's interface (SPEC-014 §6.1), in small: what a program of a
+// system compiles asks the library that loads images (`carrier`) which of them it was given, and the library's
+// side at the boundary is one function over the library's own.
+constexpr std::string_view interface_maker = R"x(#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+namespace fs = std::filesystem;
+static std::string stated(const std::string& request, const std::string& key) {
+    const auto at = request.find('"', request.find(':', request.find('"' + key + '"'))) + 1;
+    return request.substr(at, request.find('"', at) - at);
+}
+static void write(const fs::path& file, const std::string& text) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file) << text;
+}
+int main(int, char** argv) {
+    std::ifstream in(argv[1]);
+    const std::string request{std::istreambuf_iterator<char>(in), {}};
+    const fs::path out = stated(request, "out");
+    write(out / "counter.h", "int library_images(void);\n");
+    write(out / "src/counter.c", "#include \"counter.h\"\n#include <carrier.h>\nint library_images(void) {\n"
+                                 "    return 100 * carrier_has(\"libcounter-c.okso\") + 10 * carrier_has(\"libcounter.okso\") + carrier_has(\"libtiny-1.okso\");\n}\n");
+    write(out / "library/side.c", "#include <counter.h>\n__attribute__((visibility(\"default\"))) int side_next(void) { return library_next(); }\n");
+    write(stated(request, "result"), R"({"kind": "mcpp.interface-result", "version": 1, "include_dirs": ["."], "sources": ["src/counter.c"],
+  "carrier": {"name": "carrier", "version": "^1.0.0", "features": ["carried"]}, "library": {"name": "counter-c", "sources": ["library/side.c"]},
+  "systems": ["linux", "macos", "windows"], "missing": [{"name": "library_file", "at": "counter.h:9", "why": "a file", "systems": ["windows"]}]})");
+}
+)x";
+constexpr std::string_view carrier = R"(#include "carrier.h"
+#include <string.h>
+extern const unsigned char mcpp_carried_files[];
+int carrier_has(const char* name) {
+    unsigned count;
+    unsigned long long at;
+    memcpy(&count, mcpp_carried_files + 4, 4);
+    for (unsigned i = 0; i < count; ++i) {
+        memcpy(&at, mcpp_carried_files + 8 + 24 * i, 8);
+        if (strcmp((const char*)mcpp_carried_files + at, name) == 0) return 1;
+    }
+    return 0;
+}
+)";
+
 E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] {
     "1208 an image takes the form of the run-time its contract names"_test[s::llvm] = [] {
         const auto target = openkal_target();
@@ -249,6 +293,78 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         const auto ran = s::run(s::json(r.out)["data"]["tools"]["okrun"].get<std::string>(), {tool->string()});
         expect(e2e::succeeded(ran) && e2e::contains(ran.out, "counted: 1 2")) << "the carried program did not run: " << s::text(ran);
+    };
+
+    "1214 a library packed for images carries the interface its platform makes, and a program of this system uses it"_test[s::llvm] = [] {
+        // The program that makes the interface is built when a library is packed, and for no other build. The
+        // package has both forms without asking for them, the library's side at the boundary beside the shared
+        // one, and a program of this system that depends on it carries the three images.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true);
+        s::project(tmp / "interface-maker", {{"mcpp.toml", "[package]\nname    = \"interface-maker\"\nversion = \"0.1.0\"\n\n[targets.interface-maker]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                                             {"src/main.cpp", interface_maker}});
+        constexpr std::string_view base = "[target.'cfg(os = \"openkal\")']\nsysroot = { path = \"../tinyrt\" }\n";
+        s::project lib(tmp / "counter", {{"mcpp.toml", std::format("[package]\nname    = \"counter\"\nversion = \"1.0.0\"\n\n[build]\ninclude_dirs = [\"include\"]\n\n[targets.counter]\nkind = \"lib\"\n\n"
+                                                                   "{}interface = [\"interface-maker\", \"{{request}}\"]\n\n[target.'cfg(os = \"openkal\")'.tools]\ninterface-maker = {{ path = \"../interface-maker\" }}\n\n{}", base, other_layers)},
+                                         {"include/counter.h", "int library_next(void);\n"},
+                                         {"src/counter.c", "#include <counter.h>\n#include <tiny.h>\n__attribute__((visibility(\"default\"))) int library_next(void) { return tiny_next(); }\n"}});
+        auto r = lib.mcpp({"build", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::lacks(s::text(r), "interface-maker")) << "a build that packs no library built the program of the interface\n" << s::text(r);
+
+        r = lib.mcpp({"pack", "counter", "--target", target, "--pkg-format", "dir", "-o", (tmp / "package").string()});
+        expect(fatal(e2e::succeeded(r))) << "the pack failed\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "on windows it lacks library_file: a file")) << s::text(r);
+        const auto leg = tmp / "package/lib" / target;
+        expect(fs::is_regular_file(leg / "libcounter.a")) << s::text(r);
+        for (const auto* image : {"libcounter.okso", "libcounter-c.okso"}) expect(fatal(fs::is_regular_file(leg / "shared" / image))) << image << "\n" << s::text(r);
+        expect(std::ranges::contains(s::read_header(leg / "shared/libcounter-c.okso").needed, "libcounter.okso")) << "the library's side does not use the library";
+        const auto manifest = s::project(tmp / "package", {}).read("mcpp.toml");
+        for (const auto* stated : {"images       = [\"shared/libcounter-c.okso\", \"shared/libcounter.okso\"]", "complete_on  = [\"linux\", \"macos\"]", "sources      = [\"interface-c/src/counter.c\"]"})
+            expect(e2e::contains(manifest, stated)) << stated << "\n" << manifest;
+        expect(!fs::exists(tmp / "package/interface-c/library")) << "the source of the library's side was published";
+
+        s::project(tmp / "carrier", {{"mcpp.toml", "[package]\nname    = \"carrier\"\nversion = \"1.0.0\"\n\n[build]\ninclude_dirs = [\"include\"]\n\n[features]\ncarried = {}\n"},
+                                     {"include/carrier.h", "int carrier_has(const char* name);\n"},
+                                     {"src/carrier.c", carrier}});
+        s::project app(tmp / "app", {{"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n[dependencies]\ncounter = {{ path = \"../package\" }}\ncarrier = {{ path = \"../carrier\", override = true }}\n\n{}", base)},
+                                     {"src/main.c", "#include <counter.h>\n#include <stdio.h>\nint main(void) { return printf(\"images: %d\\n\", library_images()) < 0; }\n"}});
+        r = app.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "images: 111")) << s::text(r);
+    };
+
+    "1215 a base package gives way whole where a package of the graph supplies one of its layers"_test[s::llvm] = [] {
+        // The base is this machine's default. A program over it uses it; one whose dependency is the C library has
+        // that one alone, the reports say so, and what asks only for the environment is answered as a build is.
+        s::own_home(s::home::registry);
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true);
+        const auto config = s::case_home(s::home::registry) / "config.toml";
+        const auto before = s::read_file(config);
+        std::ofstream(config, std::ios::binary) << before << std::format("\n[target.{}]\nsysroot = {{ path = \"{}\" }}\n", target, (tmp / "tinyrt").generic_string());
+        s::project(tmp / "own", {{"mcpp.toml", "[package]\nname     = \"own\"\nversion  = \"0.1.0\"\nprovides = [\"mcpp:c-abi=own\"]\n\n[build]\ninclude_dirs = [\"include\"]\n"},
+                                 {"include/tiny.h", "int tiny_next(void);\n"},
+                                 {"src/own.c", "#include <tiny.h>\nint tiny_next(void) { return 5; }\n"}});
+        const std::string main = std::string(counting_main).replace(counting_main.find("int library_next(void);"), 23, "static int library_next(void) { return tiny_next(); }");
+        const auto manifest = [&](std::string_view dependencies) {
+            return std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n{}{}", dependencies, other_layers);
+        };
+        s::project app(tmp / "app", {{"mcpp.toml", manifest("")}, {"src/main.c", main}});
+        auto r = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "counted: 1 2")) << "the machine's base was not used\n" << s::text(r);
+
+        app.write("mcpp.toml", manifest("[dependencies]\nown = { path = \"../own\" }\n\n"));
+        r = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "counted: 5 5")) << "the C library is not the one of the graph\n" << s::text(r);
+        r = app.mcpp({"why", "sysroot", "--target", target});
+        expect(e2e::contains(s::text(r), "not taken: c-abi is 'own")) << s::text(r);
+        r = app.mcpp({"self", "env", "--target", target, "--format", "json"});
+        expect(e2e::succeeded(r)) << "the environment was not answered\n" << s::text(r);
     };
 }};
 

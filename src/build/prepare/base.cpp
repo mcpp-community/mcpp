@@ -124,8 +124,7 @@ std::string missing_path_message(const mcpp::toolchain::triple::Triple& t, const
 // asked before this one.
 template <class Table>
 const std::pair<const std::string, Table>*
-selected_base_table(const PrepareState& state, const std::map<std::string, Table>& tables) {
-    const auto ctx = platform_cfg_context(state);
+selected_base_table(const cfgpred::Ctx& ctx, const std::map<std::string, Table>& tables) {
     const std::pair<const std::string, Table>* best = nullptr;
     for (auto const& entry : tables) {
         if (!entry.second.sysrootDeclared || !cfgpred::matches(entry.first, ctx)) continue;
@@ -187,7 +186,8 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
         return settle(std::move(s));
     };
     if (auto* e = find_target_entry(*state.m, t); e && e->sysrootDeclared) return of_project(*e, key);
-    if (auto* e = selected_base_table(state, state.m->targetOverrides)) return of_project(e->second, e->first);
+    if (auto* e = selected_base_table(platform_cfg_context(state), state.m->targetOverrides))
+        return of_project(e->second, e->first);
     if (state.localToolchain && !state.localToolchain->sysroot.empty()) {
         auto const& o = state.localToolchainOrigin;
         return settle(stamped(tb::parse_text("path:" + state.localToolchain->sysroot),
@@ -217,7 +217,8 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
             if (!(kt ? kt->str() == key : k == key)) continue;
             return of_machine(d, key);
         }
-        if (auto* e = selected_base_table(state, (*cfg)->targetDefaults)) return of_machine(e->second, e->first);
+        if (auto* e = selected_base_table(platform_cfg_context(state), (*cfg)->targetDefaults))
+            return of_machine(e->second, e->first);
     }
     // 4. The engine's, the more specific first: the `sysroot` of the provider
     //    that serves the identity here (SPEC-016 §3; a platform gives each
@@ -254,6 +255,23 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
         return settle(std::move(s));
     }
     return settle(tb::Statement{});
+}
+
+std::optional<tb::Statement> base_package_stated_for(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
+    const auto ctx = cfgpred::context_for(t.str());
+    const auto package = [](std::string_view text) -> std::optional<tb::Statement> {
+        auto s = tb::parse_text(text);
+        if (!s || (s->form != tb::Form::Package && s->form != tb::Form::Path)) return std::nullopt;
+        return *s;
+    };
+    if (auto* e = find_target_entry(*state.m, t); e && e->sysrootDeclared) return package(e->sysroot);
+    if (auto* e = selected_base_table(ctx, state.m->targetOverrides)) return package(e->second.sysroot);
+    auto cfg = state.get_cfg(false);
+    if (!cfg) return std::nullopt;
+    for (auto const& [k, d] : (*cfg)->targetDefaults)
+        if (auto kt = mcpp::toolchain::triple::parse(k); d.sysrootDeclared && kt && *kt == t) return package(d.sysroot);
+    if (auto* e = selected_base_table(ctx, (*cfg)->targetDefaults)) return package(e->second.sysroot);
+    return std::nullopt;
 }
 
 const std::string* base_statement_text(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
@@ -411,8 +429,10 @@ std::expected<void, std::string> step2_resolve_base(PrepareState& state) {
     d.originKey  = stmt->originKey;
 
     // A PACKAGE OF THE GRAPH (`step4b_apply_platform`): it supplies its layers
-    // there, and nothing of it is the driver's. The statement is recorded.
+    // there, and nothing of it is the driver's. The statement is recorded, and
+    // said where the package is taken: it may give way to the graph's.
     if (row.address == tb::Address::Graph) {
+        d.announce = false;
         record_source(state, std::move(d));
         return {};
     }

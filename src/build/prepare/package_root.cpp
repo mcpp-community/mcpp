@@ -193,4 +193,18 @@ void joinFeatureIncludeDirs(PrepareState& state, mcpp::modgraph::PackageRoot& pk
                     ? m.package.name : m.package.namespace_ + "." + m.package.name);
 }
 
+std::expected<void, std::string> replace_package(PrepareState& state, std::size_t i,
+                                                 const std::filesystem::path& root,
+                                                 mcpp::manifest::Manifest manifest) {
+    withdraw_link_flags(state, i);
+    for (auto& [_, record] : state.resolved)
+        if (record.depIndex + 1 == i) record.linkFlagsAdded.clear();
+    auto& slot = *state.dep_manifests[i - 1];
+    slot = std::move(manifest);
+    auto pkg = makePackageRoot(state, root, slot);
+    if (!pkg) return std::unexpected(pkg.error());
+    state.packages[i] = std::move(*pkg);
+    return {};
+}
+
 } // namespace mcpp::build

@@ -293,6 +293,10 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **`-fvisibility=hidden` 下的导出**（2026.12.26.1+）。ELF 共享库的导出表由其包的目标文件生成：库以缺省可见性标注的
   定义；没有标注时，它自己的全部定义（不含 C++ 运行时的名字）。`exports` 模式收窄它。LTO 下这些包不以 LTO 编译。链接
   命令指名版本脚本（`--version-script`）的库自己陈述导出表，引擎不再生成。
+- **供本机程序使用的接口**（2026.12.26.1+）。`interface = ["openkal-interface", "{request}"]` 指明一个程序：
+  为该平台打包库时，由它生成 Linux、macOS 与 Windows 的程序为使用其映像而编译的内容
+  （[12](12-binary-distribution.md)；SPEC-014 §6.1）。`{request}` 为请求文件的路径。该程序与其他程序一样在
+  `[platform.tools]` 中指明，只在打包库时构建。
 - **已封装的映像不剥离**（2026.12.26.1+）。`mcpp pack` 剥离链接器写出的产物再封装；`--no-strip` 打包构建出的映像。
 - **`soname` 与 `shared`。** `shared` 使用其他后缀时，ELF `.so` 形式的 `soname` 不使用，构建写出提示（`build/soname`）。
 - **随依赖图而变的部分写成代码。** `plugin = "build.mcpp"` 在平台阶段运行(`mcpp::phase()` 为 `"platform"`),

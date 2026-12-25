@@ -151,6 +151,10 @@ export int cmd_stage(const mcpplibs::cmdline::ParsedArgs& parsed);
 // instead of as whatever a command line happened to produce.
 export int cmd_coff_def(const mcpplibs::cmdline::ParsedArgs& parsed);
 
+// `mcpp carried-files --target <triple> --output <object> <file>...` (mcpp.build.carried_files): each file is found by its
+// file name.
+export int cmd_carried_files(const mcpplibs::cmdline::ParsedArgs& parsed);
+
 // Phase 1: start the compiler, return when the BMI is published.
 export int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed);
 
@@ -177,6 +181,7 @@ import mcpp.bmi_cache.maintenance;   // parse_duration, for `clean --stale --old
 import mcpp.build.directives;      // the device-slot table
 import mcpp.build.configure;
 import mcpp.build.coff_exports;
+import mcpp.build.carried_files;
 import mcpp.build.elf_exports;
 import mcpp.build.pe_exports;
 import mcpp.modgraph.glob;          // escaped_spelling, for coff-def's warning
@@ -2615,6 +2620,26 @@ int cmd_stage(const mcpplibs::cmdline::ParsedArgs& parsed) {
         sources, mcpp::libs::path_identity::opened(outPath), opts);
     if (!r) {
         std::println(libc::stderr(), "error: {}", r.error().message);
+        return 1;
+    }
+    return 0;
+}
+
+int cmd_carried_files(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    const auto target = mcpp::toolchain::triple::parse(parsed.option_or_empty("target").value());
+    const std::filesystem::path output = parsed.option_or_empty("output").value();
+    if (!target || output.empty()) {
+        std::println(libc::stderr(), "error: carried-files requires --target and --output");
+        return 2;
+    }
+    std::vector<mcpp::build::CarriedFile> files;
+    for (std::size_t i = 0; i < parsed.positional_count(); ++i) {
+        const std::filesystem::path file{parsed.positional(i)};
+        files.push_back({ mcpp::modgraph::try_narrow(file.filename()).value_or(std::string{}),
+                          mcpp::libs::path_identity::opened(file) });
+    }
+    if (auto r = mcpp::build::write_carried_files(files, *target, mcpp::libs::path_identity::opened(output)); !r) {
+        std::println(libc::stderr(), "error: {}", r.error());
         return 1;
     }
     return 0;

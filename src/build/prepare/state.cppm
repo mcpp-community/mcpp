@@ -904,6 +904,34 @@ struct PrepareState {
     std::map<std::tuple<std::string, std::string, std::string>, std::string> entryDigests;
     // The same entries' `mcpp_prebuilt`, where one states it.
     std::map<std::tuple<std::string, std::string, std::string>, std::string> entryPrebuilts;
+    // LIBRARY PACKAGES (SPEC-014 §4.9). `libraryPackages`: what `mcpp pack` wrote of
+    // a package that the graph resolved to its source, by package index;
+    // `libraryPackage` answers with it, or with the package itself where the graph
+    // reached such a package directly.
+    struct LibraryPackage {
+        std::shared_ptr<const mcpp::manifest::Manifest> manifest;
+        std::filesystem::path                           root;
+    };
+    std::map<std::size_t, LibraryPackage> libraryPackages;
+    std::optional<LibraryPackage> libraryPackage(std::size_t i) const;
+    // Those used by the interface of their images: the images' target, the files in
+    // the order they are opened, the package that opens them, and whether they lie
+    // beside the program or are carried in it.
+    struct UsedImages {
+        mcpp::toolchain::triple::Triple    target;
+        std::vector<std::filesystem::path> files;
+        std::string                        carrier;
+        bool                               beside = false;
+    };
+    std::map<std::size_t, UsedImages> usedImages;
+    // The run-time of the images' target, from the base package of its platform.
+    struct ImageRunTime {
+        std::string           package, version;
+        std::filesystem::path file;
+    };
+    std::map<std::string, ImageRunTime> imageRunTimes;
+    // Why a library package without a leg of this target is not used that way.
+    std::map<std::size_t, std::string> interfaceRefusals;
     // The interface macros of the root and of each selected member, by package
     // index: each declaration with the chosen value.
     std::map<std::size_t, std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>>>
@@ -1477,6 +1505,10 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t);
 // the readers that predate the statement (`effective_sysroot`) take.
 const std::string* base_statement_text(PrepareState& state,
                                        const mcpp::toolchain::triple::Triple& t);
+// The base package that the project, then this machine, states for a target that is not the build's own; nothing
+// where neither states one.
+std::optional<mcpp::toolchain::base::Statement>
+base_package_stated_for(PrepareState& state, const mcpp::toolchain::triple::Triple& t);
 std::expected<void, std::string> step2_resolve_base(PrepareState& state);
 // The kernel headers a build compiles against, on a system that publishes them
 // apart from its C library (design 2026-11-22 §3.3): decided after the target
@@ -1724,6 +1756,27 @@ bool prebuilt_layer(const mcpp::manifest::platform::LayerEntry& e);
 // default its package states for the target (mcpp#911 G7). True when one was
 // added to the walk.
 std::expected<bool, std::string> step4b_capability_defaults(PrepareState& state);
+// The platform selected for `t` by this machine, the project and the target
+// table; `commanded` where `t` is the command's own target, whose `--platform`
+// names it.
+std::expected<mcpp::platform::Selection, std::string>
+selection_for(const mcpp::toolchain::triple::Triple& t, const BuildOverrides& overrides, bool commanded);
+// The request of the walk for the package a reference names, by the main consumer.
+WorkItem work_item_of(const mcpp::manifest::platform::PackageRef& ref);
+// package_root.cpp: `manifest` and `root` in the place of package `i`, whose link
+// statements leave the root's link line.
+std::expected<void, std::string> replace_package(PrepareState& state, std::size_t i,
+                                                 const std::filesystem::path& root,
+                                                 mcpp::manifest::Manifest manifest);
+// image_interface.cpp: a library package used by the interface of its images
+// (SPEC-014 §6.1). The round of the walk that puts it in its place, with what it
+// needs; why package `i` cannot be used this way (empty: it can); and the images
+// in the program, or beside it (P13).
+std::expected<bool, std::string> step4b_image_interfaces(PrepareState& state);
+std::string why_no_interface(const PrepareState& state, std::size_t i);
+std::expected<void, std::string> step13_carried_images(PrepareState& state, BuildContext& ctx);
+// runtime_form.cpp: `source` beside what `lu` writes, in the files of its member.
+void place_beside(BuildPlan& plan, const LinkUnit& lu, const std::filesystem::path& source);
 std::expected<void, std::string> step4b_check_platform_versions(PrepareState& state);
 // A host tool of a package the version group names is built under the group.
 bool tool_of_group_member(const PrepareState& state, const std::string& depShort);
@@ -1786,6 +1839,8 @@ bool version_held_elsewhere(const PrepareState& state, const ResolvedKey& key, s
 void finish_scope_move(PrepareState& state, const ResolvedKey& key, std::size_t newPackageIndex);
 // A program's edges from a package of the target to one only programs hold.
 void step4b_drop_program_edges_from_target(PrepareState& state);
+// What `mcpp pack` of a library asks of the package's own targets.
+void take_library_package_form(mcpp::manifest::Manifest& m, const BuildOverrides& overrides);
 // graph_stage.cpp: what the multi-version rename (Level 1) writes.
 std::expected<void, std::string> stage_with_rewrite(const std::filesystem::path& srcRoot,
                                                     const std::filesystem::path& dstRoot,
@@ -1834,6 +1889,9 @@ std::optional<std::pair<std::string, std::string>> take_platform_series_restart(
 // The identity a first pass found the C library names (SPEC-016 §5), taken once.
 std::optional<std::string> take_target_restart();
 std::expected<void, std::string> load_host_platform(PrepareState& state);
+// A platform that is no package of the graph: its directory and its manifest. `role` is what the messages call it.
+std::expected<std::pair<std::filesystem::path, mcpp::manifest::Manifest>, std::string>
+load_platform_package(PrepareState& state, const mcpp::platform::Selection& sel, std::string_view role);
 std::string host_platform_choice(const PrepareState& state);
 // The statement and bootstrap spec of a toolchain phase that asked prepare to
 // start again, taken once.
