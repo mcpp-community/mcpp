@@ -43,7 +43,8 @@ std::vector<std::pair<std::string, std::string>> sources() {
         {"compat.base/1.0.0/src/base.c", "#include \"base.h\"\nint base_value(void) { return 40; }\n"},
         {"compat.text/1.0.0/mcpp.toml",
          "[package]\nnamespace = \"compat\"\nname    = \"text\"\nversion = \"1.0.0\"\n\n[targets.text]\nkind = \"lib\"\n\n"
-         "[dependencies]\ncompat.base = \"1.0.0\"\n\n[features]\nwide = []\n\n"
+         "[dependencies]\ncompat.base = \"1.0.0\"\n\n[features]\nwide = []\nloud = { defines = [\"TEXT_LOUD\"] }\nextra = []\n\n"
+         "[feature-deps.extra]\ncompat.more = \"1.0.0\"\n\n"
          "[defines.TEXT_WIDTH]\ntype = \"integer\"\ndefault = 1\nscope = \"interface\"\n"},
         {"compat.text/1.0.0/src/text.cppm", "export module text;\nexport int text_value();\n"},
         {"compat.text/1.0.0/src/impl.cpp",
@@ -258,6 +259,16 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         restated("requires", "requires = [\"glibc >=99\"]", "it needs glibc >=99, this build has [0-9.]+");
         restated("requires", "requires = [\"libstdc++ >=99\"]", R"(it needs libstdc\+\+ >=99, this build has [0-9]+)");
         restated("requires", "requires = [\"msvc >=19\"]", "it needs msvc >=19, this build has no msvc");
+        restated("requires", "requires = [\"msvc-crt ==mt\"]", "it needs msvc-crt ==mt, this build has no msvc-crt");
+        restated("requires", "requires = [\"c++ >=26\"]", "it needs c\\+\\+ >=26, this build has 23");
+        restated("requires", "requires = [\"macos >=14\"]",
+                 "it needs macos >=14, this build has no rule for that name in this mcpp");
+        put(f.package("text") / "mcpp.toml", original.substr(0, original.find("[distribution]")));
+        says("it states no \\[distribution\\]", "a package that no `mcpp pack` wrote", app);
+        restated("features", "features      = [\"loud\"]", "the prebuilt has feature 'loud', which defines TEXT_LOUD");
+        restated("features", "features      = [\"extra\"]", "the prebuilt has feature 'extra', which needs compat\\.more");
+        put(f.package("text") / "mcpp.toml", "no manifest\n");
+        says("xim:text@1\\.0\\.0 is no library package: .*", "a file that is no manifest", app);
         restated("requires", "requires = [\"frob >=1\"]",
                  "it needs frob >=1, this build has no rule for that name in this mcpp");
         {
@@ -277,6 +288,12 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         says("this build defines TEXT_WIDTH for it", "another value of its macro", defines);
         auto dialect = consumer(f, "dialect", kAsked, "\n[build]\ndialect_cxxflags = [\"-fno-operator-names\"]\n");
         says("this build compiles the whole graph with -fno-operator-names", "a flag of the whole graph", dialect);
+        auto patched = consumer(f, "patched",
+                                "compat.text = { version = \"1.0.0\", try-prebuilt = true, patches = [\"patches/one.patch\"] }");
+        patched.write("patches/one.patch", "--- a/src/impl.cpp\n+++ b/src/impl.cpp\n@@ -1,4 +1,5 @@\n module;\n"
+                                           " #include <base.h>\n module text;\n int text_value() { return base_value() + 2; }\n"
+                                           "+// patched\n");
+        says("this build patches it", "a patch of the dependency", patched);
 
         // The index names none.
         f.index.write("pkgs/c/compat.text.lua", entry("text", ""));

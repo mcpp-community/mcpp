@@ -47,7 +47,8 @@ using mcpp::toolchain::triple::Triple;
 
 // Whether `spec`, as a manifest writes it, asks for the package `m` is.
 bool asks_for(const mcpp::pm::DependencySpec& spec, const Manifest& m) {
-    if (spec.shortName.empty() || spec.shortName != m.package.name) return false;
+    // A patched variant is named `<name>+p<digest>` in the graph, and is what the declaration asks for.
+    if (spec.shortName.empty() || spec.shortName != m.package.name.substr(0, m.package.name.find("+p"))) return false;
     const auto is_default = [](std::string_view ns) { return ns.empty() || ns == mcpp::pm::kDefaultNamespace; };
     return is_default(spec.namespace_) ? is_default(m.package.namespace_) : spec.namespace_ == m.package.namespace_;
 }
@@ -540,7 +541,8 @@ std::expected<void, std::string> phase5b_prebuilt(PrepareState& state) {
     for (auto const& [i, choice] : state.prebuilt) {
         auto const& p = state.packages[i].manifest.package;
         if (!choice.taken) {
-            mcpp::ui::info("Source", std::format("{} {}  {}", p.name, p.version, choice.reason));
+            mcpp::ui::info("Source", std::format("{} {}  {}", p.name.substr(0, p.name.find("+p")), p.version,
+                                                 choice.reason));
             continue;
         }
         const auto asked = state.prebuilt.find(choice.under);
