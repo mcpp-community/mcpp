@@ -1152,6 +1152,9 @@ struct PrepareState {
     // The layer providers the platform added, by the key the root declares
     // them under: a workspace's members are given the same declarations.
     std::map<std::string, mcpp::manifest::DependencySpec> platformLayerSpecs;
+    // The base a row takes from the graph (SPEC-002 §2.5) was asked for: once,
+    // in the platform's first round, when the graph's own packages are known.
+    bool graphBaseDecided = false;
     // The platform's toolchain is the pin of this build (P5), for the line
     // that announces the compiler.
     bool platformToolchainPin = false;
@@ -1207,6 +1210,12 @@ struct PrepareState {
     // private `mcpp:c++-abi` requirement the resolved C++ layer does not meet.
     std::vector<mcpp::targetside::Island> cxxIslands;
     std::optional<std::size_t> cxxLayerProviderIndex;
+    // The package that supplies the C library, and every package that supplies
+    // a layer of this target (SPEC-002 §2.5): which of them has its library
+    // built is asked of the first, and an image that holds its own run-time
+    // takes the objects of all of them.
+    std::optional<std::size_t> cLayerProviderIndex;
+    std::vector<std::size_t>   layerProviderIndices;
     bool targetSideResolved = false;
     // The kernel interface is supplied by a package only the tests reach
     // (`PackageRoot::devOnly`): it serves the dev-only packages and the test
@@ -1793,6 +1802,9 @@ mcpp::manifest::platform::Statement platform_statement(const PrepareState& state
                                                        std::vector<std::string>* conflicts = nullptr);
 std::vector<std::string> platform_unit_cxxflags(const PrepareState& state);
 std::expected<void, std::string> step13_finish_platform(PrepareState& state, BuildContext& ctx);
+// The run-time a package of the graph supplies built, and the form of it each
+// role of this plan takes (runtime_form.cpp, SPEC-002 §2.5).
+std::expected<void, std::string> step13_built_runtime(PrepareState& state, BuildContext& ctx);
 // retarget.cpp: a retargetable driver told its target, sysroot and multilib.
 std::expected<void, std::string> step2_retarget_for_retargetable_driver(PrepareState& state);
 // The std module source asked of a clang driver with the build's words, held to

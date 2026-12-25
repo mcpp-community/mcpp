@@ -135,6 +135,10 @@ enum class Code {
     // from SharedLibraryCxxRuntime, where the library has none: here both
     // images have one and they are different copies.
     ProgramCxxRuntimeSplit,
+    // `cxx_runtime` states a run-time that the process holds once, and the
+    // target's run-time has no such form here (SPEC-002 §2.5): its package
+    // states the static form alone, or the layers are compiled here.
+    RuntimeFormAbsent,
     // A static package is reachable from two images of one build (two shared
     // libraries, or a shared library and the program) on a format whose link
     // or load cannot share one copy between them (#646 F1). Distinct from
@@ -352,6 +356,7 @@ constexpr std::string_view name(Code c) {
         case Code::PackageCycle:         return "package-cycle";
         case Code::ProgramCxxRuntimeSplit:
                                          return "program-cxx-runtime-split";
+        case Code::RuntimeFormAbsent:    return "runtime-form-absent";
         case Code::StaticPackageInTwoImages:
                                          return "static-package-in-two-images";
         case Code::CEnvUnrealisable:     return "c-env-unrealisable";

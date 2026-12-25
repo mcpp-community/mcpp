@@ -1000,3 +1000,47 @@ UTest no_mechanism_cell_distinguishes_clang_from_cl_on_the_msvc_abi{"Distributio
     expect(!quiet.degraded);
     expect(quiet.diagnostic.empty());
 }};
+
+// A run-time that a package supplies built (SPEC-002 §2.5; design 2026-12-25 K10): the contract
+// chooses between its two forms, a link with no C++ in it takes the same words because the C library
+// is in it, and a run-time with the static form alone gives every image its own.
+UTest a_built_run_time_is_linked_in_the_form_the_contract_names{"Distribution/ABuiltRunTimeIsLinkedInTheFormTheContractNames", [] {
+    dist::MechanismInput in;
+    in.format      = dist::Format::Elf;
+    in.builtStatic = "lib/librt.a";
+    in.builtShared = "lib/librt_image.a lib/librt-1.so";
+    in.directLink  = true;
+
+    in.requested = dist::Contract::SelfContained;
+    auto held = dist::resolve(in);
+    expect(eq(held.effective, dist::Contract::SelfContained));
+    expect(eq(held.unitFlags, std::string(" lib/librt.a")));
+    expect(eq(held.unitFlagsC, held.unitFlags));
+
+    in.role      = dist::Role::SharedLibrary;
+    in.requested = dist::Contract::ToolchainCoupled;
+    auto used = dist::resolve(in);
+    expect(eq(used.effective, dist::Contract::ToolchainCoupled));
+    expect(eq(used.unitFlags, std::string(" lib/librt_image.a lib/librt-1.so")));
+    expect(eq(used.unitFlagsC, used.unitFlags));
+
+    // `static_stdlib = false` asks for a run-time outside the image: the process's.
+    in.requested = dist::Contract::HostCoupled;
+    expect(eq(dist::resolve(in).unitFlags, used.unitFlags));
+
+    // The static form alone: the default of a shared library cannot be met, and it holds its own.
+    in.builtShared.clear();
+    in.requested = dist::Contract::ToolchainCoupled;
+    auto alone = dist::resolve(in);
+    expect(eq(alone.effective, dist::Contract::SelfContained));
+    expect(eq(alone.unitFlags, std::string(" lib/librt.a")));
+
+    // A compiler driver is stopped from adding its own C++ library.
+    in.directLink = false;
+    expect(eq(dist::resolve(in).unitFlags, std::string(" -nostdlib++ lib/librt.a")));
+    expect(eq(dist::resolve(in).unitFlagsC, std::string(" lib/librt.a")));
+
+    // An archive takes neither.
+    in.role = dist::Role::Intermediate;
+    expect(dist::resolve(in).unitFlags.empty());
+}};

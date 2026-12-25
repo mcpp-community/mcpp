@@ -779,10 +779,19 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
     // that already means a private runtime in each shared library for the
     // payload's runtime), and every other case is refused here, before
     // anything compiles. Each build this refuses failed at link before.
-    if (state.resolvedTargetSide.cxx.fromGraph() && state.cxxLayerProviderIndex
-        && *state.cxxLayerProviderIndex < state.packages.size()) {
+    //
+    // A package that supplies the shared form of its run-time leaves nothing
+    // to refuse: the program and the library use one image of it
+    // (`step13_built_runtime`). Where a target has no other C library than the
+    // graph's, that library is the run-time in question, and one with no C++ in
+    // it is as short of it.
+    const auto target = mcpp::toolchain::triple::parse(state.tc->targetTriple);
+    const bool cLibraryToo = target && target->loader_supplies_os() && state.resolvedTargetSide.cAbi.fromGraph();
+    const auto providerIndex = cLibraryToo ? state.cLayerProviderIndex
+        : state.resolvedTargetSide.cxx.fromGraph() ? state.cxxLayerProviderIndex : std::optional<std::size_t>{};
+    if (providerIndex && *providerIndex < state.packages.size() && ctx.plan.builtRuntime.shared.empty()) {
         namespace dist = mcpp::build::dist;
-        auto const& provider = state.packages[*state.cxxLayerProviderIndex].manifest;
+        auto const& provider = state.packages[*providerIndex].manifest;
         const auto providerName = mcpp::build::qualified_package_name(provider);
         auto const& bc = ctx.plan.manifest.buildConfig;
         const auto format = dist::format_for(
@@ -800,11 +809,17 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
         // offered only where a request or the package's default decided.
         struct Refused { std::string name; std::string statedBy; };
         std::vector<Refused> withoutRuntime;
-        const auto runtimeObjects = mcpp::build::package_link_objects(ctx.plan, providerName);
+        auto runtimeObjects = mcpp::build::package_link_objects(ctx.plan, providerName);
+        if (cLibraryToo)
+            for (auto i : state.layerProviderIndices)
+                if (i != *providerIndex)
+                    std::ranges::copy(mcpp::build::package_link_objects(ctx.plan,
+                                          mcpp::build::qualified_package_name(state.packages[i].manifest)),
+                                      std::back_inserter(runtimeObjects));
         for (auto& lu : ctx.plan.linkUnits) {
             if (lu.kind != mcpp::build::LinkUnit::SharedLibrary || !lu.dependencyOwned)
                 continue;
-            if (!mcpp::build::link_unit_holds_cxx(ctx.plan, lu)) continue;
+            if (!cLibraryToo && !mcpp::build::link_unit_holds_cxx(ctx.plan, lu)) continue;
             if (privateCopy) {
                 for (auto const& o : runtimeObjects)
                     if (std::ranges::find(lu.objects, o) == lu.objects.end())
@@ -840,10 +855,24 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
                   "       or give each shared library a private copy of the runtime:\n"
                 : "       Give each shared library a private copy of the runtime:\n";
             refusal::record(refusal::Code::SharedLibraryCxxRuntime);
+            if (auto const& built = ctx.plan.builtRuntime; built.present())
+                return std::unexpected(std::format(
+                    "{} {} linked as a shared library, and '{}' has the run-time of {} in the static "
+                    "form only.\n"
+                    "       The program and the shared library would each hold a C library and a C++ "
+                    "library of their own:\n"
+                    "       memory allocated by one cannot be freed by the other, and an exception does "
+                    "not pass between them.\n"
+                    "{}{}"
+                    "\n"
+                    "           [target.{}.build]\n"
+                    "           cxx_runtime = {{ shared = \"self-contained\" }}",
+                    names, withoutRuntime.size() == 1 ? "is" : "are", built.package,
+                    state.tc->targetTriple, constrained, staticRemedy, state.tc->targetTriple));
             return std::unexpected(std::format(
-                "{} {} linked as a shared library, and this graph's C++ runtime is "
+                "{} {} linked as a shared library, and this graph's {} is "
                 "the package '{}@{}', whose objects are linked into the program.\n"
-                "       A shared library built here would have no C++ runtime: the "
+                "       A shared library built here would have no {}: the "
                 "package compiles its runtime\n"
                 "       with hidden visibility, so one image cannot use another "
                 "image's copy.\n"
@@ -857,8 +886,9 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
                 "       library is not caught by that class in the program, because "
                 "each copy has its own\n"
                 "       type information.",
-                names, withoutRuntime.size() == 1 ? "is" : "are",
-                providerName, provider.package.version, constrained, staticRemedy));
+                names, withoutRuntime.size() == 1 ? "is" : "are", cLibraryToo ? "C library" : "C++ runtime",
+                providerName, provider.package.version, cLibraryToo ? "C library" : "C++ runtime", constrained,
+                staticRemedy));
         }
     }
     return {};
@@ -871,38 +901,10 @@ static std::expected<void, std::string> step13_cxx_process_runtime(PrepareState&
     // decision that cannot be delivered stops the build before it compiles.
     {
         namespace dist = mcpp::build::dist;
-        auto const& bc = ctx.plan.manifest.buildConfig;
-        const auto format = dist::format_for(
-            state.tc->targetTriple,
-            (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? dist::Format::Pe
-            : (mcpplibs::os::host() == mcpplibs::os::platform::macos) ? dist::Format::MachO
-                                       : dist::Format::Elf);
-        const dist::CxxSharedLoad load{
-            .program = mcpp::build::image_loads_cxx_shared_library(
-                ctx.plan, mcpp::build::LinkUnit::Binary),
-            .tests   = mcpp::build::image_loads_cxx_shared_library(
-                ctx.plan, mcpp::build::LinkUnit::TestBinary),
-        };
-        // The MSVC-ABI whole-project default (#718, §7.3) — read the same way
-        // flags.cppm does, so the record this check reads and the flags a
-        // build actually emits cannot disagree about which contract an
-        // undeclared row resolved to.
-        const std::optional<dist::Contract> msvcAbiDefault =
-            mcpp::toolchain::is_msvc_target(*state.tc)
-                ? std::optional(dist::msvc_abi_default_contract(
-                      mcpp::toolchain::msvc_wants_static_crt(
-                          bc.linkage, bc.cxxRuntime),
-                      !state.tc->base.msvc.redistDir.empty()))
-                : std::nullopt;
-        const auto contracts = dist::role_contracts(
-            dist::ContractStatement{
-                .cxxRuntime       = bc.cxxRuntime,
-                .cxxRuntimeTests  = bc.cxxRuntimeTests,
-                .cxxRuntimeShared = bc.cxxRuntimeShared,
-                .staticStdlib     = bc.staticStdlib,
-                .msvcAbiDefault   = msvcAbiDefault,
-            },
-            format, load);
+        // The one derivation the link flags read too (`compute_flags`).
+        const auto format    = mcpp::build::target_object_format(ctx.plan.toolchain);
+        const auto load      = mcpp::build::cxx_shared_load_of(ctx.plan);
+        const auto contracts = mcpp::build::role_contracts_of(ctx.plan);
         // A ROW WITHOUT A REDISTRIBUTABLE DIRECTORY CANNOT DELIVER AN
         // EXPLICIT `toolchain-coupled`, AND SAYS SO BEFORE COMPILING.
         //
@@ -954,9 +956,12 @@ static std::expected<void, std::string> step13_cxx_process_runtime(PrepareState&
             std::string libraries;
             for (auto const& lu : ctx.plan.linkUnits) {
                 if (lu.kind != mcpp::build::LinkUnit::SharedLibrary) continue;
-                if (!mcpp::build::link_unit_holds_cxx(ctx.plan, lu)) continue;
+                if (!ctx.plan.builtRuntime.present() && !mcpp::build::link_unit_holds_cxx(ctx.plan, lu)) continue;
                 libraries += (libraries.empty() ? "'" : ", '") + lu.targetName + "'";
             }
+            if (ctx.plan.builtRuntime.carriedUse)
+                for (auto const& image : ctx.plan.carriedImages)
+                    libraries += (libraries.empty() ? "'" : ", '") + image.filename().string() + "'";
             const bool tests = *role == dist::Role::Test;
             refusal::record(refusal::Code::ProgramCxxRuntimeSplit);
             return std::unexpected(std::format(
@@ -2095,6 +2100,8 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
     if (auto r = timed("make plan", [&] { return step13_make_plan(state, ctx); }); !r)
         return std::unexpected(r.error());
     ctx.plan.engine = graphEngine;
+    if (auto r = timed("run-time form", [&] { return step13_built_runtime(state, ctx); }); !r)
+        return std::unexpected(r.error());
     if (auto r = timed("cxx islands", [&] { return step13_cxx_islands(state, ctx); }); !r)
         return std::unexpected(r.error());
     if (auto r = timed("cxx private runtime", [&] { return step13_cxx_private_runtime(state, ctx); }); !r)

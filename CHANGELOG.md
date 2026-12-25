@@ -6,8 +6,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- The `*-openkal` rows take a base package: `sysroot` names a package that supplies the C library, the C++
+  run-time and the compiler's built already, and the build reads it as a package of the graph
+  (SPEC-002 §2.5.1). It states the library in a static and a shared form, and `cxx_runtime` chooses: a program
+  holds its run-time, while shared libraries and the programs that load them use the one of the process, which
+  is placed beside them. `sysroot = "source"` builds the platform's own packages of these layers instead, as
+  does a project that states another supplier for one of them.
+- `runtime-form-absent`: a stated `toolchain-coupled` that the target's run-time has no form for is refused
+  before compiling.
+
 ### Fixed
 
+- A unit of an embedded dependency (`embed = true`) is cached as its embedder's (SPEC-001 §10). Its entry was
+  that of the embedded package and did not state the flags the embedder's `flags` globs and features give the
+  unit, so a build that changed them was served objects compiled with the earlier ones.
+- `[target.'cfg(...)'] sysroot` takes effect, in a project and in `config.toml` (SPEC-004 §4.2). It was
+  accepted and had no effect, with no diagnostic.
+- A program that a consumer ships with `artifacts`, and a dependency's shared library, are linked with the
+  packages that supply the target's layers, whether or not an edge of theirs names them (SPEC-002 §2.5.1).
+  On an openkal row their links failed for the C library's names.
 - Where a platform links with `ld.lld` itself (`[platform.link] driver = "lld"`), a dependency's
   `link_library_dirs`, `libraries` and `ldflags` reach the link command (SPEC-013 §9.2). They were
   dropped, and a symbol of the dependency was reported as undefined.
@@ -19,14 +38,6 @@
   because two packages supplied one layer.
 - A shared library of a platform that names shared libraries another way (`lib<name>.okso`) is
   not given an ELF-form `soname`: the build says which key it did not use (SPEC-013 §9.2).
-- A unit of an embedded dependency (`embed = true`) is cached as its embedder's (SPEC-001 §10). Its entry was
-  that of the embedded package and did not state the flags the embedder's `flags` globs and features give the
-  unit, so a build that changed them was served objects compiled with the earlier ones.
-- `[target.'cfg(...)'] sysroot` takes effect, in a project and in `config.toml` (SPEC-004 §4.2). It was
-  accepted and had no effect, with no diagnostic.
-- A program that a consumer ships with `artifacts`, and a dependency's shared library, are linked with the
-  packages that supply the target's layers, whether or not an edge of theirs names them (SPEC-002 §2.5.1).
-  On an openkal row their links failed for the C library's names.
 - A dependency's `ldflags` under a condition on a layer (`cfg(c++-abi = "libc++")`) enter the
   link command (SPEC-002 §3.12).
 - The compatibility check of a prebuilt package looks at the artifact the build links, not at

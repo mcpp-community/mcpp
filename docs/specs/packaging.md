@@ -397,7 +397,7 @@ leg          = "openkal"
 include_dirs = ["interface-c"]
 sources      = ["interface-c/src/z.c"]
 images       = ["libz.okso"]
-carrier      = "openkal-run@^0.10.0"
+carrier      = { name = "openkal-run", version = "^0.10.0", features = ["native"] }
 complete_on  = ["linux", "macos", "windows"]
 ```
 
@@ -410,7 +410,7 @@ complete_on  = ["linux", "macos", "windows"]
 | `interface.leg` | 镜像所在的腿:目标三元组去掉架构,即 `lib/<架构>-<leg>/` |
 | `interface.include_dirs`、`sources`、`modules` | 使用方编译的内容,相对包根。有该表时使用方**禁止**同时取用包的 `include_dirs`:同名的头文件在两处,宽度不同 |
 | `interface.images` | 需要随程序提供的镜像,依次为装入的次序;被它们需要的运行时由平台供给,不写在这里 |
-| `interface.carrier` | 载入镜像的本机库,写法同依赖 |
+| `interface.carrier` | 载入镜像的本机库:`name`、`version`、`features`,含义同依赖 |
 | `interface.complete_on` | 接口完整的系统(SPEC-008)。不在其中的系统**禁止**自动取用该接口 |
 
 **状态:契约,未实现。**
@@ -557,6 +557,7 @@ openkal-bind = "openkal-bind@0.10.0"
 {
   "kind": "mcpp.interface-request", "version": 1,
   "package":      { "name": "compat.zlib", "version": "1.3.2" },
+  "source_root":  "/…/zlib-1.3.2",            // 源码包的根;settings 中的路径相对它
   "root":         "/…/stage",                 // 暂存树的根;以下的相对路径都相对它
   "include_dirs": ["include"],                // 使用方读取公开头文件的目录,按次序
   "headers":      ["zlib.h", "zconf.h"],      // 使用方以 #include 写出的名字
@@ -570,6 +571,7 @@ openkal-bind = "openkal-bind@0.10.0"
     "compiler": "/…/clang++",                 // 编译该腿的编译器与它编译每个单元所用的词
     "words": ["--target=x86_64-unknown-none-elf", "-isystem/…"]
   } ],
+  "native": ["lib/x86_64-linux-gnu/libz.a"],  // 同一次打包中本机各腿的库文件;没有时为空
   "out":    "/…/stage/interface-c",
   "result": "/…/interface-result.json"
 }
@@ -581,7 +583,7 @@ openkal-bind = "openkal-bind@0.10.0"
   "include_dirs": ["."],                      // 以下的相对路径都相对 out
   "sources":      ["src/z.c"],                // 使用方编译的单元
   "modules":      [],                         // 使用方编译的模块单元
-  "carrier":      "openkal-run@^0.10.0",
+  "carrier":      { "name": "openkal-run", "version": "^0.10.0", "features": ["native"] },
   "library":      { "name": "text-c", "sources": ["library/text.cpp"] },
   "systems":      ["linux", "macos", "windows"],
   "missing":      [ { "name": "gzdopen", "at": "zlib.h:1345", "why": "a file descriptor", "systems": ["windows"] } ]
@@ -593,6 +595,7 @@ openkal-bind = "openkal-bind@0.10.0"
   因此与 openkal 程序所用的是同一份字节。
 - **`missing`** 是接口中不能提供的声明,各附位置与原因;`systems` 省略时指全部系统。引擎由 `systems` 去掉有缺少的系统,得到
   `complete_on`,并在打包报告中按系统写出缺少的个数与前几项,全部列在 `mcpp-package.json` 的 `interface.missing`。
+- **`native`** 供程序区分"镜像没有导出"与"这个库在该配置下本来就没有":头文件声明而镜像与本机各腿都没有的函数不是缺少。
 - 接口不完整不是错误:包照常写出,所缺的系统不列入 `complete_on`。
 - 请求与回答各有自己的 `version`。程序遇到更高的请求版本时**必须**拒绝;引擎忽略回答中不认识的键。
 

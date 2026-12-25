@@ -31,6 +31,7 @@ import mcpp.pm.refresh_policy; // a miss of the platform column refreshes as a d
 import mcpp.pm.compat;
 import mcpp.project;
 import mcpp.targetside;
+import mcpp.toolchain.base;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.platform;
 import mcpp.toolchain.target_schema;
@@ -873,6 +874,94 @@ void refuse_series_release(const PrepareState& state, std::string why) {
     if (!state.platformSeriesTook.empty())
         g_platformSeriesRestart = std::pair{state.platformSeriesTook, std::move(why)};
 }
+// A BASE PACKAGE THAT IS A PACKAGE OF THE GRAPH (SPEC-002 §2.5), on a row whose
+// loader supplies the system: no driver there knows a sysroot, so what the
+// statement of `sysroot` names is read as any package that supplies layers is.
+//
+// IT IS TAKEN WHOLE OR NOT AT ALL. It is one library: an archive that holds the
+// C library, the C++ run-time and the compiler's, compiled over one another.
+// Where a package of the graph supplies one of its layers, or the project or
+// this machine names another supplier for one, a base the platform names gives
+// way, and the platform's own packages supply the others, as `sysroot =
+// "source"` asks of all of them. One the project or this run names does not:
+// the layer has two suppliers then, and both statements are named (§3.1).
+struct GraphBase {
+    std::string           package;   // `libokrt-dev@1.0.0`
+    std::set<std::string> layers;    // those it supplies
+};
+
+std::expected<std::optional<GraphBase>, std::string>
+take_graph_base(PrepareState& state, const mcpp::toolchain::triple::Triple& t,
+                const std::map<std::string, std::string>& provided) {
+    namespace tb = mcpp::toolchain::base;
+    if (tb::row_base(t).address != tb::Address::Graph || state.graphBaseDecided) return std::nullopt;
+    state.graphBaseDecided = true;
+    auto stmt = base_statement(state, t);
+    if (!stmt) return std::unexpected(stmt.error());
+    if (stmt->form != tb::Form::Package && stmt->form != tb::Form::Path) return std::nullopt;
+
+    const auto stated = std::format("{} = \"{}\"", stmt->originKey, stmt->text);
+    fs::path dir = stmt->path;
+    if (stmt->form == tb::Form::Package) {
+        auto p = package_dir(state, stmt->text, true);
+        if (!p) return std::unexpected(std::format("{}: {}", stated, p.error()));
+        dir = *p;
+    }
+    auto m = mcpp::manifest::load(dir / "mcpp.toml");
+    if (!m) {
+        refusal::record(refusal::Code::TargetBase);
+        return std::unexpected(std::format(
+            "{}: {} is not a base package: its mcpp.toml, which states the layers it supplies "
+            "(`provides`), cannot be read ({})", stated, dir.string(), m.error().message));
+    }
+    GraphBase base{ std::format("{}@{}", m->package.name, m->package.version), {} };
+    const bool gives_way = stmt->originKind == "platform" || stmt->originKind == "provider"
+                        || stmt->originKind == "config";
+    auto give_way = [&](std::string_view layer, std::string_view supplier)
+        -> std::expected<std::optional<GraphBase>, std::string> {
+        if (!gives_way) {
+            refusal::record(refusal::Code::TargetBase);
+            return std::unexpected(std::format(
+                "{} is supplied twice: by '{}' ({}) and by {}.\n"
+                "       A base package is one library and supplies all of its layers. Drop the "
+                "sysroot statement, or the other supplier.",
+                layer, base.package, stated, supplier));
+        }
+        // What `mcpp why sysroot` says of a base that was not used.
+        for (auto& d : state.sources)
+            if (d.subject == "sysroot") d.detail = std::format("(not taken: {} is {})", layer, supplier);
+        return std::nullopt;
+    };
+    for (auto const& entry : m->provides)
+        if (auto cap = mcpp::targetside::parse_capability(entry); cap && *cap)
+            if (std::string layer(mcpp::targetside::cap_layer_name((*cap)->layer)); mp::is_layer(layer))
+                base.layers.insert(std::move(layer));
+    for (auto const& layer : base.layers) {
+        if (auto p = provided.find(layer); p != provided.end())
+            return give_way(layer, std::format("'{}'", p->second));
+        if (auto e = state.platform.fields.layers.find(layer);
+            e != state.platform.fields.layers.end() && e->second.origin.tier != mp::Tier::Platform)
+            return give_way(layer, std::format("the {}'s `layers`", mp::tier_name(e->second.origin.tier)));
+    }
+
+    const auto id = mcpp::pm::compat::resolve_package_name(m->package.name, m->package.namespace_);
+    WorkItem item;
+    item.name = id.shortName;
+    item.spec.path = dir.generic_string();
+    item.spec.shortName = id.shortName;
+    item.spec.namespace_ = id.namespace_.empty() ? std::string(mcpp::pm::kDefaultNamespace) : id.namespace_;
+    item.spec.namespaceOmitted = id.namespace_.empty();
+    item.spec.candidates = {{ .namespace_ = item.spec.namespace_, .shortName = item.spec.shortName }};
+    item.spec.declaredIn = stated;
+    item.spec.platformSupplied = true;
+    item.requestedBy = std::format("{} (sysroot)", state.m->package.name);
+    item.consumerDepIndex = kMainConsumer;
+    state.m->dependencies[item.name] = item.spec;
+    state.platformLayerSpecs[item.name] = item.spec;
+    state.platformInjected.insert(injected_name(item.spec));
+    state.worklist.push_back(std::move(item));
+    return base;
+}
 } // namespace
 
 std::optional<fs::path> take_platform_restart() {
@@ -992,8 +1081,10 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
     }
 
     // ── The layers the graph lacks (§4.3) ─────────────────────────────────
-    bool pushed = false;
     const auto provided = provided_layers(state);
+    auto base = take_graph_base(state, t, provided);
+    if (!base) return std::unexpected(base.error());
+    bool pushed = base->has_value();
     std::map<std::string, std::vector<std::string>> byKey;   // item key -> layers
     std::map<std::string, const mp::LayerEntry*> entryOf;
     for (auto layer : mp::kLayers) {
@@ -1002,6 +1093,11 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
         auto const& e = it->second;
         if (e.ref.off) {
             P.layers[std::string(layer)] = { "none", e.origin.tier };
+            continue;
+        }
+        // The base walked in this round supplies it.
+        if (*base && (*base)->layers.contains(std::string(layer))) {
+            P.layers[std::string(layer)] = { (*base)->package, e.origin.tier };
             continue;
         }
         // A prebuilt supplier is no package of the graph: the target side

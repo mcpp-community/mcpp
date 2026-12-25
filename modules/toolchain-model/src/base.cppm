@@ -33,6 +33,7 @@ enum class Form : std::uint8_t {
     Locator  = 2,   // `glibc@system`, `iphoneos@18.5`, `msvc@14.44`
     Path     = 3,   // `{ path = "…" }`, `path:<dir>` in the environment
     Empty    = 4,   // `""`: no prebuilt C library
+    Source   = 5,   // `source`: the platform's own packages for the layers, built here
 };
 
 enum class Address : std::uint8_t {
@@ -42,6 +43,7 @@ enum class Address : std::uint8_t {
     MsvcRoots,       // the toolset and Windows SDK roots
     Multilib,        // `<root>/{include,lib}/<libdir>` of a bare-metal C library
     DriverInternal,  // an SDK toolchain that resolves its own system
+    Graph,           // a package of the graph, which supplies its layers as any package does
 };
 
 enum class Runtime : std::uint8_t {
@@ -57,6 +59,7 @@ constexpr std::string_view form_name(Form f) {
         case Form::Locator: return "locator";
         case Form::Path:    return "path";
         case Form::Empty:   return "empty";
+        case Form::Source:  return "source";
     }
     return "default";
 }
@@ -69,6 +72,7 @@ constexpr std::string_view address_name(Address a) {
         case Address::MsvcRoots:      return "msvc-roots";
         case Address::Multilib:       return "multilib";
         case Address::DriverInternal: return "driver-internal";
+        case Address::Graph:          return "graph";
     }
     return "none";
 }
@@ -126,6 +130,7 @@ struct Statement {
 // and a toolchain phase. Errors name the accepted spellings.
 //
 //   ""                      Empty
+//   source                  Source
 //   path:<dir>              Path
 //   <ns>:<name>[@<v>]       Package
 //   <family>@system         Locator
@@ -332,6 +337,7 @@ std::expected<Statement, std::string> parse_text(std::string_view text) {
     Statement s;
     s.text = std::string(text);
     if (text.empty()) { s.form = Form::Empty; return s; }
+    if (text == "source") { s.form = Form::Source; return s; }
     if (text.starts_with("path:")) {
         auto p = text.substr(5);
         if (p.empty())
@@ -387,6 +393,12 @@ std::expected<Statement, std::string> parse_text(std::string_view text) {
 RowBase row_base(const triple::Triple& t) {
     const auto pkg = bit(Form::Package), loc = bit(Form::Locator),
                path = bit(Form::Path), empty = bit(Form::Empty);
+    // A ROW WHOSE LOADER SUPPLIES THE SYSTEM HAS NO DRIVER THAT KNOWS A SYSROOT
+    // (SPEC-002 §2.5): its base is a package of the graph, read as any other is.
+    if (t.loader_supplies_os())
+        return {Address::Graph, static_cast<std::uint8_t>(pkg | path | empty | bit(Form::Source)), {},
+                "a base package (\"xim:<name>@<version>\"), { path = \"<dir>\" }, or \"source\" for the "
+                "platform's own packages of the layers"};
     if (t.has_own_sysroot())
         return {Address::DriverInternal, static_cast<std::uint8_t>(pkg | empty), {},
                 "nothing new: the SDK toolchain carries its own system"};

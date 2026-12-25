@@ -444,6 +444,7 @@ reason provider-not-owned
 reason provider-payload-unusable
 reason provider-unavailable
 reason runtime-closure
+reason runtime-form-absent
 reason self-update-no-xlings
 reason self-update-other-channel
 reason shared-library-cxx-runtime

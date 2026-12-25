@@ -1162,10 +1162,10 @@ std::optional<std::string> sysroot_refusal(std::string_view triple, std::string_
             triple, value);
     }
     // A package (`<ns>:<name>`), a locator (`<family>@system` or
-    // `<family>@<version>`), `path:<dir>`, or "". Whether THIS row takes the
-    // form is decided where the target is known; this only refuses a value
-    // that is no form at all.
-    if (!value.empty() && value.find(':') == std::string_view::npos
+    // `<family>@<version>`), `path:<dir>`, `source`, or "". Whether THIS row
+    // takes the form is decided where the target is known; this only refuses a
+    // value that is no form at all.
+    if (!value.empty() && value != "source" && value.find(':') == std::string_view::npos
         && value.find('@') == std::string_view::npos) {
         return std::format(
             "[target.{}].sysroot = '{}' is not a sysroot. A sysroot is a package "

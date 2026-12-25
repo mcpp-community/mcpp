@@ -819,6 +819,24 @@ struct BuildPlan {
     // shared libraries this plan builds, and a direct link's programs have
     // them placed beside them.
     std::vector<std::filesystem::path> carriedImages;
+    // THE RUN-TIME A PACKAGE OF THE GRAPH SUPPLIES BUILT (SPEC-002 §2.5): the
+    // C library, the C++ run-time and the compiler's in one library, in the
+    // forms its `[[runtime.artifacts]]` state for this target, by role. Empty
+    // where the layers are compiled here or are the toolchain's. Which form an
+    // image takes is the contract of its role (`role_contracts_of`).
+    struct BuiltRuntime {
+        std::string           package;   // `libokrt-dev@1.0.0`
+        std::filesystem::path archive;   // `static-library`: the image holds the run-time
+        std::filesystem::path shared;    // `shared-library`: the process holds it, once
+        std::filesystem::path beside;    // `nonshared-library`: what an image that uses `shared` holds itself
+        std::filesystem::path compat;    // `compat-library`: names withdrawn from the headers, linked
+                                         // where a package's archive was made with earlier ones
+        std::string           sharedName;     // the name `shared` is needed by
+        bool                  carriedUse = false;   // an image a package carries needs `shared`
+        std::vector<LinkUnit::Kind> sharedBy;       // the units of this plan whose images use it
+        bool present() const { return !archive.empty() || !shared.empty(); }
+    };
+    BuiltRuntime                       builtRuntime;
     // Aggregated host-runtime requirements from dependency packages'
     // [runtime] metadata. Capability/provider-driven — no platform special-casing
     // in mcpp: providers (e.g. compat.glx-runtime) declare these per platform.
@@ -1050,11 +1068,14 @@ package_link_objects(const BuildPlan& plan, std::string_view packageName);
 // library without a C++ runtime reads the same answer (#641).
 bool link_unit_holds_cxx(const BuildPlan& plan, const LinkUnit& lu);
 
-// Does an image of `kind` load a shared library of this plan that holds C++,
-// directly or through another shared library of the plan? Answered from the
-// link edges the plan declares (a consumer lists each shared library it links
-// among its implicit inputs), so it is the process the build will produce and
-// not a guess about it. The C++ runtime contract of programs and tests reads
+// Does an image of `kind` load a shared library that shares the process's
+// run-time? One of this plan that holds C++, directly or through another
+// shared library of the plan, answered from the link edges the plan declares
+// (a consumer lists each shared library it links among its implicit inputs),
+// so it is the process the build will produce and not a guess about it. Where
+// a package supplies the run-time built (`BuildPlan::builtRuntime`) it is the
+// C library too, so any shared library counts, and so does an image a package
+// carries that needs it. The C++ runtime contract of programs and tests reads
 // this (#646 F3a).
 bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind);
 
@@ -1199,9 +1220,11 @@ bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind) 
     for (auto const& lu : plan.linkUnits)
         if (lu.kind == LinkUnit::SharedLibrary)
             sharedByOutput.emplace(lu.output.lexically_normal().generic_string(), &lu);
-    if (sharedByOutput.empty()) return false;
+    const bool cLibraryToo = plan.builtRuntime.present();
+    if (sharedByOutput.empty() && !plan.builtRuntime.carriedUse) return false;
     for (auto const& lu : plan.linkUnits) {
         if (lu.kind != kind) continue;
+        if (plan.builtRuntime.carriedUse) return true;
         std::vector<const LinkUnit*> stack{&lu};
         std::set<const LinkUnit*> seen;
         while (!stack.empty()) {
@@ -1210,7 +1233,7 @@ bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind) 
             for (auto const& input : at->implicitInputs) {
                 auto it = sharedByOutput.find(input.lexically_normal().generic_string());
                 if (it == sharedByOutput.end() || !seen.insert(it->second).second) continue;
-                if (link_unit_holds_cxx(plan, *it->second)) return true;
+                if (cLibraryToo || link_unit_holds_cxx(plan, *it->second)) return true;
                 stack.push_back(it->second);
             }
         }
@@ -3012,6 +3035,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                                 / safe_object_prefix({}, sr.parent_path()) / fname;
                 break;
             }
+            // A file of another package that this one compiles (`embed`) is
+            // addressed by that package, wherever its tree is.
+            if (addr.packageRel.empty())
+                if (auto by = outside_prefix(src); *by.begin() == "__pkg") addr.packageRel = by / fname;
         }
         return addr;
     };
@@ -3035,10 +3062,6 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     {
         const auto& cd = mcpp::toolchain::dialect_for(tc);
         const bool clDialect = cd.id == "msvc";
-            // A file of another package that this one compiles (`embed`) is
-            // addressed by that package, wherever its tree is.
-            if (addr.packageRel.empty())
-                if (auto by = outside_prefix(src); *by.begin() == "__pkg") addr.packageRel = by / fname;
         for (auto const& p : packages) {
             const auto& declared = p.manifest.buildConfig.cStandard;
             if (clDialect) {
@@ -3379,6 +3402,46 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             add_edges(i == 0 ? manifest.devDependencies : packages[i].manifest.devDependencies);
     }
 
+    // THE PACKAGES THAT SUPPLY A LAYER OF THE TARGET are beneath every image. A
+    // distribution package's library is already built.
+    //
+    // A KERNEL-ABI PACKAGE UNDER NO C LIBRARY OF THE GRAPH IS NOT A LAYER.
+    // When the C library is the platform's (glibc, libSystem, the Windows
+    // CRT), openkal-linux (-macos, -windows) is a static library over it
+    // that a package (`mcpplibs.os`) depends on like any other. Treated as
+    // a layer, it went into the programs only, and a shared image that
+    // reached it was left with `kal_*` undefined: ELF linked it, and a
+    // host that had not linked the package -- CPython importing an
+    // extension module -- refused to load it (`undefined symbol:
+    // kal_process_close`); Mach-O and PE refuse the link. It is beneath
+    // every image when a C library of the graph (`mcpp:c-abi`, openkal-
+    // musl) sits on it, and placed like any static package otherwise.
+    const bool graphHasCLibrary = std::ranges::any_of(packages, [](const auto& pkg) {
+        return !pkg.buildTimeOnly && std::ranges::any_of(pkg.manifest.provides, [](const std::string& p) {
+            return p.starts_with("mcpp:c-abi");
+        });
+    });
+    std::set<std::size_t> layerPackages;
+    for (std::size_t i = 1; i < packages.size(); ++i)
+        if (std::ranges::any_of(packages[i].manifest.provides, [&](const std::string& p) {
+                if (p.starts_with("mcpp:kernel-abi")) return graphHasCLibrary;
+                return p.starts_with("mcpp:") || p == "hosted-standard-library";
+            }))
+            layerPackages.insert(i);
+    // AND OF EVERY PACKAGE'S IMAGES, WHETHER OR NOT AN EDGE NAMES THEM. The
+    // root declares them, or the platform does for it (`step4b_apply_platform`);
+    // the package of a program shipped through `artifacts`, or of a shared
+    // library, depends on the packages it was written against. Its image was
+    // linked without the C library: `undefined symbol: strlen` on an openkal
+    // row (design 2026-12-25, M79).
+    if (graphHasCLibrary)
+        for (std::size_t i = 1; i < packages.size(); ++i) {
+            if (packages[i].buildTimeOnly || layerPackages.contains(i)) continue;
+            auto& deps = directPackageDeps[i];
+            for (auto layer : layerPackages)
+                if (!packages[layer].buildTimeOnly && !std::ranges::contains(deps, layer)) deps.push_back(layer);
+        }
+
     // WHERE A STATIC PACKAGE UNDER A SHARED LIBRARY IS LINKED (#646 F1).
     //
     // A dependency's shared library used to be linked from its own package's
@@ -3414,36 +3477,12 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             sharedImages[i] = targets.size();
         // Two kinds of package are neither placed nor walked through. A
         // distribution package's library is already built. A package that
-        // provides a target layer (a C library, a compiler runtime, a C++
-        // runtime: `provides = ["mcpp:..."]`) is beneath every image, and
-        // where its objects go is the runtime contract's decision, which
-        // #641 made (`cxx_runtime = { shared = "self-contained" }`).
-        //
-        // A KERNEL-ABI PACKAGE UNDER NO C LIBRARY OF THE GRAPH IS NOT A LAYER.
-        // When the C library is the platform's (glibc, libSystem, the Windows
-        // CRT), openkal-linux (-macos, -windows) is a static library over it
-        // that a package (`mcpplibs.os`) depends on like any other. Treated as
-        // a layer, it went into the programs only, and a shared image that
-        // reached it was left with `kal_*` undefined: ELF linked it, and a
-        // host that had not linked the package -- CPython importing an
-        // extension module -- refused to load it (`undefined symbol:
-        // kal_process_close`); Mach-O and PE refuse the link. It is beneath
-        // every image when a C library of the graph (`mcpp:c-abi`, openkal-
-        // musl) sits on it, and placed like any static package otherwise.
-        const bool graphHasCLibrary = std::ranges::any_of(packages, [](const auto& pkg) {
-            return std::ranges::any_of(pkg.manifest.provides, [](const std::string& p) {
-                return p.starts_with("mcpp:c-abi");
-            });
-        });
-        std::set<std::size_t> boundaries;
-        for (std::size_t i = 1; i < packages.size(); ++i) {
-            auto const& pm = packages[i].manifest;
-            const bool layer = std::ranges::any_of(pm.provides, [&](const std::string& p) {
-                if (p.starts_with("mcpp:kernel-abi")) return graphHasCLibrary;
-                return p.starts_with("mcpp:") || p == "hosted-standard-library";
-            });
-            if (layer || mcpp::pack::is_distribution_package(pm)) boundaries.insert(i);
-        }
+        // supplies a layer is beneath every image (`layerPackages`), and where
+        // its objects go is the runtime contract's decision, which #641 made
+        // (`cxx_runtime = { shared = "self-contained" }`).
+        auto boundaries = layerPackages;
+        for (std::size_t i = 1; i < packages.size(); ++i)
+            if (mcpp::pack::is_distribution_package(packages[i].manifest)) boundaries.insert(i);
         auto placement = place_static_packages(placementEdges, sharedImages, boundaries);
         for (auto const& [staticIndex, sharedIndex] : placement.intoImage) {
             placedInImage.insert(qualified_package_name(packages[staticIndex].manifest));

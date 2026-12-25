@@ -203,6 +203,13 @@ CompileFlags compute_build_contract_flags(const BuildPlan& plan);
 // by the build information a build program receives (#734 E2).
 dist::Format target_object_format(const mcpp::toolchain::Toolchain& tc);
 
+// Which images of the plan load a shared library that shares the process's
+// run-time, and the contract of every role with that known: the one derivation
+// `compute_flags` renders, the refusals before compiling read, and the choice
+// of the run-time's form follows (`BuildPlan::builtRuntime`).
+dist::CxxSharedLoad cxx_shared_load_of(const BuildPlan& plan);
+dist::RoleContracts role_contracts_of(const BuildPlan& plan);
+
 // THE SDK THE LINK NAMES with `-isysroot`, or empty when it names none. One
 // answer, read by the macOS link line and by the build programs
 // (`MCPP_TARGET_SDK`): a package that supplies a stub of a system library asks
@@ -859,16 +866,21 @@ std::filesystem::path link_sdk(const mcpp::toolchain::Toolchain& tc) {
     return {};
 }
 
-std::string program_cxx_runtime(const mcpp::manifest::Manifest& m,
-                                const mcpp::toolchain::Toolchain& tc) {
-    const auto& bc = m.buildConfig;
+namespace {
+// What the manifest states, with the default the MSVC ABI's row gives the
+// whole project (#718, §7.3): a row without a redistributable directory
+// defaults to host-coupled rather than toolchain-coupled, silently — nothing
+// to stage, and no per-build warning for a property of the row. Off that ABI,
+// nullopt leaves every other format's own per-role defaults untouched.
+dist::RoleContracts contracts_of(const mcpp::manifest::BuildConfig& bc, const mcpp::toolchain::Toolchain& tc,
+                                 dist::CxxSharedLoad load) {
     const std::optional<dist::Contract> msvcAbiDefault =
         mcpp::toolchain::is_msvc_target(tc)
             ? std::optional(dist::msvc_abi_default_contract(
                   mcpp::toolchain::msvc_wants_static_crt(bc.linkage, bc.cxxRuntime),
                   !tc.base.msvc.redistDir.empty()))
             : std::nullopt;
-    const auto contracts = dist::role_contracts(
+    return dist::role_contracts(
         dist::ContractStatement{
             .cxxRuntime       = bc.cxxRuntime,
             .cxxRuntimeTests  = bc.cxxRuntimeTests,
@@ -876,8 +888,22 @@ std::string program_cxx_runtime(const mcpp::manifest::Manifest& m,
             .staticStdlib     = bc.staticStdlib,
             .msvcAbiDefault   = msvcAbiDefault,
         },
-        target_object_format(tc), dist::CxxSharedLoad{});
-    return std::string(dist::to_string(contracts.program));
+        target_object_format(tc), load);
+}
+} // namespace
+
+dist::CxxSharedLoad cxx_shared_load_of(const BuildPlan& plan) {
+    return {.program = mcpp::build::image_loads_cxx_shared_library(plan, LinkUnit::Binary),
+            .tests   = mcpp::build::image_loads_cxx_shared_library(plan, LinkUnit::TestBinary)};
+}
+
+dist::RoleContracts role_contracts_of(const BuildPlan& plan) {
+    return contracts_of(plan.manifest.buildConfig, plan.toolchain, cxx_shared_load_of(plan));
+}
+
+std::string program_cxx_runtime(const mcpp::manifest::Manifest& m,
+                                const mcpp::toolchain::Toolchain& tc) {
+    return std::string(dist::to_string(contracts_of(m.buildConfig, tc, {}).program));
 }
 
 std::string program_msvc_crt_linkage(const mcpp::manifest::Manifest& m,
@@ -1663,7 +1689,6 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // same build may hold different contracts.
     {
         namespace dist = mcpp::build::dist;
-        auto const& bc = plan.manifest.buildConfig;
 
         // The output FORMAT is resolved first because the role defaults
         // depend on it: what a shared library should promise is a judgement
@@ -1682,7 +1707,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         // its documented meaning has always been exactly self-contained vs the
         // dynamic system runtime. An explicit `cxx_runtime` wins.
         //
-        // Every role's contract comes from `dist::role_contracts`, the one
+        // Every role's contract comes from `role_contracts_of`, the one
         // derivation the refusal of a split runtime reads as well. The role
         // defaults were spelled here once, and that second derivation is why
         // `default_contract` sat with no caller while this file quietly
@@ -1691,29 +1716,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         // libraries too; only when nobody said anything does a role's own
         // default apply, and on ELF a program or test that loads a C++ shared
         // library of this build takes that library's contract (#646 F3a).
-        const dist::CxxSharedLoad cxxSharedLoad{
-            .program = mcpp::build::image_loads_cxx_shared_library(plan, LinkUnit::Binary),
-            .tests   = mcpp::build::image_loads_cxx_shared_library(plan, LinkUnit::TestBinary),
-        };
-        // The MSVC-ABI whole-project default (#718, §7.3): a row without a
-        // redistributable directory defaults to host-coupled rather than
-        // toolchain-coupled, silently — nothing to stage, and no per-build
-        // warning for a property of the row. Off that ABI, nullopt leaves
-        // every other format's own per-role defaults untouched.
-        const std::optional<dist::Contract> msvcAbiDefault =
-            mcpp::toolchain::is_msvc_target(plan.toolchain)
-                ? std::optional(dist::msvc_abi_default_contract(
-                      msvcAbiWantsStaticCrt, !plan.toolchain.base.msvc.redistDir.empty()))
-                : std::nullopt;
-        const dist::RoleContracts contracts = dist::role_contracts(
-            dist::ContractStatement{
-                .cxxRuntime       = bc.cxxRuntime,
-                .cxxRuntimeTests  = bc.cxxRuntimeTests,
-                .cxxRuntimeShared = bc.cxxRuntimeShared,
-                .staticStdlib     = bc.staticStdlib,
-                .msvcAbiDefault   = msvcAbiDefault,
-            },
-            format, cxxSharedLoad);
+        const dist::RoleContracts contracts = role_contracts_of(plan);
 
         // Archive lookup, directory half. LLVM lays these out either directly
         // under lib/ (the macOS packages) or under lib/<llvm-triple>/ (the
@@ -1823,6 +1826,19 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         // payload's archives, built for the payload's host, are not.
         mi.graphCxxRuntime = (plan.targetSide.cxx.fromGraph() && !graphLibstdcxx)
             || !plan.toolchain.base.layers.cxx.empty();
+        // A PACKAGE'S RUN-TIME THAT IS BUILT ALREADY has its forms named here
+        // (SPEC-002 §2.5); the table chooses between them by the contract.
+        if (auto const& built = plan.builtRuntime; built.present()) {
+            auto files = [&](std::initializer_list<const std::filesystem::path*> of) {
+                std::string words;
+                for (auto const* file : of)
+                    if (!file->empty()) words += (words.empty() ? "" : " ") + escape_path(*file);
+                return words;
+            };
+            if (!built.archive.empty()) mi.builtStatic = files({&built.compat, &built.archive});
+            if (!built.shared.empty())  mi.builtShared = files({&built.compat, &built.beside, &built.shared});
+            mi.directLink = plan.platform.fields.link.driver.value == "lld";
+        }
 
         // AND THE DRIVER'S HALF, WHICH IS ASKED FIRST (#634 A6).
         //
@@ -2892,8 +2908,12 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             f.ldRuntimeFallback.clear();
             f.ldRuntimeProviders.clear();
             f.linkage = "static";
-            for (auto& r : f.ldStdlibByRole)  r.clear();
-            for (auto& r : f.ldStdlibCByRole) r.clear();
+            // The words of a run-time that is built already name its files;
+            // every other cell of the table speaks to a compiler driver.
+            if (!plan.builtRuntime.present()) {
+                for (auto& r : f.ldStdlibByRole)  r.clear();
+                for (auto& r : f.ldStdlibCByRole) r.clear();
+            }
         } else {
             f.ld  += words(p.flags.ldflags);
             f.ldC += words(p.flags.ldflags);

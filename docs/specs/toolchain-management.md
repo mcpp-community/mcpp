@@ -289,13 +289,14 @@ GCC 以 xlings subos 为 `--sysroot`,没有可用 subos 而退回载荷布局时
 本节定义 `sysroot` 在全部目标行上的统一语义。附录 A 给出各行的取值。
 
 **3.9.1 一次解析。** 目标基座**必须**只解析一次,结果是一个记录(下称解析结果),包含四个正交属性:
-来源(出处类别)、地址(`gnu-sysroot`、`apple-isysroot`、`msvc-roots`、`multilib`、`driver-internal` 之一)、
+来源(出处类别)、地址(`gnu-sysroot`、`apple-isysroot`、`msvc-roots`、`multilib`、`driver-internal`、`graph` 之一)、
 供给的层与事实(例如 `glibc 2.31`、SDK 版本)、运行时语义(`binding`、`floor`、`none` 之一)。§3.1 所列读者
 **必须**只读取这一结果。
 
 **3.9.2 写法与优先级。** 陈述**可以**是生态包(`xim:glibc@2.39`,团队私有索引的包亦同)、本机定位器
 (`glibc@system`、`musl@system`、`macosx|iphoneos|iphonesimulator@system|<版本>`、`msvc@…`)、
-`{ path = "<目录>", provides = [...] }` 或 `""`(不用预制 C 库)。定位器族名**必须**与目标行一致;
+`{ path = "<目录>", provides = [...] }`、`""`(不用预制 C 库),或 `source`(各层取自平台自己的包,由本次构建编译;只有地址为
+`graph` 的行接受,SPEC-002 §2.5.1)。定位器族名**必须**与目标行一致;
 某行接受哪些写法是目标表的数据,拒绝信息**必须**列出该行接受的写法。`{ path = "/" }` **必须**归一为该行的
 `<C 库>@system`。陈述按四档取第一个:
 
@@ -494,6 +495,7 @@ doctor 如实报告这一点。它同时报告 mcpp 的包 home 中指向不存�
 | v0.14 | 2026-11-23 | 随 mcpp 2026.11.23.1(设计 2026-11-22 内核接口与派生状态 §3.3、§3.11):§2.9 内核头文件是目标的 `kernel-abi` 层;基座不带时缺省取工具链载荷的声明,没有声明时拒绝;引擎不向共享视图写入内核头文件。新增 §2.10 存储的根。 |
 | v0.15 | 2026-12-07 | 随 mcpp 2026.12.7.1(设计 2026-12-07 路径的用途 §4.4):新增 §3.12,clang 工具链的链接器是一项事实,以地址交给驱动,参数按链接路线;MSVC ABI 上名为 `link` 或 `lld` 的被陈述链接器被拒绝。 |
 | v0.16 | 2026-12-22 | 随 mcpp 2026.12.22.1(mcpp#1120):§2.2.1 以路径命名的工具链在 `--target` 为本机的架构与系统、且它为该目标构建时编译构建程序;为另一台机器构建时拒绝并点名 `bootstrap`。 |
+| v0.17 | 2026-12-25 | 随 mcpp 2026.12.26.1:§3.9 增加地址 `graph` 与写法 `source`;附录 A 增加 `*-openkal` 行(SPEC-002 §2.5.1)。 |
 | v0.9 | 2026-10-17 | 随 mcpp 2026.10.17.1:新增 §4.7,已安装的修订在构建中继续使用,`floor` 决定是否必须替换,`toolchain install` 取当前修订;§6.4 doctor 只读,报告构建实际使用的工具链与包 home 的一致性。 |
 
 ---
@@ -511,6 +513,7 @@ doctor 如实报告这一点。它同时报告 mcpp 的包 home 中指向不存�
 | `*-windows-gnu` | MinGW-w64 工具链内建;或 MinGW-w64 基座包(`xim:mingw-w64-sysroot`,SPEC-002 §2.5) | kernel-abi、c-abi;基座包另供 c++-abi、compiler-runtime | driver-internal;基座包为 clang 的 sysroot | none | 基座包(生态包)、`{ path }`、`""`(v0.11) | 所选提供者的 `sysroot` 列(`mingw-llvm`),否则工具链携带 |
 | `*-freebsd` | FreeBSD 基座包(`xim:<arch>-freebsd-sysroot`,每个身份一个) | kernel-abi、c-abi、c++-abi、compiler-runtime | gnu-sysroot | floor | 生态包、`{ path }`、`""` | 平台的 `sysroot` |
 | `*-android`、`wasm32-emscripten` | SDK 工具链内建 | 视 SDK 而定 | driver-internal | floor 或 none | 生态包与 `""` 沿用既有含义,不接受新写法 | 工具链携带 |
+| `*-openkal` | 平台指名的基座包,作为依赖图的包读取(SPEC-002 §2.5.1) | c-abi、c++-abi、compiler-runtime | graph | none | 基座包、`{ path }`、`source`、`""` | 平台的 `sysroot`,没有时为平台的 `layers` |
 
 Apple 行能否构建由 SDK 中是否有该架构的切片决定(`libSystem.tbd` 的 `targets`),实现**必须**在缺少切片时
 点名拒绝;与厂商的硬件路线无关。

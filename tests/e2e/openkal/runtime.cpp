@@ -1,0 +1,255 @@
+// The run-time that a target's base package supplies built (SPEC-002 §2.5; design 2026-12-25,
+// section 8, K7 to K11): `sysroot` names a package that is read as any supplier of the graph, its
+// `[[runtime.artifacts]]` state the static and the shared form, and the contract of an image's role
+// chooses between them. The run-time here is a small one of the test's own: `tiny_next` counts the
+// calls a process made of it, so a program and a library that share it count together, and two
+// images that each hold it count apart.
+import std;
+import mcpplibs.mtest;
+import mcpp.test.support;
+
+using namespace mcpplibs::mtest;
+namespace s = mcpp::test::support;
+namespace fs = std::filesystem;
+
+namespace {
+
+#if defined(__x86_64__) || defined(_M_X64)
+constexpr std::string_view host_arch = "x86_64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+constexpr std::string_view host_arch = "aarch64";
+#else
+constexpr std::string_view host_arch = "";
+#endif
+
+std::string openkal_target() {
+    if (host_arch.empty()) skip("no ok-image row for this machine");
+    return std::string(host_arch) + "-openkal";
+}
+
+std::optional<fs::path> first(const fs::path& root, std::string_view pattern) {
+    auto found = s::glob(root, pattern);
+    if (found.empty()) return std::nullopt;
+    return found.front();
+}
+
+std::string why_reason(const s::project& p, std::string_view target) {
+    const auto r = p.mcpp({"why", "toolchain", "--target", std::string(target), "--format", "json"});
+    const auto doc = s::json(r.out);
+    if (!doc.is_object() || !doc.contains("data") || !doc["data"].is_object()) return {};
+    const auto& data = doc["data"];
+    return data.contains("reason") && data["reason"].is_string() ? data["reason"].get<std::string>() : std::string();
+}
+
+// The base supplies the C library alone; no package is to supply the others.
+constexpr std::string_view other_layers = "[target.'cfg(platform = \"openkal\")'.layers]\n\"c++-abi\"        = false\ncompiler-runtime = false\n";
+
+// The base package at `dir`: its two forms, built here as an archive and a shared library of one
+// source, and the part each image holds itself (`tiny_image`).
+void write_base(const fs::path& dir, std::string_view target, bool shared) {
+    constexpr std::string_view none = "[target.'cfg(platform = \"openkal\")'.layers]\nc-abi            = false\n\"c++-abi\"        = false\ncompiler-runtime = false\n";
+    constexpr std::string_view runtime = "static int calls;\n__attribute__((visibility(\"default\"))) int tiny_next(void) { return ++calls; }\n";
+    const auto build = [&](const fs::path& at, std::string_view name, std::string_view kind, std::string_view source,
+                           std::string_view product) {
+        s::project p(at, {{"mcpp.toml", std::format("[package]\nname    = \"{0}\"\nversion = \"0.1.0\"\n\n[targets.{0}]\nkind = \"{1}\"\n\n{2}", name, kind, none)},
+                          {std::format("src/{}.c", name), std::string(source)}});
+        const auto r = p.mcpp({"build", "--target", std::string(target)});
+        expect(fatal(e2e::succeeded(r))) << name << " did not build\n" << s::text(r);
+        const auto file = first(p.at("target"), std::format("{}/*/bin/{}", target, product));
+        expect(fatal(file.has_value())) << "no " << product << "\n" << s::text(r);
+        fs::create_directories(dir / "lib");
+        fs::copy_file(*file, dir / "lib" / product, fs::copy_options::overwrite_existing);
+    };
+    const auto from = dir.parent_path() / (dir.filename().string() + "-from");
+    build(from / "static", "tiny", "lib", runtime, "libtiny.a");
+    build(from / "image", "tiny_image", "lib", "int tiny_image(void) { return 7; }\n", "libtiny_image.a");
+    if (shared) build(from / "shared", "tiny-1", "shared", runtime, "libtiny-1.okso");
+    const auto artifact = [&](std::string_view role, std::string_view file) {
+        return std::format("  {{ abi = \"{}\", role = \"{}\", path = \"lib/{}\", provenance = \"tinyrt\" }},\n", target, role, file);
+    };
+    s::project(dir, {{"mcpp.toml", std::format("[package]\nname     = \"tinyrt-dev\"\nversion  = \"1.0.0\"\nprovides = [\"mcpp:c-abi=tiny\"]\n\n"
+                                               "[build]\nsources      = []\ninclude_dirs = [\"include\"]\n\n[runtime]\nartifacts = [\n{}{}]\n",
+                                               artifact("static-library", "libtiny.a"),
+                                               shared ? artifact("shared-library", "libtiny-1.okso") + artifact("nonshared-library", "libtiny_image.a") : std::string())},
+                     {"include/tiny.h", "int tiny_next(void);\nint tiny_image(void);\n"}});
+}
+
+// Counts once itself, then asks the library, and writes both: "1 2" where the two share the
+// run-time, "1 1" where each holds its own.
+constexpr std::string_view counting_main = R"(#include <tiny.h>
+typedef unsigned long u;
+struct kal_stream { u h; };
+struct kal_stream kal_stdout(void);
+long kal_stream_write(struct kal_stream, const void*, u);
+unsigned long __stack_chk_guard;
+__attribute__((noreturn)) void __stack_chk_fail(void) { __builtin_trap(); }
+int library_next(void);
+int ok_main(void) {
+    char line[] = "counted: 0 0\n";
+    line[9]  += tiny_next();
+    line[11] += library_next();
+    kal_stream_write(kal_stdout(), line, 13);
+    return 0;
+}
+)";
+
+s::project library(const fs::path& dir) {
+    return s::project(dir, {{"mcpp.toml", std::format("[package]\nname    = \"counter\"\nversion = \"0.1.0\"\n\n[targets.counter]\nkind = \"shared\"\n\n{}", other_layers)},
+                            {"src/counter.c", "#include <tiny.h>\n__attribute__((visibility(\"default\"))) int library_next(void) { return tiny_next(); }\n"}});
+}
+
+std::string app_manifest(std::string_view base, std::string_view more) {
+    return std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"
+                       "[target.'cfg(os = \"openkal\")']\nsysroot = {}\n\n{}{}", base, more, other_layers);
+}
+
+constexpr std::string_view counter_edge = "[dependencies]\ncounter = { path = \"../counter\" }\n\n";
+
+E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] {
+    "1208 an image takes the form of the run-time its contract names"_test[s::llvm] = [] {
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true);
+        library(tmp / "counter");
+        s::project app(tmp / "app", {{"src/main.c", counting_main}});
+        const auto image = [&](std::string_view name) { return first(app.at("target"), std::format("{}/*/bin/{}", target, name)); };
+
+        // A program that loads no shared library holds the run-time itself.
+        s::project alone(tmp / "alone", {{"mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", "")},
+                                         {"src/main.c", std::string(counting_main).replace(counting_main.find("int library_next(void);"), 23,
+                                                                                           "static int library_next(void) { return tiny_next(); }")}});
+        auto r = alone.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the program over the static form did not build or run\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "counted: 1 2")) << s::text(r);
+        expect(e2e::contains(s::text(r), "tinyrt-dev@1.0.0")) << "the report does not name the supplier\n" << s::text(r);
+        const auto held = first(alone.at("target"), target + "/*/bin/app.oke");
+        expect(fatal(held.has_value())) << s::text(r);
+        expect(s::read_header(*held).needed.empty()) << "the self-contained program needs an image";
+
+        // One that loads a shared library uses the process's, as the library does, and the
+        // run-time is placed beside them.
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", counter_edge));
+        r = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the program over the shared form did not build or run\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "counted: 1 2")) << "the program and the library do not share the run-time\n" << s::text(r);
+        for (const auto* name : {"app.oke", "libcounter.okso"}) {
+            const auto file = image(name);
+            expect(fatal(file.has_value())) << name << "\n" << s::text(r);
+            expect(std::ranges::contains(s::read_header(*file).needed, "libtiny-1.okso")) << name << " does not name the run-time";
+        }
+        expect(image("libtiny-1.okso").has_value()) << "the run-time was not placed beside the program";
+
+        // Stated self-contained over a library that shares the process's: two run-times, refused.
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", std::format("[build]\ncxx_runtime = {{ default = \"self-contained\", shared = \"toolchain-coupled\" }}\n\n{}", counter_edge)));
+        r = app.mcpp({"build", "--target", target});
+        expect(fatal(!r)) << "a program with a run-time of its own over a library that shares one was not refused\n" << s::text(r);
+        expect(why_reason(app, target) == "program-cxx-runtime-split") << s::text(r);
+
+        // The private copy of each is a statement, and then they count apart.
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", std::format("[build]\ncxx_runtime = {{ shared = \"self-contained\" }}\n\n{}", counter_edge)));
+        r = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "counted: 1 1")) << "the stated private copies are one\n" << s::text(r);
+    };
+
+    "1209 a form the run-time does not have is refused where it is stated"_test[s::llvm] = [] {
+        // The base states the static form alone. A program of its own needs no more; a statement
+        // that asks for the shared form, and a dependency's shared library beside a program,
+        // cannot be met by two copies, and are refused before compiling.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, false);
+        library(tmp / "counter");
+        s::project app(tmp / "app", {{"src/main.c", counting_main}});
+
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", "[build]\ncxx_runtime = \"toolchain-coupled\"\n\n"));
+        auto r = app.mcpp({"build", "--target", target});
+        expect(fatal(!r)) << "a form the run-time does not have was not refused\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "'tinyrt-dev@1.0.0' states no shared library for this target")) << s::text(r);
+        expect(why_reason(app, target) == "runtime-form-absent") << why_reason(app, target);
+
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", counter_edge));
+        r = app.mcpp({"build", "--target", target});
+        expect(fatal(!r)) << "two run-times in one process were not refused\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "'tinyrt-dev@1.0.0' has the run-time of")) << s::text(r);
+        expect(e2e::contains(s::text(r), "cxx_runtime = { shared = \"self-contained\" }")) << s::text(r);
+        expect(why_reason(app, target) == "shared-library-cxx-runtime") << why_reason(app, target);
+
+        app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", std::format("[build]\ncxx_runtime = {{ shared = \"self-contained\" }}\n\n{}", counter_edge)));
+        r = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "counted: 1 1")) << s::text(r);
+    };
+
+    "1210 a layer has one supplier beside a base package"_test[s::llvm] = [] {
+        // `sysroot = "source"` takes no base, and the layers are the platform's or the project's.
+        // A base the project names and a layer the project states otherwise are two suppliers of
+        // it, and are refused by both names.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true);
+        constexpr std::string_view no_c_library = "[target.'cfg(platform = \"openkal\")'.layers]\nc-abi            = false\n\"c++-abi\"        = false\ncompiler-runtime = false\n";
+        s::project app(tmp / "app", {{"src/main.c", "int ok_main(void) { return 0; }\nunsigned long __stack_chk_guard;\n__attribute__((noreturn)) void __stack_chk_fail(void) { __builtin_trap(); }\n"}});
+        const auto stated = [&](std::string_view base) {
+            app.write("mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"
+                                               "[target.'cfg(os = \"openkal\")']\nsysroot = {}\n\n{}", base, no_c_library));
+            return app.mcpp({"build", "--target", target});
+        };
+        auto r = stated("\"source\"");
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::lacks(s::text(r), "tinyrt-dev")) << s::text(r);
+        r = stated("{ path = \"../tinyrt\" }");
+        expect(fatal(!r)) << "two suppliers of the C library were not refused\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "c-abi is supplied twice: by 'tinyrt-dev@1.0.0'")) << s::text(r);
+        expect(why_reason(app, target) == "target-base") << why_reason(app, target);
+        // The command line's statement is the first of the four tiers.
+        app.write("mcpp.toml", app_manifest("\"source\"", ""));
+        app.write("src/main.c", std::string(counting_main).replace(counting_main.find("int library_next(void);"), 23,
+                                                                   "static int library_next(void) { return tiny_next(); }"));
+        r = app.mcpp({"run", "--target", target, "--sysroot", "path:" + (tmp / "tinyrt").generic_string()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "counted: 1 2")) << s::text(r);
+    };
+
+    "1211 a test of a subdirectory finds the images it needs beside it"_test[s::llvm] = [] {
+        // A test of `tests/deep/` is written to `bin/deep/`. An image has no run path, so the
+        // library of the build and the run-time are placed there too.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true);
+        library(tmp / "counter");
+        std::string test(counting_main);
+        test.replace(test.find("    return 0;"), 13, "    return line[9] == '1' && line[11] == '2' ? 0 : 1;");
+        s::project app(tmp / "app", {{"mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", std::format("[test]\ndiscover = [\"tests/**/*.c\"]\n\n{}", counter_edge))},
+                                     {"src/main.c", counting_main},
+                                     {"tests/deep/counts.c", test}});
+        const auto r = app.mcpp({"test", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the test did not find its images\n" << s::text(r);
+        for (const auto* name : {"libcounter.okso", "libtiny-1.okso"})
+            expect(!s::glob(app.at("target"), std::format("{}/*/bin/deep/{}", target, name)).empty()) << name;
+    };
+
+    "1212 a program carried from a dependency is given the target's layers"_test[s::llvm] = [] {
+        // `artifacts` takes the program of a dependency whose manifest names no C library: the
+        // platform supplies it to the project. The program is linked with it as the project's is.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true);
+        const std::string tool_main = std::string(counting_main).replace(counting_main.find("int library_next(void);"), 23,
+                                                                         "static int library_next(void) { return tiny_next(); }");
+        s::project(tmp / "tool", {{"mcpp.toml", "[package]\nname    = \"tool\"\nversion = \"0.1.0\"\n\n[targets.counts]\nkind = \"bin\"\nmain = \"src/main.c\"\n"},
+                                  {"src/main.c", tool_main}});
+        s::project app(tmp / "app", {{"mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", "[dependencies]\ntool = { path = \"../tool\", artifacts = [\"counts\"] }\n\n")},
+                                     {"src/main.c", tool_main}});
+        auto r = app.mcpp({"build", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the carried program did not link\n" << s::text(r);
+        const auto tool = first(app.at("target"), target + "/*/bin/counts.oke");
+        expect(fatal(tool.has_value())) << s::text(r);
+        r = app.mcpp({"self", "env", "--target", target, "--format", "json"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto ran = s::run(s::json(r.out)["data"]["tools"]["okrun"].get<std::string>(), {tool->string()});
+        expect(e2e::succeeded(ran) && e2e::contains(ran.out, "counted: 1 2")) << "the carried program did not run: " << s::text(ran);
+    };
+}};
+
+}  // namespace

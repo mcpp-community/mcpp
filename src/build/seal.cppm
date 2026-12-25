@@ -117,6 +117,9 @@ Seal seal_of(const BuildPlan& plan, const LinkUnit& lu) {
              ? plan.linkGroups[static_cast<std::size_t>(lu.linkGroup)].carriedImages
              : plan.carriedImages)
         seal.needed.push_back(image);
+    // The run-time an image uses rather than holds.
+    if (auto const& built = plan.builtRuntime; std::ranges::contains(built.sharedBy, lu.kind))
+        seal.needed.push_back(built.shared);
     return seal;
 }
 

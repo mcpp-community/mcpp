@@ -1045,6 +1045,27 @@ error: [target.x86_64-linux-gnu].sysroot (mcpp.toml:7): gcc 16.1.0's runtime req
 `mcpp why sysroot` 打印完整的解析结果;`resolution.json` 以 `base` 记录。mcpp 从不写入一个
 不是它创建的 sysroot。
 
+### `*-openkal` 行的基座（2026.12.26.1+）
+
+ok 镜像由 `ld.lld` 直接链接，没有认得 sysroot 的驱动。这些行的基座是一个包，mcpp 把它作为依赖图的
+一个包读取：它的头文件、`[c-abi]` 表与 `std` 模块的含义与层的任何其他供给者相同
+（[22](22-target-side.md)）。它由平台指名，没有其他陈述时，构建的各层取自它：
+
+| 陈述 | C 库、C++ 运行时与编译器运行时的来源 |
+|---|---|
+| 不写 | 平台所指名的基座包，已经构建好 |
+| `sysroot = "source"` | 平台自己为三个层指名的包，由本次构建编译 |
+| 某个依赖或 `[target.'cfg(os = "openkal")'.layers]` 供给其中一层 | 该供给者；其余各层取自平台的包 |
+
+```toml
+[target.'cfg(os = "openkal")']
+sysroot = "source"
+```
+
+基座是一个库，因此整体取用或不取用：平台的基座让位于其中一层的另一个供给者；工程自己指名基座、又有另一个
+供给者时，构建被拒绝（reason `target-base`）。两种来源的头文件与约定相同，以其中一种制作的归档可以在另一种之上链接。
+`sysroot` 在每一行上都可以写在 `cfg(...)` 选择器下 *（2026.12.26.1+）*；以三元组写出的表优先于它。
+
 ## 每个工具的来源（2026.10.1.3+）
 
 一次构建用到一个工具链、它的插件声明的载荷，以及那些插件运行的工具。每一项都有一个来源，
@@ -1673,6 +1694,24 @@ cxx_runtime = { shared = "self-contained" }
 隐藏可见性编译，使得运行时的实例化永远不会与系统的 libc++ 合并；那里的共享
 库因此只导出源码中标注了 `[[gnu::visibility("default")]]` 的声明，别无
 其他。
+
+**在 `*-openkal` 行上，契约同时覆盖 C 库**（mcpp 2026.12.26.1+）。那里的 C 库与
+C++ 运行时是一个库，有两种形式；不含 C++ 的目标同样适用。
+
+| 产物 | 默认值 | 链接的内容 |
+|---|---|---|
+| 不加载共享库的程序 | `self-contained` | 归档：镜像自己持有运行时 |
+| 共享库（`.okso`） | `toolchain-coupled` | 共享形式，进程中只有一份 |
+| 加载共享库（本次构建的，或包携带的）的程序与测试 | 该共享库的契约 | 共享形式 |
+
+构建把共享形式放在使用它的产物旁边。一个进程中的两个 C 库不共用内存与流，因此这里任何共享库都计入，
+不只是含 C++ 的。自己打开镜像（`dlopen`、插件）并向其传递 C++ 对象的程序，写明
+`cxx_runtime = "toolchain-coupled"`。
+
+共享形式只由基座包提供，架构为 `x86_64` 与 `aarch64`。目标没有它时——`i686-openkal`，或写有
+`sysroot = "source"` 的构建——写明的 `toolchain-coupled` 在编译前被拒绝（reason
+`runtime-form-absent`，见 [50](50-machine-output.md)）；依赖的共享库在那里需要写明私有副本，与以对象
+链接的任何运行时相同。
 
 `static_stdlib` 是较旧的拼写，仍然有效：`true` 等价于
 `self-contained`，`false` 等价于 `host-coupled`。显式写了 `cxx_runtime`

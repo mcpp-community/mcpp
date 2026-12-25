@@ -14,6 +14,7 @@ import mcpp.build.version_floor;
 import mcpp.build.command_line;
 import mcpp.home;
 import mcpp.toolchain.platform;
+import mcpp.toolchain.base;
 import nlohmann.json;
 import mcpp.log;
 import mcpp.manifest;
@@ -304,6 +305,11 @@ step9_gather_target_side_candidates(PrepareState& state) {
                     ;
                 else if (auto const* ovr = base_statement_text(state, *tt); ovr && ovr->empty())
                     in.sysrootDeclaredEmpty = true;
+                // A base that is a package of the graph is a supplier like any
+                // other, and `provides` already said what it supplies.
+                else if (mcpp::toolchain::base::row_base(*tt).address
+                         == mcpp::toolchain::base::Address::Graph)
+                    ;
                 // A LOCATED Apple SDK is the platform's, not a C library
                 // package: the layers it supplies are reported as they were.
                 else if (tt->is_apple() && ovr
@@ -814,6 +820,8 @@ step9_target_side_include_broadcast(PrepareState& state, TargetSideGather& gathe
                     layerProviderIndices.insert(it->second.front().index);
                     if (which == tsd::CapLayer::CxxAbi)
                         state.cxxLayerProviderIndex = it->second.front().index;
+                    if (which == tsd::CapLayer::CAbi)
+                        state.cLayerProviderIndex = it->second.front().index;
                 }
             };
             note_layer(tsd::CapLayer::CompilerRuntime, state.resolvedTargetSide.compilerRuntime);
@@ -824,6 +832,7 @@ step9_target_side_include_broadcast(PrepareState& state, TargetSideGather& gathe
                 for_tests(state, state.packages[it->second.front().index].publicUsage);
             note_layer(tsd::CapLayer::CAbi,            state.resolvedTargetSide.cAbi);
             note_layer(tsd::CapLayer::CxxAbi,          state.resolvedTargetSide.cxx);
+            state.layerProviderIndices.assign(layerProviderIndices.begin(), layerProviderIndices.end());
 
             for (auto idx : layerProviderIndices) {
                 if (idx >= state.packages.size()) continue;
@@ -1149,7 +1158,10 @@ step9_layering_and_requirement_checks(PrepareState& state, TargetSideGather& gat
                 || b.form == mcpp::toolchain::base::Form::Locator
                 || b.form == mcpp::toolchain::base::Form::Package)
             && b.address != mcpp::toolchain::base::Address::MsvcRoots
-            && b.address != mcpp::toolchain::base::Address::AppleIsysroot) {
+            && b.address != mcpp::toolchain::base::Address::AppleIsysroot
+            // The base IS the graph's supplier there, or gave way to it
+            // (`take_graph_base`).
+            && b.address != mcpp::toolchain::base::Address::Graph) {
             refusal::record(refusal::Code::TargetBase);
             return std::unexpected(std::format(
                 "the C library is supplied twice: sysroot {}{} ← {} and graph {} ← {}@{}.\n"

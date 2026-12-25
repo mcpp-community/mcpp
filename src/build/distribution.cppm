@@ -368,6 +368,17 @@ struct MechanismInput {
     // `foreignCxxTriple` names theirs.
     bool             foreignCxxArchives = false;
     std::string      foreignCxxTriple;
+    // THE RUN-TIME A PACKAGE SUPPLIES BUILT (SPEC-002 §2.5): the C library, the
+    // C++ run-time and the compiler's in one library, each form as the words
+    // that name it on a link line, already escaped. `builtStatic` is what an
+    // image that holds the run-time takes, `builtShared` what an image that
+    // uses the process's takes. Empty where the package has no such form; both
+    // empty where the layers are compiled here or are the toolchain's.
+    std::string      builtStatic;
+    std::string      builtShared;
+    // The linker runs this link itself, so no driver adds a C++ run-time that
+    // has to be kept off the line.
+    bool             directLink = false;
 };
 
 struct Mechanism {
@@ -703,6 +714,21 @@ Mechanism resolve(const MechanismInput& in) {
     // the contract belongs to whatever eventually links it.
     if (in.role == Role::Intermediate)
         return m;
+
+    // A run-time a package supplies built. It is the C library too, so a link
+    // with no C++ in it takes the same words. The two coupled contracts are
+    // one mechanism: the process holds the run-time once, and which copy that
+    // is belongs to whoever runs the program. A statement no form can meet is
+    // refused before compiling (`runtime_form_absent`); a default that meets
+    // none, which a shared library's is where the package has the static form
+    // alone, gives an image that holds its own.
+    if (!in.builtStatic.empty() || !in.builtShared.empty()) {
+        const bool shares = in.requested != Contract::SelfContained && !in.builtShared.empty();
+        m.effective  = shares ? in.requested : Contract::SelfContained;
+        m.unitFlagsC = " " + (shares ? in.builtShared : in.builtStatic);
+        m.unitFlags  = (in.directLink ? "" : " -nostdlib++") + m.unitFlagsC;
+        return m;
+    }
 
     // Bare metal: there is nothing to decide, because there is no C++ runtime
     // on this side of the build. Returning SelfContained with an empty
