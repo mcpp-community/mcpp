@@ -49,7 +49,8 @@
   beside the programs where no run-time search path is written (SPEC-013 §9.3).
 - A shared library of a platform that compiles with `-fvisibility=hidden` exports its own
   functions; it exported nothing of its own, with no diagnostic (SPEC-013 §9.2). Its package names
-  the image by file, so a consumer links it as written.
+  the image by file, so a consumer links it as written. A library whose link names a version
+  script keeps the export list it states.
 
 ## [2026.12.24.1] - 2026-12-24
 

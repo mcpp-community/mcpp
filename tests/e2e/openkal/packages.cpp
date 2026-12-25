@@ -242,6 +242,37 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         names = dynamic_symbols(*api);
         expect(e2e::contains(names, "api_answer")) << names;
         expect(s::lacks(names, "api_inner")) << names;
+
+        // A library that states its own version script, in its manifest or by its build program,
+        // keeps it: the engine adds no script and makes no copies of its objects.
+        const auto ver = (tmp / "scripted/names.ver").generic_string();
+        const auto manifest = [&](std::string_view build) {
+            return std::format("[package]\nname    = \"api\"\nversion = \"0.1.0\"\n\n[targets.api]\nkind = \"shared\"\n\n{}{}", build, no_layers);
+        };
+        constexpr std::string_view source = "__attribute__((visibility(\"default\"))) int api_answer(void) { return 42; }\n"
+                                            "__attribute__((visibility(\"default\"))) int api_later(void) { return 43; }\n";
+        constexpr std::string_view nodes = "LIBAPI_1.0 { global: api_answer; local: *; };\n"
+                                           "LIBAPI_1.1 { global: api_later; } LIBAPI_1.0;\n";
+        const s::project scripted(tmp / "scripted",
+                                  {{"mcpp.toml", manifest(std::format("[build]\nldflags = [\"--version-script={}\"]\n\n", ver))},
+                                   {"src/api.c", source},
+                                   {"names.ver", nodes}});
+        const s::project programmed(tmp / "programmed",
+                                    {{"mcpp.toml", manifest("")},
+                                     {"src/api.c", source},
+                                     {"names.ver", nodes},
+                                     {"build.mcpp", "import mcpp;\nimport std;\nint main() {\n"
+                                                    "    mcpp::link_flag((std::string(\"--version-script=\") + std::string(mcpp::manifest_dir()) + \"/names.ver\").c_str());\n}\n"}});
+        for (const auto& library : {scripted.dir(), programmed.dir()}) {
+            r = s::mcpp({"build", "--target", target}, library);
+            expect(fatal(e2e::succeeded(r))) << "a library with its own version script did not build\n" << s::text(r);
+            const auto image = first(library / "target", target + "/*/bin/libapi.okso");
+            expect(fatal(image.has_value())) << s::text(r);
+            names = dynamic_symbols(*image);
+            expect(e2e::contains(names, "api_answer@@LIBAPI_1.0")) << names;
+            expect(e2e::contains(names, "api_later@@LIBAPI_1.1")) << names;
+            expect(s::glob(library / "target", target + "/*/obj/exports/*").empty()) << "an export list was made as well";
+        }
     };
 
     "1206 a packed shared library is linked and run as written"_test[s::llvm] = [] {

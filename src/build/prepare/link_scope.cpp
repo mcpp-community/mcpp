@@ -52,6 +52,24 @@ void note_root_link_words_withheld(const PrepareState& state, const BuildContext
         "ldflags or build.mcpp", words, libs));
 }
 
+// A LINK THAT NAMES A VERSION SCRIPT STATES THE EXPORT LIST ITSELF (design
+// 2026-12-25, M18), from the manifest or a build program: none is made for it.
+// The linker refuses the anonymous script the engine writes beside one that
+// has version nodes.
+static void keep_stated_export_lists(mcpp::build::BuildPlan& plan) {
+    auto states = [](const std::vector<std::string>& flags) {
+        return std::ranges::any_of(flags, [](const std::string& f) { return f.contains("--version-script"); });
+    };
+    for (auto& lu : plan.linkUnits) {
+        if (lu.exportScript.empty()) continue;
+        const auto& line = lu.linkGroup >= 0 ? plan.linkGroups[lu.linkGroup].ldflags
+                                             : plan.manifest.buildConfig.ldflags;
+        if (!states(line) && !states(lu.linkFlags)) continue;
+        lu.exportScript.clear();
+        lu.exportObjects.clear();
+    }
+}
+
 // WHERE LTO CANNOT REACH (2026.10.5.2, D5 and D6 of the 2026-10-05 design).
 //
 // Two kinds of image cannot hold LTO intermediate code, and in both the
@@ -71,6 +89,7 @@ void note_root_link_words_withheld(const PrepareState& state, const BuildContext
 // program is compiled the same way there. The summary says `+ lto (partial)`.
 std::expected<void, std::string> scope_lto(PrepareState& state, BuildContext& ctx) {
     auto& plan = ctx.plan;
+    keep_stated_export_lists(plan);    // before the objects of a list are kept from LTO
     auto& bc   = plan.manifest.buildConfig;
     const bool cl = plan.toolchain.compiler == mcpp::toolchain::CompilerId::MSVC;
     std::map<std::filesystem::path, std::size_t> unitOf;
