@@ -35,6 +35,7 @@ export module mcpp.pack.library;
 import std;
 import mcpp.pack.strip;
 import mcpp.pack.compress;
+import mcpp.manifest;
 import mcpplibs.os.platform;
 
 export namespace mcpp::pack {
@@ -90,6 +91,14 @@ struct LibraryLeg {
     bool                  beside = false;
     std::string           cxxAbi;
 
+    // WHAT THE LEG GIVES A CONSUMER AND WHERE IT CAN BE USED (SPEC-014 §4.9):
+    // the system libraries (`-l<name>`, `-pthread`) and frameworks its link
+    // states, the toolchain that built it, and the ranges it requires.
+    std::vector<std::string> systemLibs;
+    std::vector<std::string> frameworks;
+    std::string              built;
+    std::vector<std::string> ranges;
+
     // Where its files lie, package-relative.
     std::string files() const { return "lib/" + dir + (beside ? "/shared" : ""); }
 };
@@ -113,7 +122,19 @@ struct LibraryPackPlan {
     // Archive member names to delete (mcpp.pack.interface::published_object_names).
     std::vector<std::string> dropObjects;
 
-    std::filesystem::path includeDir;     // absolute, or empty
+    // The public header directories and those searched after the system's,
+    // absolute, in the order a source consumer gets them.
+    std::vector<std::filesystem::path> includeDirs;
+    std::vector<std::filesystem::path> includeDirsAfter;
+    // The interface macros with the value each was built with, per leg.
+    std::vector<std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>>> defines;
+    // What the package was made from (SPEC-014 §4.9): `namespace.name@version`,
+    // the digest of the index's archive (empty for a source tree), the active
+    // features, and the dependencies' versions.
+    std::string              source;
+    std::string              sourceSha256;
+    std::vector<std::string> features;
+    std::vector<std::string> builtWith;
     std::vector<std::pair<std::string, std::string>> dependencies;
     std::vector<std::filesystem::path> extras;   // README / [pack].include hits
     // `[package] license_files` or the default set (SPEC-014 §4.5.1), staged
@@ -130,12 +151,9 @@ struct LibraryPackPlan {
 
     std::vector<LibraryLeg> legs;
 
-    // FOR OTHER BUILD SYSTEMS (design 2026-11-27 §3.3.3): the system libraries
-    // the package's own link states (`-l<name>` of its ldflags), written as
-    // `Libs.private` of each leg's `.pc`; and the toolchain tree named by path
-    // the package was built with (`<tree> (<driver>)`), empty for a managed
-    // toolchain, which `mcpp emit xpkg` refuses to describe.
-    std::vector<std::string> systemLibs;
+    // FOR OTHER BUILD SYSTEMS (design 2026-11-27 §3.3.3): the toolchain tree
+    // named by path the package was built with (`<tree> (<driver>)`), empty for
+    // a managed toolchain, which `mcpp emit xpkg` refuses to describe.
     std::string              builtWithTree;
     // Per leg, the run-time lower bounds of a shared leg (measured by
     // mcpp::pack::shared_library_floors), written into the description.
@@ -208,6 +226,7 @@ import mcpp.cps;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.target_rows;
 import mcpp.libs.copy;
+import mcpp.libs.path_identity;
 
 namespace mcpp::pack {
 
@@ -240,6 +259,92 @@ std::vector<std::filesystem::path> walk(const std::filesystem::path& root) {
     }
     std::ranges::sort(out);
     return out;
+}
+
+bool is_header(const std::filesystem::path& file) {
+    const auto ext = file.extension().string();
+    constexpr std::string_view kHeaders[] = { ".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp",
+                                              ".tcc", ".inc", ".def" };
+    return std::ranges::contains(kHeaders, std::string_view(ext));
+}
+
+// The names `file` includes with quotes.
+std::vector<std::string> quoted_includes(const std::filesystem::path& file) {
+    std::vector<std::string> out;
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);) {
+        std::string_view text = line;
+        auto skip = [&] { while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1); };
+        skip();
+        if (!text.starts_with('#')) continue;
+        text.remove_prefix(1);
+        skip();
+        if (!text.starts_with("include")) continue;
+        text.remove_prefix(7);
+        skip();
+        if (!text.starts_with('"')) continue;
+        text.remove_prefix(1);
+        if (auto end = text.find('"'); end != text.npos) out.emplace_back(text.substr(0, end));
+    }
+    return out;
+}
+
+// The file `name`, included from `from`, under `root` (both relative to it).
+std::optional<std::filesystem::path> included_file(const std::filesystem::path& root,
+                                                   const std::filesystem::path& from, const std::string& name) {
+    std::error_code ec;
+    for (auto const& candidate : { (from.parent_path() / name).lexically_normal(),
+                                   std::filesystem::path(name).lexically_normal() })
+        if (!candidate.empty() && *candidate.begin() != ".." && std::filesystem::is_regular_file(root / candidate, ec))
+            return candidate;
+    return std::nullopt;
+}
+
+// What a header directory that is the source root gives: its headers and the
+// files they include, never its translation units, the build directory or a
+// hidden one.
+std::vector<std::filesystem::path> root_headers(const std::filesystem::path& root) {
+    std::vector<std::filesystem::path> queue;
+    for (auto const& file : walk(root)) {
+        const auto top = file.begin()->string();
+        if (top != "target" && !top.starts_with('.') && is_header(file)) queue.push_back(file);
+    }
+    std::set<std::filesystem::path> taken;
+    while (!queue.empty()) {
+        const auto file = queue.back();
+        queue.pop_back();
+        if (!taken.insert(file).second) continue;
+        for (auto const& name : quoted_includes(root / file))
+            if (auto found = included_file(root, file, name)) queue.push_back(*found);
+    }
+    return { taken.begin(), taken.end() };
+}
+
+// The header directories `dirs` staged as `name`: one where their files have
+// distinct names, else each its own (`name`, `name-2`, ...), in order.
+std::expected<std::vector<std::string>, LibraryPackError>
+stage_headers(const LibraryPackPlan& plan, const std::vector<std::filesystem::path>& dirs, std::string_view name) {
+    std::error_code ec;
+    std::vector<std::pair<std::filesystem::path, std::vector<std::filesystem::path>>> found;
+    std::set<std::filesystem::path> names;
+    bool distinct = true;
+    for (auto const& dir : dirs) {
+        if (!std::filesystem::is_directory(dir, ec)) continue;
+        auto files = mcpp::libs::path_identity::same(dir, plan.projectRoot) ? root_headers(dir) : walk(dir);
+        if (files.empty()) continue;
+        for (auto const& file : files) distinct = names.insert(file).second && distinct;
+        found.emplace_back(dir, std::move(files));
+    }
+    std::vector<std::string> staged;
+    for (auto const& [dir, files] : found) {
+        const auto into = distinct || staged.empty() ? std::string(name)
+                                                     : std::format("{}-{}", name, staged.size() + 1);
+        for (auto const& file : files)
+            if (auto r = copy_into(dir / file, plan.stagingRoot / into / file); !r)
+                return std::unexpected(r.error());
+        if (!std::ranges::contains(staged, into)) staged.push_back(into);
+    }
+    return staged;
 }
 
 } // namespace
@@ -324,15 +429,12 @@ run_library_pack(const LibraryPackPlan& plan)
 
     // ── include/ ──────────────────────────────────────────────────────
     //
-    // Whole, never filtered. A source distribution of this package puts every
-    // one of these on its consumers' include path (usage requirements), so
-    // trimming here would give the same library a different public surface
-    // depending on how it was delivered.
-    if (!plan.includeDir.empty() && std::filesystem::is_directory(plan.includeDir, ec)) {
-        for (auto const& rel : walk(plan.includeDir))
-            if (auto r = copy_into(plan.includeDir / rel, plan.stagingRoot / "include" / rel); !r)
-                return std::unexpected(r.error());
-    }
+    // Every public directory a source consumer is given, those searched after
+    // the system's apart (SPEC-014 §4.8).
+    auto headers = stage_headers(plan, plan.includeDirs, "include");
+    if (!headers) return std::unexpected(headers.error());
+    auto afterHeaders = stage_headers(plan, plan.includeDirsAfter, "include-after");
+    if (!afterHeaders) return std::unexpected(afterHeaders.error());
 
     // ── lib/<triple>/ ─────────────────────────────────────────────────
     std::vector<PackageLeg> docLegs;
@@ -520,6 +622,10 @@ run_library_pack(const LibraryPackPlan& plan)
             .digest   = file_digest(dst),
             .buildKey = leg.buildKey,
             .shared   = leg.shared,
+            .systemLibs = leg.systemLibs,
+            .frameworks = leg.frameworks,
+            .built      = leg.built,
+            .ranges     = leg.ranges,
         });
     }
 
@@ -569,17 +675,25 @@ run_library_pack(const LibraryPackPlan& plan)
             }
             doc.moduleExtensions.assign(extras.begin(), extras.end());
         }
-        doc.hasIncludeDir   = std::filesystem::is_directory(plan.stagingRoot / "include", ec);
-        doc.interfaceDigest = plan.interfaceSources.empty() && !doc.hasIncludeDir
-            ? std::string{}
-            : interface_set_digest(plan.interfaceSources.empty()
-                ? [&] {
-                      std::vector<std::filesystem::path> hdrs;
-                      for (auto const& rel : walk(plan.stagingRoot / "include"))
-                          hdrs.push_back(plan.stagingRoot / "include" / rel);
-                      return hdrs;
-                  }()
-                : plan.interfaceSources);
+        doc.includeDirs      = *headers;
+        doc.includeDirsAfter = *afterHeaders;
+        // The interface's digest: the module units, or each header directory.
+        if (!plan.interfaceSources.empty()) {
+            doc.interfaceDigests.push_back({"interface", interface_set_digest(plan.interfaceSources)});
+        } else {
+            auto all = doc.includeDirs;
+            all.insert(all.end(), doc.includeDirsAfter.begin(), doc.includeDirsAfter.end());
+            for (auto const& dir : all) {
+                std::vector<std::filesystem::path> files;
+                for (auto const& rel : walk(plan.stagingRoot / dir)) files.push_back(plan.stagingRoot / dir / rel);
+                doc.interfaceDigests.push_back({dir, interface_set_digest(files)});
+            }
+        }
+        doc.source       = plan.source;
+        doc.sourceSha256 = plan.sourceSha256;
+        doc.features     = plan.features;
+        doc.builtWith    = plan.builtWith;
+        doc.defines      = plan.defines;
         doc.cxxRuntime      = plan.cxxRuntime;
         doc.exportsModules  = plan.exportsModules;
         doc.targetName      = plan.targetName;
@@ -619,7 +733,7 @@ run_library_pack(const LibraryPackPlan& plan)
                 const bool description = path.find("/pkgconfig/") != std::string::npos
                                       || path.find("/cps/") != std::string::npos;
                 stated.role[path] = description ? "metadata" : "library";
-            } else if (path.starts_with("include/") || path.starts_with("interface/")) {
+            } else if (path.starts_with("include") || path.starts_with("interface/")) {
                 stated.role[path] = "interface";
             } else {
                 stated.role[path] = "metadata";
@@ -676,13 +790,45 @@ namespace mcpp::pack {
 
 namespace {
 
+// The header directories the stage holds under `name`, in order.
+std::vector<std::string> staged_header_dirs(const LibraryPackPlan& plan, std::string_view name) {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (std::size_t i = 1;; ++i) {
+        auto dir = i == 1 ? std::string(name) : std::format("{}-{}", name, i);
+        if (!std::filesystem::is_directory(plan.stagingRoot / dir, ec)) return out;
+        out.push_back(std::move(dir));
+    }
+}
+
+// The interface macros of the first leg, each with its value; an undefined one
+// is not given.
+std::vector<std::pair<std::string, std::optional<std::string>>> definitions(const LibraryPackPlan& plan) {
+    std::vector<std::pair<std::string, std::optional<std::string>>> out;
+    if (plan.defines.empty()) return out;
+    for (auto const& [name, def] : plan.defines.front()) {
+        auto const& value = def.defaultValue;
+        if (value.undefined) continue;
+        out.emplace_back(name, value.integer ? std::format("{}{}", value.integerValue, def.suffix) : value.text);
+    }
+    return out;
+}
+
 // One leg's pkg-config description: everything from the package's own link intent, the prefix
 // relative to the file itself.
 std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
     std::string requires_;
     for (auto const& [dep, _] : plan.dependencies) requires_ += (requires_.empty() ? "" : ", ") + dep;
     std::string libsPrivate;
-    for (auto const& l : plan.systemLibs) libsPrivate += (libsPrivate.empty() ? "" : " ") + l;
+    for (auto const& l : leg.systemLibs) libsPrivate += (libsPrivate.empty() ? "" : " ") + l;
+    // The header directories and macros the manifest gives.
+    std::string cflags;
+    for (auto const& dir : staged_header_dirs(plan, "include"))
+        cflags += dir == "include" ? std::string(" -I${includedir}") : std::format(" -I${{prefix}}/{}", dir);
+    for (auto const& dir : staged_header_dirs(plan, "include-after"))
+        cflags += std::format(" -idirafter ${{prefix}}/{}", dir);
+    for (auto const& [macro, value] : definitions(plan))
+        cflags += value ? std::format(" -D{}={}", macro, *value) : std::format(" -D{}", macro);
     const auto file = leg.artifact.filename().string();
     const auto linked = leg.shared && leg.importLibrary.empty() && !found_by_name(file, leg.linkName)
                       ? ":" + file : leg.linkName;
@@ -701,13 +847,13 @@ std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
         "Description: {} {}, a library package written by mcpp pack\n"
         "Version: {}\n"
         "{}"
-        "Cflags: -I${{includedir}}\n"
+        "Cflags:{}\n"
         "Libs: -L${{libdir}} -l{}\n"
         "{}",
         up, leg.dir, leg.abiTag, package_identity(plan.namespace_, plan.packageName), plan.packageName,
         plan.packageVersion, plan.packageVersion,
         requires_.empty() ? std::string{} : std::format("Requires.private: {}\n", requires_),
-        linked, libsPrivate.empty() ? std::string{} : std::format("Libs.private: {}\n", libsPrivate));
+        cflags, linked, libsPrivate.empty() ? std::string{} : std::format("Libs.private: {}\n", libsPrivate));
 }
 
 // The lowest version a dependency's requirement admits, when CPS can state it: `1.2`, `^1.2`,
@@ -746,9 +892,11 @@ mcpp::cps::Package cps_package(const LibraryPackPlan& plan, const LibraryLeg& le
     a.location = std::format("@prefix@/{}/{}", leg.files(), leg.artifact.filename().string());
     if (!leg.importLibrary.empty())
         a.linkLocation = std::format("@prefix@/{}/{}", leg.files(), leg.importLibrary.filename().string());
-    a.includes["*"] = {"@prefix@/include"};
+    for (auto const* name : {"include", "include-after"})
+        for (auto const& dir : staged_header_dirs(plan, name)) a.includes["*"].push_back("@prefix@/" + dir);
+    for (auto const& [macro, value] : definitions(plan)) a.definitions["*"][macro] = value;
     if (!leg.shared && leg.cxx) a.linkLanguages = {"cpp"};
-    for (auto const& l : plan.systemLibs)
+    for (auto const& l : leg.systemLibs)
         if (l.starts_with("-l")) a.linkLibraries.push_back(l.substr(2));
         else a.linkFlags.push_back(l);
     for (auto const& [dep, req] : plan.dependencies) {
@@ -781,7 +929,7 @@ std::expected<void, LibraryPackError> write_descriptions(const LibraryPackPlan& 
     const bool cps = std::ranges::contains(plan.descriptions, std::string("cps"));
     if (!pc && !cps) return {};
     std::error_code ec;
-    if (!std::filesystem::is_directory(plan.stagingRoot / "include", ec)) {
+    if (staged_header_dirs(plan, "include").empty() && staged_header_dirs(plan, "include-after").empty()) {
         mcpp::diag::note("pack/no-header-interface", std::format(
             "{} publishes a module interface and no header interface: no .pc or .cps is written, so a "
             "build system other than mcpp has no description to read", identity));

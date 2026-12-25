@@ -164,6 +164,7 @@ flag pack --dev
 flag pack --exclude
 flag pack --features
 flag pack --format
+flag pack --from
 flag pack --host-platform
 flag pack --linkage
 flag pack --list-formats

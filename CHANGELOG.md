@@ -24,6 +24,12 @@
   shared library lies in the leg's `shared/`, and a consumer that states `linkage = "shared"` on the
   dependency links it (SPEC-014 §1.1, §4.8).
 - `[pack] features` states the features a package is packed with; `--features` states over it.
+- `mcpp pack --from <package>@<version>` packs a library of an index, resolved with the project's `[indices]`
+  and built from its own directory and manifest, into the project's `target/dist` (SPEC-014 §2.1).
+- A library package gives its consumer what its source gives: every public header directory and those searched
+  after the system's, the system libraries and frameworks it links, and its interface macros with the values it
+  was built with. Its manifest states, in `[distribution]`, its source and what each leg requires (SPEC-014
+  §4.8, §4.9).
 
 ### Changed
 
@@ -33,6 +39,10 @@
 
 ### Fixed
 
+- A library package wrote a dependency of another namespace as a quoted dotted key, the spelling that
+  is deprecated.
+- A library package carried only the first of its public header directories, and every file of it
+  (SPEC-014 §4.8).
 - A unit of an embedded dependency (`embed = true`) is cached as its embedder's (SPEC-001 §10). Its entry was
   that of the embedded package and did not state the flags the embedder's `flags` globs and features give the
   unit, so a build that changed them was served objects compiled with the earlier ones.

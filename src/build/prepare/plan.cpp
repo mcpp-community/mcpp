@@ -98,6 +98,60 @@ namespace mcpp::build {
 static void step13_report_packages(PrepareState& state, BuildContext& ctx);
 
 
+// What a consumer of package `index` is given by the package itself. The
+// directories of a version dependency it shows are left out: a library package
+// names that dependency in `[dependencies]`, which gives them.
+static mcpp::build::PublishedUsage published_usage(const PrepareState& state, std::size_t index) {
+    auto const& pkg = state.packages[index];
+    mcpp::build::PublishedUsage out{ .includeDirs      = pkg.publicUsage.includeDirs,
+                                     .includeDirsAfter = pkg.publicUsage.includeDirsAfter,
+                                     .linkWords        = pkg.linkUsage.ldflags };
+    for (auto const& e : state.dependencyEdges) {
+        const auto d = e.dependencyPackageIndex;
+        if (e.consumerPackageIndex != index || d == 0 || d >= state.packages.size() || e.buildTable || e.devTable
+            || d - 1 >= state.dep_cache_identities.size()
+            || state.dep_cache_identities[d - 1].sourceKind != "version")
+            continue;
+        auto const& shown = state.packages[d].publicUsage;
+        for (auto const& dir : shown.includeDirs) std::erase(out.includeDirs, dir);
+        for (auto const& dir : shown.includeDirsAfter) std::erase(out.includeDirsAfter, dir);
+    }
+    if (auto it = state.interfaceDefines.find(index); it != state.interfaceDefines.end()) out.defines = it->second;
+    if (index == 0)
+        out.features.assign(state.activeRootFeatures.begin(), state.activeRootFeatures.end());
+    else if (index < state.activeFeaturesByPackage.size())
+        out.features = state.activeFeaturesByPackage[index];
+    return out;
+}
+
+// The dependency of the root `BuildOverrides::subject_name` names.
+static std::optional<mcpp::build::SubjectDependency> subject_dependency(const PrepareState& state) {
+    auto const& name = state.overrides.subject_name;
+    if (name.empty()) return std::nullopt;
+    auto spelled = [](std::string const& ns) {
+        return ns == mcpp::pm::kDefaultNamespace ? std::string{} : ns;
+    };
+    for (auto const& [key, record] : state.resolved) {
+        if (!key.scope.empty() || key.shortName != name || record.source != "version"
+            || spelled(key.ns) != spelled(state.overrides.subject_namespace)
+            || record.depIndex >= state.dep_manifests.size())
+            continue;
+        auto const& manifest = *state.dep_manifests[record.depIndex];
+        mcpp::build::SubjectDependency out{
+            .root     = state.packages[record.depIndex + 1].root,
+            .manifest = manifest.beforeConditionalMerge
+                            ? manifest.beforeConditionalMerge
+                            : std::make_shared<const mcpp::manifest::Manifest>(manifest),
+            .version  = record.version,
+        };
+        if (auto it = state.entryDigests.find({key.ns, key.shortName, record.version});
+            it != state.entryDigests.end())
+            out.sha256 = it->second;
+        return out;
+    }
+    return std::nullopt;
+}
+
 static std::expected<void, std::string> step13_source_packages(PrepareState& state, BuildContext& ctx) {
     {
         std::error_code ec;
@@ -209,6 +263,7 @@ static std::expected<void, std::string> step13_source_packages(PrepareState& sta
                     .root = pkg.root,
                     .productDir = pkg.memberProducts,
                     .manifest = pkg.manifest,
+                    .published = published_usage(state, i),
                 });
                 break;
             }
@@ -1994,6 +2049,8 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
     ctx.strict      = state.overrides.strict;
     ctx.manifest    = *state.m;
     ctx.defineResolutions = state.defineResolutions;
+    if (!state.packages.empty()) ctx.published = published_usage(state, 0);
+    ctx.subject = subject_dependency(state);
     ctx.mutexGroupResolutions = state.mutexGroupResolutions;
     ctx.tc          = *state.tc;
     ctx.fp          = state.fp;
@@ -2311,6 +2368,7 @@ void focus_on_member(BuildContext& ctx) {
         if (g.member == m.name) { swap_link_group(ctx.plan, g); break; }
     ctx.manifest = m.manifest;
     ctx.projectRoot = m.root;
+    ctx.published = m.published;
 }
 
 } // namespace mcpp::build

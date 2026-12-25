@@ -900,6 +900,12 @@ struct PrepareState {
     // The assignable macros this build resolved, one row per package that
     // declares them. `mcpp why defines` prints the rows.
     std::vector<DefineResolution> defineResolutions;
+    // The digest each index entry states, by (namespace, name, version).
+    std::map<std::tuple<std::string, std::string, std::string>, std::string> entryDigests;
+    // The interface macros of the root and of each selected member, by package
+    // index: each declaration with the chosen value.
+    std::map<std::size_t, std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>>>
+        interfaceDefines;
     // Feature mutex groups resolved for this build (mcpp#1071).
     std::vector<MutexGroupResolution> mutexGroupResolutions;
     // Per-package winning mutex-group members and additive features from

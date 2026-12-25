@@ -104,6 +104,41 @@ it was delivered. "Which headers are public" is already answered by the layout:
 `include/` is public, `src/` is not. A private header under `include/` is a
 project-layout mistake, not a packaging option.
 
+### What a package gives its consumer (mcpp 2026.12.26.1+)
+
+A project that uses a package is given what one that uses the source is given:
+
+- every public header directory, merged into `include/` where their file names
+  are distinct and otherwise kept apart as `include/`, `include-2/`, …, and the
+  directories searched after the system's as `include-after/`. A directory that
+  is the project root contributes its headers and the files they include, never
+  its translation units;
+- the system libraries the library links (`-l…`, `-pthread`) and its frameworks;
+- the interface macros (`[defines]`), each with the value the package was built
+  with. Another value is refused where the macro is an integer.
+
+The manifest also states, in `[distribution]`, what the package was made from
+and what each leg requires: the C library's version as read from the objects
+(`glibc >=2.34`), the C++ standard library and level, the MSVC toolset and CRT,
+and the macOS deployment target. A leg packed only as a static library is
+linked once more as a shared library, which is not published, to read the C
+library's versions.
+
+### Packing a package of an index (mcpp 2026.12.26.1+)
+
+```bash
+mcpp pack --from compat.zlib@1.3.2
+```
+
+`--from <package>@<version>` packs a library of an index instead of the
+project's own. The package is resolved with the project's `[indices]` and built
+from its own directory, with the manifest it carries or the one its index
+descriptor states; nothing is written into that directory. `--features`, `[pack]`
+and the target name are read for that package. The result is written to the
+project's `target/dist/`, and `[distribution]` states the index's identity and,
+where the index entry has one, the source digest. A publisher of prebuilt
+packages needs no copy of the source and no manifest of their own.
+
 ## Interface units included in the package
 
 The **module closure of the lib root** — `src/<package-tail>.cppm` by

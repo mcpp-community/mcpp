@@ -196,6 +196,7 @@ undefined_object_symbols(const std::filesystem::path& object);
 struct VersionedImport {
     std::string name;
     std::string version;
+    std::string library;   // the soname that carries the version (`vn_file`); empty without one
 };
 std::expected<std::vector<VersionedImport>, std::string>
 versioned_dynamic_imports(const std::filesystem::path& image);
@@ -973,13 +974,16 @@ versioned_dynamic_imports(const std::filesystem::path& image) {
     if (!dynsym || dynsym->link >= secs.size()) return out;   // static: no imports
     const auto& dynstr = secs[dynsym->link];
     // Version index -> name, from the needed-version records.
-    std::map<std::uint16_t, std::string> versionName;
+    std::map<std::uint16_t, std::string> versionName, versionLibrary;
     if (verneed && verneed->link < secs.size() && reader.range(verneed->offset, verneed->size)) {
         const auto& vstr = secs[verneed->link];
         std::uint64_t at = verneed->offset;
         for (int guard = 0; guard < 4096; ++guard) {
             auto cnt = reader.u16(at + 2); auto aux = reader.u32(at + 8); auto next = reader.u32(at + 12);
             if (!cnt || !aux || !next) break;
+            std::string file;
+            if (auto off = reader.u32(at + 4); off && *off < vstr.size)
+                file = reader.cstr(vstr.offset + *off, vstr.size - *off).value_or("");
             std::uint64_t a = at + *aux;
             for (std::uint16_t k = 0; k < *cnt; ++k) {
                 auto other = reader.u16(a + 6); auto nameOff = reader.u32(a + 8); auto anext = reader.u32(a + 12);
@@ -987,6 +991,7 @@ versioned_dynamic_imports(const std::filesystem::path& image) {
                 if (*nameOff < vstr.size)
                     if (auto n = reader.cstr(vstr.offset + *nameOff, vstr.size - *nameOff))
                         versionName[static_cast<std::uint16_t>(*other & 0x7fff)] = *n;
+                versionLibrary[static_cast<std::uint16_t>(*other & 0x7fff)] = file;
                 if (*anext == 0) break;
                 a += *anext;
             }
@@ -1003,12 +1008,14 @@ versioned_dynamic_imports(const std::filesystem::path& image) {
         if (*nameOff >= dynstr.size) continue;
         auto name = reader.cstr(dynstr.offset + *nameOff, dynstr.size - *nameOff);
         if (!name || name->empty()) continue;
-        std::string version;
+        std::string version, library;
         if (versym && reader.range(versym->offset + i * 2, 2))
             if (auto v = reader.u16(versym->offset + i * 2))
-                if (auto it = versionName.find(static_cast<std::uint16_t>(*v & 0x7fff)); it != versionName.end())
+                if (auto it = versionName.find(static_cast<std::uint16_t>(*v & 0x7fff)); it != versionName.end()) {
                     version = it->second;
-        out.push_back({std::move(*name), std::move(version)});
+                    library = versionLibrary[it->first];
+                }
+        out.push_back({std::move(*name), std::move(version), std::move(library)});
     }
     return out;
 }

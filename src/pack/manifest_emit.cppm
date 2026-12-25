@@ -38,6 +38,7 @@
 export module mcpp.pack.manifest_emit;
 
 import std;
+import mcpp.manifest;
 
 export namespace mcpp::pack {
 
@@ -58,6 +59,11 @@ struct PackageLeg {
     std::string digest;        // "sha256:…"
     std::string buildKey;      // cache_key::key_hex, or empty
     bool        shared = false;
+    // What a consumer also links, and `[distribution.legs]` (SPEC-014 §4.9).
+    std::vector<std::string> systemLibs;
+    std::vector<std::string> frameworks;
+    std::string              built;
+    std::vector<std::string> ranges;
 };
 
 struct PackageDoc {
@@ -81,8 +87,18 @@ struct PackageDoc {
     // `.ixx` is, which is the producer remembering to configure something the
     // package could state for itself.
     std::vector<std::string> moduleExtensions;
-    bool        hasIncludeDir = false;
-    std::string interfaceDigest;               // over the ordered interface set
+    std::vector<std::string> includeDirs;      // package-relative
+    std::vector<std::string> includeDirsAfter;
+    // The interface digest, per path an `interface` artifact names.
+    std::vector<std::pair<std::string, std::string>> interfaceDigests;
+    // The interface macros with the values each leg was built with, in the
+    // legs' order.
+    std::vector<std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>>> defines;
+    // What the package was made from (SPEC-014 §4.9).
+    std::string              source;
+    std::string              sourceSha256;
+    std::vector<std::string> features;
+    std::vector<std::string> builtWith;
 
     std::string cxxRuntime;                    // empty = do not write the key
     std::vector<std::string> exportsModules;
@@ -132,6 +148,96 @@ std::string join_quoted(const std::vector<std::string>& v) {
         out += mcpp::libs::toml::escape_string(v[i]);
     }
     return out;
+}
+
+// A dependency's key, its dots kept as the separators they are: `compat.cfg`
+// is the namespace and the name, and `"compat.cfg"` the deprecated spelling.
+std::string dependency_key(std::string_view key) {
+    std::string out;
+    for (auto const part : std::views::split(key, '.')) {
+        const std::string_view segment(part.begin(), part.end());
+        const bool bare = !segment.empty() && std::ranges::all_of(segment, [](unsigned char c) {
+            return std::isalnum(c) || c == '_' || c == '-';
+        });
+        if (!out.empty()) out += '.';
+        out += bare ? std::string(segment) : mcpp::libs::toml::escape_string(segment);
+    }
+    return out;
+}
+
+// A macro's value as the manifest writes it; `false` is undefined.
+std::string define_value(const mcpp::manifest::Manifest::AssignableDefine& def) {
+    auto const& value = def.defaultValue;
+    if (value.undefined) return "false";
+    if (value.integer) return std::format("{}", value.integerValue);
+    return mcpp::libs::toml::escape_string(value.text);
+}
+
+// The value fixed: another request is refused (SPEC-014 §4.8).
+std::string define_bounds(const mcpp::manifest::Manifest::AssignableDefine& def) {
+    auto const& value = def.defaultValue;
+    std::string out = std::format("default = {}\n", define_value(def));
+    if (value.integer && !value.undefined)
+        out += std::format("min     = {0}\nmax     = {0}\n", value.integerValue);
+    return out;
+}
+
+// The interface macros, and where a leg was built with another value, that
+// leg's own.
+void emit_defines(std::string& o, const PackageDoc& doc) {
+    if (doc.defines.empty()) return;
+    for (auto const& [name, def] : doc.defines.front()) {
+        o += std::format("[defines.{}]\n", name);
+        o += std::format("type    = \"{}\"\nscope   = \"interface\"\n", def.type);
+        if (!def.suffix.empty()) o += std::format("suffix  = {}\n", mcpp::libs::toml::escape_string(def.suffix));
+        if (def.type == "enum") {
+            std::vector<std::string> values;
+            for (auto const& leg : doc.defines)
+                for (auto const& [other, built] : leg)
+                    if (other == name && !built.defaultValue.undefined
+                        && !std::ranges::contains(values, built.defaultValue.text))
+                        values.push_back(built.defaultValue.text);
+            o += std::format("values  = [{}]\n", join_quoted(values.empty() ? def.values : values));
+        }
+        o += define_bounds(def) + "\n";
+    }
+    for (std::size_t i = 1; i < doc.defines.size() && i < doc.legs.size(); ++i) {
+        for (auto const& [name, def] : doc.defines[i]) {
+            auto const& first = doc.defines.front();
+            auto at = std::ranges::find(first, name, [](auto const& d) { return d.first; });
+            if (at == first.end() || at->second.defaultValue == def.defaultValue) continue;
+            o += std::format("[target.'{}'.defines.{}]\n{}\n",
+                             cfg_predicate_for(doc.legs[i].triple, doc.legs[i].cxxAbi),
+                             name, define_bounds(def));
+        }
+    }
+}
+
+// `[distribution]` (SPEC-014 §4.9). An mcpp that does not know it ignores it.
+void emit_distribution(std::string& o, const PackageDoc& doc) {
+    o += "[distribution]\nformat        = 1\n";
+    o += std::format("source        = {}\n", mcpp::libs::toml::escape_string(doc.source));
+    if (!doc.sourceSha256.empty())
+        o += std::format("source_sha256 = {}\n", mcpp::libs::toml::escape_string(doc.sourceSha256));
+    o += std::format("features      = [{}]\n", join_quoted(doc.features));
+    o += std::format("dependencies  = [{}]\n", join_quoted(doc.builtWith));
+    // A leg is its directory; its two forms are one leg.
+    std::vector<std::string> dirs;
+    for (auto const& leg : doc.legs)
+        if (!std::ranges::contains(dirs, leg.dir)) dirs.push_back(leg.dir);
+    for (auto const& dir : dirs) {
+        std::string built;
+        std::vector<std::string> ranges;
+        for (auto const& leg : doc.legs) {
+            if (leg.dir != dir) continue;
+            built = leg.built;
+            for (auto const& range : leg.ranges)
+                if (!std::ranges::contains(ranges, range)) ranges.push_back(range);
+        }
+        o += std::format("\n[distribution.legs.{}]\n", mcpp::libs::toml::escape_string(dir));
+        o += std::format("built    = {}\n", mcpp::libs::toml::escape_string(built));
+        o += std::format("requires = [{}]\n", join_quoted(ranges));
+    }
 }
 
 } // namespace
@@ -186,7 +292,9 @@ std::string emit_package_manifest(const PackageDoc& doc) {
     // guessed the producer's convention.
     if (!doc.moduleExtensions.empty())
         o += std::format("module_extensions = [{}]\n", join_quoted(doc.moduleExtensions));
-    if (doc.hasIncludeDir) o += "include_dirs = [\"include\"]\n";
+    if (!doc.includeDirs.empty()) o += std::format("include_dirs = [{}]\n", join_quoted(doc.includeDirs));
+    if (!doc.includeDirsAfter.empty())
+        o += std::format("include_dirs_after = [{}]\n", join_quoted(doc.includeDirsAfter));
     if (!doc.cxxRuntime.empty())
         o += std::format("cxx_runtime  = {}\n", mcpp::libs::toml::escape_string(doc.cxxRuntime));
     o += "\n";
@@ -198,6 +306,8 @@ std::string emit_package_manifest(const PackageDoc& doc) {
 
     o += std::format("[targets.{}]\n", mcpp::libs::toml::escape_string(doc.targetName));
     o += std::format("kind = \"{}\"\n\n", doc.targetShared ? "shared" : "lib");
+
+    emit_defines(o, doc);
 
     // ── how to link each leg ───────────────────────────────────────────
     // One block per leg: the form a consumer links by default. A shared form
@@ -249,10 +359,11 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         // named by its file, in both forms.
         const bool byFile = leg.shared && leg.linkFile == leg.libFile
                          && !found_by_name(leg.libFile, leg.linkName);
-        o += std::format("ldflags = [\"-Llib/{}\", {}\"-l{}\"]\n\n",
+        o += std::format("ldflags = [\"-Llib/{}\", {}\"-l{}\"{}{}]\n\n",
                          leg.dir,
                          peGnuShared ? "\"-Wl,-Bdynamic\", " : "",
-                         byFile ? ":" + leg.libFile : leg.linkName);
+                         byFile ? ":" + leg.libFile : leg.linkName,
+                         leg.systemLibs.empty() ? "" : ", ", join_quoted(leg.systemLibs));
 
         // …and, where it says the SAME thing, the dialect-neutral form. mcpp
         // renders these as `/LIBPATH:` + `<n>.lib` or `-L` + `-l<n>` from the
@@ -278,9 +389,16 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         if (!peGnuShared) {
             o += std::format("[target.'{}'.runtime]\n", selected);
             o += std::format("link_library_dirs = [\"lib/{}\"]\n", leg.dir);
-            o += std::format("libraries         = [\"{}\"]\n\n",
-                             byFile ? std::format("lib/{}/{}", leg.dir, leg.libFile)
-                                    : leg.linkName);
+            // A newer mcpp takes every `-l` of this leg from here, the system's
+            // libraries included.
+            std::vector<std::string> libraries{ byFile ? std::format("lib/{}/{}", leg.dir, leg.libFile)
+                                                       : leg.linkName };
+            for (auto const& word : leg.systemLibs)
+                if (word.starts_with("-l")) libraries.push_back(word.substr(2));
+            o += std::format("libraries         = [{}]\n", join_quoted(libraries));
+            if (!leg.frameworks.empty())
+                o += std::format("frameworks        = [{}]\n", join_quoted(leg.frameworks));
+            o += "\n";
         }
     }
     // A shared library has to be FOUND at run time as well as linked, and the
@@ -301,7 +419,7 @@ std::string emit_package_manifest(const PackageDoc& doc) {
     if (!doc.dependencies.empty()) {
         o += "[dependencies]\n";
         for (auto const& [k, v] : doc.dependencies)
-            o += std::format("{} = {}\n", mcpp::libs::toml::escape_string(k), mcpp::libs::toml::escape_string(v));
+            o += std::format("{} = {}\n", dependency_key(k), mcpp::libs::toml::escape_string(v));
         o += "\n";
     }
 
@@ -319,19 +437,19 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         if (!leg.buildKey.empty()) o += std::format("host_fingerprint = {}\n", mcpp::libs::toml::escape_string(leg.buildKey));
         o += "\n";
     }
-    if (!doc.interfaceDigest.empty()) {
-        // One entry for the whole set, not one per file. What it defends
-        // against is post-extraction editing, and "interface/ no longer
-        // matches" is already actionable; per-file digests would add a line
-        // per file to a document whose whole point is to stay readable.
+    // One entry for each set, not one per file. What it defends against is
+    // post-extraction editing, and "interface/ no longer matches" is already
+    // actionable; per-file digests would add a line per file to a document
+    // whose whole point is to stay readable.
+    for (auto const& [path, digest] : doc.interfaceDigests) {
         o += "[[runtime.artifacts]]\n";
         o += "role       = \"interface\"\n";
-        o += std::format("path       = {}\n",
-                         mcpp::libs::toml::escape_string(doc.interfaceFiles.empty() ? "include" : "interface"));
+        o += std::format("path       = {}\n", mcpp::libs::toml::escape_string(path));
         o += std::format("provenance = {}\n",
                          mcpp::libs::toml::escape_string(std::format("mcpp-pack {}", doc.builtBy)));
-        o += std::format("digest     = {}\n\n", mcpp::libs::toml::escape_string(doc.interfaceDigest));
+        o += std::format("digest     = {}\n\n", mcpp::libs::toml::escape_string(digest));
     }
+    emit_distribution(o, doc);
     return o;
 }
 

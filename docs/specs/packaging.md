@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-014 |
 | 标题 | 打包与分发:链接、闭包、容器三个维度与构建腿,腿的合并,暂存树与包元数据,运行覆盖、单文件、容器列表、签名、压缩、合并与分发描述 |
-| 状态 | 评审中 v2.18 |
-| 版本 | 2.18 |
+| 状态 | 评审中 v2.19 |
+| 版本 | 2.19 |
 | 最后修改 | 2026-12-25 |
-| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)mcpp >= 2026.12.7.1;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)mcpp >= 2026.12.18.1;v2.12 条款(§4.3 启动名、§4.5 `launch.argv0`)mcpp >= 2026.12.20.1;v2.13 条款(§3 暂存的复制)mcpp >= 2026.12.22.1;v2.14 条款(§1.4 `dir` 的 `-o`)mcpp >= 2026.12.22.2;v2.16 条款(§4.8 库包的清单与检查)mcpp >= 2026.12.26.1;v2.18 条款(§1.1 库的形式、§1.4 库的腿、§4.8 腿的目录)mcpp >= 2026.12.26.1 |
+| 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)mcpp >= 2026.12.7.1;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)mcpp >= 2026.12.18.1;v2.12 条款(§4.3 启动名、§4.5 `launch.argv0`)mcpp >= 2026.12.20.1;v2.13 条款(§3 暂存的复制)mcpp >= 2026.12.22.1;v2.14 条款(§1.4 `dir` 的 `-o`)mcpp >= 2026.12.22.2;v2.16 条款(§4.8 库包的清单与检查)mcpp >= 2026.12.26.1;v2.18 条款(§1.1 库的形式、§1.4 库的腿、§4.8 腿的目录)mcpp >= 2026.12.26.1;v2.19 条款(§2.1 `--from`、§4.8 对使用方的要求、§4.9 除 `interface`)mcpp >= 2026.12.26.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`(§5)、`.agents/docs/2026-10-30-ecosystem-part2-ide-and-language-service-design.md`(§19.6)、`.agents/docs/2026-10-29-ecosystem-target-sets-packaging-and-editors-design.md`(§4、§13)、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`(§2–§7、§14)、`.agents/docs/2026-10-28-platforms-design.md`(§4.7)、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md`(§2.2、§2.6) |
 | 相关 issue | mcpp#847、mcpp#849、mcpp#860 |
 | 相关规范 | [SPEC-007](build-plugins.md)(包格式提供者、artifact action)、[SPEC-011](concurrency.md)(原子发布)、[SPEC-013](platforms.md)(平台、运行器、载体)、[SPEC-015](target-sets.md)(目标集合与腿) |
@@ -177,6 +177,12 @@ musl 行的替换只属于程序。一个程序只有一种链接:命令行命�
 
 `--no-universal` 是已弃用的写法(docs/51 的 `no-universal-flag`):与一个目标同用时接受,写出布局的变化(映像的包为
 §4.2 的树;一个携带映像的本机程序为 `--pkg-format single-file`);与目标集合同用时拒绝。
+
+**`--from <包>@<版本>`(已实现,mcpp >= 2026.12.26.1)。** `mcpp pack --from` **必须**打包索引中该版本的一个库,而不是
+当前工程的包:该包按当前工程的 `[indices]` 解析,构建时以它自己的目录与清单(它自带的,或索引描述给出的)为根,
+**禁止**向该目录写任何文件。目标名、`--features`、`[pack]` 与 §1 的其余规则按该包的清单。产物写在当前工程的
+`target/dist/`。`[distribution] source` 是索引中的身份;索引条目给出摘要时 `source_sha256` 是该摘要。缺少版本、
+解析出的目标是程序、或与 `-p`、`--workspace`、`--exclude`、`--merge` 同用时**必须**拒绝。
 
 **详细构建输出(v2.10,已实现,mcpp >= 2026.12.7.1)。** `pack --verbose` **必须**向每次由打包管线
 发起的构建传递详细输出，包括其余构建腿、库包与分发格式的构建。未给出该选项时**必须**保留
@@ -391,6 +397,19 @@ clang 在 `__FILE__` 中保留它拼接包含路径时用的 `\`,其映像不同
 共享库的目录。使用方对该依赖写 `linkage = "shared"` 时(或整图的 `dependency_linkage = "shared"`),其链接陈述改指
 `shared/`。`.pc` 与 `.cps` 每条腿一份,描述使用方缺省链接的形式。
 
+
+**对使用方的要求(mcpp >= 2026.12.26.1)。** 清单给出以源码使用时使用方得到的全部内容:
+
+- **头文件目录。** 全部公开目录复制到 `include/`,后置目录复制到 `include-after/`,各自按原次序写入 `include_dirs` 与
+  `include_dirs_after`。各目录的相对路径互不重复时合并为一个,否则依次为 `include/`、`include-2/`……。是源码根的
+  目录只收录头文件(`.h`、`.hh`、`.hpp`、`.hxx`、`.h++`、`.inl`、`.ipp`、`.tpp`、`.tcc`、`.inc`、`.def`)与它们以引号
+  包含的文件,不收录构建目录与隐藏目录。各腿公开的头文件不一致时拒绝打包。
+- **链接。** 链接词中的 `-l<名>`、`-pthread` 与 `[runtime] libraries` 中的名称写入各腿的 `ldflags`,frameworks 写入各腿的
+  `[target.<sel>.runtime]`。
+- **宏。** 接口宏(SPEC-004 的 `[defines]`,`scope = "interface"`)以制作时的值写为该声明的缺省值,整数另以
+  `min`、`max` 固定;某条腿取值不同时以 `[target.<sel>.defines]` 写出该腿的值。使用分发包的构建对这些宏总是给出
+  `-D`:包中头文件的缺省值仍是源码的。
+
 **状态:已实现**(mcpp >= 2026.12.26.1)。
 
 ### 4.9 分发陈述 `[distribution]`
@@ -434,7 +453,19 @@ complete_on  = ["linux", "macos", "windows"]
 | `interface.carrier` | 载入镜像的本机库:`name`、`version`、`features`,含义同依赖 |
 | `interface.complete_on` | 接口完整的系统(SPEC-008)。不在其中的系统**禁止**自动取用该接口 |
 
-**状态:契约,未实现。**
+**`requires` 的取值。** 每一项是一条范围,一条腿的全部范围都满足时该腿可用。
+
+| 写法 | 来源 |
+|---|---|
+| `glibc >=2.38`、`libokrt >=1.2 <2` | 目标文件引用的名称在 C 库(提供 `c-abi` 的各库)中的版本节点:节点 `<前缀>_<版本>` 记为 `<小写前缀> >=<版本>`,每个前缀取最高节点;节点版本的主版本与其库 soname 的主版本相同时另含上界 `<主版本+1`。soname 的主版本取两种写法:`lib<名>.so.<主版本>`,或 `lib<名>-<主版本>.<后缀>`(如 `libokrt-1.okso`)。`*_PRIVATE` 节点不计;C++ 标准库与编译器运行时的库(引擎为读取它们的 C 库下限所列的同一组名字)的节点不计:C++ 库的范围是它自己的一项,那些节点记的是它的 ABI,不是它的发行版本 |
+| `libstdc++ >=15`、`libc++ >=22` | 制作所用的 C++ 标准库的主版本;接口为 C 的包没有这一项 |
+| `c++ >=17` | 该腿接口的语言级别;接口为 C 的包没有这一项 |
+| `msvc >=19.44`、`msvc-crt ==md` 或 `==mt` | MSVC 工具集与所用的 CRT |
+| `macos >=13.0` | 部署目标 |
+
+静态腿的版本节点从同一构建链接出的一个不发布的共享库读取;该库链接不成时,`requires` 不含 C 库的范围,打包以降级说明这一点。
+
+**状态:`[distribution]` 的 `interface` 以外部分已实现(mcpp >= 2026.12.26.1);`interface` 为契约,未实现。**
 
 ## 5. 容器
 
@@ -661,7 +692,7 @@ openkal-interface = "openkal-interface@0.10.0"
 
 - `mcpp pack` 为库目标写出的包**必须**带 `mcpp-package.json`(`kind = "library"`,§4.5),它是 mcpp 对该包的权威
   描述。`.pc` 与 `.cps` 是由同一组事实生成的、写给其他构建系统的写法,mcpp 不读回它们。
-- 暂存树的形状是发行版包格式提供者重装该树时的契约:目录分为 `interface/`、`include/`、`lib/<腿>/`(腿的目录,§4.8;含
+- 暂存树的形状是发行版包格式提供者重装该树时的契约:目录分为 `interface/`、`include*/`(§4.8)、`lib/<腿>/`(腿的目录,§4.8;含
   `pkgconfig/` 与 `cps/`)、`share/licenses/<包>/`、树根的 README 与 `[pack] include`、`mcpp.toml` 与
   `mcpp-package.json`。重写路径的提供者**必须**验证描述的形状并拒绝缺少该形状的描述。带头文件接口的包每条腿的
   `.pc` **必须**带 `prefix=${pcfiledir}/../../..` 与 `libdir=${prefix}/lib/<三元组>` 两行,`.cps` **必须**带
@@ -670,10 +701,10 @@ openkal-interface = "openkal-interface@0.10.0"
 - 带头文件接口的包每条腿写出 `lib/<腿>/pkgconfig/<身份>.pc` 与 `lib/<腿>/cps/<身份>/<身份>.cps`
   (`[pack] descriptions` 所选的那些),在 `mcpp-package.json` 中角色为 `metadata`。`.cps` 合乎 CPS 0.15.0:`cps_path`
   为 `@prefix@/lib/<腿>/cps/<身份>`,`compat_version` 按语义化版本,`platform` 取自该腿的三元组与 C++ 标准库,一个
-  以包名为名的组件(静态库为 `archive`,共享库为 `dylib`,PE 上导入库为 `link_location`),`includes` 为
-  `@prefix@/include`,`ldflags` 的 `-l` 词为 `link_libraries`,依赖为包一级的 `requires` 与组件一级的
-  `<依赖>:<名>`(静态库的 `private` 依赖为 `link_requires`,共享库不写),兼容标签为 `x_mcpp_abi`;不写
-  `definitions`。每条腿一个目录,因为读者(CMake 4.5)不比较 `platform`。
+  以包名为名的组件(静态库为 `archive`,共享库为 `dylib`,PE 上导入库为 `link_location`),`includes` 为包的各头文件目录(§4.8),
+  `ldflags` 的 `-l` 词为 `link_libraries`,依赖为包一级的 `requires` 与组件一级的
+  `<依赖>:<名>`(静态库的 `private` 依赖为 `link_requires`,共享库不写),兼容标签为 `x_mcpp_abi`;接口宏
+  写为 `definitions`,`.pc` 写为 `Cflags` 中的 `-D`。每条腿一个目录,因为读者(CMake 4.5)不比较 `platform`。
 - 只有模块接口的包两者都不写,说明为 `pack/no-header-interface`。
 - `mcpp emit xpkg --package` 为库包写出的条目以 `pcall` 调用索引的 `xim.pkgindex.sysroot`:安装时
   `relocate_pkgconfig`、`relocate_cps`(写入绝对的前缀),配置时 `declare_pkgconfig`、`declare_cps`(放进环境的
@@ -742,6 +773,7 @@ openkal-interface = "openkal-interface@0.10.0"
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 2.19 | 2026-12-25 | mcpp 2026.12.26.1:`mcpp pack --from <包>@<版本>` 打包索引中的库(§2.1);库包给使用方源码给出的全部内容(§4.8);`[distribution]` 写出来源、版本与从目标文件读出的范围(§4.9)。 |
 | 2.18 | 2026-12-25 | mcpp 2026.12.26.1:库的形式(`--linkage static,shared`,§1.1)与腿(`--toolchain` 可重复,`[pack] toolchains`、`features`、`linkage` 列表,§1.4、§2.2);腿的目录与两种形式的布局(§4.8);描述的目录改为腿的目录(§8.1)。 |
 | 1.0 | 2026-10-28 | 首版(mcpp#847):三个维度与构建腿、组合的合法性、选项的全局用法与 `--pkg-format`、`[pack]` 的新键、管线、单腿与通用包的布局、启动器、`--systems`、`mcpp-package.json`、`--merge`、压缩、单文件、包格式提供者与平台插件、签名、分发描述、`mcpp.pack` 的新字段。 |
 | 1.1 | 2026-10-28 | 与实现对齐:zip 的条目以 DEFLATE 压缩;`[pack] universal`;压缩的拒绝与项目缺省值的搁置;`--systems` 也用于映像的单文件;启动器的根与退出状态;单文件的载荷格式、校验与执行;映像单文件的载体内容;`mcpp-package.json` 的 `linkage` 取值与角色判定;`--merge` 的输入、选项写法与容器;签名的范围;`mcpp emit xpkg --package`;判据对应 e2e 954–957。 |

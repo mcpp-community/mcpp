@@ -51,6 +51,7 @@ import mcpp.pack;
 import mcpp.pack.library_pipeline;
 import mcpp.pack.pipeline;
 import mcpp.pack.route;
+import mcpp.pack.subject;
 import mcpp.ui.terminal;
 import mcpp.project;          // resolve_member_dir, for `pack -p` (#734 E3)
 import mcpp.manifest;
@@ -521,6 +522,14 @@ int cmd_pack_list_formats(const mcpplibs::cmdline::ParsedArgs& parsed) {
     ov.work_dir = mcpp::bmi_cache::plan_work_dir(
         mcpp::bmi_cache::PlanArea::PackFormats,
         mcpp::toolchain::hash_string(root->lexically_normal().generic_string()), *root);
+    if (auto v = parsed.value("from")) {
+        auto subject = mcpp::pack::resolve_pack_subject(*v);
+        if (!subject) {
+            mcpp::ui::error(subject.error());
+            return 2;
+        }
+        mcpp::pack::apply_subject(*subject, ov);
+    }
     std::expected<mcpp::build::BuildContext, std::string> ctx = std::unexpected(std::string{});
     {
         mcpp::ui::terminal::StdoutToStderr narration;
@@ -810,7 +819,29 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
     std::optional<std::filesystem::path> typedOutput;
     if (auto v = parsed.value("output")) typedOutput = std::filesystem::absolute(*v);
     const auto startedIn = std::filesystem::current_path();
-    auto members = pack_members(parsed);
+    // `--from <package>@<version>` (SPEC-014 §4.9): a library of an index,
+    // resolved as a consumer resolves it, in place of the project's package.
+    std::optional<mcpp::pack::PackSubject> subject;
+    if (auto v = parsed.value("from")) {
+        for (std::string_view other : {"package", "workspace", "exclude", "merge"})
+            if (parsed.option(other) || parsed.is_flag_set(other)) {
+                mcpp::ui::error(std::format("--from packs a library of an index, and --{} names the project's "
+                                            "packages.\n  use: mcpp pack --from <package>@<version>", other));
+                return 2;
+            }
+        if (v->find('@') == std::string::npos) {
+            mcpp::ui::error(std::format("--from takes <package>@<version>, and '{0}' states no version\n"
+                                        "  use: --from {0}@<version>", *v));
+            return 2;
+        }
+        auto resolved = mcpp::pack::resolve_pack_subject(*v);
+        if (!resolved) {
+            mcpp::ui::error(resolved.error());
+            return 1;
+        }
+        subject = std::move(*resolved);
+    }
+    auto members = subject ? PackMembers{} : pack_members(parsed);
     if (members.rc != 0) return members.rc;
     std::optional<std::filesystem::path> outputFromUser;
     if (typedOutput && std::filesystem::current_path() != startedIn)
@@ -842,11 +873,15 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
     // from the package this command packs; a flag states over each.
     mcpp::manifest::PackConfig packCfg;
     std::string projectTarget;   // `[build] target`: the project's own default triple
-    if (auto root = mcpp::project::find_manifest_root(std::filesystem::current_path()))
+    if (subject) {
+        packCfg = subject->manifest->packConfig;
+        projectTarget = subject->manifest->buildConfig.target;
+    } else if (auto root = mcpp::project::find_manifest_root(std::filesystem::current_path())) {
         if (auto eff = mcpp::project::load_effective_manifest(*root)) {
             packCfg = eff->manifest.packConfig;
             projectTarget = eff->manifest.buildConfig.target;
         }
+    }
     if (parsed.option("merge")) {
         std::vector<std::string> inputs;
         for (auto const& v : parsed.option("merge")->get().values) {
@@ -1121,6 +1156,7 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
         mcpp::build::BuildOverrides selection;
         selection.profile  = opts.profile;
         selection.features = opts.features;
+        if (subject) mcpp::pack::apply_subject(*subject, selection);
         auto legs = mcpp::toolchain::target_set::resolve(requests,
             [&](const mcpp::toolchain::triple::Triple& t) {
                 return mcpp::build::platform_selection_for(t, selection);
@@ -1178,11 +1214,18 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
     }
     std::optional<mcpp::pack::PackRoute> route;
     if (!members.several) {
-        auto r = mcpp::pack::route_pack_target(parsed.positional(0));
+        auto r = subject ? mcpp::pack::route_pack_target(*subject->manifest, parsed.positional(0))
+                         : mcpp::pack::route_pack_target(parsed.positional(0));
         if (!r) { mcpp::ui::error(r.error()); return 2; }
         route = std::move(*r);
     }
     const bool library = route && route->library;
+    if (subject && !library) {
+        mcpp::ui::error(std::format("--from packs a library, and {} is a program.\n  use: `mcpp pack` in its "
+                                    "own project", subject->source));
+        return 2;
+    }
+    opts.subject = subject;
     // A PROGRAM'S package is made by one toolchain with one linkage.
     if (!library) {
         if (opts.libraryForms.size() > 1) {

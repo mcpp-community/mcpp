@@ -868,7 +868,10 @@ step4a_load_version_dep_locate(PrepareState& state, LoadVersionDepCtx& ctx) {
             if (!ctx.luaContent) return 0;
             for (auto const& e : mcpp::manifest::list_xpkg_version_entries(
                      *ctx.luaContent, *state.targetPlatform))
-                if (e.version == ctx.version) return e.revision;
+                if (e.version == ctx.version) {
+                    state.entryDigests.insert_or_assign({ctx.ns, ctx.shortName, ctx.version}, e.sha256);
+                    return e.revision;
+                }
             return 0;
         }();
         ctx.recipeRevision = recipeRevision;

@@ -778,10 +778,12 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             // becomes an application bundle, a library becomes a library
             // package. Omit it and mcpp picks the only packable target.
             .arg(cl::Arg("target").help("Target name from [targets.*] (optional)"))
+            .option(cl::Option("from").takes_value().value_name("package@version")
+                .help("Pack a library of an index, not the project's"))
             .option(cl::Option("mode").takes_value().value_name("system|vendored|self-contained|static")
                 .help("What the machine that runs it provides (default vendored)"))
             .option(cl::Option("linkage").takes_value().value_name("static|shared")
-                .help("The program's libraries in it or beside it; a library's forms"))
+                .help("Libraries in the program or beside it; a library's forms"))
             .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("triple").multiple()
                 .help("A target or a target set; repeatable: the legs"))
             .option(cl::Option("no-universal").level(cl::Level::more)

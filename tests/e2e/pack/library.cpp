@@ -442,7 +442,8 @@ main = "src/main.cpp"
     };
     "252 pack library old client"_test = [] {
         // An mcpp that predates library packaging still builds against a package this one
-        // produces: the generated manifest uses only sections an older mcpp reads, and when
+        // produces: the generated manifest uses only sections an older mcpp reads, or, as
+        // `[distribution]` (SPEC-014 §4.9), ignores; when
         // $MCPP_BOOT names a released mcpp of another version, that client runs the consumer.
         const auto tmp = s::case_dir();
         s::project lib{tmp / "mathkit", {{"src/mathkit.cppm", R"cpp(export module mathkit;
@@ -462,7 +463,7 @@ kind = "lib"
         const auto found = dist_dir(lib, "mathkit-0.1.0-");
         expect(fatal(found.has_value())) << "no package directory\n" << s::text(r);
         const fs::path pkg = *found;
-        const std::regex known{R"(^\[\[?(package|build|modules|targets\.|target\.|dependencies|dev-dependencies|runtime|profile\.|features|lib|pack|workspace|indices|resources|xlings|capabilities|tools))"};
+        const std::regex known{R"(^\[\[?(package|build|modules|targets\.|target\.|dependencies|dev-dependencies|runtime|profile\.|features|lib|pack|workspace|indices|resources|xlings|capabilities|tools|distribution))"};
         std::string bad;
         for (const auto& l : s::lines_with(s::read_file(pkg / "mcpp.toml"), "["))
             if (l.starts_with("[") && !std::regex_search(l, known)) bad += l + "\n";
@@ -1496,6 +1497,186 @@ version="$1"; stage="$2"; out="$3"
         expect(fatal(fs::is_regular_file(over / "libanswer.a"))) << over.string();
         const auto names = s::archive_symbols(over / "libanswer.a");
         expect(std::ranges::contains(names, std::string("answer_narrow")) && !std::ranges::contains(names, std::string("answer_wide")));
+    };
+    "a library used from source and as a package gives its consumer the same headers, macros and libraries"_test[s::gcc] = [] {
+        // V28 (SPEC-014 §4.8): two public header directories whose files collide, one searched
+        // after the system's, a system library, and interface macros, one of them decided by the
+        // workspace. The source consumer is a member of the workspace; the package's consumer is
+        // outside it.
+        const auto tmp = s::case_dir();
+        const std::string header = "#pragma once\n#include \"detail.h\"\n#include \"mathc_extra.h\"\n"
+                                   "#ifndef MATHC_STEP\n#define MATHC_STEP 1\n#endif\n"
+                                   "#ifndef MATHC_WIDTH\n#define MATHC_WIDTH 4\n#endif\n"
+                                   "double mathc_sine(double x);\nint mathc_step(void);\n";
+        const std::string main = "#include <stdio.h>\n#include \"mathc.h\"\n#include \"mathc_after.h\"\n"
+                                 "int main(void) {\n    volatile double x = 0.5;\n"
+                                 "    printf(\"step=%d/%d width=%d detail=%d extra=%d after=%d sine=%.3f\\n\",\n"
+                                 "           MATHC_STEP, mathc_step(), MATHC_WIDTH, MATHC_DETAIL, MATHC_EXTRA, MATHC_AFTER,\n"
+                                 "           mathc_sine(x));\n    return 0;\n}\n";
+        const std::string expected = "step=3/3 width=4 detail=1 extra=7 after=11 sine=0.479";
+        const std::string program = "[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n";
+        s::project ws{tmp / "ws",
+                      {{"mcpp.toml", "[workspace]\nmembers = [\"mathc\", \"app\"]\n\n[workspace.dependencies]\n"
+                                     "mathc = { path = \"mathc\", defines = { MATHC_STEP = 3 } }\n"},
+                       {"mathc/mcpp.toml", "[package]\nname    = \"mathc\"\nversion = \"0.1.0\"\n\n"
+                                           "[targets.mathc]\nkind = \"lib\"\n\n[build]\nsources            = [\"src/*.c\"]\n"
+                                           "include_dirs       = [\"include\", \"extra\"]\n"
+                                           "include_dirs_after = [\"after\"]\nldflags            = [\"-lm\"]\n\n"
+                                           "[defines.MATHC_STEP]\ntype    = \"integer\"\ndefault = 1\n\n"
+                                           "[defines.MATHC_WIDTH]\ntype    = \"integer\"\ndefault = 4\n"},
+                       {"mathc/include/mathc.h", header},
+                       {"mathc/include/detail.h", "#define MATHC_DETAIL 1\n"},
+                       {"mathc/extra/detail.h", "#define MATHC_DETAIL 2\n"},
+                       {"mathc/extra/mathc_extra.h", "#define MATHC_EXTRA 7\n"},
+                       {"mathc/after/mathc_after.h", "#define MATHC_AFTER 11\n"},
+                       {"mathc/src/mathc.c", "#include <math.h>\n#include \"mathc.h\"\n"
+                                             "double mathc_sine(double x) { return sin(x); }\n"
+                                             "int mathc_step(void) { return MATHC_STEP; }\n"},
+                       {"app/mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n" + program
+                                         + "\n[dependencies]\nmathc.workspace = true\n"},
+                       {"app/src/main.c", main}}};
+        const auto from_source = ws.mcpp_in("app", {"run"});
+        expect(fatal(e2e::succeeded(from_source))) << s::text(from_source);
+        expect(e2e::contains(s::text(from_source), expected)) << s::text(from_source);
+
+        const auto packed = ws.mcpp_in("mathc", {"pack", "mathc", "--pkg-format", "dir", "-o", (tmp / "mathc-pkg").string()});
+        expect(fatal(e2e::succeeded(packed))) << "pack failed\n" << s::text(packed);
+        const auto manifest = s::read_file(tmp / "mathc-pkg/mcpp.toml");
+        for (std::string_view line : {"include_dirs = [\"include\", \"include-2\"]", "include_dirs_after = [\"include-after\"]",
+                                      "[defines.MATHC_STEP]", "\"-lm\"", "[distribution]",
+                                      "source        = \"mathc@0.1.0\""})
+            expect(e2e::contains(manifest, std::string(line))) << line << "\n" << manifest;
+        expect(e2e::contains(manifest, "requires = [\"glibc >=2.")) << manifest << s::text(packed);
+        expect(!e2e::contains(manifest, "\"libstdc++ >=")) << manifest;
+
+        s::project use{tmp / "use", {{"mcpp.toml", "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n" + program
+                                                   + "\n[dependencies]\nmathc = { path = \"../mathc-pkg\" }\n"},
+                                     {"src/main.c", main}}};
+        const auto from_package = use.mcpp({"run"});
+        expect(fatal(e2e::succeeded(from_package))) << s::text(from_package);
+        expect(e2e::contains(s::text(from_package), expected)) << s::text(from_package);
+    };
+    "a published dependency of a library gives its headers itself"_test[s::gcc][s::fresh_sandbox] = [] {
+        // V28: a library package names a version dependency in `[dependencies]`, which gives the
+        // consumer its headers; the package carries the library's own headers only.
+        const auto tmp = s::case_dir();
+        const s::options inherited{.where = s::home::inherited};
+        s::project index(tmp / "index", {{"pkgs/c/compat.cfg.lua", R"(package = {
+    spec = "1",
+    namespace = "compat",
+    name = "compat.cfg",
+    description = "a package of the local index",
+    licenses = {"MIT"},
+    type = "package",
+    xpm = { linux = { ["1.0.0"] = { url = "https://example.invalid/cfg.tar.gz",
+        sha256 = "0000000000000000000000000000000000000000000000000000000000000000" } } },
+    mcpp = { import_std = false, sources = { "src/*.c" }, include_dirs = { "include" },
+             targets = { ["cfg"] = { kind = "lib" } }, deps = {} },
+}
+)"}});
+        const auto uses_cfg = std::format("[indices]\ncompat = {{ path = \"{}\" }}\n\n[dependencies.compat]\ncfg = \"1.0.0\"\n",
+                                          index.dir().generic_string());
+        const std::map<std::string, std::string> payload{
+            {".mcpp/.xlings/data/xpkgs/compat.cfg/1.0.0/include/cfg.h", "int cfg_value(void);\n"},
+            {".mcpp/.xlings/data/xpkgs/compat.cfg/1.0.0/src/cfg.c", "int cfg_value(void) { return 42; }\n"}};
+        s::project lib{tmp / "outer", {{"mcpp.toml", "[package]\nname    = \"outer\"\nversion = \"0.1.0\"\n\n" + uses_cfg
+                                                      + "\n[targets.outer]\nkind = \"lib\"\n"},
+                                       {"src/outer.c", "#include \"outer.h\"\nint outer_value(void) { return cfg_value() + 1; }\n"},
+                                       {"include/outer.h", "#include \"cfg.h\"\nint outer_value(void);\n"}}};
+        for (auto const& [path, text] : payload) lib.write(path, text);
+        const auto packed = lib.mcpp({"pack", "outer", "--pkg-format", "dir", "-o", (tmp / "outer-pkg").string()}, inherited);
+        expect(fatal(e2e::succeeded(packed))) << "pack failed\n" << s::text(packed);
+        const auto manifest = s::read_file(tmp / "outer-pkg/mcpp.toml");
+        expect(e2e::contains(manifest, "include_dirs = [\"include\"]")) << manifest;
+        expect(e2e::contains(manifest, "\ncompat.cfg = \"1.0.0\"")) << manifest;
+        expect(fs::is_regular_file(tmp / "outer-pkg/include/outer.h")) << manifest;
+        expect(!s::find_file(tmp / "outer-pkg", "cfg.h")) << manifest;
+
+        s::project use{tmp / "use", {{"mcpp.toml", "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
+                                                   "[indices]\ncompat = { path = \"../index\" }\n\n"
+                                                   "[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"
+                                                   "[dependencies]\nouter = { path = \"../outer-pkg\" }\n"},
+                                     {"src/main.c", "#include \"outer.h\"\nint main(void) { return outer_value() == 43 ? 0 : 1; }\n"}}};
+        for (auto const& [path, text] : payload) use.write(path, text);
+        const auto ran = use.mcpp({"run"}, inherited);
+        expect(e2e::succeeded(ran)) << s::text(ran);
+    };
+    "--from packs a package of an index, from its descriptor or its own manifest"_test[s::gcc][s::fresh_sandbox] = [] {
+        // SPEC-014 §4.9: the package is resolved in a project of its own, its features are the
+        // ones `--features` names, and `[distribution]` states where it came from. `form-b` has no
+        // manifest of its own (the descriptor states the build); `form-a` carries one.
+        const auto tmp = s::case_dir();
+        const s::options inherited{.where = s::home::inherited};
+        const std::string digest(64, 'a');
+        const auto descriptor = [&](std::string_view name, std::string_view mcpp_segment) {
+            return std::format(R"(package = {{
+    spec = "1",
+    namespace = "compat",
+    name = "compat.{0}",
+    description = "a package of the local index",
+    licenses = {{"MIT"}},
+    type = "package",
+    xpm = {{ linux = {{ ["1.0.0"] = {{ url = "https://example.invalid/{0}.tar.gz",
+        sha256 = "{1}" }} }} }},{2}
+}}
+)", name, digest, mcpp_segment);
+        };
+        const auto form_b = descriptor("formb", R"(
+    mcpp = { import_std = false, sources = { "src/*.c" }, include_dirs = { "include" },
+             features = { wide = { sources = { "wide/*.c" } } },
+             targets = { ["formb"] = { kind = "lib" } }, deps = {} },)");
+        const auto form_a = descriptor("forma", "");
+        s::project index(tmp / "index", {{"pkgs/c/compat.formb.lua", form_b}, {"pkgs/c/compat.forma.lua", form_a}});
+        s::project here{tmp / "here", {{"mcpp.toml", "[package]\nname    = \"here\"\nversion = \"0.1.0\"\n\n"
+                                                     "[indices]\ncompat = { path = \"../index\" }\n"}}};
+        const std::string store = ".mcpp/.xlings/data/xpkgs/";
+        here.write(store + "compat.formb/1.0.0/include/formb.h", "int formb(void);\nint formb_wide(void);\n");
+        here.write(store + "compat.formb/1.0.0/src/formb.c", "int formb(void) { return 1; }\n");
+        here.write(store + "compat.formb/1.0.0/wide/wide.c", "int formb_wide(void) { return 64; }\n");
+        here.write(store + "compat.forma/1.0.0/mcpp.toml",
+                   "[package]\nnamespace = \"compat\"\nname    = \"forma\"\nversion = \"1.0.0\"\n\n"
+                   "[targets.forma]\nkind = \"lib\"\n\n[features]\nwide = []\n");
+        here.write(store + "compat.forma/1.0.0/include/forma.h", "int forma(void);\n");
+        here.write(store + "compat.forma/1.0.0/src/forma.c",
+                   "#if defined(MCPP_FEATURE_WIDE)\nint forma(void) { return 64; }\n#else\nint forma(void) { return 1; }\n#endif\n");
+        for (std::string_view form : {"formb", "forma"}) {
+            const auto out = tmp / (std::string(form) + "-pkg");
+            const auto before = s::listing(here.at(store + "compat." + std::string(form)));
+            const auto packed = here.mcpp({"pack", "--from", std::format("compat.{}@1.0.0", form), "--features", "wide",
+                                           "--pkg-format", "dir", "-o", out.string()}, inherited);
+            expect(fatal(e2e::succeeded(packed))) << "pack failed\n" << s::text(packed);
+            expect(s::listing(here.at(store + "compat." + std::string(form))) == before)
+                << "the pack wrote into the package's own directory\n" << s::text(packed);
+            const auto manifest = s::read_file(out / "mcpp.toml");
+            for (auto const& line : {std::format("source        = \"compat.{}@1.0.0\"", form),
+                                     std::format("source_sha256 = \"{}\"", digest), std::string("\"wide\"")})
+                expect(e2e::contains(manifest, line)) << line << "\n" << manifest;
+            s::project use{tmp / ("use-" + std::string(form)),
+                           {{"mcpp.toml", std::format("[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
+                                                      "[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"
+                                                      "[dependencies]\ncompat.{} = {{ path = \"{}\" }}\n", form, out.generic_string())},
+                            {"src/main.c", std::format("#include \"{0}.h\"\nint main(void) {{ return {1}() == 64 ? 0 : 1; }}\n",
+                                                       form, form == "formb" ? "formb_wide" : "forma")}}};
+            const auto ran = use.mcpp({"run"}, inherited);
+            expect(e2e::succeeded(ran)) << s::text(ran);
+        }
+        const auto unversioned = here.mcpp({"pack", "--from", "compat.formb"}, inherited);
+        expect(failed(unversioned) && e2e::contains(s::text(unversioned), "@")) << s::text(unversioned);
+    };
+    "a header directory that is the source root gives its headers and no translation unit"_test[s::gcc] = [] {
+        const auto tmp = s::case_dir();
+        s::project lib{tmp / "flat", {{"mcpp.toml", "[package]\nname    = \"flat\"\nversion = \"0.1.0\"\n\n"
+                                                    "[targets.flat]\nkind = \"lib\"\n\n[build]\nsources      = [\"flat.c\"]\n"
+                                                    "include_dirs = [\".\"]\n"},
+                                      {"flat.h", "#pragma once\n#include \"table.c\"\nint flat(void);\n"},
+                                      {"table.c", "static const int flat_table[] = {1, 2};\n"},
+                                      {"flat.c", "#include \"flat.h\"\nint flat(void) { return flat_table[1]; }\n"}}};
+        const auto packed = lib.mcpp({"pack", "flat", "--pkg-format", "dir", "-o", (tmp / "flat-pkg").string()});
+        expect(fatal(e2e::succeeded(packed))) << "pack failed\n" << s::text(packed);
+        expect(fs::is_regular_file(tmp / "flat-pkg/include/flat.h")) << s::text(packed);
+        expect(fs::is_regular_file(tmp / "flat-pkg/include/table.c")) << s::text(packed);
+        expect(!fs::exists(tmp / "flat-pkg/include/flat.c")) << s::text(packed);
+        expect(!fs::exists(tmp / "flat-pkg/include/mcpp.toml")) << s::text(packed);
     };
 }};
 

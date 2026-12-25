@@ -38,6 +38,7 @@ export module mcpp.pack;
 
 import std;
 import mcpp.config;
+import mcpp.manifest.types;
 import mcpp.pack.binfmt;
 import mcpp.pack.host_requirements;
 import mcpp.pack.stage_tree;
@@ -121,7 +122,19 @@ enum class ClosureUnavailableOutcome { CommandFails, StageWithoutClosure };
 
 ClosureUnavailableOutcome closure_unavailable_outcome(Format format);
 
+// The package `mcpp pack --from` writes (SPEC-014 §4.9): read from an index and
+// built with its own manifest, for the project the command runs in.
+struct PackSubject {
+    std::filesystem::path root;      // the package's own directory, which nothing is written into
+    std::filesystem::path base;      // the project: its indices, and `target/dist`
+    std::filesystem::path workDir;   // where the builds write
+    std::shared_ptr<const mcpp::manifest::Manifest> manifest;
+    std::string source;              // <namespace>.<name>@<version>
+    std::string sha256;              // of the index entry; empty where it states none
+};
+
 struct Options {
+    std::optional<PackSubject> subject;
     Mode                            mode         = Mode::BundleProject;
     // The three axes (SPEC-014 §1) beyond `mode` and `format`: the linkage
     // the pack builds with, whether the format was stated (a format left to
@@ -667,6 +680,13 @@ std::optional<Mode> parse_mode(std::string_view s);
 std::vector<std::string> shared_library_floors(const std::filesystem::path& artifact,
                                                std::string_view cxxRuntimeDep);
 
+// WHAT A LIBRARY LEG'S `requires` SAYS OF THE C LIBRARY (SPEC-014 §4.9): for each
+// prefix of the version nodes the image takes from a library that is not the
+// compiler's run-time, `<prefix> >=<highest version>`, and `<major+1` where that
+// major is the major of the soname (`libx.so.1`, `libx-1.okso`) that carries it.
+std::expected<std::vector<std::string>, std::string>
+version_ranges(const std::filesystem::path& image);
+
 } // namespace mcpp::pack
 
 module :private;
@@ -692,6 +712,7 @@ import mcpp.build.prepare_inputs;  // cfgpred: the target's conditional tables
 import mcpp.toolchain.triple;
 import mcpp.toolchain.target_schema;
 import mcpp.toolchain.base;
+import mcpp.toolchain.base_probe;
 import mcpp.diag;
 import mcpp.runtime.elf;
 import mcpplibs.os.fs;            // a path as text for a tool
@@ -709,6 +730,59 @@ ClosureUnavailableOutcome closure_unavailable_outcome(Format format) {
 } // namespace mcpp::pack
 
 namespace mcpp::pack {
+
+namespace {
+
+// `6` of `libc.so.6`, `1` of `libx-1.okso`; empty where the soname states none.
+std::string soname_major(std::string_view soname) {
+    const auto digits = [](std::string_view text) {
+        return !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
+    };
+    if (auto at = soname.find(".so."); at != soname.npos) {
+        auto rest = soname.substr(at + 4);
+        rest = rest.substr(0, rest.find('.'));
+        return digits(rest) ? std::string(rest) : std::string{};
+    }
+    auto stem = soname.substr(0, soname.rfind('.'));
+    auto dash = stem.rfind('-');
+    if (dash == stem.npos || !digits(stem.substr(dash + 1))) return {};
+    return std::string(stem.substr(dash + 1));
+}
+
+} // namespace
+
+std::expected<std::vector<std::string>, std::string>
+version_ranges(const std::filesystem::path& image) {
+    auto imports = mcpp::runtime::elf::versioned_dynamic_imports(image);
+    if (!imports) return std::unexpected(imports.error());
+    struct Range { std::string version; bool bounded = true; };
+    std::map<std::string, Range> ranges;
+    for (auto const& symbol : *imports) {
+        const std::string_view node = symbol.version;
+        const auto cut = node.rfind('_');
+        if (cut == node.npos || cut + 1 == node.size() || node[cut + 1] < '0' || node[cut + 1] > '9') continue;
+        if (node.ends_with("_PRIVATE")
+            || std::ranges::contains(mcpp::toolchain::base::kCompilerRuntimeSonames, std::string_view(symbol.library)))
+            continue;
+        std::string name(node.substr(0, cut));
+        std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const std::string version(node.substr(cut + 1));
+        auto [at, added] = ranges.try_emplace(std::move(name), Range{version});
+        auto& range = at->second;
+        if (!added && mcpp::toolchain::base::compare_versions(version, range.version) > 0) range.version = version;
+        // Bounded only where every library of the prefix says so: a library that
+        // versions by its own release (`libc.so.6` names GLIBC_2.x) states none.
+        if (version.substr(0, version.find('.')) != soname_major(symbol.library)) range.bounded = false;
+    }
+    std::vector<std::string> out;
+    for (auto const& [name, range] : ranges) {
+        auto text = std::format("{} >={}", name, range.version);
+        if (range.bounded)
+            text += std::format(" <{}", std::stoul(range.version.substr(0, range.version.find('.'))) + 1);
+        out.push_back(std::move(text));
+    }
+    return out;
+}
 
 std::vector<std::string> shared_library_floors(const std::filesystem::path& artifact,
                                                std::string_view cxxRuntimeDep) {

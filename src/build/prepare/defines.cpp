@@ -15,6 +15,7 @@ import mcpp.build.plan;
 import mcpp.build.refusal;
 import mcpp.diag;
 import mcpp.manifest;
+import mcpp.pack.prebuilt;   // is_distribution_package
 import mcpp.pm.dep_spec;
 
 namespace mcpp::build {
@@ -283,7 +284,15 @@ std::expected<void, std::string> resolve_one(PrepareState& state, std::size_t in
         const auto word = render(def, chosen);
         // An interface macro reaches consumers when it is not its default: a
         // value where the default is undefined, never `-D` for an undefined one.
-        const bool publish = def.scope == "interface" && !chosen.undefined && chosen != def.defaultValue;
+        // A distribution package's header keeps its source default, so the value
+        // the binary was built with reaches a consumer whatever it is.
+        const bool publish = def.scope == "interface" && !chosen.undefined
+                          && (chosen != def.defaultValue || mcpp::pack::is_distribution_package(pkg.manifest));
+        if ((index == 0 || pkg.selectedMember) && def.scope == "interface") {
+            auto built = def;
+            built.defaultValue = chosen;
+            state.interfaceDefines[index].emplace_back(name, std::move(built));
+        }
         put_define(pkg.manifest.buildConfig.cflags, name, chosen, word);
         put_define(pkg.manifest.buildConfig.cxxflags, name, chosen, word);
         put_define(pkg.privateBuild.cflags, name, chosen, word);
