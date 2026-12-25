@@ -33,7 +33,7 @@ esac
 W="${RUNNER_TEMP:-/tmp}/reuse-lane"
 [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] && W=$(cygpath -u "$W")
 rm -rf "$W"; mkdir -p "$W"
-# A neutral directory: the checkout is an xlings project (.xlings.json), where an install would
+# A neutral directory: the checkout is an xlings project (xlings.toml), where an install would
 # select the version for that project and write its xlings.toml, not the home's environment.
 cd "$W" || exit 1
 FAILED=0

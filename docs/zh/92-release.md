@@ -21,7 +21,7 @@ commit message 里的诊断是错的，已在 §5 更正。
 |---|---|---|
 | `mcpp.toml` `[package].version` | **正在构建的** | 开始做新版本时 |
 | `modules/versioning/src/version.cppm` `MCPP_VERSION` | **正在构建的** | 与上一行同一个 commit（编译进二进制的副本） |
-| `.xlings.json` `[workspace].mcpp` | **自举起点** | 单独地，在某个版本**已可安装之后** |
+| `xlings.toml` `[dependencies] mcpp` | **自举起点** | 单独地，在某个版本**已可安装之后** |
 | `ci-fresh-install.yml` `MCPP_PIN` | **被测版本** | **不变——运行时推导**（§5） |
 
 `.github/tools/check_version_pins.sh` 机器校验剩下的关系：两处"正在构建的"
@@ -153,7 +153,7 @@ tag 下绝不以不同内容覆盖。下游发布消费者（尤其 `tools/pypi/
 
 - **合并 xim-pkgindex 的索引 PR**——由维护者完成。在它落地之前，发布出来
   的版本可以下载，但无法通过 `xlings install` 安装。
-- **bump `.xlings.json`**——见 §4。
+- **bump `xlings.toml`**——见 §4。
 
 索引 PR 由发布自身写出（`.github/tools/index_pr.py`，2026.11.14.1+；此前请求索引的更新器提出，
 而更新器要等两端镜像都完成）：分支 `auto/bump-xim-mcpp`，提交者 `mcpp-release`，摘要取自封存的
@@ -190,7 +190,7 @@ curl -fsSL https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/pkgs/m
 ### 2.2 Arch Linux 的软件包
 
 `aur-publish.yml` 以 [`mcpp-community/aur-publish`](https://github.com/mcpp-community/aur-publish) 使 AUR 上的
-两个软件包跟到最新的发布：`mcpp-bin` 安装 bundle 中本机架构的文件；`mcpp-m` 以发布在 `.xlings.json` 中指明的
+两个软件包跟到最新的发布：`mcpp-bin` 安装 bundle 中本机架构的文件；`mcpp-m` 以发布在 `xlings.toml` 中指明的
 mcpp，按发布的步骤由源码归档 `mcpp-<version>.tar.gz` 构建这些文件。它在 `release` 之后、每六小时与手动时运行。
 推送之前，软件包在两种架构上构建、安装并检查（`tools/aur/check.sh`）；`mcpp-m` 只有在镜像与运行器与发布的逐字节
 相同时才推送。模板、开关与私钥见 [`tools/aur/README.md`](../../tools/aur/README.md)。
@@ -267,8 +267,8 @@ artifact 的 sha256 与指针所记相同，并要求 `pkgs/m/mcpp.lua` 在每�
 
 ## 4. 自举 pin 的定义与更新条件
 
-`.xlings.json` 的 `[workspace].mcpp` 是**自举的起点**——那个由
-`xlings install` 装进 workspace、供 CI 从源码构建 mcpp 的已发布 mcpp。
+`xlings.toml` 的 `[dependencies] mcpp` 是**自举的起点**——那个由
+`xlings install` 装进工程、供 CI 从源码构建 mcpp 的已发布 mcpp。
 它也是开发者构建所用的版本：在克隆的仓库里，`mcpp` shim 只运行这个版本，
 未经 `xlings install` 安装时拒绝运行。它唯一的要求是：能构建**当前**这棵
 源码树。
@@ -316,7 +316,7 @@ curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index
 
 `ci-fresh-install.yml` 过去带着 pin 的第二份手工副本。它们从来就不是
 一回事：`MCPP_PIN` 是**被测版本**——永远是最新的已发布版本；而
-`.xlings.json` 是**自举来源**。
+`xlings.toml` 指明**自举来源**。
 
 现在它由 `gate` job 从 releases API 推导一次，所有安装 job 消费
 同一个输出。有两条性质必须成立，而写死的字面量只买到了第一条：
@@ -346,8 +346,8 @@ curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index
 > 版本。事实并非如此：`openxlings/xim-pkgindex` 与 `d2learn/xim-pkgindex`
 > 都列出了 63 个 mcpp 版本，包含 `2026.8.5.3`。注意 `available:` 实际
 > 枚举出的东西——只有一个版本，正是那次作业刚装上的那个——这是**已安装
-> 版本**视图的形状，不是索引列表的形状。那一步解析的是 `.xlings.json`
-> 的 **workspace** pin，而 workspace 作用域的解析正是已有记录在案的
+> 版本**视图的形状，不是索引列表的形状。那一步解析的是**工程**的
+> pin，而工程作用域的解析正是已有记录在案的
 > 作用域陷阱。
 >
 > 这次 bump 本身没有问题（§4 认可它，它也确实解除了该作业的阻塞）。
@@ -359,7 +359,7 @@ curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index
 ```
 [ ] version bumped in mcpp.toml + fingerprint.cppm (one commit)
 [ ] CHANGELOG 条目,用英文书写(它就是 release notes;commit 与 PR 同样用英文)
-[ ] `bash .github/tools/check_version_pins.sh` passes (verifies `mcpp.toml` = `MCPP_VERSION`, and `.xlings.json` is not newer)
+[ ] `bash .github/tools/check_version_pins.sh` passes (verifies `mcpp.toml` = `MCPP_VERSION`, and `xlings.toml` is not newer)
 [ ] 发布的拉取请求通过一次完整集合，含其最后一个提交（留下 `verified-<tree>`）
 [ ] 合入 main，其后没有改动；main 的运行构建、保存缓存，并把 main 推送到镜像
 [ ] gh workflow run release.yml --ref main
@@ -374,5 +374,5 @@ curl -fsSL https://raw.githubusercontent.com/xlings-res/xim-index/main/xim-index
 [ ] `python3 .github/tools/index_serves.py <version> --latest` exits 0
 [ ] the commit of the release's tag carries the status `ci-fresh-install` (success), written by the hourly run
 [ ] clean-room XLINGS_HOME: xlings install mcpp@<version> succeeds
-[ ] (optional) bump .xlings.json — only now, never earlier
+[ ] (optional) bump xlings.toml — only now, never earlier
 ```

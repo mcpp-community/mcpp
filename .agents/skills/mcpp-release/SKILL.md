@@ -38,9 +38,9 @@ mcpp 有 **三个持久化版本位置**，以及 `ci-fresh-install` 的一个�
 
 **第二组：bootstrap pin —— CI 用哪个 mcpp 来自举**（发布并进索引之后才可改）
 
-3. `.xlings.json` → `workspace.mcpp` — CI bootstrap 装哪个 mcpp
+3. `xlings.toml` → `[dependencies] mcpp` — CI bootstrap 装哪个 mcpp
 
-`.xlings.json` 必须指向一个**已经发布、镜像并进入索引**的版本。因此它在 bump PR 中
+`xlings.toml` 必须指向一个**已经发布、镜像并进入索引**的版本。因此它在 bump PR 中
 保持已有的可安装版本，直到发布收尾时才可前移。
 
 `ci-fresh-install.yml` 的 `MCPP_PIN` 不是持久化 pin：`gate` 从最新 GitHub
@@ -87,7 +87,7 @@ bash .github/tools/check_defaults.sh <xim-pkgindex checkout>
 
 ### 2. bump 版本号（第一组两处，单个 commit，走 PR）
 
-**只改第一组的两个文件**，并且在同一个 commit 里。`.xlings.json` bootstrap pin
+**只改第一组的两个文件**，并且在同一个 commit 里。`xlings.toml` 的 bootstrap pin
 **不要动**；`MCPP_PIN` 是 workflow 运行时推导值，绝不能手工编辑，见 Overview。
 
 ```bash
@@ -99,7 +99,7 @@ git checkout -b "chore/bump-$NEW_VERSION"
 sed -i "s/^version.*=.*/version     = \"$NEW_VERSION\"/" mcpp.toml
 sed -i "s/MCPP_VERSION = \".*\"/MCPP_VERSION = \"$NEW_VERSION\"/" modules/versioning/src/version.cppm
 
-# 校验：mcpp.toml 与 MCPP_VERSION 相等，.xlings.json 不领先于正在构建的版本。
+# 校验：mcpp.toml 与 MCPP_VERSION 相等，xlings.toml 不领先于正在构建的版本。
 bash .github/tools/check_version_pins.sh
 
 # 自查：构建产物真的报新版本。注意 target/ 目录名带指纹哈希，
@@ -263,8 +263,8 @@ gh pr merge <n> --repo openxlings/xim-pkgindex --squash --admin
 # 2) 真实验证（注意：不带 @版本 不会升级已装的旧版）
 xlings update && xlings install mcpp@$NEW_VERSION -y
 
-# 3) bootstrap pin 收尾 —— 仅 .xlings.json；新版此时已发布、已镜像、已进索引
-sed -i "s/\"mcpp\": \"[^\"]*\"/\"mcpp\": \"$NEW_VERSION\"/" .xlings.json
+# 3) bootstrap pin 收尾 —— 仅 xlings.toml；新版此时已发布、已镜像、已进索引
+sed -i "s/^mcpp = \"[^\"]*\"/mcpp = \"$NEW_VERSION\"/" xlings.toml
 # 不编辑 ci-fresh-install.yml 的 MCPP_PIN：它由 gate 运行时推导。
 bash .github/tools/check_version_pins.sh   # 复核 pin 关系
 git commit -am "ci: workspace mcpp bootstrap pin -> $NEW_VERSION (released, mirrored, indexed)"
@@ -334,13 +334,13 @@ gh workflow run bump-formula.yml -R mcpp-community/homebrew-mcpp
 | 症状 | 原因 | 修复 |
 |------|------|------|
 | `mcpp X.Y.Z-1` 但 tag 是 `vX.Y.Z` | `modules/versioning/src/version.cppm` 版本未更新 | 在 PR 中同步版本号；已发布版本使用新 tag |
-| bump PR 里**所有** CI job 都红在 bootstrap，报 `package 'mcpp@X.Y.Z' not found` | 把 `.xlings.json` bootstrap pin 一起 bump 了，CI 去装一个还没发布的版本 | 把 `.xlings.json` 回退到上一个已发布版本；不要修改运行时推导的 `MCPP_PIN` |
+| bump PR 里**所有** CI job 都红在 bootstrap，报 `package 'mcpp@X.Y.Z' not found` | 把 `xlings.toml` 的 bootstrap pin 一起 bump 了，CI 去装一个还没发布的版本 | 把 `xlings.toml` 回退到上一个已发布版本；不要修改运行时推导的 `MCPP_PIN` |
 | main 上**所有** workflow 都红在 bootstrap，报 `package 'mcpp@X.Y.Z' not found`，而该版本确实已发布并已合入索引 | pin 推得比索引指针稳定早；客户端读 CDN artifact 不读 git 树 | 等 `xim-index-pointers.json` 中 `xim` 的 `index_version` 等于索引 main 短 SHA 后重跑；不要改 pin |
 | `xlings install mcpp`（不带 `@版本`）装到**上一个**版本，而索引文件里明明有新版本 | 同一平台表里两个 `["latest"]` 键（手写索引 PR 追加而非替换），Lua 后写的赢 | 删掉陈旧的那行，使每个平台表只剩一个 `["latest"]`。**精确 pin 仍可用，所以 mcpp 自己的 CI 不会报这个** |
 | 自查 `--version` 显示旧版本，但源码已改 | `target/<triple>/<指纹>/` 的指纹随版本变，`ls \| head -1` 取到了上一次构建的目录 | 用 `ls -dt … \| head -1` 取最新构建 |
 | Smoke test 输出旧版本 | CI 缓存了旧的 sandbox/target | 删除 GitHub Actions cache 后重跑 |
 | e2e `01_help_and_version.sh` 挂 | 只改了 `mcpp.toml` 没改 `modules/versioning/src/version.cppm`（它把两者交叉比对） | 同步两处正在构建的版本；注意这个 e2e 只在部分分片里跑，可能表现为"只有某个平台红" |
-| xlings bootstrap 失败 | CI 自举用的 xlings 读不了索引的新版本（索引的客户端下限） | 前移 workflow 的 `XLINGS_VERSION` 到不低于索引下限的已发布 xlings，并与 `.xlings.json` 的 mcpp 一同核对 |
+| xlings bootstrap 失败 | CI 自举用的 xlings 读不了索引的新版本（索引的客户端下限） | 前移 workflow 的 `XLINGS_VERSION` 到不低于索引下限的已发布 xlings，并与 `xlings.toml` 的 mcpp 一同核对 |
 | macOS/Windows 构建失败 | 需要等 Linux job 先完成 | 检查 Linux job 是否成功 |
 | `slim: FAIL: ... still not stripped` | strip 工具没生效／被 pack 覆盖 | 别绕过断言——它就是为了拦住 34.8MB 的 tarball 再次发出去 |
 | mirror leg 报 `missing/unverified`（GitHub 一支） | 资产没传上去或还没传播 | 先 GET 核验（**必须 GET，`curl -I` 会骗你**）；确认缺件后再 `gh run rerun --failed`（脚本幂等，已验证的资产会跳过） |
@@ -384,7 +384,7 @@ gh workflow run release.yml --ref "v$NEW_VERSION"
 |------|-------------|
 | `mcpp.toml` | `version = "X.Y.Z"` — 项目版本，release.yml 由它推导 tag |
 | `modules/versioning/src/version.cppm` | `MCPP_VERSION = "X.Y.Z"` — 编译期版本常量 |
-| `.xlings.json` | `workspace.mcpp` — CI bootstrap 装哪个 mcpp（发布**后**才 bump） |
+| `xlings.toml` | `[dependencies] mcpp` — CI bootstrap 装哪个 mcpp（发布**后**才 bump） |
 | `.github/workflows/ci-fresh-install.yml` | `MCPP_PIN` — 由 `gate` 从最新 release 推导，**从不手工 bump** |
 | `.github/tools/index_serves.py` | 索引是否服务某版本的唯一判定（指针、artifact 摘要、三个平台表） |
 | `src/provider/select.cppm` | 复用机器上的 xlings 时的需求表（按握手核对能力，不钉版本；设计 2026-12-18 §5.13） |
@@ -395,6 +395,6 @@ gh workflow run release.yml --ref "v$NEW_VERSION"
 | `CHANGELOG.md` | Release notes 来源（按 `## [X.Y.Z]` 提取）；条目、commit 与 release notes 一律用英文（2026.9.28.3 起） |
 
 > **注意版本 bump 的两个阶段**：`mcpp.toml` + `modules/versioning/src/version.cppm` 在发版**前**改
-> （它们定义要发什么）；`.xlings.json` 只在发版成功、镜像并进索引后才可更新
+> （它们定义要发什么）；`xlings.toml` 只在发版成功、镜像并进索引后才可更新
 > （它指定 bootstrap 使用的已发布版本）。`MCPP_PIN` 是被测版本的运行时推导值，
 > 不属于任何手工 bump 阶段。这些关系由 `bash .github/tools/check_version_pins.sh` 校验。

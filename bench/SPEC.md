@@ -62,7 +62,7 @@ table that was measuring something other than what it said:
 | the workloads | git submodules under `bench/projects/` | xlings was cloned from its default branch at run time (`--hub src/xlings.cppm` named a file that had stopped existing); **mcpp's own sources were the checkout**, so every commit on a branch changed the thing being measured |
 | the reference mcpp | `matrix.json.reference_mcpp` | a report said how fast this branch is, never whether it got faster |
 
-> The reference pin is **not** required to equal the `.xlings.json` workspace
+> The reference pin is **not** required to equal the `xlings.toml`
 > pin. A guard once required that, on the theory that the reference arm is
 > whatever CI bootstraps; neither half holds (the standard set runs on a
 > developer box, and the bootstrap pin is a self-hosting floor that may lag a

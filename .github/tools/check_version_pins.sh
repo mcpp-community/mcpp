@@ -43,19 +43,18 @@ strip_comments() { sed 's/#.*//'; }
 v_toml=$(awk -F '"' '/^version[[:space:]]*=/{print $2; exit}' mcpp.toml)
 v_src=$(grep -oE 'MCPP_VERSION[[:space:]]*=[[:space:]]*"[^"]+"' modules/versioning/src/version.cppm \
         | grep -oE '"[^"]+"' | tr -d '"' | head -1)
-v_xl=$(grep -oE '"mcpp"[[:space:]]*:[[:space:]]*"[^"]+"' .xlings.json \
-       | grep -oE '"[^"]+"$' | tr -d '"' | head -1)
+v_xl=$(bash .github/tools/pinned_mcpp.sh)
 note "mcpp version: building=$v_toml (modules/versioning/src/version.cppm=$v_src)  bootstrap pin=$v_xl"
 
 for n in "mcpp.toml:$v_toml" "modules/versioning/src/version.cppm:$v_src" \
-         ".xlings.json:$v_xl"; do
+         "xlings.toml:$v_xl"; do
   [ -n "${n##*:}" ] || bad "${n%:*} — could not read the mcpp version"
 done
 
 # ci-fresh-install.yml used to carry a SECOND hand-edited copy of the bootstrap
 # pin (MCPP_PIN), and this script enforced that the two stayed equal. They are
 # not the same thing and never were: MCPP_PIN is the version UNDER TEST (always
-# the newest published release), while .xlings.json is the version BOOTSTRAPPED
+# the newest published release), while xlings.toml names the version BOOTSTRAPPED
 # FROM (any released mcpp that can build the current tree). Keeping them equal
 # forced a manual edit on every release for a value the workflow could derive —
 # and the workflow's own index guard was already deriving it from the releases
@@ -74,7 +73,7 @@ fi
 [ -z "$v_src" ] || [ "$v_src" = "$v_toml" ] \
   || bad "modules/versioning/src/version.cppm has '$v_src' but mcpp.toml has '$v_toml'"
 
-# (b) The version BOOTSTRAPPED FROM (.xlings.json) names a mcpp that is already
+# (b) The version BOOTSTRAPPED FROM (xlings.toml) names a mcpp that is already
 #     published, and is NOT required to equal the version being built. It
 #     deliberately lags, and is bumped in a separate commit AFTER the release
 #     exists in xim-pkgindex (see docs/92-release.md). Requiring equality here is

@@ -966,8 +966,8 @@ whole manifest for `msvc@system` and `msvc@<toolset>`, with "is not an xpkg
 reference". They accept `xim:msvc@<toolset>` but do not act on it: nothing is
 installed, clang builds against the machine's toolset, and the build output
 names the value as the c-abi layer. A project that depends on the toolset it
-names pins mcpp 2026.9.24.1 or later, for example in the `.xlings.json`
-workspace pin.
+names pins mcpp 2026.9.24.1 or later, for example under `[dependencies]` of its
+`xlings.toml`.
 
 ## SDK Toolchains (`emsdk`, `android-ndk`)
 

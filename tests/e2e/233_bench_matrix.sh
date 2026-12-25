@@ -259,7 +259,7 @@ if not re.match(r"^\d+(\.\d+)+$", str(m.get("reference_mcpp", ""))):
     fail.append("reference_mcpp must be an exact released version — it is the old-vs-new column")
 
 # WHAT IS DELIBERATELY *NOT* CHECKED HERE: that `reference_mcpp` equals the
-# `.xlings.json` workspace pin.
+# pin of `xlings.toml`.
 #
 # That check existed and was wrong. It read "the reference arm IS the binary CI
 # bootstraps", and neither half holds: the standard set runs on a developer box
@@ -293,7 +293,7 @@ if not re.match(r"^\d+(\.\d+)+$", str(m.get("reference_mcpp", ""))):
 # from matrix.json, the harness asks for the payload directory of the version
 # from toolchain.cppm, and that directory is simply not there. Every cell then
 # fails for a reason that names a path, not a pin. Checked here because this is
-# already the file that cross-checks `reference_mcpp` against `.xlings.json`.
+# already the file that cross-checks `reference_mcpp` against `xlings.toml`.
 tc_src = os.path.join(root, "bench/src/toolchain.cppm")
 if os.path.isfile(tc_src):
     tc = open(tc_src, encoding="utf-8").read()

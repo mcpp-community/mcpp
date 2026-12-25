@@ -11,7 +11,7 @@ description: >
 inputs:
   mcpp:
     description: >
-      the mcpp version to install; empty for the one the project's .xlings.json names, else the
+      the mcpp version to install; empty for the one the project's xlings.toml names, else the
       newest release
     required: false
     default: ''
@@ -41,9 +41,7 @@ runs:
       run: |
         set -euo pipefail
         v="$WANTED"
-        if [ -z "$v" ] && [ -f .xlings.json ]; then
-          v=$(sed -n 's/.*"mcpp": *"\([^"]*\)".*/\1/p' .xlings.json | head -1)
-        fi
+        [ -n "$v" ] || v=$(bash "$GITHUB_ACTION_PATH/../../tools/pinned_mcpp.sh")
         echo "version=${v:-latest}" >> "$GITHUB_OUTPUT"
         echo "mcpp ${v:-latest}"
 
@@ -55,7 +53,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ~/.mcpp
-        key: mcpp-project-home-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}-${{ inputs.home-key || hashFiles('**/mcpp.toml', '**/mcpp.lock', '.xlings.json') }}
+        key: mcpp-project-home-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}-${{ inputs.home-key || hashFiles('**/mcpp.toml', '**/mcpp.lock', 'xlings.toml', '.xlings.json') }}
         restore-keys: |
           mcpp-project-home-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}-
 
@@ -100,7 +98,7 @@ runs:
       uses: actions/cache/save@v4
       with:
         path: ~/.mcpp
-        key: mcpp-project-home-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}-${{ inputs.home-key || hashFiles('**/mcpp.toml', '**/mcpp.lock', '.xlings.json') }}
+        key: mcpp-project-home-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}-${{ inputs.home-key || hashFiles('**/mcpp.toml', '**/mcpp.lock', 'xlings.toml', '.xlings.json') }}
 
     - name: Keep the run's store
       if: always()

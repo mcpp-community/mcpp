@@ -3,7 +3,7 @@
 # the bare `mcpp` shim actually runs, and prove it.
 #
 # Sibling of install_pinned_mcpp.sh. That one installs the BOOTSTRAP mcpp the
-# repo's .xlings.json pins (for self-host builds); this one installs the
+# repo's xlings.toml pins (for self-host builds); this one installs the
 # VERSION UNDER TEST for the fresh-install matrix. Same discipline, opposite
 # source of truth — and the reason they are two scripts rather than one flag is
 # that confusing the two is precisely what broke ci-fresh-install.
@@ -12,7 +12,7 @@
 #
 # 1. NEUTRALISE THE REPO'S WORKSPACE PIN.
 #
-#    This repo's .xlings.json declares `workspace.mcpp` — the bootstrap version,
+#    This repo's xlings.toml declares `mcpp` — the bootstrap version,
 #    hand-maintained and DELIBERATELY lagging the newest release. It is scoped
 #    to the working directory, and inside a checkout it beats anything installed
 #    globally. So the fresh-install jobs, which check out the repo first and
@@ -78,10 +78,10 @@ XL="$XL_HOME/.xlings/subos/default/bin/xlings${EXE}"
   echo "FAIL: no xlings under $XL_HOME/.xlings nor on PATH" >&2; exit 1; }
 
 # ── 1. the repo's workspace pin must not decide what we are testing ──────────
-if [ -f "$REPO_DIR/.xlings.json" ]; then
-  echo "note: removing $REPO_DIR/.xlings.json for this job — it pins the BOOTSTRAP" >&2
+if [ -f "$REPO_DIR/xlings.toml" ]; then
+  echo "note: removing $REPO_DIR/xlings.toml for this job — it pins the BOOTSTRAP" >&2
   echo "      mcpp, which would override the version under test inside this checkout." >&2
-  rm -f "$REPO_DIR/.xlings.json"
+  rm -f "$REPO_DIR/xlings.toml"
 fi
 
 # ── 2. install, retrying while the index has not caught up ───────────────────
@@ -149,7 +149,7 @@ fi
 
 [ "$GOT" = "$VER" ] || {
   echo "FAIL: mcpp resolves to '${GOT:-?}' but the version under test is '$VER'" >&2
-  echo "hint: something is redirecting the shim. A .xlings.json workspace pin in" >&2
+  echo "hint: something is redirecting the shim. A pin in an xlings.toml of" >&2
   echo "      the working directory is the usual cause (this script removes the" >&2
   echo "      repo's own, but a parent directory can carry one too); a stale xvm" >&2
   echo "      activation is the other." >&2

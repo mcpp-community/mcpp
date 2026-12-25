@@ -727,13 +727,13 @@ runner, the environment the run adds and the arguments after `--` are in it.
     args: --workspace        # the words of `mcpp test`
 ```
 
-The action installs the mcpp the project's `.xlings.json` names (else the input
-`mcpp`, else the newest release), restores the home by the system, that version
-and the project's manifests and lock (`home-key` replaces the last), runs
-`mcpp test`, keeps the run's store (`target/mtest`) as an artifact and writes the
-run's result, its ten slowest cases and the ten slowest edges of its builds to
-the job's summary. A pull request reads the home; a push to the default branch
-saves it.
+The action installs the input `mcpp`, else the mcpp the project's `xlings.toml` names
+(or its `.xlings.json`, from before xlings 2026.12.15.1), else the newest release. It
+restores the home by the system, that version and the project's manifests and lock
+(`home-key` replaces the last), runs `mcpp test`, keeps the run's store
+(`target/mtest`) as an artifact and writes the run's result, its ten slowest cases and
+the ten slowest edges of its builds to the job's summary. A pull request reads the
+home; a push to the default branch saves it.
 
 ## Current limitations
 

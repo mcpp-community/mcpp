@@ -196,7 +196,7 @@ jobs:
       #     xlings: version '2026.8.17.1' not found for 'mcpp'
       #       available: 2026.8.19.4
       #
-      # `.xlings.json` at this repository's root pins the mcpp that BUILDS mcpp,
+      # `xlings.toml` at this repository's root pins the mcpp that BUILDS mcpp,
       # and that pin does not move when mcpp is released — so it names a version
       # the index no longer carries, and a bare install inside the checkout
       # obeys the pin rather than the argument. `bootstrap-mcpp` already knows

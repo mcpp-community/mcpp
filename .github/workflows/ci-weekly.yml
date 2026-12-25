@@ -3,7 +3,7 @@ name: ci-weekly
 # THE LANES WHOSE SUBJECT IS A BUILD FROM NOTHING (design 2026-12-22, D7): what a fresh clone builds
 # with (ci-bootstrap.yml), and mcpp cross-built on Windows for Linux (windows-cross.yml, 78 minutes).
 # No cache shortens them, and one of them set the duration of every full set it was part of. A
-# defect of theirs comes with a release of mcpp or xlings, or a move of the pin in .xlings.json, so
+# defect of theirs comes with a release of mcpp or xlings, or a move of the pin in xlings.toml, so
 # they run weekly in the mirror (.github/ci.toml), and by hand:
 #
 #   gh workflow run ci-weekly.yml -R speak-agent/mcpp-mirror

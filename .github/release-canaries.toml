@@ -11,7 +11,7 @@
 # request after the release, pinning it; it does not gate mcpp's release.
 #
 # The candidate is built from the commit being released. A project's own pin
-# of mcpp (`workspace.mcpp` in its `.xlings.json`) is removed in the project's
+# of mcpp (`mcpp` in its `xlings.toml` or `.xlings.json`) is removed in the project's
 # checkout, so nothing installs the released mcpp in its place; nothing is
 # committed to the project, and no override mechanism is added to xlings.
 #
