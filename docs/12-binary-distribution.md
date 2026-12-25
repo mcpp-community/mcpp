@@ -112,7 +112,10 @@ A project that uses a package is given what one that uses the source is given:
   are distinct and otherwise kept apart as `include/`, `include-2/`, …, and the
   directories searched after the system's as `include-after/`. A directory that
   holds sources, as the project root does, contributes its headers and the files
-  they include, never its translation units;
+  they include, never its translation units. Where a header includes with quotes
+  a file outside its directory, as a forwarding header does
+  (`#include "../../lib/x.h"`), the files keep their places relative to one
+  another below `include/`, and the package states each directory where it lies;
 - the files a published module unit includes with quotes from its own directory
   or below (`#include "detail/names.inc"`), in `interface/` under the same path.
   A quoted include that leads out of the unit's directory is served by a header

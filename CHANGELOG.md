@@ -94,6 +94,8 @@
 
 ### Fixed
 
+- A library package keeps a file that a public header includes outside its directory, as a forwarding header
+  does, where the quoted path finds it; `compat.lz4` and `compat.cjson` packaged a header that named nothing.
 - A library package carries the files its published module units include with quotes from beside them, under
   the same path in `interface/`; without them the packaged interface did not compile (`compat.opencv`). An
   include that leads out of the unit's directory to a file the package does not hold is refused.

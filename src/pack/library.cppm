@@ -351,12 +351,72 @@ std::vector<std::filesystem::path> source_headers(const std::filesystem::path& r
     return { taken.begin(), taken.end() };
 }
 
+// The files that the headers of `dir` include with quotes from beside themselves, directly or through others,
+// and that lie outside it, such as the file a forwarding header names.
+std::vector<std::filesystem::path> included_outside(const std::filesystem::path& dir,
+                                                    const std::vector<std::filesystem::path>& files) {
+    std::error_code ec;
+    std::vector<std::filesystem::path> queue, out;
+    for (auto const& file : files) queue.push_back((dir / file).lexically_normal());
+    std::set<std::filesystem::path> seen(queue.begin(), queue.end());
+    while (!queue.empty()) {
+        const auto file = queue.back();
+        queue.pop_back();
+        for (auto const& name : quoted_includes(file)) {
+            const auto at = (file.parent_path() / name).lexically_normal();
+            if (std::filesystem::path(name).is_absolute() || !std::filesystem::is_regular_file(at, ec)
+                || !seen.insert(at).second)
+                continue;
+            queue.push_back(at);
+            if (const auto rel = at.lexically_relative(dir.lexically_normal()); rel.empty() || *rel.begin() == "..")
+                out.push_back(at);
+        }
+    }
+    return out;
+}
+
+using HeaderDirs = std::vector<std::pair<std::filesystem::path, std::vector<std::filesystem::path>>>;
+
+// The directories of `found` staged below `name` with every file in its place relative to the others, so that a
+// quoted path that leads out of a directory still leads to its file (measured: compat.lz4's `lz4.h` is
+// `#include "../../lib/lz4.h"`, and the packaged header named nothing). One copy of each file.
+std::expected<std::vector<std::string>, LibraryPackError>
+stage_headers_in_place(const LibraryPackPlan& plan, const HeaderDirs& found,
+                       const std::vector<std::filesystem::path>& outside, std::string_view name) {
+    auto base = found.front().first.lexically_normal();
+    const auto leads_out = [](const std::filesystem::path& rel) { return rel.empty() || *rel.begin() == ".."; };
+    const auto holds = [&](const std::filesystem::path& p) {
+        while (leads_out(p.lexically_relative(base)) && base != base.parent_path()) base = base.parent_path();
+    };
+    for (auto const& [dir, _] : found) holds(dir.lexically_normal());
+    for (auto const& file : outside) holds(file.parent_path());
+    if (leads_out(base.lexically_relative(plan.projectRoot.lexically_normal())))
+        return std::unexpected(LibraryPackError{ std::format(
+            "a header of the package includes a file outside the package's directory, which the package cannot "
+            "carry:\n  {}", outside.front().string()) });
+    auto put = [&](const std::filesystem::path& src) {
+        return copy_into(src, plan.stagingRoot / name / src.lexically_relative(base));
+    };
+    std::vector<std::string> staged;
+    for (auto const& [dir, files] : found) {
+        for (auto const& file : files)
+            if (auto r = put((dir / file).lexically_normal()); !r) return std::unexpected(r.error());
+        const auto rel = dir.lexically_normal().lexically_relative(base);
+        const auto into = rel == "." ? std::string(name) : std::format("{}/{}", name, rel.generic_string());
+        if (!std::ranges::contains(staged, into)) staged.push_back(into);
+    }
+    for (auto const& file : outside)
+        if (auto r = put(file); !r) return std::unexpected(r.error());
+    return staged;
+}
+
 // The header directories `dirs` staged as `name`: one where their files have
-// distinct names, else each its own (`name`, `name-2`, ...), in order.
+// distinct names, else each its own (`name`, `name-2`, ...), in order; in their
+// places where a header includes by a path that leads out of its directory.
 std::expected<std::vector<std::string>, LibraryPackError>
 stage_headers(const LibraryPackPlan& plan, const std::vector<std::filesystem::path>& dirs, std::string_view name) {
     std::error_code ec;
-    std::vector<std::pair<std::filesystem::path, std::vector<std::filesystem::path>>> found;
+    HeaderDirs found;
     std::set<std::filesystem::path> names;
     bool distinct = true;
     for (auto const& dir : dirs) {
@@ -366,6 +426,9 @@ stage_headers(const LibraryPackPlan& plan, const std::vector<std::filesystem::pa
         for (auto const& file : files) distinct = names.insert(file).second && distinct;
         found.emplace_back(dir, std::move(files));
     }
+    std::vector<std::filesystem::path> outside;
+    for (auto const& [dir, files] : found) outside.append_range(included_outside(dir, files));
+    if (!outside.empty()) return stage_headers_in_place(plan, found, outside, name);
     std::vector<std::string> staged;
     for (auto const& [dir, files] : found) {
         const auto into = distinct || staged.empty() ? std::string(name)

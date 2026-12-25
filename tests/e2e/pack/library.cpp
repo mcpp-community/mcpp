@@ -194,6 +194,27 @@ main = "src/main.cpp"
         expect(fatal(failed(r))) << "a unit's include outside its directory was not refused\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "outside.inc"))) << "the refusal does not name the file\n" << s::text(r);
     };
+    "a header that includes outside its directory keeps its file at the same relative path"_test = [] {
+        // A forwarding header (`#include "../../lib/fwd.h"`), as the compat descriptors write them: the
+        // package keeps the files in their places relative to one another, and a consumer compiles.
+        const auto tmp = s::case_dir();
+        s::project lib{tmp / "fwd", {{"mcpp/include/fwd.h", "#include \"../../lib/fwd.h\"\n"},
+                                     {"lib/fwd.h", "#include \"detail.h\"\n#ifdef __cplusplus\nextern \"C\"\n#endif\nint fwd_value(void);\n"},
+                                     {"lib/detail.h", "#define FWD_VALUE 7\n"},
+                                     {"lib/fwd.c", "#include \"fwd.h\"\nint fwd_value(void) { return FWD_VALUE; }\n"},
+                                     {"mcpp.toml", "[package]\nname    = \"fwd\"\nversion = \"0.1.0\"\n\n[build]\nsources      = [\"lib/*.c\"]\n"
+                                                   "include_dirs = [\"mcpp/include\"]\n\n[targets.fwd]\nkind = \"lib\"\n"}}};
+        const auto out = tmp / "packed";
+        auto r = lib.mcpp({"pack", "fwd", "--pkg-format", "dir", "-o", out.string()});
+        expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
+        expect(fs::is_regular_file(out / "include/mcpp/include/fwd.h")) << s::text(r);
+        expect(fs::is_regular_file(out / "include/lib/detail.h")) << "a file the forwarded header includes is missing";
+        s::project app{tmp / "app", {{"src/main.cpp", "#include <fwd.h>\nint main() { return fwd_value() == FWD_VALUE ? 0 : 1; }\n"},
+                                     {"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n"
+                                                               "fwd = {{ path = \"{}\" }}\n", host_path(out))}}};
+        r = app.mcpp({"run"});
+        expect(e2e::succeeded(r)) << "a consumer of the package did not build\n" << s::text(r);
+    };
     "243 pack library interface closure"_test = [] {
         // The interface closure decides what is published and what is dropped: an
         // implementation partition's source is withheld and its object kept in the archive;
