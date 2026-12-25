@@ -671,6 +671,9 @@ std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
     for (auto const& [dep, _] : plan.dependencies) requires_ += (requires_.empty() ? "" : ", ") + dep;
     std::string libsPrivate;
     for (auto const& l : plan.systemLibs) libsPrivate += (libsPrivate.empty() ? "" : " ") + l;
+    const auto file = leg.artifact.filename().string();
+    const auto linked = leg.shared && leg.importLibrary.empty() && !found_by_name(file, leg.linkName)
+                      ? ":" + file : leg.linkName;
     return std::format(
         "# Written by mcpp pack. It describes the header interface of this leg;\n"
         "# `mcpp_abi` is the compatibility tag mcpp checks, which pkg-config does not.\n"
@@ -688,7 +691,7 @@ std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
         leg.triple, leg.abiTag, package_identity(plan.namespace_, plan.packageName), plan.packageName,
         plan.packageVersion, plan.packageVersion,
         requires_.empty() ? std::string{} : std::format("Requires.private: {}\n", requires_),
-        leg.linkName, libsPrivate.empty() ? std::string{} : std::format("Libs.private: {}\n", libsPrivate));
+        linked, libsPrivate.empty() ? std::string{} : std::format("Libs.private: {}\n", libsPrivate));
 }
 
 // The lowest version a dependency's requirement admits, when CPS can state it: `1.2`, `^1.2`,

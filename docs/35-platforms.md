@@ -363,6 +363,11 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **Images that packages carry** (2026.12.26.1+). A shared image that a
   dependency's link statement names, with the suffix of `shared`, is part of
   `{needed}`; with `driver = "lld"` it is also placed beside the programs.
+- **Exports under `-fvisibility=hidden`** (2026.12.26.1+). The export list of
+  an ELF shared library is made from its package's objects: the definitions the
+  library marks with default visibility, or, when it marks none, every
+  definition of its own without the C++ run-time's names. `exports` patterns
+  narrow it. Under LTO these packages are compiled without it.
 - **A sealed image is not stripped** (2026.12.26.1+). `mcpp pack` strips what
   the linker wrote and seals that; `--no-strip` packs the built image.
 - **`soname` and `shared`.** A `soname` in the ELF `.so` form is not used where

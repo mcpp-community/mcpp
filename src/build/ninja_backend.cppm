@@ -375,6 +375,7 @@ import mcpp.build.hermetic;
 import mcpp.build.runtime_validation;
 import mcpp.runtime.elf;
 import mcpp.build.seal;
+import mcpp.build.elf_exports;
 import mcpp.build.compile_commands;
 import mcpp.build.cmdlimits;
 import mcpp.build.advice;
@@ -4050,8 +4051,18 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         if (need_ios_init_shim && lu.kind != LinkUnit::StaticLibrary
             && unit_needs_cxx_runtime(lu))
             add_in(ios_init_obj);
+        // The objects an export list is made from are read as the copies the
+        // list's edge writes, in which what it names is visible.
+        std::map<std::filesystem::path, std::filesystem::path> exported;
+        for (std::size_t i = 0; i < lu.exportObjects.size(); ++i) {
+            auto dir = lu.exportScript;
+            dir.replace_extension(".objects");
+            exported.emplace(lu.exportObjects[i],
+                             mcpp::build::elf_exports::rewritten_path(dir, i, lu.exportObjects[i]));
+        }
         for (auto& o : lu.objects) {
-            add_in(o);
+            const auto copy = exported.find(o);
+            add_in(copy == exported.end() ? o : copy->second);
         }
         // The platform's link inputs, in every executable and shared library
         // this plan links; with seal steps, the artifact is written beneath
@@ -4209,6 +4220,35 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
 
         if (!lu.defFile.empty()) implicit += " " + escape_ninja_path(lu.defFile);
 
+        // The export list of an ELF shared library of a platform that hides by
+        // default, made as the `.def` is made: from the unit's own objects.
+        if (!lu.exportScript.empty()) {
+            auto dir = lu.exportScript;
+            dir.replace_extension(".objects");
+            std::string objects, copies;
+            for (auto const& o : lu.exportObjects) {
+                objects += " " + escape_ninja_path(o);
+                copies += " " + escape_ninja_path(exported.at(o));
+            }
+            std::string args = " --elf-rewrite " + ninja_command_word(dir.generic_string());
+            std::string patterns;
+            if (!lu.exportPatterns.empty()) {
+                const auto rel = std::filesystem::path("obj") / (lu.targetName + ".exports.gen");
+                std::error_code mkec;
+                std::filesystem::create_directories((plan.outputDir / rel).parent_path(), mkec);
+                std::string listed;
+                for (auto const& p : lu.exportPatterns) listed += p + "\n";
+                write_file(plan.outputDir / rel, listed);
+                args += " --exports-file " + ninja_command_word(rel.generic_string());
+                patterns = " | " + escape_ninja_path(rel);
+            }
+            append(std::format("build {} |{} : coff_def{}{}\n",
+                               escape_ninja_path(lu.exportScript), copies, objects, patterns));
+            append(std::format("  def_name = {}\n", lu.output.filename().string()));
+            append("  coff_args =" + args + "\n\n");
+            implicit += " " + escape_ninja_path(lu.exportScript);
+        }
+
         // `ar` (StaticLibrary) never reads `$ldflags`, so it never reads a
         // `runtime_search_dir` either — see `linkOrderOnly`, above. The
         // deployed DLLs (`orderOnly`) and the `prepare` phonies share the one
@@ -4230,7 +4270,14 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // one would have to be added to every link rule that mentions the
         // first -- the "same decision in N places" shape this repository keeps
         // paying for.
-        if (lu.kind == LinkUnit::SharedLibrary && !lu.exportPatterns.empty()) {
+        if (!lu.exportScript.empty()) {
+            const auto flag = std::string(platformLld ? "" : "-Wl,")
+                            + "--version-script=" + ninja_command_word(lu.exportScript.generic_string());
+            if (out_line.find("  soname_flag = ") == std::string::npos)
+                out_line += "  soname_flag = " + flag + "\n";
+            else
+                out_line.insert(out_line.rfind('\n'), " " + flag);
+        } else if (lu.kind == LinkUnit::SharedLibrary && !lu.exportPatterns.empty()) {
             const auto tr = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
             const std::string os = tr ? tr->os
                 : ((mcpplibs::os::host() == mcpplibs::os::platform::macos)   ? "macos"
@@ -4240,7 +4287,9 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             std::error_code mkec;
             std::filesystem::create_directories(file.parent_path(), mkec);
             write_file(file, exports_file_contents(lu, os));
-            if (auto ef = exports_flag(lu, os, file); !ef.empty()) {
+            auto ef = exports_flag(lu, os, file);
+            if (platformLld && ef.starts_with("-Wl,")) ef.erase(0, 4);
+            if (!ef.empty()) {
                 if (out_line.find("  soname_flag = ") == std::string::npos)
                     out_line += "  soname_flag = " + ef + "\n";
                 else

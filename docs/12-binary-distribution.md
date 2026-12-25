@@ -424,6 +424,19 @@ A library built for a platform that adds packages for the C library and the C++
 run-time, such as an image platform, does not list those packages: the
 consumer's platform adds its own (mcpp 2026.12.26.1+).
 
+## Libraries of image platforms (2026.12.26.1+)
+
+For a target such as `x86_64-openkal`, `mcpp pack` writes a static or a shared
+package that a consumer links and runs as written:
+
+- the shared library takes the platform's name (`lib<name>.okso`); a `soname`
+  written in the ELF form is reported and not used;
+- the image exports the library's own functions, although the platform compiles
+  with `-fvisibility=hidden` ([35](35-platforms.md));
+- the shared image is stripped before it is sealed;
+- the manifest names the image by its file, the consumer's seal is given it, and
+  it is placed beside the consumer's programs.
+
 ## Behaviour of older mcpp releases
 
 **It builds against them.** Every key in the generated manifest already

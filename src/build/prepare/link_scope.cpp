@@ -132,6 +132,15 @@ std::expected<void, std::string> scope_lto(PrepareState& state, BuildContext& ct
             for (auto const& p : packages_of(lu)) withoutLto.insert(p);
         }
     }
+    // An export list made from ELF objects needs their symbol tables as well,
+    // which LTO intermediate code does not hold.
+    for (auto const& lu : plan.linkUnits) {
+        if (lu.exportScript.empty()) continue;
+        dlls.push_back(lu.targetName);
+        for (auto const& o : lu.exportObjects)
+            if (auto it = unitOf.find(o); it != unitOf.end())
+                withoutLto.insert(plan.compileUnits[it->second].packageName);
+    }
     if (state.overrides.no_lto_in_archives) {
         for (auto const& lu : plan.linkUnits) {
             if (lu.kind != mcpp::build::LinkUnit::StaticLibrary) continue;

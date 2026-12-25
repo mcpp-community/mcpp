@@ -213,6 +213,13 @@ struct LinkUnit {
     // write and the flag that names it are both platform-shaped, and the
     // backend is where the target OS is known.
     std::vector<std::string>        exportPatterns;
+    // On a platform whose compile convention hides definitions, a shared
+    // library's export list is made from its own package's objects
+    // (mcpp.build.elf_exports): the version script, relative to
+    // plan.outputDir, and the objects it is made from, which the link reads
+    // as rewritten copies. Empty elsewhere.
+    std::filesystem::path           exportScript;
+    std::vector<std::filesystem::path> exportObjects;
     std::filesystem::path           output;            // relative to plan.outputDir
     // The import library a PE shared library also produces — empty on ELF and
     // Mach-O, and empty for every non-shared unit. It is a SECOND output of the
@@ -5367,6 +5374,33 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             auto it = ownerOfObject.find(o);
             return it != ownerOfObject.end() && it->second != lu.package;
         });
+    }
+    // A PLATFORM THAT HIDES BY DEFAULT (`-fvisibility=hidden` in its compile
+    // convention) left a shared library exporting nothing of its own, with no
+    // diagnostic (design 2026-12-25, M18). Its export list is made from its own
+    // package's objects, as the `.def` is made on MSVC.
+    const auto imageTriple = targetTriple.empty() ? mcpp::toolchain::triple::host_triple()
+                                                  : targetTriple;
+    const bool elfImage = !imageTriple.is_pe() && !imageTriple.is_mach_o()
+                       && !imageTriple.str().starts_with("wasm");
+    auto hides = [](const std::vector<std::string>& flags) {
+        return std::ranges::find(flags, "-fvisibility=hidden") != flags.end();
+    };
+    if (platform && platform->active && elfImage
+        && (hides(platform->flags.cflags) || hides(platform->flags.cxxflags))) {
+        for (auto& lu : plan.linkUnits) {
+            if (lu.kind != LinkUnit::SharedLibrary) continue;
+            for (auto const& o : lu.objects) {
+                const auto it = ownerOfObject.find(o);
+                const bool own = it != ownerOfObject.end()
+                    ? it->second == lu.package
+                    : o.extension() == ".o";   // an `object` action's
+                if (own) lu.exportObjects.push_back(o);
+            }
+            if (lu.exportObjects.empty()) continue;
+            lu.exportScript = std::filesystem::path("obj") / "exports" / lu.output.filename();
+            lu.exportScript += ".ver";
+        }
     }
     // THE C LIBRARY LEADS A MACH-O IMAGE. This format's loader runs an image's
     // initialisers before its entry, in link order, so a C library of the

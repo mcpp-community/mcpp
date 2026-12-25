@@ -106,6 +106,11 @@ std::string cfg_predicate_for(std::string_view triple);
 
 std::string emit_package_manifest(const PackageDoc& doc);
 
+// Whether `-l<linkName>` finds the shared library `file` when it is linked.
+// A platform that names its shared libraries another way (`libx.okso`) has
+// them linked by file.
+bool found_by_name(std::string_view file, std::string_view linkName);
+
 } // namespace mcpp::pack
 
 module :private;
@@ -126,6 +131,10 @@ std::string join_quoted(const std::vector<std::string>& v) {
 }
 
 } // namespace
+
+bool found_by_name(std::string_view file, std::string_view linkName) {
+    return file == std::format("lib{}.so", linkName) || file == std::format("lib{}.dylib", linkName);
+}
 
 std::string cfg_predicate_for(std::string_view triple) {
     // arch-os[-env]; the canonical spelling from mcpp.toolchain.triple.
@@ -226,10 +235,14 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         // would not understand the flag if one did.
         const bool peGnuShared = leg.shared
             && leg.triple.find("windows-gnu") != std::string::npos;
+        // A shared library that `-l<name>` does not find (`lib<name>.okso`) is
+        // named by its file, in both forms.
+        const bool byFile = leg.shared && leg.linkFile == leg.libFile
+                         && !found_by_name(leg.libFile, leg.linkName);
         o += std::format("ldflags = [\"-Llib/{}\", {}\"-l{}\"]\n\n",
                          leg.triple,
                          peGnuShared ? "\"-Wl,-Bdynamic\", " : "",
-                         leg.linkName);
+                         byFile ? ":" + leg.libFile : leg.linkName);
 
         // …and, where it says the SAME thing, the dialect-neutral form. mcpp
         // renders these as `/LIBPATH:` + `<n>.lib` or `-L` + `-l<n>` from the
@@ -255,7 +268,9 @@ std::string emit_package_manifest(const PackageDoc& doc) {
         if (!peGnuShared) {
             o += std::format("[target.'{}'.runtime]\n", cfg_predicate_for(leg.triple));
             o += std::format("link_library_dirs = [\"lib/{}\"]\n", leg.triple);
-            o += std::format("libraries         = [\"{}\"]\n\n", leg.linkName);
+            o += std::format("libraries         = [\"{}\"]\n\n",
+                             byFile ? std::format("lib/{}/{}", leg.triple, leg.libFile)
+                                    : leg.linkName);
         }
     }
     // A shared library has to be FOUND at run time as well as linked, and the

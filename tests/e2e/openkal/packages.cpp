@@ -89,6 +89,11 @@ fs::path llvm_tool(std::string_view name) {
     return found.back();
 }
 
+// The names a shared image defines for the loader.
+std::string dynamic_symbols(const fs::path& image) {
+    return s::run(llvm_tool("llvm-nm"), {"-D", "--defined-only", image.string()}).out;
+}
+
 // Whether an image still holds its symbol table, which stripping removes.
 bool has_symbol_table(const fs::path& image) {
     return s::run(llvm_tool("llvm-readelf"), {"-S", image.string()}).out.contains(".symtab");
@@ -210,6 +215,51 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         expect(fatal(e2e::succeeded(r))) << "the image did not link, seal or run\n" << s::text(r);
         expect(e2e::contains(s::text(r), "carried: 42")) << s::text(r);
         expect(first(app.at("target"), target + "/*/bin/libapi.okso").has_value()) << "the image was not placed beside the program";
+    };
+
+    "1205 a shared image exports the library's own functions"_test[s::llvm] = [] {
+        // The platform compiles with `-fvisibility=hidden`. A library with no annotation exports
+        // its definitions and its module's initialiser, without the C++ run-time's names; an
+        // annotated one exports what it annotates.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_mathkit(tmp / "mathkit");
+        auto r = s::mcpp({"build", "--target", target}, tmp / "mathkit");
+        expect(fatal(e2e::succeeded(r))) << "the library did not build\n" << s::text(r);
+        const auto mathkit = first(tmp / "mathkit/target", target + "/*/bin/libmathkit-shared.okso");
+        expect(fatal(mathkit.has_value())) << s::text(r);
+        auto names = dynamic_symbols(*mathkit);
+        expect(e2e::contains(names, "_ZN2mkW7mathkit3addEii")) << names;
+        expect(e2e::contains(names, "_ZGIW7mathkit")) << names;
+        expect(s::lacks(names, "_Unwind_")) << names;
+        expect(s::lacks(names, " _Znwm")) << names;
+
+        write_api(tmp / "api");
+        r = s::mcpp({"build", "--target", target}, tmp / "api");
+        expect(fatal(e2e::succeeded(r))) << "the annotated library did not build\n" << s::text(r);
+        const auto api = first(tmp / "api/target", target + "/*/bin/libapi.okso");
+        expect(fatal(api.has_value())) << s::text(r);
+        names = dynamic_symbols(*api);
+        expect(e2e::contains(names, "api_answer")) << names;
+        expect(s::lacks(names, "api_inner")) << names;
+    };
+
+    "1206 a packed shared library is linked and run as written"_test[s::llvm] = [] {
+        // The shared package names its image by file, its consumer's program is given the image,
+        // and nothing in the package is edited.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_mathkit(tmp / "mathkit");
+        auto r = s::mcpp({"pack", "mathkit-shared", "--target", target, "--pkg-format", "dir", "-o", (tmp / "shared").string()}, tmp / "mathkit");
+        expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
+        const auto manifest = s::read_file(tmp / "shared/mcpp.toml");
+        expect(e2e::contains(manifest, "libmathkit-shared.okso")) << manifest;
+        const auto packed = tmp / "shared/lib" / (target) / "libmathkit-shared.okso";
+        expect(fatal(fs::exists(packed))) << manifest;
+        expect(!has_symbol_table(packed)) << "the packed image was not stripped";
+        r = consumer(tmp / "use", tmp / "shared").mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the consumer of the shared package did not build or run\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "mathkit: 5 7")) << s::text(r);
     };
 }};
 

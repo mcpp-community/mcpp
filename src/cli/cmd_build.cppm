@@ -177,6 +177,7 @@ import mcpp.bmi_cache.maintenance;   // parse_duration, for `clean --stale --old
 import mcpp.build.directives;      // the device-slot table
 import mcpp.build.configure;
 import mcpp.build.coff_exports;
+import mcpp.build.elf_exports;
 import mcpp.build.pe_exports;
 import mcpp.modgraph.glob;          // escaped_spelling, for coff-def's warning
 import mcpp.build.stage;
@@ -2648,6 +2649,22 @@ int cmd_coff_def(const mcpplibs::cmdline::ParsedArgs& parsed) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
             if (!line.empty()) patterns.push_back(std::move(line));
         }
+    }
+    // An ELF shared library of a platform that hides by default: the version
+    // script, and the copies of its objects the link reads.
+    if (auto dir = parsed.value("elf-rewrite")) {
+        std::function<bool(std::string_view)> matches;
+        if (!patterns.empty())
+            matches = [&](std::string_view name) {
+                return std::ranges::any_of(patterns, [&](const std::string& p) {
+                    return mcpp::build::pe::symbol_matches(p, name);
+                });
+            };
+        if (auto r = mcpp::build::elf_exports::write_export_list(objects, *dir, out, matches); !r) {
+            mcpp::ui::error(std::format("{}: {}", libName, r.error()));
+            return 1;
+        }
+        return 0;
     }
     auto discovery = mcpp::build::pe::discover_exports(objects, tools);
     if (!discovery) {
