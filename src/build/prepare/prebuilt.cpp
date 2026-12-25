@@ -45,11 +45,6 @@ using mcpp::manifest::Distribution;
 using mcpp::manifest::Manifest;
 using mcpp::toolchain::triple::Triple;
 
-Triple target_triple_of(const PrepareState& state) {
-    if (auto t = mcpp::toolchain::triple::parse(state.overrides.target_triple)) return *t;
-    return mcpp::toolchain::triple::host_triple();
-}
-
 // Whether `spec`, as a manifest writes it, asks for the package `m` is.
 bool asks_for(const mcpp::pm::DependencySpec& spec, const Manifest& m) {
     if (spec.shortName.empty() || spec.shortName != m.package.name) return false;
@@ -133,7 +128,7 @@ std::string first_line(std::string_view text) {
 std::expected<fs::path, std::string> files_of(PrepareState& state, const std::string& ref) {
     auto cfg = state.get_cfg(true);
     if (!cfg) return std::unexpected(cfg.error());
-    const auto system = other_system(target_triple_of(state));
+    const auto system = other_system(target_of(state));
     mcpp::pm::Fetcher fetcher(**cfg);
     fetcher.take_by_path(system);
     mcpp::fetcher::InstallProgressHandler progress;
@@ -156,10 +151,12 @@ std::expected<fs::path, std::string> files_of(PrepareState& state, const std::st
         return std::nullopt;
     };
     if (auto dir = present()) return *dir;
-    if (mcpp::effects::offline_mode()) return std::unexpected(offline());
+    // Offline, nothing is asked without a directory of archives; with one the provider takes them from there.
+    if (mcpp::effects::install_sources() == mcpp::effects::InstallSources::None) return std::unexpected(offline());
     auto installed = fetcher.install({ref}, &progress);
     if (!installed) return std::unexpected(failed(installed.error().message));
     if (auto dir = present()) return *dir;
+    if (mcpp::effects::offline_mode()) return std::unexpected(offline());
     return std::unexpected(failed(installed->error ? installed->error->message : "no files of it"));
 }
 
@@ -416,7 +413,7 @@ std::map<std::string, std::string> present_values(PrepareState& state) {
     } else if (!tc.stdlibId.empty()) {
         out[tc.stdlibId] = major(library);
     }
-    const auto t = target_triple_of(state);
+    const auto t = target_of(state);
     // The range of a system's deployment target is named by the system.
     if (t.is_mach_o())
         out[std::string(t.os)] = mcpp::toolchain::apple::deployment_target(true, state.m->buildConfig.macosDeploymentTarget);
@@ -468,7 +465,7 @@ std::expected<void, std::string> step4b_prebuilt(PrepareState& state) {
 std::expected<void, std::string> phase5b_prebuilt(PrepareState& state) {
     if (state.prebuilt.empty() || !state.tc) return {};
     const auto values = present_values(state);
-    const auto t = target_triple_of(state);
+    const auto t = target_of(state);
     bool replaced = false;
     for (auto i : dependents_first(state)) {
         auto& choice = state.prebuilt.at(i);

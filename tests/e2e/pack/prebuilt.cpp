@@ -81,6 +81,46 @@ Fixture make_fixture() {
     return f;
 }
 
+void put(const fs::path& file, std::string_view text) {
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+}
+
+// The provider's own index of the case's home, which was a link to the machine's, with the package `name` 1.0.0 in
+// it whose file is `archive`.
+void add_to_index(const Fixture& f, std::string_view name, const fs::path& archive) {
+    const auto index = f.home / "registry/data/xim-pkgindex";
+    const auto machine = fs::canonical(index);
+    const auto letter = std::string(name.substr(0, 1));
+    fs::remove(index);
+    // Each directory on the way to the new file is one of the case's, its other entries links to the machine's.
+    for (const auto& at : {fs::path{}, fs::path{"pkgs"}, fs::path{"pkgs"} / letter}) {
+        std::error_code ec;
+        if (fs::is_symlink(index / at, ec)) fs::remove(index / at);
+        fs::create_directories(index / at);
+        for (const auto& e : fs::directory_iterator(machine / at))
+            if (e.path().filename() != ".git") fs::create_symlink(e.path(), index / at / e.path().filename());
+    }
+    put(index / "pkgs" / letter / std::format("{}.lua", name), std::format(R"(package = {{
+    spec = "1",
+    name = "{0}",
+    description = "a library package of the case",
+    licenses = {{"MIT"}},
+    type = "package",
+    archs = {{"x86_64", "aarch64"}},
+    xpm = {{ linux = {{ ["1.0.0"] = {{ url = "https://example.invalid/{1}", sha256 = "{2}" }} }} }},
+}}
+
+import("xim.libxpkg.path")
+import("xim.libxpkg.pkginfo")
+
+function install()
+    os.tryrm(pkginfo.install_dir())
+    os.mv(path.join(path.directory(pkginfo.install_file()), "{3}"), pkginfo.install_dir())
+    return os.isfile(path.join(pkginfo.install_dir(), "mcpp.toml"))
+end
+)", name, archive.filename().string(), s::sha256(s::read_file(archive)), archive.stem().stem().string()));
+}
+
 s::project consumer(const Fixture& f, std::string_view name, std::string_view dependency, std::string_view extra = {}) {
     s::project app{f.tmp / name, {
         {"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n"
@@ -92,10 +132,6 @@ s::project consumer(const Fixture& f, std::string_view name, std::string_view de
 }
 
 constexpr std::string_view kAsked = "compat.text = { version = \"1.0.0\", try-prebuilt = true }";
-
-void put(const fs::path& file, std::string_view text) {
-    std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
-}
 
 // The `[distribution]` of the library package `name`, one line replaced.
 void restate(const Fixture& f, std::string_view name, const std::string& prefix, const std::string& line) {
@@ -167,23 +203,36 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
     };
 
     "a cross build takes the library package of the target's system"_test[s::gcc][s::fresh_sandbox][aarch64_musl] = [] {
+        // The files are fetched as that system's packages are: from an archive of the index entry, here one an
+        // archive directory holds, into the provider's home of that system beneath this one.
         const auto f = make_fixture();
-        // Another system's files lie in the provider's home of that system, beneath this one.
-        const auto there = f.home / "registry/systems/linux-aarch64/data/xpkgs/xim-x-base/1.0.0";
-        fs::create_directories(there.parent_path());
+        const auto archives = f.tmp / "archives";
+        fs::create_directories(archives);
         const auto packed = f.here.mcpp({"pack", "--from", "compat.base@1.0.0", "--target", "aarch64-linux-musl",
-                                         "--pkg-format", "dir", "-o", there.string()}, f.options());
+                                         "--pkg-format", "tar", "-o", archives.string() + "/"}, f.options());
         expect(fatal(e2e::succeeded(packed))) << "pack failed\n" << s::text(packed);
+        const auto archive = fs::directory_iterator(archives)->path();
+        add_to_index(f, "base", archive);
         s::project app{f.tmp / "cross", {
             {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ncompat = { path = \"../index\" }\n\n"
                           "[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n[dependencies]\n"
                           "compat.base = { version = \"1.0.0\", try-prebuilt = true }\n"},
             {"src/main.c", "#include <base.h>\nint main(void) { return base_value() == 40 ? 0 : 1; }\n"}}};
         for (auto const& [path, text] : sources()) app.write(".mcpp/.xlings/data/xpkgs/" + path, text);
-        const auto r = app.mcpp({"build", "--target", "aarch64-linux-musl"}, f.options());
+        const auto offline = f.options({{"MCPP_OFFLINE", "1"}, {"MCPP_ARCHIVES", archives.string()}});
+        auto r = app.mcpp({"build", "--target", "aarch64-linux-musl"}, f.options({{"MCPP_OFFLINE", "1"}}));
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "offline, and xim:base@1.0.0 is not in the store")) << s::text(r);
+        expect(linked_from_source(app, "base")) << s::text(r);
+
+        app.remove("target");
+        r = app.mcpp({"build", "--target", "aarch64-linux-musl"}, offline);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(s::has_line(s::text(r), R"(Prebuilt base 1\.0\.0  native$)")) << s::text(r);
         expect(!linked_from_source(app, "base")) << s::text(r);
+        expect(fs::is_regular_file(f.home / "registry/systems/linux-aarch64/data/xpkgs/xim-x-base/1.0.0/mcpp.toml"));
+        // Nothing of it is registered where this machine's programs are.
+        expect(!fs::exists(f.home / "registry/subos/default/bin/base"));
     };
 
     "a library package that does not serve the build is built from source, and the build says why"_test[s::gcc][s::fresh_sandbox] = [] {

@@ -1121,7 +1121,8 @@ Invocation invocation(const Env& env, std::vector<std::string> args) {
             j["keepSelection"] = true;
             args[3] = j.dump();
         }
-    if (!env.system.empty()) args.insert(args.begin(), {"--system", env.system});
+    // The program is told the system by an argument, the library by the call (inprocess::call_lines).
+    if (!env.system.empty() && !env.binary.empty()) args.insert(args.begin(), {"--system", env.system});
     Invocation inv;
     inv.argv.reserve(args.size() + 1);
     inv.argv.push_back(env.binary.string());
@@ -1145,11 +1146,6 @@ Invocation capability_invocation(const Env& env, std::string_view capability, st
 mcpp::run::RunResult execute_(const Env& env, const Invocation& inv) {
     if (!env.binary.empty()) return mcpp::run::execute(inv.argv, inv.options);
     mcpp::run::RunResult out;
-    if (!env.system.empty()) {
-        out.exit_code = 2;
-        out.error_output = "the xlings mcpp links takes no packages of another system";
-        return out;
-    }
     if (inv.argv.size() < 3 || inv.argv[1] != "interface") {
         out.exit_code = 2;
         out.error_output = std::format("the in-process provider runs capabilities only, not `{}`",

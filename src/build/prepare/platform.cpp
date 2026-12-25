@@ -51,13 +51,13 @@ namespace mcpp::build {
 namespace fs = std::filesystem;
 namespace mp = mcpp::manifest::platform;
 
-namespace {
-
 mcpp::toolchain::triple::Triple target_of(const PrepareState& state) {
     if (!state.overrides.target_triple.empty())
         if (auto t = mcpp::toolchain::triple::parse(state.overrides.target_triple)) return *t;
     return mcpp::toolchain::triple::host_triple();
 }
+
+namespace {
 
 // The package short name a reference names, before the package is fetched:
 // the reference's own name (a git reference always has one), or the

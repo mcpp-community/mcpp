@@ -1543,6 +1543,9 @@ bool graph_or_targets_import(const mcpp::modgraph::Graph& graph,
                              const std::vector<mcpp::modgraph::PackageRoot>& packages,
                              const std::function<bool(std::string_view)>& wanted);
 
+// platform.cpp: the target this build is for, the one it was asked for, else this machine's
+mcpp::toolchain::triple::Triple target_of(const PrepareState& state);
+
 // base.cpp: the target base -- which statement applies, and its resolution
 std::string target_env_name(const mcpp::toolchain::triple::Triple& t, std::string_view key);
 std::expected<mcpp::toolchain::base::Statement, std::string>

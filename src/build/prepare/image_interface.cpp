@@ -42,11 +42,6 @@ using mcpp::manifest::Distribution;
 using mcpp::manifest::Manifest;
 using mcpp::toolchain::triple::Triple;
 
-Triple target_of(const PrepareState& state) {
-    if (auto t = mcpp::toolchain::triple::parse(state.overrides.target_triple)) return *t;
-    return mcpp::toolchain::triple::host_triple();
-}
-
 std::string joined(const std::vector<std::string>& words, std::string_view last) {
     std::string out;
     for (std::size_t i = 0; i < words.size(); ++i)
