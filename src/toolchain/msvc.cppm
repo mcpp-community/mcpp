@@ -270,7 +270,13 @@ std::expected<void, DetectError> enrich_toolchain_from_cl(Toolchain& tc);
 struct WindowsSdk {
     std::filesystem::path root;      // C:\Program Files (x86)\Windows Kits\10
     std::string           version;   // "10.0.26100.0" (highest usable)
+
+    // rc.exe and mt.exe run on the build host even when the target differs.
+    std::filesystem::path host_bin() const;
 };
+
+// The result of toolchain resolution, including a sysroot selected by path.
+std::optional<WindowsSdk> selected_sdk(const Toolchain& tc);
 
 // Locate the Windows 10/11 SDK. Search order, most specific first:
 //
@@ -1183,6 +1189,16 @@ sibling_sdk_roots(const std::filesystem::path& clPath) {
 constexpr std::string_view sdk_lib_arch =
     mcpplibs::os::ARCH == mcpplibs::os::architecture::aarch64 ? "arm64" : "x64";
 
+std::filesystem::path WindowsSdk::host_bin() const {
+    return root / "bin" / version / sdk_lib_arch;
+}
+
+std::optional<WindowsSdk> selected_sdk(const Toolchain& tc) {
+    const auto& roots = tc.base.msvc;
+    if (roots.sdkRoot.empty() || roots.sdkVersion.empty()) return std::nullopt;
+    return WindowsSdk{roots.sdkRoot, roots.sdkVersion};
+}
+
 namespace {
 
 // Whether version directory name `a` is newer than `b`, compared by
@@ -1779,6 +1795,7 @@ std::expected<void, DetectError> enrich_toolchain_from_cl(Toolchain& tc) {
     if (choice.sdk) {
         tc.envOverrides = build_env_for_cl(tc.binaryPath, parsed->second,
                                            *choice.sdk);
+        tc.base.msvc.sdkRoot = choice.sdk->root;
         tc.base.msvc.sdkVersion = choice.sdk->version;
     }
     if (!choice.note.empty()) tc.resolutionNote = choice.note;

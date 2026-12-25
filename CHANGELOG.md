@@ -4,6 +4,14 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- MSVC builds find `rc.exe` in the selected Windows SDK when the compiler has no
+  adjacent resource compiler. A build program can embed its manifest without a
+  developer shell, and an unrelated tool on `PATH` cannot take precedence (#1138).
+
 ## [2026.12.24.1] - 2026-12-24
 
 ### Added

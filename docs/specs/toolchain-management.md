@@ -155,6 +155,10 @@
 clang 以 MSVC ABI 为目标时,所选 toolset 与 SDK 以 `-Xmicrosoft-visualc-tools-root`、`-Xmicrosoft-windows-sdk-root`、
 `-Xmicrosoft-windows-sdk-version` 显式交给编译器驱动,`std.ixx` 取自同一个 toolset。
 
+MSVC 方言的资源编译器**必须**优先取自编译器所在目录。该目录没有资源编译器时,
+`rc.exe` **必须**取自所选 SDK 的 `bin/<版本>/<宿主架构>`。查找**不得**使用继承的 `PATH`。
+构建程序嵌入应用清单时遵循同一规则。
+
 ### 3.2 声明优先于探测 部分实现
 
 项目写明的版本**必须**优先于环境变量与本机扫描;被忽略的环境变量**必须**以一行说明报告。
