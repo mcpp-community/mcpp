@@ -270,6 +270,9 @@ struct LinkUnit {
     // The package whose entry begins this test, when one does: the framework
     // whose guide `mcpp test --guide` names (BuildPlan::testFrameworks).
     std::string                     testFramework;
+    // The statement `linkage = "static"` of this program's target, by which its own link holds the C library
+    // whatever the rest of the build links; empty where there is none. The backend gives such a unit a line of its own.
+    std::string                     holdsCLibrary;
 };
 
 // One Windows resource script compiled into one linkable resource artifact
@@ -1140,6 +1143,7 @@ import mcpp.modgraph.glob;     // a deploy glob's fixed directory (design 2026-1
 import mcpp.toolchain.cppfly;
 import mcpp.toolchain.dialect;
 import mcpp.toolchain.linkmodel;
+import mcpp.toolchain.model;      // target_supports_full_static
 import mcpp.toolchain.triple;
 import mcpp.pack.abi_tag;    // which interface a packaged library has
 import mcpp.pack.prebuilt;   // is_distribution_package — a shipped shared lib is not rebuilt
@@ -3503,6 +3507,27 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 if (!packages[layer].buildTimeOnly && !std::ranges::contains(deps, layer)) deps.push_back(layer);
         }
 
+    // A REQUIREMENT IS AN EDGE TO THE PACKAGE THAT MEETS IT, whoever chose that
+    // package. `requires = ["mcpp:kernel-abi=openkal"]` names no package, and the
+    // requirer's `[defaults]` make a dependency only where nothing of the graph
+    // provides the capability. Where the consumer had chosen the supplier, the
+    // program such a package ships through `artifacts`, and its shared library,
+    // were linked without it: every `kal_*` undefined.
+    const auto met_by = [&](std::size_t i, std::size_t j) {
+        return i != j && !packages[j].buildTimeOnly
+            && std::ranges::any_of(packages[i].manifest.requires_, [&](const std::string& wanted) {
+                   return std::ranges::contains(packages[j].manifest.provides, wanted);
+               });
+    };
+    for (std::size_t i = 1; i < packages.size(); ++i) {
+        if (packages[i].buildTimeOnly || layerPackages.contains(i)) continue;
+        for (std::size_t j = 1; j < packages.size(); ++j) {
+            if (!met_by(i, j)) continue;
+            auto& deps = directPackageDeps[i];
+            if (!std::ranges::contains(deps, j)) deps.push_back(j);
+        }
+    }
+
     // WHERE A STATIC PACKAGE UNDER A SHARED LIBRARY IS LINKED (#646 F1).
     //
     // A dependency's shared library used to be linked from its own package's
@@ -4367,6 +4392,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (!t.main.empty()) lu.entryMain = projectRoot / t.main;
             lu.windowsSubsystem = t.windowsSubsystem;
             lu.windowsEntry     = t.windowsEntry;
+            if (!t.linkageDefault.empty()) lu.holdsCLibrary = t.linkageDeclaredBy;
             // An executable with no program start exists only where the row's
             // data states how one is linked (mcpp#981); elsewhere the image's
             // starter calls `main`, and the statement is refused naming it.
@@ -4662,6 +4688,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             lu.output = std::filesystem::path("obj") / name_in_path(owner) / lu.output.filename();
         lu.windowsSubsystem = r.target.windowsSubsystem;
         lu.windowsEntry     = r.target.windowsEntry;
+        if (!r.target.linkageDefault.empty()) lu.holdsCLibrary = r.target.linkageDeclaredBy;
         lu.loaderTagFlag    = loader_tag_flag(lu.kind);
         for (auto const& other : plan.linkUnits)
             if (other.output == lu.output)
@@ -4772,17 +4799,15 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         for (auto i : seen)
             if (links_objects_of(qualified_package_name(packages[i].manifest), r.packageIndex))
                 append_direct_shared_deps(lu, i);
-        // In a workspace plan the plan's own line pools the dependencies'
-        // flags and not a member's, so the program links with its closure's
-        // line, as a member's program does, in a group that places nothing.
-        if (manifest.package.virtualRoot) {
+        // The plan's own line pools the dependencies' flags and holds the
+        // root's own, in a workspace plan not a member's: the program links
+        // with its closure's line, as a member's program and a dependency's
+        // shared library do (SPEC-004 §9.6), in a group that places nothing.
+        {
             BuildPlan::LinkGroup group;
             group.linkOnly   = true;
             group.productDir = lu.output.parent_path();
-            group.ldflags    = manifest.buildConfig.graphLdflags;
-            for (auto i : seen)
-                for (auto const& f : packages[i].linkUsage.ldflags)
-                    group.ldflags.push_back(f);
+            group.ldflags    = closure_ldflags(r.packageIndex, seen);
             std::vector<mcpp::modgraph::PackageRoot> closurePackages;
             for (auto i : seen) closurePackages.push_back(packages[i]);
             derive_runtime(closurePackages, group.productDir, group);
@@ -4938,6 +4963,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                           : place(target_output(t, naming));
                 lu.windowsSubsystem = t.windowsSubsystem;
                 lu.windowsEntry     = t.windowsEntry;
+                if (lu.kind == LinkUnit::Binary && !t.linkageDefault.empty()) lu.holdsCLibrary = t.linkageDeclaredBy;
                 if (lu.kind == LinkUnit::TestBinary) keep_what_tests_reach(lu, pkg.manifest);
             }
             lu.loaderTagFlag = loader_tag_flag(lu.kind);
@@ -5543,6 +5569,24 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     for (auto& v : artifactVariants) plan.compileUnits.push_back(std::move(v));
     apply_own_standards(plan, packages, tc);
 
+    // A PROGRAM THAT HOLDS ITS C LIBRARY has no loader: it takes no shared
+    // library, and where the C library is the system's own nothing holds it.
+    for (auto const& lu : plan.linkUnits) {
+        if (lu.holdsCLibrary.empty()) continue;
+        if (!mcpp::toolchain::target_supports_full_static(tc.targetTriple,
+                                                          mcpp::toolchain::platform::supports_full_static()))
+            return std::unexpected(std::format(
+                "{}: a program of {} has its C library from the system and cannot hold it\n"
+                "       state it for the systems it is meant for: [target.'cfg(os = \"linux\")'.targets.{}]",
+                lu.holdsCLibrary, tc.targetTriple.empty() ? std::string("this system") : tc.targetTriple,
+                lu.targetName));
+        if (!lu.sharedImages.empty())
+            return std::unexpected(std::format(
+                "{}: '{}' takes the shared library {} of this build, and a program that holds its C library "
+                "has no loader for one\n"
+                "       link that library static (`linkage = \"static\"` on the dependency), or leave the statement out",
+                lu.holdsCLibrary, lu.targetName, lu.sharedImages.front().image.filename().string()));
+    }
     return plan;
 }
 

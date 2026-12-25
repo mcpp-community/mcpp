@@ -49,6 +49,9 @@
   file of the conventional name is its lib root (SPEC-008 §2).
 - An index descriptor states the tools of a package it describes: `xlings` and `feature-xlings` in its `mcpp`
   table are the tables of those names in a manifest (mcpp#1135).
+- `[targets.<name>] linkage = "static"` on a program: its own link holds the C library, and it starts without
+  the system's loader, whatever the rest of the build links. It is refused where the C library is the system's
+  and for a program that takes a shared library of the build (SPEC-004 §3.1.1).
 
 ### Changed
 
@@ -66,7 +69,11 @@
   §1.2).
 - The index entry `mcpp emit xpkg` writes for a library package calls `xim.pkgindex.library` of the index with
   the leg each system is shown, and names in `deps` the C library's lower bound and the prebuilt package
-  (`mcpp_prebuilt`) of each dependency (SPEC-014 §8.1).
+  (`mcpp_prebuilt`) of each dependency (SPEC-014 §8.1). It describes packages of images as well: each system
+  the images' runner exists on takes the archive that holds them, with the run-time as a dependency. The entry
+  of an openkal program packed with `--mode system` depends on its run-time and places it beside the images.
+- `mcpp-package.json` states `runs_on` for a library package, `deps` for a program whose run-time is the
+  machine's, and `files[].provides`, the interfaces an image offers to a program that opens it (SPEC-014 §4.5).
 - `mcpp pack --linkage shared` of a `kind = "lib"` target writes its shared library; it changed only the
   dependencies' linkage. `--linkage static` of a library packs it for the build's target: the musl row that it
   stands for on Linux is a program's (SPEC-014 §1.1).
@@ -80,6 +87,11 @@
 
 ### Fixed
 
+- A program shipped through `artifacts`, and a dependency's shared library, link the package that meets a
+  `requires` of theirs where the consumer or the platform chose it: only a `[defaults]` taken by the requirer
+  made the edge, so a program over openkal was left with every `kal_*` undefined.
+- A program shipped through `artifacts` links with the flags of its own closure in every build; outside a
+  workspace the consumer's own `ldflags` reached it.
 - An mcpp installed by xlings packs for an openkal target. It started itself again by the image's path alone,
   which the entry of an xlings home takes for a command (mcpp#1133).
 - Members whose `[dev-dependencies]` close a circle only together are tested in as few plans as it takes, and

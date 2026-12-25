@@ -399,6 +399,10 @@ struct Target {
     // question the consumer's own `linkage` answers when the consumer does
     // not. Empty when not stated. The statement is kept for the information
     // line that names it when a consumer overrides the default.
+    //
+    // OF A PROGRAM, `static` is a statement about its own link and not a
+    // default: the program holds its C library, whatever the rest of the build
+    // links (`LinkUnit::holdsCLibrary`).
     std::string                 linkageDefault;
     std::string                 linkageDeclaredBy;
 };
@@ -421,7 +425,8 @@ inline std::string_view beginning_key_of(const Target& t) {
 // library target, and the manifest line that gives it, which the link-form
 // resolution names when it has to refuse a request against it. A row states
 // either `kind` (a constraint) or `linkage` (a default); `linkage` is empty
-// when the row states `kind`.
+// when the row states `kind`. Of a program a row states `linkage` and its
+// beginning, either or both.
 struct RowTargetKind {
     Target::Kind kind = Target::Library;
     std::string  linkage;
@@ -436,14 +441,28 @@ struct RowTargetKind {
     bool         mainNone = false;
     std::optional<std::string> start;
     std::string  beginningStatement;   // the row's header, for diagnostics
+
+    bool statesBeginning() const { return main || mainFrom || mainNone || start; }
 };
 
 // Why a `linkage` statement cannot stand, or an empty string when it can.
 // `statementHead` is the table that states it (`[targets.fw]`). One wording for
 // `[targets.<n>]` and its row form, which both parse the key.
-inline std::string library_linkage_problem(std::string_view statementHead,
-                                           std::string_view value,
-                                           Target::Kind kind) {
+//
+// The key has one meaning for each side of a link. Of a library it is the form
+// a consumer gets when it states none. Of a program it is what its own link
+// does with the C library: `static` puts it into the program, which then needs
+// nothing of the system to start; without the key the program links as the
+// build does.
+inline std::string linkage_problem(std::string_view statementHead,
+                                   std::string_view value,
+                                   Target::Kind kind) {
+    if (kind == Target::Binary || kind == Target::Application) {
+        if (value == "static") return {};
+        return std::format(
+            "{} linkage = \"{}\": a program states `static`, by which its own link holds "
+            "the C library; without the key it links as the build does", statementHead, value);
+    }
     if (value != "static" && value != "shared")
         return std::format(
             "{} linkage = \"{}\": the default form of a library is `static` or "
@@ -457,8 +476,8 @@ inline std::string library_linkage_problem(std::string_view statementHead,
             "consumer's `linkage` may override", statementHead, value);
     if (kind != Target::Library)
         return std::format(
-            "{} linkage = \"{}\": a program target has no link form for a "
-            "consumer to choose, and `linkage` applies to a library target",
+            "{} linkage = \"{}\": an entry is a translation unit of the programs that "
+            "begin with it, and `linkage` applies to a library or a program",
             statementHead, value);
     return {};
 }

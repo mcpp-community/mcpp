@@ -881,6 +881,11 @@ updater = { path = "../updater", artifacts = ["updater"] }
   `--target x86_64-linux-musl` it is a musl program.
 - None of the dependency's code is linked into the consumer through this edge.
   A package also reached through an ordinary edge is linked as usual.
+- The program links as its own package states: with the packages it depends on
+  and those that meet its `requires`, whoever chose them, and with their link
+  flags. The consumer's own `ldflags` do not reach it. A program that has to
+  start without the system's loader states `linkage = "static"` on its target
+  ([04](04-mcpp-toml.md)).
 - An action of the consumer's build program names the program with
   `${mcpp.artifact:updater/updater}`, in its arguments and its inputs; a name
   that matches no `artifacts` entry fails planning and names the placeholder.

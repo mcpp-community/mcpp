@@ -2544,14 +2544,14 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             std::format("targets.{}.kind must be 'bin', 'app', 'lib', 'shared' or 'entry'; got '{}'", tname, kind_s)));
         t.kindDeclaredBy = std::format("[targets.{}] kind = \"{}\"", tname, kind_s);
 
-        // `linkage` (#642 E1): the library's default form. Refused beside
+        // `linkage` (#642 E1): the library's default form, refused beside
         // `kind = "shared"`, which is a constraint and leaves no default to
-        // state, and on a program, which has no link form a consumer chooses.
+        // state; of a program, whether its own link holds the C library.
         if (auto lit = tt.find("linkage"); lit != tt.end()) {
             if (!lit->second.is_string())
                 return std::unexpected(error(origin, std::format(
                     "[targets.{}] linkage must be \"static\" or \"shared\"", tname)));
-            if (auto msg = library_linkage_problem(std::format("[targets.{}]", tname),
+            if (auto msg = linkage_problem(std::format("[targets.{}]", tname),
                                                    lit->second.as_string(), t.kind);
                 !msg.empty())
                 return std::unexpected(error(origin, msg));
@@ -5257,8 +5257,8 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                                 "{} linkage must be \"static\" or \"shared\"", header)));
                         // The target's kind is not known here (targets are
                         // inferred later), so only the value is checked; `load`
-                        // refuses a row that names a program target.
-                        if (auto msg = library_linkage_problem(
+                        // checks it against the target the row names.
+                        if (auto msg = linkage_problem(
                                 header, lit->second.as_string(), Target::Library);
                             !msg.empty())
                             return std::unexpected(error(origin, msg));
@@ -5287,10 +5287,11 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                         return std::unexpected(error(origin, std::format(
                             "{} must set `kind = \"lib\" | \"shared\"` or "
                             "`linkage = \"static\" | \"shared\"` for a library, or "
-                            "`main` or `start` for a program or an entry", header)));
+                            "`linkage = \"static\"`, `main` or `start` for a program", header)));
                     }
-                    if (rowTarget.statesForm && (rowTarget.main || rowTarget.mainFrom || rowTarget.mainNone
-                                                  || rowTarget.start))
+                    // `linkage` belongs to a program as well: `load` knows which
+                    // of the two the row names.
+                    if (kit != row.end() && rowTarget.statesBeginning())
                         return std::unexpected(error(origin, std::format(
                             "{} states a library's form and a program's beginning; a "
                             "target is one or the other", header)));
@@ -6507,7 +6508,7 @@ std::expected<Manifest, ManifestError> load(const std::filesystem::path& path,
             // A row states a library's form, or a program's or an entry's
             // beginning (design 2026-10-26 §24.3), and each only of the
             // target it describes.
-            if (!row.statesForm) {
+            if (row.statesBeginning()) {
                 // Every file a target names as `main` on any row is a
                 // beginning; recorded on the target, whichever row is built.
                 if (row.main)
@@ -6530,20 +6531,18 @@ std::expected<Manifest, ManifestError> load(const std::filesystem::path& path,
                         "the dependency's, and [targets.{}] states flags for the target's "
                         "own entry", row.beginningStatement, *row.mainFrom, name),
                         path, 0, 0});
-                continue;
             }
-            if (target->kind != Target::Library
-                && target->kind != Target::SharedLibrary)
-                return std::unexpected(ManifestError{row.linkage.empty()
-                    ? std::format(
-                          "{}: '{}' is a program target, and a row chooses between "
-                          "the library forms only, `lib` and `shared`",
-                          row.statement, name)
-                    : std::format(
-                          "{}: '{}' is a program target, which has no link form for "
-                          "a consumer to choose, and `linkage` applies to a library "
-                          "target", row.statement, name),
-                    path, 0, 0});
+            if (!row.statesForm) continue;
+            const bool library = target->kind == Target::Library || target->kind == Target::SharedLibrary;
+            if (library) continue;
+            if (row.linkage.empty())
+                return std::unexpected(ManifestError{std::format(
+                    "{}: '{}' is a program target, and a row chooses between "
+                    "the library forms only, `lib` and `shared`",
+                    row.statement, name), path, 0, 0});
+            const std::string head = row.statement.substr(0, row.statement.rfind(" linkage = "));
+            if (const std::string why = linkage_problem(head, row.linkage, target->kind); !why.empty())
+                return std::unexpected(ManifestError{why, path, 0, 0});
         }
     }
     return m;

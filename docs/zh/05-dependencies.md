@@ -715,6 +715,9 @@ updater = { path = "../updater", artifacts = ["updater"] }
 - 依赖的 `bin` 目标以消费方的目标与 profile 构建，作为消费方计划中的一个链接单元，输出到
   消费方的 `bin/`。在 `--target x86_64-linux-musl` 下它是 musl 程序。
 - 这条边不把依赖的任何代码链接进消费方。同一个包另经普通边到达时照常链接。
+- 这个程序按它自己的包所陈述的链接：与它依赖的包、满足它 `requires` 的包（供给者由谁选定不论）以及
+  它们的链接参数一起。消费方自己的 `ldflags` 不进入它。需要不经系统加载器启动的程序在自己的目标上写
+  `linkage = "static"`（[04](04-mcpp-toml.md)）。
 - 消费方构建程序的 action 以 `${mcpp.artifact:updater/updater}` 在参数与输入中引用该程序；
   名称不对应任何 `artifacts` 条目时，规划失败并点名该占位符。
 - `mcpp run` 不选择它，`mcpp pack` 把它放在消费方程序旁。

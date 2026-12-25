@@ -2066,6 +2066,17 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             swap_link_group(view, g);
         }
     }
+    // A program that holds its C library (`linkage = "static"` of its target)
+    // reads a line made for it: its group's, or the plan's, computed with that
+    // linkage, by the group's index (-1: the plan's own).
+    std::map<int, CompileFlags> heldFlags;
+    for (auto const& lu : plan.linkUnits) {
+        if (lu.holdsCLibrary.empty() || heldFlags.contains(lu.linkGroup)) continue;
+        BuildPlan view = plan;
+        if (lu.linkGroup >= 0) swap_link_group(view, view.linkGroups[static_cast<std::size_t>(lu.linkGroup)]);
+        view.manifest.buildConfig.linkage = "static";
+        heldFlags.emplace(lu.linkGroup, compute_flags(view));
+    }
     // Every file placed beside an artifact: the plan's own deploy set (a
     // workspace plan's virtual root has no program, so none), each group's,
     // and the graph-built shared libraries each group's units load.
@@ -4042,10 +4053,10 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // Link units
     for (auto& lu : plan.linkUnits) {
         attribute(lu.package);
-        // A member's unit reads its link group's flags (§15); every other
-        // unit reads the plan's.
-        const auto& uflags = lu.linkGroup >= 0
-            ? groupFlags[static_cast<std::size_t>(lu.linkGroup)] : flags;
+        // A member's unit reads its link group's flags (§15), a program that
+        // holds its C library the line made for it, every other unit the plan's.
+        const auto& uflags = !lu.holdsCLibrary.empty() ? heldFlags.at(lu.linkGroup)
+            : lu.linkGroup >= 0 ? groupFlags[static_cast<std::size_t>(lu.linkGroup)] : flags;
         std::string ins;
         // The explicit inputs as the edge spells them, in link order: what
         // `${mcpp.objects:<name>}` lists (design 2026-11-19 §8.2).
@@ -4401,8 +4412,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             if (auto unit = tail.render(); !unit.empty())
                 out_line += "  unit_ldflags =" + unit + "\n";
         }
-        // The group's link line, in place of the plan's (§15).
-        if (lu.linkGroup >= 0 && lu.kind != LinkUnit::StaticLibrary) {
+        // The line of its group, or its own, in place of the plan's (§15).
+        if (&uflags != &flags && lu.kind != LinkUnit::StaticLibrary) {
             out_line += "  ldflags =" + uflags.ld + "\n";
             out_line += "  c_ldflags =" + uflags.ldC + "\n";
         }

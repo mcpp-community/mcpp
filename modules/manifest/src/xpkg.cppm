@@ -2250,7 +2250,7 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
                     return std::unexpected(ManifestError{*msg, m.sourcePath, 0, 0});
                 }
                 if (!t.linkageDefault.empty()) {
-                    if (auto msg = library_linkage_problem(
+                    if (auto msg = linkage_problem(
                             std::format("targets.{}", tname), t.linkageDefault, t.kind);
                         !msg.empty())
                         return std::unexpected(ManifestError{msg, m.sourcePath, 0, 0});

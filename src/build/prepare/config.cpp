@@ -427,7 +427,7 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
                 // A program's or an entry's beginning on this row (design
                 // 2026-10-26 §24.3): a file replaces `{ from }` and the reverse,
                 // and `start` replaces the statement it follows.
-                if (!row.statesForm) {
+                if (!row.statesForm || t.is_program()) {
                     // `main = false` (mcpp#981) replaces the beginning as a file
                     // or `{ from }` does; the file it replaces stays a
                     // beginning of the other rows, never a source of this image.
@@ -443,6 +443,10 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
                         t.start = *row.start;
                         t.startDeclaredBy = std::format("{} start = \"{}\"",
                                                         row.beginningStatement, *row.start);
+                    }
+                    if (!row.linkage.empty()) {   // of a program: what its own link does with the C library
+                        t.linkageDefault = row.linkage;
+                        t.linkageDeclaredBy = row.statement;
                     }
                     continue;
                 }

@@ -6443,7 +6443,8 @@ version = "0.1.0"
 //
 // `kind = "shared"` is a constraint; `linkage` is the answer a consumer gets
 // when it asks for nothing. The parse accepts the default on a library, refuses
-// it beside the constraint and on a program, and a row states one of the two.
+// it beside the constraint, and a row states one of the two. Of a program the
+// key says that its own link holds the C library, and has one value.
 UTest target_linkage_is_parsed_as_the_librarys_default_form{"Manifest/TargetLinkageIsParsedAsTheLibrarysDefaultForm", [] {
     auto m = mcpp::manifest::parse_string(R"(
 [package]
@@ -6463,7 +6464,7 @@ linkage = "shared"
         expect(eq(w.find("'linkage'"), std::string::npos)) << w;
 }};
 
-UTest target_linkage_is_refused_beside_kind_shared_and_on_a_program{"Manifest/TargetLinkageIsRefusedBesideKindSharedAndOnAProgram", [] {
+UTest target_linkage_is_refused_where_it_says_nothing{"Manifest/TargetLinkageIsRefusedWhereItSaysNothing", [] {
     auto both = mcpp::manifest::parse_string(R"(
 [package]
 name    = "fw"
@@ -6486,7 +6487,7 @@ main    = "src/main.cpp"
 linkage = "shared"
 )");
     expect(fatal(!program.has_value()));
-    if (auto&& failed = expect(ne(program.error().message.find("a program target has no link form"), std::string::npos)); !failed) failed << program.error().message;
+    if (auto&& failed = expect(ne(program.error().message.find("a program states `static`"), std::string::npos)); !failed) failed << program.error().message;
 
     auto value = mcpp::manifest::parse_string(R"(
 [package]
@@ -6545,6 +6546,47 @@ mcpp::manifest::Manifest merged_for_linux(std::string_view src) {
 }
 
 } // namespace
+
+UTest a_program_states_that_its_link_holds_the_c_library{"Manifest/AProgramStatesThatItsLinkHoldsTheCLibrary", [] {
+    auto stated = merged_for_linux(R"(
+[package]
+name    = "tool"
+version = "0.1.0"
+[targets.tool]
+kind    = "bin"
+main    = "src/main.cpp"
+linkage = "static"
+)");
+    expect(fatal(eq(stated.targets.size(), 1u)));
+    expect(eq(stated.targets[0].kind, mcpp::manifest::Target::Binary));
+    expect(eq(stated.targets[0].linkageDeclaredBy, "[targets.tool] linkage = \"static\""));
+
+    // For the rows it is meant for, beside the row's own beginning.
+    constexpr std::string_view source = R"(
+[package]
+name    = "tool"
+version = "0.1.0"
+[targets.tool]
+kind    = "bin"
+main    = "src/main.cpp"
+[target.'cfg(os = "{}")'.targets.tool]
+linkage = "static"
+main    = "src/alone.cpp"
+)";
+    auto at = [&](std::string_view os) {
+        std::string text(source);
+        text.replace(text.find("{}"), 2, os);
+        return merged_for_linux(text);
+    };
+    auto held = at("linux");
+    expect(eq(held.targets.at(0).linkageDefault, "static"));
+    expect(eq(held.targets.at(0).linkageDeclaredBy, "[target.'cfg(os = \"linux\")'.targets.tool] linkage = \"static\""));
+    expect(eq(held.targets.at(0).kind, mcpp::manifest::Target::Binary));
+    expect(eq(held.targets.at(0).main, "src/alone.cpp"));
+    auto other = at("windows");
+    expect(other.targets.at(0).linkageDefault.empty());
+    expect(eq(other.targets.at(0).main, "src/main.cpp"));
+}};
 
 UTest a_row_default_replaces_an_unconditional_kind_shared{"Manifest/ARowDefaultReplacesAnUnconditionalKindShared", [] {
     auto m = merged_for_linux(R"(
