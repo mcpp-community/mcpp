@@ -211,9 +211,13 @@ std::vector<std::string> named_in(std::string_view text, const fs::path& store, 
     return out;
 }
 
+// One thread renews at a time: the legs of a build name the same payloads.
+static std::mutex g_renewing;
+
 void use(const std::vector<std::string>& payloads) {
     const auto s = store();
     if (!s || payloads.empty()) return;
+    const std::lock_guard one(g_renewing);
     const auto dir = directory(*s);
     std::error_code ec;
     fs::create_directories(dir, ec);
@@ -234,11 +238,15 @@ void use(const std::vector<std::string>& payloads) {
             return;
         }
         const auto root = dir / name;
-        const bool present = fs::symlink_status(root, ec).type() != fs::file_type::not_found;
-        auto placed = present ? mcpplibs::os::fs::exchange(staged, root) : mcpplibs::os::fs::place(staged, root);
-        // Another build placed it in between.
-        if (!placed && !present && placed.error().code == mcpplibs::os::errc::exists)
-            placed = mcpplibs::os::fs::exchange(staged, root);
+        // Exchanged with the root that is there, placed where none is. Another build renews the same root, and
+        // where a volume exchanges two names by renames it is absent in between: it is looked for again
+        // (measured on Windows: three legs of one build, and one reported that its roots were not registered).
+        decltype(mcpplibs::os::fs::place(staged, root)) placed;
+        for (int turn = 0; turn < 8; ++turn) {
+            const bool present = fs::symlink_status(root, ec).type() != fs::file_type::not_found;
+            placed = present ? mcpplibs::os::fs::exchange(staged, root) : mcpplibs::os::fs::place(staged, root);
+            if (placed) break;
+        }
         fs::remove(staged, ec);
         if (!placed) {
             report_once(placed.error().message());

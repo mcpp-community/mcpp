@@ -89,6 +89,10 @@ struct Reader {
     void warn(std::string text) const { if (warnings) warnings->push_back(std::move(text)); }
 };
 
+// A reference as a dependency of a generated manifest: `<name> = { ... }` beneath `[dependencies.<namespace>]`, its
+// source and what it asks of the package. The inverse of the table form that `Reader::ref` reads.
+std::string dependency_entry(const PackageRef& r);
+
 } // namespace mcpp::manifest::platform
 
 // ── implementation ──────────────────────────────────────────────────────────
@@ -157,6 +161,26 @@ Reader::strings(const toml::Value& v, std::string_view where) const {
         out.push_back(e.as_string());
     }
     return out;
+}
+
+std::string dependency_entry(const PackageRef& r) {
+    auto const& sp = r.spec;
+    std::vector<std::string> keys;
+    if (!sp.path.empty()) keys.push_back("path = " + toml::escape_string(sp.path));
+    else if (!sp.git.empty()) {
+        keys.push_back("git = " + toml::escape_string(sp.git));
+        keys.push_back(std::format("{} = {}", sp.gitRefKind.empty() ? "rev" : sp.gitRefKind, toml::escape_string(sp.gitRev)));
+    } else keys.push_back("version = " + toml::escape_string(sp.version));
+    if (!sp.features.empty()) {
+        std::string asked;
+        for (auto const& f : sp.features) asked += (asked.empty() ? "" : ", ") + toml::escape_string(f);
+        keys.push_back("features = [" + asked + "]");
+    }
+    if (!sp.defaultFeatures) keys.push_back("default-features = false");
+    std::string value;
+    for (auto const& k : keys) value += (value.empty() ? "" : ", ") + k;
+    return std::format("[dependencies.{}]\n{} = {{ {} }}\n", sp.namespace_.empty() ? std::string("mcpplibs") : sp.namespace_,
+                       sp.shortName, value);
 }
 
 std::expected<PackageRef, std::string>

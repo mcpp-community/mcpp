@@ -94,6 +94,12 @@
 
 ### Fixed
 
+- A runner that a package carries, and a program that carries its image, ask for the features their platform states for
+  the carrier's package (`carrier = { package = { ..., features = [...] } }`, SPEC-013 §1.1): they were read and not
+  written. Through openkal-platform 0.34.0 such a program gives the image 8 MiB of stack on Windows, as `okrun` does.
+  It had 1 MiB, and mcpp in its own package ended without a word (status 253) where `mcpp pack` had a host tool to build.
+- The legs of one build renew the store's roots one after another. On Windows two at once could report that the roots
+  were not registered.
 - A library package keeps a file that a public header includes outside its directory, as a forwarding header
   does, where the quoted path finds it; `compat.lz4` and `compat.cjson` packaged a header that named nothing.
 - A library package carries the files its published module units include with quotes from beside them, under

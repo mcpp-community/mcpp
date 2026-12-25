@@ -2753,21 +2753,6 @@ run_wasm(const Plan& plan)
 // static` is `--linkage static --mode self-contained`.
 namespace {
 
-// A reference as a dependency entry of the generated manifest.
-std::string dependency_entry(const mcpp::manifest::platform::PackageRef& r) {
-    auto const& sp = r.spec;
-    const std::string ns = sp.namespace_.empty() ? std::string("mcpplibs") : sp.namespace_;
-    std::string value;
-    if (!sp.path.empty())
-        value = std::format("{{ path = \"{}\" }}", sp.path);
-    else if (!sp.git.empty())
-        value = std::format("{{ git = \"{}\", {} = \"{}\" }}", sp.git,
-                            sp.gitRefKind.empty() ? "rev" : sp.gitRefKind, sp.gitRev);
-    else
-        value = std::format("\"{}\"", sp.version);
-    return std::format("[dependencies.{}]\n{} = {}\n", ns, sp.shortName, value);
-}
-
 // The system names a package speaks of, and this machine's.
 constexpr std::string_view host_system() { return mcpp::toolchain::platform::name(); }
 
@@ -3115,7 +3100,7 @@ carrier_build(const Plan& plan, const CarrierBuild& b)
         plan.platform.display(), b.stem,
         plan.packageVersion.empty() ? "0.0.0" : plan.packageVersion,
         mcpp::libs::toml::escape_string(b.stem),
-        dependency_entry(c.package),
+        mcpp::manifest::platform::dependency_entry(c.package),
         static_row_pin(row, plan.platform.fields.toolchain.set ? plan.platform.fields.toolchain.value
                                                                : std::string()));
     std::string mainText;
