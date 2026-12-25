@@ -295,6 +295,55 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
                                            "+// patched\n");
         says("this build patches it", "a patch of the dependency", patched);
 
+        // A package of images alone, for a program of this system (SPEC-014 §4.10): each condition of its
+        // interface that fails is the reason. `base` has nothing below it, so one condition fails at a time.
+        const auto baseOriginal = s::read_file(f.package("base") / "mcpp.toml");
+        auto cbase = consumer(f, "cbase", "compat.base = { version = \"1.0.0\", try-prebuilt = true }");
+        cbase.write("src/main.cpp", "#include <base.h>\nint main() { return base_value() == 40 ? 0 : 1; }\n");
+        const auto images = [&](std::string_view completeOn, std::string_view image, std::string_view compiler,
+                                std::string_view requires_, const std::string& why) {
+            auto manifest = baseOriginal;
+            for (std::size_t at; (at = manifest.find("x86_64-linux-gnu")) != std::string::npos;)
+                manifest.replace(at, std::string_view("x86_64-linux-gnu").size(), "x86_64-openkal");
+            if (!requires_.empty()) {
+                const auto at = manifest.find("\nrequires", manifest.find("[distribution.legs."));
+                expect(fatal(at != std::string::npos)) << manifest;
+                manifest.replace(at + 1, manifest.find('\n', at + 1) - at - 1, std::format("requires = [{}]", requires_));
+            }
+            manifest += std::format("\n[distribution.interface]\nleg          = \"openkal\"\ninclude_dirs = [\"include\"]\n"
+                                    "sources      = []\nimages       = [\"shared/{}\"]\n"
+                                    "carrier      = {{ name = \"carrier\", version = \"^1.0.0\" }}\n"
+                                    "complete_on  = [\"{}\"]\ncompilers    = [\"{}\"]\n", image, completeOn, compiler);
+            put(f.package("base") / "mcpp.toml", manifest);
+            cbase.remove("target");
+            const auto r = cbase.mcpp({"run"}, f.options());
+            expect(e2e::succeeded(r)) << why << "\n" << s::text(r);
+            expect(s::has_line(s::text(r), "Source base 1\\.0\\.0  " + why + "$")) << why << "\n" << s::text(r);
+            put(f.package("base") / "mcpp.toml", baseOriginal);
+        };
+        fs::create_directories(f.package("base") / "lib/x86_64-openkal/shared");
+        put(f.package("base") / "lib/x86_64-openkal/shared/libbase.okso", "an image\n");
+        images("windows", "libbase.okso", "gcc", "", "its interface is not complete on linux");
+        images("linux", "libnone.okso", "gcc", "", "it has no image for x86_64");
+        images("linux", "libbase.okso", "clang", "", "its interface is compiled by clang, and this build uses gcc");
+        images("linux", "libbase.okso", "gcc", "\"c++ >=26\"",
+               "its interface is c\\+\\+ >=26 and this build is c\\+\\+23");
+
+        // A library it uses that has no interface keeps a package from its own.
+        {
+            auto manifest = original;
+            for (std::size_t at; (at = manifest.find("x86_64-linux-gnu")) != std::string::npos;)
+                manifest.replace(at, std::string_view("x86_64-linux-gnu").size(), "x86_64-openkal");
+            manifest += "\n[distribution.interface]\nleg          = \"openkal\"\ninclude_dirs = [\"interface\"]\n"
+                        "sources      = []\nimages       = [\"shared/libtext.okso\"]\n"
+                        "carrier      = { name = \"carrier\", version = \"^1.0.0\" }\ncomplete_on  = [\"linux\"]\n";
+            put(f.package("text") / "mcpp.toml", manifest);
+            fs::create_directories(f.package("text") / "lib/x86_64-openkal/shared");
+            put(f.package("text") / "lib/x86_64-openkal/shared/libtext.okso", "an image\n");
+            says("it needs compat\\.base@1\\.0\\.0, which has no interface for programs of a system",
+                 "a library below without an interface", app);
+        }
+
         // The index names none.
         f.index.write("pkgs/c/compat.text.lua", entry("text", ""));
         auto none = consumer(f, "none", kAsked);

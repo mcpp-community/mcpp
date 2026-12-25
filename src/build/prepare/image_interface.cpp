@@ -28,6 +28,7 @@ import mcpp.pm.compat;
 import mcpp.pm.dep_spec;
 import mcpp.runtime.elf;
 import mcpp.toolchain.model;
+import mcpp.toolchain.registry;
 import mcpp.toolchain.base;
 import mcpp.toolchain.triple;
 import mcpp.ui;
@@ -89,12 +90,23 @@ std::vector<std::size_t> libraries_below(const PrepareState& state, std::size_t 
     return out;
 }
 
+// The compiler of this build: the toolchain's, or, while the graph is decided and the toolchain is not
+// read yet, the family the build asks for. Empty where neither is known.
+std::string_view compiler_of(const PrepareState& state) {
+    if (state.tc) return state.tc->compiler_name();
+    if (!state.tcSpec || *state.tcSpec == "system") return {};
+    const auto spec = mcpp::toolchain::parse_toolchain_spec(*state.tcSpec);
+    if (!spec) return {};
+    using mcpp::toolchain::Family;
+    return spec->family == Family::Gcc ? "gcc" : spec->family == Family::Llvm ? "clang" : "msvc";
+}
+
 // Why this build's compiler does not compile an interface that `compilers` do; empty when it does, and
 // while the compiler is not known.
 std::string wrong_compiler(const PrepareState& state, const std::vector<std::string>& compilers) {
-    if (!state.tc || compilers.empty() || std::ranges::contains(compilers, state.tc->compiler_name())) return {};
-    return std::format("its interface is compiled by {}, and this build uses {}", joined(compilers, "or"),
-                       state.tc->compiler_name());
+    const auto compiler = compiler_of(state);
+    if (compiler.empty() || compilers.empty() || std::ranges::contains(compilers, compiler)) return {};
+    return std::format("its interface is compiled by {}, and this build uses {}", joined(compilers, "or"), compiler);
 }
 
 // Why the images of `m`, whose files lie below `root`, cannot serve this build; empty when they can.
