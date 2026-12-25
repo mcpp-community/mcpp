@@ -41,6 +41,14 @@
   dependencies' linkage. `--linkage static` of a library packs it for the build's target: the musl row that it
   stands for on Linux is a program's (SPEC-014 §1.1).
 
+### Changed
+
+- The AUR packages are published by [`mcpp-community/aur-publish`](https://github.com/mcpp-community/aur-publish),
+  after a release, every six hours and on request; `tools/aur/` keeps the packages and their check, not a
+  publisher of its own. `mcpp-bin` is unchanged. `mcpp-m` is published again: it builds a release from its
+  source archive by the release's steps, with the mcpp the release pins, and is pushed only when its image and
+  runner are the release's byte for byte.
+
 ### Fixed
 
 - A library package wrote a dependency of another namespace as a quoted dotted key, the spelling that

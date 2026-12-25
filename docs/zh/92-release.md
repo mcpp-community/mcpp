@@ -145,8 +145,7 @@ release（2026.11.13.1+）。生态 canaries（xlings、mcppls；
 
 workflow 随后会再次下载公开 release、重新生成 manifest，并要求逐字节
 一致。重跑 workflow 时，已有 manifest 只在字节完全相同时才会被接受；同一
-tag 下绝不以不同内容覆盖。下游发布消费者（尤其 `mcpp-bin` AUR
-reconciler、`tools/pypi/` 中的 `mcpp-bin` PyPI wheel 构建脚本、索引条目（`index_pr.py`）、包的通知
+tag 下绝不以不同内容覆盖。下游发布消费者（尤其 `tools/pypi/` 中的 `mcpp-bin` PyPI wheel 构建脚本、索引条目（`index_pr.py`）、包的通知
 （`tools/release/notify_packages.py`）与 Nix flake）必须消费该 manifest，不能从会变化的工作区或部分 release
 资产猜测发布是否完整。
 
@@ -187,6 +186,14 @@ curl -fsSL https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/pkgs/m
 
 恰好回来三行，每个平台表一行，且都指向刚发布的版本。出现第四行，或某一行
 指向上一个发布，就是上述的重复键缺陷。
+
+### 2.2 Arch Linux 的软件包
+
+`aur-publish.yml` 以 [`mcpp-community/aur-publish`](https://github.com/mcpp-community/aur-publish) 使 AUR 上的
+两个软件包跟到最新的发布：`mcpp-bin` 安装 bundle 中本机架构的文件；`mcpp-m` 以发布在 `.xlings.json` 中指明的
+mcpp，按发布的步骤由源码归档 `mcpp-<version>.tar.gz` 构建这些文件。它在 `release` 之后、每六小时与手动时运行。
+推送之前，软件包在两种架构上构建、安装并检查（`tools/aur/check.sh`）；`mcpp-m` 只有在镜像与运行器与发布的逐字节
+相同时才推送。模板、开关与私钥见 [`tools/aur/README.md`](../../tools/aur/README.md)。
 
 ## 3. 验证一次发布
 

@@ -183,7 +183,7 @@ The workflow then downloads the public release again, regenerates the manifest,
 and requires a byte-for-byte match. A workflow rerun accepts an existing
 manifest only when it is already byte-identical; it never overwrites different
 bytes for the same tag. Downstream release consumers (notably the `mcpp-bin`
-AUR reconciler, the `mcpp-bin` PyPI wheel builder in `tools/pypi/`, the index
+PyPI wheel builder in `tools/pypi/`, the index
 entry (`index_pr.py`), the package notification (`tools/release/notify_packages.py`)
 and the Nix flake) must consume this manifest instead of guessing completeness
 from a moving workspace or from a subset of release assets.
@@ -235,6 +235,19 @@ curl -fsSL https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/pkgs/m
 Exactly three lines come back, one per platform table, and each names the version
 just released. A fourth line, or one naming the previous release, is the
 duplicate-key defect above.
+
+### 2.2 The Arch Linux packages
+
+`aur-publish.yml` brings two packages of the AUR to the latest release with
+[`mcpp-community/aur-publish`](https://github.com/mcpp-community/aur-publish):
+`mcpp-bin`, which installs the bundle's files of the machine's architecture, and
+`mcpp-m`, which builds them from the source archive `mcpp-<version>.tar.gz` by the
+release's steps, with the mcpp the release pins in `.xlings.json`. It runs after
+`release`, every six hours and on request. Before a push the package is built,
+installed and checked on both architectures (`tools/aur/check.sh`), and `mcpp-m`
+is pushed only when its image and runner are the release's byte for byte. The
+templates, the switches and the key are described in
+[`tools/aur/README.md`](../tools/aur/README.md).
 
 ## 3. Verifying a release
 
