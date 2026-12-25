@@ -87,6 +87,9 @@
 
 ### Fixed
 
+- A library package whose interface holds two files of one name is taken: the digest of the interface is over
+  the names and contents in their own order, not in the order a directory is walked, which refused the extracted
+  package with "does not match what was packaged".
 - A program shipped through `artifacts`, and a dependency's shared library, link the package that meets a
   `requires` of theirs where the consumer or the platform chose it: only a `[defaults]` taken by the requirer
   made the edge, so a program over openkal was left with every `kal_*` undefined.
