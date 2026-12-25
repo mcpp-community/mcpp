@@ -1958,7 +1958,16 @@ std::string project_declaration(std::span<const SeedRepo> repos, const ProjectEn
         if (std::ranges::none_of(deps, [&](const auto& d) { return d.first == key; }))
             deps.emplace_back(key, version.empty() ? std::string("latest") : std::string(version));
     };
-    for (const auto& [target, version] : penv.workspace) add(target, version);
+    // A workspace value is `[<index>:]<version>` beside a bare name (XlingsEntry::pin). The
+    // declaration states the index on the key; a value that carries it makes the whole file
+    // unreadable, and the provider then knows neither the project's packages nor its indexes.
+    // An entry with no version is named, with its index, by `deps`.
+    for (const auto& [target, pin] : penv.workspace) {
+        if (pin.empty()) continue;
+        const auto colon = pin.find(':');
+        if (colon == std::string::npos) add(target, pin);
+        else add(std::format("{}:{}", pin.substr(0, colon), target), std::string_view(pin).substr(colon + 1));
+    }
     for (const auto& address : penv.deps) {
         const auto at = address.rfind('@');
         const auto colon = address.find(':');

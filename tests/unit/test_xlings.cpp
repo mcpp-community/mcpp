@@ -7,6 +7,7 @@ import mcpp.provider.xlings;
 import mcpp.invocation;
 import mcpp.effects;
 import mcpp.home.files;
+import mcpp.manifest;   // make_xlings_entry
 
 using namespace mcpplibs::mtest;
 
@@ -572,11 +573,18 @@ UTest a_declaration_states_the_environment{"XlingsSeed/ADeclarationStatesTheEnvi
     mcpp::provider::xlings::ProjectEnv penv;
     penv.subos = "app";
     penv.workspace = {{"gcc", "16.1.0"}, {"myteam:tools", "1.2"}};
-    penv.deps = {"xim:mesa@25.0.1", "gcc@16.1.0", "xim:ninja"};
+    // As a manifest's entry reaches here: the name bare, the index on the version.
+    for (const auto [key, value] : {std::pair{"xim:llvm", "23.1.3"}, std::pair{"compat:cfg", "1.0.0"}, std::pair{"compat:any", ""}}) {
+        const auto entry = mcpp::manifest::make_xlings_entry(key, value);
+        expect(fatal(entry.has_value())) << key;
+        penv.workspace.emplace_back(entry->target, entry->pin());
+    }
+    penv.deps = {"xim:mesa@25.0.1", "gcc@16.1.0", "xim:ninja", "xim:llvm@23.1.3", "compat:cfg@1.0.0", "compat:any"};
     mcpp::provider::xlings::seed_xlings_json(env, {}, {}, penv);
     auto text = read_declaration(env.projectDir);
     expect(ne(text.find("[subos]\nname = \"app\"\n"), std::string::npos)) << text;
-    expect(ne(text.find("[dependencies]\ngcc = \"16.1.0\"\n\"myteam:tools\" = \"1.2\"\nmesa = \"25.0.1\"\nninja = \"latest\"\n"),
+    expect(ne(text.find("[dependencies]\ngcc = \"16.1.0\"\n\"myteam:tools\" = \"1.2\"\nllvm = \"23.1.3\"\n\"compat:cfg\" = \"1.0.0\"\n"
+                        "mesa = \"25.0.1\"\nninja = \"latest\"\n\"compat:any\" = \"latest\"\n"),
               std::string::npos)) << text;
     // A declaration that says the same is not written again.
     const auto before = std::filesystem::last_write_time(env.projectDir / "xlings.toml");

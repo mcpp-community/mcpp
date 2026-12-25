@@ -131,6 +131,19 @@ E2E local{"local", s::home_fixture, [] {
         expect(fs::is_regular_file(first.at("pkgs/d/demo.dep.lua"))) << "what the old link led to was removed";
     };
 
+    "a tool entry that names its index leaves the project's declaration readable"_test[s::gcc][s::fresh_sandbox] = [] {
+        // The generated xlings.toml stated the index on the version (`= "xim:1.0.0"`), which makes the
+        // whole file unreadable: the provider knew none of the project's indexes, and answered that no
+        // index has demo.dep. The entry is provided on request, so the case installs nothing by it.
+        const auto tmp = s::case_dir();
+        s::project index(tmp / "idx", {{"pkgs/d/demo.dep.lua", hooked_package("1.0.0", 7)}});
+        const auto tool = "\n[xlings.workspace]\n\"xim:mcpp-e2e-absent\" = { version = \"1.0.0\", provision = \"on-request\" }\n";
+        s::project app(tmp / "app", {{"mcpp.toml", uses_dep("app", "../idx", "1.0.0") + tool}, {"src/main.cpp", prints_dep}});
+        auto r = app.mcpp({"run"}, inherited());
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "dep=7")) << s::text(r);
+    };
+
     "52 local path namespaced index"_test[s::gcc][s::fresh_sandbox] = [] {
         // A local path index finds pkgs/c/compat.cfg.lua; the project builds and runs. A clean
         // project installs it through the NDJSON interface with the qualified name
