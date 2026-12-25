@@ -4,6 +4,13 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- Splitting a private module fragment preserves the UTF-8 byte order mark at the start
+  of both generated files. MSVC previously diagnosed U+FEFF after `#line` as C3873 (#1139).
+
 ## [2026.12.24.1] - 2026-12-24
 
 ### Added
