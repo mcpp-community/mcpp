@@ -1474,11 +1474,18 @@ std::filesystem::path import_library_for(const mcpp::manifest::Target& t,
 // so the tolerant case was hiding the broken one — and "it works on the
 // toolchain we happened to test" is the whole reason this path went unverified
 // for so long.
+//
+// A PLATFORM THAT LINKS WITH THE LINKER ITSELF (`direct`, SPEC-013 §9) takes the
+// file: `-Wl,` is a word of the driver's, `-l` looks for the names of ELF
+// systems and not for the platform's own (`lib<name>.okso`), and its loader
+// reads no run path. Measured: a shared library over another one of the same
+// plan did not link.
 std::vector<std::string> shared_library_link_flags(
     const mcpp::manifest::Target& t,
     const mcpp::toolchain::triple::ArtifactNaming& n,
-    const mcpp::toolchain::triple::Triple& target) {
+    const mcpp::toolchain::triple::Triple& target, bool direct) {
     std::vector<std::string> flags;
+    if (direct) return {target_output(t, n).generic_string()};
     const bool pe    = n.sharedNeedsImportLib;
     // WHICH RPATH SYNTAX, ASKED OF THE OBJECT FORMAT. `target.os == "macos"`
     // used to answer this and missed iOS, which links with the same ld64 and
@@ -3484,7 +3491,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 // exiting 127.
                 for (auto const& alias : runtime_aliases_for_target(dep.target, naming))
                     lu.implicitInputs.push_back(alias);
-                auto flags = shared_library_link_flags(dep.target, naming, targetTriple);
+                const bool direct = platform && platform->active && platform->fields.link.driver.value == "lld";
+                auto flags = shared_library_link_flags(dep.target, naming, targetTriple, direct);
                 lu.linkFlags.insert(lu.linkFlags.end(), flags.begin(), flags.end());
                 // A CONSUMER IN ANOTHER DIRECTORY NEEDS THE WAY BACK. The
                 // search path above is the consumer's own directory, which is
@@ -3497,7 +3505,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 // library's directory keeps its link line.
                 const auto libDir = dep.output.parent_path().lexically_normal();
                 const auto unitDir = lu.output.parent_path().lexically_normal();
-                if (!naming.sharedNeedsImportLib && !unitDir.empty() && libDir != unitDir) {
+                if (!direct && !naming.sharedNeedsImportLib && !unitDir.empty() && libDir != unitDir) {
                     const auto rel = libDir.lexically_relative(unitDir).generic_string();
                     const bool macho = targetTriple.empty() ? (mcpplibs::os::host() == mcpplibs::os::platform::macos)
                                                             : targetTriple.is_mach_o();

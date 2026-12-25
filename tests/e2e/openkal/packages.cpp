@@ -261,6 +261,28 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         expect(fatal(e2e::succeeded(r))) << "the consumer of the shared package did not build or run\n" << s::text(r);
         expect(e2e::contains(s::text(r), "mathkit: 5 7")) << s::text(r);
     };
+
+    "1207 a shared library over another one of the build is linked by its file"_test[s::llvm] = [] {
+        // The program needs `front`, which needs `api`, all three built here. The linker is not
+        // asked for `-l<name>`, whose files are the names of ELF systems, nor given a run path.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_api(tmp / "api");
+        s::project(tmp / "front", {{"mcpp.toml", std::format("[package]\nname    = \"front\"\nversion = \"0.1.0\"\n\n[targets.front]\nkind = \"shared\"\n\n"
+                                                             "[dependencies]\napi = {{ path = \"../api\" }}\n\n{}", no_layers)},
+                                   {"src/front.c", "int api_answer(void);\n__attribute__((visibility(\"default\"))) int front_answer(void) { return api_answer() + 1; }\n"}});
+        std::string main(api_main);
+        main.replace(main.find("int api_answer(void);"), 21, "int front_answer(void);");
+        main.replace(main.find("api_answer() == 42"), 18, "front_answer() == 43");
+        s::project app(tmp / "app", {{"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"
+                                                               "[dependencies]\nfront = {{ path = \"../front\" }}\n\n{}", no_layers)},
+                                     {"src/main.c", main}});
+        const auto r = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the images did not link, seal or run\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "carried: 42")) << s::text(r);
+        for (const auto* name : {"libfront.okso", "libapi.okso"})
+            expect(first(app.at("target"), std::format("{}/*/bin/{}", target, name)).has_value()) << name;
+    };
 }};
 
 }  // namespace
