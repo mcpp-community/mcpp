@@ -17,8 +17,8 @@ is_linux 0
 is_windows 7
 is_macos 0
 platform::linux 28
-platform::macos 25
-platform::windows 117
+platform::macos 24
+platform::windows 116
 is_apple 5
 is_ios 7
 is_ios_simulator 6

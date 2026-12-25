@@ -2396,7 +2396,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     for (auto const& p : packages) plan.packageRoots.push_back(p.root);
     for (auto const& p : packages) {
         auto const& pkg = p.manifest.package;
-        if (pkg.virtualRoot) continue;
+        // A package the build program alone uses (a tool) is no part of what is packed.
+        if (pkg.virtualRoot || p.buildTimeOnly) continue;
         plan.licenseSources.push_back({
             pkg.namespace_.empty() ? pkg.name : pkg.namespace_ + "." + pkg.name, p.root,
             pkg.licenseFiles.value_or(mcpp::manifest::default_license_files()),

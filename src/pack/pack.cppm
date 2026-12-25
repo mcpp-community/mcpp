@@ -2819,8 +2819,12 @@ pack_generated_program(const std::filesystem::path& dir, const ProgramRow& row) 
                               "--platform", row.platform.empty() ? std::string("none") : row.platform,
                               "--mode", row.mode });
     if (!row.triple.empty()) argv.insert(argv.end(), { "--target", row.triple });
+    // THE PROGRAM IS OF A ROW OF ITS OWN: the compiler and the base this command states (`--toolchain',
+    // `--sysroot') are its target's, and a started mcpp would read them. Measured: `mcpp run --target
+    // i686-openkal --sysroot source' was refused for the runner's i686-linux-musl.
+    const mcpp::run::Env own{ {"MCPP_TOOLCHAIN", ""}, {"MCPP_SYSROOT", ""} };
     int spawnError = 0;
-    auto built = mcpp::run::capture_exec(argv, {}, dir.string(), &spawnError);
+    auto built = mcpp::run::capture_exec(argv, own, dir.string(), &spawnError);
     if (spawnError != 0 || built.exit_code != 0)
         return std::unexpected(Error{std::format(
             "packing the program under {} failed:\n{}", dir.string(), built.output)});

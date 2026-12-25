@@ -869,6 +869,11 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
                     "           cxx_runtime = {{ shared = \"self-contained\" }}",
                     names, withoutRuntime.size() == 1 ? "is" : "are", built.package,
                     state.tc->targetTriple, constrained, staticRemedy, state.tc->targetTriple));
+            // The platform names a standard library with a shared form, and this graph builds its own instead.
+            const std::string_view shareRemedy = cLibraryToo && state.platformData.sysroot.set
+                ? "       The platform's own standard library is shared by the program and its libraries: leave out\n"
+                  "       `sysroot = \"source\"`, and any package that supplies the C or the C++ library.\n"
+                : "";
             return std::unexpected(std::format(
                 "{} {} linked as a shared library, and this graph's {} is "
                 "the package '{}@{}', whose objects are linked into the program.\n"
@@ -876,7 +881,7 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
                 "package compiles its runtime\n"
                 "       with hidden visibility, so one image cannot use another "
                 "image's copy.\n"
-                "{}{}"
+                "{}{}{}"
                 "\n"
                 "           [build]\n"
                 "           cxx_runtime = {{ shared = \"self-contained\" }}\n"
@@ -888,7 +893,7 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
                 "       type information.",
                 names, withoutRuntime.size() == 1 ? "is" : "are", cLibraryToo ? "C library" : "C++ runtime",
                 providerName, provider.package.version, cLibraryToo ? "C library" : "C++ runtime", constrained,
-                staticRemedy));
+                shareRemedy, staticRemedy));
         }
     }
     return {};

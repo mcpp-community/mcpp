@@ -271,6 +271,11 @@ constexpr Entry kEntries[] = {
              "a dependency's C++ shared library in a graph whose C++ runtime is a package, with no private copy stated",
              "State a private copy of the C++ runtime for that library, or link the\n"
              "dependency statically."},
+    {"runtime-form-absent", Kind::Reason,
+             "`cxx_runtime` states the run-time a process holds once, and the target's run-time has the static form only",
+             "Remove the statement, and each image holds a run-time of its own; or take\n"
+             "the target's own run-time, which has both forms: no `sysroot = \"source\"`,\n"
+             "and no package that supplies the C or the C++ library."},
     {"offline-download-required", Kind::Reason,
              "the run is offline and the plan needs a download: a toolchain, a package, a git revision or the package index; from 2026.11.21.1, with no archive directory named",
              "Run once with the network, or put what the plan needs in the home first:\n"
