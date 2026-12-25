@@ -250,6 +250,7 @@ module :private;
 import mcpp.home.files;
 import mcpp.toolchain.fingerprint;   // hash_file, hash_string: an entry's interfaces by content
 import mcpp.libs.copy;
+import mcpp.libs.entry_sizes;
 
 namespace mcpp::bmi_cache {
 
@@ -282,6 +283,14 @@ DepArtifacts artifacts_from(const nlohmann::json& j) {
         for (auto& v : *it)
             if (v.is_string()) a.objFiles.push_back({v.get<std::string>(), {}});
     return a;
+}
+
+// The files of an entry, each named below it.
+std::vector<std::string> files_of(const DepArtifacts& a) {
+    std::vector<std::string> out;
+    for (auto const& g : a.bmiFiles) out.push_back("bmi/" + g);
+    for (auto const& o : a.objFiles) out.push_back("obj/" + o.cacheRel);
+    return out;
 }
 
 // Field-by-field, not `==` on the whole object: an entry written by an older
@@ -371,22 +380,15 @@ CacheProbe probe_cached(const CacheKey& key, const DepArtifacts& requested) {
 
     // The entry itself is valid. From here on, every remaining check is about
     // whether it holds what THIS build is going to read.
-    auto recorded = artifacts_from(*j);
-    std::set<std::string> haveBmi(recorded.bmiFiles.begin(), recorded.bmiFiles.end());
-    std::set<std::string> haveObj;
-    for (auto& o : recorded.objFiles) haveObj.insert(o.cacheRel);
-
-    std::error_code ec;
-    for (auto& g : requested.bmiFiles) {
-        if (!haveBmi.contains(g)
-            || !std::filesystem::exists(cached_bmi_path(key, g), ec))
-            probe.layoutMismatch.push_back(g);
-    }
-    for (auto& o : requested.objFiles) {
-        if (!haveObj.contains(o.cacheRel)
-            || !std::filesystem::exists(cached_obj_path(key, o.cacheRel), ec))
-            probe.layoutMismatch.push_back(o.cacheRel);
-    }
+    const auto listed = files_of(artifacts_from(*j));
+    const std::set<std::string> have(listed.begin(), listed.end());
+    const auto asked = files_of(requested);
+    // Listed, there, and of the size it was written with: a machine that stopped while the entry
+    // was written leaves a file under its name with nothing in it (mcpp#1132).
+    const auto damaged = mcpp::libs::entry_sizes::damaged(key.dir(), asked);
+    std::ranges::copy_if(asked, std::back_inserter(probe.layoutMismatch), [&](const std::string& f) {
+        return !have.contains(f) || std::ranges::contains(damaged, f);
+    });
     probe.ok = probe.layoutMismatch.empty();
     return probe;
 }
@@ -465,6 +467,8 @@ populate_from(const CacheKey& key,
                 "populate obj '{}': {}", o.cacheRel, ec.message()));
         }
     }
+
+    mcpp::libs::entry_sizes::state(cacheDir, files_of(arts));
 
     // entry.json LAST — it is the sentinel. Preserve `created` when refilling an
     // existing entry so gc's age reporting stays meaningful.
@@ -562,6 +566,8 @@ publish_staged(const CacheKey& key,
             std::filesystem::remove_all(staged, ec);
             return std::unexpected(std::format("expected build output missing: obj/{}", o.cacheRel));
         }
+
+    mcpp::libs::entry_sizes::state(staged, files_of(arts));
 
     nlohmann::json j;
     j["created"]  = now_iso8601();

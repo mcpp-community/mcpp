@@ -68,10 +68,24 @@
 - The features that a package's feature asks of a dependency (`[feature-deps.<f>]`, `f = ["dep/feature"]`) are
   on in the graph where that feature is. A feature that only a build program's graph turned on compiled the
   dependency's gated sources in the target's as well, without what they need (mcpp#1134).
+- A build after the machine stopped during one starts its configuration again, saying so in one line. A power
+  cut leaves the files written last empty under their names, which the next build took for up to date and
+  which only `mcpp clean` removed. An entry of the shared cache, of the unit cache, of the std modules or of
+  the host tools states the size of its files, and one that is cut short is made again (mcpp#1132).
 - `module = x;`, `module* p;` and `module::f();` are statements of a file that uses the word as a name: `module`
   begins a declaration where a name, `;` or `:` follows it. `module:private;` is read (mcpp#1131).
+- A package's entry in the shared cache serves where the project that filled it is gone: a Clang module
+  interface kept in an entry holds the headers its module read, and named their paths before, so an importer
+  ended with "cannot open file" once the first project's store was removed (mcpp#1131). Entries of module
+  packages compiled by Clang are written again once.
 - On Windows the compiler's scan that a plan makes of a unit with conditional imports takes its words from a
   file where they exceed a command line (mcpp#1131).
+- cl.exe compiles the C units of a package that declares `c_standard = "c11"` or `"c17"` at that level
+  (`/std:c11`, `/std:c17`), where it compiled every C unit in its default mode, which refuses `_Generic` and
+  `_Static_assert` (mcpp#1131). A package that declares none is unchanged.
+- `-include <file>`, `-l<name>` and `-L<dir>` in a package's flags are named on cl.exe with what states the
+  same there (`build/msvc-foreign-word`). cl.exe and link.exe ignore the words, and the build went on without
+  the header or the library (mcpp#1131).
 - A library package wrote a dependency of another namespace as a quoted dotted key, the spelling that
   is deprecated.
 - A library package carried only the first of its public header directories, and every file of it

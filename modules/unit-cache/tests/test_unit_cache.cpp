@@ -79,6 +79,33 @@ UTest a_compile_is_served_while_what_it_read_holds{"UnitCache/ACompileIsServedWh
     expect(ne(cache.refusal(host), std::string{}));
 }};
 
+UTest an_output_cut_short_is_not_placed{"UnitCache/AnOutputCutShortIsNotPlaced", [] {
+    // A machine that stopped while a compile was kept leaves its object empty under its name (mcpp#1132): the
+    // compile is not served, and the one that runs in its place is kept.
+    Tmp t;
+    const auto store = t.dir / "store", work = t.dir / "work", build = work / "target";
+    write(store / "bin/g++", "compiler");
+    write(work / "src/a.cpp", "int a();");
+    const uc::Unit unit{{(store / "bin/g++").string(), "-MF", "obj/a.o.d", "-c", (work / "src/a.cpp").string(), "-o", "obj/a.o"},
+                        build, "obj/a.o", {}};
+    const auto compile = [&](uc::Cache& cache) {
+        write(build / "obj/a.o", "OBJECT");
+        write(build / "obj/a.o.d", std::format("obj/a.o: {}\n", (work / "src/a.cpp").generic_string()));
+        cache.keep(unit);
+    };
+    uc::Cache cache(t.dir / "cache", {store}, build);
+    compile(cache);
+    expect(fatal(cache.serve(unit)));
+    std::size_t cut = 0;
+    for (const auto& e : fs::recursive_directory_iterator(t.dir / "cache"))
+        if (e.path().filename() == "object") { std::ofstream(e.path(), std::ios::trunc); ++cut; }
+    expect(fatal(eq(cut, std::size_t{1})));
+    expect(!cache.serve(unit)) << "an empty object was placed";
+    compile(cache);
+    expect(cache.serve(unit)) << "the compile that took its place was not kept";
+    expect(eq(read(build / "obj/a.o"), std::string("OBJECT")));
+}};
+
 UTest an_importer_names_a_bmi_by_its_producer{"UnitCache/AnImporterNamesABmiByItsProducer", [] {
     // A GCC BMI is not the same bytes from one compile to the next: the importer's manifest names
     // it by the key of the compile that wrote it, so a BMI written again from the same inputs

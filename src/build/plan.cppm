@@ -512,10 +512,10 @@ struct BuildPlan {
     // Every package of the graph, as the report names it; the backend writes
     // the step record from it and from the statements it emits.
     std::vector<PlanPackage>        packages;
-    // Packages whose declared `[build] c_standard` the compiler does not apply,
-    // spelt `<package> (<standard>)`, in the order their first C unit appears.
-    // Filled only for cl.exe (W3b of the #693-#696 record) and reported once by
-    // the backend, so a declared value is never dropped without a word.
+    // Packages whose declared `[build] c_standard` the compiler has no level
+    // for, spelt `<package> (<standard>)`, in the order their first C unit
+    // appears. Filled only for cl.exe and reported once by the backend, so a
+    // declared value is never dropped without a word.
     std::vector<std::string>        cStandardsNotApplied;
     // Every package root of the graph, the root's first. The hermetic check
     // reads it on an isolated graph link: a package may add a package-relative
@@ -3090,12 +3090,11 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // so its value reaches its own units and no one else's. A package's own
     // C++ standard is applied in the same way (`apply_own_standards`).
     //
-    // cl.exe is left as it is. `/std:c11` and `/std:c17` also switch on the
-    // conforming preprocessor, and no CI row builds the index with cl, so the
-    // mapping waits for a measurement (W3b in the #693-#696 record). What cl
-    // does not apply is recorded here and reported once by the backend, rather
-    // than dropped in silence.
-    std::map<std::string, std::string, std::less<>> cStandardFlag;
+    // cl.exe has a level for C11 and for C17 and otherwise its default mode,
+    // which a package that declares none keeps (`msvc_c_level_words`). A level
+    // it does not have is recorded here and reported once by the backend,
+    // rather than dropped in silence.
+    std::map<std::string, std::vector<std::string>, std::less<>> cStandardFlag;
     std::map<std::string, std::string, std::less<>> cStandardNotApplied;
     {
         const auto& cd = mcpp::toolchain::dialect_for(tc);
@@ -3103,14 +3102,14 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         for (auto const& p : packages) {
             const auto& declared = p.manifest.buildConfig.cStandard;
             if (clDialect) {
-                if (!declared.empty())
-                    cStandardNotApplied[qualified_package_name(p.manifest)] = declared;
+                auto words = mcpp::toolchain::msvc_c_level_words(declared);
+                if (!words.empty()) cStandardFlag[qualified_package_name(p.manifest)] = std::move(words);
+                else if (!declared.empty()) cStandardNotApplied[qualified_package_name(p.manifest)] = declared;
                 continue;
             }
             const auto own = mcpp::manifest::effective_c_standard(declared);
             if (own == mcpp::manifest::kDefaultCStandard) continue;
-            cStandardFlag[qualified_package_name(p.manifest)] =
-                std::format("{}{}", cd.stdPrefix, own);
+            cStandardFlag[qualified_package_name(p.manifest)] = {std::format("{}{}", cd.stdPrefix, own)};
         }
     }
     std::set<std::string, std::less<>> cStandardNotAppliedSeen;
@@ -3120,7 +3119,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     auto apply_c_standard = [&](CompileUnit& cu) {
         if (cu.kind != mcpp::SourceKind::C) return;
         if (auto it = cStandardFlag.find(cu.packageName); it != cStandardFlag.end())
-            cu.packageCflags.push_back(it->second);
+            cu.packageCflags.append_range(it->second);
         if (auto it = cStandardNotApplied.find(cu.packageName);
             it != cStandardNotApplied.end()
             && cStandardNotAppliedSeen.insert(it->first).second)

@@ -295,6 +295,14 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             if (inst != ctx.plan.instanceDirs.end())
                 pa.bmiPathConvention += ";instance=" + inst->second;
         }
+        // A Clang BMI of an entry holds the headers its module read; one written before
+        // 2026.12.26.1 names them, in a project that may be gone (mcpp#1131).
+        if (pkgProvidesModule[idx] && !mcpp::toolchain::bmi_traits(*state.tc).headerTextFlag.empty())
+            pa.bmiPathConvention = "headers=held";
+        // cl.exe has a level for a declared C11 and none for a package that declares nothing,
+        // which `fill_package_config` keys alike.
+        if (mcpp::toolchain::dialect_for(*state.tc).id == "msvc")
+            pa.cflags.append_range(mcpp::toolchain::msvc_c_level_words(state.packages[idx].manifest.buildConfig.cStandard));
         // What `scope_lto` appended to this package's units is part of
         // their command, so it is part of the entry's identity.
         if (state.ltoWithheld.contains(qname)) {
@@ -557,16 +565,17 @@ static void serve_or_fill(PrepareState& state, BuildContext& ctx, std::size_t i,
                                   unitIdx.size()});
         return;       // no populate task; it is already cached
     }
-    // A valid entry that does not hold what we asked for means the
-    // entry and this build disagree about the layout under one key.
-    // After #344 that is unreachable; say so out loud if it ever
-    // happens again, because the alternative presentation is "the
+    // A valid entry that does not hold what we asked for: a machine
+    // that stopped while it was written left a file of it empty
+    // (mcpp#1132), or the entry and this build disagree about the
+    // layout under one key. After #344 the second is unreachable; say
+    // so out loud, because the alternative presentation is "the
     // cache silently never hits", and a cache that lies about its own
     // effectiveness went unnoticed for three months once already.
     if (!probe.layoutMismatch.empty()) {
         mcpp::diag::warning("build", std::format(
             "build cache entry for {}@{} [{}] does not contain the "
-            "artifacts this build needs ({} of {} missing, e.g. `{}`); "
+            "artifacts this build needs ({} of {} missing or cut short, e.g. `{}`); "
             "treating it as a miss. Run `mcpp cache verify` for details.",
             depName, depVer, key.keyHex,
             probe.layoutMismatch.size(),

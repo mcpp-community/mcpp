@@ -1926,7 +1926,7 @@ step6_publish_tool(PrepareState& state, HostToolCtx& ctx) {
             ctx.depName, ctx.toolName, staged.error().message));
     }
     cpEc = mcpp::libs::copy::mark_executable(ctx.binOut);
-    std::vector<std::string> published;
+    std::vector<std::string> published, programs{std::format("bin/{}", ctx.binOut.filename().string())};
     for (auto const& so : ctx.sharedObjects) {
         const auto into = ctx.binOut.parent_path() / so.filename();
         if (auto staged = mcpp::build::stage::stage_file(ctx.subOutputDir / so, into); !staged)
@@ -1934,10 +1934,11 @@ step6_publish_tool(PrepareState& state, HostToolCtx& ctx) {
                 "publishing host tool '{}:{}' failed: its shared library '{}': {}",
                 ctx.depName, ctx.toolName, so.filename().string(), staged.error().message));
         published.push_back(so.filename().string());
+        programs.push_back("bin/" + published.back());
     }
     mcpp::build::tool_store::record_shared_objects(ctx.entry, published);
     // A path package's tree, so that its superseded entries are collected.
-    mcpp::build::tool_store::write_entry(ctx.entry, ctx.key, tool_source_tree(state, ctx.depIdx));
+    mcpp::build::tool_store::write_entry(ctx.entry, ctx.key, programs, tool_source_tree(state, ctx.depIdx));
     state.usedCacheRecords.insert((ctx.entry / "entry.json").string());
     // The sub-build tree is large (protoc is several hundred
     // objects) and the key covers every input, so a hit never

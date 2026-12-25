@@ -493,6 +493,36 @@ int main() { f(); }
         expect(fatal(e2e::contains(s::text(r), "mspdbsrv") && e2e::contains(s::text(r), "/Z7"))) << "the refusal does not say why /Zi is refused and what to write: " << s::text(r);
         expect(fatal(!e2e::contains(s::text(r), "Compiling"))) << "the refusal came after compiling began: " << s::text(r);
     };
+    "a declared C level reaches cl.exe, and a word of the GNU drivers is named with its spelling"_test[s::msvc] = [] {
+        // mcpp#1131 items 4 to 6. A the C11 level a package declares compiles `_Generic` and `_Static_assert`,
+        // and the POSIX names of the Windows C library stay declared (undeclared, `strdup` returns an int and
+        // the program ends in the middle of its line); B `-include` and `-l` are named with what states the
+        // same, which C builds and links.
+        s::project p{{"mcpp.toml", ""},
+                     {"src/main.c", "#include <stdio.h>\n#include <string.h>\n#ifdef SOCKETS\nint __stdcall WSACleanup(void);\nstruct pair { int a; int b; };\n#endif\n"
+                                    "_Static_assert(sizeof(int) == 4, \"the size of an int\");\n"
+                                    "int main(void) {\n    char* text = strdup(_Generic(1, int: \"eleven\", default: \"other\"));\n"
+                                    "#ifdef SOCKETS\n    if (WSACleanup() == 0 || offsetof(struct pair, b) != 4) return 2;\n#endif\n"
+                                    "    return printf(\"level: %s %ld\\n\", text, (long)__STDC_VERSION__) < 0;\n}\n"}};
+        const auto manifest = [&](std::string_view more) {
+            p.write("mcpp.toml", std::format("[package]\nname    = \"level\"\nversion = \"0.1.0\"\n\n[toolchain]\nwindows = \"msvc@system\"\n\n[targets.level]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n[build]\nc_standard = \"c11\"\n{}", more));
+        };
+        manifest("");
+        auto r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        expect(fatal(e2e::contains(r.out, "level: eleven 201112"))) << "A: " << s::text(r);
+
+        manifest("cflags = [\"-DSOCKETS\", \"-include\", \"stddef.h\"]\nldflags = [\"-lws2_32\"]\n");
+        r = p.mcpp({"build"});
+        expect(fatal(failed(r))) << "B: the program built without its library: " << s::text(r);
+        for (const auto* said : {"cl.exe and link.exe ignore `-include stddef.h`, `-lws2_32` in the flags of level", "\"/FIstddef.h\"", "[runtime] libraries = [\"ws2_32\"]"})
+            expect(e2e::contains(s::text(r), said)) << "B: not said: " << said << "\n" << s::text(r);
+
+        manifest("cflags = [\"-DSOCKETS\"]\n\n[target.'cfg(compiler = \"msvc\")'.build]\ncflags = [\"/FIstddef.h\"]\n\n[runtime]\nlibraries = [\"ws2_32\"]\n");
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+        expect(e2e::contains(r.out, "level: eleven 201112") && s::lacks(s::text(r), "ignore `")) << "C: " << s::text(r);
+    };
     "970 msvc reads what a compile read and what it wrote in any language and code page"_test[s::msvc] = [] {
         // mcpp#970 (design 2026-11-19 §20): the headers a compile read come from cl.exe's
         // /sourceDependencies record, so an edit of a header rebuilds whatever the installed language

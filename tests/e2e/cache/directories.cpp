@@ -159,6 +159,57 @@ E2E directories{"directories", s::home_fixture, [] {
         expect(fatal(before == mtimes())) << "a current directory was rebuilt after clean --stale";
     };
 
+    "a directory the machine stopped under is built from the start, and one whose process was ended is not"_test = [] {
+        // mcpp#1132 (SPEC-011 §5.2). What was written in the seconds before the machine stopped lies
+        // empty under its name after the restart, with a current time, and the graph takes it for up
+        // to date. The statements a build leaves say how it ended: A of another boot, the machine stopped
+        // during it; B `ended` of another boot beside an empty object, in the seconds after it; C the same
+        // with every output whole, and D a statement of this boot, whose process was ended: nothing is
+        // built again.
+        s::project p{{"mcpp.toml", "[package]\nname    = \"stopped\"\nversion = \"0.1.0\"\n"},
+                     {"src/main.cpp", "int answer();\nint main() { return answer() == 42 ? 0 : 1; }\n"},
+                     {"src/answer.cpp", "int answer() { return 42; }\n"}};
+        build_ok(p.mcpp({"build"}), "the first build failed");
+        const auto statements = config_dir(p.dir()) / ".mcpp-running";
+        const auto write = [](const fs::path& file) { std::ofstream(file, std::ios::binary | std::ios::trunc); };
+        const auto left = [&] {
+            std::vector<std::string> found;
+            for (const auto& e : fs::directory_iterator(statements)) found.push_back(e.path().filename().string());
+            return found;
+        };
+        const auto here = left();
+        expect(fatal(here.size() == 1 && here.front().starts_with("ended."))) << "a build that is over leaves its boot: " << names(statements);
+        const auto empty_objects = [&] {
+            const auto objects = s::find_files(config_dir(p.dir()), R"(answer.*\.o(bj)?)");
+            expect(fatal(!objects.empty())) << "no object of src/answer.cpp";
+            for (const auto& o : objects) write(o);
+        };
+        constexpr std::string_view said = "the machine stopped during its last build, and nothing compiled there is reused";
+
+        empty_objects();                                                            // A
+        write(statements / "b00000000-0000-0000-0000-000000000000.1.0");
+        auto r = p.mcpp({"run"});
+        build_ok(r, "A: the build took an empty object for up to date");
+        expect(e2e::contains(s::text(r), said)) << "A: " << s::text(r);
+        expect(left() == here) << "A: the statement of the other boot is left: " << names(statements);
+
+        empty_objects();                                                            // B
+        write(statements / "ended.b00000000-0000-0000-0000-000000000000");
+        r = p.mcpp({"run"});
+        build_ok(r, "B: the build took an empty object for up to date");
+        expect(e2e::contains(s::text(r), said)) << "B: " << s::text(r);
+
+        const auto program = s::newest_file(p.at("target"), s::exe("stopped"));
+        expect(fatal(program.has_value()));
+        const auto linked = fs::last_write_time(*program);
+        write(statements / "ended.b00000000-0000-0000-0000-000000000000");          // C
+        write(statements / (here.front().substr(6) + ".1.0"));                      // D
+        r = p.mcpp({"run"});
+        build_ok(r, "C, D: the build failed");
+        expect(s::lacks(s::text(r), said) && fs::last_write_time(*program) == linked) << "C, D: built again: " << s::text(r);
+        expect(left() == here) << "C, D: a statement is left: " << names(statements);
+    };
+
     "935 two builds of one configuration"_test = [] {
         // mcpp#839: two builds of one configuration at once both succeed (the second waits for
         // the directory's lock), the result record is complete, and two configurations do not

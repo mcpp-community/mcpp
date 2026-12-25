@@ -430,9 +430,16 @@ std::expected<void, std::string> step2_resolve_base(PrepareState& state) {
 
     // A PACKAGE OF THE GRAPH (`step4b_apply_platform`): it supplies its layers
     // there, and nothing of it is the driver's. The statement is recorded, and
-    // said where the package is taken: it may give way to the graph's.
+    // said where the package is taken: it may give way to the graph's, which it
+    // may have done before this toolchain was resolved.
     if (row.address == tb::Address::Graph) {
         d.announce = false;
+        if (!state.graphBaseNotTaken.empty()) {
+            tc.base.form = tb::Form::Default;
+            tc.base.text.clear();
+            d.detail = state.graphBaseNotTaken;
+            d.cls = SourceClass::Managed;
+        }
         record_source(state, std::move(d));
         return {};
     }
@@ -538,14 +545,7 @@ std::expected<void, std::string> step2_resolve_base(PrepareState& state) {
     }
     if (row.address != tb::Address::GnuSysroot || stmt->form == tb::Form::Empty) {
         // The empty form, and a package on a row whose SDK resolves its own
-        // system: accepted as they always were, and stated. One of a row whose
-        // system is the graph's may have given way in it already.
-        if (!state.graphBaseNotTaken.empty()) {
-            tc.base.form = tb::Form::Default;
-            tc.base.text.clear();
-            d.detail = state.graphBaseNotTaken;
-            d.cls = SourceClass::Managed;
-        }
+        // system: accepted as they always were, and stated.
         record_source(state, std::move(d));
         return {};
     }

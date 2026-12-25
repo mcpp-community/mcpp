@@ -40,6 +40,7 @@ import mcpp.build.ninja;
 import mcpp.buildopt.keep;
 import mcpp.build.dirlock;     // the build directory's lock (mcpp#839)
 import mcpp.build.graph_engine; // the engine a graph names (2026-11-12 §17)
+import mcpp.build.stopped;      // a machine that stopped during a build (mcpp#1132)
 import mcpplibs.os.process;      // the identity of this invocation (its protocol directory)
 import mcpplibs.os.fs;           // the budget's slot locks (SPEC-017 O11)
 import mcpplibs.os.machine;      // the machine a run records (SPEC-017 P12.4)
@@ -2284,11 +2285,10 @@ export int run_build_plan(BuildContext& ctx, bool no_cache,
         // reads to tell that the compiler or the base changed, and without them
         // it would reuse what another compiler built in this directory.
         std::error_code ec;
-        const std::string lock(mcpp::build::dirlock::kLockName);
         for (auto const& e : std::filesystem::directory_iterator(ctx.outputDir, ec)) {
             const auto name = e.path().filename().string();
             if (name == "lineage" || name == "toolchain" || name == "fingerprint" || name == "uses.list"
-                || name == lock || name == lock + ".owner")
+                || mcpp::build::dirlock::of_holds(name))
                 continue;
             std::error_code rec;
             std::filesystem::remove_all(e.path(), rec);
@@ -3293,6 +3293,11 @@ admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
     const std::filesystem::path outputDir(e.outputDir);
     if (!e.fingerprint.empty() && outputDir.filename().string() != e.fingerprint)
         return std::unexpected("the recorded build directory is not the one for this fingerprint");
+
+    // What a machine that stopped during a build leaves is taken for up to date by the graph
+    // (mcpp#1132); the full path empties the directory.
+    if (mcpp::build::stopped::under(outputDir))
+        return std::unexpected("the machine stopped during the last build of this directory");
 
     std::error_code ec;
     const bool testGraph = ask.graphFile != "build.ninja";

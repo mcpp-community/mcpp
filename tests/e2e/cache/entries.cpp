@@ -461,6 +461,57 @@ E2E entries{"entries", s::home_fixture, [] {
         expect(s::no_line(s::text(r), R"(cache: \S*(upper|lower) 0\.1\.0 not served)")) << "an entry filled against its interfaces was not served\n" << s::text(r);
     };
 
+    "an entry of a module serves where the headers it was compiled with are gone"_test[s::llvm] = [] {
+        // mcpp#1131 item 1 (SPEC-001 §10.4 item 8). A Clang interface names the headers its module
+        // read, and an importer that emits an inline function of one with debug information opens the
+        // file. The package lies in the first project's own store, and the entry that project filled
+        // serves the second one after the first is removed.
+        s::own_home(s::home::inherited);
+        const auto tmp = s::case_dir();
+        s::project(tmp / "index", {{"pkgs/p/point.lua", descriptor("point", "a module over a header", "src/point.cppm", false)}});
+        const auto tree = [&](std::string_view name) {
+            return s::project(tmp / name, {{"mcpp.toml", consumer("app", "0.1.0", tmp / "index", "\"local-dev.point\" = \"1.0.0\"")},
+                                           {"src/main.cpp", "import point;\nint main() {\n    Point p{1, 1};\n    return inside(&p) ? 0 : 1;\n}\n"},
+                                           {".mcpp/.xlings/data/xpkgs/local-dev.point/1.0.0/src/point.h", "#pragma once\nstruct Point { int x, y; };\ninline int inside(const Point* p) { return p->x > 0 && p->y > 0; }\n"},
+                                           {".mcpp/.xlings/data/xpkgs/local-dev.point/1.0.0/src/point.cppm", "module;\n#include \"point.h\"\nexport module point;\nexport using ::Point;\nexport using ::inside;\n"}});
+        };
+        const auto toolchain = "llvm@" + s::llvm_version();
+        auto r = tree("first").mcpp({"run", "--toolchain", toolchain});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        fs::remove_all(tmp / "first");
+        r = tree("second").mcpp({"run", "--toolchain", toolchain});
+        expect(fatal(e2e::succeeded(r))) << "the entry needed a file of the first project\n" << s::text(r);
+        expect(s::has_line(s::text(r), R"(Cached local-dev\.point v1\.0\.0)")) << "the second project did not take the entry\n" << s::text(r);
+    };
+
+    "an entry whose file was cut short is made again"_test[s::gcc] = [] {
+        // mcpp#1132 (SPEC-011 §5.2, item 4). A machine that stopped while an entry was written leaves
+        // an empty file under its name. A second project over the same package compiles it again, with a
+        // word of why, and the entry it writes serves the third.
+        s::own_home(s::home::inherited);
+        const auto tmp = s::case_dir();
+        s::project(tmp / "lib", {{"mcpp.toml", "[package]\nname = \"seven\"\nversion = \"0.1.0\"\n\n[targets.seven]\nkind = \"lib\"\n"},
+                                 {"src/seven.cppm", "export module seven;\nexport int seven_v();\n"},
+                                 {"src/seven.cpp", "module seven;\nint seven_v() { return 7; }\n"}});
+        const auto app = [&](std::string_view name) {
+            return s::project(tmp / name, {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nseven = { path = \"../lib\" }\n"},
+                                           {"src/main.cpp", "import seven;\nint main() { return seven_v() == 7 ? 0 : 1; }\n"}});
+        };
+        auto r = app("one").mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto entries = s::glob(s::case_home(s::home::inherited) / "build-cache/v1/pkg", "*/*seven@0.1.0+path.*/*");
+        expect(fatal(entries.size() == 1)) << "one entry was expected\n" << s::text(r);
+        const auto objects = s::find_files(entries.front() / "obj", R"(.*\.o)");
+        expect(fatal(!objects.empty())) << "the entry holds no object";
+        for (const auto& f : objects) std::ofstream(f, std::ios::binary | std::ios::trunc);
+        r = app("two").mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "an object with nothing in it was used\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "missing or cut short")) << s::text(r);
+        r = app("three").mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), R"(Cached \S*seven v0\.1\.0)")) << "the entry was not written again\n" << s::text(r);
+    };
+
     "1029 an unused std module is collected by age"_test = [] {
         // mcpp#874: `cache prune --older-than` and `cache gc --older-than` collect a std module
         // unused for 3 days and keep one used now; `cache gc --max-size 0` keeps std modules.

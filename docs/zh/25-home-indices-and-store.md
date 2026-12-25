@@ -246,6 +246,19 @@ locator 在本地校验成功后、获取资源之前保存。离线缺资源或
 文件系统、描述符耗尽 —— 立即以 `[lock-unavailable]` 被拒绝，并给出系统的原因与补救：等待不会
 结束。已完整的标准库模块不加锁即可读取。契约见 [SPEC-011](../specs/concurrency.md)。
 
+### 机器在构建期间停止之后（2026.12.26.1+）
+
+断电或系统崩溃使最后几秒写出的文件以其名字存在而内容为空。构建在其配置的目录中陈述它所在的那次启动，
+下一次构建据此区分两种结束：被结束的进程写出的文件是完整的，它的目录继续使用；机器停止时则不是，该目录
+被清空并重新构建，由一行说明：
+
+```
+Replaced target/x86_64-linux-gnu/d1c5a2f07b3e4c68 (41.2 MiB): the machine stopped during its last build, and nothing compiled there is reused
+```
+
+依赖与未改变的单元由 home 的缓存提供。缓存的条目陈述其文件的大小，文件缺失或被截短的条目重新生成。
+不需要 `mcpp clean`。
+
 ## 2. 刷新索引
 
 mcpp 所有的索引被拉取到它旁边的暂存目录，在那里按其声明的下限（`index.toml` 的 `min_mcpp`）检查，只有当前 mcpp

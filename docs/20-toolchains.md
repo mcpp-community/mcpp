@@ -860,6 +860,22 @@ English resources are installed. A character the console's code page cannot
 represent arrives as `?` from cl.exe itself; a console in UTF-8
 (`chcp 65001`) keeps every character.
 
+**Words of the GNU drivers** *(2026.12.26.1+)*. A package's flags reach the
+compiler as they are written, and cl.exe and link.exe ignore a word they do not
+know and go on without the header or the library it named. mcpp warns of such a
+word with the package that states it and with what states the same
+(`build/msvc-foreign-word`): `-l<name>` is `[runtime] libraries`, `-L<dir>` is
+`[runtime] link_library_dirs`, both for every linker, and `-include <file>` is
+cl.exe's `/FI<file>`, stated for that compiler:
+
+```toml
+[target.'cfg(compiler = "msvc")'.build]
+cxxflags = ["/FIcstdlib"]
+
+[target.'cfg(not(compiler = "msvc"))'.build]
+cxxflags = ["-include", "cstdlib"]
+```
+
 **The Windows SDK follows the origin**, because the two origins answer
 different questions and so must the SDK:
 

@@ -237,6 +237,22 @@ std::optional<CrtWordVerdict> check_crt_word(std::string_view word,
 std::optional<std::string> check_shared_pdb_word(std::string_view word,
                                                  std::string_view key);
 
+// WHAT STATES A GNU DRIVER'S WORD TO cl.exe AND link.exe (mcpp#1131). A package's words reach the
+// compiler as they are written (SPEC-004 §8), and both programs ignore one they do not know with a
+// warning of their own: the build went on without the header or the library it named. `next` is
+// the word after it, which is the argument of `-include`. Nothing for every other word.
+struct ForeignWord {
+    std::string word;      // as it is written, its argument with it
+    std::string instead;   // what states the same there
+};
+std::optional<ForeignWord> foreign_to_msvc(std::string_view word, std::string_view next);
+
+// The words that give cl.exe the C level a package declares, none where it has no such level: it
+// has `/std:c11` and `/std:c17`, whose features (`_Generic`, `_Static_assert`) its default mode
+// refuses (mcpp#1131). Either defines `__STDC__`, by which the Windows C library hides the POSIX
+// names it declares in the default mode (`strdup`, `fileno`); the second word keeps them.
+std::vector<std::string> msvc_c_level_words(std::string_view level);
+
 // The two dialect rows, reachable without a Toolchain. Exposed so the MSVC
 // row — which no build reaches until the cl.exe backend lands — can still be
 // unit-tested, and so callers that already know the shape they want (the
@@ -383,6 +399,27 @@ std::string std_flag_for(const CommandDialect& d,
         return "/std:c++latest";
     }
     return std::format("{}{}", d.stdPrefix, canonical);
+}
+
+std::optional<ForeignWord> foreign_to_msvc(std::string_view word, std::string_view next) {
+    if (word == "-include" && !next.empty())
+        return ForeignWord{std::format("{} {}", word, next),
+                           std::format("\"/FI{}\" in [target.'cfg(compiler = \"msvc\")'.build]", next)};
+    if (word.size() < 3 || (!word.starts_with("-l") && !word.starts_with("-L"))) return std::nullopt;
+    // link.exe's own words, which take either dash and either case.
+    std::string own(word.substr(1));
+    std::ranges::transform(own, own.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    if (own.starts_with("LIBPATH:") || own.starts_with("LTCG") || own.starts_with("LARGEADDRESSAWARE"))
+        return std::nullopt;
+    return ForeignWord{std::string(word), std::format("[runtime] {} = [\"{}\"]",
+                                                      word[1] == 'l' ? "libraries" : "link_library_dirs", word.substr(2))};
+}
+
+std::vector<std::string> msvc_c_level_words(std::string_view level) {
+    const bool eleven = level == "c11" || level == "gnu11";
+    const bool seventeen = level == "c17" || level == "gnu17" || level == "c18" || level == "gnu18";
+    if (!eleven && !seventeen) return {};
+    return {eleven ? "/std:c11" : "/std:c17", "/D_CRT_DECLARE_NONSTDC_NAMES=1"};
 }
 
 std::optional<std::string> check_shared_pdb_word(std::string_view word,

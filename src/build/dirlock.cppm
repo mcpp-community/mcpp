@@ -78,6 +78,10 @@ acquire_plan(const std::filesystem::path& outputDir, const std::filesystem::path
 std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
 acquire(const std::filesystem::path& outputDir);
 
+// Whether a file or directory of this name, directly in a configuration's directory, belongs to
+// its holds: a renewal of the directory keeps it.
+bool of_holds(std::string_view name);
+
 // A lock not taken, as a refusal: its code recorded (lock-wait-exceeded,
 // lock-unavailable) and the sentence that names the lock, the cause and the
 // remedy, with the token.
@@ -90,6 +94,8 @@ std::chrono::milliseconds waited();
 } // namespace mcpp::build::dirlock
 
 module :private;
+
+import mcpp.build.stopped;
 
 namespace mcpp::build::dirlock {
 
@@ -134,6 +140,20 @@ acquire(const std::filesystem::path& outputDir) {
     return acquire(outputDir, false);
 }
 
+bool of_holds(std::string_view name) {
+    return name == kLockName || name == std::format("{}.owner", kLockName) || name == stopped::kDirName;
+}
+
+namespace {
+// A hold of a configuration's directory: its lock, and the statement that it is written in this
+// boot of the machine (mcpp.build.stopped), taken back before the lock is.
+struct Hold {
+    mcpp::home::FileLock lock;
+    stopped::Statement   statement;
+    Hold(mcpp::home::FileLock l, const std::filesystem::path& outputDir) : lock(std::move(l)), statement(outputDir) {}
+};
+}  // namespace
+
 std::expected<std::shared_ptr<mcpp::home::FileLock>, mcpp::home::LockFailure>
 acquire(const std::filesystem::path& outputDir, bool shared) {
     // A process that holds the directory exclusively holds it for a shared
@@ -163,7 +183,11 @@ acquire(const std::filesystem::path& outputDir, bool shared) {
         held()[key] = sharedHold;
         return sharedHold;
     }
-    auto held_ = std::make_shared<mcpp::home::FileLock>(std::move(*lock));
+    // Alone here: what an earlier hold left is of a process that was ended, or says that the
+    // machine stopped, which the directory's renewal answers.
+    if (!shared && !stopped::under(outputDir)) stopped::settle(outputDir);
+    auto hold = std::make_shared<Hold>(std::move(*lock), outputDir);
+    std::shared_ptr<mcpp::home::FileLock> held_(hold, &hold->lock);
     held()[shared ? sharedKey : key] = held_;
     return held_;
 }

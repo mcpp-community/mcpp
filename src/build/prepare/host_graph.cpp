@@ -59,6 +59,7 @@ import mcpp.ui;
 import mcpp.version;
 import mcpp.invocation;
 import mcpp.libs.copy;
+import mcpp.libs.entry_sizes;
 
 namespace mcpp::build {
 
@@ -1352,9 +1353,10 @@ ensure_build_programs(PrepareState& state, const std::vector<std::size_t>& packa
         for (auto const& p : programs) collect_header_usage(state, p.index, p.source, headers);
         for (auto const& p : programs) {
             auto it = record.find(p.member);
+            // A program under its name with nothing in it was linked while the machine stopped (mcpp#1132).
             bool current = it != record.end() && it->is_object()
                 && it->value("identity", std::string{}) == p.identity
-                && fs::exists(it->value("binary", std::string{}), ec);
+                && mcpp::libs::entry_sizes::damaged(dir, std::vector{it->value("binary", std::string{})}).empty();
             // AND WHAT ITS COMPILE READ (§3.2): a header the program includes
             // is no package's, so the prediction above cannot name it.
             auto reads = current ? reads_of_row(*it) : std::nullopt;

@@ -151,6 +151,7 @@ module :private;
 
 import mcpp.toolchain.fingerprint;
 import mcpp.libs.copy;
+import mcpp.libs.entry_sizes;
 
 namespace mcpp::build::unit_cache {
 
@@ -174,6 +175,18 @@ bool place(const fs::path& from, const fs::path& to) {
     fs::rename(tmp, to, ec);
     if (ec) fs::remove(tmp, ec);
     return !ec;
+}
+
+// Whether a kept compile holds the outputs it was kept with; one that does not was written while
+// the machine stopped (mcpp#1132), and is removed so that this compile takes its place.
+bool whole(const fs::path& kept) {
+    std::error_code ec;
+    std::vector<std::string> files{"object"};
+    for (const auto* name : {"bmi", "depfile", "dwo"})
+        if (fs::exists(kept / name, ec)) files.emplace_back(name);
+    if (mcpp::libs::entry_sizes::damaged(kept, files).empty()) return true;
+    fs::remove_all(kept, ec);
+    return false;
 }
 
 std::string normal(const fs::path& base, const fs::path& p) {
@@ -530,6 +543,7 @@ bool Cache::serve(const Unit& u) {
         }
         if (!holds || !any) continue;
         const auto out = m.path();
+        if (!whole(out)) continue;
         // Asked before a hit places the BMI where the attempt writes it.
         const bool undecided = !u.bmi.empty() && !u.placeBmi.empty()
             && publication_undecided(u.bmi.is_absolute() ? u.bmi : u.cwd / u.bmi,
@@ -646,6 +660,7 @@ void Cache::keep(const Unit& u) {
         dwo.replace_extension(".dwo");
         if (fs::exists(dwo, ec)) ec = mcpp::libs::copy::file(dwo, staging / "dwo"), ok = !ec;
     }
+    if (ok) mcpp::libs::entry_sizes::state(staging, std::vector<std::string>{"object", "bmi", "depfile", "dwo"});
     // Published whole by one rename; a compile of the same key that got there first wins.
     if (ok) fs::rename(staging, entry / name, ec);
     if (!ok || ec) fs::remove_all(staging, ec);

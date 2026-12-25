@@ -732,6 +732,19 @@ staging 成 `.ifc` BMI，用 `/interface /TP /ifcOutput` 编译 `.cppm` 模块
 装有英文资源时 `VSLANG=1033` 得到英文诊断。控制台代码页不能表示的字符由 cl.exe 自己写成 `?`；UTF-8 控制台
 （`chcp 65001`）保留全部字符。
 
+**GNU 驱动的词** *（2026.12.26.1+）*。包的编译参数按书写原样到达编译器；cl.exe 与 link.exe 忽略它们不认识的词，
+并在缺少该词所指的头文件或库的情况下继续。mcpp 对这样的词给出警告（`build/msvc-foreign-word`），指出陈述它的包
+与同义的写法：`-l<name>` 是 `[runtime] libraries`，`-L<dir>` 是 `[runtime] link_library_dirs`，二者对每个
+链接器成立；`-include <file>` 是 cl.exe 的 `/FI<file>`，只对该编译器陈述：
+
+```toml
+[target.'cfg(compiler = "msvc")'.build]
+cxxflags = ["/FIcstdlib"]
+
+[target.'cfg(not(compiler = "msvc"))'.build]
+cxxflags = ["-include", "cstdlib"]
+```
+
 **Windows SDK 跟随来源走**，因为两种来源回答的是不同的问题，SDK 的选定
 也必须如此：
 
@@ -759,7 +772,8 @@ staging 成 `.ifc` BMI，用 `/interface /TP /ifcOutput` 编译 `.cppm` 模块
 它是一条**兼容性下限声明**，而不是 Linux 上 `glibc@2.39` 那种载荷绑定——
 `ucrtbase.dll` 是 Windows 组件，mcpp 既不分发也不替换它。
 
-**CRT 模型。** 默认是 `/MD`(host-coupled)；下面两者中任意一个都会选中
+**CRT 模型。** 默认是 `/MD`，工具集自己的可再发行组件放在产物旁边（`toolchain-coupled`——完整的模型见下文
+[在 MSVC 运行时上](#在-msvc-运行时上)，对 `cl` 与此 ABI 上的 clang++ 同样适用）；下面两者中任意一个都会选中
 `/MT`：
 
 ```toml

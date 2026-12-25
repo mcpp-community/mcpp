@@ -487,6 +487,13 @@ struct BmiTraits {
     // (measured: an inline function of an edited module kept its old value). GCC's mapper names
     // the imports; cl.exe's compiles are not cached.
     std::string_view moduleFileDepsFlag;    // "" | " -fmodule-file-deps" | ""
+    // Added where a BMI is kept for other builds (a package's entry in the shared cache): the BMI
+    // holds the text of the headers its module read. Clang's names a header by its path and opens
+    // it where an importer emits an inline function of it with debug information: "cannot open
+    // file" once the project whose store held the header was gone (mcpp#1131). Measured with
+    // 23.1.3 over <vector>, <map>, <format> and <regex>: 7.6 % more of the BMI's size, and no
+    // difference in time. GCC's names a header for diagnostics alone.
+    std::string_view headerTextFlag;        // "" | " -Xclang -fmodules-embed-all-files" | ""
     // How this compiler is TOLD that a translation unit is a module interface.
     // Emitted UNCONDITIONALLY on every module compile — mcpp never asks
     // "does this driver recognize this extension?".
@@ -812,6 +819,7 @@ BmiTraits bmi_traits(const Toolchain& tc) {
             .moduleOutputPrefix = " -fmodule-output=",
             .bmiSearchPrefix = " -fprebuilt-module-path=",
             .moduleFileDepsFlag = " -fmodule-file-deps",
+            .headerTextFlag = " -Xclang -fmodules-embed-all-files",
             .moduleInterfaceLangFlag = " -x c++-module",
             .moduleImplLangFlag = " -x c++",
             .moduleImplPartitionLangFlag = " -x c++-module",

@@ -340,6 +340,23 @@ reason and a remedy: waiting would not end. A standard library module that is
 complete is read without its lock. The contract is
 [SPEC-011](specs/concurrency.md).
 
+### After the machine stopped during a build (2026.12.26.1+)
+
+A power cut or a crash of the system leaves the files written in the last
+seconds empty under their names. A build states in its configuration's directory
+the boot of the machine it runs in, and the next build tells the two ends apart:
+a process that was ended wrote whole files, and its directory is continued; a
+machine that stopped did not, and the directory is emptied and built again, which
+one line says:
+
+```
+Replaced target/x86_64-linux-gnu/d1c5a2f07b3e4c68 (41.2 MiB): the machine stopped during its last build, and nothing compiled there is reused
+```
+
+Dependencies and unchanged units come back from the caches of the home. An entry
+of a cache states the size of its files, and one whose files are missing or cut
+short is made again. No `mcpp clean` is needed.
+
 ## 2. Refreshing an index
 
 An index mcpp owns is fetched into a staging directory beside it, checked there

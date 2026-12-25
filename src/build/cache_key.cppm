@@ -257,8 +257,9 @@ struct PackageAxes {
     // wrong cache hit. Cheap to close now.
     std::vector<std::string> moduleExtensions;
     // How a BMI this package writes spells the paths of the modules it
-    // imports — set by the caller only for a package that provides a module
-    // under a compiler whose BMIs record those paths (GCC), empty otherwise.
+    // imports (GCC), and whether it holds the headers it read (Clang,
+    // `BmiTraits::headerTextFlag`) — set by the caller only for a package
+    // that provides a module, empty otherwise.
     //
     // GCC writes into a BMI the path of each module it imports as the
     // compile's mapper spelt it, and an importer looks for an INDIRECT import

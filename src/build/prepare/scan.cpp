@@ -709,6 +709,42 @@ step11_msvc_crt_word_check(PrepareState& state) {
     return {};
 }
 
+// The words of a package's flags that cl.exe or link.exe does not know and another spelling
+// states, each once.
+static std::vector<mcpp::toolchain::ForeignWord> words_foreign_to_msvc(const mcpp::manifest::BuildConfig& build) {
+    std::vector<std::string> words = mcpp::manifest::flag_words(build.cflags);
+    words.append_range(mcpp::manifest::flag_words(build.cxxflags));
+    words.append_range(mcpp::manifest::flag_words(build.ldflags));
+    for (auto const& own : build.globFlags) {
+        words.append_range(mcpp::manifest::flag_words(own.cflags));
+        words.append_range(mcpp::manifest::flag_words(own.cxxflags));
+    }
+    std::vector<mcpp::toolchain::ForeignWord> out;
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        auto word = mcpp::toolchain::foreign_to_msvc(words[i], i + 1 < words.size() ? words[i + 1] : std::string());
+        if (word && std::ranges::none_of(out, [&](auto const& said) { return said.word == word->word; }))
+            out.push_back(std::move(*word));
+    }
+    return out;
+}
+
+// cl.exe and link.exe say only that they ignore such a word (D9002, LNK4044) and go on without the
+// header or the library it named (mcpp#1131): the package and what states the same are said here.
+static void step11_words_foreign_to_msvc(const PrepareState& state) {
+    if (mcpp::toolchain::dialect_for(*state.tc).id != "msvc") return;
+    for (auto const& pkg : state.packages) {
+        std::string words, instead;
+        for (auto const& w : words_foreign_to_msvc(pkg.manifest.buildConfig)) {
+            words += std::format("{}`{}`", words.empty() ? "" : ", ", w.word);
+            instead += std::format("{}`{}`: {}", instead.empty() ? "" : "; ", w.word, w.instead);
+        }
+        if (!words.empty())
+            mcpp::diag::notice(mcpp::diag::Severity::Warning, "build/msvc-foreign-word", pkg.manifest.package.name,
+                               std::format("cl.exe and link.exe ignore {} in the flags of {}", words, pkg.manifest.package.name),
+                               instead);
+    }
+}
+
 static std::expected<void, std::string>
 step11_package_std_module_source(PrepareState& state) {
     // A standard library that came from a PACKAGE brings its own module
@@ -1543,6 +1579,7 @@ std::expected<void, std::string> phase11_scan(PrepareState& state) {
 
     if (auto r = step11_msvc_crt_word_check(state); !r)
         return std::unexpected(r.error());
+    step11_words_foreign_to_msvc(state);
 
     if (auto r = step11_package_std_module_source(state); !r)
         return std::unexpected(r.error());

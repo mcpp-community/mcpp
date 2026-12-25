@@ -243,6 +243,30 @@ UTest zi_zi_and_fs_are_refused_other_words_pass{"CheckSharedPdbWord/ZiZIAndFSAre
         expect(!(check_shared_pdb_word(word, "[build] cxxflags").has_value())) << word;
 }};
 
+// mcpp#1131: the words cl.exe and link.exe ignore, with what states the same.
+UTest a_word_of_the_gnu_drivers_is_named_with_its_spelling{"ForeignToMsvc/AWordOfTheGnuDriversIsNamedWithItsSpelling", [] {
+    const auto forced = foreign_to_msvc("-include", "cstdlib");
+    expect(fatal(forced.has_value()));
+    expect(eq(forced->word, "-include cstdlib"));
+    expect(ne(forced->instead.find("/FIcstdlib"), std::string::npos)) << forced->instead;
+    const auto library = foreign_to_msvc("-lws2_32", "");
+    expect(fatal(library.has_value()));
+    expect(eq(library->instead, "[runtime] libraries = [\"ws2_32\"]"));
+    const auto directory = foreign_to_msvc("-Llib", "");
+    expect(fatal(directory.has_value()));
+    expect(eq(directory->instead, "[runtime] link_library_dirs = [\"lib\"]"));
+    // Their own words, with either dash and in either case, and a word that names nothing.
+    for (auto* word : {"-LIBPATH:lib", "/LIBPATH:lib", "-libpath:lib", "-LTCG", "-ltcg:off", "-LARGEADDRESSAWARE", "-l", "-L", "-O2", "/FIx"})
+        expect(!foreign_to_msvc(word, "next").has_value()) << word;
+    expect(!foreign_to_msvc("-include", "").has_value());
+}};
+
+UTest a_declared_c_level_is_cls_own_where_it_has_one{"MsvcCLevel/ADeclaredCLevelIsClsOwnWhereItHasOne", [] {
+    for (auto* level : {"c11", "gnu11"}) expect(eq(msvc_c_level_words(level).front(), "/std:c11")) << level;
+    for (auto* level : {"c17", "gnu17", "c18", "gnu18"}) expect(eq(msvc_c_level_words(level).front(), "/std:c17")) << level;
+    for (auto* level : {"", "c89", "c99", "gnu99", "c23"}) expect(msvc_c_level_words(level).empty()) << level;
+}};
+
 // D3: a free-form CRT word is always a second statement once the model is
 // resolved for every MSVC-ABI row.
 UTest agreeing_word_is_redundant_contradicting_word_is_refused{"CheckCrtWord/AgreeingWordIsRedundantContradictingWordIsRefused", [] {

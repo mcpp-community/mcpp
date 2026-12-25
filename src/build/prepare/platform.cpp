@@ -1695,6 +1695,7 @@ void step13_platform_statement(PrepareState& state) {
     auto& P = state.platform;
     std::vector<std::string> conflicts;
     P.fields = platform_statement(state, &conflicts);
+    if (!state.overrides.library_package) mcpp::platform::drop_interface_program(P.fields);
     for (auto const& c : conflicts) mcpp::diag::warning("platform/artifact-name", c);
     P.flags = mcpp::platform::evaluate_flags(P.fields, matcher(platform_cfg_context(state)));
 }

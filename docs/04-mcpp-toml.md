@@ -922,9 +922,14 @@ never reaches a dependency: a dependency that declares `gnu11` compiles at
 compiles at `c11` there. C++ units receive no C standard. The value is part of
 the package's build key, so the dependency's cached objects serve every consumer.
 
-`cl.exe` compiles C in its default mode and receives no C standard from mcpp.
-When a package in the build declares one, the build reports in one line each
-package whose declared standard was not applied.
+`cl.exe` has levels for C11 and C17 *(mcpp 2026.12.26.1+)*: a package that
+declares `c11` or `gnu11` compiles its C units with `/std:c11`, one that declares
+`c17` or `gnu17` with `/std:c17`, and the POSIX names the Windows C library
+declares in the default mode (`strdup`, `fileno`) stay declared. A package that
+declares no level compiles in cl.exe's default mode, and one that declares another
+(`c99`) is named by the build in one line, because cl.exe has no such level. C11
+atomics are cl.exe's own switch (`/experimental:c11atomics`), which the package
+states.
 
 Before mcpp 2026.9.26.1 the root package's value reached every C unit in the
 graph, and a dependency's own declaration was read, hashed into its cache key

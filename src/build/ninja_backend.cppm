@@ -2610,6 +2610,10 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // and it takes `$module_output` per edge instead.
     const std::string module_output_flag = traits.needsExplicitModuleOutput
         ? std::string(traits.moduleOutputPrefix) + "$bmi_out" : "";
+    // A BMI kept for other builds holds the headers its module read (BmiTraits::headerTextFlag).
+    const auto header_text_of = [&](const mcpp::build::CompileUnit& cu) {
+        return cu.fillsCache ? traits.headerTextFlag : std::string_view();
+    };
     append("rule cxx_module\n");
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         const std::string payload = " $local_includes";
@@ -2708,7 +2712,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             const std::string payload = " $local_includes";
             append(std::format(
-                "  command = {}{}$cxx{} $cxxflags $unit_cxxflags{}{} {}$in {}$out\n",
+                "  command = {}{}$cxx{} $cxxflags $unit_cxxflags{} $header_text{} {}$in {}$out\n",
                 win_depfile_filter, bmi_keeping_prefix("$out"), rsp_ref(payload), traits.bmiOnlyFlags,
                 module_src_flags, mmd_flag, dial.outputObjPrefix));
             append_rspfile(payload);
@@ -2716,7 +2720,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         } else {
             append(std::format(
                 "  command = "
-                "{}$cxx $local_includes $cxxflags $unit_cxxflags{}{} {}$in {}$out\n",
+                "{}$cxx $local_includes $cxxflags $unit_cxxflags{} $header_text{} {}$in {}$out\n",
                 bmi_keeping_prefix("$out"), traits.bmiOnlyFlags, module_src_flags, mmd_flag,
                 dial.outputObjPrefix));
             append_cxx_deps();
@@ -3426,8 +3430,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                 ? traits.moduleImplPartitionLangFlag
                 : traits.moduleInterfaceLangFlag);
         if (traits.needsExplicitModuleOutput)
-            v += std::format("  module_output ={}{}\n", traits.moduleOutputPrefix,
-                             unit_bmi(cu));
+            v += std::format("  module_output ={}{}{}\n", traits.moduleOutputPrefix, unit_bmi(cu),
+                             header_text_of(cu));
         return v;
     };
 
@@ -3870,7 +3874,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                     // record for each. They are otherwise INDEPENDENT — the
                     // object edge does not wait for the BMI edge, which is what
                     // lets codegen drift behind the front of the graph.
-                    auto edge = [&](std::string_view rule, const std::string& out) {
+                    auto edge = [&](std::string_view rule, const std::string& out, const std::string& own) {
                         std::string e = std::format("build {} : {} {} | {}",
                                                     out, rule,
                                                     escape_ninja_path(cu.source),
@@ -3882,10 +3886,10 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                         if (cu.trackSystemHeaders) e += "  mmd = -MD\n";
                         if (auto fl = unit_cxx_flags(cu); !fl.empty())
                             e += "  unit_cxxflags =" + fl + "\n";
-                        append(std::move(e));
+                        append(e + own);
                     };
-                    edge("cxx_precompile",    bmi + with_absolute(bmi));
-                    edge("cxx_module_object", obj);
+                    edge("cxx_precompile",    bmi + with_absolute(bmi), std::format("  header_text ={}\n", header_text_of(cu)));
+                    edge("cxx_module_object", obj, {});
                     continue;
                 }
             }
@@ -5432,9 +5436,8 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     for (auto const& w : flags.runtimeWarnings)
         mcpp::diag::warning("build/runtime-placement", w);
 
-    // A declared C standard the compiler does not apply is said once, never
-    // dropped without a word (#695, W3b): cl.exe compiles C in its default
-    // mode, and mapping `c_standard` onto `/std:` waits for a measurement.
+    // A declared C standard the compiler has no level for is said once, never
+    // dropped without a word (#695): cl.exe has C11's and C17's.
     if (!plan.cStandardsNotApplied.empty()) {
         std::string list;
         const std::size_t shown = std::min<std::size_t>(plan.cStandardsNotApplied.size(), 4);
@@ -5445,8 +5448,8 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
         if (plan.cStandardsNotApplied.size() > shown)
             list += std::format(" and {} more", plan.cStandardsNotApplied.size() - shown);
         mcpp::diag::warning("build", std::format(
-            "c_standard: cl.exe compiles C in its default mode and does not apply "
-            "the C standard {} package{} declare{}: {}",
+            "c_standard: cl.exe has levels for C11 and C17 and compiles C in its default mode "
+            "otherwise, which does not apply the C standard {} package{} declare{}: {}",
             plan.cStandardsNotApplied.size(),
             plan.cStandardsNotApplied.size() == 1 ? "" : "s",
             plan.cStandardsNotApplied.size() == 1 ? "s" : "",

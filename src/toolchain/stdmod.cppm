@@ -110,6 +110,7 @@ std::expected<StdModuleDescription, StdModError> describe_std_module(
 module :private;
 
 import mcpp.home.files;   // mark_used, FileLock
+import mcpp.libs.entry_sizes;
 import mcpp.build.dirlock;
 import mcpp.ui;
 import nlohmann.json;
@@ -538,10 +539,18 @@ std::expected<StdModule, StdModError> ensure_built(
     // included, and a holder that never let go stopped every build of the home
     // that used this toolchain.
     const bool wantCompat = want_compat && !compatCommands.empty();
-    auto files_of_std = [&] {
-        return std::filesystem::exists(sm.bmiPath) && std::filesystem::exists(sm.objectPath);
+    // Each file there, and of the size it was built with: a machine that stopped
+    // while an entry was written leaves an empty one under its name (mcpp#1132).
+    auto named = [&](const std::filesystem::path& file) {
+        return file.lexically_relative(sm.cacheDir).generic_string();
     };
-    auto files_of_compat = [&] { return std::filesystem::exists(desc.compatBmiPath); };
+    auto whole = [&](std::initializer_list<std::filesystem::path> files) {
+        std::vector<std::string> names;
+        for (auto const& f : files) names.push_back(named(f));
+        return mcpp::libs::entry_sizes::damaged(sm.cacheDir, names).empty();
+    };
+    auto files_of_std = [&] { return whole({sm.bmiPath, sm.objectPath}); };
+    auto files_of_compat = [&] { return whole({desc.compatBmiPath}); };
     auto complete = [&] {
         if (!metadata_matches(metaPath, metadata)) return false;
         const auto parts = recorded_parts(metaPath);
@@ -609,7 +618,13 @@ std::expected<StdModule, StdModError> ensure_built(
     }
 
     std::vector<std::string> parts{"std"};
-    if (compatDone) parts.push_back("std.compat");
+    std::vector<std::string> files{named(sm.bmiPath), named(sm.objectPath)};
+    if (compatDone) {
+        parts.push_back("std.compat");
+        files.push_back(named(desc.compatBmiPath));
+        if (!desc.compatObjectPath.empty()) files.push_back(named(desc.compatObjectPath));
+    }
+    mcpp::libs::entry_sizes::state(sm.cacheDir, files);
     if (auto r = write_metadata(metaPath, metadata, parts); !r) {
         return std::unexpected(r.error());
     }

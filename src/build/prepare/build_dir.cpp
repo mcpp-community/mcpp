@@ -10,6 +10,7 @@ import std;
 import mcpp.bmi_cache.maintenance;   // dir_size, human_bytes
 import mcpp.build.dirlock;
 import mcpp.build.graph_engine;
+import mcpp.build.stopped;
 import mcpp.build.cache_key;         // kCacheEpoch: the epoch the graph's engine link carries
 import mcpp.home.files;
 import mcpp.log;
@@ -145,21 +146,24 @@ void adopt_predecessor_dir(const PrepareState& state, const std::filesystem::pat
 std::filesystem::path renew_build_dir(const PrepareState& state, const std::filesystem::path& outputDir) {
     namespace fs = std::filesystem;
     const auto was = read_small(outputDir / "toolchain");
-    if (!was.empty() && was != toolchain_text(state.fp)) {
+    // THE MACHINE STOPPED UNDER ITS LAST BUILD (mcpp#1132): files written then may be empty under
+    // their names. What the caches hold is asked of them again, each file by its size.
+    const bool stopped = mcpp::build::stopped::under(outputDir);
+    if (stopped || (!was.empty() && was != toolchain_text(state.fp))) {
         // Held by this build (dirlock): nothing else writes here.
         const auto bytes = mcpp::bmi_cache::dir_size(outputDir);
-        const auto lock = std::string(mcpp::build::dirlock::kLockName);
         std::error_code ec;
         for (auto const& e : fs::directory_iterator(outputDir, ec)) {
-            const auto name = e.path().filename().string();
-            if (name == lock || name == lock + ".owner") continue;
+            if (mcpp::build::dirlock::of_holds(e.path().filename().string())) continue;
             std::error_code rec;
             fs::remove_all(e.path(), rec);
         }
+        mcpp::build::stopped::settle(outputDir);
         mcpp::ui::status("Replaced", std::format(
-            "{} ({}): {} changed, and nothing compiled there is reused",
+            "{} ({}): {}, and nothing compiled there is reused",
             outputDir.lexically_relative(state.workRoot).generic_string(), mcpp::bmi_cache::human_bytes(bytes),
-            what_changed(was, toolchain_text(state.fp))));
+            stopped ? std::string("the machine stopped during its last build")
+                    : std::format("{} changed", what_changed(was, toolchain_text(state.fp)))));
     } else if (const auto fp = read_small(outputDir / "fingerprint"); !fp.empty() && fp != state.fp.hex + "\n") {
         // Another mcpp, std module or runtime contract continues here: the
         // compiler records describe the attempts of the build before, as those
@@ -189,7 +193,9 @@ bool build_dir_needs_whole(const PrepareState& state, const std::filesystem::pat
     // A directory without a graph may be taken over from its predecessor; one
     // of another toolchain is emptied; one of another fingerprint drops the
     // compiler records; one whose engine link is another engine's is relinked.
+    // One the machine stopped under is emptied.
     if (!fs::exists(outputDir / "build.ninja", ec)) return true;
+    if (mcpp::build::stopped::under(outputDir)) return true;
     if (read_small(outputDir / "toolchain") != toolchain_text(state.fp)) return true;
     if (read_small(outputDir / "fingerprint") != state.fp.hex + "\n") return true;
     return !mcpp::build::graph_engine::current(outputDir, mcpp::build::cache_key::kCacheEpoch);

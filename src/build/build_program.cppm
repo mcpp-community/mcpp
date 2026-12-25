@@ -564,6 +564,7 @@ import mcpp.toolchain.fingerprint;   // hash_file / hash_string (FNV-1a, 16 hex)
 import mcpp.build.cmdlimits;
 import mcpp.build.unit_cache;       // Stamp: how a recorded file is compared
 import nlohmann.json;                // programs.json, the record of a group's programs
+import mcpp.libs.entry_sizes;
 import mcpp.libs.json_fields;
 import mcpp.build.directives;        // the directive definition table (own module: see its header)
 import mcpp.build.progress;          // the program's line (build progress design 2026-09-29)
@@ -1105,6 +1106,18 @@ void write_cache(const fs::path& bdir, const fs::path& root,
     dirs::serialize(os, d);
 }
 
+// The sources a program wrote below its output directory and named, as the record spells them. One
+// it wrote into the package's tree is the author's to edit, and is not asked for what it held.
+std::vector<std::string> generated_below(const fs::path& outDir, const Directives& d) {
+    std::vector<std::string> out;
+    if (outDir.empty()) return out;
+    const std::array<std::string, 2> spellings{ outDir.generic_string(), outDir.string() };
+    std::ranges::copy_if(d.at(Slot::Generated), std::back_inserter(out), [&](const std::string& p) {
+        return p.starts_with(spellings[0]) || p.starts_with(spellings[1]);
+    });
+    return out;
+}
+
 // A declared file of the record, as `in` states it.
 struct RecordedInput {
     mcpp::build::unit_cache::Stamp stamp;
@@ -1252,6 +1265,11 @@ std::string cache_stale_reason(const fs::path& root, const fs::path& bdir, Cache
         for (auto const& p : c.directives.at(def.slot))
             if (!fs::exists(abs_against_root(root, p))) return "output " + p;
     }
+    // A source the program wrote into its output directory holds what it wrote: a
+    // machine that stopped then leaves an empty file under its name (mcpp#1132).
+    if (const auto damaged = mcpp::libs::entry_sizes::damaged(bdir, generated_below(outDir, c.directives));
+        !damaged.empty())
+        return "output " + damaged.front();
     // WHAT THE PROGRAM WROTE INTO ITS OUTPUT DIRECTORY AND NAMED: an include
     // directory, a library directory, a file to deploy. A directive that names
     // a path below `MCPP_OUT_DIR` which is no longer there was written by a
@@ -1768,6 +1786,7 @@ std::expected<void, std::string> run_build_program_impl(
     // A run kept although it asked for a payload (`PrepareIntent::Describe`) is never
     // cached: replaying it would keep the build from ever asking again.
     if (cacheThisRun) {
+        mcpp::libs::entry_sizes::state(bdir, generated_below(outDir, d));
         write_cache(bdir, root, programHash, compilerHash, ctxHash, contractEnv, d);
         write_contract_keys(bdir, contractEnv);
     }

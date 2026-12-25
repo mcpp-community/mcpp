@@ -107,6 +107,7 @@ module :private;
 
 import mcpp.home;
 import mcpp.home.files;   // mark_used
+import mcpp.libs.entry_sizes;
 import mcpp.libs.toml;
 import mcpp.ui;
 import mcpp.diag;
@@ -281,22 +282,13 @@ void measure(Entry& e) {
     }
 }
 
-// Verify a package entry's file list against the disk.
+// Verify a package entry's file list against the disk: each file there, and of the size the entry
+// states for it.
 void check_pkg_files(Entry& e, const nlohmann::json& j) {
-    std::error_code ec;
-    auto missing = [&](const std::filesystem::path& p) {
-        return !std::filesystem::exists(p, ec);
-    };
-    if (auto it = j.find("bmi"); it != j.end() && it->is_array()) {
-        for (auto& v : *it) {
-            if (!v.is_string()) continue;
-            if (missing(e.dir / "bmi" / v.get<std::string>())) {
-                e.complete = false;
-                e.problem = std::format("missing bmi/{}", v.get<std::string>());
-                return;
-            }
-        }
-    }
+    std::vector<std::string> files;
+    if (auto it = j.find("bmi"); it != j.end() && it->is_array())
+        for (auto& v : *it)
+            if (v.is_string()) files.push_back("bmi/" + v.get<std::string>());
     if (auto it = j.find("obj"); it != j.end() && it->is_array()) {
         for (auto& v : *it) {
             if (!v.is_string()) continue;
@@ -315,13 +307,15 @@ void check_pkg_files(Entry& e, const nlohmann::json& j) {
                     "obj address is not package-internal: '{}'", rel);
                 return;
             }
-            if (missing(e.dir / "obj" / rel)) {
-                e.complete = false;
-                e.problem = std::format("missing obj/{}", rel);
-                return;
-            }
+            files.push_back("obj/" + rel);
         }
     }
+    const auto damaged = mcpp::libs::entry_sizes::damaged(e.dir, files);
+    if (damaged.empty()) return;
+    std::error_code ec;
+    e.complete = false;
+    e.problem = std::format("{} {}", std::filesystem::exists(e.dir / damaged.front(), ec) ? "cut short:" : "missing",
+                            damaged.front());
 }
 
 std::vector<Entry> walk_pkg_entries(bool verify = false) {
