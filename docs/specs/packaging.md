@@ -5,7 +5,7 @@
 | 规范编号 | SPEC-014 |
 | 标题 | 打包与分发:链接、闭包、容器三个维度与构建腿,腿的合并,暂存树与包元数据,运行覆盖、单文件、容器列表、签名、压缩、合并与分发描述 |
 | 状态 | 评审中 v2.20 |
-| 版本 | 2.19 |
+| 版本 | 2.20 |
 | 最后修改 | 2026-12-25 |
 | 对应实现 | mcpp >= 2026.10.31.1;v2.2 条款 mcpp >= 2026.11.10.1;v2.3 条款 mcpp >= 2026.11.12.1;v2.4 条款 mcpp >= 2026.11.13.1;v2.5 条款 mcpp >= 2026.11.16.1;v2.6 条款 mcpp >= 2026.11.17.1;v2.7 条款 mcpp >= 2026.11.23.1;v2.8 条款 mcpp >= 2026.11.24.1;v2.9 条款(§2.2 `descriptions`、§8.1)mcpp >= 2026.12.4.1;v2.10 条款(§2.1 详细构建输出)mcpp >= 2026.12.7.1;v2.11 条款(§4.5.1 库包许可证、§6 库目标提供者、§8.1 暂存与描述形状、§9 库包机器输出)mcpp >= 2026.12.18.1;v2.12 条款(§4.3 启动名、§4.5 `launch.argv0`)mcpp >= 2026.12.20.1;v2.13 条款(§3 暂存的复制)mcpp >= 2026.12.22.1;v2.14 条款(§1.4 `dir` 的 `-o`)mcpp >= 2026.12.22.2;v2.16 条款(§4.8 库包的清单与检查)mcpp >= 2026.12.26.1;v2.18 条款(§1.1 库的形式、§1.4 库的腿、§4.8 腿的目录)mcpp >= 2026.12.26.1;v2.19 条款(§2.1 `--from`、§4.8 对使用方的要求、§4.9)mcpp >= 2026.12.26.1;v2.20 条款(§1.1 两种形式的缺省、§4.10、§6.1)mcpp >= 2026.12.26.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`(§5)、`.agents/docs/2026-10-30-ecosystem-part2-ide-and-language-service-design.md`(§19.6)、`.agents/docs/2026-10-29-ecosystem-target-sets-packaging-and-editors-design.md`(§4、§13)、`.agents/docs/2026-10-28-platforms-part2-packaging-and-distribution-design.md`(§2–§7、§14)、`.agents/docs/2026-10-28-platforms-design.md`(§4.7)、`.agents/docs/2026-10-29-openkal-run-test-pack-design.md`(§2.2、§2.6) |
