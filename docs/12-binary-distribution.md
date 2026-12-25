@@ -373,12 +373,18 @@ SPEC-014 §6 and §8.1.
 
 `Libs.private` holds the `-l` words of the package's `ldflags`. The prefix is
 relative to the file, so a consumer that uses the package by path reads it as
-it is. The entry places the `.pc` into the environment's pkg-config view with
-the index's own two functions (`relocate_pkgconfig`, `declare_pkgconfig` of
-`xim.pkgindex.sysroot`); in an index without them, the install prints where the
-`.pc` is and succeeds. A package with two legs for one system and architecture
-(two C libraries) shows the environment no `.pc` and no `.cps`, which `emit xpkg` notes
-(`emit/two-legs-for-one-system`).
+it is.
+
+The entry `mcpp emit xpkg --package` writes installs through the index's
+`xim.pkgindex.library`: it names the leg each system's environment is shown,
+and the module moves the package into place, makes the leg's `.pc` and `.cps`
+absolute and declares them. Its `deps` list the lower bound of the C library
+and, for each dependency whose index entry states `mcpp_prebuilt`, that
+package, at its version where the dependency compiles C++ and at that version
+or later where it compiles C. A dependency without one is named by
+`emit/no-prebuilt-dependency`. A package with two legs for one system and
+architecture (two C libraries, two C++ libraries) shows the environment no
+`.pc` and no `.cps`, which `emit xpkg` notes (`emit/two-legs-for-one-system`).
 
 Beside it, each leg carries a CPS description,
 `lib/<triple>/cps/<identity>/<identity>.cps`, from the same facts: one

@@ -902,6 +902,8 @@ struct PrepareState {
     std::vector<DefineResolution> defineResolutions;
     // The digest each index entry states, by (namespace, name, version).
     std::map<std::tuple<std::string, std::string, std::string>, std::string> entryDigests;
+    // The same entries' `mcpp_prebuilt`, where one states it.
+    std::map<std::tuple<std::string, std::string, std::string>, std::string> entryPrebuilts;
     // The interface macros of the root and of each selected member, by package
     // index: each declaration with the chosen value.
     std::map<std::size_t, std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>>>

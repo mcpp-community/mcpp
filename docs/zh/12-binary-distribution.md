@@ -306,10 +306,13 @@ Libs.private: -lm
 Requires.private: <包的依赖，以其身份为名>
 ```
 
-`Libs.private` 为包的 `ldflags` 中的 `-l` 词。`prefix` 相对该文件给出，以路径使用库包的消费者原样读取它。条目经索引
-自带的两个函数（`xim.pkgindex.sysroot` 的 `relocate_pkgconfig`、`declare_pkgconfig`）把 `.pc` 放进环境的
-pkg-config 视图；索引中没有这两个函数时，安装写出 `.pc` 所在的目录并成功。同一系统与架构有两条腿（两个 C 库）
-的包不向环境给出 `.pc` 与 `.cps`，`emit xpkg` 说明这一点（`emit/two-legs-for-one-system`）。
+`Libs.private` 为包的 `ldflags` 中的 `-l` 词。`prefix` 相对该文件给出，以路径使用库包的消费者原样读取它。
+
+`mcpp emit xpkg --package` 写出的条目经索引的 `xim.pkgindex.library` 安装：条目指明每个系统的环境取用哪一条腿，该模块
+把包放到安装目录，把那条腿的 `.pc` 与 `.cps` 写为绝对路径并声明进环境。条目的 `deps` 列出 C 库的下限，以及索引条目带
+`mcpp_prebuilt` 的各依赖所指的包：依赖编译 C++ 时写确切版本，只编译 C 时写该版本及以上。没有预构建包的依赖由
+`emit/no-prebuilt-dependency` 列出。同一系统与架构有两条腿（两个 C 库，或两个 C++ 标准库）的包不向环境给出 `.pc` 与
+`.cps`，`emit xpkg` 说明这一点（`emit/two-legs-for-one-system`）。
 
 暂存树的形状是重装该树的发行版格式提供者读取的契约（SPEC-014 §6、§8.1）：树的目录为 `interface/`、`include/`、
 `lib/<三元组>/`（含 `pkgconfig/` 与 `cps/`）、`share/licenses/<包>/`、树根的发布文件、`mcpp.toml` 与

@@ -149,6 +149,10 @@ struct Package {
     std::string                                     kind;
     std::string                                     builtWithTree;
     std::map<std::string, std::vector<std::string>> legDeps;
+    // The dependencies `deps` cannot name (`<name>@<version>`), and the
+    // targets the package has several legs for (one per C++ library).
+    std::vector<std::string>                        withoutPrebuilt;
+    std::vector<std::string>                        splitLegs;
 };
 
 // `runs_on` for `p`, from its legs, the runners it carries (`systems`), its
@@ -1465,6 +1469,8 @@ std::string to_json(const Package& p) {
     if (!p.kind.empty()) j["kind"] = p.kind;
     if (!p.builtWithTree.empty()) j["built_with_tree"] = p.builtWithTree;
     if (!p.legDeps.empty()) j["deps"] = p.legDeps;
+    if (!p.withoutPrebuilt.empty()) j["without_prebuilt"] = p.withoutPrebuilt;
+    if (!p.splitLegs.empty()) j["split_legs"] = p.splitLegs;
     j["files"] = std::move(files);
     return j.dump(2) + "\n";
 }
@@ -1524,6 +1530,8 @@ std::expected<Package, std::string> read(const fs::path& root) {
         }
         p.kind = j.value("kind", std::string{});
         p.builtWithTree = j.value("built_with_tree", std::string{});
+        p.withoutPrebuilt = j.value("without_prebuilt", std::vector<std::string>{});
+        p.splitLegs = j.value("split_legs", std::vector<std::string>{});
         if (j.contains("deps") && j["deps"].is_object())
             for (auto it = j["deps"].begin(); it != j["deps"].end(); ++it)
                 p.legDeps[it.key()] = it.value().get<std::vector<std::string>>();
@@ -1861,9 +1869,8 @@ std::expected<std::string, std::string> archive_suffixes(const std::vector<Asset
 }
 
 // `install()`: the archive's one top-level directory is the package; xim
-// unpacks it beside the downloaded file, which names it. `after` runs in the
-// installed tree before the function answers.
-std::string install_lua(std::string_view exts, std::string_view after = {}) {
+// unpacks it beside the downloaded file, which names it.
+std::string install_lua(std::string_view exts) {
     return std::format(
         "function install()\n"
         "    -- The archive's one top-level directory is the package; it is named\n"
@@ -1875,20 +1882,16 @@ std::string install_lua(std::string_view exts, std::string_view after = {}) {
         "    if not os.isdir(top) then return false end\n"
         "    os.tryrm(pkginfo.install_dir())\n"
         "    os.mv(top, pkginfo.install_dir())\n"
-        "{}"
         "    return os.isdir(pkginfo.install_dir())\n"
-        "end\n", exts, after);
+        "end\n", exts);
 }
 
-// THE ENTRY OF A LIBRARY PACKAGE (design 2026-11-27 §3.3.2, §3.3.3): its
-// address and digest from the archive, the systems and architectures its legs
-// cover, `mcpp = "mcpp.toml"` (the pointer form of a source package's entry;
-// `install()` makes the archive's one directory the install directory, so the
-// manifest is at its root, and a consumer's build reads the rest from it), each leg's run-time
-// lower bounds as `deps`, and the face it shows an environment: the leg's
-// `.pc`, made absolute and declared into the environment's pkg-config view by
-// the index's own two functions, as the index's library recipes do. An index
-// without them is told where the `.pc` is, and the install does not fail.
+// THE ENTRY OF A LIBRARY PACKAGE (SPEC-014 §8.1): its address and digest from
+// the archive, the systems and architectures its legs cover,
+// `mcpp = "mcpp.toml"` (the pointer form of a source package's entry: the
+// installed tree's manifest is what a consumer's build reads), its `deps`, and
+// two calls of the index's `xim.pkgindex.library` with the leg each system's
+// environment is shown. What those calls do is the contract of SPEC-014 §8.1.
 // One leg of one asset.
 struct LegOf {
     const Asset* asset = nullptr;
@@ -1918,14 +1921,13 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
         }
     }
     std::ranges::sort(archs);
-    auto exts = archive_suffixes(assets);
-    if (!exts) return std::unexpected(exts.error());
-    // Two legs for one system and architecture (two C libraries, two ABIs):
-    // the entry describes the package for mcpp and shows the environment no
-    // `.pc` and no `.cps`, as it cannot tell which leg a machine takes.
-    bool twoLegs = false;
-    std::string blocks, pcDirs, cpsDirs;
-    std::set<std::string> pcSeen;
+    // The index's library module finds the directory by the archive's name.
+    if (auto exts = archive_suffixes(assets); !exts) return std::unexpected(exts.error());
+    // Two legs for one system and architecture (two C libraries, two C++
+    // libraries): the entry cannot tell which one a machine takes, and names
+    // none for its environment.
+    std::string blocks, shown;
+    std::set<std::string> without;
     for (auto const& [system, byArch] : legs) {
         std::string tmpl, shas;
         std::set<std::string> deps;
@@ -1933,21 +1935,23 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
             std::vector<const Asset*> files;
             for (auto const& leg : here) {
                 if (std::ranges::find(files, leg.asset) == files.end()) files.push_back(leg.asset);
+                without.insert(leg.asset->pkg.withoutPrebuilt.begin(), leg.asset->pkg.withoutPrebuilt.end());
                 if (auto it = leg.asset->pkg.legDeps.find(leg.triple); it != leg.asset->pkg.legDeps.end())
                     deps.insert(it->second.begin(), it->second.end());
-                if (pcSeen.insert(leg.triple).second) {
-                    pcDirs += std::format("{}\"lib/{}/pkgconfig\"", pcDirs.empty() ? "" : ", ", lua_text(leg.triple));
-                    cpsDirs += std::format("{}\"lib/{}/cps\"", cpsDirs.empty() ? "" : ", ", lua_text(leg.triple));
-                }
             }
-            if (here.size() > 1) {
-                twoLegs = true;
+            const bool split = here.size() > 1
+                || std::ranges::contains(here.front().asset->pkg.splitLegs, here.front().triple);
+            if (split) {
                 std::string named;
                 for (auto const& leg : here) named += (named.empty() ? "" : " and ") + leg.triple;
                 mcpp::diag::note("emit/two-legs-for-one-system", std::format(
                     "{} has two legs for {}-{} ({}): the entry shows the environment no .pc or .cps, as it cannot "
                     "tell which leg a machine takes; publish one package for each ABI",
                     first.name, system, arch, named));
+            } else {
+                shown += std::format("{}[\"{}-{}\"] = \"lib/{}\"", shown.empty() ? "" : ", ",
+                    mcpp::toolchain::platform::xpkg_platform_key_for(system).value_or(system), lua_text(arch),
+                    lua_text(here.front().triple));
             }
             if (files.size() > 1)
                 return std::unexpected(std::format("two packages hold a leg for {}-{}: an entry names one "
@@ -1974,40 +1978,13 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
             lua_text(prefix), lua_text(tmpl), shas,
             depText.empty() ? std::string{} : std::format("                deps = {{ {} }},\n", depText));
     }
-    // The leg's descriptions for other build systems, found by the directory
-    // the leg has: the `.pc` made absolute and declared into the environment's
-    // pkg-config view, the `.cps` given its absolute `prefix` and declared into
-    // the environment's `usr/lib/cps/` (design 2026-11-27 §3.12.2 five), each by
-    // the index's own functions when it has them.
-    auto find = [](std::string_view var, const std::string& dirs) {
-        return std::format(
-            "    local {0} = nil\n"
-            "    for _, rel in ipairs({{ {1} }}) do\n"
-            "        if os.isdir(path.join(pkginfo.install_dir(), rel)) then {0} = rel break end\n"
-            "    end\n", var, dirs);
-    };
-    const bool describes = !twoLegs && !pcDirs.empty();
-    const std::string sysrootImport = "    local ok, sysroot = pcall(import, \"xim.pkgindex.sysroot\")\n";
-    const std::string relocate = !describes ? std::string{} : find("pcdir", pcDirs) + find("cpsdir", cpsDirs)
-        + sysrootImport +
-        "    if pcdir and ok and sysroot and sysroot.relocate_pkgconfig then\n"
-        "        sysroot.relocate_pkgconfig(pkginfo.install_dir(), pcdir)\n"
-        "    end\n"
-        "    if cpsdir and ok and sysroot and sysroot.relocate_cps then\n"
-        "        sysroot.relocate_cps(pkginfo.install_dir(), cpsdir)\n"
-        "    end\n";
-    const std::string declare = !describes ? std::string{} : find("pcdir", pcDirs) + find("cpsdir", cpsDirs)
-        + sysrootImport +
-        "    if pcdir and ok and sysroot and sysroot.declare_pkgconfig then\n"
-        "        sysroot.declare_pkgconfig(pkginfo.install_dir(), pcdir, package.name .. \"@\" .. pkginfo.version())\n"
-        "    elseif pcdir then\n"
-        "        print(package.name .. \": its pkg-config description is in \" .. path.join(pkginfo.install_dir(), pcdir))\n"
-        "    end\n"
-        "    if cpsdir and ok and sysroot and sysroot.declare_cps then\n"
-        "        sysroot.declare_cps(pkginfo.install_dir(), cpsdir, package.name .. \"@\" .. pkginfo.version())\n"
-        "    elseif cpsdir then\n"
-        "        print(package.name .. \": its CPS description is in \" .. path.join(pkginfo.install_dir(), cpsdir))\n"
-        "    end\n";
+    if (!without.empty()) {
+        std::string named;
+        for (auto const& name : without) named += (named.empty() ? "" : ", ") + name;
+        mcpp::diag::note("emit/no-prebuilt-dependency", std::format(
+            "{} depends on {}, whose index entry names no prebuilt package: `deps` does not list it, and a "
+            "build without mcpp has to provide it", first.name, named));
+    }
     return std::format(
         "-- Generated by `mcpp emit xpkg --package` from the packages' mcpp-package.json\n"
         "-- (SPEC-014 §8): a library package. mcpp consumers read `mcpp`; the ABI tag\n"
@@ -2021,17 +1998,19 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
         "    mcpp = \"mcpp.toml\",\n"
         "    xpm = {{\n{3}    }},\n"
         "}}\n\n"
-        "import(\"xim.libxpkg.pkginfo\")\n\n"
-        "{4}\n"
+        "import(\"xim.pkgindex.library\")\n\n"
+        "-- the leg whose descriptions an environment of each system has\n"
+        "local legs = {{ {4} }}\n\n"
+        "function install()\n"
+        "    return library.install(legs)\n"
+        "end\n\n"
         "function config()\n"
-        "{5}"
-        "    return true\n"
+        "    return library.config(legs)\n"
         "end\n\n"
         "function uninstall()\n"
         "    return true\n"
         "end\n",
-        lua_text(first.name), lua_text(first.version), lua_list(archs), blocks,
-        install_lua(*exts, relocate), declare);
+        lua_text(first.name), lua_text(first.version), lua_list(archs), blocks, shown);
 }
 
 } // namespace

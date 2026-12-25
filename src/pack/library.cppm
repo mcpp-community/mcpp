@@ -158,6 +158,9 @@ struct LibraryPackPlan {
     // Per leg, the run-time lower bounds of a shared leg (measured by
     // mcpp::pack::shared_library_floors), written into the description.
     std::map<std::string, std::vector<std::string>> legDeps;
+    // The dependencies whose index entry names no prebuilt package, as
+    // `<name>@<version>`: an index entry cannot name them in `deps`.
+    std::set<std::string> withoutPrebuilt;
     // Which descriptions for other build systems are written (`[pack]
     // descriptions`): "pkg-config" and "cps". Per dependency of
     // `dependencies`, its name without the namespace (the component an
@@ -262,10 +265,9 @@ std::vector<std::filesystem::path> walk(const std::filesystem::path& root) {
 }
 
 bool is_header(const std::filesystem::path& file) {
-    const auto ext = file.extension().string();
-    constexpr std::string_view kHeaders[] = { ".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp",
-                                              ".tcc", ".inc", ".def" };
-    return std::ranges::contains(kHeaders, std::string_view(ext));
+    static const std::array<std::filesystem::path, 11> kHeaders{
+        ".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp", ".tcc", ".inc", ".def" };
+    return std::ranges::contains(kHeaders, file.extension());
 }
 
 // The names `file` includes with quotes.
@@ -306,8 +308,8 @@ std::optional<std::filesystem::path> included_file(const std::filesystem::path& 
 std::vector<std::filesystem::path> root_headers(const std::filesystem::path& root) {
     std::vector<std::filesystem::path> queue;
     for (auto const& file : walk(root)) {
-        const auto top = file.begin()->string();
-        if (top != "target" && !top.starts_with('.') && is_header(file)) queue.push_back(file);
+        const auto top = *file.begin();
+        if (top != "target" && !top.native().starts_with('.') && is_header(file)) queue.push_back(file);
     }
     std::set<std::filesystem::path> taken;
     while (!queue.empty()) {
@@ -724,6 +726,10 @@ run_library_pack(const LibraryPackPlan& plan)
         for (auto const& leg : plan.legs)
             if (std::ranges::find(pkg.legs, leg.triple) == pkg.legs.end()) pkg.legs.push_back(leg.triple);
         pkg.legDeps = plan.legDeps;
+        pkg.withoutPrebuilt.assign(plan.withoutPrebuilt.begin(), plan.withoutPrebuilt.end());
+        for (auto const& leg : plan.legs)
+            if (leg.dir != leg.triple && !std::ranges::contains(pkg.splitLegs, leg.triple))
+                pkg.splitLegs.push_back(leg.triple);
         for (auto const& rel : walk(plan.stagingRoot)) {
             const auto path = rel.generic_string();
             auto parts = rel.begin();

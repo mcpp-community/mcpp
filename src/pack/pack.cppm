@@ -681,11 +681,12 @@ std::vector<std::string> shared_library_floors(const std::filesystem::path& arti
                                                std::string_view cxxRuntimeDep);
 
 // WHAT A LIBRARY LEG'S `requires` SAYS OF THE C LIBRARY (SPEC-014 §4.9): for each
-// prefix of the version nodes the image takes from a library that is not the
-// compiler's run-time, `<prefix> >=<highest version>`, and `<major+1` where that
-// major is the major of the soname (`libx.so.1`, `libx-1.okso`) that carries it.
+// prefix of the version nodes the image takes from a library that is neither the
+// compiler's run-time nor one of `supplied` (a dependency's library),
+// `<prefix> >=<highest version>`, and `<major+1` where that major is the major of
+// the soname (`libx.so.1`, `libx-1.okso`) that carries it.
 std::expected<std::vector<std::string>, std::string>
-version_ranges(const std::filesystem::path& image);
+version_ranges(const std::filesystem::path& image, const std::vector<std::string>& supplied);
 
 } // namespace mcpp::pack
 
@@ -752,7 +753,7 @@ std::string soname_major(std::string_view soname) {
 } // namespace
 
 std::expected<std::vector<std::string>, std::string>
-version_ranges(const std::filesystem::path& image) {
+version_ranges(const std::filesystem::path& image, const std::vector<std::string>& supplied) {
     auto imports = mcpp::runtime::elf::versioned_dynamic_imports(image);
     if (!imports) return std::unexpected(imports.error());
     struct Range { std::string version; bool bounded = true; };
@@ -762,7 +763,8 @@ version_ranges(const std::filesystem::path& image) {
         const auto cut = node.rfind('_');
         if (cut == node.npos || cut + 1 == node.size() || node[cut + 1] < '0' || node[cut + 1] > '9') continue;
         if (node.ends_with("_PRIVATE")
-            || std::ranges::contains(mcpp::toolchain::base::kCompilerRuntimeSonames, std::string_view(symbol.library)))
+            || std::ranges::contains(mcpp::toolchain::base::kCompilerRuntimeSonames, std::string_view(symbol.library))
+            || std::ranges::contains(supplied, symbol.library))
             continue;
         std::string name(node.substr(0, cut));
         std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });

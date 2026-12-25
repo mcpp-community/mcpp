@@ -516,12 +516,23 @@ export struct TargetSelection {
 // directories, expanded and with its features', its link words, its interface
 // macros with the value this build gave each as the default, and its active
 // features.
+// A version dependency of a library being packaged: the prebuilt package its
+// index entry names (empty: none), and whether it compiles C++, whose layouts a
+// consumer of this library's binary has to have from the same version.
+export struct PublishedDependency {
+    std::string name;   // `<namespace>.<name>`
+    std::string version;
+    std::string prebuilt;
+    bool        cxx = false;
+};
+
 export struct PublishedUsage {
     std::vector<std::filesystem::path> includeDirs;
     std::vector<std::filesystem::path> includeDirsAfter;
     std::vector<std::string>           linkWords;
     std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>> defines;
     std::vector<std::string>           features;
+    std::vector<PublishedDependency>   dependencies;
 };
 
 // The dependency `BuildOverrides::subject_name` names, as the graph resolved
@@ -874,6 +885,10 @@ export struct BuildContext {
     PublishedUsage                  published;
     // The dependency `BuildOverrides::subject_name` named.
     std::optional<SubjectDependency> subject;
+    // The sonames of the shared libraries the graph's packages supply, those
+    // of a supplier of a target-side layer excepted: their version nodes are
+    // of a dependency's release, not of the platform (SPEC-014 §4.9).
+    std::vector<std::string>        suppliedLibraries;
     // The selected members of a workspace plan (workspace design 2026-09-29
     // §15), in selection order: each member's manifest (its hooks, its
     // `[pack]`, its identity), its root, and the directory below `bin/` its

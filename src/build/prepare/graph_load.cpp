@@ -870,6 +870,8 @@ step4a_load_version_dep_locate(PrepareState& state, LoadVersionDepCtx& ctx) {
                      *ctx.luaContent, *state.targetPlatform))
                 if (e.version == ctx.version) {
                     state.entryDigests.insert_or_assign({ctx.ns, ctx.shortName, ctx.version}, e.sha256);
+                    if (!e.prebuilt.empty())
+                        state.entryPrebuilts.insert_or_assign({ctx.ns, ctx.shortName, ctx.version}, e.prebuilt);
                     return e.revision;
                 }
             return 0;

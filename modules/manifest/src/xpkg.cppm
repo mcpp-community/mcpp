@@ -38,6 +38,9 @@ struct XpkgVersionEntry {
     std::string version;          // the literal key, as written
     bool        alias = false;    // entry carries `ref = "..."`
     std::string sha256;           // payload digest when declared at entry level
+    // `mcpp_prebuilt`: the xim package (`xim:grpc@1.83.0`) built from this
+    // version; empty where the entry names none.
+    std::string prebuilt;
     // The packaging revision of this version's payload (xpkg V2 `revision`),
     // 0 when the entry states none or states something that is not a
     // non-negative integer -- the reference implementation's reading. None when
@@ -1349,6 +1352,8 @@ entries_of_first_block(std::string_view luaContent,
                     e.alias = entry_is_alias(v, entry_end);
                     e.sha256 = top_level_string_value_for_key(
                         luaContent.substr(v + 1, entry_end - v - 1), "sha256");
+                    e.prebuilt = top_level_string_value_for_key(
+                        luaContent.substr(v + 1, entry_end - v - 1), "mcpp_prebuilt");
                     e.revision = top_level_nonneg_int_for_key(
                         luaContent.substr(v + 1, entry_end - v - 1), "revision");
                     if (!declared(e.version)) versions.push_back(std::move(e));
@@ -1389,6 +1394,7 @@ entries_of_first_block(std::string_view luaContent,
                     const auto [o, end] = *body;
                     e.alias = entry_is_alias(o, end);
                     e.sha256 = top_level_string_value_for_key(luaContent.substr(o + 1, end - o - 1), "sha256");
+                    e.prebuilt = top_level_string_value_for_key(luaContent.substr(o + 1, end - o - 1), "mcpp_prebuilt");
                     e.revision = top_level_nonneg_int_for_key(luaContent.substr(o + 1, end - o - 1), "revision");
                     e.unread = false;
                 }

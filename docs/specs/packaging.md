@@ -457,7 +457,7 @@ complete_on  = ["linux", "macos", "windows"]
 
 | 写法 | 来源 |
 |---|---|
-| `glibc >=2.38`、`libokrt >=1.2 <2` | 目标文件引用的名称在 C 库(提供 `c-abi` 的各库)中的版本节点:节点 `<前缀>_<版本>` 记为 `<小写前缀> >=<版本>`,每个前缀取最高节点;节点版本的主版本与其库 soname 的主版本相同时另含上界 `<主版本+1`。soname 的主版本取两种写法:`lib<名>.so.<主版本>`,或 `lib<名>-<主版本>.<后缀>`(如 `libokrt-1.okso`)。`*_PRIVATE` 节点不计;C++ 标准库与编译器运行时的库(引擎为读取它们的 C 库下限所列的同一组名字)的节点不计:C++ 库的范围是它自己的一项,那些节点记的是它的 ABI,不是它的发行版本 |
+| `glibc >=2.38`、`libokrt >=1.2 <2` | 目标文件引用的名称在 C 库(提供 `c-abi` 的各库)中的版本节点:节点 `<前缀>_<版本>` 记为 `<小写前缀> >=<版本>`,每个前缀取最高节点;节点版本的主版本与其库 soname 的主版本相同时另含上界 `<主版本+1`。soname 的主版本取两种写法:`lib<名>.so.<主版本>`,或 `lib<名>-<主版本>.<后缀>`(如 `libokrt-1.okso`)。`*_PRIVATE` 节点不计;图中某个包供给的库(目标侧层的供给者除外)的节点不计:那是该依赖的发行版本,已记在 `dependencies` 中;C++ 标准库与编译器运行时的库(引擎为读取它们的 C 库下限所列的同一组名字)的节点不计:C++ 库的范围是它自己的一项,那些节点记的是它的 ABI,不是它的发行版本 |
 | `libstdc++ >=15`、`libc++ >=22` | 制作所用的 C++ 标准库的主版本;接口为 C 的包没有这一项 |
 | `c++ >=17` | 该腿接口的语言级别;接口为 C 的包没有这一项 |
 | `msvc >=19.44`、`msvc-crt ==md` 或 `==mt` | MSVC 工具集与所用的 CRT |
@@ -706,10 +706,33 @@ openkal-interface = "openkal-interface@0.10.0"
   `<依赖>:<名>`(静态库的 `private` 依赖为 `link_requires`,共享库不写),兼容标签为 `x_mcpp_abi`;接口宏
   写为 `definitions`,`.pc` 写为 `Cflags` 中的 `-D`。每条腿一个目录,因为读者(CMake 4.5)不比较 `platform`。
 - 只有模块接口的包两者都不写,说明为 `pack/no-header-interface`。
-- `mcpp emit xpkg --package` 为库包写出的条目以 `pcall` 调用索引的 `xim.pkgindex.sysroot`:安装时
-  `relocate_pkgconfig`、`relocate_cps`(写入绝对的前缀),配置时 `declare_pkgconfig`、`declare_cps`(放进环境的
-  `usr/lib/pkgconfig/` 与 `usr/lib/cps/<身份>/`);索引没有这些函数时写出描述所在的目录并成功。同一系统与架构有两条腿
-  时条目不向环境给出两种描述,说明为 `emit/two-legs-for-one-system`。
+- `mcpp emit xpkg --package` 为库包写出的条目含归档的地址与摘要、`mcpp = "mcpp.toml"`、各系统的 `deps`,以及对索引的
+  `xim.pkgindex.library` 的两次调用;条目**禁止**以 `pcall` 调用它,没有该模块的索引不能安装这个条目:
+
+  ```lua
+  import("xim.pkgindex.library")
+  local legs = { ["linux-x86_64"] = "lib/x86_64-linux-gnu", ["windows-x86_64"] = "lib/x86_64-windows-msvc" }
+  function install() return library.install(legs) end
+  function config()  return library.config(legs) end
+  ```
+
+  `legs` 以 `<系统>-<架构>` 为键(系统为 `linux`、`macosx`、`windows`),值为该系统的环境取用其描述的腿的目录。同一系统与架构
+  有两条腿(两个 C 库,或两个 C++ 标准库)时不列入,说明为 `emit/two-legs-for-one-system`。
+
+- **两次调用的契约**(由索引实现,条目依赖它):
+  - `library.install(legs)`:把归档唯一的顶层目录移为安装目录,并核对其中有 `mcpp.toml` 与 `mcpp-package.json`;对
+    `legs` 中本环境(家目录的系统与架构)的腿,把它的 `.pc` 与 `.cps` 的路径改写为安装目录下的路径;腿带镜像时把
+    `libokrt` 的目录置于各镜像旁。成功返回 true,否则返回 false 且不留下安装目录。
+  - `library.config(legs)`:把该腿的 `.pc` 与 `.cps` 声明进环境(`usr/lib/pkgconfig/`、`usr/lib/cps/<身份>/`);`legs`
+    中没有本环境的腿时不声明。返回 true。
+
+- **`deps`** 是没有 mcpp 时随该包安装的内容,记于 `mcpp-package.json` 的 `deps`(按腿):
+  - 各腿 `requires` 中 C 库的范围(§4.9),静态腿亦然:`xim:<库>@>=<下限>`,只写下限;链接 `libstdc++` 的共享腿另含
+    `xim:gcc-runtime@>=<主版本>`;
+  - 所发布的各版本依赖,其索引版本条目以 `mcpp_prebuilt` 指明预构建包时:该依赖编译 C++ 单元(含模块接口)的写确切版本
+    `xim:<包>@<版本>`,只编译 C 的写 `xim:<包>@>=<版本>`;提供目标侧层的包不列;
+  - 没有 `mcpp_prebuilt` 的依赖记于 `without_prebuilt`,`emit xpkg` 以一条说明 `emit/no-prebuilt-dependency` 列出,条目照常
+    写出。
 
 ## 9. 机器输出
 

@@ -98,6 +98,33 @@ namespace mcpp::build {
 static void step13_report_packages(PrepareState& state, BuildContext& ctx);
 
 
+// The version dependencies of package `index`, the suppliers of target-side
+// layers excepted: a consumer's platform supplies those.
+static std::vector<mcpp::build::PublishedDependency> published_dependencies(const PrepareState& state,
+                                                                            std::size_t index) {
+    std::vector<mcpp::build::PublishedDependency> out;
+    for (auto const& e : state.dependencyEdges) {
+        const auto d = e.dependencyPackageIndex;
+        if (e.consumerPackageIndex != index || d == 0 || d >= state.packages.size() || e.buildTable || e.devTable
+            || std::ranges::contains(state.layerProviderIndices, d))
+            continue;
+        const auto name = mcpp::build::qualified_package_name(state.packages[d].manifest);
+        const bool cxx = std::ranges::any_of(state.scan.graph.units, [&](auto const& u) {
+            return u.packageName == name
+                && (u.kind == mcpp::SourceKind::ModuleInterface || u.kind == mcpp::SourceKind::Cxx); });
+        for (auto const& [key, record] : state.resolved) {
+            if (!key.scope.empty() || record.source != "version" || record.depIndex + 1 != d) continue;
+            mcpp::build::PublishedDependency dep{ .name = name, .version = record.version, .cxx = cxx };
+            if (auto it = state.entryPrebuilts.find({key.ns, key.shortName, record.version});
+                it != state.entryPrebuilts.end())
+                dep.prebuilt = it->second;
+            out.push_back(std::move(dep));
+            break;
+        }
+    }
+    return out;
+}
+
 // What a consumer of package `index` is given by the package itself. The
 // directories of a version dependency it shows are left out: a library package
 // names that dependency in `[dependencies]`, which gives them.
@@ -116,12 +143,36 @@ static mcpp::build::PublishedUsage published_usage(const PrepareState& state, st
         for (auto const& dir : shown.includeDirs) std::erase(out.includeDirs, dir);
         for (auto const& dir : shown.includeDirsAfter) std::erase(out.includeDirsAfter, dir);
     }
+    out.dependencies = published_dependencies(state, index);
     if (auto it = state.interfaceDefines.find(index); it != state.interfaceDefines.end()) out.defines = it->second;
     if (index == 0)
         out.features.assign(state.activeRootFeatures.begin(), state.activeRootFeatures.end());
     else if (index < state.activeFeaturesByPackage.size())
         out.features = state.activeFeaturesByPackage[index];
     return out;
+}
+
+// The shared libraries the plan links for a package, and those in a directory
+// a package states for its run time.
+static std::vector<std::string> supplied_libraries(const PrepareState& state,
+                                                   const mcpp::build::BuildPlan& plan) {
+    std::set<std::string> names, layers;
+    std::vector<mcpp::modgraph::PackageRoot> others;
+    for (std::size_t i = 0; i < state.packages.size(); ++i) {
+        if (std::ranges::contains(state.layerProviderIndices, i))
+            layers.insert(mcpp::build::qualified_package_name(state.packages[i].manifest));
+        else
+            others.push_back(state.packages[i]);
+    }
+    for (auto const& lu : plan.linkUnits)
+        if (lu.kind == mcpp::build::LinkUnit::SharedLibrary && !layers.contains(lu.package))
+            names.insert(lu.soname.empty() ? lu.output.filename().string() : lu.soname);
+    std::error_code ec;
+    for (auto const& dir : mcpp::build::resolve_runtime_contract(others).linkIntent.runtimeSearchDirs)
+        for (auto const& entry : std::filesystem::directory_iterator(dir, ec))
+            if (auto name = entry.path().filename().string(); name.contains(".so")) names.insert(std::move(name));
+    names.erase(plan.builtRuntime.sharedName);
+    return {names.begin(), names.end()};
 }
 
 // The dependency of the root `BuildOverrides::subject_name` names.
@@ -2237,6 +2288,7 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
     // Last: what the plan used is known only now (the dependency cache's hits).
     if (!state.overrides.describes()) record_build_dir(state, ctx.outputDir, ctx.planStateDir);
 
+    ctx.suppliedLibraries = supplied_libraries(state, ctx.plan);
     ctx.planNotes = std::move(state.planNotes);
     return ctx;
 }

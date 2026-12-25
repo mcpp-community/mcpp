@@ -978,8 +978,12 @@ version = "0.1.0"
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         const auto entry = r.out;
         for (std::string_view word : {R"(mcpp = "mcpp.toml")", "https://example.org/v0.1.0/",
-                                      "declare_pkgconfig", "relocate_pkgconfig", "relocate_cps", "declare_cps"})
+                                      R"(import("xim.pkgindex.library"))", "return library.install(legs)",
+                                      "return library.config(legs)"})
             expect(e2e::contains(entry, word)) << "the entry lacks '" << word << "':\n" << entry;
+        expect(s::has_line(entry, std::format(R"(^local legs = \{{ \["(linux|macosx|windows)-[a-z0-9_]+"\] = "lib/{}" \}}$)", leg)))
+            << "the entry does not name the leg of its system:\n" << entry;
+        expect(!e2e::contains(entry, "pcall")) << entry;
         // The table of the platform the archive was packed on.
         expect(s::has_line(entry, R"(^ *(linux|macosx|windows) = \{)")) << "the entry has no platform table:\n" << entry;
 
@@ -1556,29 +1560,66 @@ version="$1"; stage="$2"; out="$3"
         expect(fatal(e2e::succeeded(from_package))) << s::text(from_package);
         expect(e2e::contains(s::text(from_package), expected)) << s::text(from_package);
     };
-    "a published dependency of a library gives its headers itself"_test[s::gcc][s::fresh_sandbox] = [] {
+    "a library package states no range of the version nodes of a dependency's library"_test[s::gcc] = [] {
+        // SPEC-014 §4.9: `requires` speaks of the platform. A dependency's shared library with
+        // version nodes of its own is the dependency's, and `dependencies` states its version.
+        const auto tmp = s::case_dir();
+        const auto map = (tmp / "ws/dz/dz.map").generic_string();
+        s::project ws{tmp / "ws",
+                      {{"dz/mcpp.toml", "[package]\nname    = \"dz\"\nversion = \"1.4.0\"\n\n[targets.dz]\nkind = \"shared\"\n\n"
+                                        "[build]\nsources      = [\"src/*.c\"]\ninclude_dirs = [\"include\"]\n"
+                                        "ldflags      = [\"-Wl,--version-script=" + map + "\"]\n"},
+                       {"dz/dz.map", "DZ_1.4 { global: dz_value; local: *; };\n"},
+                       {"dz/include/dz.h", "int dz_value(void);\n"},
+                       {"dz/src/dz.c", "int dz_value(void) { return 4; }\n"},
+                       {"uz/mcpp.toml", "[package]\nname    = \"uz\"\nversion = \"0.1.0\"\n\n[targets.uz]\nkind = \"lib\"\n\n"
+                                        "[build]\nsources = [\"src/*.c\"]\nldflags = [\"-lm\"]\n\n"
+                                        "[dependencies]\ndz = { path = \"../dz\" }\n"},
+                       {"uz/src/uz.c", "#include <math.h>\n#include \"dz.h\"\n"
+                                       "double uz(double x) { return sin(x) + dz_value(); }\n"}}};
+        const auto packed = ws.mcpp_in("uz", {"pack", "uz", "--pkg-format", "dir", "-o", (tmp / "uz-pkg").string()});
+        expect(fatal(e2e::succeeded(packed))) << "pack failed\n" << s::text(packed);
+        const auto manifest = s::read_file(tmp / "uz-pkg/mcpp.toml");
+        expect(e2e::contains(manifest, "requires = [\"glibc >=2.")) << manifest << s::text(packed);
+        expect(!e2e::contains(manifest, "\"dz >=")) << manifest << s::text(packed);
+    };
+    "a published dependency of a library gives its headers itself, and its prebuilt package to the entry"_test[s::gcc][s::fresh_sandbox] = [] {
         // V28: a library package names a version dependency in `[dependencies]`, which gives the
-        // consumer its headers; the package carries the library's own headers only.
+        // consumer its headers; the package carries the library's own headers only. The index
+        // entry names each dependency's prebuilt package (`mcpp_prebuilt`, SPEC-014 §8.1): at its
+        // version where the dependency compiles C++, at that version or later where it compiles C.
         const auto tmp = s::case_dir();
         const s::options inherited{.where = s::home::inherited};
-        s::project index(tmp / "index", {{"pkgs/c/compat.cfg.lua", R"(package = {
+        const auto descriptor = [](std::string_view name, std::string_view version, std::string_view prebuilt,
+                                   std::string_view sources) {
+            return std::format(R"(package = {{
     spec = "1",
     namespace = "compat",
-    name = "compat.cfg",
+    name = "compat.{0}",
     description = "a package of the local index",
-    licenses = {"MIT"},
+    licenses = {{"MIT"}},
     type = "package",
-    xpm = { linux = { ["1.0.0"] = { url = "https://example.invalid/cfg.tar.gz",
-        sha256 = "0000000000000000000000000000000000000000000000000000000000000000" } } },
-    mcpp = { import_std = false, sources = { "src/*.c" }, include_dirs = { "include" },
-             targets = { ["cfg"] = { kind = "lib" } }, deps = {} },
-}
-)"}});
-        const auto uses_cfg = std::format("[indices]\ncompat = {{ path = \"{}\" }}\n\n[dependencies.compat]\ncfg = \"1.0.0\"\n",
+    xpm = {{ linux = {{ ["{1}"] = {{ url = "https://example.invalid/{0}.tar.gz", {2}
+        sha256 = "0000000000000000000000000000000000000000000000000000000000000000" }} }} }},
+    mcpp = {{ import_std = false, sources = {{ "src/*.{3}" }}, include_dirs = {{ "include" }},
+             targets = {{ ["{0}"] = {{ kind = "lib" }} }}, deps = {{}} }},
+}}
+)", name, version, prebuilt, sources);
+        };
+        s::project index(tmp / "index",
+                         {{"pkgs/c/compat.cfg.lua", descriptor("cfg", "1.0.0", R"(mcpp_prebuilt = "xim:cfg@1.0.0",)", "c")},
+                          {"pkgs/c/compat.cxx.lua", descriptor("cxx", "2.0.0", R"(mcpp_prebuilt = "xim:cxx-dep@2.0.0",)", "cpp")},
+                          {"pkgs/c/compat.bare.lua", descriptor("bare", "3.0.0", "", "c")}});
+        const auto uses_cfg = std::format("[indices]\ncompat = {{ path = \"{}\" }}\n\n[dependencies.compat]\ncfg = \"1.0.0\"\n"
+                                          "cxx = \"2.0.0\"\nbare = \"3.0.0\"\n",
                                           index.dir().generic_string());
         const std::map<std::string, std::string> payload{
             {".mcpp/.xlings/data/xpkgs/compat.cfg/1.0.0/include/cfg.h", "int cfg_value(void);\n"},
-            {".mcpp/.xlings/data/xpkgs/compat.cfg/1.0.0/src/cfg.c", "int cfg_value(void) { return 42; }\n"}};
+            {".mcpp/.xlings/data/xpkgs/compat.cfg/1.0.0/src/cfg.c", "int cfg_value(void) { return 42; }\n"},
+            {".mcpp/.xlings/data/xpkgs/compat.cxx/2.0.0/include/cxx.h", "int cxx_value(void);\n"},
+            {".mcpp/.xlings/data/xpkgs/compat.cxx/2.0.0/src/cxx.cpp", "extern \"C\" int cxx_value() { return 2; }\n"},
+            {".mcpp/.xlings/data/xpkgs/compat.bare/3.0.0/include/bare.h", "int bare_value(void);\n"},
+            {".mcpp/.xlings/data/xpkgs/compat.bare/3.0.0/src/bare.c", "int bare_value(void) { return 3; }\n"}};
         s::project lib{tmp / "outer", {{"mcpp.toml", "[package]\nname    = \"outer\"\nversion = \"0.1.0\"\n\n" + uses_cfg
                                                       + "\n[targets.outer]\nkind = \"lib\"\n"},
                                        {"src/outer.c", "#include \"outer.h\"\nint outer_value(void) { return cfg_value() + 1; }\n"},
@@ -1591,6 +1632,18 @@ version="$1"; stage="$2"; out="$3"
         expect(e2e::contains(manifest, "\ncompat.cfg = \"1.0.0\"")) << manifest;
         expect(fs::is_regular_file(tmp / "outer-pkg/include/outer.h")) << manifest;
         expect(!s::find_file(tmp / "outer-pkg", "cfg.h")) << manifest;
+
+        const auto tar = lib.mcpp({"pack", "outer", "--pkg-format", "tar"}, inherited);
+        expect(fatal(e2e::succeeded(tar))) << "pack failed\n" << s::text(tar);
+        const auto archives = s::find_files(lib.at("target/dist"), R"(outer-0\.1\.0.*\.tar\.gz)");
+        expect(fatal(archives.size() == 1u)) << s::text(tar);
+        const auto emitted = lib.mcpp({"emit", "xpkg", "--package", archives.front().string(),
+                                       "--url", "https://example.org/v0.1.0"}, inherited);
+        expect(fatal(e2e::succeeded(emitted))) << s::text(emitted);
+        for (std::string_view word : {"\"xim:cfg@>=1.0.0\"", "\"xim:cxx-dep@2.0.0\"", "\"xim:glibc@>=2."})
+            expect(e2e::contains(emitted.out, word)) << "the entry's deps lack " << word << "\n" << s::text(emitted);
+        expect(e2e::contains(s::text(emitted), "whose index entry names no prebuilt package")
+               && e2e::contains(s::text(emitted), "compat.bare@3.0.0")) << s::text(emitted);
 
         s::project use{tmp / "use", {{"mcpp.toml", "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
                                                    "[indices]\ncompat = { path = \"../index\" }\n\n"

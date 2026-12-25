@@ -130,6 +130,32 @@ publishable_dependencies(const mcpp::manifest::Manifest& m)
     return out;
 }
 
+// One `deps` item of an index entry for each package: the one stated first.
+void add_entry_dep(std::vector<std::string>& deps, std::string dep) {
+    const auto name = [](std::string_view text) { return text.substr(0, text.find('@')); };
+    if (std::ranges::none_of(deps, [&](auto const& have) { return name(have) == name(dep); }))
+        deps.push_back(std::move(dep));
+}
+
+// What a leg needs installed beside it where no mcpp resolves it (SPEC-014
+// §8.1): the C library's lower bounds, and each dependency's prebuilt package,
+// at its own version where it compiles C++.
+void entry_deps(const mcpp::build::BuildContext& ctx, const std::vector<std::string>& ranges,
+                std::vector<std::string>& deps, std::set<std::string>& without) {
+    for (std::string_view range : ranges) {
+        const auto space = range.find(' ');
+        const auto upper = range.find(' ', space + 1);
+        add_entry_dep(deps, std::format("xim:{}@{}", range.substr(0, space),
+            range.substr(space + 1, upper == range.npos ? range.npos : upper - space - 1)));
+    }
+    for (auto const& dep : ctx.published.dependencies) {
+        if (dep.prebuilt.empty()) { without.insert(dep.name + "@" + dep.version); continue; }
+        const auto at = dep.prebuilt.find('@');
+        add_entry_dep(deps, dep.cxx || at == std::string::npos
+            ? dep.prebuilt : std::format("{}@>={}", dep.prebuilt.substr(0, at), dep.prebuilt.substr(at + 1)));
+    }
+}
+
 std::vector<std::filesystem::path> extras_of(const mcpp::manifest::Manifest& m,
                                              const std::filesystem::path& root)
 {
@@ -540,7 +566,8 @@ int build_and_pack_library(const std::string& targetName,
             }
         }
         std::expected<std::vector<std::string>, std::string> ranges = std::unexpected(std::string("it has no image"));
-        if (image && !image->empty()) ranges = mcpp::pack::version_ranges(*image);
+        if (image && !image->empty()) ranges = mcpp::pack::version_ranges(*image,
+            (probe ? probe->legs.front().ctx : planned->legs[shared].ctx).suppliedLibraries);
         else if (!image) ranges = std::unexpected(image.error());
         if (!ranges) {
             mcpp::diag::degraded("pack/requires", std::format(
@@ -863,6 +890,7 @@ int build_and_pack_library(const std::string& targetName,
             .ranges      = toolchain_ranges(*ctx, triple, cxxSurface),
         });
         for (auto const& range : cRanges[{place.triple, place.cxxLibrary}]) plan.legs.back().ranges.push_back(range);
+        entry_deps(*ctx, cRanges[{place.triple, place.cxxLibrary}], plan.legDeps[triple], plan.withoutPrebuilt);
         plan.defines.push_back(ctx->published.defines);
         // One package, one set of headers, as one interface.
         if (auto headers = header_digest(ctx->projectRoot, *ctx); legIndex == 0) firstHeaders = std::move(headers);
@@ -890,8 +918,7 @@ int build_and_pack_library(const std::string& targetName,
                 ? std::format("xim:gcc-runtime@>={}", ctx->tc.version.substr(0, ctx->tc.version.find('.')))
                 : std::string{};
             for (auto& dep : mcpp::pack::shared_library_floors(artifact, cxxRuntime))
-                if (auto& deps = plan.legDeps[triple]; std::ranges::find(deps, dep) == deps.end())
-                    deps.push_back(std::move(dep));
+                add_entry_dep(plan.legDeps[triple], std::move(dep));
         }
         mcpp::ui::status("Packed leg", std::format("{}{}  [{}]", place.dir, place.beside ? "/shared" : "",
                                                    tag.str()));

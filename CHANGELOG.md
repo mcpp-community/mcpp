@@ -33,6 +33,10 @@
 
 ### Changed
 
+- The index entry `mcpp emit xpkg` writes for a library package calls `xim.pkgindex.library` of the index with
+  the leg each system is shown, and names in `deps` the C library's lower bound and the prebuilt package
+  (`mcpp_prebuilt`) of each dependency (SPEC-014 §8.1).
+
 - `mcpp pack --linkage shared` of a `kind = "lib"` target writes its shared library; it changed only the
   dependencies' linkage. `--linkage static` of a library packs it for the build's target: the musl row that it
   stands for on Linux is a program's (SPEC-014 §1.1).
