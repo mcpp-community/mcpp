@@ -395,16 +395,15 @@ build_information(const mcpp::manifest::Manifest& m, const mcpp::toolchain::Tool
             put("MCPP_ABI_TOOL_AR",  clBin / "lib.exe");
             put("MCPP_ABI_TOOL_AS",  clBin / (arch == "arm64" ? "armasm64.exe"
                                             : arch == "x86"   ? "ml.exe" : "ml64.exe"));
-            auto sdk = mcpp::toolchain::msvc::resolve_sdk_for(cl);
-            if (sdk.sdk) {
-                const auto sdkBin = sdk.sdk->root / "bin" / sdk.sdk->version / arch;
+            if (auto sdk = mcpp::toolchain::msvc::selected_sdk(tc)) {
+                const auto sdkBin = sdk->host_bin();
                 put("MCPP_ABI_TOOL_RC", sdkBin / "rc.exe");
                 put("MCPP_ABI_TOOL_MT", sdkBin / "mt.exe");
                 // The environment the engine itself runs this toolset with.
                 std::string env;
                 for (auto const& ev : msvcCompiler && !tc.envOverrides.empty()
                                           ? tc.envOverrides
-                                          : mcpp::toolchain::msvc::build_env_for_cl(cl, arch, *sdk.sdk)) {
+                                          : mcpp::toolchain::msvc::build_env_for_cl(cl, arch, *sdk)) {
                     if (!env.empty()) env += '\n';
                     env += ev.key + "=" + ev.value;
                 }
@@ -414,7 +413,7 @@ build_information(const mcpp::manifest::Manifest& m, const mcpp::toolchain::Tool
                     tc.base.msvc.toolsVersion.empty() ? clBin.parent_path().parent_path()
                                                        .parent_path().filename().string()
                                                 : tc.base.msvc.toolsVersion,
-                    sdk.sdk->version);
+                    sdk->version);
             }
             // A Visual Studio instance, when the toolset came from one: the
             // tools directory is <instance>/VC/Tools/MSVC/<v>.
