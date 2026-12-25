@@ -1016,6 +1016,13 @@ version = "0.1.0"
         r = lib.mcpp({"emit", "xpkg", "--name", "math.kit"});
         expect(failed(r)) << s::text(r);
 
+        // `-o` names the archive and the one directory it holds, so that its entry can be written.
+        const auto named = tmp / "mathkit-dev-0.1.0.tar.gz";
+        r = lib.mcpp({"pack", "mathkit", "--pkg-format", "tar", "-o", named.string()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        r = lib.mcpp({"emit", "xpkg", "--package", named.string(), "--url", "https://example.org/v0.1.0"});
+        expect(e2e::succeeded(r) && e2e::contains(r.out, "/mathkit-dev-0.1.0.tar.gz")) << s::text(r);
+
         // Refused by name.
         const auto foreign = tmp / "foreign-0.1.tar.gz";
         s::write_executable(tmp / "make-foreign.sh", std::format(

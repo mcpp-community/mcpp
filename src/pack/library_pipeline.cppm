@@ -1075,6 +1075,12 @@ int build_and_pack_library(const std::string& targetName,
         auto o = std::filesystem::path(opts.output);
         plan.archivePath = o.has_parent_path() ? o
                          : outputRoot / "target" / "dist" / o;
+        // The archive's one directory is named after it, as a program's is: an index entry
+        // installs the directory named after the archive.
+        const auto top = mcpp::pack::distribution::archive_directory(o);
+        if (plan.writeArchive && !dispatched && top != o.filename().string()
+            && !top.empty() && top != "." && top != "..")
+            plan.stagingRoot = outputRoot / "target" / "dist" / top;
     }
 
     // ── say what travels, and what does not ───────────────────────────

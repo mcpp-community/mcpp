@@ -94,6 +94,8 @@
 
 ### Fixed
 
+- `mcpp pack` of a library with `-o <file>.tar.gz` names the archive's one directory after the file, as it does
+  for a program; an entry can be written from it.
 - `mcpp why features|build-programs|compat|sources --format json` answers for the `--target` it is given; it
   answered for the project's default target.
 - A library package whose interface holds two files of one name is taken: the digest of the interface is over
