@@ -14,6 +14,8 @@
 - `mcpp pack` no longer writes the packages a platform added for the C library and the C++
   run-time into a library package's `[dependencies]` (SPEC-014 §4.8). A consumer was refused
   because two packages supplied one layer.
+- A shared library of a platform that names shared libraries another way (`lib<name>.okso`) is
+  not given an ELF-form `soname`: the build says which key it did not use (SPEC-013 §9.2).
 
 ## [2026.12.24.1] - 2026-12-24
 

@@ -360,6 +360,8 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   `driver = "lld"`, a dependency's `[build] ldflags` (`-Wl,` written as the
   words it carries), `link_library_dirs` and `libraries` reach the `ld.lld`
   line. No run-time search path is written.
+- **`soname` and `shared`.** A `soname` in the ELF `.so` form is not used where
+  `shared` names another suffix; the build says so (`build/soname`).
 - **What depends on the graph is code.** `plugin = "build.mcpp"` runs in the
   platform phase (`mcpp::phase()` is `"platform"`) and may state flags, link
   fields and runners (`mcpp::link_driver`, `mcpp::link_input_from`,

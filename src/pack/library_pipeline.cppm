@@ -358,12 +358,14 @@ int build_and_pack_library(const std::string& targetName,
         target = &kept;
         std::filesystem::path artifact;
         std::filesystem::path importLib;
+        std::string soname;   // in this target's form (SPEC-013 §9.2)
         bool holdsCxx = false;
         for (auto const& lu : ctx->plan.linkUnits) {
             if (lu.targetName != targetName) continue;
             if (lu.kind != mcpp::build::LinkUnit::StaticLibrary
                 && lu.kind != mcpp::build::LinkUnit::SharedLibrary) continue;
             artifact = ctx->outputDir / lu.output;
+            soname = lu.soname;
             holdsCxx = mcpp::build::link_unit_holds_cxx(ctx->plan, lu);
             // Also from the plan, for the same reason: the link unit knows
             // whether it produced an import library and where.
@@ -594,7 +596,7 @@ int build_and_pack_library(const std::string& targetName,
                 mcpp::toolchain::dialect_for(ctx->tc).archiveRemoveArg),
             .removeArchiveFirst =
                 mcpp::toolchain::dialect_for(ctx->tc).archiveRemoveTakesArchiveFirst,
-            .soname      = target->soname,
+            .soname      = soname,
             .shared      = shared,
             .importLibrary = importLib,
             // From THIS leg's toolchain, for the same reason `archiveTool` is:

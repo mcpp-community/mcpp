@@ -1373,17 +1373,42 @@ std::optional<std::string> test_output_collision(
     return std::nullopt;
 }
 
+// THE NAME A SHARED LIBRARY IS LOADED BY IN THIS BUILD'S FORM (design
+// 2026-12-25, M20). A platform names its shared libraries (`[platform.link]
+// shared`), and a `soname` written in ELF's form (`libx.so.1`) for a form that
+// is not ELF's `.so` is not used: the library is loaded by the file's name.
+bool foreign_soname(const mcpp::manifest::Target& t, const mcpp::toolchain::triple::ArtifactNaming& n) {
+    if (t.soname.empty() || !n.sharedLibPrefixSet || n.sharedLibExt == ".so") return false;
+    return t.soname.ends_with(".so") || t.soname.contains(".so.");
+}
+
+std::string soname_in_form(const mcpp::manifest::Target& t, const mcpp::toolchain::triple::ArtifactNaming& n) {
+    return foreign_soname(t, n) ? std::string{} : t.soname;
+}
+
+// Said where the library's link is planned, naming the key and what stands.
+void say_foreign_soname(const mcpp::manifest::Target& t, std::string_view declaredName,
+                        const mcpp::toolchain::triple::ArtifactNaming& n,
+                        const std::filesystem::path& output) {
+    if (!foreign_soname(t, n)) return;
+    mcpp::diag::warning("build/soname", std::format(
+        "[targets.{}] soname = \"{}\" is an ELF .so name, and this target names its shared "
+        "libraries `{}{{name}}{}`: the key is not used, and the library is loaded as `{}`",
+        declaredName, t.soname, n.sharedLibPrefix, n.sharedLibExt, output.filename().string()));
+}
+
 std::vector<std::filesystem::path> runtime_aliases_for_target(
     const mcpp::manifest::Target& t,
     const mcpp::toolchain::triple::ArtifactNaming& n) {
     std::vector<std::filesystem::path> aliases;
-    if (t.kind != mcpp::manifest::Target::SharedLibrary || t.soname.empty()) {
+    const auto soname = soname_in_form(t, n);
+    if (t.kind != mcpp::manifest::Target::SharedLibrary || soname.empty()) {
         return aliases;
     }
 
     auto output = target_output(t, n);
-    if (t.soname != output.filename().string()) {
-        aliases.push_back(output.parent_path() / t.soname);
+    if (soname != output.filename().string()) {
+        aliases.push_back(output.parent_path() / soname);
     }
     return aliases;
 }
@@ -3166,6 +3191,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 named.name = t.name == p.manifest.package.name || t.name == qname
                     ? sanitize(spelled) : std::format("{}_{}", sanitize(spelled), t.name);
             }
+            say_foreign_soname(t, t.name, naming, target_output(named, naming));
+            named.soname = soname_in_form(named, naming);
             sharedDepTargets.push_back(SharedDepTarget{
                 .packageIndex = i,
                 .packageName = qname,
@@ -4148,7 +4175,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (msvcTarget && t.windows_auto_export() && !lu.importLibrary.empty())
                 lu.defFile = std::filesystem::path("bin") / (t.name + ".def");
             lu.autoExportStated = t.windowsAutoExportDeclared;
-            lu.soname = t.soname;
+            say_foreign_soname(t, t.name, naming, lu.output);
+            lu.soname = soname_in_form(t, naming);
             lu.exportPatterns = t.exportPatterns;
             lu.runtimeAliases = runtime_aliases_for_target(t, naming);
         } else if (t.kind == mcpp::manifest::Target::TestBinary) {
@@ -4168,7 +4196,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             lu.kind   = LinkUnit::SharedLibrary;
             lu.output = target_output(t, naming, /*asSharedObject=*/true);
             lu.importLibrary = import_library_for(t, naming);
-            lu.soname = t.soname;
+            lu.soname = soname_in_form(t, naming);
             lu.exportPatterns = t.exportPatterns;
             lu.runtimeAliases = runtime_aliases_for_target(t, naming);
             if (!t.main.empty()) lu.entryMain = projectRoot / t.main;
@@ -4742,7 +4770,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 lu.output = place(target_output(t, naming, /*asSharedObject=*/true));
                 lu.importLibrary = import_library_for(t, naming);
                 if (!lu.importLibrary.empty()) lu.importLibrary = place(lu.importLibrary);
-                lu.soname = t.soname;
+                lu.soname = soname_in_form(t, naming);
                 lu.exportPatterns = t.exportPatterns;
                 for (auto const& alias : runtime_aliases_for_target(t, naming))
                     lu.runtimeAliases.push_back(place(alias));

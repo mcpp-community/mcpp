@@ -61,6 +61,13 @@ void write_mathkit(const fs::path& dir) {
                                       "int length(const char* text) { return static_cast<int>(std::string(text).size()); }\n}\n"}});
 }
 
+// A tool of the llvm payload of the home the tests build in.
+fs::path llvm_tool(std::string_view name) {
+    auto found = s::glob(s::shared_home() / "registry/data/xpkgs/xim-x-llvm", std::format("*/bin/{}", name));
+    if (found.empty()) skip("no llvm payload");
+    return found.back();
+}
+
 // The consumer of a packed mathkit at `package`, by its module.
 s::project consumer(const fs::path& dir, const fs::path& package) {
     return s::project(dir, {{"mcpp.toml", std::format("[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
@@ -112,6 +119,22 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         r = consumer(tmp / "use", tmp / "static").mcpp({"run", "--target", target});
         expect(fatal(e2e::succeeded(r))) << "the consumer of the static package did not build or run\n" << s::text(r);
         expect(e2e::contains(s::text(r), "mathkit: 5 7")) << s::text(r);
+    };
+
+    "1202 an ELF soname does not name an image"_test[s::llvm] = [] {
+        // `soname = "libmathkit.so.1"` is a name of the ELF form `.so`; this platform names a
+        // shared library `lib{name}.okso`. The image takes the platform's name, and the build
+        // says which key was not used.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_mathkit(tmp / "mathkit");
+        auto r = s::mcpp({"build", "--target", target}, tmp / "mathkit");
+        expect(fatal(e2e::succeeded(r))) << "the library did not build\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "[targets.mathkit-shared] soname = \"libmathkit.so.1\"")) << s::text(r);
+        const auto image = first(tmp / "mathkit/target", target + "/*/bin/libmathkit-shared.okso");
+        expect(fatal(image.has_value())) << "no libmathkit-shared.okso\n" << s::text(r);
+        const auto dynamic = s::run(llvm_tool("llvm-readelf"), {"-d", image->string()}).out;
+        expect(e2e::contains(dynamic, "[libmathkit-shared.okso]")) << dynamic;
     };
 }};
 
