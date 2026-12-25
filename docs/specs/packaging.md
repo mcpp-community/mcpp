@@ -335,6 +335,7 @@ mcpp 相同(设计 2026-12-21 §5.2)。
 |---|---|
 | `schema` | 本 schema 的版本,当前为 1;读取者拒绝其他版本 |
 | `name`、`version` | 包的名字与版本 |
+| `description`、`license`、`repo` | 包对自己的陈述,取自 `[package]` 的同名键;`--from` 的包没有自己的清单时取自索引条目(条目列出多个许可证时不写 `license`)。未陈述时不写(mcpp >= 2026.12.26.1) |
 | `platform` | 平台包与版本(`<包>@<版本>`);无平台时为 `null` |
 | `linkage` | `static`、`shared`,或 `declared`(每个库按自己的声明) |
 | `mode` | §1.2 的模式:`system`、`vendored`、`self-contained`;`--mode static` 的原生包为 `static`,映像为 `self-contained` |
@@ -846,6 +847,8 @@ openkal-interface = "openkal-interface@0.10.0"
   `<依赖>:<名>`(静态库的 `private` 依赖为 `link_requires`,共享库不写),兼容标签为 `x_mcpp_abi`;接口宏
   写为 `definitions`,`.pc` 写为 `Cflags` 中的 `-D`。每条腿一个目录,因为读者(CMake 4.5)不比较 `platform`。
 - 只有模块接口的包两者都不写,说明为 `pack/no-header-interface`。
+- 条目的 `description`、`licenses`、`repo`,包内清单 `[package]` 的同名键,以及 `.pc` 的 `Description` 与 `URL`,都是包对自己的
+  陈述(§4.5);没有描述的包写出它的名字与版本(mcpp >= 2026.12.26.1)。
 - `mcpp emit xpkg --package` 为库包写出的条目含归档的地址与摘要、`mcpp = "mcpp.toml"`、各系统的 `deps`,以及对索引的
   `xim.pkgindex.library` 的两次调用;条目**禁止**以 `pcall` 调用它,没有该模块的索引不能安装这个条目:
 

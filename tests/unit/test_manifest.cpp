@@ -2169,6 +2169,30 @@ UTest a_descriptor_states_the_standard_of_its_own_units{"SynthesizeFromXpkgLua/A
     expect(!of("standard = \"c++98\",").has_value());
 }};
 
+UTest a_descriptor_says_what_its_package_says{"SynthesizeFromXpkgLua/ADescriptorSaysWhatItsPackageSays", [] {
+    // What a library package made of an index's entry, and its own entry, say of it (SPEC-014 §4.5).
+    auto of = [](std::string_view licenses) {
+        return mcpp::manifest::synthesize_from_xpkg_lua(std::format(R"(
+package = {{
+    spec        = "1",
+    name        = "kit",
+    description = "A kit of parts.",
+    licenses    = {{{}}},
+    repo        = "https://example.org/kit",
+    xpm  = {{ linux = {{ ["1.0"] = {{ url = "u", sha256 = "s" }} }} }},
+    mcpp = {{ sources = {{ "a.c" }}, targets = {{ ["kit"] = {{ kind = "lib" }} }} }},
+}}
+)", licenses), "kit", "1.0", mcpp::toolchain::platform::HostPlatform::current());
+    };
+    auto m = of("\"Zlib\"");
+    if (auto&& failed = expect(fatal(bool(m))); !failed) failed << m.error().format();
+    expect(m->package.about() == mcpp::manifest::PackageAbout{"A kit of parts.", "Zlib", "https://example.org/kit"});
+    // Several licences state no expression that joins them.
+    m = of("\"MIT\", \"Zlib\"");
+    if (auto&& failed = expect(fatal(bool(m))); !failed) failed << m.error().format();
+    expect(m->package.license.empty());
+}};
+
 UTest synthesize_from_xpkg_lua_shared_target_soname{"SynthesizeFromXpkgLua/SharedTargetSoname", [] {
     constexpr auto src = R"(
 package = {

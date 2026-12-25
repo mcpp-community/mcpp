@@ -813,6 +813,7 @@ int build_and_pack_library(const std::string& targetName,
             plan.namespace_   = ctx->manifest.package.namespace_;
             plan.packageName  = ctx->manifest.package.name;
             plan.packageVersion = ctx->manifest.package.version;
+            plan.about          = ctx->manifest.package.about();
             plan.targetName   = targetName;
             plan.cxxRuntime   = ctx->manifest.buildConfig.cxxRuntime;
             declaredPlatforms = ctx->manifest.package.platforms;

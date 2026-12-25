@@ -70,6 +70,7 @@ struct PackageDoc {
     std::string namespace_;
     std::string name;
     std::string version;
+    mcpp::manifest::PackageAbout about;        // as its source states it
     std::string builtBy;                       // the version, "2026.8.17.1"
 
     // Package-relative, e.g. "interface/mathkit.cppm". Empty is legal and
@@ -320,7 +321,10 @@ std::string emit_package_manifest(const PackageDoc& doc) {
     o += "[package]\n";
     if (!doc.namespace_.empty()) o += std::format("namespace = {}\n", mcpp::libs::toml::escape_string(doc.namespace_));
     o += std::format("name      = {}\n", mcpp::libs::toml::escape_string(doc.name));
-    o += std::format("version   = {}\n\n", mcpp::libs::toml::escape_string(doc.version));
+    o += std::format("version   = {}\n", mcpp::libs::toml::escape_string(doc.version));
+    for (auto const& [key, value] : {std::pair{"description", &doc.about.description}, {"license", &doc.about.license}, {"repo", &doc.about.repo}})
+        if (!value->empty()) o += std::format("{:<9} = {}\n", key, mcpp::libs::toml::escape_string(*value));
+    o += "\n";
 
     // ── the interface ──────────────────────────────────────────────────
     o += "[build]\n";

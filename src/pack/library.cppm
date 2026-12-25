@@ -118,6 +118,7 @@ struct LibraryPackPlan {
     mcpp::pack::compress::Choice compression;    // the tar's, or the zip's members'
 
     std::string namespace_, packageName, packageVersion, builtBy;
+    mcpp::manifest::PackageAbout about;
     std::string targetName;
     bool        targetShared = false;
     std::string cxxRuntime;
@@ -865,6 +866,7 @@ write_package(const LibraryPackPlan& plan)
         doc.namespace_      = plan.namespace_;
         doc.name            = plan.packageName;
         doc.version         = plan.packageVersion;
+        doc.about           = plan.about;
         doc.builtBy         = plan.builtBy;
         doc.interfaceFiles  = interfaceNames;
         // Whatever the published set uses beyond the built-in `.cppm`.
@@ -925,6 +927,7 @@ write_package(const LibraryPackPlan& plan)
         d::Package pkg;
         pkg.name = plan.packageName;
         pkg.version = plan.packageVersion;
+        pkg.about = plan.about;
         pkg.linkage = plan.targetShared ? "shared" : "static";   // what a consumer links by default
         pkg.mode = "library";
         pkg.kind = "library";
@@ -1075,14 +1078,17 @@ std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
         "libdir=${{prefix}}/lib/{}\n"
         "mcpp_abi={}\n\n"
         "Name: {}\n"
-        "Description: {} {}, a library package written by mcpp pack\n"
+        "Description: {}\n"
+        "{}"
         "Version: {}\n"
         "{}"
         "Cflags:{}\n"
         "Libs: -L${{libdir}} -l{}\n"
         "{}",
-        up, leg.dir, leg.abiTag, package_identity(plan.namespace_, plan.packageName), plan.packageName,
-        plan.packageVersion, plan.packageVersion,
+        up, leg.dir, leg.abiTag, package_identity(plan.namespace_, plan.packageName),
+        mcpp::pack::distribution::description_line(plan.about.description, std::format(
+            "{} {}, a library package written by mcpp pack", plan.packageName, plan.packageVersion)),
+        plan.about.repo.empty() ? std::string{} : std::format("URL: {}\n", plan.about.repo), plan.packageVersion,
         requires_.empty() ? std::string{} : std::format("Requires.private: {}\n", requires_),
         cflags, linked, libsPrivate.empty() ? std::string{} : std::format("Libs.private: {}\n", libsPrivate));
 }

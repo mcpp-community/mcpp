@@ -323,6 +323,7 @@ struct Plan {
     std::vector<LoadedLeg>               loadedLegs;
     std::string                          packageName;
     std::string                          packageVersion;
+    mcpp::manifest::PackageAbout         about;             // what the package says of itself
     std::string                          triple;            // e.g. "x86_64-linux-musl"
     // From manifest [pack]
     std::vector<std::string>             includeGlobs;
@@ -939,6 +940,7 @@ make_plan(const mcpp::manifest::Manifest& manifest,
     p.programIsSharedObject = programIsSharedObject;
     p.packageName     = manifest.package.name;
     p.packageVersion  = manifest.package.version;
+    p.about           = manifest.package.about();
     p.triple          = std::string(triple);
     // Resolved graph first; the manifest's own declarations are the fallback
     // for callers that have no plan (and remain covered by the legacy vector).
@@ -2053,6 +2055,7 @@ std::expected<void, Error> finalize_tree(const Plan& plan) {
     d::Package pkg;
     pkg.name     = plan.packageName;
     pkg.version  = plan.packageVersion;
+    pkg.about    = plan.about;
     if (plan.platform.active) pkg.platform = std::format("{}@{}", plan.platform.package, plan.platform.version);
     pkg.linkage  = plan.linkageName;
     pkg.mode     = std::string(mode_cli_name(plan.opts.mode == Mode::Static && plan.targetIsLoaded

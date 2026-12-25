@@ -202,3 +202,13 @@ UTest the_packages_themselves{"PackMerge/LibraryPackagesShareWhatEveryLegShares"
     expect(fatal(!r));
     expect(r.error().find("two different interfaces: 'include/z.h'") != std::string::npos) << r.error();
 }};
+
+UTest a_library_package_says_what_its_source_says{"PackMerge/ALibraryPackageSaysWhatItsSourceSays", [] {
+    PackageDoc d;
+    d.name = "kit";
+    d.version = "1.0";
+    expect(!emit(d).contains("description"));
+    d.about = {"A \"kit\".", "MIT", "https://example.org/kit"};
+    const auto text = emit(d);
+    expect(text.contains("description = \"A \\\"kit\\\".\"\nlicense   = \"MIT\"\nrepo      = \"https://example.org/kit\"\n\n[build]")) << text;
+}};

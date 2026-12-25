@@ -1764,6 +1764,13 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
         }
     m.package.name    = std::string(packageName);
     m.package.version = std::string(packageVersion);
+    // What the entry says of the package, as `[package]' says it in a manifest. A list of several licences states no
+    // expression that joins them.
+    m.package.description = top_level_string_value_for_key(top_level_table_body_for_key(luaContent, "package"), "description");
+    if (auto fields = xpkg_catalog_fields(luaContent); true) {
+        m.package.repo = std::move(fields.repo);
+        if (fields.licenses.size() == 1) m.package.license = std::move(fields.licenses.front());
+    }
     m.package.standard = "c++23";
     m.language.standard   = "c++23";
     m.language.modules    = true;

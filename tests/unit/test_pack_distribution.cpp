@@ -766,6 +766,34 @@ UTest xpkg_descriptor_writes_metadata_as_strings{"PackDistribution/XpkgDescripto
     if (auto&& failed = expect(ne(text->find("{ file = \"lib/${arch}/evil.oke\", format = \"ok\" }"), std::string::npos)); !failed) failed << *text;
 }};
 
+// An entry says of the package what the package says of itself, a program's and a library's, in one line.
+UTest xpkg_descriptor_says_what_the_package_says{"PackDistribution/XpkgDescriptorSaysWhatThePackageSays", [] {
+    const auto entry = [](std::string kind) {
+        d::Asset a;
+        a.file = "kit-1.0-openkal.tar.gz";
+        a.top = "kit-1.0-openkal";
+        a.sha256 = std::string(64, 'a');
+        a.pkg.name = "kit";
+        a.pkg.version = "1.0";
+        a.pkg.kind = std::move(kind);
+        a.pkg.about = {"A kit of\n    \"parts\".", "MIT", "https://example.org/kit"};
+        a.pkg.legs = {"x86_64-openkal"};
+        a.pkg.runner = {"okrun", "{}"};
+        a.pkg.runsOnWith = {{"okrun", {"linux-x86_64"}}};
+        a.pkg.runsOnSet = true;
+        a.pkg.entry = {{"x86_64", "lib/x86_64/kit.oke"}};
+        a.pkg.files = {{"lib/x86_64-openkal/shared/libkit.okso", "library", "x86_64-openkal", std::string(64, 'b')}};
+        return d::xpkg_descriptor({a}, "https://example.org/v1.0");
+    };
+    for (const std::string kind : {"", "library"}) {
+        auto text = entry(kind);
+        if (auto&& failed = expect(fatal(bool(text))); !failed) failed << text.error();
+        for (const std::string_view line : {"    description = \"A kit of \\\"parts\\\".\",\n", "    licenses = {\"MIT\"},\n",
+                                            "    repo = \"https://example.org/kit\",\n"})
+            if (auto&& failed = expect(text->contains(line)); !failed) failed << line << "\n" << *text;
+    }
+}};
+
 // The compression fits the container the merge writes and the name it is
 // given: zstd in a .tar.gz, or in a zip the first input decided, is refused.
 UTest the_compression_fits_the_container{"PackMerge/TheCompressionFitsTheContainer", [] {

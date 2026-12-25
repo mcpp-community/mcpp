@@ -37,6 +37,12 @@ struct CppStandardConfig {
     // resolved toolchain supports (toolchain/cppfly.cppm owns the mapping).
     bool                        experimental = false;
 };
+// What a package says of itself to a person, each word where it is stated: in its manifest, in the library package made
+// of it, in the descriptions for other build systems, and in its index entry.
+struct PackageAbout {
+    std::string description, license, repo;
+    bool operator==(const PackageAbout&) const = default;
+};
 
 struct Package {
     std::string                 name;
@@ -100,6 +106,7 @@ struct Package {
     std::optional<std::size_t>  agentSkillDocLines;
     std::vector<std::string>    authors;
     std::string                 repo;
+    PackageAbout about() const { return {description, license, repo}; }
     // `mcpp = ">=V"`: the oldest mcpp release this package supports, stored as
     // the version after `>=`. Empty when the package states none. A floor, not
     // a pin: the pin a project installs is `.xlings.json`'s. The parser accepts

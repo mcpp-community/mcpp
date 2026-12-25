@@ -11,6 +11,9 @@
 - `mcpp emit xpkg --name <name>` states the entry's `package.name` where an index knows the package by another
   name than its own (`zlib-dev` for `compat.zlib`); a word that is not a package name is refused
   (`package-name-form`).
+- A package says of itself what its source says: `mcpp-package.json`, the manifest of a library package, its `.pc` and
+  the entry `mcpp emit xpkg --package` writes carry `[package] description`, `license` and `repo`. A package of an
+  index without a manifest of its own takes them from its entry.
 - `mcpp pack --merge` joins library packages of one source: the manifests are united leg by leg, as one pack of
   all the legs writes them, and `mcpp emit xpkg --package` describes the result; what cannot be united is
   refused by name, and the order of the inputs changes nothing (SPEC-014 §4.6).

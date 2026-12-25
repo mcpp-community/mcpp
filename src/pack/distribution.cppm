@@ -16,6 +16,7 @@ import mcpp.pack.compress;
 import mcpp.pack.image_interface;    // what an interface lacks
 import mcpp.toolchain.target_rows;  // the system table: `uname -s` words (N20)
 import mcpp.toolchain.platform;     // a system's key in a descriptor (`macosx`)
+import mcpp.manifest.types;         // what a package says of itself
 import mcpplibs.os;
 
 export namespace mcpp::pack::distribution {
@@ -127,6 +128,7 @@ struct File {
 struct Package {
     int                                schema = 1;
     std::string                        name, version;
+    mcpp::manifest::PackageAbout       about;      // `[package] description`, `license`, `repo`
     std::string                        platform;   // "<ns>.<name>@<version>"; empty: none
     std::string                        linkage, mode;
     std::vector<std::string>           legs;       // canonical triples
@@ -260,6 +262,9 @@ struct Asset {
     std::string           sha256;
     std::string           top;      // the archive's one top-level directory
 };
+
+// A package's description in one line; OTHERWISE where it states none.
+std::string description_line(std::string_view description, std::string otherwise);
 
 // The xim-pkgindex entry (spec 2) of `assets`, fetched from `<urlPrefix>/<file
 // name>`: a tree of images is one asset every system it runs on installs, and its
@@ -1523,6 +1528,9 @@ std::string to_json(const Package& p) {
     j["schema"] = p.schema;
     j["name"] = p.name;
     j["version"] = p.version;
+    if (!p.about.description.empty()) j["description"] = p.about.description;
+    if (!p.about.license.empty()) j["license"] = p.about.license;
+    if (!p.about.repo.empty()) j["repo"] = p.about.repo;
     j["platform"] = p.platform.empty() ? nlohmann::json(nullptr) : nlohmann::json(p.platform);
     j["linkage"] = p.linkage;
     j["mode"] = p.mode;
@@ -1585,6 +1593,7 @@ std::expected<Package, std::string> read(const fs::path& root) {
         p.schema  = j.value("schema", 0);
         p.name    = j.value("name", std::string{});
         p.version = j.value("version", std::string{});
+        p.about   = { j.value("description", std::string{}), j.value("license", std::string{}), j.value("repo", std::string{}) };
         if (j.contains("platform") && j["platform"].is_string()) p.platform = j["platform"].get<std::string>();
         p.linkage = j.value("linkage", std::string{});
         p.mode    = j.value("mode", std::string{});
@@ -1919,6 +1928,14 @@ std::string lua_text(std::string_view s) {
     return out;
 }
 
+// What an entry's `package' says of the package, one key a line; OTHERWISE is said of one without a description.
+std::string about_lua(const mcpp::manifest::PackageAbout& about, std::string otherwise) {
+    auto out = std::format("    description = \"{}\",\n", lua_text(description_line(about.description, std::move(otherwise))));
+    if (!about.license.empty()) out += std::format("    licenses = {{\"{}\"}},\n", lua_text(about.license));
+    if (!about.repo.empty()) out += std::format("    repo = \"{}\",\n", lua_text(about.repo));
+    return out;
+}
+
 std::string lua_list(const std::vector<std::string>& v) {
     std::string out = "{";
     for (std::size_t i = 0; i < v.size(); ++i) out += std::format("{}\"{}\"", i ? ", " : "", lua_text(v[i]));
@@ -1926,6 +1943,17 @@ std::string lua_list(const std::vector<std::string>& v) {
 }
 
 }  // namespace
+
+std::string description_line(std::string_view description, std::string otherwise) {
+    std::string out;
+    for (const char c : description) {
+        const bool gap = c == ' ' || c == '\t' || c == '\r' || c == '\n';
+        if (!gap) out += c;
+        else if (!out.empty() && out.back() != ' ') out += ' ';
+    }
+    if (out.ends_with(' ')) out.pop_back();
+    return out.empty() ? otherwise : out;
+}
 
 std::string archive_directory(const fs::path& archive) {
     const auto name = archive.filename().string();
@@ -2128,7 +2156,7 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
         "package = {{\n"
         "    spec = \"2\",\n"
         "    name = \"{0}\",\n"
-        "    description = \"{0} {1}, a library package written by mcpp pack\",\n"
+        "{1}"
         "    type = \"package\",\n"
         "    archs = {2},\n"
         "    mcpp = \"mcpp.toml\",\n"
@@ -2145,7 +2173,9 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
         "function uninstall()\n"
         "    return true\n"
         "end\n",
-        lua_text(first.name), lua_text(first.version), lua_list(archs), blocks,
+        lua_text(first.name),
+        about_lua(first.about, std::format("{} {}, a library package written by mcpp pack", first.name, first.version)),
+        lua_list(archs), blocks,
         shown.empty() ? std::string("-- no environment is shown a .pc or .cps: other build systems link no leg of this package\n"
                                     "local legs = {}\n")
                       : std::format("-- the leg whose .pc and .cps an environment of each system is shown\n"
@@ -2333,29 +2363,30 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
         "package = {{\n"
         "    spec = \"2\",\n"
         "    name = \"{0}\",\n"
-        "    description = \"{8} {1}{2}\",\n"
+        "{1}"
         "    type = \"package\",\n"
-        "    archs = {3},\n"
+        "    archs = {2},\n"
         "    programs = {{\"{0}\"}},\n"
         "    xvm_enable = true,\n"
-        "    xpm = {{\n{4}    }},\n"
+        "    xpm = {{\n{3}    }},\n"
         "}}\n\n"
         "import(\"xim.libxpkg.pkginfo\")\n"
         "import(\"xim.libxpkg.xvm\")\n"
-        "{11}\n"
-        "{5}\n"
+        "{7}\n"
+        "{4}\n"
         "function config()\n"
-        "{9}"
-        "{10}"
+        "{5}"
+        "{6}"
         "    return true\n"
         "end\n\n"
         "function uninstall()\n"
         "    xvm.remove(\"{0}\")\n"
         "    return true\n"
         "end\n",
-        lua_text(command), lua_text(first.version),
-        tree ? std::format(", one package for every system ({})", lua_text(first.platform)) : std::string(),
-        lua_list(archs), xpm, install_lua(*exts, runtime), bindir, alias, lua_text(first.name), bindirs,
+        lua_text(command),
+        about_lua(first.about, std::format("{} {}{}", first.name, first.version,
+            tree ? std::format(", one package for every system ({})", first.platform) : std::string())),
+        lua_list(archs), xpm, install_lua(*exts, runtime), bindirs,
         tree ? std::format("    xvm.add(\"{}\", {{ file = \"{}\", format = \"ok\"{} }})\n", lua_text(command), lua_text(image),
                            first.needs.empty() ? std::string() : std::format(", runner = \"{}\"", lua_text(first.needs)))
              : std::format("    local opts = {{ bindir = path.join(pkginfo.install_dir(), {}) }}\n    {}xvm.add(\"{}\", opts)\n",
