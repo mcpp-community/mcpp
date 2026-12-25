@@ -53,6 +53,7 @@ import mcpp.build.runtime_validation;  // declared artifact -> identity verdict
 import mcpp.build.cache_key;
 import mcpp.build.graph_engine;
 import mcpp.pack.abi_tag;      // the tag a prebuilt dependency is checked against
+import mcpp.build.linked_files;
 import mcpp.pack.prebuilt;     // …and the check itself
 import mcpp.pack.stage_tree;   // where `${mcpp.stage_dir}` points, and its manifest
 import mcpp.build.build_program;
@@ -403,6 +404,7 @@ static std::expected<void, std::string> step13_prebuilt_check(PrepareState& stat
                 .packageRoot  = pkg.root,
                 .packageLabel = mcpp::manifest::package_id(pkg.manifest.package).canonical(),
                 .current      = currentTag,
+                .linked       = mcpp::build::linked_files(pkg.manifest, pkg.root),
             };
             if (auto ok = mcpp::pack::check_prebuilt(pkg.manifest, chk); !ok)
                 return std::unexpected(ok.error());

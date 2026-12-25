@@ -67,6 +67,26 @@ bool has_symtab(const fs::path& f) {
     return false;
 }
 
+// The lines of a packed manifest's table `header`, without the header.
+std::string table_body(std::string_view manifest, std::string_view header) {
+    std::string out;
+    std::istringstream in{std::string(manifest)};
+    bool inside = false;
+    for (std::string l; std::getline(in, l);) {
+        if (l.starts_with('[')) inside = l == header;
+        else if (inside && !l.empty()) out += l + "\n";
+    }
+    return out;
+}
+
+// The first line of `manifest` that starts with `prefix`.
+std::string line_of(std::string_view manifest, std::string_view prefix) {
+    std::istringstream in{std::string(manifest)};
+    for (std::string l; std::getline(in, l);)
+        if (l.starts_with(prefix)) return l;
+    return {};
+}
+
 E2E library{"library", s::home_fixture, [] {
     "242 pack library interface and headers"_test = [] {
         // A library package carries its module interface and its headers; a consumer by
@@ -1284,6 +1304,85 @@ version="$1"; stage="$2"; out="$3"
         const auto r = app.mcpp({"run"});
         expect(fatal(e2e::succeeded(r))) << "the program did not link\n" << s::text(r);
         expect(e2e::contains(s::text(r), "alias=42")) << s::text(r);
+    };
+    "a fat package gives each C++ library its own and refuses the other"_test[s::gcc][s::llvm] = [] {
+        // Two legs of one triple, one per C++ library, selected by a condition on the layer. A
+        // consumer links the one of its own; a package whose link line names the other one is
+        // refused, although one of its artifacts fits.
+        const auto tmp = s::case_dir();
+        const s::files sources = {{"src/mathkit.cppm", "export module mathkit;\nimport std;\nexport namespace mk { std::size_t length(const std::string& s); }\n"},
+                                  {"src/impl.cpp", "module mathkit;\nnamespace mk { std::size_t length(const std::string& s) { return s.size(); } }\n"}};
+        const std::string lib = "[package]\nname    = \"mathkit\"\nversion = \"0.1.0\"\n\n[targets.mathkit]\nkind = \"lib\"\n";
+        s::project gnu{tmp / "gnu", sources};
+        gnu.write("mcpp.toml", lib);
+        s::project clang{tmp / "clang", sources};
+        clang.write("mcpp.toml", lib + "\n[toolchain]\ndefault = \"llvm@23.1.3\"\n");
+        for (auto* p : {&gnu, &clang}) {
+            const auto r = p->mcpp({"pack", "mathkit", "--pkg-format", "dir", "-o", p->at("package").string()});
+            expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
+        }
+        const auto first = s::read_file(gnu.at("package/mcpp.toml"));
+        const auto second = s::read_file(clang.at("package/mcpp.toml"));
+        const auto triple = s::glob(gnu.at("package/lib"), "*").front().filename().string();
+        const auto build = line_of(first, "[target.'cfg(");
+        expect(fatal(build.ends_with("))'.build]"))) << first;
+        const auto predicate = build.substr(0, build.size() - std::string_view("))'.build]").size());
+        const auto runtime = predicate + "))'.runtime]";
+
+        // The fat package: the first package, its leg and the second's side by side.
+        const auto fat = tmp / "fat";
+        fs::copy(gnu.at("package"), fat, fs::copy_options::recursive);
+        const auto legs = fat / "lib" / triple;
+        fs::create_directories(legs / "libstdcxx");
+        fs::create_directories(legs / "libcxx");
+        fs::rename(legs / "libmathkit.a", legs / "libstdcxx/libmathkit.a");
+        fs::copy_file(clang.at("package/lib") / triple / "libmathkit.a", legs / "libcxx/libmathkit.a");
+        auto relocated = [&](std::string text, std::string_view abi) {
+            const auto from = "lib/" + triple;
+            const auto to = from + "/" + std::string(abi);
+            for (auto at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
+                text.replace(at, from.size(), to);
+            return text;
+        };
+        auto artifact = [&](const std::string& manifest) {
+            const auto at = manifest.find("[[runtime.artifacts]]");
+            return manifest.substr(at, manifest.find("[[runtime.artifacts]]", at + 1) - at);
+        };
+        auto compose = [&](bool conditioned) {
+            std::string out = first.substr(0, first.find(build));
+            for (auto const& [manifest, abi, layer] : {std::tuple{first, "libstdcxx", "libstdc++"},
+                                                       std::tuple{second, "libcxx", "libc++"}}) {
+                if (!conditioned && std::string_view(abi) == "libcxx") break;
+                const auto condition = conditioned ? std::format("{}, c++-abi = \"{}\"))'", predicate, layer)
+                                                   : predicate + "))'";
+                out += condition + ".build]\n" + relocated(table_body(manifest, build), abi) + "\n";
+                out += condition + ".runtime]\n" + relocated(table_body(manifest, runtime), abi) + "\n";
+            }
+            out += relocated(artifact(first), "libstdcxx") + relocated(artifact(second), "libcxx");
+            const auto rest = first.find("[[runtime.artifacts]]", first.find("[[runtime.artifacts]]") + 1);
+            if (rest != std::string::npos) out += first.substr(rest);
+            return out;
+        };
+
+        const std::string main = "import std;\nimport mathkit;\nint main() { std::println(\"length={}\", mk::length(\"openkal\")); }\n";
+        const std::string user = "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n[dependencies]\nmathkit = { path = \"../fat\" }\n";
+        s::project by_gnu{tmp / "use-gnu", {{"src/main.cpp", main}}};
+        by_gnu.write("mcpp.toml", user);
+        s::project by_clang{tmp / "use-clang", {{"src/main.cpp", main}}};
+        by_clang.write("mcpp.toml", user + "\n[toolchain]\ndefault = \"llvm@23.1.3\"\n");
+
+        s::project{fat, {{"mcpp.toml", compose(true)}}};
+        for (auto const* p : {&by_gnu, &by_clang}) {
+            const auto r = p->mcpp({"run"});
+            expect(fatal(e2e::succeeded(r))) << "a consumer of the fat package did not build or run\n" << s::text(r) << compose(true);
+            expect(e2e::contains(s::text(r), "length=7")) << s::text(r);
+        }
+
+        s::project{fat, {{"mcpp.toml", compose(false)}}};
+        by_clang.remove("target");
+        const auto r = by_clang.mcpp({"build"});
+        expect(fatal(failed(r))) << "a build that links the libstdc++ archive under libc++ was accepted\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "this build links lib/" + triple + "/libstdcxx/libmathkit.a")) << s::text(r);
     };
 }};
 

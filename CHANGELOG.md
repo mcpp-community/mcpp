@@ -18,6 +18,8 @@
   not given an ELF-form `soname`: the build says which key it did not use (SPEC-013 §9.2).
 - A dependency's `ldflags` under a condition on a layer (`cfg(c++-abi = "libc++")`) enter the
   link command (SPEC-002 §3.12).
+- The compatibility check of a prebuilt package looks at the artifact the build links, not at
+  whether any artifact of the package fits the toolchain (SPEC-014 §4.8).
 
 ## [2026.12.24.1] - 2026-12-24
 

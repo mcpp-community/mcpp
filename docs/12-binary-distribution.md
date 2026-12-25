@@ -213,6 +213,11 @@ error: acme.mathkit@0.1.0: no prebuilt artifact matches this toolchain.
 The tags it *does* have are part of the message: "not found" would send the
 reader looking for a package that is already on disk.
 
+The artifact checked is the one this build links (mcpp 2026.12.26.1+): the files
+the package's link statement names are matched against its artifacts, and a
+linked one whose tag refuses the toolchain is refused and named, even when
+another artifact of the package would fit.
+
 ## Consuming a package
 
 Three spellings, one code path:
