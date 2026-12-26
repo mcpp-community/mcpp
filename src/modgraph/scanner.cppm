@@ -213,6 +213,9 @@ struct PackageRoot {
     // clang with the MSVC STL.
     bool                            selectedMember = false;
     std::string                     memberProducts;
+    // Its height in the graph: greater than that of every package it depends on. The libraries packages
+    // name are given to the linker from the highest down, as static ones need.
+    std::size_t                     linkHeight = 0;
 };
 
 // A unit's include directories by attribute (D17): `-I` for the package's own

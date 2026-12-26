@@ -44,6 +44,11 @@ struct PackageAbout {
     bool operator==(const PackageAbout&) const = default;
 };
 
+// What a package states of its place in a graph: `[package] provides`, `exclusive`, `requires`.
+struct PackageStatements {
+    std::vector<std::string> provides, exclusive, requires_;
+};
+
 struct Package {
     std::string                 name;
     std::string                 namespace_;    // xpkg V1 namespace field (0.0.6+); empty = infer from name

@@ -45,14 +45,6 @@ using mcpp::manifest::Distribution;
 using mcpp::manifest::Manifest;
 using mcpp::toolchain::triple::Triple;
 
-// Whether `spec`, as a manifest writes it, asks for the package `m` is.
-bool asks_for(const mcpp::pm::DependencySpec& spec, const Manifest& m) {
-    // A patched variant is named `<name>+p<digest>` in the graph, and is what the declaration asks for.
-    if (spec.shortName.empty() || spec.shortName != m.package.name.substr(0, m.package.name.find("+p"))) return false;
-    const auto is_default = [](std::string_view ns) { return ns.empty() || ns == mcpp::pm::kDefaultNamespace; };
-    return is_default(spec.namespace_) ? is_default(m.package.namespace_) : spec.namespace_ == m.package.namespace_;
-}
-
 // `try-prebuilt` as the project's own manifests write it, by package index.
 std::map<std::size_t, bool> written(const PrepareState& state) {
     std::map<std::size_t, bool> out;
@@ -199,7 +191,8 @@ bool compiles_cxx(const mcpp::modgraph::PackageRoot& pkg) {
     });
 }
 
-std::string feature_refusal(const PrepareState& state, std::size_t i, const Distribution& d) {
+// The features this build gives package `i`.
+std::vector<std::string> active_features(const PrepareState& state, std::size_t i) {
     auto const& m = state.packages[i].manifest;
     std::vector<std::string> requested;
     bool defaults = false, any = false;
@@ -210,11 +203,14 @@ std::string feature_refusal(const PrepareState& state, std::size_t i, const Dist
         for (auto const& f : e.requestedFeatures)
             if (!std::ranges::contains(requested, f)) requested.push_back(f);
     }
-    std::vector<std::string> active;
     if (auto resolved = resolve_manifest_mutex_groups(m, requested, false); resolved && (defaults || !any))
-        active = std::move(*resolved);
-    else
-        active = feature_closure(m, requested, defaults || !any);
+        return std::move(*resolved);
+    return feature_closure(m, requested, defaults || !any);
+}
+
+std::string feature_refusal(const PrepareState& state, std::size_t i, const Distribution& d) {
+    auto const& m = state.packages[i].manifest;
+    const auto active = active_features(state, i);
     for (auto const& f : active)
         if (f != "default" && !std::ranges::contains(d.features, f))
             return std::format("the prebuilt has no feature '{}'", f);
@@ -262,6 +258,26 @@ std::string metadata_refusal(const Manifest& source, const Manifest& prebuilt) {
     return {};
 }
 
+// What only the source gives: a program of the package that this build takes, a layer of the target it supplies,
+// the files it places beside a program.
+std::string source_refusal(const PrepareState& state, std::size_t i) {
+    auto const& m = state.packages[i].manifest;
+    const auto takes = [](std::string_view program) { return std::format("this build takes its program '{}'", program); };
+    for (auto const& e : state.dependencyEdges) {
+        if (e.dependencyPackageIndex != i) continue;
+        if (!e.requestedTools.empty()) return takes(e.requestedTools.front());
+        if (!e.requestedArtifacts.empty()) return takes(e.requestedArtifacts.front());
+    }
+    for (auto const& f : active_features(state, i))
+        if (auto it = m.featureTools.find(f); it != m.featureTools.end() && !it->second.empty())
+            return takes(it->second.front());
+    for (auto const& capability : m.provides)
+        if (capability.starts_with("mcpp:")) return std::format("it supplies {} of this build", capability);
+    if (!m.runtimeConfig.linkIntent.deploy.empty() || !m.runtimeConfig.linkIntent.deployFiles.empty())
+        return "it places files beside a program, which the prebuilt does not hold";
+    return {};
+}
+
 // The macros a build writes on package `i`, and the flags of the whole graph.
 std::string flag_refusal(const PrepareState& state, std::size_t i, const Manifest& prebuilt) {
     auto const& m = state.packages[i].manifest;
@@ -296,6 +312,7 @@ std::string refusal_of(const PrepareState& state, std::size_t i, const Coordinat
     if (auto why = feature_refusal(state, i, d); !why.empty()) return why;
     if (auto why = dependency_refusal(state, i, d.dependencies); !why.empty()) return why;
     if (auto why = metadata_refusal(m, prebuilt); !why.empty()) return why;
+    if (auto why = source_refusal(state, i); !why.empty()) return why;
     return flag_refusal(state, i, prebuilt);
 }
 
@@ -406,24 +423,16 @@ void withdraw_usage(PrepareState& state, std::size_t i, const mcpp::modgraph::Us
 // The packages asked prebuilt, each before those it depends on: the order their libraries are linked
 // in, as static libraries need.
 std::vector<std::size_t> dependents_first(const PrepareState& state) {
-    std::vector<std::size_t> height(state.packages.size(), 0);
-    for (std::size_t pass = 0, grew = 1; grew && pass <= state.packages.size(); ++pass) {
-        grew = 0;
-        for (auto const& e : state.dependencyEdges) {
-            const auto from = e.consumerPackageIndex, to = e.dependencyPackageIndex;
-            if (e.buildTable || from == to || height[from] > height[to]) continue;
-            height[from] = height[to] + 1;
-            grew = 1;
-        }
-    }
+    const auto height = link_heights(state);
     std::vector<std::size_t> out;
     for (auto const& [i, _] : state.prebuilt) out.push_back(i);
     std::ranges::stable_sort(out, std::ranges::greater{}, [&](std::size_t i) { return height[i]; });
     return out;
 }
 
-// Package `i` stands in the graph by its prebuilt package, under its own identity: the lock file and the
-// names are those of the source.
+// Package `i` stands in the graph by its prebuilt package, under its own identity: the lock file, the names
+// and what it states of itself for the graph are those of the source, a feature's macros among them: the
+// prebuilt was made with them.
 std::expected<void, std::string> take(PrepareState& state, std::size_t i,
                                       const PrepareState::LibraryPackage& library) {
     Manifest m = *library.manifest;
@@ -436,9 +445,6 @@ std::expected<void, std::string> take(PrepareState& state, std::size_t i,
     m.package.sourceProvenance = source.package.sourceProvenance;
     if (const auto payload = mcpp::provider::payload_holding(library.root))
         m.package.payloadRevision = std::max(0, mcpp::provider::revision_of(*payload).value_or(0));
-    // A feature's macros reach consumers as the source states them: the prebuilt was made with them.
-    m.featuresMap = source.featuresMap;
-    m.buildConfig.featureDefines = source.buildConfig.featureDefines;
     const auto had = state.packages[i].publicUsage;
     if (auto r = replace_package(state, i, library.root, std::move(m)); !r) return r;
     withdraw_usage(state, i, had);

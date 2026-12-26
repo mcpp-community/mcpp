@@ -131,6 +131,7 @@ struct LibraryPackPlan {
 
     std::string namespace_, packageName, packageVersion, builtBy;
     mcpp::manifest::PackageAbout about;
+    mcpp::manifest::PackageStatements stated;
     std::string targetName;
     bool        targetShared = false;
     std::string cxxRuntime;
@@ -891,6 +892,7 @@ write_package(const LibraryPackPlan& plan)
         doc.name            = plan.packageName;
         doc.version         = plan.packageVersion;
         doc.about           = plan.about;
+        doc.stated          = plan.stated;
         doc.builtBy         = plan.builtBy;
         doc.interfaceFiles  = interfaceNames;
         // Whatever the published set uses beyond the built-in `.cppm`.

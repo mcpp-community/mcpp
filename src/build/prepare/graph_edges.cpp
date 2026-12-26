@@ -14,6 +14,7 @@ import mcpp.build.plan;   // qualified_package_name
 import mcpp.manifest;
 import mcpp.modgraph.graph;
 import mcpp.modgraph.scanner;
+import mcpp.pm.compat;
 import mcpp.pm.dep_spec;
 import mcpp.source_kind;
 import mcpp.ui;
@@ -441,6 +442,37 @@ static bool linked_apart(const PrepareState& state, std::size_t i) {
         && form->second.answer.linkage == linkage_form::DepLinkage::Shared;
 }
 
+bool asks_for(const mcpp::pm::DependencySpec& spec, const mcpp::manifest::Manifest& m) {
+    // A patched variant is named `<name>+p<digest>` in the graph, and is what the declaration asks for.
+    if (spec.shortName.empty() || spec.shortName != m.package.name.substr(0, m.package.name.find("+p"))) return false;
+    const auto is_default = [](std::string_view ns) { return ns.empty() || ns == mcpp::pm::kDefaultNamespace; };
+    return is_default(spec.namespace_) ? is_default(m.package.namespace_) : spec.namespace_ == m.package.namespace_;
+}
+
+std::vector<std::size_t> link_heights(const PrepareState& state) {
+    // A circle goes through `[dev-dependencies]`, which orders nothing here.
+    std::vector<std::size_t> height(state.packages.size(), 0);
+    for (std::size_t pass = 0, grew = 1; grew && pass <= state.packages.size(); ++pass) {
+        grew = 0;
+        for (auto const& e : state.dependencyEdges) {
+            const auto from = e.consumerPackageIndex, to = e.dependencyPackageIndex;
+            if (e.buildTable || e.devTable || from == to || height[from] > height[to]) continue;
+            height[from] = height[to] + 1;
+            grew = 1;
+        }
+    }
+    return height;
+}
+
+// Whether package `d` is in the graph by the platform's statement alone: package `index` does not ask for it.
+static bool of_the_platform(const PrepareState& state, std::size_t index, std::size_t d) {
+    auto const& m = state.packages[d].manifest;
+    auto const& own = index == 0 ? *state.m : state.packages[index].manifest;
+    return state.platformInjected.contains(mcpp::pm::compat::qualified_name(m.package.namespace_, m.package.name))
+        && std::ranges::none_of(own.dependencies, [&](auto const& entry) {
+               return !entry.second.platformSupplied && asks_for(entry.second, m); });
+}
+
 // The version dependencies of package `index`, the suppliers of target-side
 // layers excepted: a consumer's platform supplies those.
 static std::vector<PublishedDependency> published_dependencies(const PrepareState& state, std::size_t index) {
@@ -448,7 +480,7 @@ static std::vector<PublishedDependency> published_dependencies(const PrepareStat
     for (auto const& e : state.dependencyEdges) {
         const auto d = e.dependencyPackageIndex;
         if (e.consumerPackageIndex != index || d == 0 || d >= state.packages.size() || e.buildTable || e.devTable
-            || std::ranges::contains(state.layerProviderIndices, d))
+            || std::ranges::contains(state.layerProviderIndices, d) || of_the_platform(state, index, d))
             continue;
         const auto name = qualified_package_name(state.packages[d].manifest);
         const bool cxx = std::ranges::any_of(state.scan.graph.units, [&](auto const& u) {

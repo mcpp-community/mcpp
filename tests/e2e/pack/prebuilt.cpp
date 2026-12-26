@@ -200,6 +200,68 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         expect(!linked_from_source(mixed, "impl")) << s::text(r);
     };
 
+    "the library of a package stands before those of what it needs, however the project lists them"_test[s::gcc][s::fresh_sandbox] = [] {
+        // `text` calls `base`. The project names both, `base` first, and a static library answers only what
+        // stands before it on the line; the same holds of the two packages taken by their paths.
+        const auto f = make_fixture();
+        auto app = consumer(f, "app", "compat.base = { version = \"1.0.0\", try-prebuilt = true }", std::string(kAsked) + "\n");
+        auto r = app.mcpp({"run"}, f.options());
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), R"(Prebuilt base 1\.0\.0  native$)")) << s::text(r);
+        expect(s::has_line(s::text(r), R"(Prebuilt text 1\.0\.0  native, libstdc\+\+)")) << s::text(r);
+        auto paths = consumer(f, "paths", std::format("compat.base = {{ path = \"{}\" }}", f.package("base").generic_string()),
+                              std::format("compat.text = {{ path = \"{}\" }}\n", f.package("text").generic_string()));
+        r = paths.mcpp({"run"}, f.options());
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+    };
+
+    "what a source states of its place in the graph holds when its library package is taken"_test[s::gcc][s::fresh_sandbox] = [] {
+        // SPEC-014 §4.8 and §4.11: `lexer` provides `textual` and claims it, asks a capability of the
+        // machine, and ships the program `textgen`. A feature that requires `textual` is served whether the
+        // library is built or taken; a build that takes the program builds the source; the package itself
+        // states what it provides, and the pack names what it does not carry.
+        auto f = make_fixture();
+        f.index.write("pkgs/c/compat.lexer.lua", entry("lexer", "xim:lexer@1.0.0"));
+        const std::vector<std::pair<std::string, std::string>> added{
+            {"compat.lexer/1.0.0/mcpp.toml",
+             "[package]\nnamespace = \"compat\"\nname      = \"lexer\"\nversion   = \"1.0.0\"\nprovides  = [\"textual\"]\n"
+             "exclusive = [\"textual\"]\n\n[build]\nsources = [\"src/lexer.c\"]\n\n[runtime]\ncapabilities = [\"demo.display\"]\n\n"
+             "[targets.lexer]\nkind = \"lib\"\n\n[targets.textgen]\nkind = \"bin\"\nmain = \"tools/textgen.c\"\n"},
+            {"compat.lexer/1.0.0/src/lexer.c", "int lexer_value(void) { return 7; }\n"},
+            {"compat.lexer/1.0.0/tools/textgen.c", "int main(void) { return 0; }\n"}};
+        const auto add_sources = [&](s::project& p) {
+            for (auto const& [path, text] : added) p.write(".mcpp/.xlings/data/xpkgs/" + path, text);
+        };
+        add_sources(f.here);
+        const auto out = f.package("lexer");
+        fs::create_directories(out.parent_path());
+        const auto packed = f.here.mcpp({"pack", "--from", "compat.lexer@1.0.0", "--pkg-format", "dir", "-o", out.string()},
+                                        f.options());
+        expect(fatal(e2e::succeeded(packed))) << "pack failed\n" << s::text(packed);
+        expect(s::has_line(s::text(packed), R"(the package does not carry what lexer states in \[runtime\] capabilities$)")) << s::text(packed);
+        const auto manifest = s::read_file(out / "mcpp.toml");
+        expect(e2e::contains(manifest, "provides  = [\"textual\"]\nexclusive = [\"textual\"]\n")) << manifest;
+
+        const auto uses = [&](std::string_view name, std::string_view dependency) {
+            s::project app{f.tmp / name, {
+                {"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[indices]\n"
+                                          "compat = {{ path = \"../index\" }}\n\n[features]\ndefault = [\"speak\"]\n"
+                                          "speak = {{ requires = [\"textual\"] }}\n\n[targets.app]\nkind = \"bin\"\n"
+                                          "main = \"src/main.c\"\n\n[dependencies]\n{}\n", dependency)},
+                {"src/main.c", "int lexer_value(void);\nint main(void) { return lexer_value() == 7 ? 0 : 1; }\n"}}};
+            add_sources(app);
+            const auto r = app.mcpp({"run"}, f.options());
+            expect(fatal(e2e::succeeded(r))) << name << "\n" << s::text(r);
+            return s::text(r);
+        };
+        uses("source", "compat.lexer = \"1.0.0\"");
+        const auto taken = uses("taken", "compat.lexer = { version = \"1.0.0\", try-prebuilt = true }");
+        expect(s::has_line(taken, R"(Prebuilt lexer 1\.0\.0  native$)")) << taken;
+        uses("itself", std::format("compat.lexer = {{ path = \"{}\" }}", out.generic_string()));
+        const auto program = uses("program", "compat.lexer = { version = \"1.0.0\", try-prebuilt = true, tools = [\"textgen\"] }");
+        expect(s::has_line(program, R"(Source lexer 1\.0\.0  this build takes its program 'textgen'$)")) << program;
+    };
+
     "a cross build takes the library package of the target's system"_test[s::gcc][s::fresh_sandbox][aarch64_musl] = [] {
         // The files are fetched as that system's packages are: from an archive of the index entry, here one an
         // archive directory holds, into the provider's home of that system beneath this one.

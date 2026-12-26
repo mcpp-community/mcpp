@@ -682,6 +682,8 @@ static std::expected<void, std::string> step13_make_plan(PrepareState& state, Bu
     for (std::size_t i = 1; i < state.packages.size(); ++i)
         state.packages[i].linkUsage.ldflags = normalized_dependency_ldflags(
             state.packages[i].root, state.packages[i].manifest.buildConfig.ldflags);
+    const auto heights = link_heights(state);
+    for (std::size_t i = 0; i < heights.size(); ++i) state.packages[i].linkHeight = heights[i];
     // The platform's statement, final: every build program has run.
     step13_platform_statement(state);
     auto planResult = mcpp::build::make_plan(*state.m, *state.tc, state.fp, state.scan.graph, state.report.topoOrder,

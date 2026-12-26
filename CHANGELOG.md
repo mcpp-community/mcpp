@@ -51,9 +51,10 @@
 - `mcpp pack --from <package>@<version>` packs a library of an index, resolved with the project's `[indices]`
   and built from its own directory and manifest, into the project's `target/dist` (SPEC-014 §2.1).
 - A library package gives its consumer what its source gives: every public header directory and those searched
-  after the system's, the system libraries and frameworks it links, and its interface macros with the values it
-  was built with. Its manifest states, in `[distribution]`, its source and what each leg requires (SPEC-014
-  §4.8, §4.9).
+  after the system's, the system libraries and frameworks it links, its interface macros with the values it
+  was built with, and what it `provides`, claims as `exclusive` and `requires`. What it has no place for, such as
+  the requirements of `[runtime]`, the pack names (`pack/statement-not-carried`). Its manifest states, in
+  `[distribution]`, its source and what each leg requires (SPEC-014 §4.8, §4.9).
 - A program of Linux, macOS or Windows uses a library packed as openkal images: where a package has no leg of
   the target, mcpp compiles the interface it carries and puts the images and their run-time into the program,
   or beside it for `linkage = "shared"`. The project needs no toolchain of the images' target. A package is
@@ -137,6 +138,9 @@
   the carrier's package (`carrier = { package = { ..., features = [...] } }`, SPEC-013 §1.1): they were read and not
   written. Through openkal-platform 0.34.0 such a program gives the image 8 MiB of stack on Windows, as `okrun` does.
   It had 1 MiB, and mcpp in its own package ended without a word (status 253) where `mcpp pack` had a host tool to build.
+- The libraries packages name (`[runtime] libraries`) are given to the linker with those of a package before those of
+  the packages it depends on. They stood in the order the project's dependencies were found, so two static library
+  packages, one over the other, linked or did not by the order in which the project listed them.
 - The legs of one build renew the store's roots one after another. On Windows two at once could report that the roots
   were not registered.
 - A host tool finds a dependency that the index of its own `[indices]` holds: the index is registered, and its

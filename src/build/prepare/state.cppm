@@ -1861,8 +1861,13 @@ std::expected<mcpp::platform::Selection, std::string>
 selection_for(const mcpp::toolchain::triple::Triple& t, const BuildOverrides& overrides, bool commanded);
 // The request of the walk for the package a reference names, by the main consumer.
 WorkItem work_item_of(const mcpp::manifest::platform::PackageRef& ref);
+// graph_edges.cpp: how high each package stands over the packages it links, above every one of them; and
+// whether `spec`, as a manifest writes it, asks for the package `m` is.
+std::vector<std::size_t> link_heights(const PrepareState& state);
+bool asks_for(const mcpp::pm::DependencySpec& spec, const mcpp::manifest::Manifest& m);
 // package_root.cpp: `manifest` and `root` in the place of package `i`, whose link
-// statements leave the root's link line.
+// statements leave the root's link line. What the package states of its place in the
+// graph (its features, what it provides and requires) stays.
 std::expected<void, std::string> replace_package(PrepareState& state, std::size_t i,
                                                  const std::filesystem::path& root,
                                                  mcpp::manifest::Manifest manifest);

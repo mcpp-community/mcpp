@@ -344,7 +344,8 @@ The build says what it did, one line per package it tried:
 
 A package is built from source when its library package does not serve this build: it was made from
 another archive, lacks a feature, was made with another version of a C++ dependency, or this build patches
-it or writes another macro on it; when its libraries need more than this toolchain has (a newer libstdc++,
+it or writes another macro on it; when this build takes a program of it (`tools = ["protoc"]`), which only
+its source gives; when its libraries need more than this toolchain has (a newer libstdc++,
 glibc or CRT) or have no leg for the target; and offline when it is not in the store. The same facts are in
 `mcpp why` and `mcpp why features --format json`. An mcpp before 2026.12.26.1 warns about the key and builds from source.
 

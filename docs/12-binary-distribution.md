@@ -122,7 +122,14 @@ A project that uses a package is given what one that uses the source is given:
   directory of the package, or the pack is refused;
 - the system libraries the library links (`-l…`, `-pthread`) and its frameworks;
 - the interface macros (`[defines]`), each with the value the package was built
-  with. Another value is refused where the macro is an integer.
+  with. Another value is refused where the macro is an integer;
+- what the package states of its place in a graph: `provides`, `exclusive` and
+  `requires` of `[package]`, where every leg states the same.
+
+What a library package has no place for is named by the pack
+(`pack/statement-not-carried`): the requirements of the machine and the files to
+place in `[runtime]`, and the capabilities a feature requires. A project that
+takes the package by `try-prebuilt` has them from the source's index entry.
 
 The manifest also states, in `[distribution]`, what the package was made from
 and what each leg requires: the C library's version as read from the objects

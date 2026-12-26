@@ -168,6 +168,52 @@ void report_unnamed(const mcpp::build::BuildContext& ctx, const InterfaceClosure
     }
 }
 
+// What the build's package states of its place in a graph, with what its active features provide. A layer of the
+// target is supplied by its platform or by a package of source: a library package supplies none.
+mcpp::manifest::PackageStatements statements_of(const mcpp::build::BuildContext& ctx) {
+    auto const& m = ctx.manifest;
+    mcpp::manifest::PackageStatements out{ m.provides, m.exclusive, m.requires_ };
+    for (auto const& feature : ctx.published.features)
+        if (auto it = m.featureProvides.find(feature); it != m.featureProvides.end()) out.provides.append_range(it->second);
+    std::erase_if(out.provides, [](auto const& name) { return name.starts_with("mcpp:"); });
+    std::erase_if(out.exclusive, [&](auto const& name) { return !std::ranges::contains(out.provides, name); });
+    for (auto* names : {&out.provides, &out.exclusive, &out.requires_}) {
+        std::ranges::sort(*names);
+        names->erase(std::ranges::unique(*names).begin(), names->end());
+    }
+    return out;
+}
+
+// What the build's package states and a library package has no place for, by its keys; and what of ALL, the
+// statements of the legs before, this leg's OWN do not hold: a package states what each of its legs does.
+std::set<std::string> not_carried(const mcpp::build::BuildContext& ctx, mcpp::manifest::PackageStatements& all,
+                                  const mcpp::manifest::PackageStatements& own) {
+    auto const& m = ctx.manifest;
+    auto const& runtime = m.runtimeConfig;
+    std::set<std::string> out;
+    for (auto const& [stated, key] : std::initializer_list<std::pair<bool, std::string_view>>{
+             { !runtime.dlopenLibs.empty(), "[runtime] dlopen_libs" },
+             { !runtime.capabilities.empty(), "[runtime] capabilities" },
+             { !runtime.requirements.empty(), "[runtime] requirements" },
+             { !runtime.provides.empty(), "[runtime] provides" },
+             { !runtime.linkIntent.deploy.empty() || !runtime.linkIntent.deployFiles.empty(), "[runtime] deploy" } })
+        if (stated) out.emplace(key);
+    for (auto const& feature : ctx.published.features)
+        if (auto it = m.featureRequires.find(feature); it != m.featureRequires.end() && !it->second.empty())
+            out.insert(std::format("[features.{}] requires", feature));
+    const auto common = [&](std::vector<std::string>& into, const std::vector<std::string>& leg, std::string_view key) {
+        for (auto const& name : into)
+            if (!std::ranges::contains(leg, name)) out.insert(std::format("[package] {} \"{}\", which not every leg states", key, name));
+        for (auto const& name : leg)
+            if (!std::ranges::contains(into, name)) out.insert(std::format("[package] {} \"{}\", which not every leg states", key, name));
+        std::erase_if(into, [&](auto const& name) { return !std::ranges::contains(leg, name); });
+    };
+    common(all.provides, own.provides, "provides");
+    common(all.exclusive, own.exclusive, "exclusive");
+    common(all.requires_, own.requires_, "requires");
+    return out;
+}
+
 // One `deps` item of an index entry for each package: the one stated first.
 void add_entry_dep(std::vector<std::string>& deps, std::string dep) {
     const auto name = [](std::string_view text) { return text.substr(0, text.find('@')); };
@@ -393,7 +439,7 @@ int build_and_pack_library(const std::string& targetName,
 
     InterfaceClosure closure;
     bool             haveClosure = false;
-    std::set<std::string> unnamedSaid;
+    std::set<std::string> unnamedSaid, notCarried;
     bool             warnedUnshipped = false;   // #734 E6 W2, once per pack
     std::string      firstTriple;
     // `[package] platforms` — the support CLAIM, read once. Checked against the
@@ -856,6 +902,7 @@ int build_and_pack_library(const std::string& targetName,
             plan.packageName  = ctx->manifest.package.name;
             plan.packageVersion = ctx->manifest.package.version;
             plan.about          = ctx->manifest.package.about();
+            plan.stated         = statements_of(*ctx);
             plan.targetName   = targetName;
             plan.cxxRuntime   = ctx->manifest.buildConfig.cxxRuntime;
             declaredPlatforms = ctx->manifest.package.platforms;
@@ -946,6 +993,7 @@ int build_and_pack_library(const std::string& targetName,
             leg->provides = mcpp::pack::distribution::interfaces_stated(*said);
         }
         report_unnamed(*ctx, closure, !shared, unnamedSaid);
+        notCarried.merge(not_carried(*ctx, plan.stated, statements_of(*ctx)));
         leg->dependencies = publishable_dependencies(ctx->manifest);
         for (auto const& d : leg->dependencies) {
             auto at = ctx->resolvedVersions.find(d.key);
@@ -983,6 +1031,15 @@ int build_and_pack_library(const std::string& targetName,
         }
         mcpp::ui::status("Packed leg", std::format("{}{}  [{}]", place.dir, place.beside ? "/shared" : "",
                                                    tag.str()));
+    }
+    if (!notCarried.empty()) {
+        std::string named;
+        for (auto const& statement : notCarried) named += (named.empty() ? "" : "; ") + statement;
+        mcpp::diag::report(mcpp::diag::Severity::Warning, "pack/statement-not-carried",
+            std::format("the package does not carry what {} states in {}", plan.packageName, named),
+            "a project that names the package itself is not given it; one that takes the package by "
+            "`try-prebuilt` has it from the source's index entry",
+            "a consumer of the package states it for itself");
     }
     // The package's library is shared when every one of its legs is; the
     // archive beside a shared form is what a consumer links by default.

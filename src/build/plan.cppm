@@ -1783,6 +1783,8 @@ ResolvedRuntimeContract resolve_runtime_contract(
         if (!duplicate) out.requirements.push_back(std::move(value));
     };
 
+    // The libraries named, each with the height of the package that names it.
+    std::vector<std::pair<std::size_t, std::string>> libraries;
     for (auto const& package : packages) {
         const auto id = mcpp::manifest::package_id(package.manifest.package);
         auto const& runtime = package.manifest.runtimeConfig;
@@ -1837,9 +1839,9 @@ ResolvedRuntimeContract resolve_runtime_contract(
             const bool explicitPath = !library.starts_with('-')
                 && (asPath.is_absolute() || asPath.has_parent_path()
                     || asPath.has_extension());
-            append_string(out.linkIntent.libraries,
-                explicitPath ? absolute_from(package.root, asPath).string()
-                             : library);
+            if (!library.empty())
+                libraries.emplace_back(package.linkHeight, explicitPath ? absolute_from(package.root, asPath).string()
+                                                                        : library);
         }
         for (auto const& framework : runtime.linkIntent.frameworks)
             append_string(out.linkIntent.frameworks, framework);
@@ -1917,6 +1919,13 @@ ResolvedRuntimeContract resolve_runtime_contract(
         // does not enter linkLibraryDirs; callers that need -L must opt into
         // the structured field.
         append_paths(runtime.libraryDirs, out.linkIntent.runtimeSearchDirs);
+    }
+    // A static library answers what stands before it on the line: the libraries of a package come before
+    // those of the packages it depends on, and one that several name stands where the last of them names it.
+    std::ranges::stable_sort(libraries, std::ranges::greater{}, [](auto const& named) { return named.first; });
+    for (auto& [_, library] : libraries) {
+        std::erase(out.linkIntent.libraries, library);
+        out.linkIntent.libraries.push_back(std::move(library));
     }
     return out;
 }

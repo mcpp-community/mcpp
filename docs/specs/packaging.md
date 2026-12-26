@@ -465,6 +465,9 @@ clang 在 `__FILE__` 中保留它拼接包含路径时用的 `\`,其映像不同
   `pack/dependency-not-named` 指明。目标侧各层的供给者不写入。
 - **链接。** 链接词中的 `-l<名>`、`-pthread` 与 `[runtime] libraries` 中的名称写入各腿的 `ldflags`,frameworks 写入各腿的
   `[target.<sel>.runtime]`。
+- **在依赖图中的陈述。** `[package]` 的 `provides`、`exclusive` 与 `requires` 写入清单,已启用 feature 的 `provides` 一并计入;
+  各腿不同的只写各腿都有的,`provides` 中的层(`mcpp:`)不写入:层由平台或以源码使用的包供给。feature 的 `requires`、`[runtime]`
+  中对运行时的要求与要放置的文件不写入。没有写入的由打包以 `pack/statement-not-carried` 逐一指明;经 `try-prebuilt` 取用时它们由源码条目给出(§4.11)。
 - **宏。** 接口宏(SPEC-004 的 `[defines]`,`scope = "interface"`)以制作时的值写为该声明的缺省值,整数另以
   `min`、`max` 固定;某条腿取值不同时以 `[target.<sel>.defines]` 写出该腿的值。使用分发包的构建对这些宏总是给出
   `-D`:包中头文件的缺省值仍是源码的。
@@ -589,7 +592,8 @@ mcpp 忽略该键。实现为构建目标所在的系统取得该包的文件,�
 | 2 | 请求的 feature 都在 `features` 中;`features` 多出的 feature 不定义接口宏,其 `[feature-deps]` 已在图中 | `the prebuilt has no feature 'xds'` |
 | 3 | `dependencies` 中的每个依赖:编译 C++ 单元的与制作时版本相同;只编译 C 或没有源文件的不低于制作时版本 | `the prebuilt was made with abseil 20250512.1, this build has 20260107.0` |
 | 4 | 条目的元数据(SPEC-004 §22)除表 `interface` 外,包内清单都以相同内容陈述;`mcpp pack` 不写它们,因此使用方的构建程序可以读取的包从源码构建 | `the prebuilt does not hold its metadata 'demo'` |
-| 5 | 本次构建不对该包打补丁,不写与制作时不同的接口宏值,整图没有方言标志(`dialect_cxxflags`) | `this build defines GRPC_X for it` |
+| 5 | 本次构建不取用只有源码给出的内容:它的程序(依赖边的 `tools`、`artifacts`,或已启用 feature 的 `tools`)、它供给的层、它放置在程序旁的文件 | `this build takes its program 'protoc'` |
+| 6 | 本次构建不对该包打补丁,不写与制作时不同的接口宏值,整图没有方言标志(`dialect_cxxflags`) | `this build defines GRPC_X for it` |
 
 **腿。** 取目标三元组的腿;同一三元组按 C++ 标准库分列时取本次构建的一条。它的 `requires` 中每一条范围都由本次构建
 满足时可用:`c++` 是语言级别,`libstdc++`、`libc++` 是标准库主版本,`msvc-stl` 是 Microsoft 标准库的工具集,`glibc` 是目标的 C 库版本,`msvc` 是 cl.exe 的版本,`msvc-crt`
@@ -597,8 +601,8 @@ mcpp 忽略该键。实现为构建目标所在的系统取得该包的文件,�
 不受此项限制);本实现不认识的名称视为不满足。没有可用的腿时按 §6.1 使用镜像接口,仍不可用则从源码构建,说明取最
 接近的原因。
 
-**取用。** 该包以库包的接口与链接陈述代替其编译单元;名字、版本、来源与锁文件仍是源码条目的,它声明的 feature 宏照常
-给使用方。它的依赖按同一规则各自决定;库包的 `[dependencies]` 未列出、又没有其他使用者的依赖不编译。
+**取用。** 该包以库包的接口与链接陈述代替其编译单元;名字、版本、来源与锁文件仍是源码条目的,它对自己在依赖图中位置的陈述
+亦然:feature 及其宏,`provides`、`exclusive`、`requires`,以及 `[runtime]` 中对运行时的要求。它的依赖按同一规则各自决定;库包的 `[dependencies]` 未列出、又没有其他使用者的依赖不编译。
 
 **链接产物的检查。** 有 `[distribution]` 的库包,无论经 `try-prebuilt` 还是以 `path`、`git`、索引直接取得,链接的产物
 按其所在腿的 `requires` 判断,不再比较 `abi` 标签中的编译器、C++ 标准与标准库的版本;标准库本身仍须相同(§4.8)。

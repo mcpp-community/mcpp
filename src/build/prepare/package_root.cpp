@@ -193,9 +193,44 @@ void joinFeatureIncludeDirs(PrepareState& state, mcpp::modgraph::PackageRoot& pk
                     ? m.package.name : m.package.namespace_ + "." + m.package.name);
 }
 
+// The place in the graph `source` states for itself: its features, what it provides, claims and requires, and
+// what its code asks of the machine at run time.
+static void keep_statements(mcpp::manifest::Manifest& into, const mcpp::manifest::Manifest& source) {
+    into.featuresMap = source.featuresMap;
+    into.featureDescriptions = source.featureDescriptions;
+    into.featureMutexGroups = source.featureMutexGroups;
+    into.featureMutexGroupOwnerErrors = source.featureMutexGroupOwnerErrors;
+    into.featureProvides = source.featureProvides;
+    into.featureRequires = source.featureRequires;
+    into.featureRequiresAbiThreads = source.featureRequiresAbiThreads;
+    into.featureRequiresAbiExceptions = source.featureRequiresAbiExceptions;
+    into.targetFeatureRequiresAbiThreads = source.targetFeatureRequiresAbiThreads;
+    into.targetFeatureRequiresAbiExceptions = source.targetFeatureRequiresAbiExceptions;
+    into.buildConfig.featureDefines = source.buildConfig.featureDefines;
+
+    into.provides = source.provides;
+    into.exclusive = source.exclusive;
+    into.requires_ = source.requires_;
+    into.privateRequires = source.privateRequires;
+    into.capabilityDefaults = source.capabilityDefaults;
+    into.requiresAbiThreads = source.requiresAbiThreads;
+    into.requiresAbiExceptions = source.requiresAbiExceptions;
+    into.targetRequiresAbiThreads = source.targetRequiresAbiThreads;
+    into.targetRequiresAbiExceptions = source.targetRequiresAbiExceptions;
+    into.kernelAbiRequiresInterfaces = source.kernelAbiRequiresInterfaces;
+
+    auto& runtime = into.runtimeConfig;
+    runtime.dlopenLibs = source.runtimeConfig.dlopenLibs;
+    runtime.capabilities = source.runtimeConfig.capabilities;
+    runtime.provides = source.runtimeConfig.provides;
+    runtime.providerOverrides = source.runtimeConfig.providerOverrides;
+    runtime.requirements = source.runtimeConfig.requirements;
+}
+
 std::expected<void, std::string> replace_package(PrepareState& state, std::size_t i,
                                                  const std::filesystem::path& root,
                                                  mcpp::manifest::Manifest manifest) {
+    keep_statements(manifest, state.packages[i].manifest);
     withdraw_link_flags(state, i);
     for (auto& [_, record] : state.resolved)
         if (record.depIndex + 1 == i) record.linkFlagsAdded.clear();
