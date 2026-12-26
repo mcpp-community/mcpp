@@ -59,6 +59,8 @@ Record read(const fs::path& path, std::string_view tag);
 std::expected<fs::path,std::string> output_identity(const fs::path& path);
 std::string spelling(const fs::path& path);
 fs::path named(std::string_view path);
+// The name beside `path' that ends in `tail', to be opened, renamed or removed: it is longer than the
+// output or slot it belongs to, so it is in the spelling the host opens a long name by.
 fs::path suffix(const fs::path& path,std::string_view tail);
 // A file time in nanoseconds since 1970, whatever the standard library's file clock; nothing when
 // it does not fit a record's signed 64 bits.
@@ -110,7 +112,7 @@ struct Attempt {
             return std::unexpected("cannot publish compiler transaction pointer");
         return a;
     }
-    fs::path backup() const { return directory/"baseline.bmi"; }
+    fs::path backup() const { return mcpp::libs::path_identity::opened(directory/"baseline.bmi"); }
     std::expected<void,std::string> prepare_backup() const {
         if(bmi.empty())return {};
         fs::path source;std::string hash;
@@ -370,16 +372,17 @@ std::string pack(std::string_view tag, const Fields& fields) {
 }
 
 Opened open_settled(std::ifstream& input,const fs::path& path) {
-    input.open(path,std::ios::binary);
+    const auto file=mcpp::libs::path_identity::opened(path);
+    input.open(file,std::ios::binary);
     if(input)return Opened::yes;
     const auto limit=std::chrono::steady_clock::now()+kRecordSettle;
     auto pause=std::chrono::milliseconds(1);
     for(;;) {
         std::error_code ec;
-        const bool present=fs::exists(path,ec);
+        const bool present=fs::exists(file,ec);
         if(!present&&!ec)return Opened::absent;
         input.clear();
-        input.open(path,std::ios::binary);
+        input.open(file,std::ios::binary);
         if(input)return Opened::yes;
         if(std::chrono::steady_clock::now()>=limit)return Opened::refused;
         std::this_thread::sleep_for(pause);
@@ -444,7 +447,9 @@ std::string spelling(const fs::path& path) { return mcpp::home::spelling(path); 
 
 fs::path named(std::string_view path) { return mcpp::home::from_utf8(path); }
 
-fs::path suffix(const fs::path& path,std::string_view tail) { return named(spelling(path)+std::string(tail)); }
+fs::path suffix(const fs::path& path,std::string_view tail) {
+    return mcpp::libs::path_identity::opened(named(spelling(path)+std::string(tail)));
+}
 
 // A file clock's time on the system clock. libstdc++ and libc++ give `to_sys`; MSVC gives `to_utc`,
 // whose clock gives `to_sys`. Every name below depends on the clock, so a library without
@@ -909,8 +914,11 @@ bool replace_record(const fs::path& path,std::string_view bytes,std::string* dia
         return false;
     };
     if(!who||!who->id||!who->started_ns)return fail("identify writer");
-    const auto temporary=path.parent_path()/named(std::format(".mcpp-record-{}-{}-{}",
-        who->id,who->started_ns,sequence++));
+    // The record can fit MAX_PATH while the writer-specific temporary exceeds it.
+    // Apply the host opening policy to both complete names, only at the I/O boundary.
+    const auto target=mcpp::libs::path_identity::opened(path);
+    const auto temporary=mcpp::libs::path_identity::opened(path.parent_path()/named(
+        std::format(".mcpp-record-{}-{}-{}",who->id,who->started_ns,sequence++)));
     std::ofstream output(temporary,std::ios::binary|std::ios::out|std::ios::noreplace);
     if(!output)return fail("open temporary"); // Never remove a name this invocation did not create.
     output.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
@@ -924,15 +932,15 @@ bool replace_record(const fs::path& path,std::string_view bytes,std::string* dia
         // The detached controller's OpenKal lookup rejected this exact file
         // on Windows even though the host filesystem could rename it.
         std::error_code renamed;
-        fs::rename(temporary,path,renamed);
+        fs::rename(temporary,target,renamed);
         if(!renamed)return true;
         if(diagnostic) {
             std::error_code sourceError, targetError;
             const auto source=fs::symlink_status(temporary,sourceError);
-            const auto target=fs::symlink_status(path,targetError);
+            const auto destination=fs::symlink_status(target,targetError);
             *diagnostic=std::format("rename temporary (system {} {}; source regular {} ec {}; target exists {} ec {})",
                 renamed.value(),renamed.category().name(),
-                fs::is_regular_file(source),sourceError.value(),fs::exists(target),targetError.value());
+                fs::is_regular_file(source),sourceError.value(),fs::exists(destination),targetError.value());
         }
     } else if(!written) {
         fail("write/flush temporary");

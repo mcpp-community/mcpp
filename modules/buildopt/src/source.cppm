@@ -301,18 +301,32 @@ private_fragment(std::string_view text, std::string_view spelling, bool conserva
         return directive_of(line) == "embed" || has_word(line, "__has_embed");
     });
     if (hasBom) units.interfaceUnit += bom;
-    units.interfaceUnit += line_directive(1, spelling);
+    // MSVC rejects even a line directive before a global module fragment
+    // (C7577). The scanner has blanked comments without moving the tokens.
+    constexpr std::string_view space = " \t\r\n\v\f";
+    const std::string_view preamble = std::string_view(scanned.text).substr(0, starts[*declared]);
+    const auto first = preamble.find_first_not_of(space);
+    std::size_t resume = 0, line = 1;
+    if (first != std::string_view::npos && word_at(preamble, first, "module")) {
+        const auto semi = preamble.find_first_not_of(space, first + 6);
+        if (semi != std::string_view::npos && preamble[semi] == ';') {
+            const auto next = std::ranges::upper_bound(starts, semi);
+            line = static_cast<std::size_t>(next - starts.begin());
+            resume = semi + 1;
+            // A trailing block comment can extend over the next line. Put the
+            // directive before such a comment, and give it its original line.
+            if (text.substr(resume, *next - resume).find_first_not_of(space) == std::string_view::npos) {
+                resume = *next;
+                ++line;
+            }
+            units.interfaceUnit += text.substr(0, resume);
+            if (resume != *next) units.interfaceUnit += '\n';
+        }
+    }
+    units.interfaceUnit += line_directive(line, spelling);
+    units.interfaceUnit += text.substr(resume, starts[*declared] - resume);
     units.implementation = units.interfaceUnit;
-    for (std::size_t i = 0; i < *fragment; ++i) {
-        units.interfaceUnit += lines[i];
-        units.interfaceUnit += '\n';
-    }
-    // The global module fragment as written (`module;` and what it includes),
-    // then the module, then the fragment at the lines it has in the source.
-    for (std::size_t i = 0; i < *declared; ++i) {
-        units.implementation += lines[i];
-        units.implementation += '\n';
-    }
+    units.interfaceUnit += text.substr(starts[*declared], starts[*fragment] - starts[*declared]);
     units.implementation += std::format("module {};\n", moduleName);
     units.implementation += line_directive(*fragment + 2, spelling);
     for (std::size_t i = *fragment + 1; i < lines.size(); ++i) {

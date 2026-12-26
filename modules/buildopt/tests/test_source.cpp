@@ -31,10 +31,28 @@ UTest two_units{"Source/AFragmentIsAnImplementationUnitAtItsOwnLines", [] {
     expect(fatal(r.has_value() && r->has_value()));
     const auto& u = **r;
     expect(eq(u.moduleName, std::string("a.b")));
-    expect(eq(u.interfaceUnit, std::string("#line 1 \"/p/src/c.cppm\"\nmodule;\n#include <cstdio>\nexport module a.b;\nexport int f();\n")));
+    expect(eq(u.interfaceUnit, std::string("module;\n#line 2 \"/p/src/c.cppm\"\n#include <cstdio>\nexport module a.b;\nexport int f();\n")));
     // The global module fragment as written, the module, then the fragment at line 6.
-    expect(eq(u.implementation, std::string("#line 1 \"/p/src/c.cppm\"\nmodule;\n#include <cstdio>\nmodule a.b;\n"
+    expect(eq(u.implementation, std::string("module;\n#line 2 \"/p/src/c.cppm\"\n#include <cstdio>\nmodule a.b;\n"
                                             "#line 6 \"/p/src/c.cppm\"\nint f() { return 1; }\n")));
+}};
+
+UTest global_fragment{"Source/TheGlobalFragmentPrecedesTheFirstDirective", [] {
+    const std::string head = "\xEF\xBB\xBF// module;\r\n  module /* gap */\r\n ;\r\n";
+    const auto r = source::private_fragment(
+        head + "#include <stdint.h>\r\nexport module c;\r\nmodule :private;\r\nint n = __LINE__;\r\n", kFile);
+    expect(fatal(r.has_value() && r->has_value()));
+    const auto prefix = head + "#line 4 \"/p/src/c.cppm\"\n#include <stdint.h>\r\n";
+    expect(eq((**r).interfaceUnit, prefix + "export module c;\r\n"));
+    expect(eq((**r).implementation, prefix + "module c;\n#line 7 \"/p/src/c.cppm\"\nint n = __LINE__;\r\n"));
+
+    const auto comment = source::private_fragment("// module;\nexport module c;\nmodule :private;\n", kFile);
+    expect(fatal(comment.has_value() && comment->has_value()));
+    expect((**comment).interfaceUnit.starts_with("#line 1 "));
+    const auto trailing = source::private_fragment(
+        "module; /* spans\ntwo lines */\n#include <stdint.h>\nexport module c;\nmodule :private;\n", kFile);
+    expect(fatal(trailing.has_value() && trailing->has_value()));
+    expect((**trailing).interfaceUnit.starts_with("module;\n#line 1 \"/p/src/c.cppm\"\n /* spans\n"));
 }};
 
 UTest utf8_signature{"Source/TheUtf8SignaturePrecedesBothLineDirectives", [] {
