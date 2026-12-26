@@ -211,6 +211,31 @@ E2E entries{"entries", s::home_fixture, [] {
         run("C: revision 0", "library 1, header 1");
     };
 
+    "a file a description writes into its payload is compiled again when the description changes"_test[s::gcc][s::fresh_sandbox] = [] {
+        // SPEC-001 §10.2: the version and the packaging revision stay, the path stays, and the bytes under it are
+        // others. The unit cache took the path for the content, and the program kept the value of before.
+        const s::options home{.where = s::home::inherited};
+        const auto index = s::case_dir() / "local-index";
+        auto lua = descriptor("written", "Written by its description", "src/written.cpp", false);
+        s::project app(s::case_dir() / "app", {{"mcpp.toml", consumer("app", "0.1.0", index, "\"local-dev.written\" = \"1.0.0\"")},
+                                               {".mcpp/.xlings/data/xpkgs/local-dev.written/1.0.0/src/written.cpp", "#include <written.h>\nint written() { return WRITTEN; }\n"},
+                                               {"src/main.cpp", "#include <cstdio>\n#include <written.h>\nint main() { std::printf(\"library %d, header %d\\n\", written(), WRITTEN); }\n"}});
+        const auto run = [&](int value) {
+            auto entry = lua;
+            entry.insert(entry.find("        targets ="), std::format("        include_dirs = {{ \"generated\" }},\n        generated_files = {{ [\"generated/written.h\"] = "
+                "\"#define WRITTEN {}\\nint written();\\n\" }},\n", value));
+            s::project(index, {{"pkgs/w/written.lua", entry}});
+            const auto r = app.mcpp({"run"}, home);
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            expect(eq(s::last_line(r.out), std::format("library {0}, header {0}", value))) << s::text(r);
+        };
+        run(1);
+        run(2);
+        app.remove("target");
+        run(1);
+        run(3);
+    };
+
     "174 cache modes and commands"_test[s::gcc][s::fresh_sandbox] = [] {
         // --cache=global|local|off, --no-cache, MCPP_BUILD_CACHE and [build] cache; the fast path
         // honours the mode; cache dir, list, info, verify, gc (by last use), clean.

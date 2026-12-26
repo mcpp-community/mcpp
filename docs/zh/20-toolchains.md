@@ -35,10 +35,9 @@ mcpp 把所有工具链装进同一个沙盒目录（`~/.mcpp/registry/data/xpkg
   以及查找过的位置，并把这一对记为本机默认值。两半都齐备之后，
   `mcpp toolchain default llvm@23.1.3` 把本机切换到 MSVC ABI。
 - ARM64 上的 Windows *（2026.12.20.1+）* 有可用 MSVC 时使用 `msvc@system`，即 Visual Studio
-  自己的编译器（`Hostarm64/arm64`），面向 MSVC ABI（`aarch64-windows-msvc`）：clang 23.1.3
-  对该目标预编译不了 Visual Studio 2026 的 STL（MSVC 14.52）的 `std` 模块（`declaration of
-  '_alloca' in the global module follows declaration in module std`，LLVM 的缺陷）；同一 STL
-  面向 x86_64 可以构建。没有可用 MSVC 时使用原生的 `llvm@23.1.3`，
+  自己的编译器（`Hostarm64/arm64`），面向 MSVC ABI（`aarch64-windows-msvc`）。`llvm@23.1.3`
+  以同一 ABI 构建，包括 `import std`*（2026.12.27.1+；此前停在 Visual Studio 2026 的 `std` 模块）*，
+  并能汇编 GNU 语法的 `.S` 源文件，`cl.exe` 不能。没有可用 MSVC 时使用原生的 `llvm@23.1.3`，
   target 为 `aarch64-windows-gnu`（MinGW-w64 base 包：UCRT、libc++，默认静态链接）；除非声明
   （`gcc@17.0.0-<日期>`，见下文），那里不使用 GCC 载荷。
 - Android（Termux）使用 GNU/Linux 在同一架构上的默认值：aarch64 上为
@@ -1036,7 +1035,7 @@ mcpp 持有的唯一布局规则是 Debian multiarch:不支持 multiarch 的 gcc
 `crt1.o`,此时 mcpp 只为该驱动补上该元组的目录。`provides` 用于核对测量,或在无法测量时代替测量;
 两者都没有的目录是库前缀,会被拒绝。
 
-编译器自己的运行库有下限。gcc 16 的 `libstdc++.so.6` 需要 `GLIBC_2.38`,因此 glibc 2.31 的基座
+构建所用 C++ 标准库的运行库有下限。llvm 20 至 23 的 libc++ 需要 `GLIBC_2.34`,gcc 16 的 `libstdc++.so.6` 需要 `GLIBC_2.38`,因此 glibc 2.31 的基座
 在编译开始之前即被拒绝:
 
 ```

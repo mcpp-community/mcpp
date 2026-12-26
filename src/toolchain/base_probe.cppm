@@ -78,12 +78,21 @@ std::string identity_of(std::string_view text, const fs::path& root,
 // `GLIBC_x.y` named by the version needs of the runtime libraries a produced
 // artifact links. Asked of the driver without the base, because these are the
 // compiler's own. Empty when none is found or none names glibc.
+//
+// `stdlib` is the C++ standard library the build uses, and only its libraries are
+// asked for: a driver answers a name its own payload lacks with the machine's file.
+// Measured: Clang 22.1.8, whose artifacts link its libc++ (GLIBC_2.34), named
+// /lib/x86_64-linux-gnu/libstdc++.so.6 (GLIBC_2.38), and a glibc 2.35 base was refused.
 struct RuntimeFloor {
     std::string version;   // "2.38"
     fs::path    from;      // the library that requires it
 };
 
-RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase);
+RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase, std::string_view stdlib);
+
+// The sonames of `kCompilerRuntimeSonames` an artifact built with `stdlib` links:
+// those of that library and its unwinder.
+std::vector<std::string_view> runtime_sonames_of(std::string_view stdlib);
 
 // The shared libraries of a compiler's own run-time and C++ standard library, by
 // soname: whose C library floor is the toolchain's, and whose version nodes are of
@@ -237,19 +246,24 @@ GnuMeasurement measure_gnu(const std::vector<std::string>& driverBase,
                       "usr/include/stdio.h"})
         if (fs::exists(root / name, ec)) m.evidence.push_back(root / name);
 
-    // The loader and the directories a binding artifact's RUNPATH names.
+    // The loader and the directories a binding artifact's RUNPATH names. The loader is the one beside the C library:
+    // Debian's `lib64` holds a link to it by an absolute path, which from inside another root names the machine's own.
     const bool glibc = m.fact && m.fact->impl == "glibc";
-    for (auto const& d : library_dirs(root, m.tuple)) {
-        if (m.loader.empty())
-            if (auto l = resolve_loader(d, t.str()); !l.empty()) m.loader = l;
+    const auto dirs = library_dirs(root, m.tuple);
+    const auto loader_in = [&](const fs::path& d) {
+        if (m.loader.empty()) m.loader = resolve_loader(d, t.str());
+    };
+    for (auto const& d : dirs) {
         const bool hasLibc = glibc ? fs::exists(d / "libc.so.6", ec)
                                    : (fs::exists(d / "libc.so", ec) || fs::exists(d / "libc.a", ec));
+        if (hasLibc) loader_in(d);
         if (hasLibc && std::ranges::find(m.runtimeDirs, d) == m.runtimeDirs.end()) {
             // A symlinked `lib64 -> usr/lib64` is one directory.
             const bool dup = std::ranges::any_of(m.runtimeDirs, [&](auto const& seen) { return mcpp::libs::path_identity::same(seen, d); });
             if (!dup) m.runtimeDirs.push_back(d);
         }
     }
+    for (auto const& d : dirs) loader_in(d);
     if (!m.loader.empty()) m.evidence.push_back(m.loader);
     for (auto const& d : m.runtimeDirs)
         m.evidence.push_back(d / (glibc ? "libc.so.6" : "libc.so"));
@@ -267,9 +281,15 @@ std::string identity_of(std::string_view text, const fs::path& root,
     return std::format("{:016x}", h);
 }
 
-RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase) {
+std::vector<std::string_view> runtime_sonames_of(std::string_view stdlib) {
+    if (stdlib == "libc++") return {"libc++.so.1", "libc++abi.so.1", "libunwind.so.1"};
+    if (stdlib == "libstdc++") return {"libstdc++.so.6", "libgcc_s.so.1"};
+    return {};
+}
+
+RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase, std::string_view stdlib) {
     RuntimeFloor best;
-    for (auto name : kCompilerRuntimeSonames) {
+    for (auto name : runtime_sonames_of(stdlib)) {
         auto p = detail::print_file_name(driverBase, name);
         if (p.empty()) continue;
         std::error_code ec;

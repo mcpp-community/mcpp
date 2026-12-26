@@ -37,10 +37,10 @@ host-aware:
   MSVC ABI.
 - Windows on ARM64 *(2026.12.20.1+)* with a usable MSVC uses `msvc@system`,
   Visual Studio's own compiler (`Hostarm64/arm64`), for the MSVC ABI
-  (`aarch64-windows-msvc`): clang 23.1.3 does not precompile the `std` module
-  of Visual Studio 2026's STL (MSVC 14.52) for that target (`declaration of
-  '_alloca' in the global module follows declaration in module std`, an LLVM
-  defect); the same STL builds for x86_64. Without usable MSVC it
+  (`aarch64-windows-msvc`). `llvm@23.1.3` builds for the same ABI, `import std`
+  included *(2026.12.27.1+; before, it stopped at Visual Studio 2026's `std`
+  module)*, and assembles GNU-syntax `.S` sources, which `cl.exe` does not.
+  Without usable MSVC it
   uses `llvm@23.1.3`, native, with target `aarch64-windows-gnu` (the MinGW-w64
   base package: UCRT, libc++, static by default); no GCC payload runs there
   unless one is declared (`gcc@17.0.0-<date>`, below).
@@ -1207,8 +1207,9 @@ directories to that driver only. `provides` checks a measurement, or stands in f
 one that cannot be made; a directory with neither is a library prefix, and is
 refused.
 
-The compiler's own runtime has a floor. gcc 16's `libstdc++.so.6` needs
-`GLIBC_2.38`, so a glibc 2.31 base is refused before anything compiles:
+The runtime of the C++ library a build uses has a floor. gcc 16's
+`libstdc++.so.6` needs `GLIBC_2.38`, so a glibc 2.31 base is refused before
+anything compiles; the libc++ of llvm 20 to 23 needs `GLIBC_2.34`:
 
 ```
 error: [target.x86_64-linux-gnu].sysroot (mcpp.toml:7): gcc 16.1.0's runtime requires glibc >= 2.38

@@ -366,6 +366,20 @@ bool versions_symbols(std::string_view triple) {
     return t && t->object_format() == mcpp::toolchain::triple::ObjectFormat::Elf && t->env != "musl";
 }
 
+// An archive may hold code that is not position independent, assembly most often:
+// a program takes it and a shared library's link refuses it (measured: FFmpeg's
+// x86 assembly in OpenCV, `R_X86_64_PC32 against symbol 'ff_pw_9'`). The link that
+// is only read for its symbol versions binds its own names and accepts relocations
+// in the text, so the archive's range is read whatever it holds.
+void accept_any_relocation(mcpp::build::BuildPlan& plan) {
+    const auto add = [](std::vector<std::string>& words) {
+        words.push_back("-Wl,-Bsymbolic");
+        words.push_back("-Wl,-z,notext");
+    };
+    add(plan.manifest.buildConfig.ldflags);
+    for (auto& group : plan.linkGroups) add(group.ldflags);
+}
+
 // The image the build's link of `targetName` wrote: the output a sealing
 // platform's link wrote before the seal, where there is one.
 std::filesystem::path library_image(mcpp::build::BuildContext& c, std::string_view targetName) {
@@ -716,7 +730,9 @@ int build_and_pack_library(const std::string& targetName,
 
     // ── the C library ranges ───────────────────────────────────────────
     // Read from the shared form of each target and C++ library (SPEC-014 §4.9):
-    // the one written, or one linked for this and not published.
+    // the one written, or one linked for this and not published, which stands
+    // for the archive and is read by the names it takes. The two forms are one
+    // leg, with one range.
     std::map<std::pair<std::string, std::string>, std::vector<std::string>> cRanges;
     for (std::size_t i = 0; i < places.size(); ++i) {
         const auto key = std::pair{places[i].triple, places[i].cxxLibrary};
@@ -737,6 +753,7 @@ int build_and_pack_library(const std::string& targetName,
             if (auto group = mcpp::build::legs::plan({std::move(spec)}); !group) image = std::unexpected(group.error());
             else {
                 probe = std::move(*group);
+                accept_any_relocation(probe->legs.front().ctx.plan);
                 if (buildLeg(probe->legs.front().ctx) != 0)
                     image = std::unexpected(std::string("its shared form does not link"));
                 else
@@ -744,8 +761,10 @@ int build_and_pack_library(const std::string& targetName,
             }
         }
         std::expected<std::vector<std::string>, std::string> ranges = std::unexpected(std::string("it has no image"));
-        if (image && !image->empty()) ranges = mcpp::pack::version_ranges(*image,
-            (probe ? probe->legs.front().ctx : planned->legs[shared].ctx).suppliedLibraries);
+        auto const& linked = probe ? probe->legs.front().ctx : planned->legs[shared].ctx;
+        std::vector<std::filesystem::path> platform;
+        if (links_archive(planned->legs[shared].ctx, targetName)) platform = mcpp::pack::platform_library_dirs(linked.tc);
+        if (image && !image->empty()) ranges = mcpp::pack::version_ranges(*image, linked.suppliedLibraries, platform);
         else if (!image) ranges = std::unexpected(image.error());
         if (!ranges) {
             mcpp::diag::degraded("pack/requires", std::format(

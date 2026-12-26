@@ -4,6 +4,41 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.27.1] - 2026-12-27
+
+### Added
+
+- docs/12 states which toolchain a leg of a library package is built with: a leg serves the versions it was built
+  with and the later ones, so the oldest that compiles the library serves the most builds. The sheets of `mcpp pack`
+  and `mcpp add` say the same.
+
+### Changed
+
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.2` by default (openkal-image 0.10.3): an image is
+  named by the bytes that are loaded of it, so a program built on an x86-64 host and on an AArch64 host is one image.
+
+### Fixed
+
+- A stated `sysroot` is held to the C++ library the build uses. A Clang build over libc++ was refused a glibc older
+  than the machine's own `libstdc++.so.6` needs (2.38 on Ubuntu 24.04), which no artifact of it links.
+- `mcpp pack` states the glibc a static library needs also where it holds code that is not position independent, as
+  the assembly of FFmpeg in OpenCV is.
+- An archive asks for the glibc that first has the names it takes, and no longer for the newest symbol version of the
+  glibc it was made with: the link of its consumer chooses the version. FFmpeg made over glibc 2.44 asked for 2.44
+  because `cosh` has a version of that release, and asks for 2.33 (SPEC-014 §4.9).
+- A `sysroot` of Debian's or Ubuntu's layout serves a program that runs. Its loader is the one beside its C library;
+  `lib64` of such a root holds a link by an absolute path, which named the machine's own, and the program was refused
+  ("rule B: … one process cannot have two libcs").
+- A description that changes the files it writes into its package (`generated_files`), at the same version, has what
+  reads them compiled again. The unit cache knew a file of a package by its path alone, and an index that corrected a
+  `config.h` had its users keep the objects compiled over the previous one, without a word (SPEC-001 §10.2).
+- On Windows on ARM64, Clang builds `import std` with Visual Studio 2026 (`--toolchain llvm`). Its `std` module did not
+  precompile: "declaration of '_alloca' in the global module follows declaration in module std". The UCRT's `malloc.h`
+  is now read in the module's global fragment, as it is for x86_64 through `intrin.h`; no file of Visual Studio is
+  changed. The default there stays `msvc@system`.
+- NASM sources build beside cl.exe. Their include directories were written `/I<dir>`, cl.exe's spelling, which NASM
+  reads as an input file: "more than one input file specified".
+
 ## [2026.12.26.1] - 2026-12-26
 
 ### Added

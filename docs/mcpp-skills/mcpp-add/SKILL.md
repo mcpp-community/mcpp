@@ -36,7 +36,10 @@ compat.gtest = "1.15.2"
   `[build-dependencies]`, for the build program (a plugin, a host tool).
 - `{ version = "1.83.0", try-prebuilt = true }`, written by hand, takes the
   library and what it needs built where the index names a package that serves
-  the build, else from source; the build says which (docs/05).
+  the build, else from source; the build says which (docs/05). The line
+  `Source <name>  it needs libstdc++ >=16, this build has 15` names what a
+  prebuilt package lacks here: a toolchain of that version or later takes it,
+  and with this one the library is compiled, with the same result.
 - A table written as `[dependencies.<namespace>]` keeps its form. A package
   beside another of its namespace (`a.b` and `a.b.c`) is written with the
   shorter key quoted: `"a.b" = "1.0"` (docs/05).

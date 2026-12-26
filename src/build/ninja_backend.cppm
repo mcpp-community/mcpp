@@ -550,8 +550,10 @@ std::string local_include_flags(const CompileUnit& cu,
         // drivers tokenize GNU-style — a backslash there is an escape
         // character, inside quotes as well, so `C:\src\inc` would lose its
         // separators and every dependency header would go missing.
+        // NASM reads `/I<dir>` as an input file: its own spelling, whichever
+        // compiler the other units have.
         flags += ' ';
-        flags += mcpp::build::include_token(d, inc, {},
+        flags += mcpp::build::include_token(d, inc, nasmUnit ? "-I" : "",
                                             mcpp::build::PathForm::Generic);
     }
     // D17 (mcpp#1095): a dependency's and a layer's headers are system

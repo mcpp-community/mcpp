@@ -53,6 +53,17 @@ std::vector<std::string> std_module_build_commands(const Toolchain& tc,
                                                    std::string_view cppStandardFlag,
                                                    std::string_view crtFlag = {});
 
+// What the first of those commands reads beside the library's own files, by path and content; written before it runs.
+//
+// VISUAL STUDIO'S std MODULE FOR ARM64 (mcpp#1027, UP-18). Its `std.ixx` reaches the UCRT's <malloc.h> in the module's
+// purview. Clang makes the builtin `_alloca' a declaration of the module there, and the header's own, `extern "C"' and
+// so of the global module, contradicts it: "declaration of '_alloca' in the global module follows declaration in module
+// std". On x86-64 the <intrin.h> of the global module fragment has brought <malloc.h> already. An <assert.h> ahead of
+// the UCRT's, the first header of that fragment, includes <malloc.h> and then the UCRT's own; no file of Visual Studio
+// is changed. Measured on windows-11-arm with clang 23.1.3 and MSVC 14.52.37025.
+std::vector<std::pair<std::filesystem::path, std::string>> std_module_files(const Toolchain& tc,
+                                                                            const std::filesystem::path& cacheDir);
+
 // `std.compat.cppm` beside the std module source `stdSource`, when it is there.
 std::optional<std::filesystem::path> find_libcxx_std_compat_source(const std::filesystem::path& stdSource);
 
@@ -291,6 +302,13 @@ static std::string module_source_language_flags(const std::filesystem::path& sou
     return " -x c++-module";
 }
 
+std::vector<std::pair<std::filesystem::path, std::string>> std_module_files(const Toolchain& tc,
+                                                                            const std::filesystem::path& cacheDir) {
+    const bool arm64 = tc.targetTriple.starts_with("aarch64") || tc.targetTriple.starts_with("arm64");
+    if (!arm64 || !is_msvc_target(tc) || tc.stdModuleSource.extension() != ".ixx") return {};
+    return {{cacheDir / "ahead" / "assert.h", "#include <malloc.h>\n#include_next <assert.h>\n"}};
+}
+
 std::vector<std::string> std_module_build_commands(const Toolchain& tc,
                                                    const std::filesystem::path& cacheDir,
                                                    const std::filesystem::path& bmiPath,
@@ -357,8 +375,10 @@ std::vector<std::string> std_module_build_commands(const Toolchain& tc,
     // `stdModuleTargetFlags` when it is set at all (the producer builds the
     // machine part first and appends the include part), so taking it in
     // preference keeps `--target` off the command line twice.
-    const std::string precompileFlags =
+    std::string precompileFlags =
         extraFlags.empty() ? codegenFlags : extraFlags + baseModuleWords;
+    for (auto const& [file, _] : std_module_files(tc, cacheDir))
+        precompileFlags += " -isystem " + mcpp::build::command_line::quote(file.parent_path().string());
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         // Windows: use absolute paths, raw binary path as first token
         // (cmd.exe strips leading quotes), shq for args with spaces.
