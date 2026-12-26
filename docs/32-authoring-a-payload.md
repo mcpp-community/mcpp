@@ -168,6 +168,10 @@ after the first build:
        Index xim -> /work/xim-pkgindex ([index.repos.xim] in config.toml)
 ```
 
+A home that has read the index from elsewhere holds that data until a refresh
+replaces it, and the line ends with ``, read from the next `mcpp index update`
+on`` *(2026.12.26.1+; before, nothing said so)*.
+
 Installations from that index repeat the line beside `Provisioning`. Removing
 the table restores the registry's previous entry on the next command, unless
 the entry was changed after mcpp wrote it. Both hold for a home that has

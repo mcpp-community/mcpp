@@ -146,6 +146,8 @@
   build, and packages were answered from there.
 - `mcpp build -p <absolute directory of a workspace member>` selects that member, and a failed host tool build
   states a command that works from any directory.
+- The line of an index whose `[index.repos.<name>]` table changed (`Index xim -> ...`) says when the home still holds
+  data of the source stated before, which the next `mcpp index update` replaces.
 - A `[xlings.workspace]` entry that names its index (`"xim:llvm" = "23.1.3"`) leaves the generated
   `.mcpp/xlings.toml` readable. The index was written on the version, the provider refused the file, and every
   package of the project's own indexes was then reported as missing from the index.

@@ -788,6 +788,17 @@ std::string describe_index_repo(const IndexRepo& r) {
     return std::format("{} -> {} ([index.repos.{}] in config.toml)", r.name, r.url, r.name);
 }
 
+// What the line of a changed table adds where the home holds data of that index: they are of the source stated
+// before, and a refresh replaces them. A home without data fetches them from where the table says.
+std::string_view read_after_refresh(const GlobalConfig& cfg, const mcpp::provider::Provider& provider,
+                                    std::string_view name) {
+    std::error_code ec;
+    const bool held = mcpp::provider::layout().is_provider_index(name)
+        ? provider.official_index_status(0).present
+        : std::filesystem::exists(cfg.mcppHome / "indices" / name / "pkgs", ec);
+    return held ? ", read from the next `mcpp index update` on" : "";
+}
+
 // The tables stated, by name; a record an earlier mcpp wrote kept `{previous, written}`.
 nlohmann::json stated_tables(const std::filesystem::path& registry) {
     auto record = read_json_file(index_override_record(registry)).value_or(nlohmann::json::object());
@@ -872,13 +883,14 @@ void state_registry(const GlobalConfig& cfg, std::string_view initialMirror, boo
         if (r.name == "mcpplibs" && r.url == kMcpplibsIndexUrl) continue;  // the default
         now[r.name] = index_repo_entry(r);
         if (!quiet && (!before.contains(r.name) || before[r.name] != now[r.name]))
-            print_status("Index", describe_index_repo(r));
+            print_status("Index", std::format("{}{}", describe_index_repo(r), read_after_refresh(cfg, *provider, r.name)));
     }
     if (!quiet)
         for (auto it = before.begin(); it != before.end(); ++it)
             if (!now.contains(it.key()))
                 print_status("Index", std::format("{} is no longer redirected (its [index.repos.{}] table is no "
-                                                  "longer in config.toml)", it.key(), it.key()));
+                                                  "longer in config.toml){}", it.key(), it.key(),
+                                                  read_after_refresh(cfg, *provider, it.key())));
 
     adopt_legacy_index_data(registry, repos);
     provider->seed(repos, mirror);

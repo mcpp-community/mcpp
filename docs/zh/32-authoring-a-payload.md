@@ -156,6 +156,10 @@ url = "/work/xim-pkgindex"      # a checkout of the branch
        Index xim -> /work/xim-pkgindex ([index.repos.xim] in config.toml)
 ```
 
+已从别处读取过该索引的 home，在刷新之前仍持有原来的数据，该行以
+``, read from the next `mcpp index update` on`` 结尾*（2026.12.26.1+；此前没有
+说明）*。
+
 从该索引安装时，`Provisioning` 旁边会重复这一行。删去这张表后，下一条
 命令会恢复 registry 原先的条目，除非该条目在 mcpp 写入之后被改动过。
 以上对已经运行过的 home 同样成立；2026.9.14.2 之前的 mcpp 只在创建
