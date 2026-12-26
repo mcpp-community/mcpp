@@ -770,7 +770,16 @@ static void apply_package_features(PrepareState& state,
         std::set<std::string> baseGlobs(bc.sources.begin(), bc.sources.end());
         baseGlobs.insert(pkg.manifest.modules.sources.begin(),
                          pkg.manifest.modules.sources.end());
-        if (!state.includeDevDeps) {
+        // The test-only full surface is for the packages whose tests need it:
+        // the root, the selected members, and dev-only packages (`gtest_main.cc`
+        // detection sees their whole base list). A package that is also reached
+        // by an ordinary dependency edge is compiled with its active features
+        // exactly as `mcpp build` compiles it -- a dev-dependency edge on an
+        // ordinary dependency (Boost is both in Meridian's server) does not make
+        // every feature-gated module of it part of the test graph.
+        const bool fullTestSurface = state.includeDevDeps
+            && (packageIndex == 0 || pkg.devOnly || pkg.selectedMember);
+        if (!fullTestSurface) {
             // glob → owned by at least one ACTIVE feature?
             std::set<std::string> activeNow(active.begin(), active.end());
             std::map<std::string, bool> gated;

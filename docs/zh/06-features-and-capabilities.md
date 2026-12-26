@@ -106,6 +106,10 @@ mcpp 0.0.95+ —— 列出的 glob 离开默认构建，仅在 feature 激活时
 (`flags`,mcpp 0.0.101+)，以及 capability 的 `requires` / `provides`（见下文
 *`provides` / `requires`*）：
 
+普通依赖在 `mcpp build` 与 `mcpp test` 中都只编译其激活 feature 的源文件。
+测试计划仅为根包、选中的工作区成员与仅经 dev-dependency 到达的包保留完整基础源列表，
+供逐测试入口检测读取（2026.12.27.1+）。
+
 ```toml
 [features]
 default    = []
