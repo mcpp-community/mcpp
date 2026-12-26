@@ -356,6 +356,29 @@ UTest long_record_temporary{"CompilerTransaction/LongSiblingCanPublishARecord", 
     }
     expect(fs::is_empty(directory));
 }};
+UTest long_output_siblings{"CompilerTransaction/ALongOutputIsKeptRestoredAndRetired", [] {
+    // The output's name is one a compiler writes; the names beside it are past the limit (#1149). A
+    // removal that did not reach one would leave a certificate standing and report no error.
+    Transaction t;
+    auto directory=t.root;
+    while(directory.native().size()<232)
+        directory/=std::string(std::min<std::size_t>(80,232-directory.native().size()),'a');
+    fs::create_directories(directory);
+    const auto bmi=directory/std::string(24,'c');
+    std::ofstream(bmi)<<"bmi";
+    const auto kept=tx::suffix(bmi,".bak");
+    expect(fatal(tx::copy_atomic(bmi,kept)));
+    expect(fatal(tx::publish(tx::suffix(bmi,".bak.cert"),"test-record",{"kept"})));
+    const auto before=tx::identity(bmi);
+    expect(fatal(before.has_value()));
+    expect(fs::remove(bmi));
+    expect(fatal(tx::copy_atomic(kept,bmi)));
+    expect(tx::identity(bmi)==before);
+    expect(fs::remove(tx::suffix(bmi,".bak.cert")));
+    expect(fs::remove(kept));
+    expect(fs::remove(bmi));
+    expect(fs::is_empty(directory));
+}};
 UTest reader_held_target_keeps_an_atomic_record{"CompilerTransaction/ReaderHeldTargetKeepsAnAtomicRecord", [] {
     Transaction t;
     const auto record=t.root/"record";

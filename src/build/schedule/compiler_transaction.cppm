@@ -59,6 +59,8 @@ Record read(const fs::path& path, std::string_view tag);
 std::expected<fs::path,std::string> output_identity(const fs::path& path);
 std::string spelling(const fs::path& path);
 fs::path named(std::string_view path);
+// The name beside `path' that ends in `tail', to be opened, renamed or removed: it is longer than the
+// output or slot it belongs to, so it is in the spelling the host opens a long name by.
 fs::path suffix(const fs::path& path,std::string_view tail);
 // A file time in nanoseconds since 1970, whatever the standard library's file clock; nothing when
 // it does not fit a record's signed 64 bits.
@@ -110,7 +112,7 @@ struct Attempt {
             return std::unexpected("cannot publish compiler transaction pointer");
         return a;
     }
-    fs::path backup() const { return directory/"baseline.bmi"; }
+    fs::path backup() const { return mcpp::libs::path_identity::opened(directory/"baseline.bmi"); }
     std::expected<void,std::string> prepare_backup() const {
         if(bmi.empty())return {};
         fs::path source;std::string hash;
@@ -445,7 +447,9 @@ std::string spelling(const fs::path& path) { return mcpp::home::spelling(path); 
 
 fs::path named(std::string_view path) { return mcpp::home::from_utf8(path); }
 
-fs::path suffix(const fs::path& path,std::string_view tail) { return named(spelling(path)+std::string(tail)); }
+fs::path suffix(const fs::path& path,std::string_view tail) {
+    return mcpp::libs::path_identity::opened(named(spelling(path)+std::string(tail)));
+}
 
 // A file clock's time on the system clock. libstdc++ and libc++ give `to_sys`; MSVC gives `to_utc`,
 // whose clock gives `to_sys`. Every name below depends on the clock, so a library without
