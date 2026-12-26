@@ -250,6 +250,11 @@ std::vector<std::string> archive_remove_command(const std::filesystem::path& too
                                                 std::string_view removeArg,
                                                 bool archiveFirst);
 
+// What the words of a package's link ask of the system: the libraries (`-l<name>`, `-pthread`) and the frameworks a
+// package names, and the words a library package has no place for, an option with what it takes as one.
+struct LinkNeeds { std::vector<std::string> libraries, frameworks, others; };
+LinkNeeds link_needs(std::span<const std::string> words);
+
 } // namespace mcpp::pack
 
 module :private;
@@ -1091,6 +1096,7 @@ std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
     for (auto const& d : leg.dependencies) requires_ += (requires_.empty() ? "" : ", ") + d.key;
     std::string libsPrivate;
     for (auto const& l : leg.systemLibs) libsPrivate += (libsPrivate.empty() ? "" : " ") + l;
+    for (auto const& f : leg.frameworks) libsPrivate += (libsPrivate.empty() ? "-framework " : " -framework ") + f;
     // The header directories and macros the manifest gives.
     std::string cflags;
     for (auto const& dir : staged_header_dirs(plan, "include"))
@@ -1172,6 +1178,8 @@ mcpp::cps::Package cps_package(const LibraryPackPlan& plan, const LibraryLeg& le
     for (auto const& l : leg.systemLibs)
         if (l.starts_with("-l")) a.linkLibraries.push_back(l.substr(2));
         else a.linkFlags.push_back(l);
+    // One word each: a reader that lists every flag once would keep one `-framework` of two.
+    for (auto const& f : leg.frameworks) a.linkFlags.push_back("-Wl,-framework," + f);
     for (auto const& d : leg.dependencies) {
         p.requires_[d.key] = cps::Requirement{lower_bound_of(d.version), {d.name}};
         const auto ref = std::format("{}:{}", d.key, d.name);
@@ -1194,6 +1202,26 @@ std::expected<void, LibraryPackError> write_text(const std::filesystem::path& fi
 }
 
 } // namespace
+
+LinkNeeds link_needs(std::span<const std::string> words) {
+    LinkNeeds out;
+    const auto once = [](std::vector<std::string>& into, std::string word) {
+        if (!std::ranges::contains(into, word)) into.push_back(std::move(word));
+    };
+    constexpr std::string_view linked = "-Wl,-framework,";
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        auto const& word = words[i];
+        // An option that takes the next word.
+        const bool takes = i + 1 < words.size()
+            && (word == "-framework" || word == "-weak_framework" || word == "-L" || word == "-Xlinker" || word == "-u");
+        if (word == "-framework" && takes) once(out.frameworks, words[++i]);
+        else if (word.starts_with(linked)) once(out.frameworks, word.substr(linked.size()));
+        else if (word.size() > 2 && word.starts_with("-l") || word == "-pthread") once(out.libraries, word);
+        else if (takes) once(out.others, std::format("{} {}", word, words[i + 1])), ++i;
+        else once(out.others, word);
+    }
+    return out;
+}
 
 std::expected<void, LibraryPackError> write_descriptions(const LibraryPackPlan& plan) {
     const auto identity = package_identity(plan.namespace_, plan.packageName);

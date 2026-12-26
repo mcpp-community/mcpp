@@ -1,4 +1,4 @@
-// The files a header directory gives a library package (mcpp.pack.library).
+// The files a header directory gives a library package, and the words of its link (mcpp.pack.library).
 import std;
 import mcpplibs.mtest;
 import mcpp.pack.library;
@@ -33,4 +33,16 @@ UTest header_directories{"PackHeaders/ADirectoryGivesItsOwnFilesAndNoneOfTheStor
     expect(eq(headers(root / ".xpkg", root), Names{}));
     expect(eq(headers(root, root / "elsewhere"),
               Names{"a.cpp", "a.h", "include/data", "include/target/b.h", "src/d.cppm", "src/target/d.h", "target/c.h"}));
+}};
+
+// compat.abseil states `-framework CoreFoundation` in its flags: its package left the words out without one of its
+// own, and a program that reads the time zone did not link on macOS (2026-12-26).
+UTest words_of_a_link{"PackHeaders/TheWordsOfALinkAreCarriedOrNamed", [] {
+    using Words = std::vector<std::string>;
+    const auto needs = mcpp::pack::link_needs(Words{"-lpthread", "-framework", "CoreFoundation", "-pthread", "-L", "lib",
+        "-Wl,-framework,IOKit", "-ObjC", "-framework", "CoreFoundation", "-weak_framework", "Metal", "-lpthread", "-Llib/x"});
+    expect(eq(needs.libraries, Words{"-lpthread", "-pthread"}));
+    expect(eq(needs.frameworks, Words{"CoreFoundation", "IOKit"}));
+    expect(eq(needs.others, Words{"-L lib", "-ObjC", "-weak_framework Metal", "-Llib/x"}));
+    expect(eq(mcpp::pack::link_needs(Words{"-framework"}).others, Words{"-framework"}));
 }};

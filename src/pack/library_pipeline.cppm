@@ -412,14 +412,16 @@ std::vector<std::pair<std::string, std::string>> published_modules(const mcpp::b
     return out;
 }
 
-std::vector<std::string> system_libraries(const mcpp::build::BuildContext& c) {
-    std::vector<std::string> out;
-    for (auto const& word : mcpp::manifest::flag_words(c.published.linkWords))
-        if ((word.starts_with("-l") || word == "-pthread") && !std::ranges::contains(out, word)) out.push_back(word);
-    // And the names `[runtime] libraries` states, which the toolchain finds.
-    for (auto const& name : c.manifest.runtimeConfig.linkIntent.libraries)
-        if (name.find_first_of("/\\") == std::string::npos && !std::ranges::contains(out, "-l" + name))
-            out.push_back("-l" + name);
+// What a consumer's link takes of the system for the package: the words of its link, and the names `[runtime]
+// libraries` and `frameworks` state, which the toolchain finds.
+mcpp::pack::LinkNeeds needs_of(const mcpp::build::BuildContext& c) {
+    auto out = mcpp::pack::link_needs(mcpp::manifest::flag_words(c.published.linkWords));
+    auto const& intent = c.manifest.runtimeConfig.linkIntent;
+    for (auto const& name : intent.libraries)
+        if (name.find_first_of("/\\") == std::string::npos && !std::ranges::contains(out.libraries, "-l" + name))
+            out.libraries.push_back("-l" + name);
+    for (auto const& name : intent.frameworks)
+        if (!std::ranges::contains(out.frameworks, name)) out.frameworks.push_back(name);
     return out;
 }
 
@@ -474,7 +476,7 @@ int build_and_pack_library(const std::string& targetName,
 
     InterfaceClosure closure;
     bool             haveClosure = false;
-    std::set<std::string> unnamedSaid, notCarried;
+    std::set<std::string> unnamedSaid, notCarried, notLinked;
     bool             warnedUnshipped = false;   // #734 E6 W2, once per pack
     std::string      firstTriple;
     // `[package] platforms` — the support CLAIM, read once. Checked against the
@@ -1011,8 +1013,10 @@ int build_and_pack_library(const std::string& targetName,
         leg->dir        = place.dir;
         leg->beside     = place.beside;
         leg->cxxAbi     = place.condition;
-        leg->systemLibs = system_libraries(*ctx);
-        leg->frameworks = ctx->manifest.runtimeConfig.linkIntent.frameworks;
+        auto needs      = needs_of(*ctx);
+        leg->systemLibs = std::move(needs.libraries);
+        leg->frameworks = std::move(needs.frameworks);
+        notLinked.insert_range(needs.others);
         leg->built      = ctx->tc.label().substr(0, ctx->tc.label().find(" ("));
         leg->ranges     = toolchain_ranges(*ctx, triple, cxx_need(*leg, cxxSurface, headerFiles));
         if (auto t = mcpp::toolchain::triple::parse(triple); t && t->loader_supplies_os()) {
@@ -1069,9 +1073,18 @@ int build_and_pack_library(const std::string& targetName,
         mcpp::ui::status("Packed leg", std::format("{}{}  [{}]", place.dir, place.beside ? "/shared" : "",
                                                    tag.str()));
     }
+    const auto listed = [](const std::set<std::string>& names) {
+        std::string out;
+        for (auto const& name : names) out += (out.empty() ? "" : "; ") + name;
+        return out;
+    };
+    if (!notLinked.empty())
+        mcpp::diag::report(mcpp::diag::Severity::Warning, "pack/statement-not-carried",
+            std::format("the package does not carry these words of {}'s link: {}", plan.packageName, listed(notLinked)),
+            "a program that links the package is linked without them",
+            "a system library is carried as `-l<name>`, a framework as `-framework <name>`");
     if (!notCarried.empty()) {
-        std::string named;
-        for (auto const& statement : notCarried) named += (named.empty() ? "" : "; ") + statement;
+        const auto named = listed(notCarried);
         mcpp::diag::report(mcpp::diag::Severity::Warning, "pack/statement-not-carried",
             std::format("the package does not carry what {} states in {}", plan.packageName, named),
             "a project that names the package itself is not given it; one that takes the package by "

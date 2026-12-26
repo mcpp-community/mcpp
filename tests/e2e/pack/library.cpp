@@ -1758,6 +1758,28 @@ version="$1"; stage="$2"; out="$3"
         expect(fatal(e2e::succeeded(from_package))) << s::text(from_package);
         expect(e2e::contains(s::text(from_package), expected)) << s::text(from_package);
     };
+    "the words of a library's link are carried by its package, or named"_test[s::gcc] = [] {
+        // SPEC-014 §4.8, design 2026-12-25 M156: a framework stated in the flags, as compat.abseil states one, is
+        // carried as `[runtime] frameworks` is, in the manifest and in the descriptions for other build systems; a
+        // word with no place in a package is named. An archive is made without a link, so any system packs it.
+        s::project p({{"mcpp.toml", "[package]\nname    = \"clock\"\nversion = \"0.1.0\"\n\n[targets.clock]\nkind = \"lib\"\n\n"
+                                    "[build]\nsources      = [\"src/*.c\"]\ninclude_dirs = [\"include\"]\n"
+                                    "ldflags      = [\"-framework\", \"CoreFoundation\", \"-lm\", \"-Wl,-framework,IOKit\", \"-ObjC\"]\n\n"
+                                    "[runtime]\nframeworks = [\"Security\"]\n"},
+                      {"include/clock.h", "int clock_now(void);\n"},
+                      {"src/clock.c", "#include \"clock.h\"\nint clock_now(void) { return 7; }\n"}});
+        const auto r = p.mcpp({"pack", "clock", "--pkg-format", "dir", "-o", p.at("out").string()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "the package does not carry these words of clock's link: -ObjC\n")) << s::text(r);
+        const auto manifest = s::read_file(p.at("out/mcpp.toml"));
+        expect(e2e::contains(manifest, "frameworks        = [\"CoreFoundation\", \"IOKit\", \"Security\"]\n")) << manifest;
+        expect(e2e::contains(manifest, "\"m\"]\n")) << manifest;
+        const auto pc = s::find_files(p.at("out/lib"), R"(clock\.pc)"), cps = s::find_files(p.at("out/lib"), R"(clock\.cps)");
+        expect(fatal(pc.size() == 1u && cps.size() == 1u));
+        expect(e2e::contains(s::read_file(pc.front()),
+                             "Libs.private: -lm -framework CoreFoundation -framework IOKit -framework Security\n")) << s::read_file(pc.front());
+        expect(e2e::contains(s::read_file(cps.front()), "-Wl,-framework,CoreFoundation")) << s::read_file(cps.front());
+    };
     "a library package states no range of the version nodes of a dependency's library"_test[s::gcc] = [] {
         // SPEC-014 §4.9: `requires` speaks of the platform. A dependency's shared library with
         // version nodes of its own is the dependency's, and `dependencies` states its version.

@@ -133,6 +133,8 @@ What a library package has no place for is named by the pack
 the tools of a run (`when = "run"` in `[xlings.dependencies]`), and the
 capabilities a feature requires. A project that
 takes the package by `try-prebuilt` has them from the source's index entry.
+A word of the package's link other than a system library and a framework is named
+the same way; a program that links the package is linked without it.
 
 The manifest also states, in `[distribution]`, what the package was made from
 and what each leg requires: the C library's version as read from the objects

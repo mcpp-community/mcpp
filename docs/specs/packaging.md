@@ -463,8 +463,9 @@ clang 在 `__FILE__` 中保留它拼接包含路径时用的 `\`,其映像不同
   要求了 feature 或 `default-features = false` 时写成带这些键的表。以 `path` 或 `git` 取得的依赖,旁边写有版本时以该版本写出,与 `mcpp publish`
   相同;没有写出版本的不写入,使用方因此缺少它的模块(发布的接口导入它们)或代码(静态库,或把它链接为单独一个库的共享库)时,打包以
   `pack/dependency-not-named` 指明。目标侧各层的供给者不写入。
-- **链接。** 链接词中的 `-l<名>`、`-pthread` 与 `[runtime] libraries` 中的名称写入各腿的 `ldflags`,frameworks 写入各腿的
-  `[target.<sel>.runtime]`。
+- **链接。** 链接词中的 `-l<名>`、`-pthread` 与 `[runtime] libraries` 中的名称写入各腿的 `ldflags`;`[runtime] frameworks` 中的名称与
+  链接词中的 `-framework <名>`、`-Wl,-framework,<名>` 写入各腿 `[target.<sel>.runtime]` 的 `frameworks`,以及 `.pc` 的 `Libs.private` 与
+  `.cps` 的 `link_flags`。其余的链接词没有位置,由打包以 `pack/statement-not-carried` 逐一指明。
 - **在依赖图中的陈述。** `[package]` 的 `provides`、`exclusive` 与 `requires` 写入清单,已启用 feature 的 `provides` 一并计入;
   各腿不同的只写各腿都有的,`provides` 中的层(`mcpp:`)不写入:层由平台或以源码使用的包供给。feature 的 `requires`、`[runtime]`
   中对运行时的要求、`[xlings.dependencies]` 中运行时的工具(`when = "run"`)不写入。没有写入的由打包以 `pack/statement-not-carried` 逐一指明;经 `try-prebuilt` 取用时它们由源码条目给出(§4.11)。

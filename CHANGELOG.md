@@ -51,7 +51,8 @@
 - `mcpp pack --from <package>@<version>` packs a library of an index, resolved with the project's `[indices]`
   and built from its own directory and manifest, into the project's `target/dist` (SPEC-014 §2.1).
 - A library package gives its consumer what its source gives: every public header directory and those searched
-  after the system's, the system libraries and frameworks it links, its interface macros with the values it
+  after the system's, the system libraries and frameworks it links (`-framework <name>` in its flags too; another
+  word of its link is named by the pack), its interface macros with the values it
   was built with, the files it places beside a program (`[runtime] deploy`), and what it `provides`, claims as
   `exclusive` and `requires`. What it has no place for, such as
   the requirements of `[runtime]`, the pack names (`pack/statement-not-carried`). Its manifest states, in

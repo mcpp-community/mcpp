@@ -108,7 +108,7 @@ include 路径上。若二进制包只发布其中一部分，同一个库的公
 
 库包没有位置容纳的内容由打包指明（`pack/statement-not-carried`）：`[runtime]` 中对机器的要求，运行时的
 工具（`[xlings.dependencies]` 的 `when = "run"`），以及某个 feature 所要求的能力。经 `try-prebuilt` 取用该包的工程从源码的
-索引条目得到它们。
+索引条目得到它们。包的链接词中系统库与 framework 以外的词同样被指明；链接该包的程序不带这些词。
 
 清单的 `[distribution]` 另陈述包由什么制作、每条腿要求什么：从目标文件读出的 C 库版本（`glibc >=2.34`）、C++ 标准库与
 语言级别、MSVC 工具集与 CRT、macOS 部署目标。只打静态库的腿另链接一次不发布的共享库，以读取 C 库的版本。
