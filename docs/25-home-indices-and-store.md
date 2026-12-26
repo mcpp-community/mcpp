@@ -321,6 +321,16 @@ keeps the most recently used toolchain generation, warning when the budget
 cannot be met without it; `mcpp cache stats` reports logical and physical bytes,
 deduplication savings, toolchain generations and reclaimable entries, and
 `mcpp cache dedup` shares bytes written before blobs existed (2026.12.27.1+).
+The daily collection also links payload files of entries written before blobs
+existed, examining only files with no second link; after the first pass the
+check is one stat per file. A unit entry records its project root; one whose
+project tree is gone and unused for a day is collected early. The size budget
+counts physical bytes (a shared blob is attributed once across its entries) and
+removing an entry is charged only the bytes it really releases; under budget
+pressure the entries that would be evicted are compressed first, and eviction
+runs only when compression is not enough (2026.12.27.1+). `mcpp cache list
+--sort size|used|package|key --kind <kind>` sorts and filters entries and
+`mcpp cache stats --top <n>` limits its largest-entry list.
 
 With `[cache] compress = true` (off by default), package and unit payloads
 unused for `compress_after_days` days (14 by default) are stored as zstd frames

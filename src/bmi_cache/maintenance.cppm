@@ -72,9 +72,9 @@ export int cache_dir();
 // `--json` has shipped with `{root, entries}` at the top level and this
 // repository's e2e asserts those keys, so it keeps that shape for ever --
 // but they must always describe the same cache.
-export nlohmann::json cache_list_json();
+export nlohmann::json cache_list_json(std::string_view sort = {}, std::string_view kind = {});
 
-export int cache_list(bool asJson);
+export int cache_list(bool asJson, std::string_view sort = {}, std::string_view kind = {});
 
 // `mcpp cache info <pkg>@<ver>`.
 export int cache_info(const std::string& needle);
@@ -104,8 +104,8 @@ export int cache_verify();
 // `mcpp cache stats [--json] [--format json]` — logical and physical
 // occupancy, deduplication savings, toolchain generations and what collection
 // would consider reclaimable (mcpp#1153).
-export std::expected<nlohmann::json, std::string> cache_stats_json();
-export int cache_stats(bool asJson);
+export std::expected<nlohmann::json, std::string> cache_stats_json(int top = 10);
+export int cache_stats(bool asJson, int top = 10);
 
 // `mcpp cache explain <key | pkg@ver>` — how one entry was addressed, what it
 // depends on and what it would cost to rebuild.
@@ -246,6 +246,7 @@ struct Entry {
     std::string           label;       // "<index>/<pkg>@<ver>" | "std"
     std::string           key;
     std::string           toolchain;   // generation word; empty when unknown
+    std::filesystem::path sourceProject;   // unit entries: project root when written
     std::uintmax_t        size = 0;
     std::int64_t          accessed = 0; // seconds since epoch; 0 = unknown
     std::size_t           fileCount = 0;
@@ -746,9 +747,13 @@ std::vector<Entry> walk_unit_entries() {
         e.complete = std::filesystem::is_regular_file(e.dir / "manifest.tsv", fe);
         if (!e.complete) e.problem = "no manifest.tsv (an interrupted publication)";
         e.accessed = dir_mtime_seconds(e.complete ? e.dir / "manifest.tsv" : e.dir);
-        if (auto meta = read_json(e.dir / "meta.json"); meta && meta->contains("toolchain")
-            && (*meta)["toolchain"].is_string())
-            e.toolchain = (*meta)["toolchain"].get<std::string>();
+        if (auto meta = read_json(e.dir / "meta.json")) {
+            if (meta->contains("toolchain") && (*meta)["toolchain"].is_string())
+                e.toolchain = (*meta)["toolchain"].get<std::string>();
+            if (meta->contains("project") && (*meta)["project"].is_string()
+                && !(*meta)["project"].get<std::string>().empty())
+                e.sourceProject = mcpp::home::from_utf8((*meta)["project"].get<std::string>());
+        }
         e.compressed = holds_compressed(e.dir);
         measure(e);
         out.push_back(std::move(e));
@@ -808,6 +813,97 @@ bool exclusive_payload(const std::filesystem::path& root, const std::filesystem:
     return std::filesystem::equivalent(file, blob, ec) && !ec;
 }
 
+// Physical bytes attributed to one entry and the bytes that removing it frees
+// (once orphan blobs are collected).
+//
+// A payload linked to a blob is one physical copy shared by every entry naming
+// it: a blob with m entry links has nlink m+1 (the blob itself is one name),
+// and each entry is attributed size/m of it. Removing an entry frees bytes only
+// when it is the last holder of an inode: a standalone file (nlink 1) or the
+// last entry of a blob (nlink 2, blob + this entry; the blob becomes an orphan
+// and is collected). A shared payload with nlink > 2 frees nothing now.
+struct EntryWeights {
+    std::uintmax_t share = 0;      // physical bytes attributed to the entry
+    std::uintmax_t release = 0;    // bytes freed when the entry is removed
+};
+
+EntryWeights entry_weights(const Entry& e) {
+    EntryWeights out;
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(e.dir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code fe;
+        if (!it->is_regular_file(fe) || fe || it->path().filename() == "entry.json") continue;
+        const auto size = it->file_size(fe);
+        if (fe) continue;
+        const auto links = std::filesystem::hard_link_count(it->path(), fe);
+        const std::uintmax_t nlink = fe ? 1 : static_cast<std::uintmax_t>(links);
+        const auto divisor = nlink <= 1 ? std::uintmax_t{1} : nlink - 1;
+        out.share += size / divisor;
+        if (nlink <= 2) out.release += size;
+    }
+    return out;
+}
+
+std::uintmax_t entry_release(const Entry& e) { return entry_weights(e).release; }
+
+struct CompressEntryResult {
+    bool           changed = false;
+    std::size_t    files = 0;
+    std::size_t    sharedFiles = 0;
+    std::uintmax_t before = 0;
+    std::uintmax_t after = 0;
+    std::uintmax_t sharedBytes = 0;
+};
+
+// Compress the exclusive payloads of one package or unit entry. Dry-run counts
+// what is eligible without reading bytes.
+CompressEntryResult compress_entry(const std::filesystem::path& root, const Entry& e, bool dryRun) {
+    CompressEntryResult result;
+    if (e.kind != "pkg" && e.kind != "unit") return result;
+    const bool hadMarker = holds_compressed(e.dir);
+    bool markerWritten = hadMarker;
+    for (const auto& rel : payload_names(e)) {
+        const auto file = e.dir / std::filesystem::path(rel);
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(file, ec) || ec) continue;
+        if (mcpp::libs::blob_store::is_compressed(file)) continue;
+        const auto size = std::filesystem::file_size(file, ec);
+        if (ec) continue;
+        if (!exclusive_payload(root, file)) {
+            ++result.sharedFiles;
+            result.sharedBytes += size;
+            continue;
+        }
+        if (dryRun) {
+            ++result.files;
+            result.before += size;
+            result.changed = true;
+            continue;
+        }
+        // The marker precedes the first replacement, so an interruption between
+        // the sidecar and the removal still expands on the next read.
+        if (!markerWritten) {
+            std::ofstream(e.dir / std::string(mcpp::libs::blob_store::kCompressedMarker),
+                          std::ios::binary | std::ios::trunc) << "\n";
+            markerWritten = true;
+        }
+        auto compressed = mcpp::libs::blob_store::compress_file(file, 3);
+        if (!compressed || !compressed->compressed) continue;
+        ++result.files;
+        result.before += compressed->before;
+        result.after += compressed->after;
+        result.changed = true;
+    }
+    if (result.changed && !dryRun && e.kind == "pkg") refresh_pkg_footprint(e);
+    if (!result.changed && markerWritten && !hadMarker) {
+        // Every candidate was incompressible; no sidecar remains.
+        std::error_code rm;
+        std::filesystem::remove(e.dir / std::string(mcpp::libs::blob_store::kCompressedMarker), rm);
+    }
+    return result;
+}
+
 struct CompressReport {
     std::size_t    entries = 0;
     std::size_t    files = 0;
@@ -830,49 +926,63 @@ CompressReport compress_cold(const CacheSettings& settings, std::int64_t thresho
         if (e.kind != "pkg" && e.kind != "unit") continue;
         if (!e.complete) continue;
         if (thresholdSeconds > 0 && (e.accessed == 0 || now - e.accessed <= thresholdSeconds)) continue;
-        bool changed = false;
-        const bool hadMarker = holds_compressed(e.dir);
-        bool markerWritten = hadMarker;
+        const auto result = compress_entry(root, e, dryRun);
+        if (!result.changed) continue;
+        ++report.entries;
+        report.files += result.files;
+        report.sharedFiles += result.sharedFiles;
+        report.before += result.before;
+        report.after += result.after;
+        report.sharedBytes += result.sharedBytes;
+    }
+    return report;
+}
+
+struct DedupReport {
+    std::size_t    files = 0;
+    std::size_t    linked = 0;
+    std::size_t    errors = 0;
+    std::size_t    duplicates = 0;
+    std::uintmax_t saved = 0;
+};
+
+// Link payload files into the content blobs. In dry-run, a file that is not
+// already the same inode as an earlier file of equal content is counted as a
+// duplicate. `onlyAppend` limits the pass to files not yet linked to a blob
+// (the daily incremental pass over old entries).
+DedupReport dedup_payloads(const std::filesystem::path& root,
+                           const std::vector<Entry>& entries, bool dryRun,
+                           bool onlyUnlinked = false) {
+    DedupReport report;
+    std::map<std::string, std::filesystem::path, std::less<>> seen;
+    for (const auto& e : entries) {
         for (const auto& rel : payload_names(e)) {
-            const auto file = e.dir / std::filesystem::path(rel);
+            const auto p = e.dir / std::filesystem::path(rel);
             std::error_code ec;
-            if (!std::filesystem::is_regular_file(file, ec) || ec) continue;
-            if (mcpp::libs::blob_store::is_compressed(file)) continue;
-            const auto size = std::filesystem::file_size(file, ec);
-            if (ec) continue;
-            if (!exclusive_payload(root, file)) {
-                ++report.sharedFiles;
-                report.sharedBytes += size;
-                continue;
+            if (!std::filesystem::is_regular_file(p, ec) || ec) continue;
+            if (onlyUnlinked) {
+                const auto links = std::filesystem::hard_link_count(p, ec);
+                if (!ec && links >= 2) continue;
             }
-            if (dryRun) {
-                ++report.files;
-                report.before += size;
-                changed = true;
-                continue;
-            }
-            // The marker precedes the first replacement, so an interruption
-            // between the sidecar and the removal still expands on the next read.
-            if (!markerWritten) {
-                std::ofstream(e.dir / std::string(mcpp::libs::blob_store::kCompressedMarker),
-                              std::ios::binary | std::ios::trunc) << "\n";
-                markerWritten = true;
-            }
-            auto compressed = mcpp::libs::blob_store::compress_file(file, 3);
-            if (!compressed || !compressed->compressed) continue;
             ++report.files;
-            report.before += compressed->before;
-            report.after += compressed->after;
-            changed = true;
-        }
-        if (changed && dryRun) ++report.entries;
-        if (changed && !dryRun) {
-            ++report.entries;
-            if (e.kind == "pkg") refresh_pkg_footprint(e);
-        } else if (markerWritten && !hadMarker) {
-            // Every candidate was incompressible; no sidecar remains.
-            std::error_code rm;
-            std::filesystem::remove(e.dir / std::string(mcpp::libs::blob_store::kCompressedMarker), rm);
+            if (dryRun) {
+                const auto key = mcpp::libs::blob_store::content_key(p);
+                const auto size = std::filesystem::file_size(p, ec);
+                if (key.empty() || ec) continue;
+                auto it = seen.find(key);
+                if (it == seen.end()) {
+                    seen.emplace(key, p);
+                    continue;
+                }
+                std::error_code eqEc;
+                if (!std::filesystem::equivalent(p, it->second, eqEc)) {
+                    ++report.duplicates;
+                    report.saved += size;
+                }
+                continue;
+            }
+            if (auto ec2 = mcpp::libs::blob_store::link_into(root, p); ec2) ++report.errors;
+            else ++report.linked;
         }
     }
     return report;
@@ -893,57 +1003,74 @@ int cache_dir() {
     return 0;
 }
 
-nlohmann::json cache_list_json() {
+namespace {
+
+void filter_and_sort(std::vector<Entry>& entries, std::string_view kind, std::string_view sort) {
+    if (!kind.empty())
+        std::erase_if(entries, [&](const Entry& e) { return e.kind != kind; });
+    if (sort == "size") {
+        std::ranges::stable_sort(entries, [](const Entry& a, const Entry& b) { return a.size > b.size; });
+    } else if (sort == "used") {
+        std::ranges::stable_sort(entries, [](const Entry& a, const Entry& b) { return a.accessed > b.accessed; });
+    } else if (sort == "package") {
+        std::ranges::stable_sort(entries, [](const Entry& a, const Entry& b) { return a.label < b.label; });
+    } else if (sort == "key") {
+        std::ranges::stable_sort(entries, [](const Entry& a, const Entry& b) { return a.key < b.key; });
+    }
+}
+
+} // namespace
+
+nlohmann::json cache_list_json(std::string_view sort, std::string_view kind) {
     auto entries = walk_collectable();
-    auto stds    = walk_std_entries();
+    for (auto& e : walk_std_entries()) entries.push_back(std::move(e));
+    filter_and_sort(entries, kind, sort);
     nlohmann::json j;
     j["root"] = mcpp::home::cache_root().string();
     j["entries"] = nlohmann::json::array();
-    for (auto* set : {&entries, &stds}) {
-        for (auto const& e : *set) {
-            j["entries"].push_back({
-                {"kind",     e.kind},
-                {"label",    e.label},
-                {"key",      e.key},
-                {"dir",      e.dir.string()},
-                {"bytes",    e.size},
-                {"files",    e.fileCount},
-                {"accessed", e.accessed},
-                {"complete", e.complete},
-            });
-        }
+    for (const auto& e : entries) {
+        j["entries"].push_back({
+            {"kind",     e.kind},
+            {"label",    e.label},
+            {"key",      e.key},
+            {"dir",      e.dir.string()},
+            {"bytes",    e.size},
+            {"files",    e.fileCount},
+            {"accessed", e.accessed},
+            {"complete", e.complete},
+        });
     }
     return j;
 }
 
-int cache_list(bool asJson) {
+int cache_list(bool asJson, std::string_view sort, std::string_view kind) {
     if (asJson) {
         // The legacy shape, from the same producer as the enveloped one --
         // two spellings of one answer, never two answers.
-        mcpp::ui::document(cache_list_json().dump(2) + "\n");
+        mcpp::ui::document(cache_list_json(sort, kind).dump(2) + "\n");
         return 0;
     }
+    auto stds = walk_std_entries();
     auto entries = walk_collectable();
-    auto stds    = walk_std_entries();
+    stds.insert(stds.end(), entries.begin(), entries.end());
+    filter_and_sort(stds, kind, sort);
 
-    if (entries.empty() && stds.empty()) {
+    if (stds.empty()) {
         std::println("(build cache is empty)");
         return 0;
     }
     std::println("{:<16}  {:<6}  {:>10}  {:>14}  {}",
                  "key", "kind", "size", "last used", "package");
     std::uintmax_t total = 0;
-    for (auto* set : {&stds, &entries}) {
-        for (auto& e : *set) {
-            total += e.size;
-            std::println("{:<16}  {:<6}  {:>10}  {:>14}  {}{}",
-                         e.key.substr(0, 16), e.kind, human_bytes(e.size),
-                         format_age(e.accessed), e.label,
-                         e.complete ? "" : "  (incomplete)");
-        }
+    for (auto& e : stds) {
+        total += e.size;
+        std::println("{:<16}  {:<6}  {:>10}  {:>14}  {}{}",
+                     e.key.substr(0, 16), e.kind, human_bytes(e.size),
+                     format_age(e.accessed), e.label,
+                     e.complete ? "" : "  (incomplete)");
     }
     std::println("");
-    std::println("{} entries, {}", entries.size() + stds.size(), human_bytes(total));
+    std::println("{} entries, {}", stds.size(), human_bytes(total));
     return 0;
 }
 
@@ -1121,26 +1248,50 @@ int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, boo
     int removed = 0;
     std::uintmax_t freed = 0;
     std::uintmax_t live = 0;
-    for (auto& e : entries) if (e.kind != "std") live += e.size;
+    for (const auto& e : entries) if (e.kind != "std") live += entry_weights(e).share;
 
     auto now = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto root = mcpp::home::cache_root();
+
+    // Under budget pressure, compress the cold entries before evicting them.
+    if (!dryRun && maxSize && *maxSize > 0 && live > *maxSize) {
+        std::size_t compressedEntries = 0, compressedFiles = 0;
+        std::uintmax_t compressedSaved = 0;
+        for (auto& e : entries) {
+            if (live <= *maxSize) break;
+            if (e.kind == "std" || !e.complete) continue;
+            if (olderThan && e.accessed != 0 && (now - e.accessed) > *olderThan) continue;
+            const auto result = compress_entry(root, e, false);
+            if (!result.changed || result.before <= result.after) continue;
+            const auto saved = result.before - result.after;
+            live -= std::min(live, saved);
+            ++compressedEntries;
+            compressedFiles += result.files;
+            compressedSaved += saved;
+        }
+        if (compressedFiles > 0)
+            mcpp::ui::status("Compressed", std::format(
+                "{} cache payload files in {} entries under budget pressure (saved {})",
+                compressedFiles, compressedEntries, human_bytes(compressedSaved)));
+    }
 
     for (auto& e : entries) {
         bool tooOld = olderThan && e.accessed != 0
                                 && (now - e.accessed) > *olderThan;
         bool overBudget = maxSize && live > *maxSize && e.kind != "std";
         if (!tooOld && !overBudget) continue;
+        const auto release = entry_release(e);
         if (!dryRun) remove_entry(e);
         ++removed;
-        freed += e.size;
-        if (e.kind != "std") live -= e.size;
+        freed += release;
+        if (e.kind != "std") live -= std::min(live, release);
         mcpp::ui::status(dryRun ? "Would collect" : "Collected",
             std::format("{} ({}, last used {})",
-                        e.label, human_bytes(e.size), format_age(e.accessed)));
+                        e.label, human_bytes(release), format_age(e.accessed)));
     }
     if (!dryRun) {
-        const auto orphan = mcpp::libs::blob_store::collect_orphans(mcpp::home::cache_root());
+        const auto orphan = mcpp::libs::blob_store::collect_orphans(root);
         if (orphan > 0) {
             freed += orphan;
             mcpp::ui::status("Collected", std::format("orphan blobs ({})", human_bytes(orphan)));
@@ -1240,17 +1391,29 @@ void collect_unused_entries() {
     auto all = walk_collectable();
     for (auto& e : walk_std_entries()) all.push_back(std::move(e));
     const auto current = newest_generations(all);
+    const auto root = mcpp::home::cache_root();
+    std::uintmax_t orphanFreed = mcpp::libs::blob_store::collect_orphans(root);
 
-    // 1. Entries unused for `unused_days`.
+    // 1. Entries unused for `unused_days`, and unit entries of a project tree
+    // that is gone (once unused for a day, so a shared home or a temporary
+    // unavailability does not delete a tree another machine still builds).
     std::vector<Entry> kept;
     kept.reserve(all.size());
-    std::size_t ageRemoved = 0;
-    std::uintmax_t ageFreed = 0;
+    std::size_t ageRemoved = 0, deadRemoved = 0;
+    std::uintmax_t ageFreed = 0, deadFreed = 0;
     for (auto& e : all) {
-        if (days > 0 && e.accessed != 0 && e.accessed < cutoff) {
+        const bool ageDue = days > 0 && e.accessed != 0 && e.accessed < cutoff;
+        bool deadDue = false;
+        if (!ageDue && e.kind == "unit" && !e.sourceProject.empty()
+            && e.accessed != 0 && now - e.accessed >= 86400) {
+            std::error_code pec;
+            deadDue = !std::filesystem::exists(e.sourceProject, pec) && !pec;
+        }
+        if (ageDue || deadDue) {
+            const auto release = entry_release(e);
             remove_entry(e);
-            ++ageRemoved;
-            ageFreed += e.size;
+            if (deadDue && !ageDue) { ++deadRemoved; deadFreed += release; }
+            else { ++ageRemoved; ageFreed += release; }
             continue;
         }
         kept.push_back(std::move(e));
@@ -1259,45 +1422,86 @@ void collect_unused_entries() {
         mcpp::ui::status("Collected", std::format(
             "{} cache entr{} unused for {} days ({}; [cache] unused_days in config.toml)",
             ageRemoved, ageRemoved == 1 ? "y" : "ies", days, human_bytes(ageFreed)));
+    if (deadRemoved)
+        mcpp::ui::status("Collected", std::format(
+            "{} cache entr{} of removed project trees ({}; unused for a day)",
+            deadRemoved, deadRemoved == 1 ? "y" : "ies", human_bytes(deadFreed)));
 
-    // 2. A size budget, with hysteresis: collect when the package and other
-    // non-std entries pass `high_watermark * max_size`, and stop at
-    // `low_watermark * max_size`. Std BMIs stay out of the budget, as in `gc`.
-    std::uintmax_t live = 0;
-    for (const auto& e : kept) if (e.kind != "std") live += e.size;
-    std::size_t budgetRemoved = 0;
-    std::uintmax_t budgetFreed = 0;
-    if (settings.limit == mcpp::libs::cache_size::Kind::Limited
-        && static_cast<double>(live) > static_cast<double>(settings.maxSize) * settings.highWatermark) {
-        const auto target = static_cast<std::uintmax_t>(
-            static_cast<double>(settings.maxSize) * settings.lowWatermark);
-        std::vector<Entry*> candidates;
-        for (auto& e : kept)
-            if (e.kind != "std" && !current_generation(e, current)) candidates.push_back(&e);
-        std::ranges::sort(candidates, [&](const Entry* a, const Entry* b) {
-            const auto ra = eviction_rank(*a, current);
-            const auto rb = eviction_rank(*b, current);
-            if (ra != rb) return ra < rb;
-            return a->accessed < b->accessed;
-        });
-        for (auto* e : candidates) {
-            if (live <= target) break;
-            remove_entry(*e);
-            ++budgetRemoved;
-            budgetFreed += e->size;
-            live -= e->size;
+    // 2. Old entries written before content blobs existed are linked in
+    // incrementally: only files with no second link are examined, so after the
+    // first pass the daily check is a stat per file.
+    {
+        const auto beforeSaved = mcpp::libs::blob_store::stats(root).saved;
+        const auto dedup = dedup_payloads(root, kept, false, true);
+        if (dedup.linked > 0) {
+            const auto afterSaved = mcpp::libs::blob_store::stats(root).saved;
+            mcpp::ui::status("Linked", std::format(
+                "{} cache payload files into content blobs ({} saved)", dedup.linked,
+                human_bytes(afterSaved >= beforeSaved ? afterSaved - beforeSaved : 0)));
         }
-        if (budgetRemoved)
-            mcpp::ui::status("Collected", std::format(
-                "{} cache entr{} to stay under the {} budget ({}; [cache] max_size)",
-                budgetRemoved, budgetRemoved == 1 ? "y" : "ies",
-                human_bytes(settings.maxSize), human_bytes(budgetFreed)));
-        if (static_cast<double>(live) > static_cast<double>(settings.maxSize) * settings.highWatermark)
-            mcpp::diag::warning("cache", std::format(
-                "the build cache still holds {} of non-std entries against a {} budget: "
-                "the remaining entries belong to the current toolchain generation",
-                human_bytes(live), human_bytes(settings.maxSize)),
-                "raise [cache] max_size, remove old toolchains or run `mcpp cache clean`");
+    }
+
+    // 3. A physical size budget, with hysteresis: collect when the package and
+    // other non-std entries pass `high_watermark * max_size`, and stop at
+    // `low_watermark * max_size`. Std BMIs stay out of the budget, as in `gc`.
+    // Shared blobs count once across the entries that name them; bytes freed
+    // are those that removing an entry really releases.
+    if (settings.limit == mcpp::libs::cache_size::Kind::Limited) {
+        std::uintmax_t live = 0;
+        for (const auto& e : kept) if (e.kind != "std") live += entry_weights(e).share;
+        if (static_cast<double>(live) > static_cast<double>(settings.maxSize) * settings.highWatermark) {
+            const auto target = static_cast<std::uintmax_t>(
+                static_cast<double>(settings.maxSize) * settings.lowWatermark);
+            std::vector<Entry*> candidates;
+            for (auto& e : kept)
+                if (e.kind != "std" && !current_generation(e, current)) candidates.push_back(&e);
+            std::ranges::sort(candidates, [&](const Entry* a, const Entry* b) {
+                const auto ra = eviction_rank(*a, current);
+                const auto rb = eviction_rank(*b, current);
+                if (ra != rb) return ra < rb;
+                return a->accessed < b->accessed;
+            });
+            // Under budget pressure, compress the entries that would otherwise
+            // be evicted before evicting any of them.
+            std::size_t compressedEntries = 0, compressedFiles = 0;
+            std::uintmax_t compressedSaved = 0;
+            for (auto* e : candidates) {
+                if (live <= target) break;
+                if (!e->complete) continue;
+                const auto result = compress_entry(root, *e, false);
+                if (!result.changed || result.before <= result.after) continue;
+                const auto saved = result.before - result.after;
+                live -= std::min(live, saved);
+                ++compressedEntries;
+                compressedFiles += result.files;
+                compressedSaved += saved;
+            }
+            if (compressedFiles > 0)
+                mcpp::ui::status("Compressed", std::format(
+                    "{} cache payload files in {} entries under budget pressure (saved {})",
+                    compressedFiles, compressedEntries, human_bytes(compressedSaved)));
+            std::size_t budgetRemoved = 0;
+            std::uintmax_t budgetFreed = 0;
+            for (auto* e : candidates) {
+                if (live <= target) break;
+                const auto release = entry_release(*e);
+                remove_entry(*e);
+                ++budgetRemoved;
+                budgetFreed += release;
+                live -= std::min(live, release);
+            }
+            if (budgetRemoved)
+                mcpp::ui::status("Collected", std::format(
+                    "{} cache entr{} to stay under the {} budget ({}; [cache] max_size)",
+                    budgetRemoved, budgetRemoved == 1 ? "y" : "ies",
+                    human_bytes(settings.maxSize), human_bytes(budgetFreed)));
+            if (static_cast<double>(live) > static_cast<double>(settings.maxSize) * settings.highWatermark)
+                mcpp::diag::warning("cache", std::format(
+                    "the build cache still holds {} of non-std entries against a {} budget: "
+                    "the remaining entries belong to the current toolchain generation",
+                    human_bytes(live), human_bytes(settings.maxSize)),
+                    "raise [cache] max_size, remove old toolchains or run `mcpp cache clean`");
+        }
     }
     if (settings.compress) {
         const auto report = compress_cold(settings, settings.compressAfterDays * 86400, false);
@@ -1308,9 +1512,9 @@ void collect_unused_entries() {
                 human_bytes(report.before), human_bytes(report.after),
                 human_bytes(report.before >= report.after ? report.before - report.after : 0)));
     }
-    const auto orphan = mcpp::libs::blob_store::collect_orphans(mcpp::home::cache_root());
-    if (orphan > 0)
-        mcpp::ui::status("Collected", std::format("orphan blobs ({})", human_bytes(orphan)));
+    orphanFreed += mcpp::libs::blob_store::collect_orphans(root);
+    if (orphanFreed > 0)
+        mcpp::ui::status("Collected", std::format("orphan blobs ({})", human_bytes(orphanFreed)));
 }
 
 int cache_verify() {
@@ -1343,7 +1547,7 @@ int cache_verify() {
     return 1;
 }
 
-std::expected<nlohmann::json, std::string> cache_stats_json() {
+std::expected<nlohmann::json, std::string> cache_stats_json(int top) {
     const auto settingsMaybe = cache_settings();
     if (!settingsMaybe) return std::unexpected(settingsMaybe.error());
     const auto& settings = *settingsMaybe;
@@ -1364,8 +1568,9 @@ std::expected<nlohmann::json, std::string> cache_stats_json() {
     constexpr std::uintmax_t kLargeEntry = 256ull * 1024 * 1024;
     std::uintmax_t incompleteBytes = 0, expiredBytes = 0, largeBytes = 0;
     std::size_t incompleteCount = 0, expiredCount = 0, largeCount = 0, compressedCount = 0;
-    std::vector<const Entry*> large;
+    std::vector<const Entry*> largest;
     for (const auto& e : entries) {
+        largest.push_back(&e);
         logical += e.size;
         auto& k = kinds[e.kind];
         ++k.entries;
@@ -1385,10 +1590,9 @@ std::expected<nlohmann::json, std::string> cache_stats_json() {
         if (e.size >= kLargeEntry) {
             ++largeCount;
             largeBytes += e.size;
-            large.push_back(&e);
         }
     }
-    std::ranges::sort(large, [](const Entry* a, const Entry* b) { return a->size > b->size; });
+    std::ranges::sort(largest, [](const Entry* a, const Entry* b) { return a->size > b->size; });
 
     const char* mode = settings.limit == mcpp::libs::cache_size::Kind::Limited ? "limited"
                      : settings.limit == mcpp::libs::cache_size::Kind::Unlimited ? "unlimited"
@@ -1445,8 +1649,9 @@ std::expected<nlohmann::json, std::string> cache_stats_json() {
         {"large_bytes", largeBytes},
         {"largest", nlohmann::json::array()},
     };
-    for (std::size_t i = 0; i < large.size() && i < 10; ++i) {
-        const auto& e = *large[i];
+    const auto limit = top < 0 ? std::size_t{0} : static_cast<std::size_t>(top);
+    for (std::size_t i = 0; i < largest.size() && i < limit; ++i) {
+        const auto& e = *largest[i];
         j["reclaimable"]["largest"].push_back({
             {"kind", e.kind}, {"label", e.label}, {"key", e.key},
             {"bytes", e.size}, {"toolchain", e.toolchain},
@@ -1455,8 +1660,8 @@ std::expected<nlohmann::json, std::string> cache_stats_json() {
     return j;
 }
 
-int cache_stats(bool asJson) {
-    auto stats = cache_stats_json();
+int cache_stats(bool asJson, int top) {
+    auto stats = cache_stats_json(top);
     if (!stats) {
         mcpp::ui::error(stats.error());
         return 1;
@@ -1582,42 +1787,16 @@ int cache_dedup(bool dryRun) {
     const auto root = mcpp::home::cache_root();
     auto entries = walk_collectable();
     for (auto& e : walk_std_entries()) entries.push_back(std::move(e));
-    std::size_t files = 0, linked = 0, errors = 0;
-    std::uintmax_t saved = 0;
     const auto before = mcpp::libs::blob_store::stats(root).saved;
-    std::map<std::string, std::filesystem::path, std::less<>> seen;   // dry-run: content key -> first path
-    for (const auto& e : entries) {
-        const auto names = payload_names(e);
-        for (const auto& rel : names) {
-            const auto p = e.dir / std::filesystem::path(rel);
-            std::error_code ec;
-            if (!std::filesystem::is_regular_file(p, ec) || ec) continue;
-            ++files;
-            if (dryRun) {
-                const auto key = mcpp::libs::blob_store::content_key(p);
-                const auto size = std::filesystem::file_size(p, ec);
-                if (key.empty() || ec) continue;
-                auto it = seen.find(key);
-                if (it == seen.end()) {
-                    seen.emplace(key, p);
-                    continue;
-                }
-                std::error_code eqEc;
-                if (!std::filesystem::equivalent(p, it->second, eqEc)) saved += size;
-            } else if (auto ec2 = mcpp::libs::blob_store::link_into(root, p); ec2) {
-                ++errors;
-            } else {
-                ++linked;
-            }
-        }
-    }
+    const auto report = dedup_payloads(root, entries, dryRun);
     if (dryRun) {
-        std::println("Would deduplicate {} payload files; {} of them duplicate content ({})",
-                     files, saved > 0 ? "some" : "none", human_bytes(saved));
+        std::println("Would deduplicate {} payload files: {} duplicate files would share content ({})",
+                     report.files, report.duplicates, human_bytes(report.saved));
     } else {
         const auto after = mcpp::libs::blob_store::stats(root).saved;
         std::println("Deduplicated {} payload files ({} linked, {} failed); dedup saved {} more",
-                     files, linked, errors, human_bytes(after >= before ? after - before : 0));
+                     report.files, report.linked, report.errors,
+                     human_bytes(after >= before ? after - before : 0));
     }
     return 0;
 }

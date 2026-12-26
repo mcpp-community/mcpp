@@ -167,7 +167,9 @@ when they pass the `[cache] max_size` high watermark. Cold package and unit
 payloads can also be compressed with zstd when `[cache] compress = true`
 (off by default) or with `mcpp cache compress`; a hit expands them first.
 `mcpp cache stats` reports what the cache holds and saves, and `mcpp cache
-explain` shows one entry.
+explain` shows one entry. The budget counts physical bytes, links old payloads
+into blobs during daily collection, reclaims unit entries of removed project
+trees, and compresses eviction candidates before evicting them.
 
 ## The record of a build (2026.11.21.1+)
 
