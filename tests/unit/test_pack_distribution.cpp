@@ -961,6 +961,7 @@ UTest a_system_takes_the_images_of_an_architecture_from_another_archive{"PackDis
     add("linux-x86_64", "x86_64-linux-gnu", "x86_64-openkal", 'b');
     add("macos-aarch64", "aarch64-macos", "aarch64-openkal", 'c');
     add("windows-x86_64", "x86_64-windows-msvc", "x86_64-openkal", 'd');
+    assets.front().pkg.legDeps["aarch64-linux-gnu"] = { "xim:glibc@>=2.9" };   // of two bounds the stricter, once
     auto r = d::xpkg_descriptor(assets, "https://example.org/1.2.0");
     if (auto&& failed = expect(fatal(bool(r))); !failed) failed << r.error();
     const auto address = [](std::string_view arch, std::string_view file, char digest) {
@@ -968,6 +969,7 @@ UTest a_system_takes_the_images_of_an_architecture_from_another_archive{"PackDis
                            "                    sha256 = \"{}\",\n", arch, file, std::string(64, digest));
     };
     expect(block_of(*r, "linux").contains("units-1.2.0-linux-${arch}.tar.gz\",\n                sha256 = {")) << *r;
+    expect(block_of(*r, "linux").contains("deps = { \"xim:glibc@>=2.17\", \"xim:libokrt@>=1.2\" }")) << *r;
     expect(block_of(*r, "macosx").contains(address("aarch64", "macos-aarch64", 'c'))) << *r;
     expect(block_of(*r, "macosx").contains(address("x86_64", "linux-x86_64", 'b'))) << *r;
     expect(block_of(*r, "windows").contains(address("x86_64", "windows-x86_64", 'd'))) << *r;

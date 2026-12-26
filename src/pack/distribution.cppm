@@ -2080,6 +2080,22 @@ std::expected<LegsBySystem, std::string> legs_by_system(const std::vector<Asset>
     return out;
 }
 
+// What an entry needs of other packages, each once: of two lower bounds, which the legs of two architectures state,
+// the stricter.
+struct Needs {
+    std::map<std::string, std::string> by;   // the package, or the whole need where it states no lower bound -> the need
+
+    void add(const std::string& need) {
+        const auto [at, added] = by.try_emplace(need.substr(0, need.find("@>=")), need);
+        if (!added) at->second = stricter(at->second, need);
+    }
+    std::string lua() const {
+        std::string out;
+        for (auto const& need : by | std::views::values) out += std::format("{}\"{}\"", out.empty() ? "" : ", ", lua_text(need));
+        return out;
+    }
+};
+
 std::expected<std::string, std::string> library_descriptor(const std::vector<Asset>& assets,
                                                            const std::string& prefix) {
     auto const& first = assets.front().pkg;
@@ -2103,14 +2119,14 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
     for (auto const& [system, byArch] : legs) {
         // The archive of each architecture, and its name with the architecture left open.
         std::vector<std::tuple<std::string, std::string, const Asset*>> archives;
-        std::set<std::string> deps;
+        Needs deps;
         for (auto const& [arch, here] : byArch) {
             std::vector<const Asset*> files;
             for (auto const& leg : here) {
                 if (std::ranges::find(files, leg.asset) == files.end()) files.push_back(leg.asset);
                 without.insert(leg.asset->pkg.withoutPrebuilt.begin(), leg.asset->pkg.withoutPrebuilt.end());
                 if (auto it = leg.asset->pkg.legDeps.find(leg.triple); it != leg.asset->pkg.legDeps.end())
-                    deps.insert(it->second.begin(), it->second.end());
+                    std::ranges::for_each(it->second, [&](auto const& need) { deps.add(need); });
             }
             // What an environment is shown is the library of its own system, where the package has one.
             std::vector<LegOf> own;
@@ -2146,8 +2162,7 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
                                        lua_text(arch), lua_text(prefix), lua_text(a->file.filename().string()), lua_text(a->sha256));
         if (one) where = std::format("                url = \"{}/{}\",\n                sha256 = {{\n{}                }},\n",
                                      lua_text(prefix), lua_text(tmpl), where);
-        std::string depText;
-        for (auto const& d : deps) depText += std::format("{}\"{}\"", depText.empty() ? "" : ", ", lua_text(d));
+        const auto depText = deps.lua();
         blocks += std::format(
             "        {} = {{\n"
             "            [\"latest\"] = {{ ref = \"{}\" }},\n"
@@ -2249,11 +2264,10 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
         // then in deps too): a host whose own is older starts them through the
         // one it installs. A run-time the package leaves to the machine is
         // required the same way.
-        std::set<std::string> required;
-        if (!first.needs.empty()) required.insert(first.needs);
-        for (auto const& dep : first.legDeps | std::views::values | std::views::join) required.insert(dep);
-        std::string named;
-        for (auto const& dep : required) named += std::format("{}\"{}\"", named.empty() ? "" : ", ", lua_text(dep));
+        Needs required;
+        if (!first.needs.empty()) required.add(first.needs);
+        for (auto const& dep : first.legDeps | std::views::values | std::views::join) required.add(dep);
+        const auto named = required.lua();
         const std::string deps = named.empty() ? std::string() : std::format("            deps = {{ {} }},\n", named);
         for (auto [system, key] : { std::pair{"linux", "linux"}, std::pair{"macos", "macosx"},
                                     std::pair{"windows", "windows"} }) {
