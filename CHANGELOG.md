@@ -128,6 +128,10 @@
 - A build cut while it copied a dependency from the build cache no longer leaves a directory that a later
   build of that dependency from source refuses (`no verified completed compiler state for this cached object`)
   until it is cleaned: the object is copied after its module interface.
+- Several builds at once renew the roots of one store. On Windows, where a root is exchanged by renames, one of them
+  could meet the others at each attempt and report that the store's roots of the build were not registered.
+- The first build for an openkal target no longer warns that the project chose another version of a member of the
+  platform's group: the choice was that of the platform's own tool, in its own build (SPEC-013 §7.5).
 - A build without `--target` reads its conditions for the target its toolchain builds for: `cfg(env = "gnu")`
   under `[toolchain] windows = "gcc@16"`, `cfg(env = "musl")` under `musl-gcc`. They were read for this machine,
   so a dependency lost the words of its target, and a library package made by MinGW did not link with the MinGW

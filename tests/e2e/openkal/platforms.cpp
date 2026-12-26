@@ -201,7 +201,9 @@ int main() {
         // the index holds a newer release its ranges admit (measured: openkal 0.26.3 entered
         // okld of an earlier group and its build failed). A a member's tool takes the group's
         // version of the library it uses; B a tool of a package the group does not name takes
-        // the newest its range admits, as before.
+        // the newest its range admits, as before; C a member's tool whose own manifest overrides
+        // the library is built with the version its author chose, and the project, which chose
+        // nothing, is told nothing of it.
         const auto tmp = s::case_dir();
         s::project(tmp / "plat", {{"mcpp.toml", "[package]\nname    = \"group-platform\"\nversion = \"0.1.0\"\n\n[platform]\ntargets = [\"x86_64-linux-gnu\", \"aarch64-linux-gnu\", \"aarch64-macos\", \"x86_64-macos\"]\n\n[platform.versions]\nfam = \"1.1.0\"\nfamtool = \"0.1.0\"\n"}});
         const std::string index = R"(package = {
@@ -245,6 +247,12 @@ int main() {
         r = use("othertool");
         expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "TOOL-ANSWERED=2"))) << "B: a tool the group does not name was bound by it: " << s::text(r);
+        // C
+        s::project(tmp / "famtool", {{"mcpp.toml", "[package]\nname    = \"famtool\"\nversion = \"0.1.0\"\n\n[indices]\nacme = { path = \"../local-index\" }\n\n[dependencies.acme]\nfam = { version = \"=1.2.0\", override = true }\n\n[targets.famtool]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}});
+        r = use("famtool");
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "TOOL-ANSWERED=2"))) << "C: the tool was not built with the version its package chose: " << s::text(r);
+        expect(fatal(!e2e::contains(s::text(r), "overrides the version"))) << "C: the project is told of a choice it did not make: " << s::text(r);
     };
 
     "1188 a root's override of a group member is the project's choice"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {

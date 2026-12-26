@@ -194,7 +194,10 @@ bool step4b_root_overrides_group(PrepareState& state, const WorkItem& item, std:
     if (!item.overridden && !(state.declaredByRoot(item.consumerDepIndex) && item.spec.override_)) return false;
     std::string_view chosen = item.spec.version;
     if (chosen.starts_with('=')) chosen.remove_prefix(1);
-    if (chosen == groupVersion) return true;
+    // The root of a tool's own build is the package the tool is of: the choice is its author's, and
+    // nobody who builds with the platform can make another (measured: the first build for an
+    // openkal target said so to every user of okld).
+    if (chosen == groupVersion || state.overrides.tool_depth > 0) return true;
     const auto line = std::format("{} {} overrides the version {} names, {}: the platform gives the "
                                   "default, and this project chose another",
                                   shortName, source_of(item.spec), state.platformGroupFrom, groupVersion);
