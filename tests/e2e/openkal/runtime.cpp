@@ -591,7 +591,7 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
         // platform is released. The version here is one that no index has.
         const auto target = openkal_target();
         const auto tmp = s::case_dir();
-        const s::project app(tmp / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n"},
+        const s::project app(tmp / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n"},
                                            {"src/main.c", "#include <stdio.h>\nint main(void) { puts(\"packed\"); return 0; }\n"}});
         const auto platform = copy_platform(tmp / "platform", app, target);
         platform.write("mcpp.toml", std::regex_replace(platform.read("mcpp.toml"), std::regex("\nversion( *)= *\"[^\"]*\""),
