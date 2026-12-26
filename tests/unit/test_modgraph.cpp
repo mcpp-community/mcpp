@@ -886,6 +886,33 @@ UTest lib_root_missing_file_with_explicit_path_is_error{"Validate/LibRootMissing
     expect(bool(found)) << "expected explicit-path-missing error";
 }};
 
+UTest lib_root_is_asked_of_the_packages_own_modules{"Validate/LibRootIsAskedOfThePackagesOwnModules", [] {
+    // A library of plain sources that imports a dependency's module has no
+    // interface to put at the conventional place.
+    const auto warned = [](std::string_view owner) {
+        Graph g;
+        SourceUnit u;
+        u.path = "/x/filter.cppm";
+        u.packageName = std::string(owner);
+        u.provides = ModuleId{"acme.filter"};
+        g.units.push_back(u);
+        g.producerOf["acme.filter"] = 0;
+        mcpp::manifest::Manifest m;
+        m.package.namespace_ = "acme";
+        m.package.name = "blur";
+        mcpp::manifest::Target t;
+        t.name = "blur";
+        t.kind = mcpp::manifest::Target::SharedLibrary;
+        m.targets.push_back(t);
+        const auto rep = validate(g, m, "/a-directory-that-is-not-there");
+        return std::ranges::any_of(rep.warnings, [](auto const& w) {
+            return w.message.contains("without conventional lib root");
+        });
+    };
+    expect(!warned("acme.filter")) << "a module of a dependency was taken for the package's own";
+    expect(warned("acme.blur"));
+}};
+
 UTest detects_cycle{"TopoSort/DetectsCycle", [] {
     Graph g;
     g.units.resize(2);
