@@ -12,6 +12,11 @@
   with and the later ones, so the oldest that compiles the library serves the most builds. The sheets of `mcpp pack`
   and `mcpp add` say the same.
 
+### Changed
+
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.2` by default (openkal-image 0.10.3): an image is
+  named by the bytes that are loaded of it, so a program built on an x86-64 host and on an AArch64 host is one image.
+
 ### Fixed
 
 - A stated `sysroot` is held to the C++ library the build uses. A Clang build over libc++ was refused a glibc older
@@ -20,7 +25,7 @@
   the assembly of FFmpeg in OpenCV is.
 - An archive asks for the glibc that first has the names it takes, and no longer for the newest symbol version of the
   glibc it was made with: the link of its consumer chooses the version. FFmpeg made over glibc 2.44 asked for 2.44
-  because `cosh` has a version of that release, and asks for 2.38 (SPEC-014 §4.9).
+  because `cosh` has a version of that release, and asks for 2.33 (SPEC-014 §4.9).
 - A `sysroot` of Debian's or Ubuntu's layout serves a program that runs. Its loader is the one beside its C library;
   `lib64` of such a root holds a link by an absolute path, which named the machine's own, and the program was refused
   ("rule B: … one process cannot have two libcs").

@@ -85,12 +85,9 @@ void name_store_payloads(PrepareState& state) {
 
 namespace {
 
-// What a payload holds, as the record states it: its revision, and the digest of what its description writes into it.
-std::string held(const PrepareState::StorePayload& p) {
-    return std::to_string(p.revision) + (p.written.empty() ? "" : "+w" + p.written);
-}
-
-// The record's lines, `<directory>\t<revision>[+w<digest>]`.
+// The record's lines: `<directory>\t<revision>`, and `<directory>\twritten\t<digest>` for what the package's description
+// writes into it. The second is a line of its own, since an mcpp before 2026.12.27.1 compares the first whole and keeps
+// a line it does not look for: one that reads a directory by turns with this one empties nothing.
 std::map<std::string, std::string> read_payloads(std::string_view record) {
     std::map<std::string, std::string> out;
     std::istringstream lines{std::string(record)};
@@ -99,28 +96,31 @@ std::map<std::string, std::string> read_payloads(std::string_view record) {
     return out;
 }
 
+std::string written_key(const PrepareState::StorePayload& p) { return p.dir.generic_string() + "\twritten"; }
+
 } // namespace
 
 // Every payload, those as first packaged too: one newly read is told from one packaged again. What another selection
 // of the workspace read stays, since its objects do.
 std::string payloads_text(const PrepareState& state, std::string_view was) {
     auto recorded = read_payloads(was);
-    for (auto const& p : state.storePayloads) recorded.insert_or_assign(p.dir.generic_string(), held(p));
+    for (auto const& p : state.storePayloads) {
+        recorded.insert_or_assign(p.dir.generic_string(), std::to_string(p.revision));
+        if (p.written.empty()) recorded.erase(written_key(p));
+        else recorded.insert_or_assign(written_key(p), p.written);
+    }
     std::string text;
-    for (auto const& [dir, revision] : recorded) text += std::format("{}\t{}\n", dir, revision);
+    for (auto const& [key, value] : recorded) text += std::format("{}\t{}\n", key, value);
     return text;
 }
 
 std::optional<std::string> payload_replaced(const PrepareState& state, std::string_view record) {
     const auto recorded = read_payloads(record);
     for (auto const& p : state.storePayloads) {
-        const auto was = recorded.find(p.dir.generic_string());
-        if (was == recorded.end() || was->second == held(p)) continue;
-        const auto revision = was->second.substr(0, was->second.find('+'));
-        if (revision != std::to_string(p.revision))
-            return std::format("{} was packaged again (revision {}, was {})", p.name(), p.revision, revision);
-        // An mcpp before 2026.12.27.1 recorded the revision alone.
-        if (revision != was->second)
+        if (const auto was = recorded.find(p.dir.generic_string()); was != recorded.end() && was->second != std::to_string(p.revision))
+            return std::format("{} was packaged again (revision {}, was {})", p.name(), p.revision, was->second);
+        // Without the line, that of an mcpp that does not write it, the directory is taken as it is.
+        if (const auto was = recorded.find(written_key(p)); was != recorded.end() && was->second != p.written)
             return std::format("the description of {} writes other files into it", p.name());
     }
     return std::nullopt;
