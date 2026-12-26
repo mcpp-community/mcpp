@@ -298,8 +298,15 @@ std::expected<bool, std::string> step4b_image_interfaces(PrepareState& state) {
             || has_leg(*package->manifest, t))
             continue;
         auto closure = closure_of(state, i);
-        // The check of what a build links refuses the package, with this reason.
-        if (!closure) { state.interfaceRefusals.insert_or_assign(i, closure.error()); continue; }
+        // The check of what a build links refuses the package, with this reason, and nothing its code requires
+        // is asked before: none of it is linked here.
+        if (!closure) {
+            state.interfaceRefusals.insert_or_assign(i, closure.error());
+            auto const& refused = state.packages[i];
+            if (auto r = replace_package(state, i, refused.root, refused.manifest, PackageCode::InImages); !r)
+                return std::unexpected(r.error());
+            continue;
+        }
         if (auto r = use_interfaces(state, *closure, t); !r) return std::unexpected(r.error());
     }
     for (auto const& [i, used] : state.usedImages) {
