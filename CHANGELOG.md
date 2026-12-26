@@ -78,6 +78,10 @@
 
 ### Changed
 
+- The file named with `mcpp pack -o` states its container where neither `--pkg-format` nor `[pack] format` does, and
+  its compression where neither `--compress` nor `[pack] compress` does: `-o app.zip` is a zip, `-o lib.tar.zst` a
+  tar compressed with zstd. A package of a Windows target was a zip under any name, `lib.tar.gz` too, which nothing
+  unpacks (SPEC-014 §1.3).
 - A library package names a dependency reached by a `path` or a `git` source by the version stated beside it, as
   `mcpp publish` does; it left every such dependency out without a word. One that states no version is still left
   out, and `mcpp pack` says so where a consumer lacks its modules or its code (`pack/dependency-not-named`).

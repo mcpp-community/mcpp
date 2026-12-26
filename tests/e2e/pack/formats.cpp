@@ -825,6 +825,14 @@ unsigned long long value{0}() {{ constexpr auto v = spin{0}(); return v; }}
         for (const auto& z : ze) znames.push_back(z.name);
         expect(fatal(one_top(znames))) << "A: the zip holds more than one top directory";
         expect(fatal(std::ranges::any_of(ze, [](const s::zip_entry& z) { return z.method == 8; }))) << "A: nothing deflated";
+        // The name states the container and the compression where nothing else does; a stated one holds over it.
+        for (const auto& [name, magic] : {std::pair{"named.zip", "PK\x03\x04"}, std::pair{"named.tar.gz", "\x1f\x8b"}, std::pair{"named.tar.zst", "\x28\xb5\x2f\xfd"}}) {
+            r = app.mcpp({"pack", "-o", (tmp / name).string()});
+            expect(fatal(e2e::succeeded(r))) << name << "\n" << s::text(r);
+            expect(s::read_file(tmp / name).starts_with(magic)) << name << " is not what its name says";
+        }
+        r = app.mcpp({"pack", "--pkg-format", "tar", "--compress", "zstd", "-o", (tmp / "stated.tar.gz").string()});
+        expect(e2e::succeeded(r) && s::read_file(tmp / "stated.tar.gz").starts_with("\x28\xb5\x2f\xfd")) << s::text(r);
 
         std::optional<fs::path> root;
         for (const auto& e : entries(dist))

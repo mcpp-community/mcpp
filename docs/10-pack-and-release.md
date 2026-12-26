@@ -68,7 +68,7 @@ A pack is decided by three independent choices and a set of legs (2026.10.27.1+)
 |---|---|---|---|
 | linkage | `--linkage` | are the libraries inside the program or beside it | `static`, `shared` |
 | closure | `--mode` | what the machine that runs the package provides | `system`, `vendored` (default), `self-contained` |
-| container | `--pkg-format` | what is delivered | `tar`, `zip`, `dir`, `single-file`, `polyglot`, a format a package provides, or a list of containers of one tree (`tar,okb`); unstated: `zip` for a Windows program, `tar` elsewhere |
+| container | `--pkg-format` | what is delivered | `tar`, `zip`, `dir`, `single-file`, `polyglot`, a format a package provides, or a list of containers of one tree (`tar,okb`); unstated: what the suffix of the file named with `-o` says (2026.12.26.1+), else `zip` for a Windows program, `tar` elsewhere |
 | legs | `--target`, repeatable | which targets the pack covers | targets and target sets (`x86_64-openkal`, `openkal`, `linux-musl`) |
 | systems | `--systems` | which systems a self-contained package's runners, or single files, are for | `linux`, `linux-aarch64`, `all` |
 

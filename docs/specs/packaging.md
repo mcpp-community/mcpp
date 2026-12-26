@@ -108,8 +108,9 @@ musl 行的替换只属于程序。一个程序只有一种链接:命令行命�
 | 其他名字 | 依赖图中的提供者以 `pack-format` 声明的格式(§6) |
 | 逗号分隔的列表 | 同一棵暂存树的各个容器,依次写出(§5.4) |
 
-未给出 `--pkg-format` 与 `[pack] format` 时,Windows(PE)程序的容器为 `zip`,其余为 `tar`;显式给出的 `tar`
-在任何目标上都写 tar。`[pack] format` 为字符串或列表。
+未给出 `--pkg-format` 与 `[pack] format` 时,容器取 `-o` 所命名文件的归档扩展名(`.zip`、`.tar`、`.tar.gz`、`.tgz`、`.tar.zst`、
+`.tar.xz`;mcpp >= 2026.12.26.1),`--compress` 与 `[pack] compress` 也未给出时压缩同样取自它;名字没有这样的扩展名时,
+Windows(PE)程序的容器为 `zip`,其余为 `tar`。显式给出的 `tar` 在任何目标上都写 tar。`[pack] format` 为字符串或列表。
 
 ### 1.4 构建腿与腿的合并
 

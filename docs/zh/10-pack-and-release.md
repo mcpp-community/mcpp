@@ -61,7 +61,7 @@ glibc 专有行为（NSS 查询、`dlopen` 宿主插件）时的首选。
 |---|---|---|---|
 | 链接 | `--linkage` | 库在程序里，还是在程序旁边 | `static`、`shared` |
 | 闭包 | `--mode` | 运行该包的机器提供什么 | `system`、`vendored`（默认）、`self-contained` |
-| 容器 | `--pkg-format` | 交付成什么 | `tar`、`zip`、`dir`、`single-file`、`polyglot`、某个包提供的格式，或一棵树的容器列表（`tar,okb`）；未给出时 Windows 程序为 `zip`，其余为 `tar` |
+| 容器 | `--pkg-format` | 交付成什么 | `tar`、`zip`、`dir`、`single-file`、`polyglot`、某个包提供的格式，或一棵树的容器列表（`tar,okb`）；未给出时取 `-o` 所命名文件的扩展名（2026.12.26.1+），没有时 Windows 程序为 `zip`，其余为 `tar` |
 | 腿 | `--target`，可重复 | 打包覆盖哪些目标 | 目标与目标集合（`x86_64-openkal`、`openkal`、`linux-musl`） |
 | 系统 | `--systems` | 自带的运行器或单文件为哪些系统而做 | `linux`、`linux-aarch64`、`all` |
 

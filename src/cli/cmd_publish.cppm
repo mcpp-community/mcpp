@@ -993,6 +993,14 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
         }
     }
     if (auto v = parsed.value("output")) opts.output = outputFromUser ? outputFromUser->string() : *v;
+    // WHERE NOTHING STATES THE CONTAINER, THE NAME GIVEN TO THE ARCHIVE DOES (SPEC-014 §1.3): it is unpacked by what
+    // its name says. A library's leg of Windows, written under `-o lib.tar.gz`, was a zip that nothing unpacked.
+    const auto named = opts.output.filename().string();
+    const auto namedTar = mcpp::pack::compress::tar_algorithm(named);
+    if (formatText.empty() && (namedTar || named.ends_with(".zip"))) {
+        opts.format = namedTar ? mcpp::pack::Format::Tar : mcpp::pack::Format::Zip;
+        opts.formatStated = true;
+    }
 
     // ─── Linkage, compression, universal, systems, signer ────────────
     {
@@ -1036,6 +1044,8 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
             }
             opts.compression = *c;
             opts.compressionFromFlag = compressFlag.has_value();
+        } else if (namedTar && opts.format == mcpp::pack::Format::Tar) {
+            opts.compression.algorithm = *namedTar;
         }
         using mcpp::pack::compress::Algorithm;
         const auto alg = opts.compression.algorithm;
