@@ -16,6 +16,9 @@ name: pypi-publish
 # aur-publish.yml gives: an unattended push to a third-party service must be
 # armed by a human who has watched one publish succeed, not inherited from a
 # merge. `workflow_dispatch` carries its own explicit `publish` switch.
+#
+# FOLLOWED: a run of this repository's own files. `workflow_run` names a workflow by its `name`, which a
+# pull request can give to one of its own, and what this builds may be published.
 
 on:
   workflow_run:
@@ -53,7 +56,10 @@ jobs:
     if: >-
       github.repository == 'mcpp-community/mcpp' &&
       (github.event_name != 'workflow_run' ||
-       github.event.workflow_run.conclusion == 'success')
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event != 'pull_request' &&
+        github.event.workflow_run.event != 'pull_request_target' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:

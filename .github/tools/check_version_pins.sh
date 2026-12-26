@@ -113,6 +113,23 @@ if [ -n "$v_xl" ] && [ -n "$v_toml" ] && [ "$v_xl" != "$v_toml" ]; then
     || bad "bootstrap pin '$v_xl' is NEWER than the version being built ('$v_toml') — CI would try to install an unreleased mcpp"
 fi
 
+# (d) …and does not go back unnoticed. The pin written with a new file came from a stale one in the
+#     working tree once: every job then builds the tree by a release from before the ones it needs, and
+#     what reads the pin elsewhere (the AUR package built from source) finds no files of it. A pin lowered
+#     on purpose says why beside it (`# lowered: <reason>`). Read where this clone has the base branch.
+v_base=
+if base=$(git rev-parse --verify -q "origin/${GITHUB_BASE_REF:-main}"); then
+  there=$(mktemp -d)
+  for f in xlings.toml .xlings.json; do git show "$base:$f" > "$there/$f" 2>/dev/null || rm -f "$there/$f"; done
+  v_base=$(bash .github/tools/pinned_mcpp.sh "$there")
+  rm -f "$there/xlings.toml" "$there/.xlings.json"; rmdir "$there"
+fi
+if [ -n "$v_base" ] && [ -n "$v_xl" ] && ! grep -q '^# lowered: ' xlings.toml; then
+  newest=$(printf '%s\n%s\n' "$v_xl" "$v_base" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1)
+  [ "$newest" = "$v_xl" ] \
+    || bad "bootstrap pin '$v_xl' is OLDER than the base branch's ('$v_base')"
+fi
+
 # ── 3. The launchers' OS library is mcpp's own ────────────────────────────
 #
 # A pack's launchers build on one release of mcpplibs.os (src/pack/
