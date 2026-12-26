@@ -113,9 +113,12 @@ flag cache gc --max-size
 flag cache gc --older-than
 flag cache list --format
 flag cache list --json
+flag cache list --kind
+flag cache list --sort
 flag cache prune --older-than
 flag cache stats --format
 flag cache stats --json
+flag cache stats --top
 flag clean --bmi-cache
 flag clean --dry-run
 flag clean --older-than

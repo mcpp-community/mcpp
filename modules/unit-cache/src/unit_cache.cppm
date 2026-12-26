@@ -706,8 +706,30 @@ void Cache::keep(const Unit& u) {
         for (const auto& r : revisions_)
             if (r.payload.empty()) { generation += '\x1f'; generation += r.word; }
         const auto word = mcpp::toolchain::hash_string(generation);
-        ok = static_cast<bool>(std::ofstream(staging / "meta.json", std::ios::binary)
-                               << std::format("{{\"toolchain\":\"{}\"}}\n", word));
+        // The project root, so collection can reclaim a unit whose checkout is gone.
+        std::string project;
+        for (auto p = u.cwd; !p.empty();) {
+            if (p.filename() == "target") {
+                std::error_code aec;
+                auto root = fs::absolute(p.parent_path(), aec);
+                if (aec) root = p.parent_path();
+                const auto u8 = root.lexically_normal().generic_u8string();
+                for (const auto c : u8) project.push_back(static_cast<char>(c));
+                break;
+            }
+            if (!p.has_parent_path() || p.parent_path() == p) break;
+            p = p.parent_path();
+        }
+        std::string escaped;
+        for (const unsigned char c : project) {
+            if (c == '\\' || c == '"') { escaped.push_back('\\'); escaped.push_back(static_cast<char>(c)); }
+            else if (c < 0x20) escaped += std::format("\\u{:04x}", static_cast<unsigned>(c));
+            else escaped.push_back(static_cast<char>(c));
+        }
+        std::string meta = std::format("{{\"toolchain\":\"{}\"", word);
+        if (!escaped.empty()) meta += std::format(",\"project\":\"{}\"", escaped);
+        meta += "}\n";
+        ok = static_cast<bool>(std::ofstream(staging / "meta.json", std::ios::binary) << meta);
     }
     if (ok) {
         // One blob per content, shared with the package and std caches (mcpp#1153).

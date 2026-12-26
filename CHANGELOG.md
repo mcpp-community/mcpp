@@ -21,6 +21,12 @@
 - `mcpp cache stats` reports logical and physical occupancy, deduplication savings, entries by
   kind and toolchain generation, and reclaimable entries; `mcpp cache explain` shows how one
   entry is addressed, what it was built from and its toolchain generation.
+- The cache budget now counts physical bytes: a shared blob is attributed once across its entries and
+  eviction is charged only bytes it actually releases. Under budget pressure the entries that would be
+  evicted are compressed before any is removed. Daily collection incrementally links old payloads into
+  content blobs and early-collects unit entries whose recorded project tree is gone after a day unused.
+  `mcpp cache list` takes `--sort` and `--kind`, `mcpp cache stats` takes `--top`, and `cache dedup
+  --dry-run` reports the duplicate file count.
 - Optional zstd compression of cold package and unit payloads: `[cache] compress = true` with
   `compress_after_days` (14 by default), or `mcpp cache compress [--older-than N] [--dry-run]`.
   Shared blobs are left uncompressed; a probe, unit-cache hit or staging expands a sidecar

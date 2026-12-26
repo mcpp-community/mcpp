@@ -179,16 +179,25 @@ E2E cache_blobs{"cache-blobs", s::home_fixture, [] {
             {"mcpp.toml", "[package]\nname = \"budget\"\nversion = \"0.1.0\"\n"},
             {"src/main.cpp", "int main() { return 0; }\n"}});
         write(h / "config.toml",
-              "[cache]\nunused_days = 30\nmax_size = \"1000B\"\nhigh_watermark = 0.90\nlow_watermark = 0.80\n");
-        // Ten 100-byte entries: five of an old generation, five of the current one. The total
-        // (1000) passes high (900); collection stops at low (800), removing two old-generation
-        // entries even though some current-generation entries are older.
+              "[cache]\nunused_days = 30\nmax_size = \"1100B\"\nhigh_watermark = 0.90\nlow_watermark = 0.84\n");
+        // Ten entries of about 114 physical bytes each: five of an old generation, five of the
+        // current one. The total passes high (990); collection stops at low (924), removing two
+        // old-generation entries even though some current-generation entries are older. Each
+        // body is distinct and incompressible, so deduplication and compression do not merge
+        // them and the budget case is pure eviction.
+        // Incompressible bodies, so budget pressure exercises eviction rather than compression.
+        auto incompressible = [](unsigned seed) {
+            std::string s(100, '\0');
+            std::uint32_t x = seed * 2654435761u + 12345u;
+            for (auto& c : s) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; c = static_cast<char>(x & 0xff); }
+            return s;
+        };
         std::vector<fs::path> old, current;
         for (int i = 0; i < 5; ++i) {
             old.push_back(seed_pkg(cache, "local", std::format("old{}@1.0.0", i), std::format("old{:012d}", i),
-                                   std::string(100, 'a'), 100 - i, "old"));
+                                   incompressible(static_cast<unsigned>(i + 1)), 100 - i, "old"));
             current.push_back(seed_pkg(cache, "local", std::format("new{}@1.0.0", i), std::format("new{:012d}", i),
-                                       std::string(100, 'b'), i == 0 ? 0 : 50 + i, "new"));
+                                       incompressible(static_cast<unsigned>(i + 11)), i == 0 ? 0 : 50 + i, "new"));
         }
         auto r = project.mcpp({"build", "--cache=off"}, home);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
@@ -232,6 +241,110 @@ E2E cache_blobs{"cache-blobs", s::home_fixture, [] {
         expect(fatal(s::json(r.out)["compressed_entries"].get<std::uintmax_t>() == 1)) << r.out;
         r = s::mcpp({"cache", "verify"}, nowhere, home);
         expect(fatal(e2e::succeeded(r))) << "verify rejected a compressed entry\n" << s::text(r);
+    };
+
+    "1153 the budget measures physical bytes and keeps shared entries under budget"_test[s::gcc] = [] {
+        const s::options home{.where = s::home::fresh};
+        const auto h = s::case_home(s::home::fresh);
+        const auto cache = h / "build-cache/v1";
+        const auto nowhere = s::case_dir();
+        const auto project = s::project(nowhere / "p", {
+            {"mcpp.toml", "[package]\nname = \"physical\"\nversion = \"0.1.0\"\n"},
+            {"src/main.cpp", "int main() { return 0; }\n"}});
+        write(h / "config.toml",
+              "[cache]\nunused_days = 30\nmax_size = \"15000B\"\nhigh_watermark = 0.90\nlow_watermark = 0.80\n");
+        const std::string shared(10000, 's');
+        const auto oldA = seed_pkg(cache, "local", "olda@1.0.0", "olda000000000000", shared, 100, "old");
+        const auto oldB = seed_pkg(cache, "local", "oldb@1.0.0", "oldb000000000000", shared, 90, "old");
+        const auto current = seed_pkg(cache, "local", "new@1.0.0", "new0000000000000", std::string(2000, 'c'), 0, "new");
+        // Logical is 22 kB (over the 13.5 kB high watermark), physical is 12 kB (under it).
+        auto r = project.mcpp({"build", "--cache=off"}, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(fs::exists(oldA) && fs::exists(oldB) && fs::exists(current)))
+            << "collection used logical rather than physical bytes as its budget:\n" << s::text(r);
+        expect(fatal(fs::equivalent(oldA / "bmi/x.gcm", oldB / "bmi/x.gcm")))
+            << "absolute collection did not link the old duplicate payloads";
+    };
+
+    "1153 budget pressure compresses a candidate entry before evicting it"_test[s::gcc] = [] {
+        const s::options home{.where = s::home::fresh};
+        const auto h = s::case_home(s::home::fresh);
+        const auto cache = h / "build-cache/v1";
+        const auto nowhere = s::case_dir();
+        const auto project = s::project(nowhere / "p", {
+            {"mcpp.toml", "[package]\nname = \"pressure\"\nversion = \"0.1.0\"\n"},
+            {"src/main.cpp", "int main() { return 0; }\n"}});
+        write(h / "config.toml",
+              "[cache]\nunused_days = 30\nmax_size = \"30000B\"\nhigh_watermark = 0.90\nlow_watermark = 0.80\n");
+        const auto old1 = seed_pkg(cache, "local", "old1@1.0.0", "old1000000000000", std::string(20000, 'x'), 100, "old");
+        const auto old2 = seed_pkg(cache, "local", "old2@1.0.0", "old2000000000000", std::string(20000, 'y'), 90, "old");
+        const auto current = seed_pkg(cache, "local", "new@1.0.0", "new0000000000000", std::string(100, 'z'), 0, "new");
+        auto r = project.mcpp({"build", "--cache=off"}, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(fs::exists(old1) && fs::exists(old2) && fs::exists(current)))
+            << "budget pressure evicted an entry that compression could keep:\n" << s::text(r);
+        expect(fatal(fs::exists(old1 / "bmi/x.gcm.mcpp.zst") && fs::exists(old1 / ".mcpp-compressed")))
+            << "the first candidate was not compressed before the budget was checked";
+        expect(fatal(fs::exists(old2 / "bmi/x.gcm"))) << "the second candidate was compressed although the budget was met";
+    };
+
+    "1153 collection deduplicates old payloads and reclaims a dead project's unit entries"_test[s::gcc] = [] {
+        const s::options home{.where = s::home::fresh};
+        const auto h = s::case_home(s::home::fresh);
+        const auto cache = h / "build-cache/v1";
+        const auto nowhere = s::case_dir();
+        const auto project = s::project(nowhere / "p", {
+            {"mcpp.toml", "[package]\nname = \"sweep\"\nversion = \"0.1.0\"\n"},
+            {"src/main.cpp", "int main() { return 0; }\n"}});
+        write(h / "config.toml", "[cache]\nunused_days = 30\nmax_size = \"Infinity\"\n");
+        const std::string body = "old duplicate payload";
+        const auto a = seed_pkg(cache, "local", "a@1.0.0", "aaaa000000000000", body, 5, "g1");
+        const auto b = seed_pkg(cache, "local", "b@1.0.0", "bbbb000000000000", body, 5, "g1");
+        auto seed_unit = [&](std::string_view key, const fs::path& projectRoot, std::chrono::seconds ago) {
+            const auto dir = cache / "unit" / "aa" / std::string(key) / "1111111111111111";
+            write(dir / "manifest.tsv", "obj/a.o\t1234\n");
+            write(dir / "object", "unit-object");
+            write(dir / "sizes", "object\t11\n");
+            write(dir / "meta.json", std::format("{{\"toolchain\":\"g1\",\"project\":\"{}\"}}\n",
+                                                  projectRoot.generic_string()));
+            const auto stamp = fs::file_time_type::clock::now() - ago;
+            fs::last_write_time(dir / "manifest.tsv", stamp);
+            return dir;
+        };
+        const auto liveTree = nowhere / "live-tree";
+        fs::create_directories(liveTree);
+        const auto dead = seed_unit("dddddddddddddddd", nowhere / "gone-tree", std::chrono::hours{48});
+        const auto live = seed_unit("eeeeeeeeeeeeeeee", liveTree, std::chrono::hours{48});
+
+        auto r = project.mcpp({"build", "--cache=off"}, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(fs::equivalent(a / "bmi/x.gcm", b / "bmi/x.gcm")))
+            << "daily collection did not link old duplicate payloads automatically";
+        expect(fatal(!fs::exists(dead))) << "a unit entry whose project tree is gone survived collection";
+        expect(fatal(fs::exists(live))) << "collection removed a unit entry whose project tree exists";
+    };
+
+    "1153 cache list sorts and filters and cache stats limits its list"_test = [] {
+        const s::options home{.where = s::home::fresh};
+        const auto h = s::case_home(s::home::fresh);
+        const auto cache = h / "build-cache/v1";
+        const auto nowhere = s::case_dir();
+        seed_pkg(cache, "local", "small@1.0.0", "small00000000000", "small", 1, "g1");
+        seed_pkg(cache, "local", "large@1.0.0", "large00000000000", std::string(300, 'l'), 2, "g1");
+        auto r = s::mcpp({"cache", "list", "--sort", "size", "--format", "json"}, nowhere, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto entries = s::json(r.out)["data"]["entries"];
+        expect(fatal(entries.size() == 2u && entries[0]["label"] == "local/large@1.0.0")) << r.out;
+        r = s::mcpp({"cache", "list", "--kind", "pkg", "--json"}, nowhere, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        for (const auto& e : s::json(r.out)["entries"])
+            expect(fatal(e["kind"] == "pkg")) << r.out;
+        r = s::mcpp({"cache", "stats", "--top", "1", "--json"}, nowhere, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(s::json(r.out)["reclaimable"]["largest"].size() == 1u)) << r.out;
+        e2e::expect_diagnostic("bad --sort");
+        r = s::mcpp({"cache", "list", "--sort", "bogus"}, nowhere, home);
+        expect(fatal(e2e::exited(r, 2))) << s::text(r);
     };
 
     "1153 max_size accepts Infinity, None and case-sensitive units and refuses the rest"_test = [] {

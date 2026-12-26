@@ -134,7 +134,8 @@ tip: src/c.cppm was built as two units (private-fragment), and one of them faile
 blob（2026.12.27.1+）。在 `[cache] unused_days` 之内没有构建使用过的条目与其他条目一样被移除；`std` 以外的
 条目总数超过 `[cache] max_size` 的高水位时也回收到低水位。`[cache] compress = true`（默认关闭）或
 `mcpp cache compress` 还会用 zstd 压缩冷的包与单元载荷，命中时先展开。`mcpp cache stats` 报告缓存持有
-与节省的量，`mcpp cache explain` 显示单个条目。
+与节省的量，`mcpp cache explain` 显示单个条目。预算按物理字节统计，每日回收把旧载荷链接进 blob、提前回收
+来源工程树已不存在的 unit 条目，并在淘汰前先压缩将被淘汰的条目。
 
 ## 构建的记录（2026.11.21.1+）
 

@@ -66,6 +66,12 @@ bool unsupported_format_error(const std::string& format) {
 }  // namespace
 
 int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    const auto sort = parsed.option_or_empty("sort").value();
+    if (!sort.empty() && sort != "size" && sort != "used" && sort != "package" && sort != "key") {
+        mcpp::ui::error("bad --sort value '" + sort + "' (expected size | used | package | key)");
+        return 2;
+    }
+    const auto kind = parsed.option_or_empty("kind").value();
     // `--format json` is enveloped; `--json` keeps the payload it shipped
     // with (`{root, entries}` at the top level, which this repo's own e2e
     // asserts). Spelling compatibility is not payload compatibility, and
@@ -75,11 +81,11 @@ int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
         if (unsupported_format_error(*f)) return 2;
         mcpp::wire::emit({
             .kind = "mcpp.cache",
-            .data = mcpp::bmi_cache::cache_list_json(),
+            .data = mcpp::bmi_cache::cache_list_json(sort, kind),
         });
         return 0;
     }
-    return mcpp::bmi_cache::cache_list(parsed.is_flag_set("json"));
+    return mcpp::bmi_cache::cache_list(parsed.is_flag_set("json"), sort, kind);
 }
 
 int cmd_cache_info(const mcpplibs::cmdline::ParsedArgs& parsed) {
@@ -139,9 +145,21 @@ int cmd_cache_verify(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
 }
 
 int cmd_cache_stats(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    int top = 10;
+    const std::string topArg = parsed.option_or_empty("top").value();
+    if (!topArg.empty()) {
+        try {
+            std::size_t used = 0;
+            top = std::stoi(topArg, &used);
+            if (used != topArg.size() || top < 0) throw std::invalid_argument("top");
+        } catch (...) {
+            mcpp::ui::error("bad --top value '" + topArg + "' (expected a non-negative integer)");
+            return 2;
+        }
+    }
     if (auto f = parsed.value("format")) {
         if (unsupported_format_error(*f)) return 2;
-        auto stats = mcpp::bmi_cache::cache_stats_json();
+        auto stats = mcpp::bmi_cache::cache_stats_json(top);
         if (!stats) {
             mcpp::ui::error(stats.error());
             return 1;
@@ -152,7 +170,7 @@ int cmd_cache_stats(const mcpplibs::cmdline::ParsedArgs& parsed) {
         });
         return 0;
     }
-    return mcpp::bmi_cache::cache_stats(parsed.is_flag_set("json"));
+    return mcpp::bmi_cache::cache_stats(parsed.is_flag_set("json"), top);
 }
 
 int cmd_cache_explain(const mcpplibs::cmdline::ParsedArgs& parsed) {
