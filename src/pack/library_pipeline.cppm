@@ -413,6 +413,16 @@ int build_and_pack_library(const std::string& targetName,
     const bool formsStated = !forms.empty();
     if (!formsStated) forms.push_back(mcpp::pack::Linkage::Unstated);
 
+    // An index describes a package for each system: each leg is built as it is described for its target.
+    std::map<std::string, PackSubject> subjects;
+    if (opts.subject) subjects.emplace(opts.subject->target, *opts.subject);
+    for (auto const& want : legs) {
+        if (!opts.subject || subjects.contains(want)) continue;
+        auto described = mcpp::pack::resolve_pack_subject(opts.subject->source, want);
+        if (!described) { mcpp::ui::error(described.error()); return 1; }
+        subjects.emplace(want, std::move(*described));
+    }
+
     struct Wanted { std::string toolchain; mcpp::pack::Linkage form; mcpp::build::BuildOverrides overrides; };
     std::vector<Wanted> wanted;
     // The overrides of the single leg a dispatch pass runs for: a library of
@@ -444,8 +454,7 @@ int build_and_pack_library(const std::string& targetName,
                     ov.toolchain  = toolchain;
                     ov.tool_chain = "[pack] toolchains";
                 }
-                if (opts.subject)
-                    if (auto r = mcpp::pack::apply_subject(*opts.subject, ov); !r) { mcpp::ui::error(r.error()); return 1; }
+                if (opts.subject) mcpp::pack::apply_subject(subjects.at(want), ov);
                 if (wanted.empty()) dispatchBase = ov;
                 wanted.push_back({ toolchain, form, ov });
                 specs.push_back(std::move(spec));

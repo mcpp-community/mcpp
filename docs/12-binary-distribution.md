@@ -140,8 +140,8 @@ mcpp pack --from compat.zlib@1.3.2
 `--from <package>@<version>` packs a library of an index instead of the
 project's own. The package is resolved with the project's `[indices]` and built
 from its own directory, with the manifest it carries or the one its index
-descriptor states; nothing is written into that directory. `--features`, `[pack]`
-and the target name are read for that package. The result is written to the
+descriptor states for the target of each leg; nothing is written into that
+directory. `--features`, `[pack]` and the target name are read for that package. The result is written to the
 project's `target/dist/`, and `[distribution]` states the index's identity and,
 where the index entry has one, the source digest. A publisher of prebuilt
 packages needs no copy of the source and no manifest of their own.

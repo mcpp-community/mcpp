@@ -528,7 +528,7 @@ int cmd_pack_list_formats(const mcpplibs::cmdline::ParsedArgs& parsed) {
             mcpp::ui::error(subject.error());
             return 2;
         }
-        if (auto r = mcpp::pack::apply_subject(*subject, ov); !r) { mcpp::ui::error(r.error()); return 2; }
+        mcpp::pack::apply_subject(*subject, ov);
     }
     std::expected<mcpp::build::BuildContext, std::string> ctx = std::unexpected(std::string{});
     {
@@ -1171,10 +1171,7 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
         mcpp::build::BuildOverrides selection;
         selection.profile  = opts.profile;
         selection.features = opts.features;
-        if (subject) {
-            selection.project_root       = subject->root;
-            selection.preloaded_manifest = subject->manifest;
-        }
+        if (subject) mcpp::pack::apply_subject(*subject, selection);
         auto legs = mcpp::toolchain::target_set::resolve(requests,
             [&](const mcpp::toolchain::triple::Triple& t) {
                 return mcpp::build::platform_selection_for(t, selection);

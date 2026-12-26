@@ -559,26 +559,26 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
     xpm = { linux = { ["1.0.0"] = { url = "https://example.invalid/d.tar.gz", sha256 = ")" + std::string(64, 'a') + R"(" } },
             macosx = { ref = "linux" }, windows = { ref = "linux" } },
     mcpp = { import_std = false, sources = { "src/*.c" }, include_dirs = { "include" },
-             linux   = { cflags = { "-DDESCRIBED=\"for_a_system\"" } },
-             macosx  = { cflags = { "-DDESCRIBED=\"for_a_system\"" } },
-             windows = { cflags = { "-DDESCRIBED=\"for_a_system\"" } },
-             openkal = { cflags = { "-DDESCRIBED=\"for_an_image\"" } },
+             linux   = { cflags = { "-DFOR_A_SYSTEM" } },
+             macosx  = { cflags = { "-DFOR_A_SYSTEM" } },
+             windows = { cflags = { "-DFOR_A_SYSTEM" } },
+             openkal = { cflags = { "-DFOR_AN_IMAGE" } },
              targets = { ["described"] = { kind = "lib" } }, deps = {} },
 }
-)"}}});
+)"}});
         s::project here{tmp / "here", {{"mcpp.toml", "[package]\nname    = \"here\"\nversion = \"0.1.0\"\n\n"
                                                      "[indices]\ncompat = { path = \"../index\" }\n"}}};
         const std::string at = ".mcpp/.xlings/data/xpkgs/compat.described/1.0.0/";
         here.write(at + "include/described.h", "const char* described(void);\n");
-        here.write(at + "src/described.c", "#include \"described.h\"\nconst char* described(void) { return DESCRIBED; }\n");
+        here.write(at + "src/described.c", "#include \"described.h\"\nconst char* described(void) {\n#if defined(FOR_AN_IMAGE)\n"
+                                           "    return \"described for an image\";\n#else\n    return \"described for a system\";\n#endif\n}\n");
         const auto r = here.mcpp({"pack", "--from", "compat.described@1.0.0", "--target", target, "--linkage", "static",
                                   "--pkg-format", "dir", "-o", (tmp / "out").string()});
         expect(fatal(e2e::succeeded(r))) << "pack\n" << s::text(r);
         const auto library = s::find_file(tmp / "out/lib", "libdescribed.a");
         expect(fatal(library.has_value())) << s::text(r);
         const auto bytes = s::read_file(*library);
-        expect(bytes.contains("for_an_image")) << s::text(r);
-        expect(!bytes.contains("for_a_system")) << s::text(r);
+        expect(bytes.contains("described for an image")) << s::text(r);
     };
     "1215 a base package gives way whole where a package of the graph supplies one of its layers"_test[s::llvm] = [] {
         // The base is this machine's default. A program over it uses it; one whose dependency is the C library has

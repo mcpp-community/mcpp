@@ -197,6 +197,8 @@
   none, and an xlings whose own loader was older installed the program and could not start it (SPEC-014 §4.5).
 - A library that exports no module of its own, a plugin for one, is no longer warned that it has no conventional
   lib root because a dependency exports modules.
+- A command that only describes a build (`mcpp emit build-database`), asked in a home that nothing has set up, says
+  that and names `mcpp self init`. It said that a SubOS does not exist.
 - `mcpp self env --format json` names the home and the program of the machine's xlings where the home reuses it. It
   named mcpp's own registry, which such a home does not use. A configuration that cannot be read is a diagnostic of the
   document.

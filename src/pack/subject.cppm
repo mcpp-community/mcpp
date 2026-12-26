@@ -18,11 +18,10 @@ export namespace mcpp::pack {
 // resolved for a target: a triple, or empty for this machine's.
 std::expected<PackSubject, std::string> resolve_pack_subject(std::string_view spec, std::string_view target = {});
 
-// The overrides of a build of `subject` for the target `ov` states: its own
-// directory and manifest, as the index describes it for that target, writing
-// below the project's `target/`, with the project's indices and the payloads
-// already installed for them.
-std::expected<void, std::string> apply_subject(const PackSubject& subject, mcpp::build::BuildOverrides& ov);
+// The overrides of a build of `subject`: its own directory and manifest,
+// writing below the project's `target/`, with the project's indices and the
+// payloads already installed for them.
+void apply_subject(const PackSubject& subject, mcpp::build::BuildOverrides& ov);
 
 } // namespace mcpp::pack
 
@@ -110,19 +109,12 @@ std::expected<PackSubject, std::string> resolve_pack_subject(std::string_view sp
     };
 }
 
-std::expected<void, std::string> apply_subject(const PackSubject& subject, mcpp::build::BuildOverrides& ov) {
-    auto manifest = subject.manifest;
-    if (ov.target_triple != subject.target) {
-        auto there = resolve_pack_subject(subject.source, ov.target_triple);
-        if (!there) return std::unexpected(there.error());
-        manifest = there->manifest;
-    }
+void apply_subject(const PackSubject& subject, mcpp::build::BuildOverrides& ov) {
     ov.project_root       = subject.root;
     ov.work_dir           = subject.workDir;
-    ov.preloaded_manifest = std::move(manifest);
+    ov.preloaded_manifest = subject.manifest;
     ov.project_index_root = subject.base;
     ov.index_package      = true;
-    return {};
 }
 
 } // namespace mcpp::pack
