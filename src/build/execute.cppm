@@ -2943,7 +2943,7 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
     // build.ninja was up to date.
     mcpp::build::advice::report_and_clear(outputDir);
     // The build used the instances of the plan that wrote this graph (§11.1).
-    mcpp::build::touch_last_instances(outputDir);
+    mcpp::build::touch_last_instances(outputDir, stateDir);
 
     if (elapsedOut) {
         *elapsedOut = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -7742,6 +7742,9 @@ fast_test_plan(const std::filesystem::path& projectRoot, const TestOptions& test
         tf.session = f.value("session", std::vector<std::string>{});
         ctx.plan.testFrameworks.push_back(std::move(tf));
     }
+    // The tests ran from the plan without planning: state that the plan is in
+    // use, so an age-based sweep keeps it and its instances.
+    mcpp::build::touch_last_instances(outputDir, admitted->stateDir);
     mcpp::log::verbose("fast-path", std::format("test: {} of {} tests from the record", runs.size(), recordedNames.size()));
     return runs;
 }
@@ -8819,6 +8822,51 @@ export int clean_project(bool wipe_bmi) {
 // `target/` before that: none of them is read by a workspace build. A
 // member's `target/.build-mcpp/`, where its build program's outputs are, is
 // kept.
+// The age of a plan directory: the mark a planning build or a fast replay
+// touches, then `uses.list` for plans an earlier mcpp wrote, then the
+// directory itself. A missing or unreadable time is treated as recent, so a
+// sweep keeps what it cannot date.
+std::int64_t plan_age_seconds(const std::filesystem::path& planDir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (auto const* name : {"last-used", "uses.list"}) {
+        const auto written = fs::last_write_time(planDir / name, ec);
+        if (!ec)
+            return std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::seconds>(
+                fs::file_time_type::clock::now() - written).count());
+    }
+    const auto written = fs::last_write_time(planDir, ec);
+    if (ec) return 0;
+    return std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::seconds>(
+        fs::file_time_type::clock::now() - written).count());
+}
+
+// Whether another process holds the plan's lock. A lock we can take means the
+// plan is idle; a lock that exists and cannot be taken keeps the directory,
+// since the running plan still needs it.
+bool plan_lock_held(const std::filesystem::path& planDir) {
+    std::error_code ec;
+    if (!std::filesystem::exists(planDir / ".mcpp-plan.lock", ec)) return false;
+    if (auto held = mcpp::home::FileLock::try_acquire(planDir, ".mcpp-plan.lock")) return false;
+    return true;
+}
+
+// The plan directories `target/.build_cache` records for one configuration:
+// matched by (triple, fingerprint), not by the absolute path the record holds,
+// so a moved checkout keeps its plans.
+std::set<std::string> recorded_plan_keys(const std::vector<BuildCacheEntry>& entries,
+                                         const std::string& triple, const std::string& fp) {
+    std::set<std::string> keys;
+    for (const auto& e : entries) {
+        if (e.planState.empty()) continue;
+        const std::filesystem::path out(e.outputDir);
+        if (out.parent_path().filename().string() != triple) continue;
+        if (e.fingerprint != fp && out.filename().string() != fp) continue;
+        keys.insert(std::filesystem::path(e.planState).filename().string());
+    }
+    return keys;
+}
+
 // The package instances of one configuration directory, each with its
 // objects, BMIs and the days since a plan last used it (design 2026-11-19
 // §11.1), indented below the configuration's line.
@@ -8834,6 +8882,23 @@ void report_instances(const std::filesystem::path& fpDir) {
         std::println("  {:<42} {:>10} {:>10} {:>10}  used {}d ago{}", "obj/" + dir, human_bytes(obj), "",
                      human_bytes(bmi), (now - use.when) / 86400, use.last ? ", by the last plan" : "");
     }
+}
+
+// The selection plans of one configuration directory, beside its instances:
+// their size and last use, and whether a recorded build still names the plan.
+void report_plans(const std::filesystem::path& fpDir, const std::set<std::string>& recorded) {
+    namespace fs = std::filesystem;
+    using mcpp::bmi_cache::dir_size, mcpp::bmi_cache::human_bytes;
+    std::vector<std::pair<std::string, fs::path>> plans;
+    std::error_code ec;
+    for (fs::directory_iterator p(fpDir / "plans", ec), end; !ec && p != end; p.increment(ec)) {
+        std::error_code dec;
+        if (p->is_directory(dec) && !dec) plans.emplace_back(p->path().filename().string(), p->path());
+    }
+    std::ranges::sort(plans);
+    for (auto const& [key, dir] : plans)
+        std::println("  {:<47} {:>10}  used {}d ago{}", "plans/" + key, human_bytes(dir_size(dir)),
+                     plan_age_seconds(dir) / 86400, recorded.contains(key) ? ", recorded" : "");
 }
 
 // `mcpp clean --report` (mcpp#874): where target/ holds its bytes. Per
@@ -8864,6 +8929,7 @@ export int clean_report() {
     };
     std::println("{:<44} {:>10} {:>10} {:>10} {:>10} {:>10}", "configuration", "obj", "debug", "bmi", "bin",
                  "total");
+    const auto recordEntries = read_build_cache(*root);
     std::error_code ec;
     for (fs::directory_iterator t(target, ec), end; t != end; t.increment(ec)) {
         const auto triple = t->path().filename().string();
@@ -8881,6 +8947,8 @@ export int clean_report() {
                          triple + "/" + f->path().filename().string(), human_bytes(obj),
                          human_bytes(debug), human_bytes(bmi), human_bytes(bin), human_bytes(all));
             report_instances(f->path());
+            report_plans(f->path(),
+                         recorded_plan_keys(recordEntries, triple, f->path().filename().string()));
         }
     }
     const auto bm = target / ".build-mcpp";
@@ -9014,28 +9082,77 @@ export void sweep_after_build() {
     }
 }
 
+// THE SELECTION PLANS OF ONE CONFIGURATION (design 2026-11-27 §3.7.1): a
+// plan directory no recorded build names and no running plan holds goes once
+// its last use is outside the window, together with its `uses.list` (so the
+// generated sources and build programs only it named may go too).
+struct PlanSweep {
+    std::uintmax_t bytes = 0;
+    std::size_t    removed = 0, failed = 0;
+    std::set<std::string> removedKeys;
+};
+PlanSweep sweep_plans(const std::filesystem::path& fpDir, const std::string& shown, bool dryRun,
+                      std::int64_t keepWithinSecs, const std::set<std::string>& recorded,
+                      const std::function<void(const std::string&)>& line) {
+    namespace fs = std::filesystem;
+    PlanSweep out;
+    std::error_code ec;
+    for (fs::directory_iterator p(fpDir / "plans", ec), end; !ec && p != end; p.increment(ec)) {
+        std::error_code dec;
+        if (!p->is_directory(dec) || dec) continue;
+        const auto key = p->path().filename().string();
+        if (plan_age_seconds(p->path()) < keepWithinSecs) continue;
+        const bool held = plan_lock_held(p->path());
+        if (held || recorded.contains(key)) {
+            line(std::format("kept    {}/plans/{}  ({}; {})", shown, key,
+                             mcpp::bmi_cache::human_bytes(mcpp::bmi_cache::dir_size(p->path())),
+                             held ? "in use by a running plan" : "named by a recorded build"));
+            continue;
+        }
+        const auto size = mcpp::bmi_cache::dir_size(p->path());
+        if (!dryRun) {
+            std::error_code rec;
+            fs::remove_all(p->path(), rec);
+            if (rec) {
+                mcpp::ui::error(std::format("cannot remove {}/plans/{}: {}", shown, key, rec.message()));
+                ++out.failed;
+                continue;
+            }
+        }
+        line(std::format("{} {}/plans/{}  ({}; no plan used it within the window)",
+                         dryRun ? "would remove" : "removed", shown, key,
+                         mcpp::bmi_cache::human_bytes(size)));
+        out.bytes += size;
+        ++out.removed;
+        out.removedKeys.insert(key);
+    }
+    return out;
+}
+
 // THE PACKAGE INSTANCES OF ONE CONFIGURATION (design 2026-11-19 §11.1): an
 // instance a plan has not used within the window -- its objects below
 // `obj/<package>/<digest>/` and its BMIs below the BMI directory -- is
 // removed, and its line leaves `instances.tsv`. The window is the one the
-// configurations are kept by; the last plan's instances are always kept.
+// configurations are kept by; the instances of the last plan and of every
+// live plan directory are always kept.
 struct InstanceSweep {
     std::uintmax_t bytes = 0;
     std::size_t    removed = 0, failed = 0;
 };
 InstanceSweep sweep_instances(const std::filesystem::path& fpDir, const std::string& shown, bool dryRun,
-                              std::int64_t keepWithinSecs,
+                              std::int64_t keepWithinSecs, const std::set<std::string>& livePlans,
                               const std::function<void(const std::string&)>& line) {
     namespace fs = std::filesystem;
     InstanceSweep out;
     auto instances = mcpp::build::read_instances(fpDir);
     const auto now = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
-    // The last plan's instances are kept as the recorded configuration is,
-    // whatever the window.
+    // The last plan's instances and those named by any plan directory that
+    // remains are kept as the recorded configuration is, whatever the window.
     bool changed = false;
     for (auto it = instances.begin(); it != instances.end();) {
-        if (it->second.last || now - it->second.when < keepWithinSecs) { ++it; continue; }
+        if (it->second.last || livePlans.contains(it->first)
+            || now - it->second.when < keepWithinSecs) { ++it; continue; }
         std::uintmax_t size = 0;
         std::error_code rec;
         for (auto const* area : {"obj", "gcm.cache", "pcm.cache", "ifc.cache"}) {
@@ -9087,7 +9204,8 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
     // answers both questions the walk asks: whether to descend into a triple at
     // all, and whether a directory inside it is current.
     std::map<std::string, std::set<std::string>> current;
-    for (const auto& e : read_build_cache(*root)) {
+    const auto recordEntries = read_build_cache(*root);
+    for (const auto& e : recordEntries) {
         const fs::path out(e.outputDir);
         const std::string triple = out.parent_path().filename().string();
         if (triple.empty()) continue;
@@ -9127,10 +9245,26 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
             const fs::path dir = fpIt->path();
             const std::string fp = dir.filename().string();
             if (recorded->second.contains(fp)) {
-                // A current configuration keeps its directory; its package
-                // instances no plan has used within the window go (§11.1).
-                const auto swept = sweep_instances(dir, std::format("target/{}/{}", triple, fp),
-                                                   dryRun, keepWithinSecs, line);
+                // A current configuration keeps its directory; stale plans go
+                // with the generated sources only they named, and its package
+                // instances go when no live plan uses them (§11.1).
+                const auto shown = std::format("target/{}/{}", triple, fp);
+                const auto planSweep = sweep_plans(
+                    dir, shown, dryRun, keepWithinSecs,
+                    recorded_plan_keys(recordEntries, triple, fp), line);
+                bytes += planSweep.bytes;
+                removed += planSweep.removed;
+                failed += planSweep.failed;
+                std::set<std::string> livePlans;
+                std::error_code pec;
+                for (fs::directory_iterator p(dir / "plans", pec), pend; !pec && p != pend; p.increment(pec)) {
+                    std::error_code dec;
+                    if (!p->is_directory(dec) || dec) continue;
+                    if (planSweep.removedKeys.contains(p->path().filename().string())) continue;
+                    for (const auto& [instance, use] : mcpp::build::read_instances(p->path()))
+                        livePlans.insert(instance);
+                }
+                const auto swept = sweep_instances(dir, shown, dryRun, keepWithinSecs, livePlans, line);
                 bytes += swept.bytes;
                 removed += swept.removed;
                 failed += swept.failed;

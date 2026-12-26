@@ -1036,6 +1036,9 @@ std::filesystem::path objects_list_path(const BuildPlan& plan, std::string_view 
 // last one and stamps it; `touch_last_instances` restamps that set for a build
 // that runs the graph without planning (the fast path), writing only when a
 // stamp is an hour old. `mcpp clean` keeps the last set whatever the window.
+// A plan with a directory of its own (`stateDir`, `plans/<key>`) also keeps
+// its own `<stateDir>/instances.tsv` and a `last-used` mark, so a selection's
+// instances stay protected together with the plan directory that uses them.
 struct InstanceUse {
     std::int64_t when = 0;
     bool         last = false;
@@ -1043,13 +1046,16 @@ struct InstanceUse {
 std::map<std::string, InstanceUse> read_instances(const std::filesystem::path& outputDir);
 void write_instances(const std::filesystem::path& outputDir,
                      const std::map<std::string, InstanceUse>& instances);
-// `sharedPlans`: the configuration's directory is shared by plans of their own
-// (design 2026-11-27 §3.7.1), and the record is read and written under its own
-// lock. The last plan to record is the last plan, as when plans follow each
-// other: another plan's instances keep the time of their use.
-void record_instances(const std::filesystem::path& outputDir, const std::vector<std::string>& used,
-                      bool sharedPlans = false);
-void touch_last_instances(const std::filesystem::path& outputDir);
+// `stateDir`: the plan's own directory inside `outputDir` (`plans/<key>`), or
+// empty when the plan holds the configuration's directory alone. `outputDir`
+// and `stateDir` are read and written under the configuration's instances
+// lock when a plan directory is named. A plan's own record lists the instances
+// that plan uses now; an earlier set it used is replaced, so they age out.
+void record_instances(const std::filesystem::path& outputDir,
+                      const std::filesystem::path& stateDir,
+                      const std::vector<std::string>& used);
+void touch_last_instances(const std::filesystem::path& outputDir,
+                          const std::filesystem::path& stateDir = {});
 
 // Writes the plan's `resolution.json` and, for a plan with a directory of its
 // own, the configuration's copy: each replaced whole, so plans that finish at
@@ -5671,6 +5677,42 @@ std::int64_t now_seconds() {
     return std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
+
+// The plan directory a build names, or empty when the plan holds the
+// configuration's directory alone (a package outside a workspace, or a plan
+// that cannot share it).
+std::filesystem::path plan_dir_of(const std::filesystem::path& outputDir,
+                                  const std::filesystem::path& stateDir) {
+    if (stateDir.empty()) return {};
+    auto dir = stateDir.is_absolute() ? stateDir : outputDir / stateDir;
+    std::error_code ec;
+    if (std::filesystem::equivalent(dir, outputDir, ec) && !ec) return {};
+    return dir.lexically_normal();
+}
+
+// A fast replay never plans, so it states its use of the plan through this
+// mark: a plan no build has touched for the retention window can be dropped
+// together with the instances only it used.
+void mark_plan_used(const std::filesystem::path& planDir) {
+    std::error_code ec;
+    std::filesystem::create_directories(planDir, ec);
+    const auto mark = planDir / "last-used";
+    {
+        std::error_code fec;
+        if (!std::filesystem::exists(mark, fec))
+            std::ofstream(mark, std::ios::binary | std::ios::trunc).put('\n');
+    }
+    std::filesystem::last_write_time(mark, std::filesystem::file_time_type::clock::now(), ec);
+}
+
+bool plan_mark_stale(const std::filesystem::path& planDir) {
+    std::error_code ec;
+    const auto mark = planDir / "last-used";
+    const auto written = std::filesystem::last_write_time(mark, ec);
+    if (ec) return true;
+    return std::chrono::duration_cast<std::chrono::seconds>(
+               std::filesystem::file_time_type::clock::now() - written).count() >= 3600;
+}
 }  // namespace
 
 void write_resolution(const BuildPlan& plan, std::string_view text) {
@@ -5678,8 +5720,11 @@ void write_resolution(const BuildPlan& plan, std::string_view text) {
     if (!plan.stateDir.empty()) mcpp::home::write_replacing(plan.outputDir / "resolution.json", text);
 }
 
-void record_instances(const std::filesystem::path& outputDir, const std::vector<std::string>& used,
-                      bool sharedPlans) {
+void record_instances(const std::filesystem::path& outputDir,
+                      const std::filesystem::path& stateDir,
+                      const std::vector<std::string>& used) {
+    const auto planDir = plan_dir_of(outputDir, stateDir);
+    const bool sharedPlans = !planDir.empty();
     std::optional<mcpp::home::FileLock> held;
     if (sharedPlans) {
         auto lock = mcpp::home::FileLock::acquire(outputDir, ".mcpp-instances.lock",
@@ -5693,18 +5738,39 @@ void record_instances(const std::filesystem::path& outputDir, const std::vector<
         }
         held.emplace(std::move(*lock));
     }
+    const auto now = now_seconds();
     auto instances = read_instances(outputDir);
     for (auto& [dir, use] : instances) use.last = false;
-    for (auto const& dir : used) instances[dir] = {now_seconds(), true};
+    for (auto const& dir : used) instances[dir] = {now, true};
     if (!instances.empty()) write_instances(outputDir, instances);
+    if (!planDir.empty()) {
+        // The plan's own set: replacing it withdraws the instances an earlier
+        // run of this selection used, so they no longer keep it alive.
+        std::map<std::string, InstanceUse> planInstances;
+        for (auto const& dir : used) planInstances[dir] = {now, true};
+        write_instances(planDir, planInstances);
+        mark_plan_used(planDir);
+    }
 }
 
-void touch_last_instances(const std::filesystem::path& outputDir) {
+void touch_last_instances(const std::filesystem::path& outputDir,
+                          const std::filesystem::path& stateDir) {
+    const auto planDir = plan_dir_of(outputDir, stateDir);
     auto instances = read_instances(outputDir);
     const auto now = now_seconds();
     bool changed = false;
     for (auto& [dir, use] : instances)
         if (use.last && now - use.when >= 3600) { use.when = now; changed = true; }
+    if (!planDir.empty() && plan_mark_stale(planDir)) {
+        const auto planInstances = read_instances(planDir);
+        for (const auto& [dir, use] : planInstances) {
+            if (auto it = instances.find(dir); it != instances.end() && now - it->second.when >= 3600) {
+                it->second.when = now;
+                changed = true;
+            }
+        }
+        mark_plan_used(planDir);
+    }
     if (changed) write_instances(outputDir, instances);
 }
 
