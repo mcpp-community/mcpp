@@ -130,8 +130,9 @@ root made for every payload it holds, once. After the cache, `mcpp cache gc`
 asks the package provider to collect the store (`xlings self clean`): a payload
 nothing references -- no environment, no link of one, no dependency of a kept
 payload, no root -- is removed. With `--older-than`, the roots no build used
-for that long are released first. `--dry-run` says what would be collected and
-removes nothing.
+for that long are released first. A link that an interrupted build left beside
+the roots is released after an hour (2026.12.26.1+). `--dry-run` says what would
+be collected and removes nothing.
 
 ```bash
 mcpp cache gc --older-than 60d --dry-run   # what would go, cache and store

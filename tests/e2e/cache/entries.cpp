@@ -586,7 +586,7 @@ E2E entries{"entries", s::home_fixture, [] {
         // Design 2026-11-22 §3.11: A a build records the store's payloads its graph names
         // (`roots.list`) and holds each as a root, a link to the payload; B the store's collection
         // does not list them; C a root no build used for the period is released first, and a dry
-        // run removes nothing.
+        // run removes nothing. (E: 2026.12.26.1.)
         const s::options home{.where = s::home::inherited};
         const auto mcpp_home = s::case_home(s::home::inherited);
         s::project p({{"mcpp.toml", "[package]\nname    = \"held\"\nversion = \"0.1.0\"\n"},
@@ -623,11 +623,19 @@ E2E entries{"entries", s::home_fixture, [] {
         r = p.mcpp({"cache", "gc", "--older-than", "30d", "--dry-run"}, home);
         expect(fatal(e2e::succeeded(r))) << "D: " << s::text(r);
         expect(fatal(s::lacks(s::text(r), "Would release the store's root " + aged.filename().string()))) << "D: " << s::text(r);
+        // E: a link that an interrupted build left beside the roots holds its payload as a root does: it is released.
+        const auto left = roots / ("." + aged.filename().string() + ".0123abcd");
+        fs::create_symlink(fs::read_symlink(aged), left);
+        const auto old = e2e::run({.argv = {"touch", "-h", "-t", "200001010000", left.string()}});
+        r = p.mcpp({"cache", "gc", "--older-than", "3650d", "--dry-run"}, home);
+        fs::remove(left);
+        expect(fatal(e2e::succeeded(old) && e2e::succeeded(r))) << "E: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "that interrupted builds left beside the store's roots"))) << "E: " << s::text(r);
     };
 
     "1158 every build registers its roots, a present root too"_test[s::fresh_sandbox] = [] {
         // Design 2026-11-22 §3.11: a root already present is replaced by the next build's on every
-        // system; a rename over a directory's link is refused on Windows, so it is exchanged.
+        // system; a rename over a directory's link is refused on Windows, so it is moved aside.
         const s::options home{.where = s::home::inherited};
         s::project p({{"mcpp.toml", "[package]\nname    = \"held\"\nversion = \"0.1.0\"\n"},
                       {"src/main.cpp", "import std;\nint main() { std::println(\"held\"); }\n"}});

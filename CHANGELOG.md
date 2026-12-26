@@ -129,8 +129,10 @@
 - A build cut while it copied a dependency from the build cache no longer leaves a directory that a later
   build of that dependency from source refuses (`no verified completed compiler state for this cached object`)
   until it is cleaned: the object is copied after its module interface.
-- Several builds at once renew the roots of one store. On Windows, where a root is exchanged by renames, one of them
-  could meet the others at each attempt and report that the store's roots of the build were not registered.
+- Several builds at once, and the legs of one, renew the roots of one store. On Windows one of them could report that
+  the roots were not registered, and the links it had moved aside stayed beside the roots, each holding its payload
+  from the store's collection. A root is replaced by a rename, and on Windows, which refuses one over a directory's
+  link, moved aside and taken away. `mcpp cache gc` releases what builds that were interrupted left there.
 - `mcpp pack --mode self-contained` over a platform the project names by a git revision builds the package's runner over
   that revision. It asked the index for the version the revision states and ended where the index has none.
 - The first build for an openkal target no longer warns that the project chose another version of a member of the
@@ -155,8 +157,6 @@
   the packages it depends on, and what follows a word of the linker's in one list (`-Wl,--start-group`,
   `-Wl,--whole-archive`) stays behind that word. They stood in the order the project's dependencies were found, so two
   static library packages, one over the other, linked or did not by the order in which the project listed them.
-- The legs of one build renew the store's roots one after another. On Windows two at once could report that the roots
-  were not registered.
 - A host tool finds a dependency that the index of its own `[indices]` holds: the index is registered, and its
   packages are installed, where the tool's build writes, and a relative `path` is read from the manifest that
   states it. The dependency was looked for in the published index. The tool package's directory is not written.

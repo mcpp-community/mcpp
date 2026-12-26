@@ -92,6 +92,9 @@ int cmd_cache_gc(const mcpplibs::cmdline::ParsedArgs& parsed) {
                              std::format("the store's root {} (last used {})", r.name,
                                          mcpp::bmi_cache::age_text(r.lastUse)));
     }
+    if (const auto left = mcpp::provider::roots::sweep(dryRun))
+        mcpp::ui::status(dryRun ? "Would release" : "Released",
+                         std::format("{} name(s) that interrupted builds left beside the store's roots", left));
     // Read only: a home whose provider was never set up has no store to
     // collect, and collecting is no reason to set one up.
     auto cfg = mcpp::config::load_or_init(/*quiet=*/true, {}, {}, mcpp::config::Initialization::ReadOnly);
