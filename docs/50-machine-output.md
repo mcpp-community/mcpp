@@ -229,7 +229,8 @@ mcpp --protocol-version
   "commands": {
     "self env":   { "effects": [] },
     "xpkg parse": { "effects": [] },
-    "cache list": { "effects": [] }
+    "cache list": { "effects": [] },
+    "cache stats": { "effects": [] }
   },
   "features": ["target-sets", "pkg-format-list"]
 }
@@ -553,6 +554,13 @@ mcpp cache list --format json
 ```
 
 `data` is `{root, entries[]}`, the same document `--json` prints bare.
+
+```
+mcpp cache stats --format json
+```
+
+`data` is `{root, settings, logical_bytes, physical_bytes, dedup_saved_bytes, blobs, kinds[], toolchains[], reclaimable}`
+(2026.12.27.1+), the same document `mcpp cache stats --json` prints bare.
 
 ### `mcpp.why.sources` — the source of each tool *(mcpp 2026.10.1.3+)*
 

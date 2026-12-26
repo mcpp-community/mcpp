@@ -26,6 +26,12 @@ export int cmd_cache_clean(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 export int cmd_cache_verify(const mcpplibs::cmdline::ParsedArgs& /*parsed*/);
 
+export int cmd_cache_stats(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_cache_explain(const mcpplibs::cmdline::ParsedArgs& parsed);
+
+export int cmd_cache_dedup(const mcpplibs::cmdline::ParsedArgs& parsed);
+
 } // namespace mcpp::cli
 
 module :private;
@@ -46,6 +52,17 @@ int cmd_cache_dir(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
     return mcpp::bmi_cache::cache_dir();
 }
 
+namespace {
+
+// A format a command cannot print, stated once for the commands that take `--format`.
+bool unsupported_format_error(const std::string& format) {
+    if (mcpp::wire::parse_format(format)) return false;
+    std::println(libc::stderr(), "error: {}", mcpp::wire::unsupported_format(format));
+    return true;
+}
+
+}  // namespace
+
 int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // `--format json` is enveloped; `--json` keeps the payload it shipped
     // with (`{root, entries}` at the top level, which this repo's own e2e
@@ -53,11 +70,7 @@ int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // wrapping the old spelling would break every consumer that already
     // reads it.
     if (auto f = parsed.value("format")) {
-        auto fmt = mcpp::wire::parse_format(*f);
-        if (!fmt) {
-            std::println(libc::stderr(), "error: {}", mcpp::wire::unsupported_format(*f));
-            return 2;
-        }
+        if (unsupported_format_error(*f)) return 2;
         mcpp::wire::emit({
             .kind = "mcpp.cache",
             .data = mcpp::bmi_cache::cache_list_json(),
@@ -121,6 +134,31 @@ int cmd_cache_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
 
 int cmd_cache_verify(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
     return mcpp::bmi_cache::cache_verify();
+}
+
+int cmd_cache_stats(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    if (auto f = parsed.value("format")) {
+        if (unsupported_format_error(*f)) return 2;
+        mcpp::wire::emit({
+            .kind = "mcpp.cache",
+            .data = mcpp::bmi_cache::cache_stats_json(),
+        });
+        return 0;
+    }
+    return mcpp::bmi_cache::cache_stats(parsed.is_flag_set("json"));
+}
+
+int cmd_cache_explain(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    const std::string needle = parsed.positional(0);
+    if (needle.empty()) {
+        mcpp::ui::error("usage: mcpp cache explain <key | pkg@ver>");
+        return 2;
+    }
+    return mcpp::bmi_cache::cache_explain(needle);
+}
+
+int cmd_cache_dedup(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    return mcpp::bmi_cache::cache_dedup(parsed.is_flag_set("dry-run"));
 }
 
 } // namespace mcpp::cli

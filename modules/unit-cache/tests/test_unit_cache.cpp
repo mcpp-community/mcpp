@@ -79,6 +79,26 @@ UTest a_compile_is_served_while_what_it_read_holds{"UnitCache/ACompileIsServedWh
     expect(ne(cache.refusal(host), std::string{}));
 }};
 
+UTest a_kept_compile_links_payloads_to_blobs_and_records_its_toolchain{"UnitCache/AKeptCompileLinksPayloadsToBlobsAndRecordsItsToolchain", [] {
+    Tmp t;
+    const auto store = t.dir / "store", work = t.dir / "work", build = work / "target";
+    write(store / "bin/g++", "compiler");
+    write(work / "src/a.cpp", "int a();");
+    const std::vector<std::string> argv = {(store / "bin/g++").string(), "-MMD", "-MF", "obj/a.o.d",
+                                           "-c", (work / "src/a.cpp").string(), "-o", "obj/a.o"};
+    const uc::Unit unit{argv, build, "obj/a.o", {}};
+    uc::Cache cache(t.dir / "cache", {store}, build);
+    write(build / "obj/a.o", "OBJECT-BLOB");
+    write(build / "obj/a.o.d", std::format("obj/a.o: {}\n", (work / "src/a.cpp").generic_string()));
+    cache.keep(unit);
+    fs::path kept;
+    for (const auto& e : fs::recursive_directory_iterator(t.dir / "cache"))
+        if (e.is_regular_file() && e.path().filename() == "object") kept = e.path();
+    expect(fatal(!kept.empty())) << "the compile was not kept";
+    expect(fs::hard_link_count(kept) >= 2) << "the kept object is not linked to a content blob";
+    expect(fs::exists(kept.parent_path() / "meta.json")) << "the kept entry records no toolchain generation";
+}};
+
 UTest an_output_cut_short_is_not_placed{"UnitCache/AnOutputCutShortIsNotPlaced", [] {
     // A machine that stopped while a compile was kept leaves its object empty under its name (mcpp#1132): the
     // compile is not served, and the one that runs in its place is kept.

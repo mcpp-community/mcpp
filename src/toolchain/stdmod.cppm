@@ -110,6 +110,7 @@ std::expected<StdModuleDescription, StdModError> describe_std_module(
 module :private;
 
 import mcpp.home.files;   // mark_used, FileLock
+import mcpp.libs.blob_store;
 import mcpp.libs.entry_payloads;
 import mcpp.libs.entry_sizes;
 import mcpp.build.dirlock;
@@ -598,6 +599,11 @@ std::expected<StdModule, StdModError> ensure_built(
         // its files are rewritten.
         std::error_code ec;
         std::filesystem::remove(metaPath, ec);
+        // A payload may be a hard link to a blob shared with other entries (mcpp#1153). The
+        // compiler writes its output in place, so the old name is removed first: writing through
+        // the link would change the blob every other entry reads.
+        std::filesystem::remove(sm.bmiPath, ec);
+        std::filesystem::remove(sm.objectPath, ec);
         std::filesystem::create_directories(sm.bmiPath.parent_path(), ec);
         if (ec) return std::unexpected(StdModError{
             std::format("cannot create '{}': {}", sm.bmiPath.parent_path().string(), ec.message())});
@@ -617,6 +623,9 @@ std::expected<StdModule, StdModError> ensure_built(
     // Build std.compat after std (std.compat imports std; Clang + MSVC), and
     // only for a build that imports it.
     if (wantCompat && !compatDone) {
+        std::error_code ec;
+        std::filesystem::remove(desc.compatBmiPath, ec);
+        if (!desc.compatObjectPath.empty()) std::filesystem::remove(desc.compatObjectPath, ec);
         if (auto out = run_commands(compatCommands, tc); !out) {
             return std::unexpected(with_coroutine_note(out.error()));
         }
@@ -630,6 +639,12 @@ std::expected<StdModule, StdModError> ensure_built(
         files.push_back(named(desc.compatBmiPath));
         if (!desc.compatObjectPath.empty()) files.push_back(named(desc.compatObjectPath));
     }
+    std::vector<std::string> existing;
+    for (const auto& f : files) {
+        std::error_code ec;
+        if (std::filesystem::exists(sm.cacheDir / f, ec)) existing.push_back(f);
+    }
+    mcpp::libs::blob_store::link_entry(cache_root, sm.cacheDir, existing);
     mcpp::libs::entry_sizes::state(sm.cacheDir, files);
     mcpp::libs::entry_payloads::state(sm.cacheDir, tc.payloads);
     if (auto r = write_metadata(metaPath, metadata, parts); !r) {

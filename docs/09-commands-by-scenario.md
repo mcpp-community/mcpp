@@ -33,7 +33,7 @@ them. Confusing them costs a full rebuild.
 | Store | Scope | Growth trigger | Emptied by |
 |---|---|---|---|
 | `target/<triple>/<fingerprint>/`, `target/.build-mcpp/{out,host}/` | one project | a configuration fingerprint changes and opens a new directory; a build program's outputs and the build programs are kept per configuration | `mcpp clean`, `mcpp clean --stale` |
-| the build cache (`mcpp cache dir`) | the whole machine | any project compiles a dependency or a `std` module, or builds a host tool, or compiles the `mcpp` module its build program imports | collected after a build when unused for `[cache] unused_days`; `mcpp cache gc`, `mcpp cache prune`, `mcpp cache clean` |
+| the build cache (`mcpp cache dir`) | the whole machine | any project compiles a dependency or a `std` module, or builds a host tool, or compiles the `mcpp` module its build program imports | collected after a build when unused for `[cache] unused_days` or past `[cache] max_size` down to its low watermark; `mcpp cache gc`, `mcpp cache prune`, `mcpp cache clean` |
 | the work directories of plans (`<home>/cache/{build-database,pack-formats,publish-plan}/`) | the whole machine, one per project | `mcpp emit build-database`, `mcpp pack --list-formats` or `mcpp publish` plans a project | collected with the build cache's entries, by last use; `mcpp cache clean --all` |
 
 `mcpp clean` removes `target/` entirely, and the next build recompiles
@@ -92,6 +92,17 @@ key               kind          size       last used  package
 9234eed9ef786c13  std          0.0 B          2d ago  std  (incomplete)
 ```
 
+The cache stores a payload's bytes once under `build-cache/v1/blobs/<sha256>`
+and links the entries that hold the same content to that blob (2026.12.27.1+).
+An entry's payload files never change after publication, so a link is safe;
+removing an entry drops its link, and a blob no entry links to is removed by
+collection. `mcpp cache dedup [--dry-run]` shares bytes written before blobs
+existed. `mcpp cache stats [--json]` reports logical and physical occupancy,
+deduplication savings, entries by kind and toolchain generation, and what
+collection would consider reclaimable; `mcpp cache explain <key | pkg@ver>`
+prints one entry's address, inputs, dependencies and toolchain generation
+(2026.12.27.1+).
+
 `mcpp cache gc` requires `--max-size`, `--older-than`, or both, and evicts
 package and host tool entries. A `std` BMI is shared by every project on the
 machine, and the implementation excludes it from size-driven eviction on the
@@ -103,7 +114,12 @@ cache gc`): an ok image's prepared copies and snapshots for another boot
 
 After a successful build, at most once a day, every entry -- package, host tool
 or `std` -- that no build has used for `[cache] unused_days` days (config.toml;
-default 30, `0` turns it off) is removed. A hit marks an entry used. A `path`
+default 30, `0` turns it off) is removed. Entries other than `std` are also
+collected to `[cache] low_watermark * max_size` when their total passes
+`high_watermark * max_size` (defaults `max_size = "20GiB"`, `0.90` and `0.80`,
+2026.12.27.1+); an incomplete entry and another toolchain generation are
+collected first, and the current toolchain generation is kept with a warning
+when the budget cannot be met without it. A hit marks an entry used. A `path`
 host tool's or `path` dependency's entry records the trees that use it, one
 file per tree in the entry's `users/` (2026.11.27.1+). When a tree changes, the
 build that writes or hits the entry of its new content withdraws the tree from

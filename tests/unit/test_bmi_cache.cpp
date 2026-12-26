@@ -175,6 +175,28 @@ UTest populate_writes_self_describing_entry{"BmiCache/PopulateWritesSelfDescribi
     expect(j.contains("accessed"));
 }};
 
+// Two entries with identical payload bytes share one blob (mcpp#1153), and the
+// entry records the toolchain generation its key was built with.
+UTest identical_payloads_share_a_blob_and_record_the_toolchain{"BmiCache/IdenticalPayloadsShareABlobAndRecordTheToolchain", [] {
+    Tmp t;
+    auto home    = t.path / "home";
+    auto project = t.path / "proj" / "target";
+    seedProject(project);
+    auto a = makeKey(home, "aaaa000000000000", "base");
+    auto b = makeKey(home, "bbbb000000000000", "base");
+    expect(fatal(bool(populate_from(a, project, oneOfEach()))));
+    expect(fatal(bool(populate_from(b, project, oneOfEach()))));
+    const auto fa = a.bmiDir() / "lib.gcm";
+    const auto fb = b.bmiDir() / "lib.gcm";
+    expect(std::filesystem::equivalent(fa, fb)) << "identical BMI bytes were stored twice";
+    expect(eq(std::filesystem::hard_link_count(fa), std::uintmax_t{3}));
+    const auto j = readJson(a.entryFile());
+    expect(j.contains("toolchain") && !j["toolchain"].get<std::string>().empty());
+    // Deleting one entry leaves the other readable.
+    std::filesystem::remove_all(a.dir());
+    expect(eq(readFile(fb), std::string("G")));
+}};
+
 // The whole point of recording inputs: equal hashes are never trusted on their
 // own. Same key directory, different inputs ⇒ miss.
 UTest is_cached_false_when_recorded_inputs_differ{"BmiCache/IsCachedFalseWhenRecordedInputsDiffer", [] {

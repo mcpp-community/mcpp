@@ -13,6 +13,9 @@
     "cache list": {
       "effects": []
     },
+    "cache stats": {
+      "effects": []
+    },
     "emit build-database": {
       "effects": [
         "init-mcpp-home",

@@ -286,6 +286,9 @@ a project's `target/` is its own. Each has a retention, in config.toml:
 | key | default | removed |
 |---|---|---|
 | `[cache] unused_days` | 30 | after a build, at most once a day: cache entries (packages, `std` modules, host tools, units, build programs' outputs) no build used for that many days |
+| `[cache] max_size` | `"20GiB"` | after a build, at most once a day: non-`std` entries are collected to `low_watermark * max_size` when their total passes `high_watermark * max_size` (2026.12.27.1+); `0` turns the budget off |
+| `[cache] high_watermark` | 0.90 | the fraction of `max_size` at which the budget begins collecting (2026.12.27.1+) |
+| `[cache] low_watermark` | 0.80 | the fraction of `max_size` collection stops at (2026.12.27.1+) |
 | `[build] keep_days` | 3 | after `mcpp build` or `mcpp test`, at most once a day per project: build directories no configuration used for that many days |
 | `[build] target_budget` | none | after every `mcpp build` or `mcpp test` whose `target/` holds more than this size (`"20GiB"`, `"512MiB"`): every build directory no configuration records as current, whatever its age (2026.11.8.1+) |
 
@@ -295,13 +298,24 @@ in use hold more than the budget, the build warns and names the three largest;
 nothing in use is removed. `mcpp self config --cache-unused-days <N>` and
 `--keep-days <N>` write them; `mcpp self config` shows them.
 
+Payload files (BMI, objects) are stored once under `build-cache/v1/blobs/` by
+their SHA-256, and the entries holding the same bytes link to that blob rather
+than keep another copy (2026.12.27.1+). A file system that refuses a hard link
+leaves the entry as it was. Collection removes an incomplete entry first and
+keeps the most recently used toolchain generation, warning when the budget
+cannot be met without it; `mcpp cache stats` reports logical and physical bytes,
+deduplication savings, toolchain generations and reclaimable entries, and
+`mcpp cache dedup` shares bytes written before blobs existed (2026.12.27.1+).
+
 A cache entry's files never change after they are written, and a file system
 mounted `noatime` or `relatime` does not record reads, so mcpp states a use: it
 sets the time of the entry's record file (`entry.json`, `std-module.json`) to
 now when a build uses the entry, at most once in ten minutes, so a use costs one
-`stat`. A build that replays its graph without planning does not reach the
-cache; each configuration directory names the entries it used in `uses.list`,
-and the sweep after a build marks them used.
+`stat`. An entry's own payload is never rewritten in place: a rebuild unlinks the
+old file before the compiler writes its replacement, because the old inode may
+be a blob other entries read. A build that replays its graph without planning
+does not reach the cache; each configuration directory names the entries it used
+in `uses.list`, and the sweep after a build marks them used.
 
 Before a missing bootstrap tool requires network access, initialization displays
 bounded checks of the provider's configured resources. `self doctor` reports the
