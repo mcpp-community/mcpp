@@ -17,6 +17,7 @@ mcpp cache info mcpplibs.cmdline
 mcpp cache stats
 mcpp cache explain mcpplibs.cmdline
 mcpp cache dedup --dry-run
+mcpp cache compress --older-than 14d --dry-run
 mcpp cache gc --max-size 5GiB
 mcpp cache gc --older-than 30d --dry-run
 mcpp cache prune --older-than 30d
@@ -27,7 +28,9 @@ mcpp cache verify
 Identical payload bytes are stored once under `build-cache/v1/blobs/` and linked
 into the entries that hold them. After a build, entries unused for
 `[cache] unused_days` or above the `[cache] max_size` watermarks are collected
-(defaults `"20GiB"`, `0.90`, `0.80`).
+(defaults `"20GiB"`, `0.90`, `0.80`). Cold package and unit payloads can be
+zstd-compressed by `mcpp cache compress` or with `[cache] compress = true`
+(off by default); a hit expands them before use.
 
 ## Reads, writes, network
 

@@ -570,6 +570,11 @@ bool Cache::serve(const Unit& u) {
         }
         if (!holds || !any) continue;
         const auto out = m.path();
+        // A cold entry's payloads may be compressed; materialise them before
+        // checking them and placing them.
+        if (std::error_code markerEc;
+            fs::exists(out / std::string(mcpp::libs::blob_store::kCompressedMarker), markerEc))
+            (void)mcpp::libs::blob_store::expand_entry(out);
         if (!whole(out)) continue;
         // Asked before a hit places the BMI where the attempt writes it.
         const bool undecided = !u.bmi.empty() && !u.placeBmi.empty()

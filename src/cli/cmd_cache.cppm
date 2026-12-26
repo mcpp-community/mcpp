@@ -32,6 +32,8 @@ export int cmd_cache_explain(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 export int cmd_cache_dedup(const mcpplibs::cmdline::ParsedArgs& parsed);
 
+export int cmd_cache_compress(const mcpplibs::cmdline::ParsedArgs& parsed);
+
 } // namespace mcpp::cli
 
 module :private;
@@ -159,6 +161,11 @@ int cmd_cache_explain(const mcpplibs::cmdline::ParsedArgs& parsed) {
 
 int cmd_cache_dedup(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return mcpp::bmi_cache::cache_dedup(parsed.is_flag_set("dry-run"));
+}
+
+int cmd_cache_compress(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    return mcpp::bmi_cache::cache_compress(parsed.option_or_empty("older-than").value(),
+                                           parsed.is_flag_set("dry-run"));
 }
 
 } // namespace mcpp::cli

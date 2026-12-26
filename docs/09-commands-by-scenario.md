@@ -101,7 +101,11 @@ existed. `mcpp cache stats [--json]` reports logical and physical occupancy,
 deduplication savings, entries by kind and toolchain generation, and what
 collection would consider reclaimable; `mcpp cache explain <key | pkg@ver>`
 prints one entry's address, inputs, dependencies and toolchain generation
-(2026.12.27.1+).
+(2026.12.27.1+). `mcpp cache compress [--older-than N] [--dry-run]`
+zstd-compresses the cold payloads of package and unit entries whose bytes no
+other entry shares, storing each as a `.mcpp.zst` sidecar; a hit expands them
+before use (2026.12.27.1+). With `[cache] compress = true` the collection after
+a build does the same for entries unused for `compress_after_days` days.
 
 `mcpp cache gc` requires `--max-size`, `--older-than`, or both, and evicts
 package and host tool entries. A `std` BMI is shared by every project on the

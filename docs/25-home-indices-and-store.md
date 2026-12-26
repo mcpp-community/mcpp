@@ -289,6 +289,8 @@ a project's `target/` is its own. Each has a retention, in config.toml:
 | `[cache] max_size` | `"20GiB"` | after a build, at most once a day: non-`std` entries are collected to `low_watermark * max_size` when their total passes `high_watermark * max_size` (2026.12.27.1+); `0` turns the budget off |
 | `[cache] high_watermark` | 0.90 | the fraction of `max_size` at which the budget begins collecting (2026.12.27.1+) |
 | `[cache] low_watermark` | 0.80 | the fraction of `max_size` collection stops at (2026.12.27.1+) |
+| `[cache] compress` | false | compress cold package and unit payloads with zstd (2026.12.27.1+); `mcpp cache compress` does it by hand |
+| `[cache] compress_after_days` | 14 | after a build, when `compress` is on: entries unused for this many days are compressed (2026.12.27.1+) |
 | `[build] keep_days` | 3 | after `mcpp build` or `mcpp test`, at most once a day per project: build directories no configuration used for that many days |
 | `[build] target_budget` | none | after every `mcpp build` or `mcpp test` whose `target/` holds more than this size (`"20GiB"`, `"512MiB"`): every build directory no configuration records as current, whatever its age (2026.11.8.1+) |
 
@@ -306,6 +308,16 @@ keeps the most recently used toolchain generation, warning when the budget
 cannot be met without it; `mcpp cache stats` reports logical and physical bytes,
 deduplication savings, toolchain generations and reclaimable entries, and
 `mcpp cache dedup` shares bytes written before blobs existed (2026.12.27.1+).
+
+With `[cache] compress = true` (off by default), package and unit payloads
+unused for `compress_after_days` days (14 by default) are stored as zstd frames
+beside their names (`<file>.mcpp.zst`) when no other entry shares their blob.
+A shared blob is kept uncompressed while another entry still reads it. The
+entry keeps a `.mcpp-compressed` marker; a probe, a unit-cache hit or a
+`stage_file` expands the sidecar before reading it, and `cache stats` reports
+the compressed entries. `mcpp cache compress [--older-than N] [--dry-run]`
+performs the same compression without enabling it for later builds
+(2026.12.27.1+).
 
 A cache entry's files never change after they are written, and a file system
 mounted `noatime` or `relatime` does not record reads, so mcpp states a use: it

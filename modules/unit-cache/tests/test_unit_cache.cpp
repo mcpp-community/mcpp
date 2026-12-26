@@ -1,5 +1,6 @@
 import std;
 import mcpplibs.mtest;
+import mcpp.libs.blob_store;
 import mcpp.build.unit_cache;
 
 using namespace mcpplibs::mtest;
@@ -97,6 +98,31 @@ UTest a_kept_compile_links_payloads_to_blobs_and_records_its_toolchain{"UnitCach
     expect(fatal(!kept.empty())) << "the compile was not kept";
     expect(fs::hard_link_count(kept) >= 2) << "the kept object is not linked to a content blob";
     expect(fs::exists(kept.parent_path() / "meta.json")) << "the kept entry records no toolchain generation";
+}};
+
+UTest a_cold_compressed_entry_is_expanded_before_serving{"UnitCache/AColdCompressedEntryIsExpandedBeforeServing", [] {
+    Tmp t;
+    const auto store = t.dir / "store", work = t.dir / "work", build = work / "target";
+    write(store / "bin/g++", "compiler");
+    write(work / "src/a.cpp", "int a();");
+    const std::vector<std::string> argv = {(store / "bin/g++").string(), "-MMD", "-MF", "obj/a.o.d",
+                                           "-c", (work / "src/a.cpp").string(), "-o", "obj/a.o"};
+    const uc::Unit unit{argv, build, "obj/a.o", {}};
+    uc::Cache cache(t.dir / "cache", {store}, build);
+    write(build / "obj/a.o", std::string(5000, 'o'));
+    write(build / "obj/a.o.d", std::format("obj/a.o: {}\n", (work / "src/a.cpp").generic_string()));
+    cache.keep(unit);
+    fs::path kept;
+    for (const auto& e : fs::recursive_directory_iterator(t.dir / "cache"))
+        if (e.is_regular_file() && e.path().filename() == "object") kept = e.path();
+    expect(fatal(!kept.empty()));
+    expect(mcpp::libs::blob_store::compress_file(kept)->compressed);
+    write(kept.parent_path() / std::string(mcpp::libs::blob_store::kCompressedMarker), "\n");
+    fs::remove(build / "obj/a.o");
+    fs::remove(build / "obj/a.o.d");
+    uc::Cache again(t.dir / "cache", {store}, build);
+    expect(fatal(again.serve(unit))) << "a cold compressed entry was not expanded and served";
+    expect(eq(read(build / "obj/a.o"), std::string(5000, 'o')));
 }};
 
 UTest an_output_cut_short_is_not_placed{"UnitCache/AnOutputCutShortIsNotPlaced", [] {

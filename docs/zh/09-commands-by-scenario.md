@@ -83,6 +83,9 @@ key               kind          size       last used  package
 链接的 blob 由回收移除。`mcpp cache dedup [--dry-run]` 把 blob 出现之前写入的相同字节也链接起来。
 `mcpp cache stats [--json]` 报告逻辑与物理占用、去重节省、按类别与工具链代际的条目，以及回收会考虑的候选；
 `mcpp cache explain <key | pkg@ver>` 打印一个条目的地址、输入、依赖与工具链代际（2026.12.27.1+）。
+`mcpp cache compress [--older-than N] [--dry-run]` 把包与单元条目中未被其他条目共享的冷载荷用 zstd
+压缩为 `.mcpp.zst` 边车文件，命中时先解压再使用（2026.12.27.1+）。`[cache] compress = true` 时，
+构建后的回收对 `compress_after_days` 天未用的条目做同样的事。
 
 `mcpp cache gc` 要求给出 `--max-size`、`--older-than` 或两者，驱逐包条目与
 host 工具条目。一份 `std` BMI 被机器上每个工程共享，实现以"重建它是用大量时间

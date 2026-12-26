@@ -706,6 +706,11 @@ unused_days = 30
 max_size = "20GiB"
 high_watermark = 0.90
 low_watermark = 0.80
+# Compress package and unit payload files unused for this many days with
+# zstd; a hit expands them before use. Off by default; `mcpp cache compress`
+# does the same by hand.
+compress = false
+compress_after_days = 14
 
 [build]
 default_jobs    = 0

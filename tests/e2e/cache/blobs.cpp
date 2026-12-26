@@ -117,7 +117,8 @@ E2E cache_blobs{"cache-blobs", s::home_fixture, [] {
         const auto cache = h / "build-cache/v1";
         const auto nowhere = s::case_dir();
         write(h / "config.toml",
-              "[cache]\nunused_days = 7\nmax_size = \"1GiB\"\nhigh_watermark = 0.90\nlow_watermark = 0.80\n");
+              "[cache]\nunused_days = 7\nmax_size = \"1GiB\"\nhigh_watermark = 0.90\nlow_watermark = 0.80\n"
+              "compress = false\ncompress_after_days = 14\n");
         seed_pkg(cache, "local", "demo@1.0.0", "cccccccccccccccc", "demo bytes", 5, "g1");
         auto r = s::mcpp({"cache", "stats", "--json"}, nowhere, home);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
@@ -126,6 +127,8 @@ E2E cache_blobs{"cache-blobs", s::home_fixture, [] {
         expect(fatal(stats["settings"]["high_watermark"].get<double>() == 0.90)) << r.out;
         expect(fatal(stats["settings"]["low_watermark"].get<double>() == 0.80)) << r.out;
         expect(fatal(stats["settings"]["unused_days"].get<std::int64_t>() == 7)) << r.out;
+        expect(fatal(stats["settings"]["compress"].get<bool>() == false)) << r.out;
+        expect(fatal(stats["settings"]["compress_after_days"].get<std::int64_t>() == 14)) << r.out;
         r = s::mcpp({"cache", "stats", "--format", "json"}, nowhere, home);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(fatal(s::json(r.out)["data"]["settings"]["max_size"].get<std::uintmax_t>() == 1024ull * 1024 * 1024)) << r.out;
@@ -172,8 +175,41 @@ E2E cache_blobs{"cache-blobs", s::home_fixture, [] {
         expect(fatal(total == 800)) << "collection did not stop at the low watermark";
     };
 
+    "1153 cold cache payloads compress and expand to the same bytes"_test = [] {
+        const s::options home{.where = s::home::fresh};
+        const auto h = s::case_home(s::home::fresh);
+        const auto cache = h / "build-cache/v1";
+        const auto nowhere = s::case_dir();
+        const std::string unique(4000, 'u');
+        const std::string shared(4000, 's');
+        const auto one = seed_pkg(cache, "local", "unique@1.0.0", "dddddddddddddddd", unique, 3 * 86400, "g1");
+        const auto s1 = seed_pkg(cache, "local", "shared1@1.0.0", "eeeeeeeeeeeeeeee", shared, 3 * 86400, "g1");
+        const auto s2 = seed_pkg(cache, "local", "shared2@1.0.0", "ffffffffffffffff", shared, 3 * 86400, "g1");
+        auto r = s::mcpp({"cache", "dedup"}, nowhere, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        r = s::mcpp({"cache", "compress", "--older-than", "1d", "--dry-run"}, nowhere, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "Would compress 1 payload files"))) << s::text(r);
+        expect(fatal(fs::exists(one / "bmi/x.gcm"))) << "a dry run compressed a payload";
+
+        r = s::mcpp({"cache", "compress", "--older-than", "1d"}, nowhere, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(!fs::exists(one / "bmi/x.gcm"))) << "the original stayed beside the sidecar";
+        expect(fatal(fs::exists(one / "bmi/x.gcm.mcpp.zst"))) << "no compressed sidecar";
+        expect(fatal(fs::exists(one / ".mcpp-compressed"))) << "the compressed marker is missing";
+        expect(fatal(fs::exists(s1 / "bmi/x.gcm") && fs::exists(s2 / "bmi/x.gcm")))
+            << "a shared blob was compressed while another entry still reads it";
+
+        r = s::mcpp({"cache", "stats", "--json"}, nowhere, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(s::json(r.out)["compressed_entries"].get<std::uintmax_t>() == 1)) << r.out;
+        r = s::mcpp({"cache", "verify"}, nowhere, home);
+        expect(fatal(e2e::succeeded(r))) << "verify rejected a compressed entry\n" << s::text(r);
+    };
+
     "1153 a build links new cache payloads to content blobs"_test[s::gcc] = [] {
         s::own_home(s::home::inherited);
+        const s::options home{.where = s::home::inherited};
         const auto tmp = s::case_dir();
         const auto index = tmp / "index";
         s::project(index, {{"pkgs/b/blob-fixture.lua", descriptor("blob-fixture", "src/**/*.cppm")}});
@@ -201,5 +237,40 @@ E2E cache_blobs{"cache-blobs", s::home_fixture, [] {
             }
         expect(fatal(bmis > 0)) << "the build wrote no BMI under the package cache";
         expect(fatal(linked)) << "a cached BMI is not linked to its content blob";
+
+        // Compression is off by default; by hand it compresses a cold payload, and the next
+        // build expands it before reading it. The unit cache also links the same BMI, so drop
+        // it first: collection compresses only payloads no other entry shares.
+        expect(fatal(s::find_files(cache / "pkg", R"(.*\.mcpp\.zst)").empty()))
+            << "compression ran although it is off by default";
+        fs::remove_all(cache / "unit");
+        r = s::mcpp({"cache", "compress", "--older-than", "0s"}, s::case_dir(), home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(!s::find_files(cache / "pkg", R"(.*\.mcpp\.zst)").empty())) << "compress wrote no sidecar\n" << s::text(r);
+        app.remove("target");
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "a build could not expand a compressed entry\n" << s::text(r);
+        expect(fatal(s::find_files(cache / "pkg", R"(.*\.mcpp\.zst)").empty()))
+            << "the probe did not expand the compressed entry";
+
+        // With [cache] compress = true the collection after a build compresses cold entries.
+        fs::remove_all(cache / "unit");
+        const auto cfgPath = s::case_home(s::home::inherited) / "config.toml";
+        auto cfg = s::read_file(cfgPath);
+        const auto cacheAt = cfg.find("[cache]");
+        if (cacheAt != std::string::npos) {
+            const auto lineEnd = cfg.find('\n', cacheAt);
+            cfg.insert(lineEnd == std::string::npos ? cfg.size() : lineEnd + 1,
+                       "compress = true\ncompress_after_days = 0\n");
+        } else {
+            cfg += "\n[cache]\ncompress = true\ncompress_after_days = 0\n";
+        }
+        write(cfgPath, cfg);
+        fs::remove(cache / ".collected");
+        app.remove("target");
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "the build with compression on failed\n" << s::text(r);
+        expect(fatal(!s::find_files(cache / "pkg", R"(.*\.mcpp\.zst)").empty()))
+            << "compress = true did not compress a cold package payload\n" << s::text(r);
     };
 }};

@@ -16,6 +16,10 @@
 - `mcpp cache stats` reports logical and physical occupancy, deduplication savings, entries by
   kind and toolchain generation, and reclaimable entries; `mcpp cache explain` shows how one
   entry is addressed, what it was built from and its toolchain generation.
+- Optional zstd compression of cold package and unit payloads: `[cache] compress = true` with
+  `compress_after_days` (14 by default), or `mcpp cache compress [--older-than N] [--dry-run]`.
+  Shared blobs are left uncompressed; a probe, unit-cache hit or staging expands a sidecar
+  before reading it.
 
 ## [2026.12.26.1] - 2026-12-26
 

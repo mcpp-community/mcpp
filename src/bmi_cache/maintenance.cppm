@@ -115,6 +115,10 @@ export int cache_explain(const std::string& needle);
 // to their content blobs, reclaiming duplicates written before blobs existed.
 export int cache_dedup(bool dryRun);
 
+// `mcpp cache compress [--older-than N] [--dry-run]` — zstd-compress the cold
+// payloads of package and unit entries; a hit expands them before use.
+export int cache_compress(const std::string& olderThanArg, bool dryRun = false);
+
 } // namespace mcpp::bmi_cache
 
 module :private;
@@ -245,6 +249,7 @@ struct Entry {
     std::int64_t          accessed = 0; // seconds since epoch; 0 = unknown
     std::size_t           fileCount = 0;
     bool                  complete = true;
+    bool                  compressed = false;   // holds a cold-compressed payload
     std::string           problem;
 };
 
@@ -271,6 +276,8 @@ struct CacheSettings {
     double         highWatermark = 0.90;
     double         lowWatermark = 0.80;
     std::int64_t   unusedDays = 30;
+    bool           compress = false;
+    std::int64_t   compressAfterDays = 14;
 };
 
 CacheSettings cache_settings() {
@@ -290,6 +297,9 @@ CacheSettings cache_settings() {
         s.highWatermark = *v;
     if (auto v = doc->get_double("cache.low_watermark"); v && *v >= 0.0 && *v < s.highWatermark)
         s.lowWatermark = *v;
+    if (auto v = doc->get_bool("cache.compress")) s.compress = *v;
+    if (auto v = doc->get_int("cache.compress_after_days"); v && *v >= 0)
+        s.compressAfterDays = *v;
     return s;
 }
 
@@ -405,12 +415,71 @@ void check_pkg_files(Entry& e, const nlohmann::json& j) {
             files.push_back("obj/" + rel);
         }
     }
+    // A cold-compressed payload has a sidecar in place of the named file; the
+    // sidecar is the file this verification is about.
+    std::erase_if(files, [&](const std::string& rel) {
+        return mcpp::libs::blob_store::is_compressed(e.dir / rel);
+    });
     const auto damaged = mcpp::libs::entry_sizes::damaged(e.dir, files);
     if (damaged.empty()) return;
     std::error_code ec;
     e.complete = false;
     e.problem = std::format("{} {}", std::filesystem::exists(e.dir / damaged.front(), ec) ? "cut short:" : "missing",
                             damaged.front());
+}
+
+bool holds_compressed(const std::filesystem::path& entry) {
+    std::error_code ec;
+    return std::filesystem::exists(entry / std::string(mcpp::libs::blob_store::kCompressedMarker), ec);
+}
+
+// The payload files of an entry, as its `sizes` statement names them; an entry
+// from before that statement derives the list from `entry.json`.
+std::vector<std::string> payload_names(const Entry& e) {
+    std::vector<std::string> names;
+    {
+        std::ifstream in(e.dir / "sizes");
+        for (std::string line; std::getline(in, line);) {
+            const auto tab = line.rfind('\t');
+            if (tab != std::string::npos) names.push_back(line.substr(0, tab));
+        }
+    }
+    if (!names.empty()) return names;
+    if (auto j = read_json(e.dir / "entry.json")) {
+        if (j->contains("bmi") && (*j)["bmi"].is_array())
+            for (const auto& v : (*j)["bmi"]) if (v.is_string()) names.push_back("bmi/" + v.get<std::string>());
+        if (j->contains("obj") && (*j)["obj"].is_array())
+            for (const auto& v : (*j)["obj"]) if (v.is_string()) names.push_back("obj/" + v.get<std::string>());
+    }
+    return names;
+}
+
+// Update a package entry's recorded footprint after compression or expansion;
+// `cache list` and `cache stats` read those numbers instead of walking it.
+void refresh_pkg_footprint(const Entry& e) {
+    auto j = read_json(e.dir / "entry.json");
+    if (!j) return;
+    std::uintmax_t bytes = 0, files = 0;
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(e.dir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code fe;
+        if (!it->is_regular_file(fe) || fe || it->path().filename() == "entry.json") continue;
+        bytes += it->file_size(fe);
+        ++files;
+    }
+    (*j)["size"] = bytes;
+    (*j)["files"] = files;
+    auto tmp = e.dir / "entry.json";
+    tmp += std::format(".tmp.{:x}", std::random_device{}());
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        out << j->dump(2) << "\n";
+        if (!out) return;
+    }
+    std::filesystem::rename(tmp, e.dir / "entry.json", ec);
+    if (ec) std::filesystem::remove(tmp, ec);
 }
 
 std::vector<Entry> walk_pkg_entries(bool verify = false) {
@@ -430,6 +499,7 @@ std::vector<Entry> walk_pkg_entries(bool verify = false) {
                 e.key   = key.path().filename().string();
                 e.label = idx.path().filename().string() + "/"
                         + pkg.path().filename().string();
+                e.compressed = holds_compressed(e.dir);
                 auto j = read_json(e.dir / "entry.json");
                 if (!j) {
                     e.complete = false;
@@ -653,6 +723,7 @@ std::vector<Entry> walk_unit_entries() {
         if (auto meta = read_json(e.dir / "meta.json"); meta && meta->contains("toolchain")
             && (*meta)["toolchain"].is_string())
             e.toolchain = (*meta)["toolchain"].get<std::string>();
+        e.compressed = holds_compressed(e.dir);
         measure(e);
         out.push_back(std::move(e));
     }
@@ -694,6 +765,91 @@ std::uintmax_t remove_entry(const Entry& e) {
         if (!std::filesystem::remove(p, rmEc)) break;   // non-empty: stop
     }
     return e.size;
+}
+
+// Whether a payload file can be compressed without duplicating content another
+// entry still reads: it is not linked to a blob at all (one name) or is linked
+// to a blob no other entry holds (the blob and this file are its only links).
+bool exclusive_payload(const std::filesystem::path& root, const std::filesystem::path& file) {
+    std::error_code ec;
+    const auto links = std::filesystem::hard_link_count(file, ec);
+    if (ec) return false;
+    if (links <= 1) return true;
+    if (links > 2) return false;
+    const auto key = mcpp::libs::blob_store::content_key(file);
+    if (key.size() != 64) return false;
+    const auto blob = root / "blobs" / key.substr(0, 2) / key.substr(2);
+    return std::filesystem::equivalent(file, blob, ec) && !ec;
+}
+
+struct CompressReport {
+    std::size_t    entries = 0;
+    std::size_t    files = 0;
+    std::size_t    sharedFiles = 0;
+    std::uintmax_t before = 0;
+    std::uintmax_t after = 0;
+    std::uintmax_t sharedBytes = 0;
+};
+
+// Compress the payloads of cold package and unit entries. Dry-run measures what
+// is eligible without reading the bytes.
+CompressReport compress_cold(const CacheSettings& settings, std::int64_t thresholdSeconds, bool dryRun) {
+    (void)settings;
+    CompressReport report;
+    const auto root = mcpp::home::cache_root();
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    auto entries = walk_collectable();
+    for (const auto& e : entries) {
+        if (e.kind != "pkg" && e.kind != "unit") continue;
+        if (!e.complete) continue;
+        if (thresholdSeconds > 0 && (e.accessed == 0 || now - e.accessed <= thresholdSeconds)) continue;
+        bool changed = false;
+        const bool hadMarker = holds_compressed(e.dir);
+        bool markerWritten = hadMarker;
+        for (const auto& rel : payload_names(e)) {
+            const auto file = e.dir / std::filesystem::path(rel);
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(file, ec) || ec) continue;
+            if (mcpp::libs::blob_store::is_compressed(file)) continue;
+            const auto size = std::filesystem::file_size(file, ec);
+            if (ec) continue;
+            if (!exclusive_payload(root, file)) {
+                ++report.sharedFiles;
+                report.sharedBytes += size;
+                continue;
+            }
+            if (dryRun) {
+                ++report.files;
+                report.before += size;
+                changed = true;
+                continue;
+            }
+            // The marker precedes the first replacement, so an interruption
+            // between the sidecar and the removal still expands on the next read.
+            if (!markerWritten) {
+                std::ofstream(e.dir / std::string(mcpp::libs::blob_store::kCompressedMarker),
+                              std::ios::binary | std::ios::trunc) << "\n";
+                markerWritten = true;
+            }
+            auto compressed = mcpp::libs::blob_store::compress_file(file, 3);
+            if (!compressed || !compressed->compressed) continue;
+            ++report.files;
+            report.before += compressed->before;
+            report.after += compressed->after;
+            changed = true;
+        }
+        if (changed && dryRun) ++report.entries;
+        if (changed && !dryRun) {
+            ++report.entries;
+            if (e.kind == "pkg") refresh_pkg_footprint(e);
+        } else if (markerWritten && !hadMarker) {
+            // Every candidate was incompressible; no sidecar remains.
+            std::error_code rm;
+            std::filesystem::remove(e.dir / std::string(mcpp::libs::blob_store::kCompressedMarker), rm);
+        }
+    }
+    return report;
 }
 
 } // namespace
@@ -1114,6 +1270,15 @@ void collect_unused_entries() {
                 human_bytes(live), human_bytes(settings.maxSize)),
                 "raise [cache] max_size, remove old toolchains or run `mcpp cache clean`");
     }
+    if (settings.compress) {
+        const auto report = compress_cold(settings, settings.compressAfterDays * 86400, false);
+        if (report.files > 0)
+            mcpp::ui::status("Compressed", std::format(
+                "{} cache payload files older than {} days ({} -> {}, saved {})",
+                report.files, settings.compressAfterDays,
+                human_bytes(report.before), human_bytes(report.after),
+                human_bytes(report.before >= report.after ? report.before - report.after : 0)));
+    }
     const auto orphan = mcpp::libs::blob_store::collect_orphans(mcpp::home::cache_root());
     if (orphan > 0)
         mcpp::ui::status("Collected", std::format("orphan blobs ({})", human_bytes(orphan)));
@@ -1167,7 +1332,7 @@ nlohmann::json cache_stats_json() {
     const auto cutoff = settings.unusedDays > 0 ? now - settings.unusedDays * 86400 : 0;
     constexpr std::uintmax_t kLargeEntry = 256ull * 1024 * 1024;
     std::uintmax_t incompleteBytes = 0, expiredBytes = 0, largeBytes = 0;
-    std::size_t incompleteCount = 0, expiredCount = 0, largeCount = 0;
+    std::size_t incompleteCount = 0, expiredCount = 0, largeCount = 0, compressedCount = 0;
     std::vector<const Entry*> large;
     for (const auto& e : entries) {
         logical += e.size;
@@ -1180,6 +1345,7 @@ nlohmann::json cache_stats_json() {
             ++g.entries;
             g.bytes += e.size;
         }
+        if (e.compressed) ++compressedCount;
         if (!e.complete) { ++incompleteCount; incompleteBytes += e.size; }
         if (cutoff > 0 && e.accessed != 0 && e.accessed < cutoff) {
             ++expiredCount;
@@ -1200,8 +1366,11 @@ nlohmann::json cache_stats_json() {
         {"high_watermark", settings.highWatermark},
         {"low_watermark", settings.lowWatermark},
         {"unused_days", settings.unusedDays},
+        {"compress", settings.compress},
+        {"compress_after_days", settings.compressAfterDays},
     };
     j["logical_bytes"] = logical;
+    j["compressed_entries"] = compressedCount;
     j["dedup_saved_bytes"] = blob.saved;
     j["physical_bytes"] = logical >= blob.saved ? logical - blob.saved + blob.orphanBytes
                                                  : logical + blob.orphanBytes;
@@ -1270,6 +1439,13 @@ int cache_stats(bool asJson) {
                  static_cast<int>(std::lround(s["high_watermark"].get<double>() * 100)),
                  static_cast<int>(std::lround(s["low_watermark"].get<double>() * 100)),
                  s["unused_days"].get<std::int64_t>());
+    std::println("compression {}{}{}; {} compressed entries",
+                 s["compress"].get<bool>() ? "on" : "off",
+                 s["compress"].get<bool>() ? " after " : "",
+                 s["compress"].get<bool>()
+                     ? std::format("{} days", s["compress_after_days"].get<std::int64_t>())
+                     : std::string{},
+                 j["compressed_entries"].get<std::uintmax_t>());
     std::println("");
     std::println("{:<16} {:>8} {:>10} {:>8}", "kind", "entries", "size", "files");
     for (const auto& k : j["kinds"])
@@ -1362,22 +1538,7 @@ int cache_dedup(bool dryRun) {
     const auto before = mcpp::libs::blob_store::stats(root).saved;
     std::map<std::string, std::filesystem::path, std::less<>> seen;   // dry-run: content key -> first path
     for (const auto& e : entries) {
-        std::vector<std::string> names;
-        {
-            std::ifstream in(e.dir / "sizes");
-            for (std::string line; std::getline(in, line);) {
-                const auto tab = line.rfind('\t');
-                if (tab != std::string::npos) names.push_back(line.substr(0, tab));
-            }
-        }
-        if (names.empty()) {
-            if (auto j = read_json(e.dir / "entry.json")) {
-                if (j->contains("bmi") && (*j)["bmi"].is_array())
-                    for (const auto& v : (*j)["bmi"]) if (v.is_string()) names.push_back("bmi/" + v.get<std::string>());
-                if (j->contains("obj") && (*j)["obj"].is_array())
-                    for (const auto& v : (*j)["obj"]) if (v.is_string()) names.push_back("obj/" + v.get<std::string>());
-            }
-        }
+        const auto names = payload_names(e);
         for (const auto& rel : names) {
             const auto p = e.dir / std::filesystem::path(rel);
             std::error_code ec;
@@ -1409,6 +1570,33 @@ int cache_dedup(bool dryRun) {
         std::println("Deduplicated {} payload files ({} linked, {} failed); dedup saved {} more",
                      files, linked, errors, human_bytes(after >= before ? after - before : 0));
     }
+    return 0;
+}
+
+int cache_compress(const std::string& olderThanArg, bool dryRun) {
+    const auto settings = cache_settings();
+    std::int64_t threshold = settings.compressAfterDays * 86400;
+    if (!olderThanArg.empty()) {
+        const auto parsed = parse_duration(olderThanArg);
+        if (!parsed) {
+            mcpp::ui::error(std::format(
+                "bad --older-than value '{}' (expected <N>{{s,m,h,d}})", olderThanArg));
+            return 2;
+        }
+        threshold = *parsed;
+    }
+    const auto report = compress_cold(settings, threshold, dryRun);
+    if (dryRun) {
+        std::println("Would compress {} payload files in {} cache entries ({}); skipped {} shared files ({})",
+                     report.files, report.entries, human_bytes(report.before),
+                     report.sharedFiles, human_bytes(report.sharedBytes));
+        return 0;
+    }
+    const auto orphan = mcpp::libs::blob_store::collect_orphans(mcpp::home::cache_root());
+    std::println("Compressed {} payload files in {} cache entries: {} -> {} (saved {}); skipped {} shared files ({}; {} orphan blob bytes released)",
+                 report.files, report.entries, human_bytes(report.before), human_bytes(report.after),
+                 human_bytes(report.before >= report.after ? report.before - report.after : 0),
+                 report.sharedFiles, human_bytes(report.sharedBytes), human_bytes(orphan));
     return 0;
 }
 

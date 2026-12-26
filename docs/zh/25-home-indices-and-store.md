@@ -207,6 +207,8 @@ upstream（§3）与归档目录是不同事物的来源，两者并存：upstre
 | `[cache] max_size` | `"20GiB"` | 构建后每天至多一次：`std` 以外条目的总数超过 `high_watermark * max_size` 时，回收到 `low_watermark * max_size`（2026.12.27.1+）；`0` 关闭预算 |
 | `[cache] high_watermark` | 0.90 | 预算开始回收时 `max_size` 的比例（2026.12.27.1+） |
 | `[cache] low_watermark` | 0.80 | 回收停止时 `max_size` 的比例（2026.12.27.1+） |
+| `[cache] compress` | false | 用 zstd 压缩冷的包与单元载荷（2026.12.27.1+）；`mcpp cache compress` 可手动执行 |
+| `[cache] compress_after_days` | 14 | `compress` 开启时，构建后压缩该天数内未使用的条目（2026.12.27.1+） |
 | `[build] keep_days` | 3 | `mcpp build` 或 `mcpp test` 后，每个工程每天至多一次：该天数内没有配置使用过的构建目录 |
 | `[build] target_budget` | 无 | 每次 `mcpp build` 或 `mcpp test` 后，`target/` 超过该大小（`"20GiB"`、`"512MiB"`）时：没有任何配置记录为当前的构建目录，不论其年龄（2026.11.8.1+） |
 
@@ -218,6 +220,12 @@ upstream（§3）与归档目录是不同事物的来源，两者并存：upstre
 指向该 blob，不再各存一份（2026.12.27.1+）。拒绝硬链接的文件系统不改变条目。回收先移除不完整条目，
 保留最近使用的工具链代际，预算不移除它就无法满足时给出警告；`mcpp cache stats` 报告逻辑与物理字节、
 去重节省、工具链代际与可回收条目，`mcpp cache dedup` 把 blob 出现之前写入的相同字节也链接起来（2026.12.27.1+）。
+
+`[cache] compress = true`（默认关闭）时，`compress_after_days` 天（默认 14）内未使用的包与单元载荷，
+在没有任何其他条目共享其 blob 时，被存为原名旁边的 zstd 帧（`<文件>.mcpp.zst`）。仍被其他条目读取的共享
+blob 保持未压缩。条目保留 `.mcpp-compressed` 标记；探测、单元缓存命中或 `stage_file` 在读取前展开边车，
+`cache stats` 报告已压缩条目。`mcpp cache compress [--older-than N] [--dry-run]` 执行同样的压缩，但不开启
+后续构建的自动行为（2026.12.27.1+）。
 
 缓存条目的文件写入后不再改变，以 `noatime` 或 `relatime` 挂载的文件系统也不记录读取，因此由 mcpp
 记录使用：构建使用一个条目时，把条目记录文件（`entry.json`、`std-module.json`）的时间设为当前时间，
