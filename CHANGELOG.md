@@ -24,6 +24,9 @@
 - A `sysroot` of Debian's or Ubuntu's layout serves a program that runs. Its loader is the one beside its C library;
   `lib64` of such a root holds a link by an absolute path, which named the machine's own, and the program was refused
   ("rule B: … one process cannot have two libcs").
+- A description that changes the files it writes into its package (`generated_files`), at the same version, has what
+  reads them compiled again. The unit cache knew a file of a package by its path alone, and an index that corrected a
+  `config.h` had its users keep the objects compiled over the previous one, without a word (SPEC-001 §10.2).
 - NASM sources build beside cl.exe. Their include directories were written `/I<dir>`, cl.exe's spelling, which NASM
   reads as an input file: "more than one input file specified".
 
