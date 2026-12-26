@@ -79,6 +79,10 @@
 
 ### Changed
 
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.0` by default (openkal 0.27.5, openkal-image
+  0.10.2, openkal-musl 0.32.0, openkal-llvm-runtime 0.23.0). Their C library, C++ run-time and compiler's
+  run-time are libokrt 1.0.0, a package already built (`xim:libokrt-dev`), so a project compiles its own sources
+  alone; `sysroot = "source"` builds them with it, as before.
 - The file named with `mcpp pack -o` states its container where neither `--pkg-format` nor `[pack] format` does, and
   its compression where neither `--compress` nor `[pack] compress` does: `-o app.zip` is a zip, `-o lib.tar.zst` a
   tar compressed with zstd. A package of a Windows target was a zip under any name, `lib.tar.gz` too, which nothing
