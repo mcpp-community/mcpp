@@ -513,6 +513,41 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
         expect(e2e::contains(r.out, "images: 111")) << s::text(r);
     };
 
+    "1221 a packed library takes the libraries its package names as such, and one the project states shared holds all"_test[s::llvm] = [] {
+        // SPEC-014 §1.4. A process holds one of each library whose package a consumer's graph has; a dependency that
+        // the package cannot name is in the library, and all of them are in a library used outside a graph.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        write_base(tmp / "tinyrt", target, true);
+        s::project(tmp / "interface-maker", {{"mcpp.toml", "[package]\nname    = \"interface-maker\"\nversion = \"0.1.0\"\n\n[targets.interface-maker]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                                             {"src/main.cpp", "int main() { return 1; }\n"}});
+        write_platform(tmp / "platform", s::project(tmp / "tinyrt-from/image", {}), target);
+        for (const std::string name : {"named", "held"})
+            s::project(tmp / name, {{"mcpp.toml", std::format("[package]\nname    = \"{0}\"\nversion = \"1.0.0\"\n\n[targets.{0}]\nkind = \"lib\"\n", name)},
+                                    {"src/" + name + ".c", std::format("int {}_next(void) {{ return 1; }}\n", name)}});
+        const auto packed = [&](std::string_view name, std::string_view kind, std::string_view held) {
+            const s::project lib(tmp / name, {{"mcpp.toml", std::format("[package]\nname    = \"{0}\"\nversion = \"1.0.0\"\n\n[targets.{0}]\nkind = \"{1}\"\n\n"
+                                                                        "[dependencies]\nnamed = {{ path = \"../named\", version = \"1.0.0\" }}\nheld  = {2}\n\n"
+                                                                        "[target.'cfg(os = \"openkal\")']\nsysroot = {{ path = \"../tinyrt\" }}\nplatform = {{ path = \"../platform\" }}\n\n{3}",
+                                                                        name, kind, held, other_layers)},
+                                              {std::format("src/{}.c", name), "#include <tiny.h>\nint named_next(void);\nint held_next(void);\n"
+                                                                             "__attribute__((visibility(\"default\"))) int sum_next(void) { return tiny_next() + named_next() + held_next(); }\n"}});
+            const auto r = lib.mcpp({"pack", std::string(name), "--target", target, "--linkage", "shared", "--pkg-format", "dir", "-o", (tmp / name / "out").string()});
+            expect(fatal(e2e::succeeded(r))) << name << " was not packed\n" << s::text(r);
+            const auto image = first(tmp / name / "out/lib" / target, "*.okso");
+            expect(fatal(image.has_value())) << s::text(r);
+            return std::pair{ s::read_header(*image).needed, s::text(r) };
+        };
+        auto [needed, said] = packed("counter", "lib", "{ path = \"../held\" }");
+        expect(std::ranges::contains(needed, "libnamed.okso")) << "a library the package names is not one of its own\n" << said;
+        expect(!std::ranges::contains(needed, "libheld.okso")) << "the package cannot name a library that its own needs\n" << said;
+        expect(s::lacks(said, "does not name held")) << said;
+        std::tie(needed, said) = packed("sealed", "shared", "{ path = \"../held\" }");
+        expect(needed == std::vector<std::string>{"libtiny-1.okso"}) << "a library used outside a graph needs more than the run-time\n" << said;
+        std::tie(needed, said) = packed("apart", "shared", "{ path = \"../held\", linkage = \"shared\" }");
+        expect(std::ranges::contains(needed, "libheld.okso")) << said;
+        expect(e2e::contains(said, "the package does not name held") && e2e::contains(said, "lacks its code")) << said;
+    };
     "1215 a base package gives way whole where a package of the graph supplies one of its layers"_test[s::llvm] = [] {
         // The base is this machine's default. A program over it uses it; one whose dependency is the C library has
         // that one alone, the reports say so, and what asks only for the environment is answered as a build is.

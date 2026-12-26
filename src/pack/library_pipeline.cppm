@@ -143,9 +143,10 @@ publishable_dependencies(const mcpp::manifest::Manifest& m)
     return out;
 }
 
-// What a consumer lacks of the dependencies the package cannot name: the code of
-// one that has any, where the library is an archive, and the modules of one that
-// the published interface imports, in either form. SAID holds those already named.
+// What a consumer lacks of the dependencies the package cannot name: the modules of
+// one that the published interface imports, and the code of one that the library does
+// not hold, which an archive never does and a shared library does not where it links
+// the dependency as a library of its own. SAID holds those already named.
 void report_unnamed(const mcpp::build::BuildContext& ctx, const InterfaceClosure& interface, bool archive,
                     std::set<std::string>& said) {
     std::set<std::string> imported;
@@ -155,12 +156,13 @@ void report_unnamed(const mcpp::build::BuildContext& ctx, const InterfaceClosure
             if (auto p = mcpp::modgraph::resolve_provider(ctx.graph, u.packageName, module.logicalName))
                 imported.insert(ctx.graph.units[*p].packageName);
     }
-    for (auto const& name : ctx.published.unnamed) {
+    for (auto const& [name, key, apart] : ctx.published.unnamed) {
         const bool modules = imported.contains(name);
-        const bool code = archive && std::ranges::any_of(ctx.graph.units, [&](auto const& u) { return u.packageName == name; });
+        const bool code = apart || (archive && std::ranges::any_of(ctx.graph.units, [&](auto const& u) {
+            return u.packageName == name; }));
         if ((!modules && !code) || !said.insert(name).second) continue;
         mcpp::diag::report(mcpp::diag::Severity::Warning, "pack/dependency-not-named",
-            std::format("the package does not name {}, which this build reaches by a path or a revision", name),
+            std::format("the package does not name {}, which this build reaches by a path or a revision", key),
             std::format("a consumer of the package lacks its {}", modules && code ? "modules and its code" : modules ? "modules" : "code"),
             "state beside it the version it is published under, { path = \"...\", version = \"...\" }");
     }
@@ -174,12 +176,15 @@ void add_entry_dep(std::vector<std::string>& deps, std::string dep) {
 }
 
 // What a leg needs installed beside it where no mcpp resolves it (SPEC-014
-// §8.1): the C library's lower bounds, and each dependency's prebuilt package,
-// at its own version where it compiles C++.
-void entry_deps(const mcpp::build::BuildContext& ctx, const std::vector<std::string>& ranges,
-                std::vector<std::string>& deps, std::set<std::string>& without) {
+// §8.1): the C library's lower bounds, and the prebuilt package, at its own version
+// where it compiles C++, of each dependency whose code the library does not hold or
+// which the package's interface, where it publishes one, shows.
+void entry_deps(const mcpp::build::BuildContext& ctx, const std::vector<std::string>& ranges, bool shared,
+                bool interface, std::vector<std::string>& deps, std::set<std::string>& without) {
     for (std::string_view range : ranges) add_entry_dep(deps, mcpp::pack::distribution::package_for_range(range));
     for (auto const& dep : ctx.published.dependencies) {
+        const bool held = shared && !dep.apart;
+        if (held && (dep.isPrivate || !interface)) continue;
         if (dep.prebuilt.empty()) { without.insert(dep.name + "@" + dep.version); continue; }
         const auto at = dep.prebuilt.find('@');
         add_entry_dep(deps, dep.cxx || at == std::string::npos
@@ -281,14 +286,15 @@ std::filesystem::path library_image(mcpp::build::BuildContext& c, std::string_vi
     return {};
 }
 
-// The digest of the headers a leg publishes.
-std::string header_digest(const mcpp::build::BuildContext& c, const std::vector<std::filesystem::path>& units) {
+// The headers a leg publishes.
+std::vector<std::filesystem::path> published_headers(const mcpp::build::BuildContext& c,
+                                                     const std::vector<std::filesystem::path>& units) {
     auto dirs = c.published.includeDirs;
     dirs.insert(dirs.end(), c.published.includeDirsAfter.begin(), c.published.includeDirsAfter.end());
     std::vector<std::filesystem::path> files;
     for (auto const& dir : dirs)
         for (auto const& file : header_files(dir, c.projectRoot, units)) files.push_back(dir / file);
-    return interface_set_digest(files);
+    return files;
 }
 
 // The package's translation units: those its interface publishes, and the others.
@@ -648,6 +654,7 @@ int build_and_pack_library(const std::string& targetName,
         }
     }
     std::string firstHeaders;
+    bool        publishesHeaders = false;
     LibraryInterfaceInputs images{ .projectRoot = opts.subject ? opts.subject->base
                                                                : planned->legs.front().ctx.projectRoot };
 
@@ -929,10 +936,13 @@ int build_and_pack_library(const std::string& targetName,
             images.images.emplace(legIndex, ImageLeg{ ctx, wanted[legIndex].overrides,
                                                       opts.toolchainsFromFlag ? wanted[legIndex].toolchain : "" });
         for (auto const& range : cRanges[{place.triple, place.cxxLibrary}]) plan.legs.back().ranges.push_back(range);
-        entry_deps(*ctx, cRanges[{place.triple, place.cxxLibrary}], plan.legDeps[triple], plan.withoutPrebuilt);
+        const auto headerFiles = published_headers(*ctx, units);
+        publishesHeaders = !headerFiles.empty();
+        entry_deps(*ctx, cRanges[{place.triple, place.cxxLibrary}], shared, publishesHeaders || !closure.published.empty(),
+                   plan.legDeps[triple], plan.withoutPrebuilt);
         plan.defines.push_back(ctx->published.defines);
         // One package, one set of headers, as one interface.
-        if (auto headers = header_digest(*ctx, units); legIndex == 0) firstHeaders = std::move(headers);
+        if (auto headers = interface_set_digest(headerFiles); legIndex == 0) firstHeaders = std::move(headers);
         else if (headers != firstHeaders) {
             mcpp::ui::error(std::format(
                 "the public headers differ between {} and {}.\n"
@@ -1096,7 +1106,7 @@ int build_and_pack_library(const std::string& targetName,
             if (!held.empty()) held += ", ";
             held += p.filename().string();
         }
-        mcpp::ui::status("Interface", pub.empty() ? "(headers only)" : pub);
+        mcpp::ui::status("Interface", !pub.empty() ? pub : publishesHeaders ? "(headers only)" : "(none)");
         mcpp::ui::status("Withheld",  held.empty() ? "(nothing)" : held);
     }
 

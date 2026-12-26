@@ -117,8 +117,8 @@ std::string package_relative(const LibraryLeg& leg) {
     return std::format("{}/{}", leg.files(), leg.artifact.filename().string());
 }
 
-// The library's side of the interface, as a project that uses the package: built for each of its
-// targets under what the package's own project states of toolchains and platforms.
+// The library's side of the interface, as a library of a graph that names the package: built for each
+// of its targets under what the package's own project states of toolchains and platforms.
 std::expected<mcpp::build::legs::Spec, std::string>
 side_project(const LibraryPackPlan& plan, const LibraryInterfaceInputs& in, const ImageInterface& made,
              const ImageLeg& leg) {
@@ -127,8 +127,8 @@ side_project(const LibraryPackPlan& plan, const LibraryInterfaceInputs& in, cons
         sources += (sources.empty() ? "" : ", ") + escape_string(s.lexically_relative(in.scratch).generic_string());
     for (auto const& w : made.libraryCxxflags) words += (words.empty() ? "" : ", ") + escape_string(w);
     const auto text = std::format(
-        "[package]\nname = {0}\nversion = {1}\n\n[targets.{0}]\nkind = \"shared\"\n\n"
-        "[build]\nsources = [{2}]\ncxxflags = [{3}]\n\n[dependencies]\n{4} = {{ path = {5} }}\n",
+        "[package]\nname = {0}\nversion = {1}\n\n[targets.{0}]\nkind = \"lib\"\n\n"
+        "[build]\nsources = [{2}]\ncxxflags = [{3}]\n\n[dependencies]\n{4} = {{ path = {5}, version = {1} }}\n",
         escape_string(made.libraryName), escape_string(plan.packageVersion), sources, words,
         dependency_key(package_identity(plan.namespace_, plan.packageName)),
         escape_string(plan.stagingRoot.generic_string()));
@@ -157,7 +157,7 @@ side_project(const LibraryPackPlan& plan, const LibraryInterfaceInputs& in, cons
     ov.package_filter.clear();
     ov.workspace_members.clear();
     ov.features.clear();
-    ov.shared_target.clear();
+    ov.shared_target = made.libraryName;
     ov.index_package = false;
     return spec;
 }

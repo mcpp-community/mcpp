@@ -1843,6 +1843,32 @@ version="$1"; stage="$2"; out="$3"
         expect(e2e::contains(s::text(emitted), "whose index entry names no prebuilt package")
                && e2e::contains(s::text(emitted), "compat.bare@3.0.0")) << s::text(emitted);
 
+        // A shared library holds the code of its dependencies. The entry of one without an interface names none of
+        // them; of one whose headers show them, all.
+        s::project door{tmp / "door", {{"mcpp.toml", "[package]\nname    = \"door\"\nversion = \"0.1.0\"\n\n" + uses_cfg
+                                                      + "\n[targets.door]\nkind = \"shared\"\n"},
+                                       {"src/door.c", "#include <cfg.h>\n#include <bare.h>\nint door_value(void) { return cfg_value() + bare_value(); }\n"}}};
+        for (auto const& [path, text] : payload) door.write(path, text);
+        const auto entry_of = [&](std::string& said) {
+            const auto packed_door = door.mcpp({"pack", "door", "--pkg-format", "tar"}, inherited);
+            expect(fatal(e2e::succeeded(packed_door))) << "pack failed\n" << s::text(packed_door);
+            const auto file = s::find_files(door.at("target/dist"), R"(door-0\.1\.0.*\.tar\.gz)");
+            expect(fatal(file.size() == 1u)) << s::text(packed_door);
+            const auto entry = door.mcpp({"emit", "xpkg", "--package", file.front().string(), "--url", "https://example.org/v0.1.0"}, inherited);
+            expect(fatal(e2e::succeeded(entry))) << s::text(entry);
+            said = s::text(packed_door) + s::text(entry);
+            return entry.out;
+        };
+        std::string said;
+        const auto closed = entry_of(said);
+        expect(!e2e::contains(closed, "xim:cfg") && e2e::contains(closed, "\"xim:glibc@>=2.")) << closed;
+        expect(!e2e::contains(said, "names no prebuilt package")) << said;
+        expect(e2e::contains(said, "door publishes neither headers nor a module") && s::has_line(said, R"(Interface \(none\))")) << said;
+        door.write("include/door.h", "#include <cfg.h>\nint door_value(void);\n");
+        const auto shown = entry_of(said);
+        expect(e2e::contains(shown, "\"xim:cfg@>=1.0.0\"")) << shown;
+        expect(e2e::contains(said, "compat.bare@3.0.0") && !e2e::contains(said, "neither headers nor a module")) << said;
+
         s::project use{tmp / "use", {{"mcpp.toml", "[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
                                                    "[indices]\ncompat = { path = \"../index\" }\n\n"
                                                    "[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"

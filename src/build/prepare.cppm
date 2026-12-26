@@ -525,6 +525,15 @@ export struct PublishedDependency {
     std::string version;
     std::string prebuilt;
     bool        cxx = false;
+    bool        isPrivate = false;
+    bool        apart = false;    // linked as a library of its own
+};
+
+// One a package cannot name: reached by a path or a revision that states no version.
+export struct UnnamedDependency {
+    std::string name;             // `<namespace>.<name>`
+    std::string key;              // as the project writes it
+    bool        apart = false;    // linked as a library of its own
 };
 
 export struct PublishedUsage {
@@ -534,8 +543,7 @@ export struct PublishedUsage {
     std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>> defines;
     std::vector<std::string>           features;
     std::vector<PublishedDependency>   dependencies;
-    // The packages it depends on that a package cannot name: reached by a path or a revision that states no version.
-    std::vector<std::string>           unnamed;
+    std::vector<UnnamedDependency>     unnamed;
 };
 
 // The dependency `BuildOverrides::subject_name` names, as the graph resolved

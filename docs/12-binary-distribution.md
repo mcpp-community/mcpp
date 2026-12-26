@@ -549,6 +549,11 @@ One that states none is left out, and `mcpp pack` says so where a consumer lacks
 modules or its code (`pack/dependency-not-named`). Its headers, where the library
 shows them, are in the package.
 
+A shared library holds the code of the dependencies it links, as its build does, and
+needs them only where one is a library of its own: the project states
+`linkage = "shared"`, or the platform's libraries serve the programs of other
+systems (below).
+
 A library built for a platform that adds packages for the C library and the C++
 run-time, such as an image platform, does not list those packages: the
 consumer's platform adds its own (mcpp 2026.12.26.1+).
@@ -583,8 +588,15 @@ mcpp pack mathkit --target x86_64-openkal --target aarch64-openkal
       Native complete on linux, macos, windows
 ```
 
-One pair of images then serves the programs of every system. The consumer writes
-the dependency and nothing else:
+The shared library of a `kind = "lib"` target then takes each dependency the
+package names, and what that dependency uses, as an image of its own, so that a
+process has one of each; a dependency the package cannot name is linked into it. A
+target the project states as `kind = "shared"` holds all of them, for it is used
+where nothing resolves dependencies: a plugin is one file that needs the run-time
+alone.
+
+One pair of images serves the programs of every system. The consumer writes the
+dependency and nothing else:
 
 ```toml
 [dependencies]

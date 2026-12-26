@@ -59,7 +59,9 @@
   used this way only on a system its interface is complete on (SPEC-014 §4.10).
 - `mcpp pack` makes that interface with the program the platform names (`[platform] interface`), and reports
   for each system what it lacks. A library packed for such a target has both forms where none is stated
-  (SPEC-014 §1.1, §6.1; SPEC-013 §1.1).
+  (SPEC-014 §1.1, §6.1; SPEC-013 §1.1). The dependencies its package names are images of their own beside the
+  shared one, and those it cannot name are linked into it. A target the project states as `kind = "shared"` holds
+  what it links, so a plugin is one file (SPEC-014 §1.4).
 - `metadata` is a key of an index descriptor's `mcpp` table, as `[package.metadata]` is one of a manifest. What one
   target alone uses is written for it, in the block of its platform or as
   `[target.<selector>.package.metadata.<name>]`, and stands in place of the general table of its name (SPEC-004 §22).

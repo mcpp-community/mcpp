@@ -1677,18 +1677,8 @@ static std::expected<void, std::string> step9_dependency_link_forms(PrepareState
         if (auto parsed = lf::parse(state.m->buildConfig.dependencyLinkage))
             request.whole = *parsed;
         request.wholeIsExplicit = !state.m->buildConfig.dependencyLinkage.empty();
-        // A LIBRARY PACKED FOR PROGRAMS OF THE SYSTEMS TOO (SPEC-014 §6.1) takes the
-        // libraries it uses as images of their own, so that a process has one of
-        // each; where the project states another form, that one holds.
-        auto builds_shared = [](const mcpp::manifest::Manifest& mf) {
-            return std::ranges::any_of(mf.targets, [](auto const& t) {
-                return t.kind == mcpp::manifest::Target::SharedLibrary; });
-        };
-        if (!request.wholeIsExplicit && state.overrides.library_package
-            && state.platform.fields.interfaceProgram.set
-            && (builds_shared(*state.m) || std::ranges::any_of(state.packages, [&](auto const& pkg) {
-                   return pkg.selectedMember && builds_shared(pkg.manifest); })))
-            request.whole = lf::DepLinkage::Shared;
+        // Of a library that is packed; where the project states a form, that one holds.
+        const auto apart = request.wholeIsExplicit ? std::set<std::size_t>{} : libraries_apart(state);
         // ONLY THE PROJECT'S EDGES. See DependencySpec::linkage — a package
         // deep in the graph imposing a whole-image layout on its consumer is a
         // supply-chain property, not a convenience. The project is the root
@@ -1803,6 +1793,8 @@ static std::expected<void, std::string> step9_dependency_link_forms(PrepareState
                 }
             }
             auto allowed = lf::admissible(facts, targetFacts);
+            if (!request.wholeIsExplicit)
+                request.whole = apart.contains(i) ? lf::DepLinkage::Shared : lf::DepLinkage::Static;
             DependencyLinkForm form;
             form.answer   = lf::resolve(facts, allowed, request);
             // Recorded for a package that has a library to link; a package of

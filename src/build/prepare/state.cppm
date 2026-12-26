@@ -1947,6 +1947,13 @@ void finish_scope_move(PrepareState& state, const ResolvedKey& key, std::size_t 
 void step4b_drop_program_edges_from_target(PrepareState& state);
 // What `mcpp pack` of a library asks of the package's own targets.
 void take_library_package_form(mcpp::manifest::Manifest& m, const BuildOverrides& overrides);
+// graph_edges.cpp. The packages that a library packed for programs of the systems too takes as libraries of their own (SPEC-014 §1.4),
+// so that a process has one of each: the dependencies its package names, which every graph that uses it holds, and all
+// below them. One it cannot name is nowhere for a consumer to find, and is linked into the library. A shared library
+// that the project itself states holds what it links, as a build of it does: it is used where nothing resolves a graph.
+std::set<std::size_t> libraries_apart(const PrepareState& state);
+// What a consumer of package `index` is given by the package itself, and the dependencies it names or cannot name.
+PublishedUsage published_usage(const PrepareState& state, std::size_t index);
 // graph_stage.cpp: what the multi-version rename (Level 1) writes.
 std::expected<void, std::string> stage_with_rewrite(const std::filesystem::path& srcRoot,
                                                     const std::filesystem::path& dstRoot,

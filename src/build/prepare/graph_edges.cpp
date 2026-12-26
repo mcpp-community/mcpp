@@ -1,15 +1,21 @@
 // graph_edges.cpp -- P4b: the edges the dependency worklist records, one per
 // consumer, dependency, visibility and table, with what each edge asks of its
-// dependency, and the usage requirements the edges carry. Split from graph.cpp at the boundary of what an edge is, when the
-// edge learned to carry `embed' and `exclude' (design 2026-11-02 §14.1).
+// dependency, the usage requirements the edges carry, and what a package gives
+// its consumers by them. Split from graph.cpp at the boundary of what an edge
+// is, when the edge learned to carry `embed' and `exclude' (design 2026-11-02
+// §14.1).
 
 module mcpp.build.prepare;
 import :state;
 
 import std;
+import mcpp.build.linkage_form;
+import mcpp.build.plan;   // qualified_package_name
 import mcpp.manifest;
 import mcpp.modgraph.graph;
+import mcpp.modgraph.scanner;
 import mcpp.pm.dep_spec;
+import mcpp.source_kind;
 import mcpp.ui;
 import mcpp.diag;
 
@@ -390,6 +396,116 @@ void define_usage_requirements(PrepareState& state) {
             }
         }
     };
+}
+
+// Whether a package of `consumer` names dependency `d` by a version (docs/12, "Dependencies"): one of an index, or one
+// reached by a path or a revision that states the version it is published under.
+static bool named_by_version(const PrepareState& state, std::size_t consumer, std::size_t d) {
+    if (d - 1 >= state.dep_cache_identities.size()) return false;
+    if (state.dep_cache_identities[d - 1].sourceKind == "version") return true;
+    auto const& table = state.packages[consumer].manifest.dependencies;
+    return std::ranges::any_of(state.graphRequests, [&](auto const& r) {
+        const auto it = r.consumerPackageIndex == consumer && r.dependencyPackageIndex == d ? table.find(r.key) : table.end();
+        return it != table.end() && !it->second.version.empty(); });
+}
+
+std::set<std::size_t> libraries_apart(const PrepareState& state) {
+    std::set<std::size_t> out, packed;
+    if (!state.overrides.library_package || !state.platform.fields.interfaceProgram.set) return out;
+    const auto of_a_graph = [](const mcpp::manifest::Manifest& m) {
+        return std::ranges::any_of(m.targets, [](auto const& t) {
+            return t.kind == mcpp::manifest::Target::SharedLibrary && !t.libraryWord.empty(); });
+    };
+    for (std::size_t i = 0; i < state.packages.size(); ++i)
+        if (i == 0 ? of_a_graph(*state.m) : state.packages[i].selectedMember && of_a_graph(state.packages[i].manifest))
+            packed.insert(i);
+    std::vector<std::size_t> work(packed.begin(), packed.end());
+    while (!work.empty()) {
+        const auto at = work.back();
+        work.pop_back();
+        for (auto const& e : state.dependencyEdges) {
+            const auto d = e.dependencyPackageIndex;
+            if (e.consumerPackageIndex != at || e.buildTable || e.devTable || d == 0 || d >= state.packages.size()
+                || (packed.contains(at) && !named_by_version(state, at, d)))
+                continue;
+            if (out.insert(d).second) work.push_back(d);
+        }
+    }
+    return out;
+}
+
+// Whether package `i` is linked as a library of its own in this build.
+static bool linked_apart(const PrepareState& state, std::size_t i) {
+    const auto form = state.dependencyLinkForms.find(i);
+    return form != state.dependencyLinkForms.end()
+        && form->second.answer.linkage == linkage_form::DepLinkage::Shared;
+}
+
+// The version dependencies of package `index`, the suppliers of target-side
+// layers excepted: a consumer's platform supplies those.
+static std::vector<PublishedDependency> published_dependencies(const PrepareState& state, std::size_t index) {
+    std::vector<PublishedDependency> out;
+    for (auto const& e : state.dependencyEdges) {
+        const auto d = e.dependencyPackageIndex;
+        if (e.consumerPackageIndex != index || d == 0 || d >= state.packages.size() || e.buildTable || e.devTable
+            || std::ranges::contains(state.layerProviderIndices, d))
+            continue;
+        const auto name = qualified_package_name(state.packages[d].manifest);
+        const bool cxx = std::ranges::any_of(state.scan.graph.units, [&](auto const& u) {
+            return u.packageName == name
+                && (u.kind == mcpp::SourceKind::ModuleInterface || u.kind == mcpp::SourceKind::Cxx); });
+        for (auto const& [key, record] : state.resolved) {
+            if (!key.scope.empty() || record.source != "version" || record.depIndex + 1 != d) continue;
+            PublishedDependency dep{ .name = name, .version = record.version, .cxx = cxx,
+                .isPrivate = e.visibility == mcpp::modgraph::DependencyVisibility::Private,
+                .apart = linked_apart(state, d) };
+            if (auto it = state.entryPrebuilts.find({key.ns, key.shortName, record.version});
+                it != state.entryPrebuilts.end())
+                dep.prebuilt = it->second;
+            out.push_back(std::move(dep));
+            break;
+        }
+    }
+    return out;
+}
+
+// What a consumer of package `index` is given by the package itself. The
+// directories of a dependency it names by version are left out: a library package
+// names that dependency in `[dependencies]`, which gives them.
+PublishedUsage published_usage(const PrepareState& state, std::size_t index) {
+    auto const& pkg = state.packages[index];
+    PublishedUsage out{ .includeDirs      = pkg.publicUsage.includeDirs,
+                        .includeDirsAfter = pkg.publicUsage.includeDirsAfter,
+                        .linkWords        = pkg.linkUsage.ldflags };
+    const auto without = [&](std::size_t provider) {
+        auto const& shown = state.packages[provider].publicUsage;
+        for (auto const& dir : shown.includeDirs) std::erase(out.includeDirs, dir);
+        for (auto const& dir : shown.includeDirsAfter) std::erase(out.includeDirsAfter, dir);
+    };
+    // The headers of the target's C library and C++ run-time reach every package; a consumer has its own.
+    for (auto provider : state.layerProviderIndices)
+        if (provider != index) without(provider);
+    for (auto const& e : state.dependencyEdges) {
+        const auto d = e.dependencyPackageIndex;
+        if (e.consumerPackageIndex != index || d == 0 || d >= state.packages.size() || e.buildTable || e.devTable
+            || std::ranges::contains(state.layerProviderIndices, d))
+            continue;
+        if (named_by_version(state, index, d)) without(d);
+        else {
+            const auto asked = std::ranges::find_if(state.graphRequests, [&](auto const& r) {
+                return r.consumerPackageIndex == index && r.dependencyPackageIndex == d; });
+            const auto name = qualified_package_name(state.packages[d].manifest);
+            out.unnamed.push_back({ .name = name, .key = asked == state.graphRequests.end() ? name : asked->key,
+                                    .apart = linked_apart(state, d) });
+        }
+    }
+    out.dependencies = published_dependencies(state, index);
+    if (auto it = state.interfaceDefines.find(index); it != state.interfaceDefines.end()) out.defines = it->second;
+    if (index == 0)
+        out.features.assign(state.activeRootFeatures.begin(), state.activeRootFeatures.end());
+    else if (index < state.activeFeaturesByPackage.size())
+        out.features = state.activeFeaturesByPackage[index];
+    return out;
 }
 
 } // namespace mcpp::build

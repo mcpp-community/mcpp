@@ -1175,9 +1175,13 @@ std::expected<void, LibraryPackError> write_descriptions(const LibraryPackPlan& 
     if (!pc && !cps) return {};
     std::error_code ec;
     if (staged_header_dirs(plan, "include").empty() && staged_header_dirs(plan, "include-after").empty()) {
-        mcpp::diag::note("pack/no-header-interface", std::format(
-            "{} publishes a module interface and no header interface: no .pc or .cps is written, so a "
-            "build system other than mcpp has no description to read", identity));
+        // A plugin is opened through the interface it states, and has none to compile against.
+        const bool modules = !plan.interfaceSources.empty();
+        if (modules || std::ranges::any_of(plan.legs, [](auto const& leg) { return leg.provides.empty(); }))
+            mcpp::diag::note("pack/no-header-interface", std::format("{} publishes {}", identity, modules
+                ? "a module interface and no header interface: no .pc or .cps is written, so a build system other than "
+                  "mcpp has no description to read"
+                : "neither headers nor a module: no .pc or .cps is written, and a program opens its library by name"));
     } else {
         // One description per leg, of the form a consumer links by default.
         for (auto const& leg : plan.legs) {
