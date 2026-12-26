@@ -19,8 +19,38 @@ import std;
 
 export namespace mcpp::libs::blob_store {
 
+// A compressed payload keeps the original name plus this suffix, and an entry
+// holding any compressed payload carries a marker at its root. Both are read
+// by collection (`cache stats`), by `cache verify`, and by the readers that
+// materialise a cold entry before using it.
+inline constexpr std::string_view kCompressedSuffix = ".mcpp.zst";
+inline constexpr std::string_view kCompressedMarker = ".mcpp-compressed";
+
 // The lowercase SHA-256 of `file`'s bytes; empty when the file cannot be read.
 std::string content_key(const std::filesystem::path& file);
+
+struct Compression {
+    bool          compressed = false;
+    std::uintmax_t before = 0;
+    std::uintmax_t after  = 0;
+};
+
+// Compress `file` to `file.mcpp.zst` (a zstd frame with a checksum) and remove
+// the original when the frame is smaller; otherwise leave `file` as it is.
+// A file that is already compressed is refused by the caller; this never
+// leaves both the original and a smaller sidecar behind.
+std::expected<Compression, std::string> compress_file(const std::filesystem::path& file, int level = 3);
+
+// Materialise `file` from `file.mcpp.zst` when the sidecar exists and remove
+// the sidecar. No-op when there is none.
+std::error_code expand_file(const std::filesystem::path& file);
+
+// Expand every compressed payload under `entry`; remove the entry's compressed
+// marker when no sidecar remains. Returns how many files were expanded.
+std::uintmax_t expand_entry(const std::filesystem::path& entry);
+
+// Whether `file` currently has a compressed sidecar.
+bool is_compressed(const std::filesystem::path& file);
 
 // Replace `file` by a hard link to the blob holding its bytes under `root/blobs`. The first
 // writer of a content links its file into the store; later writers link their file to the blob.
@@ -55,6 +85,9 @@ BlobStats stats(const std::filesystem::path& root);
 module :private;
 
 import mcpp.libs.copy;
+import mcpplibs.mwrap.zstd;
+
+namespace zsm = mcpplibs::mwrap::zstd::macros;
 
 namespace mcpp::libs::blob_store {
 
@@ -254,6 +287,124 @@ std::uintmax_t collect_orphans(const fs::path& root) {
         if (fs::remove(it->path(), fe) && !fe) freed += size;
     }
     return freed;
+}
+
+std::string read_all(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return {};
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+std::error_code write_atomic(const fs::path& file, std::string_view bytes) {
+    const auto tmp = beside(file);
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return std::make_error_code(std::errc::io_error);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!out) { std::error_code ec; fs::remove(tmp, ec); return std::make_error_code(std::errc::io_error); }
+    }
+    std::error_code ec;
+    fs::rename(tmp, file, ec);
+    if (ec) {
+        // Some systems do not rename over an existing file.
+        std::error_code rm;
+        fs::remove(file, rm);
+        ec.clear();
+        fs::rename(tmp, file, ec);
+    }
+    if (ec) std::filesystem::remove(tmp, ec);
+    return ec;
+}
+
+bool has_suffix(const fs::path& p, std::string_view suffix) {
+    const auto name = p.filename().string();
+    return name.size() > suffix.size() && name.ends_with(suffix);
+}
+
+std::expected<Compression, std::string> compress_file(const fs::path& file, int level) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec) || ec) return Compression{};
+    const auto data = read_all(file);
+    if (data.empty()) return Compression{false, 0, 0};
+    std::string packed;
+    packed.resize(ZSTD_compressBound(data.size()));
+    ZSTD_CCtx* cctx = ZSTD_createCCtx();
+    if (!cctx) return std::unexpected(std::string("zstd: cannot create a compression context"));
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, level);
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_checksumFlag, 1);
+    ZSTD_CCtx_setParameter(cctx, ZSTD_c_contentSizeFlag, 1);
+    const auto written = ZSTD_compress2(cctx, packed.data(), packed.size(),
+                                        data.data(), data.size());
+    ZSTD_freeCCtx(cctx);
+    if (ZSTD_isError(written))
+        return std::unexpected(std::format("zstd: {}", ZSTD_getErrorName(written)));
+    if (written >= data.size())
+        return Compression{false, data.size(), static_cast<std::uintmax_t>(written)};
+    packed.resize(written);
+    auto sidecar = file;
+    sidecar += kCompressedSuffix;
+    if (auto wec = write_atomic(sidecar, packed); wec)
+        return std::unexpected(std::format("cache compression: {}", wec.message()));
+    fs::remove(file, ec);
+    if (ec) {
+        std::error_code rm;
+        fs::remove(sidecar, rm);
+        return std::unexpected(std::format("cache compression: {}", ec.message()));
+    }
+    return Compression{true, data.size(), static_cast<std::uintmax_t>(written)};
+}
+
+bool is_compressed(const fs::path& file) {
+    auto sidecar = file;
+    sidecar += kCompressedSuffix;
+    std::error_code ec;
+    return fs::is_regular_file(sidecar, ec) && !ec;
+}
+
+std::error_code expand_file(const fs::path& file) {
+    auto sidecar = file;
+    sidecar += kCompressedSuffix;
+    std::error_code ec;
+    if (!fs::is_regular_file(sidecar, ec) || ec) return {};
+    const auto data = read_all(sidecar);
+    if (data.empty()) return std::make_error_code(std::errc::invalid_argument);
+    const auto size = ZSTD_getFrameContentSize(data.data(), data.size());
+    if (size == zsm::ZSTD_CONTENTSIZE_ERROR || size == zsm::ZSTD_CONTENTSIZE_UNKNOWN)
+        return std::make_error_code(std::errc::invalid_argument);
+    std::string out;
+    out.resize(static_cast<std::size_t>(size));
+    const auto n = ZSTD_decompress(out.data(), out.size(), data.data(), data.size());
+    if (ZSTD_isError(n) || n != size)
+        return std::make_error_code(std::errc::invalid_argument);
+    if (auto wec = write_atomic(file, out); wec) return wec;
+    fs::remove(sidecar, ec);
+    return ec;
+}
+
+std::uintmax_t expand_entry(const fs::path& entry) {
+    std::vector<fs::path> sidecars;
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(entry, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code fe;
+        if (it->is_regular_file(fe) && !fe && has_suffix(it->path(), kCompressedSuffix))
+            sidecars.push_back(it->path());
+    }
+    std::uintmax_t expanded = 0;
+    bool remaining = false;
+    for (const auto& sidecar : sidecars) {
+        const auto name = sidecar.filename().string();
+        const auto original = sidecar.parent_path()
+            / name.substr(0, name.size() - kCompressedSuffix.size());
+        if (auto ec2 = expand_file(original); ec2) remaining = true;
+        else ++expanded;
+    }
+    // The marker is gone once nothing compressed is left.
+    if (!remaining) {
+        std::error_code rm;
+        fs::remove(entry / std::string(kCompressedMarker), rm);
+    }
+    return expanded;
 }
 
 BlobStats stats(const fs::path& root) {

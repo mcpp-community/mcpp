@@ -16,6 +16,9 @@ license     = "Apache-2.0"
 [dependencies]
 mcpplibs.os = "0.4.22"
 nlohmann.json = "3.12.0"
+# The content cache compresses cold payloads with zstd (mcpp#1153); the codec is
+# a dependency of mcpp already, as it is for `mcpp pack`.
+mcpplibs.mwrap = { version = "2026.12.23.1", features = ["zstd"] }
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.3"

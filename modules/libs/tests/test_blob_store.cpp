@@ -55,6 +55,45 @@ UTest identical_files_share_one_inode{"BlobStore/IdenticalFilesShareOneInode", [
     expect(eq(blobs::stats(root).blobs, std::uintmax_t{0}));
 }};
 
+UTest a_compressible_file_round_trips_through_a_sidecar{"BlobStore/ACompressibleFileRoundTripsThroughASidecar", [] {
+    const auto dir = temp_dir();
+    const auto file = dir / "bmi.gcm";
+    const std::string body(20000, 'a');
+    write(file, body);
+    const auto packed = blobs::compress_file(file);
+    if (auto&& failed = expect(fatal(bool(packed))); !failed) failed << packed.error();
+    expect(packed->compressed);
+    expect(packed->after < packed->before);
+    expect(!fs::exists(file)) << "the original was kept beside the sidecar";
+    expect(blobs::is_compressed(file));
+    expect(eq(fs::file_size(file.string() + std::string(blobs::kCompressedSuffix)), packed->after));
+    expect(!blobs::expand_file(file));
+    expect(eq(read(file), body));
+    expect(!blobs::is_compressed(file));
+    // A file that does not shrink keeps its original.
+    const auto tiny = dir / "tiny";
+    write(tiny, "abc");
+    const auto small = blobs::compress_file(tiny);
+    expect(fatal(bool(small)));
+    expect(!small->compressed);
+    expect(eq(read(tiny), std::string("abc")));
+}};
+
+UTest expanding_an_entry_restores_every_sidecar_and_clears_the_marker{"BlobStore/ExpandingAnEntryRestoresEverySidecarAndClearsTheMarker", [] {
+    const auto entry = temp_dir() / "entry";
+    const auto a = entry / "bmi/a.gcm";
+    const auto b = entry / "obj/b.o";
+    write(a, std::string(5000, 'x'));
+    write(b, std::string(5000, 'y'));
+    expect(blobs::compress_file(a)->compressed);
+    expect(blobs::compress_file(b)->compressed);
+    write(entry / std::string(blobs::kCompressedMarker), "\n");
+    expect(eq(blobs::expand_entry(entry), std::uintmax_t{2}));
+    expect(eq(read(a), std::string(5000, 'x')));
+    expect(eq(read(b), std::string(5000, 'y')));
+    expect(!fs::exists(entry / std::string(blobs::kCompressedMarker)));
+}};
+
 UTest different_contents_stay_distinct{"BlobStore/DifferentContentsStayDistinct", [] {
     const auto root = temp_dir();
     const auto a = root / "a";

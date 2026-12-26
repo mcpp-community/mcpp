@@ -395,6 +395,16 @@ CacheProbe probe_cached(const CacheKey& key, const DepArtifacts& requested) {
     probe.bmiDigest = j->value("bmi_digest", std::string{});
     if (auto im = j->find("imports"); im != j->end() && im->is_object()) probe.imports = *im;
 
+    // A cold entry compressed on disk is materialised before anything reads its
+    // files, and its recorded footprint returns to the uncompressed size.
+    if (std::error_code markerEc;
+        std::filesystem::exists(key.dir() / std::string(mcpp::libs::blob_store::kCompressedMarker), markerEc)) {
+        if (mcpp::libs::blob_store::expand_entry(key.dir()) > 0) {
+            record_footprint(*j, key.dir());
+            (void)write_entry(key.entryFile(), *j);
+        }
+    }
+
     const auto listed = files_of(artifacts_from(*j));
     probe.payloadReplaced = !listed.empty()
         && !mcpp::libs::entry_payloads::made_against(key.dir(), key.dir() / listed.front(), key.payloads);
@@ -427,6 +437,13 @@ std::expected<DepArtifacts, std::string> resolve_cached(const CacheKey& key) {
     auto j = read_entry(key.entryFile());
     if (!j) return std::unexpected(std::format(
         "cannot read cache entry '{}'", key.entryFile().string()));
+    if (std::error_code markerEc;
+        std::filesystem::exists(key.dir() / std::string(mcpp::libs::blob_store::kCompressedMarker), markerEc)) {
+        if (mcpp::libs::blob_store::expand_entry(key.dir()) > 0) {
+            record_footprint(*j, key.dir());
+            (void)write_entry(key.entryFile(), *j);
+        }
+    }
     return artifacts_from(*j);
 }
 
@@ -453,6 +470,11 @@ populate_from(const CacheKey& key,
 
     auto cacheBmi = key.bmiDir();
     auto cacheObj = key.objDir();
+    // A refill replaces the payload as a whole: cold-compressed sidecars and the
+    // marker of an earlier layout must not survive beside the new files.
+    std::filesystem::remove_all(cacheBmi, ec);
+    std::filesystem::remove_all(cacheObj, ec);
+    std::filesystem::remove(cacheDir / std::string(mcpp::libs::blob_store::kCompressedMarker), ec);
     std::filesystem::create_directories(cacheBmi, ec);
     std::filesystem::create_directories(cacheObj, ec);
 

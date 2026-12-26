@@ -2,6 +2,7 @@ command add
 command build
 command cache
 command cache clean
+command cache compress
 command cache dedup
 command cache dir
 command cache explain
@@ -104,6 +105,8 @@ flag cache clean --deps
 flag cache clean --legacy
 flag cache clean --std
 flag cache clean --tools
+flag cache compress --dry-run
+flag cache compress --older-than
 flag cache dedup --dry-run
 flag cache gc --dry-run
 flag cache gc --max-size

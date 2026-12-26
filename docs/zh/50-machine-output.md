@@ -481,8 +481,9 @@ mcpp cache list --format json
 mcpp cache stats --format json
 ```
 
-`data` 是 `{root, settings, logical_bytes, physical_bytes, dedup_saved_bytes, blobs, kinds[], toolchains[], reclaimable}`
-（2026.12.27.1+），与 `mcpp cache stats --json` 裸打印出来的一致。
+`data` 是 `{root, settings, logical_bytes, physical_bytes, compressed_entries, dedup_saved_bytes, blobs, kinds[], toolchains[], reclaimable}`
+（2026.12.27.1+）；`settings` 包含 `max_size`、`high_watermark`、`low_watermark`、`unused_days`、`compress` 与
+`compress_after_days`。它与 `mcpp cache stats --json` 裸打印出来的一致。
 
 ### `mcpp.why.sources` —— 每个工具的来源 *(mcpp 2026.10.1.3+)*
 

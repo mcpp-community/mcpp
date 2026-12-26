@@ -9,6 +9,7 @@ import mcpplibs.mtest;
 import mcpp.bmi_cache;
 import mcpp.bmi_cache.maintenance;
 import mcpp.home;
+import mcpp.libs.blob_store;
 import mcpp.invocation;
 import nlohmann.json;
 import mcpplibs.os.env;
@@ -195,6 +196,31 @@ UTest identical_payloads_share_a_blob_and_record_the_toolchain{"BmiCache/Identic
     // Deleting one entry leaves the other readable.
     std::filesystem::remove_all(a.dir());
     expect(eq(readFile(fb), std::string("G")));
+}};
+
+// A cold entry compressed on disk is expanded before the probe checks its files,
+// and its recorded footprint returns to the uncompressed size.
+UTest a_compressed_entry_is_expanded_on_probe{"BmiCache/ACompressedEntryIsExpandedOnProbe", [] {
+    Tmp t;
+    auto home    = t.path / "home";
+    auto project = t.path / "proj" / "target";
+    writeFile(project / "gcm.cache" / "lib.gcm", std::string(4000, 'G'));
+    writeFile(project / "obj" / "lib.m.o", std::string(4000, 'O'));
+    auto k = makeKey(home);
+    expect(fatal(bool(populate_from(k, project, oneOfEach()))));
+    const auto bmi = k.bmiDir() / "lib.gcm";
+    const auto object = k.objDir() / "lib.m.o";
+    const auto bmiBytes = readFile(bmi);
+    expect(mcpp::libs::blob_store::compress_file(bmi)->compressed);
+    writeFile(k.dir() / std::string(mcpp::libs::blob_store::kCompressedMarker), "\n");
+    expect(mcpp::libs::blob_store::is_compressed(bmi));
+    expect(probe_cached(k, oneOfEach()).ok);
+    expect(std::filesystem::exists(bmi));
+    expect(!mcpp::libs::blob_store::is_compressed(bmi));
+    expect(eq(readFile(bmi), bmiBytes));
+    expect(std::filesystem::exists(object));
+    const auto j = readJson(k.entryFile());
+    expect(j["size"].get<std::uintmax_t>() >= bmiBytes.size());
 }};
 
 // The whole point of recording inputs: equal hashes are never trusted on their
