@@ -1015,6 +1015,10 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Print the legacy JSON"))
                 .option(cl::Option("format").takes_value().value_name("json")
                     .help("Print the JSON envelope (docs/50)"))
+                .option(cl::Option("sort").takes_value().value_name("order")
+                    .help("Sort by size | used | package | key"))
+                .option(cl::Option("kind").takes_value().value_name("kind")
+                    .help("Show only entries of this kind"))
                 .action(cmd_cache_list))
             .subcommand(cl::App("info")
                 .description("Show one cached package")
@@ -1045,7 +1049,32 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                 .action(cmd_cache_clean))
             .subcommand(cl::App("verify")
                 .description("Check the entries against their files")
-                .action(cmd_cache_verify)))
+                .action(cmd_cache_verify))
+            .subcommand(cl::App("stats")
+                .description("Report occupancy, deduplication and reclaimable entries")
+                .option(cl::Option("json").level(cl::Level::more)
+                    .help("Print the JSON payload"))
+                .option(cl::Option("format").takes_value().value_name("json")
+                    .help("Print the JSON envelope (docs/50)"))
+                .option(cl::Option("top").takes_value().value_name("n")
+                    .help("Show the n largest entries (default 10)"))
+                .action(cmd_cache_stats))
+            .subcommand(cl::App("explain")
+                .description("Show how one entry was addressed and what it depends on")
+                .arg(cl::Arg("key").help("<key> | <pkg>@<ver>").required())
+                .action(cmd_cache_explain))
+            .subcommand(cl::App("dedup")
+                .description("Share identical payload bytes through content blobs")
+                .option(cl::Option("dry-run")
+                    .help("Say what would be deduplicated, and change nothing"))
+                .action(cmd_cache_dedup))
+            .subcommand(cl::App("compress")
+                .description("Compress cold cache payloads with zstd")
+                .option(cl::Option("older-than").takes_value().value_name("duration")
+                    .help("Compress entries unused for longer than this (e.g. 14d)"))
+                .option(cl::Option("dry-run")
+                    .help("Say what would be compressed, and change nothing"))
+                .action(cmd_cache_compress)))
         .subcommand(cl::App("self").group("Machine")
             .description("Configure and diagnose mcpp")
             .example("mcpp self doctor")
@@ -2064,6 +2093,7 @@ int run(int argc, char** argv) {
             {"self config",    {}},
             {"xpkg parse",     {}},
             {"cache list",     {}},
+            {"cache stats",    {}},
             {"toolchain list", {}},
             // `why toolchain` DECLARES MORE THAN IT USUALLY DOES, AND THAT
             // IS THE CORRECT DIRECTION.

@@ -3007,10 +3007,12 @@ fast_path_identity(const std::filesystem::path& projectRoot,
     auto effective = mcpp::project::load_effective_manifest(projectRoot);
     if (!effective) return std::nullopt;
     const auto* m = &effective->manifest;
+    auto machineDisabled = mcpp::config::machine_cache_disabled();
+    if (!machineDisabled) return std::nullopt;
     return FastPathIdentity{
         mcpp::build::resolve_profile_name(*m, profileOverride),
         std::string(mcpp::build::cache_mode_name(
-            mcpp::build::resolve_cache_mode(*m, ""))),
+            mcpp::build::resolve_cache_mode(*m, "", *machineDisabled))),
         m->resources.files,
         mcpp::extension_table_for(m->buildConfig.moduleExtensions,
                                   m->buildConfig.deviceExtensions),

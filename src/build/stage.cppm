@@ -116,6 +116,8 @@ Verify parse_verify(std::string_view value);
 
 module :private;
 
+import mcpp.home;
+import mcpp.libs.blob_store;
 import mcpp.libs.copy;
 import mcpp.build.unit_cache;
 
@@ -252,6 +254,12 @@ std::expected<StageOutcome, StageError> stage_file(const std::filesystem::path& 
                                                    const std::filesystem::path& dst,
                                                    const StageOptions& opts) {
     std::error_code ec;
+    // A cold cache entry may hold the source compressed; materialise it first
+    // and put the restored file back into the content store.
+    if (mcpp::libs::blob_store::is_compressed(src)) {
+        (void)mcpp::libs::blob_store::expand_file(src);
+        (void)mcpp::libs::blob_store::link_into(mcpp::home::cache_root(), src);
+    }
     if (!std::filesystem::exists(src, ec)) {
         return std::unexpected(StageError{
             std::format("staging source does not exist: {}", src.string())});

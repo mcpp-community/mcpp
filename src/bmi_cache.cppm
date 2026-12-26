@@ -255,6 +255,7 @@ module :private;
 
 import mcpp.home.files;
 import mcpp.toolchain.fingerprint;   // hash_file, hash_string: an entry's interfaces by content
+import mcpp.libs.blob_store;
 import mcpp.libs.copy;
 import mcpp.libs.entry_sizes;
 
@@ -344,6 +345,16 @@ void record_footprint(nlohmann::json& j, const std::filesystem::path& dir) {
     j["files"] = files;
 }
 
+// The toolchain generation of an entry (mcpp#1153): the `toolchain` inputs this key was built
+// with, hashed so that `cache stats` and collection can group entries without comparing the
+// whole input object. An entry written before this field derives the same word from `inputs`.
+std::string toolchain_of(const nlohmann::json& inputs) {
+    if (!inputs.is_object()) return {};
+    const auto it = inputs.find("toolchain");
+    if (it == inputs.end() || !it->is_object()) return {};
+    return mcpp::toolchain::hash_string(it->dump());
+}
+
 std::expected<void, std::string>
 write_entry(const std::filesystem::path& path, const nlohmann::json& j) {
     auto tmp = path;
@@ -384,6 +395,18 @@ CacheProbe probe_cached(const CacheKey& key, const DepArtifacts& requested) {
     probe.bmiDigest = j->value("bmi_digest", std::string{});
     if (auto im = j->find("imports"); im != j->end() && im->is_object()) probe.imports = *im;
 
+    // A cold entry compressed on disk is materialised before anything reads its
+    // files, and its recorded footprint returns to the uncompressed size. The
+    // restored files re-enter the blob store, so a later entry holding the same
+    // bytes links to them without waiting for `cache dedup`.
+    if (std::error_code markerEc;
+        std::filesystem::exists(key.dir() / std::string(mcpp::libs::blob_store::kCompressedMarker), markerEc)) {
+        (void)mcpp::libs::blob_store::expand_entry(key.dir());
+        mcpp::libs::blob_store::link_entry(key.cacheRoot, key.dir(), files_of(artifacts_from(*j)));
+        record_footprint(*j, key.dir());
+        (void)write_entry(key.entryFile(), *j);
+    }
+
     const auto listed = files_of(artifacts_from(*j));
     probe.payloadReplaced = !listed.empty()
         && !mcpp::libs::entry_payloads::made_against(key.dir(), key.dir() / listed.front(), key.payloads);
@@ -416,6 +439,13 @@ std::expected<DepArtifacts, std::string> resolve_cached(const CacheKey& key) {
     auto j = read_entry(key.entryFile());
     if (!j) return std::unexpected(std::format(
         "cannot read cache entry '{}'", key.entryFile().string()));
+    if (std::error_code markerEc;
+        std::filesystem::exists(key.dir() / std::string(mcpp::libs::blob_store::kCompressedMarker), markerEc)) {
+        (void)mcpp::libs::blob_store::expand_entry(key.dir());
+        mcpp::libs::blob_store::link_entry(key.cacheRoot, key.dir(), files_of(artifacts_from(*j)));
+        record_footprint(*j, key.dir());
+        (void)write_entry(key.entryFile(), *j);
+    }
     return artifacts_from(*j);
 }
 
@@ -442,6 +472,11 @@ populate_from(const CacheKey& key,
 
     auto cacheBmi = key.bmiDir();
     auto cacheObj = key.objDir();
+    // A refill replaces the payload as a whole: cold-compressed sidecars and the
+    // marker of an earlier layout must not survive beside the new files.
+    std::filesystem::remove_all(cacheBmi, ec);
+    std::filesystem::remove_all(cacheObj, ec);
+    std::filesystem::remove(cacheDir / std::string(mcpp::libs::blob_store::kCompressedMarker), ec);
     std::filesystem::create_directories(cacheBmi, ec);
     std::filesystem::create_directories(cacheObj, ec);
 
@@ -478,6 +513,7 @@ populate_from(const CacheKey& key,
         }
     }
 
+    mcpp::libs::blob_store::link_entry(key.cacheRoot, cacheDir, files_of(arts));
     mcpp::libs::entry_sizes::state(cacheDir, files_of(arts));
     mcpp::libs::entry_payloads::state(cacheDir, key.payloads);
 
@@ -491,6 +527,7 @@ populate_from(const CacheKey& key,
     j["schema"]   = kEntrySchema;
     j["key"]      = key.keyHex;
     j["package"]  = std::format("{}/{}@{}", key.indexName, key.packageName, key.version);
+    j["toolchain"] = toolchain_of(key.inputs);
     j["bmi_dir"]  = key.bmiDirName;
     j["tag"]      = key.manifestTag;
     j["inputs"]   = key.inputs;
@@ -578,6 +615,7 @@ publish_staged(const CacheKey& key,
             return std::unexpected(std::format("expected build output missing: obj/{}", o.cacheRel));
         }
 
+    mcpp::libs::blob_store::link_entry(key.cacheRoot, staged, files_of(arts));
     mcpp::libs::entry_sizes::state(staged, files_of(arts));
     mcpp::libs::entry_payloads::state(staged, key.payloads);
 
@@ -586,6 +624,7 @@ publish_staged(const CacheKey& key,
     j["schema"]   = kEntrySchema;
     j["key"]      = key.keyHex;
     j["package"]  = std::format("{}/{}@{}", key.indexName, key.packageName, key.version);
+    j["toolchain"] = toolchain_of(key.inputs);
     j["bmi_dir"]  = key.bmiDirName;
     j["tag"]      = key.manifestTag;
     j["inputs"]   = key.inputs;

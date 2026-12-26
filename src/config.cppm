@@ -18,6 +18,7 @@ export module mcpp.config;
 
 import std;
 import mcpp.home;
+import mcpp.libs.cache_size;
 import mcpp.libs.toml;
 import mcpp.manifest.platform;
 import nlohmann.json;
@@ -117,6 +118,9 @@ struct GlobalConfig {
     // [cache] unused_days: the build cache's entries no build used for this
     // many days are collected after a build (design 2026-10-31 §4.6; 0 keeps).
     std::int64_t                    cacheUnusedDays = 30;
+    // [cache] max_size = "None": the machine default build cache mode is local
+    // (no global dependency or unit cache); explicit sources may override it.
+    bool                            cacheDisabled = false;
     // [build] keep_days: a project's build directories no configuration used
     // for this many days are swept after a build (§8.4; 0 keeps).
     std::int64_t                    buildKeepDays = 3;
@@ -338,6 +342,11 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     BootstrapProgressCallback onBootstrapProgress = {},
     std::string_view initial_mirror = {},
     Initialization initialization = Initialization::Bootstrap);
+
+// Whether `[cache] max_size = "None"` disables the build cache in this home's
+// config.toml. Reads the file without initializing the home; an invalid
+// max_size is reported so a build refuses it before doing work.
+std::expected<bool, std::string> machine_cache_disabled();
 
 // Pretty-print resolved config for `mcpp env` command.
 void print_env(const GlobalConfig& cfg);
@@ -699,6 +708,22 @@ search_ttl_seconds = 3600
 # After a build, at most once a day, the build cache's entries (packages,
 # std modules, host tools) unused for this many days are removed. 0 keeps all.
 unused_days = 30
+# Capacity budget for the build cache's non-std entries. After a build, at
+# most once a day, entries are collected when their total passes
+# high_watermark * max_size, down to low_watermark * max_size. Std modules are
+# kept. max_size = 0 turns the budget off.
+# A string: "Infinity" for no size budget, "None" to disable the build cache
+# for this home, or a positive size such as "20GiB". The final B/b is
+# case-sensitive: B is bytes, b is bits ("20Mib" is one eighth of "20MiB").
+# Any other value is refused.
+max_size = "20GiB"
+high_watermark = 0.90
+low_watermark = 0.80
+# Compress package and unit payload files unused for this many days with
+# zstd; a hit expands them before use. Off by default; `mcpp cache compress`
+# does the same by hand.
+compress = false
+compress_after_days = 14
 
 [build]
 default_jobs    = 0
@@ -1130,6 +1155,26 @@ read_machine_toml(std::string_view text, const std::filesystem::path& file) {
     return later;
 }
 
+std::expected<bool, std::string> machine_cache_disabled() {
+    std::error_code ec;
+    const auto config = mcpp::home::root() / "config.toml";
+    if (!std::filesystem::exists(config, ec)) return false;
+    const auto text = mcpp::home::read_whole(config);
+    if (!text) return false;
+    auto doc = read_machine_toml(*text, config);
+    if (!doc) return false;   // the full load reports a parse error
+    if (!doc->contains("cache.max_size")) return false;
+    const auto* value = doc->get("cache.max_size");
+    if (!value || !value->is_string())
+        return std::unexpected(std::format(
+            "{}: [cache] max_size must be a string: \"Infinity\", \"None\", or a size such as \"20GiB\"",
+            config.string()));
+    const auto policy = mcpp::libs::cache_size::parse(value->as_string());
+    if (!policy)
+        return std::unexpected(std::format("{}: {}", config.string(), policy.error()));
+    return policy->kind == mcpp::libs::cache_size::Kind::Disabled;
+}
+
 std::expected<std::map<std::string, GlobalConfig::PayloadOverride>, std::string>
 parse_payload_overrides(const mcpp::libs::toml::Document& doc) {
     std::map<std::string, GlobalConfig::PayloadOverride> out;
@@ -1342,6 +1387,18 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     mcpp::provider::set_index_refresh_timeout(std::chrono::seconds{cfg.indexRefreshTimeoutSeconds});
     cfg.searchTtlSeconds = doc->get_int("cache.search_ttl_seconds").value_or(3600);
     cfg.cacheUnusedDays  = doc->get_int("cache.unused_days").value_or(30);
+    if (doc->contains("cache.max_size")) {
+        const auto* value = doc->get("cache.max_size");
+        if (!value || !value->is_string())
+            return std::unexpected(ConfigError{std::format(
+                "{}: [cache] max_size must be a string: \"Infinity\", \"None\", or a size such as \"20GiB\"",
+                cfg.configFile.string())});
+        const auto policy = mcpp::libs::cache_size::parse(value->as_string());
+        if (!policy)
+            return std::unexpected(ConfigError{std::format(
+                "{}: {}", cfg.configFile.string(), policy.error())});
+        cfg.cacheDisabled = policy->kind == mcpp::libs::cache_size::Kind::Disabled;
+    }
     cfg.buildKeepDays    = doc->get_int("build.keep_days").value_or(3);
     cfg.updateNotice     = doc->get_bool("notices.update").value_or(true);
     cfg.defaultJobs    = doc->get_int("build.default_jobs").value_or(0);

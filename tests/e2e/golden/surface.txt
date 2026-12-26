@@ -2,11 +2,15 @@ command add
 command build
 command cache
 command cache clean
+command cache compress
+command cache dedup
 command cache dir
+command cache explain
 command cache gc
 command cache info
 command cache list
 command cache prune
+command cache stats
 command cache verify
 command clean
 command emit
@@ -101,12 +105,20 @@ flag cache clean --deps
 flag cache clean --legacy
 flag cache clean --std
 flag cache clean --tools
+flag cache compress --dry-run
+flag cache compress --older-than
+flag cache dedup --dry-run
 flag cache gc --dry-run
 flag cache gc --max-size
 flag cache gc --older-than
 flag cache list --format
 flag cache list --json
+flag cache list --kind
+flag cache list --sort
 flag cache prune --older-than
+flag cache stats --format
+flag cache stats --json
+flag cache stats --top
 flag clean --bmi-cache
 flag clean --dry-run
 flag clean --older-than

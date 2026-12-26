@@ -204,16 +204,46 @@ upstream（§3）与归档目录是不同事物的来源，两者并存：upstre
 | 键 | 默认 | 移除的内容 |
 |---|---|---|
 | `[cache] unused_days` | 30 | 构建后每天至多一次：该天数内没有构建使用过的缓存条目（包、`std` 模块、host 工具、单元、构建程序的输出） |
+| `[cache] max_size` | `"20GiB"` | 字符串：`"Infinity"` 表示无大小预算，`"None"` 表示对本 home 关闭构建缓存，或像 `"20GiB"` 这样的正大小（B 字节、b 比特，大小写敏感）。给出大小时，构建后每天至多一次，在 `std` 以外条目的总数超过 `high_watermark * max_size` 时回收到 `low_watermark * max_size`（2026.12.27.1+）。其余值被拒绝 |
+| `[cache] high_watermark` | 0.90 | 预算开始回收时 `max_size` 的比例（2026.12.27.1+） |
+| `[cache] low_watermark` | 0.80 | 回收停止时 `max_size` 的比例（2026.12.27.1+） |
+| `[cache] compress` | false | 用 zstd 压缩冷的包与单元载荷（2026.12.27.1+）；`mcpp cache compress` 可手动执行 |
+| `[cache] compress_after_days` | 14 | `compress` 开启时，构建后压缩该天数内未使用的条目（2026.12.27.1+） |
 | `[build] keep_days` | 3 | `mcpp build` 或 `mcpp test` 后，每个工程每天至多一次：该天数内没有配置使用过的构建目录 |
 | `[build] target_budget` | 无 | 每次 `mcpp build` 或 `mcpp test` 后，`target/` 超过该大小（`"20GiB"`、`"512MiB"`）时：没有任何配置记录为当前的构建目录，不论其年龄（2026.11.8.1+） |
 
-`0` 表示全部保留。`target_budget` 从工程（或工作区根）的 `mcpp.toml` 读取，否则从 config.toml
+`unused_days = 0` 与 `keep_days = 0` 表示全部保留；大小预算用 `max_size = "Infinity"`（2026.12.27.1+）。
+大小的数量级字母与可选的 `i` 不区分大小写，但末尾的 `B`/`b` 大小写敏感：`"20MiB"` 是 20 兆字节（mebibyte），
+`"20Mib"` 是 20 兆比特（mebibit，字节数为前者的八分之一）；大小必须是大于零的整数字节数。除 `"Infinity"`、
+`"None"` 和这样的尺寸外，其余值都被拒绝。`max_size = "None"` 对本 home 关闭构建缓存：构建使用 `local`
+缓存模式（不读写全局依赖缓存与 unit cache，不清空 `target/`），构建后的自动回收与自动压缩不运行，已有缓存
+文件保留，显式的 `mcpp cache` 命令仍可执行。显式的 `--cache`、`MCPP_BUILD_CACHE` 或工程 `[build] cache`
+仍保持其更高的优先级。
+
+`target_budget` 从工程（或工作区根）的 `mcpp.toml` 读取，否则从 config.toml
 读取。仍在使用的目录超过预算时，构建给出警告并列出最大的三个；仍在使用的目录不会被删除。`mcpp self config --cache-unused-days <N>` 与 `--keep-days <N>` 写入它们，
 `mcpp self config` 显示它们。
 
+载荷文件（BMI、object）按 SHA-256 只保存一份，放在 `build-cache/v1/blobs/` 下，持有相同字节的条目以硬链接
+指向该 blob，不再各存一份（2026.12.27.1+）。拒绝硬链接的文件系统不改变条目。回收先移除不完整条目，
+保留最近使用的工具链代际，预算不移除它就无法满足时给出警告；`mcpp cache stats` 报告逻辑与物理字节、
+去重节省、工具链代际与可回收条目，`mcpp cache dedup` 把 blob 出现之前写入的相同字节也链接起来（2026.12.27.1+）。
+每日回收还会链接旧条目的载荷，只检查没有第二个链接的文件；首次之后每日只是一次 stat。unit 条目记录
+来源工程根目录；工程树已不存在且超过一天未用的条目提前回收。大小预算按物理字节统计（共享 blob 在所有
+条目间只计一次），删除条目只计入真正释放的字节；预算压力下先压缩将被淘汰的条目，压缩不足时才淘汰条目
+（2026.12.27.1+）。`mcpp cache list --sort size|used|package|key --kind <kind>` 支持排序与筛选，
+`mcpp cache stats --top <n>` 控制最大条目列表长度。
+
+`[cache] compress = true`（默认关闭）时，`compress_after_days` 天（默认 14）内未使用的包与单元载荷，
+在没有任何其他条目共享其 blob 时，被存为原名旁边的 zstd 帧（`<文件>.mcpp.zst`）。仍被其他条目读取的共享
+blob 保持未压缩。条目保留 `.mcpp-compressed` 标记；探测、单元缓存命中或 `stage_file` 在读取前展开边车并把恢复的文件
+重新链接回 blob store，因此之后持有相同字节的新条目无需 `cache dedup` 即可共享；`cache stats` 报告已压缩条目。`mcpp cache compress [--older-than N] [--dry-run]` 执行同样的压缩，但不开启
+后续构建的自动行为（2026.12.27.1+）。
+
 缓存条目的文件写入后不再改变，以 `noatime` 或 `relatime` 挂载的文件系统也不记录读取，因此由 mcpp
 记录使用：构建使用一个条目时，把条目记录文件（`entry.json`、`std-module.json`）的时间设为当前时间，
-每个条目十分钟内至多一次，一次使用的代价是一次 `stat`。不经规划、直接重放构建图的构建不访问缓存；
+每个条目十分钟内至多一次，一次使用的代价是一次 `stat`。条目的载荷不会被原地改写：重建时先删掉旧文件再让
+编译器写新文件，因为旧 inode 可能是其他条目读取的 blob。不经规划、直接重放构建图的构建不访问缓存；
 每个配置目录在 `uses.list` 中记录它用过的条目，构建后的回收把它们记为已使用。
 
 初始化因缺少基础工具而需要联网前，会显示提供者已配置资源的有界检查结果。

@@ -30,7 +30,7 @@
 | 存储 | 作用域 | 增长时机 | 清空方式 |
 |---|---|---|---|
 | `target/<三元组>/<指纹>/`、`target/.build-mcpp/{out,host}/` | 单个工程 | 一个配置指纹变化，开出一个新目录；构建程序的输出与构建程序按配置保存 | `mcpp clean`、`mcpp clean --stale` |
-| 构建缓存（`mcpp cache dir`） | 整台机器 | 任何工程编译一个依赖、一个 `std` 模块，或构建一个 host 工具，或编译其构建程序 import 的 `mcpp` 模块 | 构建后回收 `[cache] unused_days` 内未使用的条目；`mcpp cache gc`、`mcpp cache prune`、`mcpp cache clean` |
+| 构建缓存（`mcpp cache dir`） | 整台机器 | 任何工程编译一个依赖、一个 `std` 模块，或构建一个 host 工具，或编译其构建程序 import 的 `mcpp` 模块 | 构建后回收 `[cache] unused_days` 内未使用的条目，以及在超过 `[cache] max_size` 时回收到低水位；`mcpp cache gc`、`mcpp cache prune`、`mcpp cache clean` |
 | 规划的工作目录（`<home>/cache/{build-database,pack-formats,publish-plan}/`） | 整台机器，每个工程一个 | `mcpp emit build-database`、`mcpp pack --list-formats` 或 `mcpp publish` 规划一个工程 | 与构建缓存的条目一同按最后使用时间回收；`mcpp cache clean --all` |
 
 `mcpp clean` 整个删掉 `target/`，下次构建重编一切。`mcpp clean --stale`
@@ -78,6 +78,15 @@ key               kind          size       last used  package
 9234eed9ef786c13  std          0.0 B          2d ago  std  (incomplete)
 ```
 
+缓存把载荷的字节只保存一份，放在 `build-cache/v1/blobs/<sha256>` 下，持有相同内容的条目以硬链接指向该 blob
+（2026.12.27.1+）。条目的载荷文件发布后不再改变，因此链接是安全的；删除条目只删除它的链接，没有任何条目
+链接的 blob 由回收移除。`mcpp cache dedup [--dry-run]` 把 blob 出现之前写入的相同字节也链接起来。
+`mcpp cache stats [--json]` 报告逻辑与物理占用、去重节省、按类别与工具链代际的条目，以及回收会考虑的候选；
+`mcpp cache explain <key | pkg@ver>` 打印一个条目的地址、输入、依赖与工具链代际（2026.12.27.1+）。
+`mcpp cache compress [--older-than N] [--dry-run]` 把包与单元条目中未被其他条目共享的冷载荷用 zstd
+压缩为 `.mcpp.zst` 边车文件，命中时先解压再使用（2026.12.27.1+）。`[cache] compress = true` 时，
+构建后的回收对 `compress_after_days` 天未用的条目做同样的事。
+
 `mcpp cache gc` 要求给出 `--max-size`、`--older-than` 或两者，驱逐包条目与
 host 工具条目。一份 `std` BMI 被机器上每个工程共享，实现以"重建它是用大量时间
 换少量磁盘"为由，把它排除在按体积驱逐之外。`mcpp cache clean --std` 仍是
@@ -87,6 +96,13 @@ host 工具条目。一份 `std` BMI 被机器上每个工程共享，实现以"
 
 构建成功后，每天至多一次，移除 `[cache] unused_days` 天（config.toml；默认 30，
 `0` 关闭）内没有构建使用过的条目，包、host 工具与 `std` 均在其列；命中即记为使用。
+`std` 以外的条目总数超过 `high_watermark * max_size` 时，也会回收到 `low_watermark * max_size`
+（默认 `max_size = "20GiB"`、`0.90` 与 `0.80`，2026.12.27.1+）；不完整条目与其他工具链代际的条目优先回收，
+当前工具链代际保留，预算在不移除它的情况下无法满足时给出警告。预算按物理字节统计（共享 blob 只计一次），
+删除条目只计入真正释放的字节；预算压力下先压缩将被淘汰的条目，压缩不足时才淘汰。`max_size = "Infinity"`
+表示无大小预算，`max_size = "None"` 对本 home 关闭构建缓存（本机默认使用 `local` 模式，构建后的自动回收与
+压缩不运行），其余值被拒绝。每日回收还会把旧载荷链接进 blob，并提前回收来源工程树已不存在且超过一天未用的
+unit 条目。`cache list` 支持 `--sort size|used|package|key` 与 `--kind`，`cache stats` 支持 `--top <n>`。
 `path` host 工具或 `path` 依赖的条目记录使用它的每一棵源树，每棵树是条目 `users/` 下的一个文件（2026.11.27.1+）。
 源树变化时，写入或命中其新内容条目的构建从同一个包在先前摘要下的条目中撤下该树，并删除记录为空的条目；另一棵树仍在使用的
 条目保留（host 工具 2026.10.31.3+，依赖与内容摘要 2026.11.19.1+，使用者记录 2026.11.27.1+）。更早的 mcpp 写下的

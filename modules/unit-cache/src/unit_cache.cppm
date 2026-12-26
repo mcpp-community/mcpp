@@ -161,6 +161,7 @@ private:
 module :private;
 
 import mcpp.toolchain.fingerprint;
+import mcpp.libs.blob_store;
 import mcpp.libs.copy;
 import mcpp.libs.entry_sizes;
 
@@ -569,6 +570,18 @@ bool Cache::serve(const Unit& u) {
         }
         if (!holds || !any) continue;
         const auto out = m.path();
+        // A cold entry's payloads may be compressed; materialise them before
+        // checking them and placing them.
+        if (std::error_code markerEc;
+            fs::exists(out / std::string(mcpp::libs::blob_store::kCompressedMarker), markerEc)) {
+            (void)mcpp::libs::blob_store::expand_entry(out);
+            std::vector<std::string> payloads;
+            for (const auto* name : {"object", "bmi", "depfile", "dwo"}) {
+                std::error_code existsEc;
+                if (fs::exists(out / name, existsEc)) payloads.emplace_back(name);
+            }
+            mcpp::libs::blob_store::link_entry(dir_.parent_path(), out, payloads);
+        }
         if (!whole(out)) continue;
         // Asked before a hit places the BMI where the attempt writes it.
         const bool undecided = !u.bmi.empty() && !u.placeBmi.empty()
@@ -686,7 +699,49 @@ void Cache::keep(const Unit& u) {
         dwo.replace_extension(".dwo");
         if (fs::exists(dwo, ec)) ec = mcpp::libs::copy::file(dwo, staging / "dwo"), ok = !ec;
     }
-    if (ok) mcpp::libs::entry_sizes::state(staging, std::vector<std::string>{"object", "bmi", "depfile", "dwo"});
+    // The toolchain generation, for `mcpp cache stats` and collection (mcpp#1153). The
+    // compiler's command name and the toolchain's packaging word are what the key folds in.
+    if (ok) {
+        std::string generation = u.argv.front();
+        for (const auto& r : revisions_)
+            if (r.payload.empty()) { generation += '\x1f'; generation += r.word; }
+        const auto word = mcpp::toolchain::hash_string(generation);
+        // The project root, so collection can reclaim a unit whose checkout is gone.
+        std::string project;
+        for (auto p = u.cwd; !p.empty();) {
+            if (p.filename() == "target") {
+                std::error_code aec;
+                auto root = fs::absolute(p.parent_path(), aec);
+                if (aec) root = p.parent_path();
+                const auto u8 = root.lexically_normal().generic_u8string();
+                for (const auto c : u8) project.push_back(static_cast<char>(c));
+                break;
+            }
+            if (!p.has_parent_path() || p.parent_path() == p) break;
+            p = p.parent_path();
+        }
+        std::string escaped;
+        for (const unsigned char c : project) {
+            if (c == '\\' || c == '"') { escaped.push_back('\\'); escaped.push_back(static_cast<char>(c)); }
+            else if (c < 0x20) escaped += std::format("\\u{:04x}", static_cast<unsigned>(c));
+            else escaped.push_back(static_cast<char>(c));
+        }
+        std::string meta = std::format("{{\"toolchain\":\"{}\"", word);
+        if (!escaped.empty()) meta += std::format(",\"project\":\"{}\"", escaped);
+        meta += "}\n";
+        ok = static_cast<bool>(std::ofstream(staging / "meta.json", std::ios::binary) << meta);
+    }
+    if (ok) {
+        // One blob per content, shared with the package and std caches (mcpp#1153).
+        std::vector<std::string> payloads;
+        for (const auto* name : {"object", "bmi", "depfile", "dwo"}) {
+            std::error_code existsEc;
+            if (fs::exists(staging / name, existsEc)) payloads.emplace_back(name);
+        }
+        const auto root = dir_.parent_path();
+        mcpp::libs::blob_store::link_entry(root, staging, payloads);
+        mcpp::libs::entry_sizes::state(staging, std::vector<std::string>{"object", "bmi", "depfile", "dwo"});
+    }
     // Published whole by one rename; a compile of the same key that got there first wins.
     if (ok) fs::rename(staging, entry / name, ec);
     if (!ok || ec) fs::remove_all(staging, ec);
