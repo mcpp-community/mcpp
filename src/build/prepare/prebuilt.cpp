@@ -446,7 +446,7 @@ std::expected<void, std::string> take(PrepareState& state, std::size_t i,
     if (const auto payload = mcpp::provider::payload_holding(library.root))
         m.package.payloadRevision = std::max(0, mcpp::provider::revision_of(*payload).value_or(0));
     const auto had = state.packages[i].publicUsage;
-    if (auto r = replace_package(state, i, library.root, std::move(m)); !r) return r;
+    if (auto r = replace_package(state, i, library.root, std::move(m), PackageCode::Linked); !r) return r;
     withdraw_usage(state, i, had);
     add_link_flags(state, i, state.packages[i].manifest.buildConfig.ldflags);
     // Its interface units are compiled from the prebuilt package's files, and cached as theirs.

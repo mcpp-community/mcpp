@@ -196,7 +196,9 @@ std::set<std::string> not_carried(const mcpp::build::BuildContext& ctx, mcpp::ma
              { !runtime.capabilities.empty(), "[runtime] capabilities" },
              { !runtime.requirements.empty(), "[runtime] requirements" },
              { !runtime.provides.empty(), "[runtime] provides" },
-             { !runtime.linkIntent.deploy.empty() || !runtime.linkIntent.deployFiles.empty(), "[runtime] deploy" } })
+             { !runtime.linkIntent.deploy.empty() || !runtime.linkIntent.deployFiles.empty(), "[runtime] deploy" },
+             { std::ranges::any_of(m.xlings.deps, [&](auto const& tool) {
+                   return m.xlings.when_of(tool) == mcpp::manifest::ToolWhen::Run; }), "[xlings.dependencies] for a run" } })
         if (stated) out.emplace(key);
     for (auto const& feature : ctx.published.features)
         if (auto it = m.featureRequires.find(feature); it != m.featureRequires.end() && !it->second.empty())

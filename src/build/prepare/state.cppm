@@ -1867,10 +1867,13 @@ std::vector<std::size_t> link_heights(const PrepareState& state);
 bool asks_for(const mcpp::pm::DependencySpec& spec, const mcpp::manifest::Manifest& m);
 // package_root.cpp: `manifest` and `root` in the place of package `i`, whose link
 // statements leave the root's link line. What the package states of its place in the
-// graph (its features, what it provides and requires) stays.
+// graph (its features, what it provides and requires) stays; what its code asks of the
+// target and the machine stays where that code is linked into this build, and not where
+// it runs in images, which are of a target of their own.
+enum class PackageCode { Linked, InImages };
 std::expected<void, std::string> replace_package(PrepareState& state, std::size_t i,
                                                  const std::filesystem::path& root,
-                                                 mcpp::manifest::Manifest manifest);
+                                                 mcpp::manifest::Manifest manifest, PackageCode code);
 // image_interface.cpp: a library package used by the interface of its images
 // (SPEC-014 §6.1). The round of the walk that puts it in its place, with what it
 // needs; why package `i` cannot be used this way (empty: it can); this build's

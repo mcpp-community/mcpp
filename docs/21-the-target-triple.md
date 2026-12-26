@@ -228,9 +228,11 @@ windows = "gcc@16"
 ldflags = ["-lws2_32"]
 ```
 
-A row of this machine that names such a toolchain says that the builds here are
-for the toolchain's target. What the row states, and the tables written beneath
-it, belong to these builds; the row the target has of its own applies after it:
+The `toolchain` that the row of this machine states is taken first: it stands
+over `[toolchain]` and the configured default, and `--toolchain` over it. A row
+of this machine that names such a toolchain says that the builds here are for
+the toolchain's target. What the row states, and the tables written beneath it,
+belong to these builds; the row the target has of its own applies after it:
 
 ```toml
 [target.x86_64-linux-gnu]

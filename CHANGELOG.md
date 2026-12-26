@@ -127,8 +127,9 @@
   under `[toolchain] windows = "gcc@16"`, `cfg(env = "musl")` under `musl-gcc`. They were read for this machine,
   so a dependency lost the words of its target, and a library package made by MinGW did not link with the MinGW
   that made it. The `[target.<triple>]` row, `mcpp::target_*()` of a build program, the `MCPP_TARGET` of an install
-  hook and the leg of a test archive follow the same target (SPEC-004 §3.1). A row of this machine that names such
-  a toolchain, and the tables beneath it, stay these builds'.
+  hook and the leg of a test archive follow the same target (SPEC-004 §3.1). The `toolchain` in the row of this
+  machine still stands over `[toolchain]` and the configured default; a row of this machine that names such a
+  toolchain, and the tables beneath it, stay these builds'.
 - A build program that holds another version of a package than the target does is built. A library that both use
   brought the target's version into what was read as the program's, and the build ended with `two libraries of the
   build program of 'app' declare the module 'openkal.abort'`: every project for an openkal target whose build
@@ -139,7 +140,7 @@
   written. Through openkal-platform 0.34.0 such a program gives the image 8 MiB of stack on Windows, as `okrun` does.
   It had 1 MiB, and mcpp in its own package ended without a word (status 253) where `mcpp pack` had a host tool to build.
 - The libraries packages name (`[runtime] libraries`) are given to the linker with those of a package before those of
-  the packages it depends on. They stood in the order the project's dependencies were found, so two static library
+  the packages it depends on, and a word of the linker's among them (`-Wl,--start-group`) stays with its package. They stood in the order the project's dependencies were found, so two static library
   packages, one over the other, linked or did not by the order in which the project listed them.
 - The legs of one build renew the store's roots one after another. On Windows two at once could report that the roots
   were not registered.

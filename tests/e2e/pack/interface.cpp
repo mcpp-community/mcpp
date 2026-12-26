@@ -110,10 +110,12 @@ std::string write_interface(const fs::path& dir, const stated& p) {
                        host_arch, p.requires_, p.name, p.complete_on, p.more);
 }
 
-// A package whose only leg is of images.
+// A package whose only leg is of images. What its source requires of the target's layers and of its ABI is the images'
+// target's to supply, and is not asked of a program of this system.
 void write_package(const fs::path& dir, const stated& p) {
     const auto interface = write_interface(dir, p);
-    s::project(dir, {{"mcpp.toml", std::format("[package]\nname    = \"{0}\"\nversion = \"{1}\"\n\n[build]\nsources      = []\ninclude_dirs = [\"include\"]\n\n"
+    s::project(dir, {{"mcpp.toml", std::format("[package]\nname     = \"{0}\"\nversion  = \"{1}\"\nrequires = [\"mcpp:c-abi=tiny\"]\nrequires_abi = {{ threads = true }}\n\n"
+                                               "[build]\nsources      = []\ninclude_dirs = [\"include\"]\n\n"
                                                "[dependencies]\n{2}\n[runtime]\nartifacts = [\n  {{ abi = \"{3}-openkal\", role = \"shared-library\", "
                                                "path = \"lib/{3}-openkal/shared/lib{0}.okso\", provenance = \"mcpp-pack@2026.12.26.1\" }},\n]\n\n"
                                                "[distribution]\nformat = 1\nsource = \"{0}@{1}\"\n{4}", p.name, p.version, p.dependencies, host_arch, interface)},

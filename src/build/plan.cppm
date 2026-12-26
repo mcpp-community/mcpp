@@ -1922,9 +1922,10 @@ ResolvedRuntimeContract resolve_runtime_contract(
     }
     // A static library answers what stands before it on the line: the libraries of a package come before
     // those of the packages it depends on, and one that several name stands where the last of them names it.
+    // A word of the linker's (`-Wl,--start-group`) stays with the package that states it.
     std::ranges::stable_sort(libraries, std::ranges::greater{}, [](auto const& named) { return named.first; });
     for (auto& [_, library] : libraries) {
-        std::erase(out.linkIntent.libraries, library);
+        if (!library.starts_with('-')) std::erase(out.linkIntent.libraries, library);
         out.linkIntent.libraries.push_back(std::move(library));
     }
     return out;

@@ -6462,7 +6462,7 @@ std::expected<Manifest, ManifestError> load(const std::filesystem::path& path,
                 "\n       This package requires mcpp >= {}, and this is mcpp {}, so the "
                 "key may be\n"
                 "       one a newer engine reads.\n"
-                "       hint: pin \"mcpp\": \"{}\" (or newer) in .xlings.json and run "
+                "       hint: pin mcpp \"{}\" (or newer) in the project's xlings.toml or .xlings.json and run "
                 "`xlings install`, or\n       run `xlings install mcpp@{}`",
                 floor, mcpp::MCPP_VERSION, floor, floor);
         return m;

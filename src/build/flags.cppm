@@ -441,6 +441,7 @@ import mcpp.build.refusal;
 import mcpp.diag;
 import mcpp.freestanding.target;
 import mcpp.freestanding.linkline;
+import mcpp.log;
 import mcpp.platform;
 import mcpp.manifest.flag_words;
 import mcpp.modgraph.scanner;
@@ -524,6 +525,12 @@ std::vector<std::string> linker_words_of(const std::vector<std::string>& words) 
     return out;
 }
 
+// Whether an entry of `[runtime] libraries` is a word or a file, and not a name for `-l` to find.
+bool names_its_file(const std::string& library) {
+    const std::filesystem::path path(library);
+    return library.starts_with('-') || library.starts_with('/') || path.has_parent_path() || path.has_extension();
+}
+
 // One WORD of the link-flag list, with a package-relative search path made
 // absolute against the package root. The result is the word the linker
 // receives, not ninja text: the caller quotes it for the host and escapes it
@@ -548,6 +555,28 @@ std::string normalize_ldflag(const std::filesystem::path& root, const std::strin
     }
 
     return word;
+}
+
+// The libraries that a link without a system's is given (a platform's direct link): what is stated by a path or as a
+// word, and each name `-l` finds in a directory the packages state or a `-L` of `words` names. Any other names a
+// library of the system. What such a link makes (an ok image) has none; its C library holds what `m`, `pthread` and
+// `dl` name elsewhere, and what is lacking all the same the linker reports by its symbol.
+std::vector<std::string> libraries_at_hand(const BuildPlan& plan, const std::vector<std::string>& words) {
+    auto dirs = plan.linkIntent.linkLibraryDirs;
+    for (auto const& word : words)
+        if (const auto at = normalize_ldflag(plan.projectRoot, word); at.starts_with("-L")) dirs.emplace_back(at.substr(2));
+    const auto found = [&](const std::string& name) {
+        return std::ranges::any_of(dirs, [&](const std::filesystem::path& dir) {
+            std::error_code ec;
+            return std::filesystem::exists(dir / std::format("lib{}.a", name), ec)
+                || std::filesystem::exists(dir / std::format("lib{}.so", name), ec); });
+    };
+    std::vector<std::string> out;
+    for (auto const& library : plan.linkIntent.libraries) {
+        if (names_its_file(library) || found(library)) out.push_back(library);
+        else mcpp::log::verbose("link", std::format("`{}` is no library of this build's packages, and the target has none of a system", library));
+    }
+    return out;
 }
 
 }  // namespace
@@ -796,11 +825,7 @@ std::string render_link_intent_flags(
     for (auto const& library : intent.libraries) {
         if (library.empty()) continue;
         out += ' ';
-        const std::filesystem::path asPath(library);
-        const bool explicitToken = library.starts_with('-')
-            || library.starts_with('/') || asPath.has_parent_path()
-            || asPath.has_extension();
-        if (explicitToken) {
+        if (names_its_file(library)) {
             out += token(library);
         } else if (flavor == LinkIntentFlavor::PeMsvc) {
             out += token(library + ".lib");
@@ -2908,8 +2933,10 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             // What the dependencies state of their libraries, as on a driver's
             // line (design 2026-12-25, M15). No run path: the image's loader
             // has none to read.
+            auto intent = plan.linkIntent;
+            intent.libraries = libraries_at_hand(plan, linkWords);
             f.ld  = words(p.fields.link.flags.value) + words(p.flags.ldflags)
-                  + render_link_intent_flags(plan.linkIntent, LinkIntentFlavor::ElfLinker, false)
+                  + render_link_intent_flags(intent, LinkIntentFlavor::ElfLinker, false)
                   + user_ldflags;
             // The row's emulation first, as for a bare-metal row (E1).
             if (auto spec = mcpp::freestanding::hosted_spec(plan.toolchain.targetTriple))

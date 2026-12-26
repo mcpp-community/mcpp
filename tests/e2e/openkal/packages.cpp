@@ -133,6 +133,11 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         r = app.mcpp({"run", "--target", target});
         expect(fatal(e2e::succeeded(r))) << "the image did not link or run\n" << s::text(r);
         expect(e2e::contains(s::text(r), "linked: 5 9")) << s::text(r);
+        // A name that no package holds is a library of the system's, and an image has none: `-lm` was not found.
+        app.write("mcpp.toml", s::read_file(app.at("mcpp.toml")) + "\n[runtime]\nlibraries = [\"m\", \"pthread\"]\n");
+        r = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "a library of the system was asked of an image's link\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "linked: 5 9")) << s::text(r);
     };
 
     "1201 a packed library names no layer the platform supplies"_test[s::llvm] = [] {

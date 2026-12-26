@@ -342,6 +342,12 @@ E2E requests{"requests", s::home_fixture, [] {
         r = p.mcpp({"run"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1 row 1")) << s::text(r);
+        // The row's own toolchain stands over `[toolchain]', and is asked before the target is: the row was
+        // looked up for the target of the toolchain it replaces, and the build was musl's.
+        p.write("mcpp.toml", app + std::format("\n[toolchain]\nlinux = \"{}\"\n\n[target.x86_64-linux-gnu]\ntoolchain = \"gcc@{}\"\n", musl, s::gcc_version()));
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "musl: app 0 dep 0 told 0")) << s::text(r);
         // A library package made by that toolchain links with it: its words are the target's.
         r = dep.mcpp({"pack", "dep", "--toolchain", musl, "--pkg-format", "dir", "-o", (tmp / "pkg").string()});
         expect(fatal(e2e::succeeded(r))) << s::text(r);

@@ -642,30 +642,30 @@ struct TargetOverrideCtx {
     std::string chosenPlatform;
 };
 
-// The body of the `apply_target_section` closure the single-function version
-// of this step captured. Used at two points -- an explicit `[target.<triple>]`
-// section for the resolved request, and the host's own row on a build with no
-// `--target` -- so it is a named helper rather than a per-call closure.
-static void step1_apply_target_section(PrepareState& state,
-                                        const mcpp::manifest::TargetEntry& e) {
-    if (!e.toolchain.empty() && state.tcFromCommandLine && !state.tcFromConsumer
-        && state.tcSpec && *state.tcSpec != e.toolchain)
+// The toolchain a `[target.<triple>]` row states, over `[toolchain]` and the machine's default. A toolchain of this
+// invocation (`--toolchain`, a consumer's decision for a host tool) stays, and is said to replace the row's.
+static void step1_take_row_toolchain(PrepareState& state, const mcpp::manifest::TargetEntry& e) {
+    if (e.toolchain.empty()) return;
+    if (state.tcFromCommandLine && !state.tcFromConsumer && state.tcSpec && *state.tcSpec != e.toolchain)
         mcpp::diag::warning("toolchain/override", std::format(
             "--toolchain {} replaces {} declared at [target.{}].toolchain ({})",
             *state.tcSpec, e.toolchain, state.overrides.target_triple.empty()
                 ? std::string(mcpp::toolchain::triple::host_triple().str())
                 : state.overrides.target_triple,
             state.m->sourcePath.filename().string()));
-    if (!e.toolchain.empty() && !state.tcFromCommandLine && !state.tcFromConsumer) {
-        // A CROSS TARGET'S SECTION NAMES THE TARGET'S COMPILER, NOT THE HOST'S:
-        // the spec it replaced is what the build program resolves, as a row's
-        // pin's is (`[target.x86_64-linux-musl] toolchain = "gcc@16.1.0"` on a
-        // Windows host whose `[toolchain] windows` is llvm).
-        if (!state.overrides.target_triple.empty() && state.tcSpec && *state.tcSpec != e.toolchain)
-            state.hostSpecBeforeRowPin = *state.tcSpec;
-        state.tcSpec   = e.toolchain;
-        state.tcOrigin = TcOrigin::TargetSection;
-    }
+    if (state.tcFromCommandLine || state.tcFromConsumer) return;
+    // A CROSS TARGET'S SECTION NAMES THE TARGET'S COMPILER, NOT THE HOST'S:
+    // the spec it replaced is what the build program resolves, as a row's
+    // pin's is (`[target.x86_64-linux-musl] toolchain = "gcc@16.1.0"` on a
+    // Windows host whose `[toolchain] windows` is llvm).
+    if (!state.overrides.target_triple.empty() && state.tcSpec && *state.tcSpec != e.toolchain)
+        state.hostSpecBeforeRowPin = *state.tcSpec;
+    state.tcSpec   = e.toolchain;
+    state.tcOrigin = TcOrigin::TargetSection;
+}
+
+// What a row states of the build beside its toolchain.
+static void step1_apply_row_keys(PrepareState& state, const mcpp::manifest::TargetEntry& e) {
     if (!e.linkage.empty()) state.m->buildConfig.linkage = e.linkage;
     // #336: a per-target C++ runtime contract overrides the project
     // default, so "self-contained everywhere except this triple" is
@@ -679,9 +679,7 @@ static void step1_apply_target_section(PrepareState& state,
 static void step1_row_is_of(PrepareState& state, const mcpp::toolchain::triple::Triple& named,
                             const mcpp::toolchain::triple::Triple& own) {
     if (const auto* of = find_target_entry(*state.m, own)) {
-        auto read = *of;
-        read.toolchain.clear();
-        step1_apply_target_section(state, read);
+        step1_apply_row_keys(state, *of);
     } else if (const auto* row = find_target_entry(*state.m, named)) {
         state.m->targetOverrides.emplace(own.str(), *row);
     }
@@ -1190,7 +1188,10 @@ step1_capture_display_and_canonicalize(PrepareState& state, TargetOverrideCtx& c
     // target/ output directory all see one spelling.
     if (ctx.parsed) state.overrides.target_triple = ctx.parsed->str();
 
-    if (ctx.hasExplicitSection) step1_apply_target_section(state, *ctx.sectionEntry);
+    if (ctx.hasExplicitSection) {
+        step1_take_row_toolchain(state, *ctx.sectionEntry);
+        step1_apply_row_keys(state, *ctx.sectionEntry);
+    }
 }
 
 static std::expected<void, std::string>
@@ -1389,6 +1390,22 @@ step1_target_row_pin_and_capability_check(PrepareState& state, TargetOverrideCtx
     return {};
 }
 
+// The row of a build that requests no target. THIS MACHINE'S ROW IS ASKED FOR THE TOOLCHAIN FIRST, as a requested
+// triple's is: `[target.x86_64-linux-gnu] toolchain = "gcc@16"` stands over `[toolchain] linux = "gcc@16-musl"` and
+// over the machine's default. What the toolchain so chosen builds for is the target, and that target's row the one read.
+static void step1_host_build_row(PrepareState& state) {
+    const auto host = mcpp::toolchain::triple::host_triple();
+    const auto* machine = find_target_entry(*state.m, host);
+    if (machine) step1_take_row_toolchain(state, *machine);
+    if (machine && state.tcOrigin == TcOrigin::TargetSection) {
+        step1_apply_row_keys(state, *machine);
+        if (const auto own = toolchain_target(state); own && own->str() != host.str())
+            step1_row_is_of(state, host, *own);
+    } else if (const auto* row = find_target_entry(*state.m, target_of(state))) {
+        step1_apply_row_keys(state, *row);
+    }
+}
+
 static std::expected<void, std::string> step1_target_and_static_overrides(PrepareState& state) {
     // ─── --target / --static overrides ──────────────────────────────────
     // Target-axis default resolution when no --target flag was passed:
@@ -1434,14 +1451,8 @@ static std::expected<void, std::string> step1_target_and_static_overrides(Prepar
     // The triple is not written into `state.overrides.target_triple`: that would make
     // the host build a target build and turn the row's env segment into a
     // requested C library.
-    // A toolchain of one target reads that target's row, whose own `toolchain` it stands in place of.
-    else if (auto* row = find_target_entry(*state.m, target_of(state))) {
-        const auto named = target_of(state);
-        auto read = *row;
-        if (toolchain_target(state)) read.toolchain.clear();
-        step1_apply_target_section(state, read);
-        if (const auto own = toolchain_target(state); own && own->str() != named.str())
-            step1_row_is_of(state, named, *own);
+    else {
+        step1_host_build_row(state);
     }
     if (state.overrides.force_static) state.m->buildConfig.linkage = "static";
 

@@ -425,7 +425,7 @@ std::expected<void, std::string> check_engine_floors(const PrepareState& state,
             ? m.package.name : m.package.namespace_ + "." + m.package.name;
         return std::unexpected(std::format(
             "package '{}' ({}) requires mcpp >= {}; this is mcpp {}.\n"
-            "       help: pin \"mcpp\": \"{}\" (or newer) in .xlings.json and run "  // provider-boundary-ok: the project file a person edits to pin mcpp
+            "       help: pin mcpp \"{}\" (or newer) in the project's xlings.toml or .xlings.json and run "  // provider-boundary-ok: the project file a person edits to pin mcpp
             "`xlings install`, or run `xlings install mcpp@{}`",
             who, where, m.package.mcppFloor, mcpp::MCPP_VERSION,
             m.package.mcppFloor, m.package.mcppFloor));

@@ -360,7 +360,10 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **A direct link takes the dependencies' statements** (2026.12.26.1+). With
   `driver = "lld"`, a dependency's `[build] ldflags` (`-Wl,` written as the
   words it carries), `link_library_dirs` and `libraries` reach the `ld.lld`
-  line. No run-time search path is written.
+  line. No run-time search path is written. A name in `libraries` that no
+  directory of the graph holds is a library of the system, which an artifact
+  linked so has none of, and is left out: its C library holds what `m` and
+  `pthread` name.
 - **Images that packages carry** (2026.12.26.1+). A shared image that a
   dependency's link statement names, with the suffix of `shared`, is part of
   `{needed}`; with `driver = "lld"` it is also placed beside the programs.

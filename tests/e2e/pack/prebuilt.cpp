@@ -242,7 +242,7 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         const auto manifest = s::read_file(out / "mcpp.toml");
         expect(e2e::contains(manifest, "provides  = [\"textual\"]\nexclusive = [\"textual\"]\n")) << manifest;
 
-        const auto uses = [&](std::string_view name, std::string_view dependency) {
+        const auto app_of = [&](std::string_view name, std::string_view dependency) {
             s::project app{f.tmp / name, {
                 {"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[indices]\n"
                                           "compat = {{ path = \"../index\" }}\n\n[features]\ndefault = [\"speak\"]\n"
@@ -250,7 +250,10 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
                                           "main = \"src/main.c\"\n\n[dependencies]\n{}\n", dependency)},
                 {"src/main.c", "int lexer_value(void);\nint main(void) { return lexer_value() == 7 ? 0 : 1; }\n"}}};
             add_sources(app);
-            const auto r = app.mcpp({"run"}, f.options());
+            return app;
+        };
+        const auto uses = [&](std::string_view name, std::string_view dependency) {
+            const auto r = app_of(name, dependency).mcpp({"run"}, f.options());
             expect(fatal(e2e::succeeded(r))) << name << "\n" << s::text(r);
             return s::text(r);
         };
@@ -260,6 +263,17 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         uses("itself", std::format("compat.lexer = {{ path = \"{}\" }}", out.generic_string()));
         const auto program = uses("program", "compat.lexer = { version = \"1.0.0\", try-prebuilt = true, tools = [\"textgen\"] }");
         expect(s::has_line(program, R"(Source lexer 1\.0\.0  this build takes its program 'textgen'$)")) << program;
+
+        // The tools it names: one for a run is asked for, as with the source, and one for its build is not.
+        for (const std::string when : {"build", "run"}) {
+            const auto app = app_of("tool-" + when, "compat.lexer = { version = \"1.0.0\", try-prebuilt = true }");
+            const std::string source = ".mcpp/.xlings/data/xpkgs/compat.lexer/1.0.0/mcpp.toml";
+            app.write(source, s::read_file(app.at(source))
+                      + std::format("\n[xlings.dependencies]\n\"xim:no-such-tool\" = {{ version = \"1.0.0\", when = \"{}\" }}\n", when));
+            const auto r = app.mcpp({"run"}, f.options({{"MCPP_OFFLINE", "1"}}));
+            expect(eq(r.status == 0, when == "build")) << when << "\n" << s::text(r);
+            expect(eq(s::text(r).contains("no-such-tool"), when == "run")) << when << "\n" << s::text(r);
+        }
     };
 
     "a cross build takes the library package of the target's system"_test[s::gcc][s::fresh_sandbox][aarch64_musl] = [] {

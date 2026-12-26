@@ -116,9 +116,15 @@ fi
 # (d) …and does not go back unnoticed. The pin written with a new file came from a stale one in the
 #     working tree once: every job then builds the tree by a release from before the ones it needs, and
 #     what reads the pin elsewhere (the AUR package built from source) finds no files of it. A pin lowered
-#     on purpose says why beside it (`# lowered: <reason>`). Read where this clone has the base branch.
+#     on purpose says why beside it (`# lowered: <reason>`). A pull request's checkout is one commit deep
+#     and has no other branch, so the base is fetched there; elsewhere it is read where the clone has it.
 v_base=
-if base=$(git rev-parse --verify -q "origin/${GITHUB_BASE_REF:-main}"); then
+base=$(git rev-parse --verify -q "origin/${GITHUB_BASE_REF:-main}")
+if [ -z "$base" ] && [ -n "${GITHUB_BASE_REF:-}" ]; then
+  if git fetch -q --depth=1 origin "$GITHUB_BASE_REF"; then base=$(git rev-parse --verify -q FETCH_HEAD)
+  else bad "the base branch '$GITHUB_BASE_REF' cannot be read: whether the bootstrap pin goes back is not known"; fi
+fi
+if [ -n "$base" ]; then
   there=$(mktemp -d)
   for f in xlings.toml .xlings.json; do git show "$base:$f" > "$there/$f" 2>/dev/null || rm -f "$there/$f"; done
   v_base=$(bash .github/tools/pinned_mcpp.sh "$there")

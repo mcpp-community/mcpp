@@ -128,7 +128,8 @@ A project that uses a package is given what one that uses the source is given:
 
 What a library package has no place for is named by the pack
 (`pack/statement-not-carried`): the requirements of the machine and the files to
-place in `[runtime]`, and the capabilities a feature requires. A project that
+place in `[runtime]`, the tools of a run (`when = "run"` in
+`[xlings.dependencies]`), and the capabilities a feature requires. A project that
 takes the package by `try-prebuilt` has them from the source's index entry.
 
 The manifest also states, in `[distribution]`, what the package was made from

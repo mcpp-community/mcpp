@@ -201,7 +201,7 @@ std::expected<void, std::string> use_interfaces(PrepareState& state, const std::
         m.dependencies[item.name] = item.spec;
         state.platformInjected.insert(mcpp::pm::compat::qualified_name(item.spec.namespace_, item.spec.shortName));
         state.worklist.push_back(std::move(item));
-        if (auto r = replace_package(state, i, package.root, std::move(m)); !r) return r;
+        if (auto r = replace_package(state, i, package.root, std::move(m), PackageCode::InImages); !r) return r;
     }
     return {};
 }

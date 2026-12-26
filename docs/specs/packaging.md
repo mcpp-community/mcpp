@@ -467,7 +467,7 @@ clang 在 `__FILE__` 中保留它拼接包含路径时用的 `\`,其映像不同
   `[target.<sel>.runtime]`。
 - **在依赖图中的陈述。** `[package]` 的 `provides`、`exclusive` 与 `requires` 写入清单,已启用 feature 的 `provides` 一并计入;
   各腿不同的只写各腿都有的,`provides` 中的层(`mcpp:`)不写入:层由平台或以源码使用的包供给。feature 的 `requires`、`[runtime]`
-  中对运行时的要求与要放置的文件不写入。没有写入的由打包以 `pack/statement-not-carried` 逐一指明;经 `try-prebuilt` 取用时它们由源码条目给出(§4.11)。
+  中对运行时的要求与要放置的文件、`[xlings.dependencies]` 中运行时的工具(`when = "run"`)不写入。没有写入的由打包以 `pack/statement-not-carried` 逐一指明;经 `try-prebuilt` 取用时它们由源码条目给出(§4.11)。
 - **宏。** 接口宏(SPEC-004 的 `[defines]`,`scope = "interface"`)以制作时的值写为该声明的缺省值,整数另以
   `min`、`max` 固定;某条腿取值不同时以 `[target.<sel>.defines]` 写出该腿的值。使用分发包的构建对这些宏总是给出
   `-D`:包中头文件的缺省值仍是源码的。
@@ -549,7 +549,8 @@ compilers    = ["gcc", "clang"]
 有一条不成立时,直接取用的库包(以 `path`、`git` 或索引)被拒绝,诊断在标签的比较之后写出这一条。
 
 **图中的包。** 以接口使用的包在图中换为它的 `sources` 与 `modules`,头文件目录为 `interface.include_dirs`;包的 `include_dirs`、
-库文件、链接陈述与 `[target.<sel>]` 表**禁止**取用,接口宏取镜像腿的值。`carrier` 作为该包的一个依赖解析,与只由它引入的包一起
+库文件、链接陈述与 `[target.<sel>]` 表**禁止**取用,接口宏取镜像腿的值。镜像的代码对层(`requires` 中的 `mcpp:` 项)、ABI、
+openkal 的接口与机器的要求在镜像自己的目标上满足,**不得**向使用方提出。`carrier` 作为该包的一个依赖解析,与只由它引入的包一起
 写入 `mcpp.lock`,`origin = "platform"`。各接口的摘要(§4.8 `role = "interface"`)在使用之前核对。
 
 **运行时。** 镜像所需、而以接口使用的各包都没有的共享库,取自镜像目标的基座包(SPEC-002 §2.5.1),即其 `[[runtime.artifacts]]`
@@ -602,7 +603,8 @@ mcpp 忽略该键。实现为构建目标所在的系统取得该包的文件,�
 接近的原因。
 
 **取用。** 该包以库包的接口与链接陈述代替其编译单元;名字、版本、来源与锁文件仍是源码条目的,它对自己在依赖图中位置的陈述
-亦然:feature 及其宏,`provides`、`exclusive`、`requires`,以及 `[runtime]` 中对运行时的要求。它的依赖按同一规则各自决定;库包的 `[dependencies]` 未列出、又没有其他使用者的依赖不编译。
+亦然:feature 及其宏,`provides`、`exclusive`、`requires`,`[runtime]` 中对运行时的要求,以及 `[xlings.dependencies]` 中
+不限于构建(`when = "build"`)的工具。它的依赖按同一规则各自决定;库包的 `[dependencies]` 未列出、又没有其他使用者的依赖不编译。
 
 **链接产物的检查。** 有 `[distribution]` 的库包,无论经 `try-prebuilt` 还是以 `path`、`git`、索引直接取得,链接的产物
 按其所在腿的 `requires` 判断,不再比较 `abi` 标签中的编译器、C++ 标准与标准库的版本;标准库本身仍须相同(§4.8)。

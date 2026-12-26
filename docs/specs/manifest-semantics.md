@@ -95,7 +95,8 @@
 以名称陈述,Windows 上的 GCC 是 MinGW-w64,目标为 `windows-gnu`(载荷的 `builds-for`)。以路径给出的工具链与
 本机已有的编译器在探测之前不陈述目标,条件依赖它时**必须**写出 `--target`。`[target.<三元组>]` 的行、
 构建程序的 `mcpp::target_*()`、安装钩子的 `MCPP_TARGET*` 与包的腿名取同一个目标;工具链自己的目标不算请求,
-`MCPP_TARGET_REQUESTED` 为空,该行的 `toolchain` 不生效。本机的行以 `toolchain` 指名一个有自己目标的工具链时
+`MCPP_TARGET_REQUESTED` 为空,该行的 `toolchain` 不生效。没有请求目标时本机的行所写的 `toolchain` 最先取用,与请求该
+目标时一样代替 `[toolchain]` 与配置的默认,`--toolchain` 除外;目标由这样选定的工具链决定。它指名一个有自己目标的工具链时
 (`[target.x86_64-linux-gnu] toolchain = "gcc@16.1.0-musl"`),工程以这一行陈述本机的构建属于那个目标:该行的其他键与
 写在它之下的条件表(`[target.x86_64-linux-gnu.build]`)仍属于本次构建,那个目标自己的行在其后生效。
 

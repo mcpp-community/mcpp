@@ -12,7 +12,8 @@
 # it and it answers the version, and placed in an xlings store it reads its channel as xlings. With
 # CANDIDATE_NETWORK_DIR, a directory on a network volume, a project there builds and runs, and the
 # bundle installed there builds it as well. A dependency from a git repository is read by the image
-# itself. On Windows a toolchain named by a path outside every store is probed to its end (mcpp#1120).
+# itself. The okb runs under the earliest runner a home may have, to its end. On Windows a toolchain
+# named by a path outside every store is probed to its end (mcpp#1120).
 set -euo pipefail
 fail() { echo "candidate: $*" >&2; exit 1; }
 
@@ -209,6 +210,50 @@ runner="$prefix/libexec/okrun/$os-$arch/okrun$exe"
 got=$("$runner" "$okb" --version)
 [[ "$got" == "mcpp $version" ]] || fail "the okb answers '$got', not 'mcpp $version'"
 echo "candidate: the okb runs on $os-$arch"
+
+# THE RUNNER A HOME HAS IS NOT THE ONE THE BUNDLE CARRIES. The entry a package manager placed runs the next
+# release's okb too, and stays while it is no older than the engine accepts (`floor` of okrun in its data).
+# Under that one the okb answers, ENDS, and builds a project. An image of this release asked for a later runner
+# through a library that names `dlopen`, and did not end under any before 0.10.0 (openkal-musl 0.32.0): the
+# bundle's own runner shows neither.
+within() {   # within <seconds> <log> <command...>: the command's status, 124 where it did not end
+  local limit=$1 log=$2 at i; shift 2
+  "$@" > "$log" 2>&1 < /dev/null & at=$!
+  for ((i = 0; i < limit * 10; ++i)); do kill -0 "$at" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$at" 2>/dev/null; then kill -KILL "$at"; wait "$at" 2>/dev/null; return 124; fi
+  wait "$at"
+}
+floor=$(awk '/^\[\[/ { of = "" } /^of *=/ { of = $3 } of == "\"okrun\"" && /^floor *=/ { gsub(/"/, "", $3); print $3 }' \
+        "$(dirname "$0")/../../modules/toolchain-model/data/builtin.toml")
+[[ -n "$floor" ]] || fail "the engine's data states no floor for okrun"
+archive="okrun-$floor-$os-$arch.zip"
+if [[ "$os-$arch" == macos-x86_64 ]]; then
+  echo "candidate: okrun $floor was not published for $os-$arch"
+else
+  curl -fsSL --retry 5 --retry-all-errors -o "$work/$archive" \
+    "https://github.com/openkal-org/openkal-image/releases/download/$floor/$archive" || fail "$archive cannot be fetched"
+  mkdir -p "$work/earliest"
+  if [[ "$os" == windows ]]; then
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "Expand-Archive -LiteralPath '$(cygpath -w "$work/$archive")' -DestinationPath '$(cygpath -w "$work/earliest")'"
+  else
+    unzip -q "$work/$archive" -d "$work/earliest"
+  fi
+  earliest=$(find "$work/earliest" -type f -name "okrun$exe" | head -1)
+  [[ -n "$earliest" ]] || fail "$archive holds no okrun"
+  chmod +x "$earliest"
+  image="$(cd "$assets" && pwd)/mcpp-$version.okb"
+  rc=0; within 60 "$work/earliest.log" "$earliest" "$image" --version || rc=$?
+  [[ $rc == 0 && "$(tr -d '\r' < "$work/earliest.log")" == "mcpp $version" ]] \
+    || { cat "$work/earliest.log"; fail "okrun $floor, which a home may have, does not run the okb to its end (exit $rc)"; }
+  if [[ $builds == 1 ]]; then
+    rm -rf "$project/target"
+    rc=0; ( cd "$project" && within 900 "$work/earliest-run.log" env MCPP_HOME="$home" "$earliest" "$image" run ) || rc=$?
+    [[ $rc == 0 ]] && grep -q 'hello from the candidate' "$work/earliest-run.log" \
+      || { cat "$work/earliest-run.log"; fail "the okb under okrun $floor did not build and run the project (exit $rc)"; }
+  fi
+  echo "candidate: the okb runs to its end under okrun $floor, the earliest a home may have"
+fi
 
 # The okb where xlings places it: `self update` and the notice of a newer release read the channel
 # from the program's own path (design 2026-12-18 §5.15), which for an image is the file the runner
