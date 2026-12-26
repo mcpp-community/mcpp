@@ -304,3 +304,11 @@ UTest the_last_definition_holds_on_request{"Toml/TheLastDefinitionHoldsOnRequest
     if (auto&& failed = expect(fatal(d.has_value())); !failed) failed << d.error().message;
     expect(eq(d->get_int("a").value_or(0), 2));
 }};
+
+UTest a_fractional_number_is_read_as_a_double{"Toml/AFractionalNumberIsReadAsADouble", [] {
+    auto d = t::parse("high = 0.90\nlow = 0.8\nwhole = 1\n");
+    if (auto&& failed = expect(fatal(d.has_value())); !failed) failed << d.error().message;
+    expect(eq(d->get_double("high").value_or(0.0), 0.9));
+    expect(eq(d->get_double("low").value_or(0.0), 0.8));
+    expect(!d->get_double("whole")) << "an integer is not a double";
+}};

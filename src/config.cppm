@@ -699,6 +699,13 @@ search_ttl_seconds = 3600
 # After a build, at most once a day, the build cache's entries (packages,
 # std modules, host tools) unused for this many days are removed. 0 keeps all.
 unused_days = 30
+# Capacity budget for the build cache's non-std entries. After a build, at
+# most once a day, entries are collected when their total passes
+# high_watermark * max_size, down to low_watermark * max_size. Std modules are
+# kept. max_size = 0 turns the budget off.
+max_size = "20GiB"
+high_watermark = 0.90
+low_watermark = 0.80
 
 [build]
 default_jobs    = 0

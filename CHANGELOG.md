@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- Build-cache payloads are stored once by content under `build-cache/v1/blobs/` and linked
+  into the entries that hold them; `mcpp cache dedup` shares bytes written before blobs existed.
+- `[cache] max_size` (default `"20GiB"`), `high_watermark` (0.90) and `low_watermark` (0.80)
+  bound the non-`std` cache after builds; entries of another toolchain generation and
+  incomplete entries are collected first.
+- `mcpp cache stats` reports logical and physical occupancy, deduplication savings, entries by
+  kind and toolchain generation, and reclaimable entries; `mcpp cache explain` shows how one
+  entry is addressed, what it was built from and its toolchain generation.
+
 ### Changed
 
 - `mcpp test` compiles the sources of a package's active features, as `mcpp build` does. It also compiled those of an

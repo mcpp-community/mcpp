@@ -44,11 +44,12 @@ using Array = std::vector<Value>;
 
 class Value {
 public:
-    enum class Kind { Null, String, Int, Bool, Array, Table };
+    enum class Kind { Null, String, Int, Double, Bool, Array, Table };
 
     Value() = default;
     Value(std::string s) : kind_(Kind::String), str_(std::move(s)) {}
     Value(std::int64_t i) : kind_(Kind::Int), int_(i) {}
+    Value(double d) : kind_(Kind::Double), dbl_(d) {}
     Value(bool b) : kind_(Kind::Bool), bool_(b) {}
     Value(Array a) : kind_(Kind::Array), arr_(std::make_shared<Array>(std::move(a))) {}
     Value(Table t) : kind_(Kind::Table), tab_(std::make_shared<Table>(std::move(t))) {}
@@ -56,6 +57,7 @@ public:
     Kind kind() const { return kind_; }
     bool is_string() const { return kind_ == Kind::String; }
     bool is_int()    const { return kind_ == Kind::Int; }
+    bool is_double() const { return kind_ == Kind::Double; }
     bool is_bool()   const { return kind_ == Kind::Bool; }
     bool is_array()  const { return kind_ == Kind::Array; }
     bool is_table()  const { return kind_ == Kind::Table; }
@@ -63,6 +65,7 @@ public:
 
     const std::string&  as_string() const { return str_; }
     std::int64_t        as_int()    const { return int_; }
+    double              as_double() const { return dbl_; }
     bool                as_bool()   const { return bool_; }
     const Array&        as_array()  const { return *arr_; }
     Array&              as_array()        { return *arr_; }
@@ -75,6 +78,7 @@ private:
     Kind                            kind_ = Kind::Null;
     std::string                     str_;
     std::int64_t                    int_  = 0;
+    double                          dbl_  = 0;
     bool                            bool_ = false;
     std::shared_ptr<Array>          arr_;
     std::shared_ptr<Table>          tab_;
@@ -109,6 +113,7 @@ public:
     bool                                  contains(std::string_view dotted_path) const { return get(dotted_path) != nullptr; }
     std::optional<std::string>            get_string(std::string_view path) const;
     std::optional<std::int64_t>           get_int(std::string_view path) const;
+    std::optional<double>                 get_double(std::string_view path) const;
     std::optional<bool>                   get_bool(std::string_view path) const;
     std::optional<std::vector<std::string>> get_string_array(std::string_view path) const;
     const Table*                          get_table(std::string_view path) const;
@@ -484,11 +489,38 @@ inline std::expected<Value, ParseError> read_value(Lexer& L) {
             if (L.peek() != '_') buf.push_back(L.peek());
             L.advance();
         }
-        try {
-            v = Value{static_cast<std::int64_t>(std::stoll(buf))};
-        } catch (...) {
-            return std::unexpected(ParseError{
-                std::format("invalid integer '{}'", buf), pos});
+        bool fractional = false;
+        if (!L.eof() && L.peek() == '.') {
+            fractional = true;
+            buf.push_back('.'); L.advance();
+            while (!L.eof() && (std::isdigit(static_cast<unsigned char>(L.peek())) || L.peek() == '_')) {
+                if (L.peek() != '_') buf.push_back(L.peek());
+                L.advance();
+            }
+        }
+        if (!L.eof() && (L.peek() == 'e' || L.peek() == 'E')) {
+            fractional = true;
+            buf.push_back(L.peek()); L.advance();
+            if (!L.eof() && (L.peek() == '+' || L.peek() == '-')) { buf.push_back(L.peek()); L.advance(); }
+            while (!L.eof() && (std::isdigit(static_cast<unsigned char>(L.peek())) || L.peek() == '_')) {
+                if (L.peek() != '_') buf.push_back(L.peek());
+                L.advance();
+            }
+        }
+        if (fractional) {
+            try {
+                v = Value{std::stod(buf)};
+            } catch (...) {
+                return std::unexpected(ParseError{
+                    std::format("invalid number '{}'", buf), pos});
+            }
+        } else {
+            try {
+                v = Value{static_cast<std::int64_t>(std::stoll(buf))};
+            } catch (...) {
+                return std::unexpected(ParseError{
+                    std::format("invalid integer '{}'", buf), pos});
+            }
         }
     } else {
         return std::unexpected(ParseError{
@@ -608,6 +640,12 @@ std::optional<std::int64_t> Document::get_int(std::string_view path) const {
     auto* v = get(path);
     if (!v || !v->is_int()) return std::nullopt;
     return v->as_int();
+}
+
+std::optional<double> Document::get_double(std::string_view path) const {
+    auto* v = get(path);
+    if (!v || !v->is_double()) return std::nullopt;
+    return v->as_double();
 }
 
 std::optional<bool> Document::get_bool(std::string_view path) const {
@@ -851,6 +889,12 @@ inline std::string render_value(const Value& v) {
     switch (v.kind()) {
         case Value::Kind::String: return escape_string(v.as_string());
         case Value::Kind::Int:    return std::to_string(v.as_int());
+        case Value::Kind::Double: {
+            std::ostringstream out;
+            out.precision(15);
+            out << v.as_double();
+            return out.str();
+        }
         case Value::Kind::Bool:   return v.as_bool() ? "true" : "false";
         case Value::Kind::Table:  return render_inline_table(v.as_table());
         case Value::Kind::Array: {

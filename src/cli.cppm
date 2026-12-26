@@ -1045,7 +1045,23 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                 .action(cmd_cache_clean))
             .subcommand(cl::App("verify")
                 .description("Check the entries against their files")
-                .action(cmd_cache_verify)))
+                .action(cmd_cache_verify))
+            .subcommand(cl::App("stats")
+                .description("Report occupancy, deduplication and reclaimable entries")
+                .option(cl::Option("json").level(cl::Level::more)
+                    .help("Print the JSON payload"))
+                .option(cl::Option("format").takes_value().value_name("json")
+                    .help("Print the JSON envelope (docs/50)"))
+                .action(cmd_cache_stats))
+            .subcommand(cl::App("explain")
+                .description("Show how one entry was addressed and what it depends on")
+                .arg(cl::Arg("key").help("<key> | <pkg>@<ver>").required())
+                .action(cmd_cache_explain))
+            .subcommand(cl::App("dedup")
+                .description("Share identical payload bytes through content blobs")
+                .option(cl::Option("dry-run")
+                    .help("Say what would be deduplicated, and change nothing"))
+                .action(cmd_cache_dedup)))
         .subcommand(cl::App("self").group("Machine")
             .description("Configure and diagnose mcpp")
             .example("mcpp self doctor")
@@ -2064,6 +2080,7 @@ int run(int argc, char** argv) {
             {"self config",    {}},
             {"xpkg parse",     {}},
             {"cache list",     {}},
+            {"cache stats",    {}},
             {"toolchain list", {}},
             // `why toolchain` DECLARES MORE THAN IT USUALLY DOES, AND THAT
             // IS THE CORRECT DIRECTION.

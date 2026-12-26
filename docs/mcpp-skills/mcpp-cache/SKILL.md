@@ -14,12 +14,20 @@ and host tools, shared by every project of the home.
 mcpp cache dir
 mcpp cache list
 mcpp cache info mcpplibs.cmdline
+mcpp cache stats
+mcpp cache explain mcpplibs.cmdline
+mcpp cache dedup --dry-run
 mcpp cache gc --max-size 5GiB
 mcpp cache gc --older-than 30d --dry-run
 mcpp cache prune --older-than 30d
 mcpp cache clean --all
 mcpp cache verify
 ```
+
+Identical payload bytes are stored once under `build-cache/v1/blobs/` and linked
+into the entries that hold them. After a build, entries unused for
+`[cache] unused_days` or above the `[cache] max_size` watermarks are collected
+(defaults `"20GiB"`, `0.90`, `0.80`).
 
 ## Reads, writes, network
 

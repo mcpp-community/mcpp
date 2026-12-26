@@ -161,6 +161,7 @@ private:
 module :private;
 
 import mcpp.toolchain.fingerprint;
+import mcpp.libs.blob_store;
 import mcpp.libs.copy;
 import mcpp.libs.entry_sizes;
 
@@ -686,7 +687,27 @@ void Cache::keep(const Unit& u) {
         dwo.replace_extension(".dwo");
         if (fs::exists(dwo, ec)) ec = mcpp::libs::copy::file(dwo, staging / "dwo"), ok = !ec;
     }
-    if (ok) mcpp::libs::entry_sizes::state(staging, std::vector<std::string>{"object", "bmi", "depfile", "dwo"});
+    // The toolchain generation, for `mcpp cache stats` and collection (mcpp#1153). The
+    // compiler's command name and the toolchain's packaging word are what the key folds in.
+    if (ok) {
+        std::string generation = u.argv.front();
+        for (const auto& r : revisions_)
+            if (r.payload.empty()) { generation += '\x1f'; generation += r.word; }
+        const auto word = mcpp::toolchain::hash_string(generation);
+        ok = static_cast<bool>(std::ofstream(staging / "meta.json", std::ios::binary)
+                               << std::format("{{\"toolchain\":\"{}\"}}\n", word));
+    }
+    if (ok) {
+        // One blob per content, shared with the package and std caches (mcpp#1153).
+        std::vector<std::string> payloads;
+        for (const auto* name : {"object", "bmi", "depfile", "dwo"}) {
+            std::error_code existsEc;
+            if (fs::exists(staging / name, existsEc)) payloads.emplace_back(name);
+        }
+        const auto root = dir_.parent_path();
+        mcpp::libs::blob_store::link_entry(root, staging, payloads);
+        mcpp::libs::entry_sizes::state(staging, std::vector<std::string>{"object", "bmi", "depfile", "dwo"});
+    }
     // Published whole by one rename; a compile of the same key that got there first wins.
     if (ok) fs::rename(staging, entry / name, ec);
     if (!ok || ec) fs::remove_all(staging, ec);

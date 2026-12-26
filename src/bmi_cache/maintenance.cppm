@@ -101,14 +101,30 @@ export void collect_unused_entries();
 // `mcpp cache verify` — entry.json against the disk, for every entry.
 export int cache_verify();
 
+// `mcpp cache stats [--json] [--format json]` — logical and physical
+// occupancy, deduplication savings, toolchain generations and what collection
+// would consider reclaimable (mcpp#1153).
+export nlohmann::json cache_stats_json();
+export int cache_stats(bool asJson);
+
+// `mcpp cache explain <key | pkg@ver>` — how one entry was addressed, what it
+// depends on and what it would cost to rebuild.
+export int cache_explain(const std::string& needle);
+
+// `mcpp cache dedup [--dry-run]` — link the payload files already in the cache
+// to their content blobs, reclaiming duplicates written before blobs existed.
+export int cache_dedup(bool dryRun);
+
 } // namespace mcpp::bmi_cache
 
 module :private;
 
 import mcpp.home;
 import mcpp.home.files;   // mark_used
+import mcpp.libs.blob_store;
 import mcpp.libs.entry_sizes;
 import mcpp.libs.toml;
+import mcpp.toolchain.fingerprint;   // hash_string
 import mcpp.ui;
 import mcpp.diag;
 import mcpplibs.os.fs;
@@ -221,15 +237,94 @@ std::filesystem::path tool_root()   { return mcpp::home::cache_root() / "tool"; 
 
 struct Entry {
     std::filesystem::path dir;
-    std::string           kind;        // "pkg" | "std" | "tool"
+    std::string           kind;        // "pkg" | "std" | "tool" | "unit" | ...
     std::string           label;       // "<index>/<pkg>@<ver>" | "std"
     std::string           key;
+    std::string           toolchain;   // generation word; empty when unknown
     std::uintmax_t        size = 0;
     std::int64_t          accessed = 0; // seconds since epoch; 0 = unknown
     std::size_t           fileCount = 0;
     bool                  complete = true;
     std::string           problem;
 };
+
+// The generation word for a package entry's `inputs.toolchain`, or its recorded
+// `toolchain` field. Entries written before the field existed derive the same
+// word from the inputs they do carry.
+std::string toolchain_of_inputs(const nlohmann::json& j) {
+    if (j.contains("toolchain") && j["toolchain"].is_string()) return j["toolchain"].get<std::string>();
+    if (!j.contains("inputs") || !j["inputs"].is_object()) return {};
+    const auto it = j["inputs"].find("toolchain");
+    if (it == j["inputs"].end() || !it->is_object()) return {};
+    return mcpp::toolchain::hash_string(it->dump());
+}
+
+std::string toolchain_of_std(const nlohmann::json& j) {
+    return mcpp::toolchain::hash_string(
+        j.value("compiler", std::string{}) + '\x1f' +
+        j.value("compiler_version", std::string{}) + '\x1f' +
+        j.value("driver_identity", std::string{}));
+}
+
+struct CacheSettings {
+    std::uintmax_t maxSize = 20ull * 1024 * 1024 * 1024;
+    double         highWatermark = 0.90;
+    double         lowWatermark = 0.80;
+    std::int64_t   unusedDays = 30;
+};
+
+CacheSettings cache_settings() {
+    CacheSettings s;
+    std::error_code ec;
+    const auto config = mcpp::home::root() / "config.toml";
+    if (!std::filesystem::exists(config, ec)) return s;
+    auto doc = mcpp::libs::toml::parse_file(config, {.duplicates = mcpp::libs::toml::Duplicates::last});
+    if (!doc) return s;
+    s.unusedDays = doc->get_int("cache.unused_days").value_or(s.unusedDays);
+    if (auto v = doc->get_string("cache.max_size")) {
+        if (auto n = parse_size(*v)) s.maxSize = *n;
+    } else if (auto n = doc->get_int("cache.max_size")) {
+        if (*n >= 0) s.maxSize = static_cast<std::uintmax_t>(*n);
+    }
+    if (auto v = doc->get_double("cache.high_watermark"); v && *v > 0.0 && *v <= 1.0)
+        s.highWatermark = *v;
+    if (auto v = doc->get_double("cache.low_watermark"); v && *v >= 0.0 && *v < s.highWatermark)
+        s.lowWatermark = *v;
+    return s;
+}
+
+// The most recently used toolchain generation of each kind. Collection protects
+// it: a fresh toolchain's entries are what the next build is about to read.
+std::map<std::string, std::string, std::less<>>
+newest_generations(const std::vector<Entry>& entries) {
+    std::map<std::string, std::string, std::less<>> out;
+    std::map<std::string, std::int64_t, std::less<>> when;
+    for (const auto& e : entries) {
+        if (e.toolchain.empty()) continue;
+        auto it = when.find(e.kind);
+        if (it == when.end() || e.accessed > it->second) {
+            when[e.kind] = e.accessed;
+            out[e.kind] = e.toolchain;
+        }
+    }
+    return out;
+}
+
+// Eviction order: incomplete entries first, then entries of another toolchain
+// generation, then the least recently used.
+int eviction_rank(const Entry& e, const std::map<std::string, std::string, std::less<>>& current) {
+    if (!e.complete) return 0;
+    const auto it = current.find(e.kind);
+    if (it != current.end() && (e.toolchain.empty() || it->second != e.toolchain)) return 1;
+    return 2;
+}
+
+// Whether collection should keep the entry: it belongs to the most recently
+// used toolchain generation of its kind.
+bool current_generation(const Entry& e, const std::map<std::string, std::string, std::less<>>& current) {
+    const auto it = current.find(e.kind);
+    return it != current.end() && !e.toolchain.empty() && it->second == e.toolchain;
+}
 
 std::optional<nlohmann::json> read_json(const std::filesystem::path& p) {
     std::ifstream is(p);
@@ -341,6 +436,7 @@ std::vector<Entry> walk_pkg_entries(bool verify = false) {
                     e.problem  = "no readable entry.json";
                 } else {
                     e.accessed = stamp_of(*j, "accessed");
+                    e.toolchain = toolchain_of_inputs(*j);
                     if (verify) check_pkg_files(e, *j);
                 }
                 // The later of the stamp an entry was written with and its
@@ -387,6 +483,7 @@ std::vector<Entry> walk_std_entries() {
                                   j->value("compiler_version", std::string{"?"}),
                                   j->value("cpp_standard", std::string{"?"}),
                                   j->value("stdlib", std::string{"?"}));
+            e.toolchain = toolchain_of_std(*j);
         }
         // A use sets the record's time (mcpp::home::mark_used).
         e.accessed = std::max(dir_mtime_seconds(e.dir), dir_mtime_seconds(e.dir / "std-module.json"));
@@ -421,6 +518,7 @@ std::vector<Entry> walk_tool_entries() {
                     e.accessed = dir_mtime_seconds(e.dir);
                 } else {
                     e.accessed = dir_mtime_seconds(e.dir / "entry.json");
+                    if (auto j = read_json(e.dir / "entry.json")) e.toolchain = toolchain_of_inputs(*j);
                 }
                 measure(e);
                 out.push_back(std::move(e));
@@ -552,6 +650,9 @@ std::vector<Entry> walk_unit_entries() {
         e.complete = std::filesystem::is_regular_file(e.dir / "manifest.tsv", fe);
         if (!e.complete) e.problem = "no manifest.tsv (an interrupted publication)";
         e.accessed = dir_mtime_seconds(e.complete ? e.dir / "manifest.tsv" : e.dir);
+        if (auto meta = read_json(e.dir / "meta.json"); meta && meta->contains("toolchain")
+            && (*meta)["toolchain"].is_string())
+            e.toolchain = (*meta)["toolchain"].get<std::string>();
         measure(e);
         out.push_back(std::move(e));
     }
@@ -822,9 +923,16 @@ int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, boo
     // module is collected like any entry (`--older-than`; mcpp#874): one
     // unused that long is unused. `cache clean --std` remains the explicit way.
     auto entries = walk_collectable();
+    auto stds = walk_std_entries();
+    auto all = entries;
+    all.insert(all.end(), stds.begin(), stds.end());
+    const auto current = newest_generations(all);
     if (olderThan)
-        for (auto& e : walk_std_entries()) entries.push_back(std::move(e));
-    std::ranges::sort(entries, [](const Entry& a, const Entry& b) {
+        for (auto& e : stds) entries.push_back(std::move(e));
+    std::ranges::sort(entries, [&](const Entry& a, const Entry& b) {
+        const auto ra = eviction_rank(a, current);
+        const auto rb = eviction_rank(b, current);
+        if (ra != rb) return ra < rb;        // incomplete, other toolchain, the rest
         return a.accessed < b.accessed;      // oldest first
     });
 
@@ -848,6 +956,13 @@ int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, boo
         mcpp::ui::status(dryRun ? "Would collect" : "Collected",
             std::format("{} ({}, last used {})",
                         e.label, human_bytes(e.size), format_age(e.accessed)));
+    }
+    if (!dryRun) {
+        const auto orphan = mcpp::libs::blob_store::collect_orphans(mcpp::home::cache_root());
+        if (orphan > 0) {
+            freed += orphan;
+            mcpp::ui::status("Collected", std::format("orphan blobs ({})", human_bytes(orphan)));
+        }
     }
     std::println("");
     // "package entries", not "cache": `live` only ever counted package entries,
@@ -899,6 +1014,18 @@ int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy) {
         for (const auto& e : walk_collectable()) n += remove_entry(e);
         std::println("Cleaned the entries of every other kind ({})", human_bytes(n));
     }
+    // Blobs are shared between kinds: only a blob no remaining entry links to
+    // goes away, and `--all` removes the store itself.
+    const auto root = mcpp::home::cache_root();
+    if (all) {
+        std::uintmax_t n = dir_size(root / "blobs");
+        std::filesystem::remove_all(root / "blobs", ec);
+        std::filesystem::remove_all(root / "tmp", ec);
+        if (n > 0) std::println("Cleaned content blobs ({})", human_bytes(n));
+    } else {
+        const auto n = mcpp::libs::blob_store::collect_orphans(root);
+        if (n > 0) std::println("Cleaned orphan blobs ({})", human_bytes(n));
+    }
     if (legacy) {
         auto legacyRoot = mcpp::home::legacy_bmi_root();
         if (std::filesystem::exists(legacyRoot, ec)) {
@@ -914,13 +1041,9 @@ int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy) {
 }
 
 void collect_unused_entries() {
-    std::int64_t days = 30;
+    const auto settings = cache_settings();
+    const auto days = settings.unusedDays;
     std::error_code ec;
-    const auto config = mcpp::home::root() / "config.toml";
-    if (std::filesystem::exists(config, ec))
-        if (auto doc = mcpp::libs::toml::parse_file(config, {.duplicates = mcpp::libs::toml::Duplicates::last}))
-            days = doc->get_int("cache.unused_days").value_or(days);
-    if (days <= 0) return;
     const auto stamp = mcpp::home::cache_root() / ".collected";
     const auto now = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
@@ -928,25 +1051,81 @@ void collect_unused_entries() {
     std::filesystem::create_directories(stamp.parent_path(), ec);
     std::ofstream(stamp, std::ios::trunc) << now << '\n';
     const auto cutoff = now - days * 86400;
-    auto entries = walk_collectable();
-    for (auto& e : walk_std_entries()) entries.push_back(std::move(e));
-    std::size_t removed = 0;
-    std::uintmax_t freed = 0;
-    for (auto const& e : entries) {
-        if (e.accessed == 0 || e.accessed >= cutoff) continue;
-        remove_entry(e);
-        ++removed;
-        freed += e.size;
+
+    auto all = walk_collectable();
+    for (auto& e : walk_std_entries()) all.push_back(std::move(e));
+    const auto current = newest_generations(all);
+
+    // 1. Entries unused for `unused_days`.
+    std::vector<Entry> kept;
+    kept.reserve(all.size());
+    std::size_t ageRemoved = 0;
+    std::uintmax_t ageFreed = 0;
+    for (auto& e : all) {
+        if (days > 0 && e.accessed != 0 && e.accessed < cutoff) {
+            remove_entry(e);
+            ++ageRemoved;
+            ageFreed += e.size;
+            continue;
+        }
+        kept.push_back(std::move(e));
     }
-    if (removed)
+    if (ageRemoved)
         mcpp::ui::status("Collected", std::format(
             "{} cache entr{} unused for {} days ({}; [cache] unused_days in config.toml)",
-            removed, removed == 1 ? "y" : "ies", days, human_bytes(freed)));
+            ageRemoved, ageRemoved == 1 ? "y" : "ies", days, human_bytes(ageFreed)));
+
+    // 2. A size budget, with hysteresis: collect when the package and other
+    // non-std entries pass `high_watermark * max_size`, and stop at
+    // `low_watermark * max_size`. Std BMIs stay out of the budget, as in `gc`.
+    std::uintmax_t live = 0;
+    for (const auto& e : kept) if (e.kind != "std") live += e.size;
+    std::size_t budgetRemoved = 0;
+    std::uintmax_t budgetFreed = 0;
+    if (settings.maxSize > 0
+        && static_cast<double>(live) > static_cast<double>(settings.maxSize) * settings.highWatermark) {
+        const auto target = static_cast<std::uintmax_t>(
+            static_cast<double>(settings.maxSize) * settings.lowWatermark);
+        std::vector<Entry*> candidates;
+        for (auto& e : kept)
+            if (e.kind != "std" && !current_generation(e, current)) candidates.push_back(&e);
+        std::ranges::sort(candidates, [&](const Entry* a, const Entry* b) {
+            const auto ra = eviction_rank(*a, current);
+            const auto rb = eviction_rank(*b, current);
+            if (ra != rb) return ra < rb;
+            return a->accessed < b->accessed;
+        });
+        for (auto* e : candidates) {
+            if (live <= target) break;
+            remove_entry(*e);
+            ++budgetRemoved;
+            budgetFreed += e->size;
+            live -= e->size;
+        }
+        if (budgetRemoved)
+            mcpp::ui::status("Collected", std::format(
+                "{} cache entr{} to stay under the {} budget ({}; [cache] max_size)",
+                budgetRemoved, budgetRemoved == 1 ? "y" : "ies",
+                human_bytes(settings.maxSize), human_bytes(budgetFreed)));
+        if (static_cast<double>(live) > static_cast<double>(settings.maxSize) * settings.highWatermark)
+            mcpp::diag::warning("cache", std::format(
+                "the build cache still holds {} of non-std entries against a {} budget: "
+                "the remaining entries belong to the current toolchain generation",
+                human_bytes(live), human_bytes(settings.maxSize)),
+                "raise [cache] max_size, remove old toolchains or run `mcpp cache clean`");
+    }
+    const auto orphan = mcpp::libs::blob_store::collect_orphans(mcpp::home::cache_root());
+    if (orphan > 0)
+        mcpp::ui::status("Collected", std::format("orphan blobs ({})", human_bytes(orphan)));
 }
 
 int cache_verify() {
     auto entries = walk_pkg_entries(/*verify=*/true);
     for (auto& e : walk_tool_entries()) entries.push_back(std::move(e));
+    for (auto& e : walk_variant_entries()) entries.push_back(std::move(e));
+    for (auto& e : walk_program_out_entries()) entries.push_back(std::move(e));
+    for (auto& e : walk_unit_entries()) entries.push_back(std::move(e));
+    for (auto& e : walk_plan_entries()) entries.push_back(std::move(e));
     auto stds    = walk_std_entries();
     int bad = 0;
     for (auto* set : {&entries, &stds}) {
@@ -968,6 +1147,269 @@ int cache_verify() {
                  "and rebuilt; `mcpp cache gc --older-than 0s` or "
                  "`mcpp cache clean` reclaims them.", bad, total);
     return 1;
+}
+
+nlohmann::json cache_stats_json() {
+    const auto settings = cache_settings();
+    auto entries = walk_collectable();
+    for (auto& e : walk_std_entries()) entries.push_back(std::move(e));
+    const auto root = mcpp::home::cache_root();
+    const auto blob = mcpp::libs::blob_store::stats(root);
+    const auto current = newest_generations(entries);
+
+    std::uintmax_t logical = 0;
+    struct KindTotal { std::uintmax_t entries = 0, bytes = 0, files = 0; };
+    std::map<std::string, KindTotal, std::less<>> kinds;
+    struct GenerationTotal { std::uintmax_t entries = 0, bytes = 0; };
+    std::map<std::pair<std::string, std::string>, GenerationTotal> generations;
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto cutoff = settings.unusedDays > 0 ? now - settings.unusedDays * 86400 : 0;
+    constexpr std::uintmax_t kLargeEntry = 256ull * 1024 * 1024;
+    std::uintmax_t incompleteBytes = 0, expiredBytes = 0, largeBytes = 0;
+    std::size_t incompleteCount = 0, expiredCount = 0, largeCount = 0;
+    std::vector<const Entry*> large;
+    for (const auto& e : entries) {
+        logical += e.size;
+        auto& k = kinds[e.kind];
+        ++k.entries;
+        k.bytes += e.size;
+        k.files += e.fileCount;
+        if (!e.toolchain.empty()) {
+            auto& g = generations[{e.kind, e.toolchain}];
+            ++g.entries;
+            g.bytes += e.size;
+        }
+        if (!e.complete) { ++incompleteCount; incompleteBytes += e.size; }
+        if (cutoff > 0 && e.accessed != 0 && e.accessed < cutoff) {
+            ++expiredCount;
+            expiredBytes += e.size;
+        }
+        if (e.size >= kLargeEntry) {
+            ++largeCount;
+            largeBytes += e.size;
+            large.push_back(&e);
+        }
+    }
+    std::ranges::sort(large, [](const Entry* a, const Entry* b) { return a->size > b->size; });
+
+    nlohmann::json j;
+    j["root"] = root.string();
+    j["settings"] = {
+        {"max_size", settings.maxSize},
+        {"high_watermark", settings.highWatermark},
+        {"low_watermark", settings.lowWatermark},
+        {"unused_days", settings.unusedDays},
+    };
+    j["logical_bytes"] = logical;
+    j["dedup_saved_bytes"] = blob.saved;
+    j["physical_bytes"] = logical >= blob.saved ? logical - blob.saved + blob.orphanBytes
+                                                 : logical + blob.orphanBytes;
+    j["blobs"] = {
+        {"count", blob.blobs},
+        {"bytes", blob.bytes},
+        {"orphan_bytes", blob.orphanBytes},
+    };
+    j["kinds"] = nlohmann::json::array();
+    std::vector<std::pair<std::string, KindTotal>> sortedKinds(kinds.begin(), kinds.end());
+    std::ranges::sort(sortedKinds, [](const auto& a, const auto& b) { return a.second.bytes > b.second.bytes; });
+    for (const auto& [kind, t] : sortedKinds)
+        j["kinds"].push_back({
+            {"kind", kind}, {"entries", t.entries}, {"bytes", t.bytes}, {"files", t.files},
+        });
+    j["toolchains"] = nlohmann::json::array();
+    for (const auto& [key, g] : generations) {
+        const auto& [kind, toolchain] = key;
+        const auto cur = current.find(kind);
+        j["toolchains"].push_back({
+            {"kind", kind},
+            {"toolchain", toolchain},
+            {"entries", g.entries},
+            {"bytes", g.bytes},
+            {"current", cur != current.end() && cur->second == toolchain},
+        });
+    }
+    j["reclaimable"] = {
+        {"incomplete_entries", incompleteCount},
+        {"incomplete_bytes", incompleteBytes},
+        {"expired_entries", expiredCount},
+        {"expired_bytes", expiredBytes},
+        {"orphan_blob_bytes", blob.orphanBytes},
+        {"large_entry_threshold_bytes", kLargeEntry},
+        {"large_entries", largeCount},
+        {"large_bytes", largeBytes},
+        {"largest", nlohmann::json::array()},
+    };
+    for (std::size_t i = 0; i < large.size() && i < 10; ++i) {
+        const auto& e = *large[i];
+        j["reclaimable"]["largest"].push_back({
+            {"kind", e.kind}, {"label", e.label}, {"key", e.key},
+            {"bytes", e.size}, {"toolchain", e.toolchain},
+        });
+    }
+    return j;
+}
+
+int cache_stats(bool asJson) {
+    auto j = cache_stats_json();
+    if (asJson) {
+        mcpp::ui::document(j.dump(2) + "\n");
+        return 0;
+    }
+    const auto& s = j["settings"];
+    std::uintmax_t entryCount = 0;
+    for (const auto& k : j["kinds"]) entryCount += k["entries"].get<std::uintmax_t>();
+    std::println("root        {}", j["root"].get<std::string>());
+    std::println("logical     {} in {} entries", human_bytes(j["logical_bytes"].get<std::uintmax_t>()), entryCount);
+    std::println("physical    {} (deduplication saves {}, orphan blobs {})",
+                 human_bytes(j["physical_bytes"].get<std::uintmax_t>()),
+                 human_bytes(j["dedup_saved_bytes"].get<std::uintmax_t>()),
+                 human_bytes(j["reclaimable"]["orphan_blob_bytes"].get<std::uintmax_t>()));
+    std::println("budget      max_size {}, collect above {}%, down to {}%; unused_days = {}",
+                 human_bytes(s["max_size"].get<std::uintmax_t>()),
+                 static_cast<int>(std::lround(s["high_watermark"].get<double>() * 100)),
+                 static_cast<int>(std::lround(s["low_watermark"].get<double>() * 100)),
+                 s["unused_days"].get<std::int64_t>());
+    std::println("");
+    std::println("{:<16} {:>8} {:>10} {:>8}", "kind", "entries", "size", "files");
+    for (const auto& k : j["kinds"])
+        std::println("{:<16} {:>8} {:>10} {:>8}", k["kind"].get<std::string>(),
+                     k["entries"].get<std::uintmax_t>(), human_bytes(k["bytes"].get<std::uintmax_t>()),
+                     k["files"].get<std::uintmax_t>());
+    if (!j["toolchains"].empty()) {
+        std::println("");
+        std::println("{:<10} {:<18} {:>8} {:>10}  {}", "kind", "toolchain", "entries", "size", "current");
+        for (const auto& g : j["toolchains"])
+            std::println("{:<10} {:<18} {:>8} {:>10}  {}", g["kind"].get<std::string>(),
+                         g["toolchain"].get<std::string>().substr(0, 16),
+                         g["entries"].get<std::uintmax_t>(), human_bytes(g["bytes"].get<std::uintmax_t>()),
+                         g["current"].get<bool>() ? "yes" : "");
+    }
+    const auto& r = j["reclaimable"];
+    std::println("");
+    std::println("reclaimable: {} incomplete ({}), {} expired ({}), {} large entries >= {} ({})",
+                 r["incomplete_entries"].get<std::uintmax_t>(), human_bytes(r["incomplete_bytes"].get<std::uintmax_t>()),
+                 r["expired_entries"].get<std::uintmax_t>(), human_bytes(r["expired_bytes"].get<std::uintmax_t>()),
+                 r["large_entries"].get<std::uintmax_t>(),
+                 human_bytes(r["large_entry_threshold_bytes"].get<std::uintmax_t>()),
+                 human_bytes(r["large_bytes"].get<std::uintmax_t>()));
+    if (!r["largest"].empty()) {
+        std::println("");
+        std::println("largest entries:");
+        for (const auto& e : r["largest"])
+            std::println("  {:>10}  {:<8} {}", human_bytes(e["bytes"].get<std::uintmax_t>()),
+                         e["kind"].get<std::string>(), e["label"].get<std::string>());
+    }
+    return 0;
+}
+
+int cache_explain(const std::string& needle) {
+    auto entries = walk_collectable();
+    for (auto& e : walk_std_entries()) entries.push_back(std::move(e));
+    const Entry* found = nullptr;
+    for (const auto& e : entries)
+        if (e.key == needle || e.key.starts_with(needle) || e.label.find(needle) != std::string::npos) {
+            found = &e;
+            break;
+        }
+    if (!found) {
+        mcpp::ui::error(std::format("no cache entry matching '{}'", needle));
+        return 1;
+    }
+    const auto& e = *found;
+    std::println("dir          = {}", e.dir.string());
+    std::println("kind         = {}", e.kind);
+    std::println("key          = {}", e.key);
+    std::println("label        = {}", e.label);
+    std::println("size         = {} in {} files", human_bytes(e.size), e.fileCount);
+    std::println("last used    = {}", format_age(e.accessed));
+    std::println("complete     = {}{}", e.complete ? "yes" : "no",
+                 e.complete ? "" : "  (" + e.problem + ")");
+    std::println("toolchain    = {}", e.toolchain.empty() ? "(unknown)" : e.toolchain);
+    if (e.kind == "pkg") {
+        if (auto j = read_json(e.dir / "entry.json")) {
+            if (j->contains("inputs")) {
+                std::println("inputs       =");
+                mcpp::ui::document((*j)["inputs"].dump(2) + "\n");
+            }
+            if (j->contains("imports") && !(*j)["imports"].empty()) {
+                std::println("imports      =");
+                mcpp::ui::document((*j)["imports"].dump(2) + "\n");
+            }
+        }
+    } else if (e.kind == "std") {
+        if (auto j = read_json(e.dir / "std-module.json")) {
+            std::println("compiler     = {} {}",
+                         j->value("compiler", std::string{"?"}),
+                         j->value("compiler_version", std::string{"?"}));
+            std::println("standard     = {}", j->value("cpp_standard", std::string{"?"}));
+        }
+    } else if (e.kind == "unit") {
+        std::ifstream in(e.dir / "manifest.tsv");
+        std::size_t reads = 0;
+        for (std::string line; std::getline(in, line);) if (!line.empty()) ++reads;
+        std::println("reads        = {} files", reads);
+    }
+    return 0;
+}
+
+int cache_dedup(bool dryRun) {
+    const auto root = mcpp::home::cache_root();
+    auto entries = walk_collectable();
+    for (auto& e : walk_std_entries()) entries.push_back(std::move(e));
+    std::size_t files = 0, linked = 0, errors = 0;
+    std::uintmax_t saved = 0;
+    const auto before = mcpp::libs::blob_store::stats(root).saved;
+    std::map<std::string, std::filesystem::path, std::less<>> seen;   // dry-run: content key -> first path
+    for (const auto& e : entries) {
+        std::vector<std::string> names;
+        {
+            std::ifstream in(e.dir / "sizes");
+            for (std::string line; std::getline(in, line);) {
+                const auto tab = line.rfind('\t');
+                if (tab != std::string::npos) names.push_back(line.substr(0, tab));
+            }
+        }
+        if (names.empty()) {
+            if (auto j = read_json(e.dir / "entry.json")) {
+                if (j->contains("bmi") && (*j)["bmi"].is_array())
+                    for (const auto& v : (*j)["bmi"]) if (v.is_string()) names.push_back("bmi/" + v.get<std::string>());
+                if (j->contains("obj") && (*j)["obj"].is_array())
+                    for (const auto& v : (*j)["obj"]) if (v.is_string()) names.push_back("obj/" + v.get<std::string>());
+            }
+        }
+        for (const auto& rel : names) {
+            const auto p = e.dir / std::filesystem::path(rel);
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(p, ec) || ec) continue;
+            ++files;
+            if (dryRun) {
+                const auto key = mcpp::libs::blob_store::content_key(p);
+                const auto size = std::filesystem::file_size(p, ec);
+                if (key.empty() || ec) continue;
+                auto it = seen.find(key);
+                if (it == seen.end()) {
+                    seen.emplace(key, p);
+                    continue;
+                }
+                std::error_code eqEc;
+                if (!std::filesystem::equivalent(p, it->second, eqEc)) saved += size;
+            } else if (auto ec2 = mcpp::libs::blob_store::link_into(root, p); ec2) {
+                ++errors;
+            } else {
+                ++linked;
+            }
+        }
+    }
+    if (dryRun) {
+        std::println("Would deduplicate {} payload files; {} of them duplicate content ({})",
+                     files, saved > 0 ? "some" : "none", human_bytes(saved));
+    } else {
+        const auto after = mcpp::libs::blob_store::stats(root).saved;
+        std::println("Deduplicated {} payload files ({} linked, {} failed); dedup saved {} more",
+                     files, linked, errors, human_bytes(after >= before ? after - before : 0));
+    }
+    return 0;
 }
 
 } // namespace mcpp::bmi_cache

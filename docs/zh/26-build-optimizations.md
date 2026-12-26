@@ -130,7 +130,10 @@ tip: src/c.cppm was built as two units (private-fragment), and one of them faile
   不再运行（[SPEC-004 §9](../specs/manifest-semantics.md) 第 18 项）。`mcpp pack --pkg-format` 运行的构建程序在工程中运行：
   它写出的内容取决于打包请求与成员的暂存树。
 
-在 `[cache] unused_days` 之内没有构建使用过的条目与其他条目一样被移除。
+各类载荷文件按 SHA-256 只保存一份，放在 `build-cache/v1/blobs/` 下，持有相同字节的条目以硬链接指向这些
+blob（2026.12.27.1+）。在 `[cache] unused_days` 之内没有构建使用过的条目与其他条目一样被移除；`std` 以外的
+条目总数超过 `[cache] max_size` 的高水位时也回收到低水位。`mcpp cache stats` 报告缓存持有与节省的量，
+`mcpp cache explain` 显示单个条目。
 
 ## 构建的记录（2026.11.21.1+）
 
