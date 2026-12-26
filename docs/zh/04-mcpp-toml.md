@@ -161,7 +161,7 @@ manifest 目录解析。`[package]` 中 mcpp 不读取的任何其它键都会�
 resources = "res"
 
 [target.'cfg(os = "openkal")'.package.metadata.interface]     # ok images alone
-headers = ["zlib.h"]
+headers = ["sqlite3.h"]
 ```
 
 索引的描述符把二者写作 `metadata`，分别在 `mcpp` 表中与某个平台的块中（[11 —— 发布一个库](11-publishing-a-library.md)）。

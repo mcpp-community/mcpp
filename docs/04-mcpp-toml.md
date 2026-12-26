@@ -165,7 +165,7 @@ section has; it stands in place of the general table of its name:
 resources = "res"
 
 [target.'cfg(os = "openkal")'.package.metadata.interface]     # ok images alone
-headers = ["zlib.h"]
+headers = ["sqlite3.h"]
 ```
 
 An index descriptor writes the two as `metadata` in its `mcpp` table and in the block

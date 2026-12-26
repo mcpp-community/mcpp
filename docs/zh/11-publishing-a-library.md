@@ -124,11 +124,11 @@ Linux 块添加的 `-pthread`——写一个 `emscripten` 块；为裸机构建�
 
 ```lua
 mcpp = {
-    sources = { "*/*.c" },
+    sources = { "*/sqlite3.c" },
     linux   = { cflags = { "-D_GNU_SOURCE" } },
     openkal = {
         cflags   = { "-D_GNU_SOURCE" },
-        metadata = { interface = { headers = { "zlib.h" }, lent = { "z_stream" } } },
+        metadata = { interface = { headers = { "sqlite3.h" }, words = { sqlite3_config = 3 } } },
     },
 }
 ```
