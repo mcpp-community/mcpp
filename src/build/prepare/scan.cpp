@@ -445,7 +445,10 @@ static std::expected<bool, std::string> step11_scan_sources(PrepareState& state)
     for (auto& w : state.scan.warnings) {
         mcpp::diag::warning("modgraph/scan", w.format());
     }
-    build_private_fragments_as_units(state, scannedPackages);
+    // A description is consumed against the files being edited. Splitting
+    // here would replace the provider and hide the fragment's imports in a
+    // second, generated unit before either database renderer sees the graph.
+    if (!state.overrides.describes()) build_private_fragments_as_units(state, scannedPackages);
 
     state.report = mcpp::modgraph::validate(state.scan.graph, *state.m, *state.root);
     for (auto& w : state.report.warnings) {

@@ -261,6 +261,17 @@ E2E basics{"basics", s::home_fixture, [] {
                 << "A: the source as written has no entry in the compile database: " << db;
         }
 
+        // #1146. The build above really split c. An editor asking for either
+        // description of the same tree sees just the source it can edit.
+        for (const std::string spec : {"s1", "compile-commands"}) {
+            const auto described = p.mcpp({"emit", "build-database", "--spec", spec, "-o", "editor.json"});
+            expect(fatal(e2e::succeeded(described))) << spec << ": " << s::text(described);
+            const auto db = s::read_file(p.at("editor.json"));
+            expect(e2e::contains(db, "c.cppm")) << spec << ": the source is missing";
+            expect(s::lacks(db, ".buildopt")) << spec << ": a generated unit shadows the source";
+            expect(s::lacks(db, "c.private.cpp")) << spec << ": the fragment is a second editor source";
+        }
+
         p.write("src/c.cppm", unit("10", "// a line\nint c_val() { return 2 + from_header() - 100; }"));
         r = p.mcpp({"build", "--verbose"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
