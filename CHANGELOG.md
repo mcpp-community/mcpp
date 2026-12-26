@@ -192,6 +192,9 @@
   none, and an xlings whose own loader was older installed the program and could not start it (SPEC-014 §4.5).
 - A library that exports no module of its own, a plugin for one, is no longer warned that it has no conventional
   lib root because a dependency exports modules.
+- `mcpp self env --format json` names the home and the program of the machine's xlings where the home reuses it. It
+  named mcpp's own registry, which such a home does not use. A configuration that cannot be read is a diagnostic of the
+  document.
 - `?` in a glob stands for one character of a name, as SPEC-004 §15.2 states. It stood for itself.
 - What a store keeps in a version's directory about the version (`.xpkg`, `.xpkg.lua`, the installation's records)
   is no file of the package for any glob (SPEC-004 §15): `mcpp pack` put the recipe into the library package as

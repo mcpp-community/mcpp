@@ -391,8 +391,8 @@ mcpp self env --format json
   "homeSource":  "user",
   "homeLocator": "",
   "registry":    "/home/u/.mcpp/registry",
-  "xlingsHome":  "/home/u/.mcpp/registry",
-  "xlingsBinary":"/home/u/.mcpp/registry/bin/xlings",
+  "xlingsHome":  "/home/u/.mcpp/registry",   // or the home of the machine's xlings, where it is reused (25 §5)
+  "xlingsBinary":"",                         // that xlings' program; empty for mcpp's own registry
   "config":      "/home/u/.mcpp/config.toml",
   "buildCache":  "/home/u/.mcpp/build-cache/v1",
   "mcppVersion": "2026.8.8.3",
@@ -409,6 +409,11 @@ On a cold home they report the paths that would be used and `initialized: false`
 `homeSource` names the effective selection (`locator` when redirected, otherwise
 `environment`, `portable`, `user` or `system`); `homeLocator` is empty without a
 redirection. These additive fields do not create any files.
+The provider is decided when a home is initialized: before that `xlingsHome` is
+mcpp's own registry. A configuration that cannot be read, or whose provider
+cannot serve (`provider-unavailable`), leaves `xlingsHome`, `xlingsBinary` and
+`configuredToolchain` empty, and the diagnostic `MCPP_CONFIGURATION_FAILED`
+says why (2026.12.26.1+).
 
 That is why this exists at all: without it a client has to reimplement mcpp's
 home resolution, including the part where the `mcpp` on `PATH` may be an

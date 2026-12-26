@@ -117,6 +117,16 @@ E2E provider{"provider", s::home_fixture, [] {
         expect(eq(config_line(b, "provider"), std::string("xlings")));
         expect(eq(fs::path(config_line(b, "home")).lexically_normal(), home.lexically_normal()));
         expect(fatal(fs::is_regular_file(b / "scope/xlings.toml"))) << "B: mcpp's scope was not declared";
+        // ... which the document of the environment names, with its program; mcpp's own registry has none.
+        const auto environment = [&](const env_list& env) {
+            return s::json(s::mcpp({"self", "env", "--format", "json"}, root, {.env = env}).out);
+        };
+        auto told = environment(reuse);
+        expect(eq(fs::path(told["data"].value("xlingsHome", "")).lexically_normal(), home.lexically_normal())) << told.dump();
+        expect(eq(fs::path(told["data"].value("xlingsBinary", "")).lexically_normal(), (home / "bin/xlings").lexically_normal())) << told.dump();
+        told = environment(detect);
+        expect(eq(told["data"].value("xlingsHome", ""), told["data"].value("registry", "-"))) << told.dump();
+        expect(eq(told["data"].value("xlingsBinary", "-"), std::string{})) << told.dump();
 
         // C: the mirror is that xlings', and a run without a terminal does not change it unasked.
         r = s::mcpp({"self", "config", "--mirror", "CN"}, root, {.env = reuse});
@@ -157,6 +167,12 @@ E2E provider{"provider", s::home_fixture, [] {
         expect(fatal(r.status != 0)) << "F: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "[provider-unavailable]"))) << "F: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "mcpp self init --provider builtin"))) << "F: " << s::text(r);
+        told = environment(reuse);
+        expect(eq(told["data"].value("xlingsHome", "-"), std::string{})) << told.dump();
+        expect(eq(told["data"].value("mcppHome", "-"), b.string())) << told.dump();
+        expect(fatal(eq(told["diagnostics"].size(), std::size_t{1}))) << told.dump();
+        expect(eq(told["diagnostics"][0].value("code", ""), std::string("MCPP_CONFIGURATION_FAILED"))) << told.dump();
+        expect(e2e::contains(told["diagnostics"][0].value("message", ""), "[provider-unavailable]")) << told.dump();
         auto oneRun = reuse;
         std::erase_if(oneRun, [](const auto& kv) { return kv.first == "MCPP_XLINGS_PROVIDER"; });
         oneRun.emplace_back("MCPP_XLINGS_PROVIDER", "builtin");

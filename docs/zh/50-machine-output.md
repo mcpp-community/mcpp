@@ -338,8 +338,8 @@ mcpp self env --format json
   "homeSource":  "user",
   "homeLocator": "",
   "registry":    "/home/u/.mcpp/registry",
-  "xlingsHome":  "/home/u/.mcpp/registry",
-  "xlingsBinary":"/home/u/.mcpp/registry/bin/xlings",
+  "xlingsHome":  "/home/u/.mcpp/registry",   // or the home of the machine's xlings, where it is reused (25 §5)
+  "xlingsBinary":"",                         // that xlings' program; empty for mcpp's own registry
   "config":      "/home/u/.mcpp/config.toml",
   "buildCache":  "/home/u/.mcpp/build-cache/v1",
   "mcppVersion": "2026.8.8.3",
@@ -356,6 +356,9 @@ mcpp self env --format json
 `homeSource` 表示实际目录的选择来源（重定向时为 `locator`，否则为
 `environment`、`portable`、`user` 或 `system`），未重定向时 `homeLocator` 为空。
 这些新增字段不会创建文件。
+提供者在 home 初始化时决定：此前 `xlingsHome` 为 mcpp 自己的 registry。配置无法读取，或其提供者
+不可用（`provider-unavailable`）时，`xlingsHome`、`xlingsBinary` 与 `configuredToolchain` 为空，
+诊断 `MCPP_CONFIGURATION_FAILED` 给出原因（2026.12.26.1+）。
 
 这也是这个 kind 存在的理由：没有它，客户端就得自己重新实现一遍 mcpp 的 home
 解析逻辑 —— 包括「PATH 上的 `mcpp` 可能是一个 xlings shim 而不是真正的

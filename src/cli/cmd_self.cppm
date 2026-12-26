@@ -75,7 +75,7 @@ namespace mcpp::cli {
 // reports initialized=false and is left untouched.
 namespace {
 
-nlohmann::json env_data_readonly() {
+mcpp::wire::Envelope env_readonly() {
     namespace fs = std::filesystem;
     const auto selected = mcpp::home::selection();
     const auto home = selected.effective;
@@ -84,18 +84,27 @@ nlohmann::json env_data_readonly() {
     const auto registry = home / "registry";
     const auto config   = home / "config.toml";
     const bool initialized = fs::exists(config, ec);
+    // The provider of the home and its toolchain are the configuration's, read by the function a build
+    // reads them with. One that cannot be read, or whose provider cannot serve, has neither: why is said.
+    const auto cfg = mcpp::config::load_or_init(/*quiet=*/true, {}, {}, mcpp::config::Initialization::ReadOnly);
 
     auto s = [](const fs::path& p) { return p.string(); };
-    return nlohmann::json{
+    // This path creates nothing (see above): no effect is stated.
+    mcpp::wire::Envelope env{.kind = "mcpp.env", .effects = {}};
+    if (!cfg)
+        env.diagnostics.push_back({.code = "MCPP_CONFIGURATION_FAILED", .severity = mcpp::wire::Severity::Error,
+                                   .message = cfg.error().message, .path = s(config)});
+    env.data = nlohmann::json{
         {"initialized",  initialized},
         {"mcppHome",     s(home)},
         {"originalHome", mcpp::home::spelling(selected.original)},
         {"homeSource", selected.redirected ? "locator" : selected.source},
         {"homeLocator", selected.redirected ? mcpp::home::spelling(selected.original / "home.toml") : ""},
         {"registry",     s(registry)},
-        {"xlingsHome",   s(registry)},          // registryDir unless overridden
-        // The registry is served by the linked libxlings: no program is the provider's.
-        {"xlingsBinary", ""},
+        // The machine's xlings where this home reuses it (docs/25 §5), its home and its program; else the
+        // registry, which the linked libxlings serves: no program is the provider's.
+        {"xlingsHome",   cfg ? s(cfg->xlingsHome()) : ""},
+        {"xlingsBinary", cfg ? s(cfg->xlingsBinary) : ""},
         {"config",       s(config)},
         {"buildCache",   s(mcpp::home::cache_root())},
         // The engine interface a build program imports, as a package directory
@@ -118,15 +127,13 @@ nlohmann::json env_data_readonly() {
         // The toolchain the configuration names (`[toolchain] default` of
         // config.toml or the system home's), which a build without one of its
         // own uses; empty: none, and the first build resolves `defaultToolchain`.
-        {"configuredToolchain", [] {
-            auto cfg = mcpp::config::load_or_init(/*quiet=*/true, {}, {}, mcpp::config::Initialization::ReadOnly);
-            return cfg ? cfg->defaultToolchain : std::string();
-        }()},
+        {"configuredToolchain", cfg ? cfg->defaultToolchain : std::string()},
         // An Android host (Termux): the same default toolchain as GNU/Linux on
         // this architecture; reported because the shell and the loader rules
         // differ (D21, D28).
         {"android",      mcpp::toolchain::platform::is_android_host()},
     };
+    return env;
 }
 
 }  // namespace
@@ -139,11 +146,7 @@ int cmd_env(const mcpplibs::cmdline::ParsedArgs& parsed) {
                          mcpp::wire::unsupported_format(*f));
             return 2;
         }
-        mcpp::wire::emit({
-            .kind    = "mcpp.env",
-            .effects = {},          // this path creates nothing; see above
-            .data    = env_data_readonly(),
-        });
+        mcpp::wire::emit(env_readonly());
         return 0;
     }
     return mcpp::doctor::env_report();

@@ -104,14 +104,10 @@ E2E inputs{"inputs", s::home_fixture, [] {
                       {"app/src/main.cpp", "import a.one;\nimport a.two;\nint main() { return one() - two(); }\n"}}};
         auto r = p.mcpp_in("app", {"build"}, inherited);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        const auto records = s::find_files(p.at("app/target/.build-mcpp/host"), "toolchain");
+        const auto records = s::find_files(p.at("app/target/.build-mcpp/host"), "toolchain.base");
         expect(fatal(!records.empty())) << "the programs' directory records no base";
-        for (const auto& record : records) {
-            const auto was = s::read_file(record);
-            const auto at = was.find("base ");
-            expect(fatal(at != std::string::npos)) << was;
-            std::ofstream(record, std::ios::binary | std::ios::trunc) << was.substr(0, at) << "base 0000000000000001\n";
-        }
+        for (const auto& record : records)
+            std::ofstream(record, std::ios::binary | std::ios::trunc) << "base 0000000000000001\n";
         p.write("one/build.mcpp", program("build.mcpp") + "// changed\n");
         p.write("two/data.txt", "b\n");
         s::touch(p.at("one/build.mcpp"));
