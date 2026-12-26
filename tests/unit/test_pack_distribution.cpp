@@ -947,6 +947,40 @@ UTest a_library_beside_images_is_what_its_system_is_shown{"PackDistribution/ALib
     expect(r.error().contains("pack the legs of both into one")) << r.error();
 }};
 
+// The archives of compat.zlib, one a system and architecture, each with the images of its architecture (measured
+// 2026-12-26: the entry was refused, as a system was taken to have one archive for every architecture).
+UTest a_system_takes_the_images_of_an_architecture_from_another_archive{"PackDistribution/ASystemTakesTheImagesOfAnArchitectureFromAnotherArchive", [] {
+    const std::vector<std::string> everywhere{ "linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64", "windows-x86_64", "windows-aarch64" };
+    std::vector<d::Asset> assets;
+    const auto add = [&](std::string pair, std::string own, std::string image, char digest) {
+        assets.push_back(library_of("units-1.2.0-" + pair + ".tar.gz", { std::move(own), image }, digest));
+        assets.back().pkg.runsOnWith.clear();
+        d::add_runs_on(assets.back().pkg, image, "okrun", everywhere);
+    };
+    add("linux-aarch64", "aarch64-linux-gnu", "aarch64-openkal", 'a');
+    add("linux-x86_64", "x86_64-linux-gnu", "x86_64-openkal", 'b');
+    add("macos-aarch64", "aarch64-macos", "aarch64-openkal", 'c');
+    add("windows-x86_64", "x86_64-windows-msvc", "x86_64-openkal", 'd');
+    auto r = d::xpkg_descriptor(assets, "https://example.org/1.2.0");
+    if (auto&& failed = expect(fatal(bool(r))); !failed) failed << r.error();
+    const auto address = [](std::string_view arch, std::string_view file, char digest) {
+        return std::format("[\"{}\"] = {{\n                    url = \"https://example.org/1.2.0/units-1.2.0-{}.tar.gz\",\n"
+                           "                    sha256 = \"{}\",\n", arch, file, std::string(64, digest));
+    };
+    expect(block_of(*r, "linux").contains("units-1.2.0-linux-${arch}.tar.gz\",\n                sha256 = {")) << *r;
+    expect(block_of(*r, "macosx").contains(address("aarch64", "macos-aarch64", 'c'))) << *r;
+    expect(block_of(*r, "macosx").contains(address("x86_64", "linux-x86_64", 'b'))) << *r;
+    expect(block_of(*r, "windows").contains(address("x86_64", "windows-x86_64", 'd'))) << *r;
+    expect(block_of(*r, "windows").contains(address("aarch64", "linux-aarch64", 'a'))) << *r;
+    expect(block_of(*r, "windows").contains("                },\n                deps = { \"xim:libokrt@>=1.2\" }")) << *r;
+    // The order of the archives changes nothing but which of two equal images is named first.
+    std::ranges::reverse(assets);
+    r = d::xpkg_descriptor(assets, "https://example.org/1.2.0");
+    expect(fatal(bool(r)));
+    expect(block_of(*r, "macosx").contains(address("aarch64", "macos-aarch64", 'c'))) << *r;
+    expect(block_of(*r, "linux").contains("[\"x86_64\"] = \"" + std::string(64, 'b'))) << *r;
+}};
+
 UTest a_program_takes_its_run_time_from_the_machine{"PackDistribution/AProgramTakesItsRunTimeFromTheMachine", [] {
     d::Asset a;
     a.file = "tool-0.1.0-openkal.tar.gz";

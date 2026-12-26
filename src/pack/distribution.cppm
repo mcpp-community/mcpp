@@ -2031,14 +2031,15 @@ std::vector<std::string> served_by_images(const Package& p, std::string_view arc
     return pairs;
 }
 
-// The legs of the packages by the systems they serve. An image is the same
-// file in every archive that holds it: a system that has an archive with a
-// library of its own takes the images from that one, and any other the first
-// archive that has them.
+// The legs of the packages by the systems and architectures they serve. An image
+// is the same file in every archive that holds it: a machine that has an archive
+// with a library of its own takes the images from that one, and any other an
+// archive of its system that has them, else the first that has them.
 std::expected<LegsBySystem, std::string> legs_by_system(const std::vector<Asset>& assets) {
     LegsBySystem out;
     std::vector<LegOf> images;
-    std::map<std::string, const Asset*, std::less<>> archiveOf;   // system -> the archive that holds its library
+    std::map<std::string, const Asset*, std::less<>> archiveOf;   // system and architecture -> the archive that holds its library
+    std::map<std::string, std::vector<const Asset*>, std::less<>> archivesOf;   // system -> those that hold a library of it
     const auto split = [](std::string_view pair) { return std::pair{ std::string(pair.substr(0, pair.find('-'))), std::string(pair.substr(pair.find('-') + 1)) }; };
     for (auto const& a : assets) {
         if (a.pkg.kind != "library")
@@ -2050,23 +2051,31 @@ std::expected<LegsBySystem, std::string> legs_by_system(const std::vector<Asset>
             if (auto const pair = host_pair_of(triple)) {
                 const auto [system, arch] = split(*pair);
                 out[system][arch].push_back({&a, triple});
-                archiveOf.try_emplace(system, &a);
+                archiveOf.try_emplace(*pair, &a);
+                archivesOf[system].push_back(&a);
             }
             else if (parsed && parsed->loader_supplies_os()) images.push_back({&a, triple, true});
             else return std::unexpected(std::format("{} holds a leg for {}, which is no system an index entry "
                                                     "installs on", a.file.filename().string(), triple));
         }
     }
+    const auto holds = [](const Asset* a, const std::string& triple) { return std::ranges::contains(a->pkg.legs, triple); };
+    const auto archive_of = [&](const std::string& pair, const LegOf& leg) {
+        if (const auto own = archiveOf.find(pair); own != archiveOf.end()) return own->second;
+        for (const auto* a : archivesOf[split(pair).first])
+            if (holds(a, leg.triple)) return a;
+        return std::ranges::find(images, leg.triple, &LegOf::triple)->asset;
+    };
     for (auto const& leg : images)
         for (auto const& pair : served_by_images(leg.asset->pkg, mcpp::toolchain::triple::parse(leg.triple)->arch)) {
             const auto [system, arch] = split(pair);
-            const auto* from = archiveOf.try_emplace(system, leg.asset).first->second;
+            const auto* from = archive_of(pair, leg);
             if (from == leg.asset) out[system][arch].push_back(leg);
-            else if (!std::ranges::contains(from->pkg.legs, leg.triple))
+            else if (!holds(from, leg.triple))
                 return std::unexpected(std::format(
                     "{} holds the package of {}, and {} its images for {}: an entry names one archive for a system "
                     "and an architecture, so pack the legs of both into one (mcpp pack --target ... --target {})",
-                    from->file.filename().string(), system, leg.asset->file.filename().string(), leg.triple, leg.triple));
+                    from->file.filename().string(), pair, leg.asset->file.filename().string(), leg.triple, leg.triple));
         }
     return out;
 }
@@ -2092,7 +2101,8 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
     std::string blocks, shown;
     std::set<std::string> without;
     for (auto const& [system, byArch] : legs) {
-        std::string tmpl, shas;
+        // The archive of each architecture, and its name with the architecture left open.
+        std::vector<std::tuple<std::string, std::string, const Asset*>> archives;
         std::set<std::string> deps;
         for (auto const& [arch, here] : byArch) {
             std::vector<const Asset*> files;
@@ -2120,26 +2130,31 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
             if (files.size() > 1)
                 return std::unexpected(std::format("two packages hold a leg for {}-{}: an entry names one "
                                                    "archive for a system and an architecture", system, arch));
-            const auto* a = files.front();
-            auto name = a->file.filename().string();
+            auto name = files.front()->file.filename().string();
             if (auto at = name.find(arch); at != std::string::npos) name.replace(at, arch.size(), "${arch}");
-            if (!tmpl.empty() && tmpl != name && byArch.size() > 1 && name.find("${arch}") == std::string::npos)
-                return std::unexpected(std::format("the {} packages' names differ beyond the architecture "
-                                                   "({} and {})", system, tmpl, name));
-            tmpl = name;
-            shas += std::format("                    [\"{}\"] = \"{}\",\n", lua_text(arch), lua_text(a->sha256));
+            archives.emplace_back(arch, name, files.front());
         }
+        // One address where the names differ by the architecture alone; else one for each architecture, as where a
+        // system takes the images of an architecture from another system's archive.
+        const auto& tmpl = std::get<1>(archives.front());
+        const bool one = std::ranges::all_of(archives, [&](auto const& of) { return std::get<1>(of) == tmpl; });
+        std::string where;
+        for (auto const& [arch, name, a] : archives)
+            where += one ? std::format("                    [\"{}\"] = \"{}\",\n", lua_text(arch), lua_text(a->sha256))
+                         : std::format("                [\"{}\"] = {{\n                    url = \"{}/{}\",\n"
+                                       "                    sha256 = \"{}\",\n                }},\n",
+                                       lua_text(arch), lua_text(prefix), lua_text(a->file.filename().string()), lua_text(a->sha256));
+        if (one) where = std::format("                url = \"{}/{}\",\n                sha256 = {{\n{}                }},\n",
+                                     lua_text(prefix), lua_text(tmpl), where);
         std::string depText;
         for (auto const& d : deps) depText += std::format("{}\"{}\"", depText.empty() ? "" : ", ", lua_text(d));
         blocks += std::format(
             "        {} = {{\n"
             "            [\"latest\"] = {{ ref = \"{}\" }},\n"
-            "            [\"{}\"] = {{\n                url = \"{}/{}\",\n                sha256 = {{\n{}"
-            "                }},\n{}            }},\n"
+            "            [\"{}\"] = {{\n{}{}            }},\n"
             "        }},\n",
             mcpp::toolchain::platform::xpkg_platform_key_for(system).value_or(system), lua_text(first.version),
-            lua_text(first.version),
-            lua_text(prefix), lua_text(tmpl), shas,
+            lua_text(first.version), where,
             depText.empty() ? std::string{} : std::format("                deps = {{ {} }},\n", depText));
     }
     if (!without.empty()) {
