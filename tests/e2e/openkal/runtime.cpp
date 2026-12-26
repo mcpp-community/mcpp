@@ -180,7 +180,9 @@ int carrier_has(const char* name) {
 }
 )";
 
-E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] {
+// Sixteen cases that build over the platform: nine took 20 minutes of a four-processor runner whose cache held nothing
+// of the platform (2026-12-26). Once their times are known the group is run in parts.
+E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{50}}, [] {
     "1208 an image takes the form of the run-time its contract names"_test[s::llvm] = [] {
         const auto target = openkal_target();
         const auto tmp = s::case_dir();
