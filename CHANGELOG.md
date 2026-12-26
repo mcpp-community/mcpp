@@ -8,6 +8,9 @@
 
 ### Fixed
 
+- On native Windows, compiler transactions publish a record, and keep, restore and remove
+  the files beside an output, when their names cross the path limit, including under the
+  build database cache (#1149).
 - Splitting a private module fragment places the first line directive after the
   global fragment introducer in both units. MSVC accepts the result without C7577 (#1145).
 - Splitting a private module fragment preserves the UTF-8 byte order mark at the start
