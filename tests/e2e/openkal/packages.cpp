@@ -138,6 +138,20 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         r = app.mcpp({"run", "--target", target});
         expect(fatal(e2e::succeeded(r))) << "a library of the system was asked of an image's link\n" << s::text(r);
         expect(e2e::contains(s::text(r), "linked: 5 9")) << s::text(r);
+        expect(s::lacks(s::text(r), "left out of the link")) << "the C library answers these names\n" << s::text(r);
+
+        // The directory in each spelling of the option, and a name that nothing holds: left out with a word.
+        const auto held = dep.at("lib").generic_string();
+        for (const auto& words : {std::format("\"-L{}\"", held), std::format("\"-L\", \"{}\"", held),
+                                  std::format("\"-Wl,-L,{}\"", held), std::format("\"-Wl,--library-path={}\"", held)}) {
+            s::project own(tmp / "own", {{"mcpp.toml", std::format("[package]\nname    = \"own\"\nversion = \"0.1.0\"\n\n[targets.own]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"
+                                                                   "[build]\nldflags = [{}]\n\n[runtime]\nlibraries = [\"add\", \"vend\"]\n\n{}", words, no_layers)},
+                                         {"src/main.c", "int add(int, int);\nint main(void) { return add(2, 3) == 5 ? 0 : 1; }\n"}});
+            r = own.mcpp({"run", "--target", target});
+            expect(e2e::succeeded(r)) << words << "\n" << s::text(r);
+            expect(e2e::contains(s::text(r), "`vend` of `[runtime] libraries` is left out of the link")) << words << "\n" << s::text(r);
+            expect(s::lacks(s::text(r), "`add` of `[runtime] libraries`")) << words << "\n" << s::text(r);
+        }
     };
 
     "1201 a packed library names no layer the platform supplies"_test[s::llvm] = [] {

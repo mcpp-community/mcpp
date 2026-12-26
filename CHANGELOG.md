@@ -145,8 +145,9 @@
   written. Through openkal-platform 0.34.1 such a program gives the image 8 MiB of stack on Windows, as `okrun` does.
   It had 1 MiB, and mcpp in its own package ended without a word (status 253) where `mcpp pack` had a host tool to build.
 - The libraries packages name (`[runtime] libraries`) are given to the linker with those of a package before those of
-  the packages it depends on, and a word of the linker's among them (`-Wl,--start-group`) stays with its package. They stood in the order the project's dependencies were found, so two static library
-  packages, one over the other, linked or did not by the order in which the project listed them.
+  the packages it depends on, and what follows a word of the linker's in one list (`-Wl,--start-group`,
+  `-Wl,--whole-archive`) stays behind that word. They stood in the order the project's dependencies were found, so two
+  static library packages, one over the other, linked or did not by the order in which the project listed them.
 - The legs of one build renew the store's roots one after another. On Windows two at once could report that the roots
   were not registered.
 - A host tool finds a dependency that the index of its own `[indices]` holds: the index is registered, and its
@@ -255,7 +256,8 @@
   On an openkal row their links failed for the C library's names.
 - Where a platform links with `ld.lld` itself (`[platform.link] driver = "lld"`), a dependency's
   `link_library_dirs`, `libraries` and `ldflags` reach the link command (SPEC-013 §9.2). They were
-  dropped, and a symbol of the dependency was reported as undefined.
+  dropped, and a symbol of the dependency was reported as undefined. A name that no directory of the build
+  holds is left out, with a notice unless the C library answers it as musl does `m` and `pthread`.
 - A shared library that needs another shared library of the same build is linked on such a platform, by
   the file of the other (SPEC-013 §9.2). The link was given `-l<name>` and a run path in the words of a
   compiler driver, and failed.

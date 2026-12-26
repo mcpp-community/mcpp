@@ -476,7 +476,11 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         // interface that fails is the reason. `base` has nothing below it, so one condition fails at a time.
         const auto baseOriginal = s::read_file(f.package("base") / "mcpp.toml");
         auto cbase = consumer(f, "cbase", "compat.base = { version = \"1.0.0\", try-prebuilt = true }");
-        cbase.write("src/main.cpp", "#include <base.h>\nint main() { return base_value() == 40 ? 0 : 1; }\n");
+        cbase.write("src/main.cpp", "#include <base.h>\nextern \"C\" int base_alias(void);\n"
+                                    "int main() { return base_value() == 40 && base_alias() == 40 ? 0 : 1; }\n");
+        // The source built then links with what it states: the refusal of its images took its flags with it.
+        const std::string source = ".mcpp/.xlings/data/xpkgs/compat.base/1.0.0/mcpp.toml";
+        cbase.write(source, cbase.read(source) + "\n[build]\nldflags = [\"-Wl,--defsym=base_alias=base_value\"]\n");
         const auto images = [&](std::string_view completeOn, std::string_view image, std::string_view compiler,
                                 std::string_view requires_, const std::string& why) {
             auto manifest = baseOriginal;

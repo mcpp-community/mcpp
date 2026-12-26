@@ -48,7 +48,7 @@ mcpp run --target x86_64-openkal
              c-abi             musl           (libokrt-dev@1.0.1, platform)
              c++-abi           libc++         (libokrt-dev@1.0.1, platform)
     Platform openkal-platform 0.34.1 (built-in)
-             tools             okld, okprof, okrun (openkal-tools@0.10.1, platform)
+             tools             okld, okprof, okrun (openkal-tools@0.10.2, platform)
              runner            okrun (platform)
              runner debuggee   okrun --debugger {} (platform)
              link              lld, start ok_main (platform)
@@ -361,9 +361,10 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   `driver = "lld"`, a dependency's `[build] ldflags` (`-Wl,` written as the
   words it carries), `link_library_dirs` and `libraries` reach the `ld.lld`
   line. No run-time search path is written. A name in `libraries` that no
-  directory of the graph holds is a library of the system, which an artifact
-  linked so has none of, and is left out: its C library holds what `m` and
-  `pthread` name.
+  directory of the build holds is a library of the system, which an artifact
+  linked so has none of. `m`, `pthread` and the other names its C library
+  answers are left out; any other is left out with a notice
+  (`build/library-not-at-hand`).
 - **Images that packages carry** (2026.12.26.1+). A shared image that a
   dependency's link statement names, with the suffix of `shared`, is part of
   `{needed}`; with `driver = "lld"` it is also placed beside the programs.

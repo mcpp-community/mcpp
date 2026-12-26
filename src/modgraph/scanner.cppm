@@ -766,7 +766,8 @@ std::expected<SourceUnit, ScanError> scan_file(const std::filesystem::path& file
     // The module this TU belongs to (base name, no `:partition`). Set by the
     // `module`/`export module` declaration and used to resolve `import :part;`.
     std::string owningModule;
-    // The names imported so far, and whether the reading is past `module :private;`.
+    // The names imported above the private module fragment under no condition, and
+    // whether the reading is past `module :private;`.
     std::set<std::string, std::less<>> imported;
     bool inFragment = false;
     u.path         = file;
@@ -1045,10 +1046,11 @@ std::expected<SourceUnit, ScanError> scan_file(const std::filesystem::path& file
             if (name.starts_with(":") && !owningModule.empty()) {
                 name = owningModule + name;
             }
-            // First named in the private module fragment: the fragment's alone,
-            // whichever branch a condition around it takes.
-            if (imported.insert(name).second && inFragment)
-                u.fragmentImports.push_back(ModuleId{name});
+            // What the private module fragment names, whichever branch a condition
+            // around it takes, is the fragment's alone unless it is imported above
+            // it without one: a branch above that is not taken imports nothing.
+            if (inFragment && !imported.contains(name)) u.fragmentImports.push_back(ModuleId{name});
+            if (!inFragment && if_depth == 0) imported.insert(name);
             // AN IMPORT INSIDE A PREPROCESSOR CONDITION (mcpp#1026) is the
             // unit's under the compile that takes the branch, and which branch
             // that is depends on the toolchain's predefined macros, the target,

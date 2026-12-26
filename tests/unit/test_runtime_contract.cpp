@@ -193,6 +193,24 @@ UTest requirements_never_self_provide_and_canonical_ids_do_not_collide{"RuntimeC
     expect(eq(contract.linkIntent.libraries[1], "backend"));
 }};
 
+// A static library answers what stands before it: a name several packages state stands where the last of them
+// has it, and what follows a word of the linker's in one list stays behind that word.
+UTest libraries_stand_dependents_first_and_a_group_stays_whole{"RuntimeContract/LibrariesStandDependentsFirstAndAGroupStaysWhole", [] {
+    const auto base = std::filesystem::temp_directory_path();
+    auto stated = [&](std::string_view name, std::size_t height, std::vector<std::string> libraries) {
+        auto p = package(base / name, "mcpplibs", std::string(name), "1.0.0", std::format("path+{}", name));
+        p.linkHeight = height;
+        p.manifest.runtimeConfig.linkIntent.libraries = std::move(libraries);
+        return p;
+    };
+    const auto low  = stated("low", 0, {"b", "c"});
+    const auto root = stated("root", 2, {"c", "-Wl,--start-group", "a", "b", "-Wl,--end-group"});
+    const auto mid  = stated("mid", 1, {"d", "c"});
+    const std::vector<std::string> want = {"-Wl,--start-group", "a", "b", "-Wl,--end-group", "d", "b", "c"};
+    expect(build::resolve_runtime_contract({low, root, mid}).linkIntent.libraries == want);
+    expect(build::resolve_runtime_contract({root, mid, low}).linkIntent.libraries == want);
+}};
+
 UTest source_owns_no_provider_specific_selection_or_probe_branch{"RuntimeContract/SourceOwnsNoProviderSpecificSelectionOrProbeBranch", [] {
     auto repo = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
     auto src = repo / "src";

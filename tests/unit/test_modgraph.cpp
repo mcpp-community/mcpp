@@ -1350,6 +1350,21 @@ UTest private_module_fragment_imports_are_its_own{"Scanner/PrivateModuleFragment
     const auto order = topo_sort(scan.graph);
     expect(fatal(order.has_value())) << "the interface unit does not import what the fragment does";
     expect(*order == std::vector<std::size_t>{2, 0, 1});
+
+    // An import above the fragment under a condition says nothing of the interface when its branch is not taken.
+    write(dir / "src" / "a.cppm",
+          "export module a;\n"
+          "#ifdef NEVER\n"
+          "import b;\n"
+          "#endif\n"
+          "export int a();\n"
+          "module :private;\n"
+          "import b;\n"
+          "int a() { return b(); }\n");
+    const auto conditional = scan_file(dir / "src" / "a.cppm", "pkg", mcpp::builtin_extension_table());
+    expect(fatal(conditional.has_value()));
+    expect(fatal(eq(conditional->fragmentImports.size(), 1u)));
+    expect(eq(conditional->fragmentImports[0].logicalName, "b"));
 }};
 
 // A UTF-8 byte-order mark is not part of the source text. MSVC writes one by

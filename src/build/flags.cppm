@@ -22,6 +22,10 @@ import mcpp.toolchain.model;
 
 export namespace mcpp::build {
 
+// Whether musl's C library answers the name of a system's library itself (`m`, `pthread`): its own installation
+// places empty archives for these.
+bool musl_answers(std::string_view library);
+
 struct CompileFlags {
     std::string cxx;                  // full cxxflags string
     std::string cc;                   // full cflags string
@@ -557,29 +561,66 @@ std::string normalize_ldflag(const std::filesystem::path& root, const std::strin
     return word;
 }
 
+// The directories in which `words` have the linker search, however each spells it: `-L<dir>`, `-L <dir>`,
+// `--library-path=<dir>`, `--library-path <dir>`, behind `-Wl,` or not. A relative one is of `root`.
+std::vector<std::filesystem::path> searched_directories(const std::filesystem::path& root,
+                                                        const std::vector<std::string>& words) {
+    constexpr std::string_view kShort = "-L", kLong = "--library-path", kLongWith = "--library-path=";
+    std::vector<std::filesystem::path> out;
+    const auto at = linker_words_of(words);
+    for (std::size_t i = 0; i < at.size(); ++i) {
+        const std::string_view word = at[i];
+        std::string_view dir;
+        if (word == kShort || word == kLong) dir = i + 1 < at.size() ? std::string_view(at[++i]) : std::string_view{};
+        else if (word.starts_with(kLongWith)) dir = word.substr(kLongWith.size());
+        else if (word.starts_with(kShort)) dir = word.substr(kShort.size());
+        if (!dir.empty()) out.push_back(root / std::filesystem::path(std::string(dir)));
+    }
+    return out;
+}
+
 // The libraries that a link without a system's is given (a platform's direct link): what is stated by a path or as a
-// word, and each name `-l` finds in a directory the packages state or a `-L` of `words` names. Any other names a
-// library of the system. What such a link makes (an ok image) has none; its C library holds what `m`, `pthread` and
-// `dl` name elsewhere, and what is lacking all the same the linker reports by its symbol.
+// word, and each name for which a directory of the packages', or one that `words` name, holds the file, or an action
+// of this build makes it. What such a link makes (an ok image) has no library of a system: a name that the C library
+// answers itself is left out, and any other is left out with a word, since the linker names a symbol and not the
+// library that was to define it.
 std::vector<std::string> libraries_at_hand(const BuildPlan& plan, const std::vector<std::string>& words) {
     auto dirs = plan.linkIntent.linkLibraryDirs;
-    for (auto const& word : words)
-        if (const auto at = normalize_ldflag(plan.projectRoot, word); at.starts_with("-L")) dirs.emplace_back(at.substr(2));
-    const auto found = [&](const std::string& name) {
-        return std::ranges::any_of(dirs, [&](const std::filesystem::path& dir) {
+    dirs.append_range(searched_directories(plan.projectRoot, words));
+    const auto is_file_of = [](const std::filesystem::path& file, const std::string& name) {
+        return file.filename() == std::format("lib{}.a", name) || file.filename() == std::format("lib{}.so", name);
+    };
+    const auto at_hand = [&](const std::string& name) {
+        const auto held = [&](const std::filesystem::path& dir) {
             std::error_code ec;
             return std::filesystem::exists(dir / std::format("lib{}.a", name), ec)
-                || std::filesystem::exists(dir / std::format("lib{}.so", name), ec); });
+                || std::filesystem::exists(dir / std::format("lib{}.so", name), ec);
+        };
+        const auto made = [&](const mcpp::manifest::BuildAction& action) {
+            return std::ranges::any_of(action.outputs, [&](const std::string& o) { return is_file_of(o, name); });
+        };
+        return std::ranges::any_of(dirs, held) || std::ranges::any_of(plan.actions, made);
     };
     std::vector<std::string> out;
     for (auto const& library : plan.linkIntent.libraries) {
-        if (names_its_file(library) || found(library)) out.push_back(library);
-        else mcpp::log::verbose("link", std::format("`{}` is no library of this build's packages, and the target has none of a system", library));
+        if (names_its_file(library) || at_hand(library)) out.push_back(library);
+        else if (plan.targetSide.cAbi.interfaceName != "musl" || !musl_answers(library))
+            mcpp::diag::degraded("build/library-not-at-hand",
+                std::format("`{}` of `[runtime] libraries` is left out of the link: no directory of this build holds "
+                            "lib{}.a, and this target has no libraries of a system", library, library),
+                "a symbol that only this library defines is reported as missing",
+                "state its directory in `link_library_dirs`, or the library by its path");
     }
     return out;
 }
 
 }  // namespace
+
+bool musl_answers(std::string_view library) {
+    static constexpr std::array<std::string_view, 8> kNames = {
+        "m", "rt", "pthread", "crypt", "util", "xnet", "resolv", "dl"};
+    return std::ranges::contains(kNames, library);
+}
 
 // The words of a rendered link line that decide which linker its driver runs
 // (`--target`, `-fuse-ld`, `--ld-path`, `-B`, a driver configuration) and

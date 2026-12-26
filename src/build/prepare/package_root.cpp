@@ -240,7 +240,10 @@ static void keep_code_requirements(mcpp::manifest::Manifest& into, const mcpp::m
 // Images were made for a target of their own and have met there what their code asks of one: its layers (`mcpp:`)
 // and its ABI. A program of a system that calls them supplies neither.
 static void drop_code_requirements(mcpp::manifest::Manifest& into) {
-    keep_code_requirements(into, mcpp::manifest::Manifest{});
+    mcpp::manifest::Manifest none;
+    none.runtimeConfig.provides = into.runtimeConfig.provides;
+    none.runtimeConfig.providerOverrides = into.runtimeConfig.providerOverrides;
+    keep_code_requirements(into, none);
     const auto layer = [](const std::string& name) { return name.starts_with("mcpp:"); };
     std::erase_if(into.requires_, layer);
     for (auto& [_, names] : into.featureRequires) std::erase_if(names, layer);

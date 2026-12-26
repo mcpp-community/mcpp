@@ -1662,13 +1662,7 @@ std::string graph_link_library_advice(std::string_view output,
         if (!listed.empty()) listed += ", ";
         listed += "-l" + n;
     }
-    // The names musl's own `make install` answers with empty archives, because
-    // libc holds everything they would hold.
-    static constexpr std::array<std::string_view, 8> kMuslSubsumed = {
-        "m", "rt", "pthread", "crypt", "util", "xnet", "resolv", "dl"};
-    const bool allMusl = std::ranges::all_of(names, [](const std::string& n) {
-        return std::ranges::find(kMuslSubsumed, n) != kMuslSubsumed.end();
-    });
+    const bool allMusl = std::ranges::all_of(names, musl_answers);
     const bool muslOrUnknown = cAbiName.empty() || cAbiName == "musl";
 
     std::string out = std::format(

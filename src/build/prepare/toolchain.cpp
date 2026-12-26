@@ -1393,11 +1393,12 @@ step1_target_row_pin_and_capability_check(PrepareState& state, TargetOverrideCtx
 // The row of a build that requests no target. THIS MACHINE'S ROW IS ASKED FOR THE TOOLCHAIN FIRST, as a requested
 // triple's is: `[target.x86_64-linux-gnu] toolchain = "gcc@16"` stands over `[toolchain] linux = "gcc@16-musl"` and
 // over the machine's default. What the toolchain so chosen builds for is the target, and that target's row the one read.
+// A build with the toolchain this machine's row names is of that row, `--toolchain` having named it as well.
 static void step1_host_build_row(PrepareState& state) {
     const auto host = mcpp::toolchain::triple::host_triple();
     const auto* machine = find_target_entry(*state.m, host);
     if (machine) step1_take_row_toolchain(state, *machine);
-    if (machine && state.tcOrigin == TcOrigin::TargetSection) {
+    if (machine && !machine->toolchain.empty() && state.tcSpec == machine->toolchain) {
         step1_apply_row_keys(state, *machine);
         if (const auto own = toolchain_target(state); own && own->str() != host.str())
             step1_row_is_of(state, host, *own);

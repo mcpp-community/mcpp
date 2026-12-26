@@ -299,9 +299,11 @@ std::expected<bool, std::string> step4b_image_interfaces(PrepareState& state) {
             continue;
         auto closure = closure_of(state, i);
         // The check of what a build links refuses the package, with this reason, and nothing its code requires
-        // is asked before: none of it is linked here.
+        // is asked before: none of it is linked here. A package whose prebuilt form this is has its source in the
+        // graph, which is built then and asks what it asks.
         if (!closure) {
             state.interfaceRefusals.insert_or_assign(i, closure.error());
+            if (state.libraryPackages.contains(i)) continue;
             auto const& refused = state.packages[i];
             if (auto r = replace_package(state, i, refused.root, refused.manifest, PackageCode::InImages); !r)
                 return std::unexpected(r.error());

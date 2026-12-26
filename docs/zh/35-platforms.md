@@ -39,7 +39,7 @@ mcpp run --target x86_64-openkal
              c-abi             musl           (libokrt-dev@1.0.1, platform)
              c++-abi           libc++         (libokrt-dev@1.0.1, platform)
     Platform openkal-platform 0.34.1 (built-in)
-             tools             okld, okprof, okrun (openkal-tools@0.10.1, platform)
+             tools             okld, okprof, okrun (openkal-tools@0.10.2, platform)
              runner            okrun (platform)
              runner debuggee   okrun --debugger {} (platform)
              link              lld, start ok_main (platform)
@@ -288,8 +288,9 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **`{}` 是产物。** 封装步骤中的 `{needed}` 展开为产物所需的共享映像;它前面的 `--with` 在每个映像前重复。
 - **封装步骤失败时不发布。** 上一次成功构建发布的产物保留原位。
 - **直接链接接受依赖的陈述**（2026.12.26.1+）。`driver = "lld"` 时，依赖的 `[build] ldflags`（`-Wl,` 写作它携带的
-  词）、`link_library_dirs` 与 `libraries` 进入 `ld.lld` 的命令行。不写运行时搜索路径。`libraries` 中图内各目录都没有的
-  名称指系统的库，这样链接的产物没有系统库，该名称不写入：`m`、`pthread` 所指的内容在它的 C 库中。
+  词）、`link_library_dirs` 与 `libraries` 进入 `ld.lld` 的命令行。不写运行时搜索路径。`libraries` 中构建的各
+  目录都没有的名称指系统的库，这样链接的产物没有系统库。C 库自己回应的名称（`m`、`pthread` 等）直接略去；其余的不写入，
+  并给出提示（`build/library-not-at-hand`）。
 - **依赖包携带的映像**（2026.12.26.1+）。依赖的链接陈述所指名、后缀为 `shared` 的共享映像属于 `{needed}`；
   `driver = "lld"` 时它同时放置在程序旁。
 - **`-fvisibility=hidden` 下的导出**（2026.12.26.1+）。ELF 共享库的导出表由其包的目标文件生成：库以缺省可见性标注的

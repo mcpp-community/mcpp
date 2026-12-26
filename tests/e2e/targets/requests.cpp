@@ -342,6 +342,10 @@ E2E requests{"requests", s::home_fixture, [] {
         r = p.mcpp({"run"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1 row 1")) << s::text(r);
+        // `--toolchain' that names the toolchain of the row is a build of that row.
+        r = p.mcpp({"run", "--toolchain", musl});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1 row 1")) << s::text(r);
         // The row's own toolchain stands over `[toolchain]', and is asked before the target is: the row was
         // looked up for the target of the toolchain it replaces, and the build was musl's.
         p.write("mcpp.toml", app + std::format("\n[toolchain]\nlinux = \"{}\"\n\n[target.x86_64-linux-gnu]\ntoolchain = \"gcc@{}\"\n", musl, s::gcc_version()));
