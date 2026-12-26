@@ -65,6 +65,7 @@ import mcpp.build.progress;
 import mcpp.build.flags;      // profile_descriptor
 import mcpp.manifest;
 import mcpp.log;
+import mcpp.modgraph.glob;     // try_narrow: a file's name as text
 import mcpp.modgraph.graph;
 import mcpp.modgraph.scanner;
 import mcpp.invocation;    // a --toolchain stated for each leg's planning
@@ -196,7 +197,6 @@ std::set<std::string> not_carried(const mcpp::build::BuildContext& ctx, mcpp::ma
              { !runtime.capabilities.empty(), "[runtime] capabilities" },
              { !runtime.requirements.empty(), "[runtime] requirements" },
              { !runtime.provides.empty(), "[runtime] provides" },
-             { !runtime.linkIntent.deploy.empty() || !runtime.linkIntent.deployFiles.empty(), "[runtime] deploy" },
              { std::ranges::any_of(m.xlings.deps, [&](auto const& tool) {
                    return m.xlings.when_of(tool) == mcpp::manifest::ToolWhen::Run; }), "[xlings.dependencies] for a run" } })
         if (stated) out.emplace(key);
@@ -214,6 +214,39 @@ std::set<std::string> not_carried(const mcpp::build::BuildContext& ctx, mcpp::ma
     common(all.exclusive, own.exclusive, "exclusive");
     common(all.requires_, own.requires_, "requires");
     return out;
+}
+
+// The files a leg's build places beside a program, by where they lie there. The plan has read the same entries: an
+// entry that selects nothing was refused by it.
+std::vector<mcpp::manifest::DeployEntry> placed_by(const mcpp::build::BuildContext& ctx) {
+    auto const& intent = ctx.manifest.runtimeConfig.linkIntent;
+    auto entries = intent.deploy;
+    for (auto const& file : intent.deployFiles) entries.push_back({file, ".", {}});
+    std::vector<mcpp::manifest::DeployEntry> out;
+    for (auto const& entry : entries)
+        for (auto& one : mcpp::build::expand_deploy_entry(ctx.projectRoot, entry).value_or(std::vector<mcpp::manifest::DeployEntry>{})) {
+            // A name without a spelling here was left out, and named, by the walk that expanded the entry.
+            if (one.name.empty()) one.name = mcpp::modgraph::try_narrow(one.from.filename()).value_or(std::string());
+            if (one.name.empty()) continue;
+            one.from = one.from.is_absolute() ? one.from : ctx.projectRoot / one.from;
+            if (!std::ranges::contains(out, std::pair{one.to, one.name}, [](auto const& e) { return std::pair{e.to, e.name}; }))
+                out.push_back(std::move(one));
+        }
+    std::ranges::sort(out, {}, [](auto const& e) { return std::pair{e.to, e.name}; });
+    return out;
+}
+
+// A package places what each of its legs does: ALL keeps the files OWN has too, with the same bytes. Whether one was
+// left out.
+bool keep_common(std::vector<mcpp::manifest::DeployEntry>& all, const std::vector<mcpp::manifest::DeployEntry>& own) {
+    const auto held = [](std::vector<mcpp::manifest::DeployEntry> const& in, mcpp::manifest::DeployEntry const& one) {
+        return std::ranges::any_of(in, [&](auto const& e) {
+            return e.to == one.to && e.name == one.name
+                && (e.from == one.from || mcpp::pack::file_digest(e.from) == mcpp::pack::file_digest(one.from));
+        });
+    };
+    const bool more = std::ranges::any_of(own, [&](auto const& e) { return !held(all, e); });
+    return std::erase_if(all, [&](auto const& e) { return !held(own, e); }) > 0 || more;
 }
 
 // One `deps` item of an index entry for each package: the one stated first.
@@ -905,6 +938,7 @@ int build_and_pack_library(const std::string& targetName,
             plan.packageVersion = ctx->manifest.package.version;
             plan.about          = ctx->manifest.package.about();
             plan.stated         = statements_of(*ctx);
+            plan.placed         = placed_by(*ctx);
             plan.targetName   = targetName;
             plan.cxxRuntime   = ctx->manifest.buildConfig.cxxRuntime;
             declaredPlatforms = ctx->manifest.package.platforms;
@@ -996,6 +1030,7 @@ int build_and_pack_library(const std::string& targetName,
         }
         report_unnamed(*ctx, closure, !shared, unnamedSaid);
         notCarried.merge(not_carried(*ctx, plan.stated, statements_of(*ctx)));
+        if (keep_common(plan.placed, placed_by(*ctx))) notCarried.insert("a file of [runtime] deploy, which not every leg places");
         leg->dependencies = publishable_dependencies(ctx->manifest);
         for (auto const& d : leg->dependencies) {
             auto at = ctx->resolvedVersions.find(d.key);

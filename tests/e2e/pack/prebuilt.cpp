@@ -217,7 +217,8 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
 
     "what a source states of its place in the graph holds when its library package is taken"_test[s::gcc][s::fresh_sandbox] = [] {
         // SPEC-014 §4.8 and §4.11: `lexer` provides `textual` and claims it, asks a capability of the
-        // machine, and ships the program `textgen`. A feature that requires `textual` is served whether the
+        // machine, ships the program `textgen`, and places its licence and a directory of words beside a program,
+        // which lie there whether the library is built or taken. A feature that requires `textual` is served whether the
         // library is built or taken; a build that takes the program builds the source; the package itself
         // states what it provides, and the pack names what it does not carry.
         auto f = make_fixture();
@@ -225,9 +226,12 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         const std::vector<std::pair<std::string, std::string>> added{
             {"compat.lexer/1.0.0/mcpp.toml",
              "[package]\nnamespace = \"compat\"\nname      = \"lexer\"\nversion   = \"1.0.0\"\nprovides  = [\"textual\"]\n"
-             "exclusive = [\"textual\"]\n\n[build]\nsources = [\"src/lexer.c\"]\n\n[runtime]\ncapabilities = [\"demo.display\"]\n\n"
+             "exclusive = [\"textual\"]\n\n[build]\nsources = [\"src/lexer.c\"]\n\n[runtime]\ncapabilities = [\"demo.display\"]\n"
+             "deploy = [{ from = \"LICENSE.txt\", to = \"licenses/lexer\", name = \"licence\" }, { from = \"data/**\", to = \"words\" }]\n\n"
              "[targets.lexer]\nkind = \"lib\"\n\n[targets.textgen]\nkind = \"bin\"\nmain = \"tools/textgen.c\"\n"},
             {"compat.lexer/1.0.0/src/lexer.c", "int lexer_value(void) { return 7; }\n"},
+            {"compat.lexer/1.0.0/LICENSE.txt", "as is\n"},
+            {"compat.lexer/1.0.0/data/en/all.txt", "a\n"},
             {"compat.lexer/1.0.0/tools/textgen.c", "int main(void) { return 0; }\n"}};
         const auto add_sources = [&](s::project& p) {
             for (auto const& [path, text] : added) p.write(".mcpp/.xlings/data/xpkgs/" + path, text);
@@ -241,6 +245,8 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         expect(s::has_line(s::text(packed), R"(the package does not carry what lexer states in \[runtime\] capabilities$)")) << s::text(packed);
         const auto manifest = s::read_file(out / "mcpp.toml");
         expect(e2e::contains(manifest, "provides  = [\"textual\"]\nexclusive = [\"textual\"]\n")) << manifest;
+        expect(e2e::contains(manifest, "deploy = [{ from = \"deploy/licenses/lexer/licence\", to = \"licenses/lexer\" }, "
+                                       "{ from = \"deploy/words/en/all.txt\", to = \"words/en\" }]\n")) << manifest;
 
         const auto app_of = [&](std::string_view name, std::string_view dependency) {
             s::project app{f.tmp / name, {
@@ -253,8 +259,11 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
             return app;
         };
         const auto uses = [&](std::string_view name, std::string_view dependency) {
-            const auto r = app_of(name, dependency).mcpp({"run"}, f.options());
+            const auto app = app_of(name, dependency);
+            const auto r = app.mcpp({"run"}, f.options());
             expect(fatal(e2e::succeeded(r))) << name << "\n" << s::text(r);
+            for (const std::string file : {"licenses/lexer/licence", "words/en/all.txt"})
+                expect(eq(s::glob(app.at("target"), "*/*/bin/" + file).size(), std::size_t{1})) << name << ": " << file;
             return s::text(r);
         };
         uses("source", "compat.lexer = \"1.0.0\"");

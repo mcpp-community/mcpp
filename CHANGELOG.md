@@ -52,7 +52,8 @@
   and built from its own directory and manifest, into the project's `target/dist` (SPEC-014 §2.1).
 - A library package gives its consumer what its source gives: every public header directory and those searched
   after the system's, the system libraries and frameworks it links, its interface macros with the values it
-  was built with, and what it `provides`, claims as `exclusive` and `requires`. What it has no place for, such as
+  was built with, the files it places beside a program (`[runtime] deploy`), and what it `provides`, claims as
+  `exclusive` and `requires`. What it has no place for, such as
   the requirements of `[runtime]`, the pack names (`pack/statement-not-carried`). Its manifest states, in
   `[distribution]`, its source and what each leg requires (SPEC-014 §4.8, §4.9).
 - A program of Linux, macOS or Windows uses a library packed as openkal images: where a package has no leg of

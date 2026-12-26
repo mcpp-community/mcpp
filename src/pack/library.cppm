@@ -157,6 +157,9 @@ struct LibraryPackPlan {
     std::string              sourceSha256;
     std::vector<std::string> features;
     std::vector<std::filesystem::path> extras;   // README / [pack].include hits
+    // The files every leg places beside a program (`[runtime] deploy`), each with the directory and the name it has
+    // there; staged under `deploy/` as they lie beside the program (SPEC-014 §4.8).
+    std::vector<mcpp::manifest::DeployEntry> placed;
     // `[package] license_files` or the default set (SPEC-014 §4.5.1), staged
     // under `share/licenses/<package>/`. `licenseFilesDeclared` says whether
     // the manifest stated them, so an empty selection is warned about or
@@ -868,6 +871,14 @@ write_package(const LibraryPackPlan& plan)
         if (auto r = copy_into(x, plan.stagingRoot / rel); !r) return std::unexpected(r.error());
     }
 
+    // ── deploy/ ───────────────────────────────────────────────────────
+    std::vector<mcpp::manifest::DeployEntry> placed;
+    for (auto const& one : plan.placed) {
+        const auto at = (std::filesystem::path("deploy") / one.to / one.name).lexically_normal();
+        if (auto r = copy_into(one.from, plan.stagingRoot / at); !r) return std::unexpected(r.error());
+        placed.push_back({at, one.to, {}});
+    }
+
     // ── licenses ──────────────────────────────────────────────────────
     // SPEC-014 §4.5.1: a package stages its own license files (its
     // `license_files`, or the default set) under `share/licenses/<package>/`,
@@ -924,6 +935,7 @@ write_package(const LibraryPackPlan& plan)
         doc.sourceSha256 = plan.sourceSha256;
         doc.features     = plan.features;
         doc.defines      = plan.defines;
+        doc.placed       = std::move(placed);
         doc.cxxRuntime      = plan.cxxRuntime;
         doc.exportsModules  = plan.exportsModules;
         doc.targetName      = plan.targetName;

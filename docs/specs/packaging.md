@@ -467,7 +467,10 @@ clang 在 `__FILE__` 中保留它拼接包含路径时用的 `\`,其映像不同
   `[target.<sel>.runtime]`。
 - **在依赖图中的陈述。** `[package]` 的 `provides`、`exclusive` 与 `requires` 写入清单,已启用 feature 的 `provides` 一并计入;
   各腿不同的只写各腿都有的,`provides` 中的层(`mcpp:`)不写入:层由平台或以源码使用的包供给。feature 的 `requires`、`[runtime]`
-  中对运行时的要求与要放置的文件、`[xlings.dependencies]` 中运行时的工具(`when = "run"`)不写入。没有写入的由打包以 `pack/statement-not-carried` 逐一指明;经 `try-prebuilt` 取用时它们由源码条目给出(§4.11)。
+  中对运行时的要求、`[xlings.dependencies]` 中运行时的工具(`when = "run"`)不写入。没有写入的由打包以 `pack/statement-not-carried` 逐一指明;经 `try-prebuilt` 取用时它们由源码条目给出(§4.11)。
+- **放在程序旁的文件。** 各腿都放置的文件(`[runtime] deploy`、`deploy_files`、构建程序的 `mcpp::deploy`)按它们在程序旁的位置复制到
+  `deploy/<to>/<名>`,并以 `[runtime] deploy` 写入清单;使用该库的程序旁因此有与使用源码时相同的文件。通配符写出它所匹配的
+  文件。某条腿没有或内容不同的文件不写入,由打包以 `pack/statement-not-carried` 指明。
 - **宏。** 接口宏(SPEC-004 的 `[defines]`,`scope = "interface"`)以制作时的值写为该声明的缺省值,整数另以
   `min`、`max` 固定;某条腿取值不同时以 `[target.<sel>.defines]` 写出该腿的值。使用分发包的构建对这些宏总是给出
   `-D`:包中头文件的缺省值仍是源码的。
@@ -593,7 +596,7 @@ mcpp 忽略该键。实现为构建目标所在的系统取得该包的文件,�
 | 2 | 请求的 feature 都在 `features` 中;`features` 多出的 feature 不定义接口宏,其 `[feature-deps]` 已在图中 | `the prebuilt has no feature 'xds'` |
 | 3 | `dependencies` 中的每个依赖:编译 C++ 单元的与制作时版本相同;只编译 C 或没有源文件的不低于制作时版本 | `the prebuilt was made with abseil 20250512.1, this build has 20260107.0` |
 | 4 | 条目的元数据(SPEC-004 §22)除表 `interface` 外,包内清单都以相同内容陈述;`mcpp pack` 不写它们,因此使用方的构建程序可以读取的包从源码构建 | `the prebuilt does not hold its metadata 'demo'` |
-| 5 | 本次构建不取用只有源码给出的内容:它的程序(依赖边的 `tools`、`artifacts`,或已启用 feature 的 `tools`)、它供给的层、它放置在程序旁的文件 | `this build takes its program 'protoc'` |
+| 5 | 本次构建不取用只有源码给出的内容:它的程序(依赖边的 `tools`、`artifacts`,或已启用 feature 的 `tools`)、它供给的层;它放置在程序旁的每个文件,预构建也放置(§4.8),通配符以它填充的目录比较 | `this build takes its program 'protoc'` |
 | 6 | 本次构建不对该包打补丁,不写与制作时不同的接口宏值,整图没有方言标志(`dialect_cxxflags`) | `this build defines GRPC_X for it` |
 
 **腿。** 取目标三元组的腿;同一三元组按 C++ 标准库分列时取本次构建的一条。它的 `requires` 中每一条范围都由本次构建

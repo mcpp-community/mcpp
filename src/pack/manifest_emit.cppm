@@ -85,6 +85,8 @@ struct PackageDoc {
     std::string version;
     mcpp::manifest::PackageAbout about;        // as its source states it
     mcpp::manifest::PackageStatements stated;  // of its place in a graph
+    // What it places beside a program: `from` below the package, `to` beside the program.
+    std::vector<mcpp::manifest::DeployEntry> placed;
     std::string builtBy;                       // the version, "2026.8.17.1"
 
     // Package-relative, e.g. "interface/mathkit.cppm". Empty is legal and
@@ -271,6 +273,23 @@ std::vector<std::string> search_dirs(const PackageDoc& doc, Wanted&& wanted) {
     for (auto const& leg : doc.legs)
         if (leg.shared && wanted(leg)) out.push_back(std::format("lib/{}{}", leg.dir, leg.beside ? "/shared" : ""));
     return out;
+}
+
+// The files a package places beside a program, on one line, as every value of a generated manifest is.
+std::string deploy_value(const std::vector<mcpp::manifest::DeployEntry>& placed) {
+    std::string out;
+    for (auto const& one : placed)
+        out += std::format("{}{{ from = {}, to = {} }}", out.empty() ? "" : ", ",
+                           mcpp::libs::toml::escape_string(one.from.generic_string()), mcpp::libs::toml::escape_string(one.to));
+    return out.empty() ? out : "[" + out + "]";
+}
+
+// `[runtime]` of a package: where its shared libraries are found, and what it places beside a program.
+std::string runtime_table(const std::vector<std::string>& searched, const std::string& deploy) {
+    std::string out;
+    if (!searched.empty()) out += std::format("runtime_search_dirs = [{}]\n", join_quoted(searched));
+    if (!deploy.empty()) out += std::format("deploy = {}\n", deploy);
+    return out.empty() ? out : "[runtime]\n" + out;
 }
 
 // The dependencies of every target in `[dependencies]`, and those of some in the
@@ -550,8 +569,9 @@ std::string emit_package_manifest(const PackageDoc& doc) {
     }
     // A shared library has to be FOUND at run time as well as linked, and the
     // two are different search paths — `link_library_dirs` is not rpath.
-    if (const auto dirs = search_dirs(doc, [](auto const&) { return true; }); !dirs.empty())
-        o += std::format("[runtime]\nruntime_search_dirs = [{}]\n\n", join_quoted(dirs));
+    if (const auto table = runtime_table(search_dirs(doc, [](auto const&) { return true; }), deploy_value(doc.placed));
+        !table.empty())
+        o += table + "\n";
 
     // ── dependencies ───────────────────────────────────────────────────
     //
@@ -662,12 +682,23 @@ std::string what_differs(std::string_view header) {
     return std::string(header);
 }
 
+// The value of the line `key = <value>` of a block, as it is written; empty where the block has none.
+std::string line_of(const std::string& body, std::string_view key) {
+    std::istringstream in{body};
+    for (std::string line; std::getline(in, line);)
+        if (const auto at = line.find('='); at != std::string::npos && line.substr(0, line.find_last_not_of(' ', at - 1) + 1) == key)
+            return line.substr(line.find_first_not_of(' ', at + 1));
+    return {};
+}
+
 struct Merged {
     // Blocks by key, each with the input it was taken from.
     std::map<std::string, std::pair<Block, std::string>> united;
     // The order the keys were first met in, for the tables whose order is the input's own.
     std::vector<std::string> order;
     std::set<std::string> runtimeDirs;
+    // What the package places beside a program, and the input that said so first.
+    std::optional<std::pair<std::string, std::string>> placed;
 
     std::expected<void, std::string> take(const std::string& key, const Block& block, const std::string& input,
                                           const std::string& what) {
@@ -685,6 +716,13 @@ std::string key_of_artifact(const Block& block) {
 }
 
 std::expected<void, std::string> unite(Merged& merged, const Split& split, const std::string& input) {
+    // Every leg places the same files: the package states them once.
+    const auto runtime = std::ranges::find(split.blocks, "[runtime]", &Block::header);
+    const auto placed = runtime == split.blocks.end() ? std::string() : line_of(runtime->body, "deploy");
+    if (!merged.placed) merged.placed.emplace(placed, input);
+    if (merged.placed->first != placed)
+        return std::unexpected(std::format("--merge: {} and {} place different files beside a program ([runtime] deploy):\n"
+                                           "{}\n{}", merged.placed->second, input, merged.placed->first, placed));
     for (auto const& block : split.blocks) {
         auto const& header = block.header;
         std::expected<void, std::string> taken;
@@ -858,10 +896,9 @@ merge_package_manifests(std::vector<std::pair<std::string, std::string>> inputs)
         put(std::format("[target.'{}'.build]", predicate));
         put(std::format("[target.'{}'.runtime]", predicate));
     }
-    if (!merged.runtimeDirs.empty()) {
-        const std::vector<std::string> dirs(merged.runtimeDirs.begin(), merged.runtimeDirs.end());
-        out.push_back(std::format("[runtime]\nruntime_search_dirs = [{}]\n", join_quoted(dirs)));
-    }
+    if (const auto table = runtime_table({merged.runtimeDirs.begin(), merged.runtimeDirs.end()},
+                                         merged.placed ? merged.placed->first : std::string()); !table.empty())
+        out.push_back(table);
     for (auto const& table : dependency_tables(targets)) out.push_back(table);
     // The libraries by path, then the interfaces by path, then the images in the order each input opens them.
     std::map<std::string, std::string> libraries, interfaces;

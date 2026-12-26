@@ -258,8 +258,7 @@ std::string metadata_refusal(const Manifest& source, const Manifest& prebuilt) {
     return {};
 }
 
-// What only the source gives: a program of the package that this build takes, a layer of the target it supplies,
-// the files it places beside a program.
+// What only the source gives: a program of the package that this build takes, a layer of the target it supplies.
 std::string source_refusal(const PrepareState& state, std::size_t i) {
     auto const& m = state.packages[i].manifest;
     const auto takes = [](std::string_view program) { return std::format("this build takes its program '{}'", program); };
@@ -273,8 +272,31 @@ std::string source_refusal(const PrepareState& state, std::size_t i) {
             return takes(it->second.front());
     for (auto const& capability : m.provides)
         if (capability.starts_with("mcpp:")) return std::format("it supplies {} of this build", capability);
-    if (!m.runtimeConfig.linkIntent.deploy.empty() || !m.runtimeConfig.linkIntent.deployFiles.empty())
-        return "it places files beside a program, which the prebuilt does not hold";
+    return {};
+}
+
+// A file the source places beside a program that the prebuilt does not. The source may not be here, so its entries are
+// read as they are written: a file by where it lies beside the program, a pattern by the directory it fills.
+std::string placed_refusal(const Manifest& source, const Manifest& prebuilt) {
+    const auto entries = [](const Manifest& m) {
+        auto out = m.runtimeConfig.linkIntent.deploy;
+        for (auto const& file : m.runtimeConfig.linkIntent.deployFiles) out.push_back({file, ".", {}});
+        return out;
+    };
+    const auto lies = [](const mcpp::manifest::DeployEntry& e) {
+        return (std::filesystem::path(e.to) / (e.name.empty() ? e.from.filename() : std::filesystem::path(e.name))).lexically_normal();
+    };
+    const auto held = entries(prebuilt);
+    for (auto const& e : entries(source)) {
+        const bool pattern = e.from.generic_string().find_first_of("*?{") != std::string::npos;
+        const auto below = std::filesystem::path(e.to).lexically_normal();
+        if (std::ranges::any_of(held, [&](auto const& h) {
+                const auto at = lies(h);
+                return pattern ? below == "." || std::ranges::mismatch(below, at).in1 == below.end() : at == lies(e);
+            }))
+            continue;
+        return std::format("the prebuilt does not place '{}' beside a program", (pattern ? below : lies(e)).generic_string());
+    }
     return {};
 }
 
@@ -313,6 +335,7 @@ std::string refusal_of(const PrepareState& state, std::size_t i, const Coordinat
     if (auto why = dependency_refusal(state, i, d.dependencies); !why.empty()) return why;
     if (auto why = metadata_refusal(m, prebuilt); !why.empty()) return why;
     if (auto why = source_refusal(state, i); !why.empty()) return why;
+    if (auto why = placed_refusal(m, prebuilt); !why.empty()) return why;
     return flag_refusal(state, i, prebuilt);
 }
 

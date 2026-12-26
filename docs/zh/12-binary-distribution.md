@@ -103,9 +103,10 @@ include 路径上。若二进制包只发布其中一部分，同一个库的公
   引号包含的路径超出单元所在目录时，须由包的某个头文件目录提供，否则打包被拒绝；
 - 库链接的系统库（`-l…`、`-pthread`）与 frameworks；
 - 接口宏（`[defines]`），取制作时的值。整数宏的其他取值被拒绝；
+- 库放在程序旁的文件（`[runtime] deploy`），例如它的许可证，位于 `deploy/`，连同放置它们的陈述；
 - 包对自己在依赖图中位置的陈述：`[package]` 的 `provides`、`exclusive` 与 `requires`，各腿都有的写入。
 
-库包没有位置容纳的内容由打包指明（`pack/statement-not-carried`）：`[runtime]` 中对机器的要求与要放置的文件，运行时的
+库包没有位置容纳的内容由打包指明（`pack/statement-not-carried`）：`[runtime]` 中对机器的要求，运行时的
 工具（`[xlings.dependencies]` 的 `when = "run"`），以及某个 feature 所要求的能力。经 `try-prebuilt` 取用该包的工程从源码的
 索引条目得到它们。
 
