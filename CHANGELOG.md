@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- On native Windows, compiler transactions can publish a record when its temporary
+  name crosses the path limit, including under the build database cache (#1149).
 - Splitting a private module fragment preserves the UTF-8 byte order mark at the start
   of both generated files. MSVC previously diagnosed U+FEFF after `#line` as C3873 (#1139).
 - MSVC builds find `rc.exe` in the selected Windows SDK when the compiler has no

@@ -1,6 +1,7 @@
 import std;
 import mcpplibs.mtest;
 import mcpp.build.schedule.compiler_transaction;
+import mcpp.libs.path_identity;
 import mcpp.toolchain.fingerprint;
 import mcpp.run;
 import mcpp.invocation;
@@ -336,6 +337,24 @@ UTest failed_rename_reports_the_stage_and_preserves_its_target{"CompilerTransact
     expect(!tx::replace_record(t.root/"record","replacement",&diagnostic));
     expect(bool(diagnostic.starts_with("rename temporary (system ")))<<diagnostic;
     expect(fs::is_directory(t.root/"record"));
+}};
+UTest long_record_temporary{"CompilerTransaction/LongSiblingCanPublishARecord", [] {
+    // The cache of a build program under emit build-database can be this deep (#1149).
+    // Keep the directory itself below Windows' directory creation limit.
+    Transaction t;
+    auto directory=t.root;
+    while(directory.native().size()<232)
+        directory/=std::string(std::min<std::size_t>(80,232-directory.native().size()),'a');
+    fs::create_directories(directory);
+    for(const auto& record:{directory/"prepared",directory/std::string(37,'b')}) {
+        expect(fatal(tx::publish(record,"test-record",{"first"})));
+        expect(fatal(tx::publish(record,"test-record",{"second"})));
+        const auto result=tx::read(record,"test-record");
+        expect(fatal(result&&result->has_value()));
+        expect(**result==tx::Fields{"second"});
+        expect(fs::remove(mcpp::libs::path_identity::opened(record)));
+    }
+    expect(fs::is_empty(directory));
 }};
 UTest reader_held_target_keeps_an_atomic_record{"CompilerTransaction/ReaderHeldTargetKeepsAnAtomicRecord", [] {
     Transaction t;

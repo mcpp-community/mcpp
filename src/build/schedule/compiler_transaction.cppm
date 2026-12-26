@@ -370,16 +370,17 @@ std::string pack(std::string_view tag, const Fields& fields) {
 }
 
 Opened open_settled(std::ifstream& input,const fs::path& path) {
-    input.open(path,std::ios::binary);
+    const auto file=mcpp::libs::path_identity::opened(path);
+    input.open(file,std::ios::binary);
     if(input)return Opened::yes;
     const auto limit=std::chrono::steady_clock::now()+kRecordSettle;
     auto pause=std::chrono::milliseconds(1);
     for(;;) {
         std::error_code ec;
-        const bool present=fs::exists(path,ec);
+        const bool present=fs::exists(file,ec);
         if(!present&&!ec)return Opened::absent;
         input.clear();
-        input.open(path,std::ios::binary);
+        input.open(file,std::ios::binary);
         if(input)return Opened::yes;
         if(std::chrono::steady_clock::now()>=limit)return Opened::refused;
         std::this_thread::sleep_for(pause);
@@ -909,8 +910,11 @@ bool replace_record(const fs::path& path,std::string_view bytes,std::string* dia
         return false;
     };
     if(!who||!who->id||!who->started_ns)return fail("identify writer");
-    const auto temporary=path.parent_path()/named(std::format(".mcpp-record-{}-{}-{}",
-        who->id,who->started_ns,sequence++));
+    // The record can fit MAX_PATH while the writer-specific temporary exceeds it.
+    // Apply the host opening policy to both complete names, only at the I/O boundary.
+    const auto target=mcpp::libs::path_identity::opened(path);
+    const auto temporary=mcpp::libs::path_identity::opened(path.parent_path()/named(
+        std::format(".mcpp-record-{}-{}-{}",who->id,who->started_ns,sequence++)));
     std::ofstream output(temporary,std::ios::binary|std::ios::out|std::ios::noreplace);
     if(!output)return fail("open temporary"); // Never remove a name this invocation did not create.
     output.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
@@ -924,15 +928,15 @@ bool replace_record(const fs::path& path,std::string_view bytes,std::string* dia
         // The detached controller's OpenKal lookup rejected this exact file
         // on Windows even though the host filesystem could rename it.
         std::error_code renamed;
-        fs::rename(temporary,path,renamed);
+        fs::rename(temporary,target,renamed);
         if(!renamed)return true;
         if(diagnostic) {
             std::error_code sourceError, targetError;
             const auto source=fs::symlink_status(temporary,sourceError);
-            const auto target=fs::symlink_status(path,targetError);
+            const auto destination=fs::symlink_status(target,targetError);
             *diagnostic=std::format("rename temporary (system {} {}; source regular {} ec {}; target exists {} ec {})",
                 renamed.value(),renamed.category().name(),
-                fs::is_regular_file(source),sourceError.value(),fs::exists(target),targetError.value());
+                fs::is_regular_file(source),sourceError.value(),fs::exists(destination),targetError.value());
         }
     } else if(!written) {
         fail("write/flush temporary");
