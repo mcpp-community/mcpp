@@ -34,6 +34,10 @@ std::optional<std::filesystem::path> find_libcxx_std_module_source(
 
 void enrich_toolchain(Toolchain& tc, const mcpp::run::Env& env);
 
+// The C++ library clang compiles against for the target of `tc`, where no
+// package and no paired system supplies another.
+std::string_view stdlib_of(const Toolchain& tc);
+
 std::filesystem::path std_bmi_path(const std::filesystem::path& cacheDir);
 std::filesystem::path staged_std_bmi_path(const std::filesystem::path& outputDir);
 
@@ -189,10 +193,12 @@ std::vector<std::filesystem::path> tree_roots(const Toolchain& tc) {
     return roots;
 }
 
+std::string_view stdlib_of(const Toolchain& tc) { return is_msvc_target(tc) ? "msvc-stl" : "libc++"; }
+
 void enrich_toolchain(Toolchain& tc, const mcpp::run::Env& env) {
     // Clang targeting MSVC uses MSVC STL, not libc++.
     bool msvTarget = is_msvc_target(tc);
-    tc.stdlibId      = msvTarget ? "msvc-stl" : "libc++";
+    tc.stdlibId      = stdlib_of(tc);
     tc.stdlibVersion = tc.version.empty() ? "unknown" : tc.version;
     tc.linkRuntimeDirs = mcpp::toolchain::discover_link_runtime_dirs(
         tc.binaryPath, tc.targetTriple);

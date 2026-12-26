@@ -127,6 +127,9 @@
 
 ### Fixed
 
+- A build that clang makes for a target of another ABI than the machine's names the target's C++ library. On Windows a
+  build for openkal was held to have the MSVC STL: `mcpp emit build-database` said so, and no library package that asks
+  for libc++ was taken.
 - A build cut while it copied a dependency from the build cache no longer leaves a directory that a later
   build of that dependency from source refuses (`no verified completed compiler state for this cached object`)
   until it is cleaned: the object is copied after its module interface.

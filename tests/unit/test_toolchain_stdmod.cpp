@@ -255,3 +255,15 @@ UTest a_known_cause_is_named_after_the_diagnostics{"ToolchainStdmod/AKnownCauseI
         "error: malformed string in INCLUDE-TRANSLATE", "g++ -I/tmp/\xe5\xae\xb6/include std.cc");
     expect(ascii.find("outside ASCII") != std::string::npos) << ascii;
 }};
+
+// Clang is one binary for every target, so the library its build has is the target's and not the machine's: on Windows
+// a build for openkal was held to have the STL, and took no prebuilt package over libc++ (2026-12-26).
+UTest the_library_of_clang_is_its_targets{"ToolchainStdmod/TheLibraryOfClangIsItsTargets", [] {
+    auto tc = clang_toolchain();
+    for (auto const& [triple, library] : std::initializer_list<std::pair<std::string_view, std::string_view>>{
+             {"x86_64-windows-msvc", "msvc-stl"}, {"x86_64-pc-windows-msvc", "msvc-stl"}, {"x86_64-openkal", "libc++"},
+             {"x86_64-linux-gnu", "libc++"}, {"aarch64-macos", "libc++"}}) {
+        tc.targetTriple = triple;
+        expect(eq(clang::stdlib_of(tc), library)) << triple;
+    }
+}};
