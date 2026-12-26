@@ -234,7 +234,9 @@ E2E basics{"basics", s::home_fixture, [] {
         // fragment as written (and replaces the BMI with any byte of it) and on one that does
         // not build one at all. A diagnostic names the source as written; the interface part
         // still reaches the importers; `as-written` hands the source to the compiler.
-        auto p = s::project::scaffold("frag");
+        // Descriptions include the tests of a scaffold and would resolve mtest's
+        // build programs. This fixture needs only its three source units.
+        s::project p{{"mcpp.toml", "[package]\nname = \"frag\"\nversion = \"0.1.0\"\n"}};
         const auto unit = [](std::string_view inlined, std::string_view fragment) {
             return std::format("module;\n#include \"local.h\"\nexport module c;\nexport int c_val();\n"
                                "export inline int c_inl() {{ return {}; }}\nmodule :private;\n{}\n", inlined, fragment);
