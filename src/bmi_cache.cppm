@@ -396,13 +396,15 @@ CacheProbe probe_cached(const CacheKey& key, const DepArtifacts& requested) {
     if (auto im = j->find("imports"); im != j->end() && im->is_object()) probe.imports = *im;
 
     // A cold entry compressed on disk is materialised before anything reads its
-    // files, and its recorded footprint returns to the uncompressed size.
+    // files, and its recorded footprint returns to the uncompressed size. The
+    // restored files re-enter the blob store, so a later entry holding the same
+    // bytes links to them without waiting for `cache dedup`.
     if (std::error_code markerEc;
         std::filesystem::exists(key.dir() / std::string(mcpp::libs::blob_store::kCompressedMarker), markerEc)) {
-        if (mcpp::libs::blob_store::expand_entry(key.dir()) > 0) {
-            record_footprint(*j, key.dir());
-            (void)write_entry(key.entryFile(), *j);
-        }
+        (void)mcpp::libs::blob_store::expand_entry(key.dir());
+        mcpp::libs::blob_store::link_entry(key.cacheRoot, key.dir(), files_of(artifacts_from(*j)));
+        record_footprint(*j, key.dir());
+        (void)write_entry(key.entryFile(), *j);
     }
 
     const auto listed = files_of(artifacts_from(*j));
@@ -439,10 +441,10 @@ std::expected<DepArtifacts, std::string> resolve_cached(const CacheKey& key) {
         "cannot read cache entry '{}'", key.entryFile().string()));
     if (std::error_code markerEc;
         std::filesystem::exists(key.dir() / std::string(mcpp::libs::blob_store::kCompressedMarker), markerEc)) {
-        if (mcpp::libs::blob_store::expand_entry(key.dir()) > 0) {
-            record_footprint(*j, key.dir());
-            (void)write_entry(key.entryFile(), *j);
-        }
+        (void)mcpp::libs::blob_store::expand_entry(key.dir());
+        mcpp::libs::blob_store::link_entry(key.cacheRoot, key.dir(), files_of(artifacts_from(*j)));
+        record_footprint(*j, key.dir());
+        (void)write_entry(key.entryFile(), *j);
     }
     return artifacts_from(*j);
 }

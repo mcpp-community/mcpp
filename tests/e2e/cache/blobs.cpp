@@ -44,6 +44,32 @@ fs::path seed_pkg(const fs::path& cache, std::string_view index, std::string_vie
     return dir;
 }
 
+void set_cache_setting(const fs::path& home, std::string_view key, std::string_view value) {
+    const auto path = home / "config.toml";
+    auto text = s::read_file(path);
+    const std::string line = std::format("{} = {}", key, value);
+    std::size_t lineBegin = 0;
+    while (lineBegin < text.size()) {
+        const auto lineEnd = text.find('\n', lineBegin);
+        const auto length = (lineEnd == std::string::npos ? text.size() : lineEnd) - lineBegin;
+        if (length > key.size() && text.compare(lineBegin, key.size(), key) == 0
+            && text[lineBegin + key.size()] == ' ') {
+            text.replace(lineBegin, length, line);
+            write(path, text);
+            return;
+        }
+        if (lineEnd == std::string::npos) break;
+        lineBegin = lineEnd + 1;
+    }
+    if (const auto at = text.find("[cache]"); at != std::string::npos) {
+        const auto lineEnd = text.find('\n', at);
+        text.insert(lineEnd == std::string::npos ? text.size() : lineEnd + 1, line + "\n");
+    } else {
+        text += "\n[cache]\n" + line + "\n";
+    }
+    write(path, text);
+}
+
 std::string descriptor(std::string_view name, std::string_view sources) {
     return std::format(R"(package = {{
     spec = "1",
@@ -123,6 +149,7 @@ E2E cache_blobs{"cache-blobs", s::home_fixture, [] {
         auto r = s::mcpp({"cache", "stats", "--json"}, nowhere, home);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         const auto stats = s::json(r.out);
+        expect(fatal(stats["settings"]["max_size_mode"] == "limited")) << r.out;
         expect(fatal(stats["settings"]["max_size"].get<std::uintmax_t>() == 1024ull * 1024 * 1024)) << r.out;
         expect(fatal(stats["settings"]["high_watermark"].get<double>() == 0.90)) << r.out;
         expect(fatal(stats["settings"]["low_watermark"].get<double>() == 0.80)) << r.out;
@@ -207,6 +234,69 @@ E2E cache_blobs{"cache-blobs", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << "verify rejected a compressed entry\n" << s::text(r);
     };
 
+    "1153 max_size accepts Infinity, None and case-sensitive units and refuses the rest"_test = [] {
+        const s::options home{.where = s::home::fresh};
+        const auto h = s::case_home(s::home::fresh);
+        const auto cache = h / "build-cache/v1";
+        const auto nowhere = s::case_dir();
+        seed_pkg(cache, "local", "mode@1.0.0", "abc0000000000000", "mode bytes", 1, "g1");
+        auto stats = [&] {
+            auto r = s::mcpp({"cache", "stats", "--json"}, nowhere, home);
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            return s::json(r.out);
+        };
+        set_cache_setting(h, "max_size", "\"Infinity\"");
+        auto j = stats();
+        expect(fatal(j["settings"]["max_size_mode"] == "unlimited")) << j.dump();
+        expect(fatal(j["settings"]["max_size"].is_null())) << j.dump();
+        set_cache_setting(h, "max_size", "\"None\"");
+        j = stats();
+        expect(fatal(j["settings"]["max_size_mode"] == "disabled")) << j.dump();
+        set_cache_setting(h, "max_size", "\"20MiB\"");
+        expect(fatal(stats()["settings"]["max_size"].get<std::uintmax_t>() == 20ull * 1024 * 1024));
+        set_cache_setting(h, "max_size", "\"20Mib\"");
+        expect(fatal(stats()["settings"]["max_size"].get<std::uintmax_t>() == 20ull * 1024 * 1024 / 8));
+        for (auto value : {"\"\"", "\"0\"", "0", "\"none\"", "\"Infinity \"", "\"20G\"", "\"1.5GiB\""}) {
+            set_cache_setting(h, "max_size", value);
+            e2e::expect_diagnostic("max_size");
+            auto r = s::mcpp({"cache", "stats", "--json"}, nowhere, home);
+            expect(fatal(!e2e::succeeded(r))) << value << " was accepted\n" << s::text(r);
+            expect(fatal(s::text(r).contains("[cache] max_size"))) << s::text(r);
+        }
+        set_cache_setting(h, "max_size", "\"bad\"");
+        e2e::expect_diagnostic("max_size");
+        auto r = s::mcpp({"self", "config"}, nowhere, home);
+        expect(fatal(!e2e::succeeded(r))) << "config loading accepted an invalid [cache] max_size\n" << s::text(r);
+        expect(fatal(s::text(r).contains("[cache] max_size"))) << s::text(r);
+    };
+
+    "1153 max_size None disables the build cache unless a higher tier asks for it"_test[s::gcc] = [] {
+        s::own_home(s::home::inherited);
+        const s::options home{.where = s::home::inherited};
+        const auto h = s::case_home(s::home::inherited);
+        set_cache_setting(h, "max_size", "\"None\"");
+        const auto tmp = s::case_dir();
+        const auto index = tmp / "index";
+        s::project(index, {{"pkgs/n/none-fixture.lua", descriptor("none-fixture", "src/**/*.cppm")}});
+        const auto app = s::project(tmp / "app", {
+            {"mcpp.toml", std::format(
+                "[package]\nname = \"noneapp\"\nversion = \"0.1.0\"\n[indices]\nlocal-dev = {{ path = \"{}\" }}\n"
+                "[dependencies]\nlocal-dev.none-fixture = \"1.0.0\"\n[targets.noneapp]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n",
+                index.generic_string())},
+            {".mcpp/.xlings/data/xpkgs/local-dev.none-fixture/1.0.0/src/lib.cppm",
+             "export module none.fixture;\nexport int none_value() { return 13; }\n"},
+            {"src/main.cpp", "import std;\nimport none.fixture;\nint main() { return none_value() == 13 ? 0 : 1; }\n"}});
+        auto r = app.mcpp({"build"}, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        auto found = s::find_files(h / "build-cache/v1/pkg", ".*");
+        expect(fatal(found.empty())) << "a build with max_size = None wrote cache entries: " << s::text(r);
+        app.remove("target");
+        r = app.mcpp({"build", "--cache", "global"}, home);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        found = s::find_files(h / "build-cache/v1/pkg", ".*");
+        expect(fatal(!found.empty())) << "--cache global did not override max_size = None";
+    };
+
     "1153 a build links new cache payloads to content blobs"_test[s::gcc] = [] {
         s::own_home(s::home::inherited);
         const s::options home{.where = s::home::inherited};
@@ -252,6 +342,10 @@ E2E cache_blobs{"cache-blobs", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << "a build could not expand a compressed entry\n" << s::text(r);
         expect(fatal(s::find_files(cache / "pkg", R"(.*\.mcpp\.zst)").empty()))
             << "the probe did not expand the compressed entry";
+        bool relinked = false;
+        for (const auto& f : s::find_files(cache / "pkg", ".*"))
+            if (f.extension() == ".gcm") relinked = relinked || fs::hard_link_count(f) >= 2;
+        expect(fatal(relinked)) << "the expanded payload did not re-enter the blob store";
 
         // With [cache] compress = true the collection after a build compresses cold entries.
         fs::remove_all(cache / "unit");

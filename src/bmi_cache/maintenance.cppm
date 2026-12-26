@@ -104,7 +104,7 @@ export int cache_verify();
 // `mcpp cache stats [--json] [--format json]` — logical and physical
 // occupancy, deduplication savings, toolchain generations and what collection
 // would consider reclaimable (mcpp#1153).
-export nlohmann::json cache_stats_json();
+export std::expected<nlohmann::json, std::string> cache_stats_json();
 export int cache_stats(bool asJson);
 
 // `mcpp cache explain <key | pkg@ver>` — how one entry was addressed, what it
@@ -126,6 +126,7 @@ module :private;
 import mcpp.home;
 import mcpp.home.files;   // mark_used
 import mcpp.libs.blob_store;
+import mcpp.libs.cache_size;
 import mcpp.libs.entry_sizes;
 import mcpp.libs.toml;
 import mcpp.toolchain.fingerprint;   // hash_string
@@ -272,6 +273,7 @@ std::string toolchain_of_std(const nlohmann::json& j) {
 }
 
 struct CacheSettings {
+    mcpp::libs::cache_size::Kind limit = mcpp::libs::cache_size::Kind::Limited;
     std::uintmax_t maxSize = 20ull * 1024 * 1024 * 1024;
     double         highWatermark = 0.90;
     double         lowWatermark = 0.80;
@@ -280,7 +282,7 @@ struct CacheSettings {
     std::int64_t   compressAfterDays = 14;
 };
 
-CacheSettings cache_settings() {
+std::expected<CacheSettings, std::string> cache_settings() {
     CacheSettings s;
     std::error_code ec;
     const auto config = mcpp::home::root() / "config.toml";
@@ -288,10 +290,16 @@ CacheSettings cache_settings() {
     auto doc = mcpp::libs::toml::parse_file(config, {.duplicates = mcpp::libs::toml::Duplicates::last});
     if (!doc) return s;
     s.unusedDays = doc->get_int("cache.unused_days").value_or(s.unusedDays);
-    if (auto v = doc->get_string("cache.max_size")) {
-        if (auto n = parse_size(*v)) s.maxSize = *n;
-    } else if (auto n = doc->get_int("cache.max_size")) {
-        if (*n >= 0) s.maxSize = static_cast<std::uintmax_t>(*n);
+    if (doc->contains("cache.max_size")) {
+        const auto* value = doc->get("cache.max_size");
+        if (!value || !value->is_string())
+            return std::unexpected(std::format(
+                "{}: [cache] max_size must be a string: \"Infinity\", \"None\", or a size such as \"20GiB\"",
+                config.string()));
+        const auto policy = mcpp::libs::cache_size::parse(value->as_string());
+        if (!policy) return std::unexpected(std::format("{}: {}", config.string(), policy.error()));
+        s.limit = policy->kind;
+        if (policy->kind == mcpp::libs::cache_size::Kind::Limited) s.maxSize = policy->bytes;
     }
     if (auto v = doc->get_double("cache.high_watermark"); v && *v > 0.0 && *v <= 1.0)
         s.highWatermark = *v;
@@ -1197,7 +1205,10 @@ int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy) {
 }
 
 void collect_unused_entries() {
-    const auto settings = cache_settings();
+    const auto settingsMaybe = cache_settings();
+    if (!settingsMaybe) return;   // the build's config load already refused it
+    const auto& settings = *settingsMaybe;
+    if (settings.limit == mcpp::libs::cache_size::Kind::Disabled) return;
     const auto days = settings.unusedDays;
     std::error_code ec;
     const auto stamp = mcpp::home::cache_root() / ".collected";
@@ -1238,7 +1249,7 @@ void collect_unused_entries() {
     for (const auto& e : kept) if (e.kind != "std") live += e.size;
     std::size_t budgetRemoved = 0;
     std::uintmax_t budgetFreed = 0;
-    if (settings.maxSize > 0
+    if (settings.limit == mcpp::libs::cache_size::Kind::Limited
         && static_cast<double>(live) > static_cast<double>(settings.maxSize) * settings.highWatermark) {
         const auto target = static_cast<std::uintmax_t>(
             static_cast<double>(settings.maxSize) * settings.lowWatermark);
@@ -1314,8 +1325,10 @@ int cache_verify() {
     return 1;
 }
 
-nlohmann::json cache_stats_json() {
-    const auto settings = cache_settings();
+std::expected<nlohmann::json, std::string> cache_stats_json() {
+    const auto settingsMaybe = cache_settings();
+    if (!settingsMaybe) return std::unexpected(settingsMaybe.error());
+    const auto& settings = *settingsMaybe;
     auto entries = walk_collectable();
     for (auto& e : walk_std_entries()) entries.push_back(std::move(e));
     const auto root = mcpp::home::cache_root();
@@ -1359,10 +1372,15 @@ nlohmann::json cache_stats_json() {
     }
     std::ranges::sort(large, [](const Entry* a, const Entry* b) { return a->size > b->size; });
 
+    const char* mode = settings.limit == mcpp::libs::cache_size::Kind::Limited ? "limited"
+                     : settings.limit == mcpp::libs::cache_size::Kind::Unlimited ? "unlimited"
+                                                                                 : "disabled";
     nlohmann::json j;
     j["root"] = root.string();
     j["settings"] = {
-        {"max_size", settings.maxSize},
+        {"max_size_mode", mode},
+        {"max_size", settings.limit == mcpp::libs::cache_size::Kind::Limited
+                         ? nlohmann::json(settings.maxSize) : nlohmann::json(nullptr)},
         {"high_watermark", settings.highWatermark},
         {"low_watermark", settings.lowWatermark},
         {"unused_days", settings.unusedDays},
@@ -1420,12 +1438,21 @@ nlohmann::json cache_stats_json() {
 }
 
 int cache_stats(bool asJson) {
-    auto j = cache_stats_json();
+    auto stats = cache_stats_json();
+    if (!stats) {
+        mcpp::ui::error(stats.error());
+        return 1;
+    }
+    auto j = std::move(*stats);
     if (asJson) {
         mcpp::ui::document(j.dump(2) + "\n");
         return 0;
     }
     const auto& s = j["settings"];
+    const auto maxText = s["max_size_mode"] == "limited"
+        ? human_bytes(s["max_size"].get<std::uintmax_t>())
+        : s["max_size_mode"] == "unlimited" ? std::string("Infinity (unlimited)")
+                                            : std::string("None (cache disabled)");
     std::uintmax_t entryCount = 0;
     for (const auto& k : j["kinds"]) entryCount += k["entries"].get<std::uintmax_t>();
     std::println("root        {}", j["root"].get<std::string>());
@@ -1434,11 +1461,15 @@ int cache_stats(bool asJson) {
                  human_bytes(j["physical_bytes"].get<std::uintmax_t>()),
                  human_bytes(j["dedup_saved_bytes"].get<std::uintmax_t>()),
                  human_bytes(j["reclaimable"]["orphan_blob_bytes"].get<std::uintmax_t>()));
-    std::println("budget      max_size {}, collect above {}%, down to {}%; unused_days = {}",
-                 human_bytes(s["max_size"].get<std::uintmax_t>()),
-                 static_cast<int>(std::lround(s["high_watermark"].get<double>() * 100)),
-                 static_cast<int>(std::lround(s["low_watermark"].get<double>() * 100)),
-                 s["unused_days"].get<std::int64_t>());
+    if (s["max_size_mode"] == "limited")
+        std::println("budget      max_size {}, collect above {}%, down to {}%; unused_days = {}",
+                     maxText,
+                     static_cast<int>(std::lround(s["high_watermark"].get<double>() * 100)),
+                     static_cast<int>(std::lround(s["low_watermark"].get<double>() * 100)),
+                     s["unused_days"].get<std::int64_t>());
+    else
+        std::println("budget      max_size {}; unused_days = {}",
+                     maxText, s["unused_days"].get<std::int64_t>());
     std::println("compression {}{}{}; {} compressed entries",
                  s["compress"].get<bool>() ? "on" : "off",
                  s["compress"].get<bool>() ? " after " : "",
@@ -1574,7 +1605,12 @@ int cache_dedup(bool dryRun) {
 }
 
 int cache_compress(const std::string& olderThanArg, bool dryRun) {
-    const auto settings = cache_settings();
+    const auto settingsMaybe = cache_settings();
+    if (!settingsMaybe) {
+        mcpp::ui::error(settingsMaybe.error());
+        return 1;
+    }
+    const auto& settings = *settingsMaybe;
     std::int64_t threshold = settings.compressAfterDays * 86400;
     if (!olderThanArg.empty()) {
         const auto parsed = parse_duration(olderThanArg);

@@ -28,7 +28,8 @@ mcpp cache verify
 Identical payload bytes are stored once under `build-cache/v1/blobs/` and linked
 into the entries that hold them. After a build, entries unused for
 `[cache] unused_days` or above the `[cache] max_size` watermarks are collected
-(defaults `"20GiB"`, `0.90`, `0.80`). Cold package and unit payloads can be
+(defaults `"20GiB"`, `0.90`, `0.80`). `max_size = "Infinity"` sets no size budget;
+`max_size = "None"` disables the build cache for the home; other values are refused. Cold package and unit payloads can be
 zstd-compressed by `mcpp cache compress` or with `[cache] compress = true`
 (off by default); a hit expands them before use.
 

@@ -790,7 +790,12 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
     // identically. This block only adds the diagnostics, which the fast paths
     // have no business emitting: an unparseable value must be reported once, by
     // the invocation that actually resolves the build.
-    state.cacheMode = resolve_cache_mode(*state.m, state.overrides.cache_mode);
+    bool machineCacheDisabled = false;
+    if (auto disabled = mcpp::config::machine_cache_disabled(); !disabled)
+        return std::unexpected(disabled.error());
+    else
+        machineCacheDisabled = *disabled;
+    state.cacheMode = resolve_cache_mode(*state.m, state.overrides.cache_mode, machineCacheDisabled);
     {
         const std::string envMode = mcpp::invocation::get("MCPP_BUILD_CACHE").value_or(std::string());
         for (auto [value, origin] : std::initializer_list<

@@ -1029,7 +1029,8 @@ export std::string resolve_compile_commands(const mcpp::manifest::Manifest& m,
                                             std::string_view machineDefault);
 
 export CacheMode resolve_cache_mode(const mcpp::manifest::Manifest& m,
-                                    std::string_view override_mode);
+                                    std::string_view override_mode,
+                                    bool machineCacheDisabled = false);
 
 // The ONE profile-name resolver. Shared with execute.cppm's fast paths:
 // they deliberately skip prepare_build, so before this existed they had no

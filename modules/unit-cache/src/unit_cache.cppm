@@ -573,8 +573,15 @@ bool Cache::serve(const Unit& u) {
         // A cold entry's payloads may be compressed; materialise them before
         // checking them and placing them.
         if (std::error_code markerEc;
-            fs::exists(out / std::string(mcpp::libs::blob_store::kCompressedMarker), markerEc))
+            fs::exists(out / std::string(mcpp::libs::blob_store::kCompressedMarker), markerEc)) {
             (void)mcpp::libs::blob_store::expand_entry(out);
+            std::vector<std::string> payloads;
+            for (const auto* name : {"object", "bmi", "depfile", "dwo"}) {
+                std::error_code existsEc;
+                if (fs::exists(out / name, existsEc)) payloads.emplace_back(name);
+            }
+            mcpp::libs::blob_store::link_entry(dir_.parent_path(), out, payloads);
+        }
         if (!whole(out)) continue;
         // Asked before a hit places the BMI where the attempt writes it.
         const bool undecided = !u.bmi.empty() && !u.placeBmi.empty()
