@@ -1881,7 +1881,8 @@ cache = "global"   # "global" (default) | "local" | "off"
 `--no-cache` 是它的一个已废弃别名。
 
 优先级：`--cache <mode>` **>** `MCPP_BUILD_CACHE` **>**
-`[build] cache` **>** `global`。一个无法识别的取值会被报告（`--strict`
+`[build] cache` **>** 本机默认（`config.toml` 的 `[cache] max_size = "None"` 时为 `local`，
+否则为 `global`）。一个无法识别的取值会被报告（`--strict`
 下是错误），而不是静默回落到 `global`。
 
 条目以构建它的源码命名 *(2026.11.19.1+)*：索引包以 `name@version`，`git` 依赖以解析得到的提交，

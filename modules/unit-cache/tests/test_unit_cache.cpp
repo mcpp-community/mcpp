@@ -123,6 +123,7 @@ UTest a_cold_compressed_entry_is_expanded_before_serving{"UnitCache/AColdCompres
     uc::Cache again(t.dir / "cache", {store}, build);
     expect(fatal(again.serve(unit))) << "a cold compressed entry was not expanded and served";
     expect(eq(read(build / "obj/a.o"), std::string(5000, 'o')));
+    expect(fs::hard_link_count(kept) >= 2) << "the expanded unit payload did not re-enter the blob store";
 }};
 
 UTest an_output_cut_short_is_not_placed{"UnitCache/AnOutputCutShortIsNotPlaced", [] {

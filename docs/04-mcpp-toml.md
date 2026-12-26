@@ -2186,8 +2186,9 @@ its sources and the host, and one entry serves every project that builds it;
 rebuild; `--no-cache` is a deprecated alias for it.
 
 Precedence: `--cache <mode>` **>** `MCPP_BUILD_CACHE` **>** `[build] cache` **>**
-`global`. An unrecognized value is reported (an error under `--strict`) rather
-than silently falling back to `global`.
+the machine default (`[cache] max_size = "None"` in `config.toml` makes it
+`local`; otherwise `global`). An unrecognized value is reported (an error under
+`--strict`) rather than silently falling back to `global`.
 
 An entry is named by the sources it was built from *(2026.11.19.1+)*: an index
 package by its `name@version`, a `git` dependency by its resolved commit, and a

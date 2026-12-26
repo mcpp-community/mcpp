@@ -92,16 +92,21 @@ std::string resolve_compile_commands(const mcpp::manifest::Manifest& m,
 }
 
 CacheMode resolve_cache_mode(const mcpp::manifest::Manifest& m,
-                                    std::string_view override_mode) {
+                                    std::string_view override_mode,
+                                    bool machineCacheDisabled) {
     // `--deny write-global-cache` (design 2026-10-26 §5.5): the build goes on
     // without the shared dependency cache, as `--cache local` does -- the cache
     // is an optimisation, and refusing the build would deny more than asked.
+    //
+    // `[cache] max_size = "None"` is the machine tier's default: no global
+    // dependency or unit cache, while an explicit project, environment or
+    // command-line mode keeps its higher place in the four-tier order.
     const auto mode = [&] {
         if (auto v = parse_cache_mode(override_mode)) return *v;
         if (auto e = mcpp::invocation::get("MCPP_BUILD_CACHE"))
             if (auto v = parse_cache_mode(*e)) return *v;
         if (auto v = parse_cache_mode(m.buildConfig.cacheMode)) return *v;
-        return CacheMode::Global;
+        return machineCacheDisabled ? CacheMode::Local : CacheMode::Global;
     }();
     if (mode == CacheMode::Global && mcpp::effects::effect_denied("write-global-cache"))
         return CacheMode::Local;

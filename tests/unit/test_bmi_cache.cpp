@@ -219,8 +219,14 @@ UTest a_compressed_entry_is_expanded_on_probe{"BmiCache/ACompressedEntryIsExpand
     expect(!mcpp::libs::blob_store::is_compressed(bmi));
     expect(eq(readFile(bmi), bmiBytes));
     expect(std::filesystem::exists(object));
+    expect(std::filesystem::hard_link_count(bmi) >= 2) << "the expanded payload did not re-enter the blob store";
     const auto j = readJson(k.entryFile());
     expect(j["size"].get<std::uintmax_t>() >= bmiBytes.size());
+    // A later entry with the same bytes links to the restored blob without `cache dedup`.
+    auto b = makeKey(home, "eeee000000000000", "base");
+    expect(fatal(bool(populate_from(b, project, oneOfEach()))));
+    expect(std::filesystem::equivalent(k.bmiDir() / "lib.gcm", b.bmiDir() / "lib.gcm"))
+        << "an expanded payload was not shared with a later identical entry";
 }};
 
 // The whole point of recording inputs: equal hashes are never trusted on their

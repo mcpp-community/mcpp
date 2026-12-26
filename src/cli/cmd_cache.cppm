@@ -141,9 +141,14 @@ int cmd_cache_verify(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
 int cmd_cache_stats(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (auto f = parsed.value("format")) {
         if (unsupported_format_error(*f)) return 2;
+        auto stats = mcpp::bmi_cache::cache_stats_json();
+        if (!stats) {
+            mcpp::ui::error(stats.error());
+            return 1;
+        }
         mcpp::wire::emit({
             .kind = "mcpp.cache",
-            .data = mcpp::bmi_cache::cache_stats_json(),
+            .data = std::move(*stats),
         });
         return 0;
     }

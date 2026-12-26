@@ -123,7 +123,10 @@ collected to `[cache] low_watermark * max_size` when their total passes
 `high_watermark * max_size` (defaults `max_size = "20GiB"`, `0.90` and `0.80`,
 2026.12.27.1+); an incomplete entry and another toolchain generation are
 collected first, and the current toolchain generation is kept with a warning
-when the budget cannot be met without it. A hit marks an entry used. A `path`
+when the budget cannot be met without it. `max_size = "Infinity"` has no size
+budget, `max_size = "None"` disables the build cache for the home (the machine
+default is the `local` mode; automatic collection and compression do not run),
+and any other value is refused. A hit marks an entry used. A `path`
 host tool's or `path` dependency's entry records the trees that use it, one
 file per tree in the entry's `users/` (2026.11.27.1+). When a tree changes, the
 build that writes or hits the entry of its new content withdraws the tree from

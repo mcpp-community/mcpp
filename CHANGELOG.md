@@ -10,16 +10,22 @@
 
 - Build-cache payloads are stored once by content under `build-cache/v1/blobs/` and linked
   into the entries that hold them; `mcpp cache dedup` shares bytes written before blobs existed.
-- `[cache] max_size` (default `"20GiB"`), `high_watermark` (0.90) and `low_watermark` (0.80)
-  bound the non-`std` cache after builds; entries of another toolchain generation and
-  incomplete entries are collected first.
+- `[cache] max_size` is a string: `"Infinity"` sets no size budget, `"None"` disables the build
+  cache for the home (the machine default becomes the `local` cache mode; explicit `--cache`,
+  `MCPP_BUILD_CACHE` or project `[build] cache` keep their precedence, and automatic collection
+  and compression do not run), and a positive size such as `"20GiB"` bounds the non-`std` cache
+  after builds with `high_watermark` (0.90) and `low_watermark` (0.80); entries of another
+  toolchain generation and incomplete entries are collected first. Sizes are case-sensitive in
+  the final `B`/`b`: B is bytes and b is bits (`"20Mib"` is one eighth of `"20MiB"`). Every other
+  value is refused when the configuration is loaded.
 - `mcpp cache stats` reports logical and physical occupancy, deduplication savings, entries by
   kind and toolchain generation, and reclaimable entries; `mcpp cache explain` shows how one
   entry is addressed, what it was built from and its toolchain generation.
 - Optional zstd compression of cold package and unit payloads: `[cache] compress = true` with
   `compress_after_days` (14 by default), or `mcpp cache compress [--older-than N] [--dry-run]`.
   Shared blobs are left uncompressed; a probe, unit-cache hit or staging expands a sidecar
-  before reading it.
+  before reading it and links the restored file back into the blob store, so a later entry with
+  the same bytes shares it without a separate `cache dedup`.
 
 ## [2026.12.26.1] - 2026-12-26
 

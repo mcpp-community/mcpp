@@ -286,7 +286,7 @@ a project's `target/` is its own. Each has a retention, in config.toml:
 | key | default | removed |
 |---|---|---|
 | `[cache] unused_days` | 30 | after a build, at most once a day: cache entries (packages, `std` modules, host tools, units, build programs' outputs) no build used for that many days |
-| `[cache] max_size` | `"20GiB"` | after a build, at most once a day: non-`std` entries are collected to `low_watermark * max_size` when their total passes `high_watermark * max_size` (2026.12.27.1+); `0` turns the budget off |
+| `[cache] max_size` | `"20GiB"` | a string: `"Infinity"` for no size budget, `"None"` to disable the build cache for this home, or a positive size such as `"20GiB"` (B bytes, b bits; case-sensitive). With a size, after a build and at most once a day, non-`std` entries are collected to `low_watermark * max_size` when their total passes `high_watermark * max_size` (2026.12.27.1+). Any other value is refused |
 | `[cache] high_watermark` | 0.90 | the fraction of `max_size` at which the budget begins collecting (2026.12.27.1+) |
 | `[cache] low_watermark` | 0.80 | the fraction of `max_size` collection stops at (2026.12.27.1+) |
 | `[cache] compress` | false | compress cold package and unit payloads with zstd (2026.12.27.1+); `mcpp cache compress` does it by hand |
@@ -294,7 +294,20 @@ a project's `target/` is its own. Each has a retention, in config.toml:
 | `[build] keep_days` | 3 | after `mcpp build` or `mcpp test`, at most once a day per project: build directories no configuration used for that many days |
 | `[build] target_budget` | none | after every `mcpp build` or `mcpp test` whose `target/` holds more than this size (`"20GiB"`, `"512MiB"`): every build directory no configuration records as current, whatever its age (2026.11.8.1+) |
 
-`0` keeps everything. `target_budget` is read from the project's (or
+`unused_days = 0` and `keep_days = 0` keep everything; for the size budget the
+value is `max_size = "Infinity"` (2026.12.27.1+). The magnitude of a size and
+its optional `i` are read in either case, but the final `B`/`b` is
+case-sensitive: `"20MiB"` is 20 mebibytes of bytes and `"20Mib"` is 20 mebibits
+(one eighth as many bytes); a size must be a whole number of bytes greater than
+zero. Any value other than `"Infinity"`, `"None"` or such a size is refused.
+`max_size = "None"` disables the build cache for this home: builds use the
+`local` cache mode (no global dependency or unit cache, `target/` is not
+cleared), automatic collection and compression after builds do not run, existing
+cache files are kept, and explicit `mcpp cache` commands still work. An explicit
+`--cache`, `MCPP_BUILD_CACHE` or project `[build] cache` keeps its higher place
+in the precedence order.
+
+`target_budget` is read from the project's (or
 workspace root's) `mcpp.toml`, else from config.toml. When the directories still
 in use hold more than the budget, the build warns and names the three largest;
 nothing in use is removed. `mcpp self config --cache-unused-days <N>` and
@@ -314,8 +327,9 @@ unused for `compress_after_days` days (14 by default) are stored as zstd frames
 beside their names (`<file>.mcpp.zst`) when no other entry shares their blob.
 A shared blob is kept uncompressed while another entry still reads it. The
 entry keeps a `.mcpp-compressed` marker; a probe, a unit-cache hit or a
-`stage_file` expands the sidecar before reading it, and `cache stats` reports
-the compressed entries. `mcpp cache compress [--older-than N] [--dry-run]`
+`stage_file` expands the sidecar before reading it and links the restored file
+back into the blob store, so a later entry holding the same bytes shares it
+without `cache dedup`; `cache stats` reports the compressed entries. `mcpp cache compress [--older-than N] [--dry-run]`
 performs the same compression without enabling it for later builds
 (2026.12.27.1+).
 
