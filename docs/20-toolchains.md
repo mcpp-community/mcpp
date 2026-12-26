@@ -1971,6 +1971,13 @@ in one process share neither memory nor streams, so any shared library counts he
 not only one that holds C++. A program that opens images itself (`dlopen`, a plugin)
 and passes them C++ objects states `cxx_runtime = "toolchain-coupled"`.
 
+A program that an index installs can use the run-time the machine holds.
+`cxx_runtime = "host-coupled"` links it over the shared form, `mcpp pack --mode system`
+leaves that out, and `mcpp emit xpkg` names what the machine has to have: the run-time
+and the runner it needs (`xim:libokrt@>=1.0`, `xim:okrun@>=0.10.0`). One run-time then
+serves every such program, and its update reaches all of them
+([10](10-pack-and-release.md)).
+
 The shared form comes from the base package only, for `x86_64` and `aarch64`. A
 statement of `toolchain-coupled` on a target without it -- `i686-openkal`, or a build
 with `sysroot = "source"` -- is refused before compiling (reason

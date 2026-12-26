@@ -225,10 +225,12 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
 
     "1213 a package carries the run-time reduced to the names its images import"_test[s::llvm] = [] {
         // SPEC-014 §1.2: `system` carries none; `vendored` and `self-contained` carry one, linked
-        // again from the static form with the imported names.
+        // again from the static form with the imported names. §4.5: the package states the runner its
+        // images need, and the run-time it leaves to the machine is asked as well.
         const auto target = openkal_target();
         const auto tmp = s::case_dir();
-        write_base(tmp / "tinyrt", target, true);
+        // A name of openkal 0.27 that nothing of the program uses.
+        write_base(tmp / "tinyrt", target, true, "int kal_close(unsigned long);\n__attribute__((visibility(\"default\"))) int tiny_close(void) { return kal_close(99); }\n");
         library(tmp / "counter");
         s::project app(tmp / "app", {{"src/main.c", counting_main}});
         app.write("mcpp.toml", app_manifest("{ path = \"../tinyrt\" }", counter_edge));
@@ -237,6 +239,10 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
             expect(fatal(e2e::succeeded(r))) << "pack --mode " << mode << "\n" << s::text(r);
             return app.at(std::format("target/dist/{}/lib/{}", out, host_arch));
         };
+        const auto runner = [&](std::string_view out) {
+            const auto launch = s::json(app.read(std::format("target/dist/{}/mcpp-package.json", out)))["launch"];
+            return launch.contains("needs") ? launch["needs"].get<std::string>() : std::string();
+        };
         const auto none = pack("system", "system");
         expect(fatal(fs::is_regular_file(none / "app.oke"))) << none.string();
         expect(!fs::exists(none / "libtiny-1.okso")) << "`--mode system` carries the run-time";
@@ -244,6 +250,8 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
         const auto reduced = pack("vendored", "vendored");
         expect(std::ranges::contains(names(reduced), std::string("tiny_next"))) << "the imported name is absent";
         expect(!std::ranges::contains(names(reduced), std::string("tiny_unused"))) << "a name nothing imports is carried";
+        expect(runner("system").starts_with("xim:okrun@>=")) << runner("system");
+        expect(ne(runner("system"), runner("vendored"))) << "the machine's run-time was not asked which runner it needs";
         pack("self-contained", "carried");
         const auto ran = s::run(app.at("target/dist/carried/bin/app"), {});
         expect(fatal(e2e::succeeded(ran))) << "the package did not run\n" << s::text(ran);

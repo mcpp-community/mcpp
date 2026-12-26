@@ -181,6 +181,9 @@
   compiled again; it was started, and the build ended with `cannot start ... No such file or directory` (mcpp#1136).
   The record of the toolchain keeps the form an earlier mcpp compares, and the base is recorded beside it
   (`toolchain.base`), so building with an earlier release and with this one in turn empties nothing.
+- The package of an openkal program that takes its run-time from the machine (`mcpp pack --mode system`) requires the
+  release of okrun which that run-time needs. The program itself names nothing of the loader, so its package required
+  none, and an xlings whose own loader was older installed the program and could not start it (SPEC-014 §4.5).
 - A library that exports no module of its own, a plugin for one, is no longer warned that it has no conventional
   lib root because a dependency exports modules.
 - `?` in a glob stands for one character of a name, as SPEC-004 §15.2 states. It stood for itself.

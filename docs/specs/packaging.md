@@ -341,7 +341,7 @@ mcpp 相同(设计 2026-12-21 §5.2)。
 | `mode` | §1.2 的模式:`system`、`vendored`、`self-contained`;`--mode static` 的原生包为 `static`,映像为 `self-contained` |
 | `legs` | 腿的规范三元组 |
 | `systems` | 包携带的运行器的 `<os>-<arch>`,即 `libexec/<runner>/` 中的;无运行器时为空。它是输入的记录,`runs_on` 是答案 |
-| `launch` | 树为 `runner`(平台的 argv)、运行器陈述时的 `argv0`(mcpp >= 2026.12.20.1)、映像需要运行器的某个版本时的 `needs`(`xim:okrun@>=<版本>`,对每个映像询问平台的 `floor`,取最高者,SPEC-013 §10;mcpp >= 2026.12.24.1)与每个架构的 `entry`;系统程序的包为 `program`(程序的相对路径) |
+| `launch` | 树为 `runner`(平台的 argv)、运行器陈述时的 `argv0`(mcpp >= 2026.12.20.1)、映像需要运行器的某个版本时的 `needs`(`xim:okrun@>=<版本>`,对每个映像询问平台的 `floor`,取最高者,SPEC-013 §10;mcpp >= 2026.12.24.1;`--mode system` 时**必须**同样询问由机器提供的运行时,即构建所用的那一份,同一主版本的后续版本不提高这一要求,mcpp >= 2026.12.26.1)与每个架构的 `entry`;系统程序的包为 `program`(程序的相对路径) |
 | `runs_on` | 包在哪里运行(§4.7):`self` 与 `with.<runner>`,各为 `<os>-<arch>` 的列表 |
 | `runtime` | 包携带的已构建运行时的包与版本(§1.2);未携带时不写 |
 | `deps` | 按腿列出安装该包的机器另需的包(`xim:<包>@>=<版本>`)。库包见 §8.1;程序包只在运行时由机器提供(§1.2 的 `system`)时写出它的包,版本为各映像所需的最高者(mcpp >= 2026.12.26.1) |

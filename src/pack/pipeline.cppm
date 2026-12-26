@@ -749,6 +749,7 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
     // the package the machine takes it from.
     std::map<std::filesystem::path, std::filesystem::path> carriedRuntimes;
     std::map<std::string, std::vector<std::string>> runtimeNeeds;
+    std::vector<std::filesystem::path> machineRuntimes;
     auto carry_runtime = [&](mcpp::build::BuildContext& c, const std::filesystem::path& program,
                              const std::string& leg) -> std::expected<void, std::string> {
         if (c.plan.builtRuntime.sharedName.empty()) return {};
@@ -756,7 +757,9 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
             auto needed = mcpp::pack::runtime_of_machine(c, program);
             if (!needed) return std::unexpected(needed.error());
             const auto triple = mcpp::toolchain::triple::parse(leg.empty() ? c.tc.targetTriple : leg);
-            if (triple && !needed->empty()) runtimeNeeds[triple->str()] = { *needed };
+            if (!triple || needed->empty()) return {};
+            runtimeNeeds[triple->str()] = { *needed };
+            machineRuntimes.push_back(c.plan.builtRuntime.shared);
             return {};
         }
         // Where the reduced one cannot be made or does not serve, the built one goes, and why is said.
@@ -875,6 +878,7 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
         plan->runtimePackage = ctx.plan.builtRuntime.package;
         plan->carriedRuntimes = std::move(carriedRuntimes);
         plan->runtimeNeeds = std::move(runtimeNeeds);
+        plan->machineRuntimes = std::move(machineRuntimes);
     }
     plan->loadedLegs = std::move(loadedLegs);
     plan->sealedImages = std::move(sealedImages);

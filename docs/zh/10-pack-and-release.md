@@ -912,7 +912,7 @@ Authenticode 可以签名它。Linux 与 macOS 经 shell 启动它：`sh pg-0.1.
 `package.name`（如 `compat.zlib` 写为 `zlib-dev`）；不是包名的词被拒绝（`package-name-form`）。树是一个资产，每个系统一项只写 `runs_on` 覆盖到的架构，
 `runs_on` 为空的树被拒绝。树以文件与格式注册它的映像，`xvm.add("<name>", { file = "lib/${arch}/<name>.oke", format = "ok" })`
 （xpkg 0.0.70，设计 openxlings/xlings 2026-12-11 §7）：由宿主的格式表启动它（2026.12.12.1+；此前在 `bin/` 下注册启动器）。
-包写明映像需要运行器的哪个版本时（`launch.needs`，如 `xim:okrun@>=0.9.0`，打包时从映像读出；2026.12.24.1+），条目把它写为依赖
+包写明映像需要运行器的哪个版本时（`launch.needs`，如 `xim:okrun@>=0.9.0`，打包时从映像读出，2026.12.24.1+；`--mode system` 时也从机器提供的运行时读出，2026.12.26.1+），条目把它写为依赖
 与程序的 `runner`，自带运行器较旧的宿主由此经条目安装的运行器启动映像。发布这种条目的索引把 `requires.xlings.min` 提到第一个读
 `format` 的 xlings。各系统各架构一个的包，每个系统一项，一个带 `${arch}` 的
 URL 与每个架构的 sha256。安装把归档的顶层目录移到位，并向 xvm 注册程序（Windows 上为 `bin/<name>.exe`）；各系统的包

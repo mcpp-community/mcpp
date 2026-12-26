@@ -1135,7 +1135,8 @@ refused. A tree registers its image by its file and format, `xvm.add("<name>",
 openxlings/xlings 2026-12-11 §7): the host's format table starts it
 (2026.12.12.1+; before, the entry registered the launcher under `bin/`). Where
 the package says which release of its runner the images need (`launch.needs`,
-`xim:okrun@>=0.9.0`, read from the images when they were packed; 2026.12.24.1+),
+`xim:okrun@>=0.9.0`, read from the images when they were packed, 2026.12.24.1+, and
+from the run-time that the machine provides under `--mode system`, 2026.12.26.1+),
 the entry requires it as a dependency and as the program's `runner`, so a host
 whose own runner is older starts the images through the one it installs. An
 index that publishes such entries raises its `requires.xlings.min` to the first

@@ -1722,6 +1722,10 @@ C++ 运行时是一个库，有两种形式；不含 C++ 的目标同样适用�
 不只是含 C++ 的。自己打开镜像（`dlopen`、插件）并向其传递 C++ 对象的程序，写明
 `cxx_runtime = "toolchain-coupled"`。
 
+由索引安装的程序可以使用机器上的运行时。`cxx_runtime = "host-coupled"` 使它链接共享形式，`mcpp pack --mode system`
+不携带该形式，`mcpp emit xpkg` 写出机器需要具备的包：运行时与它所需的运行器（`xim:libokrt@>=1.0`、
+`xim:okrun@>=0.10.0`）。一份运行时供全部这样的程序使用，它的更新对它们全部生效（[10](10-pack-and-release.md)）。
+
 共享形式只由基座包提供，架构为 `x86_64` 与 `aarch64`。目标没有它时——`i686-openkal`，或写有
 `sysroot = "source"` 的构建——写明的 `toolchain-coupled` 在编译前被拒绝（reason
 `runtime-form-absent`，见 [50](50-machine-output.md)）；依赖的共享库在那里需要写明私有副本，与以对象

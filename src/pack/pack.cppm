@@ -360,8 +360,10 @@ struct Plan {
     std::string                          runtimePackage;
     std::map<std::filesystem::path, std::filesystem::path> carriedRuntimes;
     // Per leg, the package that has the run-time where the machine provides it
-    // (`xim:libokrt@>=1.2`): `--mode system`.
+    // (`xim:libokrt@>=1.2`): `--mode system`. And the run-times the images were
+    // built with, which are not in the package.
     std::map<std::string, std::vector<std::string>> runtimeNeeds;
+    std::vector<std::filesystem::path>   machineRuntimes;
     // The target's platform (SPEC-013): the carrier a self-contained pack of
     // a loaded artifact is built over (§4.7).
     mcpp::platform::Resolved             platform;
@@ -2016,19 +2018,25 @@ bool is_image(const Plan& plan, const std::filesystem::path& file) {
 // WHICH RELEASE OF ITS RUNNER THE IMAGES UNDER `lib/<arch>/` NEED, as a dependency on the runner's package (SPEC-013 §10
 // `package`, `floor`; SPEC-014 §4.5 `launch.needs`): the platform's tool is asked of each, and the highest stands. A
 // machine of an earlier release refuses the image before any of it runs, so the package says which one it is for.
+//
+// A run-time the machine provides is asked too: an image over it names nothing of the system or the loader itself,
+// and is run by any runner, while its run-time is not. A later release of the run-time asks no more of a runner than
+// the one the program was built with.
 std::string runner_needed(const Plan& plan) {
     namespace fs = std::filesystem;
     namespace d = mcpp::pack::distribution;
     auto const& runner = plan.platform.fields.runner;
     if (runner.package.empty() || runner.floor.empty() || runner.cmd.empty()) return {};
     const auto name = fs::path(runner.cmd.front()).stem().string();
-    std::string highest, why;
+    auto images = plan.machineRuntimes;
     std::error_code ec;
-    for (auto it = fs::recursive_directory_iterator(plan.stagingRoot / "lib", ec); why.empty() && !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (!it->is_regular_file(ec) || !is_image(plan, it->path())) continue;
-        auto answer = said_of_artifact(plan.platform, it->path());
-        if (!answer) why = answer.error();
-        else if (auto version = d::floor_stated(*answer, name); !version.empty())
+    for (auto const& e : fs::recursive_directory_iterator(plan.stagingRoot / "lib", ec))
+        if (e.is_regular_file(ec) && is_image(plan, e.path())) images.push_back(e.path());
+    std::string highest, why;
+    for (auto const& image : images) {
+        auto answer = said_of_artifact(plan.platform, image);
+        if (!answer) { why = answer.error(); break; }
+        if (auto version = d::floor_stated(*answer, name); !version.empty())
             highest = d::stricter(std::move(highest), std::format("{}@>={}", runner.package, version));
     }
     if (why.empty()) return highest;
