@@ -409,6 +409,37 @@ ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
 同一 C++ 标准库的两个工具链被拒绝：消费方的构建无法在两者之间选择。标准库较旧的
 那个工具链的构建能被更多消费方接受。
 
+### 每条腿的制作工具链（2026.12.26.1+）
+
+`mcpp pack` 把每条腿对构建的要求写进包的 `mcpp.toml`，数值从该腿读出：
+
+```toml
+[distribution.legs."x86_64-linux-gnu/libstdcxx"]
+built    = "gcc 15.1.0"
+requires = ["libstdc++ >=15", "c++ >=23", "glibc >=2.38"]
+```
+
+一条腿供制作它的版本及以后的版本使用，不供更早的版本使用。能够编译该库的最低版本的工具链因此服务最多的构建；一个目标的
+每种 C++ 标准库有一条腿即可。
+
+| 范围 | 决定因素 | 降低下限的方法 |
+|---|---|---|
+| `libstdc++`、`libc++` | C++ 标准库的主版本 | 较早的 GCC 或 LLVM |
+| `msvc-stl` | Clang 所用的 MSVC 工具集 | 较早的 Visual Studio |
+| `msvc` | `cl.exe` 的版本 | 较早的 Visual Studio |
+| `glibc` | 库所引用的最高符号版本 | 较早的 `sysroot`（[20](20-toolchains.md)） |
+| `macos` | 部署目标 | `[build] macos_deployment_target` |
+| `c++` | `standard`，接口为 C++ 时 | 较早的 `standard` |
+
+`msvc-crt` 是相等关系：`/MD` 与 `/MT` 不能混用。
+
+- **模块接口先由发布者的工具链编译。** GCC 15 拒绝暴露头文件中内部链接名称的模块接口（`exposes TU-local entity`），GCC 16
+  接受；这样的库最低以 GCC 16 制作。
+- **glibc。** 程序所链接的 C++ 运行时有自己的下限，低于它的 `sysroot` 不增加可用的构建：索引中 GCC 15、16 的 libstdc++ 为
+  2.38，LLVM 20 至 23 的 libc++ 为 2.34。使用 glibc 2.38 及以后的头文件时，以 `_GNU_SOURCE` 编译的源码（GCC 与 Clang 在
+  Linux 上为 C++ 定义它）把 `strtol` 一族取作 glibc 2.38 的名称。
+- **试用**时，从一个工程以腿所陈述的最低与最高版本的工具链各使用一次该包：接口由使用方的编译器编译。
+
 ### 两种形式（2026.12.26.1+）
 
 `--linkage static,shared`，或 `[pack] linkage = ["static", "shared"]`，一次打包写出库的

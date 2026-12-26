@@ -704,9 +704,10 @@ std::expected<void, std::string> step2_resolve_base(PrepareState& state) {
 
     // THE LAYERS BELOW MUST FIT (§4.8): the compiler's own runtime requires a
     // C library version, and a base older than that cannot serve it. Refused
-    // here, naming both, rather than inside `std.cc` (scenario I).
-    if (tc.base.libc == "glibc" && !tc.base.libcVersion.empty()) {
-        auto floor = tb::compiler_runtime_glibc_floor(driver_base(tc));
+    // here, naming both, rather than inside `std.cc` (scenario I). A base that
+    // brings its own C++ run-time (E5) serves it.
+    if (tc.base.libc == "glibc" && !tc.base.libcVersion.empty() && tc.base.layers.cxx.empty()) {
+        auto floor = tb::compiler_runtime_glibc_floor(driver_base(tc), tc.stdlibId);
         if (!floor.version.empty() && tb::compare_versions(floor.version, tc.base.libcVersion) > 0) {
             refusal::record(refusal::Code::TargetBase);
             return std::unexpected(std::format(

@@ -1207,8 +1207,9 @@ directories to that driver only. `provides` checks a measurement, or stands in f
 one that cannot be made; a directory with neither is a library prefix, and is
 refused.
 
-The compiler's own runtime has a floor. gcc 16's `libstdc++.so.6` needs
-`GLIBC_2.38`, so a glibc 2.31 base is refused before anything compiles:
+The runtime of the C++ library a build uses has a floor. gcc 16's
+`libstdc++.so.6` needs `GLIBC_2.38`, so a glibc 2.31 base is refused before
+anything compiles; the libc++ of llvm 20 to 23 needs `GLIBC_2.34`:
 
 ```
 error: [target.x86_64-linux-gnu].sysroot (mcpp.toml:7): gcc 16.1.0's runtime requires glibc >= 2.38

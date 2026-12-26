@@ -78,12 +78,21 @@ std::string identity_of(std::string_view text, const fs::path& root,
 // `GLIBC_x.y` named by the version needs of the runtime libraries a produced
 // artifact links. Asked of the driver without the base, because these are the
 // compiler's own. Empty when none is found or none names glibc.
+//
+// `stdlib` is the C++ standard library the build uses, and only its libraries are
+// asked for: a driver answers a name its own payload lacks with the machine's file.
+// Measured: Clang 22.1.8, whose artifacts link its libc++ (GLIBC_2.34), named
+// /lib/x86_64-linux-gnu/libstdc++.so.6 (GLIBC_2.38), and a glibc 2.35 base was refused.
 struct RuntimeFloor {
     std::string version;   // "2.38"
     fs::path    from;      // the library that requires it
 };
 
-RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase);
+RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase, std::string_view stdlib);
+
+// The sonames of `kCompilerRuntimeSonames` an artifact built with `stdlib` links:
+// those of that library and its unwinder.
+std::vector<std::string_view> runtime_sonames_of(std::string_view stdlib);
 
 // The shared libraries of a compiler's own run-time and C++ standard library, by
 // soname: whose C library floor is the toolchain's, and whose version nodes are of
@@ -267,9 +276,15 @@ std::string identity_of(std::string_view text, const fs::path& root,
     return std::format("{:016x}", h);
 }
 
-RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase) {
+std::vector<std::string_view> runtime_sonames_of(std::string_view stdlib) {
+    if (stdlib == "libc++") return {"libc++.so.1", "libc++abi.so.1", "libunwind.so.1"};
+    if (stdlib == "libstdc++") return {"libstdc++.so.6", "libgcc_s.so.1"};
+    return {};
+}
+
+RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase, std::string_view stdlib) {
     RuntimeFloor best;
-    for (auto name : kCompilerRuntimeSonames) {
+    for (auto name : runtime_sonames_of(stdlib)) {
         auto p = detail::print_file_name(driverBase, name);
         if (p.empty()) continue;
         std::error_code ec;

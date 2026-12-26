@@ -274,6 +274,34 @@ E2E bases{"bases", s::home_fixture, [] {
         }
     };
 
+    "a stated sysroot is held to the c++ library the build uses"_test[s::llvm][s::elf][s::unix_shell][s::python3] = [] {
+        // docs/20, design 2026-10-23 §4.8: what a base has to serve is the run-time the artifact links. Clang's payload holds libc++;
+        // asked for libstdc++.so.6, its driver names the machine's, which on Ubuntu 24.04 needs GLIBC_2.38, and a
+        // base of glibc 2.36 was refused for it. A base older than libc++ needs is refused, and libc++ is named.
+#if !defined(__x86_64__) && !defined(_M_X64)
+        skip("the fixture sysroot is x86_64");
+#endif
+        const auto work = s::case_dir();
+        s::project app(work / "app", {{"src/main.cpp", "#include <cstdio>\nint main() { std::printf(\"glibc 2.%d\\n\", __GLIBC_MINOR__); }\n"},
+                                      {"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[toolchain]\n"
+                                           "default = \"llvm@{}\"\n[target.x86_64-linux-gnu]\nsysroot = {{ path = \"sr\" }}\n", s::llvm_version())}});
+        if (!make_glibc_sysroot(app.at("sr"))) skip("no glibc payload to build a sysroot from");
+        const auto stated = [&](std::string_view minor) {
+            const auto file = app.at("sr/usr/include/features.h");
+            const auto text = std::regex_replace(s::read_file(file), std::regex{R"((#define[ \t]*__GLIBC_MINOR__[ \t]*)[0-9]+)"},
+                                                 "$01" + std::string(minor));
+            fs::remove(file);
+            std::ofstream(file, std::ios::binary) << text;
+            return app.mcpp({"run"}, plain);
+        };
+        auto r = stated("36");
+        expect(fatal(e2e::succeeded(r))) << "a base libc++ runs on was refused: " << s::text(r);
+        expect(e2e::contains(s::text(r), "glibc 2.36")) << s::text(r);
+        r = stated("20");
+        expect(!e2e::succeeded(r) && e2e::contains(s::text(r), "(libc++") && e2e::contains(s::text(r), "this sysroot provides glibc 2.20"))
+            << "a base older than libc++ needs was not refused for it: " << s::text(r);
+    };
+
     "930 a toolchain phase states the base"_test[s::llvm][s::elf][s::unix_shell] = [] {
         // A toolchain phase stating `spec` and `sysroot` beside a managed compiler: the base is
         // reported as the program's, and the artifact loads it; `spec` with `prefix` (a key of

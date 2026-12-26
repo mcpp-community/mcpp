@@ -4,6 +4,23 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.27.1] - 2026-12-27
+
+### Added
+
+- docs/12 states which toolchain a leg of a library package is built with: a leg serves the versions it was built
+  with and the later ones, so the oldest that compiles the library serves the most builds. The sheets of `mcpp pack`
+  and `mcpp add` say the same.
+
+### Fixed
+
+- A stated `sysroot` is held to the C++ library the build uses. A Clang build over libc++ was refused a glibc older
+  than the machine's own `libstdc++.so.6` needs (2.38 on Ubuntu 24.04), which no artifact of it links.
+- `mcpp pack` states the glibc a static library needs also where it holds code that is not position independent, as
+  the assembly of FFmpeg in OpenCV is.
+- NASM sources build beside cl.exe. Their include directories were written `/I<dir>`, cl.exe's spelling, which NASM
+  reads as an input file: "more than one input file specified".
+
 ## [2026.12.26.1] - 2026-12-26
 
 ### Added

@@ -620,6 +620,38 @@ UTest nasm_unit_emits_include_dirs_after_as_plain_dash_i{"NinjaBackend/NasmUnitE
     expect(eq(line.find("-idirafter"), std::string::npos)) << line;
 }};
 
+// NASM reads the spelling of cl.exe as the name of an input file: "fatal: more than one input
+// file specified: /ID:/dep/inc" at every .asm unit of a package built by the MSVC toolchain.
+UTest nasm_unit_beside_msvc_units_has_its_own_spelling{"NinjaBackend/NasmUnitBesideMsvcUnitsHasItsOwnSpelling", [] {
+    auto plan = minimal_plan();
+    plan.toolchain.compiler = mcpp::toolchain::CompilerId::MSVC;
+    plan.toolchain.binaryPath = "cl.exe";
+    plan.toolchain.targetTriple = "x86_64-pc-windows-msvc";
+    plan.nasmPath = "/usr/bin/nasm";
+    plan.nasmFormat = "win64";
+    for (auto [source, kind, object] : {std::tuple{"src/scale.asm", mcpp::SourceKind::NasmAsm, "obj/scale.asm.obj"},
+                                        std::tuple{"src/scale.c", mcpp::SourceKind::C, "obj/scale.obj"}})
+        plan.compileUnits.push_back({
+            .source = source,
+            .kind = kind,
+            .object = object,
+            .packageName = "nasm_beside_msvc",
+            .localIncludeDirs = {"/dep/include"},
+            .localIncludeDirsAfter = {"/dep/root"},
+            .localIncludeDirsSystem = {"/dep/system"},
+        });
+
+    auto ninja = emit_ninja_string(plan);
+    auto includes = [&](std::string_view edge) {
+        auto at = ninja.find("local_includes =", ninja.find(edge));
+        return at == std::string::npos ? std::string{} : ninja.substr(at, ninja.find('\n', at) - at);
+    };
+    expect(eq(includes("build obj/scale.asm.obj"), std::string{"local_includes = -I/dep/include -I/dep/system -I/dep/root"})) << ninja;
+    auto c = includes("build obj/scale.obj");
+    expect(ne(c.find("/I/dep/include"), std::string::npos)) << c;
+    expect(eq(c.find("-I/dep"), std::string::npos)) << c;
+}};
+
 // ── assembly sources (.S/.s → asm_object via $cc, .asm → nasm_object) ────────
 
 UTest gas_source_uses_asm_object_rule{"NinjaBackend/GasSourceUsesAsmObjectRule", [] {

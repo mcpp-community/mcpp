@@ -34,6 +34,13 @@ A library gets a leg for each `--target` and `--toolchain`, in each form of
 Packed with `--target openkal`, one package serves every system. `--from
 <package>@<version>` packs a library of an index. docs/12 states the rest.
 
+Build each leg with the oldest toolchain that compiles the library: a leg
+serves the C++ library, MSVC toolset, glibc and macOS it was built with and
+the later ones, never earlier ones. The pack writes these bounds to
+`[distribution.legs]` of the package's `mcpp.toml` (`libstdc++ >=15`,
+`glibc >=2.38`); read them before publishing. One toolchain for each C++
+library of a target is enough (`gcc` for libstdc++, `llvm` for libc++).
+
 ## Reads, writes, network
 
 What `mcpp build` reads and writes, then `target/dist/`.

@@ -1780,6 +1780,27 @@ version="$1"; stage="$2"; out="$3"
                              "Libs.private: -lm -framework CoreFoundation -framework IOKit -framework Security\n")) << s::read_file(pc.front());
         expect(e2e::contains(s::read_file(cps.front()), "-Wl,-framework,CoreFoundation")) << s::read_file(cps.front());
     };
+    "the c library range of an archive is read whatever its code"_test[s::gcc] = [] {
+        // SPEC-014 §4.9: the range is read from a shared link of the archive's objects. Assembly that is not
+        // position independent has no such link (FFmpeg's in OpenCV, R_X86_64_PC32 against its own symbol), and the
+        // package stated no glibc for it.
+#if !defined(__x86_64__)
+        skip("the assembly is x86_64's");
+#endif
+        s::project p({{"mcpp.toml", "[package]\nname    = \"tables\"\nversion = \"0.1.0\"\n\n[targets.tables]\nkind = \"lib\"\n\n"
+                                    "[build]\nsources      = [\"src/*.c\", \"src/*.S\"]\ninclude_dirs = [\"include\"]\n"},
+                      {"include/tables.h", "int tables_first(void);\nvoid* tables_copy(void* to, const void* from, unsigned long n);\n"},
+                      {"src/data.S", ".section .rodata\n.globl tables_row\ntables_row:\n    .long 7\n.section .note.GNU-stack,\"\",@progbits\n"},
+                      {"src/first.S", ".text\n.globl tables_first\ntables_first:\n    movl tables_row(%rip), %eax\n    ret\n"
+                                      ".section .note.GNU-stack,\"\",@progbits\n"},
+                      {"src/copy.c", "#include <string.h>\n#include \"tables.h\"\n"
+                                     "void* tables_copy(void* to, const void* from, unsigned long n) { return memcpy(to, from, n); }\n"}});
+        const auto r = p.mcpp({"pack", "tables", "--pkg-format", "dir", "-o", p.at("out").string()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::lacks(s::text(r), "no C library range is read")) << s::text(r);
+        const auto manifest = s::read_file(p.at("out/mcpp.toml"));
+        expect(e2e::contains(manifest, "requires = [\"glibc >=2.")) << manifest;
+    };
     "a library package states no range of the version nodes of a dependency's library"_test[s::gcc] = [] {
         // SPEC-014 §4.9: `requires` speaks of the platform. A dependency's shared library with
         // version nodes of its own is the dependency's, and `dependencies` states its version.

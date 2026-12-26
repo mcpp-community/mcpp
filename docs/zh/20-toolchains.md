@@ -1036,7 +1036,7 @@ mcpp 持有的唯一布局规则是 Debian multiarch:不支持 multiarch 的 gcc
 `crt1.o`,此时 mcpp 只为该驱动补上该元组的目录。`provides` 用于核对测量,或在无法测量时代替测量;
 两者都没有的目录是库前缀,会被拒绝。
 
-编译器自己的运行库有下限。gcc 16 的 `libstdc++.so.6` 需要 `GLIBC_2.38`,因此 glibc 2.31 的基座
+构建所用 C++ 标准库的运行库有下限。llvm 20 至 23 的 libc++ 需要 `GLIBC_2.34`,gcc 16 的 `libstdc++.so.6` 需要 `GLIBC_2.38`,因此 glibc 2.31 的基座
 在编译开始之前即被拒绝:
 
 ```
