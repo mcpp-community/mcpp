@@ -1290,6 +1290,41 @@ UTest private_module_fragment_declares_nothing{"Scanner/PrivateModuleFragmentDec
     }
 }};
 
+// What only the fragment imports is recorded apart, and is an edge of the unit
+// unless the build compiles the fragment as a unit of its own (SPEC-019 §5).
+UTest private_module_fragment_imports_are_its_own{"Scanner/PrivateModuleFragmentImportsAreItsOwn", [] {
+    auto dir = make_tempdir("mcpp-privimports");
+    write(dir / "src" / "a.cppm",
+          "export module a;\n"
+          "import c;\n"
+          "export int a();\n"
+          "module :private;\n"
+          "import b;\n"
+          "import c;\n"
+          "int a() { return b() + c(); }\n");
+    write(dir / "src" / "b.cppm", "export module b;\nimport a;\nexport int b() { return 1; }\n");
+    write(dir / "src" / "c.cppm", "export module c;\nexport int c() { return 2; }\n");
+
+    ScanResult scan;
+    for (std::string_view name : {"a.cppm", "b.cppm", "c.cppm"}) {
+        auto u = scan_file(dir / "src" / name, "pkg", mcpp::builtin_extension_table());
+        if (auto&& failed = expect(fatal(u.has_value())); !failed) failed << name << ": " << u.error().format();
+        scan.graph.units.push_back(std::move(*u));
+    }
+    auto& a = scan.graph.units[0];
+    expect(eq(a.requires_.size(), 3u));
+    expect(fatal(eq(a.fragmentImports.size(), 1u)));
+    expect(eq(a.fragmentImports[0].logicalName, "b"));
+
+    relink(scan);
+    expect(!topo_sort(scan.graph).has_value()) << "compiled as written, the source and its importer are a cycle";
+    a.fragmentApart = true;
+    relink(scan);
+    const auto order = topo_sort(scan.graph);
+    expect(fatal(order.has_value())) << "the interface unit does not import what the fragment does";
+    expect(*order == std::vector<std::size_t>{2, 0, 1});
+}};
+
 // A UTF-8 byte-order mark is not part of the source text. MSVC writes one by
 // default, so this is ordinary input; every compiler skips it, and this scanner
 // did not — the mark stayed attached to the first token, the declaration was

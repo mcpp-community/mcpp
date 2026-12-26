@@ -15,6 +15,8 @@
 - MSVC builds find `rc.exe` in the selected Windows SDK when the compiler has no
   adjacent resource compiler. A build program can embed its manifest without a
   developer shell, and an unrelated tool on `PATH` cannot take precedence (#1138).
+- Both formats of `mcpp emit build-database` describe a private module fragment in
+  its original source. The generated units no longer shadow it in editors (#1146).
 
 ## [2026.12.24.1] - 2026-12-24
 

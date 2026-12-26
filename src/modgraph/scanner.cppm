@@ -764,6 +764,9 @@ std::expected<SourceUnit, ScanError> scan_file(const std::filesystem::path& file
     // The module this TU belongs to (base name, no `:partition`). Set by the
     // `module`/`export module` declaration and used to resolve `import :part;`.
     std::string owningModule;
+    // The names imported so far, and whether the reading is past `module :private;`.
+    std::set<std::string, std::less<>> imported;
+    bool inFragment = false;
     u.path         = file;
     u.packageName = packageName;
     // The ONE place a source's role is decided. Everything downstream reads
@@ -910,8 +913,10 @@ std::expected<SourceUnit, ScanError> scan_file(const std::filesystem::path& file
             if (r.starts_with(":")) {
                 const auto rest = trim(r.substr(1));
                 if (rest.starts_with("private") &&
-                    (rest.size() == 7 || !is_module_name_char(rest[7])))
+                    (rest.size() == 7 || !is_module_name_char(rest[7]))) {
+                    inFragment = true;
                     continue;
+                }
             }
             std::string name;
             std::size_t i = 0;
@@ -1020,6 +1025,19 @@ std::expected<SourceUnit, ScanError> scan_file(const std::filesystem::path& file
                 ++i;
             }
             if (name.empty()) continue;
+            // Partition import within the same module: prepend the *base*
+            // module name. If the current TU itself owns a partition (e.g.
+            // its `export module foo:http;`), `u.provides->logicalName`
+            // already includes that suffix — concatenating naively would
+            // produce `foo:http:tls` instead of the intended `foo:tls`.
+            // Strip our own `:partition` first.
+            if (name.starts_with(":") && !owningModule.empty()) {
+                name = owningModule + name;
+            }
+            // First named in the private module fragment: the fragment's alone,
+            // whichever branch a condition around it takes.
+            if (imported.insert(name).second && inFragment)
+                u.fragmentImports.push_back(ModuleId{name});
             // AN IMPORT INSIDE A PREPROCESSOR CONDITION (mcpp#1026) is the
             // unit's under the compile that takes the branch, and which branch
             // that is depends on the toolchain's predefined macros, the target,
@@ -1030,15 +1048,6 @@ std::expected<SourceUnit, ScanError> scan_file(const std::filesystem::path& file
             if (if_depth > 0) {
                 u.importsFromCompiler = true;
                 continue;
-            }
-            // Partition import within the same module: prepend the *base*
-            // module name. If the current TU itself owns a partition (e.g.
-            // its `export module foo:http;`), `u.provides->logicalName`
-            // already includes that suffix — concatenating naively would
-            // produce `foo:http:tls` instead of the intended `foo:tls`.
-            // Strip our own `:partition` first.
-            if (name.starts_with(":") && !owningModule.empty()) {
-                name = owningModule + name;
             }
             u.requires_.push_back(ModuleId{name});
             // `export import X;` re-exports X to whoever imports this unit
@@ -1545,7 +1554,8 @@ void resolve_graph(ScanResult& result) {
         auto& u = g.units[i];
         for (auto const& req : u.requires_) {
             if (auto p = resolve_provider(g, u.packageName, req.logicalName)) {
-                g.edges.emplace_back(i, *p);
+                if (!u.fragmentApart || !std::ranges::contains(u.fragmentImports, req))
+                    g.edges.emplace_back(i, *p);
                 continue;
             }
             if (req.logicalName == "std" || req.logicalName == "std.compat") continue;

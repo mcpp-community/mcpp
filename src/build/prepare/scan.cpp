@@ -103,6 +103,15 @@ static void build_private_fragments_as_units(PrepareState& state,
                 mcpp::log::verbose("build", why);
             continue;
         }
+        // A DESCRIPTION NAMES THE FILE BEING EDITED and writes nothing: the
+        // source stays the unit, with the imports of its fragment, and its
+        // edges are the ones of the interface unit the build compiles. A
+        // project that builds is described, whatever its fragments import.
+        if (state.overrides.describes()) {
+            units[i].fragmentApart = true;
+            anySplit = true;
+            continue;
+        }
         // The package whose root holds the source: its extension table reads
         // the units, as it read the source.
         const mcpp::modgraph::PackageRoot* owner = nullptr;
