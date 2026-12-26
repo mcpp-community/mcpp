@@ -247,20 +247,31 @@ const mcpp::build::BuildContext& lower_of(const mcpp::build::BuildContext& a, co
     return y < x ? b : a;
 }
 
+// What of C++ a leg's consumer has to have as the leg was made with it (SPEC-014 §4.9).
+struct CxxNeed {
+    bool library   = false;   // the standard library: a type of it crosses the interface, or the link takes C++ objects
+    bool interface = false;   // the language level: the interface is C++
+};
+
+CxxNeed cxx_need(const LibraryLeg& leg, bool publishesUnits, std::span<const std::filesystem::path> headers) {
+    const bool interface = publishesUnits || (leg.cxx && names_cxx_library(headers));
+    return { .library = interface || (leg.cxx && !leg.shared), .interface = interface };
+}
+
 // The ranges a leg requires of the toolchain and the system's version (SPEC-014
 // §4.9); those of its C library are read from its image.
 std::vector<std::string> toolchain_ranges(const mcpp::build::BuildContext& c, std::string_view triple,
-                                          bool cxxSurface) {
+                                          CxxNeed cxx) {
     std::vector<std::string> out;
     auto const& tc = c.tc;
     if (tc.compiler == mcpp::toolchain::CompilerId::MSVC)
         out.push_back("msvc >=" + mcpp::build::range_version(tc.version, 2));
-    else if (cxxSurface && !tc.stdlibId.empty())
+    else if (cxx.library && !tc.stdlibId.empty())
         out.push_back(std::format("{} >={}", tc.stdlibId, mcpp::build::stdlib_range_version(tc)));
     // Which C run-time the objects name (`/MD', `/MT') is one fact of an image, whichever compiler made them.
     if (const auto crt = mcpp::build::program_msvc_crt_linkage(c.manifest, tc); !crt.empty())
         out.push_back(crt == "static" ? "msvc-crt ==mt" : "msvc-crt ==md");
-    if (cxxSurface) out.push_back(std::format("c++ >={}", c.manifest.cppStandard.level));
+    if (cxx.interface) out.push_back(std::format("c++ >={}", c.manifest.cppStandard.level));
     if (const auto least = mcpp::toolchain::apple::deployment_target_of(triple, c.manifest.buildConfig.macosDeploymentTarget);
         !least.empty())
         out.push_back(std::format("macos >={}", least));
@@ -894,9 +905,10 @@ int build_and_pack_library(const std::string& targetName,
 
         // ── the tag ───────────────────────────────────────────────────
         //
-        // A package whose interface is only headers constrains the libc ABI
-        // and not the C++ one, so it publishes the shorter tag and links into
-        // any compiler. The SHAPE is the statement; there is no flag for it.
+        // A package whose interface is only headers publishes the shorter tag, which names the
+        // libc ABI alone: an mcpp before 2026.12.26.1 reads the tag and nothing else, and takes
+        // such a package under any compiler. What the leg needs of C++ is in its ranges below.
+        const auto headerFiles = published_headers(*ctx, units);
         const bool cxxSurface = !closure.published.empty();
         auto tag = cxxSurface
             ? cxx_surface_tag(ctx->tc, triple, ctx->manifest.cppStandard.level)
@@ -909,7 +921,7 @@ int build_and_pack_library(const std::string& targetName,
         leg->systemLibs = system_libraries(*ctx);
         leg->frameworks = ctx->manifest.runtimeConfig.linkIntent.frameworks;
         leg->built      = ctx->tc.label().substr(0, ctx->tc.label().find(" ("));
-        leg->ranges     = toolchain_ranges(*ctx, triple, cxxSurface);
+        leg->ranges     = toolchain_ranges(*ctx, triple, cxx_need(*leg, cxxSurface, headerFiles));
         if (auto t = mcpp::toolchain::triple::parse(triple); t && t->loader_supplies_os()) {
             auto const& platform = ctx->plan.platform;
             if (!platform.fields.runner.cmd.empty())
@@ -936,7 +948,6 @@ int build_and_pack_library(const std::string& targetName,
             images.images.emplace(legIndex, ImageLeg{ ctx, wanted[legIndex].overrides,
                                                       opts.toolchainsFromFlag ? wanted[legIndex].toolchain : "" });
         for (auto const& range : cRanges[{place.triple, place.cxxLibrary}]) plan.legs.back().ranges.push_back(range);
-        const auto headerFiles = published_headers(*ctx, units);
         publishesHeaders = !headerFiles.empty();
         entry_deps(*ctx, cRanges[{place.triple, place.cxxLibrary}], shared, publishesHeaders || !closure.published.empty(),
                    plan.legDeps[triple], plan.withoutPrebuilt);

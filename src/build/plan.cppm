@@ -1274,10 +1274,9 @@ StaticPlacement place_static_packages(
 
 namespace {
 
-// A package `mcpp pack` wrote states each leg as an artifact: its role and the ABI tag, which names
-// the C++ dimensions where the interface is C++. Of the two forms for one target the archive is
-// linked unless the build names the shared one. A library that holds a copy of the C++ run-time of its
-// own needs none of the process's: its image says which it is.
+// A package `mcpp pack` wrote states each leg as an artifact, and whether its interface is C++. Of the
+// two forms for one target the archive is linked unless the build names the shared one. A library that
+// holds a copy of the C++ run-time of its own needs none of the process's: its image says which it is.
 bool needs_a_cxx_runtime(const std::filesystem::path& image) {
     const auto facts = mcpp::runtime::elf::inspect_elf_runtime(image);
     return facts && std::ranges::any_of(facts->needed, [](auto const& name) {
@@ -1291,7 +1290,7 @@ bool links_a_shared_cxx_library(const mcpp::modgraph::PackageRoot& pkg,
     bool shared = false, archive = false;
     for (auto const& a : pkg.manifest.runtimeConfig.artifacts) {
         const auto tag = mcpp::pack::parse_abi_tag(a.abi);
-        if (!tag || tag->c_surface() || tag->triple != target.str()) continue;
+        if (!tag || tag->triple != target.str() || !mcpp::pack::has_cxx_interface(pkg.manifest, pkg.root, a)) continue;
         shared |= a.role == "shared-library"
             && needs_a_cxx_runtime(a.path.is_absolute() ? a.path : pkg.root / a.path);
         archive |= a.role == "static-library";

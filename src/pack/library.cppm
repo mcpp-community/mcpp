@@ -208,6 +208,11 @@ std::vector<std::filesystem::path> header_files(const std::filesystem::path& dir
                                                 const std::filesystem::path& projectRoot,
                                                 std::span<const std::filesystem::path> units);
 
+// Whether what `headers` declare can pass types of the C++ standard library: one of them includes a header
+// whose name has no extension, as that library's have. Such an interface has the layout of the library it was
+// compiled with (SPEC-014 §4.9).
+bool names_cxx_library(std::span<const std::filesystem::path> headers);
+
 // NOT `Error`. `mcpp.pack` already exports a `mcpp::pack::Error`, and a name
 // can only be attached to one module — clang rejects the second outright
 // ("cannot be attached to other modules"), and mcpp.pack.library_pipeline
@@ -305,8 +310,8 @@ bool is_header(const std::filesystem::path& file) {
     return std::ranges::contains(kHeaders, file.extension());
 }
 
-// The names `file` includes with quotes.
-std::vector<std::string> quoted_includes(const std::filesystem::path& file) {
+// The names `file` includes between `open` and `close`.
+std::vector<std::string> included_names(const std::filesystem::path& file, char open, char close) {
     std::vector<std::string> out;
     std::ifstream in(file);
     for (std::string line; std::getline(in, line);) {
@@ -319,12 +324,14 @@ std::vector<std::string> quoted_includes(const std::filesystem::path& file) {
         if (!text.starts_with("include")) continue;
         text.remove_prefix(7);
         skip();
-        if (!text.starts_with('"')) continue;
+        if (!text.starts_with(open)) continue;
         text.remove_prefix(1);
-        if (auto end = text.find('"'); end != text.npos) out.emplace_back(text.substr(0, end));
+        if (auto end = text.find(close); end != text.npos) out.emplace_back(text.substr(0, end));
     }
     return out;
 }
+
+std::vector<std::string> quoted_includes(const std::filesystem::path& file) { return included_names(file, '"', '"'); }
 
 // The file `name`, included from `from`, under `root` (both relative to it).
 std::optional<std::filesystem::path> included_file(const std::filesystem::path& root,
@@ -530,6 +537,12 @@ std::vector<std::string> archive_remove_command(const std::filesystem::path& too
 
 std::string package_identity(std::string_view ns, std::string_view name) {
     return ns.empty() ? std::string(name) : std::format("{}.{}", ns, name);
+}
+
+bool names_cxx_library(std::span<const std::filesystem::path> headers) {
+    return std::ranges::any_of(headers, [](const std::filesystem::path& header) {
+        return std::ranges::any_of(included_names(header, '<', '>'),
+                                   [](const std::string& name) { return !name.contains('.'); }); });
 }
 
 std::vector<std::filesystem::path> header_files(const std::filesystem::path& dir,

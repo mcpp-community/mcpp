@@ -29,7 +29,8 @@
   so states that no index names a prebuilt of it. Whether another system's package is there is the provider's
   answer: one left by an install that did not finish is fetched again.
 - A library package that states `[distribution]` is checked by the ranges of the leg a build links, not by
-  the compiler it was built with.
+  the compiler it was built with. A library of C++ whose interface is headers states its C++ standard library
+  there; such a package was taken by a build with the other one, whose link then lacked every name of it.
 - The `*-openkal` rows take a base package: `sysroot` names a package that supplies the C library, the C++
   run-time and the compiler's built already, and the build reads it as a package of the graph
   (SPEC-002 §2.5.1). It states the library in a static and a shared form, and `cxx_runtime` chooses: a program

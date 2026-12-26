@@ -227,6 +227,8 @@ error: acme.mathkit@0.1.0: no prebuilt artifact matches this toolchain.
 
 陈述了 `[distribution]` 的包按本次链接的那条腿的范围判断（C++ 标准库及其不低于制作时的主版本、glibc、CRT、部署目标），
 不按制作时的编译器判断：GCC 以 libstdc++ 构建的库链接进使用 libstdc++ 的 Clang 构建。
+要求 C++ 标准库的腿有两种：接口为 C++ 的，即发布模块单元，或库含 C++ 目标文件且有公开头文件包含标准库的头文件；以及含
+C++ 目标文件的静态库，不论其接口，因为它所用的标准库由程序的链接供给。只含 C 的库与接口为 C 的共享库不作此要求。
 未写明 `cxx_runtime` 的程序或测试，链接了带 C++ 接口且自身需要共享 C++ 运行时（`libstdc++.so.6`、`libc++.so.1`）的
 共享库包时，与链接本次构建自己的共享库时相同，以共享库形式取 C++ 运行时：一个进程只有一份 C++ 运行时。此时运行
 该程序的地方需要有该运行时；`[build] cxx_runtime = "self-contained"` 使程序自带一份。自带一份运行时的库，或接口为

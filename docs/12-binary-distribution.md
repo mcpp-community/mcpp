@@ -265,6 +265,10 @@ another artifact of the package would fit.
 A package that states `[distribution]` is held to the ranges of the leg this build links (the C++ standard
 library and its major version at least, glibc, the CRT, the deployment target), and not to the compiler it
 was built with: a library built by GCC with libstdc++ links into a Clang build that uses libstdc++.
+The C++ library is asked for by a leg whose interface is C++ — module units, or public headers of a library
+that holds C++ objects, where one of them includes a header of the standard library — and by a static library
+that holds C++ objects, whatever its interface: the program's link supplies what they use. A library of C, and
+a shared library with a C interface, ask for none.
 A program or test that states no `cxx_runtime` and links a packaged shared library with a C++ interface,
 where that library itself needs the shared C++ run-time (`libstdc++.so.6`, `libc++.so.1`), takes the shared
 C++ run-time, as it does for a shared library of its own build: a process has one C++ run-time. Where it

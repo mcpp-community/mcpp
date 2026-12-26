@@ -62,6 +62,11 @@ std::string unmet_requirement(const mcpp::manifest::Distribution::Leg& leg,
 std::expected<void, std::string>
 check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in);
 
+// Whether the interface of the library `artifact` is C++: its tag names the C++ dimensions, or the leg it lies
+// in states a language level (SPEC-014 §4.9), as one whose interface is headers does.
+bool has_cxx_interface(const mcpp::manifest::Manifest& m, const std::filesystem::path& packageRoot,
+                       const mcpp::manifest::RuntimeArtifact& artifact);
+
 // Every interface the package states is the one its binaries were made with.
 std::expected<void, std::string>
 check_interfaces(const mcpp::manifest::Manifest& m, const std::filesystem::path& root, std::string_view label);
@@ -121,6 +126,13 @@ std::string unmet_requirement(const mcpp::manifest::Distribution::Leg& leg,
         if (auto bad = unmet(range, values))
             return std::format("it needs {}, this build has {}", range.text, bad->got);
     return {};
+}
+
+bool has_cxx_interface(const mcpp::manifest::Manifest& m, const std::filesystem::path& packageRoot,
+                       const mcpp::manifest::RuntimeArtifact& artifact) {
+    if (const auto tag = parse_abi_tag(artifact.abi); tag && !tag->c_surface()) return true;
+    auto const* leg = leg_of(m, packageRoot, artifact.path.is_absolute() ? artifact.path : packageRoot / artifact.path);
+    return leg && std::ranges::contains(leg->requires_, "c++", &mcpp::manifest::Range::name);
 }
 
 bool is_distribution_package(const mcpp::manifest::Manifest& m) {

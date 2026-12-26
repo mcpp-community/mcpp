@@ -1781,6 +1781,51 @@ version="$1"; stage="$2"; out="$3"
         expect(e2e::contains(manifest, "requires = [\"glibc >=2.")) << manifest << s::text(packed);
         expect(!e2e::contains(manifest, "\"dz >=")) << manifest << s::text(packed);
     };
+    "a library whose interface is headers asks for the C++ library its consumers have to share"_test[s::gcc][s::llvm] = [] {
+        // SPEC-014 §4.9: what a leg requires of C++ comes from what it holds and what its headers name.
+        const auto tmp = s::case_dir();
+        struct Library { std::string_view name, kind, header, source; bool library, level; };
+        const Library libraries[] = {
+            // Its headers pass the library's types: both.
+            {"text", "lib", "#pragma once\n#include <string>\nstd::string text_of(int n);\n",
+             "#include \"text.h\"\nstd::string text_of(int n) { return std::to_string(n); }\n", true, true},
+            {"said", "shared", "#pragma once\n#include <string>\nstd::string said_of(int n);\n",
+             "#include \"said.h\"\nstd::string said_of(int n) { return std::to_string(n); }\n", true, true},
+            // The program's link supplies what its objects use, whatever the headers say.
+            {"plain", "lib", "#pragma once\nint plain_of(int n);\n",
+             "#include \"plain.h\"\n#include <string>\nint plain_of(int n) { return std::stoi(std::to_string(n)); }\n", true, false},
+            // It brings what it uses, and nothing of the library crosses its interface.
+            {"door", "shared", "#pragma once\n#ifdef __cplusplus\nextern \"C\"\n#endif\nint door_of(int n);\n",
+             "#include \"door.h\"\n#include <string>\nint door_of(int n) { return std::stoi(std::to_string(n)); }\n", false, false},
+        };
+        for (auto const& l : libraries) {
+            const auto name = std::string(l.name);
+            s::project one{tmp / name, {{"mcpp.toml", std::format("[package]\nname    = \"{0}\"\nversion = \"0.1.0\"\n\n[targets.{0}]\nkind = \"{1}\"\n\n"
+                                                                  "[build]\nsources      = [\"src/*.cpp\"]\ninclude_dirs = [\"include\"]\n", name, l.kind)},
+                                        {"include/" + name + ".h", std::string(l.header)},
+                                        {"src/" + name + ".cpp", std::string(l.source)}}};
+            const auto packed = one.mcpp({"pack", name, "--pkg-format", "dir", "-o", (tmp / (name + "-pkg")).string()});
+            expect(fatal(e2e::succeeded(packed))) << name << " was not packed\n" << s::text(packed);
+            const auto manifest = s::read_file(tmp / (name + "-pkg/mcpp.toml"));
+            expect(eq(manifest.contains("\"libstdc++ >="), l.library)) << name << "\n" << manifest;
+            expect(eq(manifest.contains("\"c++ >="), l.level)) << name << "\n" << manifest;
+        }
+        // A build with the other library links the one that asks for none, and is told of the others.
+        const auto user = [&](const std::string& name) {
+            s::project use{tmp / ("use-" + name), {{"mcpp.toml", std::format("[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n[toolchain]\ndefault = \"llvm@{}\"\n\n"
+                                                                              "[dependencies]\n{} = {{ path = \"../{}-pkg\" }}\n", s::llvm_version(), name, name)},
+                                                    {"src/main.cpp", std::format("#include <{0}.h>\nint main() {{ (void){0}_of(3); }}\n", name)}}};
+            return use.mcpp({"run"});
+        };
+        const auto door = user("door");
+        expect(e2e::succeeded(door)) << s::text(door);
+        e2e::expect_diagnostic("no prebuilt artifact matches this toolchain");
+        for (const auto* name : {"text", "said", "plain"}) {
+            const auto r = user(name);
+            expect(!e2e::succeeded(r)) << name << "\n" << s::text(r);
+            expect(e2e::contains(s::text(r), "no libstdc++")) << name << "\n" << s::text(r);
+        }
+    };
     "a published dependency of a library gives its headers itself, and its prebuilt package to the entry"_test[s::gcc][s::fresh_sandbox] = [] {
         // V28: a library package names a version dependency in `[dependencies]`, which gives the
         // consumer its headers; the package carries the library's own headers only. The index
