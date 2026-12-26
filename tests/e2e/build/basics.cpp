@@ -321,6 +321,12 @@ E2E basics{"basics", s::home_fixture, [] {
         auto r = p.mcpp({"run"});
         expect(fatal(e2e::contains(s::text(r), "value 12"))) << "a fragment importing an importer of its module did not build: " << s::text(r);
         expect(s::lacks(s::text(r), "circular module dependency")) << s::text(r);
+        // A description names the source as written, and what builds is described.
+        for (const std::string spec : {"s1", "compile-commands"}) {
+            const auto described = p.mcpp({"emit", "build-database", "--spec", spec, "-o", "editor.json"});
+            expect(fatal(e2e::succeeded(described))) << spec << ": " << s::text(described);
+            expect(s::lacks(s::read_file(p.at("editor.json")), ".buildopt")) << spec << ": a generated unit is described";
+        }
     };
 
     "1113 a fragment is handed to the compiler as written on request"_test[s::llvm] = [] {

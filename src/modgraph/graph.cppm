@@ -96,6 +96,13 @@ struct SourceUnit {
     // The subset of `requires_` imported with `export import` (the text
     // scanner; a P1689 scan does not report it and leaves this empty).
     std::vector<ModuleId>           reexports;
+    // The names the source imports in its private module fragment and nowhere
+    // above it (the text scanner, a condition or not).
+    std::vector<ModuleId>           fragmentImports;
+    // The unit is the source as written, and the build compiles its private
+    // module fragment as a unit of its own (SPEC-019 §5): what the fragment
+    // alone imports is no edge of this unit.
+    bool                            fragmentApart      = false;
     // The declaration form (see ModuleDeclaration). Read by the build database
     // renderer (mcpp.build.build_database), which states it as the unit's role.
     ModuleDeclaration               declaration = ModuleDeclaration::None;
