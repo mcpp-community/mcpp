@@ -69,6 +69,8 @@ links; an edit above it reaches the importers, as it must.
 - A diagnostic, debug information and `__FILE__` name the file as written.
 - If the source begins with a UTF-8 byte order mark, both generated units retain it
   before their first `#line` directive.
+- If the source has a global module fragment, both units place the first
+  `#line` after `module;`. MSVC requires the introducer at the start of the unit.
 - GCC does not implement `module :private;`. Built as a unit of its own, the file builds
   with GCC as well.
 - A fragment that reads what is local to the interface's translation unit — a macro
