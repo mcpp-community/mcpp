@@ -1809,15 +1809,19 @@ version="$1"; stage="$2"; out="$3"
                       {"include/power.h", "double power_of(double x, double y);\n"},
                       {"src/power.c", "#include <math.h>\n#include \"power.h\"\n"
                                       "double power_of(double x, double y) { return pow(x, y); }\n"}});
-        const auto r = p.mcpp({"pack", "power", "--linkage", "static,shared", "--pkg-format", "dir", "-o", p.at("out").string()});
-        expect(fatal(e2e::succeeded(r))) << s::text(r);
-        const auto manifest = s::read_file(p.at("out/mcpp.toml"));
 #if defined(__x86_64__)
-        expect(e2e::contains(manifest, "\"glibc >=2.2.5\"")) << manifest;
+        const std::string first = "2.2.5";
 #else
-        expect(e2e::contains(manifest, "\"glibc >=2.17\"")) << manifest;
+        const std::string first = "2.17";
 #endif
-        expect(e2e::contains(manifest, "\"glibc >=2.29\"")) << manifest;
+        // The two forms of a leg have one range, which is the shared library's.
+        for (const auto& [forms, glibc] : {std::pair<std::string, std::string>{"static", first}, {"shared", "2.29"}, {"static,shared", "2.29"}}) {
+            const auto out = p.at("out-" + forms);
+            const auto r = p.mcpp({"pack", "power", "--linkage", forms, "--pkg-format", "dir", "-o", out.string()});
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            const auto manifest = s::read_file(out / "mcpp.toml");
+            expect(e2e::contains(manifest, "requires = [\"glibc >=" + glibc + "\"]")) << forms << "\n" << manifest;
+        }
     };
     "a library package states no range of the version nodes of a dependency's library"_test[s::gcc] = [] {
         // SPEC-014 §4.9: `requires` speaks of the platform. A dependency's shared library with
