@@ -121,7 +121,12 @@ feature carry package-owned preprocessor `defines`, feature-gated source globs
 the feature is active, exactly like an index descriptor's `features.<f>.sources`;
 the highest-frequency shape for vendored libraries: *feature = a source set + a
 define*), feature-gated per-glob compile flags (`flags`, mcpp 0.0.101+), and/or
-capability `requires` / `provides` (see *`provides` / `requires`* below) alongside its implied features:
+capability `requires` / `provides` (see *`provides` / `requires`* below) alongside its implied features.
+
+An ordinary dependency compiles only the sources of its active features in both
+`mcpp build` and `mcpp test`. A test plan keeps the full base source list only for
+the root, the selected workspace members and dev-only packages, where per-test
+main detection reads it (2026.12.27.1+).
 
 ```toml
 [features]

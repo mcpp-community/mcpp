@@ -4,6 +4,18 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- `mcpp test` compiles and stages only the active feature-gated sources of an ordinary
+  dependency; the full base source list is kept for the root, selected workspace members and
+  dev-only packages (the per-test main detection). A dependency such as Boost no longer
+  contributes all 118 of its modules to every test graph.
+- Feature activation is emitted in canonical name order, so the same feature set reached
+  through different workspace selections produces the same commands, build-program output
+  key, package cache key and BMI instance.
+
 ## [2026.12.26.1] - 2026-12-26
 
 ### Added

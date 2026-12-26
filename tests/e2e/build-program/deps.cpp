@@ -83,6 +83,57 @@ int main() {
         expect(found) << "dep OUT_DIR generated file not in the home's build-program outputs";
     };
 
+    "1153 feature order does not change a build program's output or key"_test[s::gcc] = [] {
+        // The feature closure is a set; its order used to follow whichever edge was visited
+        // first. Two feature lists with the same members in another order gave two build
+        // program output keys (and two package instances), even though every command line and
+        // define matched.
+        const auto root = s::case_dir();
+        const auto name = std::format("orderdep{:08x}", std::random_device{}());
+        s::project dep{root / name, {
+            {"mcpp.toml", std::format(
+                "[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n"
+                "[features]\ndefault = []\na = {{}}\nb = {{}}\n\n"
+                "[targets.{}]\nkind = \"lib\"\n", name, name)},
+            {"build.mcpp", R"cpp(#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <string>
+int main() {
+    const char* out = std::getenv("MCPP_OUT_DIR");
+    const char* feats = std::getenv("MCPP_FEATURES");
+    if (!out) return 1;
+    std::ofstream f(std::string(out) + "/gen.cpp");
+    f << "extern \"C\" const char* gen_features() { return \"" << (feats ? feats : "") << "\"; }\n";
+    if (!f) return 1;
+    std::printf("mcpp:generated=gen.cpp\n");
+    return 0;
+}
+)cpp"},
+            {"src/lib.cpp", "extern \"C\" const char* gen_features();\nconst char* lib_features() { return gen_features(); }\n"}}};
+        const auto app = [&](std::string_view dir, std::string_view features) {
+            return s::project(root / dir, {
+                {"mcpp.toml", std::format(
+                    "[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n"
+                    "[dependencies.{}]\npath = \"../{}\"\nfeatures = [\"{}\", \"{}\"]\n",
+                    dir, name, name, features, features == "a" ? "b" : "a")},
+                {"src/main.cpp", "int main() { return 0; }\n"}});
+        };
+        auto first = app("one", "a");
+        auto second = app("two", "b");
+        auto r = first.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "first build failed\n" << s::text(r);
+        r = second.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "second build failed\n" << s::text(r);
+        std::vector<fs::path> generated;
+        for (const auto& f : s::find_files(s::shared_home() / "build-cache/v1/out", R"(gen\.cpp)"))
+            if (f.generic_string().contains(name + "@0.1.0")) generated.push_back(f);
+        expect(fatal(eq(generated.size(), std::size_t{1})))
+            << "feature order produced " << generated.size() << " build-program output directories";
+        expect(fatal(s::read_file(*generated.begin()).contains("a,b")))
+            << "features were not generated in canonical order:\n" << s::read_file(*generated.begin());
+    };
+
     "125 build mcpp dep dir"_test[s::elf][s::gcc] = [] {
         // mcpp#241: each resolved dependency's directory is MCPP_DEP_<NAME>_DIR
         // (mcpp::dep_dir("<name>")): consumer -> pkgp (a build.mcpp) -> datad.

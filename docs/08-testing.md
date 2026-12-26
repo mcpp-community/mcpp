@@ -271,6 +271,9 @@ features (or for none of its defaults), configures that package otherwise than
 is compiled once and neither compiles over the other's module interfaces; a test
 plan that asks for nothing shares the build's directory (2026.11.17.1+; before,
 the two shared one directory and compiled each other's files again, mcpp#945).
+An ordinary dependency compiles only the sources of its active features in a
+test plan, as it does under `mcpp build`; the full base source list is kept for
+the root, the selected members and dev-only packages (2026.12.27.1+).
 
 ### Where a test program begins
 

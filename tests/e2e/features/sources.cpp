@@ -114,6 +114,52 @@ int main() { return gate_value() == 11 ? 0 : 1; }
         expect(!s::find_files(gate.at("target"), ".*gated_main.*").empty()) << "gate: a source the package provides unconditionally vanished under `mcpp test`";
     };
 
+    "1153 an ordinary dependency's gated sources stay off in a test graph"_test[s::gcc] = [] {
+        // `mcpp test` keeps the full base source surface for the packages whose tests need it
+        // (the root, selected members, dev-dependencies); an ordinary dependency follows its
+        // active features exactly as in `mcpp build`. Boost's feature-gated modules used to be
+        // compiled and staged by every test graph (118 modules instead of the active subset).
+        const auto tmp = s::case_dir();
+        const auto dep = [&](std::string_view name) {
+            return s::project(tmp / name, {
+                {"mcpp.toml", std::format(
+                    "[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n"
+                    "[build]\nsources = [\"src/lib.cpp\", \"src/gated.cpp\"]\n\n"
+                    "[features]\ndefault = []\nextra = {{ sources = [\"src/gated.cpp\"] }}\n\n"
+                    "[targets.{}]\nkind = \"lib\"\n", name, name)},
+                {"src/lib.cpp", std::format("extern \"C\" int lib_value_{}() {{ return 1; }}\n", name)},
+                {"src/gated.cpp", std::format("extern \"C\" int gated_value_{}() {{ return 2; }}\n", name)}});
+        };
+        dep("ordgate");
+        dep("devgate");
+        const auto app = s::project(tmp / "app", {
+            {"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+                            "[dependencies]\nordgate = { path = \"../ordgate\" }\n"
+                            "[dev-dependencies]\ndevgate = { path = \"../devgate\" }\n"},
+            {"tests/t.cpp", "extern \"C\" int lib_value_ordgate();\nint main() { return lib_value_ordgate() == 1 ? 0 : 1; }\n"}});
+        auto r = app.mcpp({"test"});
+        expect(fatal(e2e::succeeded(r))) << "test failed\n" << s::text(r);
+        bool ordinaryOff = false, devCompiled = false;
+        for (const auto& f : s::find_files(app.at("target"), R"(gated\.(o|obj))")) {
+            ordinaryOff = ordinaryOff || f.generic_string().contains("ordgate");
+            devCompiled = devCompiled || f.generic_string().contains("devgate");
+        }
+        expect(fatal(!ordinaryOff))
+            << "an ordinary dependency's inactive gated source was compiled by `mcpp test`";
+        // The dev-dependency keeps the full surface for per-test main detection.
+        expect(fatal(devCompiled)) << "a dev-dependency's gated source vanished from the test graph";
+        app.write("mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+                               "[dependencies]\nordgate = { path = \"../ordgate\", features = [\"extra\"] }\n"
+                               "[dev-dependencies]\ndevgate = { path = \"../devgate\" }\n");
+        app.remove("target");
+        r = app.mcpp({"test"});
+        expect(fatal(e2e::succeeded(r))) << "test with feature failed\n" << s::text(r);
+        bool ordinaryCompiled = false;
+        for (const auto& f : s::find_files(app.at("target"), R"(gated\.(o|obj))"))
+            ordinaryCompiled = ordinaryCompiled || f.generic_string().contains("ordgate");
+        expect(fatal(ordinaryCompiled)) << "an active gated source was not compiled under `mcpp test`";
+    };
+
     "146 feature flags"_test[s::gcc] = [] {
         // [features].<name>.flags: per-feature per-glob flags reach exactly the matched TU, off
         // and on, under build and test; a dead glob warns only when its feature is on; a

@@ -782,6 +782,11 @@ std::vector<std::string> feature_closure(const mcpp::manifest::Manifest& pm,
         if (auto it = pm.featuresMap.find(f); it != pm.featuresMap.end())
             q.insert(q.end(), it->second.begin(), it->second.end());
     }
+    // Canonical order: the closure is a set whose DFS order follows whatever
+    // edge was visited first, so the same features reached through a different
+    // workspace selection or command line produced another `MCPP_FEATURES`
+    // value, build-program output key and package instance (mcpp#1153).
+    std::ranges::sort(act);
     return act;
 }
 
