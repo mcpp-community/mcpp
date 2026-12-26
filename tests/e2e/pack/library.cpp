@@ -1801,6 +1801,24 @@ version="$1"; stage="$2"; out="$3"
         const auto manifest = s::read_file(p.at("out/mcpp.toml"));
         expect(e2e::contains(manifest, "requires = [\"glibc >=2.")) << manifest;
     };
+    "an archive asks for the glibc that has its names and a shared library for the one it was linked with"_test[s::gcc] = [] {
+        // SPEC-014 §4.9: a reference in an archive has no version, and the link of its consumer gives it one. glibc
+        // defines `pow` as GLIBC_2.29 and as its first version, so the archive's range is that of the first.
+        s::project p({{"mcpp.toml", "[package]\nname    = \"power\"\nversion = \"0.1.0\"\n\n[targets.power]\nkind = \"lib\"\n\n"
+                                    "[build]\nsources      = [\"src/*.c\"]\ninclude_dirs = [\"include\"]\nldflags      = [\"-lm\"]\n"},
+                      {"include/power.h", "double power_of(double x, double y);\n"},
+                      {"src/power.c", "#include <math.h>\n#include \"power.h\"\n"
+                                      "double power_of(double x, double y) { return pow(x, y); }\n"}});
+        const auto r = p.mcpp({"pack", "power", "--linkage", "static,shared", "--pkg-format", "dir", "-o", p.at("out").string()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto manifest = s::read_file(p.at("out/mcpp.toml"));
+#if defined(__x86_64__)
+        expect(e2e::contains(manifest, "\"glibc >=2.2.5\"")) << manifest;
+#else
+        expect(e2e::contains(manifest, "\"glibc >=2.17\"")) << manifest;
+#endif
+        expect(e2e::contains(manifest, "\"glibc >=2.29\"")) << manifest;
+    };
     "a library package states no range of the version nodes of a dependency's library"_test[s::gcc] = [] {
         // SPEC-014 §4.9: `requires` speaks of the platform. A dependency's shared library with
         // version nodes of its own is the dependency's, and `dependencies` states its version.

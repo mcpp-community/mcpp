@@ -527,7 +527,7 @@ compiles the library therefore serves the most builds, and one leg for each C++ 
 | `libstdc++`, `libc++` | the major version of the C++ library | an older GCC or LLVM |
 | `msvc-stl` | the MSVC toolset Clang builds over | an older Visual Studio |
 | `msvc` | the version of `cl.exe` | an older Visual Studio |
-| `glibc` | the newest symbol version the library takes | an older `sysroot` ([20](20-toolchains.md)) |
+| `glibc` | of an archive, the release that first has every name it takes; of a shared library, the newest symbol version it was linked with | an older `sysroot` ([20](20-toolchains.md)) |
 | `macos` | the deployment target | `[build] macos_deployment_target` |
 | `c++` | `standard`, where the interface is C++ | an earlier `standard` |
 
@@ -539,7 +539,8 @@ compiles the library therefore serves the most builds, and one leg for each C++ 
 - **glibc.** The C++ run-time that a program links has a bound of its own, below which an older `sysroot` serves no
   build: 2.38 for libstdc++ of the index's GCC 15 and 16, 2.34 for libc++ of its LLVM 20 to 23. Over the headers of
   glibc 2.38 or later, a source compiled with `_GNU_SOURCE`, which GCC and Clang define for C++ on Linux, takes
-  `strtol` and its family as names of glibc 2.38.
+  `strtol` and its family as names of glibc 2.38. The oldest glibc of the index is 2.34
+  (`sysroot = "xim:glibc@2.34"`), for C and for C++ over libc++, both by Clang; the default one serves the rest.
 - **A trial** uses the package from a project with the oldest and with the newest toolchain a leg states: the
   consumer's compiler compiles the interface.
 

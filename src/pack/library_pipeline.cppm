@@ -730,11 +730,12 @@ int build_and_pack_library(const std::string& targetName,
 
     // ── the C library ranges ───────────────────────────────────────────
     // Read from the shared form of each target and C++ library (SPEC-014 §4.9):
-    // the one written, or one linked for this and not published.
-    std::map<std::pair<std::string, std::string>, std::vector<std::string>> cRanges;
+    // the one written, or one linked for this and not published. An archive's
+    // are read from the same image, by the names it takes.
+    std::vector<std::vector<std::string>> cRanges(places.size());   // of each leg
     for (std::size_t i = 0; i < places.size(); ++i) {
         const auto key = std::pair{places[i].triple, places[i].cxxLibrary};
-        if (cRanges.contains(key) || !versions_symbols(places[i].triple)) continue;
+        if (!versions_symbols(places[i].triple)) continue;
         auto shared = i;
         for (std::size_t j = 0; j < places.size(); ++j)
             if (places[j].triple == key.first && places[j].cxxLibrary == key.second
@@ -759,17 +760,18 @@ int build_and_pack_library(const std::string& targetName,
             }
         }
         std::expected<std::vector<std::string>, std::string> ranges = std::unexpected(std::string("it has no image"));
-        if (image && !image->empty()) ranges = mcpp::pack::version_ranges(*image,
-            (probe ? probe->legs.front().ctx : planned->legs[shared].ctx).suppliedLibraries);
+        auto const& linked = probe ? probe->legs.front().ctx : planned->legs[shared].ctx;
+        std::vector<std::filesystem::path> platform;
+        if (links_archive(planned->legs[i].ctx, targetName)) platform = mcpp::pack::platform_library_dirs(linked.tc);
+        if (image && !image->empty()) ranges = mcpp::pack::version_ranges(*image, linked.suppliedLibraries, platform);
         else if (!image) ranges = std::unexpected(image.error());
         if (!ranges) {
             mcpp::diag::degraded("pack/requires", std::format(
                 "no C library range is read for {} against {}: {}", key.first, key.second, ranges.error()),
                 "the package states no lower bound of the C library, and a machine with an older one is not refused",
                 "pack both forms with --linkage static,shared to see the link's error");
-            cRanges[key] = {};
         } else {
-            cRanges[key] = std::move(*ranges);
+            cRanges[i] = std::move(*ranges);
         }
     }
     std::string firstHeaders;
@@ -1061,9 +1063,9 @@ int build_and_pack_library(const std::string& targetName,
         if (shared && serves_systems(*ctx))
             images.images.emplace(legIndex, ImageLeg{ ctx, wanted[legIndex].overrides,
                                                       opts.toolchainsFromFlag ? wanted[legIndex].toolchain : "" });
-        for (auto const& range : cRanges[{place.triple, place.cxxLibrary}]) plan.legs.back().ranges.push_back(range);
+        for (auto const& range : cRanges[legIndex]) plan.legs.back().ranges.push_back(range);
         publishesHeaders = !headerFiles.empty();
-        entry_deps(*ctx, cRanges[{place.triple, place.cxxLibrary}], shared, publishesHeaders || !closure.published.empty(),
+        entry_deps(*ctx, cRanges[legIndex], shared, publishesHeaders || !closure.published.empty(),
                    plan.legDeps[triple], plan.withoutPrebuilt);
         plan.defines.push_back(ctx->published.defines);
         // One package, one set of headers, as one interface.

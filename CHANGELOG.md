@@ -18,6 +18,12 @@
   than the machine's own `libstdc++.so.6` needs (2.38 on Ubuntu 24.04), which no artifact of it links.
 - `mcpp pack` states the glibc a static library needs also where it holds code that is not position independent, as
   the assembly of FFmpeg in OpenCV is.
+- An archive asks for the glibc that first has the names it takes, and no longer for the newest symbol version of the
+  glibc it was made with: the link of its consumer chooses the version. FFmpeg made over glibc 2.44 asked for 2.44
+  because `cosh` has a version of that release, and asks for 2.38 (SPEC-014 §4.9).
+- A `sysroot` of Debian's or Ubuntu's layout serves a program that runs. Its loader is the one beside its C library;
+  `lib64` of such a root holds a link by an absolute path, which named the machine's own, and the program was refused
+  ("rule B: … one process cannot have two libcs").
 - NASM sources build beside cl.exe. Their include directories were written `/I<dir>`, cl.exe's spelling, which NASM
   reads as an input file: "more than one input file specified".
 

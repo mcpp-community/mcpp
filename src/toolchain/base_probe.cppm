@@ -246,19 +246,24 @@ GnuMeasurement measure_gnu(const std::vector<std::string>& driverBase,
                       "usr/include/stdio.h"})
         if (fs::exists(root / name, ec)) m.evidence.push_back(root / name);
 
-    // The loader and the directories a binding artifact's RUNPATH names.
+    // The loader and the directories a binding artifact's RUNPATH names. The loader is the one beside the C library:
+    // Debian's `lib64` holds a link to it by an absolute path, which from inside another root names the machine's own.
     const bool glibc = m.fact && m.fact->impl == "glibc";
-    for (auto const& d : library_dirs(root, m.tuple)) {
-        if (m.loader.empty())
-            if (auto l = resolve_loader(d, t.str()); !l.empty()) m.loader = l;
+    const auto dirs = library_dirs(root, m.tuple);
+    const auto loader_in = [&](const fs::path& d) {
+        if (m.loader.empty()) m.loader = resolve_loader(d, t.str());
+    };
+    for (auto const& d : dirs) {
         const bool hasLibc = glibc ? fs::exists(d / "libc.so.6", ec)
                                    : (fs::exists(d / "libc.so", ec) || fs::exists(d / "libc.a", ec));
+        if (hasLibc) loader_in(d);
         if (hasLibc && std::ranges::find(m.runtimeDirs, d) == m.runtimeDirs.end()) {
             // A symlinked `lib64 -> usr/lib64` is one directory.
             const bool dup = std::ranges::any_of(m.runtimeDirs, [&](auto const& seen) { return mcpp::libs::path_identity::same(seen, d); });
             if (!dup) m.runtimeDirs.push_back(d);
         }
     }
+    for (auto const& d : dirs) loader_in(d);
     if (!m.loader.empty()) m.evidence.push_back(m.loader);
     for (auto const& d : m.runtimeDirs)
         m.evidence.push_back(d / (glibc ? "libc.so.6" : "libc.so"));

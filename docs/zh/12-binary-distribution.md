@@ -427,7 +427,7 @@ requires = ["libstdc++ >=15", "c++ >=23", "glibc >=2.38"]
 | `libstdc++`、`libc++` | C++ 标准库的主版本 | 较早的 GCC 或 LLVM |
 | `msvc-stl` | Clang 所用的 MSVC 工具集 | 较早的 Visual Studio |
 | `msvc` | `cl.exe` 的版本 | 较早的 Visual Studio |
-| `glibc` | 库所引用的最高符号版本 | 较早的 `sysroot`（[20](20-toolchains.md)） |
+| `glibc` | 归档为最早含有它所引用的全部名称的发行版本；共享库为它链接时所绑定的最高符号版本 | 较早的 `sysroot`（[20](20-toolchains.md)） |
 | `macos` | 部署目标 | `[build] macos_deployment_target` |
 | `c++` | `standard`，接口为 C++ 时 | 较早的 `standard` |
 
@@ -437,7 +437,8 @@ requires = ["libstdc++ >=15", "c++ >=23", "glibc >=2.38"]
   接受；这样的库最低以 GCC 16 制作。
 - **glibc。** 程序所链接的 C++ 运行时有自己的下限，低于它的 `sysroot` 不增加可用的构建：索引中 GCC 15、16 的 libstdc++ 为
   2.38，LLVM 20 至 23 的 libc++ 为 2.34。使用 glibc 2.38 及以后的头文件时，以 `_GNU_SOURCE` 编译的源码（GCC 与 Clang 在
-  Linux 上为 C++ 定义它）把 `strtol` 一族取作 glibc 2.38 的名称。
+  Linux 上为 C++ 定义它）把 `strtol` 一族取作 glibc 2.38 的名称。索引中最早的 glibc 为 2.34
+  （`sysroot = "xim:glibc@2.34"`），供 Clang 制作的 C 库与使用 libc++ 的 C++ 库；其余情形使用缺省的 glibc。
 - **试用**时，从一个工程以腿所陈述的最低与最高版本的工具链各使用一次该包：接口由使用方的编译器编译。
 
 ### 两种形式（2026.12.26.1+）
