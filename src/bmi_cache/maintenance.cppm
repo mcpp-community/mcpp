@@ -458,6 +458,24 @@ std::vector<std::string> payload_names(const Entry& e) {
             for (const auto& v : (*j)["bmi"]) if (v.is_string()) names.push_back("bmi/" + v.get<std::string>());
         if (j->contains("obj") && (*j)["obj"].is_array())
             for (const auto& v : (*j)["obj"]) if (v.is_string()) names.push_back("obj/" + v.get<std::string>());
+        if (!names.empty()) return names;
+    }
+    // Entries written by an earlier mcpp may have neither `sizes` nor `entry.json`
+    // (units and std modules): every regular file except the entry's own records
+    // is a payload.
+    static constexpr std::array<std::string_view, 8> kRecords{
+        "entry.json", "manifest.tsv", "meta.json", "sizes", "payloads",
+        "std-module.json", ".lock", ".mcpp-compressed"};
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(e.dir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code fe;
+        if (!it->is_regular_file(fe) || fe) continue;
+        const auto name = it->path().filename().string();
+        if (name.starts_with('.') || name.ends_with(mcpp::libs::blob_store::kCompressedSuffix)
+            || std::ranges::contains(kRecords, std::string_view(name)))
+            continue;
+        names.push_back(it->path().lexically_relative(e.dir).generic_string());
     }
     return names;
 }
