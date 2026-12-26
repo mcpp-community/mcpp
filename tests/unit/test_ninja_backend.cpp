@@ -1493,7 +1493,8 @@ UTest cached_unit_emits_stage_edge_and_no_compile_edge{"NinjaBackend/CachedUnitE
     auto ninja = emit_ninja_string(plan);
 
     expect(ne(ninja.find("build obj/dep.m.o : stage_file "
-                         "/bc/v1/pkg/idx/dep@1.0.0/key/obj/dep.m.o"), std::string::npos)) << ninja;
+                         "/bc/v1/pkg/idx/dep@1.0.0/key/obj/dep.m.o | gcm.cache/dep.gcm\n"), std::string::npos))
+        << "a build cut between the two would leave a copied object beside a BMI known as compiled\n" << ninja;
     // The BMI is staged too, at the path a compile edge would have produced.
     expect(ne(ninja.find("stage_file /bc/v1/pkg/idx/dep@1.0.0/key/bmi/dep.gcm"), std::string::npos)) << ninja;
     // No compile edge, and no scan edge, for this unit.
@@ -1890,7 +1891,7 @@ UTest a_staged_bmi_waits_for_the_modules_it_imports_that_compile_here{"NinjaBack
     expect(fatal(!util.empty())) << ninja;
     expect(eq(util.find("||"), std::string::npos)) << util;
 
-    // The aggregate holds the BMIs that wait for nothing, and every object.
+    // The aggregate holds the BMIs that wait for nothing, and their objects: an object comes after its BMI.
     auto phony = line_of("build _mcpp_staged_cache : phony");
     expect(fatal(!phony.empty())) << ninja;
     auto words = [](const std::string& s) {
@@ -1903,8 +1904,9 @@ UTest a_staged_bmi_waits_for_the_modules_it_imports_that_compile_here{"NinjaBack
     expect(!held.contains("gcm.cache/dep.gcm")) << phony;
     expect(!held.contains("gcm.cache/dep.api.gcm")) << phony;
     expect(held.contains("gcm.cache/dep.util.gcm")) << phony;
-    for (auto* o : {"obj/dep.m.o", "obj/api.m.o", "obj/util.m.o"})
-        expect(held.contains(o)) << o << " missing from: " << phony;
+    expect(held.contains("obj/util.m.o")) << phony;
+    for (auto* o : {"obj/dep.m.o", "obj/api.m.o"})
+        expect(!held.contains(o)) << o << " waits for a compile and is in: " << phony;
 
     // The generated unit still compiles after the aggregate: no cycle.
     auto gen = line_of("build obj/gen.m.o");

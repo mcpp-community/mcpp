@@ -3522,22 +3522,25 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             attribute(cu.packageName);
             if (!is_staged(cu)) continue;
             auto obj = escape_ninja_path(cu.object);
-            append(std::format("build {} : stage_file {}\n", obj,
-                               escape_ninja_path(cu.cachedObject)));
-            append("  verify = --verify size\n");
-            staged.push_back(obj);
+            std::string waitsFor, interface;
             if (!cu.providesModule.empty() && !cu.cachedBmi.empty()) {
-                auto bmi = unit_bmi(cu);
-                std::string waitsFor;
+                interface = unit_bmi(cu);
                 for (auto& imp : cu.imports)
                     if (auto const* p = provider_of(cu, imp); p && after_a_compile(*p))
                         waitsFor += " " + import_bmi(cu, imp);
-                append(std::format("build {}{} : stage_file {}{}\n", bmi, with_absolute(bmi),
+                append(std::format("build {}{} : stage_file {}{}\n", interface, with_absolute(interface),
                                    escape_ninja_path(cu.cachedBmi),
                                    waitsFor.empty() ? "" : " ||" + waitsFor));
                 append("  verify = --verify size\n");
-                if (waitsFor.empty()) staged.push_back(bmi);
+                if (waitsFor.empty()) staged.push_back(interface);
             }
+            // THE OBJECT AFTER ITS BMI, so that a build cut between the two leaves no copied object beside a
+            // BMI ninja still knows as compiled. A later build that compiles the unit ran its object's edge
+            // alone then, which has no compiler to wait for, and failed until the directory was cleaned.
+            append(std::format("build {} : stage_file {}{}\n", obj, escape_ninja_path(cu.cachedObject),
+                               interface.empty() ? "" : " | " + interface));
+            append("  verify = --verify size\n");
+            if (waitsFor.empty()) staged.push_back(obj);
         }
         if (!staged.empty()) {
             // mcpp#405. A restored BMI carries its own imports, and `std` is

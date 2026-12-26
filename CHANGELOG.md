@@ -123,6 +123,9 @@
 
 ### Fixed
 
+- A build cut while it copied a dependency from the build cache no longer leaves a directory that a later
+  build of that dependency from source refuses (`no verified completed compiler state for this cached object`)
+  until it is cleaned: the object is copied after its module interface.
 - A build without `--target` reads its conditions for the target its toolchain builds for: `cfg(env = "gnu")`
   under `[toolchain] windows = "gcc@16"`, `cfg(env = "musl")` under `musl-gcc`. They were read for this machine,
   so a dependency lost the words of its target, and a library package made by MinGW did not link with the MinGW
