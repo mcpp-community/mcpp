@@ -36,3 +36,29 @@ UTest a_store_is_its_spelling_elsewhere{"ProviderRoots/AStoreIsItsSpellingElsewh
     expect(eq(found.size(), std::size_t{1}));
     expect(std::ranges::contains(found, std::string("xim-x-gcc/16.2.0"))) << "one payload, named twice";
 }};
+
+// SEVERAL BUILDS RENEW ONE ROOT AT ONCE: a workspace built from two terminals, a matrix of targets. Where a volume
+// exchanges two names by renames the root is absent in between, and a build that met the others at every attempt
+// reported that the store's roots of this build were not registered (scan of the target matrix, windows-2022).
+UTest a_root_is_renewed_by_any_number_of_builds_at_once{"ProviderRoots/ARootIsRenewedByAnyNumberOfBuildsAtOnce", [] {
+    namespace fs = std::filesystem;
+    const auto home = fs::temp_directory_path() / std::format("mcpp-roots-{:08x}", std::random_device{}());
+    fs::create_directories(home / "xpkgs/xim-x-llvm/23.1.3");
+    fs::create_directories(home / "roots/mcpp");
+    const auto root = home / "roots/mcpp/xim-x-llvm@23.1.3";
+    const auto target = fs::path("../../xpkgs/xim-x-llvm/23.1.3");
+    std::vector<std::string> refused(8);
+    {
+        std::vector<std::jthread> builds;
+        for (auto& why : refused) builds.emplace_back([&] {
+            for (int turn = 0; turn < 40 && why.empty(); ++turn)
+                if (auto r = roots::renew(target, root); !r) why = r.error();
+        });
+    }
+    for (const auto& why : refused) expect(why.empty()) << why;
+    expect(fs::is_directory(root)) << "the root reaches its payload";
+    const auto left = std::ranges::distance(fs::directory_iterator(home / "roots/mcpp"), fs::directory_iterator{});
+    expect(eq(left, std::ptrdiff_t{1})) << "nothing stays beside the root: " << left;
+    std::error_code ec;
+    fs::remove_all(home, ec);
+}};
