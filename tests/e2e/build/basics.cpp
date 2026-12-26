@@ -234,7 +234,9 @@ E2E basics{"basics", s::home_fixture, [] {
         // fragment as written (and replaces the BMI with any byte of it) and on one that does
         // not build one at all. A diagnostic names the source as written; the interface part
         // still reaches the importers; `as-written` hands the source to the compiler.
-        auto p = s::project::scaffold("frag");
+        // Descriptions include the tests of a scaffold and would resolve mtest's
+        // build programs. This fixture needs only its three source units.
+        s::project p{{"mcpp.toml", "[package]\nname = \"frag\"\nversion = \"0.1.0\"\n"}};
         const auto unit = [](std::string_view inlined, std::string_view fragment) {
             return std::format("module;\n#include \"local.h\"\nexport module c;\nexport int c_val();\n"
                                "export inline int c_inl() {{ return {}; }}\nmodule :private;\n{}\n", inlined, fragment);
@@ -259,6 +261,17 @@ E2E basics{"basics", s::home_fixture, [] {
             }
             expect(std::regex_search(generic, std::regex(R"re("file":\s*"[^"]*/src/c\.cppm")re")))
                 << "A: the source as written has no entry in the compile database: " << db;
+        }
+
+        // #1146. The build above really split c. An editor asking for either
+        // description of the same tree sees just the source it can edit.
+        for (const std::string spec : {"s1", "compile-commands"}) {
+            const auto described = p.mcpp({"emit", "build-database", "--spec", spec, "-o", "editor.json"});
+            expect(fatal(e2e::succeeded(described))) << spec << ": " << s::text(described);
+            const auto db = s::read_file(p.at("editor.json"));
+            expect(e2e::contains(db, "c.cppm")) << spec << ": the source is missing";
+            expect(s::lacks(db, ".buildopt")) << spec << ": a generated unit shadows the source";
+            expect(s::lacks(db, "c.private.cpp")) << spec << ": the fragment is a second editor source";
         }
 
         p.write("src/c.cppm", unit("10", "// a line\nint c_val() { return 2 + from_header() - 100; }"));
@@ -308,6 +321,12 @@ E2E basics{"basics", s::home_fixture, [] {
         auto r = p.mcpp({"run"});
         expect(fatal(e2e::contains(s::text(r), "value 12"))) << "a fragment importing an importer of its module did not build: " << s::text(r);
         expect(s::lacks(s::text(r), "circular module dependency")) << s::text(r);
+        // A description names the source as written, and what builds is described.
+        for (const std::string spec : {"s1", "compile-commands"}) {
+            const auto described = p.mcpp({"emit", "build-database", "--spec", spec, "-o", "editor.json"});
+            expect(fatal(e2e::succeeded(described))) << spec << ": " << s::text(described);
+            expect(s::lacks(s::read_file(p.at("editor.json")), ".buildopt")) << spec << ": a generated unit is described";
+        }
     };
 
     "1113 a fragment is handed to the compiler as written on request"_test[s::llvm] = [] {

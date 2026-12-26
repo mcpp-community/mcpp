@@ -11,11 +11,15 @@
 - On native Windows, compiler transactions publish a record, and keep, restore and remove
   the files beside an output, when their names cross the path limit, including under the
   build database cache (#1149).
+- Splitting a private module fragment places the first line directive after the
+  global fragment introducer in both units. MSVC accepts the result without C7577 (#1145).
 - Splitting a private module fragment preserves the UTF-8 byte order mark at the start
   of both generated files. MSVC previously diagnosed U+FEFF after `#line` as C3873 (#1139).
 - MSVC builds find `rc.exe` in the selected Windows SDK when the compiler has no
   adjacent resource compiler. A build program can embed its manifest without a
   developer shell, and an unrelated tool on `PATH` cannot take precedence (#1138).
+- Both formats of `mcpp emit build-database` describe a private module fragment in
+  its original source. The generated units no longer shadow it in editors (#1146).
 
 ## [2026.12.24.1] - 2026-12-24
 
