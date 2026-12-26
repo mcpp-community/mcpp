@@ -5968,7 +5968,7 @@ void write_module_maps(const BuildPlan& plan) {
     // uses now (design 2026-11-19 §11.1); the others age in `instances.tsv`.
     std::vector<std::string> used;
     for (auto const& [pkg, dir] : plan.instanceDirs) used.push_back(dir);
-    record_instances(plan.outputDir, used, !plan.stateDir.empty());
+    record_instances(plan.outputDir, plan.stateDir, used);
 }
 
 void report_failed_drive(const BuildError& error) {

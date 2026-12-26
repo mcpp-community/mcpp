@@ -719,4 +719,100 @@ E2E directories{"directories", s::home_fixture, [] {
         expect(fatal(e2e::contains(s::text(r), "over [build] target_budget"))) << "B: no warning for a target/ over budget in use\n" << s::text(r);
         expect(fatal(s::lacks(s::text(r), "unsupported key"))) << "B: target_budget is not a known key\n" << s::text(r);
     };
+
+    "1159 a plan keeps its instances for as long as it is used"_test[s::gcc] = [] {
+        // mcpp#1159: each selection plan records the instances it uses and when
+        // it was last used. A live plan's instances survive `clean --stale --
+        // older-than 0` (not only the last plan's), a fast replay refreshes the
+        // plan's mark, a stale unrecorded plan goes while a recorded one is kept
+        // with its reason, and an instance only a removed plan used is swept.
+        const auto tmp = s::case_dir();
+        s::project ws(tmp / "ws", {
+            {"mcpp.toml", "[workspace]\nmembers = [\"dep\", \"one\", \"two\"]\n"},
+            {"dep/mcpp.toml", "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[features]\nextra = { defines = [\"DEP_EXTRA=1\"] }\n\n[targets.dep]\nkind = \"lib\"\n"},
+            {"dep/src/lib.cppm", "export module p1159.dep;\n#ifdef DEP_EXTRA\nexport int dep_value() { return 2; }\n#else\nexport int dep_value() { return 1; }\n#endif\n"},
+            {"one/mcpp.toml", "[package]\nname = \"one\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[targets.one]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+            {"one/src/main.cpp", "import p1159.dep;\nint main() { return dep_value() == 1 ? 0 : 1; }\n"},
+            {"two/mcpp.toml", "[package]\nname = \"two\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\", features = [\"extra\"] }\n\n[targets.two]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+            {"two/src/main.cpp", "import p1159.dep;\nint main() { return dep_value() == 2 ? 0 : 1; }\n"},
+        });
+        build_ok(ws.mcpp({"build", "-p", "one"}), "the first build failed");
+        build_ok(ws.mcpp({"build", "-p", "two"}), "the second build failed");
+        const auto cfg = config_dir(ws.dir());
+        expect(fatal(!cfg.empty())) << "no configuration directory";
+        std::vector<fs::path> planDirs;
+        for (const auto& p : s::glob(cfg / "plans", "*"))
+            if (fs::is_directory(p)) planDirs.push_back(p);
+        expect(fatal(planDirs.size() == 2u)) << "expected two selection plans, got " << planDirs.size() << "\n" << names(cfg / "plans");
+        for (const auto& plan : planDirs) {
+            expect(fatal(fs::is_regular_file(plan / "instances.tsv"))) << "a plan has no own instance record: " << plan;
+            expect(fatal(fs::is_regular_file(plan / "last-used"))) << "a plan has no last-use mark: " << plan;
+        }
+        const auto depInstances = [&] {
+            std::vector<fs::path> out;
+            for (const auto& p : s::glob(cfg / "obj" / "dep", "*"))
+                if (fs::is_directory(p)) out.push_back(p);
+            return out;
+        };
+        expect(fatal(depInstances().size() == 2u)) << "dep does not have two instances: " << depInstances().size();
+        auto r = ws.mcpp({"clean", "--report"});
+        build_ok(r, "clean --report failed");
+        expect(fatal(s::has_line(s::text(r), "plans/[0-9a-f]{16}.*recorded"))) << "the report does not list recorded plans:\n" << s::text(r);
+        // A: both live plans keep their instances, not only the last plan's.
+        r = ws.mcpp({"clean", "--stale", "--older-than", "0"});
+        build_ok(r, "clean --stale --older-than 0 failed");
+        expect(fatal(depInstances().size() == 2u)) << "a live plan's instance was removed:\n" << s::text(r);
+        // B: a fast replay refreshes the plan's last-use mark.
+        const auto old = days_ago(5);
+        for (const auto& plan : planDirs) set_time(plan / "last-used", old);
+        build_ok(ws.mcpp({"build", "-p", "one"}), "the fast replay failed");
+        fs::path planOne, planTwo;
+        for (const auto& plan : planDirs)
+            (fs::last_write_time(plan / "last-used") > days_ago(1) ? planOne : planTwo) = plan;
+        expect(fatal(!planOne.empty() && !planTwo.empty())) << "the replayed plan did not refresh its last-use mark";
+        // C: a stale unrecorded plan is removed; an old recorded plan is kept and says why.
+        const auto fake = cfg / "plans" / "feedfacefeedface";
+        s::project(fake, {{"uses.list", "out 0\n"}, {"last-used", "\n"}});
+        set_time(fake / "last-used", old);
+        set_time(fake / "uses.list", old);
+        r = ws.mcpp({"clean", "--stale", "--dry-run"});
+        build_ok(r, "clean --stale --dry-run failed");
+        const auto dry = s::text(r);
+        expect(fatal(e2e::contains(dry, "feedfacefeedface") && e2e::contains(dry, "would remove"))) << "the dry run does not name the stale plan:\n" << dry;
+        expect(fatal(s::has_line(dry, "kept .*plans/[0-9a-f]{16}.*named by a recorded build"))) << "the dry run does not say why an old recorded plan is kept:\n" << dry;
+        r = ws.mcpp({"clean", "--stale", "--older-than", "0"});
+        build_ok(r, "clean --stale failed");
+        expect(fatal(!fs::exists(fake))) << "a stale unrecorded plan survived";
+        for (const auto& plan : planDirs) expect(fatal(fs::is_directory(plan))) << "a recorded plan was removed";
+        // D: once a plan is gone, the instance only it used is swept.
+        fs::remove_all(planOne);
+        r = ws.mcpp({"clean", "--stale", "--older-than", "0"});
+        build_ok(r, "the clean after removing a plan failed");
+        expect(fatal(depInstances().size() == 1u)) << "the instance of a removed plan survived:\n" << s::text(r);
+        expect(fatal(fs::is_regular_file(planTwo / "instances.tsv"))) << "the live plan was removed";
+    };
+
+    "1159 a stale plan no longer marks its cache entries used"_test[s::gcc] = [] {
+        // mcpp#1159: an old plan's `uses.list` is gone with the plan, so the
+        // sweep after a build no longer marks the global cache entries only it
+        // named as used.
+        const auto tmp = s::case_dir();
+        s::project ws(tmp / "ws", {
+            {"mcpp.toml", "[package]\nname = \"ws\"\nversion = \"0.1.0\"\n"},
+            {"src/main.cpp", "int main() { return 0; }\n"},
+        });
+        build_ok(ws.mcpp({"build"}), "the first build failed");
+        const auto cfg = config_dir(ws.dir());
+        const auto record = tmp / "cache-record.json";
+        std::ofstream(record, std::ios::binary) << "{}\n";
+        set_time(record, days_ago(3));
+        const auto fake = cfg / "plans" / "feedfacefeedface";
+        s::project(fake, {{"uses.list", "cache " + record.string() + "\n"}, {"last-used", "\n"}});
+        set_time(fake / "last-used", days_ago(5));
+        set_time(fake / "uses.list", days_ago(5));
+        ws.remove("target/.mcpp-swept");
+        build_ok(ws.mcpp({"build"}), "the sweeping build failed");
+        expect(fatal(!fs::exists(fake))) << "the stale plan survived the sweep";
+        expect(fatal(fs::last_write_time(record) <= days_ago(1))) << "the removed plan's cache entry was still marked used";
+    };
 }};

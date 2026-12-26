@@ -2151,7 +2151,9 @@ anything compiles.
   directory is emptied, and the line `Replaced` names the payload
   (2026.12.26.1+). After a build or a test run,
   at most once a day, the directories no configuration used for `[build]
-  keep_days` days (config.toml; default 3, `0` keeps all) are removed.
+  keep_days` days (config.toml; default 3, `0` keeps all) are removed. The same
+  window removes selection plan directories no recorded build names and package
+  instances no remaining plan uses (2026.12.27.1+).
 - **`[build] target_budget` bounds `target/` (2026.11.8.1+).** A size such as
   `target_budget = "20GiB"` in `mcpp.toml` (or config.toml): after every build
   or test run whose `target/` holds more, the directories no configuration

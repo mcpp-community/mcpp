@@ -4,6 +4,18 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- Stale selection plan directories under `target/<triple>/<configuration>/plans/` are removed with the
+  `[build] keep_days` window; they no longer mark the global build-cache entries, generated sources and
+  build programs only they named as used.
+- Each selection plan records its own package instances and last use (a fast replay refreshes the mark);
+  `mcpp clean --stale` keeps the instances of every remaining plan, not only the last plan's, and drops
+  an instance once no live plan uses it. `mcpp clean --report` lists plans with their size, last use and
+  whether a recorded build names them.
+
 ## [2026.12.26.1] - 2026-12-26
 
 ### Added
