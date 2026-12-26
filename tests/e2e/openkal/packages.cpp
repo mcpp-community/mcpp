@@ -133,24 +133,28 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         r = app.mcpp({"run", "--target", target});
         expect(fatal(e2e::succeeded(r))) << "the image did not link or run\n" << s::text(r);
         expect(e2e::contains(s::text(r), "linked: 5 9")) << s::text(r);
-        // A name that no package holds is a library of the system's, and an image has none: `-lm` was not found.
+        // A name that no package holds is a library of the system's, and an image has none: `-lm` was not found. This
+        // program has no C library either, which would answer the names, so each is left out with a word.
         app.write("mcpp.toml", s::read_file(app.at("mcpp.toml")) + "\n[runtime]\nlibraries = [\"m\", \"pthread\"]\n");
         r = app.mcpp({"run", "--target", target});
         expect(fatal(e2e::succeeded(r))) << "a library of the system was asked of an image's link\n" << s::text(r);
         expect(e2e::contains(s::text(r), "linked: 5 9")) << s::text(r);
-        expect(s::lacks(s::text(r), "left out of the link")) << "the C library answers these names\n" << s::text(r);
+        for (const std::string name : {"m", "pthread"})
+            expect(e2e::contains(s::text(r), "`" + name + "` of `[runtime] libraries` is left out of the link")) << s::text(r);
 
-        // The directory in each spelling of the option, and a name that nothing holds: left out with a word.
+        // Over the platform's C library: the directory in each spelling of the option; the names that library answers
+        // itself, of which nothing is said; and one that nothing holds.
         const auto held = dep.at("lib").generic_string();
         for (const auto& words : {std::format("\"-L{}\"", held), std::format("\"-L\", \"{}\"", held),
                                   std::format("\"-Wl,-L,{}\"", held), std::format("\"-Wl,--library-path={}\"", held)}) {
             s::project own(tmp / "own", {{"mcpp.toml", std::format("[package]\nname    = \"own\"\nversion = \"0.1.0\"\n\n[targets.own]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"
-                                                                   "[build]\nldflags = [{}]\n\n[runtime]\nlibraries = [\"add\", \"vend\"]\n\n{}", words, no_layers)},
+                                                                   "[build]\nldflags = [{}]\n\n[runtime]\nlibraries = [\"add\", \"vend\", \"m\", \"pthread\"]\n", words)},
                                          {"src/main.c", "int add(int, int);\nint main(void) { return add(2, 3) == 5 ? 0 : 1; }\n"}});
             r = own.mcpp({"run", "--target", target});
             expect(e2e::succeeded(r)) << words << "\n" << s::text(r);
             expect(e2e::contains(s::text(r), "`vend` of `[runtime] libraries` is left out of the link")) << words << "\n" << s::text(r);
-            expect(s::lacks(s::text(r), "`add` of `[runtime] libraries`")) << words << "\n" << s::text(r);
+            for (const std::string name : {"add", "m", "pthread"})
+                expect(s::lacks(s::text(r), "`" + name + "` of `[runtime] libraries`")) << words << "\n" << s::text(r);
         }
     };
 

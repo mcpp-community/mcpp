@@ -2975,7 +2975,9 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             // line (design 2026-12-25, M15). No run path: the image's loader
             // has none to read.
             auto intent = plan.linkIntent;
-            intent.libraries = libraries_at_hand(plan, linkWords);
+            // By the words the manifest states, which the flags of a build's contract leave out of the line: read there,
+            // a library beside the project was reported as missing and linked all the same.
+            intent.libraries = libraries_at_hand(plan, mcpp::manifest::flag_words(plan.manifest.buildConfig.ldflags));
             f.ld  = words(p.fields.link.flags.value) + words(p.flags.ldflags)
                   + render_link_intent_flags(intent, LinkIntentFlavor::ElfLinker, false)
                   + user_ldflags;
