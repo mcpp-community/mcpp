@@ -1481,7 +1481,8 @@ int await_unit(const std::filesystem::path& slot, const std::filesystem::path& o
             auto cached=transactions::cached_result(slot,object);
             if(!cached) {std::println(std::cerr,"mcpp: {}",cached.error());return 1;}
             if(*cached)return **cached;
-            std::println(std::cerr,"mcpp: no verified completed compiler state for this cached object");
+            std::println(std::cerr,"mcpp: {}: no verified completed compiler state for this cached object\n"
+                                   "       run `mcpp clean`, then build again",mcpp::home::spelling(object));
             return 1;
         }
         auto loaded=transactions::for_slot(actor.owner.generation,slot);
