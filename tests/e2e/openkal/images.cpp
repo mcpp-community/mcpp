@@ -432,7 +432,7 @@ asm(".section .text.entry,\"ax\",@progbits\n"
         needs_image_row();
         const std::string t = std::string(host_arch) + "-openkal";
         s::project app({{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n"},
-                        {"src/main.cpp", "int main() { return 0; }\n"},
+                        {"src/main.cpp", "import std;\nint main() { std::println(\"{}\", std::vector<std::string>{\"image\"}.front()); }\n"},
                         {"build.mcpp", R"(#include <string>
 import mcpp;
 int main() {
