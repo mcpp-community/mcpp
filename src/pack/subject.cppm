@@ -14,18 +14,22 @@ import mcpp.build.prepare;
 
 export namespace mcpp::pack {
 
-// `spec` is `[<namespace>.]<name>@<version>`.
-std::expected<PackSubject, std::string> resolve_pack_subject(std::string_view spec);
+// `spec` is `[<namespace>.]<name>@<version>`. An index describes a package for each system, so it is
+// resolved for a target: a triple, or empty for this machine's.
+std::expected<PackSubject, std::string> resolve_pack_subject(std::string_view spec, std::string_view target = {});
 
-// The overrides of a build of `subject`: its own directory and manifest,
-// writing below the project's `target/`, with the project's indices and the
-// payloads already installed for them.
-void apply_subject(const PackSubject& subject, mcpp::build::BuildOverrides& ov);
+// The overrides of a build of `subject` for the target `ov` states: its own
+// directory and manifest, as the index describes it for that target, writing
+// below the project's `target/`, with the project's indices and the payloads
+// already installed for them.
+std::expected<void, std::string> apply_subject(const PackSubject& subject, mcpp::build::BuildOverrides& ov);
 
 } // namespace mcpp::pack
 
 module :private;
 
+import mcpp.config;
+import mcpp.fetcher.progress;
 import mcpp.manifest;
 import mcpp.pm.dep_spec;
 import mcpp.pm.dependency_selector;
@@ -34,7 +38,7 @@ import mcpp.project;
 
 namespace mcpp::pack {
 
-std::expected<PackSubject, std::string> resolve_pack_subject(std::string_view spec) {
+std::expected<PackSubject, std::string> resolve_pack_subject(std::string_view spec, std::string_view target) {
     const auto at = spec.find('@');
     const auto name = spec.substr(0, at);
     const auto version = at == std::string_view::npos ? std::string_view{} : spec.substr(at + 1);
@@ -45,6 +49,11 @@ std::expected<PackSubject, std::string> resolve_pack_subject(std::string_view sp
     if (version.empty() || version.find_first_of("@\"\\ \t\r\n") != std::string_view::npos)
         return std::unexpected(std::format("--from takes <package>@<version>, and '{}' states no version\n"
                                            "  use: --from {}@<version>", spec, canonical));
+
+    // The plan below describes, and one that describes makes no home. What it is for is a build, which does,
+    // and this is the first thing asked of a home that is new.
+    if (auto home = mcpp::config::load_or_init(false, mcpp::fetcher::make_bootstrap_progress_callback()); !home)
+        return std::unexpected(home.error().message);
 
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     const auto base = root.value_or(std::filesystem::current_path());
@@ -79,6 +88,7 @@ std::expected<PackSubject, std::string> resolve_pack_subject(std::string_view sp
     ov.project_index_root = base;
     ov.preloaded_manifest = std::make_shared<const mcpp::manifest::Manifest>(std::move(*consumer));
     ov.intent             = mcpp::build::PrepareIntent::Describe;
+    ov.target_triple      = target;
     ov.subject_namespace  = wanted.namespace_;
     ov.subject_name       = wanted.shortName;
     auto ctx = mcpp::build::prepare_build(/*print_fingerprint=*/false, /*includeDevDeps=*/false, {}, ov);
@@ -96,15 +106,23 @@ std::expected<PackSubject, std::string> resolve_pack_subject(std::string_view sp
         .manifest  = std::move(manifest),
         .source    = std::format("{}@{}", canonical, ctx->subject->version),
         .sha256    = ctx->subject->sha256,
+        .target    = std::string(target),
     };
 }
 
-void apply_subject(const PackSubject& subject, mcpp::build::BuildOverrides& ov) {
+std::expected<void, std::string> apply_subject(const PackSubject& subject, mcpp::build::BuildOverrides& ov) {
+    auto manifest = subject.manifest;
+    if (ov.target_triple != subject.target) {
+        auto there = resolve_pack_subject(subject.source, ov.target_triple);
+        if (!there) return std::unexpected(there.error());
+        manifest = there->manifest;
+    }
     ov.project_root       = subject.root;
     ov.work_dir           = subject.workDir;
-    ov.preloaded_manifest = subject.manifest;
+    ov.preloaded_manifest = std::move(manifest);
     ov.project_index_root = subject.base;
     ov.index_package      = true;
+    return {};
 }
 
 } // namespace mcpp::pack

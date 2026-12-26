@@ -1982,6 +1982,18 @@ version="$1"; stage="$2"; out="$3"
             const auto ran = use.mcpp({"run"}, inherited);
             expect(e2e::succeeded(ran)) << s::text(ran);
         }
+        // The first command of a home that nothing has set up: the pack does, as a build does.
+        const auto anew = tmp / "home";
+        fs::create_directories(anew);
+        std::ofstream(anew / "config.toml") << std::format("[xlings]\nprovider = \"builtin\"\nupstream = [\"{}\"]\n",
+                                                           s::shared_home().generic_string());
+        const s::options first{.env = {{"MCPP_HOME", anew.string()}}};
+        const auto asked = here.mcpp({"emit", "build-database", "--format", "json"}, first);
+        expect(failed(asked) && e2e::contains(s::text(asked), "is not set up yet") && e2e::contains(s::text(asked), "mcpp self init"))
+            << s::text(asked);
+        const auto packed = here.mcpp({"pack", "--from", "compat.formb@1.0.0", "--pkg-format", "dir",
+                                       "-o", (tmp / "formb-first").string()}, first);
+        expect(e2e::succeeded(packed)) << s::text(packed);
         const auto unversioned = here.mcpp({"pack", "--from", "compat.formb"}, inherited);
         expect(failed(unversioned) && e2e::contains(s::text(unversioned), "@")) << s::text(unversioned);
     };

@@ -548,6 +548,38 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
         expect(std::ranges::contains(needed, "libheld.okso")) << said;
         expect(e2e::contains(said, "the package does not name held") && e2e::contains(said, "lacks its code")) << said;
     };
+    "1222 a package of an index is packed as the index describes it for the leg's target"_test[s::llvm] = [] {
+        // SPEC-014 §2.1: a descriptor states a build for each system (`linux`, `openkal`). `--from` read this
+        // machine's block for every leg.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        s::project index(tmp / "index", {{"pkgs/c/compat.described.lua", R"(package = {
+    spec = "1", namespace = "compat", name = "compat.described", description = "a package of the local index",
+    licenses = {"MIT"}, type = "package",
+    xpm = { linux = { ["1.0.0"] = { url = "https://example.invalid/d.tar.gz", sha256 = ")" + std::string(64, 'a') + R"(" } },
+            macosx = { ref = "linux" }, windows = { ref = "linux" } },
+    mcpp = { import_std = false, sources = { "src/*.c" }, include_dirs = { "include" },
+             linux   = { cflags = { "-DDESCRIBED=\"for_a_system\"" } },
+             macosx  = { cflags = { "-DDESCRIBED=\"for_a_system\"" } },
+             windows = { cflags = { "-DDESCRIBED=\"for_a_system\"" } },
+             openkal = { cflags = { "-DDESCRIBED=\"for_an_image\"" } },
+             targets = { ["described"] = { kind = "lib" } }, deps = {} },
+}
+)"}}});
+        s::project here{tmp / "here", {{"mcpp.toml", "[package]\nname    = \"here\"\nversion = \"0.1.0\"\n\n"
+                                                     "[indices]\ncompat = { path = \"../index\" }\n"}}};
+        const std::string at = ".mcpp/.xlings/data/xpkgs/compat.described/1.0.0/";
+        here.write(at + "include/described.h", "const char* described(void);\n");
+        here.write(at + "src/described.c", "#include \"described.h\"\nconst char* described(void) { return DESCRIBED; }\n");
+        const auto r = here.mcpp({"pack", "--from", "compat.described@1.0.0", "--target", target, "--linkage", "static",
+                                  "--pkg-format", "dir", "-o", (tmp / "out").string()});
+        expect(fatal(e2e::succeeded(r))) << "pack\n" << s::text(r);
+        const auto library = s::find_file(tmp / "out/lib", "libdescribed.a");
+        expect(fatal(library.has_value())) << s::text(r);
+        const auto bytes = s::read_file(*library);
+        expect(bytes.contains("for_an_image")) << s::text(r);
+        expect(!bytes.contains("for_a_system")) << s::text(r);
+    };
     "1215 a base package gives way whole where a package of the graph supplies one of its layers"_test[s::llvm] = [] {
         // The base is this machine's default. A program over it uses it; one whose dependency is the C library has
         // that one alone, the reports say so, and what asks only for the environment is answered as a build is.

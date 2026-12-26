@@ -444,7 +444,8 @@ int build_and_pack_library(const std::string& targetName,
                     ov.toolchain  = toolchain;
                     ov.tool_chain = "[pack] toolchains";
                 }
-                if (opts.subject) mcpp::pack::apply_subject(*opts.subject, ov);
+                if (opts.subject)
+                    if (auto r = mcpp::pack::apply_subject(*opts.subject, ov); !r) { mcpp::ui::error(r.error()); return 1; }
                 if (wanted.empty()) dispatchBase = ov;
                 wanted.push_back({ toolchain, form, ov });
                 specs.push_back(std::move(spec));

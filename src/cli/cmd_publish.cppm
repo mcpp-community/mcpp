@@ -523,12 +523,12 @@ int cmd_pack_list_formats(const mcpplibs::cmdline::ParsedArgs& parsed) {
         mcpp::bmi_cache::PlanArea::PackFormats,
         mcpp::toolchain::hash_string(root->lexically_normal().generic_string()), *root);
     if (auto v = parsed.value("from")) {
-        auto subject = mcpp::pack::resolve_pack_subject(*v);
+        auto subject = mcpp::pack::resolve_pack_subject(*v, ov.target_triple);
         if (!subject) {
             mcpp::ui::error(subject.error());
             return 2;
         }
-        mcpp::pack::apply_subject(*subject, ov);
+        if (auto r = mcpp::pack::apply_subject(*subject, ov); !r) { mcpp::ui::error(r.error()); return 2; }
     }
     std::expected<mcpp::build::BuildContext, std::string> ctx = std::unexpected(std::string{});
     {
@@ -834,7 +834,12 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
                                         "  use: --from {0}@<version>", *v));
             return 2;
         }
-        auto resolved = mcpp::pack::resolve_pack_subject(*v);
+        // For the first target asked for: a package need not exist for this machine's system.
+        std::string target;
+        if (auto o = parsed.option("target"); o && !o->get().values.empty()
+            && mcpp::toolchain::triple::parse(o->get().values.front()))
+            target = o->get().values.front();
+        auto resolved = mcpp::pack::resolve_pack_subject(*v, target);
         if (!resolved) {
             mcpp::ui::error(resolved.error());
             return 1;
@@ -1166,7 +1171,10 @@ int cmd_pack_body(const mcpplibs::cmdline::ParsedArgs& parsed,
         mcpp::build::BuildOverrides selection;
         selection.profile  = opts.profile;
         selection.features = opts.features;
-        if (subject) mcpp::pack::apply_subject(*subject, selection);
+        if (subject) {
+            selection.project_root       = subject->root;
+            selection.preloaded_manifest = subject->manifest;
+        }
         auto legs = mcpp::toolchain::target_set::resolve(requests,
             [&](const mcpp::toolchain::triple::Triple& t) {
                 return mcpp::build::platform_selection_for(t, selection);

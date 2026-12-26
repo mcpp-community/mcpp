@@ -237,6 +237,11 @@ static std::expected<void, std::string> step1_define_early_toolchain_closures(Pr
             if (auto made = make_file_environment(state, **cfgRuntime); !made) return std::unexpected(made.error());
         auto resolved = mcpp::runtime::resolve_runtime_binding(
             state.runtimeSelection, {}, (**cfgRuntime).xlingsHome());
+        std::error_code ec;
+        if (!resolved && state.overrides.describes() && !std::filesystem::exists((**cfgRuntime).xlingsHome() / "subos", ec))
+            return std::unexpected(std::format(
+                "the home {} is not set up yet, and a plan that only describes a build does not set it up\n"
+                "  help: mcpp self init (a build of the project does it as well)", (**cfgRuntime).mcppHome.string()));
         if (!resolved) return std::unexpected(resolved.error());
         state.runtimeBindingSnapshot = std::move(*resolved);
         // A degradation that nobody prints is indistinguishable from no

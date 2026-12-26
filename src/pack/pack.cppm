@@ -131,6 +131,7 @@ struct PackSubject {
     std::shared_ptr<const mcpp::manifest::Manifest> manifest;
     std::string source;              // <namespace>.<name>@<version>
     std::string sha256;              // of the index entry; empty where it states none
+    std::string target;              // the triple `manifest` describes it for; empty: this machine's
 };
 
 struct Options {
